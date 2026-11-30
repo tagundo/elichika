@@ -27,9 +27,19 @@ swiftc=$(xcrun -f swiftc 2>/dev/null) || {
     printf '%s\n' 'MAC_HOST {"check":"swift","status":"unavailable"}'
     exit 2
 }
-if ! /usr/bin/perl -e 'alarm shift; exec @ARGV' 40 "$swiftc" "$source_dir/MacHost.swift" \
-      -framework AppKit -framework ApplicationServices -framework Metal -o "$work/mac-host-probe" >"$work/compile.log" 2>&1; then
-    printf '%s\n' 'MAC_HOST {"check":"swift","status":"compile_failed"}'
+compile_start=$SECONDS
+compile_status=0
+/usr/bin/perl -e 'alarm shift; exec @ARGV' 40 "$swiftc" "$source_dir/MacHost.swift" \
+    -framework AppKit -framework ApplicationServices -framework Metal -o "$work/mac-host-probe" >"$work/compile.log" 2>&1 || compile_status=$?
+if ((compile_status)); then
+    compile_elapsed=$((SECONDS-compile_start))
+    sdk_version=$(xcrun --sdk macosx --show-sdk-version 2>/dev/null) || sdk_version=unknown
+    swift_version=$(/usr/bin/perl -e 'alarm shift; exec @ARGV' 5 "$swiftc" --version 2>/dev/null |
+        sed -nE '1s/^(Apple )?Swift version ([0-9.]+).*/\2/p') || swift_version=unknown
+    if ! python3 -B "$source_dir/compile-report.py" "$compile_status" "$compile_elapsed" \
+          "$sdk_version" "$swift_version" "$source_dir" "$work" 2>/dev/null; then
+        printf 'MAC_HOST {"check":"swift","status":"compile_failed","exit_code":%s}\n' "$compile_status"
+    fi
     exit 2
 fi
 

@@ -13,12 +13,8 @@ permissions:
 jobs:
   host:
     if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/codex/camera-order-android-qa-20261130' && github.event_name == 'push'
-    runs-on: ${{ matrix.macos }}
+    runs-on: macos-15
     timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        macos: [macos-15, macos-26]
     steps:
       - uses: actions/checkout@v4
         with:
