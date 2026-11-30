@@ -146,6 +146,30 @@ def read_primary_failure(path):
     return None
 
 
+DOWNLOAD_PHASES = {"settings", "download_wait", "home_wait"}
+DOWNLOAD_STATES = {
+    "unrecognized", "blocked-settings-regular-light-identity", "blocked-settings-caption-context",
+    "blocked-settings-row-layout", "blocked-settings-header-context", "blocked-radio-not-unique",
+    "blocked-marker-not-owned-by-one-row", "blocked-scroll-geometry", "settings-radio-clipped",
+    "blocked-unselected-radio-not-observed", "settings-full-selected", "settings-light-exclusively-selected",
+    "download-complete-candidate", "blocked-complete-without-exact-close", "downloading-observed-progress",
+    "downloading-progress-text-unreadable", "unrecognized-download-wait-screen", "native-home-candidate",
+    "waiting-for-native-home-candidate", "native-game-download-error",
+}
+
+
+def download_progress(report):
+    progress = report.get("native_download_progress")
+    if not isinstance(progress, dict):
+        return None
+    phase, state = progress.get("phase"), progress.get("state")
+    return {
+        "phase": phase if isinstance(phase, str) and phase in DOWNLOAD_PHASES else "other",
+        "state": state if isinstance(state, str) and state in DOWNLOAD_STATES else "other",
+        "lightConfirmed": isinstance(report.get("native_light_download_confirmed"), dict),
+    }
+
+
 def summarize(evidence, log):
     result = {
         "schema": "elichika-display01-early-runtime/1",
@@ -171,6 +195,9 @@ def summarize(evidence, log):
                     result["lastObservedStage"] = key
         if report.get("observed_download_settings") is True:
             result["lastObservedStage"] = "download-settings"
+        progress = download_progress(report)
+        if progress is not None:
+            result["nativeDownload"] = progress
         focus = report.get("mv_export")
         if isinstance(focus, dict):
             result["mvStatus"] = mapped(STATUS, focus.get("status"), "other")
