@@ -98,8 +98,19 @@ function prepare(io, image, owner) {
   }
   function currentCamera(data) {
     need(ptr(io,data+8n,"camera-data-owner")===camera && iid(io,camera,"native-camera-identity")===cameraIID,"prepared Camera1 object differs");
-    const tag=uint(io,data+0x7bcn,"camera-data-render-tag"), renderState=ptr(io,base+OFFSET.rendererSlot,"render-state-singleton");
-    need(uint(io,renderState+0x388n,"render-state-tag")===tag,"prepared rendering epoch differs");
+    const tag=uint(io,data+0x7bcn,"camera-data-render-tag"), slot=base+OFFSET.rendererSlot;
+    const renderState=ptr(io,slot,"render-state-singleton"), field=address(renderState+0x388n);
+    let currentTag;
+    try {
+      currentTag=uint(io,field,"render-state-tag");
+    } catch (error) {
+      // The pinned native camera path copies this exact singleton field into
+      // CameraData. Limit the canonical trial to the observed raw map failure.
+      if (!(field>>56n) || io.readFailure?.()!=="no-range, high-byte-set") throw error;
+      currentTag=uint(io,field&((1n<<56n)-1n),"render-state-tag-canonical");
+    }
+    need(currentTag===tag,"prepared rendering epoch differs");
+    need(ptr(io,slot,"render-state-singleton")===renderState,"render-state singleton changed during tag observation");
     const clockState=ptr(io,base+OFFSET.timeSlot,"time-manager-singleton"), frame=uint(io,clockState+0xc8n,"logical-frame-count");
     need(frame<=0x7fffffff,"logical frame outside replay range");
     return {data,tag,renderState,clockState,frame,...activeDirector()};
