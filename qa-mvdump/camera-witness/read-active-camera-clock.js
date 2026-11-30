@@ -111,6 +111,7 @@ function prepare(io, image, owner) {
       "not the verified main-thread Camera1 prepared callback");
     const prepared=preparedCameraRegisters(io,event,camera);
     if (!prepared) return null;
+    io.provePreparedCameraData?.(prepared.data);
     const value=stableClock(()=>{
       const current=preparedCameraRegisters(io,event,camera);
       need(current && current.stack===prepared.stack && current.handle===prepared.handle &&

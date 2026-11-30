@@ -7,25 +7,25 @@ const pins = require("./matrix-window-pins.json");
 const SITE=Object.freeze({prepared:activeClock.OFFSET.prepared,submit:0x24d178n,projection:0x25ea10n,projectionReturn:0x25f068n});
 
 function need(ok, reason) { if (!ok) throw new Error(reason); }
-function uint(io, address, size = 4) {
-  const bytes=raw.boundedCopy(io,address,size);
+function uint(io, address, size = 4, label) {
+  const bytes=raw.boundedCopy(io,address,size,label);
   const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   if (size===8) return raw.address(view.getBigUint64(0,true));
   return size===4 ? view.getUint32(0,true) : bytes[0];
 }
-function sourceFloats(io, address, length) {
-  const bytes=raw.boundedCopy(io,address,length*4);
+function sourceFloats(io, address, length, label) {
+  const bytes=raw.boundedCopy(io,address,length*4,label);
   const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   const values=Array.from({length},(_,index)=>view.getFloat32(index*4,true));
   need(values.every(Number.isFinite),"non-finite native Camera1 field");
   return {values,rawLE:raw.hex(bytes)};
 }
 function captureSortView(io,data) {
-  const sortMode=uint(io,data+0x7b4n);
+  const sortMode=uint(io,data+0x7b4n,4,"camera-data-sort-mode");
   need([1,2,3].includes(sortMode),"unrecognized native sort mode");
-  return {sortMode, worldToCamera:sourceFloats(io,data+0x748n,16),
-    eye:sourceFloats(io,data+0x798n,3),
-    sortAxis:sortMode===3 ? sourceFloats(io,data+0x7a4n,3) : null};
+  return {sortMode, worldToCamera:sourceFloats(io,data+0x748n,16,"camera-data-sort-view"),
+    eye:sourceFloats(io,data+0x798n,3,"camera-data-sort-eye"),
+    sortAxis:sortMode===3 ? sourceFloats(io,data+0x7a4n,3,"camera-data-sort-axis") : null};
 }
 function sameSortView(one,two) {
   return one.sortMode===two.sortMode && one.worldToCamera.rawLE===two.worldToCamera.rawLE &&
@@ -52,8 +52,8 @@ function prepare(io,image,owner,options) {
       raw.address(event.pc)===base+site;
   }
   function slotFor(data) {
-    if (uint(io,data+8n,8)!==camera) return null;
-    return slots.get(uint(io,data+0x7bcn));
+    if (uint(io,data+8n,8,"camera-data-owner")!==camera) return null;
+    return slots.get(uint(io,data+0x7bcn,4,"camera-data-render-tag"));
   }
   function checkView(slot,data) {
     need(slot.data===data && slot.prepared && sameSortView(slot.prepared,captureSortView(io,data)),
@@ -114,8 +114,9 @@ function prepare(io,image,owner,options) {
       need(slot.frame===logical(),"projection belongs to a different logical Unity frame");
       need(raw.address(event.x1)===sp+0x40n,"unexpected native projection argument");
       const gfx=raw.address(event.x0);
-      need(uint(io,gfx+0x21b0n)===0,"stereo projection is outside the mono capture scope");
-      const selector=uint(io,camera+0x527n,1), storedNonJittered=uint(io,camera+0x524n,1);
+      need(uint(io,gfx+0x21b0n,4,"projection-graphics-mode")===0,"stereo projection is outside the mono capture scope");
+      const selector=uint(io,camera+0x527n,1,"camera-projection-selector");
+      const storedNonJittered=uint(io,camera+0x524n,1,"camera-stored-nonjittered");
       need((selector===0 || selector===1) && (storedNonJittered===0 || storedNonJittered===1) &&
         Number(BigInt.asUintN(32,BigInt(event.x21)))===selector,"transparent projection selector changed");
       const variant=selector ? "jittered-standard" : storedNonJittered ? "stored-non-jittered" : "standard-fallback";

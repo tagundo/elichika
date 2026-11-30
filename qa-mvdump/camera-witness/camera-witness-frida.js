@@ -3,6 +3,60 @@ const witness = require("./capture-camera-witness.js");
 const {SITE} = require("./same-camera-submission.js");
 const {SORT, SORTED, UNITY_SHA} = require("./android-camera-order-frida.js");
 
+const DATA_ADDRESS_MASK=(1n<<56n)-1n;
+// Only the exact fields consumed by the pinned CameraData/Camera observers.
+const CAMERA_DATA_FIELDS=new Map([[8n,8],[0x748n,64],[0x798n,12],[0x7a4n,12],[0x7b4n,4],[0x7bcn,4],[0x7d0n,8]]);
+const CAMERA_FIELDS=new Map([[8n,4],[0x524n,1],[0x527n,1]]);
+
+function cameraReadTransport(process, makePointer, owner) {
+  const camera=BigInt(owner.camera);
+  let failure="none", dataScope=null, cameraScope=null;
+  function mappedRead(address,length,raw=address) {
+    failure="none";
+    const tag=raw>>56n ? ", high-byte-set" : "";
+    const reject=reason=>{failure=reason+tag;return null;};
+    const start=makePointer("0x"+address.toString(16));
+    let range;
+    try { range=process.findRangeByAddress(start); } catch(_) { return reject("range-lookup-failed"); }
+    if (!range) return reject("no-range");
+    if (range.protection[0]!=="r") return reject("not-readable");
+    const base=BigInt(range.base.toString());
+    if (address<base || address+BigInt(length)>base+BigInt(range.size)) return reject("range-end");
+    let buffer;
+    try { buffer=start.readVolatile(length); } catch(_) { return reject("read-failed"); }
+    if (buffer===null || buffer.byteLength!==length) return reject("read-failed");
+    return new Uint8Array(buffer);
+  }
+  function proveField(address,length,label) {
+    let bytes=mappedRead(address,length);
+    // A high byte by itself is insufficient. Only a no-range raw lookup at
+    // this trusted identity field permits a canonical map/read trial.
+    const canonical=bytes===null && failure==="no-range, high-byte-set";
+    if (canonical) bytes=mappedRead(address&DATA_ADDRESS_MASK,length,address);
+    if (!bytes) throw Error(`unreadable native clock span: ${label} (${failure})`);
+    return {view:new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),canonical};
+  }
+  function provePreparedCameraData(data) {
+    dataScope=null;
+    cameraScope=null;
+    if (!(data>>56n || camera>>56n)) return;
+    const ownerField=proveField(data+8n,8,"camera-data-owner");
+    if (ownerField.view.getBigUint64(0,true)!==camera) throw Error("prepared Camera1 object differs");
+    const iidField=proveField(camera+8n,4,"native-camera-identity");
+    if (iidField.view.getInt32(0,true)!==owner.cameraInstanceId) throw Error("prepared Camera1 identity changed");
+    if (ownerField.canonical) dataScope=data;
+    if (iidField.canonical) cameraScope=camera;
+  }
+  function inScope(address,length,base,fields) {
+    return base!==null && address>>56n===base>>56n && fields.get(address-base)===length;
+  }
+  return {readFailure:()=>failure,provePreparedCameraData,copy(address,length) {
+    const canonical=inScope(address,length,dataScope,CAMERA_DATA_FIELDS) ||
+      inScope(address,length,cameraScope,CAMERA_FIELDS);
+    return mappedRead(canonical ? address&DATA_ADDRESS_MASK : address,length,address);
+  }};
+}
+
 function install(owner,provenance,requests) {
   if (Process.platform!=="linux" || Process.arch!=="arm64" || Process.pointerSize!==8 || provenance.unitySha256!==UNITY_SHA)
     throw Error("the original Android GL engine build is required");
@@ -10,22 +64,7 @@ function install(owner,provenance,requests) {
   if (images.length!==1) throw Error("exactly one loaded Unity engine is required");
   const {base}=images[0];
   const image={base:base.toString(),arch:Process.arch,pointerSize:Process.pointerSize,unitySha256:provenance.unitySha256};
-  let failure = "none";
-  const io={readFailure:()=>failure,copy(address,length) {
-    failure="none";
-    const start=ptr("0x"+address.toString(16));
-    const tag=address >> 56n ? ", high-byte-set" : "";
-    const reject=reason=>{failure=reason+tag;return null;};
-    let range;
-    try { range=Process.findRangeByAddress(start); } catch(_) { return reject("range-lookup-failed"); }
-    if (!range) return reject("no-range");
-    if (range.protection[0]!=="r") return reject("not-readable");
-    const baseAddress=BigInt(range.base.toString());
-    if (address<baseAddress || address+BigInt(length)>baseAddress+BigInt(range.size)) return reject("range-end");
-    let buffer;
-    try { buffer=start.readVolatile(length); } catch(_) { return reject("read-failed"); }
-    return buffer===null ? reject("read-failed") : new Uint8Array(buffer);
-  }};
+  const io=cameraReadTransport(Process,ptr,owner);
   const run=witness.capture(io,image,owner,provenance,requests);
   const hooks=[];
   let installed=true;
@@ -60,4 +99,4 @@ function install(owner,provenance,requests) {
   };
 }
 
-module.exports=Object.freeze({install});
+module.exports=Object.freeze({install,cameraReadTransport});

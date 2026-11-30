@@ -28,30 +28,33 @@
     need(typeof value === "bigint" && value > 0n && value < top, "invalid pointer");
     return value;
   }
-  function boundedCopy(io, ptr, count) {
+  function boundedCopy(io, ptr, count, label) {
     need(Number.isInteger(count) && count > 0 && count <= ITEM * MAX_ITEMS, "read exceeds copy cap");
     ptr = address(ptr);
     need(ptr + BigInt(count) <= top, "pointer range wraps");
     const bytes = io.copy(ptr, count);
-    need(bytes instanceof Uint8Array && bytes.length === count, "unreadable or short native span");
+    if (!(bytes instanceof Uint8Array) || bytes.length !== count) {
+      const detail=io.readFailure?.();
+      throw Error(`unreadable or short native span${label ? ": "+label : ""}${detail ? " ("+detail+")" : ""}`);
+    }
     return bytes;
   }
   function readJob(io, job, layout = DEFAULT_LAYOUT) {
     job = address(job);
-    const header = view(boundedCopy(io, job, 0x28));
+    const header = view(boundedCopy(io, job, 0x28, "transparent-job-header"));
     const args = address(header.getBigUint64(0x18, true));
-    const data = address(view(boundedCopy(io, args + 0x10n, 8)).getBigUint64(0, true));
-    const camera = address(view(boundedCopy(io, data + 8n, 8)).getBigUint64(0, true));
+    const data = address(view(boundedCopy(io, args + 0x10n, 8, "submitted-camera-data")).getBigUint64(0, true));
+    const camera = address(view(boundedCopy(io, data + 8n, 8, "camera-data-owner")).getBigUint64(0, true));
     return {job, begin: header.getBigUint64(0, true), end: header.getBigUint64(8, true),
       count: header.getBigUint64(0x10, true), contextByte: header.getUint8(0x20), args, data, camera,
-      renderTag: layout.renderTag === null ? null : view(boundedCopy(io, data + BigInt(layout.renderTag), 4)).getUint32(0, true),
+      renderTag: layout.renderTag === null ? null : view(boundedCopy(io, data + BigInt(layout.renderTag), 4, "camera-data-render-tag")).getUint32(0, true),
       layout};
   }
   function activeStorage(io, header) {
-    const entryState = view(boundedCopy(io, header.args + 0x88n, 0x18));
-    const holder = address(view(boundedCopy(io, header.data + 0x7d0n, 8)).getBigUint64(0, true));
-    const nodes = address(view(boundedCopy(io, holder, 8)).getBigUint64(0, true));
-    const nodeCount = view(boundedCopy(io, holder + 0x10038n, 4)).getUint32(0, true);
+    const entryState = view(boundedCopy(io, header.args + 0x88n, 0x18, "draw-entry-state"));
+    const holder = address(view(boundedCopy(io, header.data + 0x7d0n, 8, "camera-data-node-holder")).getBigUint64(0, true));
+    const nodes = address(view(boundedCopy(io, holder, 8, "render-node-holder")).getBigUint64(0, true));
+    const nodeCount = view(boundedCopy(io, holder + 0x10038n, 4, "render-node-count")).getUint32(0, true);
     const entryCount = entryState.getBigUint64(0x10, true);
     need(entryCount > 0n && entryCount <= BigInt(MAX_ROWS) && nodeCount > 0 && nodeCount <= MAX_ROWS,
       "native entry or node count exceeds bounds");
@@ -64,7 +67,7 @@
     need(header.begin % 8n === 0n && length > 0n && length % BigInt(ITEM) === 0n &&
       length <= BigInt(maximum * ITEM) && header.count === length / BigInt(ITEM), "invalid native sort bounds/count");
     const storage = activeStorage(io, header);
-    return {header, storage, rawItems: boundedCopy(io, header.begin, Number(length)).slice()};
+    return {header, storage, rawItems: boundedCopy(io, header.begin, Number(length), "before-sort-items").slice()};
   }
   function selector(spec) {
     need(spec && Number.isInteger(spec.rendererInstanceId) && (spec.rendererInstanceId|0) === spec.rendererInstanceId &&
@@ -106,7 +109,7 @@
     const finalStorage = activeStorage(io, finished);
     for (const key of ["entries", "entryCount", "holder", "nodes", "nodeCount"])
       need(finalStorage[key] === storage[key], "sort storage changed");
-    const afterBytes = boundedCopy(io, header.begin, rawItems.length);
+    const afterBytes = boundedCopy(io, header.begin, rawItems.length, "after-sort-items");
     const original = new Map(), passes = new Map(), shaders = new Map();
     const entries = new Map(), nodes = new Map(), entryFrequency = new Map();
     const shaderInstanceId = Object.create(null);
@@ -122,17 +125,17 @@
       const entryId = read.getInt32(8, true), passFlags = read.getUint32(12, true);
       need(entryId >= 0 && entryId < storage.entryCount, "native DrawEntry index out of range");
       if (!entries.has(entryId)) {
-        const bytes = boundedCopy(io, storage.entries + BigInt(entryId * ENTRY), ENTRY);
+        const bytes = boundedCopy(io, storage.entries + BigInt(entryId * ENTRY), ENTRY, "draw-entry");
         const row = view(bytes), nodeId = row.getUint32(0xc, true), shader = row.getBigUint64(0, true);
         need(nodeId < storage.nodeCount, "native RenderNode index out of range");
         if (!nodes.has(nodeId)) {
-          const rawNode = boundedCopy(io, storage.nodes + BigInt(nodeId * NODE), NODE);
+          const rawNode = boundedCopy(io, storage.nodes + BigInt(nodeId * NODE), NODE, "render-node");
           nodes.set(nodeId, {iid: view(rawNode).getInt32(0x190, true), bytes: hex(project(rawNode, NODE_FIELDS))});
         }
         const shaderId = alias(shaders, shader);
         const shaderKey = "0x" + shaderId.toString(16);
         if (shaderId && !(shaderKey in shaderInstanceId))
-          shaderInstanceId[shaderKey] = view(boundedCopy(io, shader + 8n, 4)).getInt32(0, true);
+          shaderInstanceId[shaderKey] = view(boundedCopy(io, shader + 8n, 4, "draw-shader-identity")).getInt32(0, true);
         const safeEntry = project(bytes, ENTRY_FIELDS);
         view(safeEntry).setBigUint64(0, BigInt(shaderId), true);
         entries.set(entryId, {iid: nodes.get(nodeId).iid, queue: row.getUint16(0x10, true), bytes: hex(safeEntry)});

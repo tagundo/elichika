@@ -103,9 +103,10 @@ jobs:
             --role-plan self/qa-mvdump/camera-witness/display01-role-plan.json \
             --discovery self/qa-mvdump/camera-witness/display01-discovery.js \
             --out toolkit/qa/unity_ui.camera-witness.bundle.js
-          printf '%s  %s\n' 509f08838117b95f56a3fa3b1bd3c5d42f6c85ebee292cc289606559d3b78692 toolkit/qa/unity_ui.camera-witness.bundle.js | sha256sum -c -
+          printf '%s  %s\n' ab278997162bb5d14c6a9b80ddfed04f67a6b59e8c1d3f6239dddb6e9dc2e10c toolkit/qa/unity_ui.camera-witness.bundle.js | sha256sum -c -
           node --check toolkit/qa/unity_ui.camera-witness.bundle.js
           node self/qa-mvdump/camera-witness/test-windowed-camera-witness.js
+          node self/qa-mvdump/camera-witness/test-cameradata-read.cjs
           python3 self/qa-mvdump/camera-witness/test_camera_witness_host.py
 
       - name: Read the toolkit's pinned server source
