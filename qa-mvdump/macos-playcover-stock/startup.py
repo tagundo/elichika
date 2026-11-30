@@ -16,7 +16,7 @@ import sys
 
 from stock_game_attach import public_report
 from stock_uikit_exit import (BUNDLE, EARLY_EXIT, EXACT_LOG, REGION, RELAUNCH_REGION, VERIFIED_LAUNCH,
-                              categories, reuse_verified)
+                              categories, library_launch_diagnostic, reuse_verified)
 
 
 RECIPE = "3382c5132b3a005ba15a2713377872b643e8fb8e"
@@ -74,6 +74,26 @@ CHECK_RELAUNCH = """            if candidate.get('reuse_previous_install'):
                 [base] = [row for row in report['candidates'] if row['region'] == candidate['base_region']]
                 if not should_relaunch(base, a.evidence / candidate['base_region']):
                     continue
+"""
+SAME_INSTALL_LIBRARY = """                host_command(pcid,True)
+                settle_playcover_library(folder,'same-install-library-first-run-ui')
+                write(folder/'same-install-no-reimport.json',{'original_import_region':candidate['base_region'],
+                    'import_called':False,'PlayCover_restarted':False,'state':host_state(pcid),
+                    'qualification':'One additional ordinary library launch against the unchanged installed app; first attempt remains recorded separately.'})
+"""
+REFRESH_SAME_INSTALL_LIBRARY = """                from stock_uikit_exit import refresh_library, refreshed_library_verified
+                refresh = refresh_library(pc, pcid, host_state, command, wait_for)
+                settle_playcover_library(folder,'same-install-library-first-run-ui',False)
+                [settled] = host_state(pcid)['applications']
+                refresh.update(settled_library_pid=settled['pid'],
+                               PlayCover_restarted=refresh['prior_library_pid'] is not None)
+                assert refreshed_library_verified(refresh), 'Fresh PlayCover library must stay bound through settlement'
+                write(folder/'same-install-no-reimport.json',{'original_import_region':candidate['base_region'],
+                    'import_called':False,**refresh})
+"""
+SELECT_LIBRARY_PID = "            pc_pid = pc_apps[0]['pid']\n"
+CHECK_FRESH_LIBRARY_PID = """            if candidate.get('reuse_previous_install'):
+                assert pc_pid == refresh['fresh_library_pid'], 'Retry must target the same settled PlayCover library'
 """
 POST_FAILURE = """            if not result['post_actual_gui_launch_bundle_verified']:
                 result['status'] = 'FAIL_VERIFICATION_AFTER_ACTUAL_GUI_LAUNCH'
@@ -181,10 +201,13 @@ def copy_recipe(source, destination):
     runner_path = destination / "run_qa.py"
     runner = runner_path.read_text()
     need(all(runner.count(anchor) == 1 for anchor in
-             (SELECT_CANDIDATES, RELAUNCH_POLICY, EXECUTE_CANDIDATE, POST_FAILURE, FINAL_OBSERVATION)))
+             (SELECT_CANDIDATES, RELAUNCH_POLICY, EXECUTE_CANDIDATE, SAME_INSTALL_LIBRARY,
+              SELECT_LIBRARY_PID, POST_FAILURE, FINAL_OBSERVATION)))
     runner = runner.replace(SELECT_CANDIDATES, "    selected_candidates = []\n")
     runner = runner.replace(RELAUNCH_POLICY, RELAUNCH_POLICY_ORIGINAL)
     runner = runner.replace(EXECUTE_CANDIDATE, EXECUTE_CANDIDATE + CHECK_RELAUNCH)
+    runner = runner.replace(SAME_INSTALL_LIBRARY, REFRESH_SAME_INSTALL_LIBRARY)
+    runner = runner.replace(SELECT_LIBRARY_PID, SELECT_LIBRARY_PID + CHECK_FRESH_LIBRARY_PID)
     runner = runner.replace(POST_FAILURE, POST_FAILURE +
                             "                startup_capture(pid, 'startup-post-gui-verification')\n")
     runner_path.write_text(runner.replace(FINAL_OBSERVATION, ATTACH_BEFORE_EXIT + FINAL_OBSERVATION))
@@ -340,11 +363,13 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
               unity and gfx and metal and not graphics_failure and bool(pid) and not crashes)
     return dict(step="original_launch", status=state, observed_stage=last_stage, startup_pass=passed,
                 attempt="same_install_relaunch" if region == RELAUNCH_REGION else "initial",
-                same_install_reuse_verified=reused,
+                same_install_reuse_verified=reused, library_launch_diagnostic=library_launch_diagnostic(observed),
                 startup_diagnostics_available=available, window_fit=fit,
                 game_attach=public_report(observed.get("game_attach")),
                 player_log_count=len(player_logs), os_log_states=sorted(log_read_states),
                 server_ready_before_import=server_ready, original_bundle_verified=verified,
+                original_prelaunch_verified=(installed and observed.get("bundle_verification_passed") is True and
+                                             observed.get("pinned_standard_playtools_verified") is True),
                 launch_pid_observed=bool(pid), game_window_visible=app_visible,
                 unity_init_marker=unity, unity_device_marker=gfx, game_metal_marker=metal,
                 graphics_failure=graphics_failure, loader_failure=loader_failure,

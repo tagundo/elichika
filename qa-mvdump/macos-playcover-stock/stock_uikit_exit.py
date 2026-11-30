@@ -1,7 +1,10 @@
 """Classify private pinned startup receipts using fixed public categories."""
 
 import json
+import os
+from pathlib import Path
 import re
+import signal
 
 
 REGION = "GL_LOCAL_ORIGINAL_CONTROL"
@@ -12,6 +15,24 @@ VERIFIED_LAUNCH = ("bundle_verification_passed", "actual_library_doubleclick_del
                    "post_actual_gui_launch_bundle_verified")
 EXACT_LOG = "READ_EXACT_PID_ALLOWLISTED_STARTUP_ONLY"
 SCENE_NAMES = ("FBWorkspaceScene", "FBSSceneErrorDomain", "UISceneErrorDomain")
+PLAYCOVER = "io.playcover.PlayCover"
+PLAYCOVER_APP = Path("/Applications/PlayCover.app")
+AX_REJECTIONS = {
+    "Accessibility permission is unavailable": "permission_unavailable",
+    "Screen capture permission is unavailable": "permission_unavailable",
+    "The exact target PID must already be the foreground app": "foreground_unverified",
+    "Target PID is absent": "foreground_unverified",
+    "Target app must be active and running": "foreground_unverified",
+    "No visible layer-zero window": "library_window_unverified",
+    "Target window moved during the screenshot": "library_window_unverified",
+    "PlayCover window changed": "library_window_unverified",
+    "Require exactly one enabled positive-rectangle native AXStaticText": "caption_not_unique",
+    "Native AX caption rectangle changed": "caption_unstable",
+    "Native AX caption center lies outside": "caption_unstable",
+    "Native AX enumeration": "caption_unverified",
+    "Native AX/screenshot proof is stale": "caption_unverified",
+    "PlayCover changed before second native-AX-derived click": "second_click_blocked",
+}
 
 
 def categories(data):
@@ -54,6 +75,69 @@ def should_relaunch(base, folder):
     return bool(assertions and scenes)
 
 
+def refresh_library(pc, bundle, host_state, command, wait_for):
+    if (pc, bundle) != (PLAYCOVER_APP, PLAYCOVER):
+        raise ValueError("Expected the pinned PlayCover application")
+
+    def current():
+        state = host_state(bundle)
+        apps = state.get("applications")
+        if (state.get("error") or not isinstance(apps, list) or len(apps) > 1 or
+                any(item.get("bundle_identifier") != bundle or item.get("bundle_path") != str(pc) or
+                    type(item.get("pid")) is not int or item["pid"] <= 0 for item in apps)):
+            raise ValueError("PlayCover library process identity is ambiguous")
+        return apps[0] if apps else None
+
+    old = current()
+    prior = old["pid"] if old is not None else None
+    if prior is not None:
+        os.kill(prior, signal.SIGTERM)
+        if not wait_for(lambda: current() is None, 10):
+            raise ValueError("Prior PlayCover library process remains registered")
+        prior_process = command(["/bin/ps", "-p", prior, "-o", "pid="])
+        if prior_process["code"] != 1 or prior_process.get("stdout", "").strip():
+            raise ValueError("Prior PlayCover library process exit could not be verified")
+
+    if command(["/usr/bin/open", "-a", pc])["code"] != 0:
+        raise ValueError("Ordinary PlayCover open failed")
+
+    def fresh():
+        app = current()
+        return app if app and app["pid"] != prior and app.get("windows") else None
+
+    app = wait_for(fresh, 30)
+    if app is None:
+        raise ValueError("Fresh PlayCover library window was not observed")
+    return {"prior_library_pid": prior, "fresh_library_pid": app["pid"]}
+
+
+def refreshed_library_verified(receipt):
+    old = receipt.get("prior_library_pid")
+    fresh = receipt.get("fresh_library_pid")
+    return ((old is None or type(old) is int and old > 0) and type(fresh) is int and
+            fresh > 0 and fresh != old and receipt.get("settled_library_pid") == fresh and
+            receipt.get("PlayCover_restarted") is (old is not None))
+
+
+def library_launch_diagnostic(result):
+    delivered = result.get("actual_library_doubleclick_delivered")
+    if delivered is True:
+        return "doubleclick_delivered"
+    if delivered is not False:
+        return "not_reached"
+    command = result.get("launch", {})
+    if command.get("error") == "timeout":
+        return "helper_timed_out"
+    stderr = command.get("stderr", "")
+    prefix = "AXPlayCoverLaunch failed: "
+    for line in stderr.splitlines():
+        if line.startswith(prefix):
+            reason = line[len(prefix):]
+            return next((category for start, category in AX_REJECTIONS.items() if reason.startswith(start)),
+                        "helper_rejected")
+    return "helper_unverified"
+
+
 def reuse_verified(result, folder):
     if (result.get("region") != RELAUNCH_REGION or result.get("base_region") != REGION or
             result.get("reuse_previous_install") is not True or
@@ -68,5 +152,5 @@ def reuse_verified(result, folder):
         receipt = json.loads((folder / "same-install-no-reimport.json").read_text())
     except (OSError, ValueError):
         return False
-    return (receipt.get("original_import_region") == REGION and
-            receipt.get("import_called") is False and receipt.get("PlayCover_restarted") is False)
+    return (receipt.get("original_import_region") == REGION and receipt.get("import_called") is False
+            and refreshed_library_verified(receipt))
