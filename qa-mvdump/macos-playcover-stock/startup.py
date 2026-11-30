@@ -15,6 +15,8 @@ import subprocess
 import sys
 
 from stock_game_attach import public_report
+from stock_uikit_exit import (BUNDLE, EARLY_EXIT, EXACT_LOG, REGION, RELAUNCH_REGION, VERIFIED_LAUNCH,
+                              categories, reuse_verified)
 
 
 RECIPE = "3382c5132b3a005ba15a2713377872b643e8fb8e"
@@ -26,13 +28,11 @@ ASSET = 743333911
 SIZE = 67513144
 IPA_SHA = "926b160d1607526e5f9924d2723fb576b1da6e2c3ff178473a21b5cab53880f6"
 IPA_NAME = "QA_ORIGINAL_GL_LOCAL_allstarslocalgl.ipa"
-REGION = "GL_LOCAL_ORIGINAL_CONTROL"
-BUNDLE = "com.klab.lovelive.allstars.global"
 TEMPLATE_SHA = "90680f5885dc680c17eddbbff145a561901f06e69b8e412d98b55157aa5c0b27"
 ENDPOINTS = ("/login/startup", "/login/login", "/bootstrap/fetchBootstrap", "/liveMv/start")
 STATES = {"IN_PROGRESS", "FAIL_GUI_IMPORT", "FAIL_VERIFICATION_BEFORE_GAME_LAUNCH",
           "FAIL_ACTUAL_LIBRARY_TILE_LAUNCH", "FAIL_VERIFICATION_AFTER_ACTUAL_GUI_LAUNCH",
-          "FAIL_PROCESS_EXITED_BEFORE_VISIBLE_UI", "FAIL_ORDINARY_OS_WINDOW_FIT_NO_GAME_INPUT_SENT",
+          EARLY_EXIT, "FAIL_ORDINARY_OS_WINDOW_FIT_NO_GAME_INPUT_SENT",
           "ACTUAL_IMPORT_AND_LAUNCH_OBSERVED_GAMEPLAY_UNPROVEN"}
 CRASH_TYPES = {"EXC_CRASH", "EXC_BAD_ACCESS", "EXC_BREAKPOINT", "EXC_BAD_INSTRUCTION",
                "EXC_RESOURCE", "EXC_GUARD"}
@@ -41,8 +41,8 @@ RECIPE_STAGES = {"verify-apple-silicon-windowserver", "download-pinned-playcover
                  "open-actual-playcover", "start-disposable-frozen-elichika"}
 CASE_STAGES = {"gui-import", "import-failed", "verify-imported-bundle", "verification-failed",
                "launch-imported-app", "launch-failed", "post-gui-verification-failed",
-               "early-process-exit", "window-fit-blocked", "observed"}
-OS_LOG_STATES = {"NO_EXACT_OBSERVED_PID", "READ_EXACT_PID_ALLOWLISTED_STARTUP_ONLY",
+               "early-process-exit", "window-fit-blocked", "observed", "same-install-normal-relaunch"}
+OS_LOG_STATES = {"NO_EXACT_OBSERVED_PID", EXACT_LOG,
                  "OS_LOG_UNAVAILABLE", "OS_LOG_OUTPUT_EXCEEDS_BOUND", "OS_LOG_READ_FAILED"}
 DISPLAY_READY = {"ready_unchanged", "ready_changed"}
 DISPLAY_CLEANUP = {"cleanup_unchanged", "restore_verified", "restore_unverified"}
@@ -61,6 +61,20 @@ STARTUP_LABELS = ("startup-no-observed-pid", "startup-early-exit",
 SELECT_CANDIDATES = """    selected_candidates = [next(row for row in manifest['candidates'] if row['region'] == region)
                            for region in selected_regions]
 """
+RELAUNCH_POLICY = "    assert not same_install_relaunch or startup_only, 'Extra same-install relaunch is diagnostic-only'\n"
+RELAUNCH_POLICY_ORIGINAL = """    assert not same_install_relaunch or (not startup_only and
+        selected_regions == ['GL_LOCAL'] and len(selected_controls) == 1 and not selected_candidates and
+        selected_controls[0]['region'] == 'GL_LOCAL_ORIGINAL_CONTROL' and
+        selected_controls[0]['role'] == 'original-control' and install_profile == 'standard' and
+        a.server_source and a.server_binary), 'A same-install retry requires the pinned original-only fixture'
+"""
+EXECUTE_CANDIDATE = "        for candidate in execution_plan:\n"
+CHECK_RELAUNCH = """            if candidate.get('reuse_previous_install'):
+                from stock_uikit_exit import should_relaunch
+                [base] = [row for row in report['candidates'] if row['region'] == candidate['base_region']]
+                if not should_relaunch(base, a.evidence / candidate['base_region']):
+                    continue
+"""
 POST_FAILURE = """            if not result['post_actual_gui_launch_bundle_verified']:
                 result['status'] = 'FAIL_VERIFICATION_AFTER_ACTUAL_GUI_LAUNCH'
 """
@@ -68,8 +82,9 @@ POST_FAILURE = """            if not result['post_actual_gui_launch_bundle_verif
 
 FINAL_OBSERVATION = """            result['status'] = 'ACTUAL_IMPORT_AND_LAUNCH_OBSERVED_GAMEPLAY_UNPROVEN'
 """
-ATTACH_BEFORE_EXIT = """            if (candidate.get('role') == 'original-control' and
-                    result.get('actual_playcover_import') is True and
+ATTACH_BEFORE_EXIT = """            from stock_uikit_exit import reuse_verified
+            if (candidate.get('role') == 'original-control' and
+                    (result.get('actual_playcover_import') is True or reuse_verified(result, folder)) and
                     result.get('bundle_verification_passed') is True and
                     result.get('actual_library_doubleclick_delivered') is True and
                     installed_info.get('CFBundleExecutable') == 'global' and
@@ -148,7 +163,8 @@ def copy_recipe(source, destination):
     need(not capture(["git", "status", "--porcelain", "--untracked-files=no"], source))
     shutil.copytree(source / "qa" / "playcover", destination)
     patch_window_fit(destination)
-    shutil.copyfile(Path(__file__).with_name("stock_game_attach.py"), destination / "stock_game_attach.py")
+    for name in ("stock_game_attach.py", "stock_uikit_exit.py"):
+        shutil.copyfile(Path(__file__).with_name(name), destination / name)
     manifest_path = destination / "manifest.json"
     manifest = read_json(manifest_path)
     [control] = [row for row in manifest["controls"] if row["region"] == REGION]
@@ -158,17 +174,19 @@ def copy_recipe(source, destination):
     need(manifest["playcover_dmg_sha256"] ==
          "54e01381205ed7de05f8316ca229eab39ab8f6202b0dda4de07e98396e64d79e")
     manifest.update(controls=[control], candidates=[], execution_regions=["GL_LOCAL"],
-                    startup_only=False, same_install_relaunch=False,
+                    startup_only=False, same_install_relaunch=True,
                     diagnostic_install_profile="standard")
     manifest_path.write_text(json.dumps(manifest) + "\n")
 
     runner_path = destination / "run_qa.py"
     runner = runner_path.read_text()
-    need(runner.count(SELECT_CANDIDATES) == 1 and runner.count(POST_FAILURE) == 1)
+    need(all(runner.count(anchor) == 1 for anchor in
+             (SELECT_CANDIDATES, RELAUNCH_POLICY, EXECUTE_CANDIDATE, POST_FAILURE, FINAL_OBSERVATION)))
     runner = runner.replace(SELECT_CANDIDATES, "    selected_candidates = []\n")
+    runner = runner.replace(RELAUNCH_POLICY, RELAUNCH_POLICY_ORIGINAL)
+    runner = runner.replace(EXECUTE_CANDIDATE, EXECUTE_CANDIDATE + CHECK_RELAUNCH)
     runner = runner.replace(POST_FAILURE, POST_FAILURE +
                             "                startup_capture(pid, 'startup-post-gui-verification')\n")
-    need(runner.count(FINAL_OBSERVATION) == 1)
     runner_path.write_text(runner.replace(FINAL_OBSERVATION, ATTACH_BEFORE_EXIT + FINAL_OBSERVATION))
 
     capture_path = destination / "capture_startup.py"
@@ -237,11 +255,17 @@ def window_fit_metadata(original):
 def startup_metadata(evidence, runner_status):
     summary = read_json(evidence / "summary.json")
     rows = summary.get("candidates", [])
-    need(len(rows) <= 1)
-    observed = rows[0] if rows else {}
-    if observed:
-        need((observed["region"], observed["sha256"], observed["role"]) ==
-             (REGION, IPA_SHA, "original-control"))
+    regions = [REGION, RELAUNCH_REGION][:len(rows)]
+    need([row["region"] for row in rows] == regions)
+    need(all((row["sha256"], row["role"]) == (IPA_SHA, "original-control") for row in rows))
+    attempts = [startup_attempt(evidence, summary, row, region, runner_status)
+                for row, region in zip(rows, regions)]
+    result = attempts[-1].copy() if attempts else startup_attempt(evidence, summary, {}, REGION, runner_status)
+    result["attempts"] = attempts
+    return result
+
+
+def startup_attempt(evidence, summary, observed, region, runner_status):
     if summary.get("status") == "BLOCKED_ACTUAL_PLAYCOVER_QA":
         state = "recipe_blocked"
     else:
@@ -249,8 +273,9 @@ def startup_metadata(evidence, runner_status):
         state = state if state in STATES else "not_reached"
 
     pid = observed.get("actual_pid")
-    latest = evidence / REGION
+    latest = evidence / region
     lines, crashes, log_read_states, player_logs = [], {}, set(), set()
+    assertion_categories, scene_categories = set(), set()
     available, launch_assertion, scene_failure = False, False, False
     for label in STARTUP_LABELS:
         path = latest / label / "startup-diagnostic.json"
@@ -272,6 +297,10 @@ def startup_metadata(evidence, runner_status):
         state_key = unified.get("status")
         if state_key in OS_LOG_STATES:
             log_read_states.add(state_key)
+        if pid and state_key == EXACT_LOG:
+            assertions, scenes = categories(data)
+            assertion_categories.update(assertions)
+            scene_categories.update(scenes)
         for row in unified.get("records", []):
             if "message" in row:
                 lines.append(row["message"])
@@ -292,7 +321,7 @@ def startup_metadata(evidence, runner_status):
     endpoints = Counter(row["path"] for row in summary.get("actual_server_request_metadata", [])
                         if row["path"] in ENDPOINTS and 200 <= row["status"] < 300)
     phases = [row["stage"] for row in summary.get("stages", [])]
-    known = RECIPE_STAGES | {phase + "-" + REGION for phase in CASE_STAGES}
+    known = RECIPE_STAGES | {phase + "-" + region for phase in CASE_STAGES}
     last_stage = next((phase for phase in reversed(phases) if phase in known), "not_reached")
     server_ready = "gui-import-" + REGION in phases
     fit = window_fit_metadata(latest)
@@ -303,12 +332,15 @@ def startup_metadata(evidence, runner_status):
     app_visible = (bool(pid) and [app["pid"] for app in final_apps] == [pid] and
                    observed.get("process_alive_after_observation") is True and
                    observed.get("final_screen", {}).get("status") == "CAPTURED")
-    verified = all(observed.get(key) is True for key in
-                   ("actual_playcover_import", "bundle_verification_passed",
-                    "actual_library_doubleclick_delivered", "post_actual_gui_launch_bundle_verified"))
+    reused = (region == RELAUNCH_REGION and "same-install-normal-relaunch-" + region in phases
+              and reuse_verified(observed, latest))
+    installed = observed.get("actual_playcover_import") is True if region == REGION else reused
+    verified = installed and all(observed.get(key) is True for key in VERIFIED_LAUNCH)
     passed = (runner_status == 0 and server_ready and verified and app_visible and safe_fit and
               unity and gfx and metal and not graphics_failure and bool(pid) and not crashes)
     return dict(step="original_launch", status=state, observed_stage=last_stage, startup_pass=passed,
+                attempt="same_install_relaunch" if region == RELAUNCH_REGION else "initial",
+                same_install_reuse_verified=reused,
                 startup_diagnostics_available=available, window_fit=fit,
                 game_attach=public_report(observed.get("game_attach")),
                 player_log_count=len(player_logs), os_log_states=sorted(log_read_states),
@@ -317,6 +349,7 @@ def startup_metadata(evidence, runner_status):
                 unity_init_marker=unity, unity_device_marker=gfx, game_metal_marker=metal,
                 graphics_failure=graphics_failure, loader_failure=loader_failure,
                 uikit_launch_assertion=launch_assertion, scene_creation_failure=scene_failure,
+                uikit_assertion_categories=sorted(assertion_categories), scene_failure_categories=sorted(scene_categories),
                 matching_crashes=len(crashes), termination_classes=sorted(namespaces & TERMINATION_TYPES),
                 exception_types=sorted(exceptions & CRASH_TYPES), loopback_http_2xx=dict(endpoints))
 
