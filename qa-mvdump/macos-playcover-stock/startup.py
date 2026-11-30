@@ -1,6 +1,7 @@
 """Prepare the pinned original-only PlayCover startup check and emit safe metadata."""
 
 from collections import Counter
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -8,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import selectors
 import shutil
 import subprocess
 import sys
@@ -40,6 +42,10 @@ CASE_STAGES = {"gui-import", "import-failed", "verify-imported-bundle", "verific
                "early-process-exit", "window-fit-blocked", "observed"}
 OS_LOG_STATES = {"NO_EXACT_OBSERVED_PID", "READ_EXACT_PID_ALLOWLISTED_STARTUP_ONLY",
                  "OS_LOG_UNAVAILABLE", "OS_LOG_OUTPUT_EXCEEDS_BOUND", "OS_LOG_READ_FAILED"}
+DISPLAY_READY = {"ready_unchanged", "ready_changed"}
+DISPLAY_CLEANUP = {"cleanup_unchanged", "restore_verified", "restore_unverified"}
+DISPLAY_FAILURE = {"single_primary_geometry_unavailable", "no_suitable_mode", "suitable_mode_unverified"}
+STOCK_WINDOW = (1478, 859)
 FIT_REASONS = {"unexpected_owner", "foreground_lost", "quartz_unavailable",
                "display_count_not_one", "display_coordinates_unmatched", "invalid_work_area",
                "no_onscreen_game_window", "ambiguous_onscreen_game_windows", "window_unstable",
@@ -293,6 +299,67 @@ def startup_metadata(evidence, runner_status):
                 exception_types=sorted(exceptions & CRASH_TYPES), loopback_http_2xx=dict(endpoints))
 
 
+def display_record(line, statuses):
+    row = json.loads(line)
+    need(isinstance(row, dict))
+    status = row.get("status")
+    need(status in statuses and set(row) <= {"status", "mode", "work_area"})
+    result = {"status": status}
+    for field in ("mode", "work_area"):
+        if field in row:
+            pair = row[field]
+            need(isinstance(pair, list) and len(pair) == 2 and
+                 all(type(x) in (int, float) and math.isfinite(x) and 0 < x <= 32768 for x in pair))
+            result[field] = pair
+    if status in DISPLAY_READY:
+        need("mode" in result and "work_area" in result and
+             all(mode >= area >= required
+                 for mode, area, required in zip(result["mode"], result["work_area"], STOCK_WINDOW)))
+    return result
+
+
+@contextmanager
+def display_mode(work, sdk):
+    source = Path(__file__).with_name("StockDisplay.swift")
+    helper = work / "stock-display"
+    with (work / "stock-display.local.log").open("xb") as log:
+        compile_status = subprocess.run(
+            ["xcrun", "--sdk", "macosx", "swiftc", "-sdk", sdk, "-swift-version", "5",
+             "-target", "arm64-apple-macosx15.0", str(source), "-o", str(helper)],
+            stdout=log, stderr=log, timeout=60).returncode
+        if compile_status != 0:
+            emit(step="display_mode", status="helper_compile_failed")
+            need(False)
+        with subprocess.Popen([str(helper)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=log, text=True) as process:
+            try:
+                with selectors.DefaultSelector() as selector:
+                    selector.register(process.stdout, selectors.EVENT_READ)
+                    if not selector.select(timeout=25):
+                        emit(step="display_mode", status="helper_ready_timeout")
+                        need(False)
+                line = process.stdout.readline()
+                if not line:
+                    emit(step="display_mode", status="helper_no_receipt")
+                    need(False)
+                ready = display_record(line, DISPLAY_READY | DISPLAY_FAILURE)
+                emit(step="display_mode", **ready)
+                need(ready["status"] in DISPLAY_READY and process.poll() is None)
+                yield
+            finally:
+                process.stdin.close()
+                try:
+                    process.wait(timeout=9)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+                    emit(step="display_cleanup", status="app_scope_terminated")
+                else:
+                    line = process.stdout.readline()
+                    if line:
+                        emit(step="display_cleanup", **display_record(line, DISPLAY_CLEANUP))
+
+
 def launch(source, server, work):
     need(not (Path.home() / "Library" / "Containers" / BUNDLE).exists())
     original = work / "fixtures" / IPA_NAME
@@ -303,7 +370,7 @@ def launch(source, server, work):
     binary = build_server(server, recipe, work)
     evidence = work / "local-evidence"
     sdk = capture(["xcrun", "--sdk", "macosx", "--show-sdk-path"])
-    with (work / "playcover-local.log").open("xb") as log:
+    with display_mode(work, sdk), (work / "playcover-local.log").open("xb") as log:
         code = subprocess.run([sys.executable, "-B", str(recipe / "run_qa.py"),
                                "--fixtures", str(work / "fixtures"), "--evidence", str(evidence),
                                "--server-source", str(server), "--server-binary", str(binary)],
