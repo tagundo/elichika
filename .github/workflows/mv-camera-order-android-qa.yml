@@ -1,0 +1,288 @@
+name: Display_01 Camera1 Android QA
+
+# One disposable native Android observation using the historical 12022 Redroid setup.
+on:
+  push:
+    branches: [codex/camera-order-android-qa-20261130]
+    paths:
+      - .github/workflows/mv-camera-order-android-qa.yml
+      - qa-mvdump/camera-witness/**
+
+permissions:
+  # Required to read this repository's unpublished draft release assets.
+  # No release is created or changed.
+  contents: write
+  actions: read
+
+concurrency:
+  group: camera-order-android-qa-12022
+  cancel-in-progress: false
+
+jobs:
+  dump:
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/codex/camera-order-android-qa-20261130' && github.event_name == 'push'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 200
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      QA_REGION: GL
+      OMP_THREAD_LIMIT: "1"
+      TOOLKIT_REF: c04501f6ad25184dd63deadd9e976e835756ad2c
+      EXPORT_RELEASE_ID: "449172870"
+      MV_EXPORT_LIVE: "12022"
+      MV_NAVIGATION_SECONDS: "1500"
+      MV_FOV_ORIENTATION: portrait
+      MV_EXPORT_LANDSCAPE: "1"
+      MV_EXPORT_STAGE: Special Stage
+      MV_EXPORT_SEARCH_DIRECTION: "backward"
+      MV_EXPORT_FALLBACK_LIVE: ""
+      MV_RUNTIME_DUMP: "1"
+      MV_RUNTIME_DUMP_INTERVAL: "0.35"
+      MV_RUNTIME_DUMP_SECONDS: "900"
+      MV_RUNTIME_DUMP_DISCOVERY_SECONDS: "90"
+      MV_RUNTIME_DUMP_FRAME_BUDGET_MS: "60/150"
+      MV_RUNTIME_DUMP_FULL_BUDGET_MS: "80/200"
+      MV_RUNTIME_DUMP_ARRAYS: "0"
+      MV_RUNTIME_DUMP_PARTS_PER_INTERVAL: "1"
+      MV_RUNTIME_DUMP_REBINDS: "2"
+      MV_RUNTIME_DUMP_SHOT_INTERVAL: "0"
+      MV_RUNTIME_DUMP_SHOTS: "0"
+      MV_PRESEED_QUALITY: "10"
+      MV_RUNTIME_DUMP_LOG_CAP: "10000"
+      MV_RUNTIME_DUMP_KEYS: qa/mvdump-keys-{live}.json
+      MV_RUNTIME_DUMP_FRAME_CLOCK: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: self
+          persist-credentials: false
+
+      - name: Checkout the r8 native download toolkit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TOOLKIT_REF }}
+          path: toolkit
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.18.1'
+
+      - name: Check the song inputs and their key files (fail fast, before Android)
+        run: |
+          set -euo pipefail
+          for live in "$MV_EXPORT_LIVE" ${MV_EXPORT_FALLBACK_LIVE:+"$MV_EXPORT_FALLBACK_LIVE"}; do
+            [[ "$live" =~ ^[0-9]{5}$ ]] || { echo "live id '$live' is not five digits"; exit 1; }
+            test -f "self/qa-mvdump/keys/mvdump-keys-$live.json" || { echo "no key file for live $live"; exit 1; }
+            python3 -c "import json,sys;k=json.load(open(sys.argv[1]));assert int(k['song'])==int(sys.argv[2]),k['song']" \
+              "self/qa-mvdump/keys/mvdump-keys-$live.json" "$live"
+          done
+          [[ "$MV_EXPORT_SEARCH_DIRECTION" =~ ^(forward|backward)$ ]] || { echo "search_direction is forward or backward"; exit 1; }
+          [[ "$MV_RUNTIME_DUMP_FRAME_CLOCK" =~ ^[01]$ ]] || { echo "frame_clock is 0 or 1"; exit 1; }
+
+      - name: Build the dump agent and run the offline dump tests (fail fast, before Android)
+        run: |
+          set -euo pipefail
+          mkdir -p toolkit/evidence
+          # Every toolkit hash and anchor is checked; the toolkit's own bundle is never written.
+          python3 self/qa-mvdump/build_mvdump_agent.py --qa toolkit/qa --extension self/qa-mvdump/mv_runtime_dump.js \
+            --out toolkit/qa/unity_ui.mvdump.bundle.js --evidence toolkit/evidence \
+            --expect self/qa-mvdump/unity_ui.mvdump.bundle.manifest.json
+          cmp toolkit/qa/unity_ui.mvdump.bundle.js self/qa-mvdump/unity_ui.mvdump.bundle.js
+          node --check toolkit/qa/unity_ui.mvdump.bundle.js
+          export R8_QA_DIR="$PWD/toolkit/qa" MVDUMP_BUNDLE="$PWD/toolkit/qa/unity_ui.mvdump.bundle.js" QA_MV_DIR="$PWD/self/qa-mv"
+          node --test self/qa-mvdump/tests/*.test.cjs
+          python3 -m unittest discover -s self/qa-mvdump/tests -p 'test_*.py' -v
+
+      - name: Compose and verify the pinned Camera1 observer
+        run: |
+          set -euo pipefail
+          test "$(git -C toolkit rev-parse HEAD)" = "$TOOLKIT_REF"
+          python3 self/qa-mvdump/camera-witness/compose-witness.py \
+            --base toolkit/qa/unity_ui.mvdump.bundle.js \
+            --role-plan self/qa-mvdump/camera-witness/display01-role-plan.json \
+            --discovery self/qa-mvdump/camera-witness/display01-discovery.js \
+            --out toolkit/qa/unity_ui.camera-witness.bundle.js
+          printf '%s  %s\n' 71e1ef609448bfd2de115bd305c8e9d0ef6bd54d72a8f2a070f0af1cadbc236a toolkit/qa/unity_ui.camera-witness.bundle.js | sha256sum -c -
+          node --check toolkit/qa/unity_ui.camera-witness.bundle.js
+          python3 self/qa-mvdump/camera-witness/test_camera_witness_host.py
+
+      - name: Read the toolkit's pinned server source
+        id: fixture
+        working-directory: toolkit
+        run: |
+          python3 -c "import json;m=json.load(open('qa/frozen-fixtures.json'))['server'];sha=m['source_commit'];assert sha=='51727bae11df587bb49bb0a0fd69a270018c380b',sha;print('server_ref='+sha)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.12'
+
+      - name: Checkout pinned Go server and recursive assets
+        uses: actions/checkout@v4
+        with:
+          repository: tagundo/elichika
+          ref: ${{ steps.fixture.outputs.server_ref }}
+          path: toolkit/server-source
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Pin and verify the original GL 18.7 client
+        working-directory: toolkit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          python3 - <<'PY'
+          import json,os,urllib.request
+          from pathlib import Path
+          token=os.environ['GITHUB_TOKEN'];release=os.environ['EXPORT_RELEASE_ID']
+          def get(url,accept='application/vnd.github+json'):
+              request=urllib.request.Request(url,headers={'Authorization':'Bearer '+token,'Accept':accept,'X-GitHub-Api-Version':'2022-11-28'})
+              return urllib.request.urlopen(request,timeout=120)
+          assets=json.load(get(f'https://api.github.com/repos/tagundo/elichika/releases/{release}/assets?per_page=100'))
+          candidates=[a for a in assets if a['id']==760565296]
+          assert len(candidates)==1,'The expected 18.7 draft asset is unavailable'
+          asset=candidates[0]
+          sha='69649940ed03730cb312644f407e802824d93f1f1f30a2c3bf3b16511605dc5b'
+          assert asset['name']=='LLAS_GL_FOVMOD_2026.11.18.7.apk' and asset['size']==83654520
+          assert asset.get('digest')=='sha256:'+sha,'The draft asset digest differs'
+          manifest=json.loads(Path('qa/frozen-fixtures.json').read_text())
+          manifest['clients']['GL'].update({'release_id':int(release),'asset_id':asset['id'],'name':asset['name'],'bytes':asset['size'],'sha256':sha})
+          Path('qa/frozen-fixtures.json').write_text(json.dumps(manifest,indent=2)+'\n')
+          print('pinned GL client:',asset['name'],asset['size'],sha)
+          PY
+          python3 qa/download_fixtures.py --manifest qa/frozen-fixtures.json --region "$QA_REGION" \
+            --destination "$RUNNER_TEMP/client-qa-fixtures" --evidence evidence --skip-server-apk
+          python3 ../self/qa-mvdump/camera-witness/verify-ci-fixture.py \
+            --fixtures "$RUNNER_TEMP/client-qa-fixtures" --out evidence/camera1-fixture.json
+          xz -d "$RUNNER_TEMP/client-qa-fixtures/frida-server.xz"
+          test "$(git -C server-source rev-parse HEAD)" = '51727bae11df587bb49bb0a0fd69a270018c380b'
+          git -C server-source rev-parse HEAD > evidence/server-source-commit.txt
+
+      - name: Prepare disposable native ARM64 Android host
+        working-directory: toolkit
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          sudo apt-get update -qq
+          sudo apt-get install -y adb apksigner aapt python3-venv ffmpeg tesseract-ocr tesseract-ocr-eng
+          python3 -m venv "$RUNNER_TEMP/qa-venv"
+          "$RUNNER_TEMP/qa-venv/bin/pip" install --disable-pip-version-check 'Pillow==11.0.0' 'frida==16.6.6'
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          df -h / | tail -1
+          mkdir -p "$RUNNER_TEMP/android-data"
+          docker pull --platform linux/arm64 redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
+          docker run --detach --privileged --name original-client-qa \
+            --publish 127.0.0.1:5555:5555 --volume "$RUNNER_TEMP/android-data:/data" \
+            redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa \
+            androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest \
+            androidboot.redroid_width=1280 androidboot.redroid_height=720 \
+            androidboot.redroid_fps=15 ro.secure=0
+          ready=0
+          for attempt in $(seq 1 120); do
+            adb connect 127.0.0.1:5555 >/dev/null || true
+            if [ "$(adb -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then ready=1; break; fi
+            sleep 2
+          done
+          test "$ready" = 1
+          test "$(adb -s 127.0.0.1:5555 shell getprop ro.product.cpu.abi | tr -d '\r')" = arm64-v8a
+          adb -s 127.0.0.1:5555 shell 'echo disposable-private-client-qa > /data/local/tmp/CODEX_DISPOSABLE_CLIENT_QA'
+          printf '%s\n' '_ --use-gl=angle --use-angle=vulkan' > "$RUNNER_TEMP/webview-command-line"
+          adb -s 127.0.0.1:5555 push "$RUNNER_TEMP/webview-command-line" /data/local/tmp/webview-command-line
+          adb -s 127.0.0.1:5555 shell chmod 644 /data/local/tmp/webview-command-line
+          adb -s 127.0.0.1:5555 shell settings --user 0 put secure immersive_mode_confirmations confirmed
+          adb -s 127.0.0.1:5555 shell 'cmd media.codec list 2>/dev/null | grep -iE "avc|aac" | head -10' || true
+
+      - name: Prepare official language OCR models
+        working-directory: toolkit
+        run: |
+          python3 qa/prepare_ocr_languages.py --destination "$RUNNER_TEMP/native-ocr-languages" --evidence evidence
+          echo "TESSDATA_PREFIX=$RUNNER_TEMP/native-ocr-languages" >> "$GITHUB_ENV"
+
+      - name: Record client identity
+        working-directory: toolkit
+        run: |
+          set -euo pipefail
+          apksigner verify --print-certs "$RUNNER_TEMP/client-qa-fixtures/client.apk" | tee evidence/client-signature.txt | grep -i "SHA-256" || true
+          aapt dump badging "$RUNNER_TEMP/client-qa-fixtures/client.apk" | grep -E "^package:|launchable-activity|native-code" | tee evidence/client-badging.txt
+          grep -q "name='com.klab.lovelive.allstars.global'" evidence/client-badging.txt
+
+      - name: Build pinned Go server fixture and create one synthetic account
+        working-directory: toolkit
+        run: |
+          set -euo pipefail
+          python3 qa/build_host_go_fixture.py \
+            --source-root "$GITHUB_WORKSPACE/toolkit/server-source" \
+            --source-sha "${{ steps.fixture.outputs.server_ref }}" \
+            --output "$RUNNER_TEMP/host-go-fixture"
+
+      - name: Install the MV runtime dump stage (exact-anchor hooks on CI-time copies)
+        run: |
+          set -euo pipefail
+          # Unchanged copy of the navigation module; the hook is applied to this copy only.
+          cp self/qa-mv/mv_export_focus.py toolkit/qa/
+          cp self/qa-mvdump/mvdump_sampler.py self/qa-mvdump/rtdump_codec.py self/qa-mvdump/mvdump_prefs.py self/qa-mvdump/keys/mvdump-keys-*.json toolkit/qa/
+          # Exactly the four mv-game-export.yml edits plus RUNTIME_DUMPED; every anchor must occur once.
+          python3 self/qa-mvdump/apply_hooks.py --qa toolkit/qa --evidence toolkit/evidence
+          python3 self/qa-mvdump/camera-witness/install-ci-observer.py --qa toolkit/qa
+          "$RUNNER_TEMP/qa-venv/bin/python" -m py_compile toolkit/qa/camera_witness_host.py
+          "$RUNNER_TEMP/qa-venv/bin/python" -m py_compile toolkit/qa/mv_export_focus.py toolkit/qa/native_ocr_control.py \
+            toolkit/qa/mvdump_sampler.py toolkit/qa/rtdump_codec.py toolkit/qa/mvdump_prefs.py
+          grep -n "mvdump_prefs.preseed" toolkit/qa/native_ocr_control.py
+          grep -n "mvdump_sampler.run_dump" toolkit/qa/mv_export_focus.py
+          sha256sum toolkit/qa/unity_ui.bundle.js toolkit/qa/unity_ui.mvdump.bundle.js toolkit/qa/mv_export_focus.py
+
+      - name: Capture three original Camera1 submission windows
+        id: camera_run
+        working-directory: toolkit
+        run: |
+          set -euo pipefail
+          qa_exit=0
+          timeout --signal=TERM --kill-after=30s 9000s "$RUNNER_TEMP/qa-venv/bin/python" -u qa/native_ocr_control.py \
+            --fixtures qa/frozen-fixtures.json \
+            --host-server-root "$GITHUB_WORKSPACE/toolkit/server-source" \
+            --host-server-receipt "$RUNNER_TEMP/host-go-fixture/host-go-fixture.json" \
+            --client-apk "$RUNNER_TEMP/client-qa-fixtures/client.apk" \
+            --server-source server-source --evidence evidence \
+            --mv-focus --unity-agent qa/unity_ui.camera-witness.bundle.js \
+            --frida-server "$RUNNER_TEMP/client-qa-fixtures/frida-server" --max-seconds 2400 \
+            --one-native-download-retry > "$RUNNER_TEMP/camera-order-qa.local.log" 2>&1 || qa_exit=$?
+          echo "exit_code=$qa_exit" >> "$GITHUB_OUTPUT"
+          echo "Original client observer returned $qa_exit"
+          exit "$qa_exit"
+
+      - name: Stage the allowlisted Camera1 diagnostics
+        if: always()
+        env:
+          CLIENT_EXIT: ${{ steps.camera_run.outputs.exit_code }}
+        run: |
+          set -euo pipefail
+          mkdir -p camera1-diagnostics
+          python3 self/qa-mvdump/camera-witness/stage-ci-evidence.py \
+            --evidence toolkit/evidence --out camera1-diagnostics \
+            --credential "$RUNNER_TEMP/host-go-fixture/synthetic-account.private.json"
+
+      - name: Upload the Camera1 diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: camera1-order-display01-12022
+          path: |
+            camera1-diagnostics/capture-status.json
+            camera1-diagnostics/camera1-fixture.json
+            camera1-diagnostics/camera1-order-1202203.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Require all three original Camera1 witnesses
+        if: always()
+        run: |
+          python3 -c "import json; s=json.load(open('camera1-diagnostics/capture-status.json')); print(s['status']); raise SystemExit(0 if s['status']=='captured' else 1)"
+
+      - name: Stop disposable Android
+        if: always()
+        run: docker rm -f original-client-qa || true

@@ -1,0 +1,666 @@
+{
+  "chartId": 1202203,
+  "trackPath": "StageEffect/Expert/Display/display_01",
+  "platforms": {
+    "android": {
+      "timelineSHA256": "a3789f1baf01900d133e2c475d9ed8d7f6a742e7d902a8baa1e2477b87c77cde",
+      "stageModel": {
+        "sha256": "4023fe61804b3d174f5616fedac1b3c7eddf50088c5539a2efbc188e0150116c"
+      },
+      "stageEffect": {
+        "sha256": "c28ca98025f4641e5e2ac3d37c7433c9967b015f2d4e547914597003e748a30f"
+      },
+      "cueAnchors": [
+        {
+          "clipOrdinal": 1,
+          "eventId": "cab-832ba98f7620f1d059a5120fe7d56112:9108153699711849599:1",
+          "clipAsset": "cab-832ba98f7620f1d059a5120fe7d56112:-1648314690345560512",
+          "anchorKey": "clip:cab-832ba98f7620f1d059a5120fe7d56112:-1648314690345560512",
+          "prefabPathId": "6039861063982562360",
+          "startSeconds": 86.9,
+          "durationSeconds": 9.816666666666663,
+          "offsetXYZ": [
+            0.0,
+            4.5,
+            -12.0
+          ],
+          "clipIn": 0.0,
+          "weight": 1.0,
+          "serializedSeed": 9644,
+          "overwriteRandomSeed": false,
+          "primaryCapture": {
+            "tick": 2855,
+            "fps": 30,
+            "timeSeconds": 95.16666666666667,
+            "actorBranch": "idol_1",
+            "ticks": [
+              2854,
+              2855,
+              2856
+            ]
+          }
+        },
+        {
+          "clipOrdinal": 3,
+          "eventId": "cab-832ba98f7620f1d059a5120fe7d56112:9108153699711849599:3",
+          "clipAsset": "cab-832ba98f7620f1d059a5120fe7d56112:-3637073241799401729",
+          "anchorKey": "clip:cab-832ba98f7620f1d059a5120fe7d56112:-3637073241799401729",
+          "prefabPathId": "6039861063982562360",
+          "startSeconds": 104.9,
+          "durationSeconds": 8.5,
+          "offsetXYZ": [
+            0.0,
+            4.5,
+            -12.0
+          ],
+          "clipIn": 0.0,
+          "weight": 1.0,
+          "serializedSeed": 9644,
+          "overwriteRandomSeed": false,
+          "primaryCapture": {
+            "tick": 6551,
+            "fps": 60,
+            "timeSeconds": 109.18333333333334,
+            "actorBranch": "idol_3",
+            "ticks": [
+              6550,
+              6551,
+              6552
+            ]
+          }
+        },
+        {
+          "clipOrdinal": 4,
+          "eventId": "cab-832ba98f7620f1d059a5120fe7d56112:9108153699711849599:4",
+          "clipAsset": "cab-832ba98f7620f1d059a5120fe7d56112:-2431865829064811862",
+          "anchorKey": "clip:cab-832ba98f7620f1d059a5120fe7d56112:-2431865829064811862",
+          "prefabPathId": "6039861063982562360",
+          "startSeconds": 113.4,
+          "durationSeconds": 5.333333333333329,
+          "offsetXYZ": [
+            0.0,
+            4.5,
+            -12.0
+          ],
+          "clipIn": 0.0,
+          "weight": 1.0,
+          "serializedSeed": 9644,
+          "overwriteRandomSeed": false,
+          "primaryCapture": {
+            "tick": 7061,
+            "fps": 60,
+            "timeSeconds": 117.68333333333334,
+            "actorBranch": "idol_3",
+            "ticks": [
+              7060,
+              7061,
+              7062
+            ]
+          }
+        }
+      ],
+      "sourceRoles": [
+        {
+          "key": "idol_1",
+          "role": "carrier",
+          "actorBranch": "idol_1",
+          "actorOrdinal": 1,
+          "ownerPath": "/fx_dis_par_so2022_03/root/idol_1",
+          "siblingPath": [
+            0,
+            0
+          ],
+          "component": "ParticleSystemRenderer",
+          "ownerGameObjectPathId": "-3366734902694321271",
+          "ownerGameObjectRecordSHA256": "5c0e0b36c78fb23ea04e016cc51eba77f5b8c592483be8be387cbae943b4e021",
+          "rendererPathId": "-4957811002427373476",
+          "rendererRecordSHA256": "4f63befb2953bfa752332f7047ffd9d729913f70ecd9b331f7e23288993df34f",
+          "particleSystemPathId": "-4314930712864229533",
+          "particleSystemRecordSHA256": "2d325db745f38a9ed97a55d34590a024d1699bd6ca8e0a2bbed0b3ec7dd7b0de",
+          "meshPathId": null,
+          "meshSource": "Unity Mode0 billboard, no authored Mesh PPtr.",
+          "meshSlotPathIds": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "materialPathId": "2103002652967666778",
+          "materialSlotPathIds": [
+            "2103002652967666778",
+            "2103002652967666778"
+          ],
+          "materialRecordSHA256": "b92b1e91194062357e73de64138ce56fc70a72e5474f778f1095f6702a434051",
+          "materialName": "mat_dis_par_so2022_alb_01",
+          "shader": {
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "externalFileSlot": 1,
+            "pathId": "7151384334892346267"
+          },
+          "sourceBundle": "timelineSHA256",
+          "sourceSHA256": "a3789f1baf01900d133e2c475d9ed8d7f6a742e7d902a8baa1e2477b87c77cde",
+          "cab": "832ba98f7620f1d059a5120fe7d56112",
+          "expectedRendererCount": 1,
+          "layer": 26,
+          "queue": 2900,
+          "renderMode": 0,
+          "renderAlignment": 2
+        },
+        {
+          "key": "idol_1/circle_1",
+          "role": "circle",
+          "actorBranch": "idol_1",
+          "actorOrdinal": 1,
+          "ownerPath": "/fx_dis_par_so2022_03/root/idol_1/circle_1",
+          "siblingPath": [
+            0,
+            0,
+            0
+          ],
+          "component": "ParticleSystemRenderer",
+          "ownerGameObjectPathId": "8241998769437676913",
+          "ownerGameObjectRecordSHA256": "5b361a2713ae1d39031f23752283b78c7f5d5b23397b5aad7950951f20677317",
+          "rendererPathId": "8982964078319602550",
+          "rendererRecordSHA256": "055aadc21ce338062b20bcc257ce4830e7e9a2220182957d278ee27818a4b59e",
+          "particleSystemPathId": "8316281348170023059",
+          "particleSystemRecordSHA256": "42823d5a53b2cba81dd1c162965d3124bbd7970aeed8a8119ce730ba6d501c2d",
+          "meshPathId": null,
+          "meshSource": "Unity Mode0 billboard, no authored Mesh PPtr.",
+          "meshSlotPathIds": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "materialPathId": "-2557316855829776981",
+          "materialSlotPathIds": [
+            "-2557316855829776981",
+            "-2557316855829776981"
+          ],
+          "materialRecordSHA256": "67b66aea90bb441d72694fcc1a919605ffe61da880817da1dd577be592765acc",
+          "materialName": "mat_dis_par_so2022_alb_02",
+          "shader": {
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "externalFileSlot": 1,
+            "pathId": "7151384334892346267"
+          },
+          "sourceBundle": "timelineSHA256",
+          "sourceSHA256": "a3789f1baf01900d133e2c475d9ed8d7f6a742e7d902a8baa1e2477b87c77cde",
+          "cab": "832ba98f7620f1d059a5120fe7d56112",
+          "expectedRendererCount": 1,
+          "layer": 26,
+          "queue": 2900,
+          "renderMode": 0,
+          "renderAlignment": 1
+        },
+        {
+          "key": "idol_1/kira1",
+          "role": "spark",
+          "actorBranch": "idol_1",
+          "actorOrdinal": 1,
+          "ownerPath": "/fx_dis_par_so2022_03/root/idol_1/kira1",
+          "siblingPath": [
+            0,
+            0,
+            1
+          ],
+          "component": "ParticleSystemRenderer",
+          "ownerGameObjectPathId": "-1224118146176610545",
+          "ownerGameObjectRecordSHA256": "8aa323bf185a624b752f002ce08b7b8f417a4da1cc3d8553949e40c805e53169",
+          "rendererPathId": "-7913170550914475868",
+          "rendererRecordSHA256": "8a78b67683f6ba6489945fc9badbdca3554b2ec5b2a588be1be736dc0a7db4cf",
+          "particleSystemPathId": "-7649012948222496148",
+          "particleSystemRecordSHA256": "67dfa164422f1162c89234ea8326c50d364fb704e9c85a1ce78566cac269a1dc",
+          "meshPathId": null,
+          "meshSource": "Unity Mode0 billboard, no authored Mesh PPtr.",
+          "meshSlotPathIds": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "materialPathId": "-7635928620779669721",
+          "materialSlotPathIds": [
+            "-7635928620779669721",
+            "-7635928620779669721"
+          ],
+          "materialRecordSHA256": "e41a4df499d7f72daf0cbfa18922f53faa05dabd790f8ef297576dc2456fe8b0",
+          "materialName": "mat_dis_par_so2022_alb_03",
+          "shader": {
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "externalFileSlot": 1,
+            "pathId": "7151384334892346267"
+          },
+          "sourceBundle": "timelineSHA256",
+          "sourceSHA256": "a3789f1baf01900d133e2c475d9ed8d7f6a742e7d902a8baa1e2477b87c77cde",
+          "cab": "832ba98f7620f1d059a5120fe7d56112",
+          "expectedRendererCount": 1,
+          "layer": 26,
+          "queue": 2900,
+          "renderMode": 0,
+          "renderAlignment": 2
+        },
+        {
+          "key": "idol_2",
+          "role": "carrier",
+          "actorBranch": "idol_2",
+          "actorOrdinal": 2,
+          "ownerPath": "/fx_dis_par_so2022_03/root/idol_2",
+          "siblingPath": [
+            0,
+            1
+          ],
+          "component": "ParticleSystemRenderer",
+          "ownerGameObjectPathId": "4276163378718620976",
+          "ownerGameObjectRecordSHA256": "d853bc473bafa0bfddca5412ab24960710d6bacc0014316f4a53e65ea8ed8d97",
+          "rendererPathId": "8906063195937366989",
+          "rendererRecordSHA256": "0780781e432e08c36641f1ad88db6a2c309c2fd637d77be95c750c9c5d338b73",
+          "particleSystemPathId": "-2909068000059353922",
+          "particleSystemRecordSHA256": "a6b0d1790b7c3e105417b625eeffc346dfc68f39b5de9121e4af0bc2808d411f",
+          "meshPathId": null,
+          "meshSource": "Unity Mode0 billboard, no authored Mesh PPtr.",
+          "meshSlotPathIds": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "materialPathId": "2103002652967666778",
+          "materialSlotPathIds": [
+            "2103002652967666778",
+            "2103002652967666778"
+          ],
+          "materialRecordSHA256": "b92b1e91194062357e73de64138ce56fc70a72e5474f778f1095f6702a434051",
+          "materialName": "mat_dis_par_so2022_alb_01",
+          "shader": {
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "externalFileSlot": 1,
+            "pathId": "7151384334892346267"
+          },
+          "sourceBundle": "timelineSHA256",
+          "sourceSHA256": "a3789f1baf01900d133e2c475d9ed8d7f6a742e7d902a8baa1e2477b87c77cde",
+          "cab": "832ba98f7620f1d059a5120fe7d56112",
+          "expectedRendererCount": 1,
+          "layer": 26,
+          "queue": 2900,
+          "renderMode": 0,
+          "renderAlignment": 1
+        },
+        {
+          "key": "idol_2/circle_2",
+          "role": "circle",
+          "actorBranch": "idol_2",
+          "actorOrdinal": 2,
+          "ownerPath": "/fx_dis_par_so2022_03/root/idol_2/circle_2",
+          "siblingPath": [
+            0,
+            1,
+            0
+          ],
+          "component": "ParticleSystemRenderer",
+          "ownerGameObjectPathId": "-680244808592201561",
+          "ownerGameObjectRecordSHA256": "675a0944708c46b40e7d0ae656d6d7b16c2e1ead8ef10f18403a1009cac8a42b",
+          "rendererPathId": "-4766662349381545430",
+          "rendererRecordSHA256": "d36315f36092b7e97ca442e3dc3590dbd7d6b1e06c2a3efc58301984103f4bef",
+          "particleSystemPathId": "-4443617408452911497",
+          "particleSystemRecordSHA256": "2935ebfb1b3a2bb82924652cd19e6645faa6635d8a2caad229647a7e71f2f024",
+          "meshPathId": null,
+          "meshSource": "Unity Mode0 billboard, no authored Mesh PPtr.",
+          "meshSlotPathIds": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "materialPathId": "-2557316855829776981",
+          "materialSlotPathIds": [
+            "-2557316855829776981",
+            "-2557316855829776981"
+          ],
+          "materialRecordSHA256": "67b66aea90bb441d72694fcc1a919605ffe61da880817da1dd577be592765acc",
+          "materialName": "mat_dis_par_so2022_alb_02",
+          "shader": {
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "externalFileSlot": 1,
+            "pathId": "7151384334892346267"
+          },
+          "sourceBundle": "timelineSHA256",
+          "sourceSHA256": "a3789f1baf01900d133e2c475d9ed8d7f6a742e7d902a8baa1e2477b87c77cde",
+          "cab": "832ba98f7620f1d059a5120fe7d56112",
+          "expectedRendererCount": 1,
+          "layer": 26,
+          "queue": 2900,
+          "renderMode": 0,
+          "renderAlignment": 1
+        },
+        {
+          "key": "idol_2/kira2",
+          "role": "spark",
+          "actorBranch": "idol_2",
+          "actorOrdinal": 2,
+          "ownerPath": "/fx_dis_par_so2022_03/root/idol_2/kira2",
+          "siblingPath": [
+            0,
+            1,
+            1
+          ],
+          "component": "ParticleSystemRenderer",
+          "ownerGameObjectPathId": "9009449039646820919",
+          "ownerGameObjectRecordSHA256": "f1524447cb7c0895affa5e86c528598a8d8d3af496dc7ff2b0464cf1d5318019",
+          "rendererPathId": "-7431987868091078873",
+          "rendererRecordSHA256": "59e2f1a917e5223cd7005ea8708b851508fca6bee1dfb5641268c51872cd714f",
+          "particleSystemPathId": "1245512253870208217",
+          "particleSystemRecordSHA256": "e14d6280ab5fbe227bcb479c9d2fe42dfe37bdb104369b85c40612e3b4a5da4f",
+          "meshPathId": null,
+          "meshSource": "Unity Mode0 billboard, no authored Mesh PPtr.",
+          "meshSlotPathIds": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "materialPathId": "-7635928620779669721",
+          "materialSlotPathIds": [
+            "-7635928620779669721",
+            "-7635928620779669721"
+          ],
+          "materialRecordSHA256": "e41a4df499d7f72daf0cbfa18922f53faa05dabd790f8ef297576dc2456fe8b0",
+          "materialName": "mat_dis_par_so2022_alb_03",
+          "shader": {
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "externalFileSlot": 1,
+            "pathId": "7151384334892346267"
+          },
+          "sourceBundle": "timelineSHA256",
+          "sourceSHA256": "a3789f1baf01900d133e2c475d9ed8d7f6a742e7d902a8baa1e2477b87c77cde",
+          "cab": "832ba98f7620f1d059a5120fe7d56112",
+          "expectedRendererCount": 1,
+          "layer": 26,
+          "queue": 2900,
+          "renderMode": 0,
+          "renderAlignment": 2
+        },
+        {
+          "key": "idol_3",
+          "role": "carrier",
+          "actorBranch": "idol_3",
+          "actorOrdinal": 3,
+          "ownerPath": "/fx_dis_par_so2022_03/root/idol_3",
+          "siblingPath": [
+            0,
+            2
+          ],
+          "component": "ParticleSystemRenderer",
+          "ownerGameObjectPathId": "-4407140305885682527",
+          "ownerGameObjectRecordSHA256": "15390365a383d610c6c22b43d429561194163ebe6af4b69a39dc61a1c860b009",
+          "rendererPathId": "8646565878270754320",
+          "rendererRecordSHA256": "a4cae7e2d1dc11bcd7f05a79868987a7b6e10bf34d29b4937ddc8e3f30304574",
+          "particleSystemPathId": "1770745278972389560",
+          "particleSystemRecordSHA256": "35bdd4828b889fc7d168c66db54003b38af9b183f03e6ac0802c4cd8742b2cf9",
+          "meshPathId": null,
+          "meshSource": "Unity Mode0 billboard, no authored Mesh PPtr.",
+          "meshSlotPathIds": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "materialPathId": "2103002652967666778",
+          "materialSlotPathIds": [
+            "2103002652967666778",
+            "2103002652967666778"
+          ],
+          "materialRecordSHA256": "b92b1e91194062357e73de64138ce56fc70a72e5474f778f1095f6702a434051",
+          "materialName": "mat_dis_par_so2022_alb_01",
+          "shader": {
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "externalFileSlot": 1,
+            "pathId": "7151384334892346267"
+          },
+          "sourceBundle": "timelineSHA256",
+          "sourceSHA256": "a3789f1baf01900d133e2c475d9ed8d7f6a742e7d902a8baa1e2477b87c77cde",
+          "cab": "832ba98f7620f1d059a5120fe7d56112",
+          "expectedRendererCount": 1,
+          "layer": 26,
+          "queue": 2900,
+          "renderMode": 0,
+          "renderAlignment": 1
+        },
+        {
+          "key": "idol_3/circle_3",
+          "role": "circle",
+          "actorBranch": "idol_3",
+          "actorOrdinal": 3,
+          "ownerPath": "/fx_dis_par_so2022_03/root/idol_3/circle_3",
+          "siblingPath": [
+            0,
+            2,
+            0
+          ],
+          "component": "ParticleSystemRenderer",
+          "ownerGameObjectPathId": "-6792339842023508622",
+          "ownerGameObjectRecordSHA256": "28bdbbe71a59bd2012207a01e7d64d6974069239747fb078061089345d95065c",
+          "rendererPathId": "3918005489341763689",
+          "rendererRecordSHA256": "ed2737f45bb38dab5fd7fc2b6499fb38c82585782ef225a7237bf50afb83654c",
+          "particleSystemPathId": "8527930847792041465",
+          "particleSystemRecordSHA256": "02488c8c95403ffdfee9aa30cd7a7ebb032dd1081e2da051974c77afc971080c",
+          "meshPathId": null,
+          "meshSource": "Unity Mode0 billboard, no authored Mesh PPtr.",
+          "meshSlotPathIds": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "materialPathId": "-2557316855829776981",
+          "materialSlotPathIds": [
+            "-2557316855829776981",
+            "-2557316855829776981"
+          ],
+          "materialRecordSHA256": "67b66aea90bb441d72694fcc1a919605ffe61da880817da1dd577be592765acc",
+          "materialName": "mat_dis_par_so2022_alb_02",
+          "shader": {
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "externalFileSlot": 1,
+            "pathId": "7151384334892346267"
+          },
+          "sourceBundle": "timelineSHA256",
+          "sourceSHA256": "a3789f1baf01900d133e2c475d9ed8d7f6a742e7d902a8baa1e2477b87c77cde",
+          "cab": "832ba98f7620f1d059a5120fe7d56112",
+          "expectedRendererCount": 1,
+          "layer": 26,
+          "queue": 2900,
+          "renderMode": 0,
+          "renderAlignment": 1
+        },
+        {
+          "key": "idol_3/kira3",
+          "role": "spark",
+          "actorBranch": "idol_3",
+          "actorOrdinal": 3,
+          "ownerPath": "/fx_dis_par_so2022_03/root/idol_3/kira3",
+          "siblingPath": [
+            0,
+            2,
+            1
+          ],
+          "component": "ParticleSystemRenderer",
+          "ownerGameObjectPathId": "718167518795147251",
+          "ownerGameObjectRecordSHA256": "269ae8db12b218a9f76abda4cce13f372dd1f3bd98bcce7e0ce8de117237fef6",
+          "rendererPathId": "949988479692945491",
+          "rendererRecordSHA256": "fab982b1b5f37a69a943f9e5fc48705bd2e7d44ef482997c5a9671d9272c3450",
+          "particleSystemPathId": "3107193071211017364",
+          "particleSystemRecordSHA256": "f345c5df5b76ed33549ac7ae8f24f7454f5a4fbaf57b88411c73b8a97d2d5d35",
+          "meshPathId": null,
+          "meshSource": "Unity Mode0 billboard, no authored Mesh PPtr.",
+          "meshSlotPathIds": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "materialPathId": "-7635928620779669721",
+          "materialSlotPathIds": [
+            "-7635928620779669721",
+            "-7635928620779669721"
+          ],
+          "materialRecordSHA256": "e41a4df499d7f72daf0cbfa18922f53faa05dabd790f8ef297576dc2456fe8b0",
+          "materialName": "mat_dis_par_so2022_alb_03",
+          "shader": {
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "externalFileSlot": 1,
+            "pathId": "7151384334892346267"
+          },
+          "sourceBundle": "timelineSHA256",
+          "sourceSHA256": "a3789f1baf01900d133e2c475d9ed8d7f6a742e7d902a8baa1e2477b87c77cde",
+          "cab": "832ba98f7620f1d059a5120fe7d56112",
+          "expectedRendererCount": 1,
+          "layer": 26,
+          "queue": 2900,
+          "renderMode": 0,
+          "renderAlignment": 2
+        },
+        {
+          "key": "idol_4",
+          "role": "carrier",
+          "actorBranch": "idol_4",
+          "actorOrdinal": 4,
+          "ownerPath": "/fx_dis_par_so2022_03/root/idol_4",
+          "siblingPath": [
+            0,
+            3
+          ],
+          "component": "ParticleSystemRenderer",
+          "ownerGameObjectPathId": "-3468241632230057278",
+          "ownerGameObjectRecordSHA256": "85e3d7030e9058fb141b246138afbd5255983ba7cbb8b1d15b34c349ef350e9f",
+          "rendererPathId": "-7989972367494055832",
+          "rendererRecordSHA256": "efbee958fda0289427a1f3f56767c101095b75c15710e4d5a5c7d1ffeea1df0d",
+          "particleSystemPathId": "-6296225191591125725",
+          "particleSystemRecordSHA256": "d121c25596ca3f44e3346a681259f0a15fc42854ddca3bfc49d4f9b7dc1f56f7",
+          "meshPathId": null,
+          "meshSource": "Unity Mode0 billboard, no authored Mesh PPtr.",
+          "meshSlotPathIds": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "materialPathId": "2103002652967666778",
+          "materialSlotPathIds": [
+            "2103002652967666778",
+            "2103002652967666778"
+          ],
+          "materialRecordSHA256": "b92b1e91194062357e73de64138ce56fc70a72e5474f778f1095f6702a434051",
+          "materialName": "mat_dis_par_so2022_alb_01",
+          "shader": {
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "externalFileSlot": 1,
+            "pathId": "7151384334892346267"
+          },
+          "sourceBundle": "timelineSHA256",
+          "sourceSHA256": "a3789f1baf01900d133e2c475d9ed8d7f6a742e7d902a8baa1e2477b87c77cde",
+          "cab": "832ba98f7620f1d059a5120fe7d56112",
+          "expectedRendererCount": 1,
+          "layer": 26,
+          "queue": 2900,
+          "renderMode": 0,
+          "renderAlignment": 1
+        },
+        {
+          "key": "idol_4/circle_4",
+          "role": "circle",
+          "actorBranch": "idol_4",
+          "actorOrdinal": 4,
+          "ownerPath": "/fx_dis_par_so2022_03/root/idol_4/circle_4",
+          "siblingPath": [
+            0,
+            3,
+            0
+          ],
+          "component": "ParticleSystemRenderer",
+          "ownerGameObjectPathId": "-5896371496271177705",
+          "ownerGameObjectRecordSHA256": "98649b110528d46a6f67a9747ad7e33ac91dceaab19462869ed815ace11ebfce",
+          "rendererPathId": "-7169663024673507885",
+          "rendererRecordSHA256": "3cbfa86ff171b9180bc7167157fdd66a824b1422ef38099724df466e00a46c8c",
+          "particleSystemPathId": "-3260148836409874418",
+          "particleSystemRecordSHA256": "0e573c9a6cd769234111f213bd5e5f57279d1929a0896e07673235007959a9bd",
+          "meshPathId": null,
+          "meshSource": "Unity Mode0 billboard, no authored Mesh PPtr.",
+          "meshSlotPathIds": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "materialPathId": "-2557316855829776981",
+          "materialSlotPathIds": [
+            "-2557316855829776981",
+            "-2557316855829776981"
+          ],
+          "materialRecordSHA256": "67b66aea90bb441d72694fcc1a919605ffe61da880817da1dd577be592765acc",
+          "materialName": "mat_dis_par_so2022_alb_02",
+          "shader": {
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "externalFileSlot": 1,
+            "pathId": "7151384334892346267"
+          },
+          "sourceBundle": "timelineSHA256",
+          "sourceSHA256": "a3789f1baf01900d133e2c475d9ed8d7f6a742e7d902a8baa1e2477b87c77cde",
+          "cab": "832ba98f7620f1d059a5120fe7d56112",
+          "expectedRendererCount": 1,
+          "layer": 26,
+          "queue": 2900,
+          "renderMode": 0,
+          "renderAlignment": 1
+        },
+        {
+          "key": "idol_4/kira4",
+          "role": "spark",
+          "actorBranch": "idol_4",
+          "actorOrdinal": 4,
+          "ownerPath": "/fx_dis_par_so2022_03/root/idol_4/kira4",
+          "siblingPath": [
+            0,
+            3,
+            1
+          ],
+          "component": "ParticleSystemRenderer",
+          "ownerGameObjectPathId": "-2156604008422442247",
+          "ownerGameObjectRecordSHA256": "d9b52bb123151d1e481c8a2e163eefe9cf2c32c5f9bf1635cd612bc9bd2f2301",
+          "rendererPathId": "4094264096813499719",
+          "rendererRecordSHA256": "a40fc8a9eda65c2e0e0ebe06b72e68c1dc0ec067e41a05fdd1249c0cb382ea80",
+          "particleSystemPathId": "-7631700471485468381",
+          "particleSystemRecordSHA256": "2c2140c615a2d382f03924ca7fc4051c86fd291707cf54d9556136ff59cefdc0",
+          "meshPathId": null,
+          "meshSource": "Unity Mode0 billboard, no authored Mesh PPtr.",
+          "meshSlotPathIds": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "materialPathId": "-7635928620779669721",
+          "materialSlotPathIds": [
+            "-7635928620779669721",
+            "-7635928620779669721"
+          ],
+          "materialRecordSHA256": "e41a4df499d7f72daf0cbfa18922f53faa05dabd790f8ef297576dc2456fe8b0",
+          "materialName": "mat_dis_par_so2022_alb_03",
+          "shader": {
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "externalFileSlot": 1,
+            "pathId": "7151384334892346267"
+          },
+          "sourceBundle": "timelineSHA256",
+          "sourceSHA256": "a3789f1baf01900d133e2c475d9ed8d7f6a742e7d902a8baa1e2477b87c77cde",
+          "cab": "832ba98f7620f1d059a5120fe7d56112",
+          "expectedRendererCount": 1,
+          "layer": 26,
+          "queue": 2900,
+          "renderMode": 0,
+          "renderAlignment": 2
+        }
+      ]
+    }
+  }
+}

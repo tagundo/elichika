@@ -1,0 +1,160 @@
+/* Offline host adapter for held native observations and the existing replay format. */
+"use strict";
+const raw = require("./camera-order-raw.js");
+const sortCollector = require("./android-camera-order-frida.js");
+const activeClock = require("./read-active-camera-clock.js");
+const pins = require("./matrix-window-pins.json");
+const SITE=Object.freeze({prepared:0x25ebd4n,submit:0x24d178n,projection:0x25ea10n,projectionReturn:0x25f068n});
+
+function need(ok, reason) { if (!ok) throw new Error(reason); }
+function uint(io, address, size = 4) {
+  const bytes=raw.boundedCopy(io,address,size);
+  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  if (size===8) return raw.address(view.getBigUint64(0,true));
+  return size===4 ? view.getUint32(0,true) : bytes[0];
+}
+function sourceFloats(io, address, length) {
+  const bytes=raw.boundedCopy(io,address,length*4);
+  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  const values=Array.from({length},(_,index)=>view.getFloat32(index*4,true));
+  need(values.every(Number.isFinite),"non-finite native Camera1 field");
+  return {values,rawLE:raw.hex(bytes)};
+}
+function captureSortView(io,data) {
+  const sortMode=uint(io,data+0x7b4n);
+  need([1,2,3].includes(sortMode),"unrecognized native sort mode");
+  return {sortMode, worldToCamera:sourceFloats(io,data+0x748n,16),
+    eye:sourceFloats(io,data+0x798n,3),
+    sortAxis:sortMode===3 ? sourceFloats(io,data+0x7a4n,3) : null};
+}
+function sameSortView(one,two) {
+  return one.sortMode===two.sortMode && one.worldToCamera.rawLE===two.worldToCamera.rawLE &&
+    one.eye.rawLE===two.eye.rawLE && one.sortAxis?.rawLE===two.sortAxis?.rawLE;
+}
+
+function prepare(io,image,owner,options) {
+  const base=raw.address(image.base), camera=raw.address(owner.camera), clockAtSubmit=activeClock.prepare(io,image,owner);
+  need(image.unitySha256===pins.unitySha256 && options.loadEpoch===owner.loadEpoch &&
+    options.cameraInstanceId===owner.cameraInstanceId,"collector and active Camera1 ownership disagree");
+  for (const row of Object.values(pins.windows)) {
+    need(raw.hex(raw.boundedCopy(io,base+BigInt(row.offset),row.bytes.length/2))===row.bytes,
+      "original Android matrix window changed");
+  }
+  sortCollector.authenticate(io,base,image.arch,image.pointerSize,image.unitySha256);
+  const session=sortCollector.createSession(io,{...options,moduleBase:base,cameraPointer:camera});
+  const slots=new Map(options.renderTags.map(tag=>[tag,{tag}]));
+  const jobs=new Map();
+  let closed=false;
+  const logical=()=>uint(io,uint(io,base+0xebd280n,8)+0xc8n);
+  function fail(slot,error) { slot.failure=String(error?.message ?? error).slice(0,160); }
+  function rightSite(event,site) {
+    return !closed && event?.loadEpoch===owner.loadEpoch && event.threadId===owner.mainThreadId &&
+      raw.address(event.pc)===base+site;
+  }
+  function slotFor(data) {
+    if (uint(io,data+8n,8)!==camera) return null;
+    return slots.get(uint(io,data+0x7bcn));
+  }
+  function checkView(slot,data) {
+    need(slot.data===data && slot.prepared && sameSortView(slot.prepared,captureSortView(io,data)),
+      "prepared sort view, eye, mode or data changed");
+  }
+  function prepared(event) {
+    if (!rightSite(event,SITE.prepared)) return;
+    const data=uint(io,raw.address(event.x20),8), slot=slotFor(data);
+    if (!slot || slot.failure) return;
+    try {
+      need(!slot.prepared,"more than one Camera1 preparation for the render tag");
+      need((uint(io,camera+8n)|0)===owner.cameraInstanceId,"prepared Camera1 identity changed");
+      slot.prepared=captureSortView(io,data);
+      slot.data=data;
+      slot.frame=logical();
+    } catch (error) { fail(slot,error); }
+  }
+  function submitted(event) {
+    if (!rightSite(event,SITE.submit) || raw.address(event.x1)!==base+BigInt(sortCollector.SORT)) return;
+    const job=raw.address(event.x2), header=raw.readJob(io,job,sortCollector.LAYOUT);
+    if (header.camera!==camera) return;
+    const slot=slots.get(header.renderTag);
+    if (!slot || slot.failure) return;
+    try {
+      need(!slot.clock && !jobs.has(job),"more than one Camera1 sort submission for the render tag");
+      checkView(slot,header.data);
+      const clock=clockAtSubmit({...event,preparedCameraData:slot.data,preparedRenderTag:slot.tag});
+      need(clock.nativeFrameCount===slot.frame,"logical frame differs from CameraData preparation");
+      slot.clock=clock;
+      slot.job=job;
+      jobs.set(job,slot);
+      session.submitted(event.x1,job);
+    } catch (error) { fail(slot,error); }
+  }
+  function transparentProjection(event) {
+    if (!rightSite(event,SITE.projection)) return;
+    const sp=raw.address(event.sp);
+    // Filter subsequent standard resets and other legitimate projection callers.
+    if (uint(io,sp+0xb8n,8)!==base+SITE.projectionReturn) return;
+    if (uint(io,sp+0x90n,8)!==camera) return;
+    const data=uint(io,uint(io,sp+0xb0n,8),8), slot=slotFor(data);
+    if (!slot || slot.failure) return;
+    try {
+      need(!slot.projection,"more than one transparent CPU projection for the render tag");
+      checkView(slot,data);
+      need(slot.frame===logical(),"projection belongs to a different logical Unity frame");
+      need(raw.address(event.x1)===sp+0x40n,"unexpected native projection argument");
+      const gfx=raw.address(event.x0);
+      need(uint(io,gfx+0x21b0n)===0,"stereo projection is outside the mono capture scope");
+      const selector=uint(io,camera+0x527n,1), storedNonJittered=uint(io,camera+0x524n,1);
+      need((selector===0 || selector===1) && (storedNonJittered===0 || storedNonJittered===1) &&
+        Number(BigInt.asUintN(32,BigInt(event.x21)))===selector,"transparent projection selector changed");
+      const variant=selector ? "jittered-standard" : storedNonJittered ? "stored-non-jittered" : "standard-fallback";
+      slot.projection={variant,selector,storedNonJittered,
+        worldToCamera:sourceFloats(io,sp,16),projection:sourceFloats(io,sp+0x40n,16)};
+    } catch (error) { fail(slot,error); }
+  }
+  function sortBoundary(job,thread,phase) {
+    job=raw.address(job);
+    const slot=jobs.get(job);
+    if (closed || !slot || slot.failure) return;
+    try {
+      const header=raw.readJob(io,job,sortCollector.LAYOUT);
+      need(header.renderTag===slot.tag && header.camera===camera && (uint(io,camera+8n)|0)===owner.cameraInstanceId,
+        "sort job frame or camera identity changed");
+      checkView(slot,header.data);
+      if (phase==="before") session.enter(job,thread);
+      else {session.leave(job,thread); jobs.delete(job);}
+    } catch (error) { fail(slot,error); }
+  }
+  function finish(labels) {
+    need(!closed,"capture session already closed");
+    closed=true;
+    const seen=new Set();
+    try {
+      need(Array.isArray(labels) && labels.length===slots.size,"require one exact authored witness label per requested tag");
+      const envelopes=labels.map(label=>{
+        const slot=slots.get(label?.renderTag);
+        need(slot && !seen.has(slot.tag),"authored witness label has duplicate or unmatched epoch");
+        seen.add(slot.tag);
+        need(!slot.failure,slot.failure || "native submission failed");
+        need(slot.clock && slot.projection,"no exact Camera1 sort submission and CPU projection pair");
+        need(label.nativeFrameCount===slot.clock.nativeFrameCount && label.directorTimeLE===slot.clock.directorTimeLE,
+          "authored witness label does not match the raw submission clock");
+        return {...slot.clock,tick:label.tick,fps:label.fps,
+          worldToCamera:slot.projection.worldToCamera.values,projection:slot.projection.projection.values};
+      });
+      const result=session.finish(envelopes);
+      for (const frame of result.frames) {
+        const slot=slots.get(frame.renderTag);
+        frame.directorInstanceId=slot.clock.directorInstanceId;
+        frame.cameraSortView=slot.prepared;
+        frame.transparentCpuProjection=slot.projection;
+      }
+      return result;
+    } finally { session.cancel(); jobs.clear(); slots.clear(); }
+  }
+  return {prepared,submitted,transparentProjection,
+    beforeSort:(job,thread)=>sortBoundary(job,thread,"before"),afterSort:(job,thread)=>sortBoundary(job,thread,"after"),
+    finish,status:()=>({sort:session.status(),phases:[...slots.values()].map(({tag,prepared,clock,projection,failure})=>
+      ({tag,prepared:!!prepared,submitted:!!clock,projected:!!projection,nativeFrameCount:clock?.nativeFrameCount??null,
+        directorTimeLE:clock?.directorTimeLE??null,failure:failure??null}))})};
+}
+module.exports=Object.freeze({prepare,SITE});

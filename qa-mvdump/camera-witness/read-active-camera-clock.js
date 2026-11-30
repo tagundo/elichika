@@ -1,0 +1,124 @@
+"use strict";
+const pins = require("./active-clock-pins.json");
+const OFFSET = Object.freeze({
+  sort:0x2523b0n, submit:0x24d178n, rendererSlot:0xe837a0n,
+  timeSlot:0xebd280n, directorTable:0xe28c18n, directorGetTime:0x584078n,
+  rootTable:0xe1dc58n, rootGetTime:0x385bf8n,
+});
+const limit=1n<<64n;
+const digits = Array.from({length: 256}, (_, value) => value.toString(16).padStart(2,"0"));
+function need(ok, reason) { if (!ok) throw new Error(reason); }
+function address(value) {
+  if (typeof value === "string" && /^0x[0-9a-f]{1,16}$/i.test(value)) value=BigInt(value);
+  need(typeof value==="bigint" && value>0n && value<limit && value%4n===0n,"invalid native pointer");
+  return value;
+}
+function bytes(io, ptr, n) {
+  ptr=address(ptr);
+  need(Number.isInteger(n) && n>0 && n<=0x100 && ptr+BigInt(n)<=limit,"invalid native copy span");
+  const out=io.copy(ptr,n);
+  need(out instanceof Uint8Array && out.length===n,"unreadable native clock span");
+  return out.slice();
+}
+function view(source) { return new DataView(source.buffer,source.byteOffset,source.byteLength); }
+function ptr(io, at) { return address(view(bytes(io,at,8)).getBigUint64(0,true)); }
+function uint(io, at) { return view(bytes(io,at,4)).getUint32(0,true); }
+function iid(io, object) {return view(bytes(io,object+8n,4)).getInt32(0,true);}
+function hex(source) { return Array.from(source,x=>digits[x]).join(""); }
+
+function authenticate(io, image) {
+  need(image?.arch==="arm64" && image.pointerSize===8 && image.unitySha256===pins.unitySha256,
+    "unsupported verified Android image");
+  const base=address(image.base);
+  for (const pin of Object.values(pins.windows)) {
+    need(hex(bytes(io,base+BigInt(pin.offset),pin.hex.length/2))===pin.hex,"original Android clock window changed");
+  }
+  for (const [slot,expected] of Object.entries(pins.relocations)) {
+    need(ptr(io,base+BigInt(slot))===base+BigInt(expected),"native Android clock relocation changed");
+  }
+  return base;
+}
+
+function prepare(io, image, owner) {
+  const base=authenticate(io,image);
+  need(owner?.role==="Camera1" && typeof owner.loadEpoch==="string" && owner.loadEpoch.length>0 &&
+    owner.loadEpoch.length<=128 && Number.isInteger(owner.mainThreadId) && owner.mainThreadId>0 &&
+    Number.isInteger(owner.cameraInstanceId) && owner.cameraInstanceId!==0 &&
+    Number.isInteger(owner.directorInstanceId) && owner.directorInstanceId!==0,
+    "missing authenticated Camera1/director ownership");
+  const camera=address(owner.camera), managedSync=address(owner.managedSynchronizer),
+    managedDirector=address(owner.managedDirector), director=address(owner.nativeDirector);
+  const thread=owner.mainThreadId, epoch=owner.loadEpoch, cameraIID=owner.cameraInstanceId, directorIID=owner.directorInstanceId;
+  const stableKeys=["data","tag","renderState","clockState","frame","graph","graphGeneration","graphObject",
+    "rootHandle","rootGeneration","root"];
+  function activeDirector() {
+    need(ptr(io,managedSync+0x10n)===managedDirector && ptr(io,managedDirector+0x10n)===director &&
+      iid(io,director)===directorIID,"active stock director identity changed");
+    const directorVtable=ptr(io,director);
+    need(directorVtable===base+OFFSET.directorTable && ptr(io,directorVtable+0x110n)===base+OFFSET.directorGetTime,
+      "native Director getter does not match the proved method");
+    const handles=view(bytes(io,director+0x88n,0x1c));
+    const graph=address(handles.getBigUint64(0,true));
+    const rootHandle=address(handles.getBigUint64(0x10,true));
+    const graphGeneration=handles.getUint32(8,true)&0xfffffffe;
+    const rootGeneration=handles.getUint32(0x18,true)&0xfffffffe;
+    need(uint(io,graph+0x20n)===(graphGeneration>>>0),"expired native Director graph handle");
+    need(uint(io,rootHandle+0x20n)===(rootGeneration>>>0),"expired native Director root handle");
+    const graphObject=ptr(io,graph+0x28n), root=ptr(io,rootHandle+0x28n), rootVtable=ptr(io,root);
+    need(rootVtable===base+OFFSET.rootTable && ptr(io,rootVtable+0x60n)===base+OFFSET.rootGetTime,
+      "active root getter is outside the proved generic Playable profile");
+    return {graph,graphGeneration,graphObject,rootHandle,rootGeneration,root};
+  }
+  function stableClock(read) {
+    const first=read();
+    const clock=bytes(io,first.root+0x38n,8);
+    const second=read();
+    need(stableKeys.every(key=>first[key]===second[key]) &&
+      hex(clock)===hex(bytes(io,first.root+0x38n,8)),"submission clock or native identity changed during copy");
+    const time=view(clock).getFloat64(0,true);
+    need(Number.isFinite(time),"non-finite source Playable clock");
+    return {first,time,directorTimeLE:hex(clock)};
+  }
+  function currentCamera(data) {
+    need(ptr(io,data+8n)===camera && iid(io,camera)===cameraIID,"prepared Camera1 object differs");
+    const tag=uint(io,data+0x7bcn), renderState=ptr(io,base+OFFSET.rendererSlot);
+    need(uint(io,renderState+0x388n)===tag,"prepared rendering epoch differs");
+    const clockState=ptr(io,base+OFFSET.timeSlot), frame=uint(io,clockState+0xc8n);
+    need(frame<=0x7fffffff,"logical frame outside replay range");
+    return {data,tag,renderState,clockState,frame,...activeDirector()};
+  }
+  // A cheap selection sample. The final clock is always copied again when
+  // the actual matching sort job is submitted by the original engine.
+  function atPrepare(event) {
+    need(event?.loadEpoch===epoch && event.threadId===thread && address(event.pc)===base+0x25ebd4n,
+      "not the verified main-thread Camera1 prepared callback");
+    const handle=address(event.x20), data=ptr(io,handle);
+    if (ptr(io,data+8n)!==camera) return null;
+    const value=stableClock(()=>{
+      need(ptr(io,handle)===data,"CameraData preparation changed during copy");
+      return currentCamera(data);
+    });
+    return {renderTag:value.first.tag,time:value.time,nativeFrameCount:value.first.frame,
+      directorTimeLE:value.directorTimeLE};
+  }
+  function atSubmit(event) {
+    need(event?.loadEpoch===epoch && event.threadId===thread && address(event.pc)===base+OFFSET.submit &&
+      address(event.x1)===base+OFFSET.sort,"not the approved main-thread Camera1 ordinary submit");
+    const job=address(event.x2);
+    const preparedData=address(event.preparedCameraData);
+    function current() {
+      const drawArgs=ptr(io,job+0x18n), data=ptr(io,drawArgs+0x10n);
+      need(data===preparedData,"prepared CameraData object differs");
+      const current=currentCamera(data);
+      need(current.tag===event.preparedRenderTag,"prepared rendering epoch differs");
+      return current;
+    }
+    const {first,directorTimeLE}=stableClock(current);
+    return {clockJoin:"observed-same-camera-submission",loadEpoch:epoch,cameraInstanceId:cameraIID,
+      directorInstanceId:directorIID,renderTag:first.tag,nativeFrameCount:first.frame,directorTimeLE};
+  }
+  atSubmit.peek=atPrepare;
+  return atSubmit;
+}
+
+module.exports = Object.freeze({OFFSET, authenticate, prepare});

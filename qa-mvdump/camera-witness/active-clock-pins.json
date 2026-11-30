@@ -1,0 +1,116 @@
+{
+  "unitySha256": "ed307e29ccb15b857749334da2b23e04021c6299849050d9f81d0cc7af6602e4",
+  "buildId": "e8c9d46cd7c5a461c723007e4714c3318ed9553c",
+  "windows": {
+    "elfHeader": {
+      "offset": "0x0",
+      "hex": "7f454c460201010000000000000000000300b700",
+      "sha256": "d9983cfce92adb0c74fb99aceb8a4c27cf362a6aeabf759dd2e5390d03e5f4bb"
+    },
+    "elfBuildNote": {
+      "offset": "0x1c8",
+      "hex": "040000001400000003000000474e5500e8c9d46cd7c5a461c723007e4714c3318ed9553c",
+      "sha256": "bb50167f1219ba79d690c66b7f193324fe4169fc3d3d1a0bd41332cf9e88effd"
+    },
+    "directorRegister": {
+      "offset": "0x53cdc0",
+      "hex": "403300b001000090009c2b9121b02391c900f917",
+      "sha256": "b756770cbe95556d92fe4761c22097c1770aafe80d78f8e34decd5c577b445c4"
+    },
+    "unwrapManagedObject": {
+      "offset": "0x371930",
+      "hex": "400000b4000840f9c0035fd6",
+      "sha256": "aab272b83eeeb0666f4a2ab789868c942aeba9985e35e7d676c3b2940f85dad6"
+    },
+    "directorManagedGetter": {
+      "offset": "0x53c8ec",
+      "hex": "f37bbfa9f30300aa530100b4e00313aa0dd4f897e00000b4e00313aa0ad4f897080040f9018940f9f37bc1a820001fd6",
+      "sha256": "0181c2bcd9595402c86b04c55b04cc1b3bc081ec70123788784f1dbca99cfbee"
+    },
+    "directorVtablePublication": {
+      "offset": "0x583a24",
+      "hex": "294500b0e80300322921309168720079688200b9e8088052294100917f1a00f97f2a00f97f4600f97f9200b97f4e00f97fa200b97f4e0ca97f6a00f9685a00b968da00b9690200f9",
+      "sha256": "79d3200c0b860ba0ee692964a3df4fea6ba435f79c11254646744f06f08541ce"
+    },
+    "directorActiveGetter": {
+      "offset": "0x584078",
+      "hex": "084440f9280200b4099040b9082140b929791f121f01096b81010054084c40f9480100b409a040b90a2140b929791f125f01096ba1000054001540f9080040f9013140f920001fd6003c40fdc0035fd6",
+      "sha256": "1b961f4c6423d1350c54f02fcdeb02c85e0ffb37ecfb4b3c9c4ff3ad4258931b"
+    },
+    "playableRegister": {
+      "offset": "0x2f8afc",
+      "hex": "404300d00100009000c0379121a022917a110214",
+      "sha256": "6c028325ba735d7483a16a16877c1645baf0f642b75141b19176c06b169427ec"
+    },
+    "graphManagedCreate": {
+      "offset": "0x2f88a8",
+      "hex": "ff8300d1f37b01a9f30301aae1230091ff0700f9c4140294600200f9610a00b9e00740f9800000b5f37b41a9ff830091c0035fd63e0f0294ff0302d1",
+      "sha256": "0697afb8193127183a97d54f5bfb2d48e7009d9a6964802db29dff8ae07677da"
+    },
+    "graphCreateDispatch": {
+      "offset": "0x37dbcc",
+      "hex": "f37bbfa9f30300aae0feff9700010036680240f9e1070032e2031faa001540f9080000944f17009404000014485600b008dd41f9000540a9f37bc1a8c0035fd6",
+      "sha256": "f25bf30300fae5d299383fbd807467c03cc7be8a737b5cf68577c30166d7d0e7"
+    },
+    "constructPlayable": {
+      "offset": "0x37dc0c",
+      "hex": "f60f1df8f55301a9f37b02a9f50302aaf30300aae00315aaf603012ab1120094e44200d000e0029184a41991e1031c32e20a8052050d8052e3031f2a7ea50494e103162af40300aa64160094e00313aae10314aae9110094880240f9955200f9e00314aa080940f900013fd660000037e00313aa55110094e00314aaf37b42a9f55341a9f60743f8",
+      "sha256": "7c107c4d32afd65e9a60f4a0c66adf98b87e4b04f8332e6b5708600121e638df"
+    },
+    "playableVtablePublication": {
+      "offset": "0x3835ec",
+      "hex": "c85400d0f40300aa08213191f303012a8002029108410091e1031faae2031f2a9ffe00a9880200f9",
+      "sha256": "b77ee22a3087689a212c976b1c75d445fe443575815a8141d0a43131c0559984"
+    },
+    "playableGetTimeRegister": {
+      "offset": "0x301ac0",
+      "hex": "20430090010000900048009121801f9189ed0114",
+      "sha256": "efb5483e6248947c3a3e9ab541a14cf1626d65cd2df70ca27b9d4c1b5d649096"
+    },
+    "playableGetTimeWrapper": {
+      "offset": "0x3017e0",
+      "hex": "fe0f1ff8e1230091ff0700f9fbf10194e00740f9600000b5fe0741f8c0035fd675eb0194",
+      "sha256": "282e67ad92c24f9485d179b1ad1f191552492a1b0019bd3951bae9683c42e5a3"
+    },
+    "independentPlayableGetTime": {
+      "offset": "0x37dfd8",
+      "hex": "f37bbfa9f30300aa42feff97e0000036680240f9001540f9080040f9013140f9f37bc1a820001fd6e003679ef37bc1a8c0035fd6",
+      "sha256": "480cfae1f4a363075f256223ad197ba1cfa25fa85e8e40767eeca01730321f20"
+    },
+    "genericRootGetTime": {
+      "offset": "0x385bf8",
+      "hex": "001c40fdc0035fd6",
+      "sha256": "c38937bcb2beb7c09e9c53044bde4b4117eb76bf52df427b991ba1432392624f"
+    },
+    "timeGetter": {
+      "offset": "0x2f26d0",
+      "hex": "fe0f1ff84487079400c840b9fe0741f8c0035fd6",
+      "sha256": "d5a62bd9ecac50f48ac950a2b559577282e9d087aaffb1ef6a643f669f2ac894"
+    },
+    "timeWorldSlot7": {
+      "offset": "0x4d43e4",
+      "hex": "fe0f1ff8e00b00324a41ff97fe0741f8c0035fd6",
+      "sha256": "ecc3fa0833f05a0ca0eeba1de3062624acaa663f39d7d39bc4708e946a1ac29c"
+    },
+    "worldSingletonReader": {
+      "offset": "0x4a4914",
+      "hex": "c85000b00821099100d960f8c0035fd6",
+      "sha256": "06b727b53996659967297479af463dfee84c59a4f10e9af6c379a0c247436691"
+    },
+    "cameraTagCopy": {
+      "offset": "0x25eb84",
+      "hex": "880240f915a103f929ad44f9290140f9298943b909bd07b9c613fe97",
+      "sha256": "637cf25e7d46e16767f242c79493db550ca53b23831f9f30d6236808e8d79515"
+    },
+    "transparentSubmit": {
+      "offset": "0x24d150",
+      "hex": "210000b0e80300aa21c00e91155900a9176501a9147d02a9e0830491e3030991e20308aae4031f2a12250794",
+      "sha256": "4a079854955304ab0ca49b51965bda5000b475c83e6ef7c81d468ae4bb202fb9"
+    }
+  },
+  "relocations": {
+    "0xe1dcb8": "0x385bf8",
+    "0xe28d28": "0x584078",
+    "0xe45958": "0xe837a0"
+  }
+}

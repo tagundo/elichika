@@ -1,0 +1,106 @@
+"""Opt-in driver around the existing disposable Android MV sampler."""
+from hashlib import sha256
+from json import dumps, loads
+from math import isfinite
+from pathlib import Path
+from uuid import uuid4
+
+PLAN_SHA = '00fe47550be2140001e3d158b045ff80ff16262cf21970773d76617a03d1eb69'
+UNITY_SHA = 'ed307e29ccb15b857749334da2b23e04021c6299849050d9f81d0cc7af6602e4'
+
+
+def build_dumper(base, source_plan):
+    data = Path(source_plan).read_bytes()
+    if sha256(data).hexdigest() != PLAN_SHA:
+        raise ValueError('The verified Android source role plan differs')
+    plan = loads(data)
+    android = plan['platforms']['android']
+    pins = {'platform': 'android', 'chartId': plan['chartId'], 'unitySha256': UNITY_SHA,
+            'timelineSHA256': android['timelineSHA256'], 'stageModelSHA256': android['stageModel']['sha256'],
+            'stageEffectSHA256': android['stageEffect']['sha256']}
+    cues = tuple(android['cueAnchors'])
+
+    class CameraWitnessDumper(base):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.camera_session = uuid4().hex
+            self.camera_epoch = uuid4().hex
+            self.camera_agent = None
+            self.camera_inflight = None
+            self.camera_seen = set()
+            self.camera_errors = []
+            self.camera_receipts = []
+            self.camera_last_attempt = -1.0
+
+        def report_camera_error(self, cue, phase, error):
+            if len(self.camera_errors) < 32:
+                self.camera_errors.append({'ordinal': cue['clipOrdinal'], 'phase': phase,
+                                           'reason': f'{type(error).__name__}: {str(error)[:200]}'})
+
+        def close_camera(self):
+            cue = self.camera_inflight
+            if cue is None:
+                return
+            self.camera_inflight = None
+            try:
+                packet = self.call('mvruntimeorderwindowfinish', {})
+                discovery = (packet or {}).get('discovery') or {}
+                if discovery.get('eventId') != cue['eventId'] or discovery.get('source', {}).get('loadEpoch') != self.camera_epoch:
+                    raise ValueError('Ambiguous source or episode in the draw report')
+                self.camera_receipts.append({'ordinal': cue['clipOrdinal'], 'report': packet})
+            except Exception as error:
+                self.report_camera_error(cue, 'finish', error)
+                try:
+                    self.call('mvruntimeorderwindowcancel', {})
+                except Exception as cancel_error:
+                    self.report_camera_error(cue, 'cancel', cancel_error)
+
+        def after_frame(self, record):
+            super().after_frame(record)
+            clock = self.last_time
+            if str(self.result.get('target_live')) != '12022' or not self.ever_active or not isinstance(clock, (int, float)) or not isfinite(clock):
+                return
+            agent = self.c['agent']()
+            if agent is None:
+                return
+            if agent is not self.camera_agent:
+                if self.camera_inflight:
+                    self.report_camera_error(self.camera_inflight, 'rebind', RuntimeError('The original observer was replaced'))
+                    self.camera_seen.discard(self.camera_inflight['clipOrdinal'])
+                    self.camera_inflight = None
+                self.camera_agent = agent
+                self.camera_epoch = uuid4().hex
+            if self.camera_inflight:
+                if self.stop_reason or clock > self.camera_inflight['primaryCapture']['timeSeconds'] + 0.3:
+                    self.close_camera()
+                return
+            if self.stop_reason or clock < self.camera_last_attempt + 0.3:
+                return
+            for cue in cues:
+                witness = cue['primaryCapture']['timeSeconds']
+                ordinal = cue['clipOrdinal']
+                if ordinal in self.camera_seen or not max(cue['startSeconds'] + 0.1, witness - 3.0) <= clock < witness - 0.13:
+                    continue
+                self.camera_last_attempt = clock
+                options = {**pins, 'sessionId': self.camera_session, 'loadEpoch': self.camera_epoch,
+                           'observationId': uuid4().hex, 'eventId': cue['eventId'], 'anchorKey': cue['anchorKey']}
+                try:
+                    discovery = self.call('mvruntimeorderarmwindow', options)
+                    if (discovery or {}).get('eventId') != cue['eventId']:
+                        raise ValueError('Camera observer did not bind the requested original clip')
+                    self.camera_inflight = cue
+                    self.camera_seen.add(ordinal)
+                except Exception as error:
+                    self.report_camera_error(cue, 'arm', error)
+                break
+
+        def finish(self):
+            self.close_camera()
+            destination = self.evidence / 'camera1-order-1202203.json'
+            payload = {'schema': 'android-display01-camera1-run/1', 'source': pins,
+                       'captures': self.camera_receipts, 'errors': self.camera_errors}
+            with destination.open('x') as file:
+                file.write(dumps(payload, indent=2, allow_nan=False) + '\n')
+            return super().finish()
+
+    return CameraWitnessDumper

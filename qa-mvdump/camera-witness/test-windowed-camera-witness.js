@@ -1,0 +1,197 @@
+"use strict";
+module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
+  const assert=(okay,why)=>{if(!okay)throw new Error(why);};
+  const equal=(a,b,why)=>assert(JSON.stringify(a)===JSON.stringify(b),why);
+  const base=0x70000000n;
+  const [handle,data,camera,args,job,holder,entries,nodes,items,pass,otherPass,shader,sync,managed,director,graphHandle,
+    rootHandle,root,graph,renderState,timeState,graphics,stack] = Array.from({length:23},(_,i)=>0x7218000000n+BigInt(i)*0x20000n);
+  const cameraId=-236, directorId=918, frame=5839, tag=6174, ownerThread=89, sorterThread=771;
+  const drawView=[1,0,0,0,0,1,0,0,0,0,1,0,.25,0,-2,1];
+  const sortView=[1,0,0,0,0,1,0,0,0,0,1,0,.125,0,-2,1];
+  const projection=[2,0,0,0,0,3,0,0,0,0,-1.125,-1,0,0,-.4,0].map(Math.fround);
+  const expectedTime="7777777777975540", sortEye=[-.125,0,2];
+  const {prepared:prepareSite,submit:submitSite,projection:projectionSite,projectionReturn}=adapter.SITE;
+  function fixture() {
+    const regions=[];
+    function allocate(address,count) {
+      const bytes=new Uint8Array(count);
+      regions.push({address,bytes});
+      return new DataView(bytes.buffer);
+    }
+    function pin(offset,hex) {
+      const data=allocate(base+BigInt(offset),hex.length/2);
+      new Uint8Array(data.buffer).set(hex.match(/../g).map(value=>parseInt(value,16)));
+    }
+    for(const row of Object.values(clockPins.windows)) pin(row.offset,row.hex);
+    for(const row of Object.values(matrixPins.windows)) pin(row.offset,row.bytes);
+    for(const [offset,hex] of sort.WINDOWS) pin(offset,hex);
+    for(const [address,target] of Object.entries(clockPins.relocations))
+      allocate(base+BigInt(address),8).setBigUint64(0,base+BigInt(target),true);
+    const store=(address,value)=>allocate(address,8).setBigUint64(0,value,true);
+    const time=allocate(timeState,0xcc), render=allocate(renderState,0x38c);
+    store(base+0xebd280n,timeState);time.setUint32(0xc8,frame,true);
+    store(base+0xe837a0n,renderState);render.setUint32(0x388,tag,true);
+    store(handle,data);
+    const D=allocate(data,0x7e0), Cam=allocate(camera,0x528), P=allocate(stack,0xc0), Dev=allocate(graphics,0x21b4);
+    function matrix(view,offset,values){values.forEach((value,i)=>view.setFloat32(offset+i*4,value,true));}
+    D.setBigUint64(8,camera,true);D.setUint32(0x7bc,tag,true);D.setUint32(0x7b4,1,true);
+    D.setBigUint64(0x7d0,holder,true);
+    matrix(D,0x748,sortView);matrix(D,0x798,sortEye);
+    Cam.setInt32(8,cameraId,true);Cam.setUint8(0x527,0);Cam.setUint8(0x524,1);
+    matrix(P,0,drawView);matrix(P,0x40,projection);
+    P.setBigUint64(0xb8,base+projectionReturn,true);P.setBigUint64(0xb0,handle,true);P.setBigUint64(0x90,camera,true);
+    const Sync=allocate(sync,0x18), Wrapped=allocate(managed,0x18), Director=allocate(director,0xa8);
+    Sync.setBigUint64(0x10,managed,true);Wrapped.setBigUint64(0x10,director,true);
+    Director.setBigUint64(0,base+0xe28c18n,true);Director.setInt32(8,directorId,true);
+    Director.setBigUint64(0x88,graphHandle,true);Director.setUint32(0x90,38,true);
+    Director.setBigUint64(0x98,rootHandle,true);Director.setUint32(0xa0,43,true);
+    Director.setFloat64(0x78,0.25,true);
+    for(const [handle,gen,object] of [[graphHandle,38,graph],[rootHandle,42,root]]){
+      const view=allocate(handle,0x30);view.setUint32(0x20,gen,true);view.setBigUint64(0x28,object,true);
+    }
+    const R=allocate(root,0x40);R.setBigUint64(0,base+0xe1dc58n,true);R.setFloat64(0x38,5182/60,true);
+    const J=allocate(job,0x30), A=allocate(args,0xa0), H=allocate(holder,0x10040), I=allocate(items,0x30);
+    J.setBigUint64(0,items,true);J.setBigUint64(8,items+48n,true);J.setBigUint64(0x10,3n,true);
+    J.setBigUint64(0x18,args,true);J.setBigUint64(0x20,1n,true);
+    A.setBigUint64(0x10,data,true);A.setBigUint64(0x88,entries,true);A.setBigUint64(0x98,3n,true);
+    H.setBigUint64(0,nodes,true);H.setUint32(0x10038,3,true);
+    const E=allocate(entries,3*0x38), N=allocate(nodes,3*0x1a0);
+    const S=allocate(shader,16);S.setInt32(8,812,true);
+    for(let i=0;i<3;i++) {
+      const e=i*0x38, n=i*0x1a0;
+      E.setBigUint64(e,shader,true);E.setUint32(e+8,i===0?0xfff00000:0,true);E.setUint32(e+0xc,i,true);
+      E.setUint16(e+0x10,i===2?3000:2900,true);E.setFloat32(e+0x20,-73.5,true);
+      E.setUint32(e+0x2c,0x80008000,true);E.setUint32(e+0x30,0xfffff000,true);
+      N.setUint32(n+0xe4,0xffffffff,true);N.setUint16(n+0x122,65535,true);N.setInt32(n+0x190,i+391,true);
+    }
+    function order(sequence) {
+      sequence.forEach((entry,index)=>{
+        const offset=index*0x10;
+        I.setBigUint64(offset,entry===2?otherPass:pass,true);
+        I.setUint32(offset+8,entry,true);I.setUint32(offset+12,0x1000100,true);
+      });
+    }
+    order([0,2,1]);
+    const owner={role:"Camera1",loadEpoch:"synthetic-submission-epoch",mainThreadId:ownerThread,camera,cameraInstanceId:cameraId,
+      managedSynchronizer:sync,managedDirector:managed,nativeDirector:director,directorInstanceId:directorId};
+    const image={base,arch:"arm64",pointerSize:8,unitySha256:clockPins.unitySha256};
+    const path="/EntryPoint/Live/MainCamera/Camera1";
+    const options={loadEpoch:owner.loadEpoch,cameraInstanceId:cameraId,cameraOwnerPath:path,verifiedOwnerPath:path,
+      timelineSHA256:"a".repeat(64),stageModelSHA256:"b".repeat(64),stageEffectSHA256:"c".repeat(64),
+      renderTags:[tag],targets:[{rendererInstanceId:391,queue:2900,expectedCount:1},{rendererInstanceId:392,queue:2900,expectedCount:1}]};
+    const reads=[];
+    return {owner,image,options,order,D,A,Cam,Dev,P,time,regions,reads,rootClock:R,
+      io:{copy(ptr,length){
+        reads.push(length);
+        const region=regions.find(row=>ptr>=row.address&&ptr+BigInt(length)<=row.address+BigInt(row.bytes.length));
+        const start=region?Number(ptr-region.address):0;
+        return region?.bytes.slice(start,start+length)??null;
+      }}};
+  }
+  const main={loadEpoch:"synthetic-submission-epoch",threadId:ownerThread};
+  const prepared={...main,pc:base+prepareSite,x20:handle};
+  const submit={...main,pc:base+submitSite,x1:base+BigInt(sort.SORT),x2:job};
+  const optical={...main,pc:base+projectionSite,sp:stack,x0:graphics,x1:stack+0x40n,x21:0n};
+  const labels=[{tick:5182,fps:60,nativeFrameCount:frame,renderTag:tag,directorTimeLE:expectedTime}];
+  function run(f,session,projectionFirst=false) {
+    session.prepared(prepared);
+    if(projectionFirst) session.transparentProjection(optical);
+    session.submitted(submit);
+    session.beforeSort(job,sorterThread);
+    f.order([1,0,2]);
+    session.afterSort(job,sorterThread);
+    if(!projectionFirst) session.transparentProjection(optical);
+  }
+  const f=fixture(), session=adapter.prepare(f.io,f.image,f.owner,f.options);
+  run(f,session);
+  const [observed]=session.status().phases;
+  assert(observed.nativeFrameCount===frame&&observed.directorTimeLE===expectedTime,
+    "host label can join the observed logical frame and raw clock without seeing pointers");
+  const complete=session.finish(labels), sample=complete.frames[0];
+  equal(sample.transparentMainCameraBatch.targetDrawEntryIndices,[0,1],"source target entries");
+  equal(sample.transparentMainCameraBatch.afterSortHex.map(v=>parseInt(v.slice(16,18),16)),[1,0,2],"same-job raw result order");
+  equal(sample.worldToCamera,drawView,"CPU draw view preserved");
+  equal(sample.cameraSortView.worldToCamera.values,sortView,"native sort view preserved separately");
+  equal(sample.cameraSortView.eye.values,sortEye,"native sort eye");
+  equal(sample.projection,projection,"exact CPU projection selected");
+  assert(sample.transparentCpuProjection.variant==="stored-non-jittered","nonjittered provenance");
+  assert(sample.directorTimeLE===expectedTime&&sample.nativeFrameCount===frame&&sample.renderTag===tag,"separate exact clocks");
+  const reverse=fixture(), queued=adapter.prepare(reverse.io,reverse.image,reverse.owner,reverse.options);
+  run(reverse,queued,true);
+  equal(queued.finish(labels),complete,"projection and sort hooks can complete either order");
+  let refused=0;
+  function expectFailure(callback,re){
+    try { callback(); } catch (error) {assert(re.test(error.message),String(error));refused++;return;}
+    throw new Error("invalid observation accepted: "+re);
+  }
+  const cases=[
+    [/sort view, eye/, (f,s)=>{s.prepared(prepared);f.D.setFloat32(0x748,2,true);s.submitted(submit);}],
+    [/sort view, eye/, (f,s)=>{s.prepared(prepared);s.submitted(submit);s.beforeSort(job,sorterThread);
+      f.D.setFloat32(0x798,7,true);s.afterSort(job,sorterThread);}],
+    [/different logical Unity frame/, (f,s)=>{s.prepared(prepared);s.submitted(submit);f.time.setUint32(0xc8,frame+1,true);
+      s.transparentProjection(optical);}],
+    [/no exact Camera1/, (f,s)=>{s.prepared(prepared);s.submitted(submit);s.transparentProjection({...optical,threadId:ownerThread+1});}],
+    [/missing exact successful native Camera1 tag/, (f,s)=>{s.prepared(prepared);s.transparentProjection(optical);s.submitted(submit);
+      s.beforeSort(job+0x10n,sorterThread);s.afterSort(job,sorterThread);}],
+    [/unexpected native projection argument/, (f,s)=>{s.prepared(prepared);s.submitted(submit);
+      s.transparentProjection({...optical,x1:stack+0x50n});}],
+    [/stereo projection/, (f,s)=>{s.prepared(prepared);s.submitted(submit);f.Dev.setUint32(0x21b0,1,true);
+      s.transparentProjection(optical);}],
+    [/projection selector changed/, (f,s)=>{s.prepared(prepared);s.submitted(submit);f.Cam.setUint8(0x527,1);
+      s.transparentProjection(optical);}],
+    [/no exact Camera1/, (f,s)=>{s.prepared(prepared);s.submitted(submit);f.P.setBigUint64(0xb8,base+projectionReturn+0x58n,true);
+      s.transparentProjection(optical);}],
+    [/clock/, (f,s)=>run(f,s),[{...labels[0],directorTimeLE:"7777777777975541"}]],
+    [/more than one Camera1 sort submission/, (f,s)=>{s.prepared(prepared);s.submitted(submit);s.submitted(submit);}],
+  ];
+  for (const [reason,tweak,uses=labels] of cases) {
+    const f=fixture(), session=adapter.prepare(f.io,f.image,f.owner,f.options);
+    tweak(f,session);
+    expectFailure(()=>session.finish(uses),reason);
+  }
+  const wrong=fixture();
+  wrong.regions.find(row=>row.address===base+BigInt(matrixPins.windows.sortModeDispatch.offset)).bytes[0]^=1;
+  expectFailure(()=>adapter.prepare(wrong.io,wrong.image,wrong.owner,wrong.options),/matrix window changed/);
+  const windowed=require("./capture-camera-witness.js");
+  const window=(f, shift=0)=>({id:"synthetic-tie",first:5180/60+shift,last:5184/60+shift,fps:60,
+    nominalTick:5182+60*shift,targets:f.options.targets});
+  const observe=(f,request=window(f))=>windowed.capture(f.io,f.image,f.owner,f.options,[request]);
+  for(const projectionFirst of [true,false]) {
+    const trial=fixture(), live=observe(trial);
+    run(trial,{...live,transparentProjection:live.projection},projectionFirst);
+    const observed=live.finish();
+    assert(observed.status.windows[0].captured&&observed.status.windows[0].tries===1,"dynamic acquisition without predicted tag");
+    equal(observed.captures[0].frames,[sample],"windowed mux keeps exact arrays and clock/matrices");
+    assert(observed.captures[0].witness.actualDirectorTime===5182/60,"actual floating director seconds preserved");
+  }
+  const outside=fixture(), outsideLive=observe(outside,window(outside,1));
+  run(outside,{...outsideLive,transparentProjection:outsideLive.projection});
+  assert(!outsideLive.finish().captures.length&&outsideLive.status().windows[0].tries===0,"outside samples must not arm");
+  const changed=fixture(), changedLive=observe(changed);
+  changedLive.prepared(prepared);
+  changed.rootClock.setFloat64(0x38,5182/60+0.0005,true);
+  changedLive.submitted(submit);changedLive.projection(optical);changedLive.beforeSort(job,sorterThread);
+  changed.order([1,0,2]);changedLive.afterSort(job,sorterThread);
+  assert(!changedLive.finish().captures.length&&/stamps differed/.test(changedLive.status().windows[0].failures[0]),
+    "a changed clock between held preparation and submission must fail");
+  const wrongThread=fixture(), wrongLive=observe(wrongThread);
+  wrongLive.prepared({...prepared,threadId:ownerThread+1});wrongLive.submitted(submit);
+  assert(!wrongLive.finish().captures.length&&wrongLive.status().windows[0].tries===0,"ignore non-main camera worker preparation");
+  let overlap=false;
+  try { windowed.capture(f.io,f.image,f.owner,f.options,[window(f),{...window(f),id:"overlap"}]); }
+  catch(error) { overlap=/overlap/.test(error.message); }
+  assert(overlap,"reject ambiguous overlapping witness schedule");
+  return {summary:{passed:true,synthetic:true,refused,windowedWitnessChecks:6,maxRead:Math.max(...f.reads),beforeAndAfterProjection:true,
+    directDirectorTimeLE:sample.directorTimeLE,logicalFrame:frame,renderEpoch:tag},capture:complete};
+};
+
+if (require.main === module) {
+  const fs=require("node:fs");
+  const result=module.exports({
+    adapter:require("./same-camera-submission.js"),
+    sort:require("./android-camera-order-frida.js"),
+    clockPins:require("./active-clock-pins.json"),matrixPins:require("./matrix-window-pins.json"),
+  });
+  if (process.argv[2]) fs.writeFileSync(process.argv[2],JSON.stringify(result.capture,null,2)+"\n",{flag:"wx",mode:0o600});
+  console.log(JSON.stringify(result.summary));
+}
