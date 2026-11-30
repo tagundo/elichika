@@ -3,6 +3,7 @@
 from collections import Counter
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -39,6 +40,12 @@ CASE_STAGES = {"gui-import", "import-failed", "verify-imported-bundle", "verific
                "early-process-exit", "window-fit-blocked", "observed"}
 OS_LOG_STATES = {"NO_EXACT_OBSERVED_PID", "READ_EXACT_PID_ALLOWLISTED_STARTUP_ONLY",
                  "OS_LOG_UNAVAILABLE", "OS_LOG_OUTPUT_EXCEEDS_BOUND", "OS_LOG_READ_FAILED"}
+FIT_REASONS = {"unexpected_owner", "foreground_lost", "quartz_unavailable",
+               "display_count_not_one", "display_coordinates_unmatched", "invalid_work_area",
+               "no_onscreen_game_window", "ambiguous_onscreen_game_windows", "window_unstable",
+               "game_window_too_small", "needs_larger_work_area", "no_matching_ax_window",
+               "ax_position_not_settable", "invalid_ax_position", "ax_position_rejected",
+               "move_unverified", "stable_already_visible", "stable_position_only"}
 STARTUP_LABELS = ("startup-no-observed-pid", "startup-early-exit",
                   "startup-post-gui-verification", "startup-visible-process",
                   "startup-exited-during-ui")
@@ -96,10 +103,26 @@ def fetch_ipa(work):
     emit(step="fixture", status="exact_unpublished_original")
 
 
+def patch_window_fit(destination):
+    source = destination / "PlayCoverAX.swift"
+    content = source.read_text()
+    fit_start = '} else if command == "fit-game-window" {'
+    fit_end = '} else if command == "press" {'
+    initial_walk = "\nvisit(application, 0)\n"
+    need(content.count(fit_start) == content.count(fit_end) == content.count(initial_walk) == 1)
+    before_fit = content.index(fit_start)
+    after_fit = content.index(fit_end, before_fit)
+    fit = Path(__file__).with_name("stock-window-fit.swift.inc").read_text()
+    need(fit.startswith(fit_start + "\n") and fit.endswith("\n"))
+    content = content[:before_fit] + fit + content[after_fit:]
+    source.write_text(content.replace(initial_walk, '\nif command != "fit-game-window" { visit(application, 0) }\n'))
+
+
 def copy_recipe(source, destination):
     need(capture(["git", "rev-parse", "HEAD"], source) == RECIPE)
     need(not capture(["git", "status", "--porcelain", "--untracked-files=no"], source))
     shutil.copytree(source / "qa" / "playcover", destination)
+    patch_window_fit(destination)
     manifest_path = destination / "manifest.json"
     manifest = read_json(manifest_path)
     [control] = [row for row in manifest["controls"] if row["region"] == REGION]
@@ -159,6 +182,29 @@ def build_server(server, recipe, work):
     emit(step="server", status="pinned_assets_and_synthetic_account_ready",
          source=SERVER, binary_sha256=digest(binary))
     return binary
+
+
+def window_fit_metadata(original):
+    report = original / "normal-os-window-fit" / "window-fit-status.json"
+    if report.is_file():
+        data = read_json(report)
+        reason = data.get("reason")
+        result = {"reason": reason if reason in FIT_REASONS else "unknown_code"}
+        for field in ("window_size", "work_area"):
+            pair = data.get(field)
+            if (isinstance(pair, list) and len(pair) == 2 and
+                    all(type(x) in (int, float) and math.isfinite(x) and 0 < x <= 32768 for x in pair)):
+                result[field] = pair
+        if type(data.get("larger_mode_advertised")) is bool:
+            result["larger_mode_advertised"] = data["larger_mode_advertised"]
+        return result
+    command = original / "normal-os-window-fit-command.json"
+    if not command.is_file():
+        return {"reason": "not_reached"}
+    receipt = read_json(command)
+    if receipt.get("error") == "timeout":
+        return {"reason": "helper_timeout"}
+    return {"reason": "helper_no_receipt"}
 
 
 def startup_metadata(evidence, runner_status):
@@ -222,6 +268,9 @@ def startup_metadata(evidence, runner_status):
     known = RECIPE_STAGES | {phase + "-" + REGION for phase in CASE_STAGES}
     last_stage = next((phase for phase in reversed(phases) if phase in known), "not_reached")
     server_ready = "gui-import-" + REGION in phases
+    fit = window_fit_metadata(latest)
+    safe_fit = (observed.get("ordinary_window_fit_verified") is True and
+                fit["reason"] in {"stable_already_visible", "stable_position_only"})
     final_host = latest / "game-final-host.json"
     final_apps = read_json(final_host).get("applications", []) if final_host.is_file() else []
     app_visible = (bool(pid) and [app["pid"] for app in final_apps] == [pid] and
@@ -230,10 +279,10 @@ def startup_metadata(evidence, runner_status):
     verified = all(observed.get(key) is True for key in
                    ("actual_playcover_import", "bundle_verification_passed",
                     "actual_library_doubleclick_delivered", "post_actual_gui_launch_bundle_verified"))
-    passed = (runner_status == 0 and server_ready and verified and app_visible and
+    passed = (runner_status == 0 and server_ready and verified and app_visible and safe_fit and
               unity and gfx and metal and not graphics_failure and bool(pid) and not crashes)
     return dict(step="original_launch", status=state, observed_stage=last_stage, startup_pass=passed,
-                startup_diagnostics_available=available,
+                startup_diagnostics_available=available, window_fit=fit,
                 player_log_count=len(player_logs), os_log_states=sorted(log_read_states),
                 server_ready_before_import=server_ready, original_bundle_verified=verified,
                 launch_pid_observed=bool(pid), game_window_visible=app_visible,
