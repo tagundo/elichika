@@ -126,15 +126,21 @@
   function display01Observe(options, cue, onOwner) {
     requireReady();
     var ctx = new Ctx("full", {budget:{soft:100, hard:180}});
-    var active = readDirectors(ctx), main = active.main;
-    display01Need(main && active.list.filter(function (row) { return row.heldByLiveDirector; }).length === 1 &&
-      main.item.heldByLiveDirector && main.item.path === DISPLAY01_DIRECTOR && main.item.asset === "so2022_expert",
+    // Read only the active holder. The full diagnostic reader also probes
+    // timeUpdateMode, an unavailable optional getter in this Android build.
+    var playableDirectorClass = H.findClass(DISPLAY01_PD, true), holders = liveDirectors(ctx);
+    display01Need(playableDirectorClass && holders.length < 4, "active LiveDirector enumeration did not close");
+    var held = holders.map(function (holder) {
+      var field = fieldAny(holder, ["<TimelineDirector>k__BackingField", "timelineDirector", "playableDirector", "director"]);
+      return field && liveRef(field.value);
+    }).filter(function (value) { return alive(value) && isA(value, playableDirectorClass); });
+    display01Need(held.length === 1 && pathInfo(ctx, held[0]).path === DISPLAY01_DIRECTOR,
       "active held LiveDirector identity is missing or ambiguous");
     var musicClass = cls(ctx, "LiveMusicMachine");
     var machine = musicClass && liveRef(staticValue(musicClass, "instance"));
     var sync = machine && synchronizerOf(machine);
     var director = sync && liveRef(fv(sync, "timelineDirector"));
-    display01Need(display01FullType(sync, SYNCHRONIZER) && alive(director) && iid(director) === main.item.instanceId,
+    display01Need(display01FullType(sync, SYNCHRONIZER) && alive(director) && iid(director) === iid(held[0]),
       "music synchronizer and LiveDirector disagree");
     var tid = H.dispatcherStatus().mainTid, frame = inv(ctx, "UnityEngine.Time", "get_frameCount", null);
     display01Need(Number.isInteger(tid) && tid > 0 && typeof Process !== "undefined" &&
@@ -198,10 +204,15 @@
         rendererVisible:inv(ctx, DISPLAY01_RENDERER, "get_isVisible", renderer) === true,
         sortingOrder:inv(ctx, DISPLAY01_RENDERER, "get_sortingOrder", renderer)});
     });
-    display01Need(shaderIds.size === 1 && materialIds.size === 3 &&
-      new Set(materialIds.values()).size === 3 && ctx.errors.length === 0 && !ctx.pastHard() &&
-      frame === inv(ctx, "UnityEngine.Time", "get_frameCount", null) &&
-      time === inv(ctx, DISPLAY01_PD, "get_time", director), "source snapshot is incomplete or crossed a managed frame");
+    display01Need(shaderIds.size === 1,"the original rendering roles do not share one native Shader identity");
+    display01Need(materialIds.size === 3 && new Set(materialIds.values()).size === 3,
+      "the original three source Materials do not resolve to distinct live objects");
+    display01Need(ctx.errors.length === 0,"managed lookup failed at " + ctx.errors.slice(0,3).map(function (row) {
+      return String(row.at).replace(/[^a-z0-9_.:]/gi, "").slice(0,55);
+    }).join(", "));
+    display01Need(!ctx.pastHard(),"role discovery exceeded its bounded UnityMain time");
+    display01Need(frame === inv(ctx, "UnityEngine.Time", "get_frameCount", null),"source snapshot crossed a managed frame");
+    display01Need(time === inv(ctx, DISPLAY01_PD, "get_time", director),"Director clock changed within the source snapshot");
     var owner = {role:"Camera1", loadEpoch:options.loadEpoch, mainThreadId:tid,
       camera:display01Native(camera.object), cameraInstanceId:camera.iid,
       managedSynchronizer:sync.handle.toString(), managedDirector:director.handle.toString(),
