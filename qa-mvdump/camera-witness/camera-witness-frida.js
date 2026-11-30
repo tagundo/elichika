@@ -10,12 +10,21 @@ function install(owner,provenance,requests) {
   if (images.length!==1) throw Error("exactly one loaded Unity engine is required");
   const {base}=images[0];
   const image={base:base.toString(),arch:Process.arch,pointerSize:Process.pointerSize,unitySha256:provenance.unitySha256};
-  const io={copy(address,length) {
+  let failure = "none";
+  const io={readFailure:()=>failure,copy(address,length) {
+    failure="none";
     const start=ptr("0x"+address.toString(16));
-    const range=Process.findRangeByAddress(start);
-    if (!range || range.protection[0]!=="r" || address+BigInt(length)>BigInt(range.base.toString())+BigInt(range.size)) return null;
-    const buffer=start.readVolatile(length);
-    return buffer===null ? null : new Uint8Array(buffer);
+    const tag=address >> 56n ? ", high-byte-set" : "";
+    const reject=reason=>{failure=reason+tag;return null;};
+    let range;
+    try { range=Process.findRangeByAddress(start); } catch(_) { return reject("range-lookup-failed"); }
+    if (!range) return reject("no-range");
+    if (range.protection[0]!=="r") return reject("not-readable");
+    const baseAddress=BigInt(range.base.toString());
+    if (address<baseAddress || address+BigInt(length)>baseAddress+BigInt(range.size)) return reject("range-end");
+    let buffer;
+    try { buffer=start.readVolatile(length); } catch(_) { return reject("read-failed"); }
+    return buffer===null ? reject("read-failed") : new Uint8Array(buffer);
   }};
   const run=witness.capture(io,image,owner,provenance,requests);
   const hooks=[];

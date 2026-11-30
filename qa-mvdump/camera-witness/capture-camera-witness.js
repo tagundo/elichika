@@ -29,12 +29,17 @@ function capture(io,image,owner,provenance,requests) {
   const base=raw.address(image.base), peek=clock.prepare(io,image,owner).peek;
   sort.authenticate(io,base,image.arch,image.pointerSize,image.unitySha256);
   const active=new Map();
+  const preparationFailures=new Map();
   let closed=false,lastFailure=null,emptyFrames=0;
 
   function retain(row,error) {
     const message=String(error?.message??error).slice(0,190);
     if (row && row.failures.length<4) row.failures.push(message);
-    else if (!row) lastFailure=message;
+    else if (!row) {
+      lastFailure=message;
+      if (preparationFailures.has(message) || preparationFailures.size < 8)
+        preparationFailures.set(message,(preparationFailures.get(message)??0)+1);
+    }
   }
   function closeSlot(state) { active.delete(state.sample.renderTag); state.row.active=null; }
   function consider(state) {
@@ -95,7 +100,7 @@ function capture(io,image,owner,provenance,requests) {
     }
   }
   function status() {
-    return {closed,emptyFrames,lastFailure,windows:wanted.map(row=>({id:row.id,tries:row.tries,
+    return {closed,emptyFrames,lastFailure,preparationFailures:Object.fromEntries(preparationFailures),windows:wanted.map(row=>({id:row.id,tries:row.tries,
       captured:!!row.receipt,active:!!row.active,failures:[...row.failures]}))};
   }
   function finish() {

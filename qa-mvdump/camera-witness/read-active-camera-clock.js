@@ -13,17 +13,18 @@ function address(value) {
   need(typeof value==="bigint" && value>0n && value<limit && value%4n===0n,"invalid native pointer");
   return value;
 }
-function bytes(io, ptr, n) {
+function bytes(io, ptr, n, label) {
   ptr=address(ptr);
   need(Number.isInteger(n) && n>0 && n<=0x100 && ptr+BigInt(n)<=limit,"invalid native copy span");
   const out=io.copy(ptr,n);
-  need(out instanceof Uint8Array && out.length===n,"unreadable native clock span");
+  if (!(out instanceof Uint8Array) || out.length!==n)
+    throw Error(`unreadable native clock span: ${label ?? "original-code"} (${io.readFailure?.() ?? "no-detail"})`);
   return out.slice();
 }
 function view(source) { return new DataView(source.buffer,source.byteOffset,source.byteLength); }
-function ptr(io, at) { return address(view(bytes(io,at,8)).getBigUint64(0,true)); }
-function uint(io, at) { return view(bytes(io,at,4)).getUint32(0,true); }
-function iid(io, object) {return view(bytes(io,object+8n,4)).getInt32(0,true);}
+function ptr(io, at, label) { return address(view(bytes(io,at,8,label)).getBigUint64(0,true)); }
+function uint(io, at, label) { return view(bytes(io,at,4,label)).getUint32(0,true); }
+function iid(io, object, label) {return view(bytes(io,object+8n,4,label)).getInt32(0,true);}
 function hex(source) { return Array.from(source,x=>digits[x]).join(""); }
 
 function authenticate(io, image) {
@@ -52,38 +53,38 @@ function prepare(io, image, owner) {
   const stableKeys=["data","tag","renderState","clockState","frame","graph","graphGeneration","graphObject",
     "rootHandle","rootGeneration","root"];
   function activeDirector() {
-    need(ptr(io,managedSync+0x10n)===managedDirector && ptr(io,managedDirector+0x10n)===director &&
-      iid(io,director)===directorIID,"active stock director identity changed");
-    const directorVtable=ptr(io,director);
-    need(directorVtable===base+OFFSET.directorTable && ptr(io,directorVtable+0x110n)===base+OFFSET.directorGetTime,
+    need(ptr(io,managedSync+0x10n,"synchronizer-director")===managedDirector && ptr(io,managedDirector+0x10n,"managed-cached-director")===director &&
+      iid(io,director,"native-director-identity")===directorIID,"active stock director identity changed");
+    const directorVtable=ptr(io,director,"native-director-vtable");
+    need(directorVtable===base+OFFSET.directorTable && ptr(io,directorVtable+0x110n,"director-virtual-getter")===base+OFFSET.directorGetTime,
       "native Director getter does not match the proved method");
-    const handles=view(bytes(io,director+0x88n,0x1c));
+    const handles=view(bytes(io,director+0x88n,0x1c,"director-handles"));
     const graph=address(handles.getBigUint64(0,true));
     const rootHandle=address(handles.getBigUint64(0x10,true));
     const graphGeneration=handles.getUint32(8,true)&0xfffffffe;
     const rootGeneration=handles.getUint32(0x18,true)&0xfffffffe;
-    need(uint(io,graph+0x20n)===(graphGeneration>>>0),"expired native Director graph handle");
-    need(uint(io,rootHandle+0x20n)===(rootGeneration>>>0),"expired native Director root handle");
-    const graphObject=ptr(io,graph+0x28n), root=ptr(io,rootHandle+0x28n), rootVtable=ptr(io,root);
-    need(rootVtable===base+OFFSET.rootTable && ptr(io,rootVtable+0x60n)===base+OFFSET.rootGetTime,
+    need(uint(io,graph+0x20n,"graph-handle-generation")===(graphGeneration>>>0),"expired native Director graph handle");
+    need(uint(io,rootHandle+0x20n,"root-handle-generation")===(rootGeneration>>>0),"expired native Director root handle");
+    const graphObject=ptr(io,graph+0x28n,"graph-object"), root=ptr(io,rootHandle+0x28n,"root-object"), rootVtable=ptr(io,root,"root-vtable");
+    need(rootVtable===base+OFFSET.rootTable && ptr(io,rootVtable+0x60n,"root-virtual-getter")===base+OFFSET.rootGetTime,
       "active root getter is outside the proved generic Playable profile");
     return {graph,graphGeneration,graphObject,rootHandle,rootGeneration,root};
   }
   function stableClock(read) {
     const first=read();
-    const clock=bytes(io,first.root+0x38n,8);
+    const clock=bytes(io,first.root+0x38n,8,"raw-director-time");
     const second=read();
     need(stableKeys.every(key=>first[key]===second[key]) &&
-      hex(clock)===hex(bytes(io,first.root+0x38n,8)),"submission clock or native identity changed during copy");
+      hex(clock)===hex(bytes(io,first.root+0x38n,8,"raw-director-time")),"submission clock or native identity changed during copy");
     const time=view(clock).getFloat64(0,true);
     need(Number.isFinite(time),"non-finite source Playable clock");
     return {first,time,directorTimeLE:hex(clock)};
   }
   function currentCamera(data) {
-    need(ptr(io,data+8n)===camera && iid(io,camera)===cameraIID,"prepared Camera1 object differs");
-    const tag=uint(io,data+0x7bcn), renderState=ptr(io,base+OFFSET.rendererSlot);
-    need(uint(io,renderState+0x388n)===tag,"prepared rendering epoch differs");
-    const clockState=ptr(io,base+OFFSET.timeSlot), frame=uint(io,clockState+0xc8n);
+    need(ptr(io,data+8n,"camera-data-owner")===camera && iid(io,camera,"native-camera-identity")===cameraIID,"prepared Camera1 object differs");
+    const tag=uint(io,data+0x7bcn,"camera-data-render-tag"), renderState=ptr(io,base+OFFSET.rendererSlot,"render-state-singleton");
+    need(uint(io,renderState+0x388n,"render-state-tag")===tag,"prepared rendering epoch differs");
+    const clockState=ptr(io,base+OFFSET.timeSlot,"time-manager-singleton"), frame=uint(io,clockState+0xc8n,"logical-frame-count");
     need(frame<=0x7fffffff,"logical frame outside replay range");
     return {data,tag,renderState,clockState,frame,...activeDirector()};
   }
@@ -92,10 +93,10 @@ function prepare(io, image, owner) {
   function atPrepare(event) {
     need(event?.loadEpoch===epoch && event.threadId===thread && address(event.pc)===base+0x25ebd4n,
       "not the verified main-thread Camera1 prepared callback");
-    const handle=address(event.x20), data=ptr(io,handle);
-    if (ptr(io,data+8n)!==camera) return null;
+    const handle=address(event.x20), data=ptr(io,handle,"camera-data-handle");
+    if (ptr(io,data+8n,"camera-data-owner")!==camera) return null;
     const value=stableClock(()=>{
-      need(ptr(io,handle)===data,"CameraData preparation changed during copy");
+      need(ptr(io,handle,"camera-data-handle")===data,"CameraData preparation changed during copy");
       return currentCamera(data);
     });
     return {renderTag:value.first.tag,time:value.time,nativeFrameCount:value.first.frame,
@@ -107,7 +108,7 @@ function prepare(io, image, owner) {
     const job=address(event.x2);
     const preparedData=address(event.preparedCameraData);
     function current() {
-      const drawArgs=ptr(io,job+0x18n), data=ptr(io,drawArgs+0x10n);
+      const drawArgs=ptr(io,job+0x18n,"submitted-draw-args"), data=ptr(io,drawArgs+0x10n,"submitted-camera-data");
       need(data===preparedData,"prepared CameraData object differs");
       const current=currentCamera(data);
       need(current.tag===event.preparedRenderTag,"prepared rendering epoch differs");
