@@ -14,6 +14,8 @@ import shutil
 import subprocess
 import sys
 
+from stock_game_attach import public_report
+
 
 RECIPE = "3382c5132b3a005ba15a2713377872b643e8fb8e"
 SERVER = "28b80a8b43898ef9544d8452fef76181839eec6e"
@@ -61,6 +63,23 @@ SELECT_CANDIDATES = """    selected_candidates = [next(row for row in manifest['
 """
 POST_FAILURE = """            if not result['post_actual_gui_launch_bundle_verified']:
                 result['status'] = 'FAIL_VERIFICATION_AFTER_ACTUAL_GUI_LAUNCH'
+"""
+
+
+FINAL_OBSERVATION = """            result['status'] = 'ACTUAL_IMPORT_AND_LAUNCH_OBSERVED_GAMEPLAY_UNPROVEN'
+"""
+ATTACH_BEFORE_EXIT = """            if (candidate.get('role') == 'original-control' and
+                    result.get('actual_playcover_import') is True and
+                    result.get('bundle_verification_passed') is True and
+                    result.get('actual_library_doubleclick_delivered') is True and
+                    installed_info.get('CFBundleExecutable') == 'global' and
+                    result.get('post_actual_gui_launch_bundle_verified') is True and
+                    result.get('ordinary_window_fit_verified') is True and
+                    result.get('process_alive_after_observation') is True and
+                    result.get('final_screen', {}).get('status') == 'CAPTURED'):
+                from stock_game_attach import attach_before_exit
+                source_image = folder / 'post-gui-install-verification' / 'candidate-macho' / 'global'
+                result['game_attach'] = attach_before_exit(pid, app, source_image, build / 'HostEvidence')
 """
 
 
@@ -129,6 +148,7 @@ def copy_recipe(source, destination):
     need(not capture(["git", "status", "--porcelain", "--untracked-files=no"], source))
     shutil.copytree(source / "qa" / "playcover", destination)
     patch_window_fit(destination)
+    shutil.copyfile(Path(__file__).with_name("stock_game_attach.py"), destination / "stock_game_attach.py")
     manifest_path = destination / "manifest.json"
     manifest = read_json(manifest_path)
     [control] = [row for row in manifest["controls"] if row["region"] == REGION]
@@ -148,7 +168,8 @@ def copy_recipe(source, destination):
     runner = runner.replace(SELECT_CANDIDATES, "    selected_candidates = []\n")
     runner = runner.replace(POST_FAILURE, POST_FAILURE +
                             "                startup_capture(pid, 'startup-post-gui-verification')\n")
-    runner_path.write_text(runner)
+    need(runner.count(FINAL_OBSERVATION) == 1)
+    runner_path.write_text(runner.replace(FINAL_OBSERVATION, ATTACH_BEFORE_EXIT + FINAL_OBSERVATION))
 
     capture_path = destination / "capture_startup.py"
     startup = capture_path.read_text()
@@ -289,6 +310,7 @@ def startup_metadata(evidence, runner_status):
               unity and gfx and metal and not graphics_failure and bool(pid) and not crashes)
     return dict(step="original_launch", status=state, observed_stage=last_stage, startup_pass=passed,
                 startup_diagnostics_available=available, window_fit=fit,
+                game_attach=public_report(observed.get("game_attach")),
                 player_log_count=len(player_logs), os_log_states=sorted(log_read_states),
                 server_ready_before_import=server_ready, original_bundle_verified=verified,
                 launch_pid_observed=bool(pid), game_window_visible=app_visible,
