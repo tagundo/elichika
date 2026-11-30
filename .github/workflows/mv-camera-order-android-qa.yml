@@ -266,6 +266,15 @@ jobs:
             --evidence toolkit/evidence --out camera1-diagnostics \
             --credential "$RUNNER_TEMP/host-go-fixture/synthetic-account.private.json"
 
+      - name: Record allowlisted client startup milestones
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p camera1-diagnostics
+          python3 self/qa-mvdump/camera-witness/early-runtime-status.py \
+            --evidence toolkit/evidence --log "$RUNNER_TEMP/camera-order-qa.local.log" \
+            --out camera1-diagnostics/native-startup-status.json
+
       - name: Upload the Camera1 diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -273,6 +282,7 @@ jobs:
           name: camera1-order-display01-12022
           path: |
             camera1-diagnostics/capture-status.json
+            camera1-diagnostics/native-startup-status.json
             camera1-diagnostics/camera1-fixture.json
             camera1-diagnostics/camera1-order-1202203.json
           if-no-files-found: error
