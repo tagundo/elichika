@@ -27,9 +27,14 @@ swiftc=$(xcrun -f swiftc 2>/dev/null) || {
     printf '%s\n' 'MAC_HOST {"check":"swift","status":"unavailable"}'
     exit 2
 }
+sdk_path=$(xcrun --sdk macosx --show-sdk-path 2>/dev/null) || {
+    printf '%s\n' 'MAC_HOST {"check":"swift","status":"sdk_unavailable"}'
+    exit 2
+}
 compile_start=$SECONDS
 compile_status=0
-/usr/bin/perl -e 'alarm shift; exec @ARGV' 40 "$swiftc" "$source_dir/MacHost.swift" \
+/usr/bin/perl -e 'alarm shift; exec @ARGV' 40 "$swiftc" -sdk "$sdk_path" -swift-version 5 -target arm64-apple-macosx15.0 \
+    "$source_dir/MacHost.swift" \
     -framework AppKit -framework ApplicationServices -framework Metal -o "$work/mac-host-probe" >"$work/compile.log" 2>&1 || compile_status=$?
 if ((compile_status)); then
     compile_elapsed=$((SECONDS-compile_start))
