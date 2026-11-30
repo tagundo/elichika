@@ -1,0 +1,27 @@
+name: macOS host readiness for MV comparison
+
+on:
+  push:
+    branches: [codex/camera-order-android-qa-20261130]
+    paths:
+      - .github/workflows/mv-macos-host-qa.yml
+      - qa-mvdump/macos-host/**
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/codex/camera-order-android-qa-20261130' && github.event_name == 'push'
+    runs-on: ${{ matrix.macos }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        macos: [macos-15, macos-26]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run self-contained WindowServer, Metal and LLDB probe
+        run: bash qa-mvdump/macos-host/run.sh
