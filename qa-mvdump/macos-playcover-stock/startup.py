@@ -1,0 +1,288 @@
+"""Prepare the pinned original-only PlayCover startup check and emit safe metadata."""
+
+from collections import Counter
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+
+
+RECIPE = "3382c5132b3a005ba15a2713377872b643e8fb8e"
+SERVER = "28b80a8b43898ef9544d8452fef76181839eec6e"
+SUBMODULES = {"assets": "1b0154db2976ba345fb30f3516018bb04d408ce1",
+              "modtools": "524518e136107b27b89cf33cb2fd9eca0f8e5acc"}
+DRAFT = 443949312
+ASSET = 743333911
+SIZE = 67513144
+IPA_SHA = "926b160d1607526e5f9924d2723fb576b1da6e2c3ff178473a21b5cab53880f6"
+IPA_NAME = "QA_ORIGINAL_GL_LOCAL_allstarslocalgl.ipa"
+REGION = "GL_LOCAL_ORIGINAL_CONTROL"
+BUNDLE = "com.klab.lovelive.allstars.global"
+TEMPLATE_SHA = "90680f5885dc680c17eddbbff145a561901f06e69b8e412d98b55157aa5c0b27"
+ENDPOINTS = ("/login/startup", "/login/login", "/bootstrap/fetchBootstrap", "/liveMv/start")
+STATES = {"IN_PROGRESS", "FAIL_GUI_IMPORT", "FAIL_VERIFICATION_BEFORE_GAME_LAUNCH",
+          "FAIL_ACTUAL_LIBRARY_TILE_LAUNCH", "FAIL_VERIFICATION_AFTER_ACTUAL_GUI_LAUNCH",
+          "FAIL_PROCESS_EXITED_BEFORE_VISIBLE_UI", "FAIL_ORDINARY_OS_WINDOW_FIT_NO_GAME_INPUT_SENT",
+          "ACTUAL_IMPORT_AND_LAUNCH_OBSERVED_GAMEPLAY_UNPROVEN"}
+CRASH_TYPES = {"EXC_CRASH", "EXC_BAD_ACCESS", "EXC_BREAKPOINT", "EXC_BAD_INSTRUCTION",
+               "EXC_RESOURCE", "EXC_GUARD"}
+TERMINATION_TYPES = {"DYLD", "CODESIGNING", "SIGNAL", "WATCHDOG", "FRONTBOARD", "RUNNINGBOARD"}
+RECIPE_STAGES = {"verify-apple-silicon-windowserver", "download-pinned-playcover",
+                 "open-actual-playcover", "start-disposable-frozen-elichika"}
+CASE_STAGES = {"gui-import", "import-failed", "verify-imported-bundle", "verification-failed",
+               "launch-imported-app", "launch-failed", "post-gui-verification-failed",
+               "early-process-exit", "window-fit-blocked", "observed"}
+OS_LOG_STATES = {"NO_EXACT_OBSERVED_PID", "READ_EXACT_PID_ALLOWLISTED_STARTUP_ONLY",
+                 "OS_LOG_UNAVAILABLE", "OS_LOG_OUTPUT_EXCEEDS_BOUND", "OS_LOG_READ_FAILED"}
+STARTUP_LABELS = ("startup-no-observed-pid", "startup-early-exit",
+                  "startup-post-gui-verification", "startup-visible-process",
+                  "startup-exited-during-ui")
+
+SELECT_CANDIDATES = """    selected_candidates = [next(row for row in manifest['candidates'] if row['region'] == region)
+                           for region in selected_regions]
+"""
+POST_FAILURE = """            if not result['post_actual_gui_launch_bundle_verified']:
+                result['status'] = 'FAIL_VERIFICATION_AFTER_ACTUAL_GUI_LAUNCH'
+"""
+
+
+def emit(**fields):
+    print("MAC_PLAYCOVER_STOCK " + json.dumps(fields, sort_keys=True), flush=True)
+
+
+def need(test):
+    if not test:
+        raise ValueError("pinned startup preflight failed")
+
+
+def read_json(path):
+    return json.loads(path.read_text())
+
+
+def capture(argv, cwd=None):
+    return subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          check=True, timeout=30, text=True).stdout.strip()
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def draft_asset():
+    release = json.loads(capture(["gh", "api", "--method", "GET",
+                                  f"repos/tagundo/elichika/releases/{DRAFT}"]))
+    need(release.get("draft") is True and release.get("published_at") is None)
+    [item] = [item for item in release["assets"] if item["id"] == ASSET]
+    need((item["name"], item["size"], item["digest"]) == (IPA_NAME, SIZE, "sha256:" + IPA_SHA))
+
+
+def fetch_ipa(work):
+    draft_asset()
+    fixtures = work / "fixtures"
+    fixtures.mkdir(parents=True, exist_ok=True)
+    original = fixtures / IPA_NAME
+    with original.open("xb") as out, (work / "asset.stderr").open("xb") as err:
+        subprocess.run(["gh", "api", "--method", "GET", f"repos/tagundo/elichika/releases/assets/{ASSET}",
+                        "-H", "Accept: application/octet-stream"], stdout=out, stderr=err,
+                       check=True, timeout=180)
+    need(original.stat().st_size == SIZE and digest(original) == IPA_SHA)
+    draft_asset()
+    emit(step="fixture", status="exact_unpublished_original")
+
+
+def copy_recipe(source, destination):
+    need(capture(["git", "rev-parse", "HEAD"], source) == RECIPE)
+    need(not capture(["git", "status", "--porcelain", "--untracked-files=no"], source))
+    shutil.copytree(source / "qa" / "playcover", destination)
+    manifest_path = destination / "manifest.json"
+    manifest = read_json(manifest_path)
+    [control] = [row for row in manifest["controls"] if row["region"] == REGION]
+    need((control["role"], control["bundle_id"], control["asset_id"], control["name"],
+          control["sha256"], manifest["server_source_ref"]) ==
+         ("original-control", BUNDLE, ASSET, IPA_NAME, IPA_SHA, SERVER))
+    need(manifest["playcover_dmg_sha256"] ==
+         "54e01381205ed7de05f8316ca229eab39ab8f6202b0dda4de07e98396e64d79e")
+    manifest.update(controls=[control], candidates=[], execution_regions=["GL_LOCAL"],
+                    startup_only=False, same_install_relaunch=False,
+                    diagnostic_install_profile="standard")
+    manifest_path.write_text(json.dumps(manifest) + "\n")
+
+    runner_path = destination / "run_qa.py"
+    runner = runner_path.read_text()
+    need(runner.count(SELECT_CANDIDATES) == 1 and runner.count(POST_FAILURE) == 1)
+    runner = runner.replace(SELECT_CANDIDATES, "    selected_candidates = []\n")
+    runner = runner.replace(POST_FAILURE, POST_FAILURE +
+                            "                startup_capture(pid, 'startup-post-gui-verification')\n")
+    runner_path.write_text(runner)
+
+    capture_path = destination / "capture_startup.py"
+    startup = capture_path.read_text()
+    metal_prefixes = r"|Metal\b|Renderer:"
+    need(startup.count(metal_prefixes) == 1)
+    capture_path.write_text(startup.replace(
+        metal_prefixes, r"|Metal\b|Initializing Metal device caps:|Using Metal device:|Renderer:"
+    ))
+
+
+def build_server(server, recipe, work):
+    need(capture(["git", "rev-parse", "HEAD"], server) == SERVER)
+    for path, pin in SUBMODULES.items():
+        need(capture(["git", "rev-parse", "HEAD"], server / path) == pin)
+    need(not (server / "userdata.db").exists())
+    legacy = server / "yumemichi_userdata.db"
+    need(legacy.is_file() and not legacy.is_symlink() and digest(legacy) == TEMPLATE_SHA)
+    legacy.unlink()
+    (server / "config.json").write_text(json.dumps({
+        "server_address": "127.0.0.1:8080", "locales": "ja,en",
+        "tutorial": False, "cdn_cache": False
+    }))
+    binary = work / "server"
+    account_seed = work / "seed-account"
+    env = {**os.environ, "CGO_ENABLED": "0", "ELICHIKA_TEST_RUNTIME": str(server),
+           "ELICHIKA_TEST_FIXTURE_LANGUAGE": "en"}
+    commands = [
+        ["go", "build", "-trimpath", "-o", str(binary), "."],
+        [str(binary), "rebuild_assets"],
+        ["go", "build", "-trimpath", "-o", str(account_seed), str(recipe / "seed_account.go")],
+        [str(account_seed)],
+    ]
+    with (work / "server-build.log").open("xb") as log:
+        for argv in commands:
+            subprocess.run(argv, cwd=server, env=env, stdout=log, stderr=log,
+                           check=True, timeout=900)
+    emit(step="server", status="pinned_assets_and_synthetic_account_ready",
+         source=SERVER, binary_sha256=digest(binary))
+    return binary
+
+
+def startup_metadata(evidence, runner_status):
+    summary = read_json(evidence / "summary.json")
+    rows = summary.get("candidates", [])
+    need(len(rows) <= 1)
+    observed = rows[0] if rows else {}
+    if observed:
+        need((observed["region"], observed["sha256"], observed["role"]) ==
+             (REGION, IPA_SHA, "original-control"))
+    if summary.get("status") == "BLOCKED_ACTUAL_PLAYCOVER_QA":
+        state = "recipe_blocked"
+    else:
+        state = observed.get("status", "not_reached")
+        state = state if state in STATES else "not_reached"
+
+    pid = observed.get("actual_pid")
+    latest = evidence / REGION
+    lines, crashes, log_read_states, player_logs = [], {}, set(), set()
+    available, launch_assertion, scene_failure = False, False, False
+    for label in STARTUP_LABELS:
+        path = latest / label / "startup-diagnostic.json"
+        if not path.is_file():
+            continue
+        data = read_json(path)
+        need(data["bundle_identifier"] == BUNDLE and data["pid"] == (pid or 0))
+        available = True
+        for row in data["crashes"]:
+            sha = row["sha256"]
+            need(isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{64}", sha))
+            crashes.setdefault(sha, row)
+        for row in data.get("log_files", []):
+            lines.extend(row.get("allowlisted_startup_lines", []))
+            launch_assertion |= bool(row.get("objc_launch_assertions"))
+            if row.get("file") in {"Player.log", "unity.log", "Unity.log"}:
+                player_logs.add(row.get("sha256"))
+        unified = data.get("unified_startup", {})
+        state_key = unified.get("status")
+        if state_key in OS_LOG_STATES:
+            log_read_states.add(state_key)
+        for row in unified.get("records", []):
+            if "message" in row:
+                lines.append(row["message"])
+            launch_assertion |= bool(row.get("objc_launch_assertion"))
+            scene_failure |= bool(row.get("scene_creation_failure"))
+    launch_assertion |= any(bool(row.get("objc_launch_assertions")) for row in crashes.values())
+    namespaces = {row.get("termination", {}).get("namespace") for row in crashes.values()}
+    exceptions = {row.get("exception", {}).get("type") for row in crashes.values()}
+    unity = any(line.startswith("Initialize engine version:") for line in lines)
+    gfx = any(re.search(r"^(?:GfxDevice:|Creating GfxDevice:)", line, re.I) for line in lines)
+    metal_device = r"^(?:Metal (?:selected device|renderer|device name):|Initializing Metal device caps:|" \
+                   r"Using Metal device:|Metal:\s*(?:Using|Selected)\s+(?:Metal\s+)?device\b)"
+    failed_device = r"^(?:Metal:\s*)?(?:No supported renderers|(?:Failed|Unable|Could not)" \
+                    r" to (?:create|initialize).*(?:device|Metal|graphics))"
+    metal = any(re.search(metal_device, line, re.I) for line in lines)
+    graphics_failure = any(re.search(failed_device, line, re.I) for line in lines)
+    loader_failure = "DYLD" in namespaces or any(bool(row.get("loader_reasons")) for row in crashes.values())
+    endpoints = Counter(row["path"] for row in summary.get("actual_server_request_metadata", [])
+                        if row["path"] in ENDPOINTS and 200 <= row["status"] < 300)
+    phases = [row["stage"] for row in summary.get("stages", [])]
+    known = RECIPE_STAGES | {phase + "-" + REGION for phase in CASE_STAGES}
+    last_stage = next((phase for phase in reversed(phases) if phase in known), "not_reached")
+    server_ready = "gui-import-" + REGION in phases
+    final_host = latest / "game-final-host.json"
+    final_apps = read_json(final_host).get("applications", []) if final_host.is_file() else []
+    app_visible = (bool(pid) and [app["pid"] for app in final_apps] == [pid] and
+                   observed.get("process_alive_after_observation") is True and
+                   observed.get("final_screen", {}).get("status") == "CAPTURED")
+    verified = all(observed.get(key) is True for key in
+                   ("actual_playcover_import", "bundle_verification_passed",
+                    "actual_library_doubleclick_delivered", "post_actual_gui_launch_bundle_verified"))
+    passed = (runner_status == 0 and server_ready and verified and app_visible and
+              unity and gfx and metal and not graphics_failure and bool(pid) and not crashes)
+    return dict(step="original_launch", status=state, observed_stage=last_stage, startup_pass=passed,
+                startup_diagnostics_available=available,
+                player_log_count=len(player_logs), os_log_states=sorted(log_read_states),
+                server_ready_before_import=server_ready, original_bundle_verified=verified,
+                launch_pid_observed=bool(pid), game_window_visible=app_visible,
+                unity_init_marker=unity, unity_device_marker=gfx, game_metal_marker=metal,
+                graphics_failure=graphics_failure, loader_failure=loader_failure,
+                uikit_launch_assertion=launch_assertion, scene_creation_failure=scene_failure,
+                matching_crashes=len(crashes), termination_classes=sorted(namespaces & TERMINATION_TYPES),
+                exception_types=sorted(exceptions & CRASH_TYPES), loopback_http_2xx=dict(endpoints))
+
+
+def launch(source, server, work):
+    need(not (Path.home() / "Library" / "Containers" / BUNDLE).exists())
+    original = work / "fixtures" / IPA_NAME
+    need(original.stat().st_size == SIZE and digest(original) == IPA_SHA)
+    recipe = work / "recipe"
+    copy_recipe(source, recipe)
+    emit(step="recipe", status="pinned_original_only_standard_playcover")
+    binary = build_server(server, recipe, work)
+    evidence = work / "local-evidence"
+    sdk = capture(["xcrun", "--sdk", "macosx", "--show-sdk-path"])
+    with (work / "playcover-local.log").open("xb") as log:
+        code = subprocess.run([sys.executable, "-B", str(recipe / "run_qa.py"),
+                               "--fixtures", str(work / "fixtures"), "--evidence", str(evidence),
+                               "--server-source", str(server), "--server-binary", str(binary)],
+                              env={**os.environ, "SDKROOT": sdk}, stdout=log, stderr=log,
+                              timeout=1000).returncode
+    result = startup_metadata(evidence, code)
+    emit(**result)
+    return 0 if result["startup_pass"] else 1
+
+
+def main():
+    operation, work, *paths = sys.argv[1:]
+    work = Path(work).resolve()
+    need(platform.system() == "Darwin" and platform.machine() == "arm64" and
+         os.environ.get("GITHUB_ACTIONS") == "true" and work.is_relative_to(Path(os.environ["RUNNER_TEMP"]).resolve()))
+    if operation == "fetch":
+        fetch_ipa(work)
+        return 0
+    need(operation == "launch" and len(paths) == 2)
+    source, server = (Path(path).resolve() for path in paths)
+    need(source != server and server.name == "stock-playcover-server" and
+         server.is_relative_to(Path(os.environ["GITHUB_WORKSPACE"]).resolve()))
+    return launch(source, server, work)
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (KeyError, OSError, subprocess.SubprocessError, ValueError) as error:
+        emit(step="preflight_or_launcher", status="failed", failure_class=type(error).__name__)
+        raise SystemExit(2)

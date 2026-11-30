@@ -1,0 +1,81 @@
+name: Original GL Local PlayCover startup metadata
+
+on:
+  push:
+    branches: [codex/camera-order-android-qa-20261130]
+    paths:
+      - .github/workflows/mv-playcover-stock-startup.yml
+      - qa-mvdump/macos-playcover-stock/**
+
+permissions:
+  # The original IPA is an existing draft asset and the scoped GET requires
+  # contents:write. The probe never publishes or updates that release.
+  contents: write
+
+concurrency:
+  group: original-gl-local-stock-startup
+  cancel-in-progress: false
+
+jobs:
+  original-startup:
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/codex/camera-order-android-qa-20261130' && github.event_name == 'push'
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - name: Check out current metadata harness
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify the host window, input permissions and Metal readback
+        run: |
+          bash qa-mvdump/macos-host/run.sh | tee "$RUNNER_TEMP/mac-host-meta.log"
+          python3 -B - "$RUNNER_TEMP/mac-host-meta.log" <<'PY'
+          import json, sys
+          from pathlib import Path
+          prefix = "MAC_HOST "
+          rows = {row["check"]: row for row in
+                  (json.loads(line[len(prefix):]) for line in Path(sys.argv[1]).read_text().splitlines()
+                   if line.startswith(prefix))}
+          assert rows["platform"]["windowserver"] is True
+          assert all(rows["gui"][key] for key in ("visible_window", "accessibility", "screen_capture"))
+          assert rows["metal"]["command_completed"] and rows["metal"]["exact_readback"]
+          PY
+
+      - name: Check out the audited PlayCover QA recipe
+        uses: actions/checkout@v4
+        with:
+          repository: tagundo/elichika
+          ref: 3382c5132b3a005ba15a2713377872b643e8fb8e
+          path: stock-playcover-recipe
+          sparse-checkout: qa/playcover
+          persist-credentials: false
+
+      - name: Check out the exact server and stage assets
+        uses: actions/checkout@v4
+        with:
+          repository: tagundo/elichika
+          ref: 28b80a8b43898ef9544d8452fef76181839eec6e
+          path: stock-playcover-server
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.12'
+          cache: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Read only the pinned original byte stream from the existing draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B qa-mvdump/macos-playcover-stock/startup.py fetch "$RUNNER_TEMP/stock-playcover"
+
+      - name: Start the frozen server and record only original startup metadata
+        run: |
+          python3 -B qa-mvdump/macos-playcover-stock/startup.py \
+            launch "$RUNNER_TEMP/stock-playcover" stock-playcover-recipe stock-playcover-server
