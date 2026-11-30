@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import signal
 import struct
 import subprocess
 import time
@@ -18,10 +20,19 @@ WINDOWS = {
     "scanner_store_match": (0x671A28, 0x18, "f076ec3a09c21ac679df82dc6ed93bbef99d785375d43a52da9bf20f31a97514"),
 }
 PREFIX = "STOCK_LLDB "
+PHASE_PREFIX = "STOCK_LLDB_PHASE "
+PHASES = ("cli_ready", "python_ready", "bridge_ready", "target_ready", "owner_reverified", "attach_issued",
+          "attach_returned", "attached", "read_started", "read_complete", "detach_issued",
+          "detach_returned")
+TIMEOUT_CLEANUP = {"interrupt", "terminate", "kill", "pipes_closed"}
+ATTACH_TIMEOUT = 38
+CLEANUP_TIMEOUT = 2
 LLDB_FIELDS = {"attached", "loaded_executable_match", "loaded_uuid_match", "bounded_read_ok",
                "size_read_match", "scanner_store_match", "detach_verified"}
+ATTEMPT_FIELDS = LLDB_FIELDS | {"attach_denial_observed"}
 REPORT_FIELDS = LLDB_FIELDS | {"archive_uuid_match", "archive_windows_match", "same_uid",
-                               "window_settled_before", "same_window_alive_after", "ready"}
+                               "window_settled_before", "same_window_alive_after", "ready",
+                               "attach_denial_observed", "debugger_reaped"}
 STATUSES = {"not_reached", "archive_pin_unverified", "owned_window_unverified", "debugger_unavailable",
             "attach_denied", "attach_timed_out", "attach_unverified", "loaded_image_unverified",
             "detach_unverified", "window_after_detach_unverified", "verified_readonly"}
@@ -100,12 +111,15 @@ def uuid_matches(count, commands):
     return seen == [EXPECTED_UUID]
 
 
-def inspect_lldb(debugger, expected_pid, path):
-    import lldb
+def phase(name):
+    print(PHASE_PREFIX + name, flush=True)
 
-    flags = dict.fromkeys(LLDB_FIELDS, False)
+
+def inspect_lldb(lldb, debugger, expected_pid, path, host, before):
+    flags = dict.fromkeys(ATTEMPT_FIELDS, False)
+    target = None
     process = None
-    owns_process = False
+    attach_started = False
 
     def read(address, length):
         error = lldb.SBError()
@@ -114,11 +128,31 @@ def inspect_lldb(debugger, expected_pid, path):
         return bytes(data)
 
     try:
-        target = debugger.GetSelectedTarget()
-        process = target.GetProcess()
-        owns_process = process.IsValid() and process.GetProcessID() == expected_pid
-        flags["attached"] = owns_process and process.GetState() == lldb.eStateStopped
+        phase("bridge_ready")
+        debugger.SetAsync(False)
+        target = debugger.CreateTarget(path)
+        need(target.IsValid())
+        phase("target_ready")
+        need(same_window(before, window(Path(host), expected_pid, Path(path))) and
+             own_running_process(expected_pid))
+        phase("owner_reverified")
+        # The standard by-PID attach uses LLDB's detach-on-error default.
+        attach_info = lldb.SBAttachInfo(expected_pid)
+        error = lldb.SBError()
+        phase("attach_issued")
+        attach_started = True
+        process = target.Attach(attach_info, error)
+        phase("attach_returned")
+        if not error.Success():
+            cause = (error.GetCString() or "").lower()
+            flags["attach_denial_observed"] = any(
+                code in cause for code in ("not allowed to attach", "operation not permitted", "permission denied")
+            )
+            return
+        flags["attached"] = (process.IsValid() and process.GetProcessID() == expected_pid
+                             and process.GetState() == lldb.eStateStopped)
         need(flags["attached"])
+        phase("attached")
         module = target.FindModule(target.GetExecutable())
         spec = module.GetFileSpec()
         flags["loaded_executable_match"] = (module.IsValid() and spec.GetDirectory() is not None and
@@ -129,6 +163,7 @@ def inspect_lldb(debugger, expected_pid, path):
         base = text.GetLoadAddress(target)
         need(text.IsValid() and text.GetFileAddress() == PREFERRED_TEXT and
              code.IsValid() and base != lldb.LLDB_INVALID_ADDRESS)
+        phase("read_started")
         count, length = size_from_header(read(base, 32))
         flags["loaded_uuid_match"] = uuid_matches(count, read(base + 32, length))
         need(flags["loaded_uuid_match"])
@@ -137,12 +172,86 @@ def inspect_lldb(debugger, expected_pid, path):
             need(start <= base + offset and base + offset + length <= end)
             flags[field] = hash_bytes(read(base + offset, length)) == expected
         flags["bounded_read_ok"] = True
-    except (AttributeError, OSError, ValueError, struct.error, TypeError):
+        phase("read_complete")
+    except (AttributeError, KeyError, OSError, ValueError, struct.error, TypeError, subprocess.SubprocessError):
         pass
     finally:
-        if owns_process:
-            flags["detach_verified"] = process.Detach().Success()
-        print(PREFIX + json.dumps(flags, sort_keys=True), flush=True)
+        try:
+            # LLDB may have installed the process on the target before an
+            # interrupted Attach returned to Python.
+            if attach_started and (process is None or not process.IsValid()) and target.IsValid():
+                process = target.GetProcess()
+            if (process is not None and process.IsValid() and process.GetProcessID() == expected_pid
+                    and process.GetState() not in (lldb.eStateInvalid, lldb.eStateUnloaded,
+                                                   lldb.eStateDetached, lldb.eStateExited)):
+                phase("detach_issued")
+                flags["detach_verified"] = process.Detach().Success()
+                phase("detach_returned")
+        finally:
+            print(PREFIX + json.dumps(flags, sort_keys=True), flush=True)
+
+
+def debugger_command(lldb, pid, executable, host, before):
+    python_ready = f"script print({(PHASE_PREFIX + 'python_ready')!r}, flush=True)"
+    invoke = (f"script import lldb, runpy; runpy.run_path({str(Path(__file__).resolve())!r})"
+              f"['inspect_lldb'](lldb, lldb.debugger, {pid}, {str(executable)!r}, {str(host)!r}, {before!r})")
+    return [lldb, "--no-lldbinit", "--batch", "-o", "version", "-o", python_ready, "-o", invoke]
+
+
+def debugger_output(argv):
+    # Signal only the debugger we started. The application was launched
+    # separately by PlayCover and is never signaled by this probe.
+    worker = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    with worker.stdout:
+        try:
+            output, _ = worker.communicate(timeout=ATTACH_TIMEOUT)
+            return output, worker.returncode, None
+        except subprocess.TimeoutExpired as error:
+            partial = error.output or b""
+
+        for action, signum in (("interrupt", signal.SIGINT), ("terminate", signal.SIGTERM),
+                               ("kill", signal.SIGKILL)):
+            if worker.poll() is None:
+                worker.send_signal(signum)
+            else:
+                action = "pipes_closed"
+            try:
+                output, _ = worker.communicate(timeout=CLEANUP_TIMEOUT)
+                return output, worker.returncode, action
+            except subprocess.TimeoutExpired as error:
+                partial = error.output or partial
+        # An inherited pipe may survive LLDB. The context closes it at the
+        # deadline. Do not wait indefinitely after the last kill attempt.
+        return partial, worker.poll(), "pipes_closed"
+
+
+def debugger_receipt(output):
+    phases, rows = [], []
+    for line in output.decode("utf-8", errors="replace").splitlines():
+        if not phases and re.match(r"^lldb(?:-[0-9]| version )", line):
+            phases.append("cli_ready")
+        elif line.startswith(PHASE_PREFIX):
+            name = line[len(PHASE_PREFIX):]
+            if name != "cli_ready" and name in PHASES and (
+                    not phases or PHASES.index(name) > PHASES.index(phases[-1])):
+                phases.append(name)
+        elif line.startswith(PREFIX) and len(line) <= 512:
+            try:
+                value = json.loads(line[len(PREFIX):])
+            except ValueError:
+                continue
+            if (isinstance(value, dict) and set(value) == ATTEMPT_FIELDS and
+                    all(type(item) is bool for item in value.values())):
+                rows.append(value)
+    return phases, rows[0] if len(rows) == 1 else {}
+
+
+def same_window_running(host, pid, executable, before):
+    time.sleep(0.2)
+    after = window(host, pid, executable)
+    time.sleep(0.15)
+    return (same_window(before, after) and same_window(after, window(host, pid, executable))
+            and own_running_process(pid))
 
 
 def attach_before_exit(pid, app, original, host):
@@ -164,36 +273,25 @@ def attach_before_exit(pid, app, original, host):
 
         result["status"] = "debugger_unavailable"
         lldb = subprocess.check_output(["xcrun", "-f", "lldb"], text=True, timeout=5).strip()
-        invoke = (f"script import lldb, runpy; runpy.run_path({str(Path(__file__).resolve())!r})"
-                  f"['inspect_lldb'](lldb.debugger, {pid}, {str(executable)!r})")
         result["status"] = "attach_unverified"
-        try:
-            captured = subprocess.run([lldb, "--no-lldbinit", "--batch", "-p", str(pid), "-o", invoke],
-                                      capture_output=True, text=True, timeout=15)
-        except subprocess.TimeoutExpired:
+        argv = debugger_command(lldb, pid, executable, host, second)
+        output, exit_code, timeout_cleanup = debugger_output(argv)
+        result["debugger_reaped"] = exit_code is not None
+        result["phases"], flags = debugger_receipt(output)
+        result.update(flags)
+        if timeout_cleanup is not None:
             result["status"] = "attach_timed_out"
+            result["timeout_cleanup"] = timeout_cleanup
+            result["same_window_alive_after"] = same_window_running(host, pid, executable, second)
             return result
-        rows = [json.loads(line[len(PREFIX):]) for line in captured.stdout.splitlines()
-                if line.startswith(PREFIX)]
-        if not rows:
-            raw = (captured.stdout + captured.stderr).lower()
-            if any(code in raw for code in ("not allowed to attach", "operation not permitted", "permission denied")):
+        if not result["attached"]:
+            if result["attach_denial_observed"]:
                 result["status"] = "attach_denied"
             return result
-        [row] = rows
-        need(set(row) == LLDB_FIELDS and all(type(value) is bool for value in row.values()))
-        result.update(row)
-        if not result["attached"]:
-            return result
         result["status"] = "detach_unverified"
-        need(result["detach_verified"] and captured.returncode == 0)
+        need(result["detach_verified"] and exit_code == 0)
         result["status"] = "window_after_detach_unverified"
-        time.sleep(0.2)
-        after = window(host, pid, executable)
-        time.sleep(0.15)
-        result["same_window_alive_after"] = (same_window(second, after) and
-                                             same_window(after, window(host, pid, executable)) and
-                                             own_running_process(pid))
+        result["same_window_alive_after"] = same_window_running(host, pid, executable, second)
         need(result["same_window_alive_after"])
         result["ready"] = all(result[key] for key in LLDB_FIELDS)
         result["status"] = "verified_readonly" if result["ready"] else "loaded_image_unverified"
@@ -205,4 +303,9 @@ def attach_before_exit(pid, app, original, host):
 def public_report(row):
     if not isinstance(row, dict) or not isinstance(row.get("status"), str) or row["status"] not in STATUSES:
         return {"status": "not_reached", "ready": False}
-    return {"status": row["status"], **{key: row[key] is True for key in REPORT_FIELDS if key in row}}
+    result = {"status": row["status"], **{key: row[key] is True for key in REPORT_FIELDS if key in row}}
+    if isinstance(row.get("phases"), list):
+        result["phases"] = [name for name in PHASES if name in row["phases"]]
+    if isinstance(row.get("timeout_cleanup"), str) and row["timeout_cleanup"] in TIMEOUT_CLEANUP:
+        result["timeout_cleanup"] = row["timeout_cleanup"]
+    return result
