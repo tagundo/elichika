@@ -3,8 +3,9 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
   const assert=(okay,why)=>{if(!okay)throw new Error(why);};
   const equal=(a,b,why)=>assert(JSON.stringify(a)===JSON.stringify(b),why);
   const base=0x70000000n;
-  const [handle,data,camera,args,job,holder,entries,nodes,items,pass,otherPass,shader,sync,managed,director,graphHandle,
+  const [handleAddress,data,camera,args,job,holder,entries,nodes,items,pass,otherPass,shader,sync,managed,director,graphHandle,
     rootHandle,root,graph,renderState,timeState,graphics,stack] = Array.from({length:23},(_,i)=>0x7218000000n+BigInt(i)*0x20000n);
+  const handle=handleAddress|0xb400000000000000n, prepStack=stack+0xc0n;
   const cameraId=-236, directorId=918, frame=5839, tag=6174, ownerThread=89, sorterThread=771;
   const drawView=[1,0,0,0,0,1,0,0,0,0,1,0,.25,0,-2,1];
   const sortView=[1,0,0,0,0,1,0,0,0,0,1,0,.125,0,-2,1];
@@ -31,8 +32,8 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
     const time=allocate(timeState,0xcc), render=allocate(renderState,0x38c);
     store(base+0xebd280n,timeState);time.setUint32(0xc8,frame,true);
     store(base+0xe837a0n,renderState);render.setUint32(0x388,tag,true);
-    store(handle,data);
-    const D=allocate(data,0x7e0), Cam=allocate(camera,0x528), P=allocate(stack,0xc0), Dev=allocate(graphics,0x21b4);
+    // No mapped range exists for the raw x20 handle in this witness.
+    const D=allocate(data,0x7e0), Cam=allocate(camera,0x528), P=allocate(stack,0x110), Dev=allocate(graphics,0x21b4);
     function matrix(view,offset,values){values.forEach((value,i)=>view.setFloat32(offset+i*4,value,true));}
     D.setBigUint64(8,camera,true);D.setUint32(0x7bc,tag,true);D.setUint32(0x7b4,1,true);
     D.setBigUint64(0x7d0,holder,true);
@@ -40,6 +41,7 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
     Cam.setInt32(8,cameraId,true);Cam.setUint8(0x527,0);Cam.setUint8(0x524,1);
     matrix(P,0,drawView);matrix(P,0x40,projection);
     P.setBigUint64(0xb8,base+projectionReturn,true);P.setBigUint64(0xb0,handle,true);P.setBigUint64(0x90,camera,true);
+    P.setBigUint64(0xc8,camera,true);P.setBigUint64(0xd8,handle,true);P.setBigUint64(0x100,data,true);
     const Sync=allocate(sync,0x18), Wrapped=allocate(managed,0x18), Director=allocate(director,0xa8);
     Sync.setBigUint64(0x10,managed,true);Wrapped.setBigUint64(0x10,director,true);
     Director.setBigUint64(0,base+0xe28c18n,true);Director.setInt32(8,directorId,true);
@@ -79,17 +81,17 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
     const options={loadEpoch:owner.loadEpoch,cameraInstanceId:cameraId,cameraOwnerPath:path,verifiedOwnerPath:path,
       timelineSHA256:"a".repeat(64),stageModelSHA256:"b".repeat(64),stageEffectSHA256:"c".repeat(64),
       renderTags:[tag],targets:[{rendererInstanceId:391,queue:2900,expectedCount:1},{rendererInstanceId:392,queue:2900,expectedCount:1}]};
-    const reads=[];
-    return {owner,image,options,order,D,A,Cam,Dev,P,time,regions,reads,rootClock:R,
+    const reads=[], readAddresses=[];
+    return {owner,image,options,order,D,A,Cam,Dev,P,time,regions,reads,readAddresses,rootClock:R,
       io:{copy(ptr,length){
-        reads.push(length);
+        reads.push(length);readAddresses.push(ptr);
         const region=regions.find(row=>ptr>=row.address&&ptr+BigInt(length)<=row.address+BigInt(row.bytes.length));
         const start=region?Number(ptr-region.address):0;
         return region?.bytes.slice(start,start+length)??null;
       }}};
   }
   const main={loadEpoch:"synthetic-submission-epoch",threadId:ownerThread};
-  const prepared={...main,pc:base+prepareSite,x20:handle};
+  const prepared={...main,pc:base+prepareSite,sp:prepStack,x20:handle,x8:data};
   const submit={...main,pc:base+submitSite,x1:base+BigInt(sort.SORT),x2:job};
   const optical={...main,pc:base+projectionSite,sp:stack,x0:graphics,x1:stack+0x40n,x21:0n};
   const labels=[{tick:5182,fps:60,nativeFrameCount:frame,renderTag:tag,directorTimeLE:expectedTime}];
@@ -108,6 +110,7 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
   assert(observed.nativeFrameCount===frame&&observed.directorTimeLE===expectedTime,
     "host label can join the observed logical frame and raw clock without seeing pointers");
   const complete=session.finish(labels), sample=complete.frames[0];
+  assert(!f.readAddresses.includes(handle),"full witness never dereferences raw x20");
   equal(sample.transparentMainCameraBatch.targetDrawEntryIndices,[0,1],"source target entries");
   equal(sample.transparentMainCameraBatch.afterSortHex.map(v=>parseInt(v.slice(16,18),16)),[1,0,2],"same-job raw result order");
   equal(sample.worldToCamera,drawView,"CPU draw view preserved");
@@ -143,6 +146,18 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
       s.transparentProjection(optical);}],
     [/clock/, (f,s)=>run(f,s),[{...labels[0],directorTimeLE:"7777777777975541"}]],
     [/more than one Camera1 sort submission/, (f,s)=>{s.prepared(prepared);s.submitted(submit);s.submitted(submit);}],
+    [/projection CameraData handle differs/, (f,s)=>{s.prepared(prepared);s.submitted(submit);
+      f.P.setBigUint64(0xb0,handleAddress,true);s.transparentProjection(optical);}],
+    [/projection CameraData handle differs/, (f,s)=>{s.prepared(prepared);s.submitted(submit);
+      f.P.setBigUint64(0xd8,handleAddress,true);s.transparentProjection(optical);}],
+    [/projection caller stack or Camera1 owner/, (f,s)=>{s.prepared(prepared);s.submitted(submit);
+      f.P.setBigUint64(0xc8,camera+4n,true);s.transparentProjection(optical);}],
+    [/sort view, eye, mode or data changed/, (f,s)=>{s.prepared(prepared);s.submitted(submit);
+      const alias=data+0x10000n;f.regions.push({address:alias,bytes:new Uint8Array(f.D.buffer)});
+      f.P.setBigUint64(0x100,alias,true);s.transparentProjection(optical);}],
+    [/sort view, eye, mode or data changed/, (f,s)=>{s.prepared(prepared);
+      const alias=data+0x10000n;f.regions.push({address:alias,bytes:new Uint8Array(f.D.buffer)});
+      f.A.setBigUint64(0x10,alias,true);s.submitted(submit);}],
   ];
   for (const [reason,tweak,uses=labels] of cases) {
     const f=fixture(), session=adapter.prepare(f.io,f.image,f.owner,f.options);
@@ -152,6 +167,12 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
   const wrong=fixture();
   wrong.regions.find(row=>row.address===base+BigInt(matrixPins.windows.sortModeDispatch.offset)).bytes[0]^=1;
   expectFailure(()=>adapter.prepare(wrong.io,wrong.image,wrong.owner,wrong.options),/matrix window changed/);
+  const badRestore=fixture();
+  badRestore.regions.find(row=>row.address===base+BigInt(matrixPins.windows.projectionCallerOwnerReload.offset)).bytes[0]^=1;
+  expectFailure(()=>adapter.prepare(badRestore.io,badRestore.image,badRestore.owner,badRestore.options),/matrix window changed/);
+  const badPrepare=fixture(), badPrepared=adapter.prepare(badPrepare.io,badPrepare.image,badPrepare.owner,badPrepare.options);
+  badPrepare.P.setBigUint64(0xd8,handleAddress,true);
+  expectFailure(()=>badPrepared.prepared(prepared),/prepared CameraData handle and saved register differ/);
   const windowed=require("./capture-camera-witness.js");
   const window=(f, shift=0)=>({id:"synthetic-tie",first:5180/60+shift,last:5184/60+shift,fps:60,
     nominalTick:5182+60*shift,targets:f.options.targets});

@@ -1,7 +1,8 @@
 "use strict";
 const pins = require("./active-clock-pins.json");
+const matrixPins = require("./matrix-window-pins.json");
 const OFFSET = Object.freeze({
-  sort:0x2523b0n, submit:0x24d178n, rendererSlot:0xe837a0n,
+  sort:0x2523b0n, submit:0x24d178n, prepared:0x25ebdcn, rendererSlot:0xe837a0n,
   timeSlot:0xebd280n, directorTable:0xe28c18n, directorGetTime:0x584078n,
   rootTable:0xe1dc58n, rootGetTime:0x385bf8n,
 });
@@ -22,7 +23,8 @@ function bytes(io, ptr, n, label) {
   return out.slice();
 }
 function view(source) { return new DataView(source.buffer,source.byteOffset,source.byteLength); }
-function ptr(io, at, label) { return address(view(bytes(io,at,8,label)).getBigUint64(0,true)); }
+function uint64(io, at, label) { return view(bytes(io,at,8,label)).getBigUint64(0,true); }
+function ptr(io, at, label) { return address(uint64(io,at,label)); }
 function uint(io, at, label) { return view(bytes(io,at,4,label)).getUint32(0,true); }
 function iid(io, object, label) {return view(bytes(io,object+8n,4,label)).getInt32(0,true);}
 function hex(source) { return Array.from(source,x=>digits[x]).join(""); }
@@ -34,10 +36,24 @@ function authenticate(io, image) {
   for (const pin of Object.values(pins.windows)) {
     need(hex(bytes(io,base+BigInt(pin.offset),pin.hex.length/2))===pin.hex,"original Android clock window changed");
   }
+  const continuation=matrixPins.windows.sortPrepContinuation;
+  need(matrixPins.unitySha256===image.unitySha256 &&
+    hex(bytes(io,base+BigInt(continuation.offset),continuation.bytes.length/2,"prepare-continuation"))===continuation.bytes,
+    "original Camera1 prepare continuation changed");
   for (const [slot,expected] of Object.entries(pins.relocations)) {
     need(ptr(io,base+BigInt(slot))===base+BigInt(expected),"native Android clock relocation changed");
   }
   return base;
+}
+
+function preparedCameraRegisters(io,event,camera) {
+  const stack=address(event.sp);
+  // Unity saved the full Camera pointer at SP+8 and x20 at SP+0x18.
+  // At this instruction x8 already holds Unity's own load from [x20].
+  if (uint64(io,stack+8n,"prepared-stack-camera")!==camera) return null;
+  const handle=address(event.x20);
+  need(uint64(io,stack+0x18n,"prepared-stack-handle")===handle,"prepared CameraData handle and saved register differ");
+  return { stack,handle,data:address(event.x8) };
 }
 
 function prepare(io, image, owner) {
@@ -91,13 +107,15 @@ function prepare(io, image, owner) {
   // A cheap selection sample. The final clock is always copied again when
   // the actual matching sort job is submitted by the original engine.
   function atPrepare(event) {
-    need(event?.loadEpoch===epoch && event.threadId===thread && address(event.pc)===base+0x25ebd4n,
+    need(event?.loadEpoch===epoch && event.threadId===thread && address(event.pc)===base+OFFSET.prepared,
       "not the verified main-thread Camera1 prepared callback");
-    const handle=address(event.x20), data=ptr(io,handle,"camera-data-handle");
-    if (ptr(io,data+8n,"camera-data-owner")!==camera) return null;
+    const prepared=preparedCameraRegisters(io,event,camera);
+    if (!prepared) return null;
     const value=stableClock(()=>{
-      need(ptr(io,handle,"camera-data-handle")===data,"CameraData preparation changed during copy");
-      return currentCamera(data);
+      const current=preparedCameraRegisters(io,event,camera);
+      need(current && current.stack===prepared.stack && current.handle===prepared.handle &&
+        current.data===prepared.data,"Camera1 source registers changed during prepare");
+      return currentCamera(current.data);
     });
     return {renderTag:value.first.tag,time:value.time,nativeFrameCount:value.first.frame,
       directorTimeLE:value.directorTimeLE};
@@ -122,4 +140,4 @@ function prepare(io, image, owner) {
   return atSubmit;
 }
 
-module.exports = Object.freeze({OFFSET, authenticate, prepare});
+module.exports = Object.freeze({OFFSET, authenticate, prepare, preparedCameraRegisters});

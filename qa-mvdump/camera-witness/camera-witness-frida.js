@@ -51,7 +51,7 @@ function install(owner,provenance,requests) {
     }));
     attach(SITE.projection,run.projection,["sp","x0","x1","x21"]);
     attach(SITE.submit,run.submitted,["x1","x2"]);
-    attach(SITE.prepared,run.prepared,["x20"]);
+    attach(SITE.prepared,run.prepared,["sp","x20","x8"]);
   } catch(error) { detach(); run.finish(); throw error; }
   return {
     status:run.status,

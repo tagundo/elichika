@@ -4,7 +4,7 @@ const raw = require("./camera-order-raw.js");
 const sortCollector = require("./android-camera-order-frida.js");
 const activeClock = require("./read-active-camera-clock.js");
 const pins = require("./matrix-window-pins.json");
-const SITE=Object.freeze({prepared:0x25ebd4n,submit:0x24d178n,projection:0x25ea10n,projectionReturn:0x25f068n});
+const SITE=Object.freeze({prepared:activeClock.OFFSET.prepared,submit:0x24d178n,projection:0x25ea10n,projectionReturn:0x25f068n});
 
 function need(ok, reason) { if (!ok) throw new Error(reason); }
 function uint(io, address, size = 4) {
@@ -61,12 +61,16 @@ function prepare(io,image,owner,options) {
   }
   function prepared(event) {
     if (!rightSite(event,SITE.prepared)) return;
-    const data=uint(io,raw.address(event.x20),8), slot=slotFor(data);
+    const prepared=activeClock.preparedCameraRegisters(io,event,camera);
+    if (!prepared) return;
+    const {stack,handle,data}=prepared, slot=slotFor(data);
     if (!slot || slot.failure) return;
     try {
       need(!slot.prepared,"more than one Camera1 preparation for the render tag");
       need((uint(io,camera+8n)|0)===owner.cameraInstanceId,"prepared Camera1 identity changed");
       slot.prepared=captureSortView(io,data);
+      slot.stack=stack;
+      slot.handle=handle;
       slot.data=data;
       slot.frame=logical();
     } catch (error) { fail(slot,error); }
@@ -94,10 +98,18 @@ function prepare(io,image,owner,options) {
     // Filter subsequent standard resets and other legitimate projection callers.
     if (uint(io,sp+0xb8n,8)!==base+SITE.projectionReturn) return;
     if (uint(io,sp+0x90n,8)!==camera) return;
-    const data=uint(io,uint(io,sp+0xb0n,8),8), slot=slotFor(data);
+    // The child reserves 0xc0 bytes and saves its caller's x19 at SP+0xb0.
+    // The parent reloads x19 from its saved x20; its SP+0x40 holds raw x8.
+    const parentStack=sp+0xc0n;
+    const data=uint(io,parentStack+0x40n,8), slot=slotFor(data);
     if (!slot || slot.failure) return;
     try {
       need(!slot.projection,"more than one transparent CPU projection for the render tag");
+      need(slot.stack===parentStack && uint(io,parentStack+8n,8)===camera,
+        "projection caller stack or Camera1 owner differs from preparation");
+      need(uint(io,sp+0xb0n,8)===slot.handle && uint(io,parentStack+0x18n,8)===slot.handle,
+        "projection CameraData handle differs from the raw prepared handle");
+      need((uint(io,camera+8n)|0)===owner.cameraInstanceId,"projection Camera1 identity changed");
       checkView(slot,data);
       need(slot.frame===logical(),"projection belongs to a different logical Unity frame");
       need(raw.address(event.x1)===sp+0x40n,"unexpected native projection argument");
