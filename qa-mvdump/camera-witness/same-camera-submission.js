@@ -4,6 +4,7 @@ const raw = require("./camera-order-raw.js");
 const sortCollector = require("./android-camera-order-frida.js");
 const activeClock = require("./read-active-camera-clock.js");
 const pins = require("./matrix-window-pins.json");
+const clockPins = require("./active-clock-pins.json");
 const SITE=Object.freeze({prepared:activeClock.OFFSET.prepared,submit:0x24d178n,projection:0x25ea10n,projectionReturn:0x25f068n});
 
 function need(ok, reason) { if (!ok) throw new Error(reason); }
@@ -32,15 +33,75 @@ function sameSortView(one,two) {
     one.eye.rawLE===two.eye.rawLE && one.sortAxis?.rawLE===two.sortAxis?.rawLE;
 }
 
-function prepare(io,image,owner,options) {
+function prepareObserver(io,image,owner) {
+  owner=Object.freeze({...owner});
   const base=raw.address(image.base), camera=raw.address(owner.camera), clockAtSubmit=activeClock.prepare(io,image,owner);
-  need(image.unitySha256===pins.unitySha256 && options.loadEpoch===owner.loadEpoch &&
-    options.cameraInstanceId===owner.cameraInstanceId,"collector and active Camera1 ownership disagree");
-  for (const row of Object.values(pins.windows)) {
-    need(raw.hex(raw.boundedCopy(io,base+BigInt(row.offset),row.bytes.length/2))===row.bytes,
-      "original Android matrix window changed");
-  }
+  need(image.unitySha256===pins.unitySha256,"collector and active Camera1 ownership disagree");
+  const hookSites={prepared:SITE.prepared,projection:SITE.projection,submit:SITE.submit,
+    sort:BigInt(sortCollector.SORT),sorted:BigInt(sortCollector.SORTED)};
+  const hookWindows=Object.entries(hookSites).map(([name,offset])=>{
+    const pin=pins.hookRedirectWindows[name];
+    // Frida 16.6.6 ARM64 redirects occupy 4, 8 or at most 16 bytes.
+    need(pin && BigInt(pin.offset)===offset && pin.bytes.length===32,"pinned Android redirect layout differs");
+    return [offset,pin.bytes];
+  });
+  const matrixWindows=Object.values(pins.windows).map(row=>[BigInt(row.offset),row.bytes]);
+  const read=([offset,expected])=>raw.hex(raw.boundedCopy(io,base+offset,expected.length/2));
+  for (const row of matrixWindows)
+    need(read(row)===row[1],"original Android matrix window changed");
+  for (const row of hookWindows)
+    need(read(row)===row[1],"original Android redirect window changed");
   sortCollector.authenticate(io,base,image.arch,image.pointerSize,image.unitySha256);
+  const codeWindows=[
+    ...hookWindows,
+    ...Object.values(clockPins.windows).map(row=>[BigInt(row.offset),row.hex]),
+    ...matrixWindows,
+    ...sortCollector.WINDOWS.map(([offset,hex])=>[BigInt(offset),hex]),
+  ];
+  let sealed=null;
+  function checkRelocations() {
+    for (const [offset,target] of Object.entries(clockPins.relocations))
+      need(uint(io,base+BigInt(offset),8,"pinned-clock-relocation")===base+BigInt(target),
+        "native Android clock relocation changed");
+  }
+  function checkLive() {
+    io.assertCurrentImage?.();
+    const expected=sealed ?? codeWindows;
+    for (const row of expected)
+      need(read(row)===row[1],"live Android pinned code differs from the verified observer");
+    checkRelocations();
+  }
+  function sealHooks() {
+    need(!sealed,"Android hook windows were already sealed");
+    io.assertCurrentImage?.();
+    for (const row of hookWindows)
+      need(read(row).slice(0,8)!==row[1].slice(0,8),"Android observer hook was not installed");
+    const affected=(offset)=>hookWindows.some(([site])=>offset>=site&&offset<site+16n);
+    const actual=codeWindows.map(row=>{
+      const live=read(row);
+      for (let byte=0;byte<row[1].length/2;byte++) {
+        const index=byte*2;
+        need(live.slice(index,index+2)===row[1].slice(index,index+2) || affected(row[0]+BigInt(byte)),
+          "Android hook changed an unrelated pinned byte");
+      }
+      return [row[0],live];
+    });
+    checkRelocations();
+    sealed=actual;
+  }
+  return Object.freeze({peek:clockAtSubmit.peek,sealHooks,prepare(options) {
+    checkLive();
+    return prepareCapture(io,owner,options,base,camera,clockAtSubmit,checkLive);
+  }});
+}
+
+function prepare(io,image,owner,options) {
+  return prepareObserver(io,image,owner).prepare(options);
+}
+
+function prepareCapture(io,owner,options,base,camera,clockAtSubmit,checkLive) {
+  need(options.loadEpoch===owner.loadEpoch && options.cameraInstanceId===owner.cameraInstanceId,
+    "collector and active Camera1 ownership disagree");
   const session=sortCollector.createSession(io,{...options,moduleBase:base,cameraPointer:camera});
   const slots=new Map(options.renderTags.map(tag=>[tag,{tag}]));
   const jobs=new Map();
@@ -84,6 +145,7 @@ function prepare(io,image,owner,options) {
     if (!slot || slot.failure) return;
     try {
       need(!slot.clock && !jobs.has(job),"more than one Camera1 sort submission for the render tag");
+      checkLive();
       checkView(slot,header.data);
       const clock=clockAtSubmit({...event,preparedCameraData:slot.data,preparedRenderTag:slot.tag,
         preparedClockState:slot.clockState});
@@ -174,4 +236,4 @@ function prepare(io,image,owner,options) {
       ({tag,prepared:!!prepared,submitted:!!clock,projected:!!projection,nativeFrameCount:clock?.nativeFrameCount??null,
         directorTimeLE:clock?.directorTimeLE??null,failure:failure??null}))})};
 }
-module.exports=Object.freeze({prepare,SITE});
+module.exports=Object.freeze({prepare,prepareObserver,SITE});

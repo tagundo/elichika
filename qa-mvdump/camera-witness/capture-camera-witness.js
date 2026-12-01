@@ -1,8 +1,5 @@
 "use strict";
 const adapter = require("./same-camera-submission.js");
-const clock = require("./read-active-camera-clock.js");
-const raw = require("./camera-order-raw.js");
-const sort = require("./android-camera-order-frida.js");
 
 function need(ok, message) { if (!ok) throw Error(message); }
 function timeOf(hex) {
@@ -26,8 +23,7 @@ function capture(io,image,owner,provenance,requests) {
     return {id,first,last,fps,nominalTick,targets:targets.map(row=>({...row})),tries:0,failures:[]};
   }).sort((a,b)=>a.first-b.first);
   need(wanted.every((entry,i)=>i===0 || wanted[i-1].last<=entry.first),"witness windows overlap");
-  const base=raw.address(image.base), peek=clock.prepare(io,image,owner).peek;
-  sort.authenticate(io,base,image.arch,image.pointerSize,image.unitySha256);
+  const observer=adapter.prepareObserver(io,image,owner);
   const active=new Map();
   const preparationFailures=new Map();
   let closed=false,lastFailure=null,emptyFrames=0;
@@ -68,7 +64,7 @@ function capture(io,image,owner,provenance,requests) {
     if (closed || event.threadId!==owner.mainThreadId || event.loadEpoch!==owner.loadEpoch ||
         wanted.every(row=>row.receipt || row.tries>=3)) return;
     let sample;
-    try { sample=peek(event); }
+    try { sample=observer.peek(event); }
     catch(error) { retain(null,error); return; }
     if (!sample) return;
     for (const state of active.values()) {
@@ -84,7 +80,7 @@ function capture(io,image,owner,provenance,requests) {
     if (!row) { emptyFrames++; return; }
     row.tries++;
     try {
-      const session=adapter.prepare(io,image,owner,{...provenance,renderTags:[sample.renderTag],targets:row.targets});
+      const session=observer.prepare({...provenance,renderTags:[sample.renderTag],targets:row.targets});
       const state={row,sample,session};
       session.prepared(event);
       active.set(sample.renderTag,state);
@@ -109,7 +105,7 @@ function capture(io,image,owner,provenance,requests) {
     for (const row of wanted) row.active=null;
     return {status:status(),captures:wanted.flatMap(row=>row.receipt?[row.receipt]:[])};
   }
-  return {prepared,submitted:(event)=>observe("submitted",event),
+  return {prepared,sealHooks:observer.sealHooks,submitted:(event)=>observe("submitted",event),
     projection:(event)=>observe("transparentProjection",event),
     beforeSort:(job,thread)=>observe("beforeSort",job,thread),afterSort:(job,thread)=>observe("afterSort",job,thread),status,finish};
 }

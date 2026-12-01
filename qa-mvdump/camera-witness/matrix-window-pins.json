@@ -1,6 +1,33 @@
 {
   "unitySha256": "ed307e29ccb15b857749334da2b23e04021c6299849050d9f81d0cc7af6602e4",
   "originalProofSHA256": "61f08776989a6bd3efd06dda665c68331d29052f93cbd7113e5a145a0c00e3ff",
+  "hookRedirectWindows": {
+    "prepared": {
+      "offset": "0x25ebdc",
+      "bytes": "e82300f90be943f9080780522800a072",
+      "sha256": "f1a803aed1b667e50629c35e082efebadc2cd21289f34f20bf2b8c9fe733c33a"
+    },
+    "projection": {
+      "offset": "0x25ea10",
+      "bytes": "00013fd6680240f9e1030091e00313aa",
+      "sha256": "589a4a17eed991c307dc937a453409db3bc71a0e9154b4b2ad3eb2007e0d27fd"
+    },
+    "submit": {
+      "offset": "0x24d178",
+      "bytes": "12250794e83340f906030012e1830491",
+      "sha256": "4ae55b17637133da52df85e69756589dad5d7f7df7fd136b3232bbd687f98b98"
+    },
+    "sort": {
+      "offset": "0x2523b0",
+      "bytes": "f37bbfa9f30300aa600640a9620e41a9",
+      "sha256": "7e869d8766a99009c01af4ffb306bff2b65b2a952405ecde38200519796f319a"
+    },
+    "sorted": {
+      "offset": "0x2523c8",
+      "bytes": "e1031f32e00313aaf37bc1a8e5530914",
+      "sha256": "b3ea67cfaf746d8b2d98a788d4a39f2c9cd4138ead9bb679d4b80a649a7e3ee1"
+    }
+  },
   "windows": {
     "sortViewWriter": {
       "offset": "0x25e468",

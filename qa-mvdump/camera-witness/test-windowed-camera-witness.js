@@ -25,6 +25,7 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
     }
     for(const row of Object.values(clockPins.windows)) pin(row.offset,row.hex);
     for(const row of Object.values(matrixPins.windows)) pin(row.offset,row.bytes);
+    for(const row of Object.values(matrixPins.hookRedirectWindows)) pin(row.offset,row.bytes);
     for(const [offset,hex] of sort.WINDOWS) pin(offset,hex);
     for(const [address,target] of Object.entries(clockPins.relocations))
       allocate(base+BigInt(address),8).setBigUint64(0,base+BigInt(target),true);

@@ -60,14 +60,20 @@ function cameraReadTransport(process, makePointer, owner) {
 function install(owner,provenance,requests) {
   if (Process.platform!=="linux" || Process.arch!=="arm64" || Process.pointerSize!==8 || provenance.unitySha256!==UNITY_SHA)
     throw Error("the original Android GL engine build is required");
-  const images=Process.enumerateModules().filter(row=>row.name==="libunity.so");
+  const unityModules=()=>Process.enumerateModules().filter(row=>row.name==="libunity.so");
+  const images=unityModules();
   if (images.length!==1) throw Error("exactly one loaded Unity engine is required");
-  const {base}=images[0];
+  const {base,size,path}=images[0];
   const image={base:base.toString(),arch:Process.arch,pointerSize:Process.pointerSize,unitySha256:provenance.unitySha256};
   const io=cameraReadTransport(Process,ptr,owner);
+  io.assertCurrentImage=()=>{
+    const rows=unityModules();
+    if (rows.length!==1 || rows[0].base.toString()!==image.base || rows[0].size!==size || rows[0].path!==path)
+      throw Error("live Android Unity module identity changed");
+  };
   const run=witness.capture(io,image,owner,provenance,requests);
   const hooks=[];
-  let installed=true;
+  let installed=true, ready=false;
   function detach() {
     if (!installed) return;
     installed=false;
@@ -76,21 +82,24 @@ function install(owner,provenance,requests) {
   function attach(offset,handler,registers) {
     const address=base.add(Number(offset));
     hooks.push(Interceptor.attach(address,function () {
-      if (!installed || this.threadId!==owner.mainThreadId) return;
+      if (!ready || !installed || this.threadId!==owner.mainThreadId) return;
       const values=Object.fromEntries(registers.map(name=>[name,this.context[name].toString()]));
       handler({...values,loadEpoch:owner.loadEpoch,threadId:this.threadId,pc:address.toString()});
     }));
   }
   try {
     hooks.push(Interceptor.attach(base.add(SORT),function () {
-      if (installed) run.beforeSort(this.context.x0.toString(),this.threadId);
+      if (ready && installed) run.beforeSort(this.context.x0.toString(),this.threadId);
     }));
     hooks.push(Interceptor.attach(base.add(SORTED),function () {
-      if (installed) run.afterSort(this.context.x19.toString(),this.threadId);
+      if (ready && installed) run.afterSort(this.context.x19.toString(),this.threadId);
     }));
     attach(SITE.projection,run.projection,["sp","x0","x1","x21"]);
     attach(SITE.submit,run.submitted,["x1","x2"]);
     attach(SITE.prepared,run.prepared,["sp","x20","x8"]);
+    Interceptor.flush();
+    run.sealHooks();
+    ready=true;
   } catch(error) { detach(); run.finish(); throw error; }
   return {
     status:run.status,
