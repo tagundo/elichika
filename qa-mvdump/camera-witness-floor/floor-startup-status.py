@@ -61,6 +61,7 @@ MUSIC_HIT_REASONS = {
     'native-point-outside-viewport',
     'native-proof-host-refused',
     'native-proof-missing',
+    'native-proxy-inactive',
     'native-raycast-unavailable',
     'native-reason-unclassified',
     'native-row-unbound',
@@ -69,6 +70,7 @@ MUSIC_HIT_REASONS = {
     'native-seed-point-outside-viewport',
     'native-seed-proxy-unavailable',
     'native-viewport-unavailable',
+    'native-viewport-camera-unavailable',
     'native-xy-boundary',
 }
 MUSIC_ROW = {'missing', 'ambiguous', 'unplayable', 'hidden', 'eligible'}
