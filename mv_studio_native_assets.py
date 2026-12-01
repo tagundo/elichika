@@ -27,6 +27,7 @@ MAX_JACKET_BYTES = 2 * 1024 * 1024
 JACKET_SIZE = 400
 _MUSIC_CUE = re.compile(r"music_([0-9]{4,8})\Z")
 _UNITYFS = b"UnityFS\0"
+_CAMERA_COPIES = "The independent camera objects do not match the selected stage template."
 
 
 def _read(path, suffix, limit):
@@ -234,17 +235,138 @@ def _references(value):
             yield from _references(item)
 
 
+def _camera_copies(stock, mod, additions, stock_container, mod_container):
+    """Validate new local camera objects against their stock track and source types."""
+    if not additions:
+        return {}
+    from webtools.core.mv_studio_timeline import _camera_sample_order, extend_camera_preloads
+
+    expected = stock_container.read_typetree(check_read=True)
+    actual = mod_container.read_typetree(check_read=True)
+    table = actual["m_PreloadTable"][len(expected["m_PreloadTable"]):]
+    if (len(table) != len(additions) or {ptr["m_PathID"] for ptr in table} != additions
+            or any(ptr["m_FileID"] for ptr in table)):
+        raise ValueError(_CAMERA_COPIES)
+    extend_camera_preloads(expected, table)
+    if actual != expected:
+        raise ValueError(_CAMERA_COPIES)
+
+    def local(pointer):
+        return pointer["m_PathID"] if pointer and pointer["m_FileID"] == 0 else None
+
+    from functools import lru_cache
+
+    @lru_cache(maxsize=None)
+    def script_name(path):
+        script = stock.objects.get(path)
+        return script.read_typetree()["m_ClassName"] if script and script.type.name == "MonoScript" else None
+
+    def class_name(tree):
+        return script_name(local(tree.get("m_Script")))
+
+    def slots(tree):
+        return {local(clip.get("m_Asset")) for clip in tree.get("m_Clips", ())}
+
+    @lru_cache(maxsize=None)
+    def stock_camera(path):
+        asset = stock.objects.get(path)
+        if not asset or asset.type.name != "MonoBehaviour":
+            return None
+        tree = asset.read_typetree(check_read=True)
+        animation = stock.objects.get(local(tree.get("m_Clip")))
+        if class_name(tree) != "AnimationPlayableAsset" or not animation or animation.type.name != "AnimationClip":
+            return None
+        source = animation.read_typetree(check_read=True)
+        try:
+            _camera_sample_order(source)
+        except (ValueError, KeyError, TypeError):
+            return None
+        return asset, tree, animation, source
+
+    def camera_metadata(tree):
+        # The writer only updates packed motion, stop time and the allocated muscle clip size.
+        fields = {key: value for key, value in tree.items() if key not in ("m_MuscleClip", "m_MuscleClipSize")}
+        muscle = tree["m_MuscleClip"]
+        return fields, {key: value for key, value in muscle.items() if key not in ("m_Clip", "m_StopTime")}
+
+    def check_copy(playable, candidates):
+        edited = mod.objects[playable]
+        tree = edited.read_typetree(check_read=True)
+        clip = local(tree.get("m_Clip"))
+        if clip not in additions or clip in owned or mod.objects[clip].type.name != "AnimationClip":
+            raise ValueError(_CAMERA_COPIES)
+        camera = mod.objects[clip].read_typetree(check_read=True)
+        _camera_sample_order(camera)
+        references, metadata = set(_references(camera)), camera_metadata(camera)
+        for path in candidates:
+            original = stock_camera(path)
+            if original is None:
+                continue
+            asset, original_tree, animation, source = original
+            if ({**original_tree, "m_Clip": tree["m_Clip"]} == tree and _schema(edited) == _schema(asset)
+                    and _schema(mod.objects[clip]) == _schema(animation) and metadata == camera_metadata(source)
+                    and references <= set(_references(source))):
+                owned.update((playable, clip))
+                return
+        raise ValueError(_CAMERA_COPIES)
+
+    owned = set()
+    allowed = {}
+    for path, old in stock.objects.items():
+        new = mod.objects[path]
+        if new.type.name != "MonoBehaviour" or new.get_raw_data() == old.get_raw_data():
+            continue
+        after = new.read_typetree(check_read=True)
+        copies = slots(after) & additions
+        if not copies:
+            continue
+        before = old.read_typetree(check_read=True)
+        if class_name(before) != "AnimationTrack":
+            raise ValueError(_CAMERA_COPIES)
+        references = tuple(_references(after))
+        for playable in sorted(copies):
+            edited = mod.objects[playable]
+            if playable in owned or edited.type.name != "MonoBehaviour":
+                raise ValueError(_CAMERA_COPIES)
+            check_copy(playable, slots(before))
+            if references.count((0, playable)) != sum(local(item.get("m_Asset")) == playable for item in after["m_Clips"]):
+                raise ValueError(_CAMERA_COPIES)
+            allowed.setdefault(path, set()).add((0, playable))
+    # Deleting a shot from a previously baked bundle can leave its preloaded pair unused.
+    orphans = [path for path in additions - owned if mod.objects[path].type.name == "MonoBehaviour"]
+    if orphans:
+        source_slots = set()
+        for obj in stock.objects.values():
+            if obj.type.name != "MonoBehaviour":
+                continue
+            try:
+                before = obj.read_typetree(check_read=True)
+            except (ValueError, KeyError, TypeError):
+                continue
+            if class_name(before) == "AnimationTrack":
+                source_slots.update(slots(before))
+        for playable in sorted(orphans):
+            check_copy(playable, source_slots)
+    if owned != additions:
+        raise ValueError(_CAMERA_COPIES)
+    return allowed
+
+
 def _validate_timeline(raw, original, platform, deadline):
     try:
         mod_bundle, mod, mod_container = _timeline(raw, platform, deadline)
         stock_bundle, stock, stock_container = _timeline(original, platform, deadline)
-        if (_file_identity(mod) != _file_identity(stock) or mod.objects.keys() != stock.objects.keys() or
+        if (_file_identity(mod) != _file_identity(stock) or not stock.objects.keys() <= mod.objects.keys() or
                 mod_container.path_id != stock_container.path_id or
                 _resources(mod_bundle, mod) != _resources(stock_bundle, stock)):
             raise ValueError("The native timeline and its dependencies must match the selected stage template.")
+        additions = mod.objects.keys() - stock.objects.keys()
+        if additions and (len(additions) % 2 or len(additions) > 2 * 4096):
+            raise ValueError(_CAMERA_COPIES)
+        camera_refs = _camera_copies(stock, mod, additions, stock_container, mod_container)
         schemas = set()
-        for path_id, edited in mod.objects.items():
-            native = stock.objects[path_id]
+        for path_id, native in stock.objects.items():
+            edited = mod.objects[path_id]
             pair = id(edited.serialized_type), id(native.serialized_type)
             if pair not in schemas:
                 if _schema(edited) != _schema(native):
@@ -252,12 +374,15 @@ def _validate_timeline(raw, original, platform, deadline):
                 schemas.add(pair)
             if edited.get_raw_data() == native.get_raw_data():
                 continue
+            if additions and path_id == mod_container.path_id:
+                continue  # _camera_copies verified the complete container.
             if edited.type.name not in ("MonoBehaviour", "AnimationClip"):
                 raise ValueError("The timeline changes native container, script or resource data.")
             edited_refs = set(_references(edited.read_typetree(check_read=True)))
             original_refs = set(_references(native.read_typetree(check_read=True)))
             for file_id, target in edited_refs - original_refs:
-                if file_id or (target and target not in mod.objects):
+                if (file_id or (target and target not in mod.objects)
+                        or (target in additions and (file_id, target) not in camera_refs.get(path_id, ()))):
                     raise ValueError("The timeline introduces a reference outside the selected stage template.")
     except (ImportError, ValueError):
         raise
@@ -409,6 +534,7 @@ def install_timelines(repo_root, database, schemas, stock_key, template_asset_id
 
 
 MESSAGES = (
+    _CAMERA_COPIES,
     "Choose a native file of the expected type.",
     "The selected file is empty, too large or unreadable.",
     "The selected file changed during registration. Try again.",
