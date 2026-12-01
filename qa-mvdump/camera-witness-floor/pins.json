@@ -95,5 +95,6 @@
   "networkDiagnosticsInputSHA256": "2030bcd98852b49a7c8de8a093e1182095b5918df328a668c4ae7300733332ab",
   "networkDiagnosticsInstalledSHA256": "ff2d25e56e0b5d03ed6649b6596d00579768312781997459bfcef4f8ec7cdfc4",
   "deployedGetterBundleSHA256": "3e25327b59fdc50561f7230818f711ffbd2b5dc7e11d116831658e1a2a3bce2f",
-  "deployedGeometryBundleSHA256": "65d9755d6f04011ae6d5e043137a00a051eafec5f2033ee1ab449bf8c07ce902"
+  "deployedGeometryBundleSHA256": "65d9755d6f04011ae6d5e043137a00a051eafec5f2033ee1ab449bf8c07ce902",
+  "deployedTypedCellBundleSHA256": "d35b3ce484af628a471c831d49530da5f49d871d27d524a5f2b4118f81932a65"
 }

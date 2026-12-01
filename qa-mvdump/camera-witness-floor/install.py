@@ -106,7 +106,28 @@ globalThis.AndroidPendingCameraQA={witness:require("./camera-witness-frida.js"),
         raise ValueError('original native music bounds anchors differ')
     bundle = bundle.replace(low, low.replace('return {', 'return originalMusicBounds({'), 1)
     bundle = bundle.replace(high, high[:-1] + ');', 1)
-    return verify(bundle.encode(), pins['deployedGeometryBundleSHA256'], 'geometry-preserving observer')
+    verify(bundle.encode(), pins['deployedGeometryBundleSHA256'], 'geometry-preserving observer')
+    # OnCompleteAdjust passes the selected entry's RectTransform GameObject.
+    # LiveMusicSelectScroll.OnAdjustComplete retrieves the typed song cell from
+    # that object. The managed entry's IScrollSelectCell is a different component.
+    replacements = (
+        ('    var seen={},cellRefs={};',
+         '    var musicCellClass=findClass("LLAS.Scene.LiveMusicSelect.LiveMusicSelectScrollCell",true);\n'
+         '    if(!musicCellClass)throw new Error("LiveMusicSelectScrollCell metadata unavailable");\n'
+         '    var seen={},cellRefs={};'),
+        ('var rect=mvBacking(entry,"RectTransform"),cell=mvReadField(entry,"scrollSelectCell");',
+         'var rect=mvBacking(entry,"RectTransform");'),
+        ('      var vo=exists(cell)?mvBacking(cell,"CellVO"):null,liveId=',
+         '      var cell=component(go,musicCellClass);\n'
+         '      var vo=exists(cell)?mvBacking(cell,"CellVO"):null,liveId='),
+        ('Exact managed entry RectTransform and scrollSelectCell references; no same-GameObject assumption',
+         'Original adjust callback GameObject and exact LiveMusicSelectScrollCell component'),
+    )
+    for old, new in replacements:
+        if bundle.count(old) != 1:
+            raise ValueError('original adjust callback binding anchor differs')
+        bundle = bundle.replace(old, new, 1)
+    return verify(bundle.encode(), pins['deployedTypedCellBundleSHA256'], 'typed adjust callback observer')
 
 
 def apply_focus(source, patch):
