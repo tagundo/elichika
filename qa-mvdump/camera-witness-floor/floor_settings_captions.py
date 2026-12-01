@@ -1,6 +1,7 @@
 """Exact same-PNG fallback for the missing captions in stock GL18.7 Floor QA."""
 from hashlib import sha256
 from io import BytesIO
+import math
 import re
 
 from PIL import Image, UnidentifiedImageError
@@ -21,6 +22,10 @@ ROWS = (
     ((182, 635, 430, 656), (182, 735, 430, 758)),
     ((182, 610, 430, 630), (182, 707, 430, 732)),
 )
+# In both observed chooser positions the regular Light caption begins
+# 98 pixels below Full. Use this only to find text in the current PNG.
+FULL_ANCHOR = 182, 600, 430, 665
+LIGHT_CAPTION_DELTA = 98
 ACTION_STATES = {
     'settings-radio-clipped': 'scroll-download',
     'settings-full-selected': 'choose-light',
@@ -37,9 +42,9 @@ def _close(left, right):
     return len(left) == len(right) == 4 and all(abs(a - b) <= 3 for a, b in zip(left, right))
 
 
-def _words(image, box, ocr_words, mode='normal'):
+def _words(image, box, ocr_words, mode='normal', *, scale=4):
     try:
-        raw, _ = ocr_words(image, crop=box, scale=4, psm=7, mode=mode)
+        raw, _ = ocr_words(image, crop=box, scale=scale, psm=7, mode=mode)
     except (CalledProcessError, TimeoutExpired):
         return []
     words = _usable(raw, *SIZE)
@@ -62,6 +67,40 @@ def _replace_only_missing(words, current, cropped, crop):
     if current:
         return words
     return [word for word in words if not _inside(word, crop)] + cropped
+
+
+def _relative_light(image, metadata, words, buttons, header, full, cancel, ok, ocr_words):
+    if not all((_inside(full, FULL_ANCHOR), _inside(cancel, CANCEL), _inside(ok, OK))):
+        return None, False
+    left, top, _, _ = full['bounds']
+    crop = (math.floor(left) - 11, math.floor(top) + LIGHT_CAPTION_DELTA - 8,
+            FULL_ANCHOR[2], math.ceil(top) + LIGHT_CAPTION_DELTA + 23)
+    if crop[3] >= min(cancel['bounds'][1], ok['bounds'][1]):
+        return None, False
+    if any(_inside(word, crop) and 'auto-delete' in word['text'].casefold() for word in words):
+        return None, True
+    # One bounded alternative is also helpful when resolution or token
+    # segmentation differs. Neither OCR result can bypass the stock analyzer.
+    for scale in (6, 4):
+        cropped = _words(image, crop, ocr_words, scale=scale)
+        if any('auto-delete' in word['text'].casefold() for word in cropped):
+            return None, True
+        if not _sized(cropped, 'light') or not cropped[2]['text'].isascii():
+            continue
+        _, light = _light_options(cropped)
+        if light is None or abs(light['bounds'][0] - left) > 3 or abs(light['bounds'][1] - top - LIGHT_CAPTION_DELTA) > 4:
+            continue
+        updated = _replace_only_missing(words, None, cropped, crop) + header
+        result = analyze(image, {**metadata, 'words': updated, 'button_words': buttons}, 'settings')
+        if _action(result):
+            result['observations']['floor_relative_light_recovery'] = True
+            return result, False
+    return None, False
+
+
+def _action(result):
+    action = result.get('action')
+    return action and ACTION_STATES.get(result['state']) == action.get('kind')
 
 
 def recover_caption_context(png, metadata, ocr_words, pink_rectangles):
@@ -91,11 +130,20 @@ def recover_caption_context(png, metadata, ocr_words, pink_rectangles):
         header = _words(image, HEADER, ocr_words)
         if [word['text'].casefold() for word in header] != ['data', 'download', 'settings']:
             return None
+        if sum(_close(box, PINK_OK) for box in pink_rectangles(image)) != 1:
+            return None
+        if full and cancel and ok and not light_options:
+            recovered, conflict = _relative_light(image, metadata, words, buttons, header,
+                                                   full[0], cancel[0], ok[0], ocr_words)
+            if conflict:
+                return None
+            if recovered is not None:
+                recovered['observations']['floor_exact_caption_recovery'] = True
+                return recovered
         cancel_crop = _words(image, CANCEL, ocr_words)
         ok_crop = _words(image, OK, ocr_words, mode='pink')
         if ([word['text'].casefold() for word in cancel_crop] != ['cancel'] or
-                [word['text'].casefold() for word in ok_crop] != ['ok'] or
-                sum(_close(box, PINK_OK) for box in pink_rectangles(image)) != 1):
+                [word['text'].casefold() for word in ok_crop] != ['ok']):
             return None
 
         layouts = []
@@ -119,7 +167,7 @@ def recover_caption_context(png, metadata, ocr_words, pink_rectangles):
         updated = _replace_only_missing(updated, cancel, cancel_crop, CANCEL)
         updated_buttons = _replace_only_missing(buttons, ok, ok_crop, OK)
         result = analyze(image, {**metadata, 'words': updated, 'button_words': updated_buttons}, 'settings')
-        if ACTION_STATES.get(result['state']) != (result.get('action') or {}).get('kind') or not result.get('action'):
+        if not _action(result):
             return None
         result['observations']['floor_exact_caption_recovery'] = True
         return result

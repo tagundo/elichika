@@ -30,6 +30,66 @@ class CaptionRecovery(unittest.TestCase):
         self.metadata = {'screenshot_sha256': sha256(self.png).hexdigest(), 'surface': floor.SURFACE,
                          'words': [], 'button_words': []}
 
+    def _recognized_anchors(self, top):
+        self.metadata['words'] = (line((193, top - 2, 420, top + 15), 'Full Download') +
+                                  line(floor.CANCEL, 'Cancel'))
+        self.metadata['button_words'] = line(floor.OK, 'OK')
+
+    def test_relative_light_uses_two_ocr_reads_and_stock_action(self):
+        for top in (606, 616, 642):
+            with self.subTest(top=top):
+                self._recognized_anchors(top)
+                reads = []
+                def ocr(image, *, crop, scale, psm, mode):
+                    reads.append((crop, scale))
+                    self.assertEqual((psm, mode), (7, 'normal'))
+                    if crop == floor.HEADER:
+                        return line(crop, 'Data Download Settings'), {}
+                    self.assertEqual(crop, (182, top + 90, 430, top + 121))
+                    return line((193, top + 96, 430, top + 122), 'Light Download (10073.62 MB)'), {}
+
+                with patch.object(floor, 'analyze', return_value={
+                        'state': 'settings-full-selected', 'action': {'kind': 'choose-light'}, 'observations': {}}) as analyzer:
+                    recovered = floor.recover_caption_context(self.png, self.metadata, ocr, lambda _: [floor.PINK_OK])
+                self.assertTrue(recovered['observations']['floor_relative_light_recovery'])
+                self.assertTrue(recovered['observations']['floor_exact_caption_recovery'])
+                self.assertEqual([scale for _, scale in reads], [4, 6])
+                self.assertEqual([word['text'] for word in analyzer.call_args.args[1]['button_words']], ['OK'])
+                self.assertNotIn('Light', [word['text'] for word in self.metadata['words']])
+
+    def test_relative_light_bounded_alternate_and_explicit_vetoes(self):
+        self._recognized_anchors(616)
+        lines = {6: '', 4: 'Light Download (10073.62 MB)'}
+        relative = (182, 706, 430, 737)
+        reads, legacy_reads = [], []
+        def ocr(image, *, crop, scale, **_options):
+            if crop == floor.HEADER:
+                return line(crop, 'Data Download Settings'), {}
+            if crop == relative:
+                reads.append(scale)
+                return line((193, 712, 430, 740), lines.get(scale, '')), {}
+            legacy_reads.append(crop)
+            return [], {}
+
+        with patch.object(floor, 'analyze', return_value={
+                'state': 'settings-radio-clipped', 'action': {'kind': 'scroll-download'}, 'observations': {}}) as analyzer:
+            recovery = floor.recover_caption_context(self.png, self.metadata, ocr, lambda _: [floor.PINK_OK])
+            self.assertTrue(recovery['observations']['floor_relative_light_recovery'])
+            self.assertEqual(reads, [6, 4])
+            analyzer.reset_mock()
+            lines[6] = 'Light Download (Auto-delete mode)'
+            reads.clear()
+            self.assertIsNone(floor.recover_caption_context(self.png, self.metadata, ocr, lambda _: [floor.PINK_OK]))
+            self.assertEqual(reads, [6])
+            self.assertEqual(legacy_reads, [])
+            analyzer.assert_not_called()
+            lines[6] = 'Light Download (١٢٣ MB)'
+            lines[4] = 'Light Download (missing MB)'
+            reads.clear()
+            self.assertIsNone(floor.recover_caption_context(self.png, self.metadata, ocr, lambda _: [floor.PINK_OK]))
+            self.assertEqual(reads, [6, 4])
+            analyzer.assert_not_called()
+
     def test_single_layout_and_original_analyzer(self):
         for layout in floor.ROWS:
             with self.subTest(layout=layout):
