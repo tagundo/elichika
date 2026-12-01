@@ -5,21 +5,22 @@
   "focusInputSHA256": "8bf32554d6398cd24d85eb450dda4291dafcf7da035b21a369c4f19d1c7668eb",
   "ocrInputSHA256": "189c4f21b8f39302216fa64e2abb0e2ad0186822c532bf2507f056f8b7d65fc1",
   "hooksSHA256": "421af8065672db87b1fc339b0752d0e97f746054e25066b3062e604fd1fc3cce",
-  "managedBundleSHA256": "05bdaa2bab1c73c4458e3050d35c5eb4a5e169ecf68cf28174aa26c8bfec081d",
-  "deployedBundleSHA256": "2f10174b881baceeedd68b01b1b83905f4fc80f8caa1c5892a4d62b25dee7e55",
+  "captionRecoverySHA256": "2e9ac898e7dbb0222a37f5308197c22cb35fe309b5853e994b1b774de8c58b6d",
+  "managedBundleSHA256": "a5af52e8be4ba0634fa9b3597584ba2601a165225b5c446c36aa6b6ade7b47d4",
+  "deployedBundleSHA256": "26b6a5496d9a2d733e8a4419d0fb0e7bff678572c3de1c1c2a5dbe9fd99b0d4d",
   "installedHosts": {
-    "mv_export_focus.py": "9f3dc249e9d32fc63cb7b0c25b7d69d63684cfa4b1ea69c15e19871b619ed986",
+    "mv_export_focus.py": "760fb3065751e201e3dfcd8ce63d2bb70742729c2d1f4604eb65c47b8653c957",
     "native_ocr_control.py": "8e29659d26a49b7390d81e43ef6905f076d0b8133d7d27dfe33eb5170cecb2c0"
   },
   "modules": {
-    "camera-order-raw.js": "30dcf756ac5bbdfc4ca5c7c90bb7fd33628388ec5f4c193d120965979dd04bfc",
+    "camera-order-raw.js": "bba3d3347c24edad0faa8701613f9708299bf760228f3f64641fea8e0a3ddc08",
     "android-camera-order-frida.js": "34ef121350404b6c954f964431f72d04e8145e0c720e33b1c1ec11c9b4ee2446",
-    "read-active-camera-clock.js": "85197971cc41e2c35f5abbe92786a7eac46936e10ab0579ee2dd80f4b0be5c4a",
-    "same-camera-submission.js": "1c7f7e0600bcdee2817acae3ce5c9020f3299e0c4b2621e28eab550742deb21c",
+    "read-active-camera-clock.js": "fd9d3679c2e1589ce507a81000ffd43f094274beb117fef869648043bfe1096b",
+    "same-camera-submission.js": "635bdd12133c99c72f87f767ab2d10254e153802d7a700e09444249b71ccd283",
     "capture-camera-witness.js": "920e0df0910b0b3f1850368293097b2658228382cce0083517d75409421b1f1a",
-    "camera-witness-frida.js": "f834fdf47cc967e8ef95ce975913d21b660e8d4661c8eadfcaa0eb98b436a531",
+    "camera-witness-frida.js": "3439dfb041bf4aa165559f65b7ab3686e8171932939d9b67dd41b297e842f3be",
     "active-clock-pins.json": "93dbf9a7ad8321a7ca03d598640634f2c8873fc2ab08bc2a336e7fbb917a23ee",
-    "matrix-window-pins.json": "612d45b55f9bb5a6a2cbaa83b962cce9478ae20f59276c344a1b687342c7e15d",
+    "matrix-window-pins.json": "a3a8ed578a7470ce59f0a19a191a2e594aaec012521032b9f9b0f29078522c72",
     "role-schema.js": "9caa59068df2fc6befad98e4a3b86a3d44045a21f6e5b8a106352ea869466375"
   },
   "nativeCloneCodeWindows": [
@@ -56,27 +57,36 @@
     "android-camera-order-frida.js": "34ef121350404b6c954f964431f72d04e8145e0c720e33b1c1ec11c9b4ee2446",
     "bind-early-camera-roles.cjs": "66f17e8c0886afc66593d0c8f8362d5027fdce7bbe3dfd42a5770933099ae8dd",
     "bind-early-cli.cjs": "af410b36c605c5cd52055276142610a58eab3f9fc81964af99902ed6dbab78d5",
-    "camera-order-raw.js": "30dcf756ac5bbdfc4ca5c7c90bb7fd33628388ec5f4c193d120965979dd04bfc",
-    "camera-witness-frida.js": "f834fdf47cc967e8ef95ce975913d21b660e8d4661c8eadfcaa0eb98b436a531",
+    "camera-order-raw.js": "bba3d3347c24edad0faa8701613f9708299bf760228f3f64641fea8e0a3ddc08",
+    "camera-witness-frida.js": "3439dfb041bf4aa165559f65b7ab3686e8171932939d9b67dd41b297e842f3be",
     "camera1-floor-onset.json": "921e372eb6a50f0500cfda2f0d0091a9923fd175d6455a7eda3afc06657a6354",
     "camera_early_host.py": "2934edf5b6b7c2a8ca91e511242c9fb6b53c0a3b785a4960e9f7703bb1a1c07f",
     "capture-camera-witness.js": "920e0df0910b0b3f1850368293097b2658228382cce0083517d75409421b1f1a",
     "clone-ownership.js": "8fb4545de8f3978e26a3101b5131802a62ced68e4bdb50567c6ee7654f7e753c",
     "early-deck.js": "dead3600988666f833d2018b237f3bce59a1fada323a6b54719e709919daa015",
-    "focus-early.patch": "2ff008c8512cac712be5da6b88089a18b8131dbd9f3a229875579884563fed38",
+    "focus-early.patch": "d079287586dd2af6b2ac462a02e4bc3cd355084bba36eae233b3958cac72c2a4",
     "managed-owner.js": "45835d19deabec0fa78771e2108991a2ae159b7a899103572c459d0e1d450faa",
     "owner-rpc.js": "448bf7c90544bb09819a2ea5c4a8a45b8510074d242c3d4b9e86f4c9371befce",
     "renderer-slot-pins.json": "777f974ef764ed65bed08c7681bb0b21dc67e338d743c52638bbf079ba695080",
     "role-schema.js": "9caa59068df2fc6befad98e4a3b86a3d44045a21f6e5b8a106352ea869466375",
     "test-deck.cjs": "53c4651dfba4bf5f00bdbdc346bbe4c7168d44f271b3ad31287a82a10cb339ae",
     "test-host.py": "20aba12c5ddfb63da0cc7e1cc32439a261ca5b221f095189dc33d4f60d829d59",
-    "same-camera-submission.js": "1c7f7e0600bcdee2817acae3ce5c9020f3299e0c4b2621e28eab550742deb21c",
-    "read-active-camera-clock.js": "85197971cc41e2c35f5abbe92786a7eac46936e10ab0579ee2dd80f4b0be5c4a",
-    "matrix-window-pins.json": "612d45b55f9bb5a6a2cbaa83b962cce9478ae20f59276c344a1b687342c7e15d"
+    "same-camera-submission.js": "635bdd12133c99c72f87f767ab2d10254e153802d7a700e09444249b71ccd283",
+    "read-active-camera-clock.js": "fd9d3679c2e1589ce507a81000ffd43f094274beb117fef869648043bfe1096b",
+    "matrix-window-pins.json": "a3a8ed578a7470ce59f0a19a191a2e594aaec012521032b9f9b0f29078522c72",
+    "near-reference.js": "94569db848bef0a26b28717e8a4c4c502624f34341f011c13cf8832034562c8a",
+    "near-reference.patch": "b458497065a76b842d31bb9736422b672082b440296954f24f14dc4a865d5fd8"
   },
   "inheritedFiles": {
     "active-clock-pins.json": "93dbf9a7ad8321a7ca03d598640634f2c8873fc2ab08bc2a336e7fbb917a23ee",
     "display01-discovery.js": "5ab94153fd5854e8267ac1a420dce6c20b098752b548d76397ebecfe046c6c87",
     "verify-ci-fixture.py": "1f522c14dbf688afe54f2c8578e08dd5ba6a2ce3e151ac7d9605d27309e7926c"
+  },
+  "nearReferenceOutputs": {
+    "bind-early-camera-roles.cjs": "8f8a0429ea3abc40c3e00a56cc80476b41d840b424c4637c895925d3f6a80b87",
+    "camera_early_host.py": "b300ccaa6d50bac75a500ffbfb5955532bf004c956acc47f8822d05373bcce40",
+    "capture-camera-witness.js": "ae2a98a4b0128b4e5b9593e6cc9b4bcfd92546f799396e61d752e1913728bbb3",
+    "mv_export_focus.py": "41c2ba3ee768e244e8263423fbcf3aba6d5cc56ae43e2a909ffb1557b81bc4cd",
+    "unity_ui.camera-witness.bundle.js": "e0fd669cbb0815f76be8e33c4c3ebd0c1f6b06e3a1f58c15f74caefc481e865d"
   }
 }

@@ -5,8 +5,9 @@ const {SORT, SORTED, UNITY_SHA} = require("./android-camera-order-frida.js");
 
 const DATA_ADDRESS_MASK=(1n<<56n)-1n;
 // Only the exact fields consumed by the pinned CameraData/Camera observers.
-const CAMERA_DATA_FIELDS=new Map([[8n,8],[0x748n,64],[0x798n,12],[0x7a4n,12],[0x7b4n,4],[0x7bcn,4],[0x7d0n,8]]);
-const CAMERA_FIELDS=new Map([[8n,4],[0x524n,1],[0x527n,1]]);
+const CAMERA_DATA_FIELDS=new Map([[8n,8],[0x748n,64],[0x798n,12],[0x7a4n,12],[0x7b4n,4],[0x7bcn,4],
+  [0x7c8n,8],[0x7d0n,8],[0x7d8n,8],[0x830n,8]]);
+const CAMERA_FIELDS=new Map([[8n,4],[0x524n,1],[0x527n,1],[0x530n,8]]);
 
 function cameraReadTransport(process, makePointer, owner) {
   const camera=BigInt(owner.camera);
@@ -101,7 +102,7 @@ function install(owner,provenance,requests,onCaptured) {
       if (ready && installed) run.afterSort(this.context.x19.toString(),this.threadId);
     }));
     attach(SITE.projection,run.projection,["sp","x0","x1","x19","x20","x21"]);
-    attach(SITE.submit,run.submitted,["x1","x2","x8","x20","x21","x22","x23","x25"]);
+    attach(SITE.submit,run.submitted,["sp","x1","x2","x8","x20","x21","x22","x23","x25"]);
     attach(SITE.prepared,run.prepared,["sp","x20","x8"]);
     Interceptor.flush();
     run.sealHooks();

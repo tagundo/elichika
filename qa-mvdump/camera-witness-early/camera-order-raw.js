@@ -51,14 +51,18 @@
       layout};
   }
   function activeStorage(io, header) {
-    const entryState = view(boundedCopy(io, header.args + 0x88n, 0x18, "draw-entry-state"));
+    const entries = view(boundedCopy(io, header.args + 0x88n, 8, "draw-entry-base")).getBigUint64(0, true);
+    const entryCount = view(boundedCopy(io, header.args + 0x98n, 8, "draw-entry-count")).getBigUint64(0, true);
     const holder = address(view(boundedCopy(io, header.data + 0x7d0n, 8, "camera-data-node-holder")).getBigUint64(0, true));
     const nodes = address(view(boundedCopy(io, holder, 8, "render-node-holder")).getBigUint64(0, true));
     const nodeCount = view(boundedCopy(io, holder + 0x10038n, 4, "render-node-count")).getUint32(0, true);
-    const entryCount = entryState.getBigUint64(0x10, true);
     need(entryCount > 0n && entryCount <= BigInt(MAX_ROWS) && nodeCount > 0 && nodeCount <= MAX_ROWS,
       "native entry or node count exceeds bounds");
-    return {entries: address(entryState.getBigUint64(0, true)), entryCount: Number(entryCount), holder, nodes, nodeCount};
+    return {entries: address(entries), entryCount: Number(entryCount), holder, nodes, nodeCount};
+  }
+  function sortItems(io, header, length, phase) {
+    return io.readSortItems ? io.readSortItems(header, length, phase) :
+      boundedCopy(io, header.begin, length, phase + "-sort-items");
   }
   function before(io, header, limits = {}) {
     const maximum = limits.maxItems ?? MAX_ITEMS;
@@ -67,7 +71,9 @@
     need(header.begin % 8n === 0n && length > 0n && length % BigInt(ITEM) === 0n &&
       length <= BigInt(maximum * ITEM) && header.count === length / BigInt(ITEM), "invalid native sort bounds/count");
     const storage = activeStorage(io, header);
-    return {header, storage, rawItems: boundedCopy(io, header.begin, Number(length), "before-sort-items").slice()};
+    io.pinDrawEntryVector?.(header, storage);
+    io.pinRenderNodeVector?.(header, storage);
+    return {header, storage, rawItems: sortItems(io, header, Number(length), "before").slice()};
   }
   function selector(spec) {
     need(spec && Number.isInteger(spec.rendererInstanceId) && (spec.rendererInstanceId|0) === spec.rendererInstanceId &&
@@ -119,7 +125,7 @@
     const finalStorage = activeStorage(io, finished);
     for (const key of ["entries", "entryCount", "holder", "nodes", "nodeCount"])
       need(finalStorage[key] === storage[key], "sort storage changed");
-    const afterBytes = boundedCopy(io, header.begin, rawItems.length, "after-sort-items");
+    const afterBytes = sortItems(io, finished, rawItems.length, "after");
     const original = new Map(), passes = new Map(), shaders = new Map();
     const entries = new Map(), nodes = new Map(), entryFrequency = new Map();
     const shaderInstanceId = Object.create(null);
@@ -135,17 +141,20 @@
       const entryId = read.getInt32(8, true), passFlags = read.getUint32(12, true);
       need(entryId >= 0 && entryId < storage.entryCount, "native DrawEntry index out of range");
       if (!entries.has(entryId)) {
-        const bytes = boundedCopy(io, storage.entries + BigInt(entryId * ENTRY), ENTRY, "draw-entry");
+        const bytes = io.readDrawEntry ? io.readDrawEntry(finished, storage, entryId) :
+          boundedCopy(io, storage.entries + BigInt(entryId * ENTRY), ENTRY, "draw-entry");
         const row = view(bytes), nodeId = row.getUint32(0xc, true), shader = row.getBigUint64(0, true);
         need(nodeId < storage.nodeCount, "native RenderNode index out of range");
         if (!nodes.has(nodeId)) {
-          const rawNode = boundedCopy(io, storage.nodes + BigInt(nodeId * NODE), NODE, "render-node");
+          const rawNode = io.readRenderNode ? io.readRenderNode(finished, storage, nodeId) :
+            boundedCopy(io, storage.nodes + BigInt(nodeId * NODE), NODE, "render-node");
           nodes.set(nodeId, {iid: view(rawNode).getInt32(0x190, true), bytes: hex(project(rawNode, NODE_FIELDS))});
         }
         const shaderId = alias(shaders, shader);
         const shaderKey = "0x" + shaderId.toString(16);
         if (shaderId && !(shaderKey in shaderInstanceId))
-          shaderInstanceId[shaderKey] = view(boundedCopy(io, shader + 8n, 4, "draw-shader-identity")).getInt32(0, true);
+          shaderInstanceId[shaderKey] = io.readShaderIdentity ? io.readShaderIdentity(finished, storage, entryId, bytes) :
+            view(boundedCopy(io, shader + 8n, 4, "draw-shader-identity")).getInt32(0, true);
         const safeEntry = project(bytes, ENTRY_FIELDS);
         view(safeEntry).setBigUint64(0, BigInt(shaderId), true);
         entries.set(entryId, {iid: nodes.get(nodeId).iid, queue: row.getUint16(0x10, true), bytes: hex(safeEntry)});
@@ -174,6 +183,9 @@
     const batch = {beforeSortHex, afterSortHex, drawEntriesHex: Object.fromEntries(Array.from(entries, ([i, value]) => [i, value.bytes])),
       renderNodesHex: Object.fromEntries(Array.from(nodes, ([i, value]) => [i, value.bytes])), shaderInstanceId,
       comparatorContextByte8: header.contextByte};
+    io.closeShaderIdentities?.(finished, storage);
+    io.closeDrawEntryVector?.(finished, storage);
+    io.closeRenderNodeVector?.(finished, storage);
     if (unbound) return batch;
     need(observed.every((count, i) => specs[i].expectedCount === undefined ? count > 0 :
       count === specs[i].expectedCount), "target pass count differs or a required renderer did not submit");

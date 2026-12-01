@@ -1,0 +1,493 @@
+--- a/qa/bind-early-camera-roles.cjs
++++ b/qa/bind-early-camera-roles.cjs
+@@ -2,6 +2,7 @@
+ 
+ const {sourceCase, planRequests} = require("./role-schema.js");
+ const {timeOf} = require("./capture-camera-witness.js");
++const near = require("./near-reference.js");
+ 
+ const MAX_ROLE_DELAY_SECONDS = 0.25;
+ const MAX_ROLE_DELAY_FRAMES = 16;
+@@ -53,10 +54,15 @@
+       ({rendererInstanceId, queue, count: counts.get(rendererInstanceId)}))};
+ }
+ 
+-function bindEarlyCameraRoles({fixture, caseKey, capture, observation, episode}) {
++function bindEarlyCameraRoles({fixture, caseKey, capture, observation, episode, sampling}) {
++  need(sampling===undefined || sampling===near.MODE,"unrecognized capture sampling policy");
++  const isNear=sampling===near.MODE;
++  need(!isNear || caseKey==="display02","unverified near-reference case");
+   const source = sourceCase(fixture, caseKey);
+   const {requests} = planRequests(fixture, caseKey, observation, episode);
+-  const request = requests.find(row => row.id === capture?.witness?.id);
++  const exactRequest = requests.find(row=>row.id===near.REFERENCE);
++  const scoped = isNear ? near.requests(source,near.REFERENCE).map(row=>({...row,targets:exactRequest.targets})) : requests;
++  const request = scoped.find(row => row.id === capture?.witness?.id);
+   const {chartId, ...engineAndAssets} = source.pins;
+   need(capture?.schema === "unity-camera-order-pending-roles/1" &&
+     Object.entries(engineAndAssets).every(([key, value]) => capture[key] === value) &&
+@@ -69,9 +75,16 @@
+   const time = timeOf(frame.directorTimeLE);
+   const lineage = observation.lineage;
+   need(witness.first === request.first && witness.last === request.last && witness.nominalTick === request.nominalTick &&
+-    witness.actualDirectorTime === time && frame.fps === request.fps && frame.tick === request.nominalTick &&
+-    Math.floor(time * request.fps) === request.nominalTick && time >= request.first && time < request.last,
++    witness.actualDirectorTime === time && frame.fps === request.fps &&
++    (isNear ? near.matches(request,time,frame.tick) :
++      frame.tick === request.nominalTick && Math.floor(time * request.fps) === request.nominalTick &&
++      time >= request.first && time < request.last),
+     "capture was outside the requested source tick");
++  if (isNear) {
++    const marker=near.marker(request,frame,time);
++    need(witness.nearReference && Object.keys(witness.nearReference).length===Object.keys(marker).length &&
++      Object.entries(marker).every(([k,v])=>witness.nearReference[k]===v),"unchecked near-reference clock facts");
++  } else need(witness.nearReference===undefined,"diagnostic observation cannot pass the exact binder");
+   need(frame.directorInstanceId === lineage.directorIID && Number.isInteger(frame.nativeFrameCount) &&
+     frame.nativeFrameCount >= 0 && frame.nativeFrameCount <= lineage.frame &&
+     lineage.frame - frame.nativeFrameCount <= MAX_ROLE_DELAY_FRAMES && lineage.time >= time &&
+@@ -79,7 +92,7 @@
+   const {unboundMainCameraBatch, ...observedFrame} = frame;
+   need(!Object.hasOwn(frame, "transparentMainCameraBatch"), "already-bound camera capture");
+   const batch = bindBatch(unboundMainCameraBatch, request.targets, observation.roles);
+-  return {...capture, schema: "unity-camera-order-comparator-projection/1",
++  return {...capture, schema: isNear ? near.SCHEMA : "unity-camera-order-comparator-projection/1",
+     frames: [{...observedFrame, transparentMainCameraBatch: batch}],
+     postCaptureRoleBinding: {chartId, eventId:source.cue.eventId, cloneInstanceId:lineage.cloneIID,
+       nativeFrameCount:lineage.frame, directorTime:lineage.time}};
+--- a/qa/camera_early_host.py
++++ b/qa/camera_early_host.py
+@@ -55,6 +55,7 @@
+         self.agent = self.epoch = None
+         self.play_at = None
+         self.observation = None
++        self.sampling = None
+         self.last_status = self.discovery = self.packet = self.bound = None
+ 
+     @property
+@@ -117,6 +118,8 @@
+         self.observation = self.token()
+         episode = {'sessionId': self.session, 'loadEpoch': self.epoch, 'observationId': self.observation}
+         args = dict(self.options, **episode, windowId=self.window['id'])
++        if self.sampling:
++            args['sampling'] = self.sampling
+         limit = self.clock() + 12
+         while self.discovery is None:
+             try:
+@@ -132,6 +135,11 @@
+         expected = {k: v for k, v in self.options.items() if k not in ('caseKey', 'eventId', 'anchorKey')}
+         need(all(source.get(key) == value for key, value in (expected | episode).items()) and
+              self.discovery.get('windowId') == self.window['id'], 'managed arm provenance differs')
++        if self.sampling:
++            scopes = [{'id': f'display02-5182-near-{index+1}', 'first': start/60, 'last': (start+9)/60}
++                      for index, start in enumerate((5182,5191))]
++            need(self.discovery.get('sampling') == self.sampling and self.discovery.get('nearScopes') == scopes,
++                 'observer did not acknowledge the two sealed near-reference scopes')
+         lead = (self.discovery.get('discoveryClock') or {}).get('time')
+         need(type(lead) in (int, float) and math.isfinite(lead) and 0 <= lead < self.window['first'],
+              'managed arm clock is outside the exact lead window')
+@@ -149,6 +157,8 @@
+                 break
+             self.sleep(.35)
+         self.packet = self._rpc(agent, 'finish')
++        if self.sampling:
++            return self.bind_near(state, episode, bind)
+         need(state == 'ready' and isinstance(self.packet, dict) and not self.packet.get('roleFailure') and
+              isinstance(self.packet.get('observation'), dict) and isinstance(self.packet.get('captures'), list) and
+              len(self.packet['captures']) == 1, 'no complete same-submission early witness')
+@@ -158,6 +168,39 @@
+              'exact post-capture binder did not accept the witness')
+         return self.bound
+ 
++    def bind_near(self, state, episode, bind):
++        need(state == 'ready' and isinstance(self.packet, dict) and self.packet.get('sampling') == self.sampling,
++             'no complete near-reference diagnostic')
++        captures, observations = self.packet.get('captures'), self.packet.get('nearResults')
++        need(isinstance(captures, list) and isinstance(observations, list) and
++             1 <= len(captures) == len(observations) <= 2, 'near-reference role observation count differs')
++        expected = ['display02-5182-near-1', 'display02-5182-near-2']
++        received = [row['witness']['id'] for row in captures]
++        observed_ids = [row['id'] for row in observations]
++        need(set(received) == set(observed_ids) and len(set(received)) == len(received) and
++             all(value in expected for value in received), 'near-reference roles and frames do not match')
++        observed = {row['id']: row.get('observation') for row in observations}
++        joined = []
++        for capture in captures:
++            sample_id = capture['witness']['id']
++            if not isinstance(observed[sample_id], dict):
++                continue
++            try:
++                bound = bind({'caseKey': self.options['caseKey'], 'episode': episode,
++                              'capture': capture, 'observation': observed[sample_id], 'sampling': self.sampling})
++            except EarlyCaptureError:
++                continue
++            need(isinstance(bound, dict) and bound.get('schema') == 'unity-camera-order-near-reference/1',
++                 'near-reference binder returned an unscoped projection')
++            fact = bound['witness']['nearReference']
++            need(fact['exactReferenceTieClaim'] is False and fact['referenceTick'] == 5182,
++                 'near-reference binder claimed an exact reference tie')
++            joined.append(bound)
++        need(joined, 'no near-reference sample closed all genuine roles')
++        self.bound = {'schema': 'android-camera1-near-reference-diagnostic/1', 'case': self.options['caseKey'],
++                      'referenceTick': 5182, 'referenceFPS': 60, 'exactReferenceTieClaim': False, 'samples': joined}
++        return self.bound
++
+     def close(self):
+         if self.agent is not None:
+             need(self._rpc(self.agent, 'cancel') is True, 'early native hook cancellation was not acknowledged')
+@@ -167,7 +210,13 @@
+ def from_environment(live, call, lifetime):
+     case = os.environ.get('MV_CAMERA_EARLY_CASE')
+     if not case:
++        need(not os.environ.get('MV_CAMERA_EARLY_SAMPLING'), 'near-reference requires the verified Display_02 case')
+         return None
+     need(not os.environ.get('MV_EXPORT_FALLBACK_LIVE'), 'early native QA requires one exact live per episode')
+-    return EarlyCapture(case, live, os.environ.get('MV_CAMERA_EARLY_WINDOW'),
+-                        Path(__file__).with_name('camera1-floor-onset.json').read_bytes(), call, lifetime)
++    driver = EarlyCapture(case, live, os.environ.get('MV_CAMERA_EARLY_WINDOW'),
++                          Path(__file__).with_name('camera1-floor-onset.json').read_bytes(), call, lifetime)
++    sampling = os.environ.get('MV_CAMERA_EARLY_SAMPLING')
++    need(not sampling or sampling == 'near-reference' and case == 'display02' and
++         driver.window['id'] == 'display02-5182', 'unapproved near-reference host scope')
++    driver.sampling = sampling
++    return driver
+--- a/qa/capture-camera-witness.js
++++ b/qa/capture-camera-witness.js
+@@ -1,5 +1,6 @@
+ "use strict";
+ const adapter = require("./same-camera-submission.js");
++const near = require("./near-reference.js");
+ 
+ function need(ok, message) { if (!ok) throw Error(message); }
+ function timeOf(hex) {
+@@ -14,27 +15,30 @@
+   need(Array.isArray(requests) && requests.length > 0 && requests.length <= 3,"capture one to three witness windows");
+   const ids=new Set();
+   const pendingRoles=provenance.pendingRoles === true;
++  const isNear = requests.some(row=>row.sampling!==undefined);
++  need(!isNear || pendingRoles && requests.length===2 && requests.every(near.validWindow),
++    "near-reference capture requires two authorized bounded windows");
+   need(onCaptured === undefined || pendingRoles && typeof onCaptured === "function",
+     "completion notification requires an early camera capture");
+-  const wanted=requests.map(({id,first,last,fps,nominalTick,targets})=>{
++  const wanted=requests.map(({id,first,last,fps,nominalTick,targets,sampling,referenceTick})=>{
+     need(typeof id==="string" && /^[a-zA-Z0-9_-]{1,64}$/.test(id) && !ids.has(id),"invalid witness ID");
+     ids.add(id);
+     need(Number.isFinite(first) && first>=0 && Number.isFinite(last) && last>first && last-first<=0.3 &&
+       (fps===30 || fps===60) && Number.isInteger(nominalTick) && nominalTick/fps>=first && nominalTick/fps<last,
+       "invalid original witness window");
+     if (pendingRoles) {
+-      need(targets===undefined && first===nominalTick/fps && last===(nominalTick+1)/fps,
++      need(targets===undefined && (isNear || first===nominalTick/fps && last===(nominalTick+1)/fps),
+         "early camera capture requires one exact tick without prebound roles");
+     } else {
+       need(Array.isArray(targets) && targets.length >= 2 && targets.length <= 32,"witness needs all contested roles");
+     }
+-    return {id,first,last,fps,nominalTick,targets:targets?.map(row=>({...row})),tries:0,failures:[]};
++    return {id,first,last,fps,nominalTick,sampling,referenceTick,targets:targets?.map(row=>({...row})),tries:0,failures:[]};
+   }).sort((a,b)=>a.first-b.first);
+   need(wanted.every((entry,i)=>i===0 || wanted[i-1].last<=entry.first),"witness windows overlap");
+   const observer=adapter.prepareObserver(io,image,owner);
+   const active=new Map();
+   const preparationFailures=new Map();
+-  let closed=false,lastFailure=null,emptyFrames=0;
++  let closed=false,lastFailure=null,emptyFrames=0,lastPreparedDirectorTime=null;
+ 
+   function retain(row,error) {
+     const message=String(error?.message??error).slice(0,190);
+@@ -61,11 +65,13 @@
+       need(phase.nativeFrameCount===sample.nativeFrameCount && phase.directorTimeLE===sample.directorTimeLE,
+         "prepared and submitted stamps differed");
+       const tick=Math.floor(actualTime*row.fps);
+-      need(!pendingRoles || tick===row.nominalTick,"raw submission did not match the exact early tick");
++      need(!pendingRoles || (isNear ? near.matches(row,actualTime,tick) : tick===row.nominalTick),
++        "raw submission did not match the requested early reference scope");
+       const result=state.session.finish([{renderTag:sample.renderTag,nativeFrameCount:phase.nativeFrameCount,
+         directorTimeLE:phase.directorTimeLE,tick,fps:row.fps}]);
+       row.receipt={...result,witness:{id:row.id,first:row.first,last:row.last,
+-        nominalTick:row.nominalTick,actualDirectorTime:actualTime,referenceTickRule:"floor-actual-director-time-times-reference-fps"}};
++        nominalTick:row.nominalTick,actualDirectorTime:actualTime,referenceTickRule:"floor-actual-director-time-times-reference-fps",
++        ...(isNear ? {nearReference:near.marker(row,result.frames[0],actualTime)} : {})}};
+       onCaptured?.({id:row.id,tick,fps:row.fps,nativeFrameCount:phase.nativeFrameCount,directorTime:actualTime});
+     } catch(error) { retain(state.row,error); }
+     finally { closeSlot(state); }
+@@ -77,6 +83,7 @@
+     try { sample=observer.peek(event); }
+     catch(error) { retain(null,error); return; }
+     if (!sample) return;
++    if (isNear) lastPreparedDirectorTime=sample.time;
+     for (const state of active.values()) {
+       if (state.sample.nativeFrameCount < sample.nativeFrameCount) {
+         consider(state);
+@@ -106,7 +113,7 @@
+     }
+   }
+   function status() {
+-    return {closed,emptyFrames,lastFailure,preparationFailures:Object.fromEntries(preparationFailures),windows:wanted.map(row=>({id:row.id,tries:row.tries,
++    return {closed,emptyFrames,lastFailure,...(isNear ? {lastPreparedDirectorTime} : {}),preparationFailures:Object.fromEntries(preparationFailures),windows:wanted.map(row=>({id:row.id,tries:row.tries,
+       captured:!!row.receipt,active:!!row.active,failures:[...row.failures]}))};
+   }
+   function finish() {
+--- a/qa/mv_export_focus.py
++++ b/qa/mv_export_focus.py
+@@ -1205,10 +1205,11 @@
+                 reason = reason or f'early hook cleanup: {str(error)[:220]}'
+             result['early_observer_release'] = release_observers()
+         payload = {'schema': 'android-early-camera1-run/1', 'case': early.options['caseKey'],
+-                   'window': early.window['id'], 'status': 'captured' if reason is None else 'unavailable',
++                   'window': early.window['id'], 'status': ('near-reference-observed' if early.sampling else 'captured') if reason is None else 'unavailable',
+                    'reason': reason, 'discovery': early.discovery, 'observer': early.last_status,
+                    'pending': early.packet, 'receipt': early.bound}
+-        with (evidence / f"camera1-early-{early.options['caseKey']}.json").open('x') as file:
++        suffix = '-near-reference' if early.sampling else ''
++        with (evidence / f"camera1-early-{early.options['caseKey']}{suffix}.json").open('x') as file:
+             json.dump(payload, file, indent=2, allow_nan=False)
+             file.write('\n')
+         result['status'] = 'RUNTIME_DUMPED' if reason is None else 'EARLY_CAPTURE_FAILED'
+--- a/qa/unity_ui.camera-witness.bundle.js
++++ b/qa/unity_ui.camera-witness.bundle.js
+@@ -1,5 +1,60 @@
+ ;(function () {
+ const factories = {
++"./near-reference.js":(module,exports,require)=>{
++"use strict";
++
++const MODE = "near-reference";
++const REFERENCE = "display02-5182";
++const tick = 5182, fps = 60;
++const SCHEMA = "unity-camera-order-near-reference/1";
++const RULE = "floor-actual-director-time-times-reference-fps";
++
++function requests(source, referenceId) {
++  const exact = source.chart?.primaryWindows?.find(row => row.id === REFERENCE);
++  if (referenceId !== REFERENCE || source.chart?.chartId !== 1001603 || exact?.nominalTick !== tick ||
++      exact.fps !== fps || exact.targetDrawMode !== "allMatchingDraws" ||
++      exact.targetKeys?.join(",") !== "carrier,receiver" ||
++      !source.cue || source.cue.sourceStart > tick/fps || source.cue.sourceStart + source.cue.sourceDuration < 5200/fps)
++    throw Error("unverified near-reference case");
++  return [0,1].map(slot=>{
++    const firstTick = tick + 9 * slot;
++    return {id:REFERENCE+"-near-"+(slot+1), first:firstTick/fps, last:(firstTick+9)/fps,
++      fps, nominalTick:firstTick, referenceTick:tick, sampling:MODE, targetKeys:[...exact.targetKeys]};
++  });
++}
++
++function validWindow(row) {
++  const index = (row.nominalTick - tick)/9;
++  return [0,1].includes(index) && row.id === REFERENCE+"-near-"+(index+1) &&
++    row.referenceTick === tick && row.fps === fps && row.first === row.nominalTick/fps &&
++    row.last === (row.nominalTick+9)/fps && row.sampling === MODE;
++}
++
++function matches(row, time, observedTick) {
++  return validWindow(row) && Number.isFinite(time) && time >= row.first && time < row.last &&
++    observedTick === Math.floor(time * row.fps);
++}
++
++function marker(row, frame, actualDirectorTime) {
++  if (!matches(row, actualDirectorTime, frame.tick))
++    throw Error("actual clock is outside the authorized near-reference window");
++  return {schema:SCHEMA, sampling:MODE, referenceAnchor:REFERENCE, referenceFPS:fps, referenceTick:tick,
++    nativeFrameCount:frame.nativeFrameCount, directorTimeLE:frame.directorTimeLE, actualDirectorTime,
++    sampledReferenceTick:frame.tick, deltaReferenceTicks:frame.tick-tick, deltaDirectorSeconds:actualDirectorTime-tick/fps,
++    clockRule:RULE, exactReferenceTieClaim:false};
++}
++
++function state(raw, results, pending, last) {
++  const complete = raw.windows.every(row=>row.captured || (!row.active && row.tries >= 3)) ||
++    (Number.isFinite(raw.lastPreparedDirectorTime) && raw.lastPreparedDirectorTime >= last);
++  if (pending.size || raw.windows.some(row=>row.captured && !results.has(row.id))) return "managed-pending";
++  if (!complete) return "armed";
++  return Array.from(results.values()).some(row=>row.observation) ? "ready" : "rejected";
++}
++
++module.exports = Object.freeze({MODE,REFERENCE,SCHEMA,requests,validWindow,matches,marker,state});
++
++},
+ "./camera-order-raw.js":(module,exports,require)=>{
+ /* ARM64 transparent sort capture ABI shared by the pinned Android and iOS images. */
+ (function (root) {
+@@ -925,6 +980,7 @@
+ "./capture-camera-witness.js":(module,exports,require)=>{
+ "use strict";
+ const adapter = require("./same-camera-submission.js");
++const near = require("./near-reference.js");
+ 
+ function need(ok, message) { if (!ok) throw Error(message); }
+ function timeOf(hex) {
+@@ -939,27 +995,30 @@
+   need(Array.isArray(requests) && requests.length > 0 && requests.length <= 3,"capture one to three witness windows");
+   const ids=new Set();
+   const pendingRoles=provenance.pendingRoles === true;
++  const isNear = requests.some(row=>row.sampling!==undefined);
++  need(!isNear || pendingRoles && requests.length===2 && requests.every(near.validWindow),
++    "near-reference capture requires two authorized bounded windows");
+   need(onCaptured === undefined || pendingRoles && typeof onCaptured === "function",
+     "completion notification requires an early camera capture");
+-  const wanted=requests.map(({id,first,last,fps,nominalTick,targets})=>{
++  const wanted=requests.map(({id,first,last,fps,nominalTick,targets,sampling,referenceTick})=>{
+     need(typeof id==="string" && /^[a-zA-Z0-9_-]{1,64}$/.test(id) && !ids.has(id),"invalid witness ID");
+     ids.add(id);
+     need(Number.isFinite(first) && first>=0 && Number.isFinite(last) && last>first && last-first<=0.3 &&
+       (fps===30 || fps===60) && Number.isInteger(nominalTick) && nominalTick/fps>=first && nominalTick/fps<last,
+       "invalid original witness window");
+     if (pendingRoles) {
+-      need(targets===undefined && first===nominalTick/fps && last===(nominalTick+1)/fps,
++      need(targets===undefined && (isNear || first===nominalTick/fps && last===(nominalTick+1)/fps),
+         "early camera capture requires one exact tick without prebound roles");
+     } else {
+       need(Array.isArray(targets) && targets.length >= 2 && targets.length <= 32,"witness needs all contested roles");
+     }
+-    return {id,first,last,fps,nominalTick,targets:targets?.map(row=>({...row})),tries:0,failures:[]};
++    return {id,first,last,fps,nominalTick,sampling,referenceTick,targets:targets?.map(row=>({...row})),tries:0,failures:[]};
+   }).sort((a,b)=>a.first-b.first);
+   need(wanted.every((entry,i)=>i===0 || wanted[i-1].last<=entry.first),"witness windows overlap");
+   const observer=adapter.prepareObserver(io,image,owner);
+   const active=new Map();
+   const preparationFailures=new Map();
+-  let closed=false,lastFailure=null,emptyFrames=0;
++  let closed=false,lastFailure=null,emptyFrames=0,lastPreparedDirectorTime=null;
+ 
+   function retain(row,error) {
+     const message=String(error?.message??error).slice(0,190);
+@@ -986,11 +1045,13 @@
+       need(phase.nativeFrameCount===sample.nativeFrameCount && phase.directorTimeLE===sample.directorTimeLE,
+         "prepared and submitted stamps differed");
+       const tick=Math.floor(actualTime*row.fps);
+-      need(!pendingRoles || tick===row.nominalTick,"raw submission did not match the exact early tick");
++      need(!pendingRoles || (isNear ? near.matches(row,actualTime,tick) : tick===row.nominalTick),
++        "raw submission did not match the requested early reference scope");
+       const result=state.session.finish([{renderTag:sample.renderTag,nativeFrameCount:phase.nativeFrameCount,
+         directorTimeLE:phase.directorTimeLE,tick,fps:row.fps}]);
+       row.receipt={...result,witness:{id:row.id,first:row.first,last:row.last,
+-        nominalTick:row.nominalTick,actualDirectorTime:actualTime,referenceTickRule:"floor-actual-director-time-times-reference-fps"}};
++        nominalTick:row.nominalTick,actualDirectorTime:actualTime,referenceTickRule:"floor-actual-director-time-times-reference-fps",
++        ...(isNear ? {nearReference:near.marker(row,result.frames[0],actualTime)} : {})}};
+       onCaptured?.({id:row.id,tick,fps:row.fps,nativeFrameCount:phase.nativeFrameCount,directorTime:actualTime});
+     } catch(error) { retain(state.row,error); }
+     finally { closeSlot(state); }
+@@ -1002,6 +1063,7 @@
+     try { sample=observer.peek(event); }
+     catch(error) { retain(null,error); return; }
+     if (!sample) return;
++    if (isNear) lastPreparedDirectorTime=sample.time;
+     for (const state of active.values()) {
+       if (state.sample.nativeFrameCount < sample.nativeFrameCount) {
+         consider(state);
+@@ -1031,7 +1093,7 @@
+     }
+   }
+   function status() {
+-    return {closed,emptyFrames,lastFailure,preparationFailures:Object.fromEntries(preparationFailures),windows:wanted.map(row=>({id:row.id,tries:row.tries,
++    return {closed,emptyFrames,lastFailure,...(isNear ? {lastPreparedDirectorTime} : {}),preparationFailures:Object.fromEntries(preparationFailures),windows:wanted.map(row=>({id:row.id,tries:row.tries,
+       captured:!!row.receipt,active:!!row.active,failures:[...row.failures]}))};
+   }
+   function finish() {
+@@ -1345,7 +1407,7 @@
+   }
+   return cache[key].exports;
+ }
+-globalThis.AndroidPendingCameraQA={witness:require("./camera-witness-frida.js"),schema:require("./role-schema.js")};
++globalThis.AndroidPendingCameraQA={witness:require("./camera-witness-frida.js"),schema:require("./role-schema.js"),near:require("./near-reference.js")};
+ }());
+ "use strict";
+ var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+@@ -8560,7 +8622,7 @@
+   }
+   // Insert in the read-only mvdump closure after the retained Display01 helpers.
+   function createManagedEarlyCameraProvider(deps) {
+-    const {fixture, schema, cloneOwnership, install, verifyRendererABI} = deps;
++    const {fixture, schema, cloneOwnership, install, verifyRendererABI, near} = deps;
+     const Type = Object.freeze({camera:"UnityEngine.Camera", director:"UnityEngine.Playables.PlayableDirector",
+       renderer:"UnityEngine.Renderer", particle:"UnityEngine.ParticleSystem", particleRenderer:"UnityEngine.ParticleSystemRenderer",
+       gameObject:"UnityEngine.GameObject", transform:"UnityEngine.Transform", behaviour:"UnityEngine.Behaviour"});
+@@ -8746,8 +8808,12 @@
+       source.episode=Object.freeze(Object.fromEntries(episodeFields.map(key=>[key,options[key]])));
+       const {positive}=schema.windowsFor(source),selected=positive.find(row=>row.id===options.windowId);
+       need(selected,"missing exact selected positive capture window");
++      need(options.sampling===undefined || options.sampling===near.MODE,"unrecognized capture sampling policy");
++      const experimental=options.sampling===near.MODE;
++      const scopes=experimental ? near.requests(source,selected.id) : [selected];
+       const {id,first,last,fps,nominalTick}=selected;
+-      const ticket={run:null,state:"arming",observation:null,failure:null};
++      const ticket={run:null,state:"arming",observation:null,failure:null,
++        near:experimental ? {results:new Map(),pending:new Set(),last:scopes[scopes.length-1].last} : null};
+       task=ticket;
+       try {
+         return await H.onMain(()=>{
+@@ -8760,7 +8826,27 @@
+           closeSnapshot(state);
+           const provenance=publicSource(source,owner);
+           const onCaptured=sample=>{
+-            if(task!==ticket||ticket.state!=="armed"||sample.id!==id||sample.tick!==nominalTick||sample.fps!==fps)return;
++            if (task!==ticket||ticket.state!=="armed") return;
++            if (ticket.near) {
++              const scope=scopes.find(row=>row.id===sample.id), work=ticket.near;
++              if (!scope || sample.fps!==scope.fps || !near.matches(scope,sample.directorTime,sample.tick) ||
++                  work.pending.has(sample.id) || work.results.has(sample.id)) return;
++              work.pending.add(sample.id);
++              H.onMain(()=>{
++                need(task===ticket,"camera ownership expired before role read");
++                return postSort(source,owner,sample);
++              }).then(observation=>{
++                if(task!==ticket)return;
++                work.pending.delete(sample.id);
++                work.results.set(sample.id,{id:sample.id,observation});
++              },error=>{
++                if(task!==ticket)return;
++                work.pending.delete(sample.id);
++                work.results.set(sample.id,{id:sample.id,failure:String(error?.message||error).slice(0,180)});
++              });
++              return;
++            }
++            if(sample.id!==id||sample.tick!==nominalTick||sample.fps!==fps)return;
+             ticket.state="managed-pending";
+             // The native transport calls us only after its deferred notification.
+             // Even then, enqueue the single read through the validated UnityMain dispatcher.
+@@ -8778,9 +8864,10 @@
+             });
+           };
+           ticket.run=install(owner,{...provenance,verifiedOwnerPath:provenance.cameraOwnerPath,pendingRoles:true},
+-            [{id,first,last,fps,nominalTick}],onCaptured);
++            experimental ? scopes : [{id,first,last,fps,nominalTick}],onCaptured);
+           ticket.state="armed";
+-          return {source:provenance,windowId:id,discoveryClock:{frame,time,sameSubmission:false}};
++          return {source:provenance,windowId:id,discoveryClock:{frame,time,sameSubmission:false},
++            ...(experimental ? {sampling:near.MODE,nearScopes:scopes.map(({id,first,last})=>({id,first,last}))} : {})};
+         });
+       } catch(error) {
+         if(task===ticket)task=null;
+@@ -8789,12 +8876,24 @@
+       }
+     }
+     function status() {
+-      return task ? {state:task.state,failure:task.failure,raw:task.run?.status()??null} : null;
++      if (!task) return null;
++      const raw=task.run?.status()??null;
++      if (task.near && raw) {
++        const work=task.near;
++        return {state:near.state(raw,work.results,work.pending,work.last),raw,sampling:near.MODE};
++      }
++      return {state:task.state,failure:task.failure,raw};
+     }
+     function finish() {
+       if(!task)return null;
+       need(task.state!=="arming"&&task.state!=="managed-pending","role observation is still pending");
+       const old=task;
++      if (old.near) {
++        const current=status();
++        need(current.state!=="managed-pending","role observation is still pending");
++        task=null;
++        return {...old.run.finish(),sampling:near.MODE,nearResults:Array.from(old.near.results.values())};
++      }
+       task=null;
+       return {...old.run.finish(),observation:old.observation,roleFailure:old.failure};
+     }
+@@ -8941,7 +9040,7 @@
+     }
+   }
+   const earlyCameraOwner=createManagedEarlyCameraProvider({fixture:qaOwnerPins.fixture,schema:stockCameraQA.schema,
+-    cloneOwnership:earlyCloneOwner,install:stockCameraQA.witness.install,verifyRendererABI:verifyQaRendererABI});
++    cloneOwnership:earlyCloneOwner,install:stockCameraQA.witness.install,verifyRendererABI:verifyQaRendererABI,near:stockCameraQA.near});
+   rpc.exports.mvruntimeorderearlyepoch=function(options) {
+     requireReady();
+     const {pins,cue}=stockCameraQA.schema.sourceCase(qaOwnerPins.fixture,options?.caseKey);

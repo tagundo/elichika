@@ -3,6 +3,7 @@ import argparse
 import ast
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -98,10 +99,38 @@ def apply_focus(source, patch):
         return file.read_text()
 
 
+def apply_near_reference(bundle, focus, sources, pins):
+    files = {
+        COMPANION: bundle,
+        FOCUS: focus.encode(),
+        **{name: sources[name] for name in ('camera_early_host.py', 'capture-camera-witness.js',
+                                          'bind-early-camera-roles.cjs')},
+    }
+    expected = pins['nearReferenceOutputs']
+    if files.keys() != expected.keys():
+        raise ValueError('invalid Display02 near-reference output inventory')
+    with tempfile.TemporaryDirectory(prefix='camera-early-near-') as folder:
+        root = Path(folder)
+        qa = root / 'qa'
+        qa.mkdir()
+        for name, data in files.items():
+            (qa / name).write_bytes(data)
+        patch = root / 'near-reference.patch'
+        patch.write_bytes(sources['near-reference.patch'])
+        subprocess.run(['git', 'apply', '--no-index', str(patch)], cwd=root, check=True)
+        outputs = {name: verify((qa / name).read_bytes(), expected[name], name) for name in files}
+    ast.parse(outputs[FOCUS])
+    ast.parse(outputs['camera_early_host.py'])
+    return outputs
+
+
 def install(qa, evidence, case_key, live, window):
     pins = json.loads((HERE / 'pins.json').read_text())
     scripts = installed_inputs(pins)
     _, selected, _ = load_case(case_key, live, window, scripts[FIXTURE])
+    sampling = os.environ.get('MV_CAMERA_EARLY_SAMPLING', '')
+    if sampling and (sampling, case_key, selected['id']) != ('near-reference', 'display02', 'display02-5182'):
+        raise ValueError('unexpected early QA sampling policy')
     base = verify((qa / 'unity_ui.mvdump.bundle.js').read_bytes(), pins['baseAgentSHA256'], 'base companion')
     focus_source = verify((SELF / 'qa-mv' / FOCUS).read_bytes(), pins['focusInputSHA256'], FOCUS)
     ocr_path = qa / 'native_ocr_control.py'
@@ -114,16 +143,31 @@ def install(qa, evidence, case_key, live, window):
     for name, value in ((FOCUS, focus), (ocr_path.name, ocr)):
         ast.parse(value)
         verify(value.encode(), pins['installedHosts'][name], name)
+    if case_key == 'display02':
+        caption_path = WITNESS / 'install-ci-observer.py'
+        verify(caption_path.read_bytes(), pins['captionRecoverySHA256'], 'shared caption recovery installer')
+        caption_recovery = runpy.run_path(str(caption_path))['caption_recovery']
+        driver, patched_driver, helper_path, helper = caption_recovery(qa, WITNESS)
     bundle = compose(base, scripts, pins)
+    if sampling:
+        near = apply_near_reference(bundle, focus, scripts, pins)
+        focus = near.pop(FOCUS).decode()
+        bundle = near.pop(COMPANION)
+        scripts.update(near)
     binding = qa / 'camera-early-binding'
     binding.mkdir()
     (qa / FOCUS).write_text(focus)
     ocr_path.write_text(ocr)
+    if case_key == 'display02':
+        driver.write_bytes(patched_driver)
+        helper_path.write_bytes(helper)
     (qa / COMPANION).write_bytes(bundle)
     for name in ('camera_early_host.py', FIXTURE):
         (qa / name).write_bytes(scripts[name])
     for name in (*BINDER_MODULES, 'bind-early-cli.cjs', 'bind-early-camera-roles.cjs'):
         (binding / name).write_bytes(scripts[name])
+    if sampling:
+        (binding / 'near-reference.js').write_bytes(scripts['near-reference.js'])
     for name in ('mvdump_prefs.py', 'mvdump_sampler.py', 'rtdump_codec.py'):
         (qa / name).write_bytes((SELF / 'qa-mvdump' / name).read_bytes())
     evidence.mkdir(exist_ok=True)
