@@ -14,7 +14,9 @@ import shutil
 import subprocess
 import sys
 
+from stock_camera1_image import public_source
 from stock_game_attach import public_report
+from stock_crash_frames import public_frame_receipts
 from stock_uikit_exit import (BUNDLE, EARLY_EXIT, EXACT_LOG, REGION, RELAUNCH_REGION, VERIFIED_LAUNCH,
                               categories, library_ax_diagnostic, library_foreground_diagnostic,
                               library_launch_diagnostic, reuse_verified)
@@ -129,6 +131,29 @@ POST_FAILURE = """            if not result['post_actual_gui_launch_bundle_verif
 """
 
 
+PRELAUNCH_MARKER = "            stage('launch-imported-app-'+candidate['region'])\n"
+CAMERA1_PRELAUNCH = f"""            if candidate.get('role') == 'original-control' and candidate['sha256'] == {IPA_SHA!r}:
+                from stock_camera1_image import prelaunch_source_report
+                result['camera1_source'] = prelaunch_source_report(folder / 'install-verification', candidate['sha256'])
+"""
+CAMERA1_EXTRACT_MARKER = """                    with archive.open(entry) as source, target.open('xb') as dest: shutil.copyfileobj(source, dest, CHUNK)
+                    report['macho_files'][relative] = compare_macho(target, installed, a.allow_dylib)
+"""
+CAMERA1_HASH_EXTRACT = """                    camera1_source = (a.original_control and proof.name == 'install-verification' and
+                                      original_info['CFBundleExecutable'] == relative == 'global')
+                    with archive.open(entry) as source, target.open('xb') as dest:
+                        if camera1_source:
+                            source_sha = hashlib.sha256()
+                            while block := source.read(CHUNK):
+                                dest.write(block)
+                                source_sha.update(block)
+                        else:
+                            shutil.copyfileobj(source, dest, CHUNK)
+                    report['macho_files'][relative] = compare_macho(target, installed, a.allow_dylib)
+                    if camera1_source:
+                        report['macho_files'][relative]['camera1_original_sha256'] = source_sha.hexdigest()
+"""
+
 FINAL_OBSERVATION = """            result['status'] = 'ACTUAL_IMPORT_AND_LAUNCH_OBSERVED_GAMEPLAY_UNPROVEN'
 """
 ATTACH_BEFORE_EXIT = """            from stock_uikit_exit import reuse_verified
@@ -143,7 +168,8 @@ ATTACH_BEFORE_EXIT = """            from stock_uikit_exit import reuse_verified
                     result.get('final_screen', {}).get('status') == 'CAPTURED'):
                 from stock_game_attach import attach_before_exit
                 source_image = folder / 'post-gui-install-verification' / 'candidate-macho' / 'global'
-                result['game_attach'] = attach_before_exit(pid, app, source_image, build / 'HostEvidence')
+                result['game_attach'] = attach_before_exit(pid, app, source_image, build / 'HostEvidence',
+                                                           result.get('camera1_source'))
 """
 
 
@@ -301,7 +327,8 @@ def copy_recipe(source, destination):
     patch_window_fit(destination)
     patch_library_activation(destination)
     patch_library_phases(destination)
-    for name in ("stock_game_attach.py", "stock_uikit_exit.py"):
+    for name in ("stock_game_attach.py", "stock_camera1_image.py", "stock_uikit_exit.py",
+                 "stock_crash_frames.py"):
         shutil.copyfile(Path(__file__).with_name(name), destination / name)
     manifest_path = destination / "manifest.json"
     manifest = read_json(manifest_path)
@@ -321,7 +348,7 @@ def copy_recipe(source, destination):
     need(all(runner.count(anchor) == 1 for anchor in
              (SELECT_CANDIDATES, RELAUNCH_POLICY, EXECUTE_CANDIDATE, SAME_INSTALL_LIBRARY,
               SELECT_LIBRARY_PID, TILE_COMMAND, OBSERVE_GAME_PID, NO_OBSERVED_CRASH,
-              POST_FAILURE, FINAL_OBSERVATION)))
+              POST_FAILURE, PRELAUNCH_MARKER, FINAL_OBSERVATION)))
     runner = runner.replace(SELECT_CANDIDATES, "    selected_candidates = []\n")
     runner = runner.replace(RELAUNCH_POLICY, RELAUNCH_POLICY_ORIGINAL)
     runner = runner.replace(EXECUTE_CANDIDATE, EXECUTE_CANDIDATE + CHECK_RELAUNCH)
@@ -332,15 +359,29 @@ def copy_recipe(source, destination):
     runner = runner.replace(NO_OBSERVED_CRASH, "")
     runner = runner.replace(POST_FAILURE, POST_FAILURE +
                             "                startup_capture(pid, 'startup-post-gui-verification')\n")
+    runner = runner.replace(PRELAUNCH_MARKER, CAMERA1_PRELAUNCH + PRELAUNCH_MARKER)
     runner_path.write_text(runner.replace(FINAL_OBSERVATION, ATTACH_BEFORE_EXIT + FINAL_OBSERVATION))
+
+    verifier_path = destination / "verify_playcover_install.py"
+    verifier = verifier_path.read_text()
+    need(verifier.count(CAMERA1_EXTRACT_MARKER) == 1)
+    verifier_path.write_text(verifier.replace(CAMERA1_EXTRACT_MARKER, CAMERA1_HASH_EXTRACT))
 
     capture_path = destination / "capture_startup.py"
     startup = capture_path.read_text()
     metal_prefixes = r"|Metal\b|Renderer:"
-    need(startup.count(metal_prefixes) == 1)
-    capture_path.write_text(startup.replace(
+    faulting_thread = "    record['faulting_thread'] = data.get('faultingThread')\n"
+    need(startup.count(metal_prefixes) == startup.count(faulting_thread) == 1)
+    startup = startup.replace(
         metal_prefixes, r"|Metal\b|Initializing Metal device caps:|Using Metal device:|Renderer:"
-    ))
+    )
+    startup = startup.replace(faulting_thread, faulting_thread + """
+    from stock_crash_frames import private_frame_receipt
+    frames = private_frame_receipt(data, pid, executable, bundle)
+    if frames is not None:
+        record['stock_frame_families'] = frames
+""")
+    capture_path.write_text(startup)
 
 
 def build_server(server, recipe, work):
@@ -485,11 +526,15 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
               unity and gfx and metal and not graphics_failure and bool(pid) and not crashes)
     foreground = ({"library_foreground": library_foreground_diagnostic(latest)}
                   if region == RELAUNCH_REGION else {})
+    crash_postmortems = (public_frame_receipts(crashes.values(), pid)
+                         if installed and observed.get("pinned_standard_playtools_verified") is True and
+                         observed.get("post_actual_gui_launch_bundle_verified") is True else [])
     return dict(step="original_launch", status=state, observed_stage=last_stage, startup_pass=passed,
                 attempt="same_install_relaunch" if region == RELAUNCH_REGION else "initial",
                 same_install_reuse_verified=reused, library_launch_diagnostic=library_launch_diagnostic(observed),
                 library_ax_phases=library_ax_diagnostic(latest),
                 startup_diagnostics_available=available, window_fit=fit,
+                camera1_source=public_source(observed.get("camera1_source")),
                 game_attach=public_report(observed.get("game_attach")),
                 player_log_count=len(player_logs), os_log_states=sorted(log_read_states),
                 server_ready_before_import=server_ready, original_bundle_verified=verified,
@@ -502,7 +547,8 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
                 graphics_failure=graphics_failure, loader_failure=loader_failure,
                 uikit_launch_assertion=launch_assertion, scene_creation_failure=scene_failure,
                 uikit_assertion_categories=sorted(assertion_categories), scene_failure_categories=sorted(scene_categories),
-                matching_crashes=len(crashes), termination_classes=sorted(namespaces & TERMINATION_TYPES),
+                matching_crashes=len(crashes), crash_postmortems=crash_postmortems,
+                termination_classes=sorted(namespaces & TERMINATION_TYPES),
                 exception_types=sorted(exceptions & CRASH_TYPES), loopback_http_2xx=dict(endpoints),
                 **foreground)
 
