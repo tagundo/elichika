@@ -3,14 +3,16 @@
 import os
 from pathlib import Path
 import signal
+import struct
 import subprocess
 import tempfile
 import time
 
-from stock_game_attach import LLDB_FIELDS, own_running_process
+from stock_game_attach import LLDB_FIELDS, original_pins, own_running_process
 from stock_title_probe import (BUNDLE, CAPTION_OCCURRENCES, CAPTION_RESULTS, GAME_RECT, _caption,
                                _caption_diagnostic, _host_window, _json, _number, _observed_vision,
                                _same, original_title_metadata)
+from stock_uikit_exit import VERIFIED_LAUNCH, reuse_verified
 
 
 FLAGS = ("baseline_pair_verified", "baseline_span_at_least_2s", "baseline_text_observed",
@@ -61,6 +63,13 @@ def public_title_context(row, startup_pass):
                         **{key: frame[key] is True for key in CHOOSER_FLAGS if key in frame}} for frame in frames],
         }
     return contexts
+
+
+def public_title_before_attach(row, startup_pass):
+    if startup_pass is not True or not isinstance(row, dict) or row.get("archive_source_verified") is not True:
+        return {}
+    return {"archive_source_verified": True, "observation": {key: row.get(key) is True for key in FLAGS},
+            "context": public_title_context(row, True)}
 
 
 def _confident_rows(sample):
@@ -195,20 +204,45 @@ def _live_window(path, host, pid, window, bounds, app_path, executable, deadline
             raise ValueError("Original window lost its authenticated owner")
 
 
-def observe_title_wait(folder, observed, original_sha, app, build):
+def _original_source_before_attach(folder, observed, original_sha):
+    pid = observed.get("actual_pid")
+    if (type(pid) is not int or pid <= 0 or "game_attach" in observed or
+            observed.get("role") != "original-control" or observed.get("bundle_id") != BUNDLE or
+            observed.get("sha256") != original_sha or
+            not all(observed.get(key) is True for key in (*VERIFIED_LAUNCH, "pinned_standard_playtools_verified",
+                                                         "ordinary_window_fit_verified", "process_alive_after_observation"))):
+        return False
+    try:
+        if (observed.get("final_screen", {}).get("status") != "CAPTURED" or
+                not (observed.get("actual_playcover_import") is True or reuse_verified(observed, folder))):
+            return False
+        source = folder / "post-gui-install-verification" / "candidate-macho" / "global"
+        return own_running_process(pid) and original_pins(source) == (True, True)
+    except (AttributeError, ImportError, KeyError, OSError, TypeError, ValueError,
+            struct.error, subprocess.SubprocessError):
+        return False
+
+
+def observe_title_wait(folder, observed, original_sha, app, build, *, before_attach=False):
     flags = dict.fromkeys(FLAGS, False)
-    attach = observed.get("game_attach")
-    if not isinstance(attach, dict):
-        return flags
-    verified = attach.get("status") == "verified_readonly" and all(
-        attach.get(key) is True for key in ("ready", "detach_verified", "same_window_alive_after"))
-    recheck = (attach.get("status") == "window_after_detach_unverified" and
-               attach.get("ready") is False and attach.get("same_window_alive_after") is False and
-               all(attach.get(key) is True for key in DETACH_WINDOW_FIELDS))
-    if not (verified or recheck):
-        return flags
-    if recheck:
-        flags["post_detach_window_reverified"] = False
+    recheck = False
+    if before_attach:
+        if not _original_source_before_attach(folder, observed, original_sha):
+            return flags
+        flags["archive_source_verified"] = True
+    else:
+        attach = observed.get("game_attach")
+        if not isinstance(attach, dict):
+            return flags
+        verified = attach.get("status") == "verified_readonly" and all(
+            attach.get(key) is True for key in ("ready", "detach_verified", "same_window_alive_after"))
+        recheck = (attach.get("status") == "window_after_detach_unverified" and
+                   attach.get("ready") is False and attach.get("same_window_alive_after") is False and
+                   all(attach.get(key) is True for key in DETACH_WINDOW_FIELDS))
+        if not (verified or recheck):
+            return flags
+        if recheck:
+            flags["post_detach_window_reverified"] = False
     began = time.monotonic()
     deadline = began + OBSERVATION_SECONDS
     finish = began + TOTAL_SECONDS
@@ -240,7 +274,7 @@ def observe_title_wait(folder, observed, original_sha, app, build):
                 if wait > 0:
                     time.sleep(wait)
                 target = temporary / f"capture-{index}"
-                if recheck and not own_running_process(pid):
+                if (before_attach or recheck) and not own_running_process(pid):
                     return flags
                 _live_window(temporary / f"before-{index}.json", host, pid, window, bounds,
                              app_path, executable, deadline, finish)

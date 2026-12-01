@@ -17,7 +17,7 @@ import sys
 from stock_camera1_image import public_source
 from stock_game_attach import public_report
 from stock_title_probe import original_title_metadata
-from stock_title_wait import public_title_context, public_title_wait
+from stock_title_wait import public_title_before_attach
 from stock_crash_frames import public_frame_receipts
 from stock_launch_lifecycle import public_lifecycle
 from stock_uikit_exit import (BUNDLE, EARLY_EXIT, EXACT_LOG, REGION, RELAUNCH_REGION, VERIFIED_LAUNCH,
@@ -186,7 +186,7 @@ CAMERA1_CONVERTED_DIGEST = """    if camera1_converted:
 
 FINAL_OBSERVATION = """            result['status'] = 'ACTUAL_IMPORT_AND_LAUNCH_OBSERVED_GAMEPLAY_UNPROVEN'
 """
-ATTACH_BEFORE_EXIT = """            from stock_uikit_exit import reuse_verified
+ATTACH_BEFORE_EXIT = f"""            from stock_uikit_exit import reuse_verified
             if (candidate.get('role') == 'original-control' and
                     (result.get('actual_playcover_import') is True or reuse_verified(result, folder)) and
                     result.get('bundle_verification_passed') is True and
@@ -195,13 +195,14 @@ ATTACH_BEFORE_EXIT = """            from stock_uikit_exit import reuse_verified
                     result.get('post_actual_gui_launch_bundle_verified') is True and
                     result.get('ordinary_window_fit_verified') is True and
                     result.get('process_alive_after_observation') is True and
-                    result.get('final_screen', {}).get('status') == 'CAPTURED'):
+                    result.get('final_screen', {{}}).get('status') == 'CAPTURED'):
+                from stock_title_wait import observe_title_wait
+                result['original_title_before_attach'] = observe_title_wait(
+                    folder, result, {IPA_SHA!r}, app, build, before_attach=True)
                 from stock_game_attach import attach_before_exit
                 source_image = folder / 'post-gui-install-verification' / 'candidate-macho' / 'global'
                 result['game_attach'] = attach_before_exit(pid, app, source_image, build / 'HostEvidence',
                                                            result.get('camera1_source'), folder, candidate['sha256'])
-                from stock_title_wait import observe_title_wait
-                result['original_title_wait'] = observe_title_wait(folder, result, candidate['sha256'], app, build)
 """
 
 
@@ -597,8 +598,8 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
                 camera1_source=public_source(observed.get("camera1_source")),
                 game_attach=public_report(observed.get("game_attach")),
                 original_title=original_title_metadata(latest, observed, passed, IPA_SHA),
-                original_title_wait=public_title_wait(observed.get("original_title_wait"), passed),
-                original_title_context=public_title_context(observed.get("original_title_wait"), passed),
+                original_title_before_attach=public_title_before_attach(
+                    observed.get("original_title_before_attach"), passed),
                 player_log_count=len(player_logs), os_log_states=sorted(log_read_states),
                 server_ready_before_import=server_ready, original_bundle_verified=verified,
                 original_prelaunch_verified=(installed and observed.get("bundle_verification_passed") is True and
