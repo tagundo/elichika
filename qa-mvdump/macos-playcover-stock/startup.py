@@ -19,6 +19,7 @@ from stock_game_attach import public_report
 from stock_title_probe import original_title_metadata
 from stock_title_wait import public_title_context, public_title_wait
 from stock_crash_frames import public_frame_receipts
+from stock_launch_lifecycle import public_lifecycle
 from stock_uikit_exit import (BUNDLE, EARLY_EXIT, EXACT_LOG, REGION, RELAUNCH_REGION, VERIFIED_LAUNCH,
                               categories, library_ax_diagnostic, library_foreground_diagnostic,
                               library_launch_diagnostic, reuse_verified)
@@ -127,6 +128,15 @@ OBSERVE_POSTED_RETRY = """            if launch['code'] != 0 and candidate.get('
                         host_state(candidate['bundle_id']), app, alias, executable),30)
                     result['observed_after_posted_retry_click'] = bool(running)
 """
+LIFECYCLE_INITIALIZE = "    server = None\n"
+LIFECYCLE_PID = "            pid = running[0]['pid']; result['actual_pid'] = pid\n"
+LIFECYCLE_START = f"""            from stock_launch_lifecycle import start_lifecycle, stop_lifecycle
+            stop_lifecycle(launch_lifecycle)
+            launch_lifecycle = start_lifecycle(result, running, folder, build, app, alias,
+                                               installed_info, {IPA_SHA!r})
+"""
+LIFECYCLE_CLEANUP = "    finally:\n        if server:\n"
+
 NO_OBSERVED_CRASH = "                startup_capture(0,'startup-no-observed-pid')\n"
 POST_FAILURE = """            if not result['post_actual_gui_launch_bundle_verified']:
                 result['status'] = 'FAIL_VERIFICATION_AFTER_ACTUAL_GUI_LAUNCH'
@@ -348,8 +358,15 @@ def copy_recipe(source, destination):
     patch_window_fit(destination)
     patch_library_activation(destination)
     patch_library_phases(destination)
+    host = destination / "HostEvidence.swift"
+    content = host.read_text()
+    host_entry = "guard [2, 3].contains(CommandLine.arguments.count) else { exit(2) }"
+    need(content.count(host_entry) == 1)
+    observer = Path(__file__).with_name("stock-launch-lifecycle.swift.inc").read_text()
+    host.write_text(content.replace(host_entry, observer + host_entry))
     for name in ("stock_game_attach.py", "stock_camera1_image.py", "stock_uikit_exit.py",
-                 "stock_crash_frames.py", "stock_title_probe.py", "stock_title_wait.py"):
+                 "stock_crash_frames.py", "stock_title_probe.py", "stock_title_wait.py",
+                 "stock_launch_lifecycle.py"):
         shutil.copyfile(Path(__file__).with_name(name), destination / name)
     manifest_path = destination / "manifest.json"
     manifest = read_json(manifest_path)
@@ -369,7 +386,8 @@ def copy_recipe(source, destination):
     need(all(runner.count(anchor) == 1 for anchor in
              (SELECT_CANDIDATES, RELAUNCH_POLICY, EXECUTE_CANDIDATE, SAME_INSTALL_LIBRARY,
               SELECT_LIBRARY_PID, TILE_COMMAND, OBSERVE_GAME_PID, NO_OBSERVED_CRASH,
-              POST_FAILURE, PRELAUNCH_MARKER, FINAL_OBSERVATION)))
+              POST_FAILURE, PRELAUNCH_MARKER, FINAL_OBSERVATION, LIFECYCLE_INITIALIZE,
+              LIFECYCLE_PID, LIFECYCLE_CLEANUP)))
     runner = runner.replace(SELECT_CANDIDATES, "    selected_candidates = []\n")
     runner = runner.replace(RELAUNCH_POLICY, RELAUNCH_POLICY_ORIGINAL)
     runner = runner.replace(EXECUTE_CANDIDATE, EXECUTE_CANDIDATE + CHECK_RELAUNCH)
@@ -381,6 +399,11 @@ def copy_recipe(source, destination):
     runner = runner.replace(POST_FAILURE, POST_FAILURE +
                             "                startup_capture(pid, 'startup-post-gui-verification')\n")
     runner = runner.replace(PRELAUNCH_MARKER, CAMERA1_PRELAUNCH + PRELAUNCH_MARKER)
+    runner = runner.replace(LIFECYCLE_INITIALIZE, LIFECYCLE_INITIALIZE + "    launch_lifecycle = None\n")
+    runner = runner.replace(LIFECYCLE_PID, LIFECYCLE_PID + LIFECYCLE_START)
+    runner = runner.replace(LIFECYCLE_CLEANUP, "    finally:\n"
+                            "        from stock_launch_lifecycle import stop_lifecycle\n"
+                            "        stop_lifecycle(launch_lifecycle)\n        if server:\n")
     runner_path.write_text(runner.replace(FINAL_OBSERVATION, ATTACH_BEFORE_EXIT + FINAL_OBSERVATION))
 
     verifier_path = destination / "verify_playcover_install.py"
@@ -559,6 +582,7 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
                 same_install_reuse_verified=reused, library_launch_diagnostic=library_launch_diagnostic(observed),
                 library_ax_phases=library_ax_diagnostic(latest),
                 startup_diagnostics_available=available, window_fit=fit,
+                launch_lifecycle=public_lifecycle(latest, observed, IPA_SHA),
                 camera1_source=public_source(observed.get("camera1_source")),
                 game_attach=public_report(observed.get("game_attach")),
                 original_title=original_title_metadata(latest, observed, passed, IPA_SHA),
