@@ -1,0 +1,1725 @@
+{
+  "schema": "android-camera1-x8-source-followup/1",
+  "scope": "Source-only adapter and identity plans, no stock runtime packet observed.",
+  "engineSHA256": "ed307e29ccb15b857749334da2b23e04021c6299849050d9f81d0cc7af6602e4",
+  "androidObserverCommit": "349d454613530cbdebd8b5f9f7a54a14154d46c1",
+  "compiledShaderLabPins": {
+    "android": {
+      "path": "/tmp/elichika-e20-slots/android.shader",
+      "sha256": "36d938533ecac28cc56e3998277a1ef0353889834899df4523ff8fe73b25c873",
+      "bytes": 43524
+    },
+    "ios": {
+      "path": "/tmp/elichika-e20-slots/ios.shader",
+      "sha256": "d8c63a4f15a3554b2fdd5e6fb773ab58696fe1f85a91bcc3dcd52558422aa775",
+      "bytes": 46777
+    }
+  },
+  "referenceModules": {
+    "camera-witness-frida.js": {
+      "path": "/dev/shm/display01-android-x8-owner.6ydJR8uN/candidate/camera-witness-frida.js",
+      "sha256": "138536158db538dffbcdeb769c569dbca911e11fef95a7c94ef46a655df726fe",
+      "bytes": 2978
+    },
+    "capture-camera-witness.js": {
+      "path": "/dev/shm/display01-android-x8-owner.6ydJR8uN/candidate/capture-camera-witness.js",
+      "sha256": "a900e842250d007483ac67fcd48945263ec9d115d69a701ec88f0284d3f38eae",
+      "bytes": 5939
+    },
+    "same-camera-submission.js": {
+      "path": "/dev/shm/display01-android-x8-owner.6ydJR8uN/candidate/same-camera-submission.js",
+      "sha256": "9438447a22cef647b3a91be016d0d2898b29ebebf09bc6d6bf1768f251bfd0e5",
+      "bytes": 9341
+    },
+    "read-active-camera-clock.js": {
+      "path": "/dev/shm/display01-android-x8-owner.6ydJR8uN/candidate/read-active-camera-clock.js",
+      "sha256": "868985b5e8818e40337fcf0671005747255c4d3995b63fa2fb5b125d25ea9ab6",
+      "bytes": 8718
+    },
+    "android-camera-order-frida.js": {
+      "path": "/dev/shm/display01-android-x8-owner.6ydJR8uN/candidate/android-camera-order-frida.js",
+      "sha256": "cb5fbf2e1dd86ae02c790fda4cb5959614afdbeb6f00989e9ec033c62bb3d443",
+      "bytes": 11010
+    },
+    "camera-order-raw.js": {
+      "path": "/dev/shm/display01-android-x8-owner.6ydJR8uN/candidate/camera-order-raw.js",
+      "sha256": "769a1aeaa6fcafc53cfd38a671d434251acd6456d71d42eecc4d30d2e791c6ba",
+      "bytes": 10190
+    },
+    "active-clock-pins.json": {
+      "path": "/dev/shm/display01-android-x8-owner.6ydJR8uN/candidate/active-clock-pins.json",
+      "sha256": "d9a80864afaabdaf4f4c746d96c827423392831e764778cb6b19a7910c435e14",
+      "bytes": 5392
+    },
+    "matrix-window-pins.json": {
+      "path": "/dev/shm/display01-android-x8-owner.6ydJR8uN/candidate/matrix-window-pins.json",
+      "sha256": "376695505f4b3157ac8f751dc9876b52d1b87b3e7d635b8e3e972e6ceae55f5b",
+      "bytes": 2844
+    },
+    "display01-discovery.js": {
+      "path": "/dev/shm/display01-android-x8-owner.6ydJR8uN/candidate/display01-discovery.js",
+      "sha256": "5ab94153fd5854e8267ac1a420dce6c20b098752b548d76397ebecfe046c6c87",
+      "bytes": 16442
+    },
+    "witness-rpc.js": {
+      "path": "/dev/shm/display01-android-x8-owner.6ydJR8uN/candidate/witness-rpc.js",
+      "sha256": "6ce9d61832e4cec4cc27945f329d67a7c7f344cb06ee8b86c20e3ab0faf0ee75",
+      "bytes": 2247
+    }
+  },
+  "originalRolePlans": [
+    {
+      "path": "/workspace/scratch/mv-stage-restoration-20261130-display-role-plans/display02-role-plan.json",
+      "sha256": "59fb1a62c4b8cb99c9549ec3332c3bd973d32e630ded7528e979c3261025afe8",
+      "bytes": 13411
+    },
+    {
+      "path": "/workspace/scratch/mv-stage-restoration-20261130-stock-capture/camera1/floor-role-plan.json",
+      "sha256": "138881155107a1510de3076eed1c50a2f1220ba3b228ce363d9d9308e9e755e8",
+      "bytes": 6266
+    },
+    {
+      "path": "/workspace/scratch/mv-stage-restoration-20261130-original-camera-sources/floor-identity/floor-source-identity.json",
+      "sha256": "32ebc2d52876a64a68a1ffd9883f5a80b19ad0ac4ed173b8dca44919ab73bc5a",
+      "bytes": 8499
+    }
+  ],
+  "passes": {
+    "display02": {
+      "chartId": 1001603,
+      "targetLive": "10016",
+      "stageModelId": 1000501,
+      "stageEffectId": 1001603,
+      "cab": "cab-13b4e829cd79370589b4e1e2461703ad",
+      "trackPath": "StageEffect/Expert/Display/Display_02",
+      "trackPathId": "-4274351296915191899",
+      "ordinal": 4,
+      "clipPathId": "-3280474363855047353",
+      "prefabPathId": "-3281340391212255487",
+      "qualityKey": "stage_display",
+      "cameraReconstruction": {
+        "time": 86.36666666666666,
+        "camera1AnimationEvent": "cab-13b4e829cd79370589b4e1e2461703ad:-3866445616899168718:47",
+        "camera1OffsetEvent": "cab-13b4e829cd79370589b4e1e2461703ad:-7921561847857750230:20",
+        "castCondition": {
+          "mapping": 10016,
+          "slot": 1,
+          "outfit": 300012004,
+          "height": 0.9841986298561096
+        },
+        "retainedControlledReceiverSeed": 2914,
+        "squaredDistanceKeys": [
+          126.58861541748047,
+          126.58861541748047
+        ],
+        "f32SquaredDistanceLE": [
+          "5f2dfd42",
+          "5f2dfd42"
+        ],
+        "witnessScope": "Original Camera1 with mapped costume height and cached controlled native particle packets."
+      },
+      "requiredDeck": {
+        "mapping": 10016,
+        "slot": 1,
+        "outfit": 300012004,
+        "height": 0.9841986298561096
+      },
+      "primaryWindows": [
+        {
+          "id": "display02-5181",
+          "first": 86.35,
+          "last": 86.36666666666666,
+          "fps": 60,
+          "nominalTick": 5181,
+          "targetKeys": [
+            "carrier",
+            "receiver"
+          ],
+          "targetDrawMode": "allMatchingDraws"
+        },
+        {
+          "id": "display02-5182",
+          "first": 86.36666666666666,
+          "last": 86.38333333333334,
+          "fps": 60,
+          "nominalTick": 5182,
+          "targetKeys": [
+            "carrier",
+            "receiver"
+          ],
+          "targetDrawMode": "allMatchingDraws"
+        },
+        {
+          "id": "display02-5183",
+          "first": 86.38333333333334,
+          "last": 86.4,
+          "fps": 60,
+          "nominalTick": 5183,
+          "targetKeys": [
+            "carrier",
+            "receiver"
+          ],
+          "targetDrawMode": "allMatchingDraws"
+        }
+      ],
+      "primaryPriority": [
+        5182,
+        5181,
+        5183
+      ],
+      "referenceNotes": "Controlled receiver seed 2914 is a replay witness. Record the live automatic seed; do not force it.",
+      "sourcePass": {
+        "queue": 2900,
+        "blend": [
+          5,
+          10
+        ],
+        "zTest": 4,
+        "zWrite": 0,
+        "stencil": [
+          3,
+          2,
+          0,
+          0
+        ]
+      },
+      "opaqueWriter": {
+        "ownerPath": "/EntryPoint/Live/Stages/MainStage/Effect/dis_01/main",
+        "queue": 2000,
+        "stencilRef": 2,
+        "depthTest": "LEqual",
+        "stencilDepthPass": "Replace"
+      },
+      "trackClass": "LLAS.Components.Timeline.CustomControlTrack",
+      "trackClipCount": 6,
+      "directorAssetName": "so0016_expert",
+      "sourceUnityVersion": "2018.4.23f1",
+      "prefabName": "fx_dis_so0016_12",
+      "roleRecords": [
+        {
+          "key": "carrier",
+          "ownerPath": "/fx_dis_so0016_12/root/star01",
+          "siblingPath": [
+            0,
+            0
+          ],
+          "gameObjectPathId": "7263815237202546348",
+          "transformPathId": "-4627393298985400332",
+          "particleSystemPathId": "-5166215105177675441",
+          "rendererPathId": "1593774078881615276",
+          "component": "UnityEngine.ParticleSystemRenderer",
+          "layer": 26,
+          "rendererEnabled": true,
+          "mode": 0,
+          "alignment": 1,
+          "simulationSpace": 0,
+          "authoredSeed": 0,
+          "autoSeed": false,
+          "sortingOrder": 0,
+          "sortingBias": 0.0,
+          "meshSlots": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "mesh": null,
+          "materialSlots": [
+            "-4315587359693343209",
+            null
+          ],
+          "materialName": "mat_dis_par_so0016_alb_01",
+          "queue": 2900,
+          "customQueue": 2900,
+          "shaderKeywords": [
+            "_VERTEX_COLOR_ON"
+          ],
+          "pass": {
+            "blend": [
+              5,
+              10
+            ],
+            "zTest": 4,
+            "zWrite": 0,
+            "cull": 0,
+            "stencil": [
+              3,
+              2,
+              0,
+              0
+            ]
+          },
+          "shader": {
+            "fileId": 2,
+            "pathId": "7151384334892346267",
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "name": "AS/General/Transparent"
+          }
+        },
+        {
+          "key": "receiver",
+          "ownerPath": "/fx_dis_so0016_12/root/star01/ square01",
+          "siblingPath": [
+            0,
+            0,
+            0
+          ],
+          "gameObjectPathId": "-5770386329985311961",
+          "transformPathId": "3054270950043503931",
+          "particleSystemPathId": "-4647356659984911930",
+          "rendererPathId": "-5338823384561434016",
+          "component": "UnityEngine.ParticleSystemRenderer",
+          "layer": 26,
+          "rendererEnabled": true,
+          "mode": 0,
+          "alignment": 1,
+          "simulationSpace": 1,
+          "authoredSeed": 0,
+          "autoSeed": true,
+          "sortingOrder": 0,
+          "sortingBias": 0.0,
+          "meshSlots": [
+            null,
+            null,
+            null,
+            null
+          ],
+          "mesh": null,
+          "materialSlots": [
+            "-664915346717478952",
+            null
+          ],
+          "materialName": "mat_dis_par_so0016_alb_02",
+          "queue": 2900,
+          "customQueue": 2900,
+          "shaderKeywords": [
+            "_VERTEX_COLOR_ON"
+          ],
+          "pass": {
+            "blend": [
+              5,
+              10
+            ],
+            "zTest": 4,
+            "zWrite": 0,
+            "cull": 0,
+            "stencil": [
+              3,
+              2,
+              0,
+              0
+            ]
+          },
+          "shader": {
+            "fileId": 2,
+            "pathId": "7151384334892346267",
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "name": "AS/General/Transparent"
+          }
+        }
+      ],
+      "cue": {
+        "eventId": "cab-13b4e829cd79370589b4e1e2461703ad:-4274351296915191899:4",
+        "anchorKey": "clip:cab-13b4e829cd79370589b4e1e2461703ad:-3280474363855047353",
+        "clipAssetClass": "LLAS.Components.Timeline.CustomControlClip",
+        "ordinal": 4,
+        "displayName": "fx_msk_dis_so0016_stars_02",
+        "sourceStart": 86.266,
+        "sourceDuration": 1.593999999999994,
+        "clipIn": 0.0,
+        "timeScale": 1.0,
+        "seed": 1655,
+        "overwriteSeed": false
+      },
+      "sourcePins": {
+        "android": {
+          "Timeline.unity": {
+            "path": "/dev/shm/elichika-original-timeline-native.DLtkmmME/native/2ac0f091b69594364d7a6e82042db7dd8a453898896ba0477faeb8db263b234b.unity",
+            "sha256": "2ac0f091b69594364d7a6e82042db7dd8a453898896ba0477faeb8db263b234b",
+            "bytes": 729261
+          },
+          "StageModel.unity": {
+            "path": "/dev/shm/elichika-stage-model-census.6C04eubf/1000501-a.unity",
+            "sha256": "0d79340293570444976ad2d9b4fca56a409ed9595b106dcdcc5b6676960aed0f",
+            "bytes": 1629677
+          },
+          "StageEffect.unity": {
+            "path": "/dev/shm/elichika-stage-effect-census.hVJ2HTLQ/1001603-a.unity",
+            "sha256": "2ce65f9cc42f828f7bf625177dcbd9b456b353ba693080823254562a552df74f",
+            "bytes": 520749
+          }
+        },
+        "ios": {
+          "Timeline.unity": {
+            "path": "/dev/shm/elichika-original-timeline-native.DLtkmmME/native/1c35b2b6440d760e9855d29bce2a1af7ec27de1bb52fc286257bd44aa7dd3e19.unity",
+            "sha256": "1c35b2b6440d760e9855d29bce2a1af7ec27de1bb52fc286257bd44aa7dd3e19",
+            "bytes": 732372
+          },
+          "StageModel.unity": {
+            "path": "/dev/shm/elichika-stage-model-census.6C04eubf/1000501-i.unity",
+            "sha256": "6d715952bf61f997f92ab495da5901af3dcc4d364970b62a33d3bec05a879e38",
+            "bytes": 1638410
+          },
+          "StageEffect.unity": {
+            "path": "/dev/shm/elichika-stage-effect-census.hVJ2HTLQ/1001603-i.unity",
+            "sha256": "3060c8684dc3de14c035af28e6d62afd7f5e1cb65f38497025d14c9c588e452d",
+            "bytes": 532942
+          }
+        }
+      },
+      "activeClonePathHint": "/fx_dis_so0016_12 [Timeline]"
+    },
+    "floor02": {
+      "chartId": 1000603,
+      "targetLive": "10006",
+      "stageModelId": 1000401,
+      "stageEffectId": 1000603,
+      "cab": "cab-4033aff6495bca94cf25ea8e40e8b6ab",
+      "trackPath": "StageEffect/Expert/Control/flo_02",
+      "trackPathId": "-3816654121585478194",
+      "ordinal": 0,
+      "clipPathId": "7520114338735232994",
+      "prefabPathId": "2830271400988467701",
+      "qualityKey": "stage_control",
+      "primaryWindows": [
+        {
+          "id": "floor02-4078",
+          "first": 67.96666666666667,
+          "last": 67.98333333333333,
+          "fps": 60,
+          "nominalTick": 4078,
+          "targetKeys": [
+            "flo_01",
+            "flo_02",
+            "flo_03",
+            "flo_04"
+          ],
+          "targetDrawMode": "allMatchingDraws"
+        },
+        {
+          "id": "floor02-4360",
+          "first": 72.66666666666667,
+          "last": 72.68333333333334,
+          "fps": 60,
+          "nominalTick": 4360,
+          "targetKeys": [
+            "flo_01",
+            "flo_02",
+            "flo_03",
+            "flo_04"
+          ],
+          "targetDrawMode": "allMatchingDraws"
+        }
+      ],
+      "activationControl": {
+        "ticks": [
+          3939,
+          3940,
+          3941
+        ],
+        "fps": 60,
+        "requiresOtherMode": "observe actual batch/registration before or without every target draw"
+      },
+      "sourcePass": {
+        "queue": 3000,
+        "blend": [
+          5,
+          10
+        ],
+        "zTest": 4,
+        "zWrite": 0,
+        "stencilCompare": "Always",
+        "stencilPass": "Keep"
+      },
+      "trackClass": "LLAS.Components.Timeline.CustomControlTrack",
+      "trackClipCount": 1,
+      "directorAssetName": "so0006_expert",
+      "sourceUnityVersion": "2018.4.23f1",
+      "prefabName": "fx_flo_so0006_02",
+      "roleRecords": [
+        {
+          "key": "flo_01",
+          "ownerPath": "/fx_flo_so0006_02/root/flo_01",
+          "siblingPath": [
+            0,
+            0
+          ],
+          "gameObjectPathId": "-8560735253166531681",
+          "transformPathId": "-6358979481396296850",
+          "particleSystemPathId": "973465045640774239",
+          "rendererPathId": "1010921695637662539",
+          "component": "UnityEngine.ParticleSystemRenderer",
+          "layer": 15,
+          "rendererEnabled": true,
+          "mode": 4,
+          "alignment": 2,
+          "simulationSpace": 0,
+          "authoredSeed": 0,
+          "autoSeed": false,
+          "sortingOrder": 0,
+          "sortingBias": 0.0,
+          "meshSlots": [
+            "7044609783340165170",
+            null,
+            null,
+            null
+          ],
+          "mesh": {
+            "name": "flo_sign01",
+            "subMeshes": 1
+          },
+          "materialSlots": [
+            "2762918908096323035",
+            "2762918908096323035"
+          ],
+          "materialName": "mat_flo_so0006_alb_02",
+          "queue": 3000,
+          "customQueue": -1,
+          "shaderKeywords": [
+            "_SATURATE_ON",
+            "_VERTEX_COLOR_ON"
+          ],
+          "pass": {
+            "blend": [
+              5,
+              10
+            ],
+            "zTest": 4,
+            "zWrite": 0,
+            "cull": 0,
+            "stencil": [
+              8,
+              2,
+              0,
+              0
+            ]
+          },
+          "shader": {
+            "fileId": 3,
+            "pathId": "7151384334892346267",
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "name": "AS/General/Transparent"
+          }
+        },
+        {
+          "key": "flo_02",
+          "ownerPath": "/fx_flo_so0006_02/root/flo_02",
+          "siblingPath": [
+            0,
+            1
+          ],
+          "gameObjectPathId": "5206029358836045574",
+          "transformPathId": "384464511737790185",
+          "particleSystemPathId": "8712884154039290018",
+          "rendererPathId": "8689642309557339548",
+          "component": "UnityEngine.ParticleSystemRenderer",
+          "layer": 15,
+          "rendererEnabled": true,
+          "mode": 4,
+          "alignment": 2,
+          "simulationSpace": 0,
+          "authoredSeed": 0,
+          "autoSeed": false,
+          "sortingOrder": 0,
+          "sortingBias": 0.0,
+          "meshSlots": [
+            "-6799002441808977290",
+            null,
+            null,
+            null
+          ],
+          "mesh": {
+            "name": "flo_sign02",
+            "subMeshes": 1
+          },
+          "materialSlots": [
+            "2762918908096323035",
+            "2762918908096323035"
+          ],
+          "materialName": "mat_flo_so0006_alb_02",
+          "queue": 3000,
+          "customQueue": -1,
+          "shaderKeywords": [
+            "_SATURATE_ON",
+            "_VERTEX_COLOR_ON"
+          ],
+          "pass": {
+            "blend": [
+              5,
+              10
+            ],
+            "zTest": 4,
+            "zWrite": 0,
+            "cull": 0,
+            "stencil": [
+              8,
+              2,
+              0,
+              0
+            ]
+          },
+          "shader": {
+            "fileId": 3,
+            "pathId": "7151384334892346267",
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "name": "AS/General/Transparent"
+          }
+        },
+        {
+          "key": "flo_03",
+          "ownerPath": "/fx_flo_so0006_02/root/flo_03",
+          "siblingPath": [
+            0,
+            2
+          ],
+          "gameObjectPathId": "9218778773573334192",
+          "transformPathId": "-3913849955900407383",
+          "particleSystemPathId": "-4723646922782389998",
+          "rendererPathId": "2967012240528929055",
+          "component": "UnityEngine.ParticleSystemRenderer",
+          "layer": 15,
+          "rendererEnabled": true,
+          "mode": 4,
+          "alignment": 2,
+          "simulationSpace": 0,
+          "authoredSeed": 0,
+          "autoSeed": false,
+          "sortingOrder": 0,
+          "sortingBias": 0.0,
+          "meshSlots": [
+            "8791239628157963932",
+            null,
+            null,
+            null
+          ],
+          "mesh": {
+            "name": "flo_sign03",
+            "subMeshes": 1
+          },
+          "materialSlots": [
+            "2762918908096323035",
+            "2762918908096323035"
+          ],
+          "materialName": "mat_flo_so0006_alb_02",
+          "queue": 3000,
+          "customQueue": -1,
+          "shaderKeywords": [
+            "_SATURATE_ON",
+            "_VERTEX_COLOR_ON"
+          ],
+          "pass": {
+            "blend": [
+              5,
+              10
+            ],
+            "zTest": 4,
+            "zWrite": 0,
+            "cull": 0,
+            "stencil": [
+              8,
+              2,
+              0,
+              0
+            ]
+          },
+          "shader": {
+            "fileId": 3,
+            "pathId": "7151384334892346267",
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "name": "AS/General/Transparent"
+          }
+        },
+        {
+          "key": "flo_04",
+          "ownerPath": "/fx_flo_so0006_02/root/flo_04",
+          "siblingPath": [
+            0,
+            3
+          ],
+          "gameObjectPathId": "4008118522843326129",
+          "transformPathId": "-3533176514976131449",
+          "particleSystemPathId": "1903713860936677982",
+          "rendererPathId": "4726838952341321765",
+          "component": "UnityEngine.ParticleSystemRenderer",
+          "layer": 15,
+          "rendererEnabled": true,
+          "mode": 4,
+          "alignment": 2,
+          "simulationSpace": 0,
+          "authoredSeed": 0,
+          "autoSeed": false,
+          "sortingOrder": 0,
+          "sortingBias": 0.0,
+          "meshSlots": [
+            "-8761494906770091448",
+            null,
+            null,
+            null
+          ],
+          "mesh": {
+            "name": "flo_sign04",
+            "subMeshes": 1
+          },
+          "materialSlots": [
+            "2762918908096323035",
+            "2762918908096323035"
+          ],
+          "materialName": "mat_flo_so0006_alb_02",
+          "queue": 3000,
+          "customQueue": -1,
+          "shaderKeywords": [
+            "_SATURATE_ON",
+            "_VERTEX_COLOR_ON"
+          ],
+          "pass": {
+            "blend": [
+              5,
+              10
+            ],
+            "zTest": 4,
+            "zWrite": 0,
+            "cull": 0,
+            "stencil": [
+              8,
+              2,
+              0,
+              0
+            ]
+          },
+          "shader": {
+            "fileId": 3,
+            "pathId": "7151384334892346267",
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "name": "AS/General/Transparent"
+          }
+        }
+      ],
+      "cue": {
+        "eventId": "cab-4033aff6495bca94cf25ea8e40e8b6ab:-3816654121585478194:0",
+        "anchorKey": "clip:cab-4033aff6495bca94cf25ea8e40e8b6ab:7520114338735232994",
+        "clipAssetClass": "LLAS.Components.Timeline.CustomControlClip",
+        "ordinal": 0,
+        "displayName": "fx_flo_so0006_02",
+        "sourceStart": 65.66666666666666,
+        "sourceDuration": 43.98333333333335,
+        "clipIn": 0.0,
+        "timeScale": 1.0,
+        "seed": 6888,
+        "overwriteSeed": false
+      },
+      "sourcePins": {
+        "android": {
+          "Timeline.unity": {
+            "path": "/dev/shm/elichika-original-timeline-native.DLtkmmME/native/a44b9dbdb5e6286c21e40733ac679d9acb25f03d38fb36076bbd2fdbd1b639ce.unity",
+            "sha256": "a44b9dbdb5e6286c21e40733ac679d9acb25f03d38fb36076bbd2fdbd1b639ce",
+            "bytes": 605446
+          },
+          "StageModel.unity": {
+            "path": "/dev/shm/elichika-stage-model-census.6C04eubf/1000401-a.unity",
+            "sha256": "e119285af519b01293349836743b60486b927292fd8c17045d0ec2513aef00cf",
+            "bytes": 2159991
+          },
+          "StageEffect.unity": {
+            "path": "/dev/shm/elichika-stage-effect-census.hVJ2HTLQ/1000603-a.unity",
+            "sha256": "5c6b9d90a51ba90bbcc9ac19d66356d57aaa6c125e9667e5a21310f413c56f23",
+            "bytes": 468955
+          }
+        },
+        "ios": {
+          "Timeline.unity": {
+            "path": "/dev/shm/elichika-original-timeline-native.DLtkmmME/native/71019b7abbe45900feeebbd5431e17c2e701bf7bbd819868cb6859ddd7e5e1d3.unity",
+            "sha256": "71019b7abbe45900feeebbd5431e17c2e701bf7bbd819868cb6859ddd7e5e1d3",
+            "bytes": 605446
+          },
+          "StageModel.unity": {
+            "path": "/dev/shm/elichika-stage-model-census.6C04eubf/1000401-i.unity",
+            "sha256": "e2f84e158e856c0ac8347c28d8dc86839d1fb220658d0ed07ccafc1b40d3a485",
+            "bytes": 2196038
+          },
+          "StageEffect.unity": {
+            "path": "/dev/shm/elichika-stage-effect-census.hVJ2HTLQ/1000603-i.unity",
+            "sha256": "7266a439107a3b0384700583b0ab6181c3cd53edce24b240c6298f37751c79d4",
+            "bytes": 468940
+          }
+        }
+      },
+      "activeClonePathHint": "/fx_flo_so0006_02 [Timeline]"
+    },
+    "floorOnset": {
+      "chartId": 1000603,
+      "targetLive": "10006",
+      "stageModelId": 1000401,
+      "stageEffectId": 1000603,
+      "cab": "cab-4033aff6495bca94cf25ea8e40e8b6ab",
+      "trackPath": "StageEffect/Expert/Control/flo_02",
+      "trackPathId": "-3816654121585478194",
+      "ordinal": 0,
+      "clipPathId": "7520114338735232994",
+      "prefabPathId": "2830271400988467701",
+      "qualityKey": "stage_control",
+      "primaryWindows": [
+        {
+          "id": "floor-start-3940",
+          "first": 65.66666666666667,
+          "last": 65.68333333333334,
+          "fps": 60,
+          "nominalTick": 3940,
+          "targetKeys": [
+            "flo_01",
+            "flo_02",
+            "flo_03",
+            "flo_04"
+          ],
+          "targetDrawMode": "allMatchingDraws"
+        },
+        {
+          "id": "floor-start-3941",
+          "first": 65.68333333333334,
+          "last": 65.7,
+          "fps": 60,
+          "nominalTick": 3941,
+          "targetKeys": [
+            "flo_01",
+            "flo_02",
+            "flo_03",
+            "flo_04"
+          ],
+          "targetDrawMode": "allMatchingDraws"
+        },
+        {
+          "id": "floor02-4078",
+          "first": 67.96666666666667,
+          "last": 67.98333333333333,
+          "fps": 60,
+          "nominalTick": 4078,
+          "targetKeys": [
+            "flo_01",
+            "flo_02",
+            "flo_03",
+            "flo_04"
+          ],
+          "targetDrawMode": "allMatchingDraws"
+        }
+      ],
+      "activationControl": {
+        "ticks": [
+          3939
+        ],
+        "fps": 60,
+        "requiresOtherMode": "observe actual batch/registration before or without every target draw"
+      },
+      "sourcePass": {
+        "queue": 3000,
+        "blend": [
+          5,
+          10
+        ],
+        "zTest": 4,
+        "zWrite": 0,
+        "stencilCompare": "Always",
+        "stencilPass": "Keep"
+      },
+      "trackClass": "LLAS.Components.Timeline.CustomControlTrack",
+      "trackClipCount": 1,
+      "directorAssetName": "so0006_expert",
+      "sourceUnityVersion": "2018.4.23f1",
+      "prefabName": "fx_flo_so0006_02",
+      "roleRecords": [
+        {
+          "key": "flo_01",
+          "ownerPath": "/fx_flo_so0006_02/root/flo_01",
+          "siblingPath": [
+            0,
+            0
+          ],
+          "gameObjectPathId": "-8560735253166531681",
+          "transformPathId": "-6358979481396296850",
+          "particleSystemPathId": "973465045640774239",
+          "rendererPathId": "1010921695637662539",
+          "component": "UnityEngine.ParticleSystemRenderer",
+          "layer": 15,
+          "rendererEnabled": true,
+          "mode": 4,
+          "alignment": 2,
+          "simulationSpace": 0,
+          "authoredSeed": 0,
+          "autoSeed": false,
+          "sortingOrder": 0,
+          "sortingBias": 0.0,
+          "meshSlots": [
+            "7044609783340165170",
+            null,
+            null,
+            null
+          ],
+          "mesh": {
+            "name": "flo_sign01",
+            "subMeshes": 1
+          },
+          "materialSlots": [
+            "2762918908096323035",
+            "2762918908096323035"
+          ],
+          "materialName": "mat_flo_so0006_alb_02",
+          "queue": 3000,
+          "customQueue": -1,
+          "shaderKeywords": [
+            "_SATURATE_ON",
+            "_VERTEX_COLOR_ON"
+          ],
+          "pass": {
+            "blend": [
+              5,
+              10
+            ],
+            "zTest": 4,
+            "zWrite": 0,
+            "cull": 0,
+            "stencil": [
+              8,
+              2,
+              0,
+              0
+            ]
+          },
+          "shader": {
+            "fileId": 3,
+            "pathId": "7151384334892346267",
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "name": "AS/General/Transparent"
+          }
+        },
+        {
+          "key": "flo_02",
+          "ownerPath": "/fx_flo_so0006_02/root/flo_02",
+          "siblingPath": [
+            0,
+            1
+          ],
+          "gameObjectPathId": "5206029358836045574",
+          "transformPathId": "384464511737790185",
+          "particleSystemPathId": "8712884154039290018",
+          "rendererPathId": "8689642309557339548",
+          "component": "UnityEngine.ParticleSystemRenderer",
+          "layer": 15,
+          "rendererEnabled": true,
+          "mode": 4,
+          "alignment": 2,
+          "simulationSpace": 0,
+          "authoredSeed": 0,
+          "autoSeed": false,
+          "sortingOrder": 0,
+          "sortingBias": 0.0,
+          "meshSlots": [
+            "-6799002441808977290",
+            null,
+            null,
+            null
+          ],
+          "mesh": {
+            "name": "flo_sign02",
+            "subMeshes": 1
+          },
+          "materialSlots": [
+            "2762918908096323035",
+            "2762918908096323035"
+          ],
+          "materialName": "mat_flo_so0006_alb_02",
+          "queue": 3000,
+          "customQueue": -1,
+          "shaderKeywords": [
+            "_SATURATE_ON",
+            "_VERTEX_COLOR_ON"
+          ],
+          "pass": {
+            "blend": [
+              5,
+              10
+            ],
+            "zTest": 4,
+            "zWrite": 0,
+            "cull": 0,
+            "stencil": [
+              8,
+              2,
+              0,
+              0
+            ]
+          },
+          "shader": {
+            "fileId": 3,
+            "pathId": "7151384334892346267",
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "name": "AS/General/Transparent"
+          }
+        },
+        {
+          "key": "flo_03",
+          "ownerPath": "/fx_flo_so0006_02/root/flo_03",
+          "siblingPath": [
+            0,
+            2
+          ],
+          "gameObjectPathId": "9218778773573334192",
+          "transformPathId": "-3913849955900407383",
+          "particleSystemPathId": "-4723646922782389998",
+          "rendererPathId": "2967012240528929055",
+          "component": "UnityEngine.ParticleSystemRenderer",
+          "layer": 15,
+          "rendererEnabled": true,
+          "mode": 4,
+          "alignment": 2,
+          "simulationSpace": 0,
+          "authoredSeed": 0,
+          "autoSeed": false,
+          "sortingOrder": 0,
+          "sortingBias": 0.0,
+          "meshSlots": [
+            "8791239628157963932",
+            null,
+            null,
+            null
+          ],
+          "mesh": {
+            "name": "flo_sign03",
+            "subMeshes": 1
+          },
+          "materialSlots": [
+            "2762918908096323035",
+            "2762918908096323035"
+          ],
+          "materialName": "mat_flo_so0006_alb_02",
+          "queue": 3000,
+          "customQueue": -1,
+          "shaderKeywords": [
+            "_SATURATE_ON",
+            "_VERTEX_COLOR_ON"
+          ],
+          "pass": {
+            "blend": [
+              5,
+              10
+            ],
+            "zTest": 4,
+            "zWrite": 0,
+            "cull": 0,
+            "stencil": [
+              8,
+              2,
+              0,
+              0
+            ]
+          },
+          "shader": {
+            "fileId": 3,
+            "pathId": "7151384334892346267",
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "name": "AS/General/Transparent"
+          }
+        },
+        {
+          "key": "flo_04",
+          "ownerPath": "/fx_flo_so0006_02/root/flo_04",
+          "siblingPath": [
+            0,
+            3
+          ],
+          "gameObjectPathId": "4008118522843326129",
+          "transformPathId": "-3533176514976131449",
+          "particleSystemPathId": "1903713860936677982",
+          "rendererPathId": "4726838952341321765",
+          "component": "UnityEngine.ParticleSystemRenderer",
+          "layer": 15,
+          "rendererEnabled": true,
+          "mode": 4,
+          "alignment": 2,
+          "simulationSpace": 0,
+          "authoredSeed": 0,
+          "autoSeed": false,
+          "sortingOrder": 0,
+          "sortingBias": 0.0,
+          "meshSlots": [
+            "-8761494906770091448",
+            null,
+            null,
+            null
+          ],
+          "mesh": {
+            "name": "flo_sign04",
+            "subMeshes": 1
+          },
+          "materialSlots": [
+            "2762918908096323035",
+            "2762918908096323035"
+          ],
+          "materialName": "mat_flo_so0006_alb_02",
+          "queue": 3000,
+          "customQueue": -1,
+          "shaderKeywords": [
+            "_SATURATE_ON",
+            "_VERTEX_COLOR_ON"
+          ],
+          "pass": {
+            "blend": [
+              5,
+              10
+            ],
+            "zTest": 4,
+            "zWrite": 0,
+            "cull": 0,
+            "stencil": [
+              8,
+              2,
+              0,
+              0
+            ]
+          },
+          "shader": {
+            "fileId": 3,
+            "pathId": "7151384334892346267",
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "name": "AS/General/Transparent"
+          }
+        }
+      ],
+      "cue": {
+        "eventId": "cab-4033aff6495bca94cf25ea8e40e8b6ab:-3816654121585478194:0",
+        "anchorKey": "clip:cab-4033aff6495bca94cf25ea8e40e8b6ab:7520114338735232994",
+        "clipAssetClass": "LLAS.Components.Timeline.CustomControlClip",
+        "ordinal": 0,
+        "displayName": "fx_flo_so0006_02",
+        "sourceStart": 65.66666666666666,
+        "sourceDuration": 43.98333333333335,
+        "clipIn": 0.0,
+        "timeScale": 1.0,
+        "seed": 6888,
+        "overwriteSeed": false
+      },
+      "sourcePins": {
+        "android": {
+          "Timeline.unity": {
+            "path": "/dev/shm/elichika-original-timeline-native.DLtkmmME/native/a44b9dbdb5e6286c21e40733ac679d9acb25f03d38fb36076bbd2fdbd1b639ce.unity",
+            "sha256": "a44b9dbdb5e6286c21e40733ac679d9acb25f03d38fb36076bbd2fdbd1b639ce",
+            "bytes": 605446
+          },
+          "StageModel.unity": {
+            "path": "/dev/shm/elichika-stage-model-census.6C04eubf/1000401-a.unity",
+            "sha256": "e119285af519b01293349836743b60486b927292fd8c17045d0ec2513aef00cf",
+            "bytes": 2159991
+          },
+          "StageEffect.unity": {
+            "path": "/dev/shm/elichika-stage-effect-census.hVJ2HTLQ/1000603-a.unity",
+            "sha256": "5c6b9d90a51ba90bbcc9ac19d66356d57aaa6c125e9667e5a21310f413c56f23",
+            "bytes": 468955
+          }
+        },
+        "ios": {
+          "Timeline.unity": {
+            "path": "/dev/shm/elichika-original-timeline-native.DLtkmmME/native/71019b7abbe45900feeebbd5431e17c2e701bf7bbd819868cb6859ddd7e5e1d3.unity",
+            "sha256": "71019b7abbe45900feeebbd5431e17c2e701bf7bbd819868cb6859ddd7e5e1d3",
+            "bytes": 605446
+          },
+          "StageModel.unity": {
+            "path": "/dev/shm/elichika-stage-model-census.6C04eubf/1000401-i.unity",
+            "sha256": "e2f84e158e856c0ac8347c28d8dc86839d1fb220658d0ed07ccafc1b40d3a485",
+            "bytes": 2196038
+          },
+          "StageEffect.unity": {
+            "path": "/dev/shm/elichika-stage-effect-census.hVJ2HTLQ/1000603-i.unity",
+            "sha256": "7266a439107a3b0384700583b0ab6181c3cd53edce24b240c6298f37751c79d4",
+            "bytes": 468940
+          }
+        }
+      },
+      "activeClonePathHint": "/fx_flo_so0006_02 [Timeline]"
+    },
+    "floor4774": {
+      "chartId": 1000603,
+      "targetLive": "10006",
+      "stageModelId": 1000401,
+      "stageEffectId": 1000603,
+      "cab": "cab-4033aff6495bca94cf25ea8e40e8b6ab",
+      "trackPath": "StageEffect/Expert/Control/flo_02",
+      "trackPathId": "-3816654121585478194",
+      "ordinal": 0,
+      "clipPathId": "7520114338735232994",
+      "prefabPathId": "2830271400988467701",
+      "qualityKey": "stage_control",
+      "sourcePass": {
+        "queue": 3000,
+        "blend": [
+          5,
+          10
+        ],
+        "zTest": 4,
+        "zWrite": 0,
+        "stencilCompare": "Always",
+        "stencilPass": "Keep"
+      },
+      "trackClass": "LLAS.Components.Timeline.CustomControlTrack",
+      "trackClipCount": 1,
+      "directorAssetName": "so0006_expert",
+      "sourceUnityVersion": "2018.4.23f1",
+      "prefabName": "fx_flo_so0006_02",
+      "roleRecords": [
+        {
+          "key": "flo_01",
+          "ownerPath": "/fx_flo_so0006_02/root/flo_01",
+          "siblingPath": [
+            0,
+            0
+          ],
+          "gameObjectPathId": "-8560735253166531681",
+          "transformPathId": "-6358979481396296850",
+          "particleSystemPathId": "973465045640774239",
+          "rendererPathId": "1010921695637662539",
+          "component": "UnityEngine.ParticleSystemRenderer",
+          "layer": 15,
+          "rendererEnabled": true,
+          "mode": 4,
+          "alignment": 2,
+          "simulationSpace": 0,
+          "authoredSeed": 0,
+          "autoSeed": false,
+          "sortingOrder": 0,
+          "sortingBias": 0.0,
+          "meshSlots": [
+            "7044609783340165170",
+            null,
+            null,
+            null
+          ],
+          "mesh": {
+            "name": "flo_sign01",
+            "subMeshes": 1
+          },
+          "materialSlots": [
+            "2762918908096323035",
+            "2762918908096323035"
+          ],
+          "materialName": "mat_flo_so0006_alb_02",
+          "queue": 3000,
+          "customQueue": -1,
+          "shaderKeywords": [
+            "_SATURATE_ON",
+            "_VERTEX_COLOR_ON"
+          ],
+          "pass": {
+            "blend": [
+              5,
+              10
+            ],
+            "zTest": 4,
+            "zWrite": 0,
+            "cull": 0,
+            "stencil": [
+              8,
+              2,
+              0,
+              0
+            ]
+          },
+          "shader": {
+            "fileId": 3,
+            "pathId": "7151384334892346267",
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "name": "AS/General/Transparent"
+          }
+        },
+        {
+          "key": "flo_02",
+          "ownerPath": "/fx_flo_so0006_02/root/flo_02",
+          "siblingPath": [
+            0,
+            1
+          ],
+          "gameObjectPathId": "5206029358836045574",
+          "transformPathId": "384464511737790185",
+          "particleSystemPathId": "8712884154039290018",
+          "rendererPathId": "8689642309557339548",
+          "component": "UnityEngine.ParticleSystemRenderer",
+          "layer": 15,
+          "rendererEnabled": true,
+          "mode": 4,
+          "alignment": 2,
+          "simulationSpace": 0,
+          "authoredSeed": 0,
+          "autoSeed": false,
+          "sortingOrder": 0,
+          "sortingBias": 0.0,
+          "meshSlots": [
+            "-6799002441808977290",
+            null,
+            null,
+            null
+          ],
+          "mesh": {
+            "name": "flo_sign02",
+            "subMeshes": 1
+          },
+          "materialSlots": [
+            "2762918908096323035",
+            "2762918908096323035"
+          ],
+          "materialName": "mat_flo_so0006_alb_02",
+          "queue": 3000,
+          "customQueue": -1,
+          "shaderKeywords": [
+            "_SATURATE_ON",
+            "_VERTEX_COLOR_ON"
+          ],
+          "pass": {
+            "blend": [
+              5,
+              10
+            ],
+            "zTest": 4,
+            "zWrite": 0,
+            "cull": 0,
+            "stencil": [
+              8,
+              2,
+              0,
+              0
+            ]
+          },
+          "shader": {
+            "fileId": 3,
+            "pathId": "7151384334892346267",
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "name": "AS/General/Transparent"
+          }
+        },
+        {
+          "key": "flo_03",
+          "ownerPath": "/fx_flo_so0006_02/root/flo_03",
+          "siblingPath": [
+            0,
+            2
+          ],
+          "gameObjectPathId": "9218778773573334192",
+          "transformPathId": "-3913849955900407383",
+          "particleSystemPathId": "-4723646922782389998",
+          "rendererPathId": "2967012240528929055",
+          "component": "UnityEngine.ParticleSystemRenderer",
+          "layer": 15,
+          "rendererEnabled": true,
+          "mode": 4,
+          "alignment": 2,
+          "simulationSpace": 0,
+          "authoredSeed": 0,
+          "autoSeed": false,
+          "sortingOrder": 0,
+          "sortingBias": 0.0,
+          "meshSlots": [
+            "8791239628157963932",
+            null,
+            null,
+            null
+          ],
+          "mesh": {
+            "name": "flo_sign03",
+            "subMeshes": 1
+          },
+          "materialSlots": [
+            "2762918908096323035",
+            "2762918908096323035"
+          ],
+          "materialName": "mat_flo_so0006_alb_02",
+          "queue": 3000,
+          "customQueue": -1,
+          "shaderKeywords": [
+            "_SATURATE_ON",
+            "_VERTEX_COLOR_ON"
+          ],
+          "pass": {
+            "blend": [
+              5,
+              10
+            ],
+            "zTest": 4,
+            "zWrite": 0,
+            "cull": 0,
+            "stencil": [
+              8,
+              2,
+              0,
+              0
+            ]
+          },
+          "shader": {
+            "fileId": 3,
+            "pathId": "7151384334892346267",
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "name": "AS/General/Transparent"
+          }
+        },
+        {
+          "key": "flo_04",
+          "ownerPath": "/fx_flo_so0006_02/root/flo_04",
+          "siblingPath": [
+            0,
+            3
+          ],
+          "gameObjectPathId": "4008118522843326129",
+          "transformPathId": "-3533176514976131449",
+          "particleSystemPathId": "1903713860936677982",
+          "rendererPathId": "4726838952341321765",
+          "component": "UnityEngine.ParticleSystemRenderer",
+          "layer": 15,
+          "rendererEnabled": true,
+          "mode": 4,
+          "alignment": 2,
+          "simulationSpace": 0,
+          "authoredSeed": 0,
+          "autoSeed": false,
+          "sortingOrder": 0,
+          "sortingBias": 0.0,
+          "meshSlots": [
+            "-8761494906770091448",
+            null,
+            null,
+            null
+          ],
+          "mesh": {
+            "name": "flo_sign04",
+            "subMeshes": 1
+          },
+          "materialSlots": [
+            "2762918908096323035",
+            "2762918908096323035"
+          ],
+          "materialName": "mat_flo_so0006_alb_02",
+          "queue": 3000,
+          "customQueue": -1,
+          "shaderKeywords": [
+            "_SATURATE_ON",
+            "_VERTEX_COLOR_ON"
+          ],
+          "pass": {
+            "blend": [
+              5,
+              10
+            ],
+            "zTest": 4,
+            "zWrite": 0,
+            "cull": 0,
+            "stencil": [
+              8,
+              2,
+              0,
+              0
+            ]
+          },
+          "shader": {
+            "fileId": 3,
+            "pathId": "7151384334892346267",
+            "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+            "name": "AS/General/Transparent"
+          }
+        }
+      ],
+      "cue": {
+        "eventId": "cab-4033aff6495bca94cf25ea8e40e8b6ab:-3816654121585478194:0",
+        "anchorKey": "clip:cab-4033aff6495bca94cf25ea8e40e8b6ab:7520114338735232994",
+        "clipAssetClass": "LLAS.Components.Timeline.CustomControlClip",
+        "ordinal": 0,
+        "displayName": "fx_flo_so0006_02",
+        "sourceStart": 65.66666666666666,
+        "sourceDuration": 43.98333333333335,
+        "clipIn": 0.0,
+        "timeScale": 1.0,
+        "seed": 6888,
+        "overwriteSeed": false
+      },
+      "sourcePins": {
+        "android": {
+          "Timeline.unity": {
+            "path": "/dev/shm/elichika-original-timeline-native.DLtkmmME/native/a44b9dbdb5e6286c21e40733ac679d9acb25f03d38fb36076bbd2fdbd1b639ce.unity",
+            "sha256": "a44b9dbdb5e6286c21e40733ac679d9acb25f03d38fb36076bbd2fdbd1b639ce",
+            "bytes": 605446
+          },
+          "StageModel.unity": {
+            "path": "/dev/shm/elichika-stage-model-census.6C04eubf/1000401-a.unity",
+            "sha256": "e119285af519b01293349836743b60486b927292fd8c17045d0ec2513aef00cf",
+            "bytes": 2159991
+          },
+          "StageEffect.unity": {
+            "path": "/dev/shm/elichika-stage-effect-census.hVJ2HTLQ/1000603-a.unity",
+            "sha256": "5c6b9d90a51ba90bbcc9ac19d66356d57aaa6c125e9667e5a21310f413c56f23",
+            "bytes": 468955
+          }
+        },
+        "ios": {
+          "Timeline.unity": {
+            "path": "/dev/shm/elichika-original-timeline-native.DLtkmmME/native/71019b7abbe45900feeebbd5431e17c2e701bf7bbd819868cb6859ddd7e5e1d3.unity",
+            "sha256": "71019b7abbe45900feeebbd5431e17c2e701bf7bbd819868cb6859ddd7e5e1d3",
+            "bytes": 605446
+          },
+          "StageModel.unity": {
+            "path": "/dev/shm/elichika-stage-model-census.6C04eubf/1000401-i.unity",
+            "sha256": "e2f84e158e856c0ac8347c28d8dc86839d1fb220658d0ed07ccafc1b40d3a485",
+            "bytes": 2196038
+          },
+          "StageEffect.unity": {
+            "path": "/dev/shm/elichika-stage-effect-census.hVJ2HTLQ/1000603-i.unity",
+            "sha256": "7266a439107a3b0384700583b0ab6181c3cd53edce24b240c6298f37751c79d4",
+            "bytes": 468940
+          }
+        }
+      },
+      "activeClonePathHint": "/fx_flo_so0006_02 [Timeline]",
+      "primaryWindows": [
+        {
+          "id": "floor-bounds-4774",
+          "first": 79.56666666666666,
+          "last": 79.58333333333333,
+          "fps": 60,
+          "nominalTick": 4774,
+          "targetKeys": [
+            "flo_03"
+          ],
+          "targetDrawMode": "allMatchingDraws"
+        }
+      ],
+      "floorPeer": {
+        "cab": "cab-4033aff6495bca94cf25ea8e40e8b6ab",
+        "chartId": 1000603,
+        "trackClass": "LLAS.Components.Timeline.CustomControlTrack",
+        "directorAssetName": "so0006_expert",
+        "sourcePins": {
+          "android": {
+            "Timeline.unity": {
+              "path": "/dev/shm/elichika-original-timeline-native.DLtkmmME/native/a44b9dbdb5e6286c21e40733ac679d9acb25f03d38fb36076bbd2fdbd1b639ce.unity",
+              "sha256": "a44b9dbdb5e6286c21e40733ac679d9acb25f03d38fb36076bbd2fdbd1b639ce",
+              "bytes": 605446
+            },
+            "StageModel.unity": {
+              "path": "/dev/shm/elichika-stage-model-census.6C04eubf/1000401-a.unity",
+              "sha256": "e119285af519b01293349836743b60486b927292fd8c17045d0ec2513aef00cf",
+              "bytes": 2159991
+            },
+            "StageEffect.unity": {
+              "path": "/dev/shm/elichika-stage-effect-census.hVJ2HTLQ/1000603-a.unity",
+              "sha256": "5c6b9d90a51ba90bbcc9ac19d66356d57aaa6c125e9667e5a21310f413c56f23",
+              "bytes": 468955
+            }
+          },
+          "ios": {
+            "Timeline.unity": {
+              "path": "/dev/shm/elichika-original-timeline-native.DLtkmmME/native/71019b7abbe45900feeebbd5431e17c2e701bf7bbd819868cb6859ddd7e5e1d3.unity",
+              "sha256": "71019b7abbe45900feeebbd5431e17c2e701bf7bbd819868cb6859ddd7e5e1d3",
+              "bytes": 605446
+            },
+            "StageModel.unity": {
+              "path": "/dev/shm/elichika-stage-model-census.6C04eubf/1000401-i.unity",
+              "sha256": "e2f84e158e856c0ac8347c28d8dc86839d1fb220658d0ed07ccafc1b40d3a485",
+              "bytes": 2196038
+            },
+            "StageEffect.unity": {
+              "path": "/dev/shm/elichika-stage-effect-census.hVJ2HTLQ/1000603-i.unity",
+              "sha256": "7266a439107a3b0384700583b0ab6181c3cd53edce24b240c6298f37751c79d4",
+              "bytes": 468940
+            }
+          }
+        },
+        "trackPath": "StageEffect/Expert/Control/flo_01",
+        "trackPathId": "-3985875234453013069",
+        "trackClipCount": 2,
+        "ordinal": 1,
+        "clipPathId": "6519501119888643141",
+        "prefabPathId": "-1387925808100364980",
+        "prefabName": "fx_flo_so0006_03",
+        "activeClonePathHint": "/fx_flo_so0006_03 [Timeline]",
+        "roleRecords": [
+          {
+            "key": "flo_01",
+            "ownerPath": "/fx_flo_so0006_03/root/flo_01",
+            "siblingPath": [
+              0,
+              0
+            ],
+            "rendererPathId": "-4261505927907538727",
+            "particleSystemPathId": "-5536268590060468497",
+            "gameObjectPathId": "-4285011155974431435",
+            "transformPathId": "8318966063662110834",
+            "layer": 15,
+            "mode": 0,
+            "alignment": 2,
+            "queue": 3000,
+            "materialSlots": [
+              "-7397827621167600940",
+              "-7397827621167600940"
+            ],
+            "meshSlots": [
+              null,
+              null,
+              null,
+              null
+            ],
+            "materialName": "mat_flo_so0006_alb_01",
+            "shader": {
+              "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+              "name": "AS/General/Transparent",
+              "pathId": "7151384334892346267"
+            },
+            "component": "UnityEngine.ParticleSystemRenderer",
+            "mesh": null,
+            "rendererEnabled": true
+          },
+          {
+            "key": "flo_02",
+            "ownerPath": "/fx_flo_so0006_03/root/flo_02",
+            "siblingPath": [
+              0,
+              1
+            ],
+            "rendererPathId": "-456385450604526834",
+            "particleSystemPathId": "-1198251441129228658",
+            "gameObjectPathId": "1093051188811977645",
+            "transformPathId": "1231915834691765751",
+            "layer": 15,
+            "mode": 0,
+            "alignment": 2,
+            "queue": 3000,
+            "materialSlots": [
+              "-7397827621167600940",
+              "-7397827621167600940"
+            ],
+            "meshSlots": [
+              null,
+              null,
+              null,
+              null
+            ],
+            "materialName": "mat_flo_so0006_alb_01",
+            "shader": {
+              "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+              "name": "AS/General/Transparent",
+              "pathId": "7151384334892346267"
+            },
+            "component": "UnityEngine.ParticleSystemRenderer",
+            "mesh": null,
+            "rendererEnabled": true
+          },
+          {
+            "key": "flo_03",
+            "ownerPath": "/fx_flo_so0006_03/root/flo_03",
+            "siblingPath": [
+              0,
+              2
+            ],
+            "rendererPathId": "7573093480362515004",
+            "particleSystemPathId": "3501515905207154073",
+            "gameObjectPathId": "-1293079009093277701",
+            "transformPathId": "882946271796858525",
+            "layer": 15,
+            "mode": 0,
+            "alignment": 2,
+            "queue": 3000,
+            "materialSlots": [
+              "-7397827621167600940",
+              "-7397827621167600940"
+            ],
+            "meshSlots": [
+              null,
+              null,
+              null,
+              null
+            ],
+            "materialName": "mat_flo_so0006_alb_01",
+            "shader": {
+              "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+              "name": "AS/General/Transparent",
+              "pathId": "7151384334892346267"
+            },
+            "component": "UnityEngine.ParticleSystemRenderer",
+            "mesh": null,
+            "rendererEnabled": true
+          },
+          {
+            "key": "flo_04",
+            "ownerPath": "/fx_flo_so0006_03/root/flo_04",
+            "siblingPath": [
+              0,
+              3
+            ],
+            "rendererPathId": "3684167654792883006",
+            "particleSystemPathId": "-2484049319314965863",
+            "gameObjectPathId": "-5786236018576345984",
+            "transformPathId": "7499562318655831078",
+            "layer": 15,
+            "mode": 0,
+            "alignment": 2,
+            "queue": 3000,
+            "materialSlots": [
+              "-7397827621167600940",
+              "-7397827621167600940"
+            ],
+            "meshSlots": [
+              null,
+              null,
+              null,
+              null
+            ],
+            "materialName": "mat_flo_so0006_alb_01",
+            "shader": {
+              "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+              "name": "AS/General/Transparent",
+              "pathId": "7151384334892346267"
+            },
+            "component": "UnityEngine.ParticleSystemRenderer",
+            "mesh": null,
+            "rendererEnabled": true
+          },
+          {
+            "key": "flo_05",
+            "ownerPath": "/fx_flo_so0006_03/root/flo_05",
+            "siblingPath": [
+              0,
+              4
+            ],
+            "rendererPathId": "-4433496741129738294",
+            "particleSystemPathId": "4537286976735822889",
+            "gameObjectPathId": "-8490796928287128767",
+            "transformPathId": "1200717423308929432",
+            "layer": 15,
+            "mode": 2,
+            "alignment": 2,
+            "queue": 3000,
+            "materialSlots": [
+              "-4567227398021268415",
+              "-4567227398021268415"
+            ],
+            "meshSlots": [
+              null,
+              null,
+              null,
+              null
+            ],
+            "materialName": "mat_flo_so0006_alb_03",
+            "shader": {
+              "cab": "cab-adf9ba7b61bd035c754bf74ae44927cb",
+              "name": "AS/General/Transparent",
+              "pathId": "7151384334892346267"
+            },
+            "component": "UnityEngine.ParticleSystemRenderer",
+            "mesh": null,
+            "rendererEnabled": true
+          }
+        ],
+        "cue": {
+          "eventId": "cab-4033aff6495bca94cf25ea8e40e8b6ab:-3985875234453013069:1",
+          "anchorKey": "clip:cab-4033aff6495bca94cf25ea8e40e8b6ab:6519501119888643141",
+          "clipAssetClass": "LLAS.Components.Timeline.CustomControlClip",
+          "ordinal": 1,
+          "displayName": "fx_flo_so0006_03",
+          "sourceStart": 65.66666666666666,
+          "sourceDuration": 43.98333333333335,
+          "clipIn": 0.0,
+          "timeScale": 1.0
+        }
+      }
+    }
+  }
+}
