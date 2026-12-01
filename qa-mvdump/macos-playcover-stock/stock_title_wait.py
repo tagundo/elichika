@@ -22,6 +22,8 @@ SAMPLE_OFFSETS = (8, 16)
 MIN_SAMPLE_SPACING = 6
 OBSERVATION_SECONDS = 29
 TOTAL_SECONDS = 30
+CHOOSER_HELPER_SECONDS = 15
+CHOOSER_CLEANUP_SECONDS = 1
 CONTEXT_PAIRS = (("baseline", "baseline_pair_verified"), ("later", "later_pair_verified"))
 CONTEXT_FLAGS = ("split_title_tokens", "language_options", "language_confirmation", "terms_context",
                  "download_settings_caption", "download_progress_caption", "download_error_caption")
@@ -180,7 +182,7 @@ def _chooser_picker_layout(english, boxes):
             abs(kx+kw/2-x) <= max(w,kw)/2 and y-(ky+kh/2) >= 2*max(h,kh))
 
 
-def _supplement_chooser(flags, samples, temporary, vision, deadline, finish):
+def _supplement_chooser(flags, samples, temporary, vision):
     context = flags.get("later_context")
     if not context:
         return
@@ -201,8 +203,10 @@ def _supplement_chooser(flags, samples, temporary, vision, deadline, finish):
             with receipt.open("xb") as stream:
                 frame["chooser_ocr_attempted"] = True
                 image = temporary / f"capture-{index}" / sample["screenshot"]
+                # The live observation is complete. Re-read only its authenticated image.
+                deadline = time.monotonic() + CHOOSER_HELPER_SECONDS
                 _run([vision, "stock-chooser-ocr", image, sample["screenshotSHA256"]],
-                     deadline, finish, 4, stdout=stream)
+                     deadline, deadline + CHOOSER_CLEANUP_SECONDS, CHOOSER_HELPER_SECONDS, stdout=stream)
         except ObservationDeadline:
             frame["chooser_ocr_status"] = "deadline"
             continue
@@ -373,7 +377,7 @@ def observe_title_wait(folder, observed, original_sha, app, build, *, before_att
                 flags["post_detach_window_reverified"] = True
             _record_context(flags, "later", samples)
             if not flags["stable_native_title_prompt_observed"]:
-                _supplement_chooser(flags, samples, temporary, vision, deadline, finish)
+                _supplement_chooser(flags, samples, temporary, vision)
     except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError, subprocess.SubprocessError):
         pass
     return flags
