@@ -103,7 +103,7 @@ jobs:
             --role-plan self/qa-mvdump/camera-witness/display01-role-plan.json \
             --discovery self/qa-mvdump/camera-witness/display01-discovery.js \
             --out toolkit/qa/unity_ui.camera-witness.bundle.js
-          printf '%s  %s\n' 0f5a9e97d4d96591802c6b3b98875ae1c1b8684a1732b078edfe642eb6e43ae4 toolkit/qa/unity_ui.camera-witness.bundle.js | sha256sum -c -
+          printf '%s  %s\n' cf286de3338ac631e2a3923bbcf1a1790364c2cce8664f52aa2d69f49098c4e6 toolkit/qa/unity_ui.camera-witness.bundle.js | sha256sum -c -
           node --check toolkit/qa/unity_ui.camera-witness.bundle.js
           node self/qa-mvdump/camera-witness/test-windowed-camera-witness.js
           node self/qa-mvdump/camera-witness/test-cameradata-read.cjs

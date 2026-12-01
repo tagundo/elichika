@@ -178,9 +178,12 @@ function prepareCapture(io,owner,options,base,camera,clockAtSubmit,checkLive) {
       const {frame,clockState}=activeClock.readLogicalFrame(io,base);
       need(slot.frame===frame,"projection belongs to a different logical Unity frame");
       need(slot.clockState===clockState,"projection logical TimeManager identity differs from preparation");
-      need(raw.address(event.x1)===sp+0x40n,"unexpected native projection argument");
-      const gfx=raw.address(event.x0);
-      need(uint(io,gfx+0x21b0n,4,"projection-graphics-mode")===0,"stereo projection is outside the mono capture scope");
+      checkLive();
+      // The pinned setup compares the graphics mode at 0x25e900. The nonzero
+      // branch tail-calls at 0x25e9e8, so only the mono arm reaches this handoff.
+      need(raw.address(event.x0)===raw.address(event.x19),"projection graphics owner differs from the native handoff");
+      need(raw.address(event.x1)===sp+0x40n && raw.address(event.x20)===sp+0x40n,
+        "unexpected native projection argument");
       const selector=uint(io,camera+0x527n,1,"camera-projection-selector");
       const storedNonJittered=uint(io,camera+0x524n,1,"camera-stored-nonjittered");
       need((selector===0 || selector===1) && (storedNonJittered===0 || storedNonJittered===1) &&

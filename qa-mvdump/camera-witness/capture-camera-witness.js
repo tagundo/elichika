@@ -20,7 +20,8 @@ function capture(io,image,owner,provenance,requests) {
       (fps===30 || fps===60) && Number.isInteger(nominalTick) && nominalTick/fps>=first && nominalTick/fps<last,
       "invalid original witness window");
     need(Array.isArray(targets) && targets.length >= 2 && targets.length <= 32,"witness needs all contested roles");
-    return {id,first,last,fps,nominalTick,targets:targets.map(row=>({...row})),tries:0,failures:[]};
+    return {id,first,last,fps,nominalTick,targets:targets.map(row=>({...row})),tries:0,failures:[],
+      beforeClock:null,afterClock:null};
   }).sort((a,b)=>a.first-b.first);
   need(wanted.every((entry,i)=>i===0 || wanted[i-1].last<=entry.first),"witness windows overlap");
   const observer=adapter.prepareObserver(io,image,owner);
@@ -67,6 +68,10 @@ function capture(io,image,owner,provenance,requests) {
     try { sample=observer.peek(event); }
     catch(error) { retain(null,error); return; }
     if (!sample) return;
+    for (const row of wanted) {
+      if (sample.time<row.first && (!row.beforeClock || sample.time>row.beforeClock.time)) row.beforeClock=sample;
+      if (sample.time>=row.last && (!row.afterClock || sample.time<row.afterClock.time)) row.afterClock=sample;
+    }
     for (const state of active.values()) {
       if (state.sample.nativeFrameCount < sample.nativeFrameCount) {
         consider(state);
@@ -96,8 +101,10 @@ function capture(io,image,owner,provenance,requests) {
     }
   }
   function status() {
+    const clockFields=sample=>sample ? {directorTimeLE:sample.directorTimeLE,nativeFrameCount:sample.nativeFrameCount} : null;
     return {closed,emptyFrames,lastFailure,preparationFailures:Object.fromEntries(preparationFailures),windows:wanted.map(row=>({id:row.id,tries:row.tries,
-      captured:!!row.receipt,active:!!row.active,failures:[...row.failures]}))};
+      captured:!!row.receipt,active:!!row.active,failures:[...row.failures],
+      nearestPreparation:{before:clockFields(row.beforeClock),after:clockFields(row.afterClock)}}))};
   }
   function finish() {
     closed=true;

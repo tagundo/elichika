@@ -34,7 +34,7 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
     store(base+0xebd280n,timeState);time.setUint32(0xc8,frame,true);
     store(base+0xe837a0n,renderState);render.setUint32(0x388,tag,true);
     // No mapped range exists for the raw x20 handle in this witness.
-    const D=allocate(data,0x7e0), Cam=allocate(camera,0x528), P=allocate(stack,0x110), Dev=allocate(graphics,0x21b4);
+    const D=allocate(data,0x7e0), Cam=allocate(camera,0x528), P=allocate(stack,0x110);
     function matrix(view,offset,values){values.forEach((value,i)=>view.setFloat32(offset+i*4,value,true));}
     D.setBigUint64(8,camera,true);D.setUint32(0x7bc,tag,true);D.setUint32(0x7b4,1,true);
     D.setBigUint64(0x7d0,holder,true);
@@ -83,7 +83,7 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
       timelineSHA256:"a".repeat(64),stageModelSHA256:"b".repeat(64),stageEffectSHA256:"c".repeat(64),
       renderTags:[tag],targets:[{rendererInstanceId:391,queue:2900,expectedCount:1},{rendererInstanceId:392,queue:2900,expectedCount:1}]};
     const reads=[], readAddresses=[];
-    return {owner,image,options,order,D,A,Cam,Dev,P,time,regions,reads,readAddresses,rootClock:R,
+    return {owner,image,options,order,D,A,Cam,P,time,regions,reads,readAddresses,rootClock:R,
       io:{copy(ptr,length){
         reads.push(length);readAddresses.push(ptr);
         const region=regions.find(row=>ptr>=row.address&&ptr+BigInt(length)<=row.address+BigInt(row.bytes.length));
@@ -94,16 +94,17 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
   const main={loadEpoch:"synthetic-submission-epoch",threadId:ownerThread};
   const prepared={...main,pc:base+prepareSite,sp:prepStack,x20:handle,x8:data};
   const submit={...main,pc:base+submitSite,x1:base+BigInt(sort.SORT),x2:job};
-  const optical={...main,pc:base+projectionSite,sp:stack,x0:graphics,x1:stack+0x40n,x21:0n};
+  const taggedGraphics=graphics|0xb400000000000000n;
+  const optical={...main,pc:base+projectionSite,sp:stack,x0:graphics,x1:stack+0x40n,x19:graphics,x20:stack+0x40n,x21:0n};
   const labels=[{tick:5182,fps:60,nativeFrameCount:frame,renderTag:tag,directorTimeLE:expectedTime}];
-  function run(f,session,projectionFirst=false) {
+  function run(f,session,projectionFirst=false,projectionEvent=optical) {
     session.prepared(prepared);
-    if(projectionFirst) session.transparentProjection(optical);
+    if(projectionFirst) session.transparentProjection(projectionEvent);
     session.submitted(submit);
     session.beforeSort(job,sorterThread);
     f.order([1,0,2]);
     session.afterSort(job,sorterThread);
-    if(!projectionFirst) session.transparentProjection(optical);
+    if(!projectionFirst) session.transparentProjection(projectionEvent);
   }
   const f=fixture(), session=adapter.prepare(f.io,f.image,f.owner,f.options);
   run(f,session);
@@ -123,6 +124,11 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
   const reverse=fixture(), queued=adapter.prepare(reverse.io,reverse.image,reverse.owner,reverse.options);
   run(reverse,queued,true);
   equal(queued.finish(labels),complete,"projection and sort hooks can complete either order");
+  const tagged=fixture(), rawDevice=adapter.prepare(tagged.io,tagged.image,tagged.owner,tagged.options);
+  run(tagged,rawDevice,false,{...optical,x0:taggedGraphics,x19:taggedGraphics});
+  equal(rawDevice.finish(labels),complete,"the native mono branch yields identical evidence with an unmapped tagged graphics owner");
+  assert(![...f.readAddresses,...tagged.readAddresses].some(address=>address===graphics+0x21b0n || address===taggedGraphics+0x21b0n),
+    "the branch proof never reads the graphics mode via either device address");
   let refused=0;
   function expectFailure(callback,re){
     try { callback(); } catch (error) {assert(re.test(error.message),String(error));refused++;return;}
@@ -139,7 +145,17 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
       s.beforeSort(job+0x10n,sorterThread);s.afterSort(job,sorterThread);}],
     [/unexpected native projection argument/, (f,s)=>{s.prepared(prepared);s.submitted(submit);
       s.transparentProjection({...optical,x1:stack+0x50n});}],
-    [/stereo projection/, (f,s)=>{s.prepared(prepared);s.submitted(submit);f.Dev.setUint32(0x21b0,1,true);
+    [/unexpected native projection argument/, (f,s)=>{s.prepared(prepared);s.submitted(submit);
+      s.transparentProjection({...optical,x20:stack+0x50n});}],
+    [/projection graphics owner differs/, (f,s)=>{s.prepared(prepared);s.submitted(submit);
+      s.transparentProjection({...optical,x0:graphics+0x1000n});}],
+    [/projection graphics owner differs/, (f,s)=>{s.prepared(prepared);s.submitted(submit);
+      s.transparentProjection({...optical,x0:taggedGraphics});}],
+    [/no exact Camera1/, (f,s)=>{s.prepared(prepared);s.submitted(submit);
+      s.transparentProjection({...optical,pc:base+0x25e9e8n});}],
+    [/live Android pinned code differs/, (f,s)=>{s.prepared(prepared);s.submitted(submit);
+      const stereo=f.regions.find(row=>row.address===base+BigInt(matrixPins.windows.projectionStereoExit.offset)).bytes;
+      stereo[stereo.length-4]^=1;
       s.transparentProjection(optical);}],
     [/projection selector changed/, (f,s)=>{s.prepared(prepared);s.submitted(submit);f.Cam.setUint8(0x527,1);
       s.transparentProjection(optical);}],
@@ -189,6 +205,23 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
   const outside=fixture(), outsideLive=observe(outside,window(outside,1));
   run(outside,{...outsideLive,transparentProjection:outsideLive.projection});
   assert(!outsideLive.finish().captures.length&&outsideLive.status().windows[0].tries===0,"outside samples must not arm");
+  const near=fixture(), request=window(near), nearest=observe(near,request);
+  const timings=[request.first-0.24,request.first-0.01,request.first-0.03,request.last+0.12,request.last,request.last+0.06];
+  for (const [i,seconds] of timings.entries()) {
+    near.rootClock.setFloat64(0x38,seconds,true);
+    near.time.setUint32(0xc8,frame+i,true);
+    nearest.prepared(prepared);
+  }
+  const nearestOutput=nearest.finish(), [nearestStatus]=nearestOutput.status.windows;
+  assert(!nearestOutput.captures.length && nearestStatus.tries===0,
+    "recording neighboring prepared samples must not broaden the nominal half-open window");
+  function nearestClock(i) {
+    const bytes=new Uint8Array(8);
+    new DataView(bytes.buffer).setFloat64(0,timings[i],true);
+    return {directorTimeLE:Buffer.from(bytes).toString("hex"),nativeFrameCount:frame+i};
+  }
+  equal(nearestStatus.nearestPreparation,{before:nearestClock(1),after:nearestClock(4)},
+    "nearest metadata stores only the closest actual raw clock/frame on each strict side");
   const changed=fixture(), changedLive=observe(changed);
   changedLive.prepared(prepared);
   changed.rootClock.setFloat64(0x38,5182/60+0.0005,true);
@@ -203,7 +236,7 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
   try { windowed.capture(f.io,f.image,f.owner,f.options,[window(f),{...window(f),id:"overlap"}]); }
   catch(error) { overlap=/overlap/.test(error.message); }
   assert(overlap,"reject ambiguous overlapping witness schedule");
-  return {summary:{passed:true,synthetic:true,refused,windowedWitnessChecks:6,maxRead:Math.max(...f.reads),beforeAndAfterProjection:true,
+  return {summary:{passed:true,synthetic:true,refused,windowedWitnessChecks:7,maxRead:Math.max(...f.reads),beforeAndAfterProjection:true,
     directDirectorTimeLE:sample.directorTimeLE,logicalFrame:frame,renderEpoch:tag},capture:complete};
 };
 
