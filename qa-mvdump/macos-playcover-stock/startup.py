@@ -17,6 +17,7 @@ import sys
 from stock_camera1_image import public_source
 from stock_game_attach import public_report
 from stock_title_probe import original_title_metadata
+from stock_title_wait import public_title_wait
 from stock_crash_frames import public_frame_receipts
 from stock_uikit_exit import (BUNDLE, EARLY_EXIT, EXACT_LOG, REGION, RELAUNCH_REGION, VERIFIED_LAUNCH,
                               categories, library_ax_diagnostic, library_foreground_diagnostic,
@@ -188,6 +189,8 @@ ATTACH_BEFORE_EXIT = """            from stock_uikit_exit import reuse_verified
                 source_image = folder / 'post-gui-install-verification' / 'candidate-macho' / 'global'
                 result['game_attach'] = attach_before_exit(pid, app, source_image, build / 'HostEvidence',
                                                            result.get('camera1_source'), folder, candidate['sha256'])
+                from stock_title_wait import observe_title_wait
+                result['original_title_wait'] = observe_title_wait(folder, result, candidate['sha256'], app, build)
 """
 
 
@@ -346,7 +349,7 @@ def copy_recipe(source, destination):
     patch_library_activation(destination)
     patch_library_phases(destination)
     for name in ("stock_game_attach.py", "stock_camera1_image.py", "stock_uikit_exit.py",
-                 "stock_crash_frames.py"):
+                 "stock_crash_frames.py", "stock_title_probe.py", "stock_title_wait.py"):
         shutil.copyfile(Path(__file__).with_name(name), destination / name)
     manifest_path = destination / "manifest.json"
     manifest = read_json(manifest_path)
@@ -559,6 +562,7 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
                 camera1_source=public_source(observed.get("camera1_source")),
                 game_attach=public_report(observed.get("game_attach")),
                 original_title=original_title_metadata(latest, observed, passed, IPA_SHA),
+                original_title_wait=public_title_wait(observed.get("original_title_wait"), passed),
                 player_log_count=len(player_logs), os_log_states=sorted(log_read_states),
                 server_ready_before_import=server_ready, original_bundle_verified=verified,
                 original_prelaunch_verified=(installed and observed.get("bundle_verification_passed") is True and
