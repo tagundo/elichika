@@ -112,6 +112,17 @@ def install_caption_recovery(source):
     return exact_anchor(text, anchor, fallback).encode()
 
 
+def install_route_counts(source):
+    text = source.decode()
+    text = exact_anchor(text, "class DiagnosticCleanupError(RuntimeError):\n",
+                        "from floor_asset_routes import completion, extend_loopback_asset_pattern\n\n"
+                        "_FLOOR_ASSET_GIN = extend_loopback_asset_pattern(_GIN)\n\n\n")
+    old = "                event = asset_http_metadata(self._http_pending.decode('utf-8', 'replace'))\n"
+    if text.count(old) != 1:
+        raise ValueError('pinned network completion sampling anchor differs')
+    return text.replace(old, "                event = completion(self._http_pending.decode('utf-8', 'replace'), _FLOOR_ASSET_GIN, HTTP_LINE)\n").encode()
+
+
 def install(qa, evidence, case_key, live, window):
     pins = json.loads((HERE / 'pins.json').read_text())
     scripts = installed_inputs(pins)
@@ -134,6 +145,11 @@ def install(qa, evidence, case_key, live, window):
         fixed_download = install_caption_recovery(download)
         verify(fixed_download, pins['downloadDriverInstalledSHA256'], 'floor download driver')
         ast.parse(fixed_download)
+        network_path = qa / 'native_network_diagnostics.py'
+        network = verify(network_path.read_bytes(), pins['networkDiagnosticsInputSHA256'], 'original network diagnostics')
+        fixed_network = install_route_counts(network)
+        verify(fixed_network, pins['networkDiagnosticsInstalledSHA256'], 'floor network diagnostics')
+        ast.parse(fixed_network)
     bundle = compose(base, scripts, pins)
     binding = qa / 'camera-early-binding'
     binding.mkdir()
@@ -141,7 +157,9 @@ def install(qa, evidence, case_key, live, window):
     ocr_path.write_text(ocr)
     if case_key == 'floor4774':
         download_path.write_bytes(fixed_download)
-        (qa / 'floor_settings_captions.py').write_bytes(scripts['floor_settings_captions.py'])
+        network_path.write_bytes(fixed_network)
+        for name in ('floor_settings_captions.py', 'floor_asset_routes.py'):
+            (qa / name).write_bytes(scripts[name])
     (qa / COMPANION).write_bytes(bundle)
     for name in ('camera_early_host.py', FIXTURE):
         (qa / name).write_bytes(scripts[name])

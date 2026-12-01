@@ -7,7 +7,7 @@ from pathlib import Path
 import time
 from uuid import uuid4
 
-FIXTURE_SHA = '2a8a0e2372eb283ed3490a3279da9b535a5dff3a1e646cbc11507a7d1e39e16c'
+FIXTURE_SHA = '8c6198aa207b5c690ceec0cdc3ce0f73a7369c26e7492d561c9af4130b9ee447'
 CASES = {
     'display02': {'live': 10016, 'chart': 1001603, 'stage': 1000501, 'window': 'display02-5182'},
     'floorOnset': {'live': 10006, 'chart': 1000603, 'stage': 1000401, 'window': 'floor-start-3940'},
@@ -43,7 +43,10 @@ def load_case(case_key, live, window_id, fixture_bytes):
     cue = source['cue']
     need(source['targetLive'] == str(live) and source['chartId'] == case['chart'] and
          source['stageModelId'] == case['stage'], 'early source chart or model differs')
-    selected = [row for row in source['primaryWindows'] if row['id'] == (window_id or case['window'])]
+    available = list(source['primaryWindows'])
+    if case_key == 'floor4774' and 'rangeWindow' in source:
+        available.append(source['rangeWindow'])
+    selected = [row for row in available if row['id'] == (window_id or case['window'])]
     need(len(selected) == 1, 'unknown exact positive window for target case')
     options = {'caseKey': case_key, 'platform': 'android', 'chartId': case['chart'],
                'unitySha256': fixture['engineSHA256'], 'eventId': cue['eventId'], 'anchorKey': cue['anchorKey']}
@@ -230,7 +233,8 @@ class EarlyCapture:
         self.bound = bind({'caseKey': self.options['caseKey'], 'episode': episode,
                            'capture': self.packet['captures'][0], 'observation': self.packet['observation'],
                            **({'nearbyClock': self.packet['status']['nearbyClock']} if self.options['caseKey'] == 'floor4774' else {})})
-        expected_schema = ('floor-camera1-renderer-census/1' if self.options['caseKey'] == 'floor4774'
+        expected_schema = ('floor-camera1-renderer-census-range/1' if self.window.get('mode') == 'actual-submission-range'
+                           else 'floor-camera1-renderer-census/1' if self.options['caseKey'] == 'floor4774'
                            else 'unity-camera-order-comparator-projection/1')
         need(isinstance(self.bound, dict) and self.bound.get('schema') == expected_schema,
              'exact post-capture binder did not accept the witness')

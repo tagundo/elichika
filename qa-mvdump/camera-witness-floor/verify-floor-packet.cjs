@@ -6,9 +6,9 @@ const fixture=require("../camera1-floor-onset.json");
 const {bindFloor4774,requireKnownStrict}=require("./bind-floor-4774.cjs");
 const {timeOf}=require("./capture-camera-witness.js");
 
-function clockOnly(status) {
+function clockOnly(status, window) {
   const value=status?.nearbyClock;
-  const [{first,last}]=fixture.passes.floor4774.primaryWindows;
+  const {first,last}=window;
   const rows={};
   for (const side of ["before","after"]) {
     const row=value?.[side];
@@ -23,16 +23,19 @@ function clockOnly(status) {
 }
 
 function verify(host,strict=false) {
-  assert.ok(host?.schema==="android-early-camera1-run/1" && host.case==="floor4774" && host.window==="floor-bounds-4774",
-    "wrong host case or epoch window");
-  const pending=host.pending, clocks=clockOnly(pending?.status ?? host.observer?.camera?.raw);
+  const chart=fixture.passes.floor4774;
+  const windows=[...chart.primaryWindows,chart.rangeWindow];
+  const selected=windows.find(row=>row?.id===host?.window);
+  assert.ok(host?.schema==="android-early-camera1-run/1" && host.case==="floor4774" && selected,"wrong host case or epoch window");
+  const pending=host.pending, clocks=clockOnly(pending?.status ?? host.observer?.camera?.raw,selected);
   if (host.status==="unavailable") {
     assert.equal(host.receipt,null,"unavailable capture already carries a success receipt");
     assert.ok(!strict,"exact original Camera1 order is unavailable");
-    return {schema:"floor-camera1-4774-unavailable/1",status:clocks.after ? "passed-window-without-verified-job" : "window-not-confirmed",
-      preparedClockBrackets:clocks};
+    return {schema:selected.mode ? "floor-camera1-range-unavailable/1" : "floor-camera1-4774-unavailable/1",
+      status:clocks.after ? "passed-window-without-verified-job" : "window-not-confirmed",preparedClockBrackets:clocks};
   }
-  assert.ok(host.status==="captured" && host.reason===null && pending?.roleFailure===null && pending.captures?.length===1,
+  assert.ok(host.status==="captured" && host.reason===null && pending?.roleFailure===null && pending.captures?.length===1 &&
+    pending.captures[0]?.witness?.id===selected.id,
     "unverified host capture result");
   const {sessionId,loadEpoch,observationId}=pending.observation.source;
   assert.ok([sessionId,loadEpoch,observationId].every(value=>typeof value==="string" && /^[a-f0-9]{32}$/.test(value)), "invalid stock host episode identifiers");
@@ -47,7 +50,7 @@ function verify(host,strict=false) {
 }
 
 function safePublication(result) {
-  if (result.schema==="floor-camera1-4774-unavailable/1") return result;
+  if (["floor-camera1-4774-unavailable/1","floor-camera1-range-unavailable/1"].includes(result.schema)) return result;
   const {schema,chartId,tick,fps,queue,witness,source,rawOutputCount,nativeFrameCount,renderTag,directorTimeLE,
     preparedClockBrackets,draws,cloneRoles,fifthPresence,comparisons,unresolvedEntryIds,undecidedPairs,orderStatus}=result;
   const {platform,unitySha256,timelineSHA256,stageModelSHA256,stageEffectSHA256,sessionId,loadEpoch,observationId,
@@ -57,11 +60,14 @@ function safePublication(result) {
     roles:roles.map(({key,authoredOwnerPath,rendererInstanceId,queue})=>({key,authoredOwnerPath,rendererInstanceId,queue}))}));
   const native={nativeFrameCount,renderTag,directorTimeLE,rawOutputCount,cameraOwnerPath,cameraInstanceId};
   const prepared={scope:"prepared-Camera1-clock-only",before:preparedClockBrackets.before,after:preparedClockBrackets.after};
-  const provenClock={id:witness.id,first:witness.first,last:witness.last,nominalTick:witness.nominalTick,
+  const ranged=schema==="floor-camera1-renderer-census-range/1";
+  const provenClock={id:witness.id,first:witness.first,last:witness.last,...(ranged
+    ? {mode:witness.mode,actualTick:witness.actualTick} : {nominalTick:witness.nominalTick}),
     actualDirectorTime:witness.actualDirectorTime,referenceTickRule:witness.referenceTickRule};
   return {schema,chartId,tick,fps,queue,source:{platform,unitySha256,timelineSHA256,stageModelSHA256,stageEffectSHA256,
     sessionId,loadEpoch,observationId},witness:provenClock,native,preparedClockBrackets:prepared,roles,draws,
-    fifthPresence,comparisons,unresolvedEntryIds,undecidedPairs,orderStatus,productAdmission:false};
+    fifthPresence,comparisons,unresolvedEntryIds,undecidedPairs,orderStatus,productAdmission:false,
+    ...(ranged && {sourceShot:result.sourceShot,floorTargetPresence:result.floorTargetPresence,nativeCamera:result.nativeCamera})};
 }
 
 if (require.main===module) {

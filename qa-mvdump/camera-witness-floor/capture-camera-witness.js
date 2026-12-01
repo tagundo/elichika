@@ -14,19 +14,22 @@ function capture(io,image,owner,provenance,requests,onCaptured) {
   need(Array.isArray(requests) && requests.length > 0 && requests.length <= 3,"capture one to three witness windows");
   const ids=new Set();
   const pendingRoles=provenance.pendingRoles === true, floor4774=provenance.floor4774 === true;
-  need(!floor4774 || pendingRoles && requests.length===1 && requests[0].nominalTick===4774 && requests[0].fps===60,
-    "floor bounds witness requires the exact pending 4774 interval");
+  const floorRange=floor4774 && requests.length===1 && requests[0].mode==="actual-submission-range";
+  const candidate=requests[0];
+  need(!floor4774 || pendingRoles && requests.length===1 && candidate.fps===60 && (floorRange
+    ? candidate.id==="floor-shot46-range" && candidate.first===4774/60 && candidate.last===4796/60 && candidate.nominalTick===undefined
+    : candidate.nominalTick===4774), "floor bounds witness requires the exact pending 4774 interval or the pinned shot range");
   const nearbyClock=floor4774 ? {before:null,after:null} : null;
   need(onCaptured === undefined || pendingRoles && typeof onCaptured === "function",
     "completion notification requires an early camera capture");
-  const wanted=requests.map(({id,first,last,fps,nominalTick,targets})=>{
+  const wanted=requests.map(({id,first,last,fps,nominalTick,targets,mode})=>{
     need(typeof id==="string" && /^[a-zA-Z0-9_-]{1,64}$/.test(id) && !ids.has(id),"invalid witness ID");
     ids.add(id);
-    need(Number.isFinite(first) && first>=0 && Number.isFinite(last) && last>first && last-first<=0.3 &&
-      (fps===30 || fps===60) && Number.isInteger(nominalTick) && nominalTick/fps>=first && nominalTick/fps<last,
+    need(Number.isFinite(first) && first>=0 && Number.isFinite(last) && last>first && (floorRange || last-first<=0.3) &&
+      (fps===30 || fps===60) && (floorRange || mode===undefined && Number.isInteger(nominalTick) && nominalTick/fps>=first && nominalTick/fps<last),
       "invalid original witness window");
     if (pendingRoles) {
-      need(targets===undefined && first===nominalTick/fps && last===(nominalTick+1)/fps,
+      need(targets===undefined && (floorRange || first===nominalTick/fps && last===(nominalTick+1)/fps),
         "early camera capture requires one exact tick without prebound roles");
     } else {
       need(Array.isArray(targets) && targets.length >= 2 && targets.length <= 32,"witness needs all contested roles");
@@ -64,11 +67,12 @@ function capture(io,image,owner,provenance,requests,onCaptured) {
       need(phase.nativeFrameCount===sample.nativeFrameCount && phase.directorTimeLE===sample.directorTimeLE,
         "prepared and submitted stamps differed");
       const tick=Math.floor(actualTime*row.fps);
-      need(!pendingRoles || tick===row.nominalTick,"raw submission did not match the exact early tick");
+      need(!pendingRoles || (floorRange ? tick>=4774 && tick<4796 : tick===row.nominalTick),"raw submission did not match the selected early interval");
       const result=state.session.finish([{renderTag:sample.renderTag,nativeFrameCount:phase.nativeFrameCount,
         directorTimeLE:phase.directorTimeLE,tick,fps:row.fps}]);
       row.receipt={...result,witness:{id:row.id,first:row.first,last:row.last,
-        nominalTick:row.nominalTick,actualDirectorTime:actualTime,referenceTickRule:"floor-actual-director-time-times-reference-fps"}};
+        ...(floorRange ? {mode:"actual-submission-range",actualTick:tick} : {nominalTick:row.nominalTick}),
+        actualDirectorTime:actualTime,referenceTickRule:"floor-actual-director-time-times-reference-fps"}};
       onCaptured?.({id:row.id,tick,fps:row.fps,nativeFrameCount:phase.nativeFrameCount,directorTime:actualTime});
     } catch(error) { retain(state.row,error); }
     finally { closeSlot(state); }

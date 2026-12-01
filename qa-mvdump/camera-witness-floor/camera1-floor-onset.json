@@ -1719,6 +1719,31 @@
           "clipIn": 0.0,
           "timeScale": 1.0
         }
+      },
+      "rangeWindow": {
+        "id": "floor-shot46-range",
+        "mode": "actual-submission-range",
+        "first": 79.56666666666666,
+        "last": 79.93333333333334,
+        "fps": 60,
+        "targetKeys": [
+          "flo_01",
+          "flo_03"
+        ],
+        "targetDrawMode": "allMatchingDraws",
+        "sourceShot": {
+          "eventId": "cab-4033aff6495bca94cf25ea8e40e8b6ab:4375945075369499177:46",
+          "trackPath": "CameraMotion/Camera1",
+          "trackClips": 63,
+          "ordinal": 46,
+          "displayName": "4773_4979",
+          "start": 79.55,
+          "duration": 3.433333333333333,
+          "animation": "so0006_4773f_4979f_camera",
+          "offsetTrackPath": "CameraOffset/Camera1",
+          "offsetClips": 33,
+          "activeOffsetCount": 0
+        }
       }
     }
   }

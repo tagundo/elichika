@@ -31,7 +31,7 @@ jobs:
       EXPORT_RELEASE_ID: "449172870"
       MV_EXPORT_LIVE: "10006"
       MV_CAMERA_EARLY_CASE: "floor4774"
-      MV_CAMERA_EARLY_WINDOW: "floor-bounds-4774"
+      MV_CAMERA_EARLY_WINDOW: "floor-shot46-range"
       MV_NAVIGATION_SECONDS: "1500"
       MV_FOV_ORIENTATION: portrait
       MV_EXPORT_LANDSCAPE: "1"
@@ -75,7 +75,10 @@ jobs:
           set -euo pipefail
           test "$MV_EXPORT_LIVE" = "10006"
           test "$MV_CAMERA_EARLY_CASE" = "floor4774"
-          test "$MV_CAMERA_EARLY_WINDOW" = "floor-bounds-4774"
+          case "$MV_CAMERA_EARLY_WINDOW" in
+            floor-bounds-4774|floor-shot46-range) ;;
+            *) exit 1 ;;
+          esac
           test -z "$MV_EXPORT_FALLBACK_LIVE"
           [[ "$MV_EXPORT_SEARCH_DIRECTION" =~ ^(forward|backward)$ ]]
 
@@ -104,6 +107,7 @@ jobs:
           EARLY_QA_INSTALLED="$PWD/toolkit/qa" python3 "$early/test-host.py"
           node "$early/test-deck.cjs"
           node "$early/test-floor.cjs" "$PWD/toolkit/qa"
+          python3 "$early/test-floor-asset-routes.py" "$PWD/toolkit/qa"
 
       - name: Read the toolkit's pinned server source
         id: fixture
@@ -270,6 +274,7 @@ jobs:
             camera1-diagnostics/native-startup-status.json
             camera1-diagnostics/camera1-fixture.json
             camera1-diagnostics/camera1-floor-1000603-4774.json
+            camera1-diagnostics/camera1-floor-1000603-range.json
           if-no-files-found: error
           retention-days: 7
 

@@ -100,7 +100,19 @@ function windowsFor(source) {
       ticks.every((tick,i) => validTick(tick,fps) && (!i || ticks[i-1] < tick) &&
         !positive.some(win => tick/fps >= win.first && tick/fps < win.last)), "invalid activation control ticks");
   }
-  return {positive, activation:control?.ticks.map(tick => ({kind:"activation",tick,fps:control.fps,
+  const range=chart.rangeWindow;
+  if (range !== undefined) {
+    const shot=range.sourceShot;
+    need(source.floorPeer && range.id === "floor-shot46-range" && range.mode === "actual-submission-range" &&
+      range.fps === 60 && range.first === 4774/60 && range.last === 4796/60 && range.nominalTick === undefined &&
+      exactArray(range.targetKeys,["flo_01","flo_03"]) && range.targetKeys.every(key=>keys.has(key)) &&
+      range.targetDrawMode === "allMatchingDraws" && shot?.eventId === chart.cab+":4375945075369499177:46" &&
+      shot.trackPath === "CameraMotion/Camera1" && shot.trackClips === 63 && shot.ordinal === 46 &&
+      shot.displayName === "4773_4979" && shot.start === 79.55 && shot.duration === 3.433333333333333 &&
+      shot.animation === "so0006_4773f_4979f_camera" && shot.offsetTrackPath === "CameraOffset/Camera1" &&
+      shot.offsetClips === 33 && shot.activeOffsetCount === 0, "invalid original floor shot range");
+  }
+  return {positive, ...(range && {range}), activation:control?.ticks.map(tick => ({kind:"activation",tick,fps:control.fps,
     requiresSeparateObserver:true, acceptsMissingDraws:true})) || []};
 }
 

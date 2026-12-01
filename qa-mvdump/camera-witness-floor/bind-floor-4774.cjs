@@ -106,7 +106,10 @@ function comparePrimary(first,second) {
 
 function bindFloor4774({fixture,caseKey,capture,observation,episode,nearbyClock}) {
   need(caseKey==="floor4774","wrong floor witness case");
-  const source=sourceCase(fixture,caseKey), [{id,first,last,nominalTick,fps}]=windowsFor(source).positive;
+  const source=sourceCase(fixture,caseKey), {positive,range}=windowsFor(source);
+  const ranged=capture?.witness?.id===range?.id && range!==undefined;
+  const selected=ranged ? range : positive[0];
+  const {id,first,last,nominalTick,fps}=selected;
   const [primary,peer]=observedFloorRoles(source,observation,episode);
   const {chartId,...pins}=source.pins;
   need(capture?.schema==="unity-camera-order-pending-roles/1" && capture.unityBuildId==="e8c9d46cd7c5a461c723007e4714c3318ed9553c" &&
@@ -114,19 +117,36 @@ function bindFloor4774({fixture,caseKey,capture,observation,episode,nearbyClock}
     capture.cameraInstanceId===observation.source.cameraInstanceId && capture.cameraOwnerPath===observation.source.cameraOwnerPath &&
     Array.isArray(capture.frames) && capture.frames.length===1,"unmatched stock floor capture and episode");
   const {witness,frames:[frame]}=capture, time=timeOf(frame.directorTimeLE), {lineage}=primary;
-  need(witness?.id===id && witness.first===first && witness.last===last && witness.nominalTick===nominalTick &&
-    witness.actualDirectorTime===time && witness.referenceTickRule==="floor-actual-director-time-times-reference-fps" && frame.fps===fps && frame.tick===nominalTick && time>=first && time<last && Math.floor(time*fps)===nominalTick &&
+  const actualTick=Math.floor(time*fps);
+  need(witness?.id===id && witness.first===first && witness.last===last && (ranged
+    ? witness.mode===selected.mode && witness.actualTick===actualTick && !Object.hasOwn(witness,"nominalTick") && actualTick>=4774 && actualTick<4796
+    : witness.nominalTick===nominalTick && witness.mode===undefined && !Object.hasOwn(witness,"actualTick") && actualTick===nominalTick) &&
+    witness.actualDirectorTime===time && witness.referenceTickRule==="floor-actual-director-time-times-reference-fps" && frame.fps===fps && frame.tick===actualTick && time>=first && time<last &&
     uint(frame.renderTag,0xffffffff) && uint(frame.nativeFrameCount,0x7fffffff) && frame.directorInstanceId===lineage.directorIID &&
     lineage.frame>=frame.nativeFrameCount && lineage.frame-frame.nativeFrameCount<=16 && lineage.time>=time && lineage.time-time<=0.25 &&
     [frame.worldToCamera,frame.projection].every(matrix=>Array.isArray(matrix) && matrix.length===16 && matrix.every(Number.isFinite)),
     "floor witness was not the exact same-submission Camera1 tick");
+  let sourceShot;
+  if (ranged) {
+    const {eventId,ordinal,displayName,start,duration,activeOffsetCount}=selected.sourceShot;
+    sourceShot={eventId,ordinal,displayName,start,duration,activeOffsetCount};
+    need(observation.sourceShot && Object.keys(observation.sourceShot).length===Object.keys(sourceShot).length &&
+      Object.entries(sourceShot).every(([key,value])=>observation.sourceShot[key]===value),"range capture lacks the original Camera1 shot proof");
+  }
   readNativeCamera(frame);
+  const nativeCamera=ranged ? {sortMode:frame.cameraSortView.sortMode,sortWorldToCameraLE:frame.cameraSortView.worldToCamera.rawLE,
+    sortEyeLE:frame.cameraSortView.eye.rawLE,sortAxisLE:frame.cameraSortView.sortAxis?.rawLE??null,
+    worldToCameraLE:frame.transparentCpuProjection.worldToCamera.rawLE,
+    cpuProjectionLE:frame.transparentCpuProjection.projection.rawLE,projectionVariant:frame.transparentCpuProjection.variant} : null;
   const clock=readNearClock(nearbyClock,frame,{first,last});
   const roles=new Map([primary,peer].flatMap((scope,index)=>scope.roles.map(value=>[value.rendererInstanceId,
     {role:`${index===0 ? "floor02" : "floor03Peer"}/${value.key}`,shaderIID:value.shaderIID}])));
   const draws=readDraws(frame.unboundMainCameraBatch,roles);
-  const target=draws.filter(row=>row.role==="floor02/flo_03");
-  need(target.length>=1,"source-proven target flo_03 did not submit to exact Camera1");
+  const targetNames=selected.targetKeys.map(key=>`floor02/${key}`);
+  const target=draws.filter(row=>targetNames.includes(row.role));
+  need(ranged || target.length>=1,"source-proven target flo_03 did not submit to exact Camera1");
+  const floorTargetPresence=Object.fromEntries(selected.targetKeys.map((key,index)=>[key,draws.some(row=>row.role===targetNames[index])
+    ? "submitted" : "verified-clone-absent-from-this-job"]));
   const fifth=draws.filter(row=>row.role==="floor03Peer/flo_05");
   for (let index=1;index<draws.length;index++) {
     const [key,a,b]=comparePrimary(draws[index-1],draws[index]);
@@ -143,17 +163,20 @@ function bindFloor4774({fixture,caseKey,capture,observation,episode,nearbyClock}
   }
   const unresolved=draws.filter(row=>!row.role).map(row=>row.entryId);
   const tied=comparisons.filter(row=>row.decides===null).map(row=>[row.targetEntry,row.peerEntry]);
-  return {schema:"floor-camera1-renderer-census/1",chartId,source:observation.source,tick:nominalTick,fps,witness,
+  return {schema:ranged ? "floor-camera1-renderer-census-range/1" : "floor-camera1-renderer-census/1",chartId,
+    source:observation.source,tick:actualTick,fps,witness,...(ranged && {sourceShot,floorTargetPresence,nativeCamera}),
     nativeFrameCount:frame.nativeFrameCount,renderTag:frame.renderTag,directorTimeLE:frame.directorTimeLE,
     preparedClockBrackets:clock,queue,rawOutputCount:frame.unboundMainCameraBatch.afterSortHex.length,
     cloneRoles:[primary,peer],draws,fifthPresence:fifth.length ? "submitted" : "verified-clone-absent-from-this-job",
     comparisons,unresolvedEntryIds:unresolved,undecidedPairs:tied,
-    orderStatus:unresolved.length || tied.length ? "unresolved" : "strict-known-queue-relations",
+    orderStatus:unresolved.length || tied.length ? "unresolved" : ranged && target.length===0
+      ? "verified-floor-targets-absent" : "strict-known-queue-relations",
     productAdmission:false};
 }
 
 function requireKnownStrict(receipt) {
-  need(receipt.schema==="floor-camera1-renderer-census/1" && receipt.orderStatus==="strict-known-queue-relations" &&
+  need(["floor-camera1-renderer-census/1","floor-camera1-renderer-census-range/1"].includes(receipt.schema) &&
+    receipt.orderStatus==="strict-known-queue-relations" &&
     Array.isArray(receipt.unresolvedEntryIds) && receipt.unresolvedEntryIds.length===0 &&
     Array.isArray(receipt.undecidedPairs) && receipt.undecidedPairs.length===0,"unknown owner or unresolved original comparator tie");
 }

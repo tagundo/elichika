@@ -84,10 +84,10 @@
         "managed snapshot exceeded its bounded frame");
       return {frameAfter,timeAfter};
     }
-    function authoredClip(source, state) {
-      const {chart,cue}=source,{ctx,asset,time}=state;
+    function authoredTrack(state,path) {
+      const {ctx,asset}=state;
       // Walk only the exact path, closing each sibling list rather than accepting a truncated global scan.
-      const names=chart.trackPath.split("/");
+      const names=path.split("/");
       let list=fv(asset,"m_Tracks"),track;
       for(const name of names) {
         const matches=whole(listItems(list,128),128,"Timeline siblings")
@@ -96,6 +96,11 @@
         track=matches[0];
         list=fv(track,"m_Children");
       }
+      return track;
+    }
+    function authoredClip(source, state) {
+      const {chart,cue}=source,{ctx,time}=state;
+      const track=authoredTrack(state,chart.trackPath);
       need(display01FullType(track,chart.trackClass),"wrong live Timeline track type");
       const clips=whole(listItems(fv(track,"m_Clips"),64),64,"Timeline clip");
       need(clips.total===chart.trackClipCount&&clips.length===clips.total,"authored clip count differs");
@@ -108,6 +113,25 @@
         display01FullType(clipAsset,cue.clipAssetClass)&&display01FullType(prefab,Type.gameObject)&&
         nameOf(ctx,prefab)===chart.prefabName,"runtime clip differs from authored occurrence");
       return {clipAsset,prefab,start,duration};
+    }
+    function sourceShot(state, shot, sample) {
+      const motion=authoredTrack(state,shot.trackPath), offsets=authoredTrack(state,shot.offsetTrackPath);
+      need(display01FullType(motion,"UnityEngine.Timeline.AnimationTrack"),"wrong native CameraMotion track type");
+      const close=(track, expected, label)=>{
+        const clips=whole(listItems(fv(track,"m_Clips"),128),128,label);
+        need(clips.total===expected&&clips.length===expected,"original Camera1 clip inventory changed");
+        const rows=clips.map((clip,index)=>({clip,index,start:fv(clip,"m_Start"),duration:fv(clip,"m_Duration")}));
+        need(rows.every(row=>Number.isFinite(row.start)&&Number.isFinite(row.duration)&&row.duration>=0),"unreadable Camera1 clip interval");
+        return rows.filter(row=>row.start<=sample.directorTime&&sample.directorTime<row.start+row.duration);
+      };
+      const active=close(motion,shot.trackClips,"CameraMotion clips"), activeOffsets=close(offsets,shot.offsetClips,"CameraOffset clips");
+      need(active.length===1&&activeOffsets.length===0,"original Camera1 shot has an unexpected overlap");
+      const {clip,index,start,duration}=active[0], playable=liveRef(fv(clip,"m_Asset"));
+      const animation=playable&&liveRef(fv(playable,"m_Clip"));
+      need(index===shot.ordinal&&start===shot.start&&duration===shot.duration&&str(fv(clip,"m_DisplayName"))===shot.displayName&&
+        display01FullType(playable,"UnityEngine.Timeline.AnimationPlayableAsset")&&alive(animation)&&
+        nameOf(state.ctx,animation)===shot.animation,"original Camera1 shot identity changed");
+      return {eventId:shot.eventId,ordinal:index,displayName:shot.displayName,start,duration,activeOffsetCount:0};
     }
     function rendererState(state, tr, role, klass) {
       const {ctx}=state,renderer=display01Single(ctx,tr,klass,Type.particleRenderer);
@@ -166,7 +190,7 @@
         clipAssetIID:liveId(active.clipAsset),prefabIID:liveId(active.prefab),cloneIID,clonePath,cloneEnumerationComplete:true,
         matchingCloneIIDs:[cloneIID],cameraCorrectorIID:owner.cameraInstanceId,cameraEnabled:true,cameraMask,frame,time},roles};
     }
-    function postSort(source, expected, sample) {
+    function postSort(source, expected, sample, shot) {
       const state=directorAndCamera(source),{owner,frame,time}=state;
       need(Object.keys(expected).every(key=>expected[key]===owner[key]),"Camera1 or Director replaced after pre-arm");
       need(frame>=sample.nativeFrameCount&&frame-sample.nativeFrameCount<=16&&
@@ -174,9 +198,10 @@
       const primary=snapshotClip(source,state);
       if (source.floorPeer) {
         const secondary=snapshotClip({...source.floorPeer,episode:source.episode},state);
+        const proof=shot ? sourceShot(state,shot,sample) : null;
         const end=closeSnapshot(state);
         const clones=[primary,secondary].map(item=>({...item,lineage:{...item.lineage,...end}}));
-        const observation={source:publicSource(source,owner),clones};
+        const observation={source:publicSource(source,owner),clones,...(proof && {sourceShot:proof})};
         schema.observedFloorRoles(source,observation,source.episode);
         return observation;
       }
@@ -196,9 +221,10 @@
       need(Object.entries(pins).every(([key,value])=>options[key]===value)&&options.eventId===cue.eventId&&options.anchorKey===cue.anchorKey&&
         episodeFields.every(key=>typeof options[key]==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(options[key])),"source or episode pins differ");
       source.episode=Object.freeze(Object.fromEntries(episodeFields.map(key=>[key,options[key]])));
-      const {positive}=schema.windowsFor(source),selected=positive.find(row=>row.id===options.windowId);
+      const {positive,range}=schema.windowsFor(source);
+      const selected=range?.id===options.windowId ? range : positive.find(row=>row.id===options.windowId);
       need(selected,"missing exact selected positive capture window");
-      const {id,first,last,fps,nominalTick}=selected;
+      const {id,first,last,fps,nominalTick,mode,sourceShot:shot}=selected;
       const ticket={run:null,state:"arming",observation:null,failure:null};
       task=ticket;
       try {
@@ -212,13 +238,14 @@
           closeSnapshot(state);
           const provenance=publicSource(source,owner);
           const onCaptured=sample=>{
-            if(task!==ticket||ticket.state!=="armed"||sample.id!==id||sample.tick!==nominalTick||sample.fps!==fps)return;
+            if(task!==ticket||ticket.state!=="armed"||sample.id!==id||sample.fps!==fps||
+              (mode ? !(sample.directorTime>=first&&sample.directorTime<last&&Math.floor(sample.directorTime*fps)===sample.tick) : sample.tick!==nominalTick))return;
             ticket.state="managed-pending";
             // The native transport calls us only after its deferred notification.
             // Even then, enqueue the single read through the validated UnityMain dispatcher.
             H.onMain(()=>{
               need(task===ticket,"camera ownership expired before role read");
-              return postSort(source,owner,sample);
+              return postSort(source,owner,sample,shot);
             }).then(result=>{
               if(task!==ticket)return;
               ticket.observation=result;
@@ -231,7 +258,7 @@
           };
           ticket.run=install(owner,{...provenance,verifiedOwnerPath:provenance.cameraOwnerPath,pendingRoles:true,
             ...(source.floorPeer && {floor4774:true})},
-            [{id,first,last,fps,nominalTick}],onCaptured);
+            [{id,first,last,fps,...(mode ? {mode} : {nominalTick})}],onCaptured);
           ticket.state="armed";
           return {source:provenance,windowId:id,discoveryClock:{frame,time,sameSubmission:false}};
         });

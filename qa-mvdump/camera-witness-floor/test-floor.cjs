@@ -134,3 +134,70 @@ assert.throws(()=>verify(missed,true),/exact original Camera1 order is unavailab
 console.log("PASS independent local rebind, tamper rejection and missed-frame summary");
 
 if (process.argv[3]) require("node:fs").writeFileSync(process.argv[3],JSON.stringify(hostPacket(packet()))+"\n");
+
+const {range}=schema.windowsFor(scopes);
+function rangePacket(when=4782.25/60, rows=[[clones[0].roles[0].rendererInstanceId,3000,-36.7],[fifth,3000,-72.2]]) {
+  const input=structuredClone(packet({rows}));
+  const frame=input.capture.frames[0], timing=clock(when,frameCount,tag);
+  delete timing.time;
+  Object.assign(frame,timing);
+  const {id,first,last,mode,sourceShot}=range;
+  input.capture.witness={id,first,last,mode,actualDirectorTime:when,actualTick:frame.tick,
+    referenceTickRule:"floor-actual-director-time-times-reference-fps"};
+  input.observation.sourceShot=Object.fromEntries(["eventId","ordinal","displayName","start","duration","activeOffsetCount"]
+    .map(key=>[key,sourceShot[key]]));
+  for (const row of input.observation.clones) Object.assign(row.lineage,{time:when+1/60,timeAfter:when+1/60});
+  input.nearbyClock={before:clock(4773.6/60,frameCount-1,tag-1),after:clock(4796.4/60,frameCount+4,tag+4)};
+  return input;
+}
+const later=bindFloor4774(rangePacket());
+assert.equal(later.schema,"floor-camera1-renderer-census-range/1");
+assert.equal(later.tick,4782);
+assert.equal(later.witness.actualTick,4782);
+assert.equal(later.witness.actualDirectorTime,4782.25/60);
+assert.equal(Object.hasOwn(later.witness,"nominalTick"),false);
+assert.equal(later.sourceShot.ordinal,46);
+assert.equal(later.draws.length,2);
+assert.equal(later.floorTargetPresence.flo_01,"submitted");
+assert.equal(later.floorTargetPresence.flo_03,"verified-clone-absent-from-this-job");
+assert.equal(later.productAdmission,false);
+requireKnownStrict(later);
+assert.equal(bindFloor4774(rangePacket(4774/60)).tick,4774);
+assert.equal(bindFloor4774(rangePacket(4795.99/60)).tick,4795);
+assert.throws(()=>bindFloor4774(rangePacket(4796/60)),/same-submission Camera1 tick/);
+assert.throws(()=>bindFloor4774(rangePacket(4773.99/60)),/same-submission Camera1 tick/);
+const allAbsent=bindFloor4774(rangePacket(4782.25/60,[[fifth,3000,-62],[999,2900,-80]]));
+assert.equal(allAbsent.orderStatus,"verified-floor-targets-absent");
+assert.ok(Object.values(allAbsent.floorTargetPresence).every(value=>value==="verified-clone-absent-from-this-job"));
+assert.throws(()=>requireKnownStrict(allAbsent), /unresolved original comparator tie/);
+const emptyQueue=bindFloor4774(rangePacket(4782.25/60,[[999,2900,-60],[998,2900,-80]]));
+assert.deepEqual(emptyQueue.draws,[]);
+assert.equal(emptyQueue.orderStatus,"verified-floor-targets-absent");
+
+for (const [mutate,pattern] of [
+  [input=>{input.capture.witness.nominalTick=4774;},/same-submission Camera1 tick/],
+  [input=>{input.capture.witness.actualTick=4774;},/same-submission Camera1 tick/],
+  [input=>{input.capture.witness.actualDirectorTime=4774/60;},/same-submission Camera1 tick/],
+  [input=>{input.observation.sourceShot.ordinal=45;},/original Camera1 shot proof/],
+  [input=>{input.observation.sourceShot.activeOffsetCount=1;},/original Camera1 shot proof/],
+  [input=>{input.observation.clones.pop();},/two original floor clones/],
+  [input=>{input.capture.frames[0].unboundMainCameraBatch.q3000WorldBoundsLE[0]=null;},/invalid sanitized native row/],
+  [input=>{input.capture.frames[0].directorInstanceId=555;},/same-submission Camera1 tick/],
+  [input=>{input.capture.frames[0].unboundMainCameraBatch.afterSortHex.reverse();},/inverts an earlier comparator key/],
+]) {const input=rangePacket(); mutate(input); assert.throws(()=>bindFloor4774(input),pattern);}
+const actualInput=rangePacket(), actualHost=hostPacket(actualInput);
+actualHost.window=range.id;
+assert.deepEqual(verify(actualHost,true),later);
+const {safePublication}=require(early+"verify-floor-packet.cjs");
+const published=safePublication(verify(actualHost));
+assert.equal(published.witness.actualTick,4782);
+assert.equal(Object.hasOwn(published.witness,"nominalTick"),false);
+assert.equal(published.sourceShot.ordinal,46);
+assert.equal(published.nativeCamera.cpuProjectionLE,actualInput.capture.frames[0].transparentCpuProjection.projection.rawLE);
+actualHost.window=window.id;
+assert.throws(()=>verify(actualHost),/clock was outside|unverified host capture result/);
+console.log("PASS actual in-shot range times, native bits and two-role presence/absence, shot/offset/clock/bounds wrong controls, exclusive right boundary");
+if (process.argv[4]) {
+  actualHost.window=range.id;
+  require("node:fs").writeFileSync(process.argv[4],JSON.stringify(actualHost)+"\n");
+}
