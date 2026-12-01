@@ -1,9 +1,65 @@
 --- a/qa/mv_export_focus.py
 +++ b/qa/mv_export_focus.py
-@@ -175,6 +175,145 @@
+@@ -175,6 +175,201 @@
              'decided': (row.get('decidedCellVO') or {}).get('liveMasterId'),
              'blocker': blocker.get('activeInHierarchy') if blocker.get('resolved') is True else None,
              'blocker_error': blocker.get('error')}
++
++
++def floor_music_hit_reason(picked):
++    """Reduce a prospective r8 hit refusal to fixed allowlisted diagnostics."""
++    proof = picked.get('nativeMusicHit') if isinstance(picked, dict) else None
++    if not isinstance(proof, dict):
++        return 'native-proof-missing'
++    if proof.get('qualified') is True:
++        return 'native-proof-host-refused'
++
++    fixed = {
++        'Native music selection is outside LiveMusicSelect': 'native-scene-unavailable',
++        'ProductMusicScrollView metadata unavailable': 'native-scroll-owner-unavailable',
++        'Native scroll ownership enumeration exceeds32': 'native-scroll-owner-unavailable',
++        'Native music scroll ownership is absent or ambiguous': 'native-scroll-owner-unavailable',
++        'Owned native model/inputProxy/transition reference unavailable': 'native-model-or-proxy-unavailable',
++        'Input proxy is outside the owned music scroll view': 'native-model-or-proxy-unavailable',
++        'Input proxy reverse ScrollSelectView ownership differs': 'native-model-or-proxy-unavailable',
++        'Native managedCells list unavailable': 'native-managed-list-unavailable',
++        'Native managedCells runtime list layout unproved': 'native-managed-list-unavailable',
++        'Native managed-cell storage is incomplete or exceeds512': 'native-managed-list-unavailable',
++        'Intended typed row has no unique native managed-cell binding': 'native-row-unbound',
++        'Intended native cell is inactive or its VO is not playable': 'native-row-unbound',
++        'Current native raycast inspection unavailable': 'native-raycast-unavailable',
++        'Current first graphic/raycaster unavailable': 'native-raycast-unavailable',
++        'Current event camera could not be resolved': 'native-event-camera-unavailable',
++        'Current Unity drag-handler metadata unavailable': 'native-input-proxy-hit-mismatch',
++        'Current first graphic drag owner is not the owned inputProxy': 'native-input-proxy-hit-mismatch',
++        'Owned drag-handler RectTransform plane unavailable': 'native-drag-plane-unavailable',
++        'Current native input viewport is not actionable': 'native-viewport-unavailable',
++        'Derived integer native point is outside the current visible viewport': 'native-point-outside-viewport',
++        'Intended signed native bounds are empty or inverted': 'native-bounds-unavailable',
++        'Derived point changed current raycaster/event-camera/drag-plane ownership': 'native-input-proxy-hit-mismatch',
++        'Pure Unity point conversion returned false; zero/fallback is diagnostic only': 'native-point-conversion-failed',
++        'No native managed-cell bounds contain the prospective point': 'native-containing-cell-mismatch',
++        'FIRST native containing cell is inactive; no later-cell fallback': 'native-containing-cell-mismatch',
++        'FIRST native containing cell differs from intended typed music cell': 'native-containing-cell-mismatch',
++        'Derived point is on a precision-sensitive native XY boundary': 'native-xy-boundary',
++    }
++
++    def detail(value):
++        return value.removeprefix('Error: ') if isinstance(value, str) and len(value) <= 512 else ''
++
++    reason = detail(proof.get('reason'))
++    if reason == 'No current owned inputProxy event-camera/drag-plane witness':
++        rays = proof.get('seedRaycasts')
++        if isinstance(rays, list) and not rays:
++            return 'native-seed-point-outside-viewport'
++        if isinstance(rays, list) and 1 <= len(rays) <= 2 and all(isinstance(row, dict) for row in rays):
++            categories = {fixed.get(detail(row.get('reason'))) for row in rays}
++            if len(categories) == 1 and None not in categories:
++                return next(iter(categories))
++        return 'native-seed-proxy-unavailable'
++    if reason.startswith(('Unreadable native managed-cell entry at ordinal', 'Unreadable native bounds at ordinal')):
++        return 'native-managed-list-unavailable'
++    return fixed.get(reason, 'native-reason-unclassified')
 +
 +
 +def early_stock_music_point(pick, native_surface, requested):
@@ -146,7 +202,7 @@
  
  
  def emit_shot(name, png, width=400):
-@@ -1047,6 +1186,17 @@
+@@ -1047,6 +1242,17 @@
      observers = []
      agent = session = remote = build = None
  
@@ -164,7 +220,7 @@
      def native_main_proof(label):
          """Independent UnityMain proof for the cached dispatcher: debuggerd engine-loop stack plus
          /proc comm, bound to the current game lifetime (as the toolkit's rebind_after_native_settings)."""
-@@ -1081,6 +1231,9 @@
+@@ -1081,6 +1287,9 @@
              log('OBSERVER', {'attach': 'main identity mismatch', 'label': label, 'expected': expected,
                               'observed': observed.get('mainIdentityProof'), 'dispatcher': observed.get('dispatcher')})
              raise RuntimeError('Cached dispatcher bound a different main identity: ' + json.dumps(observed.get('mainIdentityProof'))[:300])
@@ -174,7 +230,7 @@
          agent, session = new_agent, new_session
          log('STEP', {'observer': 'bound', 'label': label, 'tid': expected['tid'], 'unity_build_id': build_now,
                       'scene': (observed.get('screen') or {}).get('scene'),
-@@ -1135,7 +1288,41 @@
+@@ -1135,7 +1344,41 @@
      remote = frida.get_device_manager().add_remote_device('127.0.0.1:27042')
      attach_observer('home', home_proof, home_build)
  
@@ -217,7 +273,7 @@
          picked = rpc(lambda: agent.exports_sync.pick(query), timeout=10)
          target = picked['target']
          hit = target.get('hit') or {}
-@@ -1143,6 +1330,9 @@
+@@ -1143,6 +1386,9 @@
              log('WARN', {'not_hittable': label})
              return False
          x, y = semantics.center(target)
@@ -227,7 +283,7 @@
          tap(x, y, reason, label or target.get('path'))
          return True
  
-@@ -1364,6 +1554,9 @@
+@@ -1364,6 +1610,9 @@
                      return observer_lost('OBSERVER_FAILED', '20 consecutive snapshot failures on a READY dispatcher', status)
                  time.sleep(5)
                  continue
@@ -237,7 +293,7 @@
              if rebinds >= MAX_REBINDS:
                  return observer_lost('OBSERVER_POISONED', f'Observer still unusable after {rebinds} fresh rebinds', status)
              rebinds += 1
-@@ -1435,13 +1628,29 @@
+@@ -1435,13 +1684,29 @@
              row = next((r for r in rows if r.get('liveMasterId') == TARGET), None)
              target = (row or {}).get('target') or {}
              since_tap = time.monotonic() - song_tapped
@@ -269,7 +325,7 @@
                  # The agent exposed no active music controller: the r8 order, recorded as unverified.
                  if not state.get('unverified_music_logged'):
                      log('WARN', {'music_selection': 'no active LiveMusicSelectController observed; opening the MV unverified',
-@@ -1461,7 +1670,7 @@
+@@ -1461,7 +1726,7 @@
                      state['wait_capped'] = state.get('selection_changed')
                      log('SONG', dict(selection, i=index, step='wait-capped', waited=round(settled_for, 1),
                                       reason='selection unchanged for 30 s; trying the generic confirm'))
@@ -278,7 +334,7 @@
                      # Still stuck 15 s later and no dialog was confirmed: move the list one row so the
                      # carousel selects again (run 8: blocker stuck after a desynced selection).
                      state['recover_drags'] = state.get('recover_drags', 0) + 1
-@@ -1472,7 +1681,48 @@
+@@ -1472,7 +1737,65 @@
                          continue
                      except Exception as error:
                          log('WARN', {'song_center': 'recover', 'error': type(error).__name__, 'message': str(error)[:200]})
@@ -288,12 +344,29 @@
 +                if attempts >= 3:
 +                    return finish_early('floor-music-selection-unconfirmed')
 +                state['early_music_attempts'] = attempts + 1
++                pick_proofs = []
++                def observe_music_pick(query):
++                    picked = rpc(lambda: agent.exports_sync.pickmv(query), timeout=10)
++                    pick_proofs.append(picked)
++                    return picked
++
 +                try:
 +                    point, status = early_stock_music_point(
-+                        lambda query: rpc(lambda: agent.exports_sync.pickmv(query), timeout=10),
-+                        lambda current: semantics.unity_surface_bounds(dump_ui()[0], current), TARGET)
++                        observe_music_pick, lambda current: semantics.unity_surface_bounds(dump_ui()[0], current), TARGET)
 +                except Exception:
 +                    point, status = None, 'typed-music-probe-failed'
++                reason = None
++                if status == 'typed-music-hit-unavailable':
++                    reason = floor_music_hit_reason(pick_proofs[0] if pick_proofs else None)
++                elif status == 'typed-music-hit-unstable':
++                    fresh = pick_proofs[-1] if pick_proofs else None
++                    proof = fresh.get('nativeMusicHit') if isinstance(fresh, dict) else None
++                    reason = ('native-cross-pick-unstable' if isinstance(proof, dict) and proof.get('qualified') is True
++                              else floor_music_hit_reason(fresh))
++                elif status == 'typed-music-probe-failed':
++                    reason = 'native-music-probe-error'
++                if reason is not None:
++                    result['mv_selection'].setdefault('musicHitReasons', []).append(reason)
 +                result['mv_selection']['musicInputStatus'] = status
 +                save()
 +                if point is not None and time.monotonic() < deadline:
@@ -328,7 +401,7 @@
                  state['center_drags'] = state.get('center_drags', 0) + 1
                  try:
                      center_row(tree, rows, target, f'select-target-song-{state["center_drags"]}')
-@@ -1481,7 +1731,8 @@
+@@ -1481,7 +1804,8 @@
                      continue
                  except Exception as error:
                      log('WARN', {'song_center': type(error).__name__, 'message': str(error)[:200]})
@@ -338,7 +411,7 @@
                  # Four centring drags did not select it: the tap route as before.
                  if song_taps >= 8:
                      result['blocked_reason'] = f'Song {TARGET} was not the selected song after {song_taps} taps'
-@@ -1521,7 +1772,7 @@
+@@ -1521,7 +1845,7 @@
                  result['blocked_reason'] = reason
                  log('WARN', {'music_selection': reason, 'seen': len(search['seen']), 'tried': search['tried']})
                  break
@@ -347,7 +420,7 @@
                  # Search while the song is off screen; a visible but covered row leaves the dialog on
                  # top to the generic confirm below.
                  if search['stale'] >= SEARCH_STALE_STEPS or search['steps'] >= SEARCH_MAX_STEPS:
-@@ -1555,6 +1806,10 @@
+@@ -1555,6 +1879,10 @@
                      # forward: finger moves up/left (rows below come in); backward: the reverse.
                      first, last = (a, z) if way == 'forward' else (z, a)
                      start, end = ((mid_cross, first), (mid_cross, last)) if vertical else ((first, mid_cross), (last, mid_cross))
@@ -358,7 +431,7 @@
                      method = list_drag(start, end)
                      search['steps'] += 1
                      search['pending'] = True
-@@ -1589,7 +1844,41 @@
+@@ -1589,7 +1917,41 @@
                  log('WARN', {'stage': f'MV_EXPORT_STAGE {WANTED_STAGE!r} is not among the visible stage texts (recorded only)',
                               'stage_texts': deck['stage_texts']})
                  state['stage_warned'] = True
@@ -401,7 +474,7 @@
                  mv_clock['play_tap'] = time.monotonic()
                  result['mv_selection']['deck'] = dict(deck, verified=deck_live == TARGET, t=round(time.monotonic() - started))
                  write_json('mv-deck-select-play.json', tree)
-@@ -1606,10 +1895,17 @@
+@@ -1606,10 +1968,17 @@
          save()
          time.sleep(4)
      if not playing:

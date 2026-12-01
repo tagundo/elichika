@@ -8,7 +8,7 @@
   "managedBundleSHA256": "f697f372c90050a0c9947f426ce90f2537b9916dd46ef4ed0c0076fd62de55e2",
   "deployedBundleSHA256": "d54cfc4bbbc09b87b69d2a2bf3d77168570fc2041f6dc7ee29f7d14e8e6af660",
   "installedHosts": {
-    "mv_export_focus.py": "aaaf894d92879292ed254c00e36bd73ebbd326e6d44761d5a66e8e6ae9ead152",
+    "mv_export_focus.py": "ab93d103f6baeca51e9c92614b214d51dd8d63f5dbf36a5c9f9d0f5966d043c8",
     "native_ocr_control.py": "8e29659d26a49b7390d81e43ef6905f076d0b8133d7d27dfe33eb5170cecb2c0"
   },
   "modules": {
@@ -63,7 +63,7 @@
     "capture-camera-witness.js": "e0b428fad5181510bdafacb9c0efdb884a61a1693c95a929eec99cae7bad4c7f",
     "clone-ownership.js": "8fb4545de8f3978e26a3101b5131802a62ced68e4bdb50567c6ee7654f7e753c",
     "early-deck.js": "dead3600988666f833d2018b237f3bce59a1fada323a6b54719e709919daa015",
-    "focus-early.patch": "8f2fd0ca773dcf1e20acc4255b16375c4c3493625283728a41305af3b8090884",
+    "focus-early.patch": "5d441e9ccfe386c3135bdc866eb657913376e690e95d71eb963e2597eb71873a",
     "managed-owner.js": "6f27c52b892d627593f8666f613d35b9b17e57199acbb61f345d04a38c2bffd6",
     "owner-rpc.js": "448bf7c90544bb09819a2ea5c4a8a45b8510074d242c3d4b9e86f4c9371befce",
     "renderer-slot-pins.json": "777f974ef764ed65bed08c7681bb0b21dc67e338d743c52638bbf079ba695080",

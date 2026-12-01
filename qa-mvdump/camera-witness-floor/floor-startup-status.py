@@ -47,6 +47,30 @@ MUSIC_INPUT = {
     'typed-music-hit-unstable', 'typed-music-target-unavailable', 'typed-music-hit-confirmed',
     'typed-music-probe-failed',
 }
+MUSIC_HIT_REASONS = {
+    'native-bounds-unavailable',
+    'native-containing-cell-mismatch',
+    'native-cross-pick-unstable',
+    'native-drag-plane-unavailable',
+    'native-event-camera-unavailable',
+    'native-input-proxy-hit-mismatch',
+    'native-managed-list-unavailable',
+    'native-model-or-proxy-unavailable',
+    'native-music-probe-error',
+    'native-point-conversion-failed',
+    'native-point-outside-viewport',
+    'native-proof-host-refused',
+    'native-proof-missing',
+    'native-raycast-unavailable',
+    'native-reason-unclassified',
+    'native-row-unbound',
+    'native-scene-unavailable',
+    'native-scroll-owner-unavailable',
+    'native-seed-point-outside-viewport',
+    'native-seed-proxy-unavailable',
+    'native-viewport-unavailable',
+    'native-xy-boundary',
+}
 MUSIC_ROW = {'missing', 'ambiguous', 'unplayable', 'hidden', 'eligible'}
 MUSIC_CENTER = {
     'floor-center-owner-unverified', 'floor-center-surface-unverified', 'floor-center-view-unverified',
@@ -89,6 +113,10 @@ def add_navigation_status(summary, report):
                     public[key] = state[key]
         if isinstance(status, str) and status in MUSIC_INPUT:
             public['musicInputStatus'] = status
+        reasons = selection.get('musicHitReasons')
+        if isinstance(reasons, list) and 1 <= len(reasons) <= 3 and all(
+                isinstance(reason, str) and reason in MUSIC_HIT_REASONS for reason in reasons):
+            public['musicHitReasons'] = reasons
         center = selection.get('musicCenterStatus')
         if isinstance(center, str) and center in MUSIC_CENTER:
             public['musicCenterStatus'] = center
