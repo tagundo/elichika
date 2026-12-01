@@ -100,7 +100,7 @@
     if (!table.has(pointer)) table.set(pointer, table.size + 1);
     return table.get(pointer);
   }
-  function after(io, ongoing, selection) {
+  function after(io, ongoing, selection, diagnoseMissingRoles = false) {
     need(Array.isArray(selection) && selection.length > 0 && selection.length <= 32, "missing target selectors");
     const specs = selection.map(selector);
     // The source Material array counts authored slots. The native job may
@@ -170,13 +170,24 @@
       used.add(key);
       afterSortHex.push(original.get(key));
     }
-    need(observed.every((count, i) => specs[i].expectedCount === undefined ? count > 0 :
-      count === specs[i].expectedCount), "target pass count differs or a required renderer did not submit");
-    need(targets.length >= 2 && targets.length <= 32, "captured target total exceeds replay bounds");
-    need(targets.every(index => entryFrequency.get(index) === 1), "target DrawEntry occurs more than once in native items");
+    const complete = observed.every((count, i) => specs[i].expectedCount === undefined ? count > 0 :
+      count === specs[i].expectedCount);
+    const uniqueTargets = targets.every(index => entryFrequency.get(index) === 1);
+    const reportAbsence = !complete && diagnoseMissingRoles && specs.length === 2 &&
+      specs[0].rendererInstanceId !== specs[1].rendererInstanceId &&
+      specs.every(spec => spec.expectedCount === undefined && spec.queue === 2900) &&
+      targets.length <= 32 && uniqueTargets && [io.closeShaderIdentities, io.closeDrawEntryVector,
+        io.closeRenderNodeVector].every(close => typeof close === "function");
+    if (!reportAbsence) {
+      need(complete, "target pass count differs or a required renderer did not submit");
+      need(targets.length >= 2 && targets.length <= 32, "captured target total exceeds replay bounds");
+      need(uniqueTargets, "target DrawEntry occurs more than once in native items");
+    }
     io.closeShaderIdentities?.(finished, storage);
     io.closeDrawEntryVector?.(finished, storage);
     io.closeRenderNodeVector?.(finished, storage);
+    // Negative diagnostic only. A missing required role never completes the capture.
+    if (reportAbsence) throw Error(`missing-target.roles-${observed[0]}-${observed[1]}`);
     return {beforeSortHex, afterSortHex, drawEntriesHex: Object.fromEntries(Array.from(entries, ([i, value]) => [i, value.bytes])),
       renderNodesHex: Object.fromEntries(Array.from(nodes, ([i, value]) => [i, value.bytes])), shaderInstanceId,
       comparatorContextByte8: header.contextByte, targetDrawEntryIndices: targets,

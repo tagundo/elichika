@@ -21,7 +21,7 @@ function capture(io,image,owner,provenance,requests) {
       "invalid original witness window");
     need(Array.isArray(targets) && targets.length >= 2 && targets.length <= 32,"witness needs all contested roles");
     return {id,first,last,fps,nominalTick,targets:targets.map(row=>({...row})),tries:0,failures:[],
-      beforeClock:null,afterClock:null};
+      beforeClock:null,afterClock:null,roleAbsence:[]};
   }).sort((a,b)=>a.first-b.first);
   need(wanted.every((entry,i)=>i===0 || wanted[i-1].last<=entry.first),"witness windows overlap");
   const supplemental=new Set(provenance.supplementalWindowIds ?? []);
@@ -47,11 +47,27 @@ function capture(io,image,owner,provenance,requests) {
     }
   }
   function closeSlot(state) { active.delete(state.sample.renderTag); state.row.active=null; }
-  function consider(state) {
+  function consider(state, closing = false) {
     const report=state.session.status();
     const [phase]=report.phases;
-    const rejected=report.sort.rejected[state.sample.renderTag] || phase.failure;
-    if (rejected) { retain(state.row,rejected); closeSlot(state); return; }
+    const sortRejection=report.sort.rejected[state.sample.renderTag];
+    const rejected=sortRejection || phase.failure;
+    if (rejected) {
+      const counted=typeof sortRejection==="string" && /^missing-target\.roles-(?:0-(?:[0-9]|[12][0-9]|3[0-2])|(?:[1-9]|[12][0-9]|3[0-2])-0)$/.test(sortRejection);
+      const sameFrame=counted && provenance.diagnoseMissingRoles===true && !phase.failure && phase.prepared &&
+        phase.submitted && phase.nativeFrameCount===state.sample.nativeFrameCount &&
+        phase.directorTimeLE===state.sample.directorTimeLE;
+      if (sameFrame && !phase.projected && !closing) {
+        state.waitingRoleProjection=true;
+        return;
+      }
+      const joined=sameFrame && phase.projected;
+      if (joined) state.row.roleAbsence.push({code:sortRejection,directorTimeLE:phase.directorTimeLE,
+        nativeFrameCount:phase.nativeFrameCount});
+      retain(state.row,counted && !joined ? "target pass count differs or a required renderer did not submit" : rejected);
+      closeSlot(state);
+      return;
+    }
     if (!phase.projected || !report.sort.matched.includes(state.sample.renderTag)) return;
     try {
       const {row,sample}=state;
@@ -84,7 +100,7 @@ function capture(io,image,owner,provenance,requests) {
     }
     for (const state of active.values()) {
       if (state.sample.nativeFrameCount < sample.nativeFrameCount) {
-        consider(state);
+        consider(state,true);
         if (active.has(state.sample.renderTag)) {
           retain(state.row,"the next Camera1 preparation arrived before a complete observed draw");
           closeSlot(state);
@@ -116,10 +132,12 @@ function capture(io,image,owner,provenance,requests) {
     return {closed,emptyFrames,lastFailure,preparationFailures:Object.fromEntries(preparationFailures),windows:wanted.map(row=>({id:row.id,tries:row.tries,
       captured:!!row.receipt,active:!!row.active,failures:[...row.failures],
       ...(supplemental.has(row.id) && {attemptClocks:(row.attemptClocks??[]).map(clockFields)}),
+      ...(row.roleAbsence.length && {roleAbsence:row.roleAbsence.map(observation=>({...observation}))}),
       nearestPreparation:{before:clockFields(row.beforeClock),after:clockFields(row.afterClock)}}))};
   }
   function finish() {
     closed=true;
+    for (const state of active.values()) if (state.waitingRoleProjection) consider(state,true);
     active.clear();
     for (const row of wanted) row.active=null;
     return {status:status(),captures:wanted.flatMap(row=>row.receipt?[row.receipt]:[])};

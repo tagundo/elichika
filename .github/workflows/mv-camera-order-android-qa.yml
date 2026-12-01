@@ -102,9 +102,9 @@ jobs:
           test "$(git -C toolkit rev-parse HEAD)" = "$TOOLKIT_REF"
           optional=()
           case "$MV_CAMERA_ROLE_PRESENCE" in
-            0) observer_sha=2d58927f7b0de912cf2ff28b71da841f32a379afc8d11ddfa67ac6ce5b650a90 ;;
+            0) observer_sha=fc98e4a05f4b1370a9bba452f21346a9b34961428eadc81bd9b4b2486d10cdc2 ;;
             1)
-              observer_sha=867f16e85c9a7d7a0476d87488f4a2c709a6a97fac2a287397f26a961b8b4e23
+              observer_sha=43eaa8886de6ff2b15a267963a83c92b8befe233d0d1bc1c2a61555c96ae6498
               optional=(--role-presence self/qa-mvdump/camera-witness/display01-role-presence-plan.json)
               ;;
             *) exit 1 ;;

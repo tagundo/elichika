@@ -102,7 +102,7 @@
       try {
         need(before && pendingJob.thread === thread, "missing input or changed sort worker");
         need(iid(io,camera) === instanceId, "Camera pointer reused before sort completed");
-        batches.set(tag,raw.after(io,before,selectors));
+        batches.set(tag,raw.after(io,before,selectors,options.diagnoseMissingRoles===true));
       } catch (error) { reject(tag,error); }
     }
     function status() {

@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 
+from camera_witness_role_presence import ROLE_ABSENCE_CODES, validate_role_absence
+
 FIXTURE = "camera1-fixture.json"
 CAPTURE = "camera1-order-1202203.json"
 SOURCE_KEYS = {"platform", "chartId", "unitySha256", "timelineSHA256", "stageModelSHA256", "stageEffectSHA256"}
@@ -60,6 +62,17 @@ def validate_capture(packet, fixture, source_plan):
         windows = report["status"]["windows"]
         assert report["status"]["closed"] is True and len(windows) == 1
         assert windows[0]["id"] == f"display01-{ordinal}"
+        failure = windows[0]
+        role_codes = [code for code in failure.get("failures", ())
+                      if isinstance(code, str) and code.startswith("missing-target.roles-")]
+        if "roleAbsence" in failure or role_codes:
+            assert all(code in ROLE_ABSENCE_CODES for code in role_codes)
+            cue = cues[ordinal]
+            center = cue["primaryCapture"]["timeSeconds"]
+            bounds = {"first": max(cue["startSeconds"], center - .095),
+                      "last": min(cue["startSeconds"] + cue["durationSeconds"], center + .095)}
+            assert type(failure["tries"]) is int and 0 <= failure["tries"] <= 3
+            validate_role_absence(failure.get("roleAbsence", []), bounds, failure["tries"], failure["failures"])
         frames = report["captures"]
         assert isinstance(frames, list) and len(frames) == int(windows[0]["captured"] is True)
         if frames:

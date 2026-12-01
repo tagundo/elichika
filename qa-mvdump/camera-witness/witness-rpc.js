@@ -15,12 +15,13 @@
     const selected = new Set([branch,`${branch}/circle_${member}`]);
     return globalThis.QA_MVDUMP_DISPLAY01_DISCOVERY.withOwner(options,(owner,snapshot)=>{
       display01Need(!cameraWitness,"camera witness already armed");
-      const rows = snapshot.observedRoles.filter(row=>selected.has(row.key));
-      display01Need(rows.length===selected.size,"missing contested renderer roles in the live clone");
-      const targets = rows.map(row=>({rendererInstanceId:row.rendererInstanceId,queue:2900,allMatchingDraws:true}));
+      const rows = [...selected].map(key=>snapshot.observedRoles.filter(row=>row.key===key));
+      display01Need(rows.every(matches=>matches.length===1),"missing contested renderer roles in the live clone");
+      // Diagnostic count order is always carrier, then its direct circle.
+      const targets = rows.map(([row])=>({rendererInstanceId:row.rendererInstanceId,queue:2900,allMatchingDraws:true}));
       const first = Math.max(cue.startSeconds,witness.timeSeconds-0.095);
       const last = Math.min(cue.startSeconds+cue.durationSeconds,witness.timeSeconds+0.095);
-      const provenance = {...snapshot.source,verifiedOwnerPath:snapshot.source.cameraOwnerPath};
+      const provenance = {...snapshot.source,verifiedOwnerPath:snapshot.source.cameraOwnerPath,diagnoseMissingRoles:true};
       const primary={
         id:`display01-${cue.clipOrdinal}`,first,last,fps:witness.fps,nominalTick:witness.tick,targets,
       };

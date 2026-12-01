@@ -65,7 +65,10 @@ FIXED_FAILURES = {
     "sort-item vector allocation crosses its address tag": "sort-item-vector",
     "missing authenticated sort-item vector at the native sort boundary": "sort-item-vector",
 }
-ALLOWED_FAILURES = {"other", *FAILURE_CODES.values(), *FIXED_FAILURES.values()}
+# Carrier and circle in the exact selector order. At least one has zero items.
+ROLE_ABSENCE_CODES = {f"missing-target.roles-{a}-{b}" for count in range(33)
+                      for a, b in ((0, count), (count, 0))}
+ALLOWED_FAILURES = {"other", *FAILURE_CODES.values(), *FIXED_FAILURES.values(), *ROLE_ABSENCE_CODES}
 ALLOWED_FAILURES.update(f"{stage}.{failure}" for stage in set(FAILURE_CODES.values()) for failure in READ_FAILURES.values())
 
 
@@ -177,6 +180,8 @@ def separate_report(packet, schedule):
 def failure_code(reason):
     if not isinstance(reason, str) or len(reason) > 190:
         return "other"
+    if reason in ROLE_ABSENCE_CODES:
+        return reason
     if reason in FIXED_FAILURES:
         return FIXED_FAILURES[reason]
     label = fullmatch(r"unreadable(?: or short)? native span: ([a-z-]+)(?: \(([a-z, -]+)\))?", reason)
@@ -189,8 +194,27 @@ def failure_code(reason):
     return f"{stage}.{failure}" if failure else stage
 
 
+def validate_role_absence(rows, window, tries, codes, attempts=None):
+    expected = [code for code in codes if isinstance(code, str) and code in ROLE_ABSENCE_CODES]
+    require(isinstance(rows, list) and len(rows) == len(expected) <= min(tries, 3),
+            "Invalid required-role absence inventory")
+    last_frame = -1
+    for row, code in zip(rows, expected, strict=True):
+        require(isinstance(row, dict) and set(row) == {"code", "directorTimeLE", "nativeFrameCount"} and
+                row["code"] == code and type(row["nativeFrameCount"]) is int and
+                last_frame < row["nativeFrameCount"] <= 0x7fffffff and isinstance(row["directorTimeLE"], str) and
+                fullmatch(r"[0-9a-f]{16}", row["directorTimeLE"]), "Invalid required-role absence stamp")
+        (time,) = unpack("<d", bytes.fromhex(row["directorTimeLE"]))
+        require(isfinite(time) and window["first"] <= time < window["last"],
+                "Required-role absence is outside the prepared window")
+        if attempts is not None:
+            stamp = {key: row[key] for key in ("directorTimeLE", "nativeFrameCount")}
+            require(stamp in attempts, "Required-role absence does not join an attempted original frame")
+        last_frame = row["nativeFrameCount"]
+
+
 def validate_outcome_window(row, window):
-    require(set(row) == {"id", "tries", "captured", "attemptClocks", "nearestPreparation", "failureCodes"}
+    require(set(row) - {"roleAbsence"} == {"id", "tries", "captured", "attemptClocks", "nearestPreparation", "failureCodes"}
             and row["id"] == window["id"] and type(row["tries"]) is int and 0 <= row["tries"] <= 3
             and type(row["captured"]) is bool and (not row["captured"] or row["tries"] > 0),
             "Invalid optional witness outcome")
@@ -200,6 +224,7 @@ def validate_outcome_window(row, window):
             isinstance(codes, list) and len(codes) <= min(4, row["tries"]) and
             all(isinstance(code, str) and code in ALLOWED_FAILURES for code in codes),
             "Invalid optional outcome inventory")
+    validate_role_absence(row.get("roleAbsence", []), window, row["tries"], codes, attempts)
     for position, stamp in [*(("attempt", stamp) for stamp in attempts), *brackets.items()]:
         if stamp is None and position != "attempt":
             continue
@@ -219,6 +244,8 @@ def window_outcomes(state, schedule):
     for row, expected in zip(state["windows"][::2], schedule["windows"][::2], strict=True):
         outcome = {key: row[key] for key in ("id", "tries", "captured", "attemptClocks", "nearestPreparation")}
         outcome["failureCodes"] = [failure_code(reason) for reason in row["failures"]]
+        if "roleAbsence" in row:
+            outcome["roleAbsence"] = row["roleAbsence"]
         validate_outcome_window(outcome, expected)
         windows.append(outcome)
     return {"clipOrdinal": schedule["clipOrdinal"], "windows": windows}

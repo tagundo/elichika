@@ -12,7 +12,7 @@ from unittest.mock import patch
 from camera_witness_host import UNITY_SHA, build_dumper
 from camera_witness_role_presence import (
     CAPTURE_FILE, CAPTURE_SCHEMA, OUTCOME_FILE, OUTCOME_SCHEMA, PLAN_FILE,
-    check_companion, check_outcomes, failure_code, load_plan, window_outcomes,
+    check_companion, check_outcomes, failure_code, load_plan, validate_outcome_window, window_outcomes,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -214,6 +214,44 @@ class RolePresenceTests(unittest.TestCase):
             ('unreadable or short native span: draw-entry not safe to print', 'other'),
         ):
             self.assertEqual(failure_code(reason), expected)
+
+    def test_role_absence_publishes_only_exact_bounded_negative_membership(self):
+        schedule = SCHEDULES[1]
+        before, exact, _ = schedule['windows']
+        code = 'missing-target.roles-0-2'
+
+        def clock(window, frame):
+            return {'directorTimeLE':pack('<d', (window['first'] + window['last']) / 2).hex(),
+                    'nativeFrameCount':frame}
+
+        packet = make_report(schedule, {'loadEpoch':'test','sessionId':'test','rolePresence':True}, False)
+        packet['captures'] = []
+        optional, primary, _ = packet['status']['windows']
+        optional.update(captured=False, tries=1, attemptClocks=[clock(before, 100)], failures=[code],
+                        roleAbsence=[{'code':code, **clock(before, 100)}])
+        primary.update(tries=1, failures=[code], roleAbsence=[{'code':code, **clock(exact, 101)}])
+        outcome = window_outcomes(packet['status'], schedule)['windows'][0]
+        self.assertEqual(outcome['roleAbsence'], optional['roleAbsence'])
+        validate_outcome_window(outcome, before)
+        for key, value in [('code', 'missing-target.roles-1-1'), ('directorTimeLE', clock(exact, 101)['directorTimeLE']),
+                           ('nativeFrameCount', 101), ('opaque', 'unclassified')]:
+            invalid = deepcopy(outcome)
+            invalid['roleAbsence'][0][key] = value
+            with self.assertRaises(ValueError):
+                validate_outcome_window(invalid, before)
+        for reason in ('missing-target.roles-0-33', 'missing-target.roles-01-0', 'missing-target.roles-1-1'):
+            self.assertEqual(failure_code(reason), 'other')
+        for reason in ('missing-target.roles-0-0', 'missing-target.roles-32-0', code):
+            self.assertEqual(failure_code(reason), reason)
+        packet['status']['windows'] = [primary]
+        strict = {'schema':'android-display01-camera1-run/1','source':PINS,'errors':[],
+                  'captures':[{'ordinal':1,'report':packet}]}
+        fixture = {'unitySHA256':UNITY_SHA}
+        self.assertEqual(ORIGINAL['validate_capture'](strict, fixture, SOURCE), [])
+        for change in ([], [{'code':code, **clock(before, 100)}]):
+            primary['roleAbsence'] = change
+            with self.assertRaises(ValueError):
+                ORIGINAL['validate_capture'](strict, fixture, SOURCE)
 
     def test_unseen_optional_result_keeps_fixed_failure_codes_only(self):
         schedule = SCHEDULES[1]

@@ -619,6 +619,55 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
     equal(observed.captures[0].frames,[sample],"windowed mux keeps exact arrays and clock/matrices");
     assert(observed.captures[0].witness.actualDirectorTime===5182/60,"actual floating director seconds preserved");
   }
+  function missingRoles(f, diagnose=true) {
+    f.options.diagnoseMissingRoles=diagnose;
+    f.options.targets=f.options.targets.map(({rendererInstanceId,queue})=>({rendererInstanceId,queue,allMatchingDraws:true}));
+    return observe(f);
+  }
+  for (const projectionFirst of [true,false]) {
+    for (const [queues,code] of [[[3000,2900],"missing-target.roles-0-1"],
+        [[2900,3000],"missing-target.roles-1-0"],[[3000,3000],"missing-target.roles-0-0"]]) {
+      const trial=fixture(), live=missingRoles(trial);
+      queues.forEach((queue,index)=>trial.E.setUint16(index*0x38+0x10,queue,true));
+      run(trial,{...live,transparentProjection:live.projection},projectionFirst);
+      const result=live.finish(), [row]=result.status.windows;
+      assert(result.captures.length===0 && row.tries===1,"bounded absence never admits a witness");
+      equal(row.roleAbsence,[{code,directorTimeLE:expectedTime,nativeFrameCount:frame}],"zero roles retain exact stamped counts");
+      equal(row.failures,[code],"fixed public missing-role diagnostic");
+    }
+  }
+  for (const [diagnose,project,typed] of [[false,true,false],[true,false,false],[true,true,true]]) {
+    const trial=fixture(), live=missingRoles(trial,diagnose);
+    trial.E.setUint16(0x10,3000,true);
+    run(trial,{...live,transparentProjection:project?live.projection:()=>{}},true);
+    const result=live.finish(), [row]=result.status.windows;
+    assert(result.captures.length===0 && !!row.roleAbsence===typed,"diagnostic requires Display01 opt-in and joined projection");
+    if (!typed) equal(row.failures,["target pass count differs or a required renderer did not submit"],"prior generic refusal survives");
+  }
+  const available=fixture(), availableLive=missingRoles(available);
+  run(available,{...availableLive,transparentProjection:availableLive.projection},true);
+  const retained=availableLive.finish();
+  assert(retained.captures.length===1 && !retained.status.windows[0].roleAbsence,"both-role capture stays unchanged");
+  equal(retained.captures[0].frames[0].transparentMainCameraBatch.targetOccurrences,
+    [{rendererInstanceId:391,queue:2900,count:1},{rendererInstanceId:392,queue:2900,count:1}],"equal positive counts");
+  const mutated=fixture(), mutatedLive=missingRoles(mutated);
+  mutated.E.setUint16(0x10,3000,true);
+  tagShader(mutated);
+  const savedCopy=mutated.io.copy;
+  let changedShader=false;
+  mutated.io.copy=(address,width)=>{
+    const bytes=savedCopy(address,width);
+    if (!changedShader && address===shader+8n && width===4) {
+      changedShader=true;
+      mutated.S.setInt32(8,913,true);
+    }
+    return bytes;
+  };
+  run(mutated,{...mutatedLive,transparentProjection:mutatedLive.projection},true);
+  const failed=mutatedLive.finish();
+  assert(changedShader && failed.captures.length===0 && !failed.status.windows[0].roleAbsence,
+    "failed native closing check cannot publish an absence");
+  equal(failed.status.windows[0].failures,["draw-shader identity changed within the native sort batch"],"closing failure remains exact");
   const outside=fixture(), outsideLive=observe(outside,window(outside,1));
   run(outside,{...outsideLive,transparentProjection:outsideLive.projection});
   assert(!outsideLive.finish().captures.length&&outsideLive.status().windows[0].tries===0,"outside samples must not arm");
@@ -653,7 +702,7 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
   try { windowed.capture(f.io,f.image,f.owner,f.options,[window(f),{...window(f),id:"overlap"}]); }
   catch(error) { overlap=/overlap/.test(error.message); }
   assert(overlap,"reject ambiguous overlapping witness schedule");
-  return {summary:{passed:true,synthetic:true,refused,windowedWitnessChecks:7,maxRead:Math.max(...f.reads),beforeAndAfterProjection:true,
+  return {summary:{passed:true,synthetic:true,refused,windowedWitnessChecks:18,maxRead:Math.max(...f.reads),beforeAndAfterProjection:true,
     directDirectorTimeLE:sample.directorTimeLE,logicalFrame:frame,renderEpoch:tag},capture:complete};
 };
 
