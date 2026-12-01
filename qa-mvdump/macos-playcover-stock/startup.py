@@ -16,6 +16,7 @@ import sys
 
 from stock_camera1_image import public_source
 from stock_game_attach import public_report
+from stock_title_probe import original_title_metadata
 from stock_crash_frames import public_frame_receipts
 from stock_uikit_exit import (BUNDLE, EARLY_EXIT, EXACT_LOG, REGION, RELAUNCH_REGION, VERIFIED_LAUNCH,
                               categories, library_ax_diagnostic, library_foreground_diagnostic,
@@ -149,9 +150,26 @@ CAMERA1_HASH_EXTRACT = """                    camera1_source = (a.original_contr
                                 source_sha.update(block)
                         else:
                             shutil.copyfileobj(source, dest, CHUNK)
-                    report['macho_files'][relative] = compare_macho(target, installed, a.allow_dylib)
+                    camera1_converted = (a.original_control and original_info['CFBundleExecutable'] == relative == 'global'
+                                         and proof.name in {'install-verification', 'post-gui-install-verification'})
+                    report['macho_files'][relative] = compare_macho(target, installed, a.allow_dylib,
+                                                                   camera1_converted=camera1_converted)
                     if camera1_source:
                         report['macho_files'][relative]['camera1_original_sha256'] = source_sha.hexdigest()
+"""
+
+CAMERA1_COMPARE = "def compare_macho(candidate, installed, allow_dylibs=()):\n"
+CAMERA1_COMPARE_WITH_HEADER = """def compare_macho(candidate, installed, allow_dylibs=(), *, camera1_converted=False):
+    if camera1_converted:
+        from stock_camera1_image import converted_installed_digest, descriptor_stamp
+        converted_identity = descriptor_stamp(installed.stat())
+"""
+CAMERA1_INSTALLED_SHA = "'installed_sha256': file_sha(installed)}"
+CAMERA1_VERIFIED_MAIN = "    return {'original_code_data_preserved': True,"
+CAMERA1_CONVERTED_DIGEST = """    if camera1_converted:
+        installed_sha, converted_header = converted_installed_digest(installed, after['command_end'], converted_identity)
+    else:
+        installed_sha, converted_header = file_sha(installed), {}
 """
 
 FINAL_OBSERVATION = """            result['status'] = 'ACTUAL_IMPORT_AND_LAUNCH_OBSERVED_GAMEPLAY_UNPROVEN'
@@ -169,7 +187,7 @@ ATTACH_BEFORE_EXIT = """            from stock_uikit_exit import reuse_verified
                 from stock_game_attach import attach_before_exit
                 source_image = folder / 'post-gui-install-verification' / 'candidate-macho' / 'global'
                 result['game_attach'] = attach_before_exit(pid, app, source_image, build / 'HostEvidence',
-                                                           result.get('camera1_source'))
+                                                           result.get('camera1_source'), folder, candidate['sha256'])
 """
 
 
@@ -364,8 +382,12 @@ def copy_recipe(source, destination):
 
     verifier_path = destination / "verify_playcover_install.py"
     verifier = verifier_path.read_text()
-    need(verifier.count(CAMERA1_EXTRACT_MARKER) == 1)
-    verifier_path.write_text(verifier.replace(CAMERA1_EXTRACT_MARKER, CAMERA1_HASH_EXTRACT))
+    need(all(verifier.count(anchor) == 1 for anchor in
+             (CAMERA1_EXTRACT_MARKER, CAMERA1_COMPARE, CAMERA1_INSTALLED_SHA, CAMERA1_VERIFIED_MAIN)))
+    verifier = verifier.replace(CAMERA1_EXTRACT_MARKER, CAMERA1_HASH_EXTRACT)
+    verifier = verifier.replace(CAMERA1_COMPARE, CAMERA1_COMPARE_WITH_HEADER)
+    verifier = verifier.replace(CAMERA1_VERIFIED_MAIN, CAMERA1_CONVERTED_DIGEST + CAMERA1_VERIFIED_MAIN)
+    verifier_path.write_text(verifier.replace(CAMERA1_INSTALLED_SHA, "'installed_sha256': installed_sha, **converted_header}"))
 
     capture_path = destination / "capture_startup.py"
     startup = capture_path.read_text()
@@ -536,6 +558,7 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
                 startup_diagnostics_available=available, window_fit=fit,
                 camera1_source=public_source(observed.get("camera1_source")),
                 game_attach=public_report(observed.get("game_attach")),
+                original_title=original_title_metadata(latest, observed, passed, IPA_SHA),
                 player_log_count=len(player_logs), os_log_states=sorted(log_read_states),
                 server_ready_before_import=server_ready, original_bundle_verified=verified,
                 original_prelaunch_verified=(installed and observed.get("bundle_verification_passed") is True and

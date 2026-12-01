@@ -22,6 +22,7 @@ WINDOWS = {
 }
 PREFIX = "STOCK_LLDB "
 CAMERA1_PREFIX = "STOCK_CAMERA1_IMAGE "
+CONVERTED_PREFIX = "STOCK_CAMERA1_CONVERTED "
 PHASE_PREFIX = "STOCK_LLDB_PHASE "
 PHASES = ("cli_ready", "python_ready", "bridge_ready", "target_ready", "owner_reverified", "attach_issued",
           "attach_returned", "attached", "read_started", "read_complete", "detach_issued",
@@ -121,12 +122,14 @@ def camera1_helpers():
     return runpy.run_path(str(Path(__file__).with_name("stock_camera1_image.py")))
 
 
-def inspect_lldb(lldb, debugger, expected_pid, path, host, before, camera1_source=None):
+def inspect_lldb(lldb, debugger, expected_pid, path, host, before, camera1_source=None,
+                 converted_pin=None, check_converted=False):
     flags = dict.fromkeys(ATTEMPT_FIELDS, False)
     target = None
     process = None
     attach_started = False
     camera1_loaded = None
+    camera1_converted = None
 
     def read(address, length):
         error = lldb.SBError()
@@ -180,11 +183,16 @@ def inspect_lldb(lldb, debugger, expected_pid, path, host, before, camera1_sourc
             flags[field] = hash_bytes(read(base + offset, length)) == expected
         flags["bounded_read_ok"] = True
         phase("read_complete")
-        # This image-only receipt is independent of the legacy attach gates.
-        if camera1_source is not None:
+        # These image-only receipts are independent of the legacy attach gates.
+        if camera1_source is not None or check_converted:
             try:
-                camera1_loaded = camera1_helpers()["stopped_loaded_report"](
-                    lldb, process, expected_pid, camera1_source, base, text.GetByteSize())
+                camera1 = camera1_helpers()
+                if camera1_source is not None:
+                    camera1_loaded = camera1["stopped_loaded_report"](
+                        lldb, process, expected_pid, camera1_source, base, text.GetByteSize())
+                if check_converted:
+                    camera1_converted = camera1["stopped_converted_report"](
+                        lldb, process, expected_pid, camera1_source, converted_pin, base, text.GetByteSize())
             except (AttributeError, ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError):
                 pass
     except (AttributeError, KeyError, OSError, ValueError, struct.error, TypeError, subprocess.SubprocessError):
@@ -205,12 +213,16 @@ def inspect_lldb(lldb, debugger, expected_pid, path, host, before, camera1_sourc
             print(PREFIX + json.dumps(flags, sort_keys=True), flush=True)
             if camera1_loaded is not None:
                 print(CAMERA1_PREFIX + json.dumps(camera1_loaded, sort_keys=True), flush=True)
+            if camera1_converted is not None:
+                print(CONVERTED_PREFIX + json.dumps(camera1_converted, sort_keys=True), flush=True)
 
 
-def debugger_command(lldb, pid, executable, host, before, camera1_source=None):
+def debugger_command(lldb, pid, executable, host, before, camera1_source=None,
+                     converted_pin=None, check_converted=False):
     python_ready = f"script print({(PHASE_PREFIX + 'python_ready')!r}, flush=True)"
     invoke = (f"script import lldb, runpy; runpy.run_path({str(Path(__file__).resolve())!r})"
-              f"['inspect_lldb'](lldb, lldb.debugger, {pid}, {str(executable)!r}, {str(host)!r}, {before!r}, {camera1_source!r})")
+              f"['inspect_lldb'](lldb, lldb.debugger, {pid}, {str(executable)!r}, {str(host)!r}, "
+              f"{before!r}, {camera1_source!r}, {converted_pin!r}, {check_converted!r})")
     return [lldb, "--no-lldbinit", "--batch", "-o", "version", "-o", python_ready, "-o", invoke]
 
 
@@ -262,15 +274,17 @@ def debugger_receipt(output):
     return phases, rows[0] if len(rows) == 1 else {}
 
 
-def camera1_debugger_receipt(output, helpers):
+def camera1_debugger_receipt(output, helpers, *, converted=False):
+    prefix = CONVERTED_PREFIX if converted else CAMERA1_PREFIX
     records = []
     for line in output.splitlines():
-        if line.startswith(CAMERA1_PREFIX.encode()) and len(line) <= 512:
+        if line.startswith(prefix.encode()) and len(line) <= 512:
             try:
-                records.append(json.loads(line[len(CAMERA1_PREFIX):]))
+                records.append(json.loads(line[len(prefix):]))
             except (ValueError, UnicodeDecodeError):
                 continue
-    return helpers["public_loaded"](records[0] if len(records) == 1 else None)
+    public = helpers["public_converted" if converted else "public_loaded"]
+    return public(records[0] if len(records) == 1 else None)
 
 
 def same_window_running(host, pid, executable, before):
@@ -281,18 +295,21 @@ def same_window_running(host, pid, executable, before):
             and own_running_process(pid))
 
 
-def attach_before_exit(pid, app, original, host, camera1_source=None):
+def attach_before_exit(pid, app, original, host, camera1_source=None, verification_folder=None, candidate_sha=None):
     result = dict.fromkeys(REPORT_FIELDS, False)
     result["status"] = "archive_pin_unverified"
     try:
         result["archive_uuid_match"], result["archive_windows_match"] = original_pins(original)
         need(result["archive_uuid_match"] and result["archive_windows_match"])
         camera1 = None
-        if camera1_source is not None:
+        converted_pin = None
+        if camera1_source is not None or verification_folder is not None:
             try:
                 camera1 = camera1_helpers()
-                result["camera1_image"] = {"source": camera1["public_source"](camera1_source),
-                                           "loaded": camera1["public_loaded"](None)}
+                source = camera1["public_source"](camera1_source)
+                result["camera1_image"] = {"source": source, "loaded": camera1["public_loaded"](None)}
+                if verification_folder is not None:
+                    result["camera1_converted"] = camera1["public_converted"](None)
             except (AttributeError, ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError):
                 pass
         executable = (app / "global").resolve(strict=True)
@@ -309,11 +326,16 @@ def attach_before_exit(pid, app, original, host, camera1_source=None):
         result["status"] = "debugger_unavailable"
         lldb = subprocess.check_output(["xcrun", "-f", "lldb"], text=True, timeout=5).strip()
         result["status"] = "attach_unverified"
+        if "camera1_converted" in result and result["camera1_image"]["source"]["code_windows_match"]:
+            converted_pin = camera1["same_run_converted_pin"](verification_folder, candidate_sha, app)
         argv = debugger_command(lldb, pid, executable, host, second,
-                                result.get("camera1_image", {}).get("source"))
+                                result.get("camera1_image", {}).get("source"),
+                                converted_pin, "camera1_converted" in result)
         output, exit_code, timeout_cleanup = debugger_output(argv)
         if "camera1_image" in result:
             result["camera1_image"]["loaded"] = camera1_debugger_receipt(output, camera1)
+        if "camera1_converted" in result:
+            result["camera1_converted"] = camera1_debugger_receipt(output, camera1, converted=True)
         result["debugger_reaped"] = exit_code is not None
         result["phases"], flags = debugger_receipt(output)
         result.update(flags)
@@ -346,6 +368,11 @@ def public_report(row):
         result["phases"] = [name for name in PHASES if name in row["phases"]]
     if isinstance(row.get("timeout_cleanup"), str) and row["timeout_cleanup"] in TIMEOUT_CLEANUP:
         result["timeout_cleanup"] = row["timeout_cleanup"]
+    if isinstance(row.get("camera1_converted"), dict):
+        try:
+            result["camera1_converted"] = camera1_helpers()["public_converted"](row["camera1_converted"])
+        except (AttributeError, ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError):
+            pass
     if isinstance(row.get("camera1_image"), dict):
         try:
             camera1 = camera1_helpers()

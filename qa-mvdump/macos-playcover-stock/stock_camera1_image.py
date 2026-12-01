@@ -1,9 +1,16 @@
 """Read only the admitted original Camera1 executable profile and fixed text spans."""
 from hashlib import sha256
+from io import BytesIO
 import json
 import os
+import struct
 
 PREFIX = "STOCK_CAMERA1_IMAGE "
+PREFERRED_TEXT = 0x100000000
+TEXT_SIZE = 78315520
+CATALYST_BUILD = (6, 0x000B0000, 0x000E0000, 0)
+MAX_COMMAND_BYTES = 16 * 1024
+EXPECTED_UUID = bytes.fromhex("10dff3f5cfc33be8aaaa3c38a99d1717")
 PROFILES = {
     'camera1_reference': (94745664, '071607a0b7e4d4e080af68ce9ce7c84cf279bf8e73e70ec9dc8cf1f3be1cd4dd', 7008, '1348c9af9145b0263f64643003739134f3f7019b758526619b99f596fa583103'),
     'known_variant': (93141616, '0bfe3cdaf0357cf83d4c3e5179498530ec09ab3a2555cf052ec3056de76d7f3a', 7384, '14f94c9065e0491e5ff1d4f9093ffc39635785b54713d61a09e2e8d6e3ebadd4'),
@@ -47,9 +54,14 @@ WINDOWS = (
 
 SOURCE_FIELDS = {"header_match", "code_windows_match", "whole_executable_match"}
 LOADED_FIELDS = {"header_match", "code_windows_match", "stopped_identity_stable", "camera1_profile_supported"}
-SOURCE_STATES = {"not_reached", "source_unavailable", "unrecognized_source", *PROFILES}
+SOURCE_STATES = {"not_reached", "source_unavailable", "source_layout_unrecognized",
+                 "source_size_unrecognized", "source_header_unrecognized", "source_code_differs",
+                 "source_digest_unrecognized", *PROFILES}
 LOADED_STATES = {"not_reached", "source_profile_unrecognized", "wrong_stopped_game", "known_text_range_unverified",
                  "read_unavailable", "loaded_header_unrecognized", "loaded_code_differs", *PROFILES}
+CONVERTED_SUCCESS = "converted_image_verified"
+CONVERTED_DRIFT = "converted_image_verified_launch_drift"
+CONVERTED_STATES = (LOADED_STATES - PROFILES.keys()) | {CONVERTED_SUCCESS, CONVERTED_DRIFT, "converted_receipt_unverified"}
 
 
 def status(name, fields, **values):
@@ -66,8 +78,23 @@ def sanitize(value, states, fields):
 
 def public_source(value):
     row = sanitize(value, SOURCE_STATES, SOURCE_FIELDS)
-    exact = row["status"] in PROFILES
-    if row["whole_executable_match"] != exact or (exact and not all(row[key] for key in SOURCE_FIELDS)):
+    name = row["status"]
+    header = row["header_match"]
+    windows = row["code_windows_match"]
+    whole = row["whole_executable_match"]
+    if name in PROFILES:
+        valid = header and windows and whole
+    elif name == "source_header_unrecognized":
+        valid = not header and not whole
+    elif name == "source_code_differs":
+        valid = header and not windows and not whole
+    elif name == "source_digest_unrecognized":
+        valid = header and windows and not whole
+    elif name == "source_size_unrecognized":
+        valid = not whole
+    else:
+        valid = not (header or windows or whole)
+    if not valid:
         return status("not_reached", SOURCE_FIELDS)
     return row
 
@@ -81,42 +108,103 @@ def public_loaded(value):
     return row
 
 
-def inspect_source(stream, file_size, extracted_sha):
-    """The launcher already authenticated the containing original draft IPA."""
-    found = next(((name, pins) for name, pins in PROFILES.items() if pins[0] == file_size), None)
-    if found is None:
-        return status("unrecognized_source", SOURCE_FIELDS)
-    name, (_, executable_sha, header_length, header_sha) = found
+def mapped_source_header(stream, file_size, *, catalyst=False):
+    """Read a bounded thin ARM64 header and check the original UUID and file-backed text map."""
     stream.seek(0)
-    if sha256(stream.read(header_length)).hexdigest() != header_sha:
-        return status("unrecognized_source", SOURCE_FIELDS)
+    fixed = stream.read(32)
+    if len(fixed) != 32 or file_size < TEXT_SIZE:
+        return None
+    magic, cpu, subtype, file_type, count, length, *_ = struct.unpack("<8I", fixed)
+    if ((magic, cpu, subtype, file_type) != (0xFEEDFACF, 0x100000C, 0, 2)
+            or not 0 < count <= 512 or not 8 * count <= length <= MAX_COMMAND_BYTES):
+        return None
+    commands = stream.read(length)
+    if len(commands) != length:
+        return None
+    offset = 0
+    uuids = []
+    text = []
+    builds = []
+    for _ in range(count):
+        if offset + 8 > length:
+            return None
+        command, size = struct.unpack_from("<II", commands, offset)
+        if size < 8 or size % 8 or offset + size > length:
+            return None
+        if command == 0x1B:
+            if size != 24:
+                return None
+            uuids.append(commands[offset + 8:offset + size])
+        elif catalyst and command == 0x32:
+            if size != 24:
+                return None
+            builds.append(struct.unpack_from("<4I", commands, offset + 8))
+        elif command == 0x19:
+            if size < 72 or size != 72 + 80 * struct.unpack_from("<I", commands, offset + 64)[0]:
+                return None
+            if commands[offset + 8:offset + 24].rstrip(b"\0") == b"__TEXT":
+                text.append(struct.unpack_from("<4Q2I", commands, offset + 24))
+        offset += size
+    if (offset != length or uuids != [EXPECTED_UUID]
+            or text != [(PREFERRED_TEXT, TEXT_SIZE, 0, TEXT_SIZE, 5, 5)]
+            or (catalyst and builds != [CATALYST_BUILD])):
+        return None
+    return fixed + commands
+
+
+def inspect_source(stream, file_size, extracted_sha):
+    """Measure fixed Camera1 windows even if this authenticated original lacks a strict profile."""
+    header = mapped_source_header(stream, file_size)
+    if header is None or any(not len(header) <= offset < offset + length <= TEXT_SIZE
+                             for offset, length, _ in WINDOWS):
+        return status("source_layout_unrecognized", SOURCE_FIELDS)
+
+    windows_match = True
     for offset, length, expected in WINDOWS:
         stream.seek(offset)
-        if sha256(stream.read(length)).hexdigest() != expected:
-            return status("unrecognized_source", SOURCE_FIELDS, header_match=True)
-    match = extracted_sha == executable_sha
-    return status(name if match else "unrecognized_source", SOURCE_FIELDS, header_match=True,
-                  code_windows_match=True, whole_executable_match=match)
+        window_matches = sha256(stream.read(length)).hexdigest() == expected
+        windows_match = windows_match and window_matches
+
+    header_key = (len(header), sha256(header).hexdigest())
+    candidates = {name: pins for name, pins in PROFILES.items() if pins[0] == file_size}
+    header_matches = {name for name, pins in PROFILES.items() if pins[2:] == header_key}
+    found = next((name for name in candidates if name in header_matches), None)
+    if found is None:
+        why = "source_header_unrecognized" if candidates else "source_size_unrecognized"
+        return status(why, SOURCE_FIELDS, header_match=bool(header_matches) and not candidates,
+                      code_windows_match=windows_match)
+    if not windows_match:
+        return status("source_code_differs", SOURCE_FIELDS, header_match=True)
+    match = extracted_sha == candidates[found][1]
+    return status(found if match else "source_digest_unrecognized", SOURCE_FIELDS,
+                  header_match=True, code_windows_match=True, whole_executable_match=match)
+
+
+def verified_main(verification, candidate_sha):
+    with (verification / "playcover-install-verification.json").open("rb") as receipt:
+        raw = receipt.read(4 * 1024 * 1024 + 1)
+    if len(raw) > 4 * 1024 * 1024:
+        raise ValueError("oversized bundle verification receipt")
+    verified = json.loads(raw)
+    main = verified["macho_files"]["global"]
+    if (verified["status"] != "PASS_PLAYCOVER_READONLY_VERIFICATION"
+            or verified["candidate_sha256"] != candidate_sha
+            or verified["original_source_control"] is not True
+            or main["original_code_data_preserved"] is not True):
+        raise ValueError("original main verification unavailable")
+    return verified, main
+
+
+def valid_sha(value):
+    return isinstance(value, str) and len(value) == 64 and all(x in "0123456789abcdef" for x in value)
 
 
 def prelaunch_source_report(verification, candidate_sha):
     unavailable = status("source_unavailable", SOURCE_FIELDS)
     try:
-        with (verification / "playcover-install-verification.json").open("rb") as receipt:
-            # The trusted verification program writes a small private receipt.
-            raw = receipt.read(4 * 1024 * 1024 + 1)
-            if len(raw) > 4 * 1024 * 1024:
-                return unavailable
-        verified = json.loads(raw)
-        if (verified["status"] != "PASS_PLAYCOVER_READONLY_VERIFICATION"
-                or verified["candidate_sha256"] != candidate_sha
-                or verified["original_source_control"] is not True):
-            return unavailable
-        original_main = verified["macho_files"]["global"]
+        _, original_main = verified_main(verification, candidate_sha)
         extracted_sha = original_main["camera1_original_sha256"]
-        if (original_main["original_code_data_preserved"] is not True
-                or not isinstance(extracted_sha, str) or len(extracted_sha) != 64
-                or any(value not in "0123456789abcdef" for value in extracted_sha)):
+        if not valid_sha(extracted_sha):
             return unavailable
         with (verification / "candidate-macho" / "global").open("rb") as stream:
             original = os.fstat(stream.fileno())
@@ -129,6 +217,83 @@ def prelaunch_source_report(verification, candidate_sha):
         return unavailable
 
 
+def descriptor_stamp(st):
+    return [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+
+
+def converted_installed_digest(installed, command_end, verified_identity):
+    """Compute the verifier's ordinary installed SHA and capped header from the same open file."""
+    requested = command_end if type(command_end) is int and 32 <= command_end <= 32 + MAX_COMMAND_BYTES else 0
+    with installed.open("rb") as stream:
+        initial = descriptor_stamp(os.fstat(stream.fileno()))
+        prefix = stream.read(requested)
+        digest = sha256(prefix)
+        while block := stream.read(1024 * 1024):
+            digest.update(block)
+        stable = initial == verified_identity == descriptor_stamp(os.fstat(stream.fileno()))
+    value = digest.hexdigest()
+    if not stable or not requested or len(prefix) != requested:
+        return value, {}
+    header = mapped_source_header(BytesIO(prefix), initial[2], catalyst=True)
+    if header is None or len(header) != requested:
+        return value, {}
+    return value, {"camera1_converted_header": {"length": requested, "sha256": sha256(header).hexdigest(),
+                                               "installed_sha256": value, "file_identity": initial}}
+
+
+def pin_shape(length, sha):
+    return type(length) is int and 32 <= length <= 32 + MAX_COMMAND_BYTES and valid_sha(sha)
+
+
+def same_run_converted_pin(folder, candidate_sha, app):
+    """Only the private original-control pre/post receipts can nominate a converted header."""
+    try:
+        if not valid_sha(candidate_sha) or folder is None:
+            return None
+        canonical = app.resolve(strict=True)
+        executable = canonical / "global"
+        if executable.resolve(strict=True) != executable:
+            return None
+        observations = []
+        for phase in ("install-verification", "post-gui-install-verification"):
+            verified, main = verified_main(folder / phase, candidate_sha)
+            item = main["camera1_converted_header"]
+            length, sha = item["length"], item["sha256"]
+            digest = main["installed_sha256"]
+            if (verified["installed_app"] != str(canonical) or main["platform"] != "Mac Catalyst"
+                    or not valid_sha(digest) or digest != item["installed_sha256"]
+                    or not pin_shape(length, sha) or not isinstance(item["file_identity"], list)
+                    or len(item["file_identity"]) != 5 or any(type(value) is not int for value in item["file_identity"])):
+                return None
+            observations.append((digest, item))
+        if item["file_identity"] != descriptor_stamp(executable.stat()):
+            return None
+        return length, sha, observations[0] != observations[1]
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
+        return None
+
+
+def public_converted(value):
+    row = sanitize(value, CONVERTED_STATES, LOADED_FIELDS)
+    complete = row["header_match"] and row["code_windows_match"] and row["stopped_identity_stable"]
+    if (row["camera1_profile_supported"] or complete != (row["status"] in {CONVERTED_SUCCESS, CONVERTED_DRIFT})
+            or (row["code_windows_match"] and not complete)
+            or (row["status"] in {"not_reached", "source_profile_unrecognized", "converted_receipt_unverified"}
+                and (row["header_match"] or row["stopped_identity_stable"]))):
+        return status("not_reached", LOADED_FIELDS)
+    return row
+
+
+def stopped_converted_report(lldb, process, expected_pid, source, pin, base, text_size):
+    if not public_source(source)["code_windows_match"]:
+        return status("source_profile_unrecognized", LOADED_FIELDS)
+    if (not isinstance(pin, (list, tuple)) or len(pin) != 3 or not pin_shape(*pin[:2])
+            or type(pin[2]) is not bool):
+        return status("converted_receipt_unverified", LOADED_FIELDS)
+    name = CONVERTED_DRIFT if pin[2] else CONVERTED_SUCCESS
+    return stopped_image(lldb, process, expected_pid, name, *pin[:2], base, text_size)
+
+
 def stopped_loaded_report(lldb, process, expected_pid, source, base, text_size):
     """Only called inside the original same-user attach, with its verified module."""
     source = public_source(source)
@@ -136,7 +301,11 @@ def stopped_loaded_report(lldb, process, expected_pid, source, base, text_size):
     if name not in PROFILES or not all(source[key] for key in SOURCE_FIELDS):
         return status("source_profile_unrecognized", LOADED_FIELDS)
     _, _, header_length, header_sha = PROFILES[name]
-    if (type(base) is not int or base <= 0 or base % 4096 or type(text_size) is not int or text_size != 78315520
+    return stopped_image(lldb, process, expected_pid, name, header_length, header_sha, base, text_size)
+
+
+def stopped_image(lldb, process, expected_pid, name, header_length, header_sha, base, text_size):
+    if (type(base) is not int or base <= 0 or base % 4096 or type(text_size) is not int or text_size != TEXT_SIZE
             or base + text_size >= 1 << 48
             or any(not header_length <= offset < offset + length <= text_size for offset, length, _ in WINDOWS)):
         return status("known_text_range_unverified", LOADED_FIELDS)
