@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import time
 
+from stock_game_attach import LLDB_FIELDS, own_running_process
 from stock_title_probe import (BUNDLE, CAPTION_OCCURRENCES, CAPTION_RESULTS, GAME_RECT, _caption,
                                _caption_diagnostic, _host_window, _json, _number, _observed_vision,
                                _same, original_title_metadata)
@@ -24,12 +25,18 @@ CONTEXT_FLAGS = ("split_title_tokens", "language_options", "language_confirmatio
                  "download_settings_caption", "download_progress_caption", "download_error_caption")
 CHOOSER_FLAGS = ("chooser_ocr_attempted", "chooser_languages_supported")
 BOX_RESULTS = ("unavailable", "stable", "changed")
+DETACH_WINDOW_FIELDS = LLDB_FIELDS | {"archive_uuid_match", "archive_windows_match", "same_uid",
+                                     "window_settled_before", "debugger_reaped"}
 
 
 def public_title_wait(row, startup_pass):
     if startup_pass is not True or not isinstance(row, dict):
         row = {}
-    return {key: row.get(key) is True for key in FLAGS}
+    flags = {key: row.get(key) is True for key in FLAGS}
+    recovered = row.get("post_detach_window_reverified")
+    if type(recovered) is bool:
+        flags["post_detach_window_reverified"] = recovered and flags["later_pair_verified"]
+    return flags
 
 
 def public_title_context(row, startup_pass):
@@ -191,9 +198,17 @@ def _live_window(path, host, pid, window, bounds, app_path, executable, deadline
 def observe_title_wait(folder, observed, original_sha, app, build):
     flags = dict.fromkeys(FLAGS, False)
     attach = observed.get("game_attach")
-    if (not isinstance(attach, dict) or attach.get("status") != "verified_readonly" or not all(
-            attach.get(key) is True for key in ("ready", "detach_verified", "same_window_alive_after"))):
+    if not isinstance(attach, dict):
         return flags
+    verified = attach.get("status") == "verified_readonly" and all(
+        attach.get(key) is True for key in ("ready", "detach_verified", "same_window_alive_after"))
+    recheck = (attach.get("status") == "window_after_detach_unverified" and
+               attach.get("ready") is False and attach.get("same_window_alive_after") is False and
+               all(attach.get(key) is True for key in DETACH_WINDOW_FIELDS))
+    if not (verified or recheck):
+        return flags
+    if recheck:
+        flags["post_detach_window_reverified"] = False
     began = time.monotonic()
     deadline = began + OBSERVATION_SECONDS
     finish = began + TOTAL_SECONDS
@@ -225,6 +240,8 @@ def observe_title_wait(folder, observed, original_sha, app, build):
                 if wait > 0:
                     time.sleep(wait)
                 target = temporary / f"capture-{index}"
+                if recheck and not own_running_process(pid):
+                    return flags
                 _live_window(temporary / f"before-{index}.json", host, pid, window, bounds,
                              app_path, executable, deadline, finish)
                 _run([vision, "snapshot", "--pid", str(pid), "--window-id", str(window),
@@ -242,6 +259,8 @@ def observe_title_wait(folder, observed, original_sha, app, build):
             flags.update(later_pair_verified=True, later_text_observed=any(text), later_text_observed_in_both=all(text),
                          stable_native_title_prompt_observed=(first is not None and second is not None and
                                                               _same(first, second, 0.02)))
+            if recheck:
+                flags["post_detach_window_reverified"] = True
             _record_context(flags, "later", samples)
             if not flags["stable_native_title_prompt_observed"]:
                 _supplement_chooser(flags, samples, temporary, vision, deadline, finish)
