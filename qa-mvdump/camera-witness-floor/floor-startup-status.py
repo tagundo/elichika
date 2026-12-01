@@ -48,6 +48,11 @@ MUSIC_INPUT = {
     'typed-music-probe-failed',
 }
 MUSIC_ROW = {'missing', 'ambiguous', 'unplayable', 'hidden', 'eligible'}
+MUSIC_CENTER = {
+    'floor-center-owner-unverified', 'floor-center-surface-unverified', 'floor-center-view-unverified',
+    'floor-center-view-unstable', 'floor-center-already-centered', 'floor-center-scroll-issued',
+    'floor-center-clipped-scroll-issued', 'floor-center-deadline-expired', 'floor-center-probe-or-scroll-failed',
+}
 CAPTURE_REASONS = {
     'floor-music-row-ambiguous', 'floor-music-adjustment-unresolved',
     'floor-music-selection-unconfirmed', 'floor-music-search-expired',
@@ -84,6 +89,9 @@ def add_navigation_status(summary, report):
                     public[key] = state[key]
         if isinstance(status, str) and status in MUSIC_INPUT:
             public['musicInputStatus'] = status
+        center = selection.get('musicCenterStatus')
+        if isinstance(center, str) and center in MUSIC_CENTER:
+            public['musicCenterStatus'] = center
     blocker = focus.get('blocked_reason')
     if isinstance(blocker, str) and len(blocker) <= 200:
         for pattern, reason in BLOCKERS:
