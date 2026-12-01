@@ -34,12 +34,13 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
     store(base+0xebd280n,timeState);time.setUint32(0xc8,frame,true);
     store(base+0xe837a0n,renderState);render.setUint32(0x388,tag,true);
     // No mapped range exists for the raw x20 handle in this witness.
-    const D=allocate(data,0x7e0), Cam=allocate(camera,0x528), P=allocate(stack,0x110);
+    const D=allocate(data,0x838), Cam=allocate(camera,0x538), P=allocate(stack,0x110);
     function matrix(view,offset,values){values.forEach((value,i)=>view.setFloat32(offset+i*4,value,true));}
     D.setBigUint64(8,camera,true);D.setUint32(0x7bc,tag,true);D.setUint32(0x7b4,1,true);
-    D.setBigUint64(0x7d0,holder,true);
+    D.setBigUint64(0x7c8,holder-8n,true);D.setBigUint64(0x7d0,holder,true);
+    D.setBigUint64(0x7d8,holder+0x10060n,true);D.setBigUint64(0x830,handle,true);
     matrix(D,0x748,sortView);matrix(D,0x798,sortEye);
-    Cam.setInt32(8,cameraId,true);Cam.setUint8(0x527,0);Cam.setUint8(0x524,1);
+    Cam.setInt32(8,cameraId,true);Cam.setUint8(0x527,0);Cam.setUint8(0x524,1);Cam.setBigUint64(0x530,handle,true);
     matrix(P,0,drawView);matrix(P,0x40,projection);
     P.setBigUint64(0xb8,base+projectionReturn,true);P.setBigUint64(0xb0,handle,true);P.setBigUint64(0x90,camera,true);
     P.setBigUint64(0xc8,camera,true);P.setBigUint64(0xd8,handle,true);P.setBigUint64(0x100,data,true);
@@ -59,7 +60,8 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
     J.setBigUint64(0,items,true);J.setBigUint64(8,items+48n,true);J.setBigUint64(0x10,3n,true);
     J.setBigUint64(0x18,args,true);J.setBigUint64(0x20,1n,true);
     A.setBigUint64(0x10,data,true);A.setBigUint64(0x88,entries,true);A.setBigUint64(0x98,3n,true);
-    H.setBigUint64(0,nodes,true);H.setUint32(0x10038,3,true);
+    H.setBigUint64(0,nodes,true);H.setBigUint64(0x10,3n,true);
+    H.setBigUint64(0x18,6n,true);H.setUint32(0x10038,3,true);
     const E=allocate(entries,3*0x38), N=allocate(nodes,3*0x1a0);
     const S=allocate(shader,16);S.setInt32(8,812,true);
     for(let i=0;i<3;i++) {
@@ -86,7 +88,7 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
       renderTags:[tag],targets:[{rendererInstanceId:391,queue:2900,expectedCount:1},{rendererInstanceId:392,queue:2900,expectedCount:1}]};
     const reads=[], readAddresses=[];
     let failure="none", taggedFault="no-range, high-byte-set", faultAddress=null;
-    return {owner,image,options,order,D,A,J,Cam,P,DrawStack,time,render,regions,reads,readAddresses,rootClock:R,
+    return {owner,image,options,order,D,A,J,H,E,Cam,P,DrawStack,time,render,regions,reads,readAddresses,rootClock:R,
       setTaggedFault(value, address=null){taggedFault=value;faultAddress=address;},
       io:{readFailure:()=>failure,copy(ptr,length){
         reads.push(length);readAddresses.push(ptr);
@@ -108,6 +110,17 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
     f.DrawStack.setBigUint64(0x100,taggedArgs,true);
     f.J.setBigUint64(0x18,taggedArgs,true);
     return {...taggedSubmit,x25:taggedArgs};
+  }
+  const taggedHolder=holder|0xb400000000000000n;
+  const taggedNodes=nodes|0xb400000000000000n;
+  function tagNodeHolder(f) {
+    f.D.setBigUint64(0x7c8,taggedHolder-8n,true);
+    f.D.setBigUint64(0x7d0,taggedHolder,true);
+    f.D.setBigUint64(0x7d8,taggedHolder+0x10060n,true);
+  }
+  function tagNodeVector(f) {
+    tagNodeHolder(f);
+    f.H.setBigUint64(0,taggedNodes,true);
   }
   const taggedGraphics=graphics|0xb400000000000000n;
   const optical={...main,pc:base+projectionSite,sp:stack,x0:graphics,x1:stack+0x40n,x19:graphics,x20:stack+0x40n,x21:0n};
@@ -161,6 +174,42 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
   }
   assert(!taggedDraw.readAddresses.includes(args+0x90n) && !taggedDraw.readAddresses.includes(taggedArgs+0x90n),
     "unused DrawArgs vector metadata was not read");
+  const nodeHolder=fixture(), nodeSession=adapter.prepare(nodeHolder.io,nodeHolder.image,nodeHolder.owner,nodeHolder.options);
+  tagNodeHolder(nodeHolder);
+  run(nodeHolder,nodeSession,false,optical,tagDrawArgs(nodeHolder));
+  equal(nodeSession.finish(labels),complete,"tagged holder preserves the exact frame and sort rows");
+  const holderWidths=new Map([[0n,8],[0x10038n,4]]);
+  for (const [offset,width] of holderWidths) {
+    for (const address of [holder+offset,taggedHolder+offset]) {
+      assert(nodeHolder.readAddresses.includes(address),"both raw and canonical holder fields were observed");
+      assert(nodeHolder.readAddresses.every((read,index)=>read!==address||nodeHolder.reads[index]===width),
+        "only the native holder field width was read");
+    }
+  }
+  assert(nodeHolder.readAddresses.every(address=>address<holder||address>=holder+0x10040n||holderWidths.has(address-holder)),
+    "no other canonical holder fields are accessed");
+  const vector=fixture(), vectorSession=adapter.prepare(vector.io,vector.image,vector.owner,vector.options);
+  tagNodeVector(vector);
+  run(vector,vectorSession,false,optical,tagDrawArgs(vector));
+  equal(vectorSession.finish(labels),complete,"typed tagged node vector preserves all original projected evidence");
+  for (const pointer of [nodes,taggedNodes]) {
+    const reads=vector.readAddresses.flatMap((address,index)=>address>=pointer&&address<pointer+BigInt(3*0x1a0)
+      ? [[address-pointer,vector.reads[index]]] : []);
+    equal(reads.map(([offset,width])=>[Number(offset),width]),[[0,0x1a0],[0x340,0x1a0],[0x1a0,0x1a0]],
+      "read only fixed-size DrawEntry-derived rows");
+  }
+  for (const pointer of [holder,taggedHolder]) for (const offset of [0x10n,0x18n]) {
+    const indexes=vector.readAddresses.flatMap((address,index)=>address===pointer+offset ? [index] : []);
+    assert(indexes.length===3&&indexes.every(index=>vector.reads[index]===8),
+      "record owned vector length and capacity before, after and at closure");
+  }
+  const mappedVector=fixture(), mappedSession=adapter.prepare(mappedVector.io,mappedVector.image,mappedVector.owner,mappedVector.options);
+  tagNodeVector(mappedVector);
+  mappedVector.H.setBigUint64(0x18,7n,true);
+  mappedVector.regions.push({address:taggedNodes,bytes:mappedVector.regions.find(row=>row.address===nodes).bytes});
+  run(mappedVector,mappedSession);
+  equal(mappedSession.finish(labels),complete,"an already readable raw row retains the original path");
+  assert(!mappedVector.readAddresses.includes(nodes),"do not switch away from an actual readable raw range");
   let refused=0;
   function expectFailure(callback,re){
     try { callback(); } catch (error) {assert(re.test(error.message),String(error));refused++;return;}
@@ -250,6 +299,59 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
       s.submitted(taggedSubmit);assert(!f.readAddresses.includes(job),"logical frame mismatch refuses before alias access");}],
     [/submitted job Camera1 identity changed/, (f,s)=>{s.prepared(prepared);f.D.setBigUint64(8,camera+4n,true);
       s.submitted(taggedSubmit);assert(!f.readAddresses.includes(job),"owner mismatch refuses before alias access");}],
+    ...[[0x7c8,holder-8n],[0x7d8,taggedHolder+0x10068n]].map(([offset,value])=>
+      [/missing exact successful native Camera1 tag/, (f,s)=>{
+        tagNodeHolder(f);f.D.setBigUint64(offset,value,true);run(f,s);
+        assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes("render-node holder native owner tuple differs")),
+          "a wrong raw culling owner or tail is rejected");
+        assert(!f.readAddresses.includes(holder),"owner mismatch refuses before canonical read");
+      }]),
+    ...[["D",0x830],["Cam",0x530]].map(([view,offset])=>
+      [/missing exact successful native Camera1 tag/, (f,s)=>{
+        tagNodeHolder(f);f[view].setBigUint64(offset,handleAddress,true);run(f,s);
+        assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes("render-node holder Camera1 handle or epoch changed")),
+          "both native owners must contain the known raw prepared handle");
+        assert(!f.readAddresses.includes(holder),"handle alias refuses before canonical read");
+      }]),
+    [/render-node holder changed across native sort/, (f,s)=>{tagNodeHolder(f);s.prepared(prepared);
+      s.submitted(submit);s.beforeSort(job,sorterThread);f.D.setBigUint64(0x7d0,holder,true);s.afterSort(job,sorterThread);}],
+    [/render-node holder native owner tuple differs/, (f,s)=>{tagNodeHolder(f);s.prepared(prepared);s.submitted(submit);
+      s.beforeSort(job,sorterThread);f.D.setBigUint64(0x7d8,holder+0x10060n,true);s.afterSort(job,sorterThread);}],
+    [/missing exact successful native Camera1 tag/, (f,s)=>{tagNodeHolder(f);f.setTaggedFault("not-readable, high-byte-set",taggedHolder);
+      run(f,s);assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes("render-node-holder")),
+        "the original holder range denial is retained");assert(!f.readAddresses.includes(holder),"denied map is never bypassed");}],
+    ...[
+      ["native RenderNode index out of range", f=>f.E.setUint32(0xc,3,true)],
+      ["render-node vector does not have valid owned capacity", f=>f.H.setBigUint64(0x18,7n,true)],
+      ["render-node vector does not have valid owned capacity", f=>f.H.setBigUint64(0x10,2n,true)],
+      ["render-node vector does not have valid owned capacity", f=>f.H.setBigUint64(0x18,4n,true)],
+      ["render-node vector allocation crosses its address tag", f=>f.H.setBigUint64(0,0xb4ffffffffffff00n,true)],
+      ["not-readable, high-byte-set", f=>f.setTaggedFault("not-readable, high-byte-set",taggedNodes)],
+      ["draw-entry", f=>f.A.setBigUint64(0x88,entries|0xa500000000000000n,true)],
+    ].map(([detail,tweak])=>[/missing exact successful native Camera1 tag/, (f,s)=>{
+      tagNodeVector(f);tweak(f);run(f,s);
+      assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes(detail)),detail);
+      assert(!f.readAddresses.includes(nodes),"invalid vector scope never reaches a canonical node read");
+    }]),
+    ...[[0,nodes],[0x18,8n]].map(([offset,value])=>[/missing exact successful native Camera1 tag/, (f,s)=>{
+      tagNodeVector(f);s.prepared(prepared);s.submitted(submit);s.beforeSort(job,sorterThread);
+      f.H.setBigUint64(offset,value,true);s.afterSort(job,sorterThread);s.transparentProjection(optical);
+      assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes(offset===0?"sort storage changed":
+        "render-node vector changed across native sort")),"raw vector base or capacity moved during sort");
+      assert(!f.readAddresses.includes(nodes),"stale native vector never reaches a canonical node read");
+    }]),
+    [/missing exact successful native Camera1 tag/, (f,s)=>{
+      tagNodeVector(f);
+      const copy=f.io.copy;
+      f.io.copy=(address,width)=>{
+        const bytes=copy(address,width);
+        if (address===nodes && width===0x1a0) f.H.setBigUint64(0x18,8n,true);
+        return bytes;
+      };
+      run(f,s);
+      assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes("render-node vector changed across native sort")),
+        "reject a vector changed while the worker's rows were copied");
+    }],
   ];
   for (const [reason,tweak,uses=labels] of cases) {
     const f=fixture(), session=adapter.prepare(f.io,f.image,f.owner,f.options);

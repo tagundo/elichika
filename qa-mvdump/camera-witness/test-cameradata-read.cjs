@@ -5,7 +5,7 @@ const tag=0xb400000000000000n, tagOther=0xa500000000000000n;
 const camera=0x7110010000n, data=0x7110020000n, another=0x7110030000n;
 const rawCamera=tag|camera, rawData=tag|data, rawAnother=tag|another;
 const expected=-17;
-const {byteLength}=new ArrayBuffer(0x7e0);
+const byteLength=0x838;
 function fixture() {
   const maps=new Map(), requests=[];
   let shorten=null;
@@ -14,7 +14,7 @@ function fixture() {
     maps.set(address,region);
     return new DataView(region.bytes);
   }
-  const base=add(data,byteLength), next=add(another,byteLength), native=add(camera,0x528);
+  const base=add(data,byteLength), next=add(another,byteLength), native=add(camera,0x538);
   base.setBigUint64(8,rawCamera,true);next.setBigUint64(8,rawCamera,true);
   base.setUint32(0x7bc,1234,true);next.setUint32(0x7bc,1235,true);
   native.setInt32(8,expected,true);native.setUint8(0x524,1);
@@ -40,16 +40,27 @@ function fixture() {
 }
 const typed=fixture();
 assert.equal(typed.io.copy(rawData+8n,8),null,"no speculative canonical copy");
+const holderEvidence=[[rawData+0x7c8n,typed.base,0x7c8],[rawData+0x7d8n,typed.base,0x7d8],
+  [rawData+0x830n,typed.base,0x830],[rawCamera+0x530n,typed.native,0x530]];
+for (const [at,view,offset] of holderEvidence) {
+  assert.equal(typed.io.copy(at,8),null,"holder evidence requires the prepared camera identity");
+  view.setBigUint64(offset,rawAnother,true);
+}
 typed.io.provePreparedCameraData(rawData);
 assert.deepEqual([...typed.io.copy(rawCamera+0x524n,1)],[1]);
 assert.equal(new DataView(typed.io.copy(rawData+8n,8).buffer).getBigUint64(0,true),rawCamera);
 assert.equal(new DataView(typed.io.copy(rawData+0x7bcn,4).buffer).getUint32(0,true),1234);
 assert.equal(typed.io.copy(rawData+0x7d0n,8).length,8);
+for (const [at] of holderEvidence) {
+  assert.equal(new DataView(typed.io.copy(at,8).buffer).getBigUint64(0,true),rawAnother);
+  assert.equal(typed.io.copy(at,4),null,"only the complete raw provenance word is exposed");
+}
 for(const [at,length] of [[rawData+8n,4],[rawData+0x7bcn,8],[rawData+0x123n,1],[rawCamera+9n,4],
   [(tagOther|data)+8n,8],[(tagOther|camera)+0x524n,1],[rawAnother+8n,8]]) {
   assert.equal(typed.io.copy(at,length),null,"field, width or raw pointer is not in scope");
 }
 typed.io.provePreparedCameraData(rawAnother);
+assert.equal(typed.io.copy(rawData+0x830n,8),null,"retiring the camera data identity also retires holder provenance");
 assert.equal(typed.io.copy(rawData+8n,8),null,"the previous CameraData proof is retired");
 assert.equal(new DataView(typed.io.copy(rawAnother+0x7bcn,4).buffer).getUint32(0,true),1235);
 typed.next.setBigUint64(8,camera,true);

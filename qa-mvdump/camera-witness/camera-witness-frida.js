@@ -5,8 +5,9 @@ const {SORT, SORTED, UNITY_SHA} = require("./android-camera-order-frida.js");
 
 const DATA_ADDRESS_MASK=(1n<<56n)-1n;
 // Only the exact fields consumed by the pinned CameraData/Camera observers.
-const CAMERA_DATA_FIELDS=new Map([[8n,8],[0x748n,64],[0x798n,12],[0x7a4n,12],[0x7b4n,4],[0x7bcn,4],[0x7d0n,8]]);
-const CAMERA_FIELDS=new Map([[8n,4],[0x524n,1],[0x527n,1]]);
+const CAMERA_DATA_FIELDS=new Map([[8n,8],[0x748n,64],[0x798n,12],[0x7a4n,12],[0x7b4n,4],[0x7bcn,4],
+  [0x7c8n,8],[0x7d0n,8],[0x7d8n,8],[0x830n,8]]);
+const CAMERA_FIELDS=new Map([[8n,4],[0x524n,1],[0x527n,1],[0x530n,8]]);
 
 function cameraReadTransport(process, makePointer, owner) {
   const camera=BigInt(owner.camera);
