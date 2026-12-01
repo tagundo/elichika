@@ -98,6 +98,20 @@ def apply_focus(source, patch):
         return file.read_text()
 
 
+def install_caption_recovery(source):
+    text = source.decode()
+    anchor = "                if phase=='settings' and observed['state']=='blocked-settings-regular-light-identity':\n"
+    fallback = """                if phase=='settings' and observed['state']=='blocked-settings-caption-context':
+                    from floor_settings_captions import recover_caption_context
+                    from native_ocr_control import pink_rectangles
+                    png = (args.evidence/(label+'.png')).read_bytes()
+                    fixed = recover_caption_context(png, metadata, ocr_words, pink_rectangles)
+                    if fixed is not None:
+                        observed = fixed
+"""
+    return exact_anchor(text, anchor, fallback).encode()
+
+
 def install(qa, evidence, case_key, live, window):
     pins = json.loads((HERE / 'pins.json').read_text())
     scripts = installed_inputs(pins)
@@ -114,11 +128,20 @@ def install(qa, evidence, case_key, live, window):
     for name, value in ((FOCUS, focus), (ocr_path.name, ocr)):
         ast.parse(value)
         verify(value.encode(), pins['installedHosts'][name], name)
+    if case_key == 'floor4774':
+        download_path = qa / 'native_download_driver.py'
+        download = verify(download_path.read_bytes(), pins['downloadDriverInputSHA256'], 'original download driver')
+        fixed_download = install_caption_recovery(download)
+        verify(fixed_download, pins['downloadDriverInstalledSHA256'], 'floor download driver')
+        ast.parse(fixed_download)
     bundle = compose(base, scripts, pins)
     binding = qa / 'camera-early-binding'
     binding.mkdir()
     (qa / FOCUS).write_text(focus)
     ocr_path.write_text(ocr)
+    if case_key == 'floor4774':
+        download_path.write_bytes(fixed_download)
+        (qa / 'floor_settings_captions.py').write_bytes(scripts['floor_settings_captions.py'])
     (qa / COMPANION).write_bytes(bundle)
     for name in ('camera_early_host.py', FIXTURE):
         (qa / name).write_bytes(scripts[name])

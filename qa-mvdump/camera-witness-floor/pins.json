@@ -76,11 +76,16 @@
     "bind-floor-4774.cjs": "b874fc1dc22a286786b8aa27feec596c1a809f624352adf0e95ded46e6422cb1",
     "verify-floor-packet.cjs": "87a447a017b01daee93a3243b37aae195d59062bf5700eb76c14a016e47d6477",
     "stage-floor-evidence.py": "a4fedfb096fc7dd92de2cc97bc325eb53dda15a34085320e12f36e941daa269b",
-    "test-floor.cjs": "9cb44a3727b9a9f78a9afdf555b5c322c05eea1655436fb065f007629f747aa4"
+    "test-floor.cjs": "9cb44a3727b9a9f78a9afdf555b5c322c05eea1655436fb065f007629f747aa4",
+    "floor_settings_captions.py": "372cd197f2beab50b7f05bd52fe9ee815c38a496d4224fa5c4a452d3b75858a0",
+    "floor-startup-status.py": "fa8b31964e3e2cff149b8d1c7b1bfe23d7a66f4b49e5fc0b4c66778717178b36",
+    "test-floor-settings-captions.py": "119013f260e94f9c2eca4dff897f629839ceedfdae654881bf54e1262c2503b7"
   },
   "inheritedFiles": {
     "active-clock-pins.json": "93dbf9a7ad8321a7ca03d598640634f2c8873fc2ab08bc2a336e7fbb917a23ee",
     "display01-discovery.js": "5ab94153fd5854e8267ac1a420dce6c20b098752b548d76397ebecfe046c6c87",
     "verify-ci-fixture.py": "1f522c14dbf688afe54f2c8578e08dd5ba6a2ce3e151ac7d9605d27309e7926c"
-  }
+  },
+  "downloadDriverInputSHA256": "a9e566bd676ea3eb2ca354657b1a952b4bc916baaaa0f8a5f2044ddd3fe1a163",
+  "downloadDriverInstalledSHA256": "18622c064950a9108c413fe6c8b913330808d3f192c2f476eded50d6f29e073f"
 }
