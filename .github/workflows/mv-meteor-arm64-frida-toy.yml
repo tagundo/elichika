@@ -1,0 +1,44 @@
+name: Owned process ARM64 Frida observer test
+
+on:
+  push:
+    branches: [codex/camera-order-android-qa-20261130]
+    paths:
+      - .github/workflows/mv-meteor-arm64-frida-toy.yml
+      - qa-mvdump/meteor-arm64-frida-toy/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meteor-arm64-frida-owned-toy
+  cancel-in-progress: false
+
+jobs:
+  owned-fixture:
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/codex/camera-order-android-qa-20261130'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the fixed ARM64 Frida wheel
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          wheel="$RUNNER_TEMP/frida-16.6.6-cp37-abi3-manylinux_2_17_aarch64.whl"
+          curl --silent --show-error --fail --max-time 20 --max-filesize 15418294 --output "$wheel" \
+            'https://files.pythonhosted.org/packages/12/c1/0dd58b9d70b7b9db66faa1b8af142ba2d116ae3c84faa7a4386c742df90f/frida-16.6.6-cp37-abi3-manylinux_2_17_aarch64.whl'
+          test "$(wc -c < "$wheel")" -eq 15418294
+          printf '%s  %s\n' ab9ca0e41e89cc881dbaa33c724066c9839c1b92a06b9f92fa9ab00dc31d62e0 "$wheel" | sha256sum -c -
+          python3 -m pip install --no-index --no-deps --no-compile --target "$RUNNER_TEMP/owned-frida" "$wheel"
+      - name: Compare observation points on only the owned assembly fixture
+        working-directory: qa-mvdump/meteor-arm64-frida-toy
+        env:
+          ELICHIKA_OWN_ARM64_FRIDA_TOY: '1'
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          node --check frida-toy.js
+          PYTHONPATH="$RUNNER_TEMP/owned-frida" timeout --signal=TERM --kill-after=3s 20s python3 -B run-frida-toy.py
