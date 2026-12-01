@@ -28,13 +28,6 @@ func activateExactLibrary(_ pid: Int32, _ windowID: UInt32) throws {
         throw QAError.invalid("Exact settled PlayCover library window is unavailable")
     }
 
-    func frontCategory(_ front: NSRunningApplication?) -> String {
-        guard let front = front else { return "none" }
-        if front.processIdentifier == pid { return "expected_playcover" }
-        if front.processIdentifier == ProcessInfo.processInfo.processIdentifier { return "this_helper" }
-        if front.bundleIdentifier == "com.apple.UserNotificationCenter" { return "known_system_ui" }
-        return "other_app"
-    }
     func active(_ front: NSRunningApplication?) -> Bool {
         front?.processIdentifier == pid && app.isActive && !app.isTerminated
     }
@@ -43,8 +36,8 @@ func activateExactLibrary(_ pid: Int32, _ windowID: UInt32) throws {
     var openStatus = "not_needed"
     var stablePeak = 0
     defer {
-        let result: [String: Any] = ["before": frontCategory(before),
-            "after": frontCategory(workspace.frontmostApplication),
+        let result: [String: Any] = ["before": stockLibraryFrontCategory(before, pid),
+            "after": stockLibraryFrontCategory(workspace.frontmostApplication, pid),
             "workspace_open": openStatus, "stable_peak": stablePeak,
             "target_active": app.isActive && !app.isTerminated]
         if let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]) {
@@ -98,5 +91,5 @@ func activateExactLibrary(_ pid: Int32, _ windowID: UInt32) throws {
           abs(finalWindow.height - originalWindow.height) < 0.5 else {
         throw QAError.invalid("Exact settled PlayCover library window is unavailable")
     }
-    try foreground(pid)
+    try foreground(pid, .workspaceHandoff)
 }

@@ -1,10 +1,15 @@
 """Classify private pinned startup receipts using fixed public categories."""
 
 import json
+import math
 import os
 from pathlib import Path
 import re
 import signal
+import subprocess
+import time
+
+from stock_game_attach import own_running_process
 
 
 REGION = "GL_LOCAL_ORIGINAL_CONTROL"
@@ -40,6 +45,14 @@ AX_REJECTIONS = {
 FRONT_CATEGORIES = {"expected_playcover", "this_helper", "known_system_ui", "other_app", "none"}
 WORKSPACE_OPEN_STATUSES = {"not_needed", "same_pid", "different_owner", "callback_error", "callback_timeout"}
 FOREGROUND_PREFIX = "STOCK_LIBRARY_FOREGROUND "
+AX_PHASE_PREFIX = "STOCK_LIBRARY_AX "
+AX_PHASES = (
+    "workspace_handoff", "initial_window", "initial_capture_complete", "initial_window_recheck",
+    "initial_caption", "initial_caption_recheck", "fresh_window", "fresh_capture_complete",
+    "fresh_window_recheck", "fresh_caption", "fresh_caption_recheck", "click1_preflight",
+    "click1_window", "before_click1", "after_click1", "click2_preflight",
+    "click2_window", "before_click2", "after_input",
+)
 
 
 def categories(data):
@@ -178,6 +191,67 @@ def library_foreground_diagnostic(folder):
             type(receipt["target_active"]) is not bool):
         return {}
     return receipt
+
+
+def library_ax_diagnostic(folder):
+    try:
+        command = json.loads((folder / "normal-launch.json").read_text())
+    except (OSError, ValueError):
+        return []
+    stderr = command.get("stderr") if isinstance(command, dict) else None
+    if not isinstance(stderr, str):
+        return []
+    phases = []
+    last = -1
+    for line in stderr.splitlines():
+        if not line.startswith(AX_PHASE_PREFIX):
+            continue
+        fields = line[len(AX_PHASE_PREFIX):].split()
+        if len(fields) != 2 or fields[0] not in AX_PHASES or fields[1] not in FRONT_CATEGORIES:
+            continue
+        phase, front = fields
+        index = AX_PHASES.index(phase)
+        if index <= last:
+            return []
+        phases.append({"phase": phase, "front": front})
+        last = index
+    return phases
+
+
+def has_posted_retry_click(folder, playcover_pid, window_id, since):
+    path = folder / "actual-library-doubleclick" / "stock-click-1-posted.json"
+    try:
+        if path.is_symlink() or path.stat().st_size > 256:
+            return False
+        row = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return False
+    if not isinstance(row, dict) or set(row) != {"click", "playcover_pid", "window_id", "posted_at"}:
+        return False
+    posted = row["posted_at"]
+    return (all(type(row[key]) is int for key in ("click", "playcover_pid", "window_id")) and
+            (row["click"], row["playcover_pid"], row["window_id"]) == (1, playcover_pid, window_id) and
+            type(posted) in (int, float) and math.isfinite(posted) and
+            since <= posted <= min(since + 45, time.time()))
+
+
+def verified_live_retry_game(state, app, alias, executable):
+    apps = state.get("applications")
+    if state.get("error") or not isinstance(apps, list) or len(apps) != 1:
+        return None
+    [live] = apps
+    pid = live.get("pid")
+    if (live.get("bundle_identifier") != BUNDLE or type(pid) is not int or pid <= 0 or
+            live.get("bundle_path") not in (str(app), str(alias)) or
+            not isinstance(live.get("executable_url"), str) or not live["executable_url"]):
+        return None
+    try:
+        if (Path(live["executable_url"]).resolve(strict=True) == executable.resolve(strict=True)
+                and own_running_process(pid)):
+            return apps
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        pass
+    return None
 
 
 def reuse_verified(result, folder):

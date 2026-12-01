@@ -16,8 +16,8 @@ import sys
 
 from stock_game_attach import public_report
 from stock_uikit_exit import (BUNDLE, EARLY_EXIT, EXACT_LOG, REGION, RELAUNCH_REGION, VERIFIED_LAUNCH,
-                              categories, library_foreground_diagnostic, library_launch_diagnostic,
-                              reuse_verified)
+                              categories, library_ax_diagnostic, library_foreground_diagnostic,
+                              library_launch_diagnostic, reuse_verified)
 
 
 RECIPE = "3382c5132b3a005ba15a2713377872b643e8fb8e"
@@ -98,14 +98,32 @@ SELECT_LIBRARY_PID = "            pc_pid = pc_apps[0]['pid']\n"
 CHECK_FRESH_LIBRARY_PID = """            if candidate.get('reuse_previous_install'):
                 assert pc_pid == refresh['fresh_library_pid'], 'Retry must target the same settled PlayCover library'
 """
-TILE_COMMAND = """            launch = command([build/'AXPlayCoverLaunch','--pid',pc_pid,'--proof-dir',
+TILE_COMMAND = """            launch_wall = time.time()
+            launch = command([build/'AXPlayCoverLaunch','--pid',pc_pid,'--proof-dir',
                               folder/'actual-library-doubleclick','--exact',library_caption],timeout=45)
 """
-RETRY_TILE_COMMAND = """            tile_options = (['--window-id',refresh['settled_library_window_id'],'--activate-exact-library','1']
-                            if candidate.get('reuse_previous_install') else [])
+RETRY_TILE_COMMAND = """            tile_options = []
+            if candidate.get('reuse_previous_install'):
+                before_tile = host_state(candidate['bundle_id'])
+                assert not before_tile.get('error') and before_tile.get('applications') == [], 'No game may be running before the verified retry tile'
+                tile_options = ['--window-id',refresh['settled_library_window_id'],'--activate-exact-library','1']
+            launch_wall = time.time()
             launch = command([build/'AXPlayCoverLaunch','--pid',pc_pid,'--proof-dir',
                               folder/'actual-library-doubleclick','--exact',library_caption,*tile_options],timeout=45)
 """
+OBSERVE_GAME_PID = """            running = wait_for(lambda:host_state(candidate['bundle_id']).get('applications'),30) if launch['code'] == 0 else None
+"""
+OBSERVE_POSTED_RETRY = """            if launch['code'] != 0 and candidate.get('reuse_previous_install'):
+                from stock_uikit_exit import has_posted_retry_click, verified_live_retry_game
+                if (result.get('pinned_standard_playtools_verified') is True and
+                        result.get('bundle_verification_passed') is True and
+                        has_posted_retry_click(folder, pc_pid, refresh['settled_library_window_id'], launch_wall)):
+                    executable = app / installed_info['CFBundleExecutable']
+                    running = wait_for(lambda:verified_live_retry_game(
+                        host_state(candidate['bundle_id']), app, alias, executable),30)
+                    result['observed_after_posted_retry_click'] = bool(running)
+"""
+NO_OBSERVED_CRASH = "                startup_capture(0,'startup-no-observed-pid')\n"
 POST_FAILURE = """            if not result['post_actual_gui_launch_bundle_verified']:
                 result['status'] = 'FAIL_VERIFICATION_AFTER_ACTUAL_GUI_LAUNCH'
 """
@@ -209,12 +227,80 @@ def patch_library_activation(destination):
     source.write_text(content.replace(first_observation, initial + first_observation))
 
 
+def patch_library_phases(destination):
+    source = destination / "AXPlayCoverLaunch.swift"
+    content = source.read_text()
+    helper = Path(__file__).with_name("stock-library-phases.swift.inc").read_text()
+    # Bind diagnostic phase labels to each existing guard in the pinned helper.
+    replacements = (
+        ("func foreground(_ pid: Int32) throws {",
+         helper + "\nfunc foreground(_ pid: Int32, _ phase: StockAXPhase) throws {\n"
+         "    var traceFront: NSRunningApplication? = nil\n"
+         "    defer { stockAXTrace(phase, pid, traceFront ?? NSWorkspace.shared.frontmostApplication) }"),
+        ("    try require(NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,",
+         "    let front = NSWorkspace.shared.frontmostApplication\n"
+         "    traceFront = front\n"
+         "    try require(front?.processIdentifier == pid,"),
+        ("func window(_ pid: Int32, _ requested: UInt32?) throws -> Window {\n    try foreground(pid)",
+         "func window(_ pid: Int32, _ requested: UInt32?, _ phase: StockAXPhase) throws -> Window {\n"
+         "    try foreground(pid, phase)"),
+        ("    let target = try window(pid, requested)",
+         "    let initial = name == \"initial\"\n"
+         "    let target = try window(pid, requested, initial ? .initialWindow : .freshWindow)"),
+        ("    try foreground(pid)\n    let after = try window(pid, target.id)",
+         "    try foreground(pid, initial ? .initialCapture : .freshCapture)\n"
+         "    let after = try window(pid, target.id, initial ? .initialWindowRecheck : .freshWindowRecheck)"),
+        ("func nativeCaption(_ pid: Int32, _ caption: String) throws -> NativeCaption {\n    try foreground(pid)",
+         "func nativeCaption(_ pid: Int32, _ caption: String, _ initial: Bool) throws -> NativeCaption {\n"
+         "    try foreground(pid, initial ? .initialCaption : .freshCaption)"),
+        ("    visit(application, 0)\n    try foreground(pid)",
+         "    visit(application, 0)\n"
+         "    try foreground(pid, initial ? .initialCaptionRecheck : .freshCaptionRecheck)"),
+        ("func nativeDoubleClick(_ image: Observation, _ target: NativeCaption) throws -> [String: Double] {\n"
+         "    try foreground(image.window.pid)\n    let current = try window(image.window.pid, image.window.id)",
+         "func nativeDoubleClick(_ image: Observation, _ target: NativeCaption, _ proof: URL?) throws -> [String: Double] {\n"
+         "    try foreground(image.window.pid, .click1Preflight)\n"
+         "    let current = try window(image.window.pid, image.window.id, .click1Window)"),
+        ("    move.post(tap: .cghidEventTap)",
+         "    try foreground(current.pid, .beforeClick1)\n    move.post(tap: .cghidEventTap)"),
+        ("    firstUp.post(tap: .cghidEventTap)\n",
+         "    firstUp.post(tap: .cghidEventTap)\n"
+         "    stockAXTrace(.afterClick1, current.pid, NSWorkspace.shared.frontmostApplication)\n"
+         "    if let proof = proof { try stockPostedClick(1, current, proof) }\n"),
+        ("    try foreground(image.window.pid)\n    let secondWindow = try window(image.window.pid, image.window.id)",
+         "    try foreground(image.window.pid, .click2Preflight)\n"
+         "    let secondWindow = try window(image.window.pid, image.window.id, .click2Window)"),
+        ("    secondDown.post(tap: .cghidEventTap)",
+         "    try foreground(secondWindow.pid, .beforeClick2)\n    secondDown.post(tap: .cghidEventTap)"),
+        ("    secondUp.post(tap: .cghidEventTap)\n",
+         "    secondUp.post(tap: .cghidEventTap)\n"
+         "    stockAXTrace(.afterInput, secondWindow.pid, NSWorkspace.shared.frontmostApplication)\n"
+         "    if let proof = proof { try stockPostedClick(2, secondWindow, proof) }\n"),
+        ("let first=try nativeCaption(pid,caption)", "let first=try nativeCaption(pid,caption,true)"),
+        ("let second=try nativeCaption(pid,caption)", "let second=try nativeCaption(pid,caption,false)"),
+        ("let point=try nativeDoubleClick(freshImage,second)",
+         "let point=try nativeDoubleClick(freshImage,second,values[\"--activate-exact-library\"] == nil ? nil : proof)"),
+    )
+    for original, replacement in replacements:
+        need(content.count(original) == 1)
+        content = content.replace(original, replacement)
+    source.write_text(content)
+
+    host = destination / "HostEvidence.swift"
+    content = host.read_text()
+    row = '"bundle_path": app.bundleURL?.path ?? "", "active": app.isActive, "windows": windows]'
+    need(content.count(row) == 1)
+    host.write_text(content.replace(row, row[:-1] +
+                    ', "executable_url": app.executableURL?.path ?? ""]'))
+
+
 def copy_recipe(source, destination):
     need(capture(["git", "rev-parse", "HEAD"], source) == RECIPE)
     need(not capture(["git", "status", "--porcelain", "--untracked-files=no"], source))
     shutil.copytree(source / "qa" / "playcover", destination)
     patch_window_fit(destination)
     patch_library_activation(destination)
+    patch_library_phases(destination)
     for name in ("stock_game_attach.py", "stock_uikit_exit.py"):
         shutil.copyfile(Path(__file__).with_name(name), destination / name)
     manifest_path = destination / "manifest.json"
@@ -234,13 +320,16 @@ def copy_recipe(source, destination):
     runner = runner_path.read_text()
     need(all(runner.count(anchor) == 1 for anchor in
              (SELECT_CANDIDATES, RELAUNCH_POLICY, EXECUTE_CANDIDATE, SAME_INSTALL_LIBRARY,
-              SELECT_LIBRARY_PID, TILE_COMMAND, POST_FAILURE, FINAL_OBSERVATION)))
+              SELECT_LIBRARY_PID, TILE_COMMAND, OBSERVE_GAME_PID, NO_OBSERVED_CRASH,
+              POST_FAILURE, FINAL_OBSERVATION)))
     runner = runner.replace(SELECT_CANDIDATES, "    selected_candidates = []\n")
     runner = runner.replace(RELAUNCH_POLICY, RELAUNCH_POLICY_ORIGINAL)
     runner = runner.replace(EXECUTE_CANDIDATE, EXECUTE_CANDIDATE + CHECK_RELAUNCH)
     runner = runner.replace(SAME_INSTALL_LIBRARY, REFRESH_SAME_INSTALL_LIBRARY)
     runner = runner.replace(SELECT_LIBRARY_PID, SELECT_LIBRARY_PID + CHECK_FRESH_LIBRARY_PID)
     runner = runner.replace(TILE_COMMAND, RETRY_TILE_COMMAND)
+    runner = runner.replace(OBSERVE_GAME_PID, OBSERVE_GAME_PID + OBSERVE_POSTED_RETRY)
+    runner = runner.replace(NO_OBSERVED_CRASH, "")
     runner = runner.replace(POST_FAILURE, POST_FAILURE +
                             "                startup_capture(pid, 'startup-post-gui-verification')\n")
     runner_path.write_text(runner.replace(FINAL_OBSERVATION, ATTACH_BEFORE_EXIT + FINAL_OBSERVATION))
@@ -340,7 +429,7 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
         data = read_json(path)
         need(data["bundle_identifier"] == BUNDLE and data["pid"] == (pid or 0))
         available = True
-        for row in data["crashes"]:
+        for row in (data["crashes"] if pid else []):
             sha = row["sha256"]
             need(isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{64}", sha))
             crashes.setdefault(sha, row)
@@ -399,12 +488,15 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
     return dict(step="original_launch", status=state, observed_stage=last_stage, startup_pass=passed,
                 attempt="same_install_relaunch" if region == RELAUNCH_REGION else "initial",
                 same_install_reuse_verified=reused, library_launch_diagnostic=library_launch_diagnostic(observed),
+                library_ax_phases=library_ax_diagnostic(latest),
                 startup_diagnostics_available=available, window_fit=fit,
                 game_attach=public_report(observed.get("game_attach")),
                 player_log_count=len(player_logs), os_log_states=sorted(log_read_states),
                 server_ready_before_import=server_ready, original_bundle_verified=verified,
                 original_prelaunch_verified=(installed and observed.get("bundle_verification_passed") is True and
                                              observed.get("pinned_standard_playtools_verified") is True),
+                original_postlaunch_verified=(installed and observed.get("post_actual_gui_launch_bundle_verified") is True),
+                observed_after_posted_retry_click=observed.get("observed_after_posted_retry_click") is True,
                 launch_pid_observed=bool(pid), game_window_visible=app_visible,
                 unity_init_marker=unity, unity_device_marker=gfx, game_metal_marker=metal,
                 graphics_failure=graphics_failure, loader_failure=loader_failure,
