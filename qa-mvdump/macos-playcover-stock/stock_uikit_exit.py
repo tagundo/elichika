@@ -10,6 +10,7 @@ import subprocess
 import time
 
 from stock_game_attach import own_running_process
+from stock_crash_frames import LAST_EXCEPTION_FIELD, public_frame_receipts
 
 
 REGION = "GL_LOCAL_ORIGINAL_CONTROL"
@@ -71,6 +72,78 @@ def categories(data):
                      if re.search(rf"\b{re.escape(name)}\b", scene[:1000], re.IGNORECASE)}
             scenes.update(known or {"scene_creation_generic"})
     return sorted(assertions), sorted(scenes)
+
+
+_REASON_RULES = (
+    ("scene_configuration_missing", r'Info\.plist contained no UIScene configuration dictionary'
+     r'(?: \(looking for configuration named "[A-Za-z0-9_(). -]{1,80}"\))?\.?'),
+    ("scene_manifest_not_dictionary", r"(?:UIApplicationSceneManifest|UISceneConfigurations)"
+     r" (?:must be a|is not a) dictionary\.?"),
+    ("delegate_window_property_required", r"The (?:app|application|scene) delegate must implement the window"
+     r" property if it wants to use a main storyboard file\.?"),
+    ("appkit_window_main_thread", r"NSWindow drag regions should only be invalidated on the Main Thread!"),
+)
+_SCENE_EXCEPTION_LINE = re.compile(
+    r"""^(?:\*\*\* )?Terminating app due to uncaught exception (['"])NSInternalInconsistencyException\1, """
+    r"""reason: (['"])([^\r\n]{1,480})\2\s*$"""
+)
+_MAC_SCENE_ASSERTION = re.compile(r"^-\[UINSApplicationDelegate [A-Za-z0-9_:]*(?:Scene|scene)[A-Za-z0-9_:]*\]$")
+
+
+def _uikit_reason_family(assertion):
+    if not isinstance(assertion, dict):
+        return None
+    if assertion.get("framework") == "UIKitMacHelper":
+        method = assertion.get("assertion_method")
+        if isinstance(method, str) and len(method) <= 256 and _MAC_SCENE_ASSERTION.fullmatch(method):
+            return "mac_compatibility_delegate_scene_assertion"
+    if assertion.get("name") != "NSInternalInconsistencyException":
+        return None
+    reason = assertion.get("reason")
+    if not isinstance(reason, str) or len(reason) > 480:
+        return None
+    return next((family for family, pattern in _REASON_RULES if re.fullmatch(pattern, reason)), None)
+
+
+def exact_uikit_reason_families(data, pid):
+    """Read fixed reason families from the original process's existing private receipt."""
+    if (type(pid) is not int or pid <= 0 or type(data.get("pid")) is not int or data["pid"] != pid or
+            data.get("bundle_identifier") != BUNDLE or data.get("executable") != "global" or
+            data.get("raw_log_contents_exported") is not False):
+        return set()
+    found = set()
+
+    def collect(assertion):
+        family = _uikit_reason_family(assertion)
+        if family is not None:
+            found.add(family)
+
+    unified = data.get("unified_startup")
+    if isinstance(unified, dict) and unified.get("status") == EXACT_LOG and isinstance(unified.get("records"), list):
+        for row in unified["records"][:160]:
+            if not isinstance(row, dict):
+                continue
+            collect(row.get("objc_launch_assertion"))
+            # The pinned reader puts scene-related exception lines in this lane before its
+            # ordinary assertion parser. A standalone scene warning does not qualify.
+            line = row.get("scene_creation_failure")
+            match = _SCENE_EXCEPTION_LINE.fullmatch(line) if isinstance(line, str) and len(line) <= 600 else None
+            if match is not None:
+                collect({"name": "NSInternalInconsistencyException", "reason": match[3]})
+    crashes = data.get("crashes")
+    if isinstance(crashes, list):
+        for crash in crashes[:32]:
+            if not isinstance(crash, dict) or crash.get("executable") != "global" or crash.get("bundle_identifier") not in (None, BUNDLE):
+                continue
+            # This stack field is generated only after the original image UUID check.
+            postmortems = public_frame_receipts((crash,), pid)
+            if not any("uikit_scene" in row.get(LAST_EXCEPTION_FIELD, ()) for row in postmortems):
+                continue
+            assertions = crash.get("objc_launch_assertions")
+            if isinstance(assertions, list):
+                for assertion in assertions[:16]:
+                    collect(assertion)
+    return found
 
 
 def should_relaunch(base, folder):

@@ -28,6 +28,21 @@ FRAME_FAMILIES = {"uikit_scene", "uikit_bootstrap", "uikit_other", "appkit", "sy
                   "dynamic_loader", "playtools", "original_game", "unknown"}
 THREAD_BINDINGS = {"faulting_index", "unique_triggered", "conflicting", "unresolved"}
 LAST_EXCEPTION_FIELD = "last_exception_frame_families"
+FIRST_SCENE_FIELD = "first_exception_scene_family"
+SCENE_CLASS = re.compile(
+    r"^(?:__\d{1,6})?[-+]\[([A-Za-z0-9]+) [A-Za-z_][A-Za-z0-9_:]*\]"
+    r"(?:_block_invoke(?:_\d{1,6})?)?$"
+)
+SCENE_CLASSES = {
+    "UIKit": {"UIScene": "ui_scene", "UIWindowScene": "ui_window_scene",
+              "UISceneLifecycleMultiplexer": "ui_scene_lifecycle"},
+    "UIKitCore": {"UIScene": "ui_scene", "UIWindowScene": "ui_window_scene",
+                  "UISceneLifecycleMultiplexer": "ui_scene_lifecycle"},
+    "UIKitMacHelper": {"UINSApplicationDelegate": "mac_compatibility_delegate_scene"},
+    "FrontBoard": {"FBWorkspaceScene": "frontboard_workspace_scene", "FBSScene": "frontboard_client_scene"},
+    "FrontBoardServices": {"FBSScene": "frontboard_client_scene", "FBWorkspaceScene": "frontboard_workspace_scene"},
+}
+FIRST_SCENE_FAMILIES = {family for classes in SCENE_CLASSES.values() for family in classes.values()}
 APPKIT_SELECTOR = re.compile(r"^(?:__\d+)?[-+]\[(NSApplication|NSWindow|NSWindowController) "
                               r"[A-Za-z_][A-Za-z0-9_:]*\](?:_block_invoke(?:_\d+)?)?$")
 APPKIT_EXCEPTION_DELIVERY = {"-[NSApplication reportException:]", "-[NSApplication _crashOnException:]"}
@@ -126,6 +141,20 @@ def _last_exception_family(images, frame, playtools_uuid):
     return family
 
 
+def _first_exception_scene(frames, images, families):
+    for frame, family in zip(frames, families, strict=True):
+        if family != "uikit_scene":
+            continue
+        image = images[frame["imageIndex"]]
+        path, symbol = image.get("path"), frame.get("symbol")
+        framework = SYSTEM_FRAMEWORK.fullmatch(path) if isinstance(path, str) else None
+        klass = SCENE_CLASS.fullmatch(symbol) if isinstance(symbol, str) and len(symbol) <= 256 else None
+        if framework and klass:
+            return SCENE_CLASSES.get(framework[1], {}).get(klass[1])
+        return None
+    return None
+
+
 def _last_exception_frames(frames, images):
     if not isinstance(frames, list) or not frames or sum(map(_original_image, images[:MAX_IMAGES])) != 1:
         return []
@@ -152,8 +181,11 @@ def private_frame_receipt(payload, pid, executable, bundle):
         if isinstance(frames, list):
             result["frame_families"] = [_frame_family(images, frame, playtools_uuid) for frame in frames[:MAX_FRAMES]]
         if exception_frames:
-            result[LAST_EXCEPTION_FIELD] = [_last_exception_family(images, frame, playtools_uuid)
-                                            for frame in exception_frames]
+            families = [_last_exception_family(images, frame, playtools_uuid) for frame in exception_frames]
+            result[LAST_EXCEPTION_FIELD] = families
+            first = _first_exception_scene(exception_frames, images, families)
+            if first is not None:
+                result[FIRST_SCENE_FIELD] = first
     return result
 
 
@@ -171,7 +203,7 @@ def public_frame_receipts(crashes, pid):
             continue
         receipt = crash.get("stock_frame_families")
         core = {"thread_binding", "frame_families"}
-        if not isinstance(receipt, dict) or not core <= receipt.keys() <= core | {LAST_EXCEPTION_FIELD}:
+        if not isinstance(receipt, dict) or not core <= receipt.keys() <= core | {LAST_EXCEPTION_FIELD, FIRST_SCENE_FIELD}:
             continue
         binding = receipt["thread_binding"]
         families = receipt["frame_families"]
@@ -182,6 +214,9 @@ def public_frame_receipts(crashes, pid):
         last_exception = receipt.get(LAST_EXCEPTION_FIELD)
         if last_exception and _allowlisted_families(last_exception, LAST_EXCEPTION_FAMILIES):
             result[LAST_EXCEPTION_FIELD] = last_exception
+            first = receipt.get(FIRST_SCENE_FIELD)
+            if "uikit_scene" in last_exception and type(first) is str and first in FIRST_SCENE_FAMILIES:
+                result[FIRST_SCENE_FIELD] = first
         if result not in results:
             results.append(result)
         if len(results) == MAX_REPORTS:

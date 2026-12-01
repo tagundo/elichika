@@ -22,6 +22,7 @@ TOTAL_SECONDS = 30
 CONTEXT_PAIRS = (("baseline", "baseline_pair_verified"), ("later", "later_pair_verified"))
 CONTEXT_FLAGS = ("split_title_tokens", "language_options", "language_confirmation", "terms_context",
                  "download_settings_caption", "download_progress_caption", "download_error_caption")
+CHOOSER_FLAGS = ("chooser_ocr_attempted", "chooser_languages_supported")
 BOX_RESULTS = ("unavailable", "stable", "changed")
 
 
@@ -49,7 +50,8 @@ def public_title_context(row, startup_pass):
             "title_box_consistency": boxes,
             "frames": [{"caption_result": frame["caption_result"],
                         "exact_caption_occurrences": frame["exact_caption_occurrences"],
-                        **{key: frame.get(key) is True for key in CONTEXT_FLAGS}} for frame in frames],
+                        **{key: frame.get(key) is True for key in CONTEXT_FLAGS},
+                        **{key: frame[key] is True for key in CHOOSER_FLAGS if key in frame}} for frame in frames],
         }
     return contexts
 
@@ -114,6 +116,30 @@ def _record_context(flags, label, samples):
         flags[f"{label}_context"] = {"frames": frames, "title_box_consistency": boxes}
     except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
         pass
+
+
+def _supplement_chooser(flags, samples, temporary, vision, deadline, finish):
+    context = flags.get("later_context")
+    if not context:
+        return
+    for index, (sample, frame) in enumerate(zip(samples, context["frames"], strict=True)):
+        if frame["language_options"] or "english" not in {text for text, _ in _confident_rows(sample)}:
+            continue
+        receipt = temporary / f"chooser-{index}.json"
+        try:
+            with receipt.open("xb") as stream:
+                frame["chooser_ocr_attempted"] = True
+                image = temporary / f"capture-{index}" / sample["screenshot"]
+                _run([vision, "stock-chooser-ocr", image, sample["screenshotSHA256"]],
+                     deadline, finish, 4, stdout=stream)
+            result = _json(receipt) if receipt.stat().st_size <= 128 else None
+            if not isinstance(result, dict) or set(result) != {"languages_supported", "other_options_observed"}:
+                continue
+            frame["chooser_languages_supported"] = result["languages_supported"] is True
+            frame["language_options"] = (frame["chooser_languages_supported"] and
+                                         result["other_options_observed"] is True)
+        except (KeyError, OSError, ValueError, subprocess.SubprocessError):
+            continue
 
 
 def _readable_text(observation):
@@ -211,12 +237,14 @@ def observe_title_wait(folder, observed, original_sha, app, build):
                         age <= 0 or (samples and age < MIN_SAMPLE_SPACING) or time.monotonic() >= deadline):
                     return flags
                 samples.append(shot)
-        text = [_readable_text(sample) for sample in samples]
-        first, second = map(_caption, samples)
-        flags.update(later_pair_verified=True, later_text_observed=any(text), later_text_observed_in_both=all(text),
-                     stable_native_title_prompt_observed=(first is not None and second is not None and
-                                                          _same(first, second, 0.02)))
-        _record_context(flags, "later", samples)
+            text = [_readable_text(sample) for sample in samples]
+            first, second = map(_caption, samples)
+            flags.update(later_pair_verified=True, later_text_observed=any(text), later_text_observed_in_both=all(text),
+                         stable_native_title_prompt_observed=(first is not None and second is not None and
+                                                              _same(first, second, 0.02)))
+            _record_context(flags, "later", samples)
+            if not flags["stable_native_title_prompt_observed"]:
+                _supplement_chooser(flags, samples, temporary, vision, deadline, finish)
     except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError, subprocess.SubprocessError):
         pass
     return flags

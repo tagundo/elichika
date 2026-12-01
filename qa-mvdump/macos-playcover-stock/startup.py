@@ -21,7 +21,8 @@ from stock_title_wait import public_title_context, public_title_wait
 from stock_crash_frames import public_frame_receipts
 from stock_launch_lifecycle import public_lifecycle
 from stock_uikit_exit import (BUNDLE, EARLY_EXIT, EXACT_LOG, REGION, RELAUNCH_REGION, VERIFIED_LAUNCH,
-                              categories, library_ax_diagnostic, library_foreground_diagnostic,
+                              categories, exact_uikit_reason_families, library_ax_diagnostic,
+                              library_foreground_diagnostic,
                               library_launch_diagnostic, reuse_verified)
 
 
@@ -358,6 +359,15 @@ def copy_recipe(source, destination):
     patch_window_fit(destination)
     patch_library_activation(destination)
     patch_library_phases(destination)
+    vision = destination / "VisionQA.swift"
+    content = vision.read_text()
+    entry = "do {\n    let args = Array(CommandLine.arguments.dropFirst())\n"
+    need(content.count(entry) == 1)
+    chooser = Path(__file__).with_name("stock-chooser-ocr.swift.inc").read_text()
+    vision.write_text(content.replace(entry, chooser + entry +
+                      '    if args.first == "stock-chooser-ocr" {\n'
+                      "        try stockChooserOCR(Array(args.dropFirst()))\n"
+                      "        exit(0)\n    }\n"))
     host = destination / "HostEvidence.swift"
     content = host.read_text()
     host_entry = "guard [2, 3].contains(CommandLine.arguments.count) else { exit(2) }"
@@ -509,7 +519,7 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
     pid = observed.get("actual_pid")
     latest = evidence / region
     lines, crashes, log_read_states, player_logs = [], {}, set(), set()
-    assertion_categories, scene_categories = set(), set()
+    assertion_categories, scene_categories, assertion_reasons = set(), set(), set()
     available, launch_assertion, scene_failure = False, False, False
     for label in STARTUP_LABELS:
         path = latest / label / "startup-diagnostic.json"
@@ -518,6 +528,7 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
         data = read_json(path)
         need(data["bundle_identifier"] == BUNDLE and data["pid"] == (pid or 0))
         available = True
+        assertion_reasons.update(exact_uikit_reason_families(data, pid))
         for row in (data["crashes"] if pid else []):
             sha = row["sha256"]
             need(isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{64}", sha))
@@ -599,6 +610,9 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
                 graphics_failure=graphics_failure, loader_failure=loader_failure,
                 uikit_launch_assertion=launch_assertion, scene_creation_failure=scene_failure,
                 uikit_assertion_categories=sorted(assertion_categories), scene_failure_categories=sorted(scene_categories),
+                uikit_reason_families=(sorted(assertion_reasons) if verified and
+                                       observed.get("pinned_standard_playtools_verified") is True and
+                                       state == EARLY_EXIT else []),
                 matching_crashes=len(crashes), crash_postmortems=crash_postmortems,
                 termination_classes=sorted(namespaces & TERMINATION_TYPES),
                 exception_types=sorted(exceptions & CRASH_TYPES), loopback_http_2xx=dict(endpoints),
