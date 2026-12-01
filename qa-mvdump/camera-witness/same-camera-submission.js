@@ -288,11 +288,13 @@ function prepareCapture(io,owner,options,base,camera,clockAtSubmit,checkLive) {
       "draw-entry vector changed across native sort");
   }
   const jobIO={...io,readSortItems,pinDrawEntryVector(header,storage) {
-    if (!(storage.entries>>56n)) return;
     const job=drawEntryJob(header);
-    // Retain a worker-side owner snapshot for the alternate. Readable raw
-    // addresses continue through the ordinary path even if this proof fails.
-    try { checkLive(); job.drawEntries=drawEntryVector(job,header,storage); }
+    // Even an ordinary DrawEntry vector can own a tagged Shader pointer.
+    // A failed snapshot leaves ordinary reads eligible, but forbids aliases.
+    try {
+      if (storage.entries>>56n) checkLive();
+      job.drawEntries=drawEntryVector(job,header,storage);
+    }
     catch(error) { job.drawEntriesFailure=error; }
   },readDrawEntry(header,storage,entryId) {
     need(Number.isInteger(entryId) && entryId>=0 && entryId<storage.entryCount,"native DrawEntry index out of range");
@@ -309,6 +311,49 @@ function prepareCapture(io,owner,options,base,camera,clockAtSubmit,checkLive) {
       }
       return raw.boundedCopy(io,job.drawEntries.local+offset,Number(DRAW_ENTRY_STRIDE),"draw-entry-canonical");
     }
+  },readShaderIdentity(header,storage,entryId,bytes) {
+    // The original comparator loads the full pointer from DrawEntry+0, compares
+    // it unchanged, then reads exactly four bytes at +8 in the distinct-pointer arm.
+    const shader=raw.address(new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getBigUint64(0,true));
+    const local=shader&DATA_ADDRESS_MASK;
+    need(!(shader>>56n) || (local>0n && local%8n===0n && local+12n<=DATA_ADDRESS_MASK+1n),
+      "draw-shader identity crosses its address tag or is not aligned");
+    const job=drawEntryJob(header);
+    job.shaderOwners??=new Map();
+    const previous=job.shaderOwners.get(local);
+    let signed, fallback=false;
+    try { signed=uint(io,shader+8n,4,"draw-shader-identity")|0; }
+    catch(error) {
+      if (!(shader>>56n) || io.readFailure?.()!=="no-range, high-byte-set") throw error;
+      need(!previous || previous.shader===shader,"draw-shader identity has ambiguous raw owners");
+      if (!job.drawEntries) throw job.drawEntriesFailure ?? error;
+      if (!job.shaderAliases) {
+        if (!job.readingCanonicalEntries) checkLive();
+        verifyDrawEntryVector(job,header,storage);
+        job.shaderAliases=[];
+      }
+      const owner=raw.hex(bytes);
+      need(raw.hex(jobIO.readDrawEntry(header,storage,entryId))===owner,"draw-shader DrawEntry owner changed");
+      signed=uint(io,local+8n,4,"draw-shader-identity-canonical")|0;
+      need(signed!==0,"draw-shader identity is zero");
+      job.shaderAliases.push({entryId,owner,local,signed});
+      fallback=true;
+    }
+    if (previous && previous.shader!==shader) {
+      need(!previous.fallback,"draw-shader identity has ambiguous raw owners");
+      job.shaderOwners.set(local,{shader:null,fallback:false});
+    } else job.shaderOwners.set(local,{shader,fallback});
+    return signed;
+  },closeShaderIdentities(header,storage) {
+    const job=drawEntryJob(header);
+    if (!job.shaderAliases) return;
+    verifyDrawEntryVector(job,header,storage);
+    for (const {entryId,owner,local,signed} of job.shaderAliases) {
+      need(raw.hex(jobIO.readDrawEntry(header,storage,entryId))===owner,"draw-shader DrawEntry owner changed");
+      const current=uint(io,local+8n,4,"draw-shader-identity-canonical")|0;
+      need(current===signed,"draw-shader identity changed within the native sort batch");
+    }
+    verifyDrawEntryVector(job,header,storage);
   },closeDrawEntryVector(header,storage) {
     const job=drawEntryJob(header);
     if (job.readingCanonicalEntries) verifyDrawEntryVector(job,header,storage);

@@ -89,7 +89,7 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
       renderTags:[tag],targets:[{rendererInstanceId:391,queue:2900,expectedCount:1},{rendererInstanceId:392,queue:2900,expectedCount:1}]};
     const reads=[], readAddresses=[];
     let failure="none", taggedFault="no-range, high-byte-set", faultAddress=null;
-    return {owner,image,options,order,D,A,J,H,E,I,Cam,P,DrawStack,time,render,regions,reads,readAddresses,rootClock:R,
+    return {owner,image,options,order,D,A,J,H,E,I,S,Cam,P,DrawStack,time,render,regions,reads,readAddresses,rootClock:R,
       setTaggedFault(value, address=null){taggedFault=value;faultAddress=address;},
       io:{readFailure:()=>failure,copy(ptr,length){
         reads.push(length);readAddresses.push(ptr);
@@ -277,12 +277,75 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
   const repeatedBatch=repeatedSession.finish(labels).frames[0].transparentMainCameraBatch;
   equal(repeatedBatch.afterSortHex.length,4,"duplicate non-target entry is preserved with distinct pass flags");
   equal(repeated.readAddresses.filter(address=>address===entries+112n).length,1,"repeated entry uses one canonical payload read");
+  const taggedShader=shader|0xb400000000000000n;
+  function tagShader(f, pointer=taggedShader) {
+    f.A.setBigUint64(0xa0,6n,true);
+    for(let i=0;i<3;i++) f.E.setBigUint64(i*0x38,pointer,true);
+  }
+  const shaderWidths=f=>f.readAddresses.flatMap((address,i)=>address===shader+8n || address===taggedShader+8n ?
+    [[address===taggedShader+8n ? "raw" : "alias", f.reads[i]]] : []);
+  for (const entryTagged of [false,true]) {
+    const f=fixture(), session=adapter.prepare(f.io,f.image,f.owner,f.options);
+    tagShader(f);
+    run(f,session,false,optical,entryTagged ? tagDrawEntries(f) : submit);
+    equal(session.finish(labels),complete,"one independently tagged Shader preserves exact source evidence");
+    equal(shaderWidths(f),[["raw",4],["alias",4],["alias",4]],"observe only the signed IID from each coherent Shader");
+  }
+  const mappedShader=fixture(), mappedShaderSession=adapter.prepare(mappedShader.io,mappedShader.image,mappedShader.owner,mappedShader.options);
+  tagShader(mappedShader);
+  mappedShader.regions.push({address:taggedShader,bytes:new Uint8Array(mappedShader.S.buffer.slice(0))});
+  run(mappedShader,mappedShaderSession);
+  equal(mappedShaderSession.finish(labels),complete,"a readable raw Shader pointer keeps the old ordinary path");
+  equal(shaderWidths(mappedShader),[["raw",4]],"raw mapping bypasses the alias path entirely");
+  const negativeShaderIid=fixture(), negativeShaderSession=adapter.prepare(negativeShaderIid.io,negativeShaderIid.image,
+    negativeShaderIid.owner,negativeShaderIid.options);
+  tagShader(negativeShaderIid);negativeShaderIid.S.setInt32(8,-812,true);
+  run(negativeShaderIid,negativeShaderSession);
+  equal(negativeShaderSession.finish(labels).frames[0].transparentMainCameraBatch.shaderInstanceId,{"0x1":-812},
+    "the distinct-pointer comparator's native signed Shader InstanceID is preserved");
   let refused=0;
   function expectFailure(callback,re){
     try { callback(); } catch (error) {assert(re.test(error.message),String(error));refused++;return;}
     throw new Error("invalid observation accepted: "+re);
   }
   const cases=[
+    ...[
+      ["not-readable, high-byte-set",f=>f.setTaggedFault("not-readable, high-byte-set",taggedShader+8n),[]],
+      ["read-failed, high-byte-set",f=>f.setTaggedFault("read-failed, high-byte-set",taggedShader+8n),[]],
+      ["range-end, high-byte-set",f=>f.setTaggedFault("range-end, high-byte-set",taggedShader+8n),[]],
+      ["draw-entry vector does not have valid owned capacity",f=>f.A.setBigUint64(0xa0,7n,true),[]],
+      ["draw-shader identity crosses its address tag",f=>tagShader(f,0xb4fffffffffffff8n),[]],
+      ["draw-shader identity is zero",f=>f.S.setInt32(8,0,true),["alias"]],
+      ["draw-shader identity has ambiguous raw owners",f=>f.E.setBigUint64(0x38,shader|0xb500000000000000n,true),["alias"]],
+    ].map(([detail,tweak,aliases])=>[/missing exact successful native Camera1 tag/,(f,s)=>{
+      tagShader(f);tweak(f);run(f,s);
+      assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes(detail)),detail);
+      equal(shaderWidths(f).filter(([route])=>route==="alias").map(([route])=>route),aliases,"read no alternative of denied Shader");
+    }]),
+    [/missing exact successful native Camera1 tag/,(f,s)=>{
+      tagShader(f);s.prepared(prepared);s.submitted(submit);s.beforeSort(job,sorterThread);
+      f.A.setBigUint64(0xa0,8n,true);s.afterSort(job,sorterThread);s.transparentProjection(optical);
+      assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes("draw-entry vector changed across native sort")),
+        "a Shader does not inherit a stale DrawEntry vector");
+      equal(shaderWidths(f),[["raw",4]],"stale vector never authorizes an alias read");
+    }],
+    ...[[taggedShader+8n,"draw-shader DrawEntry owner changed",true],
+        [shader+8n,"draw-shader DrawEntry owner changed",true],
+        [shader+8n,"draw-shader identity changed within the native sort batch",false]].map(([at,detail,changeOwner])=>
+      [/missing exact successful native Camera1 tag/,(f,s)=>{
+        tagShader(f);const copy=f.io.copy;let touched=false;
+        f.io.copy=(address,width)=>{
+          const bytes=copy(address,width);
+          if (!touched && address===at && width===4) {
+            if (changeOwner) f.E.setUint32(8,731,true);
+            else f.S.setInt32(8,-913,true);
+            touched=true;
+          }
+          return bytes;
+        };
+        run(f,s);
+        assert(touched && Object.values(s.status().sort.rejected).some(reason=>reason.includes(detail)),detail);
+      }]),
     ...[
       ["draw-entry vector does not have valid owned capacity", f=>f.A.setBigUint64(0xa0,7n,true)],
       ["draw-entry vector does not have valid owned capacity", f=>f.A.setBigUint64(0xa0,4n,true)],

@@ -208,6 +208,9 @@ class RolePresenceTests(unittest.TestCase):
             ('unreadable or short native span: draw-entry-canonical (no-range)', 'draw-entry-alias'),
             ('unreadable or short native span: draw-entry-vector-capacity-canonical (not-readable)', 'draw-entry-vector'),
             ('draw-entry vector changed across native sort', 'draw-entry-vector'),
+            ('unreadable or short native span: draw-shader-identity (no-range, high-byte-set)', 'shader.tagged-no-range'),
+            ('unreadable or short native span: draw-shader-identity-canonical (no-range)', 'shader-alias'),
+            ('draw-shader DrawEntry owner changed', 'shader-owner'),
             ('unreadable or short native span: draw-entry not safe to print', 'other'),
         ):
             self.assertEqual(failure_code(reason), expected)

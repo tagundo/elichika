@@ -143,7 +143,8 @@
         const shaderId = alias(shaders, shader);
         const shaderKey = "0x" + shaderId.toString(16);
         if (shaderId && !(shaderKey in shaderInstanceId))
-          shaderInstanceId[shaderKey] = view(boundedCopy(io, shader + 8n, 4, "draw-shader-identity")).getInt32(0, true);
+          shaderInstanceId[shaderKey] = io.readShaderIdentity ? io.readShaderIdentity(finished, storage, entryId, bytes) :
+            view(boundedCopy(io, shader + 8n, 4, "draw-shader-identity")).getInt32(0, true);
         const safeEntry = project(bytes, ENTRY_FIELDS);
         view(safeEntry).setBigUint64(0, BigInt(shaderId), true);
         entries.set(entryId, {iid: nodes.get(nodeId).iid, queue: row.getUint16(0x10, true), bytes: hex(safeEntry)});
@@ -173,6 +174,7 @@
       count === specs[i].expectedCount), "target pass count differs or a required renderer did not submit");
     need(targets.length >= 2 && targets.length <= 32, "captured target total exceeds replay bounds");
     need(targets.every(index => entryFrequency.get(index) === 1), "target DrawEntry occurs more than once in native items");
+    io.closeShaderIdentities?.(finished, storage);
     io.closeDrawEntryVector?.(finished, storage);
     io.closeRenderNodeVector?.(finished, storage);
     return {beforeSortHex, afterSortHex, drawEntriesHex: Object.fromEntries(Array.from(entries, ([i, value]) => [i, value.bytes])),
