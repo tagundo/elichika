@@ -1,0 +1,34 @@
+name: Owned process ARM64 capture pilot
+
+on:
+  push:
+    branches: [codex/camera-order-android-qa-20261130]
+    paths:
+      - .github/workflows/mv-meteor-own-arm64-pilot.yml
+      - qa-mvdump/meteor-arm64-pilot/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meteor-own-arm64-pilot
+  cancel-in-progress: false
+
+jobs:
+  own-process:
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/codex/camera-order-android-qa-20261130'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the owned C fixture and its read-only tracer
+        working-directory: qa-mvdump/meteor-arm64-pilot
+        env:
+          ELICHIKA_OWN_ARM64_TRACE_PILOT: '1'
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          test "$(uname -m)" = aarch64
+          timeout --signal=TERM --kill-after=5s 25s python3 -B -S pilot.py --arm64
