@@ -35,7 +35,11 @@ AX_REJECTIONS = {
     "Exact settled PlayCover library owner is unavailable": "retry_library_owner_unverified",
     "Exact settled PlayCover library window is unavailable": "retry_library_window_unverified",
     "Exact settled PlayCover library activation did not stabilize": "retry_activation_unverified",
+    "Exact settled PlayCover Workspace open could not verify the same owner": "retry_workspace_open_unverified",
 }
+FRONT_CATEGORIES = {"expected_playcover", "this_helper", "known_system_ui", "other_app", "none"}
+WORKSPACE_OPEN_STATUSES = {"not_needed", "same_pid", "different_owner", "callback_error", "callback_timeout"}
+FOREGROUND_PREFIX = "STOCK_LIBRARY_FOREGROUND "
 
 
 def categories(data):
@@ -149,6 +153,31 @@ def library_launch_diagnostic(result):
             return next((category for start, category in AX_REJECTIONS.items() if reason.startswith(start)),
                         "helper_rejected")
     return "helper_unverified"
+
+
+def library_foreground_diagnostic(folder):
+    try:
+        command = json.loads((folder / "normal-launch.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    stderr = command.get("stderr", "") if isinstance(command, dict) else ""
+    if not isinstance(stderr, str):
+        return {}
+    rows = [line[len(FOREGROUND_PREFIX):] for line in stderr.splitlines()
+            if line.startswith(FOREGROUND_PREFIX) and len(line) <= 256]
+    if len(rows) != 1:
+        return {}
+    try:
+        receipt = json.loads(rows[0])
+    except ValueError:
+        return {}
+    enums = {"before": FRONT_CATEGORIES, "after": FRONT_CATEGORIES, "workspace_open": WORKSPACE_OPEN_STATUSES}
+    if (not isinstance(receipt, dict) or set(receipt) != set(enums) | {"stable_peak", "target_active"} or
+            not all(isinstance(receipt[key], str) and receipt[key] in allowed for key, allowed in enums.items()) or
+            type(receipt["stable_peak"]) is not int or not 0 <= receipt["stable_peak"] <= 3 or
+            type(receipt["target_active"]) is not bool):
+        return {}
+    return receipt
 
 
 def reuse_verified(result, folder):

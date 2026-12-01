@@ -16,7 +16,8 @@ import sys
 
 from stock_game_attach import public_report
 from stock_uikit_exit import (BUNDLE, EARLY_EXIT, EXACT_LOG, REGION, RELAUNCH_REGION, VERIFIED_LAUNCH,
-                              categories, library_launch_diagnostic, reuse_verified)
+                              categories, library_foreground_diagnostic, library_launch_diagnostic,
+                              reuse_verified)
 
 
 RECIPE = "3382c5132b3a005ba15a2713377872b643e8fb8e"
@@ -393,6 +394,8 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
     verified = installed and all(observed.get(key) is True for key in VERIFIED_LAUNCH)
     passed = (runner_status == 0 and server_ready and verified and app_visible and safe_fit and
               unity and gfx and metal and not graphics_failure and bool(pid) and not crashes)
+    foreground = ({"library_foreground": library_foreground_diagnostic(latest)}
+                  if region == RELAUNCH_REGION else {})
     return dict(step="original_launch", status=state, observed_stage=last_stage, startup_pass=passed,
                 attempt="same_install_relaunch" if region == RELAUNCH_REGION else "initial",
                 same_install_reuse_verified=reused, library_launch_diagnostic=library_launch_diagnostic(observed),
@@ -408,7 +411,8 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
                 uikit_launch_assertion=launch_assertion, scene_creation_failure=scene_failure,
                 uikit_assertion_categories=sorted(assertion_categories), scene_failure_categories=sorted(scene_categories),
                 matching_crashes=len(crashes), termination_classes=sorted(namespaces & TERMINATION_TYPES),
-                exception_types=sorted(exceptions & CRASH_TYPES), loopback_http_2xx=dict(endpoints))
+                exception_types=sorted(exceptions & CRASH_TYPES), loopback_http_2xx=dict(endpoints),
+                **foreground)
 
 
 def display_record(line, statuses):
