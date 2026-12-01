@@ -83,9 +83,12 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
       timelineSHA256:"a".repeat(64),stageModelSHA256:"b".repeat(64),stageEffectSHA256:"c".repeat(64),
       renderTags:[tag],targets:[{rendererInstanceId:391,queue:2900,expectedCount:1},{rendererInstanceId:392,queue:2900,expectedCount:1}]};
     const reads=[], readAddresses=[];
-    return {owner,image,options,order,D,A,Cam,P,time,regions,reads,readAddresses,rootClock:R,
-      io:{copy(ptr,length){
+    let failure="none", taggedFault="no-range, high-byte-set";
+    return {owner,image,options,order,D,A,J,Cam,P,time,render,regions,reads,readAddresses,rootClock:R,
+      setTaggedFault(value){taggedFault=value;},
+      io:{readFailure:()=>failure,copy(ptr,length){
         reads.push(length);readAddresses.push(ptr);
+        failure=ptr>>56n ? taggedFault : "no-range";
         const region=regions.find(row=>ptr>=row.address&&ptr+BigInt(length)<=row.address+BigInt(row.bytes.length));
         const start=region?Number(ptr-region.address):0;
         return region?.bytes.slice(start,start+length)??null;
@@ -93,17 +96,20 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
   }
   const main={loadEpoch:"synthetic-submission-epoch",threadId:ownerThread};
   const prepared={...main,pc:base+prepareSite,sp:prepStack,x20:handle,x8:data};
-  const submit={...main,pc:base+submitSite,x1:base+BigInt(sort.SORT),x2:job};
+  const submit={...main,pc:base+submitSite,x1:base+BigInt(sort.SORT),x2:job,x8:job,
+    x20:1n,x21:items,x22:items+48n,x23:3n,x25:args};
+  const taggedJob=job|0xb400000000000000n;
+  const taggedSubmit={...submit,x2:taggedJob,x8:taggedJob};
   const taggedGraphics=graphics|0xb400000000000000n;
   const optical={...main,pc:base+projectionSite,sp:stack,x0:graphics,x1:stack+0x40n,x19:graphics,x20:stack+0x40n,x21:0n};
   const labels=[{tick:5182,fps:60,nativeFrameCount:frame,renderTag:tag,directorTimeLE:expectedTime}];
-  function run(f,session,projectionFirst=false,projectionEvent=optical) {
+  function run(f,session,projectionFirst=false,projectionEvent=optical,submission=submit) {
     session.prepared(prepared);
     if(projectionFirst) session.transparentProjection(projectionEvent);
-    session.submitted(submit);
-    session.beforeSort(job,sorterThread);
+    session.submitted(submission);
+    session.beforeSort(submission.x2,sorterThread);
     f.order([1,0,2]);
-    session.afterSort(job,sorterThread);
+    session.afterSort(submission.x2,sorterThread);
     if(!projectionFirst) session.transparentProjection(projectionEvent);
   }
   const f=fixture(), session=adapter.prepare(f.io,f.image,f.owner,f.options);
@@ -129,6 +135,11 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
   equal(rawDevice.finish(labels),complete,"the native mono branch yields identical evidence with an unmapped tagged graphics owner");
   assert(![...f.readAddresses,...tagged.readAddresses].some(address=>address===graphics+0x21b0n || address===taggedGraphics+0x21b0n),
     "the branch proof never reads the graphics mode via either device address");
+  const taggedSort=fixture(), rawJobSession=adapter.prepare(taggedSort.io,taggedSort.image,taggedSort.owner,taggedSort.options);
+  run(taggedSort,rawJobSession,false,optical,taggedSubmit);
+  equal(rawJobSession.finish(labels),complete,"raw tagged job preserves the complete original worker packet");
+  assert(taggedSort.readAddresses.includes(taggedJob) && taggedSort.readAddresses.includes(job),
+    "the typed writer proof reads the small canonical header only after the raw map failed");
   let refused=0;
   function expectFailure(callback,re){
     try { callback(); } catch (error) {assert(re.test(error.message),String(error));refused++;return;}
@@ -172,14 +183,40 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
     [/sort view, eye, mode or data changed/, (f,s)=>{s.prepared(prepared);s.submitted(submit);
       const alias=data+0x10000n;f.regions.push({address:alias,bytes:new Uint8Array(f.D.buffer)});
       f.P.setBigUint64(0x100,alias,true);s.transparentProjection(optical);}],
-    [/sort view, eye, mode or data changed/, (f,s)=>{s.prepared(prepared);
+    [/no exact Camera1/, (f,s)=>{s.prepared(prepared);
       const alias=data+0x10000n;f.regions.push({address:alias,bytes:new Uint8Array(f.D.buffer)});
       f.A.setBigUint64(0x10,alias,true);s.submitted(submit);}],
+    [/job header differs from the native writer/, (f,s)=>{s.prepared(prepared);f.J.setBigUint64(0x18,args+8n,true);
+      s.submitted(taggedSubmit);}],
+    [/job header differs from the native writer/, (f,s)=>{s.prepared(prepared);s.submitted(taggedSubmit);
+      f.J.setBigUint64(0x10,4n,true);s.beforeSort(taggedJob,sorterThread);}],
+    [/job header differs from the native writer/, (f,s)=>{s.prepared(prepared);s.submitted(taggedSubmit);
+      s.beforeSort(taggedJob,sorterThread);f.J.setBigUint64(0,items+16n,true);s.afterSort(taggedJob,sorterThread);}],
+    [/missing exact successful native Camera1 tag/, (f,s)=>{s.prepared(prepared);s.submitted(taggedSubmit);
+      s.transparentProjection(optical);s.beforeSort(job,sorterThread);s.afterSort(job,sorterThread);}],
+    [/prepared rendering epoch differs/, (f,s)=>{s.prepared(prepared);f.render.setUint32(0x388,tag+1,true);
+      s.submitted(taggedSubmit);assert(!f.readAddresses.includes(job),"epoch mismatch refuses before alias access");}],
+    [/frame or Camera1 epoch differs/, (f,s)=>{s.prepared(prepared);f.time.setUint32(0xc8,frame+1,true);
+      s.submitted(taggedSubmit);assert(!f.readAddresses.includes(job),"logical frame mismatch refuses before alias access");}],
+    [/submitted job Camera1 identity changed/, (f,s)=>{s.prepared(prepared);f.D.setBigUint64(8,camera+4n,true);
+      s.submitted(taggedSubmit);assert(!f.readAddresses.includes(job),"owner mismatch refuses before alias access");}],
   ];
   for (const [reason,tweak,uses=labels] of cases) {
     const f=fixture(), session=adapter.prepare(f.io,f.image,f.owner,f.options);
     tweak(f,session);
     expectFailure(()=>session.finish(uses),reason);
+  }
+  const wrongJob=fixture(), wrongJobSession=adapter.prepare(wrongJob.io,wrongJob.image,wrongJob.owner,wrongJob.options);
+  wrongJobSession.prepared(prepared);
+  expectFailure(()=>wrongJobSession.submitted({...taggedSubmit,x8:job}),/job differs from the native allocation result/);
+  assert(!wrongJob.readAddresses.includes(job),"raw job mismatch refuses before alias access");
+  for (const fault of ["not-readable, high-byte-set","read-failed, high-byte-set","range-end, high-byte-set"]) {
+    const bad=fixture(), badSession=adapter.prepare(bad.io,bad.image,bad.owner,bad.options);
+    bad.setTaggedFault(fault);
+    badSession.prepared(prepared);
+    badSession.submitted(taggedSubmit);
+    expectFailure(()=>badSession.finish(labels),/transparent-job-header/);
+    assert(!bad.readAddresses.includes(job),"the observer honors inaccessible raw mappings");
   }
   const wrong=fixture();
   wrong.regions.find(row=>row.address===base+BigInt(matrixPins.windows.sortModeDispatch.offset)).bytes[0]^=1;

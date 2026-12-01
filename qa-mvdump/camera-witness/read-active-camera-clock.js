@@ -69,6 +69,15 @@ function readLogicalFrame(io, base) {
   return {clockState,frame};
 }
 
+function readRenderingEpoch(io, base, data) {
+  const tag=uint(io,data+0x7bcn,"camera-data-render-tag"), slot=base+OFFSET.rendererSlot;
+  const renderState=ptr(io,slot,"render-state-singleton");
+  // The pinned camera path copies this exact singleton field into CameraData.
+  need(readPinnedCounter(io,renderState+0x388n,"render-state-tag")===tag,"prepared rendering epoch differs");
+  need(ptr(io,slot,"render-state-singleton")===renderState,"render-state singleton changed during tag observation");
+  return {tag,renderState};
+}
+
 function authenticate(io, image) {
   need(image?.arch==="arm64" && image.pointerSize===8 && image.unitySha256===pins.unitySha256,
     "unsupported verified Android image");
@@ -155,11 +164,7 @@ function prepare(io, image, owner) {
   }
   function currentCamera(data) {
     need(ptr(io,data+8n,"camera-data-owner")===camera && iid(io,camera,"native-camera-identity")===cameraIID,"prepared Camera1 object differs");
-    const tag=uint(io,data+0x7bcn,"camera-data-render-tag"), slot=base+OFFSET.rendererSlot;
-    const renderState=ptr(io,slot,"render-state-singleton");
-    // The pinned camera path copies this exact singleton field into CameraData.
-    need(readPinnedCounter(io,renderState+0x388n,"render-state-tag")===tag,"prepared rendering epoch differs");
-    need(ptr(io,slot,"render-state-singleton")===renderState,"render-state singleton changed during tag observation");
+    const {tag,renderState}=readRenderingEpoch(io,base,data);
     const {clockState,frame}=readLogicalFrame(io,base);
     return {data,tag,renderState,clockState,frame,...activeDirector()};
   }
@@ -180,13 +185,13 @@ function prepare(io, image, owner) {
     return {renderTag:value.first.tag,time:value.time,nativeFrameCount:value.first.frame,
       directorTimeLE:value.directorTimeLE};
   }
-  function atSubmit(event) {
+  function atSubmit(event, jobIO=io) {
     need(event?.loadEpoch===epoch && event.threadId===thread && address(event.pc)===base+OFFSET.submit &&
       address(event.x1)===base+OFFSET.sort,"not the approved main-thread Camera1 ordinary submit");
     const job=address(event.x2);
     const preparedData=address(event.preparedCameraData);
     function current() {
-      const drawArgs=ptr(io,job+0x18n,"submitted-draw-args"), data=ptr(io,drawArgs+0x10n,"submitted-camera-data");
+      const drawArgs=ptr(jobIO,job+0x18n,"submitted-draw-args"), data=ptr(io,drawArgs+0x10n,"submitted-camera-data");
       need(data===preparedData,"prepared CameraData object differs");
       const current=currentCamera(data);
       if (event.preparedClockState!==undefined)
@@ -202,4 +207,4 @@ function prepare(io, image, owner) {
   return atSubmit;
 }
 
-module.exports = Object.freeze({OFFSET, authenticate, prepare, preparedCameraRegisters, readLogicalFrame});
+module.exports = Object.freeze({OFFSET, authenticate, prepare, preparedCameraRegisters, readLogicalFrame, readRenderingEpoch});

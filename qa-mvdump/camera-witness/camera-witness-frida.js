@@ -95,7 +95,7 @@ function install(owner,provenance,requests) {
       if (ready && installed) run.afterSort(this.context.x19.toString(),this.threadId);
     }));
     attach(SITE.projection,run.projection,["sp","x0","x1","x19","x20","x21"]);
-    attach(SITE.submit,run.submitted,["x1","x2"]);
+    attach(SITE.submit,run.submitted,["x1","x2","x8","x20","x21","x22","x23","x25"]);
     attach(SITE.prepared,run.prepared,["sp","x20","x8"]);
     Interceptor.flush();
     run.sealHooks();
