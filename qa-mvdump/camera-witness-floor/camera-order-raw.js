@@ -67,6 +67,7 @@
     need(header.begin % 8n === 0n && length > 0n && length % BigInt(ITEM) === 0n &&
       length <= BigInt(maximum * ITEM) && header.count === length / BigInt(ITEM), "invalid native sort bounds/count");
     const storage = activeStorage(io, header);
+    io.pinRenderNodeVector?.(header, storage);
     return {header, storage, rawItems: boundedCopy(io, header.begin, Number(length), "before-sort-items").slice()};
   }
   function selector(spec) {
@@ -141,7 +142,8 @@
         const row = view(bytes), nodeId = row.getUint32(0xc, true), shader = row.getBigUint64(0, true);
         need(nodeId < storage.nodeCount, "native RenderNode index out of range");
         if (!nodes.has(nodeId)) {
-          const rawNode = boundedCopy(io, storage.nodes + BigInt(nodeId * NODE), NODE, "render-node");
+          const rawNode = io.readRenderNode ? io.readRenderNode(finished, storage, nodeId) :
+            boundedCopy(io, storage.nodes + BigInt(nodeId * NODE), NODE, "render-node");
           const renderNode = view(rawNode);
           const node = {iid: renderNode.getInt32(0x190, true), bytes: hex(project(rawNode, NODE_FIELDS))};
           if (q3000WorldBoundsLE) {
@@ -190,6 +192,7 @@
       renderNodesHex: Object.fromEntries(Array.from(nodes, ([i, value]) => [i, value.bytes])), shaderInstanceId,
       comparatorContextByte8: header.contextByte};
     if (q3000WorldBoundsLE) batch.q3000WorldBoundsLE = q3000WorldBoundsLE;
+    io.closeRenderNodeVector?.(finished, storage);
     if (unbound) return batch;
     need(observed.every((count, i) => specs[i].expectedCount === undefined ? count > 0 :
       count === specs[i].expectedCount), "target pass count differs or a required renderer did not submit");

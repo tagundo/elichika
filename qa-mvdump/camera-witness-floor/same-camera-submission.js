@@ -9,6 +9,8 @@ const SITE=Object.freeze({prepared:activeClock.OFFSET.prepared,submit:0x24d178n,
 const JOB_HEADER_SIZE=0x28;
 const DATA_ADDRESS_MASK=(1n<<56n)-1n;
 const DRAW_ENTRY_FIELDS=new Map([[0x88n,"draw-entry-base"],[0x98n,"draw-entry-count"]]);
+const NODE_HOLDER_FIELDS=new Map([[0n,[8,"render-node-holder"]],[0x10038n,[4,"render-node-count"]]]);
+const NODE_STRIDE=0x1a0n;
 
 function need(ok, reason) { if (!ok) throw new Error(reason); }
 function uint(io, address, size = 4, label) {
@@ -139,7 +141,96 @@ function prepareCapture(io,owner,options,base,camera,clockAtSubmit,checkLive) {
     "collector and active Camera1 ownership disagree");
   const slots=new Map(options.renderTags.map(tag=>[tag,{tag}]));
   const jobs=new Map();
-  const jobIO={...io,copy(address,length) {
+  function verifyNodeHolder(entry) {
+    const {data,handle,tag}=entry.slot;
+    need(uint(io,data+8n,8,"node-holder-camera")===camera &&
+      uint(io,data+0x7bcn,4,"node-holder-render-tag")===tag &&
+      uint(io,data+0x830n,8,"node-holder-data-handle")===handle &&
+      uint(io,camera+0x530n,8,"node-holder-camera-handle")===handle,
+    "render-node holder Camera1 handle or epoch changed");
+    // The pinned constructor retains this culling object and stores both
+    // interior addresses alongside its raw owner in CameraData.
+    const owner=raw.address(uint(io,data+0x7c8n,8,"node-holder-culling-owner"));
+    const holder=uint(io,data+0x7d0n,8,"camera-data-node-holder");
+    const tail=uint(io,data+0x7d8n,8,"node-holder-culling-tail");
+    need(owner%8n===0n && owner>>56n===tail>>56n && holder===entry.holder &&
+      holder===owner+8n && tail===owner+0x10068n,"render-node holder native owner tuple differs");
+  }
+  function copyNodeHolderField(entry,address,length,offset,label) {
+    const ordinary=io.copy(address,length);
+    if (ordinary!==null || !(entry.holder>>56n) || io.readFailure?.()!=="no-range, high-byte-set") return ordinary;
+    if (!entry.holderPinsChecked) {
+      checkLive();
+      entry.holderPinsChecked=true;
+    }
+    verifyNodeHolder(entry);
+    const local=raw.address(entry.holder&DATA_ADDRESS_MASK);
+    need(local+offset+BigInt(length)<=DATA_ADDRESS_MASK+1n,"render-node holder field crosses its address tag");
+    const bytes=raw.boundedCopy(io,local+offset,length,label+"-canonical");
+    verifyNodeHolder(entry);
+    entry.holderAuthenticated=true;
+    return bytes;
+  }
+  function nodeVectorJob(header,storage) {
+    const entry=jobs.get(header.job);
+    need(entry?.readingStorage && entry.holder===storage.holder && entry.args===header.args &&
+      entry.slot.data===header.data && entry.slot.tag===header.renderTag && header.camera===camera,
+    "render-node vector does not belong to the active native sort job");
+    return entry;
+  }
+  function nodeVectorHeader(entry,storage) {
+    if (!entry.holderPinsChecked) {
+      checkLive();
+      entry.holderPinsChecked=true;
+    }
+    verifyNodeHolder(entry);
+    const scoped={copy(address,width) {
+      const offset=address-entry.holder;
+      return copyNodeHolderField(entry,address,width,offset,"render-node-vector-header");
+    },readFailure:io.readFailure};
+    const nodes=uint(scoped,entry.holder,8,"render-node-vector-base");
+    const count=uint(scoped,entry.holder+0x10038n,4,"render-node-vector-count");
+    const length=uint(scoped,entry.holder+0x10n,8,"render-node-vector-length");
+    const capacityBits=uint(scoped,entry.holder+0x18n,8,"render-node-vector-capacity");
+    verifyNodeHolder(entry);
+    const capacity=capacityBits>>1n, local=raw.address(nodes&DATA_ADDRESS_MASK);
+    need(nodes===storage.nodes && count===storage.nodeCount,"render-node vector base or count changed");
+    need((capacityBits&1n)===0n && count>0 && BigInt(count)<=length && length<=capacity,
+      "render-node vector does not have valid owned capacity");
+    need(local%8n===0n && local+capacity*NODE_STRIDE<=DATA_ADDRESS_MASK+1n,
+      "render-node vector allocation crosses its address tag");
+    return {length,capacity,local};
+  }
+  function verifyNodeVector(entry,storage) {
+    const live=nodeVectorHeader(entry,storage), first=entry.nodeVector;
+    need(live.length===first.length && live.capacity===first.capacity && live.local===first.local,
+      "render-node vector changed across native sort");
+  }
+  const jobIO={...io,pinRenderNodeVector(header,storage) {
+    if (!(storage.nodes>>56n)) return;
+    const entry=nodeVectorJob(header,storage);
+    // Require a positive vector snapshot for the fallback. An available raw
+    // row still follows the same native read path as before.
+    try { entry.nodeVector=nodeVectorHeader(entry,storage); }
+    catch (error) { entry.nodeVectorFailure=error; }
+  },readRenderNode(header,storage,nodeId) {
+    need(Number.isInteger(nodeId) && nodeId>=0 && nodeId<storage.nodeCount,"native RenderNode index out of range");
+    const offset=BigInt(nodeId)*NODE_STRIDE;
+    try { return raw.boundedCopy(io,storage.nodes+offset,Number(NODE_STRIDE),"render-node"); }
+    catch (error) {
+      if (!(storage.nodes>>56n) || io.readFailure?.()!=="no-range, high-byte-set") throw error;
+      const entry=nodeVectorJob(header,storage);
+      if (!entry.nodeVector) throw entry.nodeVectorFailure ?? error;
+      if (!entry.readingCanonicalNodes) {
+        verifyNodeVector(entry,storage);
+        entry.readingCanonicalNodes=true;
+      }
+      return raw.boundedCopy(io,entry.nodeVector.local+offset,Number(NODE_STRIDE),"render-node-canonical");
+    }
+  },closeRenderNodeVector(header,storage) {
+    const entry=nodeVectorJob(header,storage);
+    if (entry.readingCanonicalNodes) verifyNodeVector(entry,storage);
+  },copy(address,length) {
     const header=jobs.get(address);
     if (length===JOB_HEADER_SIZE && header) return readWrittenJob(io,address,header.writer);
     if (length===8) {
@@ -154,6 +245,11 @@ function prepareCapture(io,owner,options,base,camera,clockAtSubmit,checkLive) {
           return readDrawArgsWord(io,entry.args,offset,label);
         }
       }
+    }
+    if (length===4 || length===8) for (const entry of jobs.values()) {
+      if (!entry.readingStorage) continue;
+      const offset=address-entry.holder, field=NODE_HOLDER_FIELDS.get(offset);
+      if (field?.[0]===length) return copyNodeHolderField(entry,address,length,offset,field[1]);
     }
     return io.copy(address,length);
   }};
@@ -277,11 +373,19 @@ function prepareCapture(io,owner,options,base,camera,clockAtSubmit,checkLive) {
       need(header.renderTag===slot.tag && header.camera===camera && (uint(io,camera+8n)|0)===owner.cameraInstanceId,
         "sort job frame or camera identity changed");
       checkView(slot,header.data);
-      entry.readingStorage=true;
+      const holder=raw.address(uint(io,header.data+0x7d0n,8,"camera-data-node-holder"));
+      if (phase==="before" && entry.holder===undefined) entry.holder=holder;
+      if (entry.holder!==undefined) need(entry.holder===holder,"render-node holder changed across native sort");
+      if (entry.holderAuthenticated) {
+        checkLive();
+        entry.holderPinsChecked=true;
+        verifyNodeHolder(entry);
+      }
+      entry.readingStorage=entry.holder!==undefined;
       if (phase==="before") session.enter(job,thread);
       else {session.leave(job,thread); jobs.delete(job);}
     } catch (error) { jobs.delete(job); fail(slot,error); }
-    finally { entry.readingStorage=false; }
+    finally { entry.readingStorage=false; entry.holderPinsChecked=false; }
   }
   function finish(labels) {
     need(!closed,"capture session already closed");

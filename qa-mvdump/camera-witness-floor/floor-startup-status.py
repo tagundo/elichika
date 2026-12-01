@@ -1,7 +1,8 @@
-"""Add only fixed Floor settings-caption diagnostics to the common status."""
+"""Add fixed Floor diagnostics to the common status."""
 import argparse
 import json
 from pathlib import Path
+import re
 import runpy
 
 from floor_asset_routes import ARTIFACT, read_counts
@@ -41,6 +42,68 @@ def add_network_status(summary, report, evidence):
     return {**summary, 'networkResponses': counts if counts is not None else {'available': False}}
 
 
+MUSIC_INPUT = {
+    'typed-music-hit-unavailable', 'typed-music-scene-changed', 'typed-music-surface-unverified',
+    'typed-music-hit-unstable', 'typed-music-target-unavailable', 'typed-music-hit-confirmed',
+    'typed-music-probe-failed',
+}
+MUSIC_ROW = {'missing', 'ambiguous', 'unplayable', 'hidden', 'eligible'}
+CAPTURE_REASONS = {
+    'floor-music-row-ambiguous', 'floor-music-adjustment-unresolved',
+    'floor-music-selection-unconfirmed', 'floor-music-search-expired',
+    'original target Live scene was not reached',
+}
+BLOCKERS = (
+    (r'Song 10006 is listed but not playable \(IsPlayable=(False|None)\)', 'song-not-playable'),
+    (r'Song 10006 not in the song list after \d{1,4} search steps \(\d{1,4} songs seen, \d{1,4} steps without a new one\)',
+     'song-not-found'),
+    (r'Song 10006: the MV Download label did not respond to 3 taps', 'mv-download-unresponsive'),
+    (r'Song 10006 selected but no hittable MV or download control \(\d{1,4} loops\)', 'mv-control-unavailable'),
+    (r'MV deck LiveMasterId \d{1,6} differs from MV_EXPORT_LIVE 10006', 'wrong-mv-deck'),
+)
+
+
+def add_navigation_status(summary, report):
+    focus = report.get('mv_export') if isinstance(report, dict) else None
+    if not isinstance(focus, dict) or type(focus.get('target_live')) is not int or focus['target_live'] != 10006:
+        return summary
+    public = {}
+    selection = focus.get('mv_selection')
+    if isinstance(selection, dict):
+        for key in ('music', 'deck'):
+            result = selection.get(key)
+            if isinstance(result, dict) and type(result.get('verified')) is bool:
+                public[key+'Verified'] = result['verified']
+        state, status = selection.get('floorNavigation'), selection.get('musicInputStatus')
+        if isinstance(state, dict):
+            row = state.get('targetRow')
+            if isinstance(row, str) and row in MUSIC_ROW:
+                public['targetRow'] = row
+            for key in ('targetSelected', 'controllerPresent', 'blockerClear', 'searchMoved'):
+                if type(state.get(key)) is bool:
+                    public[key] = state[key]
+        if isinstance(status, str) and status in MUSIC_INPUT:
+            public['musicInputStatus'] = status
+    blocker = focus.get('blocked_reason')
+    if isinstance(blocker, str) and len(blocker) <= 200:
+        for pattern, reason in BLOCKERS:
+            if re.fullmatch(pattern, blocker):
+                public['blocker'] = reason
+                break
+    capture = focus.get('early_camera_capture')
+    if (isinstance(capture, dict) and capture.get('case') == 'floor4774' and capture.get('status') == 'unavailable'
+            and capture.get('window') in ('floor-bounds-4774', 'floor-shot46-range')):
+        reason = capture.get('reason')
+        if isinstance(reason, str) and reason in CAPTURE_REASONS:
+            public['captureStop'] = ('target-mv-not-reached' if reason == 'original target Live scene was not reached'
+                                     else reason)
+        if focus.get('status') == 'EARLY_CAPTURE_FAILED':
+            summary = {**summary, 'mvStatus': 'early-capture-failed'}
+            if report.get('status') == 'EARLY_CAPTURE_FAILED':
+                summary['nativeStatus'] = 'early-capture-failed'
+    return {**summary, 'floorNavigation': public} if public else summary
+
+
 if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     for field in ('evidence', 'log', 'out'):
@@ -50,5 +113,6 @@ if __name__ == '__main__':
     report = old['load_report'](args.evidence/'native-only-control-report.json')
     summary = add_caption_status(old['summarize'](args.evidence, args.log), report)
     summary = add_network_status(summary, report, args.evidence)
+    summary = add_navigation_status(summary, report)
     with args.out.open('x') as out:
         out.write(json.dumps(summary, indent=2) + '\n')

@@ -1,9 +1,66 @@
 --- a/qa/mv_export_focus.py
 +++ b/qa/mv_export_focus.py
-@@ -1047,6 +1047,16 @@
+@@ -175,6 +175,56 @@
+             'decided': (row.get('decidedCellVO') or {}).get('liveMasterId'),
+             'blocker': blocker.get('activeInHierarchy') if blocker.get('resolved') is True else None,
+             'blocker_error': blocker.get('error')}
++
++
++def early_stock_music_point(pick, native_surface, requested):
++    """Use r8's already checked prospective hit and stable fresh geometry."""
++    from native_music_selection import native_music_hit_blocker, native_music_hit_stability
++    from predeck_music_stability import music_target_stability
++
++    query = {'role': 'music', 'liveMasterId': requested}
++    original = pick(query)
++    if native_music_hit_blocker(original, requested):
++        return None, 'typed-music-hit-unavailable'
++    screen = original.get('screen') or {}
++    if screen.get('scene') != 'LiveMusicSelect':
++        return None, 'typed-music-scene-changed'
++    try:
++        geometry = native_surface(screen)
++    except ValueError:
++        return None, 'typed-music-surface-unverified'
++    fresh = pick(query)
++    if native_music_hit_stability(original, fresh, requested) or not music_target_stability(original, fresh, query)['stable']:
++        return None, 'typed-music-hit-unstable'
++    width, height = screen.get('width'), screen.get('height')
++    if (geometry.get('left'), geometry.get('top'), geometry.get('right'), geometry.get('bottom')) != (0, 0, width, height):
++        return None, 'typed-music-surface-unverified'
++    target = fresh.get('target') or {}
++    hit = target.get('hit') or {}
++    center = target.get('center') or {}
++    x, y = center.get('x'), center.get('y')
++    if (target.get('active') is not True or target.get('visible') is not True or
++            hit.get('available') is not True or hit.get('hittable') is not True or
++            type(width) is not int or type(height) is not int or
++            type(x) not in (int, float) or type(y) not in (int, float) or not (0 <= x < width and 0 <= y < height)):
++        return None, 'typed-music-target-unavailable'
++    return (int(x), int(y)), 'typed-music-hit-confirmed'
++
++
++def floor_music_row(rows, requested):
++    matches = [row for row in rows if type(row.get('liveMasterId')) is int and
++               row['liveMasterId'] == requested and row.get('active') is True]
++    if not matches:
++        return None, 'missing'
++    if len(matches) != 1:
++        return None, 'ambiguous'
++    row = matches[0]
++    target = row.get('target') or {}
++    if row.get('isPlayable') is not True:
++        return row, 'unplayable'
++    if target.get('active') is not True or target.get('visible') is not True:
++        return row, 'hidden'
++    return row, 'eligible'
+ 
+ 
+ def emit_shot(name, png, width=400):
+@@ -1047,6 +1097,17 @@
      observers = []
      agent = session = remote = build = None
-
+ 
 +    from camera_early_host import EarlyCaptureError, from_environment
 +
 +    def early_call(script, name, options):
@@ -13,11 +70,12 @@
 +        return rpc(invoke, timeout=20 if name.endswith(('epoch', 'arm')) else 8)
 +
 +    early = from_environment(TARGET, early_call, lambda where: lifetime_check(identity, where))
++    early_floor_music = early is not None and early.options['caseKey'] == 'floor4774' and TARGET == 10006
 +
      def native_main_proof(label):
          """Independent UnityMain proof for the cached dispatcher: debuggerd engine-loop stack plus
          /proc comm, bound to the current game lifetime (as the toolkit's rebind_after_native_settings)."""
-@@ -1081,6 +1091,9 @@
+@@ -1081,6 +1142,9 @@
              log('OBSERVER', {'attach': 'main identity mismatch', 'label': label, 'expected': expected,
                               'observed': observed.get('mainIdentityProof'), 'dispatcher': observed.get('dispatcher')})
              raise RuntimeError('Cached dispatcher bound a different main identity: ' + json.dumps(observed.get('mainIdentityProof'))[:300])
@@ -27,10 +85,10 @@
          agent, session = new_agent, new_session
          log('STEP', {'observer': 'bound', 'label': label, 'tid': expected['tid'], 'unity_build_id': build_now,
                       'scene': (observed.get('screen') or {}).get('scene'),
-@@ -1135,7 +1148,41 @@
+@@ -1135,7 +1199,41 @@
      remote = frida.get_device_manager().add_remote_device('127.0.0.1:27042')
      attach_observer('home', home_proof, home_build)
-
+ 
 -    def pick_tap(query, reason, label=''):
 +    def finish_early(reason=None):
 +        import subprocess
@@ -70,7 +128,7 @@
          picked = rpc(lambda: agent.exports_sync.pick(query), timeout=10)
          target = picked['target']
          hit = target.get('hit') or {}
-@@ -1143,6 +1190,9 @@
+@@ -1143,6 +1241,9 @@
              log('WARN', {'not_hittable': label})
              return False
          x, y = semantics.center(target)
@@ -79,8 +137,8 @@
 +            before_input(target)
          tap(x, y, reason, label or target.get('path'))
          return True
-
-@@ -1364,6 +1414,9 @@
+ 
+@@ -1364,6 +1465,9 @@
                      return observer_lost('OBSERVER_FAILED', '20 consecutive snapshot failures on a READY dispatcher', status)
                  time.sleep(5)
                  continue
@@ -90,7 +148,108 @@
              if rebinds >= MAX_REBINDS:
                  return observer_lost('OBSERVER_POISONED', f'Observer still unusable after {rebinds} fresh rebinds', status)
              rebinds += 1
-@@ -1589,7 +1642,41 @@
+@@ -1435,13 +1539,29 @@
+             row = next((r for r in rows if r.get('liveMasterId') == TARGET), None)
+             target = (row or {}).get('target') or {}
+             since_tap = time.monotonic() - song_tapped
+-            if selection['current'] == TARGET and selection['blocker'] is not True and since_tap >= 3:
++            if early_floor_music:
++                row, row_state = floor_music_row(rows, TARGET)
++                target = (row or {}).get('target') or {}
++                visible = result['mv_selection']
++                navigation = {'targetRow': row_state, 'targetSelected': selection['current'] == TARGET,
++                              'controllerPresent': selection['controllers'] == 1,
++                              'blockerClear': selection['controllers'] == 1 and selection['blocker'] is False,
++                              'searchMoved': search['steps'] > 0}
++                if navigation != visible.get('floorNavigation'):
++                    visible['floorNavigation'] = navigation
++                    save()
++                if row_state == 'ambiguous':
++                    return finish_early('floor-music-row-ambiguous')
++                if selection['current'] == TARGET and not navigation['blockerClear'] and settled_for >= 45:
++                    return finish_early('floor-music-adjustment-unresolved')
++            ready = selection['blocker'] is False if early_floor_music else selection['blocker'] is not True
++            if selection['current'] == TARGET and ready and since_tap >= 3:
+                 # The controller's own current CellVO is the song; open its MV only now.
+                 result['mv_selection']['music'] = dict(selection, verified=True, t=round(time.monotonic() - started))
+                 if open_or_download_mv(tree):
+                     time.sleep(6)
+                     continue
+-            elif selection['controllers'] == 0 and song_taps and since_tap >= 3:
++            elif not early_floor_music and selection['controllers'] == 0 and song_taps and since_tap >= 3:
+                 # The agent exposed no active music controller: the r8 order, recorded as unverified.
+                 if not state.get('unverified_music_logged'):
+                     log('WARN', {'music_selection': 'no active LiveMusicSelectController observed; opening the MV unverified',
+@@ -1461,7 +1581,7 @@
+                     state['wait_capped'] = state.get('selection_changed')
+                     log('SONG', dict(selection, i=index, step='wait-capped', waited=round(settled_for, 1),
+                                      reason='selection unchanged for 30 s; trying the generic confirm'))
+-                elif selection['blocker'] is True and state.get('recover_drags', 0) < 3 and settled_for >= 45:
++                elif not early_floor_music and selection['blocker'] is True and state.get('recover_drags', 0) < 3 and settled_for >= 45:
+                     # Still stuck 15 s later and no dialog was confirmed: move the list one row so the
+                     # carousel selects again (run 8: blocker stuck after a desynced selection).
+                     state['recover_drags'] = state.get('recover_drags', 0) + 1
+@@ -1472,7 +1592,28 @@
+                         continue
+                     except Exception as error:
+                         log('WARN', {'song_center': 'recover', 'error': type(error).__name__, 'message': str(error)[:200]})
+-            elif row and row.get('isPlayable') is True and target.get('visible') and state.get('center_drags', 0) < 4:
++            elif early_floor_music and row_state == 'eligible':
++                attempts = state.get('early_music_attempts', 0)
++                if attempts >= 3:
++                    return finish_early('floor-music-selection-unconfirmed')
++                state['early_music_attempts'] = attempts + 1
++                try:
++                    point, status = early_stock_music_point(
++                        lambda query: rpc(lambda: agent.exports_sync.pickmv(query), timeout=10),
++                        lambda current: semantics.unity_surface_bounds(dump_ui()[0], current), TARGET)
++                except Exception:
++                    point, status = None, 'typed-music-probe-failed'
++                result['mv_selection']['musicInputStatus'] = status
++                save()
++                if point is not None and time.monotonic() < deadline:
++                    lifetime_check(identity, 'early-floor-music-pick')
++                    if time.monotonic() < deadline:
++                        tap(*point, 'select-target-song:verified-native-hit', TARGET)
++                        song_taps, song_tapped = song_taps + 1, time.monotonic()
++                time.sleep(2)
++                continue
++            elif (not early_floor_music and row and row.get('isPlayable') is True and target.get('visible') and
++                  state.get('center_drags', 0) < 4):
+                 state['center_drags'] = state.get('center_drags', 0) + 1
+                 try:
+                     center_row(tree, rows, target, f'select-target-song-{state["center_drags"]}')
+@@ -1481,7 +1622,8 @@
+                     continue
+                 except Exception as error:
+                     log('WARN', {'song_center': type(error).__name__, 'message': str(error)[:200]})
+-            elif row and row.get('isPlayable') is True and target.get('visible') and (target.get('hit') or {}).get('hittable') is not False:
++            elif (not early_floor_music and row and row.get('isPlayable') is True and target.get('visible') and
++                  (target.get('hit') or {}).get('hittable') is not False):
+                 # Four centring drags did not select it: the tap route as before.
+                 if song_taps >= 8:
+                     result['blocked_reason'] = f'Song {TARGET} was not the selected song after {song_taps} taps'
+@@ -1521,7 +1663,7 @@
+                 result['blocked_reason'] = reason
+                 log('WARN', {'music_selection': reason, 'seen': len(search['seen']), 'tried': search['tried']})
+                 break
+-            elif not (row and target.get('visible')):
++            elif (row_state in ('missing', 'hidden') if early_floor_music else not (row and target.get('visible'))):
+                 # Search while the song is off screen; a visible but covered row leaves the dialog on
+                 # top to the generic confirm below.
+                 if search['stale'] >= SEARCH_STALE_STEPS or search['steps'] >= SEARCH_MAX_STEPS:
+@@ -1555,6 +1697,10 @@
+                     # forward: finger moves up/left (rows below come in); backward: the reverse.
+                     first, last = (a, z) if way == 'forward' else (z, a)
+                     start, end = ((mid_cross, first), (mid_cross, last)) if vertical else ((first, mid_cross), (last, mid_cross))
++                    if early_floor_music:
++                        lifetime_check(identity, 'early-floor-music-scroll')
++                        if time.monotonic() >= deadline:
++                            return finish_early('floor-music-search-expired')
+                     method = list_drag(start, end)
+                     search['steps'] += 1
+                     search['pending'] = True
+@@ -1589,7 +1735,41 @@
                  log('WARN', {'stage': f'MV_EXPORT_STAGE {WANTED_STAGE!r} is not among the visible stage texts (recorded only)',
                               'stage_texts': deck['stage_texts']})
                  state['stage_warned'] = True
@@ -133,7 +292,7 @@
                  mv_clock['play_tap'] = time.monotonic()
                  result['mv_selection']['deck'] = dict(deck, verified=deck_live == TARGET, t=round(time.monotonic() - started))
                  write_json('mv-deck-select-play.json', tree)
-@@ -1606,10 +1693,17 @@
+@@ -1606,10 +1786,17 @@
          save()
          time.sleep(4)
      if not playing:
@@ -148,6 +307,6 @@
 +
 +    if early is not None:
 +        return finish_early()
-
+ 
      # ----------------------------------------------------------- export
      # 18.7 exports offline from the MV start; any onPause of the game activity cancels it, so once
