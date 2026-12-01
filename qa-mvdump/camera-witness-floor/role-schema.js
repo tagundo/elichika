@@ -80,6 +80,12 @@ function chartCase(fixture, chart, duplicateFloorMaterials = false) {
   return {chart, cue, pins, roles, keys};
 }
 
+function floorRangeEnd(id) {
+  if (id === "floor-shot46-range") return 4796;
+  if (id === "floor-shot46-sort-only") return 4979;
+  return null;
+}
+
 function windowsFor(source) {
   const {chart, cue, keys} = source, positive = chart.primaryWindows, control = chart.activationControl;
   const validTick = (tick,fps) => Number.isSafeInteger(tick) && tick >= 0 && [30,60].includes(fps);
@@ -100,19 +106,23 @@ function windowsFor(source) {
       ticks.every((tick,i) => validTick(tick,fps) && (!i || ticks[i-1] < tick) &&
         !positive.some(win => tick/fps >= win.first && tick/fps < win.last)), "invalid activation control ticks");
   }
-  const range=chart.rangeWindow;
-  if (range !== undefined) {
-    const shot=range.sourceShot;
-    need(source.floorPeer && range.id === "floor-shot46-range" && range.mode === "actual-submission-range" &&
-      range.fps === 60 && range.first === 4774/60 && range.last === 4796/60 && range.nominalTick === undefined &&
-      exactArray(range.targetKeys,["flo_01","flo_03"]) && range.targetKeys.every(key=>keys.has(key)) &&
+  const ranges=[];
+  for (const [range,sortOnly] of [[chart.rangeWindow,false],[chart.sortWindow,true]]) {
+    if (range===undefined) continue;
+    const shot=range.sourceShot, id=sortOnly ? "floor-shot46-sort-only" : "floor-shot46-range";
+    const targets=sortOnly ? ["flo_01","flo_02","flo_03","flo_04"] : ["flo_01","flo_03"];
+    need(source.floorPeer && range.id === id && range.mode === "actual-submission-range" &&
+      range.scope === (sortOnly ? "sort-only" : undefined) && range.fps === 60 && range.first === 4774/60 &&
+      range.last === floorRangeEnd(id)/60 && range.nominalTick === undefined &&
+      exactArray(range.targetKeys,targets) && range.targetKeys.every(key=>keys.has(key)) &&
       range.targetDrawMode === "allMatchingDraws" && shot?.eventId === chart.cab+":4375945075369499177:46" &&
       shot.trackPath === "CameraMotion/Camera1" && shot.trackClips === 63 && shot.ordinal === 46 &&
       shot.displayName === "4773_4979" && shot.start === 79.55 && shot.duration === 3.433333333333333 &&
       shot.animation === "so0006_4773f_4979f_camera" && shot.offsetTrackPath === "CameraOffset/Camera1" &&
       shot.offsetClips === 33 && shot.activeOffsetCount === 0, "invalid original floor shot range");
+    ranges.push(range);
   }
-  return {positive, ...(range && {range}), activation:control?.ticks.map(tick => ({kind:"activation",tick,fps:control.fps,
+  return {positive,ranges,activation:control?.ticks.map(tick => ({kind:"activation",tick,fps:control.fps,
     requiresSeparateObserver:true, acceptsMissingDraws:true})) || []};
 }
 
@@ -201,4 +211,4 @@ function observedFloorRoles(source, observation, episode) {
   return scopes;
 }
 
-module.exports = Object.freeze({sourceCase,windowsFor,planRequests,observedFloorRoles});
+module.exports = Object.freeze({sourceCase,windowsFor,floorRangeEnd,planRequests,observedFloorRoles});

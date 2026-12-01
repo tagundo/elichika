@@ -5,6 +5,7 @@ const fs=require("node:fs");
 const fixture=require("../camera1-floor-onset.json");
 const {bindFloor4774,requireKnownStrict}=require("./bind-floor-4774.cjs");
 const {timeOf}=require("./capture-camera-witness.js");
+const {sourceCase,windowsFor}=require("./role-schema.js");
 
 function clockOnly(status, window) {
   const value=status?.nearbyClock;
@@ -23,16 +24,16 @@ function clockOnly(status, window) {
 }
 
 function verify(host,strict=false) {
-  const chart=fixture.passes.floor4774;
-  const windows=[...chart.primaryWindows,chart.rangeWindow];
-  const selected=windows.find(row=>row?.id===host?.window);
+  const {positive,ranges}=windowsFor(sourceCase(fixture,"floor4774"));
+  const selected=[...positive,...ranges].find(row=>row.id===host?.window);
   assert.ok(host?.schema==="android-early-camera1-run/1" && host.case==="floor4774" && selected,"wrong host case or epoch window");
   const pending=host.pending, clocks=clockOnly(pending?.status ?? host.observer?.camera?.raw,selected);
   if (host.status==="unavailable") {
     assert.equal(host.receipt,null,"unavailable capture already carries a success receipt");
     assert.ok(!strict,"exact original Camera1 order is unavailable");
     return {schema:selected.mode ? "floor-camera1-range-unavailable/1" : "floor-camera1-4774-unavailable/1",
-      status:clocks.after ? "passed-window-without-verified-job" : "window-not-confirmed",preparedClockBrackets:clocks};
+      status:clocks.after ? "passed-window-without-verified-job" : "window-not-confirmed",preparedClockBrackets:clocks,
+      ...(selected.scope && {captureScope:selected.scope})};
   }
   assert.ok(host.status==="captured" && host.reason===null && pending?.roleFailure===null && pending.captures?.length===1 &&
     pending.captures[0]?.witness?.id===selected.id,
@@ -67,6 +68,7 @@ function safePublication(result) {
   return {schema,chartId,tick,fps,queue,source:{platform,unitySha256,timelineSHA256,stageModelSHA256,stageEffectSHA256,
     sessionId,loadEpoch,observationId},witness:provenClock,native,preparedClockBrackets:prepared,roles,draws,
     fifthPresence,comparisons,unresolvedEntryIds,undecidedPairs,orderStatus,productAdmission:false,
+    ...(result.captureScope && {captureScope:result.captureScope}),
     ...(ranged && {sourceShot:result.sourceShot,floorTargetPresence:result.floorTargetPresence,nativeCamera:result.nativeCamera})};
 }
 

@@ -1,5 +1,6 @@
 "use strict";
 const adapter = require("./same-camera-submission.js");
+const {floorRangeEnd} = require("./role-schema.js");
 
 function need(ok, message) { if (!ok) throw Error(message); }
 function timeOf(hex) {
@@ -15,9 +16,9 @@ function capture(io,image,owner,provenance,requests,onCaptured) {
   const ids=new Set();
   const pendingRoles=provenance.pendingRoles === true, floor4774=provenance.floor4774 === true;
   const floorRange=floor4774 && requests.length===1 && requests[0].mode==="actual-submission-range";
-  const candidate=requests[0];
+  const candidate=requests[0], lastTick=floorRange ? floorRangeEnd(candidate.id) : null;
   need(!floor4774 || pendingRoles && requests.length===1 && candidate.fps===60 && (floorRange
-    ? candidate.id==="floor-shot46-range" && candidate.first===4774/60 && candidate.last===4796/60 && candidate.nominalTick===undefined
+    ? lastTick!==null && candidate.first===4774/60 && candidate.last===lastTick/60 && candidate.nominalTick===undefined
     : candidate.nominalTick===4774), "floor bounds witness requires the exact pending 4774 interval or the pinned shot range");
   const nearbyClock=floor4774 ? {before:null,after:null} : null;
   need(onCaptured === undefined || pendingRoles && typeof onCaptured === "function",
@@ -67,7 +68,7 @@ function capture(io,image,owner,provenance,requests,onCaptured) {
       need(phase.nativeFrameCount===sample.nativeFrameCount && phase.directorTimeLE===sample.directorTimeLE,
         "prepared and submitted stamps differed");
       const tick=Math.floor(actualTime*row.fps);
-      need(!pendingRoles || (floorRange ? tick>=4774 && tick<4796 : tick===row.nominalTick),"raw submission did not match the selected early interval");
+      need(!pendingRoles || (floorRange ? tick>=4774 && tick<lastTick : tick===row.nominalTick),"raw submission did not match the selected early interval");
       const result=state.session.finish([{renderTag:sample.renderTag,nativeFrameCount:phase.nativeFrameCount,
         directorTimeLE:phase.directorTimeLE,tick,fps:row.fps}]);
       row.receipt={...result,witness:{id:row.id,first:row.first,last:row.last,

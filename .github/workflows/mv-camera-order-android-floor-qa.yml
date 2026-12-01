@@ -31,7 +31,7 @@ jobs:
       EXPORT_RELEASE_ID: "449172870"
       MV_EXPORT_LIVE: "10006"
       MV_CAMERA_EARLY_CASE: "floor4774"
-      MV_CAMERA_EARLY_WINDOW: "floor-shot46-range"
+      MV_CAMERA_EARLY_WINDOW: "floor-shot46-sort-only"
       MV_NAVIGATION_SECONDS: "1500"
       MV_FOV_ORIENTATION: portrait
       MV_EXPORT_LANDSCAPE: "1"
@@ -76,7 +76,7 @@ jobs:
           test "$MV_EXPORT_LIVE" = "10006"
           test "$MV_CAMERA_EARLY_CASE" = "floor4774"
           case "$MV_CAMERA_EARLY_WINDOW" in
-            floor-bounds-4774|floor-shot46-range) ;;
+            floor-bounds-4774|floor-shot46-range|floor-shot46-sort-only) ;;
             *) exit 1 ;;
           esac
           test -z "$MV_EXPORT_FALLBACK_LIVE"
@@ -275,6 +275,7 @@ jobs:
             camera1-diagnostics/camera1-fixture.json
             camera1-diagnostics/camera1-floor-1000603-4774.json
             camera1-diagnostics/camera1-floor-1000603-range.json
+            camera1-diagnostics/camera1-floor-1000603-sort.json
           if-no-files-found: error
           retention-days: 7
 

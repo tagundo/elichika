@@ -135,19 +135,19 @@ console.log("PASS independent local rebind, tamper rejection and missed-frame su
 
 if (process.argv[3]) require("node:fs").writeFileSync(process.argv[3],JSON.stringify(hostPacket(packet()))+"\n");
 
-const {range}=schema.windowsFor(scopes);
-function rangePacket(when=4782.25/60, rows=[[clones[0].roles[0].rendererInstanceId,3000,-36.7],[fifth,3000,-72.2]]) {
+const {ranges:[range,sortRange]}=schema.windowsFor(scopes);
+function rangePacket(when=4782.25/60, rows=[[clones[0].roles[0].rendererInstanceId,3000,-36.7],[fifth,3000,-72.2]], selected=range) {
   const input=structuredClone(packet({rows}));
   const frame=input.capture.frames[0], timing=clock(when,frameCount,tag);
   delete timing.time;
   Object.assign(frame,timing);
-  const {id,first,last,mode,sourceShot}=range;
+  const {id,first,last,mode,sourceShot}=selected;
   input.capture.witness={id,first,last,mode,actualDirectorTime:when,actualTick:frame.tick,
     referenceTickRule:"floor-actual-director-time-times-reference-fps"};
   input.observation.sourceShot=Object.fromEntries(["eventId","ordinal","displayName","start","duration","activeOffsetCount"]
     .map(key=>[key,sourceShot[key]]));
   for (const row of input.observation.clones) Object.assign(row.lineage,{time:when+1/60,timeAfter:when+1/60});
-  input.nearbyClock={before:clock(4773.6/60,frameCount-1,tag-1),after:clock(4796.4/60,frameCount+4,tag+4)};
+  input.nearbyClock={before:clock(4773.6/60,frameCount-1,tag-1),after:clock(last+.4/60,frameCount+4,tag+4)};
   return input;
 }
 const later=bindFloor4774(rangePacket());
@@ -201,3 +201,28 @@ if (process.argv[4]) {
   actualHost.window=range.id;
   require("node:fs").writeFileSync(process.argv[4],JSON.stringify(actualHost)+"\n");
 }
+
+const fromPreparedClock=Buffer.from("92ed7c3f355e5440","hex").readDoubleLE();
+const sortInput=rangePacket(fromPreparedClock,undefined,sortRange), sortHost=hostPacket(sortInput);
+sortHost.window=sortRange.id;
+const sortReceipt=verify(sortHost);
+assert.equal(sortReceipt.tick,4888);
+assert.equal(sortReceipt.witness.actualDirectorTime,fromPreparedClock);
+assert.equal(sortReceipt.captureScope,"sort-only");
+assert.equal(sortReceipt.productAdmission,false);
+assert.deepEqual(Object.keys(sortReceipt.floorTargetPresence),["flo_01","flo_02","flo_03","flo_04"]);
+assert.equal(safePublication(sortReceipt).captureScope,"sort-only");
+assert.equal(bindFloor4774(rangePacket(4978.99/60,undefined,sortRange)).tick,4978);
+assert.throws(()=>bindFloor4774(rangePacket(4979/60,undefined,sortRange)),/same-submission Camera1 tick/);
+assert.throws(()=>bindFloor4774(rangePacket(4773.99/60,undefined,sortRange)),/same-submission Camera1 tick/);
+assert.throws(()=>bindFloor4774(rangePacket(fromPreparedClock)),/same-submission Camera1 tick/);
+const spoof=structuredClone(sortInput);
+spoof.capture.witness.id=range.id;
+assert.throws(()=>bindFloor4774(spoof),/same-submission Camera1 tick/);
+const unavailable={...sortHost,status:"unavailable",receipt:null};
+const preparedOnly=safePublication(verify(unavailable));
+assert.equal(preparedOnly.status,"passed-window-without-verified-job");
+assert.equal(preparedOnly.captureScope,"sort-only");
+assert.ok(!Object.hasOwn(preparedOnly,"draws"));
+console.log("PASS sort-only actual 4888 submission model with preserved raw clock, both boundaries, scope spoof, and prepared-only refusal");
+if (process.argv[5]) require("node:fs").writeFileSync(process.argv[5],JSON.stringify(sortHost)+"\n");

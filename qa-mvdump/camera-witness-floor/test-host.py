@@ -85,6 +85,12 @@ class HostTests(unittest.TestCase):
                 load_case(case, live, None, FIXTURE)
         with self.assertRaisesRegex(EarlyCaptureError, 'unknown exact positive window'):
             load_case('floorOnset', 10006, 'floor-start-3939', FIXTURE)
+        for requested, last, scope in [('floor-shot46-range', 4796, None),
+                                       ('floor-shot46-sort-only', 4979, 'sort-only')]:
+            _, selected, _ = load_case('floor4774', 10006, requested, FIXTURE)
+            self.assertEqual(selected['first'], 4774/60)
+            self.assertEqual(selected['last'], last/60)
+            self.assertEqual(selected.get('scope'), scope)
         with self.assertRaisesRegex(EarlyCaptureError, 'fixture SHA differs'):
             load_case('floorOnset', 10006, None, FIXTURE + b' ')
 

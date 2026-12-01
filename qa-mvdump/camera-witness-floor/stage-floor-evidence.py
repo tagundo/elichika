@@ -36,19 +36,24 @@ def serialized(value):
 
 
 def stage(args):
-    need(args.case=='floor4774' and args.live==10006 and args.window in ('floor-bounds-4774','floor-shot46-range'),
+    need(args.case=='floor4774' and args.live==10006 and args.window in ('floor-bounds-4774','floor-shot46-range','floor-shot46-sort-only'),
          'unapproved hosted floor case')
     _, window, options=load_case(args.case,args.live,args.window,(HERE/'camera1-floor-onset.json').read_bytes())
     original=runpy.run_path(str(HERE.parent/'camera-witness/verify-ci-fixture.py'))
     fixture_file='camera1-fixture.json'
-    ranged = window['id']=='floor-shot46-range'
-    capture_file='camera1-floor-1000603-range.json' if ranged else 'camera1-floor-1000603-4774.json'
+    ranged = window.get('mode') == 'actual-submission-range'
+    sort_only = window.get('scope') == 'sort-only'
+    capture_file = ('camera1-floor-1000603-sort.json' if sort_only else
+                    'camera1-floor-1000603-range.json' if ranged else 'camera1-floor-1000603-4774.json')
     args.out.mkdir(exist_ok=True)
-    artifacts=(fixture_file,'camera1-floor-1000603-4774.json','camera1-floor-1000603-range.json','capture-status.json')
+    artifacts=(fixture_file,'camera1-floor-1000603-4774.json','camera1-floor-1000603-range.json',
+               'camera1-floor-1000603-sort.json','capture-status.json')
     need(not any((args.out/name).exists() or (args.out/name).is_symlink() for name in artifacts),
          'previous capture output is still present')
     status={'schema':'elichika-floor-4774-capture-status/1','case':args.case,'window':window['id'],'status':'upstream-incomplete',
             'fixtureVerified':False}
+    if sort_only:
+        status['captureScope']='sort-only'
     exit_code=os.environ.get('CLIENT_EXIT','')
     if exit_code.isascii() and exit_code.isdecimal() and len(exit_code)<=3:
         status['captureProcessExit']=int(exit_code)
@@ -82,13 +87,15 @@ def stage(args):
             need(rebound.returncode==0 and len(rebound.stdout)<=4*1024*1024 and not any(secret in rebound.stdout for secret in secrets),
                  'rebound output is withheld')
             value=json.loads(rebound.stdout)
+            need(value.get('captureScope') == window.get('scope'), 'incorrect capture scope')
             unavailable = 'floor-camera1-range-unavailable/1' if ranged else 'floor-camera1-4774-unavailable/1'
             if value['schema']==unavailable:
                 need(host['status']=='unavailable' and host['receipt'] is None, 'host did not report missed floor window')
                 status.update(status='no-verified-camera-submission',preparedClockBrackets=value['preparedClockBrackets'])
             else:
                 expected_schema = 'floor-camera1-renderer-census-range/1' if ranged else 'floor-camera1-renderer-census/1'
-                valid_tick=type(value.get('tick')) is int and (4774 <= value['tick'] < 4796 if ranged else value['tick']==4774)
+                valid_tick=type(value.get('tick')) is int and (
+                    round(window['first']*60) <= value['tick'] < round(window['last']*60) if ranged else value['tick']==4774)
                 need(value['schema']==expected_schema and host['status']=='captured' and
                      exit_code=='0' and valid_tick and value['fps']==60 and value['chartId']==options['chartId'] and
                      value['queue']==3000 and value['productAdmission'] is False,

@@ -221,8 +221,8 @@
       need(Object.entries(pins).every(([key,value])=>options[key]===value)&&options.eventId===cue.eventId&&options.anchorKey===cue.anchorKey&&
         episodeFields.every(key=>typeof options[key]==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(options[key])),"source or episode pins differ");
       source.episode=Object.freeze(Object.fromEntries(episodeFields.map(key=>[key,options[key]])));
-      const {positive,range}=schema.windowsFor(source);
-      const selected=range?.id===options.windowId ? range : positive.find(row=>row.id===options.windowId);
+      const {positive,ranges}=schema.windowsFor(source);
+      const selected=[...positive,...ranges].find(row=>row.id===options.windowId);
       need(selected,"missing exact selected positive capture window");
       const {id,first,last,fps,nominalTick,mode,sourceShot:shot}=selected;
       const ticket={run:null,state:"arming",observation:null,failure:null};

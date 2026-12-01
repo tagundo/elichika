@@ -1,6 +1,6 @@
 "use strict";
 
-const {sourceCase,windowsFor,observedFloorRoles}=require("./role-schema.js");
+const {sourceCase,windowsFor,floorRangeEnd,observedFloorRoles}=require("./role-schema.js");
 const {timeOf}=require("./capture-camera-witness.js");
 const queue=3000;
 const iid=value=>Number.isInteger(value) && value!==0 && (value|0)===value;
@@ -106,9 +106,9 @@ function comparePrimary(first,second) {
 
 function bindFloor4774({fixture,caseKey,capture,observation,episode,nearbyClock}) {
   need(caseKey==="floor4774","wrong floor witness case");
-  const source=sourceCase(fixture,caseKey), {positive,range}=windowsFor(source);
-  const ranged=capture?.witness?.id===range?.id && range!==undefined;
-  const selected=ranged ? range : positive[0];
+  const source=sourceCase(fixture,caseKey), {positive,ranges}=windowsFor(source);
+  const range=ranges.find(row=>row.id===capture?.witness?.id), ranged=range!==undefined;
+  const selected=range ?? positive[0];
   const {id,first,last,nominalTick,fps}=selected;
   const [primary,peer]=observedFloorRoles(source,observation,episode);
   const {chartId,...pins}=source.pins;
@@ -119,7 +119,7 @@ function bindFloor4774({fixture,caseKey,capture,observation,episode,nearbyClock}
   const {witness,frames:[frame]}=capture, time=timeOf(frame.directorTimeLE), {lineage}=primary;
   const actualTick=Math.floor(time*fps);
   need(witness?.id===id && witness.first===first && witness.last===last && (ranged
-    ? witness.mode===selected.mode && witness.actualTick===actualTick && !Object.hasOwn(witness,"nominalTick") && actualTick>=4774 && actualTick<4796
+    ? witness.mode===selected.mode && witness.actualTick===actualTick && !Object.hasOwn(witness,"nominalTick") && actualTick>=4774 && actualTick<floorRangeEnd(id)
     : witness.nominalTick===nominalTick && witness.mode===undefined && !Object.hasOwn(witness,"actualTick") && actualTick===nominalTick) &&
     witness.actualDirectorTime===time && witness.referenceTickRule==="floor-actual-director-time-times-reference-fps" && frame.fps===fps && frame.tick===actualTick && time>=first && time<last &&
     uint(frame.renderTag,0xffffffff) && uint(frame.nativeFrameCount,0x7fffffff) && frame.directorInstanceId===lineage.directorIID &&
@@ -165,6 +165,7 @@ function bindFloor4774({fixture,caseKey,capture,observation,episode,nearbyClock}
   const tied=comparisons.filter(row=>row.decides===null).map(row=>[row.targetEntry,row.peerEntry]);
   return {schema:ranged ? "floor-camera1-renderer-census-range/1" : "floor-camera1-renderer-census/1",chartId,
     source:observation.source,tick:actualTick,fps,witness,...(ranged && {sourceShot,floorTargetPresence,nativeCamera}),
+    ...(selected.scope && {captureScope:selected.scope}),
     nativeFrameCount:frame.nativeFrameCount,renderTag:frame.renderTag,directorTimeLE:frame.directorTimeLE,
     preparedClockBrackets:clock,queue,rawOutputCount:frame.unboundMainCameraBatch.afterSortHex.length,
     cloneRoles:[primary,peer],draws,fifthPresence:fifth.length ? "submitted" : "verified-clone-absent-from-this-job",

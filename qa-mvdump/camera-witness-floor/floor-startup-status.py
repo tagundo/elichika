@@ -145,7 +145,7 @@ def add_navigation_status(summary, report):
                 break
     capture = focus.get('early_camera_capture')
     if (isinstance(capture, dict) and capture.get('case') == 'floor4774' and capture.get('status') == 'unavailable'
-            and capture.get('window') in ('floor-bounds-4774', 'floor-shot46-range')):
+            and capture.get('window') in ('floor-bounds-4774', 'floor-shot46-range', 'floor-shot46-sort-only')):
         reason = capture.get('reason')
         if isinstance(reason, str) and reason in CAPTURE_REASONS:
             public['captureStop'] = ('target-mv-not-reached' if reason == 'original target Live scene was not reached'
