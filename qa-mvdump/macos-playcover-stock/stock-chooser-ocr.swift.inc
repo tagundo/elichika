@@ -1,5 +1,6 @@
 func stockChooserOCR(_ arguments: [String]) throws {
-    try require(arguments.count == 2, "Chooser OCR requires one authenticated image and its SHA256")
+    let tokenDetail = arguments.count == 3 && arguments[2] == "--token-detail"
+    try require(arguments.count == 2 || tokenDetail, "Chooser OCR requires one authenticated image and its SHA256")
     let imageURL = URL(fileURLWithPath: arguments[0])
     let imageSize = try imageURL.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
     try require(imageSize.isRegularFile == true && imageSize.isSymbolicLink == false &&
@@ -18,6 +19,7 @@ func stockChooserOCR(_ arguments: [String]) throws {
     probe.recognitionLevel = .accurate
     var status = "query_failed"
     var boxes: [[Double]] = []
+    var tokenMatches: [String] = []
     if let supported = try? probe.supportedRecognitionLanguages() {
         status = "unsupported"
         if languages.allSatisfy({ supported.contains($0) }) {
@@ -43,7 +45,14 @@ func stockChooserOCR(_ arguments: [String]) throws {
                         return normalized(c.string) == caption && rect.width > 0 && rect.height > 0 &&
                             rect.minX >= 0 && rect.minY >= 0 && rect.maxX <= 1 && rect.maxY <= 1
                     }
-                    guard matches.count == 1, let hit = matches.first else { boxes = []; break }
+                    if tokenDetail {
+                        tokenMatches.append(matches.isEmpty ? "absent" : matches.count == 1 ? "unique" : "multiple")
+                    }
+                    guard matches.count == 1, let hit = matches.first else {
+                        if tokenDetail { continue }
+                        boxes = []
+                        break
+                    }
                     let rect = hit.boundingBox
                     boxes.append([Double(rect.minX), Double(rect.minY), Double(rect.width), Double(rect.height)])
                 }
@@ -52,6 +61,10 @@ func stockChooserOCR(_ arguments: [String]) throws {
             }
         }
     }
-    let receipt: [String: Any] = ["status": status, "option_boxes": boxes]
+    if boxes.count != 2 { boxes = [] }
+    var receipt: [String: Any] = ["status": status, "option_boxes": boxes]
+    if tokenDetail && status == "complete" {
+        receipt["token_matches"] = tokenMatches
+    }
     FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: receipt))
 }

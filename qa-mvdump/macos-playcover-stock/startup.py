@@ -354,7 +354,7 @@ def patch_library_phases(destination):
                     ', "executable_url": app.executableURL?.path ?? ""]'))
 
 
-def copy_recipe(source, destination):
+def copy_recipe(source, destination, *, chooser_token_detail=False):
     need(capture(["git", "rev-parse", "HEAD"], source) == RECIPE)
     need(not capture(["git", "status", "--porcelain", "--untracked-files=no"], source))
     shutil.copytree(source / "qa" / "playcover", destination)
@@ -416,7 +416,12 @@ def copy_recipe(source, destination):
     runner = runner.replace(LIFECYCLE_CLEANUP, "    finally:\n"
                             "        from stock_launch_lifecycle import stop_lifecycle\n"
                             "        stop_lifecycle(launch_lifecycle)\n        if server:\n")
-    runner_path.write_text(runner.replace(FINAL_OBSERVATION, ATTACH_BEFORE_EXIT + FINAL_OBSERVATION))
+    title_before_attach = ATTACH_BEFORE_EXIT
+    if chooser_token_detail:
+        anchor = "before_attach=True)"
+        need(title_before_attach.count(anchor) == 1)
+        title_before_attach = title_before_attach.replace(anchor, "before_attach=True, chooser_token_detail=True)")
+    runner_path.write_text(runner.replace(FINAL_OBSERVATION, title_before_attach + FINAL_OBSERVATION))
 
     verifier_path = destination / "verify_playcover_install.py"
     verifier = verifier_path.read_text()
@@ -690,12 +695,12 @@ def display_mode(work, sdk):
                         emit(step="display_cleanup", **display_record(line, DISPLAY_CLEANUP))
 
 
-def launch(source, server, work, *, assertion_subjects=False):
+def launch(source, server, work, *, assertion_subjects=False, chooser_token_detail=False):
     need(not (Path.home() / "Library" / "Containers" / BUNDLE).exists())
     original = work / "fixtures" / IPA_NAME
     need(original.stat().st_size == SIZE and digest(original) == IPA_SHA)
     recipe = work / "recipe"
-    copy_recipe(source, recipe)
+    copy_recipe(source, recipe, chooser_token_detail=chooser_token_detail)
     emit(step="recipe", status="pinned_original_only_standard_playcover")
     binary = build_server(server, recipe, work)
     evidence = work / "local-evidence"
@@ -719,14 +724,14 @@ def main():
     if operation == "fetch":
         fetch_ipa(work)
         return 0
-    assertion_subjects = paths[-1:] == ["--assertion-subjects"]
-    if assertion_subjects:
-        paths.pop()
-    need(operation == "launch" and len(paths) == 2)
-    source, server = (Path(path).resolve() for path in paths)
+    options = paths[2:]
+    allowed = {"--assertion-subjects", "--chooser-token-detail"}
+    need(operation == "launch" and len(paths) >= 2 and len(options) == len(set(options)) and set(options) <= allowed)
+    source, server = (Path(path).resolve() for path in paths[:2])
     need(source != server and server.name == "stock-playcover-server" and
          server.is_relative_to(Path(os.environ["GITHUB_WORKSPACE"]).resolve()))
-    return launch(source, server, work, assertion_subjects=assertion_subjects)
+    return launch(source, server, work, assertion_subjects="--assertion-subjects" in options,
+                  chooser_token_detail="--chooser-token-detail" in options)
 
 
 if __name__ == "__main__":

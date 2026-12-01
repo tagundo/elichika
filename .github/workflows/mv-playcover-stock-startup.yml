@@ -82,5 +82,9 @@ jobs:
                  awk -F ': ' '$1 == "Elichika-Stock-Assertion-Subjects" { print }')" = "Elichika-Stock-Assertion-Subjects: yes" ]; then
             set -- --assertion-subjects
           fi
+          if [ "$(git log -1 --format=%B | git interpret-trailers --parse |
+                 awk -F ': ' '$1 == "Elichika-Stock-Chooser-Token-Detail" { print }')" = "Elichika-Stock-Chooser-Token-Detail: yes" ]; then
+            set -- "$@" --chooser-token-detail
+          fi
           python3 -B qa-mvdump/macos-playcover-stock/startup.py \
             launch "$RUNNER_TEMP/stock-playcover" stock-playcover-recipe stock-playcover-server "$@"

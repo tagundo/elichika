@@ -31,6 +31,8 @@ CHOOSER_FLAGS = ("chooser_ocr_attempted", "chooser_languages_supported", "choose
 CHOOSER_PROVIDER_STATUSES = {"unsupported", "query_failed", "recognition_failed", "complete"}
 CHOOSER_STATUSES = CHOOSER_PROVIDER_STATUSES | {"deadline", "helper_timeout", "helper_failed", "invalid_receipt"}
 ENGLISH_GEOMETRY = {"missing_or_ambiguous", "changed", "stable"}
+TOKEN_COUNTS = {"absent", "unique", "multiple"}
+TOKEN_LAYOUT_RESULTS = {"unverified_tokens", "layout_mismatch", "layout_match"}
 
 
 class ObservationDeadline(ValueError):
@@ -52,6 +54,20 @@ def public_title_wait(row, startup_pass):
     if type(recovered) is bool:
         flags["post_detach_window_reverified"] = recovered and flags["later_pair_verified"]
     return flags
+
+
+def _public_chooser_token_detail(frame):
+    state = frame.get("chooser_token_detail")
+    if not isinstance(state, dict) or set(state) != {"traditional_chinese", "korean", "result"}:
+        return {}
+    if not all(type(state[key]) is str and state[key] in TOKEN_COUNTS for key in ("traditional_chinese", "korean")):
+        return {}
+    layout = state["result"]
+    both_unique = state["traditional_chinese"] == state["korean"] == "unique"
+    if (frame.get("chooser_ocr_status") != "complete" or type(layout) is not str or
+            layout not in TOKEN_LAYOUT_RESULTS or both_unique == (layout == "unverified_tokens")):
+        return {}
+    return {"chooser_token_detail": state}
 
 
 def public_title_context(row, startup_pass):
@@ -76,7 +92,8 @@ def public_title_context(row, startup_pass):
                         **{key: frame[key] is True for key in CHOOSER_FLAGS if key in frame},
                         **({"chooser_ocr_status": frame["chooser_ocr_status"]}
                            if isinstance(frame.get("chooser_ocr_status"), str) and
-                           frame["chooser_ocr_status"] in CHOOSER_STATUSES else {})} for frame in frames],
+                           frame["chooser_ocr_status"] in CHOOSER_STATUSES else {}),
+                        **_public_chooser_token_detail(frame)} for frame in frames],
         }
         geometry = state.get("english_option_geometry")
         if label == "later" and isinstance(geometry, str) and geometry in ENGLISH_GEOMETRY:
@@ -182,7 +199,7 @@ def _chooser_picker_layout(english, boxes):
             abs(kx+kw/2-x) <= max(w,kw)/2 and y-(ky+kh/2) >= 2*max(h,kh))
 
 
-def _supplement_chooser(flags, samples, temporary, vision):
+def _supplement_chooser(flags, samples, temporary, vision, *, chooser_token_detail=False):
     context = flags.get("later_context")
     if not context:
         return
@@ -205,8 +222,10 @@ def _supplement_chooser(flags, samples, temporary, vision):
                 image = temporary / f"capture-{index}" / sample["screenshot"]
                 # The live observation is complete. Re-read only its authenticated image.
                 deadline = time.monotonic() + CHOOSER_HELPER_SECONDS
-                _run([vision, "stock-chooser-ocr", image, sample["screenshotSHA256"]],
-                     deadline, deadline + CHOOSER_CLEANUP_SECONDS, CHOOSER_HELPER_SECONDS, stdout=stream)
+                args = [vision, "stock-chooser-ocr", image, sample["screenshotSHA256"]]
+                if chooser_token_detail:
+                    args.append("--token-detail")
+                _run(args, deadline, deadline + CHOOSER_CLEANUP_SECONDS, CHOOSER_HELPER_SECONDS, stdout=stream)
         except ObservationDeadline:
             frame["chooser_ocr_status"] = "deadline"
             continue
@@ -218,22 +237,39 @@ def _supplement_chooser(flags, samples, temporary, vision):
             continue
         try:
             result = _json(receipt) if receipt.stat().st_size <= 512 else None
-            if not isinstance(result, dict) or set(result) != {"status", "option_boxes"}:
+            if not isinstance(result, dict):
                 raise ValueError("Invalid private chooser receipt")
-            status = result["status"]
+            status = result.get("status")
+            fields = {"status", "option_boxes"}
+            details = chooser_token_detail and status == "complete"
+            if details:
+                fields.add("token_matches")
+            if set(result) != fields:
+                raise ValueError("Invalid private chooser receipt")
             boxes = result["option_boxes"]
             if (not isinstance(status, str) or status not in CHOOSER_PROVIDER_STATUSES or
                     not isinstance(boxes, list) or (boxes and (status != "complete" or not _valid_chooser_boxes(boxes)))):
                 raise ValueError("Invalid private chooser receipt")
+            if details:
+                matches = result["token_matches"]
+                if (not isinstance(matches, list) or len(matches) != 2 or
+                        not all(type(value) is str and value in TOKEN_COUNTS for value in matches) or
+                        (matches == ["unique", "unique"]) != bool(boxes)):
+                    raise ValueError("Invalid private chooser token detail")
         except (OSError, ValueError):
             frame["chooser_ocr_status"] = "invalid_receipt"
             continue
         frame["chooser_ocr_status"] = status
         if status != "query_failed":
             frame["chooser_languages_supported"] = status in {"recognition_failed", "complete"}
-        if status == "complete" and _chooser_picker_layout(option, boxes):
+        layout = status == "complete" and _chooser_picker_layout(option, boxes)
+        if layout:
             frame["chooser_picker_layout_observed"] = True
             frame["language_options"] = True
+        if details:
+            layout_status = ("layout_match" if layout else "layout_mismatch") if boxes else "unverified_tokens"
+            frame["chooser_token_detail"] = {
+                "traditional_chinese": matches[0], "korean": matches[1], "result": layout_status}
 
 
 def _readable_text(observation):
@@ -303,7 +339,7 @@ def _original_source_before_attach(folder, observed, original_sha):
         return False
 
 
-def observe_title_wait(folder, observed, original_sha, app, build, *, before_attach=False):
+def observe_title_wait(folder, observed, original_sha, app, build, *, before_attach=False, chooser_token_detail=False):
     flags = dict.fromkeys(FLAGS, False)
     recheck = False
     if before_attach:
@@ -377,7 +413,7 @@ def observe_title_wait(folder, observed, original_sha, app, build, *, before_att
                 flags["post_detach_window_reverified"] = True
             _record_context(flags, "later", samples)
             if not flags["stable_native_title_prompt_observed"]:
-                _supplement_chooser(flags, samples, temporary, vision)
+                _supplement_chooser(flags, samples, temporary, vision, chooser_token_detail=chooser_token_detail)
     except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError, subprocess.SubprocessError):
         pass
     return flags
