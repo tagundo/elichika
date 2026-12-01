@@ -45,7 +45,6 @@ function prepare(io,image,owner,options) {
   const slots=new Map(options.renderTags.map(tag=>[tag,{tag}]));
   const jobs=new Map();
   let closed=false;
-  const logical=()=>uint(io,uint(io,base+0xebd280n,8)+0xc8n);
   function fail(slot,error) { slot.failure=String(error?.message ?? error).slice(0,160); }
   function rightSite(event,site) {
     return !closed && event?.loadEpoch===owner.loadEpoch && event.threadId===owner.mainThreadId &&
@@ -72,7 +71,9 @@ function prepare(io,image,owner,options) {
       slot.stack=stack;
       slot.handle=handle;
       slot.data=data;
-      slot.frame=logical();
+      const {frame,clockState}=activeClock.readLogicalFrame(io,base);
+      slot.frame=frame;
+      slot.clockState=clockState;
     } catch (error) { fail(slot,error); }
   }
   function submitted(event) {
@@ -84,7 +85,8 @@ function prepare(io,image,owner,options) {
     try {
       need(!slot.clock && !jobs.has(job),"more than one Camera1 sort submission for the render tag");
       checkView(slot,header.data);
-      const clock=clockAtSubmit({...event,preparedCameraData:slot.data,preparedRenderTag:slot.tag});
+      const clock=clockAtSubmit({...event,preparedCameraData:slot.data,preparedRenderTag:slot.tag,
+        preparedClockState:slot.clockState});
       need(clock.nativeFrameCount===slot.frame,"logical frame differs from CameraData preparation");
       slot.clock=clock;
       slot.job=job;
@@ -111,7 +113,9 @@ function prepare(io,image,owner,options) {
         "projection CameraData handle differs from the raw prepared handle");
       need((uint(io,camera+8n)|0)===owner.cameraInstanceId,"projection Camera1 identity changed");
       checkView(slot,data);
-      need(slot.frame===logical(),"projection belongs to a different logical Unity frame");
+      const {frame,clockState}=activeClock.readLogicalFrame(io,base);
+      need(slot.frame===frame,"projection belongs to a different logical Unity frame");
+      need(slot.clockState===clockState,"projection logical TimeManager identity differs from preparation");
       need(raw.address(event.x1)===sp+0x40n,"unexpected native projection argument");
       const gfx=raw.address(event.x0);
       need(uint(io,gfx+0x21b0n,4,"projection-graphics-mode")===0,"stereo projection is outside the mono capture scope");

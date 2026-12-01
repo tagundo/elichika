@@ -29,6 +29,25 @@ function uint(io, at, label) { return view(bytes(io,at,4,label)).getUint32(0,tru
 function iid(io, object, label) {return view(bytes(io,object+8n,4,label)).getInt32(0,true);}
 function hex(source) { return Array.from(source,x=>digits[x]).join(""); }
 
+function readPinnedCounter(io, at, label) {
+  const field=address(at);
+  try { return uint(io,field,label); }
+  catch(error) {
+    if (!(field>>56n) || io.readFailure?.()!=="no-range, high-byte-set") throw error;
+    return uint(io,field&((1n<<56n)-1n),label+"-canonical");
+  }
+}
+
+function readLogicalFrame(io, base) {
+  // This is Unity Time.get_frameCount, the pinned World singleton slot 7.
+  // The logical counter is separate from the CameraData rendering epoch.
+  const slot=base+OFFSET.timeSlot, clockState=ptr(io,slot,"time-manager-singleton");
+  const frame=readPinnedCounter(io,clockState+0xc8n,"logical-frame-count");
+  need(frame<=0x7fffffff,"logical frame outside replay range");
+  need(ptr(io,slot,"time-manager-singleton")===clockState,"logical TimeManager identity changed during frame observation");
+  return {clockState,frame};
+}
+
 function authenticate(io, image) {
   need(image?.arch==="arm64" && image.pointerSize===8 && image.unitySha256===pins.unitySha256,
     "unsupported verified Android image");
@@ -99,20 +118,11 @@ function prepare(io, image, owner) {
   function currentCamera(data) {
     need(ptr(io,data+8n,"camera-data-owner")===camera && iid(io,camera,"native-camera-identity")===cameraIID,"prepared Camera1 object differs");
     const tag=uint(io,data+0x7bcn,"camera-data-render-tag"), slot=base+OFFSET.rendererSlot;
-    const renderState=ptr(io,slot,"render-state-singleton"), field=address(renderState+0x388n);
-    let currentTag;
-    try {
-      currentTag=uint(io,field,"render-state-tag");
-    } catch (error) {
-      // The pinned native camera path copies this exact singleton field into
-      // CameraData. Limit the canonical trial to the observed raw map failure.
-      if (!(field>>56n) || io.readFailure?.()!=="no-range, high-byte-set") throw error;
-      currentTag=uint(io,field&((1n<<56n)-1n),"render-state-tag-canonical");
-    }
-    need(currentTag===tag,"prepared rendering epoch differs");
+    const renderState=ptr(io,slot,"render-state-singleton");
+    // The pinned camera path copies this exact singleton field into CameraData.
+    need(readPinnedCounter(io,renderState+0x388n,"render-state-tag")===tag,"prepared rendering epoch differs");
     need(ptr(io,slot,"render-state-singleton")===renderState,"render-state singleton changed during tag observation");
-    const clockState=ptr(io,base+OFFSET.timeSlot,"time-manager-singleton"), frame=uint(io,clockState+0xc8n,"logical-frame-count");
-    need(frame<=0x7fffffff,"logical frame outside replay range");
+    const {clockState,frame}=readLogicalFrame(io,base);
     return {data,tag,renderState,clockState,frame,...activeDirector()};
   }
   // A cheap selection sample. The final clock is always copied again when
@@ -141,6 +151,8 @@ function prepare(io, image, owner) {
       const drawArgs=ptr(io,job+0x18n,"submitted-draw-args"), data=ptr(io,drawArgs+0x10n,"submitted-camera-data");
       need(data===preparedData,"prepared CameraData object differs");
       const current=currentCamera(data);
+      if (event.preparedClockState!==undefined)
+        need(current.clockState===event.preparedClockState,"submitted logical TimeManager identity differs from preparation");
       need(current.tag===event.preparedRenderTag,"prepared rendering epoch differs");
       return current;
     }
@@ -152,4 +164,4 @@ function prepare(io, image, owner) {
   return atSubmit;
 }
 
-module.exports = Object.freeze({OFFSET, authenticate, prepare, preparedCameraRegisters});
+module.exports = Object.freeze({OFFSET, authenticate, prepare, preparedCameraRegisters, readLogicalFrame});
