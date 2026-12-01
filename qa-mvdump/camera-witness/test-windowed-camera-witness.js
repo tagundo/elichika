@@ -56,10 +56,11 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
       const view=allocate(handle,0x30);view.setUint32(0x20,gen,true);view.setBigUint64(0x28,object,true);
     }
     const R=allocate(root,0x40);R.setBigUint64(0,base+0xe1dc58n,true);R.setFloat64(0x38,5182/60,true);
-    const J=allocate(job,0x30), A=allocate(args,0xa0), H=allocate(holder,0x10040), I=allocate(items,0x30);
+    const J=allocate(job,0x30), A=allocate(args,0x108), H=allocate(holder,0x10040), I=allocate(items,0x30);
     J.setBigUint64(0,items,true);J.setBigUint64(8,items+48n,true);J.setBigUint64(0x10,3n,true);
     J.setBigUint64(0x18,args,true);J.setBigUint64(0x20,1n,true);
     A.setBigUint64(0x10,data,true);A.setBigUint64(0x88,entries,true);A.setBigUint64(0x98,3n,true);
+    A.setBigUint64(0xe8,items,true);A.setBigUint64(0xf8,3n,true);A.setBigUint64(0x100,6n,true);
     H.setBigUint64(0,nodes,true);H.setBigUint64(0x10,3n,true);
     H.setBigUint64(0x18,6n,true);H.setUint32(0x10038,3,true);
     const E=allocate(entries,3*0x38), N=allocate(nodes,3*0x1a0);
@@ -110,6 +111,13 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
     f.DrawStack.setBigUint64(0x100,taggedArgs,true);
     f.J.setBigUint64(0x18,taggedArgs,true);
     return {...taggedSubmit,x25:taggedArgs};
+  }
+  const taggedItems=items|0xb400000000000000n;
+  function tagSortItems(f,{pointer=taggedItems,count=3n}={}) {
+    const submission=tagDrawArgs(f), end=pointer+count*16n;
+    f.A.setBigUint64(0xe8,pointer,true);f.A.setBigUint64(0xf8,count,true);
+    f.J.setBigUint64(0,pointer,true);f.J.setBigUint64(8,end,true);f.J.setBigUint64(0x10,count,true);
+    return {...submission,x21:pointer,x22:end,x23:count};
   }
   const taggedHolder=holder|0xb400000000000000n;
   const taggedNodes=nodes|0xb400000000000000n;
@@ -210,12 +218,93 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
   run(mappedVector,mappedSession);
   equal(mappedSession.finish(labels),complete,"an already readable raw row retains the original path");
   assert(!mappedVector.readAddresses.includes(nodes),"do not switch away from an actual readable raw range");
+  const tagItems=fixture(), tagItemsSession=adapter.prepare(tagItems.io,tagItems.image,tagItems.owner,tagItems.options);
+  const taggedVectorSubmit=tagSortItems(tagItems);
+  tagNodeVector(tagItems);
+  run(tagItems,tagItemsSession,false,optical,taggedVectorSubmit);
+  equal(tagItemsSession.finish(labels),complete,"tagged sort items preserve exact original before and after packets");
+  for (const pointer of [items,taggedItems]) {
+    const widths=tagItems.readAddresses.flatMap((address,index)=>address===pointer ? [tagItems.reads[index]] : []);
+    equal(widths,[0x30,0x30],"read exactly the native input and output vector payload, including every item");
+  }
+  for (const offset of [0xe8n,0xf8n,0x100n]) for (const pointer of [args,taggedArgs]) {
+    const widths=tagItems.readAddresses.flatMap((address,index)=>address===pointer+offset ? [tagItems.reads[index]] : []);
+    equal(widths,[8,8,8,8,8],"verify only the three exact owner words across both copies");
+  }
+  assert(!tagItems.readAddresses.includes(args+0xf0n)&&!tagItems.readAddresses.includes(taggedArgs+0xf0n),
+    "sort-item allocator identifier is not read");
+  const mappedItems=fixture(), mappedItemsSession=adapter.prepare(mappedItems.io,mappedItems.image,mappedItems.owner,mappedItems.options);
+  const mappedSubmit=tagSortItems(mappedItems);
+  mappedItems.A.setBigUint64(0x100,7n,true);
+  mappedItems.regions.push({address:taggedItems,bytes:mappedItems.regions.find(row=>row.address===items).bytes});
+  run(mappedItems,mappedItemsSession,false,optical,mappedSubmit);
+  equal(mappedItemsSession.finish(labels),complete,"already-readable raw sort vector follows the original path");
+  assert(!mappedItems.readAddresses.includes(items) && !mappedItems.readAddresses.includes(args+0x100n),
+    "raw read does not need alias transport authorization");
   let refused=0;
   function expectFailure(callback,re){
     try { callback(); } catch (error) {assert(re.test(error.message),String(error));refused++;return;}
     throw new Error("invalid observation accepted: "+re);
   }
   const cases=[
+    ...[
+      ["sort-item vector base or count differs", f=>f.A.setBigUint64(0xe8,items,true)],
+      ["sort-item vector base or count differs", f=>f.A.setBigUint64(0xf8,2n,true)],
+      ["sort-item vector does not have valid owned capacity", f=>f.A.setBigUint64(0x100,7n,true)],
+      ["sort-item vector does not have valid owned capacity", f=>f.A.setBigUint64(0x100,4n,true)],
+      ["not-readable, high-byte-set", f=>f.setTaggedFault("not-readable, high-byte-set",taggedItems)],
+      ["read-failed, high-byte-set", f=>f.setTaggedFault("read-failed, high-byte-set",taggedItems)],
+      ["range-end, high-byte-set", f=>f.setTaggedFault("range-end, high-byte-set",taggedItems)],
+    ].map(([detail,tweak])=>[/missing exact successful native Camera1 tag/, (f,s)=>{
+      const candidate=tagSortItems(f);
+      tweak(f);
+      run(f,s,false,optical,candidate);
+      assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes(detail)),detail);
+      assert(!f.readAddresses.includes(items),"refuse wrong native sort storage before alias access");
+    }]),
+    [/missing exact successful native Camera1 tag/, (f,s)=>{
+      const badOrigin=0xb4ffffffffffffb0n, candidate=tagSortItems(f,{pointer:badOrigin});
+      f.A.setBigUint64(0x100,12n,true);
+      run(f,s,false,optical,candidate);
+      assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes("sort-item vector allocation crosses its address tag")),
+        "a raw interval inside its tag is insufficient when the owned extent wraps");
+      assert(!f.readAddresses.includes(0xffffffffffffb0n),"overflow refuses before canonical read");
+    }],
+    [/missing exact successful native Camera1 tag/, (f,s)=>{
+      run(f,s,false,optical,tagSortItems(f,{count:2049n}));
+      assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes("invalid native sort bounds/count")),
+        "the immutable capture limit applies before considering tagged vector recovery");
+      assert(!f.readAddresses.includes(items),"over-limit input does not read mapped vector");
+    }],
+    [/missing exact successful native Camera1 tag/, (f,s)=>{
+      const candidate=tagSortItems(f);
+      s.prepared(prepared); s.submitted(candidate); s.beforeSort(candidate.x2,sorterThread);
+      f.A.setBigUint64(0x100,8n,true); f.order([1,0,2]); s.afterSort(candidate.x2,sorterThread);
+      s.transparentProjection(optical);
+      assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes("sort-item vector changed across native sort")),
+        "capacity cannot change between before and after snapshots");
+      equal(f.readAddresses.filter(address=>address===items).length,1,"reject stale vector before reading after bytes");
+    }],
+    [/missing exact successful native Camera1 tag/, (f,s)=>{
+      const candidate=tagSortItems(f);
+      const copy=f.io.copy;
+      f.io.copy=(address,width)=>{
+        const output=copy(address,width);
+        if(address===items) f.A.setBigUint64(0xe8,items,true);
+        return output;
+      };
+      run(f,s,false,optical,candidate);
+      assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes("sort-item vector base or count differs")),
+        "owner is rechecked after alias copy");
+    }],
+    [/missing exact successful native Camera1 tag/, (f,s)=>{
+      const candidate=tagSortItems(f);
+      s.prepared(prepared); s.submitted(candidate); s.beforeSort(candidate.x2,sorterThread);
+      f.order([1,0,2]); s.afterSort(candidate.x2,sorterThread+1); s.transparentProjection(optical);
+      assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes("changed sort worker")),
+        "the after capture stays on the worker that held before");
+      equal(f.readAddresses.filter(address=>address===items).length,1,"other workers do not read the alias");
+    }],
     [/sort view, eye/, (f,s)=>{s.prepared(prepared);f.D.setFloat32(0x748,2,true);s.submitted(submit);}],
     [/sort view, eye/, (f,s)=>{s.prepared(prepared);s.submitted(submit);s.beforeSort(job,sorterThread);
       f.D.setFloat32(0x798,7,true);s.afterSort(job,sorterThread);}],

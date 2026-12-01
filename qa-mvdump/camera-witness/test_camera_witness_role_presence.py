@@ -194,6 +194,15 @@ class RolePresenceTests(unittest.TestCase):
         self.assertEqual([row['failureCodes'] for row in status['windows']], [['node-holder.tagged-no-range'], ['other']])
         self.assertNotIn('SYNTHETIC_SENSITIVE',json.dumps(status))
 
+        for phase in ('before','after'):
+            windows[0]['failures'] = [f'unreadable or short native span: {phase}-sort-items (no-range, high-byte-set)']
+            classified = window_outcomes({'closed':True,'windows':windows},schedule)
+            self.assertEqual(classified['windows'][0]['failureCodes'], [f'sort-items-{phase}.tagged-no-range'])
+        windows[0]['failures'] = ['unreadable native span: sort-item-vector-base-canonical (no-range, high-byte-set)']
+        classified = window_outcomes({'closed':True,'windows':windows},schedule)
+        self.assertEqual(classified['windows'][0]['failureCodes'], ['sort-item-vector.tagged-no-range'])
+
+
 
 if __name__ == '__main__':
     unittest.main()

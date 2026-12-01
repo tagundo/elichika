@@ -21,6 +21,11 @@ FAILURE_CODES = {
     "draw-entry": "draw-entry",
     "draw-shader-identity": "shader",
     "transparent-job-header": "job-header",
+    "before-sort-items": "sort-items-before",
+    "after-sort-items": "sort-items-after",
+    "sort-item-vector-base": "sort-item-vector",
+    "sort-item-vector-count": "sort-item-vector",
+    "sort-item-vector-capacity": "sort-item-vector",
 }
 READ_FAILURES = {
     "no-range, high-byte-set": "tagged-no-range",
@@ -39,6 +44,11 @@ FIXED_FAILURES = {
     "render-node vector changed across native sort": "node-vector",
     "render-node vector does not have valid owned capacity": "node-vector",
     "missing exact successful native Camera1 tag": "incomplete-draw",
+    "sort-item vector base or count differs from the native job": "sort-item-vector",
+    "sort-item vector does not have valid owned capacity": "sort-item-vector",
+    "sort-item vector changed across native sort": "sort-item-vector",
+    "sort-item vector allocation crosses its address tag": "sort-item-vector",
+    "missing authenticated sort-item vector at the native sort boundary": "sort-item-vector",
 }
 ALLOWED_FAILURES = {"other", *FAILURE_CODES.values(), *FIXED_FAILURES.values()}
 ALLOWED_FAILURES.update(f"{stage}.{failure}" for stage in set(FAILURE_CODES.values()) for failure in READ_FAILURES.values())

@@ -10,7 +10,7 @@ const JOB_HEADER_SIZE=0x28;
 const DATA_ADDRESS_MASK=(1n<<56n)-1n;
 const DRAW_ENTRY_FIELDS=new Map([[0x88n,"draw-entry-base"],[0x98n,"draw-entry-count"]]);
 const NODE_HOLDER_FIELDS=new Map([[0n,[8,"render-node-holder"]],[0x10038n,[4,"render-node-count"]]]);
-const NODE_STRIDE=0x1a0n;
+const NODE_STRIDE=0x1a0n, SORT_ITEM_STRIDE=0x10n;
 
 function need(ok, reason) { if (!ok) throw new Error(reason); }
 function uint(io, address, size = 4, label) {
@@ -206,7 +206,59 @@ function prepareCapture(io,owner,options,base,camera,clockAtSubmit,checkLive) {
     need(live.length===first.length && live.capacity===first.capacity && live.local===first.local,
       "render-node vector changed across native sort");
   }
-  const jobIO={...io,pinRenderNodeVector(header,storage) {
+  function sortItemVector(entry,header,length) {
+    need(entry?.readingStorage && entry.args===header.args && entry.slot.data===header.data &&
+      entry.slot.tag===header.renderTag && header.camera===camera,
+    "sort-item vector does not belong to the active native sort job");
+    readDrawArgsCamera(io,header.args,entry.slot.data);
+    const word=(offset,label)=>{
+      const bytes=readDrawArgsWord(io,header.args,offset,label);
+      return new DataView(bytes.buffer,bytes.byteOffset,8).getBigUint64(0,true);
+    };
+    const begin=word(0xe8n,"sort-item-vector-base"), count=word(0xf8n,"sort-item-vector-count");
+    const capacityBits=word(0x100n,"sort-item-vector-capacity"), capacity=capacityBits>>1n;
+    need(begin===header.begin && count===header.count && count*SORT_ITEM_STRIDE===BigInt(length) &&
+      begin+count*SORT_ITEM_STRIDE===header.end && begin>>56n===header.end>>56n,
+    "sort-item vector base or count differs from the native job");
+    need((capacityBits&1n)===0n && count>0n && count<=capacity,
+      "sort-item vector does not have valid owned capacity");
+    const local=raw.address(begin&DATA_ADDRESS_MASK);
+    need(local%8n===0n && local+capacity*SORT_ITEM_STRIDE<=DATA_ADDRESS_MASK+1n,
+      "sort-item vector allocation crosses its address tag");
+    readDrawArgsCamera(io,header.args,entry.slot.data);
+    return {begin,count,capacityBits,local};
+  }
+  function readSortItems(header,length,phase) {
+    const entry=jobs.get(header.job), label=phase+"-sort-items";
+    const initial=entry?.sortItemVector;
+    function verifyVector(previous) {
+      readWrittenJob(io,header.job,entry.writer);
+      const live=sortItemVector(entry,header,length);
+      if (previous) need(live.begin===previous.begin && live.count===previous.count &&
+        live.capacityBits===previous.capacityBits,"sort-item vector changed across native sort");
+      return live;
+    }
+    if (initial) {
+      checkLive();
+      verifyVector(initial);
+    }
+    let bytes;
+    try { bytes=raw.boundedCopy(io,header.begin,length,label); }
+    catch(error) {
+      if (!(header.begin>>56n) || io.readFailure?.()!=="no-range, high-byte-set") throw error;
+      need(entry?.readingStorage && (phase==="before" || initial),
+        "missing authenticated sort-item vector at the native sort boundary");
+      if (!initial) checkLive();
+      const vector=verifyVector(initial);
+      bytes=raw.boundedCopy(io,vector.local,length,label+"-canonical");
+      verifyVector(vector);
+      if (phase==="before") entry.sortItemVector=vector;
+      return bytes;
+    }
+    if (initial) verifyVector(initial);
+    return bytes;
+  }
+  const jobIO={...io,readSortItems,pinRenderNodeVector(header,storage) {
     if (!(storage.nodes>>56n)) return;
     const entry=nodeVectorJob(header,storage);
     // Require a positive vector snapshot for the fallback. An available raw

@@ -44,7 +44,7 @@ jobs:
       MV_RUNTIME_DUMP_FRAME_BUDGET_MS: "60/150"
       MV_RUNTIME_DUMP_FULL_BUDGET_MS: "80/200"
       MV_RUNTIME_DUMP_ARRAYS: "0"
-      MV_RUNTIME_DUMP_PARTS_PER_INTERVAL: "1"
+      MV_RUNTIME_DUMP_PARTS_PER_INTERVAL: "0"
       MV_RUNTIME_DUMP_REBINDS: "2"
       MV_RUNTIME_DUMP_SHOT_INTERVAL: "0"
       MV_RUNTIME_DUMP_SHOTS: "0"
@@ -101,9 +101,9 @@ jobs:
           test "$(git -C toolkit rev-parse HEAD)" = "$TOOLKIT_REF"
           optional=()
           case "$MV_CAMERA_ROLE_PRESENCE" in
-            0) observer_sha=2250215ca64dd268b641afc228468e1084f1db7683d7b95d58a8851896b670ac ;;
+            0) observer_sha=f433e1ebba44287a79566d480441bbae1859b5f6add1da052ae6d8fa5cf1c06f ;;
             1)
-              observer_sha=9e4bf6e282b7dc9cb47904af9552440c17c822a93bdc479ba49ab4a8b63ea186
+              observer_sha=599ff4d120ee29446b3c89b64c551e202a5e37d6ef595f3df4209e81d11c1bd3
               optional=(--role-presence self/qa-mvdump/camera-witness/display01-role-presence-plan.json)
               ;;
             *) exit 1 ;;
@@ -267,6 +267,10 @@ jobs:
             --one-native-download-retry > "$RUNNER_TEMP/camera-order-qa.local.log" 2>&1 || qa_exit=$?
           echo "exit_code=$qa_exit" >> "$GITHUB_OUTPUT"
           echo "Original client observer returned $qa_exit"
+          # Frame-only capture has no completed full dump pass. Verify exit 1 after staging.
+          if [[ "$MV_RUNTIME_DUMP_PARTS_PER_INTERVAL" == 0 && "$qa_exit" == 1 ]]; then
+            exit 0
+          fi
           exit "$qa_exit"
 
       - name: Stage the allowlisted Camera1 diagnostics
@@ -324,8 +328,32 @@ jobs:
 
       - name: Require all three original Camera1 witnesses
         if: always()
+        env:
+          CLIENT_EXIT: ${{ steps.camera_run.outputs.exit_code }}
         run: |
-          python3 -c "import json; s=json.load(open('camera1-diagnostics/capture-status.json')); print(s['status']); raise SystemExit(0 if s['status']=='captured' else 1)"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          path = Path("camera1-diagnostics")
+          capture = json.loads((path / "capture-status.json").read_text())
+          print(capture["status"])
+          if (capture["status"] != "captured" or capture.get("fixtureVerified") is not True
+                  or capture.get("capturedOrdinals") != [1, 3, 4]):
+              raise SystemExit("Incomplete original Camera1 evidence")
+          observer_exit = os.environ["CLIENT_EXIT"]
+          if observer_exit == "0" and capture.get("captureProcessExit") == 0:
+              raise SystemExit(0)
+          if (os.environ["MV_RUNTIME_DUMP_PARTS_PER_INTERVAL"] == "0" and observer_exit == "1"
+                  and capture.get("captureProcessExit") == 1):
+              startup = json.loads((path / "native-startup-status.json").read_text())
+              if (startup.get("schema") == "elichika-display01-early-runtime/1"
+                      and startup.get("reportAvailable") is True
+                      and startup.get("nativeStatus") == startup.get("mvStatus") == "runtime-partial"):
+                  raise SystemExit(0)
+          raise SystemExit("Unexpected original client observer exit")
+          PY
 
       - name: Stop disposable Android
         if: always()

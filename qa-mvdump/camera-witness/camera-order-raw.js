@@ -60,6 +60,10 @@
       "native entry or node count exceeds bounds");
     return {entries: address(entries), entryCount: Number(entryCount), holder, nodes, nodeCount};
   }
+  function sortItems(io, header, length, phase) {
+    return io.readSortItems ? io.readSortItems(header, length, phase) :
+      boundedCopy(io, header.begin, length, phase + "-sort-items");
+  }
   function before(io, header, limits = {}) {
     const maximum = limits.maxItems ?? MAX_ITEMS;
     need(Number.isInteger(maximum) && maximum > 1 && maximum <= MAX_ITEMS, "invalid item limit");
@@ -68,7 +72,7 @@
       length <= BigInt(maximum * ITEM) && header.count === length / BigInt(ITEM), "invalid native sort bounds/count");
     const storage = activeStorage(io, header);
     io.pinRenderNodeVector?.(header, storage);
-    return {header, storage, rawItems: boundedCopy(io, header.begin, Number(length), "before-sort-items").slice()};
+    return {header, storage, rawItems: sortItems(io, header, Number(length), "before").slice()};
   }
   function selector(spec) {
     need(spec && Number.isInteger(spec.rendererInstanceId) && (spec.rendererInstanceId|0) === spec.rendererInstanceId &&
@@ -110,7 +114,7 @@
     const finalStorage = activeStorage(io, finished);
     for (const key of ["entries", "entryCount", "holder", "nodes", "nodeCount"])
       need(finalStorage[key] === storage[key], "sort storage changed");
-    const afterBytes = boundedCopy(io, header.begin, rawItems.length, "after-sort-items");
+    const afterBytes = sortItems(io, finished, rawItems.length, "after");
     const original = new Map(), passes = new Map(), shaders = new Map();
     const entries = new Map(), nodes = new Map(), entryFrequency = new Map();
     const shaderInstanceId = Object.create(null);
