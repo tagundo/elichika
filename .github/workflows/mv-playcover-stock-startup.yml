@@ -77,5 +77,10 @@ jobs:
 
       - name: Start the frozen server and record only original startup metadata
         run: |
+          set --
+          if [ "$(git log -1 --format=%B | git interpret-trailers --parse |
+                 awk -F ': ' '$1 == "Elichika-Stock-Assertion-Subjects" { print }')" = "Elichika-Stock-Assertion-Subjects: yes" ]; then
+            set -- --assertion-subjects
+          fi
           python3 -B qa-mvdump/macos-playcover-stock/startup.py \
-            launch "$RUNNER_TEMP/stock-playcover" stock-playcover-recipe stock-playcover-server
+            launch "$RUNNER_TEMP/stock-playcover" stock-playcover-recipe stock-playcover-server "$@"

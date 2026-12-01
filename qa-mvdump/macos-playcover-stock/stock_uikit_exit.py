@@ -105,31 +105,24 @@ def _uikit_reason_family(assertion):
     return next((family for family, pattern in _REASON_RULES if re.fullmatch(pattern, reason)), None)
 
 
-def exact_uikit_reason_families(data, pid):
-    """Read fixed reason families from the original process's existing private receipt."""
+def _exact_uikit_assertions(data, pid):
+    """Read assertions from the existing private exact-original-process projection."""
     if (type(pid) is not int or pid <= 0 or type(data.get("pid")) is not int or data["pid"] != pid or
             data.get("bundle_identifier") != BUNDLE or data.get("executable") != "global" or
             data.get("raw_log_contents_exported") is not False):
-        return set()
-    found = set()
-
-    def collect(assertion):
-        family = _uikit_reason_family(assertion)
-        if family is not None:
-            found.add(family)
-
+        return
     unified = data.get("unified_startup")
     if isinstance(unified, dict) and unified.get("status") == EXACT_LOG and isinstance(unified.get("records"), list):
         for row in unified["records"][:160]:
             if not isinstance(row, dict):
                 continue
-            collect(row.get("objc_launch_assertion"))
+            yield row.get("objc_launch_assertion")
             # The pinned reader puts scene-related exception lines in this lane before its
             # ordinary assertion parser. A standalone scene warning does not qualify.
             line = row.get("scene_creation_failure")
             match = _SCENE_EXCEPTION_LINE.fullmatch(line) if isinstance(line, str) and len(line) <= 600 else None
             if match is not None:
-                collect({"name": "NSInternalInconsistencyException", "reason": match[3]})
+                yield {"name": "NSInternalInconsistencyException", "reason": match[3]}
     crashes = data.get("crashes")
     if isinstance(crashes, list):
         for crash in crashes[:32]:
@@ -141,9 +134,40 @@ def exact_uikit_reason_families(data, pid):
                 continue
             assertions = crash.get("objc_launch_assertions")
             if isinstance(assertions, list):
-                for assertion in assertions[:16]:
-                    collect(assertion)
-    return found
+                yield from assertions[:16]
+
+
+def exact_uikit_reason_families(data, pid):
+    return {family for assertion in _exact_uikit_assertions(data, pid)
+            if (family := _uikit_reason_family(assertion)) is not None}
+
+
+# These are subject mentions, with UIKit's API names kept separate from reasons
+# established by the stricter whole-phrase classifier above.
+_ASSERTION_SUBJECTS = tuple((subject, re.compile(r"(?<![\w./@=-])(?:" + names + r")(?![\w./@-])", re.I))
+                            for subject, names in (
+    ("scene", r"UIScene|UIWindowScene|FBSScene|FBWorkspaceScene|UISceneLifecycleMultiplexer|scene"),
+    ("session", r"UISceneSession|UIWindowSceneSessionRoleApplication|UIWindowSceneSessionRoleExternalDisplay"
+                r"|scene session|session role|session"),
+    ("manifest", r"UIApplicationSceneManifest|UISceneConfigurations?|scene configuration|scene manifest|manifest"),
+    ("window", r"UIWindow|NSWindow|window"),
+    ("display", r"UIScreen|NSScreen|CGDisplay(?:Mode)?|display|screen"),
+    ("orientation", r"UIInterfaceOrientation(?:Mask)?(?:LandscapeLeft|LandscapeRight|Landscape|PortraitUpsideDown|Portrait)?"
+                    r"|UIDeviceOrientation|CGDisplayRotation|orientation|landscape|portrait"),
+))
+
+
+def exact_uikit_assertion_subjects(data, pid):
+    subjects = set()
+    for assertion in _exact_uikit_assertions(data, pid):
+        if not isinstance(assertion, dict) or assertion.get("name") != "NSInternalInconsistencyException":
+            continue
+        reason = assertion.get("reason")
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000 or "\n" in reason or "\r" in reason:
+            continue
+        matched = {subject for subject, pattern in _ASSERTION_SUBJECTS if pattern.search(reason)}
+        subjects.update(matched or {"unclassified"})
+    return subjects
 
 
 def should_relaunch(base, folder):

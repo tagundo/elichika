@@ -21,7 +21,8 @@ from stock_title_wait import public_title_before_attach
 from stock_crash_frames import public_frame_receipts
 from stock_launch_lifecycle import public_lifecycle
 from stock_uikit_exit import (BUNDLE, EARLY_EXIT, EXACT_LOG, REGION, RELAUNCH_REGION, VERIFIED_LAUNCH,
-                              categories, exact_uikit_reason_families, library_ax_diagnostic,
+                              categories, exact_uikit_assertion_subjects, exact_uikit_reason_families,
+                              library_ax_diagnostic,
                               library_foreground_diagnostic,
                               library_launch_diagnostic, reuse_verified)
 
@@ -497,20 +498,22 @@ def window_fit_metadata(original):
     return {"reason": "helper_no_receipt"}
 
 
-def startup_metadata(evidence, runner_status):
+def startup_metadata(evidence, runner_status, *, assertion_subjects=False):
     summary = read_json(evidence / "summary.json")
     rows = summary.get("candidates", [])
     regions = [REGION, RELAUNCH_REGION][:len(rows)]
     need([row["region"] for row in rows] == regions)
     need(all((row["sha256"], row["role"]) == (IPA_SHA, "original-control") for row in rows))
-    attempts = [startup_attempt(evidence, summary, row, region, runner_status)
+    attempts = [startup_attempt(evidence, summary, row, region, runner_status,
+                                assertion_subjects=assertion_subjects)
                 for row, region in zip(rows, regions)]
-    result = attempts[-1].copy() if attempts else startup_attempt(evidence, summary, {}, REGION, runner_status)
+    result = attempts[-1].copy() if attempts else startup_attempt(
+        evidence, summary, {}, REGION, runner_status, assertion_subjects=assertion_subjects)
     result["attempts"] = attempts
     return result
 
 
-def startup_attempt(evidence, summary, observed, region, runner_status):
+def startup_attempt(evidence, summary, observed, region, runner_status, *, assertion_subjects=False):
     if summary.get("status") == "BLOCKED_ACTUAL_PLAYCOVER_QA":
         state = "recipe_blocked"
     else:
@@ -521,6 +524,7 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
     latest = evidence / region
     lines, crashes, log_read_states, player_logs = [], {}, set(), set()
     assertion_categories, scene_categories, assertion_reasons = set(), set(), set()
+    subjects = set()
     available, launch_assertion, scene_failure = False, False, False
     for label in STARTUP_LABELS:
         path = latest / label / "startup-diagnostic.json"
@@ -530,6 +534,8 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
         need(data["bundle_identifier"] == BUNDLE and data["pid"] == (pid or 0))
         available = True
         assertion_reasons.update(exact_uikit_reason_families(data, pid))
+        if assertion_subjects and state == EARLY_EXIT:
+            subjects.update(exact_uikit_assertion_subjects(data, pid))
         for row in (data["crashes"] if pid else []):
             sha = row["sha256"]
             need(isinstance(sha, str) and re.fullmatch(r"[a-f0-9]{64}", sha))
@@ -589,6 +595,9 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
     crash_postmortems = (public_frame_receipts(crashes.values(), pid)
                          if installed and observed.get("pinned_standard_playtools_verified") is True and
                          observed.get("post_actual_gui_launch_bundle_verified") is True else [])
+    subject_metadata = ({"uikit_assertion_subjects": sorted(subjects)}
+                        if assertion_subjects and verified and
+                        observed.get("pinned_standard_playtools_verified") is True and state == EARLY_EXIT else {})
     return dict(step="original_launch", status=state, observed_stage=last_stage, startup_pass=passed,
                 attempt="same_install_relaunch" if region == RELAUNCH_REGION else "initial",
                 same_install_reuse_verified=reused, library_launch_diagnostic=library_launch_diagnostic(observed),
@@ -617,7 +626,7 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
                 matching_crashes=len(crashes), crash_postmortems=crash_postmortems,
                 termination_classes=sorted(namespaces & TERMINATION_TYPES),
                 exception_types=sorted(exceptions & CRASH_TYPES), loopback_http_2xx=dict(endpoints),
-                **foreground)
+                **foreground, **subject_metadata)
 
 
 def display_record(line, statuses):
@@ -681,7 +690,7 @@ def display_mode(work, sdk):
                         emit(step="display_cleanup", **display_record(line, DISPLAY_CLEANUP))
 
 
-def launch(source, server, work):
+def launch(source, server, work, *, assertion_subjects=False):
     need(not (Path.home() / "Library" / "Containers" / BUNDLE).exists())
     original = work / "fixtures" / IPA_NAME
     need(original.stat().st_size == SIZE and digest(original) == IPA_SHA)
@@ -697,7 +706,7 @@ def launch(source, server, work):
                                "--server-source", str(server), "--server-binary", str(binary)],
                               env={**os.environ, "SDKROOT": sdk}, stdout=log, stderr=log,
                               timeout=1000).returncode
-    result = startup_metadata(evidence, code)
+    result = startup_metadata(evidence, code, assertion_subjects=assertion_subjects)
     emit(**result)
     return 0 if result["startup_pass"] else 1
 
@@ -710,11 +719,14 @@ def main():
     if operation == "fetch":
         fetch_ipa(work)
         return 0
+    assertion_subjects = paths[-1:] == ["--assertion-subjects"]
+    if assertion_subjects:
+        paths.pop()
     need(operation == "launch" and len(paths) == 2)
     source, server = (Path(path).resolve() for path in paths)
     need(source != server and server.name == "stock-playcover-server" and
          server.is_relative_to(Path(os.environ["GITHUB_WORKSPACE"]).resolve()))
-    return launch(source, server, work)
+    return launch(source, server, work, assertion_subjects=assertion_subjects)
 
 
 if __name__ == "__main__":
