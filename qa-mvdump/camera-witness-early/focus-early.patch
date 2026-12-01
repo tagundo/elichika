@@ -1,0 +1,142 @@
+--- a/qa/mv_export_focus.py
++++ b/qa/mv_export_focus.py
+@@ -1047,6 +1047,16 @@
+     observers = []
+     agent = session = remote = build = None
+
++    from camera_early_host import EarlyCaptureError, from_environment
++
++    def early_call(script, name, options):
++        def invoke():
++            method = getattr(script.exports_sync, name)
++            return method() if options is None else method(options)
++        return rpc(invoke, timeout=20 if name.endswith(('epoch', 'arm')) else 8)
++
++    early = from_environment(TARGET, early_call, lambda where: lifetime_check(identity, where))
++
+     def native_main_proof(label):
+         """Independent UnityMain proof for the cached dispatcher: debuggerd engine-loop stack plus
+         /proc comm, bound to the current game lifetime (as the toolkit's rebind_after_native_settings)."""
+@@ -1081,6 +1091,9 @@
+             log('OBSERVER', {'attach': 'main identity mismatch', 'label': label, 'expected': expected,
+                              'observed': observed.get('mainIdentityProof'), 'dispatcher': observed.get('dispatcher')})
+             raise RuntimeError('Cached dispatcher bound a different main identity: ' + json.dumps(observed.get('mainIdentityProof'))[:300])
++
++        if early is not None:
++            early.attach(new_agent, label, (observed.get('screen') or {}).get('scene'))
+         agent, session = new_agent, new_session
+         log('STEP', {'observer': 'bound', 'label': label, 'tid': expected['tid'], 'unity_build_id': build_now,
+                      'scene': (observed.get('screen') or {}).get('scene'),
+@@ -1135,7 +1148,41 @@
+     remote = frida.get_device_manager().add_remote_device('127.0.0.1:27042')
+     attach_observer('home', home_proof, home_build)
+
+-    def pick_tap(query, reason, label=''):
++    def finish_early(reason=None):
++        import subprocess
++        def bind(packet):
++            binding = Path(__file__).with_name('camera-early-binding') / 'bind-early-cli.cjs'
++            joined = subprocess.run(['node', str(binding)], input=json.dumps(packet, allow_nan=False),
++                                    text=True, capture_output=True, timeout=15, check=False)
++            if joined.returncode:
++                raise EarlyCaptureError('early role binder: ' + joined.stderr.strip()[:240])
++            return json.loads(joined.stdout)
++
++        try:
++            if reason is None:
++                early.capture(agent, bind)
++        except Exception as error:
++            reason = f'{type(error).__name__}: {str(error)[:300]}'
++        finally:
++            try:
++                early.close()
++            except Exception as error:
++                reason = reason or f'early hook cleanup: {str(error)[:220]}'
++            result['early_observer_release'] = release_observers()
++        payload = {'schema': 'android-early-camera1-run/1', 'case': early.options['caseKey'],
++                   'window': early.window['id'], 'status': 'captured' if reason is None else 'unavailable',
++                   'reason': reason, 'discovery': early.discovery, 'observer': early.last_status,
++                   'pending': early.packet, 'receipt': early.bound}
++        with (evidence / f"camera1-early-{early.options['caseKey']}.json").open('x') as file:
++            json.dump(payload, file, indent=2, allow_nan=False)
++            file.write('\n')
++        result['status'] = 'RUNTIME_DUMPED' if reason is None else 'EARLY_CAPTURE_FAILED'
++        result['early_camera_capture'] = {'status': payload['status'], 'case': payload['case'],
++                                         'window': payload['window'], 'reason': reason}
++        save()
++        return result
++
++    def pick_tap(query, reason, label='', before_input=None):
+         picked = rpc(lambda: agent.exports_sync.pick(query), timeout=10)
+         target = picked['target']
+         hit = target.get('hit') or {}
+@@ -1143,6 +1190,9 @@
+             log('WARN', {'not_hittable': label})
+             return False
+         x, y = semantics.center(target)
++
++        if before_input is not None:
++            before_input(target)
+         tap(x, y, reason, label or target.get('path'))
+         return True
+
+@@ -1364,6 +1414,9 @@
+                     return observer_lost('OBSERVER_FAILED', '20 consecutive snapshot failures on a READY dispatcher', status)
+                 time.sleep(5)
+                 continue
++
++            if early is not None and early.play_committed:
++                return finish_early('observer lost after Play; a fresh Live graph is required')
+             if rebinds >= MAX_REBINDS:
+                 return observer_lost('OBSERVER_POISONED', f'Observer still unusable after {rebinds} fresh rebinds', status)
+             rebinds += 1
+@@ -1589,7 +1642,30 @@
+                 log('WARN', {'stage': f'MV_EXPORT_STAGE {WANTED_STAGE!r} is not among the visible stage texts (recorded only)',
+                              'stage_texts': deck['stage_texts']})
+                 state['stage_warned'] = True
+-            if choose(tree, [r'^PlayButton$'], 'start-mv'):
++            if early is None:
++                opened = choose(tree, [r'^PlayButton$'], 'start-mv')
++            elif early.play_committed:
++                opened = False
++            else:
++                try:
++                    music = result['mv_selection'].get('music')
++                    chosen = early.deck(agent, deck_live, music)
++                    button_type = chosen.get('buttonType')
++                    if button_type != 'LLAS.Components.UI.ProductButton':
++                        raise EarlyCaptureError('unexpected native Play button type')
++                    def check_play(target):
++                        early.commit_play(agent, deck_live, music, chosen, target)
++                        mv_clock['play_tap'] = early.play_at
++                    opened = pick_tap({'id': str(chosen['playButtonInstanceId']), 'requireHitTest': True,
++                                       'extraTypes': [button_type]}, 'start-mv:early-typed', 'PlayButton', check_play)
++                except EarlyCaptureError as error:
++                    return finish_early(str(error))
++                except Exception as error:
++                    if not early.play_committed:
++                        return finish_early(f'early Play input: {str(error)[:220]}')
++                    log('WARN', {'early-play-input-ack': str(error)[:220]})
++                    opened = False
++            if opened:
+                 mv_clock['play_tap'] = time.monotonic()
+                 result['mv_selection']['deck'] = dict(deck, verified=deck_live == TARGET, t=round(time.monotonic() - started))
+                 write_json('mv-deck-select-play.json', tree)
+@@ -1606,10 +1682,17 @@
+         save()
+         time.sleep(4)
+     if not playing:
++
++        if early is not None:
++            return finish_early('original target Live scene was not reached')
+         result['status'] = 'BLOCKED_BEFORE_MV'
+         save()
+         log('RESULT', {k: result.get(k) for k in ('status', 'blocked_reason', 'scenes', 'mv_selection', 'observer_rebinds')})
+         return result
++
++
++    if early is not None:
++        return finish_early()
+
+     # ----------------------------------------------------------- export
+     # 18.7 exports offline from the MV start; any onPause of the game activity cancels it, so once

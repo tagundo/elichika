@@ -1,0 +1,10 @@
+{
+  "scope": "Static original Android class199 source proof. No live image was attached.",
+  "unitySha256": "ed307e29ccb15b857749334da2b23e04021c6299849050d9f81d0cc7af6602e4",
+  "nativeBinary": "/dev/shm/elichika-nonparticle-stage.hitWXfYl/libunity.so",
+  "windows": [
+    {"offset": "0xca8d8", "bytesLE": "687e40f9e16b00b02160299108797cf809e100d11f0100f1fa03899a401b40f9", "role": "Resolve original ParticleSystemRenderer base in x26"},
+    {"offset": "0xca9a0", "bytesLE": "48834379490f02b91f110071c1000054494b41f9490800b4", "role": "Load render mode unsigned halfword at renderer +0x1c0, compare Mesh mode 4"},
+    {"offset": "0xc1360", "bytesLE": "690a1a8b36410e91680e1a8be00316aa1f4901f950010094", "role": "Read original signed Mesh slot PPtr words at renderer +0x390 with a 4-byte stride"}
+  ]
+}
