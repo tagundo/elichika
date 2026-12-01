@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/mv-camera-order-android-qa.yml
       - qa-mvdump/camera-witness/**
+      - qa-mvdump/camera-witness-floor/floor_settings_captions.py
 
 permissions:
   # Required to read this repository's unpublished draft release assets.
