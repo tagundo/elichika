@@ -97,6 +97,11 @@ def build_dumper(base, source_plan):
                 close_time = adjacent[cue['clipOrdinal']]['closeAfterCameraClock'] if adjacent else cue['primaryCapture']['timeSeconds'] + 0.3
                 if self.stop_reason or clock > close_time:
                     self.close_camera()
+                    # A frame-only pass has no reason to play the unused MV tail once each
+                    # original window has closed. Staging still verifies the captured frames.
+                    if (not self.stop_reason and len(self.camera_receipts) == len(cues)
+                            and self.cfg.parts_per_interval == 0 and self.cfg.shot_max == 0):
+                        self.stop('camera-windows-closed')
                 return
             if self.stop_reason or clock < self.camera_last_attempt + 0.3:
                 return

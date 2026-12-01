@@ -10,7 +10,7 @@ const JOB_HEADER_SIZE=0x28;
 const DATA_ADDRESS_MASK=(1n<<56n)-1n;
 const DRAW_ENTRY_FIELDS=new Map([[0x88n,"draw-entry-base"],[0x98n,"draw-entry-count"]]);
 const NODE_HOLDER_FIELDS=new Map([[0n,[8,"render-node-holder"]],[0x10038n,[4,"render-node-count"]]]);
-const NODE_STRIDE=0x1a0n, SORT_ITEM_STRIDE=0x10n;
+const NODE_STRIDE=0x1a0n, SORT_ITEM_STRIDE=0x10n, DRAW_ENTRY_STRIDE=0x38n;
 
 function need(ok, reason) { if (!ok) throw new Error(reason); }
 function uint(io, address, size = 4, label) {
@@ -258,7 +258,61 @@ function prepareCapture(io,owner,options,base,camera,clockAtSubmit,checkLive) {
     if (initial) verifyVector(initial);
     return bytes;
   }
-  const jobIO={...io,readSortItems,pinRenderNodeVector(header,storage) {
+  function drawEntryJob(header) {
+    const job=jobs.get(header.job);
+    need(job?.readingStorage && job.args===header.args && job.slot.data===header.data &&
+      job.slot.tag===header.renderTag && header.camera===camera,
+    "draw-entry vector does not belong to the active native sort job");
+    return job;
+  }
+  function drawEntryVector(job,header,storage) {
+    readWrittenJob(io,header.job,job.writer);
+    readDrawArgsCamera(io,header.args,job.slot.data);
+    const word=(offset,label)=>{
+      const bytes=readDrawArgsWord(io,header.args,offset,label);
+      return new DataView(bytes.buffer,bytes.byteOffset,8).getBigUint64(0,true);
+    };
+    const base=word(0x88n,"draw-entry-vector-base"), count=word(0x98n,"draw-entry-vector-count");
+    const capacityBits=word(0xa0n,"draw-entry-vector-capacity"), capacity=capacityBits>>1n;
+    need(base===storage.entries && count===BigInt(storage.entryCount),"draw-entry vector base or count changed");
+    need((capacityBits&1n)===0n && count>0n && count<=capacity,"draw-entry vector does not have valid owned capacity");
+    const local=raw.address(base&DATA_ADDRESS_MASK);
+    need(local%8n===0n && local+capacity*DRAW_ENTRY_STRIDE<=DATA_ADDRESS_MASK+1n,
+      "draw-entry vector allocation crosses its address tag");
+    readDrawArgsCamera(io,header.args,job.slot.data);
+    return {local,count,capacityBits};
+  }
+  function verifyDrawEntryVector(job,header,storage) {
+    const current=drawEntryVector(job,header,storage), initial=job.drawEntries;
+    need(current.local===initial.local && current.count===initial.count && current.capacityBits===initial.capacityBits,
+      "draw-entry vector changed across native sort");
+  }
+  const jobIO={...io,readSortItems,pinDrawEntryVector(header,storage) {
+    if (!(storage.entries>>56n)) return;
+    const job=drawEntryJob(header);
+    // Retain a worker-side owner snapshot for the alternate. Readable raw
+    // addresses continue through the ordinary path even if this proof fails.
+    try { checkLive(); job.drawEntries=drawEntryVector(job,header,storage); }
+    catch(error) { job.drawEntriesFailure=error; }
+  },readDrawEntry(header,storage,entryId) {
+    need(Number.isInteger(entryId) && entryId>=0 && entryId<storage.entryCount,"native DrawEntry index out of range");
+    const offset=BigInt(entryId)*DRAW_ENTRY_STRIDE;
+    try { return raw.boundedCopy(io,storage.entries+offset,Number(DRAW_ENTRY_STRIDE),"draw-entry"); }
+    catch(error) {
+      if (!(storage.entries>>56n) || io.readFailure?.()!=="no-range, high-byte-set") throw error;
+      const job=drawEntryJob(header);
+      if (!job.drawEntries) throw job.drawEntriesFailure ?? error;
+      if (!job.readingCanonicalEntries) {
+        checkLive();
+        verifyDrawEntryVector(job,header,storage);
+        job.readingCanonicalEntries=true;
+      }
+      return raw.boundedCopy(io,job.drawEntries.local+offset,Number(DRAW_ENTRY_STRIDE),"draw-entry-canonical");
+    }
+  },closeDrawEntryVector(header,storage) {
+    const job=drawEntryJob(header);
+    if (job.readingCanonicalEntries) verifyDrawEntryVector(job,header,storage);
+  },pinRenderNodeVector(header,storage) {
     if (!(storage.nodes>>56n)) return;
     const entry=nodeVectorJob(header,storage);
     // Require a positive vector snapshot for the fallback. An available raw

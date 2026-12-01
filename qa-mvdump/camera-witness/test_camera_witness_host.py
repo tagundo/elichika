@@ -1,5 +1,6 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import json
 
 from camera_witness_host import build_dumper
@@ -15,6 +16,7 @@ class Base:
         self.current_agent = object()
         self.c = {'agent': lambda: self.current_agent}
         self.stop_reason = None
+        self.cfg = SimpleNamespace(parts_per_interval=0, shot_max=0)
         self.ever_active = True
         self.fail_next = False
         self.calls = []
@@ -22,6 +24,9 @@ class Base:
 
     def after_frame(self, raw_time):
         self.last_time = raw_time
+
+    def stop(self, reason):
+        self.stop_reason = reason
 
     def call(self, method, args):
         self.calls.append(method)
@@ -68,6 +73,24 @@ def main():
         assert tested.finish() == 'base-finished'
         result = json.loads((out / 'camera1-order-1202203.json').read_bytes())
         assert [entry['ordinal'] for entry in result['captures']] == [1, 3, 4]
+        for parts, shots, omit_first, expected in (
+            (0, 0, False, 'camera-windows-closed'),
+            (1, 0, False, None),
+            (0, 1, False, None),
+            (0, 0, True, None),
+        ):
+            host = cls(out)
+            host.cfg = SimpleNamespace(parts_per_interval=parts, shot_max=shots)
+            if not omit_first:
+                host.after_frame(93.5)
+                host.after_frame(95.6)
+            host.after_frame(108.0)
+            host.after_frame(109.6)
+            host.after_frame(116.5)
+            host.after_frame(117.9)
+            assert host.stop_reason is None and host.camera_inflight['clipOrdinal'] == 4
+            host.after_frame(118.1)
+            assert host.stop_reason == expected and host.camera_inflight is None
     print('PASS host clock trigger, no cross-song capture, retry limit, observer rebind, and evidence closure (synthetic)')
 
 

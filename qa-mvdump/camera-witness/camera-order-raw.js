@@ -71,6 +71,7 @@
     need(header.begin % 8n === 0n && length > 0n && length % BigInt(ITEM) === 0n &&
       length <= BigInt(maximum * ITEM) && header.count === length / BigInt(ITEM), "invalid native sort bounds/count");
     const storage = activeStorage(io, header);
+    io.pinDrawEntryVector?.(header, storage);
     io.pinRenderNodeVector?.(header, storage);
     return {header, storage, rawItems: sortItems(io, header, Number(length), "before").slice()};
   }
@@ -130,7 +131,8 @@
       const entryId = read.getInt32(8, true), passFlags = read.getUint32(12, true);
       need(entryId >= 0 && entryId < storage.entryCount, "native DrawEntry index out of range");
       if (!entries.has(entryId)) {
-        const bytes = boundedCopy(io, storage.entries + BigInt(entryId * ENTRY), ENTRY, "draw-entry");
+        const bytes = io.readDrawEntry ? io.readDrawEntry(finished, storage, entryId) :
+          boundedCopy(io, storage.entries + BigInt(entryId * ENTRY), ENTRY, "draw-entry");
         const row = view(bytes), nodeId = row.getUint32(0xc, true), shader = row.getBigUint64(0, true);
         need(nodeId < storage.nodeCount, "native RenderNode index out of range");
         if (!nodes.has(nodeId)) {
@@ -171,6 +173,7 @@
       count === specs[i].expectedCount), "target pass count differs or a required renderer did not submit");
     need(targets.length >= 2 && targets.length <= 32, "captured target total exceeds replay bounds");
     need(targets.every(index => entryFrequency.get(index) === 1), "target DrawEntry occurs more than once in native items");
+    io.closeDrawEntryVector?.(finished, storage);
     io.closeRenderNodeVector?.(finished, storage);
     return {beforeSortHex, afterSortHex, drawEntriesHex: Object.fromEntries(Array.from(entries, ([i, value]) => [i, value.bytes])),
       renderNodesHex: Object.fromEntries(Array.from(nodes, ([i, value]) => [i, value.bytes])), shaderInstanceId,

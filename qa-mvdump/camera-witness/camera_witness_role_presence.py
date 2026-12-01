@@ -19,6 +19,10 @@ FAILURE_CODES = {
     "render-node": "node-row",
     "submitted-camera-data": "draw-args",
     "draw-entry": "draw-entry",
+    "draw-entry-canonical": "draw-entry-alias",
+    "draw-entry-vector-base": "draw-entry-vector",
+    "draw-entry-vector-count": "draw-entry-vector",
+    "draw-entry-vector-capacity": "draw-entry-vector",
     "draw-shader-identity": "shader",
     "transparent-job-header": "job-header",
     "before-sort-items": "sort-items-before",
@@ -44,6 +48,11 @@ FIXED_FAILURES = {
     "render-node vector changed across native sort": "node-vector",
     "render-node vector does not have valid owned capacity": "node-vector",
     "missing exact successful native Camera1 tag": "incomplete-draw",
+    "draw-entry vector does not belong to the active native sort job": "draw-entry-vector",
+    "draw-entry vector base or count changed": "draw-entry-vector",
+    "draw-entry vector does not have valid owned capacity": "draw-entry-vector",
+    "draw-entry vector allocation crosses its address tag": "draw-entry-vector",
+    "draw-entry vector changed across native sort": "draw-entry-vector",
     "sort-item vector base or count differs from the native job": "sort-item-vector",
     "sort-item vector does not have valid owned capacity": "sort-item-vector",
     "sort-item vector changed across native sort": "sort-item-vector",
@@ -165,7 +174,9 @@ def failure_code(reason):
     if reason in FIXED_FAILURES:
         return FIXED_FAILURES[reason]
     label = fullmatch(r"unreadable(?: or short)? native span: ([a-z-]+)(?: \(([a-z, -]+)\))?", reason)
-    stage = FAILURE_CODES.get(label[1].removesuffix("-canonical")) if label else None
+    if not label:
+        return "other"
+    stage = FAILURE_CODES.get(label[1]) or FAILURE_CODES.get(label[1].removesuffix("-canonical"))
     if not stage:
         return "other"
     failure = READ_FAILURES.get(label[2])

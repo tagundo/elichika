@@ -12,7 +12,7 @@ from unittest.mock import patch
 from camera_witness_host import UNITY_SHA, build_dumper
 from camera_witness_role_presence import (
     CAPTURE_FILE, CAPTURE_SCHEMA, OUTCOME_FILE, OUTCOME_SCHEMA, PLAN_FILE,
-    check_companion, check_outcomes, load_plan, window_outcomes,
+    check_companion, check_outcomes, failure_code, load_plan, window_outcomes,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -90,11 +90,33 @@ class Stub:
     def after_frame(self, _):
         return None
 
+    def stop(self, reason):
+        self.stop_reason = reason
+
     def finish(self):
         return None
 
 
 class RolePresenceTests(unittest.TestCase):
+    def test_frame_only_stops_after_last_optional_window_closes(self):
+        from types import SimpleNamespace
+        with TemporaryDirectory() as folder, patch.dict(os.environ, {'MV_CAMERA_ROLE_PRESENCE': '1'}):
+            host = build_dumper(Stub, SOURCE_PLAN)(Path(folder), False)
+            host.cfg = SimpleNamespace(parts_per_interval=0, shot_max=0)
+            for ordinal, schedule in SCHEDULES.items():
+                host.last_time = schedule['discoveryLead'][0] + .2
+                host.after_frame(None)
+                self.assertEqual(host.camera_inflight['clipOrdinal'], ordinal)
+                host.last_time = schedule['closeAfterCameraClock']
+                host.after_frame(None)
+                self.assertIsNone(host.stop_reason)
+                self.assertIsNotNone(host.camera_inflight)
+                host.last_time += .1
+                host.after_frame(None)
+                self.assertIsNone(host.camera_inflight)
+            self.assertEqual(host.stop_reason, 'camera-windows-closed')
+            self.assertEqual(len(host.role_presence_outcomes), len(SCHEDULES))
+
     def run_host(self, path, mode, exact_captured, arm_time=None):
         path.mkdir()
         with patch.dict(os.environ, {'MV_CAMERA_ROLE_PRESENCE': mode}):
@@ -179,6 +201,16 @@ class RolePresenceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     COMPANION['stage'](evidence,rejected,credential)
                 self.assertFalse((rejected/CAPTURE_FILE).exists())
+
+    def test_draw_entry_alias_diagnostics_are_bounded(self):
+        for reason, expected in (
+            ('unreadable or short native span: draw-entry (no-range, high-byte-set)', 'draw-entry.tagged-no-range'),
+            ('unreadable or short native span: draw-entry-canonical (no-range)', 'draw-entry-alias'),
+            ('unreadable or short native span: draw-entry-vector-capacity-canonical (not-readable)', 'draw-entry-vector'),
+            ('draw-entry vector changed across native sort', 'draw-entry-vector'),
+            ('unreadable or short native span: draw-entry not safe to print', 'other'),
+        ):
+            self.assertEqual(failure_code(reason), expected)
 
     def test_unseen_optional_result_keeps_fixed_failure_codes_only(self):
         schedule = SCHEDULES[1]

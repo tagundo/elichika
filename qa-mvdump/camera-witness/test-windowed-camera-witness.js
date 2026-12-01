@@ -56,7 +56,7 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
       const view=allocate(handle,0x30);view.setUint32(0x20,gen,true);view.setBigUint64(0x28,object,true);
     }
     const R=allocate(root,0x40);R.setBigUint64(0,base+0xe1dc58n,true);R.setFloat64(0x38,5182/60,true);
-    const J=allocate(job,0x30), A=allocate(args,0x108), H=allocate(holder,0x10040), I=allocate(items,0x30);
+    const J=allocate(job,0x30), A=allocate(args,0x108), H=allocate(holder,0x10040), I=allocate(items,0x40);
     J.setBigUint64(0,items,true);J.setBigUint64(8,items+48n,true);J.setBigUint64(0x10,3n,true);
     J.setBigUint64(0x18,args,true);J.setBigUint64(0x20,1n,true);
     A.setBigUint64(0x10,data,true);A.setBigUint64(0x88,entries,true);A.setBigUint64(0x98,3n,true);
@@ -89,7 +89,7 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
       renderTags:[tag],targets:[{rendererInstanceId:391,queue:2900,expectedCount:1},{rendererInstanceId:392,queue:2900,expectedCount:1}]};
     const reads=[], readAddresses=[];
     let failure="none", taggedFault="no-range, high-byte-set", faultAddress=null;
-    return {owner,image,options,order,D,A,J,H,E,Cam,P,DrawStack,time,render,regions,reads,readAddresses,rootClock:R,
+    return {owner,image,options,order,D,A,J,H,E,I,Cam,P,DrawStack,time,render,regions,reads,readAddresses,rootClock:R,
       setTaggedFault(value, address=null){taggedFault=value;faultAddress=address;},
       io:{readFailure:()=>failure,copy(ptr,length){
         reads.push(length);readAddresses.push(ptr);
@@ -118,6 +118,12 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
     f.A.setBigUint64(0xe8,pointer,true);f.A.setBigUint64(0xf8,count,true);
     f.J.setBigUint64(0,pointer,true);f.J.setBigUint64(8,end,true);f.J.setBigUint64(0x10,count,true);
     return {...submission,x21:pointer,x22:end,x23:count};
+  }
+  const taggedEntries=entries|0xb400000000000000n;
+  function tagDrawEntries(f) {
+    f.A.setBigUint64(0x88,taggedEntries,true);
+    f.A.setBigUint64(0xa0,6n,true);
+    return tagSortItems(f);
   }
   const taggedHolder=holder|0xb400000000000000n;
   const taggedNodes=nodes|0xb400000000000000n;
@@ -241,12 +247,76 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
   equal(mappedItemsSession.finish(labels),complete,"already-readable raw sort vector follows the original path");
   assert(!mappedItems.readAddresses.includes(items) && !mappedItems.readAddresses.includes(args+0x100n),
     "raw read does not need alias transport authorization");
+  const tagEntries=fixture(), entrySession=adapter.prepare(tagEntries.io,tagEntries.image,tagEntries.owner,tagEntries.options);
+  const entrySubmit=tagDrawEntries(tagEntries);
+  tagNodeVector(tagEntries);
+  run(tagEntries,entrySession,false,optical,entrySubmit);
+  equal(entrySession.finish(labels),complete,"tagged DrawEntries preserve the existing exact packet");
+  for (const base of [entries,taggedEntries]) {
+    const reads=tagEntries.readAddresses.flatMap((address,i)=>address>=base&&address<base+168n
+      ? [[String(address-base),tagEntries.reads[i]]] : []);
+    equal(reads,[["0",56],["112",56],["56",56]],"read one exact slot per distinct DrawEntry ID");
+  }
+  assert(!tagEntries.readAddresses.includes(args+0x90n)&&!tagEntries.readAddresses.includes(taggedArgs+0x90n),
+    "never read the DrawEntry allocator identifier");
+  const mappedEntries=fixture(), mappedEntrySession=adapter.prepare(mappedEntries.io,mappedEntries.image,mappedEntries.owner,mappedEntries.options);
+  const mappedEntrySubmit=tagDrawEntries(mappedEntries);
+  mappedEntries.A.setBigUint64(0xa0,7n,true);
+  mappedEntries.regions.push({address:taggedEntries,bytes:mappedEntries.regions.find(row=>row.address===entries).bytes});
+  run(mappedEntries,mappedEntrySession,false,optical,mappedEntrySubmit);
+  equal(mappedEntrySession.finish(labels),complete,"already-readable tagged DrawEntries use the unmodified raw payload");
+  assert(!mappedEntries.readAddresses.includes(entries),"never bypass a readable raw mapping");
+  const repeated=fixture(), repeatedSession=adapter.prepare(repeated.io,repeated.image,repeated.owner,repeated.options);
+  tagDrawEntries(repeated);
+  const repeatedSubmit=tagSortItems(repeated,{count:4n});
+  repeated.A.setBigUint64(0x100,8n,true);
+  repeated.order([0,2,1,2]); repeated.I.setUint32(3*0x10+12,0x1000101,true);
+  repeatedSession.prepared(prepared); repeatedSession.submitted(repeatedSubmit); repeatedSession.beforeSort(taggedJob,sorterThread);
+  repeated.order([1,0,2,2]); repeated.I.setUint32(3*0x10+12,0x1000101,true);
+  repeatedSession.afterSort(taggedJob,sorterThread); repeatedSession.transparentProjection(optical);
+  const repeatedBatch=repeatedSession.finish(labels).frames[0].transparentMainCameraBatch;
+  equal(repeatedBatch.afterSortHex.length,4,"duplicate non-target entry is preserved with distinct pass flags");
+  equal(repeated.readAddresses.filter(address=>address===entries+112n).length,1,"repeated entry uses one canonical payload read");
   let refused=0;
   function expectFailure(callback,re){
     try { callback(); } catch (error) {assert(re.test(error.message),String(error));refused++;return;}
     throw new Error("invalid observation accepted: "+re);
   }
   const cases=[
+    ...[
+      ["draw-entry vector does not have valid owned capacity", f=>f.A.setBigUint64(0xa0,7n,true)],
+      ["draw-entry vector does not have valid owned capacity", f=>f.A.setBigUint64(0xa0,4n,true)],
+      ["draw-entry vector allocation crosses its address tag", f=>f.A.setBigUint64(0x88,0xb4ffffffffffffb0n,true)],
+      ["draw-entry vector allocation crosses its address tag", f=>f.A.setBigUint64(0x88,taggedEntries+1n,true)],
+      ["not-readable, high-byte-set", f=>f.setTaggedFault("not-readable, high-byte-set",taggedEntries)],
+      ["read-failed, high-byte-set", f=>f.setTaggedFault("read-failed, high-byte-set",taggedEntries)],
+      ["range-end, high-byte-set", f=>f.setTaggedFault("range-end, high-byte-set",taggedEntries)],
+      ["native DrawEntry index out of range", f=>f.I.setInt32(8,-1,true)],
+      ["native DrawEntry index out of range", f=>f.I.setInt32(8,3,true)],
+    ].map(([detail,tweak])=>[/missing exact successful native Camera1 tag/,(f,s)=>{
+      const submitted=tagDrawEntries(f);tweak(f);run(f,s,false,optical,submitted);
+      assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes(detail)),detail);
+      assert(!f.readAddresses.includes(entries),"refuse malformed entries before canonical payload access");
+    }]),
+    ...[[0x88,taggedEntries+8n,"sort storage changed"],[0x98,2n,"sort storage changed"],
+        [0xa0,8n,"draw-entry vector changed across native sort"]].map(([offset,value,detail])=>
+      [/missing exact successful native Camera1 tag/,(f,s)=>{
+        const submitted=tagDrawEntries(f);s.prepared(prepared);s.submitted(submitted);s.beforeSort(taggedJob,sorterThread);
+        f.A.setBigUint64(offset,value,true);s.afterSort(taggedJob,sorterThread);s.transparentProjection(optical);
+        assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes(detail)),detail);
+        assert(!f.readAddresses.includes(entries),"mutated vector never reads the alias");
+      }]),
+    [/missing exact successful native Camera1 tag/,(f,s)=>{
+      const submitted=tagDrawEntries(f), copy=f.io.copy;
+      f.io.copy=(address,width)=>{
+        const bytes=copy(address,width);
+        if (address===entries && width===0x38) f.A.setBigUint64(0xa0,8n,true);
+        return bytes;
+      };
+      run(f,s,false,optical,submitted);
+      assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes("draw-entry vector changed across native sort")),
+        "reject an owned DrawEntry vector changed during the batch read");
+    }],
     ...[
       ["sort-item vector base or count differs", f=>f.A.setBigUint64(0xe8,items,true)],
       ["sort-item vector base or count differs", f=>f.A.setBigUint64(0xf8,2n,true)],
