@@ -16,32 +16,42 @@ func stockChooserOCR(_ arguments: [String]) throws {
     let captions = ["繁體中文", "한국어"]
     let probe = VNRecognizeTextRequest()
     probe.recognitionLevel = .accurate
-    let supported = Set((try? probe.supportedRecognitionLanguages()) ?? [])
-    let available = languages.allSatisfy { supported.contains($0) }
-    var confirmed = false
-    if available {
-        let requests = languages.map { language -> VNRecognizeTextRequest in
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = false
-            request.automaticallyDetectsLanguage = false
-            request.minimumTextHeight = 0.008
-            request.recognitionLanguages = [language]
-            return request
-        }
-        try VNImageRequestHandler(cgImage: image, options: [:]).perform(requests)
-        confirmed = zip(requests, captions).allSatisfy { pair in
-            let (request, caption) = pair
-            return (request.results ?? []).contains { observation in
-                guard let candidate = observation.topCandidates(1).first,
-                      candidate.confidence >= 0.75 && candidate.confidence <= 1 else { return false }
-                let bounds = observation.boundingBox
-                return normalized(candidate.string) == caption &&
-                    bounds.width > 0 && bounds.height > 0 &&
-                    bounds.minX >= 0 && bounds.minY >= 0 && bounds.maxX <= 1 && bounds.maxY <= 1
+    var status = "query_failed"
+    var boxes: [[Double]] = []
+    if let supported = try? probe.supportedRecognitionLanguages() {
+        status = "unsupported"
+        if languages.allSatisfy({ supported.contains($0) }) {
+            status = "recognition_failed"
+            let requests = languages.map { language -> VNRecognizeTextRequest in
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                request.usesLanguageCorrection = false
+                request.automaticallyDetectsLanguage = false
+                request.minimumTextHeight = 0.008
+                request.recognitionLanguages = [language]
+                return request
+            }
+            let handler = VNImageRequestHandler(cgImage: image, options: [:])
+            do {
+                try handler.perform(requests)
+                status = "complete"
+                for (request, caption) in zip(requests, captions) {
+                    let matches = (request.results ?? []).filter { observation in
+                        guard let c = observation.topCandidates(1).first,
+                              (0.75...1).contains(c.confidence) else { return false }
+                        let rect = observation.boundingBox
+                        return normalized(c.string) == caption && rect.width > 0 && rect.height > 0 &&
+                            rect.minX >= 0 && rect.minY >= 0 && rect.maxX <= 1 && rect.maxY <= 1
+                    }
+                    guard matches.count == 1, let hit = matches.first else { boxes = []; break }
+                    let rect = hit.boundingBox
+                    boxes.append([Double(rect.minX), Double(rect.minY), Double(rect.width), Double(rect.height)])
+                }
+            } catch {
+                // Preserve the fixed recognition_failed status without any error text.
             }
         }
     }
-    let receipt = ["languages_supported": available, "other_options_observed": confirmed]
+    let receipt: [String: Any] = ["status": status, "option_boxes": boxes]
     FileHandle.standardOutput.write(try JSONSerialization.data(withJSONObject: receipt))
 }

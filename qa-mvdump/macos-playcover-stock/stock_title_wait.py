@@ -25,7 +25,18 @@ TOTAL_SECONDS = 30
 CONTEXT_PAIRS = (("baseline", "baseline_pair_verified"), ("later", "later_pair_verified"))
 CONTEXT_FLAGS = ("split_title_tokens", "language_options", "language_confirmation", "terms_context",
                  "download_settings_caption", "download_progress_caption", "download_error_caption")
-CHOOSER_FLAGS = ("chooser_ocr_attempted", "chooser_languages_supported")
+CHOOSER_FLAGS = ("chooser_ocr_attempted", "chooser_languages_supported", "chooser_picker_layout_observed")
+CHOOSER_PROVIDER_STATUSES = {"unsupported", "query_failed", "recognition_failed", "complete"}
+CHOOSER_STATUSES = CHOOSER_PROVIDER_STATUSES | {"deadline", "helper_timeout", "helper_failed", "invalid_receipt"}
+ENGLISH_GEOMETRY = {"missing_or_ambiguous", "changed", "stable"}
+
+
+class ObservationDeadline(ValueError):
+    pass
+
+
+class ObservationHelperFailed(ValueError):
+    pass
 BOX_RESULTS = ("unavailable", "stable", "changed")
 DETACH_WINDOW_FIELDS = LLDB_FIELDS | {"archive_uuid_match", "archive_windows_match", "same_uid",
                                      "window_settled_before", "debugger_reaped"}
@@ -60,8 +71,14 @@ def public_title_context(row, startup_pass):
             "frames": [{"caption_result": frame["caption_result"],
                         "exact_caption_occurrences": frame["exact_caption_occurrences"],
                         **{key: frame.get(key) is True for key in CONTEXT_FLAGS},
-                        **{key: frame[key] is True for key in CHOOSER_FLAGS if key in frame}} for frame in frames],
+                        **{key: frame[key] is True for key in CHOOSER_FLAGS if key in frame},
+                        **({"chooser_ocr_status": frame["chooser_ocr_status"]}
+                           if isinstance(frame.get("chooser_ocr_status"), str) and
+                           frame["chooser_ocr_status"] in CHOOSER_STATUSES else {})} for frame in frames],
         }
+        geometry = state.get("english_option_geometry")
+        if label == "later" and isinstance(geometry, str) and geometry in ENGLISH_GEOMETRY:
+            contexts[label]["english_option_geometry"] = geometry
     return contexts
 
 
@@ -134,12 +151,50 @@ def _record_context(flags, label, samples):
         pass
 
 
+def _english_option(sample):
+    boxes = [box for text, box in _confident_rows(sample) if text == "english"]
+    return boxes[0] if len(boxes) == 1 else None
+
+
+def _valid_chooser_boxes(boxes):
+    return (isinstance(boxes, list) and len(boxes) == 2 and
+            all(isinstance(box, list) and len(box) == 4 and
+                all(_number(value) for value in box) and
+                0 <= box[0] < box[0]+box[2] <= 1 and 0 <= box[1] < box[1]+box[3] <= 1
+                for box in boxes))
+
+
+def _chooser_picker_layout(english, boxes):
+    # Stock Android GL frames 002/003: English left of Traditional Chinese on
+    # one row. Korean shares the English column below. Compare relative centers
+    # in the authenticated image, independent of portrait versus landscape.
+    if not _valid_chooser_boxes(boxes):
+        return False
+    chinese, korean = boxes
+    x, y, w, h = english
+    x += w/2
+    y += h/2
+    cx, cy, cw, ch = chinese
+    kx, ky, kw, kh = korean
+    return (cx+cw/2-x > max(w,cw) and abs(cy+ch/2-y) <= max(h,ch)/2 and
+            abs(kx+kw/2-x) <= max(w,kw)/2 and y-(ky+kh/2) >= 2*max(h,kh))
+
+
 def _supplement_chooser(flags, samples, temporary, vision, deadline, finish):
     context = flags.get("later_context")
     if not context:
         return
-    for index, (sample, frame) in enumerate(zip(samples, context["frames"], strict=True)):
-        if frame["language_options"] or "english" not in {text for text, _ in _confident_rows(sample)}:
+    english = [_english_option(sample) for sample in samples]
+    geometry = ("stable" if _same(*english, 0.02) else "changed") if all(english) else "missing_or_ambiguous"
+    context["english_option_geometry"] = geometry
+    for index, (sample, frame, option) in enumerate(zip(samples, context["frames"], english, strict=True)):
+        if option is None:
+            continue
+        if frame["language_options"]:
+            rows = _confident_rows(sample)
+            boxes = [[list(box) for text, box in rows if text == caption] for caption in ("繁體中文", "한국어")]
+            frame["chooser_picker_layout_observed"] = (all(len(match) == 1 for match in boxes) and
+                                                       _chooser_picker_layout(option, [match[0] for match in boxes]))
             continue
         receipt = temporary / f"chooser-{index}.json"
         try:
@@ -148,14 +203,33 @@ def _supplement_chooser(flags, samples, temporary, vision, deadline, finish):
                 image = temporary / f"capture-{index}" / sample["screenshot"]
                 _run([vision, "stock-chooser-ocr", image, sample["screenshotSHA256"]],
                      deadline, finish, 4, stdout=stream)
-            result = _json(receipt) if receipt.stat().st_size <= 128 else None
-            if not isinstance(result, dict) or set(result) != {"languages_supported", "other_options_observed"}:
-                continue
-            frame["chooser_languages_supported"] = result["languages_supported"] is True
-            frame["language_options"] = (frame["chooser_languages_supported"] and
-                                         result["other_options_observed"] is True)
-        except (KeyError, OSError, ValueError, subprocess.SubprocessError):
+        except ObservationDeadline:
+            frame["chooser_ocr_status"] = "deadline"
             continue
+        except subprocess.TimeoutExpired:
+            frame["chooser_ocr_status"] = "helper_timeout"
+            continue
+        except (KeyError, OSError, ValueError, subprocess.SubprocessError):
+            frame["chooser_ocr_status"] = "helper_failed"
+            continue
+        try:
+            result = _json(receipt) if receipt.stat().st_size <= 512 else None
+            if not isinstance(result, dict) or set(result) != {"status", "option_boxes"}:
+                raise ValueError("Invalid private chooser receipt")
+            status = result["status"]
+            boxes = result["option_boxes"]
+            if (not isinstance(status, str) or status not in CHOOSER_PROVIDER_STATUSES or
+                    not isinstance(boxes, list) or (boxes and (status != "complete" or not _valid_chooser_boxes(boxes)))):
+                raise ValueError("Invalid private chooser receipt")
+        except (OSError, ValueError):
+            frame["chooser_ocr_status"] = "invalid_receipt"
+            continue
+        frame["chooser_ocr_status"] = status
+        if status != "query_failed":
+            frame["chooser_languages_supported"] = status in {"recognition_failed", "complete"}
+        if status == "complete" and _chooser_picker_layout(option, boxes):
+            frame["chooser_picker_layout_observed"] = True
+            frame["language_options"] = True
 
 
 def _readable_text(observation):
@@ -174,7 +248,7 @@ def _readable_text(observation):
 
 def _run(argv, deadline, finish, cap, stdout=subprocess.DEVNULL):
     if time.monotonic() >= deadline:
-        raise ValueError("Passive observation expired")
+        raise ObservationDeadline("Passive observation expired")
     process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.DEVNULL,
                                start_new_session=True)
     try:
@@ -186,8 +260,10 @@ def _run(argv, deadline, finish, cap, stdout=subprocess.DEVNULL):
             pass
         process.wait(timeout=max(0, finish - time.monotonic()))
         raise
-    if status != 0 or time.monotonic() >= deadline:
-        raise ValueError("Passive observation did not complete")
+    if status != 0:
+        raise ObservationHelperFailed("Passive helper did not complete")
+    if time.monotonic() >= deadline:
+        raise ObservationDeadline("Passive observation expired")
 
 
 def _live_window(path, host, pid, window, bounds, app_path, executable, deadline, finish):
