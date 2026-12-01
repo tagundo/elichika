@@ -8,7 +8,7 @@
   "managedBundleSHA256": "f697f372c90050a0c9947f426ce90f2537b9916dd46ef4ed0c0076fd62de55e2",
   "deployedBundleSHA256": "d54cfc4bbbc09b87b69d2a2bf3d77168570fc2041f6dc7ee29f7d14e8e6af660",
   "installedHosts": {
-    "mv_export_focus.py": "4c90e6bfe7feb70c142d420328817c13ea0f47cb2d6356d56f5ad7aaae856767",
+    "mv_export_focus.py": "4e0cee3b97a6f79bc6a1e75306e8b39d9082d347ae1b09c65673753274f30c7d",
     "native_ocr_control.py": "8e29659d26a49b7390d81e43ef6905f076d0b8133d7d27dfe33eb5170cecb2c0"
   },
   "modules": {
@@ -63,7 +63,7 @@
     "capture-camera-witness.js": "e0b428fad5181510bdafacb9c0efdb884a61a1693c95a929eec99cae7bad4c7f",
     "clone-ownership.js": "8fb4545de8f3978e26a3101b5131802a62ced68e4bdb50567c6ee7654f7e753c",
     "early-deck.js": "dead3600988666f833d2018b237f3bce59a1fada323a6b54719e709919daa015",
-    "focus-early.patch": "3a9a4c85a44af95c79aedb925b2dd8cad2ac3a2404f46916e3ba89847968f04f",
+    "focus-early.patch": "a55483c3ecc29d3b927275c653e74123cf40874705e6e79f0416f1d2ce6e9a33",
     "managed-owner.js": "6f27c52b892d627593f8666f613d35b9b17e57199acbb61f345d04a38c2bffd6",
     "owner-rpc.js": "448bf7c90544bb09819a2ea5c4a8a45b8510074d242c3d4b9e86f4c9371befce",
     "renderer-slot-pins.json": "777f974ef764ed65bed08c7681bb0b21dc67e338d743c52638bbf079ba695080",
@@ -78,10 +78,11 @@
     "stage-floor-evidence.py": "83d8048b35c72226ace6ac3b6fd1b5793a7c4639b92e4038687587d8d3eb8ffe",
     "test-floor.cjs": "bf9aed67124aca43a63297a8471c988353939aa96b1657830aa5c6208af44c6e",
     "floor_settings_captions.py": "bf02c96511bd3ca5586152e82f62cea1d364769abaa483df9899ba89059d5f21",
-    "floor-startup-status.py": "6423acab942f9a1e0fa3aaf75fa5998a7a0bf0dd5ad696169dea2a0fea5f65af",
+    "floor-startup-status.py": "0203b2bfcccea7ac63e2a124f09dc479e7236858175e35b3aa088f3283334555",
     "test-floor-settings-captions.py": "c3a0db3288f42a6dd4ceb212ee192221c88e36172cd8b34e0decd071a8e9caf3",
     "floor_asset_routes.py": "230a8f5c0720e257152eca75c72eae6ede76d85e98e56c8f3b610f8e8816b937",
-    "test-floor-asset-routes.py": "07daef261f595242a32d91b01b94e66f3f62ba1a3bec0bc9828c78be273503c3"
+    "test-floor-asset-routes.py": "07daef261f595242a32d91b01b94e66f3f62ba1a3bec0bc9828c78be273503c3",
+    "managed-cells-getter.js": "c80b273cbfcecbb25c57f89b00b051382ed90b62b1beebae6ed1bb50efecf692"
   },
   "inheritedFiles": {
     "active-clock-pins.json": "93dbf9a7ad8321a7ca03d598640634f2c8873fc2ab08bc2a336e7fbb917a23ee",
@@ -91,5 +92,6 @@
   "downloadDriverInputSHA256": "a9e566bd676ea3eb2ca354657b1a952b4bc916baaaa0f8a5f2044ddd3fe1a163",
   "downloadDriverInstalledSHA256": "18622c064950a9108c413fe6c8b913330808d3f192c2f476eded50d6f29e073f",
   "networkDiagnosticsInputSHA256": "2030bcd98852b49a7c8de8a093e1182095b5918df328a668c4ae7300733332ab",
-  "networkDiagnosticsInstalledSHA256": "ff2d25e56e0b5d03ed6649b6596d00579768312781997459bfcef4f8ec7cdfc4"
+  "networkDiagnosticsInstalledSHA256": "ff2d25e56e0b5d03ed6649b6596d00579768312781997459bfcef4f8ec7cdfc4",
+  "deployedGetterBundleSHA256": "3e25327b59fdc50561f7230818f711ffbd2b5dc7e11d116831658e1a2a3bce2f"
 }

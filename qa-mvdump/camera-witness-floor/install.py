@@ -83,7 +83,14 @@ globalThis.AndroidPendingCameraQA={witness:require("./camera-witness-frida.js"),
     bundle = prefix + exact_anchor(base.decode(), '  rpc.exports.mvruntimeprobe = function (options) {\n', code + '\n')
     verify(bundle.encode(), pins['managedBundleSHA256'], 'composed pre-deck managed observer')
     bundle = exact_anchor(bundle, '  rpc.exports.mvruntimeorderearlyarm=earlyCameraOwner.arm;\n', source['early-deck.js'].decode())
-    return verify(bundle.encode(), pins['deployedBundleSHA256'], 'composed deployed observer')
+    verify(bundle.encode(), pins['deployedBundleSHA256'], 'composed deployed observer')
+    getter = source['managed-cells-getter.js'].decode()
+    bundle = exact_anchor(bundle, 'function observeNativeMusicSelection(screen,rows) {\n', getter + '\n')
+    field_read = 'var list=mvReadField(model,"managedCells");'
+    if bundle.count(field_read) != 1:
+        raise ValueError('original native music list anchor differs')
+    bundle = bundle.replace(field_read, 'var list=readOwnedNativeMusicCells(model);', 1)
+    return verify(bundle.encode(), pins['deployedGetterBundleSHA256'], 'original-getter observer')
 
 
 def apply_focus(source, patch):
