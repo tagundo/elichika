@@ -17,7 +17,7 @@ import sys
 from stock_camera1_image import public_source
 from stock_game_attach import public_report
 from stock_title_probe import original_title_metadata
-from stock_title_wait import public_title_wait
+from stock_title_wait import public_title_context, public_title_wait
 from stock_crash_frames import public_frame_receipts
 from stock_uikit_exit import (BUNDLE, EARLY_EXIT, EXACT_LOG, REGION, RELAUNCH_REGION, VERIFIED_LAUNCH,
                               categories, library_ax_diagnostic, library_foreground_diagnostic,
@@ -563,6 +563,7 @@ def startup_attempt(evidence, summary, observed, region, runner_status):
                 game_attach=public_report(observed.get("game_attach")),
                 original_title=original_title_metadata(latest, observed, passed, IPA_SHA),
                 original_title_wait=public_title_wait(observed.get("original_title_wait"), passed),
+                original_title_context=public_title_context(observed.get("original_title_wait"), passed),
                 player_log_count=len(player_logs), os_log_states=sorted(log_read_states),
                 server_ready_before_import=server_ready, original_bundle_verified=verified,
                 original_prelaunch_verified=(installed and observed.get("bundle_verification_passed") is True and

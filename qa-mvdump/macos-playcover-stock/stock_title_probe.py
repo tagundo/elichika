@@ -94,26 +94,44 @@ def _observed_vision(folder, pid):
     return observed, identifier, bounds
 
 
-def _caption(observed):
+CAPTION_RESULTS = ("invalid_rows", "missing_exact_caption", "no_confident_caption",
+                   "multiple_confident_captions", "invalid_normalized_box",
+                   "outside_lower_quarter", "outside_center_band", "eligible")
+CAPTION_OCCURRENCES = ("none", "one", "multiple")
+
+
+def _caption_diagnostic(observed):
     texts = observed["text"]
     if not isinstance(texts, list) or len(texts) > 512:
-        return None
-    matches = [row for row in texts if isinstance(row, dict) and isinstance(row.get("text"), str) and
-               " ".join(row["text"].split()).casefold() == "tap to start" and
-               _number(row.get("confidence")) and 0.75 <= row["confidence"] <= 1]
+        return "invalid_rows", "none", None
+    exact = [row for row in texts if isinstance(row, dict) and isinstance(row.get("text"), str) and
+             " ".join(row["text"].split()).casefold() == "tap to start"]
+    if not exact:
+        return "missing_exact_caption", "none", None
+    occurrence = "one" if len(exact) == 1 else "multiple"
+    matches = [row for row in exact if _number(row.get("confidence")) and 0.75 <= row["confidence"] <= 1]
+    if not matches:
+        return "no_confident_caption", occurrence, None
     if len(matches) != 1:
-        return None
+        return "multiple_confident_captions", occurrence, None
     box = tuple(matches[0].get(key) for key in GAME_RECT)
     if not all(_number(value) for value in box):
-        return None
+        return "invalid_normalized_box", occurrence, None
     x, y, width, height = box
-    if not (0 <= x < x + width <= 1 and 0 <= y < y + height <= 0.25 and
-            0.25 <= x + width / 2 <= 0.75):
-        return None
-    return box
+    if not (0 <= x < x + width <= 1 and 0 <= y < y + height <= 1):
+        return "invalid_normalized_box", occurrence, None
+    if y + height > 0.25:
+        return "outside_lower_quarter", occurrence, None
+    if not 0.25 <= x + width / 2 <= 0.75:
+        return "outside_center_band", occurrence, None
+    return "eligible", occurrence, box
 
 
-def original_title_metadata(folder, observed, startup_pass, original_sha):
+def _caption(observed):
+    return _caption_diagnostic(observed)[2]
+
+
+def original_title_metadata(folder, observed, startup_pass, original_sha, *, authenticated_samples=None):
     result = {"same_original_window_verified": False, "native_title_prompt_observed": False}
     pid = observed.get("actual_pid")
     if (startup_pass is not True or type(pid) is not int or pid <= 0 or observed.get("role") != "original-control" or
@@ -136,6 +154,8 @@ def original_title_metadata(folder, observed, startup_pass, original_sha):
                     _same(bounds, proof, 0.5) for proof in (final_bounds, before, after, _owned_window(ax["windows"], window)))):
             return result
         result["same_original_window_verified"] = True
+        if authenticated_samples is not None:
+            authenticated_samples.extend((initial, final))
         first, second = _caption(initial), _caption(final)
         result["native_title_prompt_observed"] = first is not None and second is not None and _same(first, second, 0.02)
     except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError):

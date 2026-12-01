@@ -7,8 +7,9 @@ import subprocess
 import tempfile
 import time
 
-from stock_title_probe import (BUNDLE, _caption, _host_window, _json, _number,
-                               _observed_vision, _same, original_title_metadata)
+from stock_title_probe import (BUNDLE, CAPTION_OCCURRENCES, CAPTION_RESULTS, GAME_RECT, _caption,
+                               _caption_diagnostic, _host_window, _json, _number, _observed_vision,
+                               _same, original_title_metadata)
 
 
 FLAGS = ("baseline_pair_verified", "baseline_span_at_least_2s", "baseline_text_observed",
@@ -18,12 +19,101 @@ SAMPLE_OFFSETS = (8, 16)
 MIN_SAMPLE_SPACING = 6
 OBSERVATION_SECONDS = 29
 TOTAL_SECONDS = 30
+CONTEXT_PAIRS = (("baseline", "baseline_pair_verified"), ("later", "later_pair_verified"))
+CONTEXT_FLAGS = ("split_title_tokens", "language_options", "language_confirmation", "terms_context",
+                 "download_settings_caption", "download_progress_caption", "download_error_caption")
+BOX_RESULTS = ("unavailable", "stable", "changed")
 
 
 def public_title_wait(row, startup_pass):
     if startup_pass is not True or not isinstance(row, dict):
         row = {}
     return {key: row.get(key) is True for key in FLAGS}
+
+
+def public_title_context(row, startup_pass):
+    """Expose only fixed categories from authenticated frame pairs."""
+    contexts = {}
+    if startup_pass is not True or not isinstance(row, dict):
+        return contexts
+    for label, gate in CONTEXT_PAIRS:
+        state = row.get(f"{label}_context")
+        if row.get(gate) is not True or not isinstance(state, dict):
+            continue
+        frames, boxes = state.get("frames"), state.get("title_box_consistency")
+        if (not isinstance(frames, list) or len(frames) != 2 or boxes not in BOX_RESULTS or
+                any(not isinstance(frame, dict) or frame.get("caption_result") not in CAPTION_RESULTS or
+                    frame.get("exact_caption_occurrences") not in CAPTION_OCCURRENCES for frame in frames)):
+            continue
+        contexts[label] = {
+            "title_box_consistency": boxes,
+            "frames": [{"caption_result": frame["caption_result"],
+                        "exact_caption_occurrences": frame["exact_caption_occurrences"],
+                        **{key: frame.get(key) is True for key in CONTEXT_FLAGS}} for frame in frames],
+        }
+    return contexts
+
+
+def _confident_rows(sample):
+    rows = sample.get("text")
+    if not isinstance(rows, list) or len(rows) > 512:
+        return []
+    result = []
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            continue
+        confidence = row.get("confidence")
+        box = tuple(row.get(key) for key in GAME_RECT)
+        if not all(_number(value) for value in (confidence, *box)):
+            continue
+        x, y, width, height = box
+        if 0.75 <= confidence <= 1 and 0 <= x < x + width <= 1 and 0 <= y < y + height <= 1:
+            result.append((" ".join(row["text"].split()).casefold(), box))
+    return result
+
+
+def _split_title_tokens(rows):
+    """Only an advisory fingerprint for three adjacent lower-caption OCR rows."""
+    groups = [[box for text, box in rows if text == word and box[1] + box[3] <= 0.25]
+              for word in ("tap", "to", "start")]
+    if any(len(group) != 1 for group in groups):
+        return False
+    boxes = [group[0] for group in groups]
+    height = max(box[3] for box in boxes)
+    centers = [box[1] + box[3] / 2 for box in boxes]
+    right = boxes[-1][0] + boxes[-1][2]
+    return (max(centers) - min(centers) <= height / 2 and 0.25 <= (boxes[0][0] + right) / 2 <= 0.75 and
+            all(0 <= after[0] - (before[0] + before[2]) <= height for before, after in zip(boxes, boxes[1:])))
+
+
+def _startup_context(rows):
+    captions = {text for text, _ in rows}
+    # Pinned original GL native OCR frames 002–005 and 008–009 supplied these context tokens.
+    # The exact full download captions below are GL dictionary keys title_l_p701,
+    # download_ls_102_4 and common_l_p602. These are text cues, not navigation or network evidence.
+    words = {word.strip(".,:;!()[]\"'") for text in captions for word in text.split()}
+    return {
+        "split_title_tokens": _split_title_tokens(rows),
+        "language_options": {"english", "繁體中文", "한국어"} <= captions,
+        "language_confirmation": {"select", "language", "english?"} <= words and {"ok", "cancel"} <= captions,
+        "terms_context": {"contract", "terms", "agreement", "privacy"} <= words and {"agree", "no"} <= captions,
+        "download_settings_caption": "data download settings" in captions,
+        "download_progress_caption": "downloading data..." in captions,
+        "download_error_caption": "download error has occurred. will you retry?" in captions,
+    }
+
+
+def _record_context(flags, label, samples):
+    try:
+        measurements = [_caption_diagnostic(sample) for sample in samples]
+        first, second = (value[2] for value in measurements)
+        boxes = "unavailable" if first is None or second is None else "stable" if _same(first, second, 0.02) else "changed"
+        frames = [{"caption_result": reason, "exact_caption_occurrences": occurrence,
+                   **_startup_context(_confident_rows(sample))}
+                  for sample, (reason, occurrence, _) in zip(samples, measurements)]
+        flags[f"{label}_context"] = {"frames": frames, "title_box_consistency": boxes}
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
+        pass
 
 
 def _readable_text(observation):
@@ -82,7 +172,8 @@ def observe_title_wait(folder, observed, original_sha, app, build):
     deadline = began + OBSERVATION_SECONDS
     finish = began + TOTAL_SECONDS
     try:
-        baseline = original_title_metadata(folder, observed, True, original_sha)
+        baseline_samples = []
+        baseline = original_title_metadata(folder, observed, True, original_sha, authenticated_samples=baseline_samples)
         if not baseline["same_original_window_verified"]:
             return flags
         pid = observed["actual_pid"]
@@ -92,6 +183,7 @@ def observe_title_wait(folder, observed, original_sha, app, build):
         flags.update(baseline_pair_verified=True,
                      baseline_span_at_least_2s=final["capturedUptime"] - initial["capturedUptime"] >= 2,
                      baseline_text_observed=_readable_text(initial) or _readable_text(final))
+        _record_context(flags, "baseline", baseline_samples)
         if baseline["native_title_prompt_observed"]:
             return flags
 
@@ -124,6 +216,7 @@ def observe_title_wait(folder, observed, original_sha, app, build):
         flags.update(later_pair_verified=True, later_text_observed=any(text), later_text_observed_in_both=all(text),
                      stable_native_title_prompt_observed=(first is not None and second is not None and
                                                           _same(first, second, 0.02)))
+        _record_context(flags, "later", samples)
     except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError, subprocess.SubprocessError):
         pass
     return flags
