@@ -90,7 +90,23 @@ globalThis.AndroidPendingCameraQA={witness:require("./camera-witness-frida.js"),
     if bundle.count(field_read) != 1:
         raise ValueError('original native music list anchor differs')
     bundle = bundle.replace(field_read, 'var list=readOwnedNativeMusicCells(model);', 1)
-    return verify(bundle.encode(), pins['deployedGetterBundleSHA256'], 'original-getter observer')
+    verify(bundle.encode(), pins['deployedGetterBundleSHA256'], 'original-getter observer')
+    # The native hit search uses the geometry of every managed slot. Only
+    # the intended and first containing entry must have the matching CellVO.
+    cell_guard = ('      if(activeInHierarchy && (!exists(cell)||!Number.isInteger(liveId)))'
+                  'throw new Error("Active native cell VO binding unavailable");\n')
+    if bundle.count(cell_guard) != 1:
+        raise ValueError('original native music CellVO anchor differs')
+    bundle = bundle.replace(cell_guard, '', 1)
+    bounds = source['native-music-bounds.js'].decode()
+    bundle = exact_anchor(bundle, 'function nativeMusicBounds(position,size,lossyScale,pivot) {\n', bounds + '\n')
+    low = '  return {min:{x:Math.fround(x-Math.fround(width*px)),'
+    high = 'y:Math.fround(y+Math.fround(height*Math.fround(1-py))),z:z}};'
+    if bundle.count(low) != 1 or bundle.count(high) != 1:
+        raise ValueError('original native music bounds anchors differ')
+    bundle = bundle.replace(low, low.replace('return {', 'return originalMusicBounds({'), 1)
+    bundle = bundle.replace(high, high[:-1] + ');', 1)
+    return verify(bundle.encode(), pins['deployedGeometryBundleSHA256'], 'geometry-preserving observer')
 
 
 def apply_focus(source, patch):
