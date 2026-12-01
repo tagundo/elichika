@@ -9,6 +9,39 @@ PLAN_FILE = "display01-role-presence-plan.json"
 CAPTURE_FILE = "camera1-role-presence-1202203.json"
 PLAN_SHA = "5687d2b7e43dbb0bc199a91bb7b60d45d4966d6ccffa289fc1907306da94597c"
 CAPTURE_SCHEMA = "android-display01-camera1-role-presence/1"
+OUTCOME_FILE = "camera1-role-presence-outcomes-1202203.json"
+OUTCOME_SCHEMA = "android-display01-camera1-role-presence-outcomes/1"
+FAILURE_CODES = {
+    "render-node-holder": "node-holder",
+    "render-node-count": "node-holder",
+    "render-node-vector": "node-vector",
+    "render-node-vector-header": "node-vector",
+    "render-node": "node-row",
+    "submitted-camera-data": "draw-args",
+    "draw-entry": "draw-entry",
+    "draw-shader-identity": "shader",
+    "transparent-job-header": "job-header",
+}
+READ_FAILURES = {
+    "no-range, high-byte-set": "tagged-no-range",
+    "not-readable, high-byte-set": "tagged-denied",
+    "read-failed, high-byte-set": "tagged-read-failed",
+    "range-end, high-byte-set": "tagged-range-end",
+}
+FIXED_FAILURES = {
+    "target pass count differs or a required renderer did not submit": "missing-target",
+    "the next Camera1 preparation arrived before a complete observed draw": "incomplete-draw",
+    "submitted raw clock was outside the witness window": "clock-mismatch",
+    "prepared and submitted stamps differed": "clock-mismatch",
+    "render-node holder native owner tuple differs": "node-holder",
+    "render-node holder Camera1 handle or epoch changed": "node-holder",
+    "render-node holder changed across native sort": "node-holder",
+    "render-node vector changed across native sort": "node-vector",
+    "render-node vector does not have valid owned capacity": "node-vector",
+    "missing exact successful native Camera1 tag": "incomplete-draw",
+}
+ALLOWED_FAILURES = {"other", *FAILURE_CODES.values(), *FIXED_FAILURES.values()}
+ALLOWED_FAILURES.update(f"{stage}.{failure}" for stage in set(FAILURE_CODES.values()) for failure in READ_FAILURES.values())
 
 
 def require(condition, message):
@@ -114,6 +147,70 @@ def separate_report(packet, schedule):
     receipt, = extra
     return ordinary, {"clipOrdinal": schedule["clipOrdinal"], "camera1CutId": schedule["pairedCamera1Cut"]["id"],
                       "discovery": packet["discovery"], "receipt": receipt}
+
+
+def failure_code(reason):
+    if not isinstance(reason, str) or len(reason) > 190:
+        return "other"
+    if reason in FIXED_FAILURES:
+        return FIXED_FAILURES[reason]
+    label = fullmatch(r"unreadable(?: or short)? native span: ([a-z-]+)(?: \(([a-z, -]+)\))?", reason)
+    stage = FAILURE_CODES.get(label[1].removesuffix("-canonical")) if label else None
+    if not stage:
+        return "other"
+    failure = READ_FAILURES.get(label[2])
+    return f"{stage}.{failure}" if failure else stage
+
+
+def validate_outcome_window(row, window):
+    require(set(row) == {"id", "tries", "captured", "attemptClocks", "nearestPreparation", "failureCodes"}
+            and row["id"] == window["id"] and type(row["tries"]) is int and 0 <= row["tries"] <= 3
+            and type(row["captured"]) is bool and (not row["captured"] or row["tries"] > 0),
+            "Invalid optional witness outcome")
+    attempts, brackets, codes = row["attemptClocks"], row["nearestPreparation"], row["failureCodes"]
+    require(isinstance(attempts, list) and len(attempts) == row["tries"] and
+            isinstance(brackets, dict) and set(brackets) == {"before", "after"} and
+            isinstance(codes, list) and len(codes) <= min(4, row["tries"]) and
+            all(isinstance(code, str) and code in ALLOWED_FAILURES for code in codes),
+            "Invalid optional outcome inventory")
+    for position, stamp in [*(("attempt", stamp) for stamp in attempts), *brackets.items()]:
+        if stamp is None and position != "attempt":
+            continue
+        require(isinstance(stamp, dict) and set(stamp) == {"directorTimeLE", "nativeFrameCount"} and
+                type(stamp["nativeFrameCount"]) is int and 0 <= stamp["nativeFrameCount"] <= 0x7fffffff and
+                isinstance(stamp["directorTimeLE"], str) and fullmatch(r"[0-9a-f]{16}", stamp["directorTimeLE"]),
+                "Invalid optional outcome source clock")
+        when, = unpack("<d", bytes.fromhex(stamp["directorTimeLE"]))
+        first, last = window["first"], window["last"]
+        inside = {"before": when < first, "after": when >= last, "attempt": first <= when < last}
+        require(isfinite(when) and 0 <= when <= 3600 and inside[position],
+            "Optional outcome time is outside its reported scope")
+
+
+def window_outcomes(state, schedule):
+    windows = []
+    for row, expected in zip(state["windows"][::2], schedule["windows"][::2], strict=True):
+        outcome = {key: row[key] for key in ("id", "tries", "captured", "attemptClocks", "nearestPreparation")}
+        outcome["failureCodes"] = [failure_code(reason) for reason in row["failures"]]
+        validate_outcome_window(outcome, expected)
+        windows.append(outcome)
+    return {"clipOrdinal": schedule["clipOrdinal"], "windows": windows}
+
+
+def check_outcomes(document, source, schedules):
+    require(set(document) == {"schema", "source", "outcomes"} and document["schema"] == OUTCOME_SCHEMA
+            and document["source"] == source and isinstance(document["outcomes"], list) and len(document["outcomes"]) <= 3,
+            "Unexpected optional outcome artifact structure")
+    seen = set()
+    for row in document["outcomes"]:
+        require(set(row) == {"clipOrdinal", "windows"} and type(row["clipOrdinal"]) is int,
+                "Unexpected optional cue outcome")
+        ordinal = row["clipOrdinal"]
+        require(ordinal in schedules and ordinal not in seen and isinstance(row["windows"], list) and len(row["windows"]) == 2,
+                "Unknown or duplicated optional cue outcome")
+        seen.add(ordinal)
+        for window, expected in zip(row["windows"], schedules[ordinal]["windows"][::2], strict=True):
+            validate_outcome_window(window, expected)
 
 
 def check_companion(document, source, schedules):

@@ -25,7 +25,10 @@ def build_dumper(base, source_plan):
         raise ValueError('MV_CAMERA_ROLE_PRESENCE must be 0 or 1')
     adjacent = None
     if optional == '1':
-        from camera_witness_role_presence import CAPTURE_FILE, CAPTURE_SCHEMA, PLAN_FILE, load_plan, separate_report
+        from camera_witness_role_presence import (
+            CAPTURE_FILE, CAPTURE_SCHEMA, OUTCOME_FILE, OUTCOME_SCHEMA, PLAN_FILE,
+            load_plan, separate_report, window_outcomes,
+        )
         adjacent = load_plan(Path(source_plan).with_name(PLAN_FILE), pins, cues)
 
     class CameraWitnessDumper(base):
@@ -39,6 +42,7 @@ def build_dumper(base, source_plan):
             self.camera_errors = []
             self.camera_receipts = []
             self.role_presence_receipts = []
+            self.role_presence_outcomes = []
             self.camera_last_attempt = -1.0
 
         def report_camera_error(self, cue, phase, error):
@@ -57,9 +61,14 @@ def build_dumper(base, source_plan):
                 if discovery.get('eventId') != cue['eventId'] or discovery.get('source', {}).get('loadEpoch') != self.camera_epoch:
                     raise ValueError('Ambiguous source or episode in the draw report')
                 if adjacent:
+                    status = packet['status']
                     packet, sample = separate_report(packet, adjacent[cue['clipOrdinal']])
                     if sample is not None:
                         self.role_presence_receipts.append(sample)
+                    try:
+                        self.role_presence_outcomes.append(window_outcomes(status, adjacent[cue['clipOrdinal']]))
+                    except (KeyError, TypeError, ValueError):
+                        pass
                 self.camera_receipts.append({'ordinal': cue['clipOrdinal'], 'report': packet})
             except Exception as error:
                 self.report_camera_error(cue, 'finish', error)
@@ -124,6 +133,12 @@ def build_dumper(base, source_plan):
                 with (self.evidence / CAPTURE_FILE).open('x') as file:
                     samples = {'schema': CAPTURE_SCHEMA, 'source': pins, 'samples': self.role_presence_receipts}
                     file.write(dumps(samples, indent=2, allow_nan=False) + '\n')
+                try:
+                    with (self.evidence / OUTCOME_FILE).open('x') as file:
+                        outcomes = {'schema': OUTCOME_SCHEMA, 'source': pins, 'outcomes': self.role_presence_outcomes}
+                        file.write(dumps(outcomes, indent=2, allow_nan=False) + '\n')
+                except OSError:
+                    pass
             return super().finish()
 
     return CameraWitnessDumper

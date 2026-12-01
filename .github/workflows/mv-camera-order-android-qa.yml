@@ -101,9 +101,9 @@ jobs:
           test "$(git -C toolkit rev-parse HEAD)" = "$TOOLKIT_REF"
           optional=()
           case "$MV_CAMERA_ROLE_PRESENCE" in
-            0) observer_sha=ed828283edc1503c957bfdf9a5771133cc953982673219c2c14d0a941843119d ;;
+            0) observer_sha=2250215ca64dd268b641afc228468e1084f1db7683d7b95d58a8851896b670ac ;;
             1)
-              observer_sha=ba98b468194ca27622b4905bc25143f1e93505fb144a229dd9791b8f908ab4dc
+              observer_sha=9e4bf6e282b7dc9cb47904af9552440c17c822a93bdc479ba49ab4a8b63ea186
               optional=(--role-presence self/qa-mvdump/camera-witness/display01-role-presence-plan.json)
               ;;
             *) exit 1 ;;
@@ -316,7 +316,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: camera1-role-presence-display01-12022
-          path: camera1-role-presence/camera1-role-presence-1202203.json
+          path: |
+            camera1-role-presence/camera1-role-presence-1202203.json
+            camera1-role-presence/camera1-role-presence-outcomes-1202203.json
           if-no-files-found: ignore
           retention-days: 7
 

@@ -43,6 +43,12 @@ for (const {windows} of schedules) {
   let received=replay(windows,new Set(windows.map(row=>row.id)),true);
   assert.deepEqual(received.captures.map(row=>row.witness.id),[left.id,exact.id]);
   assert.deepEqual(received.status.windows.map(row=>row.tries),[1,1,0]);
+  const [leftStatus,strictStatus,rightStatus]=received.status.windows;
+  const leftClock=Buffer.alloc(8);
+  leftClock.writeDoubleLE((left.first+left.last)/2);
+  assert.deepEqual(leftStatus.attemptClocks,[{directorTimeLE:leftClock.toString("hex"),nativeFrameCount:100}]);
+  assert.equal(Object.hasOwn(strictStatus,"attemptClocks"),false);
+  assert.deepEqual(rightStatus.attemptClocks,[]);
   received=replay(windows,new Set([right.id,exact.id]),true);
   assert.deepEqual(received.captures.map(row=>row.witness.id),[exact.id,right.id]);
   received=replay(windows,new Set([left.id,right.id]),true);
@@ -50,6 +56,7 @@ for (const {windows} of schedules) {
   received=replay([exact],new Set([left.id,exact.id,right.id]),false);
   assert.deepEqual(received.captures.map(row=>row.witness.id),[exact.id]);
   assert.deepEqual(received.status.windows.map(row=>row.id),[exact.id]);
+  assert.equal(Object.hasOwn(received.status.windows[0],"attemptClocks"),false);
 }
 assert.throws(()=>mod.exports.capture({}, {}, owner, {supplementalWindowIds:["invented"]},
   [{...schedules[0].windows[1],targets:[{},{}]}]),/invalid optional Camera1 windows/);

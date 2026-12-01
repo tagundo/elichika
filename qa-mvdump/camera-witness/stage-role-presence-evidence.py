@@ -6,7 +6,7 @@ from pathlib import Path
 from runpy import run_path
 
 from camera_witness_host import PLAN_SHA as SOURCE_SHA, UNITY_SHA
-from camera_witness_role_presence import CAPTURE_FILE, PLAN_FILE, check_companion, load_plan, require
+from camera_witness_role_presence import CAPTURE_FILE, OUTCOME_FILE, PLAN_FILE, check_companion, check_outcomes, load_plan, require
 
 HERE = Path(__file__).resolve().parent
 COMMON = run_path(str(HERE / 'stage-ci-evidence.py'))
@@ -29,11 +29,18 @@ def stage(evidence, out, credential):
     _, account = COMMON['sanitized_json'](credential, 32 * 1024, ())
     password = account["password"]
     require(isinstance(password, str) and bool(password), "Missing synthetic secret exclusion check")
-    data, document = COMMON['sanitized_json'](path, 8 * 1024 * 1024,
-                                              (password.encode(), dumps(password)[1:-1].encode()))
+    secrets = (password.encode(), dumps(password)[1:-1].encode())
+    data, document = COMMON['sanitized_json'](path, 8 * 1024 * 1024, secrets)
     check_companion(document, source, schedules)
     with (out / CAPTURE_FILE).open('xb') as stream:
         stream.write(data)
+    try:
+        data, outcomes = COMMON['sanitized_json'](evidence / OUTCOME_FILE, 16 * 1024, secrets)
+        check_outcomes(outcomes, source, schedules)
+        with (out / OUTCOME_FILE).open('xb') as stream:
+            stream.write(data)
+    except (AttributeError, KeyError, OSError, TypeError, ValueError, RecursionError):
+        pass
 
 
 if __name__ == '__main__':

@@ -94,6 +94,7 @@ function capture(io,image,owner,provenance,requests) {
     const row=wanted.find(x=>!x.active && !complete(x) && sample.time>=x.first && sample.time<x.last);
     if (!row) { emptyFrames++; return; }
     row.tries++;
+    if (supplemental.has(row.id)) (row.attemptClocks ??= []).push(sample);
     try {
       const session=observer.prepare({...provenance,renderTags:[sample.renderTag],targets:row.targets});
       const state={row,sample,session};
@@ -114,6 +115,7 @@ function capture(io,image,owner,provenance,requests) {
     const clockFields=sample=>sample ? {directorTimeLE:sample.directorTimeLE,nativeFrameCount:sample.nativeFrameCount} : null;
     return {closed,emptyFrames,lastFailure,preparationFailures:Object.fromEntries(preparationFailures),windows:wanted.map(row=>({id:row.id,tries:row.tries,
       captured:!!row.receipt,active:!!row.active,failures:[...row.failures],
+      ...(supplemental.has(row.id) && {attemptClocks:(row.attemptClocks??[]).map(clockFields)}),
       nearestPreparation:{before:clockFields(row.beforeClock),after:clockFields(row.afterClock)}}))};
   }
   function finish() {

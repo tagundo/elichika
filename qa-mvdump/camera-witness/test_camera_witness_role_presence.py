@@ -10,7 +10,10 @@ import unittest
 from unittest.mock import patch
 
 from camera_witness_host import UNITY_SHA, build_dumper
-from camera_witness_role_presence import CAPTURE_FILE, CAPTURE_SCHEMA, PLAN_FILE, check_companion, load_plan
+from camera_witness_role_presence import (
+    CAPTURE_FILE, CAPTURE_SCHEMA, OUTCOME_FILE, OUTCOME_SCHEMA, PLAN_FILE,
+    check_companion, check_outcomes, load_plan, window_outcomes,
+)
 
 HERE = Path(__file__).resolve().parent
 SOURCE_PLAN = HERE / 'display01-role-plan.json'
@@ -55,6 +58,12 @@ def make_report(schedule, options, exact_captured):
         captures.append(capture(exact))
     statuses = [before, exact, after] if optional else [exact]
     windows = [{'id': w['id'], 'captured': any(c['witness']['id']==w['id'] for c in captures)} for w in statuses]
+    if optional:
+        for index in (0, 2):
+            window, row = statuses[index], windows[index]
+            clock = {'directorTimeLE':pack('<d', (window['first']+window['last'])/2).hex(), 'nativeFrameCount':54}
+            row.update(tries=int(row['captured']), attemptClocks=[clock] if row['captured'] else [],
+                       nearestPreparation={'before':None,'after':None}, failures=[])
     return {'discovery': discovery, 'captures': captures, 'status': {'closed': True, 'windows': windows}}
 
 
@@ -108,6 +117,7 @@ class RolePresenceTests(unittest.TestCase):
             optional = self.run_host(root/'optional', '1', True)
             side_only = self.run_host(root/'side-only', '1', False)
             self.assertFalse((root/'ordinary'/CAPTURE_FILE).exists())
+            self.assertFalse((root/'ordinary'/OUTCOME_FILE).exists())
             self.assertEqual(ORIGINAL['validate_capture'](ordinary,fixture,SOURCE), [1])
             self.assertEqual(ORIGINAL['validate_capture'](optional,fixture,SOURCE), [1])
             self.assertEqual(ORIGINAL['validate_capture'](side_only,fixture,SOURCE), [])
@@ -120,6 +130,9 @@ class RolePresenceTests(unittest.TestCase):
                 self.assertEqual(side['schema'], CAPTURE_SCHEMA)
                 self.assertEqual(len(side['samples']), 1)
                 check_companion(side,PINS,SCHEDULES)
+                outcomes = json.loads((root/path/OUTCOME_FILE).read_bytes())
+                check_outcomes(outcomes,PINS,SCHEDULES)
+                self.assertEqual([row['tries'] for row in outcomes['outcomes'][0]['windows']], [1, 0])
 
     def test_optional_staging_is_bounded_and_rejects_spoofed_capture(self):
         with TemporaryDirectory() as folder:
@@ -136,6 +149,20 @@ class RolePresenceTests(unittest.TestCase):
             COMPANION['stage'](evidence,out,credential)
             initial = json.loads((out/CAPTURE_FILE).read_bytes())
             self.assertEqual(len(initial['samples']),1)
+            outcomes = json.loads((out/OUTCOME_FILE).read_bytes())
+            self.assertEqual(outcomes['schema'],OUTCOME_SCHEMA)
+            for i, mutate in enumerate((
+                lambda row: row.update(failureCodes=['local-synthetic-secret']),
+                lambda row: row.update(tries=4),
+                lambda row: row['attemptClocks'][0].update(directorTimeLE=pack('<d', 42.0).hex()),
+            )):
+                bad = deepcopy(outcomes)
+                mutate(bad['outcomes'][0]['windows'][0])
+                (evidence/OUTCOME_FILE).write_text(json.dumps(bad))
+                rejected = root/f'outcome-withheld-{i}'; rejected.mkdir()
+                COMPANION['stage'](evidence,rejected,credential)
+                self.assertFalse((rejected/OUTCOME_FILE).exists())
+                self.assertEqual(json.loads((rejected/CAPTURE_FILE).read_bytes()),initial)
             cases = [
                 lambda row: row.update(camera1CutId='wrong-cut'),
                 lambda row: row['receipt']['frames'][0].update(tick=144),
@@ -152,6 +179,20 @@ class RolePresenceTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     COMPANION['stage'](evidence,rejected,credential)
                 self.assertFalse((rejected/CAPTURE_FILE).exists())
+
+    def test_unseen_optional_result_keeps_fixed_failure_codes_only(self):
+        schedule = SCHEDULES[1]
+        windows = []
+        for index, window in enumerate(schedule['windows']):
+            time = (window['first']+window['last'])/2
+            clocks = [{'directorTimeLE':pack('<d', time).hex(), 'nativeFrameCount':100+index}]
+            windows.append({'id':window['id'], 'tries':1, 'captured':False, 'attemptClocks':clocks,
+                            'nearestPreparation':{'before':None,'after':None},
+                            'failures':['unreadable or short native span: render-node-holder (no-range, high-byte-set)'
+                                        if index == 0 else 'SYNTHETIC_SENSITIVE_DYNAMIC_FAILURE']})
+        status = window_outcomes({'closed':True,'windows':windows},schedule)
+        self.assertEqual([row['failureCodes'] for row in status['windows']], [['node-holder.tagged-no-range'], ['other']])
+        self.assertNotIn('SYNTHETIC_SENSITIVE',json.dumps(status))
 
 
 if __name__ == '__main__':
