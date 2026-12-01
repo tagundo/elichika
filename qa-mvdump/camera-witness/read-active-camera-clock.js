@@ -7,6 +7,17 @@ const OFFSET = Object.freeze({
   rootTable:0xe1dc58n, rootGetTime:0x385bf8n,
 });
 const limit=1n<<64n;
+const DIRECTOR_FIELDS=Object.freeze({
+  "native-director-identity":[0x8n,4],
+  "native-director-vtable":[0n,8],
+  "director-handles":[0x88n,0x1c],
+  "graph-handle-generation":[0x20n,4],
+  "root-handle-generation":[0x20n,4],
+  "graph-object":[0x28n,8],
+  "root-object":[0x28n,8],
+  "root-vtable":[0n,8],
+  "raw-director-time":[0x38n,8],
+});
 const digits = Array.from({length: 256}, (_, value) => value.toString(16).padStart(2,"0"));
 function need(ok, reason) { if (!ok) throw new Error(reason); }
 function address(value) {
@@ -35,6 +46,16 @@ function readPinnedCounter(io, at, label) {
   catch(error) {
     if (!(field>>56n) || io.readFailure?.()!=="no-range, high-byte-set") throw error;
     return uint(io,field&((1n<<56n)-1n),label+"-canonical");
+  }
+}
+
+function directorField(io, object, label) {
+  const [offset,length]=DIRECTOR_FIELDS[label];
+  const at=address(object+offset);
+  try { return bytes(io,at,length,label); }
+  catch(error) {
+    if (!(at>>56n) || io.readFailure?.()!=="no-range, high-byte-set") throw error;
+    return bytes(io,at&((1n<<56n)-1n),length,label+"-canonical");
   }
 }
 
@@ -87,30 +108,47 @@ function prepare(io, image, owner) {
   const thread=owner.mainThreadId, epoch=owner.loadEpoch, cameraIID=owner.cameraInstanceId, directorIID=owner.directorInstanceId;
   const stableKeys=["data","tag","renderState","clockState","frame","graph","graphGeneration","graphObject",
     "rootHandle","rootGeneration","root"];
+  function managedDirectorIsCurrent() {
+    return ptr(io,managedSync+0x10n,"synchronizer-director")===managedDirector &&
+      ptr(io,managedDirector+0x10n,"managed-cached-director")===director;
+  }
+  function requireLiveHandles(graph,graphGeneration,rootHandle,rootGeneration) {
+    need(view(directorField(io,graph,"graph-handle-generation")).getUint32(0,true)===graphGeneration,
+      "expired native Director graph handle");
+    need(view(directorField(io,rootHandle,"root-handle-generation")).getUint32(0,true)===rootGeneration,
+      "expired native Director root handle");
+  }
   function activeDirector() {
-    need(ptr(io,managedSync+0x10n,"synchronizer-director")===managedDirector && ptr(io,managedDirector+0x10n,"managed-cached-director")===director &&
-      iid(io,director,"native-director-identity")===directorIID,"active stock director identity changed");
-    const directorVtable=ptr(io,director,"native-director-vtable");
+    // The held managed Director and its cached raw pointer must both match
+    // the original Camera1 owner before any tagged native Director field.
+    need(managedDirectorIsCurrent() &&
+      view(directorField(io,director,"native-director-identity")).getInt32(0,true)===directorIID,
+      "active stock director identity changed");
+    const directorVtable=view(directorField(io,director,"native-director-vtable")).getBigUint64(0,true);
     need(directorVtable===base+OFFSET.directorTable && ptr(io,directorVtable+0x110n,"director-virtual-getter")===base+OFFSET.directorGetTime,
       "native Director getter does not match the proved method");
-    const handles=view(bytes(io,director+0x88n,0x1c,"director-handles"));
-    const graph=address(handles.getBigUint64(0,true));
-    const rootHandle=address(handles.getBigUint64(0x10,true));
-    const graphGeneration=handles.getUint32(8,true)&0xfffffffe;
-    const rootGeneration=handles.getUint32(0x18,true)&0xfffffffe;
-    need(uint(io,graph+0x20n,"graph-handle-generation")===(graphGeneration>>>0),"expired native Director graph handle");
-    need(uint(io,rootHandle+0x20n,"root-handle-generation")===(rootGeneration>>>0),"expired native Director root handle");
-    const graphObject=ptr(io,graph+0x28n,"graph-object"), root=ptr(io,rootHandle+0x28n,"root-object"), rootVtable=ptr(io,root,"root-vtable");
+    const handles=view(directorField(io,director,"director-handles"));
+    const graph=address(handles.getBigUint64(0,true)), rootHandle=address(handles.getBigUint64(0x10,true));
+    const graphGeneration=(handles.getUint32(8,true)&0xfffffffe)>>>0;
+    const rootGeneration=(handles.getUint32(0x18,true)&0xfffffffe)>>>0;
+    requireLiveHandles(graph,graphGeneration,rootHandle,rootGeneration);
+    // Graph CreatePlayableHandle and the Director getter prove these two
+    // payload fields after their respective native generation checks.
+    const graphObject=address(view(directorField(io,graph,"graph-object")).getBigUint64(0,true));
+    const root=address(view(directorField(io,rootHandle,"root-object")).getBigUint64(0,true));
+    const rootVtable=view(directorField(io,root,"root-vtable")).getBigUint64(0,true);
     need(rootVtable===base+OFFSET.rootTable && ptr(io,rootVtable+0x60n,"root-virtual-getter")===base+OFFSET.rootGetTime,
       "active root getter is outside the proved generic Playable profile");
+    requireLiveHandles(graph,graphGeneration,rootHandle,rootGeneration);
+    need(managedDirectorIsCurrent(),"active stock director identity changed");
     return {graph,graphGeneration,graphObject,rootHandle,rootGeneration,root};
   }
   function stableClock(read) {
     const first=read();
-    const clock=bytes(io,first.root+0x38n,8,"raw-director-time");
+    const clock=directorField(io,first.root,"raw-director-time");
     const second=read();
     need(stableKeys.every(key=>first[key]===second[key]) &&
-      hex(clock)===hex(bytes(io,first.root+0x38n,8,"raw-director-time")),"submission clock or native identity changed during copy");
+      hex(clock)===hex(directorField(io,second.root,"raw-director-time")),"submission clock or native identity changed during copy");
     const time=view(clock).getFloat64(0,true);
     need(Number.isFinite(time),"non-finite source Playable clock");
     return {first,time,directorTimeLE:hex(clock)};
