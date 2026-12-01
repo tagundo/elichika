@@ -36,7 +36,7 @@ jobs:
       MV_FOV_ORIENTATION: portrait
       MV_EXPORT_LANDSCAPE: "1"
       MV_EXPORT_STAGE: Special Stage
-      MV_EXPORT_SEARCH_DIRECTION: "backward"
+      MV_EXPORT_SEARCH_DIRECTION: "forward"
       MV_EXPORT_FALLBACK_LIVE: ""
       MV_RUNTIME_DUMP: "1"
       MV_RUNTIME_DUMP_INTERVAL: "0.35"
