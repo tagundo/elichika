@@ -82,10 +82,12 @@ SAME_INSTALL_LIBRARY = """                host_command(pcid,True)
                     'qualification':'One additional ordinary library launch against the unchanged installed app; first attempt remains recorded separately.'})
 """
 REFRESH_SAME_INSTALL_LIBRARY = """                from stock_uikit_exit import refresh_library, refreshed_library_verified
+                from stock_uikit_exit import settled_library_window_id
                 refresh = refresh_library(pc, pcid, host_state, command, wait_for)
                 settle_playcover_library(folder,'same-install-library-first-run-ui',False)
                 [settled] = host_state(pcid)['applications']
                 refresh.update(settled_library_pid=settled['pid'],
+                               settled_library_window_id=settled_library_window_id(settled),
                                PlayCover_restarted=refresh['prior_library_pid'] is not None)
                 assert refreshed_library_verified(refresh), 'Fresh PlayCover library must stay bound through settlement'
                 write(folder/'same-install-no-reimport.json',{'original_import_region':candidate['base_region'],
@@ -94,6 +96,14 @@ REFRESH_SAME_INSTALL_LIBRARY = """                from stock_uikit_exit import r
 SELECT_LIBRARY_PID = "            pc_pid = pc_apps[0]['pid']\n"
 CHECK_FRESH_LIBRARY_PID = """            if candidate.get('reuse_previous_install'):
                 assert pc_pid == refresh['fresh_library_pid'], 'Retry must target the same settled PlayCover library'
+"""
+TILE_COMMAND = """            launch = command([build/'AXPlayCoverLaunch','--pid',pc_pid,'--proof-dir',
+                              folder/'actual-library-doubleclick','--exact',library_caption],timeout=45)
+"""
+RETRY_TILE_COMMAND = """            tile_options = (['--window-id',refresh['settled_library_window_id'],'--activate-exact-library','1']
+                            if candidate.get('reuse_previous_install') else [])
+            launch = command([build/'AXPlayCoverLaunch','--pid',pc_pid,'--proof-dir',
+                              folder/'actual-library-doubleclick','--exact',library_caption,*tile_options],timeout=45)
 """
 POST_FAILURE = """            if not result['post_actual_gui_launch_bundle_verified']:
                 result['status'] = 'FAIL_VERIFICATION_AFTER_ACTUAL_GUI_LAUNCH'
@@ -178,11 +188,32 @@ def patch_window_fit(destination):
     source.write_text(content.replace(initial_walk, '\nif command != "fit-game-window" { visit(application, 0) }\n'))
 
 
+def patch_library_activation(destination):
+    source = destination / "AXPlayCoverLaunch.swift"
+    content = source.read_text()
+    insert = "func window(_ pid: Int32, _ requested: UInt32?) throws -> Window {"
+    options = '["--pid","--proof-dir","--exact","--window-id"]'
+    first_observation = '    let firstImage=try observe(pid,requested,proof,"initial")'
+    need(all(content.count(anchor) == 1 for anchor in (insert, options, first_observation)))
+    helper = Path(__file__).with_name("stock-library-activation.swift.inc").read_text()
+    initial = """    if let activation = values["--activate-exact-library"] {
+        guard activation == "1", let settledWindow = requested else {
+            throw QAError.invalid("Exact retry activation requires a settled window ID")
+        }
+        try activateExactLibrary(pid, settledWindow)
+    }
+"""
+    content = content.replace(insert, helper + "\n" + insert)
+    content = content.replace(options, '["--pid","--proof-dir","--exact","--window-id","--activate-exact-library"]')
+    source.write_text(content.replace(first_observation, initial + first_observation))
+
+
 def copy_recipe(source, destination):
     need(capture(["git", "rev-parse", "HEAD"], source) == RECIPE)
     need(not capture(["git", "status", "--porcelain", "--untracked-files=no"], source))
     shutil.copytree(source / "qa" / "playcover", destination)
     patch_window_fit(destination)
+    patch_library_activation(destination)
     for name in ("stock_game_attach.py", "stock_uikit_exit.py"):
         shutil.copyfile(Path(__file__).with_name(name), destination / name)
     manifest_path = destination / "manifest.json"
@@ -202,12 +233,13 @@ def copy_recipe(source, destination):
     runner = runner_path.read_text()
     need(all(runner.count(anchor) == 1 for anchor in
              (SELECT_CANDIDATES, RELAUNCH_POLICY, EXECUTE_CANDIDATE, SAME_INSTALL_LIBRARY,
-              SELECT_LIBRARY_PID, POST_FAILURE, FINAL_OBSERVATION)))
+              SELECT_LIBRARY_PID, TILE_COMMAND, POST_FAILURE, FINAL_OBSERVATION)))
     runner = runner.replace(SELECT_CANDIDATES, "    selected_candidates = []\n")
     runner = runner.replace(RELAUNCH_POLICY, RELAUNCH_POLICY_ORIGINAL)
     runner = runner.replace(EXECUTE_CANDIDATE, EXECUTE_CANDIDATE + CHECK_RELAUNCH)
     runner = runner.replace(SAME_INSTALL_LIBRARY, REFRESH_SAME_INSTALL_LIBRARY)
     runner = runner.replace(SELECT_LIBRARY_PID, SELECT_LIBRARY_PID + CHECK_FRESH_LIBRARY_PID)
+    runner = runner.replace(TILE_COMMAND, RETRY_TILE_COMMAND)
     runner = runner.replace(POST_FAILURE, POST_FAILURE +
                             "                startup_capture(pid, 'startup-post-gui-verification')\n")
     runner_path.write_text(runner.replace(FINAL_OBSERVATION, ATTACH_BEFORE_EXIT + FINAL_OBSERVATION))

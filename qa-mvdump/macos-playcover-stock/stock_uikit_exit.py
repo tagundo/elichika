@@ -32,6 +32,9 @@ AX_REJECTIONS = {
     "Native AX enumeration": "caption_unverified",
     "Native AX/screenshot proof is stale": "caption_unverified",
     "PlayCover changed before second native-AX-derived click": "second_click_blocked",
+    "Exact settled PlayCover library owner is unavailable": "retry_library_owner_unverified",
+    "Exact settled PlayCover library window is unavailable": "retry_library_window_unverified",
+    "Exact settled PlayCover library activation did not stabilize": "retry_activation_unverified",
 }
 
 
@@ -117,6 +120,16 @@ def refreshed_library_verified(receipt):
     return ((old is None or type(old) is int and old > 0) and type(fresh) is int and
             fresh > 0 and fresh != old and receipt.get("settled_library_pid") == fresh and
             receipt.get("PlayCover_restarted") is (old is not None))
+
+
+def settled_library_window_id(app):
+    visible = [row for row in app["windows"] if row.get("kCGWindowLayer") == 0 and
+               row.get("kCGWindowBounds", {}).get("Width", 0) > 50]
+    if len(visible) == 1 and visible[0].get("kCGWindowName") == "App Library":
+        identifier = visible[0].get("kCGWindowNumber")
+        if type(identifier) is int and 0 < identifier <= 0xFFFFFFFF:
+            return identifier
+    raise ValueError("Expected the sole settled PlayCover App Library window")
 
 
 def library_launch_diagnostic(result):
