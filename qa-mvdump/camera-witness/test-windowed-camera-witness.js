@@ -5,7 +5,7 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
   const base=0x70000000n;
   const [handleAddress,data,camera,args,job,holder,entries,nodes,items,pass,otherPass,shader,sync,managed,director,graphHandle,
     rootHandle,root,graph,renderState,timeState,graphics,stack] = Array.from({length:23},(_,i)=>0x7218000000n+BigInt(i)*0x20000n);
-  const handle=handleAddress|0xb400000000000000n, prepStack=stack+0xc0n;
+  const handle=handleAddress|0xb400000000000000n, prepStack=stack+0xc0n, submitStack=stack+0x20000n;
   const cameraId=-236, directorId=918, frame=5839, tag=6174, ownerThread=89, sorterThread=771;
   const drawView=[1,0,0,0,0,1,0,0,0,0,1,0,.25,0,-2,1];
   const sortView=[1,0,0,0,0,1,0,0,0,0,1,0,.125,0,-2,1];
@@ -43,6 +43,8 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
     matrix(P,0,drawView);matrix(P,0x40,projection);
     P.setBigUint64(0xb8,base+projectionReturn,true);P.setBigUint64(0xb0,handle,true);P.setBigUint64(0x90,camera,true);
     P.setBigUint64(0xc8,camera,true);P.setBigUint64(0xd8,handle,true);P.setBigUint64(0x100,data,true);
+    const DrawStack=allocate(submitStack,0x108);
+    DrawStack.setBigUint64(0x60,data,true);DrawStack.setBigUint64(0x100,args,true);
     const Sync=allocate(sync,0x18), Wrapped=allocate(managed,0x18), Director=allocate(director,0xa8);
     Sync.setBigUint64(0x10,managed,true);Wrapped.setBigUint64(0x10,director,true);
     Director.setBigUint64(0,base+0xe28c18n,true);Director.setInt32(8,directorId,true);
@@ -83,12 +85,13 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
       timelineSHA256:"a".repeat(64),stageModelSHA256:"b".repeat(64),stageEffectSHA256:"c".repeat(64),
       renderTags:[tag],targets:[{rendererInstanceId:391,queue:2900,expectedCount:1},{rendererInstanceId:392,queue:2900,expectedCount:1}]};
     const reads=[], readAddresses=[];
-    let failure="none", taggedFault="no-range, high-byte-set";
-    return {owner,image,options,order,D,A,J,Cam,P,time,render,regions,reads,readAddresses,rootClock:R,
-      setTaggedFault(value){taggedFault=value;},
+    let failure="none", taggedFault="no-range, high-byte-set", faultAddress=null;
+    return {owner,image,options,order,D,A,J,Cam,P,DrawStack,time,render,regions,reads,readAddresses,rootClock:R,
+      setTaggedFault(value, address=null){taggedFault=value;faultAddress=address;},
       io:{readFailure:()=>failure,copy(ptr,length){
         reads.push(length);readAddresses.push(ptr);
-        failure=ptr>>56n ? taggedFault : "no-range";
+        failure="no-range";
+        if (ptr>>56n) failure=faultAddress===null || ptr===faultAddress ? taggedFault : "no-range, high-byte-set";
         const region=regions.find(row=>ptr>=row.address&&ptr+BigInt(length)<=row.address+BigInt(row.bytes.length));
         const start=region?Number(ptr-region.address):0;
         return region?.bytes.slice(start,start+length)??null;
@@ -96,10 +99,16 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
   }
   const main={loadEpoch:"synthetic-submission-epoch",threadId:ownerThread};
   const prepared={...main,pc:base+prepareSite,sp:prepStack,x20:handle,x8:data};
-  const submit={...main,pc:base+submitSite,x1:base+BigInt(sort.SORT),x2:job,x8:job,
+  const submit={...main,pc:base+submitSite,sp:submitStack,x1:base+BigInt(sort.SORT),x2:job,x8:job,
     x20:1n,x21:items,x22:items+48n,x23:3n,x25:args};
   const taggedJob=job|0xb400000000000000n;
   const taggedSubmit={...submit,x2:taggedJob,x8:taggedJob};
+  const taggedArgs=args|0xb400000000000000n;
+  function tagDrawArgs(f) {
+    f.DrawStack.setBigUint64(0x100,taggedArgs,true);
+    f.J.setBigUint64(0x18,taggedArgs,true);
+    return {...taggedSubmit,x25:taggedArgs};
+  }
   const taggedGraphics=graphics|0xb400000000000000n;
   const optical={...main,pc:base+projectionSite,sp:stack,x0:graphics,x1:stack+0x40n,x19:graphics,x20:stack+0x40n,x21:0n};
   const labels=[{tick:5182,fps:60,nativeFrameCount:frame,renderTag:tag,directorTimeLE:expectedTime}];
@@ -140,6 +149,18 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
   equal(rawJobSession.finish(labels),complete,"raw tagged job preserves the complete original worker packet");
   assert(taggedSort.readAddresses.includes(taggedJob) && taggedSort.readAddresses.includes(job),
     "the typed writer proof reads the small canonical header only after the raw map failed");
+  const taggedDraw=fixture(), rawDrawSession=adapter.prepare(taggedDraw.io,taggedDraw.image,taggedDraw.owner,taggedDraw.options);
+  run(taggedDraw,rawDrawSession,false,optical,tagDrawArgs(taggedDraw));
+  equal(rawDrawSession.finish(labels),complete,"a typed tagged DrawArgs field keeps both raw owner identities and the batch");
+  for (const offset of [0x10n,0x88n,0x98n]) {
+    for (const address of [args+offset,taggedArgs+offset]) {
+      assert(taggedDraw.readAddresses.includes(address),"split original DrawArgs field was read");
+      assert(taggedDraw.readAddresses.every((read,i)=>read!==address || taggedDraw.reads[i]===8),
+        "only this exact DrawArgs word was observed");
+    }
+  }
+  assert(!taggedDraw.readAddresses.includes(args+0x90n) && !taggedDraw.readAddresses.includes(taggedArgs+0x90n),
+    "unused DrawArgs vector metadata was not read");
   let refused=0;
   function expectFailure(callback,re){
     try { callback(); } catch (error) {assert(re.test(error.message),String(error));refused++;return;}
@@ -183,9 +204,38 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
     [/sort view, eye, mode or data changed/, (f,s)=>{s.prepared(prepared);s.submitted(submit);
       const alias=data+0x10000n;f.regions.push({address:alias,bytes:new Uint8Array(f.D.buffer)});
       f.P.setBigUint64(0x100,alias,true);s.transparentProjection(optical);}],
-    [/no exact Camera1/, (f,s)=>{s.prepared(prepared);
+    [/submitted DrawArgs CameraData differs/, (f,s)=>{s.prepared(prepared);
       const alias=data+0x10000n;f.regions.push({address:alias,bytes:new Uint8Array(f.D.buffer)});
       f.A.setBigUint64(0x10,alias,true);s.submitted(submit);}],
+    [/submitted DrawArgs differs from the raw native stack owner/, (f,s)=>{s.prepared(prepared);
+      const submission=tagDrawArgs(f);f.DrawStack.setBigUint64(0x100,args,true);s.submitted(submission);
+      assert(!f.readAddresses.includes(args+0x10n),"raw stack owner mismatch refuses before the alias lookup");}],
+    [/no exact Camera1/, (f,s)=>{s.prepared(prepared);
+      const submission=tagDrawArgs(f);f.DrawStack.setBigUint64(0x60,data+0x10000n,true);s.submitted(submission);
+      assert(!f.readAddresses.includes(args+0x10n),"unrelated stack CameraData refuses before the alias lookup");}],
+    [/submitted DrawArgs CameraData differs/, (f,s)=>{s.prepared(prepared);const submission=tagDrawArgs(f);
+      f.A.setBigUint64(0x10,data|0xb400000000000000n,true);s.submitted(submission);}],
+    [/submitted DrawArgs CameraData differs/, (f,s)=>{s.prepared(prepared);s.submitted(tagDrawArgs(f));
+      f.A.setBigUint64(0x10,data+0x10000n,true);s.beforeSort(taggedJob,sorterThread);}],
+    [/missing exact successful native Camera1 tag/, (f,s)=>{
+      f.setTaggedFault("not-readable, high-byte-set",taggedArgs+0x88n);
+      run(f,s,false,optical,tagDrawArgs(f));
+      assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes("draw-entry-base")),
+        "a real raw mapping denied to the observer cannot be bypassed");
+      assert(!f.readAddresses.includes(args+0x88n),"inaccessible raw draw state refuses canonical transport");}],
+    [/missing exact successful native Camera1 tag/, (f,s)=>{s.prepared(prepared);s.submitted(tagDrawArgs(f));
+      assert(!f.readAddresses.includes(args+0x88n) && !f.readAddresses.includes(args+0x98n),
+        "DrawEntry storage is not sampled at main-thread submit");
+      s.transparentProjection(optical);s.beforeSort(taggedJob,sorterThread);
+      f.A.setBigUint64(0x98,4n,true);f.order([1,0,2]);s.afterSort(taggedJob,sorterThread);
+      assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes("sort storage changed")),
+        "the worker does not admit changed DrawEntry storage");}],
+    [/missing exact successful native Camera1 tag/, (f,s)=>{f.A.setBigUint64(0x98,0n,true);
+      run(f,s,false,optical,tagDrawArgs(f));
+      assert(Object.values(s.status().sort.rejected).some(reason=>reason.includes("entry or node count exceeds bounds")),
+        "invalid native DrawEntry count is refused");}],
+    [/job header differs from the native writer/, (f,s)=>{s.prepared(prepared);const submission=tagDrawArgs(f);
+      f.J.setBigUint64(0x18,args,true);s.submitted(submission);}],
     [/job header differs from the native writer/, (f,s)=>{s.prepared(prepared);f.J.setBigUint64(0x18,args+8n,true);
       s.submitted(taggedSubmit);}],
     [/job header differs from the native writer/, (f,s)=>{s.prepared(prepared);s.submitted(taggedSubmit);
@@ -217,6 +267,12 @@ module.exports=function verify({adapter,sort,clockPins,matrixPins}) {
     badSession.submitted(taggedSubmit);
     expectFailure(()=>badSession.finish(labels),/transparent-job-header/);
     assert(!bad.readAddresses.includes(job),"the observer honors inaccessible raw mappings");
+    const draw=fixture(), drawSession=adapter.prepare(draw.io,draw.image,draw.owner,draw.options);
+    draw.setTaggedFault(fault);
+    drawSession.prepared(prepared);
+    drawSession.submitted(tagDrawArgs(draw));
+    expectFailure(()=>drawSession.finish(labels),/submitted-camera-data/);
+    assert(!draw.readAddresses.includes(args+0x10n),"the observer honors inaccessible raw DrawArgs mappings");
   }
   const wrong=fixture();
   wrong.regions.find(row=>row.address===base+BigInt(matrixPins.windows.sortModeDispatch.offset)).bytes[0]^=1;

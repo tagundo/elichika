@@ -23,7 +23,8 @@ def install(qa, source):
         raise ValueError("Original QA sampler copy differs")
     patched = data.replace(ANCHOR, REPLACEMENT)
     ast.parse(patched)
-    for name in ("camera_witness_host.py", "display01-role-plan.json"):
+    for name in ("camera_witness_host.py", "display01-role-plan.json", "camera_witness_role_presence.py",
+                 "display01-role-presence-plan.json"):
         shutil.copyfile(source / name, qa / name)
     path.write_bytes(patched)
 

@@ -30,6 +30,7 @@ jobs:
       TOOLKIT_REF: c04501f6ad25184dd63deadd9e976e835756ad2c
       EXPORT_RELEASE_ID: "449172870"
       MV_EXPORT_LIVE: "12022"
+      MV_CAMERA_ROLE_PRESENCE: "1"
       MV_NAVIGATION_SECONDS: "1500"
       MV_FOV_ORIENTATION: portrait
       MV_EXPORT_LANDSCAPE: "1"
@@ -98,16 +99,27 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C toolkit rev-parse HEAD)" = "$TOOLKIT_REF"
+          optional=()
+          case "$MV_CAMERA_ROLE_PRESENCE" in
+            0) observer_sha=7b512cde9f57e670beb9345ba4e8857a85e3fd7515ec34310424ad67855babc3 ;;
+            1)
+              observer_sha=edab0878c5e58f2f74ccc4d318eacf567299baf20c3da086e610424c090cc64b
+              optional=(--role-presence self/qa-mvdump/camera-witness/display01-role-presence-plan.json)
+              ;;
+            *) exit 1 ;;
+          esac
           python3 self/qa-mvdump/camera-witness/compose-witness.py \
             --base toolkit/qa/unity_ui.mvdump.bundle.js \
             --role-plan self/qa-mvdump/camera-witness/display01-role-plan.json \
             --discovery self/qa-mvdump/camera-witness/display01-discovery.js \
-            --out toolkit/qa/unity_ui.camera-witness.bundle.js
-          printf '%s  %s\n' 578e2ce1963841856e452a18a60a48a07418ff6675d1519bb2ae807a4e77d6a0 toolkit/qa/unity_ui.camera-witness.bundle.js | sha256sum -c -
+            --out toolkit/qa/unity_ui.camera-witness.bundle.js "${optional[@]}"
+          printf '%s  %s\n' "$observer_sha" toolkit/qa/unity_ui.camera-witness.bundle.js | sha256sum -c -
           node --check toolkit/qa/unity_ui.camera-witness.bundle.js
           node self/qa-mvdump/camera-witness/test-windowed-camera-witness.js
           node self/qa-mvdump/camera-witness/test-cameradata-read.cjs
-          python3 self/qa-mvdump/camera-witness/test_camera_witness_host.py
+          MV_CAMERA_ROLE_PRESENCE=0 python3 self/qa-mvdump/camera-witness/test_camera_witness_host.py
+          node self/qa-mvdump/camera-witness/test-role-presence-mux.cjs
+          python3 self/qa-mvdump/camera-witness/test_camera_witness_role_presence.py
 
       - name: Read the toolkit's pinned server source
         id: fixture
@@ -288,6 +300,24 @@ jobs:
             camera1-diagnostics/camera1-fixture.json
             camera1-diagnostics/camera1-order-1202203.json
           if-no-files-found: error
+          retention-days: 7
+
+      - name: Stage optional frame-specific Camera1 samples
+        if: always() && env.MV_CAMERA_ROLE_PRESENCE == '1'
+        run: |
+          set -euo pipefail
+          mkdir -p camera1-role-presence
+          python3 self/qa-mvdump/camera-witness/stage-role-presence-evidence.py \
+            --evidence toolkit/evidence --out camera1-role-presence \
+            --credential "$RUNNER_TEMP/host-go-fixture/synthetic-account.private.json"
+
+      - name: Upload optional frame-specific Camera1 samples
+        if: always() && env.MV_CAMERA_ROLE_PRESENCE == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: camera1-role-presence-display01-12022
+          path: camera1-role-presence/camera1-role-presence-1202203.json
+          if-no-files-found: ignore
           retention-days: 7
 
       - name: Require all three original Camera1 witnesses

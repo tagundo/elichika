@@ -24,10 +24,18 @@ function capture(io,image,owner,provenance,requests) {
       beforeClock:null,afterClock:null};
   }).sort((a,b)=>a.first-b.first);
   need(wanted.every((entry,i)=>i===0 || wanted[i-1].last<=entry.first),"witness windows overlap");
+  const supplemental=new Set(provenance.supplementalWindowIds ?? []);
+  need(supplemental.size===0 || wanted.length===3 && supplemental.size===2 &&
+    supplemental.has(wanted[0].id) && supplemental.has(wanted[2].id),"invalid optional Camera1 windows");
   const observer=adapter.prepareObserver(io,image,owner);
   const active=new Map();
   const preparationFailures=new Map();
   let closed=false,lastFailure=null,emptyFrames=0;
+  let supplementalCaptured=false;
+
+  function complete(row) {
+    return row.receipt || row.tries>=3 || supplementalCaptured&&supplemental.has(row.id);
+  }
 
   function retain(row,error) {
     const message=String(error?.message??error).slice(0,190);
@@ -47,6 +55,7 @@ function capture(io,image,owner,provenance,requests) {
     if (!phase.projected || !report.sort.matched.includes(state.sample.renderTag)) return;
     try {
       const {row,sample}=state;
+      if (supplementalCaptured && supplemental.has(row.id)) return;
       // This raw stamp came from the native sort submission, independently
       // of the choice to sample a render tag during CameraData preparation.
       const actualTime=timeOf(phase.directorTimeLE);
@@ -58,12 +67,13 @@ function capture(io,image,owner,provenance,requests) {
         directorTimeLE:phase.directorTimeLE,tick,fps:row.fps}]);
       row.receipt={...result,witness:{id:row.id,first:row.first,last:row.last,
         nominalTick:row.nominalTick,actualDirectorTime:actualTime,referenceTickRule:"floor-actual-director-time-times-reference-fps"}};
+      if (supplemental.has(row.id)) supplementalCaptured=true;
     } catch(error) { retain(state.row,error); }
     finally { closeSlot(state); }
   }
   function prepared(event) {
     if (closed || event.threadId!==owner.mainThreadId || event.loadEpoch!==owner.loadEpoch ||
-        wanted.every(row=>row.receipt || row.tries>=3)) return;
+        wanted.every(complete)) return;
     let sample;
     try { sample=observer.peek(event); }
     catch(error) { retain(null,error); return; }
@@ -81,7 +91,7 @@ function capture(io,image,owner,provenance,requests) {
         }
       }
     }
-    const row=wanted.find(x=>!x.active && !x.receipt && x.tries<3 && sample.time>=x.first && sample.time<x.last);
+    const row=wanted.find(x=>!x.active && !complete(x) && sample.time>=x.first && sample.time<x.last);
     if (!row) { emptyFrames++; return; }
     row.tries++;
     try {

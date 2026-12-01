@@ -51,14 +51,14 @@
       layout};
   }
   function activeStorage(io, header) {
-    const entryState = view(boundedCopy(io, header.args + 0x88n, 0x18, "draw-entry-state"));
+    const entries = view(boundedCopy(io, header.args + 0x88n, 8, "draw-entry-base")).getBigUint64(0, true);
+    const entryCount = view(boundedCopy(io, header.args + 0x98n, 8, "draw-entry-count")).getBigUint64(0, true);
     const holder = address(view(boundedCopy(io, header.data + 0x7d0n, 8, "camera-data-node-holder")).getBigUint64(0, true));
     const nodes = address(view(boundedCopy(io, holder, 8, "render-node-holder")).getBigUint64(0, true));
     const nodeCount = view(boundedCopy(io, holder + 0x10038n, 4, "render-node-count")).getUint32(0, true);
-    const entryCount = entryState.getBigUint64(0x10, true);
     need(entryCount > 0n && entryCount <= BigInt(MAX_ROWS) && nodeCount > 0 && nodeCount <= MAX_ROWS,
       "native entry or node count exceeds bounds");
-    return {entries: address(entryState.getBigUint64(0, true)), entryCount: Number(entryCount), holder, nodes, nodeCount};
+    return {entries: address(entries), entryCount: Number(entryCount), holder, nodes, nodeCount};
   }
   function before(io, header, limits = {}) {
     const maximum = limits.maxItems ?? MAX_ITEMS;

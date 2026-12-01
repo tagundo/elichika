@@ -7,7 +7,8 @@ const pins = require("./matrix-window-pins.json");
 const clockPins = require("./active-clock-pins.json");
 const SITE=Object.freeze({prepared:activeClock.OFFSET.prepared,submit:0x24d178n,projection:0x25ea10n,projectionReturn:0x25f068n});
 const JOB_HEADER_SIZE=0x28;
-const JOB_ADDRESS_MASK=(1n<<56n)-1n;
+const DATA_ADDRESS_MASK=(1n<<56n)-1n;
+const DRAW_ENTRY_FIELDS=new Map([[0x88n,"draw-entry-base"],[0x98n,"draw-entry-count"]]);
 
 function need(ok, reason) { if (!ok) throw new Error(reason); }
 function uint(io, address, size = 4, label) {
@@ -40,13 +41,30 @@ function readWrittenJob(io,job,writer) {
   try { bytes=raw.boundedCopy(io,job,JOB_HEADER_SIZE,"transparent-job-header"); }
   catch(error) {
     if (!(job>>56n) || io.readFailure?.()!=="no-range, high-byte-set") throw error;
-    const local=raw.address(job&JOB_ADDRESS_MASK);
-    need(local+BigInt(JOB_HEADER_SIZE)<=JOB_ADDRESS_MASK+1n,"transparent job native span crosses its address tag");
+    const local=raw.address(job&DATA_ADDRESS_MASK);
+    need(local+BigInt(JOB_HEADER_SIZE)<=DATA_ADDRESS_MASK+1n,"transparent job native span crosses its address tag");
     bytes=raw.boundedCopy(io,local,JOB_HEADER_SIZE,"transparent-job-header-canonical");
   }
   const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   need(writer.every((value,index)=>view.getBigUint64(index*8,true)===value),
     "transparent job header differs from the native writer");
+  return bytes;
+}
+
+function readDrawArgsWord(io,args,offset,label) {
+  try { return raw.boundedCopy(io,args+offset,8,label); }
+  catch(error) {
+    if (!(args>>56n) || io.readFailure?.()!=="no-range, high-byte-set") throw error;
+    const local=raw.address(args&DATA_ADDRESS_MASK);
+    need(local+offset+8n<=DATA_ADDRESS_MASK+1n,"submitted DrawArgs field crosses its address tag");
+    return raw.boundedCopy(io,local+offset,8,label+"-canonical");
+  }
+}
+
+function readDrawArgsCamera(io,args,data) {
+  const bytes=readDrawArgsWord(io,args,0x10n,"submitted-camera-data");
+  const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  need(view.getBigUint64(0,true)===data,"submitted DrawArgs CameraData differs from the prepared camera");
   return bytes;
 }
 
@@ -124,9 +142,19 @@ function prepareCapture(io,owner,options,base,camera,clockAtSubmit,checkLive) {
   const jobIO={...io,copy(address,length) {
     const header=jobs.get(address);
     if (length===JOB_HEADER_SIZE && header) return readWrittenJob(io,address,header.writer);
-    const job=address-0x18n;
-    const context=jobs.get(job);
-    if (length===8 && context) return readWrittenJob(io,job,context.writer).slice(0x18,0x20);
+    if (length===8) {
+      const job=address-0x18n, context=jobs.get(job);
+      if (context) return readWrittenJob(io,job,context.writer).slice(0x18,0x20);
+      for (const entry of jobs.values()) {
+        const offset=address-entry.args;
+        if (offset===0x10n) return readDrawArgsCamera(io,entry.args,entry.slot.data);
+        const label=entry.readingStorage ? DRAW_ENTRY_FIELDS.get(offset) : null;
+        if (label) {
+          readDrawArgsCamera(io,entry.args,entry.slot.data);
+          return readDrawArgsWord(io,entry.args,offset,label);
+        }
+      }
+    }
     return io.copy(address,length);
   }};
   const session=sortCollector.createSession(jobIO,{...options,moduleBase:base,cameraPointer:camera});
@@ -167,13 +195,17 @@ function prepareCapture(io,owner,options,base,camera,clockAtSubmit,checkLive) {
     checkLive();
     // The original ordinary allocator's result remains in raw x8 and x2.
     // x25 is the engine's own DrawArgs pointer stored at job +0x18.
-    const job=raw.address(event.x2), args=raw.address(event.x25);
+    const job=raw.address(event.x2), args=raw.address(event.x25), stack=raw.address(event.sp);
     need(job===raw.address(event.x8) && job%8n===0n,"transparent job differs from the native allocation result");
-    const data=uint(io,args+0x10n,8,"submitted-camera-data");
+    // DrawArgs construction saves the input CameraData at SP+0x60 and
+    // DrawArgs+0x10. The allocation at SP+0x100 is reloaded into raw x25.
+    const data=uint(io,stack+0x60n,8,"submitted-stack-camera-data");
     const slot=[...slots.values()].find(row=>row.data===data);
     if (!slot || slot.failure) return;
     try {
       need(!slot.clock && !jobs.has(job),"more than one Camera1 sort submission for the render tag");
+      need(uint(io,stack+0x100n,8,"submitted-stack-draw-args")===args && args%8n===0n,
+        "submitted DrawArgs differs from the raw native stack owner");
       need(slotFor(data)===slot && (uint(io,camera+8n)|0)===owner.cameraInstanceId,"submitted job Camera1 identity changed");
       checkView(slot,data);
       const {tag}=activeClock.readRenderingEpoch(io,base,data);
@@ -181,12 +213,13 @@ function prepareCapture(io,owner,options,base,camera,clockAtSubmit,checkLive) {
       need(clockState===slot.clockState,"submitted logical TimeManager identity differs from preparation");
       need(tag===slot.tag && frame===slot.frame,
         "submitted job frame or Camera1 epoch differs from preparation");
+      readDrawArgsCamera(io,args,data);
       // Original STP words at 0x24d15c..0x24d164, before the job is queued.
       // Admit only this fixed header after the raw CameraData ownership join.
       const context=BigInt(event.x20);
       need(context===0n || context===1n,"unexpected transparent job context");
       const writer=[BigInt(event.x21),BigInt(event.x22),BigInt(event.x23),args,context];
-      jobs.set(job,{slot,writer});
+      jobs.set(job,{slot,writer,args,readingStorage:false});
       const header=raw.readJob(jobIO,job,sortCollector.LAYOUT);
       need(header.args===args && header.data===data && header.camera===camera && header.renderTag===slot.tag,
         "transparent job draw arguments changed during verification");
@@ -237,16 +270,18 @@ function prepareCapture(io,owner,options,base,camera,clockAtSubmit,checkLive) {
   }
   function sortBoundary(job,thread,phase) {
     job=raw.address(job);
-    const slot=jobs.get(job)?.slot;
+    const entry=jobs.get(job), slot=entry?.slot;
     if (closed || !slot?.clock || slot.failure) return;
     try {
       const header=raw.readJob(jobIO,job,sortCollector.LAYOUT);
       need(header.renderTag===slot.tag && header.camera===camera && (uint(io,camera+8n)|0)===owner.cameraInstanceId,
         "sort job frame or camera identity changed");
       checkView(slot,header.data);
+      entry.readingStorage=true;
       if (phase==="before") session.enter(job,thread);
       else {session.leave(job,thread); jobs.delete(job);}
     } catch (error) { jobs.delete(job); fail(slot,error); }
+    finally { entry.readingStorage=false; }
   }
   function finish(labels) {
     need(!closed,"capture session already closed");

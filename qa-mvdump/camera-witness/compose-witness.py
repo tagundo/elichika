@@ -21,7 +21,7 @@ def exact(path, digest):
     return data
 
 
-def compose(base, plan_path, discovery_path):
+def compose(base, plan_path, discovery_path, role_presence=None):
     source = exact(base, ORIGINAL_SHA)
     plan = loads(exact(plan_path, ROLE_PLAN_SHA))
     android = plan['platforms']['android']
@@ -29,6 +29,11 @@ def compose(base, plan_path, discovery_path):
               'timelineSHA256': android['timelineSHA256'], 'stageModelSHA256': android['stageModel']['sha256'],
               'stageEffectSHA256': android['stageEffect']['sha256'], 'cues': android['cueAnchors'],
               'roles': android['sourceRoles']}
+    if role_presence is not None:
+        from camera_witness_role_presence import load_plan
+        pins = {key: inputs[key] for key in ('chartId', 'unitySha256', 'timelineSHA256', 'stageModelSHA256', 'stageEffectSHA256')}
+        schedules = load_plan(role_presence, {'platform': 'android', **pins}, android['cueAnchors'])
+        inputs['rolePresence'] = list(schedules.values())
     discovery = discovery_path.read_bytes()
     token = b'__DISPLAY01_PLAN__'
     if source.count(ANCHOR) != 1 or discovery.count(token) != 1:
@@ -65,8 +70,9 @@ if __name__ == '__main__':
     cli = ArgumentParser(description=__doc__)
     for name in ('base', 'role-plan', 'discovery', 'out'):
         cli.add_argument('--' + name, required=True, type=Path)
+    cli.add_argument('--role-presence', type=Path)
     args = cli.parse_args()
-    agent, plan = compose(args.base, args.role_plan, args.discovery)
+    agent, plan = compose(args.base, args.role_plan, args.discovery, args.role_presence)
     with args.out.open('xb') as output:
         output.write(agent)
     print(dumps({'agentSHA256': sha256(agent).hexdigest(), 'bytes': len(agent), 'engineSHA256': plan['unitySha256'],

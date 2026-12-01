@@ -191,7 +191,7 @@ function prepare(io, image, owner) {
     const job=address(event.x2);
     const preparedData=address(event.preparedCameraData);
     function current() {
-      const drawArgs=ptr(jobIO,job+0x18n,"submitted-draw-args"), data=ptr(io,drawArgs+0x10n,"submitted-camera-data");
+      const drawArgs=ptr(jobIO,job+0x18n,"submitted-draw-args"), data=ptr(jobIO,drawArgs+0x10n,"submitted-camera-data");
       need(data===preparedData,"prepared CameraData object differs");
       const current=currentCamera(data);
       if (event.preparedClockState!==undefined)

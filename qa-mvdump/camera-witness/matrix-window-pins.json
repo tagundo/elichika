@@ -29,6 +29,51 @@
     }
   },
   "windows": {
+    "drawArgsCameraInput": {
+      "offset": "0x24c40c",
+      "bytes": "e22f00f9fa0301aaf40300aa6b800894",
+      "sha256": "5f38321026b21e5b103702afefde0db8467522520678e3f6e03daf7f59b23761"
+    },
+    "drawArgsAllocation": {
+      "offset": "0x24c48c",
+      "bytes": "00668052e1031f32e2031d32c4b38052f5031f32556b0994495e00b0f70300aae80300b229a12091480080f2ff5a00b9f60314aaf40317aa",
+      "sha256": "59a41c1213b7ba6d0524900ef201dde2357df5ce7d9a04a76739577ba1198fd7"
+    },
+    "drawArgsCameraWrite": {
+      "offset": "0x24c584",
+      "bytes": "16900594e00318aaf63300f9f60a00f9f86700f9e4110894e00e00f9490b40f9f78300f9",
+      "sha256": "c882c5efdc727c13f1f4504d2e6e2c04ec6a68fd887fb08d96f1e0fcbfd610bc"
+    },
+    "drawArgsOwnerReload": {
+      "offset": "0x24d088",
+      "bytes": "f81b40b9f98340f9f34740f9e12340f9e22f40f9e00319aa88f3ff97",
+      "sha256": "ced229bdd5825ab46ff776e05377a66d7ed252d2e29426962b748e7190dbd7a9"
+    },
+    "drawEntryVectorInit": {
+      "offset": "0x24c4c4",
+      "bytes": "eb0317aaca5f00b029410091ec0317aa4ab541f9e92200a99f8e08f8fffe01a9ff2a00b9ff0a00f9f59200b9ff7e0aa9ff4e00f9",
+      "sha256": "b0b018d9597db3a4f4882c2b3d5391817a962a5df71122a097eb8b7629346b54"
+    },
+    "drawEntryVectorCount": {
+      "offset": "0x24c5a0",
+      "bytes": "490b40f9f78300f9eab68dd2eb5240f9e80b1d326adbb6f2aa6ddbf2570340f9367d089bcab6edf2c8fe4393197d0a9b68fd41d31f0119eba2000054e2030032e00314aae10319aae9140094e88340f9e10317aae20316aa004540f9194d00f9f90308aacf1ff997",
+      "sha256": "553ce7a90d62bfaf9f49cb4d20daa929b2c418352663ad64af06b4d2093c616a"
+    },
+    "drawEntryVectorStride": {
+      "offset": "0x25198c",
+      "bytes": "e30b1d32e4031d329f2b0514",
+      "sha256": "c78656a591a30490ae14463e031bf3d21f2af651fa7b9402e8dfcecdac013fa5"
+    },
+    "drawEntryVectorAllocation": {
+      "offset": "0x39c810",
+      "bytes": "f60f1df8f55301a9f37b02a9f30300aa680e40f9f50303aaf40301aae201003448020037600240f9630a40b9e54100f088fa7fd3817e159ba5a4199166098052e20304aae4031f2a680e00f95d320494600200f91600001409f97f923f0114eb3481949a08fe0736620a40b9e84100f008a51991807e159ba5088052e10304aae3031f2ae40308aa6a2a0494680a40f9610240f9f60300aa027d159b25dff39788fa7fd3680e00f9760200f9f37b42a9f55341a9f60743f8c0035fd6",
+      "sha256": "218e73a014150e774a21c2fa9a648c5085e7b2339c157c368cc3090b6a0d176f"
+    },
+    "drawEntryComparatorBase": {
+      "offset": "0x252a08",
+      "bytes": "0b0040f9280880b9490880b9ed0b1d326a4540f91f2003d50c290d9b2d290d9b8e2d40b9af2d40b9",
+      "sha256": "d781367f67b5c5a56e4f2489fa3e1e33db56d63f07400bf2d9662de2165af233"
+    },
     "transparentJobAllocation": {
       "offset": "0x24d128",
       "bytes": "634c00d063a41991e0071c32e1031f32e2031d3204468052ff2301f9ff4b02b917ed40932a680994",

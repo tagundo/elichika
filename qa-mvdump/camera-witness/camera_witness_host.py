@@ -2,6 +2,7 @@
 from hashlib import sha256
 from json import dumps, loads
 from math import isfinite
+from os import environ
 from pathlib import Path
 from uuid import uuid4
 
@@ -19,6 +20,13 @@ def build_dumper(base, source_plan):
             'timelineSHA256': android['timelineSHA256'], 'stageModelSHA256': android['stageModel']['sha256'],
             'stageEffectSHA256': android['stageEffect']['sha256']}
     cues = tuple(android['cueAnchors'])
+    optional = environ.get('MV_CAMERA_ROLE_PRESENCE', '0')
+    if optional not in ('0', '1'):
+        raise ValueError('MV_CAMERA_ROLE_PRESENCE must be 0 or 1')
+    adjacent = None
+    if optional == '1':
+        from camera_witness_role_presence import CAPTURE_FILE, CAPTURE_SCHEMA, PLAN_FILE, load_plan, separate_report
+        adjacent = load_plan(Path(source_plan).with_name(PLAN_FILE), pins, cues)
 
     class CameraWitnessDumper(base):
         def __init__(self, *args, **kwargs):
@@ -30,6 +38,7 @@ def build_dumper(base, source_plan):
             self.camera_seen = set()
             self.camera_errors = []
             self.camera_receipts = []
+            self.role_presence_receipts = []
             self.camera_last_attempt = -1.0
 
         def report_camera_error(self, cue, phase, error):
@@ -47,6 +56,10 @@ def build_dumper(base, source_plan):
                 discovery = (packet or {}).get('discovery') or {}
                 if discovery.get('eventId') != cue['eventId'] or discovery.get('source', {}).get('loadEpoch') != self.camera_epoch:
                     raise ValueError('Ambiguous source or episode in the draw report')
+                if adjacent:
+                    packet, sample = separate_report(packet, adjacent[cue['clipOrdinal']])
+                    if sample is not None:
+                        self.role_presence_receipts.append(sample)
                 self.camera_receipts.append({'ordinal': cue['clipOrdinal'], 'report': packet})
             except Exception as error:
                 self.report_camera_error(cue, 'finish', error)
@@ -71,7 +84,9 @@ def build_dumper(base, source_plan):
                 self.camera_agent = agent
                 self.camera_epoch = uuid4().hex
             if self.camera_inflight:
-                if self.stop_reason or clock > self.camera_inflight['primaryCapture']['timeSeconds'] + 0.3:
+                cue = self.camera_inflight
+                close_time = adjacent[cue['clipOrdinal']]['closeAfterCameraClock'] if adjacent else cue['primaryCapture']['timeSeconds'] + 0.3
+                if self.stop_reason or clock > close_time:
                     self.close_camera()
                 return
             if self.stop_reason or clock < self.camera_last_attempt + 0.3:
@@ -79,11 +94,15 @@ def build_dumper(base, source_plan):
             for cue in cues:
                 witness = cue['primaryCapture']['timeSeconds']
                 ordinal = cue['clipOrdinal']
-                if ordinal in self.camera_seen or not max(cue['startSeconds'] + 0.1, witness - 3.0) <= clock < witness - 0.13:
+                # A missed preceding optional band still permits the ordinary arm.
+                first, last = max(cue['startSeconds'] + 0.1, witness - 3.0), witness - 0.13
+                if ordinal in self.camera_seen or not first <= clock < last:
                     continue
                 self.camera_last_attempt = clock
                 options = {**pins, 'sessionId': self.camera_session, 'loadEpoch': self.camera_epoch,
                            'observationId': uuid4().hex, 'eventId': cue['eventId'], 'anchorKey': cue['anchorKey']}
+                if adjacent:
+                    options['rolePresence'] = True
                 try:
                     discovery = self.call('mvruntimeorderarmwindow', options)
                     if (discovery or {}).get('eventId') != cue['eventId']:
@@ -101,6 +120,10 @@ def build_dumper(base, source_plan):
                        'captures': self.camera_receipts, 'errors': self.camera_errors}
             with destination.open('x') as file:
                 file.write(dumps(payload, indent=2, allow_nan=False) + '\n')
+            if adjacent:
+                with (self.evidence / CAPTURE_FILE).open('x') as file:
+                    samples = {'schema': CAPTURE_SCHEMA, 'source': pins, 'samples': self.role_presence_receipts}
+                    file.write(dumps(samples, indent=2, allow_nan=False) + '\n')
             return super().finish()
 
     return CameraWitnessDumper
