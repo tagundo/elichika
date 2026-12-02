@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
@@ -68,6 +69,10 @@ class MeshWebViewTest {
             waitForDom(webView, "Mesh Baker tool button") {
                 "var b=document.querySelector('#tool-list button[data-id=\"mesh_baker\"]');" +
                     "return JSON.stringify({ok:!!b,ready:document.readyState,title:document.title});"
+            }
+            if (InstrumentationRegistry.getArguments().getString("requireSplitViewerUi") == "true") {
+                exerciseSplitViewerScroll(activity, webView)
+                return
             }
             val requireWideUi = InstrumentationRegistry.getArguments().getString("requireWideUi") == "true"
             val requirePortraitUi = InstrumentationRegistry.getArguments().getString("requirePortraitUi") == "true"
@@ -248,6 +253,113 @@ class MeshWebViewTest {
                 if (hadGuide) putBoolean("seen_guide", seenGuide) else remove("seen_guide")
             }.commit()
             instrumentation.waitForIdleSync()
+        }
+    }
+
+    private fun exerciseSplitViewerScroll(activity: MainActivity, webView: WebView) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val preferences = context.getSharedPreferences("elichika", Context.MODE_PRIVATE)
+        val savedSize = preferences.getString("ui_size", null)
+        val directory = File(context.filesDir, "split-viewer-qa-${System.nanoTime()}")
+        assertTrue(directory.mkdir())
+        val source = File(directory, "neutral-rig.unity")
+        source.writeBytes(instrumentation.context.assets.open("viewer_rig.unity").use { it.readBytes() })
+        val reports = JSONArray()
+        val output = File(context.cacheDir, "viewer-split-scroll-report.json")
+        fun snapshot() = evaluate(webView, """
+            function box(id) { var r=document.getElementById(id).getBoundingClientRect();
+                return {top:r.top,bottom:r.bottom,left:r.left,width:r.width}; }
+            var p=document.getElementById('viewer-control-panel'), root=document.scrollingElement;
+            return JSON.stringify({width:innerWidth,height:innerHeight,pageY:scrollY,pageRange:root.scrollHeight-root.clientHeight,
+                files:box('viewer-files-panel'),stage:box('viewer-stage'),panel:box('viewer-control-panel'),
+                panelY:p.scrollTop,remaining:p.scrollHeight-p.clientHeight-p.scrollTop,
+                last:box('viewer-lower-transplant'),modelId:ModelViewer.getState().modelId});
+        """.trimIndent())
+        fun swipe(metrics: JSONObject, fromGap: Boolean = false) {
+            val panel = metrics.getJSONObject("panel")
+            val location = IntArray(2)
+            val bounds = Rect()
+            instrumentation.runOnMainSync {
+                webView.getLocationOnScreen(location)
+                assertTrue("Android WebView must still be visible", webView.getGlobalVisibleRect(bounds))
+            }
+            val scale = bounds.width() / metrics.getDouble("width")
+            val x = (location[0] + (panel.getDouble("left") + panel.getDouble("width") - 18) * scale).toInt()
+            val bottom = panel.getDouble("bottom")
+            val start = if (fromGap) bottom + 4 else bottom - 30
+            val y1 = (location[1] + start * scale).toInt()
+            val y2 = (location[1] + (panel.getDouble("top") + 36) * scale).toInt()
+            assertTrue("Swipe must start inside the Android viewport: $metrics", start < metrics.getDouble("height"))
+            val swipe = instrumentation.uiAutomation.executeShellCommand("input swipe $x $y1 $x $y2 450")
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(swipe).bufferedReader().use {
+                assertFalse("The Android input command must succeed", it.readText().contains("Error"))
+            }
+            Thread.sleep(260)
+        }
+        try {
+            evaluate(webView, "document.getElementById('viewer-auto-face').checked=false;openModelViewer([" +
+                JSONObject.quote(source.absolutePath) + "]);return JSON.stringify({ok:true});")
+            waitForDom(webView, "a loaded model in the Android split viewer") {
+                "var s=ModelViewer.getState();return JSON.stringify({ok:s.loaded&&!s.loading&&s.rig.available&&" +
+                    "document.documentElement.classList.contains('elichika-android'),error:s.error});"
+            }
+            for (size in listOf(AppUiSize.SMALL, AppUiSize.SLIGHTLY_LARGE)) {
+                val priorWidth = snapshot().getInt("width")
+                val changesSize = AppUiSize.load(context) != size
+                instrumentation.runOnMainSync { activity.applyUiSize(size) }
+                waitForDom(webView, "a resized two-column Android WebView") {
+                    "return JSON.stringify({ok:innerWidth>=720&&innerWidth<1080" +
+                        (if (changesSize) "&&innerWidth!==$priorWidth" else "") + ",width:innerWidth});"
+                }
+                evaluate(webView, """
+                    document.getElementById('viewer-part-transplant').open=true;
+                    document.getElementById('viewer-lower-transplant').open=false;
+                    document.getElementById('viewer-texture-tools').open=${size == AppUiSize.SMALL};
+                    document.getElementById('viewer-control-panel').scrollTop=0;
+                    return JSON.stringify({ok:true});
+                """.trimIndent())
+                Thread.sleep(200)
+                val first = snapshot()
+                assertTrue("The test must start with a scrollable right panel: $first", first.getDouble("remaining") > 100)
+                var end = first
+                for (attempt in 0 until 10) {
+                    if (end.getDouble("remaining") <= 1) break
+                    swipe(end)
+                    end = snapshot()
+                }
+                assertTrue("Real Android swipes must reach the last panel: $end", end.getDouble("remaining") <= 1)
+                assertTrue("The last card must stay visible: $end",
+                    end.getJSONObject("last").getDouble("bottom") <= end.getJSONObject("panel").getDouble("bottom") + 1)
+                swipe(end)
+                swipe(end, fromGap = true)
+                val after = snapshot()
+                reports.put(JSONObject().put("size", size.name).put("initial", first).put("end", end).put("after", after))
+                output.writeText(reports.toString(2))
+                assertEquals("Android swipes must only scroll the inspector", 0.0, after.getDouble("pageY"), 1.0)
+                assertTrue("The split workspace must not leave a root scroll range", after.getDouble("pageRange") <= 1)
+                assertEquals(end.getDouble("panelY"), after.getDouble("panelY"), 1.0)
+                assertEquals(first.getString("modelId"), after.getString("modelId"))
+                for (part in listOf("stage", "files", "panel")) {
+                    for (edge in listOf("top", "bottom")) {
+                        assertEquals("$part $edge must stay anchored at ${size.name}",
+                            first.getJSONObject(part).getDouble(edge), after.getJSONObject(part).getDouble(edge), 1.0)
+                    }
+                }
+                if (size == AppUiSize.SMALL) {
+                    val image = instrumentation.uiAutomation.takeScreenshot()
+                    assertTrue("Capture the small Android layout at the last inspector card", image != null)
+                    image?.let { bitmap ->
+                        File(context.cacheDir, "viewer-split-scroll.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                        bitmap.recycle()
+                    }
+                }
+            }
+        } finally {
+            if (savedSize == null) preferences.edit().remove("ui_size").commit()
+            else preferences.edit().putString("ui_size", savedSize).commit()
+            source.delete()
+            directory.delete()
         }
     }
 

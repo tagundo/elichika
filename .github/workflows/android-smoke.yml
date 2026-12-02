@@ -593,9 +593,9 @@ jobs:
               > "evidence/header-layout-state-${header_state}-night-font-1.0.png"
           done
 
-      - name: Exercise normal viewer scrolling in a real tall portrait Android window
+      - name: Exercise split and stacked viewer scrolling in real Android windows
         if: ${{ !inputs.focused_header_diagnostic }}
-        timeout-minutes: 5
+        timeout-minutes: 7
         run: |
           set -euo pipefail
           adb -s 127.0.0.1:5555 shell wm size | tr -d '\r' > evidence/portrait-display-before.txt
@@ -607,6 +607,17 @@ jobs:
             adb -s 127.0.0.1:5555 shell wm size "${previous_size:-reset}" || true
           }
           trap restore_display EXIT
+          adb -s 127.0.0.1:5555 shell wm size 1152x1280
+          adb -s 127.0.0.1:5555 shell wm density 240
+          adb -s 127.0.0.1:5555 shell am force-stop com.tagundo.elichika
+          adb -s 127.0.0.1:5555 shell am instrument -w \
+            -e requireSplitViewerUi true \
+            -e class com.tagundo.elichika.MeshWebViewTest \
+            com.tagundo.elichika.test/androidx.test.runner.AndroidJUnitRunner \
+            | tee evidence/native-split-viewer-ui.txt
+          adb -s 127.0.0.1:5555 exec-out cat /data/user/0/com.tagundo.elichika/cache/viewer-split-scroll-report.json > evidence/viewer-split-scroll-report.json
+          adb -s 127.0.0.1:5555 exec-out cat /data/user/0/com.tagundo.elichika/cache/viewer-split-scroll.png > evidence/viewer-split-scroll.png
+          python3 -c 'import json; from pathlib import Path; text=Path("evidence/native-split-viewer-ui.txt").read_text(); assert "OK (1 test)" in text and "FAILURES" not in text, text; report=json.loads(Path("evidence/viewer-split-scroll-report.json").read_text()); assert [entry["size"] for entry in report] == ["SMALL", "SLIGHTLY_LARGE"], report'
           adb -s 127.0.0.1:5555 shell wm size 900x2400
           adb -s 127.0.0.1:5555 shell wm density 320
           adb -s 127.0.0.1:5555 shell wm size > evidence/portrait-display-active.txt

@@ -1,6 +1,7 @@
 package com.tagundo.elichika
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -105,7 +106,10 @@ class MainActivity : AppCompatActivity() {
     private val pickToolFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         toolFileChooser.deliver(uris)
     }
-    private val pickToolFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    private val pickToolFile = registerForActivityResult(object : ActivityResultContracts.OpenDocument() {
+        override fun createIntent(context: Context, input: Array<String>): Intent =
+            super.createIntent(context, input).setType(input.singleOrNull() ?: "*/*")
+    }) { uri ->
         toolFileChooser.deliver(listOfNotNull(uri))
     }
 
