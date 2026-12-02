@@ -54,6 +54,14 @@ func archiveRequired(scope assetdata.DownloadSelection) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	for name := range selected {
+		// The published Archive supplies original files. The server can extract
+		// compact previews offline from those originals after Archive repair.
+		if pack, compact := assetdata.FindGLPreviewPack(name); compact {
+			selected[pack.Metapack] = struct{}{}
+			delete(selected, name)
+		}
+	}
 	names := make([]string, 0, len(selected))
 	for name := range selected {
 		names = append(names, name)

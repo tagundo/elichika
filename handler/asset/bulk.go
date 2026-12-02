@@ -146,10 +146,7 @@ func downloadMissingFiles(workers int, names map[string]struct{}) error {
 		go func() {
 			defer wg.Done()
 			for name := range ch {
-				source, err := sourceCDNURL(host, name, nil)
-				if err == nil {
-					err = downloadFromURLProgress(source, packPath(name), &bytesTotal)
-				}
+				err := downloadSelectedPack(host, name, &bytesTotal)
 				if err != nil {
 					atomic.AddInt64(&failed, 1)
 					log.Printf("download_packs: failed %s: %v\n", name, err)
@@ -171,4 +168,19 @@ func downloadMissingFiles(workers int, names map[string]struct{}) error {
 		return fmt.Errorf("%d of %d downloads failed", failed, total)
 	}
 	return nil
+}
+
+func downloadSelectedPack(host, name string, progress *int64) error {
+	if pack, compact := assetdata.FindGLPreviewPack(name); compact {
+		data, err := prepareGLPreviewPack(pack, nil, true)
+		if err == nil {
+			atomic.AddInt64(progress, int64(len(data)))
+		}
+		return err
+	}
+	source, err := sourceCDNURL(host, name, nil)
+	if err != nil {
+		return err
+	}
+	return downloadFromURLProgress(source, packPath(name), progress)
 }

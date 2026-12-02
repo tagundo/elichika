@@ -235,3 +235,35 @@ func TestScopedCatalogDownloadExcludesRemovedIndependentMetapacks(t *testing.T) 
 		t.Fatalf("unscoped or incompletely scoped pack membership: got %v, err %v; want %v", selected, err, expected)
 	}
 }
+
+func TestCompactGLPreviewKeepsOtherMetapackMemberships(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "stock.db")
+	db := testDatabase(t, path)
+	execTestSQL(t, db, scopedIntegrationTitle)
+	execTestSQL(t, db, `
+		INSERT INTO metapack VALUES ('dh50wv',9502709,-2), ('krsoa6',10468526,6);
+		INSERT INTO m_asset_package_mapping VALUES
+		('main','fwiy9h',538144,'dh50wv',1567225,6), ('main','yqdumj',9664,'krsoa6',7711718,6),
+		('owner','keepha',10,'dh50wv',80,6);
+		UPDATE m_asset_package SET pack_num = 5 WHERE package_key = 'main';
+		UPDATE m_asset_package SET pack_num = 2 WHERE package_key = 'owner';
+	`)
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = compactGlobalSongPreview(tx); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	assertJapaneseContentRows(t, path, `SELECT metapack_name,file_size,category FROM metapack WHERE metapack_name IN ('gls3ac','gls3aw','dh50wv','krsoa6') ORDER BY metapack_name`, [][]any{
+		{"dh50wv", int64(9502709), int64(-2)}, {"gls3ac", int64(9664), int64(6)}, {"gls3aw", int64(538144), int64(-2)},
+	})
+	assertJapaneseContentRows(t, path, `SELECT pack_name,metapack_name,metapack_offset FROM m_asset_package_mapping WHERE pack_name IN ('fwiy9h','yqdumj','keepha') ORDER BY pack_name`, [][]any{
+		{"fwiy9h", "gls3aw", int64(0)}, {"keepha", "dh50wv", int64(80)}, {"yqdumj", "gls3ac", int64(0)},
+	})
+	assertJapaneseContentRows(t, path, `SELECT pack_num,(version <> 'existing-main') FROM m_asset_package WHERE package_key='main'`, [][]any{{int64(5), int64(1)}})
+}

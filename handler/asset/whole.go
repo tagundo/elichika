@@ -12,6 +12,7 @@ package asset
 // elichika to fully download the file before sending the client anything).
 
 import (
+	"elichika/assetdata"
 	"elichika/config"
 	"elichika/log"
 	"elichika/router"
@@ -62,6 +63,10 @@ func staticWhole(ctx *gin.Context) {
 	file := strings.TrimPrefix(ctx.Param("fileName"), "/")
 	if !validAssetPath(file, true) {
 		ctx.Status(http.StatusBadRequest)
+		return
+	}
+	if pack, compact := assetdata.FindGLPreviewPack(file); compact {
+		serveGLPreviewPack(ctx, pack)
 		return
 	}
 

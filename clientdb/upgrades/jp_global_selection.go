@@ -183,6 +183,9 @@ func applyGlobalCatalogSelection(path string, selection globalCatalogDelta) (int
 			return 0, fmt.Errorf("%s: %w", table, err)
 		}
 	}
+	if err = compactGlobalSongPreview(tx); err != nil {
+		return 0, err
+	}
 	var inconsistent bool
 	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM m_asset_package AS p
 		LEFT JOIN (SELECT package_key, COUNT(*) AS count FROM m_asset_package_mapping GROUP BY package_key) AS m USING (package_key)

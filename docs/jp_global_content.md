@@ -54,6 +54,13 @@ events still need their existing server-side availability and acquisition rules;
 copying their client metadata does not reactivate them. Resource packs continue
 to use the configured CDN/cache and are not all downloaded by this upgrade.
 
+The stock GL download catalogs serve the chorus preview for *Hajimari wa Kimi
+no Sora* in two compact packs. The server verifies and serves the original
+audio bytes from an existing local metapack or a source CDN range request.
+This saves about 19.4 MB in the stock GL client download and the CDN download
+list. The Archive repair option still uses the verified original metapacks so
+it can prepare both regions for offline use.
+
 ## MV Studio overrides stay in JP
 
 A JP MV timeline that MV Studio or an installed MV timeline pack replaced stays in

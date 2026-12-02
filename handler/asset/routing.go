@@ -179,6 +179,9 @@ func packDownloadURL(pack, self string, request *http.Request) (string, error) {
 	if !validAssetPath(pack, false) {
 		return "", fmt.Errorf("invalid asset pack name")
 	}
+	if _, compact := assetdata.FindGLPreviewPack(pack); compact {
+		return self + "/" + escapedAssetPath(pack), nil
+	}
 	data := assetdata.GetDownloadData(pack)
 	if !validAssetPath(data.File, false) {
 		return "", fmt.Errorf("invalid asset metapack name")
