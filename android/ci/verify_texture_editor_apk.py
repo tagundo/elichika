@@ -55,7 +55,7 @@ MODULES = (
     "webtools/core/mv_studio_stage_materials", "webtools/core/mv_studio_stage_coloring",
     "webtools/core/mv_studio_stage_display", "webtools/core/mv_studio_stage_motion", "webtools/core/mv_studio_stage_nodes",
     "webtools/core/mv_studio_stage_overlay", "webtools/core/mv_studio_shaft", "webtools/core/mv_studio_stage_title",
-    "webtools/core/texture_image_io", "webtools/core/texture_project_io",
+    "webtools/core/texture_image_io", "webtools/core/texture_project_io", "webtools/core/texture_resize",
     "webtools/core/model_edits", "webtools/core/model_viewer",
     "webtools/core/viewer_mesh_tools", "webtools/core/viewer_uv_move", "webtools/core/waifu2x_cpu", "webtools/core/viewer_transplants",
     "webtools/core/viewer_mod_flow", "webtools/core/viewer_mod_pair_edits",

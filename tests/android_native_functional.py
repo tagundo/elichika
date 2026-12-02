@@ -496,7 +496,7 @@ def python_checks(astcenc="/probe/libastcenc.so", temporary="/tmp"):
     from PIL import Image, ImageFont, ImageDraw
     import adminui.server
     import webtools.server
-    from webtools.core import waifu2x_cpu
+    from webtools.core import texture_resize, waifu2x_cpu
     from importlib.resources import files
 
     # Read through the packaged importer: this must work inside Chaquopy's
@@ -510,6 +510,9 @@ def python_checks(astcenc="/probe/libastcenc.so", temporary="/tmp"):
     with Image.new("RGB", (9, 7), (60, 100, 140)) as input_image, waifu2x_cpu.upscale(input_image) as enlarged:
         assert enlarged.size == (18, 14)
         assert all(abs(actual - expected) <= 4 for actual, expected in zip(enlarged.getpixel((8, 6)), (60, 100, 140)))
+    color = bytes((60, 100, 140, 173))
+    enlarged = texture_resize.upscale_rgba(color * 63, (9, 7), (16, 16))
+    assert bytes(enlarged) == color * 256
     clone_report = clone_bundle_checks(preview)
     clone_crypto_report = clone_crypto_checks()
     payload_progress_report = payload_progress_checks()
@@ -589,7 +592,7 @@ def python_checks(astcenc="/probe/libastcenc.so", temporary="/tmp"):
             "installer_source_less_paths": installer_source_less_report,
             "texture65_decode": texture65_report,
             "adminui_and_webtools_imports": True, "astc_encode_decode": True,
-            "bundled_suit_preview": True, "bundled_waifu2x": True,
+            "bundled_suit_preview": True, "bundled_waifu2x": True, "bundled_waifu2x_resize": True,
             "clone_bundle_isolation": True, "clone_bundle_report": clone_report,
             "clone_crypto_fast_path": clone_crypto_report,
             "payload_upgrade_progress": payload_progress_report,
