@@ -18,6 +18,7 @@ internal class AssetNavigationBridge(
     private val attached = HashSet<WebView>()
     private val legacyTokens = HashMap<WebView, String>()
     private var disposed = false
+    private var useLayoutViewportHeight = false
 
     fun attach(view: WebView) {
         if (disposed || !attached.add(view)) return
@@ -34,6 +35,7 @@ internal class AssetNavigationBridge(
 
     fun onPageFinished(view: WebView) {
         if (!trustedView(view)) return
+        applyViewportHeight(view)
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             // Older providers get the same fixed section messages through a
             // capability URL scoped to this loaded document.
@@ -52,6 +54,21 @@ internal class AssetNavigationBridge(
                 })();
             """.trimIndent(), null)
         }
+    }
+
+    fun setUseLayoutViewportHeight(enabled: Boolean) {
+        if (useLayoutViewportHeight == enabled) return
+        useLayoutViewportHeight = enabled
+        attached.forEach(::applyViewportHeight)
+    }
+
+    private fun applyViewportHeight(view: WebView) {
+        if (!trustedView(view)) return
+        view.evaluateJavascript(
+            "if(window.ModelViewer&&window.ModelViewer.setAndroidViewport)" +
+                "window.ModelViewer.setAndroidViewport($useLayoutViewportHeight);",
+            null,
+        )
     }
 
     fun showSection(view: WebView, section: String) {

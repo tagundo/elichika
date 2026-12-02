@@ -31,6 +31,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnPreDraw
 import androidx.core.widget.NestedScrollView
 import androidx.webkit.WebSettingsCompat
@@ -153,6 +154,11 @@ class MainActivity : AppCompatActivity() {
             tabs[currentTab].section == "viewer" && webViews[webToolsUrl] === view && view.visibility == View.VISIBLE
         }
         assetNavigation = AssetNavigationBridge(this, ::onAssetSection)
+        ViewCompat.setOnApplyWindowInsetsListener(appViewport) { _, insets ->
+            updateAssetViewportHeight(insets)
+            insets
+        }
+        updateAssetViewportHeight(ViewCompat.getRootWindowInsets(appViewport))
 
         consolePanel = layoutInflater.inflate(R.layout.panel_console, content, false)
         logText = consolePanel.findViewById(R.id.log_text)
@@ -533,13 +539,24 @@ class MainActivity : AppCompatActivity() {
         appDialog()
             .setTitle(R.string.settings_ui_size)
             .setSingleChoiceItems(labels, appViewport.uiSize.ordinal) { dialog, which ->
-                val size = sizes[which]
-                size.save(this)
                 dialog.dismiss()
-                appViewport.uiSize = size
+                applyUiSize(sizes[which])
             }
             .setNegativeButton(R.string.close, null)
             .show()
+    }
+
+    internal fun applyUiSize(size: AppUiSize) {
+        size.save(this)
+        appViewport.uiSize = size
+        updateAssetViewportHeight(ViewCompat.getRootWindowInsets(appViewport))
+    }
+
+    private fun updateAssetViewportHeight(insets: WindowInsetsCompat?) {
+        // Chromium uses the WebView's untransformed height when it computes
+        // bottom overlap. The scaled app fits the window until the IME opens.
+        val keyboardVisible = insets?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        assetNavigation.setUseLayoutViewportHeight(appViewport.uiSize.scale < 1f && !keyboardVisible)
     }
 
     private fun appDialog() = AlertDialog.Builder(appViewport.uiSize.dialogContext(this))
