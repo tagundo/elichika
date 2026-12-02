@@ -341,11 +341,12 @@ class PackagedTexturePaintTests(unittest.TestCase):
     def test_actual_packaged_layer_pixels_and_project_undo_contracts(self):
         script, actual, output = self.run_driver('texture_paint_layers_test.js')
         probe = json.loads(output)
+        expected_cases = 23
         self.assertEqual(probe['status'], 'PASS')
-        self.assertEqual(probe['cases'], 22)
-        self.assertEqual(len(probe['names']), 22)
-        self.assertEqual(len(set(probe['names'])), 22)
-        texture_paint_node_probes['layers'] = dict(status='PASS', cases=22, names=probe['names'],
+        self.assertEqual(probe['cases'], expected_cases)
+        self.assertEqual(len(probe['names']), expected_cases)
+        self.assertEqual(len(set(probe['names'])), expected_cases)
+        texture_paint_node_probes['layers'] = dict(status='PASS', cases=expected_cases, names=probe['names'],
             driver_sha256=hashlib.sha256(script.read_bytes()).hexdigest(),
             engine_source_sha256=hashlib.sha256(actual.read_bytes()).hexdigest())
 
