@@ -50,6 +50,7 @@ import kotlin.math.ceil
 class MainActivity : AppCompatActivity() {
     private var archiveProgressWasActive = false
 
+    private lateinit var appViewport: AppUiViewport
     private lateinit var content: FrameLayout
     private lateinit var statusText: TextView
     private lateinit var preparationProgress: ProgressBar
@@ -133,7 +134,9 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         toolFileChooser.restoreAwaitingResult(savedInstanceState?.getBoolean("tool_file_picker_pending") == true)
         Lang.applyToApp(this)
-        setContentView(R.layout.activity_main)
+        appViewport = AppUiViewport(this, AppUiSize.load(this))
+        layoutInflater.inflate(R.layout.activity_main, appViewport, true)
+        setContentView(appViewport)
 
         // Mirror the console to a user-visible log file so it can be attached when
         // reporting a bug (needs storage access; fails silently until granted).
@@ -255,7 +258,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showGuide() {
-        AlertDialog.Builder(this)
+        appDialog()
             .setTitle(R.string.guide_title)
             .setMessage(R.string.guide_body)
             .setPositiveButton(R.string.close, null)
@@ -506,29 +509,49 @@ class MainActivity : AppCompatActivity() {
     private fun showSettings() {
         val items = arrayOf(
             getString(R.string.settings_ui_language),
+            getString(R.string.settings_ui_size),
             getString(R.string.settings_gamedata_language),
             getString(R.string.settings_auto_stop)
         )
-        AlertDialog.Builder(this)
+        appDialog()
             .setTitle(R.string.settings_title)
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> showUiLanguageSetting()
-                    1 -> showGamedataLanguageSetting()
-                    2 -> showAutoStopSetting()
+                    1 -> showUiSizeSetting()
+                    2 -> showGamedataLanguageSetting()
+                    3 -> showAutoStopSetting()
                 }
             }
             .setNegativeButton(R.string.close, null)
             .show()
     }
 
+    private fun showUiSizeSetting() {
+        val sizes = AppUiSize.entries
+        val labels = sizes.map { getString(it.label) }.toTypedArray()
+        appDialog()
+            .setTitle(R.string.settings_ui_size)
+            .setSingleChoiceItems(labels, appViewport.uiSize.ordinal) { dialog, which ->
+                val size = sizes[which]
+                size.save(this)
+                dialog.dismiss()
+                appViewport.uiSize = size
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private fun appDialog() = AlertDialog.Builder(appViewport.uiSize.dialogContext(this))
+
     private fun showAutoStopSetting() {
-        val input = android.widget.EditText(this).apply {
+        val builder = appDialog()
+        val input = android.widget.EditText(builder.context).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             setText(ServerSettings.autoStopMinutes(this@MainActivity).toString())
             selectAll()
         }
-        val dialog = AlertDialog.Builder(this)
+        val dialog = builder
             .setTitle(R.string.settings_auto_stop)
             .setMessage(R.string.auto_stop_hint)
             .setView(input)
@@ -553,7 +576,7 @@ class MainActivity : AppCompatActivity() {
         val codes = listOf("auto") + Lang.SUPPORTED
         val labels = arrayOf(getString(R.string.lang_auto), "English", "한국어", "日本語")
         val current = codes.indexOf(Lang.pref(this)).coerceAtLeast(0)
-        AlertDialog.Builder(this)
+        appDialog()
             .setTitle("${getString(R.string.settings_title)} · ${getString(R.string.settings_ui_language)}")
             .setSingleChoiceItems(labels, current) { dialog, which ->
                 Lang.setPref(this, codes[which])
@@ -580,7 +603,7 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.gamedata_zh)
         )
         val current = gamedataLocaleValues.indexOf(readLocales()).coerceAtLeast(0)
-        AlertDialog.Builder(this)
+        appDialog()
             .setTitle("${getString(R.string.settings_title)} · ${getString(R.string.settings_gamedata_language)}")
             .setSingleChoiceItems(labels, current) { dialog, which ->
                 writeLocales(gamedataLocaleValues[which])
@@ -611,7 +634,7 @@ class MainActivity : AppCompatActivity() {
             @Suppress("DEPRECATION")
             packageManager.getPackageInfo(packageName, 0).versionName
         }.getOrNull()
-        AlertDialog.Builder(this)
+        appDialog()
             .setTitle("${getString(R.string.about_title)} · elichika ${version ?: ""}")
             .setMessage(getString(R.string.about_body))
             .setPositiveButton(R.string.close, null)
@@ -1036,7 +1059,7 @@ class MainActivity : AppCompatActivity() {
         val stops = a.optBoolean("stop_server", true)
         if (!(stops && Bus.serverRunning)) { runBinary(a); return }
         val msg = getString(R.string.confirm_stops_server)
-        AlertDialog.Builder(this)
+        appDialog()
             .setTitle(R.string.confirm_title)
             .setMessage(msg)
             .setPositiveButton(R.string.confirm_continue) { _, _ -> runBinary(a) }
@@ -1050,11 +1073,11 @@ class MainActivity : AppCompatActivity() {
      * undone, so it takes a two-step confirmation before anything runs.
      */
     private fun confirmResetServer() {
-        AlertDialog.Builder(this)
+        appDialog()
             .setTitle(R.string.reset_server_title)
             .setMessage(R.string.reset_server_msg)
             .setPositiveButton(R.string.confirm_continue) { _, _ ->
-                AlertDialog.Builder(this)
+                appDialog()
                     .setTitle(R.string.reset_server_title)
                     .setMessage(R.string.reset_server_msg2)
                     .setPositiveButton(R.string.reset_server_go) { _, _ ->
@@ -1075,27 +1098,29 @@ class MainActivity : AppCompatActivity() {
 
     /** Select an Archive or CDN scope in the game's download dialog. */
     private fun confirmGameDownload(a: JSONObject, missingOnly: Boolean) {
+        val builder = appDialog()
+        val dialogContext = builder.context
         val regionValues = arrayOf("gl", "jp", "both")
         val regionLabels = arrayOf(getString(R.string.region_gl), getString(R.string.region_jp), getString(R.string.region_both))
         val platformValues = arrayOf("android", "ios", "both")
         val platformLabels = arrayOf("Android", "iOS / PlayCover", getString(R.string.download_platform_both))
         val glLanguageValues = arrayOf("all", "en", "ko", "zh")
         val glLanguageLabels = arrayOf(getString(R.string.download_language_all), "English (EN)", "한국어 (KO)", "繁體中文 (ZH)")
-        val padding = (20 * resources.displayMetrics.density).toInt()
-        val form = LinearLayout(this).apply {
+        val padding = (20 * dialogContext.resources.displayMetrics.density).toInt()
+        val form = LinearLayout(dialogContext).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(padding, 0, padding, 0)
         }
-        fun paragraph(text: String, parent: LinearLayout = form) = TextView(this).apply {
+        fun paragraph(text: String, parent: LinearLayout = form) = TextView(dialogContext).apply {
             this.text = text
             setPadding(0, padding / 2, 0, padding / 4)
         }.also { parent.addView(it) }
         fun selector(labelId: Int, labels: Array<String>, parent: LinearLayout = form): Spinner {
             val label = paragraph(getString(labelId), parent)
-            return Spinner(this).apply {
+            return Spinner(dialogContext).apply {
                 id = View.generateViewId()
                 label.labelFor = id
-                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item, labels).apply {
+                adapter = ArrayAdapter(dialogContext, android.R.layout.simple_spinner_item, labels).apply {
                     setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
                 }
                 parent.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -1103,7 +1128,7 @@ class MainActivity : AppCompatActivity() {
         }
         val source = if (missingOnly) selector(R.string.download_source, arrayOf("CDN", "archive.org")) else null
         fun useArchiveSource() = source == null || source.selectedItemPosition == 1
-        fun choices() = LinearLayout(this).apply {
+        fun choices() = LinearLayout(dialogContext).apply {
             orientation = LinearLayout.VERTICAL
             form.addView(this)
         }
@@ -1144,7 +1169,7 @@ class MainActivity : AppCompatActivity() {
                     "both" -> { languageValues = arrayOf("all"); arrayOf(getString(R.string.download_language_all)) }
                     else -> { languageValues = glLanguageValues; glLanguageLabels }
                 }
-                language.adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_item, labels).apply {
+                language.adapter = ArrayAdapter(dialogContext, android.R.layout.simple_spinner_item, labels).apply {
                     setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
                 }
                 language.isEnabled = regionValues[position] == "gl"
@@ -1157,8 +1182,8 @@ class MainActivity : AppCompatActivity() {
         updateSummary()
         val stopServer = a.optBoolean("stop_server", true)
         if (stopServer && Bus.serverRunning) paragraph(getString(R.string.confirm_stops_server))
-        val scroll = NestedScrollView(this).apply { addView(form) }
-        AlertDialog.Builder(this)
+        val scroll = NestedScrollView(dialogContext).apply { addView(form) }
+        builder
             .setTitle(if (missingOnly) R.string.act_download_packs else R.string.act_download_archive)
             .setView(scroll)
             .setPositiveButton(R.string.confirm_continue) { _, _ ->
@@ -1228,7 +1253,7 @@ class MainActivity : AppCompatActivity() {
     private fun ensureStorageAccess() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             if (Environment.isExternalStorageManager()) return
-            AlertDialog.Builder(this)
+            appDialog()
                 .setTitle(R.string.perm_title)
                 .setMessage(R.string.perm_msg)
                 .setPositiveButton(R.string.perm_open) { _, _ ->

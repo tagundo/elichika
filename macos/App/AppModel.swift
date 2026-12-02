@@ -61,6 +61,7 @@ final class AppModel: ObservableObject {
     @Published var quitting = false
     @Published private(set) var stoppingRuntime = false
     @Published var language: String
+    @Published private(set) var uiSize = AppUiSize.load()
     @Published var libraryDirectory: String
     @Published var serverAddressDraft = "127.0.0.1:8080"
     @Published var cdnServerDraft = ""
@@ -717,6 +718,12 @@ final class AppModel: ObservableObject {
         language = value
         UserDefaults.standard.set(value, forKey: "language")
         browsers.values.forEach { $0.setLanguage(value) }
+    }
+
+    func setUiSize(_ value: AppUiSize) {
+        guard value != uiSize else { return }
+        value.save()
+        uiSize = value
     }
 
     private func restartTools() async {

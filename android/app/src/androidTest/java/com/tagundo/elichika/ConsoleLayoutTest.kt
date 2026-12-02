@@ -8,9 +8,11 @@ import android.graphics.Rect
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
+import android.view.inspector.WindowInspector
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ListView
 import android.widget.TextView
 import androidx.core.widget.NestedScrollView
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -38,6 +40,53 @@ class ConsoleLayoutTest {
         assertEquals(expected, scopes.map { it.command(missingOnly = false) })
         assertEquals(expected.map { it + "--missing" }, scopes.map { it.command(missingOnly = true) })
         assertEquals(expected.size, scopes.map { it.label }.toSet().size)
+    }
+
+    @Test
+    fun consoleUiSizeChangesTheLiveViewportAndSavesTheChoice() {
+        if (Build.VERSION.SDK_INT < 29) return
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val preferences = context.getSharedPreferences("elichika", Context.MODE_PRIVATE)
+        val saved = preferences.getString("ui_size", null)
+        preferences.edit().remove("ui_size").commit()
+        try {
+            withActivity { activity ->
+                val content = activity.findViewById<FrameLayout>(R.id.content)
+                val root = content.parent as View
+                val viewport = root.parent as AppUiViewport
+                val settings = requireNotNull(activity.findViewById<ViewGroup>(R.id.actions_row)
+                    .findViewWithTag<Button>("settings"))
+                assertEquals(AppUiSize.SLIGHTLY_LARGE, viewport.uiSize)
+
+                fun selectOption(label: String) {
+                    instrumentation.waitForIdleSync()
+                    instrumentation.runOnMainSync {
+                        val list = WindowInspector.getGlobalWindowViews().asSequence()
+                            .flatMap(::descendants).filterIsInstance<ListView>()
+                            .first { it.isShown && (0 until it.count).any { i -> it.getItemAtPosition(i) == label } }
+                        val position = (0 until list.count).first { list.getItemAtPosition(it) == label }
+                        assertTrue(list.performItemClick(list.getChildAt(position - list.firstVisiblePosition), position, list.adapter.getItemId(position)))
+                    }
+                }
+
+                for (size in listOf(AppUiSize.SMALL, AppUiSize.LARGE)) {
+                    instrumentation.runOnMainSync { settings.performClick() }
+                    selectOption(activity.getString(R.string.settings_ui_size))
+                    selectOption(activity.getString(size.label))
+                    instrumentation.waitForIdleSync()
+                    instrumentation.runOnMainSync {
+                        assertEquals(size, viewport.uiSize)
+                        assertEquals(size.scale, root.scaleX, .001f)
+                        assertEquals(viewport.width.toFloat(), root.width * root.scaleX, 1f)
+                        assertSame(content, activity.findViewById<FrameLayout>(R.id.content))
+                    }
+                    assertEquals(size, AppUiSize.load(context))
+                }
+            }
+        } finally {
+            preferences.edit().putString("ui_size", saved).commit()
+        }
     }
 
     @Test

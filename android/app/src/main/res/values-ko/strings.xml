@@ -24,6 +24,12 @@
     <string name="about_title">정보</string>
     <string name="language">언어</string>
     <string name="settings_ui_language">인터페이스 언어</string>
+    <string name="settings_ui_size">UI 크기</string>
+    <string name="ui_size_small">작음</string>
+    <string name="ui_size_slightly_small">약간 작음</string>
+    <string name="ui_size_normal">보통</string>
+    <string name="ui_size_slightly_large">약간 큼</string>
+    <string name="ui_size_large">큼</string>
     <string name="settings_gamedata_language">게임 데이터 언어 (서버 시작 속도)</string>
     <string name="gamedata_all">모든 언어 (ja, en, zh, ko)</string>
     <string name="gamedata_ja">일본어만 (ja)</string>

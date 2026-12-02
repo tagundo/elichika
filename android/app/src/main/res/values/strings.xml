@@ -26,6 +26,12 @@
     <string name="about_title">About</string>
     <string name="language">Language</string>
     <string name="settings_ui_language">UI language</string>
+    <string name="settings_ui_size">UI size</string>
+    <string name="ui_size_small">Small</string>
+    <string name="ui_size_slightly_small">Slightly small</string>
+    <string name="ui_size_normal">Normal</string>
+    <string name="ui_size_slightly_large">Slightly large</string>
+    <string name="ui_size_large">Large</string>
     <string name="settings_gamedata_language">Game-data language (server start speed)</string>
     <string name="gamedata_all">All languages (ja, en, zh, ko)</string>
     <string name="gamedata_ja">Japanese only (ja)</string>

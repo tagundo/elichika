@@ -9,7 +9,7 @@ struct ElichikaMacApp: App {
 
     var body: some Scene {
         Window("Elichika", id: "main") {
-            RootView(model: model)
+            ScaledAppViewport(model: model, scale: model.uiSize.scale)
                 .frame(minWidth: 920, minHeight: 640)
                 .onAppear { model.launch(); delegate.attach(model) }
         }
@@ -473,7 +473,12 @@ private struct ConsoleActionsView: View {
         }
         .buttonStyle(.bordered).controlSize(.small)
         .lineLimit(2).multilineTextAlignment(.leading)
-        .sheet(item: $model.consolePresentation) { ConsoleSheet(model: model, presentation: $0) }
+        .sheet(item: $model.consolePresentation) { presentation in
+            ScaledConsoleSheetLayout(scale: model.uiSize.scale) {
+                ConsoleSheet(model: model, presentation: presentation)
+                    .scaleEffect(model.uiSize.scale, anchor: .topLeading)
+            }
+        }
     }
 
     private var cacheValue: String {
@@ -702,6 +707,9 @@ private struct SettingsView: View {
                 Picker(model.text("Language", "언어", "言語"), selection: Binding(get: { model.language }, set: model.setLanguage)) {
                     Text("English").tag("en"); Text("한국어").tag("ko"); Text("日本語").tag("ja")
                 }
+                Picker(model.text("UI size", "UI 크기", "UIサイズ"), selection: Binding(get: { model.uiSize }, set: model.setUiSize)) {
+                    ForEach(AppUiSize.allCases) { size in Text(size.title(model.language)).tag(size) }
+                }.accessibilityIdentifier("settings.uiSize")
             }
             Section(model.text("Asset library", "에셋 보관 폴더", "アセット保存先")) {
                 Text(model.libraryDirectory).font(.callout.monospaced()).textSelection(.enabled)
