@@ -496,6 +496,7 @@ def python_checks(astcenc="/probe/libastcenc.so", temporary="/tmp"):
     from PIL import Image, ImageFont, ImageDraw
     import adminui.server
     import webtools.server
+    from webtools.core import waifu2x_cpu
     from importlib.resources import files
 
     # Read through the packaged importer: this must work inside Chaquopy's
@@ -505,6 +506,10 @@ def python_checks(astcenc="/probe/libastcenc.so", temporary="/tmp"):
     assert hashlib.sha256(preview).hexdigest() == "96ada81d0b8f35573fa81e0a3830b018a1d46ff26fff778f3be0a0deed618ebe"
     preview_clips = [obj.read().m_Name for obj in UnityPy.load(preview).objects if obj.type.name == "AnimationClip"]
     assert preview_clips == ["ch0301_GEN_preview1_L"]
+    assert waifu2x_cpu.available(), "The APK is missing its local Waifu2x model"
+    with Image.new("RGB", (9, 7), (60, 100, 140)) as input_image, waifu2x_cpu.upscale(input_image) as enlarged:
+        assert enlarged.size == (18, 14)
+        assert all(abs(actual - expected) <= 4 for actual, expected in zip(enlarged.getpixel((8, 6)), (60, 100, 140)))
     clone_report = clone_bundle_checks(preview)
     clone_crypto_report = clone_crypto_checks()
     payload_progress_report = payload_progress_checks()
@@ -584,7 +589,7 @@ def python_checks(astcenc="/probe/libastcenc.so", temporary="/tmp"):
             "installer_source_less_paths": installer_source_less_report,
             "texture65_decode": texture65_report,
             "adminui_and_webtools_imports": True, "astc_encode_decode": True,
-            "bundled_suit_preview": True,
+            "bundled_suit_preview": True, "bundled_waifu2x": True,
             "clone_bundle_isolation": True, "clone_bundle_report": clone_report,
             "clone_crypto_fast_path": clone_crypto_report,
             "payload_upgrade_progress": payload_progress_report,

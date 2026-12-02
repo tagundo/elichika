@@ -48,7 +48,7 @@ packaged_modules = (game_motions, viewer_mesh_tools, viewer_physics, viewer_tran
 for module in packaged_modules:
     assert pathlib.Path(module.__file__).resolve().is_relative_to(source), module.__file__
 patterns = ['test_game_motions.py', 'test_viewer_physics.py', 'test_viewer_mesh_tools.py',
-            'test_viewer_texture_tools.py', 'test_viewer_scene_texture_edits.py',
+            'test_viewer_texture_tools.py', 'test_viewer_uv_move.py', 'test_viewer_scene_texture_edits.py',
             'test_texture_image_io.py',
             'test_texture_project_io.py',
             'test_viewer_transplants.py', 'test_viewer_transplant_paths.py', 'test_viewer_workbench_routes.py',

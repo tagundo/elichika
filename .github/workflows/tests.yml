@@ -134,6 +134,7 @@ jobs:
           python3 -c 'from pathlib import Path; assert Path("tests/fixtures/viewer_persistence.unity").read_bytes() == Path("../android/app/src/androidTest/assets/viewer_persistence.unity").read_bytes(), "Native persistence fixture must match the shared browser fixture"'
           python3 -m unittest discover -s tests -p test_model_edits.py -v
           python3 -m unittest discover -s tests -p test_viewer_texture_tools.py -v
+          python3 -m unittest discover -s tests -p test_viewer_uv_move.py -v
           python3 -m unittest discover -s tests -p test_texture_image_io.py -v
           python3 -m unittest discover -s tests -p test_texture_project_io.py -v
           python3 -m unittest discover -s tests -p test_model_outlines.py -v

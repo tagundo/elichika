@@ -41,7 +41,8 @@ STATIC_FILES = tuple("webtools/web/" + name for name in (
     "webtools/web/static/thumbnail-sdk/template.json", "webtools/web/static/thumbnail-sdk/gradient.png",
     "webtools/web/static/thumbnail-sdk/pattern.png", "webtools/web/static/thumbnail-sdk/profile.json",
     "webtools/web/static/thumbnail-sdk/inner-mask.png", "webtools/web/static/thumbnail-sdk/camera-provenance.json",
-    "webtools/web/static/thumbnail-sdk/template-reference.png", "webtools/web/static/thumbnail-sdk/cross.png")
+    "webtools/web/static/thumbnail-sdk/template-reference.png", "webtools/web/static/thumbnail-sdk/cross.png",
+    "webtools/core/resources/waifu2x/scale2.0x_model.bin")
 MODTOOLS_ROOT_MODULES = (
     "costume_part_transplant", "costume_transplant", "lower_body_swap",
     "graft_game_compat", "graft_texture_atlas", "graft_atlas_geometry",
@@ -56,7 +57,7 @@ MODULES = (
     "webtools/core/mv_studio_stage_overlay", "webtools/core/mv_studio_shaft", "webtools/core/mv_studio_stage_title",
     "webtools/core/texture_image_io", "webtools/core/texture_project_io",
     "webtools/core/model_edits", "webtools/core/model_viewer",
-    "webtools/core/viewer_mesh_tools", "webtools/core/viewer_transplants",
+    "webtools/core/viewer_mesh_tools", "webtools/core/viewer_uv_move", "webtools/core/waifu2x_cpu", "webtools/core/viewer_transplants",
     "webtools/core/viewer_mod_flow", "webtools/core/viewer_mod_pair_edits",
     "webtools/core/viewer_mod_package", "webtools/core/viewer_mod_sources",
     "costume_face_installer", "costume_scene_installer", "costume_scene_clones",
