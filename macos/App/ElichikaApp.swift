@@ -522,7 +522,8 @@ private struct ConsoleJobView: View {
                     Text("\(Int(fraction * 100))%").font(.caption).monospacedDigit()
                 }
             }
-            if let detail = job.error ?? job.progress?.current, !detail.isEmpty {
+            let detail = job.error.map { NativeText.serviceMessage($0, language: model.language) } ?? job.progress?.current
+            if let detail, !detail.isEmpty {
                 Text(detail).font(.caption).foregroundStyle(job.error == nil ? Color.secondary : Color.red)
                     .lineLimit(2).textSelection(.enabled)
             }

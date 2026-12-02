@@ -225,8 +225,8 @@ class PackagingTests(unittest.TestCase):
             self.assertTrue((ROOT / module).is_file(), f'Missing canonical parent runtime source: {module}')
             self.assertIn(f'cmp {module} "$PY/{module}"', workflow)
 
-    def test_new_logs_exist_in_default_and_korean_resources(self):
-        for folder in ('values', 'values-ko'):
+    def test_update_logs_exist_in_all_supported_ui_languages(self):
+        for folder in ('values', 'values-ko', 'values-ja'):
             tree = ET.parse(ROOT / f'android/app/src/main/res/{folder}/strings.xml')
             names = {node.get('name') for node in tree.getroot()}
             self.assertTrue({'log_setup_preserving_mods', 'log_setup_upgrade_recovered'} <= names)

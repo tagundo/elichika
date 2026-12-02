@@ -456,18 +456,42 @@ struct NativeRequest: Decodable {
 }
 
 enum NativeError: LocalizedError {
-    case invalidReadiness, invalidMessage, runtimeUnavailable, invalidResponse, deniedPath, runtimeExited, timeout(String)
+    case invalidReadiness, invalidMessage, runtimeUnavailable, invalidResponse, deniedPath, runtimeExited
+    case windowUnavailable, fullscreenChanging, timeout(String)
     case service(String)
-    var errorDescription: String? {
+    var errorDescription: String? { message(language: "en") }
+
+    func message(language: String) -> String {
+        func text(_ en: String, _ ko: String, _ ja: String) -> String {
+            NativeText.value(en, ko, ja, language: language)
+        }
         switch self {
-        case .invalidReadiness: return "The bundled runtime returned an invalid local endpoint."
-        case .invalidMessage: return "The requested native action is invalid."
-        case .runtimeUnavailable: return "The local tools are not ready."
-        case .invalidResponse: return "The local runtime returned an invalid response."
-        case .deniedPath: return "Choose this file or folder before opening it from the app."
-        case .runtimeExited: return "The bundled runtime stopped unexpectedly. See the console for details."
-        case .timeout(let stage): return "Timed out while waiting for \(stage)."
-        case .service(let value): return value
+        case .invalidReadiness:
+            return text("The bundled runtime returned an invalid local endpoint.", "내장 도구가 올바르지 않은 로컬 주소를 반환했습니다.", "内蔵ツールが無効なローカルアドレスを返しました。")
+        case .invalidMessage:
+            return text("The requested native action is invalid.", "앱에 보낸 요청이 올바르지 않습니다.", "アプリへのリクエストが正しくありません。")
+        case .runtimeUnavailable:
+            return text("The local tools are not ready.", "로컬 도구가 아직 준비되지 않았습니다.", "ローカルツールの準備ができていません。")
+        case .invalidResponse:
+            return text("The local runtime returned an invalid response.", "로컬 도구가 올바르지 않은 응답을 반환했습니다.", "ローカルツールが無効な応答を返しました。")
+        case .deniedPath:
+            return text("Choose this file or folder before opening it from the app.", "앱에서 열려면 먼저 해당 파일이나 폴더를 선택하세요.", "アプリで開くには、先にファイルまたはフォルダを選んでください。")
+        case .runtimeExited:
+            return text("The bundled runtime stopped unexpectedly. See the console for details.", "내장 도구가 예기치 않게 중단됐습니다. 자세한 내용은 콘솔에서 확인하세요.", "内蔵ツールが予期せず停止しました。詳しくはコンソールを確認してください。")
+        case .windowUnavailable:
+            return text("The app window is not available.", "앱 창을 사용할 수 없습니다.", "アプリのウィンドウを使用できません。")
+        case .fullscreenChanging:
+            return text("The window is changing fullscreen mode.", "전체 화면 모드를 전환하고 있습니다.", "フルスクリーンモードを切り替えています。")
+        case .timeout(let stage):
+            switch stage {
+            case "the bundled tools":
+                return text("Timed out while waiting for the bundled tools.", "내장 도구가 정해진 시간 안에 준비되지 않았습니다.", "内蔵ツールが時間内に起動しませんでした。")
+            case "fullscreen":
+                return text("Timed out while waiting for fullscreen.", "전체 화면 전환 시간이 초과됐습니다.", "フルスクリーンへの切り替えがタイムアウトしました。")
+            default:
+                return text("Timed out while waiting for \(stage).", "작업 대기 시간이 초과됐습니다: \(stage)", "処理の待機がタイムアウトしました: \(stage)")
+            }
+        case .service(let value): return NativeText.serviceMessage(value, language: language)
         }
     }
 }
@@ -586,5 +610,34 @@ struct AssetNavigationState {
 enum NativeText {
     static func value(_ english: String, _ korean: String, _ japanese: String, language: String) -> String {
         language == "ko" ? korean : language == "ja" ? japanese : english
+    }
+
+    static func serviceMessage(_ source: String, language: String) -> String {
+        switch source {
+        case "SERVER_ADDRESS_INVALID":
+            return value(source, "서버 주소를 올바르게 입력하세요.", "サーバーアドレスを正しく入力してください。", language: language)
+        case "CDN_URL_INVALID":
+            return value(source, "원본 CDN 주소를 올바르게 입력하세요.", "配信元CDNのアドレスを正しく入力してください。", language: language)
+        case "CONFIG_INVALID", "CONFIG_SYMLINK":
+            return value(source, "설정 파일을 사용할 수 없습니다. config.json을 확인하세요.", "設定ファイルを使用できません。config.jsonを確認してください。", language: language)
+        case "Server files are not ready.":
+            return value(source, "서버 파일이 아직 준비되지 않았습니다.", "サーバーファイルの準備ができていません。", language: language)
+        case "Server files are being prepared.":
+            return value(source, "서버 파일을 준비 중입니다.", "サーバーファイルを準備しています。", language: language)
+        case "Bundled server executable is unavailable.":
+            return value(source, "내장 서버 실행 파일을 사용할 수 없습니다.", "内蔵サーバーの実行ファイルを使用できません。", language: language)
+        case "A Console operation is running. Retry after it finishes.":
+            return value(source, "콘솔에서 작업이 진행 중입니다. 작업이 끝난 뒤 다시 시도하세요.", "コンソールで処理を実行中です。終了後にもう一度お試しください。", language: language)
+        case "Configuration could not be read. Retry after the current operation.":
+            return value(source, "설정을 읽을 수 없습니다. 현재 작업이 끝난 뒤 다시 시도하세요.", "設定を読み込めませんでした。現在の処理が終わってからもう一度お試しください。", language: language)
+        case "Another Elichika window is using this data folder.":
+            return value(source, "다른 Elichika 창이 이 데이터 폴더를 사용 중입니다.", "別のElichikaウィンドウがこのデータフォルダを使用しています。", language: language)
+        case "The CDN cache setting could not be read. Check config.json.":
+            return value(source, "CDN 캐시 설정을 읽을 수 없습니다. config.json을 확인하세요.", "CDNキャッシュの設定を読み込めませんでした。config.jsonを確認してください。", language: language)
+        case "CDN cache change was not saved to config.json. Check the console.":
+            return value(source, "CDN 캐시 변경 사항을 config.json에 저장하지 못했습니다. 콘솔을 확인하세요.", "CDNキャッシュの変更をconfig.jsonに保存できませんでした。コンソールを確認してください。", language: language)
+        default:
+            return source
+        }
     }
 }

@@ -149,6 +149,10 @@ final class AppModel: ObservableObject {
         NativeText.value(en, ko, ja, language: language)
     }
 
+    func errorMessage(_ error: Error) -> String {
+        (error as? NativeError)?.message(language: language) ?? error.localizedDescription
+    }
+
     var toolsReady: Bool { connection != nil && process?.isRunning == true && snapshot.prepared && snapshot.phase != "error" && !stoppingRuntime }
     var canChangeStorage: Bool { !snapshot.busy && !snapshot.serverRunning && !quitting && !launching && !stoppingRuntime && !submittingConsoleAction && !resetSubmissionUncertain && consoleState?.job?.running != true }
     var canControlServer: Bool { toolsReady && !snapshot.busy && !submittingConsoleAction && !resetSubmissionUncertain && !quitting && consoleState?.job?.running != true }
@@ -203,7 +207,10 @@ final class AppModel: ObservableObject {
                 let launcher = resourceDirectory.appendingPathComponent("python-app/elichika_macos.py")
                 guard FileManager.default.isExecutableFile(atPath: python.path),
                       FileManager.default.fileExists(atPath: launcher.path) else {
-                    throw NativeError.service("The app is missing its bundled Python runtime. Download the complete Elichika.app package.")
+                    throw NativeError.service(text(
+                        "The app is missing its bundled Python runtime. Download the complete Elichika.app package.",
+                        "앱에 내장 Python이 빠져 있습니다. Elichika.app 전체 패키지를 받아 주세요.",
+                        "アプリに内蔵Pythonがありません。完全なElichika.appパッケージをダウンロードしてください。"))
                 }
                 let child = Process()
                 child.executableURL = python
@@ -236,12 +243,12 @@ final class AppModel: ObservableObject {
                 Task { [weak self] in
                     try? await Task.sleep(nanoseconds: 120_000_000_000)
                     guard let self, self.connection == nil, !self.quitting, self.process?.isRunning == true else { return }
-                    self.message = NativeError.timeout("the bundled tools").localizedDescription
+                    self.message = self.errorMessage(NativeError.timeout("the bundled tools"))
                 }
             } catch {
                 launching = false
-                message = error.localizedDescription
-                appendLog(error.localizedDescription)
+                message = errorMessage(error)
+                appendLog(errorMessage(error))
             }
         }
     }
@@ -283,8 +290,8 @@ final class AppModel: ObservableObject {
                     Task { await NativeSmokeTest(model: self).run() }
                 }
             } catch {
-                message = error.localizedDescription
-                appendLog(error.localizedDescription)
+                message = errorMessage(error)
+                appendLog(errorMessage(error))
                 terminateOwnedRuntime()
             }
             return
@@ -313,7 +320,7 @@ final class AppModel: ObservableObject {
         resetSubmissionUncertain = false
         launching = false
         if !quitting && !stoppingRuntime {
-            message = NativeError.runtimeExited.localizedDescription
+            message = errorMessage(NativeError.runtimeExited)
             appendLog("Runtime exited (\(status)).")
             Task { await stopRuntime() }
         }
@@ -336,7 +343,10 @@ final class AppModel: ObservableObject {
         guard let response = response as? HTTPURLResponse else { throw NativeError.invalidResponse }
         guard (200...299).contains(response.statusCode) else {
             let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            throw NativeError.service(value?["error"] as? String ?? "The local operation failed (\(response.statusCode)).")
+            throw NativeError.service(value?["error"] as? String ?? text(
+                "The local operation failed (\(response.statusCode)).",
+                "로컬 작업이 실패했습니다 (\(response.statusCode)).",
+                "ローカル処理に失敗しました（\(response.statusCode)）。"))
         }
         guard data.count <= 2_097_152 else { throw NativeError.invalidResponse }
         return data
@@ -372,10 +382,12 @@ final class AppModel: ObservableObject {
             appendLogs(logs.entries.filter { $0.id > logCursor }.map(\.line))
             logCursor = logs.next
             let currentError = snapshot.error ?? snapshot.server?.error
-            if let error = currentError, !error.isEmpty, error != reportedRuntimeError { message = error }
+            if let error = currentError, !error.isEmpty, error != reportedRuntimeError {
+                message = NativeText.serviceMessage(error, language: language)
+            }
             reportedRuntimeError = currentError
         } catch {
-            if process?.isRunning != true { message = error.localizedDescription }
+            if process?.isRunning != true { message = errorMessage(error) }
         }
     }
 
@@ -385,7 +397,7 @@ final class AppModel: ObservableObject {
             do {
                 _ = try await request(snapshot.serverRunning ? "/v1/server/stop" : "/v1/server/start", method: "POST")
                 await refresh()
-            } catch { message = error.localizedDescription }
+            } catch { message = errorMessage(error) }
         }
     }
 
@@ -455,7 +467,7 @@ final class AppModel: ObservableObject {
             dismissConsolePresentation()
             return true
         } catch {
-            consoleActionError = error.localizedDescription + (resetSubmissionUncertain
+            consoleActionError = errorMessage(error) + (resetSubmissionUncertain
                 ? "\n" + text("Checking whether the reset started before allowing another action…", "다른 작업을 허용하기 전에 초기화 시작 여부를 확인합니다…", "次の操作を許可する前に、初期化が開始されたか確認しています…") : "")
             return false
         }
@@ -471,7 +483,7 @@ final class AppModel: ObservableObject {
                 consoleState = try JSONDecoder().decode(ConsoleState.self,
                     from: await request("/v1/console/cancel", method: "POST"))
                 await refresh()
-            } catch { message = error.localizedDescription }
+            } catch { message = errorMessage(error) }
         }
     }
 
@@ -603,7 +615,7 @@ final class AppModel: ObservableObject {
                     }
                 } catch {
                     if wantedNow && revision == self.managementDemandRevision && self.managementPageVisible {
-                        self.message = error.localizedDescription
+                        self.message = self.errorMessage(error)
                     }
                 }
                 let latest = self.managementSessionWanted
@@ -621,7 +633,7 @@ final class AppModel: ObservableObject {
         do {
             let value = try JSONDecoder().decode(ServerNetworkConfig.self, from: await request("/v1/server/config"))
             networkApplied = value; serverAddressDraft = value.serverAddress; cdnServerDraft = value.cdnServer
-        } catch { appendLog(error.localizedDescription) }
+        } catch { appendLog(errorMessage(error)) }
     }
 
     func saveNetworkConfig() {
@@ -634,7 +646,7 @@ final class AppModel: ObservableObject {
                 let value = try JSONDecoder().decode(ServerNetworkConfig.self, from: await request("/v1/server/config", method: "POST", body: body))
                 networkApplied = value; serverAddressDraft = value.serverAddress; cdnServerDraft = value.cdnServer
                 clearGoBrowsers()
-            } catch { message = error.localizedDescription }
+            } catch { message = errorMessage(error) }
         }
     }
 
@@ -669,7 +681,7 @@ final class AppModel: ObservableObject {
                 let session = browser(.assets)
                 session.setEditorSurface(.viewer)
                 session.perform("openModel", paths: paths)
-            } catch { message = error.localizedDescription }
+            } catch { message = errorMessage(error) }
         }
     }
 

@@ -137,6 +137,8 @@
     <string name="log_settings_gamedata">[settings] ゲームデータ言語 → %1$s. %2$s</string>
     <string name="log_setup_no_payload">[setup] バンドルペイロードがありません（CIビルドではない）。サーバーファイル展開をスキップします。</string>
     <string name="log_setup_preparing">[setup] サーバーファイル準備中… (バージョン %1$s, 静的アセット更新=%2$s)</string>
+    <string name="log_setup_preserving_mods">[setup] インストール済みのModを維持してゲームデータを更新中…</string>
+    <string name="log_setup_upgrade_recovered">[setup] 中断されたゲームデータ更新を復旧しました。</string>
     <string name="log_setup_ready">[setup] 準備完了。</string>
     <string name="log_setup_downloads_link">[setup] ~/storage/downloads → %1$s</string>
     <string name="log_setup_link_failed">[setup] 共有フォルダのリンク失敗（権限が必要な場合あり）: %1$s</string>

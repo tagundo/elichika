@@ -31,6 +31,7 @@ async function loadI18n() {
   } catch (e) { I18N = {}; }
 }
 function applyStaticI18n() {
+  document.documentElement.lang = state.lang || "en";
   document.querySelectorAll("[data-i18n]").forEach((n) => { n.textContent = T(n.dataset.i18n); });
 }
 const el = (tag, attrs = {}, children = []) => {
@@ -76,6 +77,7 @@ async function loadTools() {
 function buildLangSelect() {
   const sel = $("#lang-select");
   if (!sel) return;
+  sel.setAttribute("aria-label", T("Language"));
   sel.innerHTML = "";
   const langs = state.languages.length ? state.languages : [["en", "English"]];
   for (const [code, name] of langs) {

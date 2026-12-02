@@ -118,6 +118,12 @@ var tables = map[string]map[string]string{
 		"Update config":           "설정 업데이트",
 		"Config updated, some changes will require a server restart to work.": "설정이 업데이트되었습니다. 일부 변경 사항은 서버를 다시 시작해야 적용됩니다.",
 
+		// -- original game CDN ------------------------------------------
+		"Original game files use this source CDN or your optional local cache. Added mod files are served automatically by Elichika. Installing content does not change this address.":                                                                                          "게임 원본 파일은 이 원본 CDN 또는 설정한 로컬 캐시에서 가져옵니다. 추가한 모드 파일은 Elichika가 자동으로 제공합니다. 콘텐츠를 설치해도 이 주소는 바뀌지 않습니다.",
+		"The source currently points to Elichika itself. Original files must already be local in this mode. If an older installer changed the address, use the default source CDN or enter your previous source, then save. Added mod files work automatically in either mode.": "원본 주소가 현재 Elichika 자체를 가리킵니다. 이 설정을 사용하려면 게임 원본 파일이 기기에 이미 있어야 합니다. 이전 설치 도구가 주소를 바꿨다면 기본 원본 CDN을 선택하거나 기존 원본 주소를 입력한 뒤 저장하세요. 두 경우 모두 추가한 모드 파일은 자동으로 제공됩니다.",
+		"Use default source CDN": "기본 원본 CDN 사용",
+		"This fills the source CDN field. Save with Update config to apply; your current setting stays unchanged until then.": "원본 CDN 입력란을 채웁니다. 설정 업데이트를 눌러 저장하면 적용됩니다.",
+
 		// -- event selector (event_selector.go) -------------------------
 		"Select active event": "활성 이벤트 선택",
 		"Note that once you click the change event button, the current event (if any) will be ended, the reward will be given out, and the selected event will be started instantly.": "이벤트 변경 버튼을 누르면 현재 이벤트(있는 경우)가 종료되어 보상이 지급되고, 선택한 이벤트가 즉시 시작됩니다.",
@@ -181,6 +187,12 @@ var tables = map[string]map[string]string{
 		"Reset to current config": "現在の設定に戻す",
 		"Update config":           "設定を更新",
 		"Config updated, some changes will require a server restart to work.": "設定を更新しました。一部の変更はサーバーの再起動が必要です。",
+
+		// -- original game CDN ------------------------------------------
+		"Original game files use this source CDN or your optional local cache. Added mod files are served automatically by Elichika. Installing content does not change this address.":                                                                                          "元のゲームファイルはこの配信元CDN、または設定済みのローカルキャッシュから取得します。追加したModファイルはElichikaが自動で配信します。コンテンツをインストールしてもこのアドレスは変わりません。",
+		"The source currently points to Elichika itself. Original files must already be local in this mode. If an older installer changed the address, use the default source CDN or enter your previous source, then save. Added mod files work automatically in either mode.": "現在の配信元はElichika自身を指しています。この設定を使うには、元のゲームファイルが端末に保存されている必要があります。古いインストーラーがアドレスを変えた場合は、既定の配信元CDNを選ぶか、以前の配信元を入力して保存してください。どちらの場合も追加したModファイルは自動で配信されます。",
+		"Use default source CDN": "既定の配信元CDNを使用",
+		"This fills the source CDN field. Save with Update config to apply; your current setting stays unchanged until then.": "配信元CDN欄を入力します。「設定を更新」で保存すると反映されます。",
 
 		// -- event selector ---------------------------------------------
 		"Select active event": "アクティブなイベントを選択",

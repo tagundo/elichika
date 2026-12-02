@@ -243,7 +243,7 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
                     result = ["panelScope": scope]
                 }
                 reply(id: request.id, result: result)
-            } catch { reply(id: request.id, error: error.localizedDescription) }
+            } catch { reply(id: request.id, error: model.errorMessage(error)) }
             activeRequests.remove(request.id)
         }
     }
@@ -313,8 +313,8 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
 
     private func setFullscreen(_ enabled: Bool) async throws -> Bool {
         observeWindow()
-        guard let window = webView.window else { throw NativeError.service("The app window is not available.") }
-        guard fullscreenCompletion == nil else { throw NativeError.service("The window is changing fullscreen mode.") }
+        guard let window = webView.window else { throw NativeError.windowUnavailable }
+        guard fullscreenCompletion == nil else { throw NativeError.fullscreenChanging }
         let actual = window.styleMask.contains(.fullScreen)
         if enabled && actual { viewerFullscreen = true; emitFullscreen(true, settled: true); return true }
         if !enabled && !fullscreenOwned {
@@ -392,7 +392,9 @@ final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WK
         } else { panel.begin { completionHandler($0 == .OK ? panel.url : nil) } }
     }
 
-    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) { model?.message = error.localizedDescription }
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        if let model { model.message = model.errorMessage(error) }
+    }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
