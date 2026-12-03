@@ -1,9 +1,9 @@
 {
   "schema": "mvdump-keys/1",
   "song": 12006,
-  "asset": 1200603,
+  "asset": 1200601,
   "platform": "android",
-  "bindings": ["/EntryPoint/Live/Stages/MainStage/Model/bg0006_01_mdl"],
+  "bindings": ["/EntryPoint/Live/Stages/MainStage/Model/bg0007_02_mdl"],
   "accessoryProbe": {
     "memberId": 205,
     "suitId": 402052007,

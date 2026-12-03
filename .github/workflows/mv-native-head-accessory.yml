@@ -47,7 +47,6 @@ jobs:
       MV_EXPORT_SEARCH_DIRECTION: backward
       MV_FOV_ORIENTATION: portrait
       MV_EXPORT_LANDSCAPE: '1'
-      MV_EXPORT_STAGE: Special Stage
       MV_RUNTIME_DUMP: '1'
       MV_RUNTIME_DUMP_INTERVAL: '0.5'
       MV_RUNTIME_DUMP_SECONDS: '900'
@@ -270,7 +269,7 @@ jobs:
         run: |
           python3 qa-mvdump/verify_head_accessory.py \
             --stock proof/stock-native.json.gz --graft proof/graft-native.json.gz \
-            --live 12006 --apk-sha256 "$GL_APK_SHA256" --quality 10 --stage-model bg0006_01_mdl --output proof/comparison.json
+            --live 12006 --apk-sha256 "$GL_APK_SHA256" --quality 10 --stage-model bg0007_02_mdl --output proof/comparison.json
       - uses: actions/upload-artifact@v4
         with:
           name: native-gl-head-accessory-comparison

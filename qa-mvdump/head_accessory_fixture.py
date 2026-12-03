@@ -15,7 +15,7 @@ SERVER_SHA = '51727bae11df587bb49bb0a0fd69a270018c380b'
 CLIENT_SHA = 'cbb589db6c0cad6680c7c1b86d4d423ffa12218a625be480bbcced5d832f0924'
 CERT_SHA = 'fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930'
 ARCHIVE = 'https://archive.org/download/elichika-assets-20261115-e316340d-fa6f6031-'
-MEMBER, SUIT, LIVE, ASSET = 205, 402052007, 12006, 1200603
+MEMBER, SUIT, LIVE, ASSET = 205, 402052007, 12006, 1200601
 FIXTURE_USER = 123456789
 SUIT_PATH, SUIT_PACKAGE = '!eH', 'suit:402052007'
 RIBBON_ROOT, RIBBON_BONE = 'RibbonA_Root_Dyna', 'RibbonA1_Dyna'
@@ -145,18 +145,12 @@ def configure_fixture(asset_db, master_db, cache, packs, edited):
                        (LIVE,), (MEMBER, 102052001))
             stages = assets.execute('SELECT live_stage_master_id,position,live_3d_asset_master_id '
                                     'FROM master.m_live_mv WHERE live_id=? ORDER BY position', (LIVE,)).fetchall()
-            require(stages == [(1000702, 1, 1200601), (1000801, 2, 1200602), (1000601, 3, ASSET)],
+            require(stages == [(1000702, 1, ASSET), (1000801, 2, 1200602), (1000601, 3, 1200603)],
                     'The selected solo stage rows differ from the pinned stock catalog')
             assert_row(assets, 'SELECT live_stage_master_id FROM master.m_live_3d_asset WHERE id=?',
-                       (ASSET,), (1000601,))
-            # The stock navigator only observes stage text. Give it exactly one real stage
-            # choice in both isolated test profiles, retaining that stage's original asset.
-            assets.execute('DELETE FROM master.m_live_mv WHERE live_id=? AND live_3d_asset_master_id IN (1200601,1200602)',
-                           (LIVE,))
-            assets.execute('UPDATE master.m_live_mv SET position=1 WHERE live_id=? AND live_3d_asset_master_id=?',
-                           (LIVE, ASSET))
-            assert_row(assets, 'SELECT live_stage_master_id,position,live_3d_asset_master_id '
-                       'FROM master.m_live_mv WHERE live_id=?', (LIVE,), (1000601, 1, ASSET))
+                       (ASSET,), (1000702,))
+            assert_row(assets, 'SELECT scene_name,stage_model_asset_path FROM master.m_live_stage WHERE id=?',
+                       (1000702,), ('bg0007_02_s1', 'Eo'))
             assets.execute('UPDATE master.m_live_member_mapping SET suit_master_id=? WHERE mapping_id=? AND member_master_id=?',
                            (SUIT, LIVE, MEMBER))
             assert_row(assets, 'SELECT member_master_id,suit_master_id FROM master.m_live_member_mapping WHERE mapping_id=?',

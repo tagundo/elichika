@@ -10,6 +10,7 @@ SCENES = {'Home', 'LiveMusicSelect', 'LiveMvDeckSelect', 'LiveMv', 'LiveMvCore',
 TAPS = {'home-basic-live', 'home-live', 'generic-confirm', 'download-song-assets',
         'download-music-video', 'select-target-song', 'start-mv', 'open-music-video'}
 SONG_STEPS = {'no-mv-control', 'song-download-control-missing', 'mv-download-label-unresponsive', 'wait-capped'}
+DECK_CONTROLS = {'PlayButton', 'ButtonPlay', 'PlayMvButton', 'StageButton', 'ButtonStage', 'OriginalTab', 'CustomTab'}
 REASONS = (
     ('is listed but not playable', 'target-locked'),
     ('not in the song list', 'target-not-found'),
@@ -36,14 +37,23 @@ def record(tag, data):
     if tag == 'UI':
         rows = [row for row in data.get('rows') or [] if isinstance(row, list) and len(row) == 3]
         target = next((row for row in rows if row[0] == TARGET), None)
-        return {'scene': scene(data.get('scene')), 'targetRow': None if target is None else
-                {'playable': target[1] is True, 'visible': target[2] is True}}
+        result = {'scene': scene(data.get('scene')), 'targetRow': None if target is None else
+                  {'playable': target[1] is True, 'visible': target[2] is True}}
+        if result['scene'] == 'LiveMvDeckSelect':
+            result['controls'] = sorted(DECK_CONTROLS.intersection(data.get('buttons') or []))
+        return result
     if tag == 'SONG':
         step = data.get('step')
         return {'selectedLive': live_id(data.get('current')), 'selectionBlocked': data.get('blocker') is True,
                 'songStep': step if step in SONG_STEPS else None}
     if tag == 'MVSTATE':
         return {'scene': scene(data.get('scene')), 'nativeMvSceneSeen': True}
+    if tag == 'DECK':
+        mv = data.get('mv') or {}
+        standing = mv.get('standingMemberNum')
+        return {'deckLive': live_id(data.get('liveMasterId')), 'visibleStages': len(data.get('stage_texts') or []),
+                'deckRoots': len(mv.get('deckRoots') or []), 'tabs': len(mv.get('deckTabGroups') or []),
+                'standingMembers': standing if type(standing) is int and 0 <= standing <= 12 else None}
     if tag == 'TAP':
         route = str(data.get('reason') or '').split(':', 1)[0]
         return {'tap': route} if route in TAPS else None
@@ -74,7 +84,7 @@ def main():
         for line in sys.stdin:
             private.write(line)
             tag, sep, raw = line.partition(' ')
-            if sep and tag in ('@@UI', '@@SONG', '@@MVSTATE', '@@TAP', '@@RESULT'):
+            if sep and tag in ('@@UI', '@@SONG', '@@DECK', '@@MVSTATE', '@@TAP', '@@RESULT'):
                 try:
                     parsed = record(tag[2:], json.loads(raw))
                 except (AttributeError, TypeError, ValueError):
