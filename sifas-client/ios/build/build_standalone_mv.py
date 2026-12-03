@@ -52,13 +52,13 @@ def standalone_info(original, version):
     return info
 
 
-def add_library_load(patched):
+def add_library_load(patched, load=LOAD):
     image = macho_bytes(patched, platform=2, kind=2)
-    require(LOAD not in image['loads'] and not any('ElichikaHost' in n for n in image['loads']),
+    require(load not in image['loads'] and not any('ElichikaHost' in n for n in image['loads']),
             'Standalone input already contains an export or server host load')
     require('@executable_path/Frameworks/SIFASFeatures.dylib' in image['loads'],
             'Pinned original FOV/features dependency is missing')
-    name = LOAD.encode() + b'\0'
+    name = load.encode() + b'\0'
     length = (24 + len(name) + 7) & ~7
     start = image['command_end']
     require(start + length <= image['first_section'] and
@@ -70,7 +70,7 @@ def add_library_load(patched):
     count, size = struct.unpack_from('<II', result, 16)
     struct.pack_into('<II', result, 16, count + 1, size + length)
     final = macho_bytes(result, platform=2, kind=2)
-    require(final['loads'] == image['loads'] + [LOAD], 'Original dependency inventory changed')
+    require(final['loads'] == image['loads'] + [load], 'Original dependency inventory changed')
     require(final['uuid'] == image['uuid'], 'Standalone main UUID changed')
     return bytes(result), length
 
@@ -139,7 +139,7 @@ def compile_library(repo, work):
                     'actual_Apple_SDK_compile': True}
 
 
-def preservation(source, stage, pin, intended_info, expected_main):
+def preservation(source, stage, pin, intended_info, expected_main, library=LIBRARY):
     preserved, changed, code = {}, {}, {}
     main = pin['app'] + pin['executable']
     with zipfile.ZipFile(source) as original:
@@ -171,7 +171,7 @@ def preservation(source, stage, pin, intended_info, expected_main):
     additions = [p.relative_to(stage).as_posix() for p in stage.rglob('*')
                  if p.is_file() and not p.is_symlink() and
                  p.relative_to(stage).as_posix() not in original_names]
-    require(all(n == pin['app'] + 'Frameworks/' + LIBRARY or '/_CodeSignature/' in n
+    require(all(n == pin['app'] + 'Frameworks/' + library or '/_CodeSignature/' in n
                 for n in additions), 'Standalone package added unexpected runtime files')
     return {'preserved_entries': preserved, 'changed_entries': changed,
             'MachO_signing_only_or_exact_main_patch_proofs': code, 'added_files': additions,

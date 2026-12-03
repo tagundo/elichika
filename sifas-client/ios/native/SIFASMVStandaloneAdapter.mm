@@ -13,6 +13,7 @@
 #include <mach-o/getsect.h>
 #include <pthread.h>
 
+#if !defined(SIFAS_JP_CORNER_ONLY)
 /* Reuse the exact selected-wave HCA/ADX decoder and aligned PCM path used by
  * Android. Darwin calls the same POSIX stat timestamps by different names.
  * The build also compiles android/mv_audio_codec/clhca.c once. */
@@ -24,6 +25,8 @@
 #if defined(__APPLE__)
 #undef st_mtim
 #undef st_ctim
+#endif
+
 #endif
 
 static __weak UIViewController *SIFASMVPresenter;
@@ -63,6 +66,7 @@ BOOL SIFASMVStandaloneRunOnMac(void) {
     return reinterpret_cast<IsIOSAppOnMac>([process methodForSelector:selector])(process,selector);
 }
 
+#if !defined(SIFAS_JP_CORNER_ONLY)
 namespace {
 struct FOVBounds {
     float minimum;
@@ -430,4 +434,6 @@ void SIFASMVStandaloneAudioCall(NSString *method,NSDictionary *arguments,void (^
         });
     } else completion(failure(@"Unknown standalone MV audio operation."));
 }
+#endif
+
 #endif

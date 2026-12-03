@@ -56,3 +56,17 @@ python3 -B ios/build/linux/package_standalone.py --repo . --source "$work/input.
 - PlayCover: [ios/ci](ios/ci/)(고정 입력이 필요한 테스트는 `SIFAS_MV_SOURCE_IPA`), [ios/native/tests](ios/native/tests/)(macOS·시뮬레이터 필요).
 - `ios/ci`의 `test_experimental_policy`, `test_native_name_repair`, `test_official_payload`, `test_parity_android_consumers`, `test_parity_pipeline`, `test_probe_launch`, `test_simulator_launch`는 복구 소스에 빠진 파일(예: `.github/workflows/ios-unified.yml`) 때문에 복구 시점부터 실패한다.
 - 변경 위치와 확인할 점은 [NOTES.md](NOTES.md)에 있다.
+
+## JP PlayCover corner hold
+
+The JP build keeps the published JP v5 game's FOV, orientation, connection,
+and intro controls. The client settings menu adds a choice of 32–160 point
+areas and 0.5–5 second hold times. The default keeps the original 90 × 44 pt
+area and 2 second hold. The JP build contains no MP4 exporter or unified
+Elichika host.
+
+The Linux packager reads `SIFAS_JP_3.12.0_PlayCover_v5.ipa` from
+[tagundo/elichika v2026.11.14.1](https://github.com/tagundo/elichika/releases/tag/v2026.11.14.1)
+and verifies the exact source IPA, original JP code, and ad-hoc signatures.
+Run `python3 ios/build/linux/build_jp_corner_client.py --help` for its pinned
+NDK, SDK and signer path arguments. The verification does not run PlayCover.

@@ -36,12 +36,22 @@
 namespace {
 namespace rules = elichika::corner;
 
+#if defined(SIFAS_JP_CORNER_ONLY)
+// Public JP v5. Independently checked its original poll's 2-second timer,
+// 90×44 pt rectangle and the Objective-C delegate implementation addresses.
+constexpr uint8_t featureUUID[] = {0x4c, 0x4c, 0x44, 0x79, 0x55, 0x55, 0x31, 0x44,
+                                   0xa1, 0xa4, 0x3d, 0x05, 0xc6, 0x19, 0xf7, 0x8c};
+constexpr uintptr_t featureTextAddress = 0x4000, featureTextSize = 0xb21c;
+constexpr uint64_t featureTextFNV1a = 0x4a3e3013e5598e2cULL;
+constexpr uintptr_t shouldReceiveTouchCode = 0x51ec, shouldBeginCode = 0x5594;
+#else
 constexpr uint8_t featureUUID[] = {0x4c, 0x4c, 0x44, 0x62, 0x55, 0x55, 0x31, 0x44,
                                    0xa1, 0x10, 0xcb, 0x94, 0xf1, 0xba, 0x04, 0xb0};
 constexpr uintptr_t featureTextAddress = 0x4000, featureTextSize = 0xb360;
 // FNV-1a 64 of that __text (its SHA-256 is 3ffff929…7ae04b).
 constexpr uint64_t featureTextFNV1a = 0x4a17cfa051377179ULL;
 constexpr uintptr_t shouldReceiveTouchCode = 0x51ec, shouldBeginCode = 0x5590;
+#endif
 
 // A missing, non-numeric or unlisted value keeps the original behaviour.
 NSString *const pointsKey = @"SIFASCornerHoldPoints";
@@ -189,6 +199,11 @@ const char *checkFeatures(Method receive, Method begin) {
         if (!text || text->addr != featureTextAddress || text->size != featureTextSize ||
             fnv1a(reinterpret_cast<const uint8_t *>(slide + text->addr), text->size) != featureTextFNV1a)
             return "corner.feature-code";
+#if defined(SIFAS_JP_CORNER_ONLY)
+        Method poll=class_getInstanceMethod(objc_getClass("SIFASFeatures"), @selector(poll:));
+        if (!poll || reinterpret_cast<uintptr_t>(method_getImplementation(poll)) != slide + 0x4024)
+            return "corner.feature-poll";
+#endif
         if (reinterpret_cast<uintptr_t>(method_getImplementation(receive)) != slide + shouldReceiveTouchCode ||
             reinterpret_cast<uintptr_t>(method_getImplementation(begin)) != slide + shouldBeginCode)
             return "corner.feature-hooked";
