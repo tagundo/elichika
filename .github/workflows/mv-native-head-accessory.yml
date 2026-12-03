@@ -1,8 +1,8 @@
-name: Native GL head accessory A/B
+name: Native GL head accessory stock startup diagnostic
 
 on:
   push:
-    branches: [codex/native-gl-head-accessory-qa]
+    branches: [codex/native-gl-head-accessory-startup-qa]
     paths:
       - .github/workflows/mv-native-head-accessory.yml
       - qa-mvdump/compact_head_accessory_capture.py
@@ -18,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-gl-head-accessory
+  group: native-gl-head-accessory-startup
   cancel-in-progress: false
 
 env:
@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [stock, graft]
+        variant: [stock]
     env:
       QA_REGION: GL
       QA_VARIANT: ${{ matrix.variant }}
@@ -252,27 +252,3 @@ jobs:
       - name: Remove the test-only Android container
         if: always()
         run: docker rm -f original-client-qa >/dev/null 2>&1 || true
-
-  compare:
-    needs: native
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: native-gl-head-accessory-*
-          merge-multiple: true
-          path: proof
-      - name: Verify native rig and geometry against the stock client
-        run: |
-          python3 qa-mvdump/verify_head_accessory.py \
-            --stock proof/stock-native.json.gz --graft proof/graft-native.json.gz \
-            --live 12006 --apk-sha256 "$GL_APK_SHA256" --quality 10 --stage-model bg0007_02_mdl --output proof/comparison.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: native-gl-head-accessory-comparison
-          path: proof/comparison.json
-          if-no-files-found: error
-          retention-days: 3
