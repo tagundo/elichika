@@ -1,0 +1,22 @@
+name: Measure Apple Simulator app startup headroom
+on:
+  push:
+    branches: [codex/ios-unified-headroom-probe-20261204]
+permissions:
+  contents: read
+jobs:
+  apple-headroom:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Launch a minimal real UIKit app on owned iPad and iPhone Simulators
+        run: bash ios/ci/measure_simulator_app_headroom.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-Simulator-app-headroom-DIAGNOSTIC-ONLY
+          path: ${{ runner.temp }}/elichika-headroom-evidence/
+          retention-days: 3
