@@ -222,12 +222,25 @@ enum ConsoleGameLanguage: String, CaseIterable, Identifiable, Decodable {
         case .both: return [.all]
         }
     }
+
+    static func archiveDefault(region: ConsoleRegion, appLanguage: String) -> Self {
+        switch region {
+        case .gl:
+            if let selected = Self(rawValue: appLanguage), selected != .all, choices(region: .gl).contains(selected) {
+                return selected
+            }
+            return .en
+        case .jp: return .ja
+        case .both: return .all
+        }
+    }
+
     func title(_ language: String) -> String {
         switch self {
         case .all: return NativeText.value("All game languages", "모든 게임 언어", "すべてのゲーム言語", language: language)
         case .en: return "English (EN)"
         case .ko: return "한국어 (KO)"
-        case .zh: return "中文 (ZH)"
+        case .zh: return "繁體中文 (ZH)"
         case .ja: return "日本語 (JA)"
         }
     }
@@ -237,43 +250,6 @@ enum ConsoleDownloadSource: String, CaseIterable, Identifiable {
     case cdn, archive
     var id: String { rawValue }
     var title: String { self == .cdn ? "CDN" : "archive.org" }
-}
-
-enum ConsoleArchiveScope: String, CaseIterable, Identifiable {
-    case all, glAll, jpAll, glAndroid, glIOS, jpAndroid, jpIOS
-    var id: String { rawValue }
-
-    var selection: (region: ConsoleRegion, platform: ConsolePlatform, language: ConsoleGameLanguage) {
-        switch self {
-        case .all: return (.both, .both, .all)
-        case .glAll: return (.gl, .both, .all)
-        case .jpAll: return (.jp, .both, .ja)
-        case .glAndroid: return (.gl, .android, .all)
-        case .glIOS: return (.gl, .ios, .all)
-        case .jpAndroid: return (.jp, .android, .ja)
-        case .jpIOS: return (.jp, .ios, .ja)
-        }
-    }
-
-    static func preferred(region: ConsoleRegion, allPlatforms: Bool) -> Self {
-        switch region {
-        case .gl: return allPlatforms ? .glAll : .glIOS
-        case .jp: return allPlatforms ? .jpAll : .jpIOS
-        case .both: return .all
-        }
-    }
-
-    func title(_ language: String) -> String {
-        switch self {
-        case .all: return NativeText.value("All (GL + JP)", "전체 (GL + JP)", "すべて（GL + JP）", language: language)
-        case .glAll: return NativeText.value("GL all", "GL 전체", "GL 全体", language: language)
-        case .jpAll: return NativeText.value("JP all", "JP 전체", "JP 全体", language: language)
-        case .glAndroid: return "GL APK"
-        case .glIOS: return "GL iOS"
-        case .jpAndroid: return "JP APK"
-        case .jpIOS: return "JP iOS"
-        }
-    }
 }
 
 enum ConsoleAction: String, Decodable, Identifiable {
@@ -289,8 +265,8 @@ enum ConsoleAction: String, Decodable, Identifiable {
     func title(_ language: String) -> String {
         let values: (String, String, String)
         switch self {
-        case .downloadArchive: values = ("Download all (archive.org)…", "전체 받기 (archive.org)…", "全ファイル取得 (archive.org)…")
-        case .downloadArchiveProfile: values = ("Download selected files (archive.org)…", "선택한 파일 받기 (archive.org)…", "選択したファイルを取得 (archive.org)…")
+        case .downloadArchive: values = ("Download full archive scope…", "선택한 아카이브 범위 전체 받기…", "選択した範囲のアーカイブをすべて取得…")
+        case .downloadArchiveProfile: values = ("Download missing (archive.org)…", "누락분 받기 (archive.org)…", "不足分を取得 (archive.org)…")
         case .downloadPacks: values = ("Download missing…", "누락분 받기…", "不足分を取得…")
         case .cdnCacheToggle: values = ("CDN cache", "CDN 캐시", "CDNキャッシュ")
         case .rebuildAssets: values = ("Rebuild master data…", "마스터 데이터 재빌드…", "マスターデータ再構築…")
@@ -308,8 +284,8 @@ enum ConsoleAction: String, Decodable, Identifiable {
     }
 
     func requestBody(region: ConsoleRegion? = nil, platform: ConsolePlatform? = nil,
-                     gameLanguage: ConsoleGameLanguage? = nil) -> [String: String] {
-        var body = ["action": rawValue, "confirmation": "STOP_SERVER"]
+                     gameLanguage: ConsoleGameLanguage? = nil, missingOnly: Bool = true) -> [String: Any] {
+        var body: [String: Any] = ["action": rawValue, "confirmation": "STOP_SERVER"]
         if self == .downloadArchive || usesDownloadScope {
             body["region"] = (region ?? .gl).rawValue
         }
@@ -317,6 +293,7 @@ enum ConsoleAction: String, Decodable, Identifiable {
             body["platform"] = (platform ?? .ios).rawValue
             body["language"] = (gameLanguage ?? .all).rawValue
         }
+        if self == .downloadArchiveProfile && missingOnly { body["missing_only"] = true }
         if self == .resetServer { body["reset_confirmation"] = "RESET_SERVER_AND_ACCOUNTS" }
         return body
     }
