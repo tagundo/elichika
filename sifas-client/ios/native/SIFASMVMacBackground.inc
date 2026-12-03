@@ -56,6 +56,18 @@ NSTimeInterval macLastDisplayTick = 0;
 NSTimeInterval macNextDisplayCheck = 0;
 NSTimeInterval macNextDrawableAttempt = 0;
 
+#if defined(SIFAS_MV_JP)
+// Resolved independently from the exact JP v5 Objective-C method lists.
+constexpr uintptr_t kUnityResign = 0x100017d5c;
+constexpr uintptr_t kUnityActivate = 0x100017a68;
+constexpr uintptr_t kUnityTerminate = 0x100017e00;
+constexpr uintptr_t kUnityDisplayLink = 0x10000c9f0;
+constexpr uintptr_t kUnityRepaint = 0x10000ca4c;
+constexpr uintptr_t kUnityPresent = 0x10000cc10;
+constexpr uintptr_t kDisplayManager = 0x1000120f0;
+constexpr uintptr_t kMainDisplay = 0x100012138;
+constexpr uintptr_t kMetalSurface = 0x1000109dc;
+#else
 constexpr uintptr_t kUnityResign = 0x1000191ec;
 constexpr uintptr_t kUnityActivate = 0x100018ef8;
 constexpr uintptr_t kUnityTerminate = 0x100019290;
@@ -65,6 +77,7 @@ constexpr uintptr_t kUnityPresent = 0x10000e0a0;
 constexpr uintptr_t kDisplayManager = 0x100013580;
 constexpr uintptr_t kMainDisplay = 0x1000135c8;
 constexpr uintptr_t kMetalSurface = 0x100011e6c;
+#endif
 constexpr NSTimeInterval kDisplayLinkTimeout = 0.15;
 constexpr NSTimeInterval kDrawableRetryInterval = 4.0;
 
@@ -83,6 +96,20 @@ void verifyMacRenderPins(intptr_t slide) {
     };
     // Lifecycle dispatch, nil drawable handling, and the alternative texture
     // are separate parts of the exact Unity contract.
+#if defined(SIFAS_MV_JP)
+    macRenderPinsVerified =
+        matches(0x10000ca20, {0x39400108, 0x350000a8, 0xaa1303e0, 0x9503f53d}) &&
+        matches(0x100017db0, {0xaa1303e0, 0x9503c85b, 0x52800020, 0x943075f9}) &&
+        matches(0x100017b0c, {0x9503c1ed, 0xf002c168, 0x3922e11f}) &&
+        matches(0x100017e14, {0xf002c168, 0x3962d508, 0x34000048, 0x94307526}) &&
+        matches(0x10000ca4c, {0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0xaa0003f3}) &&
+        matches(0x10000cc20, {0xd002c1c8, 0x9122dd08, 0x39400108, 0xd002c1c9}) &&
+        matches(0x100013958, {0xf9404800, 0xf9004a7f, 0x95039138, 0xf9404e61, 0x9102c260, 0x95039156}) &&
+        matches(0x1000138e4, {0xf9404800, 0xb5000160, 0xf9403660, 0x9503cd6c}) &&
+        matches(0x10001390c, {0xf9404a60, 0xb4000140, 0x9503f3cb}) &&
+        matches(0x100013058, {0xf9403a60, 0xaa1403e2, 0x9503cf80, 0x8b170e78, 0xf9404f08, 0xf9004f00}) &&
+        matches(0x100010f2c, {0xf9401a60, 0x9503d31c, 0xaa1d03fd, 0x95039bce, 0xf90036a0});
+#else
     macRenderPinsVerified =
         matches(0x10000deb0, {0x39400108, 0x350000a8, 0xaa1303e0, 0x95043f31}) &&
         matches(0x100019240, {0xaa1303e0, 0x9504124f, 0x52800020, 0x94307830}) &&
@@ -95,6 +122,7 @@ void verifyMacRenderPins(intptr_t slide) {
         matches(0x100014d9c, {0xf9404a60, 0xb4000140, 0x95043dbf}) &&
         matches(0x1000144e8, {0xf9403a60, 0xaa1403e2, 0x95041974, 0x8b170e78, 0xf9404f08, 0xf9004f00}) &&
         matches(0x1000123bc, {0xf9401a60, 0x95041d10, 0xaa1d03fd, 0x9503e5c2, 0xf90036a0});
+#endif
     if (macRenderPinsVerified) macImageSlide = slide;
 }
 

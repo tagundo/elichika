@@ -76,7 +76,27 @@ bool resolution_ready,render_state_saved,render_chain_rebuilt,cameras_suspended;
 std::atomic<bool> scoped_render_dimensions{false};
 bool quarantined;
 std::atomic<bool> active{false};
-uint32_t region=1,reentry;
+#if defined(SIFAS_MV_JP)
+constexpr uint32_t region=2;
+NSString *const bindingProfile=@"JP-3.12.0-offline-static";
+#include "SIFASMVStaticBindingsJPAddresses.hpp"
+#else
+constexpr uint32_t region=1;
+NSString *const bindingProfile=@"GL-3.12.0-offline-static";
+constexpr uintptr_t kInitializeMetadata=0x101037c34;
+constexpr uintptr_t kTypeFromHandle=0x103b9bad0;
+constexpr uintptr_t kIsInstance=0x103af6d4c;
+constexpr uintptr_t kGCHandleAlloc=0x103a95ee4;
+constexpr uintptr_t kGCHandleGetTarget=0x103a95da0;
+constexpr uintptr_t kGCHandleFree=0x103a95fb0;
+constexpr uintptr_t kClockNow=0x100a91d70;
+constexpr uintptr_t kObjectAlive=0x103952e5c;
+constexpr uintptr_t kWhiteTexture=0x10396e548;
+constexpr uintptr_t kObjectNew=0x101014950;
+constexpr uintptr_t kParticleWake=0x100611ce4;
+constexpr uintptr_t kObjectInstanceID=0x103952b08;
+#endif
+uint32_t reentry;
 
 void *director,*overlay,*timeline,*music,*members,*camera_manager,*session_overlay,*mv_scene,*clock_manager;
 void *rt,*texture,*sound,*overlay_camera;
@@ -119,17 +139,17 @@ SIFASMVBindingCallbacks sink;
 AmvGameStatus cached;
 int64_t requested_capture=-1;
 template<class F>F native(uintptr_t address) { return reinterpret_cast<F>(address+slide); }
-void *managed_type(const StaticClass *type) { return type ? native<void *(*)(const void *,const void *)>(0x103b9bad0)(reinterpret_cast<const void *>(type->raw_type+slide),nullptr) : nullptr; }
+void *managed_type(const StaticClass *type) { return type ? native<void *(*)(const void *,const void *)>(kTypeFromHandle)(reinterpret_cast<const void *>(type->raw_type+slide),nullptr) : nullptr; }
 bool static_instance(void *object,const StaticClass *type) {
     if(!object||!type)return false;
     if(type->value_type)return true; // Unboxed JobHandle storage is supplied explicitly.
     void *reflection=managed_type(type);
-    return reflection&&native<uint8_t (*)(void *,void *,const void *)>(0x103af6d4c)(reflection,object,nullptr);
+    return reflection&&native<uint8_t (*)(void *,void *,const void *)>(kIsInstance)(reflection,object,nullptr);
 }
 struct Engine {
-    uint32_t gchandle_new(void *object,[[maybe_unused]] uint8_t pinned) { return native<uint32_t (*)(void *,const void *)>(0x103a95ee4)(object,nullptr); }
-    void *gchandle_get_target(uint32_t handle) { return handle ? native<void *(*)(int32_t,const void *)>(0x103a95da0)(handle,nullptr):nullptr; }
-    void gchandle_free(uint32_t handle) { native<void (*)(int32_t,const void *)>(0x103a95fb0)(handle,nullptr); }
+    uint32_t gchandle_new(void *object,[[maybe_unused]] uint8_t pinned) { return native<uint32_t (*)(void *,const void *)>(kGCHandleAlloc)(object,nullptr); }
+    void *gchandle_get_target(uint32_t handle) { return handle ? native<void *(*)(int32_t,const void *)>(kGCHandleGetTarget)(handle,nullptr):nullptr; }
+    void gchandle_free(uint32_t handle) { native<void (*)(int32_t,const void *)>(kGCHandleFree)(handle,nullptr); }
     int32_t string_length(void *string) { int32_t n=0;if(string)std::memcpy(&n,static_cast<uint8_t *>(string)+16,4);return n; }
     const uint16_t *string_chars(void *string) { return string?reinterpret_cast<const uint16_t *>(static_cast<uint8_t *>(string)+20):nullptr; }
     void *object_new(const StaticClass *type);
@@ -147,7 +167,7 @@ static inline void amv_restore_offline_clock(void *manager,const uint8_t *snapsh
     memcpy((uint8_t *)manager+0xd8,snapshot+0xd8-0x30,4);memcpy((uint8_t *)manager+0xfc,snapshot+0xfc-0x30,4);
     for(size_t offset=0xe0;offset<=0xe8;offset+=8){double origin=0;memcpy(&origin,snapshot+offset-0x30,8);origin+=elapsed;memcpy((uint8_t *)manager+offset,&origin,8);}
 }
-double now() { return native<double (*)()>(0x100a91d70)(); }
+double now() { return native<double (*)()>(kClockNow)(); }
 bool setup_rejected(const char *format,...) {
     va_list args;va_start(args,format);vsnprintf(setup_failure,sizeof(setup_failure),format,args);va_end(args);
     return false;
@@ -187,18 +207,22 @@ template<class T>bool value(const Method &method,void *self,T *out,void **args=n
     try { method.call(self,args,out);return true; }catch (...) { return false; }
 }
 void *reference(const Method &method,void *self,void **args=nullptr) { Result result=invoke(method,self,args);return result.ok?result.value:nullptr; }
-bool alive(void *object) { return object&&native<uint8_t (*)(void *,const void *)>(0x103952e5c)(object,nullptr); }
+bool alive(void *object) { return object&&native<uint8_t (*)(void *,const void *)>(kObjectAlive)(object,nullptr); }
 uint32_t root(void *object) { return object?e.gchandle_new(object,0):0; }
 void release(uint32_t *handle) { if(*handle)e.gchandle_free(*handle);*handle=0; }
 uint32_t length(void *array,uint32_t max) { uintptr_t n=0;if(array)std::memcpy(&n,static_cast<uint8_t *>(array)+24,8);return n<=max?static_cast<uint32_t>(n):UINT32_MAX; }
 void *element(void *array,uint32_t index) { return load<void *>(array,32+static_cast<size_t>(index)*8); }
 bool original_call(Slot slot,void *self,void **args=nullptr) { const uint32_t bit=1u<<slot;reentry|=bit;bool ok=invoke_void(m.hook[slot],self,args);reentry&=~bit;return ok; }
+#if defined(SIFAS_MV_JP)
+#include "SIFASMVStaticBindingsJP.hpp"
+#else
 #include "SIFASMVStaticBindings.hpp"
+#endif
 void *Engine::object_new(const StaticClass *type) {
     void *sample=nullptr;
-    if(type==m.texture_constructor.owner)sample=native<void *(*)(const void *)>(0x10396e548)(nullptr);
+    if(type==m.texture_constructor.owner)sample=native<void *(*)(const void *)>(kWhiteTexture)(nullptr);
     else if(type==m.rt_constructor.owner&&camera_manager)sample=load<void *>(camera_manager,f.camera_buffers[0].offset);
-    return sample?native<void *(*)(void *)>(0x101014950)(load<void *>(sample,0)):nullptr;
+    return sample?native<void *(*)(void *)>(kObjectNew)(load<void *>(sample,0)):nullptr;
 }
 bool init_runtime() { if(runtime_ready)return true; if(!loadStaticProfile())return false; runtime_ready=true;return true; }
 bool complete_jobs() {
@@ -352,7 +376,7 @@ bool particle_in_owned_scene(void *object) {
     for(uint32_t i=0;i<particle_scene_count;i++)if(particle_scene_handles[i]==handle)return true;
     return false;
 }
-void particle_uncull(void *object) { native<void (*)(void *)>(0x100611ce4)(object); }
+void particle_uncull(void *object) { native<void (*)(void *)>(kParticleWake)(object); }
 bool snapshot_particle_culling() {
     // One bounded discovery after graph construction includes inactive future
     // PrefabControlPlayable roots. Serialized source prefabs have scene 0 and
@@ -1078,13 +1102,13 @@ BOOL SIFASMVBindingsInstallOriginals(const SIFASMVBindingOriginals *input,NSErro
     installed=true;return YES;
 }
 NSDictionary *SIFASMVBindingsStatus(void) {
-    return @{@"profile":@"GL-3.12.0-offline-static",@"installed":@(installed),@"active":@(active.load()),@"quarantined":@(quarantined),@"liveDirectorObserved":@(runtime_ready&&director&&observed_director_root),@"finalOverlayObserved":@(observed_overlay_root!=0),@"simulationTick":@(tick),@"phase":[NSString stringWithUTF8String:cached.phase],@"lastFailure":[NSString stringWithUTF8String:cached.failure]};
+    return @{@"profile":bindingProfile,@"installed":@(installed),@"active":@(active.load()),@"quarantined":@(quarantined),@"liveDirectorObserved":@(runtime_ready&&director&&observed_director_root),@"finalOverlayObserved":@(observed_overlay_root!=0),@"simulationTick":@(tick),@"phase":[NSString stringWithUTF8String:cached.phase],@"lastFailure":[NSString stringWithUTF8String:cached.failure]};
 }
 NSDictionary *SIFASMVBindingsSongSnapshot(void) {
     if(![NSThread isMainThread]||active)return @{};
     AmvGameStatus status{};AmvAudioSelection selection{};
     if(!audio_selection(&status,&selection))return @{};
-    int32_t identity=native<int32_t (*)(void *,const void *)>(0x103952b08)(director,nullptr);
+    int32_t identity=native<int32_t (*)(void *,const void *)>(kObjectInstanceID)(director,nullptr);
     return @{@"sheet":[NSString stringWithUTF8String:status.cue_sheet],@"cue":[NSString stringWithUTF8String:status.cue_name],@"scene_identity":@(identity),@"song_fingerprint":@(status.song_fingerprint),@"music_length_ms":@(status.music_length_ms),@"current_time_ms":@(status.current_time_ms),@"start_time_ms":@0,@"source_offset_ms":@0,@"gain":@(status.gain)};
 }
 NSDictionary *SIFASMVBindingsAudioSelection(void) {
@@ -1142,12 +1166,12 @@ BOOL SIFASMVBindingsQueueOpen(NSDictionary *input,void (^completion)(NSString *)
     try {
         void *manager=queueSceneManager();
         if(!manager){queueLog("open rejected at scene-manager: unavailable");return NO;}
-        if(native<uint8_t (*)(void *,const void *)>(0x10162d11c)(manager,nullptr)){queueLog("open rejected at scene-manager: a scene transition is in progress");return NO;}
+        if(native<uint8_t (*)(void *,const void *)>(kQueueSceneTransitioning)(manager,nullptr)){queueLog("open rejected at scene-manager: a scene transition is in progress");return NO;}
         void *scene=queueFindUniqueUnityObject(*f.scene_pre_final.owner,true);
         if(scene&&!(queueNavigation.sourceScene=root(scene))){queueLog("open rejected at scene.retain: the loaded MV scene could not be retained");return NO;}
         queueNavigation.selection=selection;
         queueNavigation.sourceDirector=director&&alive(director)?
-            native<int32_t (*)(void *,const void *)>(0x103952b08)(director,nullptr):0;
+            native<int32_t (*)(void *,const void *)>(kObjectInstanceID)(director,nullptr):0;
         void *transition=queueDeckTransition(selection);
         if(!transition) {
             queueLog("open rejected at deck-transition: live %d difficulty %d",selection.liveMaster,selection.difficulty);
@@ -1155,10 +1179,10 @@ BOOL SIFASMVBindingsQueueOpen(NSDictionary *input,void (^completion)(NSString *)
         }
         if(scene) {
             queueNavigation.phase=QueueNavigationPhase::Leaving;
-            native<void (*)(void *,const void *)>(0x101379258)(scene,nullptr);
+            native<void (*)(void *,const void *)>(kQueueLeaveScene)(scene,nullptr);
         } else {
             queueNavigation.phase=QueueNavigationPhase::Picker;
-            native<void (*)(void *,void *,int32_t,const void *)>(0x10161d2d8)(manager,transition,1,nullptr);
+            native<void (*)(void *,void *,int32_t,const void *)>(kQueueChangeScene)(manager,transition,1,nullptr);
         }
         queueNavigationCompletion=[completion copy];
         queuePollNavigation(++queueNavigationGeneration,480);
@@ -1299,7 +1323,7 @@ extern "C" void *SIFASMVQueueMemberAssets(int32_t liveMaster,uint64_t deck,const
     // This return address uniquely identifies the active 3D scene load.
     // The picker package query uses the same factory from another call site.
     const auto caller=reinterpret_cast<intptr_t>(__builtin_return_address(0));
-    const bool sceneLoad=caller==0x101ea098c+slide;
+    const bool sceneLoad=caller==kQueueAssetsCaller+slide;
     if(!queueOnUnityThread() || queueAssetScope)return fallback(liveMaster,deck,mi);
     if(queueNavigation.phase!=QueueNavigationPhase::Playing ||
        queueNavigation.selection.liveMaster!=liveMaster || queueNavigation.selection.deck!=queueNullableValue(deck)) {
@@ -1365,7 +1389,7 @@ extern "C" int32_t SIFASMVQueueViewStatus(void *member,const void *mi) {
 }
 extern "C" void *SIFASMVQueueNextSceneData(void *scene,const void *mi) {
     const auto caller=reinterpret_cast<intptr_t>(__builtin_return_address(0));
-    if(caller==0x101379964+slide && queueOnUnityThread() && queueNavigation.phase==QueueNavigationPhase::Leaving &&
+    if(caller==kQueueNextSceneCaller+slide && queueOnUnityThread() && queueNavigation.phase==QueueNavigationPhase::Leaving &&
        scene==e.gchandle_get_target(queueNavigation.sourceScene)) {
         if(void *transition=e.gchandle_get_target(queueNavigation.transition)) {
             queueNavigation.phase=QueueNavigationPhase::Picker;
@@ -1377,7 +1401,7 @@ extern "C" void *SIFASMVQueueNextSceneData(void *scene,const void *mi) {
 extern "C" void *SIFASMVQueueLiveVO(const void *mi) {
     const auto caller=reinterpret_cast<intptr_t>(__builtin_return_address(0));
     void *liveVO=queueOriginals.queueLiveVO(mi);
-    if(caller!=0x101379ac0+slide || !queueOnUnityThread())return liveVO;
+    if(caller!=kQueueLiveVOCaller+slide || !queueOnUnityThread())return liveVO;
     void *setting=static_instance(liveVO,&queueLiveVOClass)?load<void *>(liveVO,0x18):nullptr;
     if(queueApplyingSelection()) {
         queueMarkOverriddenLoad(queueLiveStateId());
@@ -1406,7 +1430,7 @@ extern "C" void *SIFASMVQueueLiveVO(const void *mi) {
 extern "C" void *SIFASMVQueueQuality(const void *mi) {
     const auto caller=reinterpret_cast<intptr_t>(__builtin_return_address(0));
     void *quality=queueOriginals.queueQuality(mi);
-    if(caller!=0x101379acc+slide || !queueOnUnityThread())return quality;
+    if(caller!=kQueueQualityCaller+slide || !queueOnUnityThread())return quality;
     if(queueApplyingSelection()) {
         queueMarkOverriddenLoad(queueLiveStateId());
         QueuedGraphics current{};

@@ -3,7 +3,11 @@
 #import "SIFASMVExportFOV.hpp"
 #import <CoreFoundation/CoreFoundation.h>
 #import <objc/runtime.h>
+#if defined(SIFAS_MV_JP)
+#include "SIFASMVExportPatchProfileJP.h"
+#else
 #include "SIFASMVExportPatchProfile.h"
+#endif
 #include <atomic>
 #include <cmath>
 #include <cstdarg>
@@ -90,10 +94,22 @@ NSUserDefaults *fovDefaults;
 std::atomic<DefaultsObject> originalDefaultsObject;
 std::atomic<DefaultsDouble> originalDefaultsDouble;
 
-// Unchanged SIFASFeatures.dylib from the pinned 18.7 standalone IPA.
+// These values identify the original FOV library for the selected game image.
+#if defined(SIFAS_MV_JP)
+constexpr uint8_t fovFeatureUUID[] = {0x4c, 0x4c, 0x44, 0x79, 0x55, 0x55, 0x31, 0x44,
+                                     0xa1, 0xa4, 0x3d, 0x05, 0xc6, 0x19, 0xf7, 0x8c};
+constexpr uintptr_t fovConfigAddress = 0x10571dd20;
+constexpr size_t fovTextSize = 0xb21c;
+constexpr uint32_t objectMinWord = 0x940029e0, objectMaxWord = 0x940029ce;
+constexpr uint32_t doubleMinWord = 0x940029d6, doubleMaxWord = 0x940029c5;
+#else
 constexpr uint8_t fovFeatureUUID[] = {0x4c, 0x4c, 0x44, 0x62, 0x55, 0x55, 0x31, 0x44,
                                      0xa1, 0x10, 0xcb, 0x94, 0xf1, 0xba, 0x04, 0xb0};
 constexpr uintptr_t fovConfigAddress = 0x1057338a0;
+constexpr size_t fovTextSize = 0xb360;
+constexpr uint32_t objectMinWord = 0x94002a31, objectMaxWord = 0x94002a1f;
+constexpr uint32_t doubleMinWord = 0x94002a27, doubleMaxWord = 0x94002a16;
+#endif
 constexpr uintptr_t preferenceReader = 0x4a5c;
 constexpr uintptr_t objectMinCall = 0x4ab4, objectMaxCall = 0x4afc;
 constexpr uintptr_t doubleMinCall = 0x4adc, doubleMaxCall = 0x4b20;
@@ -182,14 +198,14 @@ bool resolveFOVRuntime() {
         const uintptr_t slide = _dyld_get_image_vmaddr_slide(index);
         const auto code = [slide](uintptr_t address) { return reinterpret_cast<const uint32_t *>(slide + address); };
         constexpr uint32_t readerStart[] = {0xd10283ff, 0x6d0323e9, 0xa9046ffc, 0xa90567fa};
-        if (!text || text->addr != 0x4000 || text->size != 0xb360)
+        if (!text || text->addr != 0x4000 || text->size != fovTextSize)
             return fovUnresolved("fov.feature-code", "%s", "SIFASFeatures.dylib __TEXT,__text differs");
         if (reinterpret_cast<uintptr_t>(method_getImplementation(poll)) != slide + 0x4024)
             return fovUnresolved("fov.feature-poll", "%s", "-[SIFASFeatures poll:] is not the pinned implementation (replaced or hooked)");
         if (std::memcmp(code(preferenceReader), readerStart, sizeof(readerStart)) ||
-            *code(0x4064) != 0x9400027e || *code(objectMinCall) != 0x94002a31 ||
-            *code(objectMaxCall) != 0x94002a1f || *code(doubleMinCall) != 0x94002a27 ||
-            *code(doubleMaxCall) != 0x94002a16)
+            *code(0x4064) != 0x9400027e || *code(objectMinCall) != objectMinWord ||
+            *code(objectMaxCall) != objectMaxWord || *code(doubleMinCall) != doubleMinWord ||
+            *code(doubleMaxCall) != doubleMaxWord)
             return fovUnresolved("fov.feature-code", "%s", "the SIFASFeatures FOV preference reader differs");
         fovRuntime = {live, reinterpret_cast<RefreshFOV>(slide + preferenceReader), slide};
         return true;

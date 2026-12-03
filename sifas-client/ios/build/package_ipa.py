@@ -208,7 +208,7 @@ def original_preservation(source, stage, pin, intended_info):
             'all_original_entries_present': True, 'original_FOV_orientation_MV_duplicate_material_settings_code_preserved': True}
 
 
-def archive_stage(stage, source, output):
+def archive_stage(stage, source, output, *, added_entries_timestamp=None):
     require(not output.exists(), 'Fresh IPA output required')
     output.parent.mkdir(parents=True, exist_ok=True)
     written = set()
@@ -232,7 +232,14 @@ def archive_stage(stage, source, output):
             if name in written or name+'/' in written or path.is_dir():
                 continue
             require(not path.is_symlink(), 'Only reviewed original symlinks are allowed')
-            archive.write(path, name)
+            if added_entries_timestamp is None:
+                archive.write(path, name)
+                continue
+            item = zipfile.ZipInfo.from_file(path, name)
+            item.date_time = added_entries_timestamp
+            item.compress_type = zipfile.ZIP_DEFLATED
+            with path.open('rb') as incoming, archive.open(item, 'w', force_zip64=True) as target:
+                stream_copy(incoming, target, size=item.file_size)
 
 
 def package(source, runtime, native, payload, output, work, report, *, lock, version=None, repo=ROOT):

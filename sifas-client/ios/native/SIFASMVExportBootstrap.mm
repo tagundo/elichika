@@ -1,5 +1,10 @@
 #import "SIFASMVExportBindings.h"
+#if defined(SIFAS_MV_JP)
+#include "SIFASMVExportPatchProfileJP.h"
+#else
 #include "SIFASMVExportPatchProfile.h"
+static constexpr size_t kSIFASMVOriginalFileInsertion=91455488;
+#endif
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <atomic>
@@ -41,7 +46,7 @@ bool verify(intptr_t &slide) {
             if (!std::strncmp(segment->segname,"__SIFASMVX",16) || !std::strncmp(segment->segname,"__SIFASMVD",16)) {
                 const bool executable=!std::strncmp(segment->segname,"__SIFASMVX",16);
                 const uintptr_t preferred=executable?kSIFASMVRX:kSIFASMVRW;
-                const uint64_t fileOffset=91455488+(executable?0:16384);
+                const uint64_t fileOffset=kSIFASMVOriginalFileInsertion+(executable?0:16384);
                 const vm_prot_t protections=executable?(VM_PROT_READ|VM_PROT_EXECUTE):(VM_PROT_READ|VM_PROT_WRITE);
                 if (segmentIndex!=(executable?4:5) || segment->vmaddr!=preferred ||
                     segment->vmsize!=16384 || segment->fileoff!=fileOffset || segment->filesize!=16384 ||
@@ -56,7 +61,7 @@ bool verify(intptr_t &slide) {
                 else { if(rw)return false; rw=true; }
             } else if (!std::strncmp(segment->segname,"__LINKEDIT",16)) {
                 if (segmentIndex!=6 || segment->vmaddr!=kSIFASMVRX+32768 ||
-                    segment->fileoff!=91455488+32768) return false;
+                    segment->fileoff!=kSIFASMVOriginalFileInsertion+32768) return false;
                 linkedit=true;
             }
             segmentIndex++;

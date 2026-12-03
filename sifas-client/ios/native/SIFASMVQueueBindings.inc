@@ -1,4 +1,4 @@
-// GL 3.12.0 queue bindings. All managed calls are made on Unity's main
+// SIFAS 3.12.0 queue bindings. All managed calls are made on Unity's main
 // thread. The packaging profile pins the executable before patching.
 struct QueuedMember {
     int32_t position, member, suit, view;
@@ -57,6 +57,7 @@ struct QueueAssetScope {
 };
 thread_local QueueAssetScope *queueAssetScope;
 
+#if !defined(SIFAS_MV_JP)
 constexpr StaticClass queueDeckSceneClass{"LLAS.Scene.EntryPoint.LiveMvDeckSelectScene",0x1047fcc80,false};
 constexpr StaticClass queueDeckRootClass{"LLAS.Scene.LiveMvDeckSelect.LiveMvDeckSelectRoot",0x1048704f0,false};
 constexpr StaticClass queueMemberAssetClass{"LLAS.DM.ValueObject.LiveMember3DAssetVO",0x1047e5200,false};
@@ -66,6 +67,36 @@ constexpr StaticClass queueSettingClass{"LLAS.DM.ValueObject.LiveSettingVO",0x10
 constexpr StaticClass queueModelPathClass{"LLAS.DM.ValueObject.MemberModelPathVO",0x10484ca40,false};
 constexpr StaticClass queueFacialPathClass{"LLAS.DM.ValueObject.MemberFacialPathVO",0x10484c9e0,false};
 constexpr StaticClass queueFacialAnimationPathClass{"LLAS.DM.ValueObject.MemberFacialAnimationPathVO",0x10484c980,false};
+constexpr uintptr_t kQueueCurrentState=0x101ae5080;
+constexpr uintptr_t kQueueUserMembers=0x101e47a88;
+constexpr uintptr_t kQueueMemberByIDInfo=0x10589e760;
+constexpr uintptr_t kQueueMemberByID=0x103212a44;
+constexpr uintptr_t kQueueMapClass=0x105868670;
+constexpr uintptr_t kQueueMapCtorInfo=0x1058df3b0;
+constexpr uintptr_t kQueueMapAddInfo=0x1058df3c0;
+constexpr uintptr_t kQueueMapCtor=0x1031f78e0;
+constexpr uintptr_t kQueueMapAdd=0x1031f8354;
+constexpr uintptr_t kQueueSceneManagerClass=0x105869110;
+constexpr uintptr_t kQueueGetManagerInfo=0x1058f1538;
+constexpr uintptr_t kQueueClassInit=0x10102e358;
+constexpr uintptr_t kQueueGetSceneManager=0x1035bc074;
+constexpr uintptr_t kQueueTransitionClass=0x105882970;
+constexpr uintptr_t kQueueTransitionCtor=0x101378f64;
+constexpr uintptr_t kQueueClickDeck=0x1018c02a0;
+constexpr uintptr_t kQueueChangeStage=0x10157cc48;
+constexpr uintptr_t kQueueGetTab=0x1018bfd84;
+constexpr uintptr_t kQueuePlayRoutine=0x10157cbb4;
+constexpr uintptr_t kQueueStartCoroutine=0x103950828;
+constexpr uintptr_t kQueueSceneTransitioning=0x10162d11c;
+constexpr uintptr_t kQueueLeaveScene=0x101379258;
+constexpr uintptr_t kQueueChangeScene=0x10161d2d8;
+constexpr uintptr_t kQueueAssetsCaller=0x101ea098c;
+constexpr uintptr_t kQueueNextSceneCaller=0x101379964;
+constexpr uintptr_t kQueueLiveVOCaller=0x101379ac0;
+constexpr uintptr_t kQueueQualityCaller=0x101379acc;
+constexpr uint32_t kQueueMapUsage=42467;
+constexpr uint32_t kQueuePickerUsage=41973;
+#endif
 
 bool queueOnUnityThread() {
     return [NSThread isMainThread] && thread_known && pthread_equal(pthread_self(),unity_thread);
@@ -115,10 +146,10 @@ void *queueUsageCell(uintptr_t address) {
     return *reinterpret_cast<void **>(address+slide);
 }
 void queueInitialize(uint32_t usage) {
-    native<void (*)(uint32_t)>(0x101037c34)(usage);
+    native<void (*)(uint32_t)>(kInitializeMetadata)(usage);
 }
 void *queueCurrentState() {
-    return native<void *(*)(const void *)>(0x101ae5080)(nullptr);
+    return native<void *(*)(const void *)>(kQueueCurrentState)(nullptr);
 }
 // found receives the number of matching live objects (UINT32_MAX when the
 // search itself failed); only exactly one match is returned.
@@ -164,7 +195,7 @@ int64_t queueLiveStateId() {
     return live?load<int64_t>(live,0x10):0;
 }
 int32_t queueDirectorIdentity() {
-    return director&&alive(director)?native<int32_t (*)(void *,const void *)>(0x103952b08)(director,nullptr):0;
+    return director&&alive(director)?native<int32_t (*)(void *,const void *)>(kObjectInstanceID)(director,nullptr):0;
 }
 bool queueSameLive(const QueuedSelection &left, const QueuedSelection &right) {
     return left.liveMaster==right.liveMaster && left.stage==right.stage && left.deck==right.deck;
@@ -199,14 +230,14 @@ bool queueApplyingSelection() {
 int32_t queueReadMemberView(int32_t memberId) {
     void *state=queueCurrentState();
     void *model=state?load<void *>(state,0x10):nullptr;
-    void *membersById=model?native<void *(*)(void *,const void *)>(0x101e47a88)(model,nullptr):nullptr;
+    void *membersById=model?native<void *(*)(void *,const void *)>(kQueueUserMembers)(model,nullptr):nullptr;
     if(!membersById)return 0;
     // The 3D asset VO constructor initializes this exact Dictionary<Int32,
     // UserMember>.TryGetValue specialization and uses it before the view flag.
-    void *info=queueUsageCell(0x10589e760);
+    void *info=queueUsageCell(kQueueMemberByIDInfo);
     if(!info)return 0;
     void *member=nullptr;
-    if(!native<uint8_t (*)(void *,int32_t,void **,const void *)>(0x103212a44)(membersById,memberId,&member,info))return 1;
+    if(!native<uint8_t (*)(void *,int32_t,void **,const void *)>(kQueueMemberByID)(membersById,memberId,&member,info))return 1;
     return member?queueOriginals.queueViewStatus(member,nullptr):0;
 }
 bool queueReadAppearance(void *vo, uint64_t &appearance) {
@@ -368,13 +399,13 @@ NSDictionary *queueEncodeSelection(const QueuedSelection &selection) {
 bool queueGetDeckMaps(QueueAssetScope &scope) {
     // Exact IL2CPP class/MethodInfo cells and metadata-usage list from
     // LivePartnerState's existing Dictionary<Int32,Int32> constructor.
-    queueInitialize(42467);
-    void *klass=queueUsageCell(0x105868670),*ctor=queueUsageCell(0x1058df3b0);
-    void *add=queueUsageCell(0x1058df3c0);
+    queueInitialize(kQueueMapUsage);
+    void *klass=queueUsageCell(kQueueMapClass),*ctor=queueUsageCell(kQueueMapCtorInfo);
+    void *add=queueUsageCell(kQueueMapAddInfo);
     if(!klass||!ctor||!add)return false;
-    auto objectNew=native<void *(*)(void *)>(0x101014950);
-    auto newMap=native<void (*)(void *,int32_t,const void *)>(0x1031f78e0);
-    auto insert=native<void (*)(void *,int32_t,int32_t,const void *)>(0x1031f8354);
+    auto objectNew=native<void *(*)(void *)>(kObjectNew);
+    auto newMap=native<void (*)(void *,int32_t,const void *)>(kQueueMapCtor);
+    auto insert=native<void (*)(void *,int32_t,int32_t,const void *)>(kQueueMapAdd);
     void *memberMap=objectNew(klass);
     if(!(scope.memberMap=root(memberMap)))return false;
     newMap(memberMap,scope.selection.count,ctor);
@@ -389,22 +420,22 @@ bool queueGetDeckMaps(QueueAssetScope &scope) {
     return true;
 }
 void *queueSceneManager() {
-    queueInitialize(41973); // The original MV picker action initializes these cells.
-    void *klass=queueUsageCell(0x105869110),*info=queueUsageCell(0x1058f1538);
+    queueInitialize(kQueuePickerUsage); // The original MV picker action initializes these cells.
+    void *klass=queueUsageCell(kQueueSceneManagerClass),*info=queueUsageCell(kQueueGetManagerInfo);
     if(!klass||!info)return nullptr;
     if((load<uint16_t>(klass,0x126)&(1u<<9)) && !load<uint32_t>(klass,0xd8))
-        native<void (*)(void *)>(0x10102e358)(klass);
-    return native<void *(*)(const void *)>(0x1035bc074)(info);
+        native<void (*)(void *)>(kQueueClassInit)(klass);
+    return native<void *(*)(const void *)>(kQueueGetSceneManager)(info);
 }
 void *queueDeckTransition(const QueuedSelection &selected) {
-    queueInitialize(41973);
-    void *klass=queueUsageCell(0x105882970);
+    queueInitialize(kQueuePickerUsage);
+    void *klass=queueUsageCell(kQueueTransitionClass);
     if(!klass)return nullptr;
-    void *transition=native<void *(*)(void *)>(0x101014950)(klass);
+    void *transition=native<void *(*)(void *)>(kObjectNew)(klass);
     uint32_t retained=root(transition);
     if(!retained)return nullptr;
     try {
-        native<void (*)(void *,int32_t,int32_t,const void *)>(0x101378f64)(
+        native<void (*)(void *,int32_t,int32_t,const void *)>(kQueueTransitionCtor)(
             transition,selected.liveMaster,selected.difficulty,nullptr);
     } catch (...) { release(&retained); throw; }
     queueNavigation.transition=retained;
@@ -434,17 +465,17 @@ bool queueBeginningPicker(void *deckScene) {
         if(stage&&!load<uint8_t>(stage,0x20)&&load<int32_t>(stage,0x10)==queueNavigation.selection.stage)stageIndex=i;
     }
     if(tabIndex<0||stageIndex<0)return false;
-    native<void (*)(void *,int32_t,const void *)>(0x1018c02a0)(tabGroup,tabIndex,nullptr);
-    native<void (*)(void *,int32_t,const void *)>(0x10157cc48)(picker,stageIndex,nullptr);
-    void *selectedTab=native<void *(*)(void *,const void *)>(0x1018bfd84)(tabGroup,nullptr);
+    native<void (*)(void *,int32_t,const void *)>(kQueueClickDeck)(tabGroup,tabIndex,nullptr);
+    native<void (*)(void *,int32_t,const void *)>(kQueueChangeStage)(picker,stageIndex,nullptr);
+    void *selectedTab=native<void *(*)(void *,const void *)>(kQueueGetTab)(tabGroup,nullptr);
     void *selectedStage=load<void *>(picker,0x78);
     if(selectedTab!=element(tabs,tabIndex)||selectedStage!=element(stages,stageIndex))return false;
     // The original picker coroutine prefetches these models, then dispatches
     // the regular Play RPC and normal LiveMvScene coroutine via its callback.
-    void *routine=native<void *(*)(void *,const void *)>(0x10157cbb4)(picker,nullptr);
+    void *routine=native<void *(*)(void *,const void *)>(kQueuePlayRoutine)(picker,nullptr);
     if(!routine)return false;
     queueNavigation.phase=QueueNavigationPhase::Playing;
-    return native<void *(*)(void *,void *,const void *)>(0x103950828)(picker,routine,nullptr)!=nullptr;
+    return native<void *(*)(void *,void *,const void *)>(kQueueStartCoroutine)(picker,routine,nullptr)!=nullptr;
 }
 void queueCompleteNavigation(NSString *error) {
     ++queueNavigationGeneration;
@@ -461,7 +492,7 @@ void queuePollNavigation(uint64_t generation, unsigned remaining) {
         if(!remaining) { queueCompleteNavigation(@"Timed out while preparing the registered MV."); return; }
         try {
             void *manager=queueSceneManager();
-            if(manager && !native<uint8_t (*)(void *,const void *)>(0x10162d11c)(manager,nullptr)) {
+            if(manager && !native<uint8_t (*)(void *,const void *)>(kQueueSceneTransitioning)(manager,nullptr)) {
                 if(queueNavigation.phase==QueueNavigationPhase::Picker ||
                    queueNavigation.phase==QueueNavigationPhase::Leaving) {
                     void *picker=queueFindUniqueUnityObject(queueDeckSceneClass);
@@ -480,10 +511,10 @@ void queuePollNavigation(uint64_t generation, unsigned remaining) {
                     const auto &expected=queueNavigation.selection;
                     if(scene && scene!=e.gchandle_get_target(queueNavigation.sourceScene) &&
                        queueReadLiveIdentity(observed) &&
-                       native<int32_t (*)(void *,const void *)>(0x103952b08)(director,nullptr)!=queueNavigation.sourceDirector &&
+                       native<int32_t (*)(void *,const void *)>(kObjectInstanceID)(director,nullptr)!=queueNavigation.sourceDirector &&
                        queueSameLive(observed,expected)) {
                         queueLoadedSelection=expected;
-                        queueLoadedDirector=native<int32_t (*)(void *,const void *)>(0x103952b08)(director,nullptr);
+                        queueLoadedDirector=native<int32_t (*)(void *,const void *)>(kObjectInstanceID)(director,nullptr);
                         // This director now names the overridden load exactly.
                         queueOverriddenLoad={};
                         queueCompleteNavigation(nil);

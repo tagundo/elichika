@@ -1,4 +1,6 @@
+#if !defined(SIFAS_JP_CORNER_ONLY)
 #import "SIFASMVExportSession.h"
+#endif
 #import "SIFASMVStandaloneAdapter.h"
 #import "SIFASMVCornerHold.h"
 #import <objc/runtime.h>
@@ -24,16 +26,22 @@ UIAlertController *exportMenu(id type, SEL selector, NSString *title, NSString *
     if (settings) {
         if (cornerHold && message) message=[cornerHold cornerHoldSettingsMessage:message];
         NSString *version=[NSBundle.mainBundle objectForInfoDictionaryKey:@"SIFASBuildVersion"] ?: @"";
+#if defined(SIFAS_JP_CORNER_ONLY)
+        message=[message stringByAppendingFormat:@"\n\nBuild %@",version];
+#else
         message=[message stringByAppendingFormat:@"\n\nBuild %@ · MP4 export supports paused MVs.",version];
+#endif
     }
     UIAlertController *menu=originalFactory(type,selector,title,message,style);
     if (settings) {
+#if !defined(SIFAS_JP_CORNER_ONLY)
         [menu addAction:[UIAlertAction actionWithTitle:@"MP4 export" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
             UIViewController *presenter=gamePresenter ?: SIFASMVStandalonePresenter();
             // The export form is a UIView in the game window. UIAlertController
             // dismisses itself; a second dismiss call can omit its completion.
             ElichikaPresentMVExportMenu(presenter);
         }]];
+#endif
         if (cornerHold) [menu addAction:[cornerHold cornerHoldActionWithPresenter:^UIViewController *{
             return gamePresenter ?: SIFASMVStandalonePresenter();
         }]];

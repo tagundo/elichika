@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import struct
+from typing import NamedTuple
 
 CHUNK = 1024 * 1024
 PAGE = 16384
@@ -31,6 +32,51 @@ HEADER_END = 7008
 HEADER_SHA256 = '1348c9af9145b0263f64643003739134f3f7019b758526619b99f596fa583103'
 HOST_LOAD = '@rpath/ElichikaHost.framework/ElichikaHost'
 PROFILE = Path(__file__).with_name('mv_export_profile.json')
+JP_PROFILE = Path(__file__).with_name('mv_export_profile_JP.json')
+
+
+class ImageLayout(NamedTuple):
+    profile: Path
+    size: int
+    source_sha: str
+    uuid: bytes
+    header_sha: str
+    insertion: int
+    rx: int
+    linkedit_vm_size: int
+    linkedit_file_size: int
+    tail_branch: int
+    hook_count: int
+
+    @property
+    def rw(self):
+        return self.rx + PAGE
+
+    @property
+    def rx_size(self):
+        return self.hook_count * 64
+
+
+GL_LAYOUT = ImageLayout(PROFILE, SOURCE_SIZE, SOURCE_SHA256, UUID, HEADER_SHA256,
+                        INSERTION, RX_VA, 0x324000, 0x323440, 0x10149e268, HOOK_COUNT)
+JP_LAYOUT = ImageLayout(JP_PROFILE, 94661200,
+                        '32177423acdecfa39fce1c7ed9d4f18d6ad57ed980b39d5967229a5c56221e6a',
+                        bytes.fromhex('a9bc7cec19e43a3e899dd2a3daa05723'),
+                        '3a00c81129dacc9cb572134bac4e81379c3bf5b9fb3d4af5fcfe30e6df6e9361',
+                        0x5724000, 0x105b68000, 0x324000, 0x322a50, 0x101499acc, HOOK_COUNT)
+LAYOUTS = {'GL': GL_LAYOUT, 'JP': JP_LAYOUT}
+HOOK_ORDER = ('timeUpdate', 'liveUpdate', 'musicUpdate', 'memberUpdate', 'overlayRender',
+              'screenWidth', 'screenHeight', 'memberLateUpdate', 'cameraPostRender', 'queueMemberAssets',
+              'queueMemberMap', 'queueSuitMap', 'queueViewStatus', 'queueNextSceneData', 'queueQuality', 'queueLiveVO')
+
+
+def image_layout(profile):
+    for item in LAYOUTS.values():
+        if profile.get('source_uuid') == item.uuid.hex() and profile.get('source_main_sha256') == item.source_sha:
+            return item
+    raise ValueError('MV patch profile does not pin a supported original game')
+
+
 U32 = lambda b, o=0: struct.unpack_from('<I', b, o)[0]
 U64 = lambda b, o=0: struct.unpack_from('<Q', b, o)[0]
 
@@ -74,31 +120,32 @@ def contract(profile):
     return sha(json.dumps(profile, sort_keys=True, separators=(',', ':')).encode())
 
 
-def load_profile():
-    profile = json.loads(PROFILE.read_text())
-    require(profile['schema'] == CONTRACT_VERSION and profile['source_main_sha256'] == SOURCE_SHA256 and
-            profile['source_uuid'] == UUID.hex() and len(profile['hooks']) == HOOK_COUNT,
+def load_profile(region='GL'):
+    require(region in LAYOUTS, 'Unknown MV offline patch region')
+    layout = LAYOUTS[region]
+    profile = json.loads(layout.profile.read_text())
+    require(profile['schema'] == CONTRACT_VERSION and profile['source_main_sha256'] == layout.source_sha and
+            profile['source_uuid'] == layout.uuid.hex() and len(profile['hooks']) == layout.hook_count,
             'MV generated profile identity differs')
-    require(profile['shim_layout'] == {'version': CONTRACT_VERSION, 'hook_capacity': 16,
+    require(profile['shim_layout'] == {'version': CONTRACT_VERSION, 'hook_capacity': HOOK_COUNT,
             'callback_slots_offset': CALLBACK_OFFSET, 'original_slots_offset': ORIGINAL_OFFSET,
-            'sidecar_bytes': SIDECAR_SIZE, 'rx_bytes': RX_SIZE}, 'MV sidecar layout differs')
-    require([h['key'] for h in profile['hooks']] == ['timeUpdate', 'liveUpdate', 'musicUpdate',
-            'memberUpdate', 'overlayRender', 'screenWidth', 'screenHeight', 'memberLateUpdate',
-            'cameraPostRender', 'queueMemberAssets', 'queueMemberMap', 'queueSuitMap',
-            'queueViewStatus', 'queueNextSceneData', 'queueQuality', 'queueLiveVO'],
+            'sidecar_bytes': SIDECAR_SIZE, 'rx_bytes': layout.rx_size}, 'MV sidecar layout differs')
+    require(tuple(h['key'] for h in profile['hooks']) == HOOK_ORDER[:layout.hook_count],
             'MV typed callback order differs')
+    require(len({h['va'] for h in profile['hooks']}) == layout.hook_count, 'Duplicate MV hook entry')
     for index, hook in enumerate(profile['hooks']):
-        require(hook['preferred_rva'] == hook['va']-0x100000000 and
-                hook['patched_first_word'] == branch(hook['va'], RX_VA+index*64) and
-                hook['shim_preferred_rva'] == RX_VA+index*64-0x100000000 and
-                hook['trampoline_preferred_rva'] == RX_VA+index*64+16-0x100000000 and
-                hook['callback_slot_preferred_rva'] == RW_VA+CALLBACK_OFFSET+index*8-0x100000000,
+        require(len(bytes.fromhex(hook['first32hex'])) == 32 and
+                hook['preferred_rva'] == hook['va']-0x100000000 and
+                hook['patched_first_word'] == branch(hook['va'], layout.rx+index*64) and
+                hook['shim_preferred_rva'] == layout.rx+index*64-0x100000000 and
+                hook['trampoline_preferred_rva'] == layout.rx+index*64+16-0x100000000 and
+                hook['callback_slot_preferred_rva'] == layout.rw+CALLBACK_OFFSET+index*8-0x100000000,
                 'MV profile preferred RVA/branch binding differs')
     return profile
 
 
-def shim(hook, index):
-    start, slot = RX_VA+index*64, RW_VA+CALLBACK_OFFSET+index*8
+def shim(hook, index, layout=GL_LAYOUT):
+    start, slot = layout.rx+index*64, layout.rw+CALLBACK_OFFSET+index*8
     pages = (slot >> 12)-(start >> 12)
     require(-(1 << 20) <= pages < (1 << 20), 'ADRP target out of range')
     adrp = 0x90000010 | ((pages & 3) << 29) | (((pages >> 2) & 0x7ffff) << 5)
@@ -107,9 +154,9 @@ def shim(hook, index):
     # The only relocated PC-relative instruction in this exact profile is
     # Music.Update's unconditional tail branch. No general relocator exists.
     if hook['key'] == 'musicUpdate':
-        require(branch_target(hook['va'], first) == 0x10149e268,
+        require(branch_target(hook['va'], first) == layout.tail_branch,
                 'Music.Update original tail branch differs')
-        first = branch(start+16, 0x10149e268)
+        first = branch(start+16, layout.tail_branch)
     else:
         require(first == hook['first_instruction'], 'Unreviewed entry instruction')
     words = (adrp, load, 0xb4000050, 0xd61f0200, first,
@@ -118,14 +165,15 @@ def shim(hook, index):
 
 
 def sidecar(profile):
+    layout = image_layout(profile)
     data = bytearray(SIDECAR_SIZE)
     struct.pack_into('<QII3QII', data, 0, 0x31564d5341464953, CONTRACT_VERSION, SIDECAR_SIZE,
-                     0x100000000, RX_VA, RW_VA, len(profile['hooks']), 0)
+                     0x100000000, layout.rx, layout.rw, len(profile['hooks']), 0)
     data[48:80] = bytes.fromhex(contract(profile))
-    data[80:96] = UUID
-    data[96:128] = bytes.fromhex(SOURCE_SHA256)
+    data[80:96] = layout.uuid
+    data[96:128] = bytes.fromhex(layout.source_sha)
     for index, hook in enumerate(profile['hooks']):
-        struct.pack_into('<Q', data, ORIGINAL_OFFSET+index*8, RX_VA+index*64+16)
+        struct.pack_into('<Q', data, ORIGINAL_OFFSET+index*8, layout.rx+index*64+16)
     return bytes(data)
 
 
@@ -290,28 +338,30 @@ def segment(name, section, va, fileoff, payload, protections, flags):
 
 
 def prepare(reader, *, add_host=False):
-    profile = load_profile()
-    require(reader.size == SOURCE_SIZE, 'MV patch requires exact original main size')
+    region = 'JP' if reader.size == JP_LAYOUT.size else 'GL'
+    layout = LAYOUTS[region]
+    require(reader.size == layout.size, 'MV patch requires exact original main size')
     digest = hashlib.sha256()
     for offset in range(0, reader.size, CHUNK):
         digest.update(reader.at(offset, min(CHUNK, reader.size-offset)))
-    require(digest.hexdigest() == SOURCE_SHA256, 'MV patch full source SHA256 differs')
+    require(digest.hexdigest() == layout.source_sha, 'MV patch full source SHA256 differs')
+    profile = load_profile(region)
     header = reader.at(0, 8192)
-    require(sha(header[:HEADER_END]) == HEADER_SHA256, 'MV patch load command fingerprint differs')
+    require(sha(header[:HEADER_END]) == layout.header_sha, 'MV patch load command fingerprint differs')
     require(struct.unpack_from('<4I', header) == (0xfeedfacf, 0x100000c, 0, 2),
             'MV patch requires thin arm64 executable')
     count, size = struct.unpack_from('<II', header, 16)
     require(32+size == HEADER_END and not any(header[HEADER_END:8192]),
             'MV patch header reservation differs')
     rewritten, segments, dyld, signature = [], [], None, None
-    moving = RX_VA, RX_VA+3293184
+    moving = layout.rx, layout.rx+layout.linkedit_vm_size
 
     def relocate(block, field, span):
         value = U32(block, field)
         if not value:
             require(span == 0, 'Nonempty LINKEDIT table has zero offset')
             return
-        require(INSERTION <= value <= reader.size and span <= reader.size-value,
+        require(layout.insertion <= value <= reader.size and span <= reader.size-value,
                 'Offset-bearing table is outside original LINKEDIT')
         struct.pack_into('<I', block, field, value+2*PAGE)
 
@@ -327,14 +377,14 @@ def prepare(reader, *, add_host=False):
             require(length == 72+80*nsects and (maxp, initp) != (7, 7), 'Invalid segment protection')
             segments.append((name, va, vm, fo, fs))
             if name == '__LINKEDIT':
-                require((va, vm, fo, fs, nsects) == (RX_VA, 3293184, INSERTION, 3290176, 0),
+                require((va, vm, fo, fs, nsects) == (layout.rx, layout.linkedit_vm_size, layout.insertion, layout.linkedit_file_size, 0),
                         'Original LINKEDIT layout differs')
-                rewritten += [segment('__SIFASMVX', '__text', RX_VA, INSERTION, RX_SIZE, 5, 0x80000400),
-                              segment('__SIFASMVD', '__data', RW_VA, INSERTION+PAGE, SIDECAR_SIZE, 3, 0)]
+                rewritten += [segment('__SIFASMVX', '__text', layout.rx, layout.insertion, layout.rx_size, 5, 0x80000400),
+                              segment('__SIFASMVD', '__data', layout.rw, layout.insertion+PAGE, SIDECAR_SIZE, 3, 0)]
                 struct.pack_into('<Q', block, 24, va+2*PAGE)
                 struct.pack_into('<Q', block, 40, fo+2*PAGE)
             else:
-                require(fo+fs <= INSERTION, 'Original segment crosses insertion')
+                require(fo+fs <= layout.insertion, 'Original segment crosses insertion')
                 for index in range(nsects):
                     p = 72+80*index
                     relocate(block, p+56, U32(block, p+60)*8)
@@ -367,13 +417,13 @@ def prepare(reader, *, add_host=False):
                 require(span % 8 == 0, 'Malformed DATA_IN_CODE')
                 data = reader.at(start, span)
                 for p in range(0, span, 8):
-                    require(U32(data, p)+struct.unpack_from('<H', data, p+4)[0] <= INSERTION,
+                    require(U32(data, p)+struct.unpack_from('<H', data, p+4)[0] <= layout.insertion,
                             'DATA_IN_CODE points past unchanged code')
             relocate(block, 8, span)
         elif cmd == 0x80000028:
-            require(length == 24 and U64(block, 8) < INSERTION, 'Entry point moved')
+            require(length == 24 and U64(block, 8) < layout.insertion, 'Entry point moved')
         elif cmd == 0x2c:
-            require(length == 24 and U32(block, 16) == 0 and U32(block, 8)+U32(block, 12) <= INSERTION,
+            require(length == 24 and U32(block, 16) == 0 and U32(block, 8)+U32(block, 12) <= layout.insertion,
                     'Encrypted/moving crypt extent unsupported')
         else:
             require(cmd in (0xe, 0x1b, 0x25, 0x2a, 0xc, 0x80000018, 0x8000001c),
@@ -384,7 +434,7 @@ def prepare(reader, *, add_host=False):
             ['__PAGEZERO', '__TEXT', '__DATA', '__SIFASMAT', '__LINKEDIT'] and dyld and signature,
             'Required MV patch segment/dyld/signature layout differs')
     require(segments[2][1]+segments[2][2] == segments[3][1] and
-            segments[3][1]+segments[3][2] == RX_VA and segments[2][4] <= 16*CHUNK,
+            segments[3][1]+segments[3][2] == layout.rx and segments[2][4] <= 16*CHUNK,
             'Original DATA/material boundaries differ')
     data_bytes = reader.at(segments[2][3], segments[2][4])
     streams = {}
@@ -397,12 +447,12 @@ def prepare(reader, *, add_host=False):
     for index, hook in enumerate(profile['hooks']):
         offset, original = hook['va']-0x100000000, bytes.fromhex(hook['first32hex'])
         require(reader.at(offset, 32) == original, 'MV hook first32 differs: '+hook['key'])
-        replacement = struct.pack('<I', branch(hook['va'], RX_VA+index*64))
+        replacement = struct.pack('<I', branch(hook['va'], layout.rx+index*64))
         mutations.append((offset, original[:4], replacement))
         hook_proofs.append({'key': hook['key'], 'offset': offset, 'va': hex(hook['va']),
                             'before_hex': original[:4].hex(), 'after_hex': replacement.hex(),
-                            'first32hex': original.hex(), 'shim_va': hex(RX_VA+index*64),
-                            'trampoline_va': hex(RX_VA+index*64+16)})
+                            'first32hex': original.hex(), 'shim_va': hex(layout.rx+index*64),
+                            'trampoline_va': hex(layout.rx+index*64+16)})
     if add_host:
         name = HOST_LOAD.encode()+b'\0'
         length = (24+len(name)+7) & ~7
@@ -414,22 +464,22 @@ def prepare(reader, *, add_host=False):
     mutations.sort()
     end = 0
     for offset, before, after in mutations:
-        require(offset >= end and len(before) == len(after) and offset+len(before) <= INSERTION,
+        require(offset >= end and len(before) == len(after) and offset+len(before) <= layout.insertion,
                 'Overlapping MV patch mutation')
         end = offset+len(before)
-    rx = b''.join(shim(hook, index) for index, hook in enumerate(profile['hooks']))
+    rx = b''.join(shim(hook, index, layout) for index, hook in enumerate(profile['hooks']))
     pages = rx+bytes(PAGE-len(rx))+sidecar(profile)+bytes(PAGE-SIDECAR_SIZE)
-    proof = {'schema': 1, 'profile_sha256': contract(profile), 'source_sha256': SOURCE_SHA256,
-             'patch_contract_version': CONTRACT_VERSION, 'hook_count': HOOK_COUNT,
-             'RX_payload_bytes': RX_SIZE, 'RW_payload_bytes': SIDECAR_SIZE,
-             'hooks': hook_proofs, 'insertion': {'offset': INSERTION, 'bytes': 2*PAGE,
-             'sha256': sha(pages), 'RX_va': hex(RX_VA), 'RW_va': hex(RW_VA)},
-             'load_command_before_sha256': HEADER_SHA256, 'load_command_after_sha256': sha(rebuilt),
+    proof = {'schema': 1, 'profile_sha256': contract(profile), 'source_sha256': layout.source_sha,
+             'patch_contract_version': CONTRACT_VERSION, 'hook_count': layout.hook_count,
+             'RX_payload_bytes': layout.rx_size, 'RW_payload_bytes': SIDECAR_SIZE,
+             'hooks': hook_proofs, 'insertion': {'offset': layout.insertion, 'bytes': 2*PAGE,
+             'sha256': sha(pages), 'RX_va': hex(layout.rx), 'RW_va': hex(layout.rw)},
+             'load_command_before_sha256': layout.header_sha, 'load_command_after_sha256': sha(rebuilt),
              'dyld_streams': streams, 'export_trie_nodes': export_nodes,
              'original_signature': signature, 'added_host': add_host,
              'no_runtime_executable_writes': True, 'original_DATA_fixup_segment_index': 2,
              'all_other_original_bytes_preserved': True}
-    return {'mutations': mutations, 'insertion': INSERTION, 'pages': pages,
+    return {'mutations': mutations, 'insertion': layout.insertion, 'pages': pages,
             'source_size': reader.size, 'size': reader.size+2*PAGE, 'proof': proof}
 
 
@@ -477,40 +527,48 @@ def apply(reader, output, *, add_host=False):
 
 def patch_main(raw, pin=None, *, add_host=True):
     if pin is not None:
-        require(pin['main_sha256'] == SOURCE_SHA256 and pin['main_uuid'] == UUID.hex(),
-                'Packaging pin differs from MV profile')
+        try:
+            layout = image_layout({'source_main_sha256': pin['main_sha256'], 'source_uuid': pin['main_uuid']})
+        except ValueError as exc:
+            raise ValueError('Packaging pin differs from MV profile') from exc
+        require(len(raw) == layout.size, 'Packaging pin differs from MV profile')
     reader = Reader(io.BytesIO(raw), len(raw))
     prepared = prepare(reader, add_host=add_host)
     return b''.join(chunks(reader, prepared)), prepared['proof']
 
 
 def generated_header(profile):
+    layout = image_layout(profile)
     def array(data):
         return ','.join('0x%02x' % byte for byte in data)
     lines = ['#pragma once', '// Generated by ios/build/mv_export_patch.py; do not hand edit.',
              '#include <stdint.h>', '#include <stddef.h>',
              'static constexpr uintptr_t kSIFASMVBase=0x100000000ULL;',
-             'static constexpr uintptr_t kSIFASMVRX=0x%xULL;' % RX_VA,
-             'static constexpr uintptr_t kSIFASMVRW=0x%xULL;' % RW_VA,
+             'static constexpr uintptr_t kSIFASMVRX=0x%xULL;' % layout.rx,
+             'static constexpr uintptr_t kSIFASMVRW=0x%xULL;' % layout.rw,
              'static constexpr size_t kSIFASMVHookCount=%d;' % len(profile['hooks']),
-             'static constexpr size_t kSIFASMVRXSize=%d;' % RX_SIZE,
+             'static constexpr size_t kSIFASMVRXSize=%d;' % layout.rx_size,
              'static constexpr size_t kSIFASMVSidecarSize=%d;' % SIDECAR_SIZE,
              'static constexpr size_t kSIFASMVCallbackOffset=%d;' % CALLBACK_OFFSET,
              'static constexpr size_t kSIFASMVOriginalOffset=%d;' % ORIGINAL_OFFSET,
-             'static const uint8_t kSIFASMVUUID[16]={%s};' % array(UUID),
+             'static const uint8_t kSIFASMVUUID[16]={%s};' % array(layout.uuid),
              'static const uint8_t kSIFASMVSidecar[%d]={%s};' % (SIDECAR_SIZE, array(sidecar(profile))),
-             'static const uint8_t kSIFASMVRXBytes[%d]={%s};' % (RX_SIZE, array(b''.join(shim(h, i) for i, h in enumerate(profile['hooks'])))),
+             'static const uint8_t kSIFASMVRXBytes[%d]={%s};' % (layout.rx_size, array(b''.join(shim(h, i, layout) for i, h in enumerate(profile['hooks'])))),
              'struct SIFASMVHookPin { uintptr_t va; uint32_t branch; uint8_t original[32]; };',
              'static const SIFASMVHookPin kSIFASMVHooks[]={']
     for index, hook in enumerate(profile['hooks']):
         lines.append('  {0x%xULL,0x%08x,{%s}}, // %s' %
-                     (hook['va'], branch(hook['va'], RX_VA+index*64), array(bytes.fromhex(hook['first32hex'])), hook['key']))
-    return '\n'.join(lines+['};', ''])
+                     (hook['va'], branch(hook['va'], layout.rx+index*64), array(bytes.fromhex(hook['first32hex'])), hook['key']))
+    lines.append('};')
+    if layout is JP_LAYOUT:
+        lines.append('static constexpr size_t kSIFASMVOriginalFileInsertion=%d;' % layout.insertion)
+    return '\n'.join(lines+[''])
 
 
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--generate-header', type=Path, required=True)
+    parser.add_argument('--region', choices=LAYOUTS, default='GL')
     arguments = parser.parse_args()
-    arguments.generate_header.write_text(generated_header(load_profile()))
+    arguments.generate_header.write_text(generated_header(load_profile(arguments.region)))

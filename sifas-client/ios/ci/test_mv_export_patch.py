@@ -116,6 +116,50 @@ class OfflineMVTests(unittest.TestCase):
                 # signature bytes (which packaging must subsequently replace).
                 self.assertEqual(digest.hexdigest(), '1980a9d91d222d6c03c9c299174680c5259de3dc0f370ab13011015afa977c97')
 
+    def test_jp_native_contract_uses_its_own_image_and_all_queue_slots(self):
+        profile = patch.load_profile('JP')
+        layout = patch.JP_LAYOUT
+        path = Path(__file__).resolve().parents[1]/'native/SIFASMVExportPatchProfileJP.h'
+        self.assertEqual(path.read_text(), patch.generated_header(profile))
+        self.assertEqual(layout.hook_count, 16)
+        self.assertNotEqual(layout.uuid, patch.GL_LAYOUT.uuid)
+        self.assertNotEqual(layout.rx, patch.GL_LAYOUT.rx)
+        self.assertEqual(patch.sidecar(profile)[80:96], layout.uuid)
+        for index, hook in enumerate(profile['hooks']):
+            start = layout.rx+index*64
+            self.assertEqual(patch.branch_target(hook['va'], hook['patched_first_word']), start)
+            words = struct.unpack_from('<6I', patch.shim(hook, index, layout))
+            self.assertEqual(patch.branch_target(start+20, words[5]), hook['va']+4)
+            if hook['key']=='musicUpdate':
+                self.assertEqual(patch.branch_target(start+16, words[4]), layout.tail_branch)
+            else:
+                self.assertEqual(words[4], hook['first_instruction'])
+        self.assertEqual(patch.sidecar(profile)[128:256], bytes(128))
+
+    @unittest.skipUnless(os.getenv('SIFAS_MV_SOURCE_IPA_JP'), 'optional exact JP source proof')
+    def test_actual_pinned_jp_source_and_metal_instructions(self):
+        from re import findall
+        with zipfile.ZipFile(os.environ['SIFAS_MV_SOURCE_IPA_JP']) as archive:
+            info = archive.getinfo('Payload/allstars.app/allstars')
+            with archive.open(info) as source:
+                source_reader = patch.Reader(source, info.file_size)
+                prepared = patch.prepare(source_reader)
+                digest = hashlib.sha256()
+                for block in patch.chunks(source_reader, prepared):
+                    digest.update(block)
+                self.assertEqual(prepared['size'], patch.JP_LAYOUT.size+32768)
+                self.assertTrue(all(stream['segment_indices'] == [2] for stream in prepared['proof']['dyld_streams'].values()))
+                self.assertEqual(digest.hexdigest(), 'e2489b542c667841722a3bc4409e528dcb8fb1a333231f011e17b764a43f144b')
+                self.assertEqual(prepared['proof']['hook_count'], 16)
+                background = Path(__file__).resolve().parents[1]/'native/SIFASMVMacBackground.inc'
+                jp_pins = background.read_text().split('    macRenderPinsVerified =\n', 1)[1].split('#else', 1)[0]
+                pins = findall(r'matches\((0x[0-9a-f]+), \{([0-9a-fx, ]+)\}\)', jp_pins)
+                self.assertEqual(len(pins), 11)
+                for address, words in pins:
+                    values = [int(value,16) for value in words.split(',')]
+                    got = source_reader.at(int(address,16)-0x100000000,len(values)*4)
+                    self.assertEqual(got, struct.pack('<'+'I'*len(values),*values))
+
 
 if __name__ == '__main__':
     unittest.main()
