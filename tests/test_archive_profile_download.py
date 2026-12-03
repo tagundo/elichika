@@ -34,6 +34,7 @@ class Response(io.BytesIO):
 class HTTP:
     def __init__(self, values):
         self.values, self.calls, self.hooks = values, [], {}
+        self.ranges = []
         self.lock = threading.Lock()
 
     def open(self, url):
@@ -43,6 +44,15 @@ class HTTP:
         if isinstance(value, Exception):
             raise value
         return Response(value, self.hooks.get(url))
+
+    def open_range(self, url, first, last):
+        with self.lock:
+            self.ranges.append((url, first, last))
+        value = self.values[url]
+        response = Response(value[first:last + 1])
+        response.status = 206
+        response.headers["Content-Range"] = f"bytes {first}-{last}/{len(value)}"
+        return response
 
 
 class Fixture:
@@ -93,6 +103,84 @@ class Fixture:
 
 
 class Tests(unittest.TestCase):
+    def compact_fixture(self, *, whole=False):
+        f = Fixture()
+        alias = f.payloads["shared"][3:8]
+        required = a.decode_required_files({"names": ["shared"] if whole else [], "compact": [{
+            "name": "alias", "metapack": "shared", "offset": 3, "size": len(alias),
+            "metapack_size": len(f.payloads["shared"]), "sha256": hashlib.sha256(alias).hexdigest(),
+        }]})
+        return f, alias, required
+
+    def test_compact_fetch_reuses_alias_and_uses_only_its_verified_range(self):
+        f, alias, required = self.compact_fixture()
+        with tempfile.TemporaryDirectory() as root:
+            result = f.run(root, language="en", required_names=required)
+            self.assertEqual((result["total_files"], result["total_bytes"], result["downloaded_files"]), (1, len(alias), 1))
+            self.assertEqual(Path(root, "alias").read_bytes(), alias)
+            self.assertFalse(Path(root, "shared").exists())
+            self.assertEqual(f.http.ranges, [(f.rows["shared"]["url"], 3, 7)])
+            self.assertNotIn(f.rows["shared"]["url"], f.http.calls)
+            f.http.ranges.clear()
+            result = f.run(root, language="en", required_names=required)
+            self.assertEqual(result["reused_files"], 1)
+            self.assertFalse(f.http.ranges)
+
+    def test_compact_alias_extracts_locally_and_keeps_independently_requested_parent_whole(self):
+        f, alias, required = self.compact_fixture()
+        with tempfile.TemporaryDirectory() as root:
+            bucket = Path(root, "pac0")
+            bucket.mkdir()
+            Path(bucket, "shared").write_bytes(f.payloads["shared"])
+            Path(root, "alias").write_bytes(b"wrong")
+            self.assertEqual(f.run(root, language="en", required_names=required)["reused_files"], 1)
+            self.assertEqual(Path(root, "alias").read_bytes(), alias)
+            self.assertFalse(f.http.ranges)
+            self.assertNotIn(f.rows["shared"]["url"], f.http.calls)
+        f, alias, required = self.compact_fixture(whole=True)
+        with tempfile.TemporaryDirectory() as root:
+            result = f.run(root, language="en", required_names=required)
+            self.assertEqual((result["total_files"], result["total_bytes"]), (1, len(f.payloads["shared"])))
+            self.assertTrue(Path(root, "shared").is_file())
+            self.assertFalse(Path(root, "alias").exists())
+            self.assertFalse(f.http.ranges)
+            self.assertEqual(f.http.calls.count(f.rows["shared"]["url"]), 1)
+
+    def test_unsupported_range_verifies_whole_fallback_and_bad_ranges_fail_closed(self):
+        f, alias, required = self.compact_fixture()
+        whole_url = f.rows["shared"]["url"]
+
+        def unexpected_body():
+            self.fail("the range-ignored response should be closed before reading its body")
+
+        with tempfile.TemporaryDirectory() as root:
+            with mock.patch.object(f.http, "open_range", return_value=Response(f.payloads["shared"], unexpected_body)):
+                f.run(root, language="en", required_names=required)
+            self.assertEqual(f.http.calls.count(whole_url), 1)
+            self.assertEqual(Path(root, "alias").read_bytes(), alias)
+            self.assertFalse(Path(root, "shared").exists())
+
+        for content_range, body, error in [("bytes 4-8/13", alias, "unexpected byte range"),
+                                           ("bytes 3-7/13", b"wrong", "SHA256 verification failed")]:
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as root:
+                f.http.calls.clear()
+                response = Response(body)
+                response.status = 206
+                response.headers["Content-Range"] = content_range
+                with mock.patch.object(f.http, "open_range", return_value=response), self.assertRaisesRegex(a.DownloadError, error):
+                    f.run(root, language="en", required_names=required)
+                self.assertNotIn(whole_url, f.http.calls)
+                self.assertFalse(Path(root, "alias").exists())
+
+    def test_compact_parent_missing_from_manifest_allows_verified_local_alias_only(self):
+        f, alias, required = self.compact_fixture()
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaisesRegex(a.DownloadError, "1 required files.*alias"):
+                f.run(root, region="jp", language="ja", required_names=required)
+            self.assertFalse(f.http.ranges)
+            Path(root, "alias").write_bytes(alias)
+            self.assertEqual(f.run(root, region="jp", language="ja", required_names=required)["reused_files"], 1)
+
     def test_profile_selectors(self):
         self.assertEqual(a.select_profiles("gl", "android", "ko"), ("gl/android/ko",))
         self.assertEqual(a.select_profiles("jp", "ios", "all"), ("jp/ios/ja",))

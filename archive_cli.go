@@ -49,25 +49,57 @@ func archiveScope(args []string) (assetdata.DownloadSelection, bool, error) {
 	return scope, missing, scope.Validate()
 }
 
-func archiveRequired(scope assetdata.DownloadSelection) ([]string, error) {
+type archiveCompactPack struct {
+	Name         string `json:"name"`
+	Metapack     string `json:"metapack"`
+	Offset       int    `json:"offset"`
+	Size         int    `json:"size"`
+	MetapackSize int    `json:"metapack_size"`
+	SHA256       string `json:"sha256"`
+}
+
+type archiveRequirement struct {
+	Names   []string             `json:"names"`
+	Compact []archiveCompactPack `json:"compact"`
+}
+
+func archiveRequired(scope assetdata.DownloadSelection) (*archiveRequirement, error) {
 	selected, err := asset.SelectedDownloadFiles(scope)
 	if err != nil {
 		return nil, err
 	}
+	return planArchiveRequirement(selected), nil
+}
+
+func planArchiveRequirement(selected map[string]struct{}) *archiveRequirement {
+	plan := &archiveRequirement{Names: make([]string, 0, len(selected)), Compact: []archiveCompactPack{}}
 	for name := range selected {
-		// The published Archive supplies original files. The server can extract
-		// compact previews offline from those originals after Archive repair.
 		if pack, compact := assetdata.FindGLPreviewPack(name); compact {
-			selected[pack.Metapack] = struct{}{}
-			delete(selected, name)
+			plan.Compact = append(plan.Compact, archiveCompactPack{
+				Name: pack.Name, Metapack: pack.Metapack, Offset: pack.Offset,
+				Size: pack.Size, MetapackSize: pack.MetapackSize, SHA256: pack.SHA256,
+			})
+		} else {
+			plan.Names = append(plan.Names, name)
 		}
 	}
-	names := make([]string, 0, len(selected))
-	for name := range selected {
-		names = append(names, name)
+	sort.Strings(plan.Names)
+	sort.Slice(plan.Compact, func(i, j int) bool { return plan.Compact[i].Name < plan.Compact[j].Name })
+	return plan
+}
+
+func (plan *archiveRequirement) legacyNames() []string {
+	names := append(make([]string, 0, len(plan.Names)+len(plan.Compact)), plan.Names...)
+	seen := make(map[string]bool, len(plan.Compact))
+	for _, pack := range plan.Compact {
+		index := sort.SearchStrings(plan.Names, pack.Metapack)
+		if !seen[pack.Metapack] && (index == len(plan.Names) || plan.Names[index] != pack.Metapack) {
+			names = append(names, pack.Metapack)
+			seen[pack.Metapack] = true
+		}
 	}
 	sort.Strings(names)
-	return names, nil
+	return names
 }
 
 func writeArchiveRequired(writer io.Writer, args []string) error {
@@ -78,15 +110,22 @@ func writeArchiveRequired(writer io.Writer, args []string) error {
 	if err != nil || missing {
 		return fmt.Errorf("invalid required Archive scope")
 	}
-	names, err := archiveRequired(scope)
+	plan, err := archiveRequired(scope)
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(names)
+	body, err := json.Marshal(plan.legacyNames())
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(writer, "ELICHIKA_ARCHIVE_REQUIRED=%s\n", body)
+	if _, err := fmt.Fprintf(writer, "ELICHIKA_ARCHIVE_REQUIRED=%s\n", body); err != nil || len(plan.Compact) == 0 {
+		return err
+	}
+	body, err = json.Marshal(plan)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(writer, "ELICHIKA_ARCHIVE_COMPACT_REQUIRED=%s\n", body)
 	return err
 }
 
@@ -95,14 +134,14 @@ func runArchiveDownload(args []string) error {
 	if err != nil {
 		return err
 	}
-	var names []string
+	var plan *archiveRequirement
 	if missing {
-		names, err = archiveRequired(scope)
+		plan, err = archiveRequired(scope)
 		if err != nil {
 			return err
 		}
 	}
-	namesJSON, err := json.Marshal(names)
+	planJSON, err := json.Marshal(plan)
 	if err != nil {
 		return err
 	}
@@ -135,7 +174,7 @@ try:
     packs, static, region, platform, language, workers = sys.argv[1:]
     provider.download(source, packs, static_packs=static, region=region, platform=platform,
                       language=language, workers=int(workers),
-                      required_names=json.loads(` + strconv.Quote(string(namesJSON)) + `), progress=progress)
+                      required_names=provider.decode_required_files(json.loads(` + strconv.Quote(string(planJSON)) + `)), progress=progress)
 except provider.DownloadError as error:
     print(str(error), file=sys.stderr)
     sys.exit(1)

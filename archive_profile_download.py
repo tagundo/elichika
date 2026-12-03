@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import errno
 import hashlib
 from http.client import HTTPException
+from itertools import chain
 import json
 import os
 from pathlib import Path
@@ -45,6 +46,10 @@ HEX32 = re.compile(r"[a-f0-9]{32}\Z")
 
 class DownloadError(Exception):
     """Human-readable failure without remote response bodies or credentials."""
+
+
+class RangeUnsupported(DownloadError):
+    """The public host returned a whole object to a range request."""
 
 
 class Cancelled(Exception):
@@ -95,10 +100,16 @@ class PublicHTTP:
     def __init__(self):
         self.opener = urllib.request.build_opener(ArchiveRedirects())
 
-    def open(self, url):
+    def _open(self, url, headers):
         check_public_url(url)
-        request = urllib.request.Request(url, headers={"Accept-Encoding": "identity", "User-Agent": "Elichika-asset-download/1"})
+        request = urllib.request.Request(url, headers={"Accept-Encoding": "identity", "User-Agent": "Elichika-asset-download/1", **headers})
         return self.opener.open(request, timeout=20)
+
+    def open(self, url):
+        return self._open(url, {})
+
+    def open_range(self, url, first, last):
+        return self._open(url, {"Range": f"bytes={first}-{last}"})
 
 
 @dataclass(frozen=True)
@@ -131,6 +142,47 @@ def validate_required_names(value):
     require(len(names) == len(value), "The server's required archive file list contains duplicate filenames.")
     return names
 
+
+@dataclass(frozen=True)
+class CompactPack:
+    name: str
+    metapack: str
+    offset: int
+    size: int
+    metapack_size: int
+    sha256: str
+
+
+@dataclass(frozen=True)
+class RequiredFiles:
+    names: frozenset
+    compact: tuple
+
+
+def decode_required_files(value):
+    """Decode the effective catalog and preview pins from the local Go server."""
+    if value is None:
+        return None
+    require(isinstance(value, dict) and value.keys() == {"names", "compact"},
+            "The server returned an invalid compact Archive selection.")
+    names = frozenset(validate_required_names(value["names"]))
+    compact = value["compact"]
+    require(isinstance(compact, list) and len(names) + len(compact) <= MAX_REQUIRED_NAMES,
+            "The server's compact Archive selection is invalid or too large.")
+    alias_names, packs = set(), []
+    for row in compact:
+        require(isinstance(row, dict) and row.keys() == {"name", "metapack", "offset", "size", "metapack_size", "sha256"},
+                "The server returned an invalid compact Archive pack.")
+        pack = CompactPack(**row)
+        require(all(isinstance(name, str) and NAME.fullmatch(name) for name in (pack.name, pack.metapack)) and
+                pack.name not in names and pack.name not in alias_names and
+                whole(pack.metapack_size, MAX_OBJECT) and whole(pack.offset, pack.metapack_size) and
+                whole(pack.size, pack.metapack_size - pack.offset) and pack.size > 0 and digest(pack.sha256),
+                "The server returned invalid compact Archive pack pins.")
+        packs.append(pack)
+        alias_names.add(pack.name)
+    require(all(pack.metapack not in alias_names for pack in packs), "A compact Archive pack cannot be its own metapack.")
+    return RequiredFiles(names, tuple(packs))
 
 class Progress:
     def __init__(self, callback, cancelled):
@@ -178,16 +230,28 @@ class Progress:
             time.sleep(min(.1, max(0, until - time.monotonic())))
 
 
-def fetch(http, url, output, maximum, progress, *, size=None, sha256=None, md5=None, label="catalog", attempts=4):
+def fetch(http, url, output, maximum, progress, *, size=None, sha256=None, md5=None, label="catalog", attempts=4, compact=None):
     """Write only validated complete responses; retries reset the private temp."""
     check_public_url(url)
     for attempt in range(attempts):
         progress.check()
         pause = min(8, 2 ** attempt)
         try:
-            with http.open(url) as response:
+            if compact is None:
+                opened = http.open(url)
+            else:
+                last = compact.offset + compact.size - 1
+                opened = http.open_range(url, compact.offset, last)
+            with opened as response:
                 status = response.status
-                require(status == 200, f"{label}: expected a complete HTTP 200 response, received {status}.")
+                if compact is None:
+                    require(status == 200, f"{label}: expected a complete HTTP 200 response, received {status}.")
+                else:
+                    if status == 200:
+                        raise RangeUnsupported(f"{label}: Archive did not return a byte range.")
+                    content_range = f"bytes {compact.offset}-{last}/{compact.metapack_size}"
+                    require(status == 206 and response.headers.get("Content-Range") == content_range,
+                            f"{label}: Archive returned an unexpected byte range.")
                 require(response.headers.get("Content-Encoding", "identity").lower() == "identity", f"{label}: server returned encoded content.")
                 length = response.headers.get("Content-Length")
                 require(length is None or (length.isdigit() and int(length) <= maximum), f"{label}: response length exceeds its limit.")
@@ -391,7 +455,8 @@ def regular_pack(info):
     return stat.S_ISREG(info.st_mode) and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
 
 
-def existing_matches(path, name, size, sha256, progress, *, root_fd=None, primary=False):
+def existing_matches(path, name, size, sha256, progress, *, root_fd=None, primary=False,
+                     offset=0, container_size=None, output=None):
     """Return True for verified bytes, False for corruption, None if absent."""
     opened = path
     if primary and root_fd is None:
@@ -422,13 +487,20 @@ def existing_matches(path, name, size, sha256, progress, *, root_fd=None, primar
     try:
         info = os.fstat(fd)
         require(regular_pack(info), f"{name}: destination is not a regular file.")
-        if info.st_size != size:
+        if info.st_size != (size if container_size is None else container_size):
             return False
-        sha = hashlib.sha256()
+        sha, remaining = hashlib.sha256(), size
         with os.fdopen(fd, "rb", closefd=False) as source:
-            while block := source.read(CHUNK):
+            source.seek(offset)
+            if output is not None:
+                output.seek(0)
+                output.truncate()
+            while remaining and (block := source.read(min(CHUNK, remaining))):
                 progress.check()
                 sha.update(block)
+                remaining -= len(block)
+                if output is not None:
+                    output.write(block)
                 progress.update(current=name)
         after = os.fstat(fd)
         try:
@@ -448,7 +520,7 @@ def existing_matches(path, name, size, sha256, progress, *, root_fd=None, primar
                 (info.st_size, info.st_mtime_ns, info.st_ctime_ns) == (after.st_size, after.st_mtime_ns, after.st_ctime_ns) ==
                 (current.st_size, current.st_mtime_ns, current.st_ctime_ns),
                 f"{name}: existing file changed while checking it; stop other asset writers.")
-        return sha.hexdigest() == sha256
+        return remaining == 0 and sha.hexdigest() == sha256
     finally:
         os.close(fd)
 
@@ -467,6 +539,40 @@ def restrict_to_required(db, names):
         """)]
         db.execute("DELETE FROM objects WHERE NOT EXISTS (SELECT 1 FROM required r WHERE r.name=objects.name)")
     return unpublished
+
+
+def compact_archive_objects(db, required):
+    """Keep parent metadata before filtering the published whole-object list."""
+    compact = {}
+    for pack in required.compact:
+        parent = db.execute("SELECT size,sha256,md5,url FROM objects WHERE name=? AND name COLLATE BINARY=?",
+                            (pack.metapack, pack.metapack)).fetchone()
+        if parent is not None:
+            require(parent[0] == pack.metapack_size, f"{pack.name}: Archive metapack size differs from the server's preview pin.")
+            if pack.metapack in required.names:
+                # The server can derive the alias from the verified whole pack.
+                continue
+        compact[pack.name] = (pack, parent)
+    return compact
+
+
+def fetch_compact(http, pack, parent, output, work, progress):
+    require(parent is not None, f"{pack.name}: its source metapack is unavailable in this Archive selection and the local cache.")
+    whole_size, whole_sha, whole_md5, url = parent
+    try:
+        fetch(http, url, output, pack.size, progress, size=pack.size, sha256=pack.sha256, label=pack.name, compact=pack)
+    except RangeUnsupported:
+        require(shutil.disk_usage(work).free >= whole_size + 8 * 1024 * 1024,
+                f"{pack.name}: insufficient free disk space to verify its Archive metapack.")
+        with tempfile.TemporaryFile(dir=work) as original:
+            fetch(http, url, original, whole_size, progress, size=whole_size, sha256=whole_sha, md5=whole_md5, label=pack.metapack)
+            original.seek(pack.offset)
+            data = original.read(pack.size)
+        require(len(data) == pack.size and hashlib.sha256(data).hexdigest() == pack.sha256,
+                f"{pack.name}: SHA256 verification failed for the metapack's preview.")
+        output.seek(0)
+        output.truncate()
+        output.write(data)
 
 
 def served_regular(path, *, root_fd=None):
@@ -643,7 +749,8 @@ def _download(source, packs, *, region="gl", platform="android", language="all",
     require(isinstance(source, Source), "Archive source must contain reviewed publication URL and SHA256 pins.")
     source.validate()
     selected = select_profiles(region, platform, language)
-    required_names = None if required_names is None else validate_required_names(required_names)
+    required = required_names if isinstance(required_names, RequiredFiles) else None
+    required_names = required.names if required is not None else (None if required_names is None else validate_required_names(required_names))
     require(type(workers) is int and 1 <= workers <= MAX_WORKERS, "Download workers must be between one and four.")
     report = Progress(progress, cancelled or (lambda: False))
     report.update(force=True)
@@ -664,13 +771,34 @@ def _download(source, packs, *, region="gl", platform="android", language="all",
                 require(total <= TOTAL_OBJECTS, "Selected archive union exceeds the catalog's file count.")
                 if selected == PROFILES:
                     require(total == TOTAL_OBJECTS and total_bytes == catalog["declared_bytes"], "Complete selected profile union does not cover the catalog's 42,830 files and byte total.")
+                compact = compact_archive_objects(db, required) if required is not None else {}
                 unpublished = []
                 if required_names is not None:
                     unpublished = restrict_to_required(db, required_names)
                     total, total_bytes = db.execute("SELECT count(*),coalesce(sum(size),0) FROM objects").fetchone()
+                    total += len(compact)
+                    total_bytes += sum(pack.size for pack, _ in compact.values())
                 report.update(force=True, stage="files", total_files=total, total_bytes=total_bytes, current="")
                 names = required_names if required_names is not None else {name for (name,) in db.execute("SELECT name FROM objects")}
+                names = names | set(compact) | {pack.metapack for pack, _ in compact.values()}
                 indexed = indexed_packs(packs, names, report) if names else {}
+
+                def available(name, size, sha256, **section):
+                    canonical = name if root_fd is not None else packs / name
+                    reused = existing_matches(canonical, name, size, sha256, report, root_fd=root_fd, primary=True, **section)
+                    if reused is None:
+                        alternate = indexed.get(name)
+                        if alternate is not None:
+                            reused = existing_matches(alternate, name, size, sha256, report, **section)
+                        if reused is None and static_packs is not None:
+                            reused = existing_matches(static_packs / name, name, size, sha256, report, **section)
+                        if reused:
+                            # A new canonical file shadows these read-only sources.
+                            primary_match = existing_matches(canonical, name, size, sha256, report, root_fd=root_fd, primary=True, **section)
+                            if primary_match is not None:
+                                reused = primary_match
+                    return reused
+
                 missing = []
                 for name in unpublished:
                     report.check()
@@ -682,6 +810,10 @@ def _download(source, packs, *, region="gl", platform="android", language="all",
                             (alternate is not None and served_regular(alternate)) or
                             (static_packs is not None and served_regular(static_packs / name))):
                         missing.append(name)
+                for pack, parent in compact.values():
+                    if parent is None and not available(pack.name, pack.size, pack.sha256) and not available(
+                            pack.metapack, pack.size, pack.sha256, offset=pack.offset, container_size=pack.metapack_size):
+                        missing.append(pack.name)
                 require(not missing, f"{len(missing)} required files are unavailable in this Archive selection and the local cache: {', '.join(missing[:8])}.")
                 report.check()
                 save_metadata(packs, root_fd, fetched)
@@ -690,25 +822,23 @@ def _download(source, packs, *, region="gl", platform="android", language="all",
                     name, size, sha256, md5, url = row
                     report.check()
                     canonical = name if root_fd is not None else packs / name
-                    reused = existing_matches(canonical, name, size, sha256, report, root_fd=root_fd, primary=True)
-                    if reused is None:
-                        alternate = indexed.get(name)
-                        if alternate is not None:
-                            reused = existing_matches(alternate, name, size, sha256, report)
-                        if reused is None and static_packs is not None:
-                            reused = existing_matches(static_packs / name, name, size, sha256, report)
-                        if reused:
-                            # A new canonical file shadows these read-only sources.
-                            primary_match = existing_matches(canonical, name, size, sha256, report, root_fd=root_fd, primary=True)
-                            if primary_match is not None:
-                                reused = primary_match
+                    reused = available(name, size, sha256)
                     if not reused:
                         require(shutil.disk_usage(work).free >= size + 8 * 1024 * 1024,
                                 f"{name}: insufficient free disk space for the next verified asset.")
                         fd, filename = tempfile.mkstemp(prefix="asset-", dir=work)
                         try:
                             with os.fdopen(fd, "w+b") as output:
-                                fetch(http, url, output, size, report, size=size, sha256=sha256, md5=md5, label=name)
+                                if name in compact:
+                                    pack, parent = compact[name]
+                                    reused = available(pack.metapack, size, sha256, offset=pack.offset,
+                                                       container_size=pack.metapack_size, output=output)
+                                    if not reused:
+                                        fetch_compact(http, pack, parent, output, work, report)
+                                    output.flush()
+                                    os.fsync(output.fileno())
+                                else:
+                                    fetch(http, url, output, size, report, size=size, sha256=sha256, md5=md5, label=name)
                             report.check()
                             try:
                                 target = os.stat(canonical, dir_fd=root_fd, follow_symlinks=False)
@@ -723,6 +853,7 @@ def _download(source, packs, *, region="gl", platform="android", language="all",
                     report.update(add={"completed_files": 1, "completed_bytes": size, "reused_files" if reused else "downloaded_files": 1}, current=name)
 
                 rows = iter(db.execute("SELECT name,size,sha256,md5,url FROM objects ORDER BY name"))
+                rows = chain(rows, ((name, pack.size, pack.sha256, None, None) for name, (pack, _) in compact.items()))
                 # At most workers live tasks; never enqueue the entire catalog.
                 with concurrent.futures.ThreadPoolExecutor(max_workers=workers, thread_name_prefix="archive-assets") as pool:
                     active = set()
