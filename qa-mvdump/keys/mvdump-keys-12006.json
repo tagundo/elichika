@@ -1,0 +1,14 @@
+{
+  "schema": "mvdump-keys/1",
+  "song": 12006,
+  "asset": 1200603,
+  "platform": "android",
+  "bindings": ["/EntryPoint/Live/Stages/MainStage/Model/bg0006_01_mdl"],
+  "accessoryProbe": {
+    "memberId": 205,
+    "suitId": 402052007,
+    "headPath": "Reference/Move/Hips_Position/Hips/Spine/Spine1/Spine2/Neck/Head",
+    "hairPath": "Head_All/mesh_hair/Hair",
+    "ribbonPath": "Head_All/Head_Face/Head_Hair/RibbonA_Root_Dyna/RibbonA1_Dyna"
+  }
+}

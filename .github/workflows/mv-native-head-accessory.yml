@@ -1,0 +1,277 @@
+name: Native GL head accessory A/B
+
+on:
+  push:
+    branches: [codex/native-gl-head-accessory-qa]
+    paths:
+      - .github/workflows/mv-native-head-accessory.yml
+      - qa-mvdump/compact_head_accessory_capture.py
+      - qa-mvdump/head_accessory_fixture.py
+      - qa-mvdump/keys/mvdump-keys-12006.json
+      - qa-mvdump/mv_runtime_dump.js
+      - qa-mvdump/mvdump_sampler.py
+      - qa-mvdump/verify_head_accessory.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-gl-head-accessory
+  cancel-in-progress: false
+
+env:
+  TOOLKIT_REF: c04501f6ad25184dd63deadd9e976e835756ad2c
+  SERVER_REF: 51727bae11df587bb49bb0a0fd69a270018c380b
+  MODTOOLS_REF: d6c9cf4e6754e0169e003f58cbcd9fbb42df40ef
+  GL_APK_SHA256: cbb589db6c0cad6680c7c1b86d4d423ffa12218a625be480bbcced5d832f0924
+  GL_CERT_SHA256: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
+
+jobs:
+  native:
+    if: github.repository == 'tagundo/elichika'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [stock, graft]
+    env:
+      QA_REGION: GL
+      QA_VARIANT: ${{ matrix.variant }}
+      PYTHONDONTWRITEBYTECODE: '1'
+      OMP_THREAD_LIMIT: '1'
+      MV_EXPORT_LIVE: '12006'
+      MV_NAVIGATION_SECONDS: '1500'
+      MV_EXPORT_SEARCH_DIRECTION: backward
+      MV_FOV_ORIENTATION: portrait
+      MV_EXPORT_LANDSCAPE: '1'
+      MV_EXPORT_STAGE: Special Stage
+      MV_RUNTIME_DUMP: '1'
+      MV_RUNTIME_DUMP_INTERVAL: '0.5'
+      MV_RUNTIME_DUMP_SECONDS: '900'
+      MV_RUNTIME_DUMP_KEYS: qa/mvdump-keys-{live}.json
+      MV_RUNTIME_DUMP_SHOTS: '1'
+      MV_RUNTIME_DUMP_FRAME_CLOCK: '0'
+      MV_PRESEED_QUALITY: '10'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: self
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TOOLKIT_REF }}
+          path: toolkit
+          persist-credentials: false
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SERVER_REF }}
+          path: toolkit/server-source
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20.18.1'
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.12'
+
+      - name: Build native sampler on the frozen toolkit
+        run: |
+          set -euo pipefail
+          test "$(git -C toolkit rev-parse HEAD)" = "$TOOLKIT_REF"
+          test "$(git -C toolkit/server-source rev-parse HEAD)" = "$SERVER_REF"
+          test "$(git -C self/modtools rev-parse HEAD)" = "$MODTOOLS_REF"
+          mkdir -p toolkit/evidence public-proof
+          python3 self/qa-mvdump/build_mvdump_agent.py --qa toolkit/qa \
+            --extension self/qa-mvdump/mv_runtime_dump.js \
+            --out toolkit/qa/unity_ui.mvdump.bundle.js --evidence toolkit/evidence \
+            --expect self/qa-mvdump/unity_ui.mvdump.bundle.manifest.json
+          cmp toolkit/qa/unity_ui.mvdump.bundle.js self/qa-mvdump/unity_ui.mvdump.bundle.js
+          node --check toolkit/qa/unity_ui.mvdump.bundle.js
+          export R8_QA_DIR="$PWD/toolkit/qa" MVDUMP_BUNDLE="$PWD/toolkit/qa/unity_ui.mvdump.bundle.js" QA_MV_DIR="$PWD/self/qa-mv"
+          node --test self/qa-mvdump/tests/*.test.cjs
+          python3 -m unittest discover -s self/qa-mvdump/tests -p 'test_*.py' -q
+          cp self/qa-mv/mv_export_focus.py self/qa-mvdump/{mvdump_sampler.py,rtdump_codec.py,mvdump_prefs.py,keys/mvdump-keys-12006.json} toolkit/qa/
+          python3 self/qa-mvdump/apply_hooks.py --qa toolkit/qa --evidence toolkit/evidence
+
+      - name: Fetch and verify the official GL APK and frozen Frida tool
+        working-directory: toolkit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          file = Path('qa/frozen-fixtures.json')
+          manifest = json.loads(file.read_text())
+          assert manifest['server']['source_commit'] == os.environ['SERVER_REF']
+          manifest['clients']['GL'].update(
+              release_id=467621731, asset_id=826843106, name='LLAS_GL_FOVMOD_2026.11.27.1.apk',
+              bytes=83715960, sha256=os.environ['GL_APK_SHA256'])
+          manifest['client_certificate_sha256'] = os.environ['GL_CERT_SHA256']
+          file.write_text(json.dumps(manifest))
+          PY
+          python3 qa/download_fixtures.py --manifest qa/frozen-fixtures.json --region GL \
+            --destination "$RUNNER_TEMP/client-qa-fixtures" --evidence evidence --skip-server-apk
+          xz -d "$RUNNER_TEMP/client-qa-fixtures/frida-server.xz"
+
+      - name: Prepare the isolated ARM64 host and rebuild the selected fixture
+        working-directory: toolkit
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          sudo apt-get update -qq
+          sudo apt-get install -y adb apksigner aapt python3-venv ffmpeg tesseract-ocr tesseract-ocr-eng
+          apk="$RUNNER_TEMP/client-qa-fixtures/client.apk"
+          printf '%s  %s\n' "$GL_APK_SHA256" "$apk" | sha256sum -c
+          apksigner verify --print-certs "$apk" > "$RUNNER_TEMP/client-signature.txt"
+          grep -Fiq "certificate SHA-256 digest: $GL_CERT_SHA256" "$RUNNER_TEMP/client-signature.txt"
+          aapt dump badging "$apk" > "$RUNNER_TEMP/client-badging.txt"
+          grep -q "^package: name='com.klab.lovelive.allstars.global'" "$RUNNER_TEMP/client-badging.txt"
+
+          python3 -m venv "$RUNNER_TEMP/qa-venv"
+          python="$RUNNER_TEMP/qa-venv/bin/python"
+          "$python" -m pip install --disable-pip-version-check \
+            'Pillow==11.0.0' 'frida==16.6.6' 'UnityPy==1.25.0' 'numpy==1.26.2'
+          python3 ../self/modtools/webtools/core/resources/texture65_decoder/build.py \
+            --target host --output "$RUNNER_TEMP/texture65"
+          astc_zip="$RUNNER_TEMP/astc.zip"
+          curl --fail --location --retry 3 --silent --show-error \
+            https://github.com/ARM-software/astc-encoder/releases/download/5.7.1/astcenc-5.7.1-linux-arm64.zip \
+            --output "$astc_zip"
+          printf '%s  %s\n' d87287e02e3fd335334dace5a6a1ffcb705ed5aa9d5a5c5624fa50860f665fde "$astc_zip" | sha256sum -c
+          unzip -q "$astc_zip" -d "$RUNNER_TEMP/astc"
+          astc_tool="$(find "$RUNNER_TEMP/astc" -type f -name astcenc-neon -print -quit)"
+          test -x "$astc_tool"
+
+          python3 qa/build_host_go_fixture.py --source-root "$PWD/server-source" \
+            --source-sha "$SERVER_REF" --output "$RUNNER_TEMP/host-go-fixture"
+          PYTHONPATH="$GITHUB_WORKSPACE/self:$GITHUB_WORKSPACE/self/modtools" \
+            ASTCENC_BIN="$astc_tool" ELICHIKA_TEXTURE65_BIN="$RUNNER_TEMP/texture65" \
+            "$python" ../self/qa-mvdump/head_accessory_fixture.py \
+            --server server-source --receipt "$RUNNER_TEMP/host-go-fixture/host-go-fixture.json" \
+            --variant "$QA_VARIANT" --evidence "../public-proof/$QA_VARIANT-fixture.json"
+          cd server-source
+          "$RUNNER_TEMP/host-go-fixture/elichika-host-go" rebuild_assets
+
+      - name: Boot disposable Redroid and prepare native English OCR
+        working-directory: toolkit
+        run: |
+          set -euo pipefail
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          mkdir "$RUNNER_TEMP/android-data"
+          image=redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
+          docker pull --platform linux/arm64 "$image"
+          docker run --detach --privileged --name original-client-qa \
+            --publish 127.0.0.1:5555:5555 --volume "$RUNNER_TEMP/android-data:/data" "$image" \
+            androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest \
+            androidboot.redroid_width=1280 androidboot.redroid_height=720 androidboot.redroid_fps=15 ro.secure=0
+          ready=0
+          for attempt in $(seq 1 120); do
+            adb connect 127.0.0.1:5555 >/dev/null || true
+            if [ "$(adb -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = 1
+          test "$(adb -s 127.0.0.1:5555 shell getprop ro.product.cpu.abi | tr -d '\r')" = arm64-v8a
+          adb -s 127.0.0.1:5555 shell 'echo disposable-private-client-qa > /data/local/tmp/CODEX_DISPOSABLE_CLIENT_QA'
+          printf '%s\n' '_ --use-gl=angle --use-angle=vulkan' > "$RUNNER_TEMP/webview-command-line"
+          adb -s 127.0.0.1:5555 push "$RUNNER_TEMP/webview-command-line" /data/local/tmp/webview-command-line
+          adb -s 127.0.0.1:5555 shell chmod 644 /data/local/tmp/webview-command-line
+          adb -s 127.0.0.1:5555 shell settings --user 0 put secure immersive_mode_confirmations confirmed
+          python3 qa/prepare_ocr_languages.py --destination "$RUNNER_TEMP/native-ocr-languages" --evidence evidence
+          echo "TESSDATA_PREFIX=$RUNNER_TEMP/native-ocr-languages" >> "$GITHUB_ENV"
+
+      - name: Play Ai's solo in the real GL client
+        working-directory: toolkit
+        run: |
+          set -euo pipefail
+          timeout --signal=TERM --kill-after=30s 9000s "$RUNNER_TEMP/qa-venv/bin/python" -u qa/native_ocr_control.py \
+            --fixtures qa/frozen-fixtures.json --host-server-root "$PWD/server-source" \
+            --host-server-receipt "$RUNNER_TEMP/host-go-fixture/host-go-fixture.json" \
+            --client-apk "$RUNNER_TEMP/client-qa-fixtures/client.apk" \
+            --server-source server-source --evidence evidence \
+            --mv-focus --unity-agent qa/unity_ui.mvdump.bundle.js \
+            --frida-server "$RUNNER_TEMP/client-qa-fixtures/frida-server" --max-seconds 2400 --one-native-download-retry \
+            > "$RUNNER_TEMP/native-qa-$QA_VARIANT.log" 2>&1
+
+      - name: Keep only narrow runtime evidence
+        run: |
+          python3 self/qa-mvdump/compact_head_accessory_capture.py \
+            toolkit/evidence/mv-runtime-dump.json.gz "public-proof/$QA_VARIANT-native.json.gz" \
+            --screenshot "public-proof/$QA_VARIANT-playing.png"
+
+      - name: Report limited native diagnostics
+        if: failure()
+        working-directory: toolkit
+        run: |
+          python3 - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+          for file in ('mv-focus-report.json', 'mv-runtime-dump.summary.json'):
+              path = Path('evidence') / file
+              if not path.is_file():
+                  continue
+              document = json.loads(path.read_text())
+              status = document.get('status')
+              print(file, status if isinstance(status, str) and re.fullmatch('[A-Z0-9_]{1,80}', status) else 'unknown')
+              phases = document.get('mv_focus') or {}
+              for field in ('target_live', 'actual_live'):
+                  live = str(phases.get(field) or '')
+                  if re.fullmatch('[0-9]{5}', live):
+                      print(field, live)
+              records = document.get('records') or {}
+              if isinstance(records, dict) and type(records.get('frame')) is int:
+                  print('native frame records:', records['frame'])
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-head-accessory-${{ matrix.variant }}
+          path: public-proof/
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Remove the test-only Android container
+        if: always()
+        run: docker rm -f original-client-qa >/dev/null 2>&1 || true
+
+  compare:
+    needs: native
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-gl-head-accessory-*
+          merge-multiple: true
+          path: proof
+      - name: Verify native rig and geometry against the stock client
+        run: |
+          python3 qa-mvdump/verify_head_accessory.py \
+            --stock proof/stock-native.json.gz --graft proof/graft-native.json.gz \
+            --live 12006 --apk-sha256 "$GL_APK_SHA256" --quality 10 --stage-model bg0006_01_mdl --output proof/comparison.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-gl-head-accessory-comparison
+          path: proof/comparison.json
+          if-no-files-found: error
+          retention-days: 3
