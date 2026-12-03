@@ -83,7 +83,7 @@ runtime=$(xcrun simctl list runtimes --json | python3 -c 'import json, sys
 rows = [row for row in json.load(sys.stdin)["runtimes"] if row["isAvailable"] and row["version"] == "26.5" and ".iOS-" in row["identifier"]]
 assert len(rows) == 1, rows
 print(rows[0]["identifier"])')
-for model in iPad-Pro-13-inch-M4 iPhone-16-Pro; do
+for model in iPad-Pro-13-inch-M4-8GB iPhone-16-Pro; do
     model_id=$(xcrun simctl create "Elichika-headroom-$GITHUB_RUN_ID-$model" "com.apple.CoreSimulator.SimDeviceType.$model" "$runtime")
     xcrun simctl boot "$model_id"
     xcrun simctl bootstatus "$model_id" -b
