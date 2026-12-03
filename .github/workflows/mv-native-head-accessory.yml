@@ -215,7 +215,8 @@ jobs:
         run: |
           python3 self/qa-mvdump/compact_head_accessory_capture.py \
             toolkit/evidence/mv-runtime-dump.json.gz "public-proof/$QA_VARIANT-native.json.gz" \
-            --screenshot "public-proof/$QA_VARIANT-playing.png"
+            --screenshot "public-proof/$QA_VARIANT-playing.png" \
+            --diagnostics "public-proof/$QA_VARIANT-native-diagnostics.json"
 
       - name: Report limited native diagnostics
         if: failure()
@@ -243,6 +244,7 @@ jobs:
           PY
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: native-gl-head-accessory-${{ matrix.variant }}
           path: public-proof/
@@ -271,6 +273,7 @@ jobs:
             --stock proof/stock-native.json.gz --graft proof/graft-native.json.gz \
             --live 12006 --apk-sha256 "$GL_APK_SHA256" --quality 10 --stage-model bg0007_02_mdl --output proof/comparison.json
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: native-gl-head-accessory-comparison
           path: proof/comparison.json
