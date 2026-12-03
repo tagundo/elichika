@@ -278,9 +278,41 @@ func writeGlobalCatalogRows(tx *sql.Tx, query string, rows [][]any) error {
 	return nil
 }
 
+type globalStockPack struct {
+	size   int64
+	sha256 string
+}
+
+// Original bytes for the five protected names, verified in all eight profile
+// manifests referenced by archive-hosted-catalog.json. A downloaded original
+// must not disable the same cleanup that would skip it on an empty cache.
+var globalStockPacks = map[string]globalStockPack{
+	"3dvll3": {298249, "a34a480dbfe9c13e938f84b3b0bd5b449386746183de7a798d0f54a083adce00"},
+	"3lbf3w": {1915104, "7cd0ef72c9b82a2730fdaa7a2ed1c8acd935164116def9f85f137bf31e2199f7"},
+	"kuo3d4": {2875151, "858d08a53849fcb07496c780d5e383f918f6acd8df9a1aa71102b8bd8a026c6b"},
+	"pedp5k": {8574807, "0dbe3616f15b0908b55565f696033f99a965407b76d22d5887f5daafd4a1e894"},
+	"sfeofg": {139511776, "d94250894e465aeda825b8e36d74de1b2c2935ae769e60e6a014f9505ba68eda"},
+}
+
+func matchesOriginalGlobalPack(path string, original globalStockPack) (bool, error) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() != original.size {
+		return false, err
+	}
+	digest, err := jpGlobalFingerprint(path)
+	if err != nil || digest != original.sha256 {
+		return false, err
+	}
+	current, err := os.Stat(path)
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(info, current) && current.Size() == info.Size() && current.ModTime() == info.ModTime(), nil
+}
+
 // Protect a local replacement of a lookup removed from the stock catalog.
 // The same pack library may be bucketed or reached through directory links.
-func localGlobalCatalogOverrides(roots []string, names map[string]bool) (map[string]bool, error) {
+func localGlobalCatalogOverrides(roots []string, names map[string]bool, originals map[string]globalStockPack) (map[string]bool, error) {
 	found, seen := make(map[string]bool), make(map[string]bool)
 	var scan func(string) error
 	scan = func(root string) error {
@@ -313,8 +345,18 @@ func localGlobalCatalogOverrides(roots []string, names map[string]bool) (map[str
 				if err = scan(path); err != nil {
 					return err
 				}
-			} else if kind.IsRegular() && names[entry.Name()] {
-				found[entry.Name()] = true
+			} else if name := entry.Name(); kind.IsRegular() && names[name] && !found[name] {
+				original, known := originals[name]
+				if known {
+					matches, err := matchesOriginalGlobalPack(path, original)
+					if err != nil {
+						return err
+					}
+					if matches {
+						continue
+					}
+				}
+				found[name] = true
 			}
 		}
 		return nil

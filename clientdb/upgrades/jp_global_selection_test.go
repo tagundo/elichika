@@ -1,7 +1,9 @@
 package upgrades
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -217,9 +219,31 @@ func TestScopedCatalogPhysicalOwnerFilesInBucketsAndLinks(t *testing.T) {
 			t.Skipf("symlink setup unavailable: %v", err)
 		}
 	}
-	found, err := localGlobalCatalogOverrides([]string{filepath.Join(root, "missing"), cache, bucket}, map[string]bool{"jpthmb": true, "jpold1": true, "broken": true, "missing": true})
+	found, err := localGlobalCatalogOverrides([]string{filepath.Join(root, "missing"), cache, bucket}, map[string]bool{"jpthmb": true, "jpold1": true, "broken": true, "missing": true}, nil)
 	if err != nil || !reflect.DeepEqual(found, map[string]bool{"jpthmb": true, "jpold1": true}) {
 		t.Fatalf("missed or overreported physical owner pack files: %v, %v", found, err)
+	}
+}
+
+func TestScopedCatalogRecognizesOriginalCachedPacks(t *testing.T) {
+	cache, static := t.TempDir(), t.TempDir()
+	name := "jpold1"
+	original := []byte("original")
+	sum := sha256.Sum256(original)
+	pins := map[string]globalStockPack{name: {int64(len(original)), hex.EncodeToString(sum[:])}}
+	locations := []string{cache, static}
+	protected := map[string]bool{name: true}
+	if err := os.WriteFile(filepath.Join(cache, name), original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := localGlobalCatalogOverrides(locations, protected, pins); err != nil || len(found) != 0 {
+		t.Fatalf("original cached pack disabled catalog cleanup: %v, %v", found, err)
+	}
+	if err := os.WriteFile(filepath.Join(static, name), []byte("modified"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := localGlobalCatalogOverrides(locations, protected, pins); err != nil || !found[name] {
+		t.Fatalf("same-size local replacement did not disable catalog cleanup: %v, %v", found, err)
 	}
 }
 

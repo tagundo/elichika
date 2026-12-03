@@ -1632,19 +1632,12 @@ final class NativeSmokeTest {
         }
         try png.write(to: directory.appendingPathComponent("console-menus.png"), options: .atomic)
         model.presentConsole(.action(.downloadArchiveProfile))
-        let archiveRegion = ConsoleRegion.defaultRegion(language: model.language)
-        let archiveLanguage = ConsoleGameLanguage.archiveDefault(region: archiveRegion, appLanguage: model.language)
-        try require(model.consoleRegion == archiveRegion && model.consolePlatform == .ios && model.consoleGameLanguage == archiveLanguage,
-                    "The archive picker must default to iOS and the appropriate game language in the initial region.")
+        let archiveDefault = ConsoleArchiveScope.preferred(
+            region: ConsoleRegion.defaultRegion(language: model.language), allPlatforms: false)
+        try require(model.consoleArchiveScope == archiveDefault && ConsoleArchiveScope.allCases.count == 7,
+                    "Archive repair must provide seven scopes and default to iOS in the initial region.")
         try require(model.consolePresentation != nil, "The actual archive action must present its native confirmation.")
-        model.consoleRegion = .both
-        model.consolePlatform = .both
-        try require(model.consoleGameLanguage == .all, "Both regions must select all game languages.")
         try await Task.sleep(nanoseconds: 150_000_000)
-        model.dismissConsolePresentation()
-        model.presentConsole(.action(.downloadArchive))
-        try require(model.consolePresentation == .action(.downloadArchive) && model.consolePlatform == .ios,
-                    "The full archive must have its own confirmation and an explicit platform scope.")
         model.dismissConsolePresentation()
         model.presentConsole(.action(.resetServer))
         let resetSubmitted = await model.confirmConsoleAction()

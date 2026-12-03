@@ -4,7 +4,7 @@
     {
       "id": "download_archive",
       "label_id": "act_download_archive",
-      "label": "Download missing files (archive.org)",
+      "label": "Download missing game files (archive.org)",
       "group": "grp_downloads",
       "type": "binary",
       "args": [

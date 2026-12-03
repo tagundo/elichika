@@ -41,7 +41,7 @@
     <string name="restart_hint">적용됨. 웹 UI에 반영하려면 서버를 다시 시작하세요.</string>
     <string name="about_body">elichika는 SIFAS(러브라이브! 스쿨아이돌페스티벌 ALL STARS)용 사설 서버입니다. 이 앱은 서버·WebUI·개발/모딩 도구를 폰에서 구동합니다 — 게임을 127.0.0.1:8080 으로 연결하세요.\n\n서버·개발 도구: elichika 프로젝트(YumeMichi / arina999999997 / tatara_hisoka 포크). 모딩 도구: SIFAS-MODDING-HELPING-TOOLS.</string>
 
-    <string name="act_download_archive">누락된 파일 받기 (archive.org)</string>
+    <string name="act_download_archive">누락 게임 파일 받기 (archive.org)</string>
     <string name="act_download_packs">누락분 받기…</string>
     <string name="act_cdn_cache">CDN 캐시 켜기/끄기</string>
     <string name="act_import_addon">애드온 zip 가져오기</string>
@@ -79,8 +79,7 @@
     <string name="confirm_title">확인</string>
     <string name="confirm_continue">계속</string>
     <string name="cancel">취소</string>
-    <string name="confirm_download_archive">선택한 범위에 필요한 게임 파일과 공용 파일을 받습니다. 내용이 일치하는 기존 파일은 재사용합니다. 준비 중 파일 수와 다운로드 용량이 표시됩니다.</string>
-    <string name="archive_fixed_game_language">게임 언어 · %1$s</string>
+    <string name="confirm_download_archive">선택한 범위에서 현재 서버 카탈로그가 참조하는 게임 파일과 공용 파일을 검사합니다. 기존 파일은 SHA256이 일치하면 재사용하며, 없거나 내용이 다른 파일은 내려받습니다. 준비 중 선택된 파일 수와 용량이 표시됩니다.</string>
     <string name="archive_download_scope">보관소 다운로드 범위</string>
     <string name="archive_scope_gl_android">글로벌 · Android</string>
     <string name="archive_scope_gl_ios">글로벌 · iOS / PlayCover</string>
