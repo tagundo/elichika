@@ -11,14 +11,8 @@ sys.path.insert(0, str(HERE.parent / "build"))
 from common import codesign, inventory, macho, require, run, sha256, write_json
 
 
-def build(args):
-    require(sys.platform == "darwin", "iOS native codec builds require macOS/Xcode")
-    require(not args.output.exists(), "Use a fresh codec output directory")
-    args.output.mkdir(parents=True)
-    sdk = "iphoneos" if args.target == "device" else "iphonesimulator"
-    sdkroot = run(["xcrun", "--sdk", sdk, "--show-sdk-path"], capture=True).strip()
-    triple = "arm64-apple-ios13.0" + ("-simulator" if args.target == "simulator" else "")
-    resources = args.repo / "modtools/webtools/core/resources"
+def verify_sources(repo):
+    resources = Path(repo) / "modtools/webtools/core/resources"
     lock = json.loads((HERE / "runtime-lock.json").read_text())
     for name, expected in lock["codec_sources"].items():
         path = resources / name
@@ -29,6 +23,17 @@ def build(args):
     for name, expected in manifest["files"].items():
         path = resources / "texture65_decoder" / name
         require(path.is_file() and not path.is_symlink() and sha256(path) == expected, "Pinned Crunch source changed: " + name)
+    return resources, manifest
+
+
+def build(args):
+    require(sys.platform == "darwin", "iOS native codec builds require macOS/Xcode")
+    require(not args.output.exists(), "Use a fresh codec output directory")
+    args.output.mkdir(parents=True)
+    sdk = "iphoneos" if args.target == "device" else "iphonesimulator"
+    sdkroot = run(["xcrun", "--sdk", sdk, "--show-sdk-path"], capture=True).strip()
+    triple = "arm64-apple-ios13.0" + ("-simulator" if args.target == "simulator" else "")
+    resources, manifest = verify_sources(args.repo)
     targets = {
         "ElichikaHCA": ([resources / "cri_hca/clhca.c"], "clang", []),
         "ElichikaTexture65": ([HERE / "texture65_library.cpp", resources / "texture65_decoder/upstream/etc.cpp",
