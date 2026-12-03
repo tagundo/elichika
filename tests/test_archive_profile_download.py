@@ -107,10 +107,78 @@ class Tests(unittest.TestCase):
             result = f.run(root, region="gl", platform="android", language="all", workers=2)
             self.assertEqual(result["total_files"], 3)
             self.assertEqual(result["downloaded_files"], 3)
-            self.assertEqual(sorted(p.name for p in Path(root).iterdir()), ["english", "korean", "shared"])
+            self.assertEqual(sorted(p.name for p in Path(root).iterdir() if p.is_file()), ["english", "korean", "shared"])
             self.assertEqual(f.http.calls.count(f.rows["shared"]["url"]), 1)
             self.assertNotIn(f.rows["japanese"]["url"], f.http.calls)
             self.assertFalse(any("/gl/ios/" in url for url in f.http.calls))
+
+    def test_verified_metadata_reused_across_runs_and_selection_changes(self):
+        f = Fixture()
+        with tempfile.TemporaryDirectory() as root:
+            f.run(root, language="en")
+            f.http.calls.clear()
+            result = f.run(root, language="en")
+            self.assertEqual(f.http.calls, [])
+            self.assertEqual(result["transferred_bytes"], 0)
+            f.run(root, language="ko")
+            self.assertEqual(f.http.calls,
+                             [a.archive_url(f.index, "profiles/gl/android/ko.json"), f.rows["korean"]["url"]])
+            cache = Path(root, a.METADATA_DIR)
+            self.assertEqual(sorted(p.name for p in cache.iterdir()),
+                             [".catalog.json", ".gl-android-en.json", ".gl-android-ko.json"])
+
+    def test_metadata_cache_replaces_corrupt_or_unpinned_slots(self):
+        f = Fixture()
+        profile = a.archive_url(f.index, "profiles/gl/android/en.json")
+        with tempfile.TemporaryDirectory() as root:
+            f.run(root, language="en")
+            cache = Path(root, a.METADATA_DIR)
+            for leaf, url in ((".catalog.json", f.catalog_url), (".gl-android-en.json", profile)):
+                with self.subTest(leaf=leaf):
+                    entry = cache / leaf
+                    entry.write_bytes(b"x" * len(f.values[url]))  # Keep the expected length.
+                    f.http.calls.clear()
+                    f.run(root, language="en")
+                    self.assertEqual(f.http.calls, [url])
+                    self.assertEqual(entry.read_bytes(), f.values[url])
+
+            def revise_profile(name, header, objects):
+                if name == "gl/android/en":
+                    header["publication_note"] = "new reviewed manifest"
+
+            revised = Fixture(mutate_profile=revise_profile)
+            revised.run(root, language="en")
+            self.assertEqual(revised.http.calls, [revised.catalog_url, profile])
+            self.assertEqual(sorted(p.name for p in cache.iterdir()), [".catalog.json", ".gl-android-en.json"])
+            self.assertEqual((cache / ".gl-android-en.json").read_bytes(), revised.values[profile])
+
+    @unittest.skipIf(os.name == "nt", "symbolic link setup requires Windows developer permissions")
+    def test_metadata_cache_does_not_follow_directory_or_file_symlinks(self):
+        f = Fixture()
+        profile = a.archive_url(f.index, "profiles/gl/android/en.json")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            packs, external = root / "packs", root / "external"
+            packs.mkdir()
+            external.mkdir()
+            (external / ".catalog.json").write_bytes(f.values[f.catalog_url])
+
+            cache = packs / a.METADATA_DIR
+            cache.symlink_to(external, target_is_directory=True)
+            f.run(packs, language="en")
+            self.assertIn(f.catalog_url, f.http.calls)
+            self.assertTrue(cache.is_symlink())
+            self.assertEqual([p.name for p in external.iterdir()], [".catalog.json"])
+            cache.unlink()
+            cache.mkdir()
+
+            (cache / ".catalog.json").symlink_to(external / ".catalog.json")
+            f.http.calls.clear()
+            f.run(packs, language="en")
+            self.assertEqual(f.http.calls, [f.catalog_url, profile])
+            self.assertTrue((cache / ".catalog.json").is_symlink())
+            self.assertEqual((external / ".catalog.json").read_bytes(), f.values[f.catalog_url])
+            self.assertEqual((cache / ".gl-android-en.json").read_bytes(), f.values[profile])
 
     def test_existing_verified_files_reused_and_corruption_repaired(self):
         f = Fixture()
@@ -140,7 +208,7 @@ class Tests(unittest.TestCase):
 
             result = f.run(packs, language="en", static_packs=static)
             self.assertEqual((result["reused_files"], result["downloaded_files"]), (2, 0))
-            self.assertEqual([path.name for path in packs.iterdir()], ["bucket"])
+            self.assertEqual([path.name for path in packs.iterdir() if path.name != a.METADATA_DIR], ["bucket"])
             self.assertTrue((external / "shared").is_symlink())
             self.assertEqual(source_shared.read_bytes(), f.payloads["shared"])
             self.assertEqual((static / "english").read_bytes(), f.payloads["english"])
@@ -197,7 +265,7 @@ class Tests(unittest.TestCase):
                              (1, 1, 1))
             self.assertEqual(result["completed_bytes"], len(f.payloads["english"]))
             self.assertEqual((static / "local-costume").read_bytes(), b"owner content")
-            self.assertEqual([path.name for path in packs.iterdir()], ["english"])
+            self.assertEqual([path.name for path in packs.iterdir() if path.is_file()], ["english"])
             self.assertNotIn(f.rows["shared"]["url"], f.http.calls)
 
     def test_unavailable_required_names_are_reported_before_pack_transfer(self):
@@ -228,7 +296,7 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(a.DownloadError, "english: SHA256"):
                 f.run(root, language="en", workers=1)
             self.assertEqual(Path(root, "english").read_bytes(), b"old")
-            self.assertFalse(any(p.name.startswith(".elichika-") for p in Path(root).iterdir()))
+            self.assertFalse(any(p.name.startswith(".elichika-download-") for p in Path(root).iterdir()))
 
     def test_cancel_mid_transfer_does_not_replace_current_asset(self):
         f, cancel = Fixture(), threading.Event()
@@ -238,7 +306,7 @@ class Tests(unittest.TestCase):
             with self.assertRaises(a.Cancelled):
                 f.run(root, language="en", workers=1, cancelled=cancel.is_set)
             self.assertEqual(Path(root, "english").read_bytes(), b"old")
-            self.assertFalse(any(p.name.startswith(".elichika-") for p in Path(root).iterdir()))
+            self.assertFalse(any(p.name.startswith(".elichika-download-") for p in Path(root).iterdir()))
 
     def test_cancel_retains_verified_files_and_next_call_resumes(self):
         f, cancel = Fixture(), threading.Event()

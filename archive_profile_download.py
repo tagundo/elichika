@@ -30,6 +30,7 @@ import urllib.request
 CHUNK = 128 * 1024
 MAX_CATALOG = 256 * 1024
 MAX_PROFILE = 64 * 1024 * 1024
+METADATA_DIR = ".elichika-archive-index"
 MAX_OBJECT = 141834336
 TOTAL_OBJECTS = 42830
 MAX_REQUIRED_NAMES = 100000
@@ -513,6 +514,125 @@ def pack_destination(packs):
         yield packs, None
 
 
+@contextmanager
+def metadata_destination(packs, root_fd, *, create=False):
+    """Open an optional cache of one catalog and one manifest per profile."""
+    folder = packs / METADATA_DIR
+    name = METADATA_DIR if root_fd is not None else folder
+    with ExitStack() as locked:
+        try:
+            if create:
+                try:
+                    os.mkdir(name, mode=0o700, dir_fd=root_fd)
+                except FileExistsError:
+                    pass
+            if root_fd is None:
+                destination = locked.enter_context(pack_destination(folder))
+            else:
+                descriptor = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=root_fd)
+                locked.callback(os.close, descriptor)
+                destination = folder, descriptor
+        except (OSError, DownloadError):
+            # Cache access is optional, including on read-only and symlinked paths.
+            destination = None
+        yield destination
+
+
+def read_cached_metadata(cache, name, output, maximum, report, *, size, sha256, md5):
+    """Take a verified private snapshot before parsing cache contents."""
+    if cache is None:
+        return False
+    directory, descriptor = cache
+    path = name if descriptor is not None else directory / name
+    try:
+        if not regular_pack(os.stat(path, dir_fd=descriptor, follow_symlinks=False)):
+            return False
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        source = os.fdopen(os.open(path, flags, dir_fd=descriptor), "rb")
+    except OSError:
+        return False
+    sha = hashlib.sha256()
+    checksum = hashlib.md5() if md5 is not None else None
+    with source:
+        info = os.fstat(source.fileno())
+        if not regular_pack(info) or info.st_size > maximum or (size is not None and info.st_size != size):
+            return False
+        count = 0
+        while True:
+            report.check()
+            try:
+                block = source.read(min(CHUNK, maximum - count + 1))
+            except OSError:
+                return False
+            if not block:
+                break
+            count += len(block)
+            if count > maximum:
+                return False
+            output.write(block)
+            sha.update(block)
+            if checksum is not None:
+                checksum.update(block)
+    return ((size is None or count == size) and sha.hexdigest() == sha256 and
+            (checksum is None or checksum.hexdigest() == md5))
+
+
+def stage_metadata(cache, path, http, url, maximum, report, *, size=None, sha256, md5=None, label="catalog"):
+    with path.open("w+b") as output:
+        if read_cached_metadata(cache, path.name, output, maximum, report, size=size, sha256=sha256, md5=md5):
+            return True
+        fetch(http, url, output, maximum, report, size=size, sha256=sha256, md5=md5, label=label)
+    return False
+
+
+def load_metadata(source, selected, packs, root_fd, work, db, http, report):
+    fetched = []
+    with metadata_destination(packs, root_fd) as cache:
+        path = work / ".catalog.json"
+        reused = stage_metadata(cache, path, http, source.catalog_url, MAX_CATALOG, report, sha256=source.catalog_sha256)
+        catalog, descriptors = load_catalog(path, source)
+        if not reused:
+            fetched.append(path)
+        for profile in selected:
+            report.update(force=True, stage="profile", current=profile)
+            row = descriptors[profile]
+            path = work / ("." + profile.replace("/", "-") + ".json")
+            reused = stage_metadata(cache, path, http, row["url"], MAX_PROFILE, report, size=row["bytes"],
+                                    sha256=row["sha256"], md5=row["md5"], label=profile)
+            add_profile(db, path, row, catalog, report)
+            if reused:
+                path.unlink()
+            else:
+                fetched.append(path)
+    return catalog, fetched
+
+
+def save_metadata(packs, root_fd, fetched):
+    if not fetched:
+        return
+    with metadata_destination(packs, root_fd, create=True) as cache:
+        if cache is None:
+            return
+        directory, descriptor = cache
+        for path in fetched:
+            name = path.name if descriptor is not None else directory / path.name
+            try:
+                try:
+                    if not regular_pack(os.stat(name, dir_fd=descriptor, follow_symlinks=False)):
+                        continue
+                except FileNotFoundError:
+                    pass
+                os.replace(path, name, dst_dir_fd=descriptor)
+            except OSError:
+                # A failed optional cache write must not block the asset transfer.
+                continue
+        if descriptor is not None:
+            try:
+                os.fsync(descriptor)
+            except OSError:
+                pass  # Reuse always verifies the cache again.
+
+
 def _download(source, packs, *, region="gl", platform="android", language="all", workers=DEFAULT_WORKERS, progress=None, cancelled=None, http=None,
               static_packs=None, required_names=None):
     """Download selected verified originals. Valid completed files resume across calls.
@@ -536,20 +656,10 @@ def _download(source, packs, *, region="gl", platform="android", language="all",
     with pack_destination(packs) as (packs, root_fd):
         with tempfile.TemporaryDirectory(prefix=".elichika-download-", dir=packs) as temporary:
             work = Path(temporary)
-            catalog_path = work / "catalog.json"
-            with catalog_path.open("w+b") as output:
-                fetch(http, source.catalog_url, output, MAX_CATALOG, report, sha256=source.catalog_sha256)
-            catalog, descriptors = load_catalog(catalog_path, source)
             db = sqlite3.connect(work / "selection.sqlite3")
             try:
                 db.executescript("PRAGMA journal_mode=DELETE; PRAGMA cache_size=-1024; CREATE TABLE objects(name TEXT PRIMARY KEY COLLATE NOCASE,size INTEGER,sha256 TEXT,md5 TEXT,url TEXT,profiles TEXT); CREATE TABLE membership(profile TEXT,name TEXT,PRIMARY KEY(profile,name));")
-                profile_path = work / "profile.json"
-                for profile in selected:
-                    report.update(force=True, stage="profile", current=profile)
-                    row = descriptors[profile]
-                    with profile_path.open("w+b") as output:
-                        fetch(http, row["url"], output, MAX_PROFILE, report, size=row["bytes"], sha256=row["sha256"], md5=row["md5"], label=profile)
-                    add_profile(db, profile_path, row, catalog, report)
+                catalog, fetched = load_metadata(source, selected, packs, root_fd, work, db, http, report)
                 total, total_bytes = db.execute("SELECT count(*),coalesce(sum(size),0) FROM objects").fetchone()
                 require(total <= TOTAL_OBJECTS, "Selected archive union exceeds the catalog's file count.")
                 if selected == PROFILES:
@@ -573,6 +683,8 @@ def _download(source, packs, *, region="gl", platform="android", language="all",
                             (static_packs is not None and served_regular(static_packs / name))):
                         missing.append(name)
                 require(not missing, f"{len(missing)} required files are unavailable in this Archive selection and the local cache: {', '.join(missing[:8])}.")
+                report.check()
+                save_metadata(packs, root_fd, fetched)
 
                 def one(row):
                     name, size, sha256, md5, url = row
