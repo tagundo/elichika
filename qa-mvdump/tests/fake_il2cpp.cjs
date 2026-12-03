@@ -284,6 +284,8 @@ function createWorld(opts = {}) {
   struct('UnityEngine.Vector3', [['x', F], ['y', F], ['z', F]]);
   struct('UnityEngine.Vector4', [['x', F], ['y', F], ['z', F], ['w', F]]);
   struct('UnityEngine.Quaternion', [['x', F], ['y', F], ['z', F], ['w', F]]);
+  struct('UnityEngine.BoneWeight', [...Array.from({ length: 4 }, (_, i) => ['m_Weight' + i, F]),
+    ...Array.from({ length: 4 }, (_, i) => ['m_BoneIndex' + i, I])]);
   struct('UnityEngine.Color', [['r', F], ['g', F], ['b', F], ['a', F]]);
   struct('UnityEngine.Rect', [['m_XMin', F], ['m_YMin', F], ['m_Width', F], ['m_Height', F]]);
   struct('UnityEngine.Bounds', [['m_Center', T['UnityEngine.Vector3']], ['m_Extents', T['UnityEngine.Vector3']]]);
@@ -589,6 +591,7 @@ function createWorld(opts = {}) {
   M(REN, 'get_lightmapScaleOffset', [], false, () => V4([1, 1, 0, 0]));
   M(REN, 'get_sortingOrder', [], false, () => 0);
   M('UnityEngine.SkinnedMeshRenderer', 'get_sharedMesh', [], false, (o) => retObj(o.data.mesh || 0));
+  M('UnityEngine.SkinnedMeshRenderer', 'get_bones', [], false, (o) => retArr(C[TR].type, o.data.bones || []));
   M('UnityEngine.SkinnedMeshRenderer', 'GetBlendShapeWeight', ['System.Int32'], false, (o, a) => {
     const shapes = data(o.data.mesh).shapes;
     if (a[0] < 0 || a[0] >= shapes.length) fatal('GetBlendShapeWeight out of range');
@@ -598,6 +601,14 @@ function createWorld(opts = {}) {
   M('UnityEngine.MeshFilter', 'get_mesh', [], false, () => fatal('get_mesh instantiates a mesh'));
   M('UnityEngine.Mesh', 'get_blendShapeCount', [], false, (o) => (o.data.shapes || []).length);
   M('UnityEngine.Mesh', 'GetBlendShapeName', ['System.Int32'], false, (o, a) => { if (a[0] < 0 || a[0] >= o.data.shapes.length) fatal('GetBlendShapeName out of range'); return retStr(o.data.shapes[a[0]]); });
+  M('UnityEngine.Mesh', 'get_vertexCount', [], false, (o) => (o.data.boneWeights || []).length);
+  M('UnityEngine.Mesh', 'get_subMeshCount', [], false, (o) => (o.data.indexCounts || []).length);
+  M('UnityEngine.Mesh', 'GetIndexCount', ['System.Int32'], false, (o, a) => o.data.indexCounts[a[0]]);
+  M('UnityEngine.Mesh', 'get_isReadable', [], false, (o) => o.data.readable === true);
+  M('UnityEngine.Mesh', 'get_boneWeights', [], false, (o) => {
+    if (o.data.readable !== true) fatal('Unreadable mesh weight request');
+    return retArr(T['UnityEngine.BoneWeight'], o.data.boneWeights.map(values => newStruct('UnityEngine.BoneWeight', values).handle.addr));
+  });
   const MAT = 'UnityEngine.Material', propertyNames = {}, propertyIdsByName = {};
   let nextProperty = 100;
   const PROP = (name) => { if (!propertyIdsByName[name]) { propertyIdsByName[name] = ++nextProperty; propertyNames[nextProperty] = name; } return propertyIdsByName[name]; };
@@ -888,6 +899,14 @@ function createWorld(opts = {}) {
   const bodyMesh = newUnity(C['UnityEngine.Mesh'], { name: 'Body', shapes: ['eye_close', 'mouth_a'] });
   const bodyRenderer = component(body, 'UnityEngine.SkinnedMeshRenderer', { mesh: bodyMesh, weights: [12.5, 0], materials: [matBody] });
   const headAllTr = boneTr('/Neck/Head/Head_All') || gameObject('Head_All', boneTr('/Neck/Head')).tr;
+  if (opts.accessoryHair) {
+    const hair = gameObject('Hair', gameObject('mesh_hair', headAllTr).tr);
+    const ribbon = gameObject('RibbonA1_Dyna', gameObject('RibbonA_Root_Dyna', headAllTr).tr,
+      { lr: [0, 0.087155743, 0, 0.996194698] });
+    const hairMesh = newUnity(C['UnityEngine.Mesh'], { name: 'Hair', indexCounts: [6], readable: opts.accessoryReadable !== false,
+      boneWeights: [[1, 0, 0, 0, 0, 1, 0, 0], [0.8, 0.2, 0, 0, 0, 1, 0, 0], [1, 0, 0, 0, 1, 0, 0, 0]] });
+    component(hair, 'UnityEngine.SkinnedMeshRenderer', { mesh: hairMesh, bones: [boneTr('/Neck/Head'), ribbon.tr], materials: [matBody] });
+  }
   const meshFace = gameObject('mesh_face', headAllTr), face = gameObject('CombineFace', meshFace.tr);
   const faceMesh = newUnity(C['UnityEngine.Mesh'], { name: 'CombineFace', shapes: ['EyeBlendShape.eye_facial_002', 'EyeBlendShape.eye_facial_003_006_011', 'MouthBlendShape.mouth_facial_004', 'MouthBlendShape.mouth_facial_001'] });
   const matFace = newUnity(C['UnityEngine.Material'], { name: 'ch0212_co0001_face', shader: shaderMember, props: { _TintColor: [1, 1, 1, 1] } });

@@ -40,8 +40,10 @@ const ALLOWED = new Set([
   'UnityEngine.Texture::get_width', 'UnityEngine.Texture::get_height', 'UnityEngine.RenderTexture::get_format',
   ...['get_time', 'get_duration', 'get_state', 'get_timeUpdateMode', 'get_extrapolationMode', 'get_playableAsset'].map(n => 'UnityEngine.Playables.PlayableDirector::' + n),
   ...['get_enabled', 'get_isVisible', 'get_bounds', 'get_sharedMaterials', 'get_lightmapIndex', 'get_lightmapScaleOffset', 'get_sortingOrder'].map(n => 'UnityEngine.Renderer::' + n),
-  'UnityEngine.SkinnedMeshRenderer::get_sharedMesh', 'UnityEngine.SkinnedMeshRenderer::GetBlendShapeWeight', 'UnityEngine.MeshFilter::get_sharedMesh',
-  'UnityEngine.Mesh::get_blendShapeCount', 'UnityEngine.Mesh::GetBlendShapeName',
+  'UnityEngine.SkinnedMeshRenderer::get_sharedMesh', 'UnityEngine.SkinnedMeshRenderer::GetBlendShapeWeight', 'UnityEngine.SkinnedMeshRenderer::get_bones',
+  'UnityEngine.MeshFilter::get_sharedMesh',
+  ...['get_blendShapeCount', 'GetBlendShapeName', 'get_vertexCount', 'get_subMeshCount', 'GetIndexCount',
+    'get_isReadable', 'get_boneWeights'].map(n => 'UnityEngine.Mesh::' + n),
   ...['get_shader', 'get_renderQueue', 'get_shaderKeywords', 'HasProperty', 'GetFloat', 'GetColor', 'GetVector', 'GetTexture', 'GetTextureScale',
     'GetTextureOffset'].map(n => 'UnityEngine.Material::' + n),
   ...['get_type', 'get_color', 'get_intensity', 'get_range', 'get_spotAngle', 'get_shadows', 'get_cullingMask'].map(n => 'UnityEngine.Light::' + n),
@@ -157,6 +159,32 @@ test('probe: metadata only, classes found/missing, column-major layout self-chec
   assert.equal(chunks[0].objectLayout.m_CachedPtr, 16);
   // Metadata only: the probe never invokes a game method and reads no LLAS object.
   assertClean(h.world);
+});
+
+test('head accessory probe requires matching live identity, then reads native skin counts and visible original face', async () => {
+  const base = { memberId: 212, suitId: 100212001, headPath: 'Reference/Move/Hips_Position/Hips/Spine/Spine1/Spine2/Neck/Head',
+    hairPath: 'Head_All/mesh_hair/Hair', ribbonPath: 'Head_All/RibbonA_Root_Dyna/RibbonA1_Dyna' };
+  for (const accessoryReadable of [true, false]) {
+    const h = await bound({ accessoryHair: true, accessoryReadable });
+    const query = (probe) => h.rpc('mvruntime', { part: 'frame', keys: { accessoryProbe: probe } });
+    const bad = await query({ ...base, suitId: 1 });
+    assert.equal(bad.headAccessory.status, 'matched-wearer-not-unique');
+    assert.ok(!h.world.invocations.some(method => method.name === 'get_boneWeights'));
+    const invalid = await query({ ...base, ribbonPath: '../Hair' });
+    assert.equal(invalid.headAccessory, null);
+    const good = await query(base);
+    const hair = good.headAccessory;
+    assert.equal(hair.status, 'sampled');
+    assert.equal(hair.ribbonPresent, true);
+    assert.equal(hair.bonePalette.ribbonCount, 1);
+    assert.equal(hair.vertexCount, 3);
+    assert.equal(hair.firstSubmeshIndexCount, 6);
+    assert.equal(hair.ribbonWeightedVertices, accessoryReadable ? 2 : null);
+    assert.ok(hair.face.enabled && hair.face.visible);
+    assert.equal(hair.face.blendShapes, 4);
+    assert.ok(hair.stageModels.some(path => path.endsWith('/bg0006_01_mdl')));
+    assertClean(h.world);
+  }
 });
 
 test('frame record: one callback, H180 camera values, correctors, cameraWork, globals, members, anchors', async () => {

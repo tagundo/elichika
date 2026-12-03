@@ -5024,9 +5024,9 @@ function splashFadeRGBA(splash) {
       "get_extrapolationMode", "get_playableAsset"],
     "UnityEngine.Renderer": ["get_enabled", "get_isVisible", "get_bounds", "get_sharedMaterials", "get_lightmapIndex",
       "get_lightmapScaleOffset", "get_sortingOrder"],
-    "UnityEngine.SkinnedMeshRenderer": ["get_sharedMesh", "GetBlendShapeWeight"],
+    "UnityEngine.SkinnedMeshRenderer": ["get_sharedMesh", "GetBlendShapeWeight", "get_bones"],
     "UnityEngine.MeshFilter": ["get_sharedMesh"],
-    "UnityEngine.Mesh": ["get_blendShapeCount", "GetBlendShapeName"],
+    "UnityEngine.Mesh": ["get_blendShapeCount", "GetBlendShapeName", "get_vertexCount", "get_subMeshCount", "GetIndexCount", "get_isReadable", "get_boneWeights"],
     "UnityEngine.Material": ["get_shader", "get_renderQueue", "get_shaderKeywords", "HasProperty", "GetFloat", "GetColor",
       "GetVector", "GetTexture", "GetTextureScale", "GetTextureOffset"],
     "UnityEngine.Light": ["get_type", "get_color", "get_intensity", "get_range", "get_spotAngle", "get_shadows", "get_cullingMask"],
@@ -5066,7 +5066,8 @@ function splashFadeRGBA(splash) {
     "UnityEngine.Component::GetComponent": ["System.Type"], "UnityEngine.Transform::GetChild": INT,
     "UnityEngine.Transform::Find": ["System.String"], "UnityEngine.SkinnedMeshRenderer::GetBlendShapeWeight": INT,
     "UnityEngine.GameObject::GetComponents": ["System.Type"], "UnityEngine.GameObject::GetComponentsInChildren": ["System.Type", "System.Boolean"],
-    "UnityEngine.Mesh::GetBlendShapeName": INT, "UnityEngine.Material::HasProperty": INT, "UnityEngine.Material::GetFloat": INT,
+    "UnityEngine.Mesh::GetBlendShapeName": INT, "UnityEngine.Mesh::GetIndexCount": INT,
+    "UnityEngine.Material::HasProperty": INT, "UnityEngine.Material::GetFloat": INT,
     "UnityEngine.Material::GetColor": INT, "UnityEngine.Material::GetVector": INT, "UnityEngine.Material::GetTexture": INT,
     "UnityEngine.Material::GetTextureScale": INT, "UnityEngine.Material::GetTextureOffset": INT
   };
@@ -5953,6 +5954,101 @@ function splashFadeRGBA(splash) {
     }
     return null;
   }
+  function readHeadAccessory(ctx, probe) {
+    // Opt-in targeted read of one wearer and one native skinned renderer. A
+    // matching prefab name alone does not establish that the test suit loaded.
+    var fields = ["headPath", "hairPath", "ribbonPath"], T = "UnityEngine.Transform";
+    if (probe && probe.facePath !== undefined) fields.push("facePath");
+    if (!probe || !Number.isInteger(probe.memberId) || !Number.isInteger(probe.suitId) || fields.some(function (name) {
+      var value = probe[name];
+      return typeof value !== "string" || value.length > 256 || !/^[A-Za-z0-9_]+(\/[A-Za-z0-9_]+)*$/.test(value);
+    })) throw new Error("Invalid head accessory probe identity or transform paths");
+    var members = memberList(ctx).filter(function (m) { return m.memberId === probe.memberId && m.suitId === probe.suitId; });
+    if (members.length !== 1) return { status: "matched-wearer-not-unique", matches: members.length };
+    var member = members[0], root = memberRoot(ctx, member);
+    var result = { status: "head-missing", memberId: member.memberId, suitId: member.suitId, memberPath: member.info.path, memberRoot: member.root };
+    if (!root) return result;
+    function find(holder, path) { return refValue(g(ctx, T, "Find", holder, null, [Il2Cpp.string(path)])); }
+    var field = root.manager ? fieldAny(root.manager, backingNames("head")) : null;
+    var head = field && alive(field.value) ? trOf(ctx, field.value) : find(root.tr, probe.headPath);
+    if (!head) return result;
+    var ribbon = find(head, probe.ribbonPath), hair = find(head, probe.hairPath);
+    result.headRotation = g(ctx, T, "get_rotation", head, rd(ctx, 4, 9));
+    result.ribbonPresent = !!ribbon;
+    if (ribbon) {
+      result.ribbonRotation = g(ctx, T, "get_rotation", ribbon, rd(ctx, 4, 9));
+      result.ribbonLocalRotation = g(ctx, T, "get_localRotation", ribbon, rd(ctx, 4, 9));
+    }
+    result.status = "hair-missing";
+    if (!hair) return result;
+    var SMR = "UnityEngine.SkinnedMeshRenderer", M = "UnityEngine.Mesh", R = "UnityEngine.Renderer";
+    var klass = H.findClass(SMR, true), renderers = klass && componentsOf(ctx, hair, klass, 2);
+    if (!renderers || renderers.length !== 1 || renderers.total !== 1 || !activeGo(ctx, renderers[0])) return result;
+    var renderer = renderers[0], mesh = refValue(g(ctx, SMR, "get_sharedMesh", renderer));
+    if (!mesh) return result;
+    result.status = "sampled";
+    result.rendererPath = pathInfo(ctx, renderer).path;
+    result.enabled = g(ctx, R, "get_enabled", renderer, bool);
+    result.visible = g(ctx, R, "get_isVisible", renderer, bool);
+    result.vertexCount = g(ctx, M, "get_vertexCount", mesh, enumInt);
+    result.submeshCount = g(ctx, M, "get_subMeshCount", mesh, enumInt);
+    result.firstSubmeshIndexCount = result.submeshCount > 0 ? g(ctx, M, "GetIndexCount", mesh, enumInt, [0]) : null;
+    result.materialCount = g(ctx, R, "get_sharedMaterials", renderer, function (array) {
+      return array ? items(array, 0).total : null;
+    });
+    var ribbonId = ribbon ? iid(ribbon) : null;
+    result.bonePalette = g(ctx, SMR, "get_bones", renderer, function (array) {
+      if (!array) return null;
+      var bones = items(array, 256), complete = bones.length === bones.total;
+      if (!complete) return { count: bones.total, ribbonCount: null };
+      var matches = [];
+      bones.forEach(function (bone, index) { if (ribbonId !== null && alive(bone) && iid(bone) === ribbonId) matches.push(index); });
+      return { count: bones.total, ribbonCount: matches.length, ribbonIndex: matches.length === 1 ? matches[0] : null };
+    });
+    var face = find(head, probe.facePath || "Head_All/mesh_face/CombineFace");
+    var faceRenderer = face && refValue(g(ctx, "UnityEngine.Component", "GetComponent", face, null, [klass.type.object]));
+    if (faceRenderer && activeGo(ctx, faceRenderer)) {
+      var faceMesh = refValue(g(ctx, SMR, "get_sharedMesh", faceRenderer));
+      result.face = { path: pathInfo(ctx, faceRenderer).path, enabled: g(ctx, R, "get_enabled", faceRenderer, bool),
+        visible: g(ctx, R, "get_isVisible", faceRenderer, bool),
+        blendShapes: faceMesh ? g(ctx, M, "get_blendShapeCount", faceMesh, enumInt) : null };
+    }
+    var stage = resolvePath(ctx, "/EntryPoint/Live/Stages/MainStage/Model");
+    if (stage) {
+      result.stageModels = [];
+      for (var i = 0, end = Math.min(childCount(ctx, stage), 8); i < end; i++) {
+        var child = childAt(ctx, stage, i);
+        if (child && activeGo(ctx, child)) result.stageModels.push(pathInfo(ctx, child).path);
+      }
+    }
+    result.ribbonWeightedVertices = countRibbonWeights(ctx, M, mesh, result);
+    return result;
+  }
+  var ribbonWeightCache = null;
+  function countRibbonWeights(ctx, M, mesh, result) {
+    var index = result.bonePalette && result.bonePalette.ribbonIndex, length = result.vertexCount;
+    if (typeof index !== "number" || !Number.isInteger(length) || length <= 0 || length > 4096) return null;
+    var key = iid(mesh) + ":" + index + ":" + length;
+    if (ribbonWeightCache && ribbonWeightCache.key === key) return ribbonWeightCache.count;
+    if (g(ctx, M, "get_isReadable", mesh, bool) !== true) return null;
+    var count = g(ctx, M, "get_boneWeights", mesh, function (array) {
+      if (!array || Number(array.length) !== length) return null;
+      var matching = 0;
+      for (var vertex = 0; vertex < length; vertex++) {
+        if ((vertex & 127) === 0 && ctx.pastSoft()) return null;
+        var weight = array.get(vertex), found = false;
+        for (var slot = 0; slot < 4; slot++) {
+          var joint = fv(weight, "m_BoneIndex" + slot), value = fv(weight, "m_Weight" + slot);
+          if (!Number.isInteger(joint) || !Number.isFinite(value)) return null;
+          if (joint === index && value > 0) found = true;
+        }
+        if (found) matching++;
+      }
+      return matching;
+    });
+    if (count !== null) ribbonWeightCache = { key: key, count: count };
+    return count;
+  }
   function readAnchors(ctx, keys) {
     var out = [], anchors = (keys && keys.member && keys.member.anchors) || {};
     memberList(ctx).forEach(function (member) {
@@ -6312,6 +6408,7 @@ function splashFadeRGBA(splash) {
     section(ctx, record, "cameraWork", function () { return readCameraWork(ctx); }, "required");
     section(ctx, record, "globals", function () { return readGlobals(ctx, keys); }, "required");
     section(ctx, record, "members", function () { return readMembersIdentity(ctx); }, "required");
+    if (keys.accessoryProbe) section(ctx, record, "headAccessory", function () { return readHeadAccessory(ctx, keys.accessoryProbe); }, "required");
     section(ctx, record, "anchors", function () { return readAnchors(ctx, keys); }, "optional");
     section(ctx, record, "post", function () { return framePost(ctx); }, "required");
     section(ctx, record, "faces", function () { return readFaces(ctx, options.faces); }, "optional");

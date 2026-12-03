@@ -321,8 +321,9 @@ class Dumper:
             same = False
         if same:
             return
-        self.keys_info['mismatch'] = {'keysSong': song, 'targetLive': target, 'withheld': list(self.SONG_SPECIFIC_KEYS)}
-        for name in self.SONG_SPECIFIC_KEYS:
+        withheld = self.SONG_SPECIFIC_KEYS + (('accessoryProbe',) if 'accessoryProbe' in self.keys else ())
+        self.keys_info['mismatch'] = {'keysSong': song, 'targetLive': target, 'withheld': list(withheld)}
+        for name in withheld:
             self.keys.pop(name, None)
         self.log('WARN', {'keys': self.keys_info['file'], 'mismatch': self.keys_info['mismatch']})
 
@@ -602,6 +603,8 @@ class Dumper:
                             'member': {'anchors': (keys.get('member') or {}).get('anchors')}, 'stageOrigin': keys.get('stageOrigin')}}
         if self.faces:
             options['faces'] = self.faces
+        if keys.get('accessoryProbe'):
+            options['keys']['accessoryProbe'] = keys['accessoryProbe']
         return options
 
     # ------------------------------------------------------------ learned from parts
