@@ -233,7 +233,7 @@ func eligibleGlobalCatalogSelection(master string, packRoots []string) (map[stri
 			names[name] = true
 		}
 	}
-	found, err := localGlobalCatalogOverrides(packRoots, names)
+	found, err := localGlobalCatalogOverrides(packRoots, names, globalStockPacks)
 	if err != nil {
 		log.Printf("Using the compatibility GL catalog policy: %v", err)
 		return nil, nil
