@@ -1,9 +1,9 @@
-name: Unified IPA 2026.12.03.6 development build
+name: Unified IPA 2026.12.04.1 development build
 
 on:
   push:
     branches:
-      - codex/ios-unified-followup-20261203.6
+      - codex/ios-unified-followup-20261204.1
 
 permissions:
   contents: read
@@ -14,4 +14,4 @@ jobs:
     uses: ./.github/workflows/ios-unified.yml
     with:
       mode: full-candidate
-      version: '2026.12.03.6'
+      version: '2026.12.04.1'
