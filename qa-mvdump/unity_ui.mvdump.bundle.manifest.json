@@ -8,12 +8,12 @@
   "dispatcher_sha256": "844f52ae68019e1c30b54cc8164e68e664d1a675d22e6c6b02f4f4d068a89e65",
   "observer_sha256": "957e71e7d76cdcc1077fc0497e44cc224dcb65449e11e4fcce92ef0c5557ea38",
   "patched_observer_sha256": "ac0eb9292909c6ca11ebfcd346e6bdaaef6dfef2bb48744925c410dc9ff64e0d",
-  "extension_sha256": "e0d6375ad26a8fcb09cebc4223fe9f5aa8a238daafaf4b0f0f7e57f8c0a0ac74",
+  "extension_sha256": "526d5cc9be03efda352d3486997808dfa54276f7fbd3c64892a404f69ea1f9db",
   "expose_line_sha256": "1f1c5680bf488ef50285d82402b8edcfc499d294d30665daa235ffb7b9df2507",
   "anchor": "  rpc.exports = {",
   "bundle": "unity_ui.mvdump.bundle.js",
-  "bytes": 392901,
-  "sha256": "542fe805ec9999e249dfe0f443354b5a1f60524103a9cc21a5910b40946936b6",
+  "bytes": 394012,
+  "sha256": "0100f66cf91430d5b2c8e7452e78f6dd5dc65e1d3b2cd265c314476fc5fc490e",
   "layout": "bridge + \\n;\\n + dispatcher + \\n;\\n + patched observer + \\n;\\n + extension + \\n",
   "runtime_validation": "Pending a real Unity process: hashes, anchors and syntax are not runtime proof"
 }

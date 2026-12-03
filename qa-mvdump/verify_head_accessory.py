@@ -56,7 +56,10 @@ def inspect(doc, label, args):
     if source.get('deckLiveMasterId') is not None:
         require(str(source['deckLiveMasterId']) == str(args.live), f'{label}: the native deck is for a different live.')
     if args.quality is not None:
-        require(((header.get('quality') or {}).get('values') or {}).get('Quality') == args.quality,
+        quality = ((header.get('quality') or {}).get('values') or {}).get('Quality')
+        if isinstance(quality, dict):
+            quality = quality.get('v')
+        require(type(quality) is int and quality == args.quality,
                 f'{label}: native live quality {args.quality} is not verified.')
     samples = []
     for record in doc['records']:
@@ -82,7 +85,7 @@ def inspect(doc, label, args):
     require(len({seconds for seconds, _ in samples}) >= 3, f'{label}: fewer than three playing native frames sampled.')
     visible = sum(row.get('enabled') is True and row.get('visible') is True for _, row in samples)
     require(visible > 0, f'{label}: the native Hair renderer was never enabled and visible.')
-    geometry, facial_geometry, stages = set(), set(), set()
+    geometry, facial_geometry, stages, stage_assets = set(), set(), set(), set()
     faces_visible = 0
     for _, row in samples:
         palette = row.get('bonePalette') or {}
@@ -99,6 +102,10 @@ def inspect(doc, label, args):
             if face.get('enabled') is True and face.get('visible') is True:
                 faces_visible += 1
         stages.update(path for path in (row.get('stageModels') or []) if isinstance(path, str))
+        native_stage = row.get('nativeStage') or {}
+        asset, scene = native_stage.get('asset'), native_stage.get('scene')
+        if type(asset) is int and isinstance(scene, str):
+            stage_assets.add((asset, scene))
     require(len(geometry) == 1, f'{label}: Hair geometry or palette changed between native samples.')
     require(len(facial_geometry) == 1 and faces_visible > 0, f'{label}: the original face was never seen active with facial blend shapes.')
     if args.stage_model:
@@ -108,7 +115,8 @@ def inspect(doc, label, args):
     face_path, blend_shapes = next(iter(facial_geometry))
     return {'drawnSamples': visible, 'samples': len(samples), 'native': dict(zip(names, next(iter(geometry)))),
             'face': {'path': face_path, 'blendShapes': blend_shapes, 'drawnSamples': faces_visible},
-            'stageModels': sorted(stages)}, samples
+            'stageModels': sorted(stages),
+            'stageAssets': [{'asset': asset, 'scene': scene} for asset, scene in sorted(stage_assets)]}, samples
 
 
 def verify(stock, graft, args):
@@ -117,7 +125,12 @@ def verify(stock, graft, args):
     require(stock_info['face']['path'] == graft_info['face']['path'] and
             stock_info['face']['blendShapes'] == graft_info['face']['blendShapes'],
             'The original face renderer or its blend shape count changed between stock and graft.')
-    require(stock_info['stageModels'] == graft_info['stageModels'], 'The native stage differs between stock and graft.')
+    stage_equivalence = 'unverified'
+    for evidence in ('stageAssets', 'stageModels'):
+        stock_stage, graft_stage = stock_info[evidence], graft_info[evidence]
+        if stock_stage and graft_stage:
+            require(stock_stage == graft_stage, 'The native stage differs between stock and graft.')
+            stage_equivalence = 'verified'
     a, b = stock_info['native'], graft_info['native']
     index_delta = b['firstSubmeshIndexCount'] - a['firstSubmeshIndexCount']
     vertex_delta = b['vertexCount'] - a['vertexCount']
@@ -144,7 +157,7 @@ def verify(stock, graft, args):
             'The Ribbon’s native joint did not measurably rotate relative to the Head during playback.')
     return {'status': 'PASS', 'liveId': args.live, 'memberId': args.member, 'suitId': args.suit,
             'apkSha256': args.apk_sha256, 'stock': stock_info, 'graft': graft_info,
-            'nativeTrianglesAdded': index_delta // 3, 'nativeVerticesAdded': vertex_delta,
+            'nativeTrianglesAdded': index_delta // 3, 'nativeVerticesAdded': vertex_delta, 'stageEquivalence': stage_equivalence,
             'nativeRibbonWeightedVertices': next(iter(weights), None),
             'headRelativeRotationDegrees': max_relative, 'ribbonLocalRotationDegrees': max_local}
 

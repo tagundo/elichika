@@ -9,6 +9,11 @@
     "suitId": 402052007,
     "headPath": "Reference/Move/Hips_Position/Hips/Spine/Spine1/Spine2/Neck/Head",
     "hairPath": "Head_All/mesh_hair/Hair",
-    "ribbonPath": "Head_All/Head_Face/Head_Hair/RibbonA_Root_Dyna/RibbonA1_Dyna"
+    "ribbonPath": "Head_All/Head_Face/Head_Hair/RibbonA_Root_Dyna/RibbonA1_Dyna",
+    "stageAssets": [
+      {"asset": 1200601, "scene": "bg0007_02_s1", "model": "Eo", "timeline": "wJ"},
+      {"asset": 1200602, "scene": "bg0008_01_s1", "model": "7T", "timeline": "!-"},
+      {"asset": 1200603, "scene": "bg0006_01_s1", "model": "13", "timeline": "1$"}
+    ]
   }
 }

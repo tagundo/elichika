@@ -31,7 +31,7 @@ def probe_diagnostics(doc):
     source, keys = header.get('source') or {}, header.get('keys') or {}
     sample_counts, identities, cuts, errors = Counter(), Counter(), Counter(), Counter()
     frame_count, playing_count = 0, 0
-    stage_names = set()
+    stage_names, stage_assets = set(), set()
     for frame in doc['records']:
         if frame.get('kind') != 'frame':
             continue
@@ -47,6 +47,9 @@ def probe_diagnostics(doc):
         if isinstance(probe, dict):
             status = probe.get('status')
             sample_counts[status if status in PROBE_STATUSES else 'other-status'] += 1
+            stage = probe.get('nativeStage') or {}
+            if safe_id(stage.get('asset')):
+                stage_assets.add(stage['asset'])
             for path in probe.get('stageModels') or []:
                 if not isinstance(path, str):
                     continue
@@ -71,6 +74,7 @@ def probe_diagnostics(doc):
         'nativeAsset': safe_id(source.get('live3dAssetId')), 'keysLive': safe_id(keys.get('song')),
         'keysMismatch': bool(keys.get('mismatch')), 'frameRecords': frame_count, 'playingFrames': playing_count,
         'sampleCounts': dict(sample_counts), 'cuts': dict(cuts), 'observedModels': sorted(stage_names)[:8],
+        'observedStageAssets': sorted(stage_assets)[:8],
         'activeMembers': [{'slot': slot, 'member': member, 'suit': suit, 'frames': count}
                           for (slot, member, suit), count in identities.most_common(12)],
         'readErrors': [{'area': area, 'code': code, 'frames': count}
@@ -89,6 +93,8 @@ def compact(doc):
                         'enabled', 'visible', 'vertexCount', 'submeshCount', 'firstSubmeshIndexCount',
                         'materialCount', 'ribbonPresent', 'ribbonWeightedVertices', 'headRotation',
                         'ribbonRotation', 'ribbonLocalRotation', 'stageModels')
+        if isinstance(probe.get('nativeStage'), dict):
+            sample['nativeStage'] = fields(probe['nativeStage'], 'asset', 'scene')
         sample['bonePalette'] = fields(probe.get('bonePalette') or {}, 'count', 'ribbonCount')
         sample['face'] = fields(probe.get('face') or {}, 'path', 'enabled', 'visible', 'blendShapes')
         samples.append({

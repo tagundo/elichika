@@ -172,7 +172,8 @@ test('head accessory probe requires matching live identity, then reads native sk
     assert.ok(!h.world.invocations.some(method => method.name === 'get_boneWeights'));
     const invalid = await query({ ...base, ribbonPath: '../Hair' });
     assert.equal(invalid.headAccessory, null);
-    const good = await query(base);
+    const stage = { asset: 1200603, scene: 'bg0006_01_s1', model: '13', timeline: '1$' };
+    const good = await query({ ...base, stageAssets: [stage] });
     const hair = good.headAccessory;
     assert.equal(hair.status, 'sampled');
     assert.equal(hair.ribbonPresent, true);
@@ -183,6 +184,10 @@ test('head accessory probe requires matching live identity, then reads native sk
     assert.ok(hair.face.enabled && hair.face.visible);
     assert.equal(hair.face.blendShapes, 4);
     assert.ok(hair.stageModels.some(path => path.endsWith('/bg0006_01_mdl')));
+    assert.equal(hair.nativeStage.asset, stage.asset);
+    assert.equal(hair.nativeStage.scene, stage.scene);
+    const wrongTimeline = await query({ ...base, stageAssets: [{ ...stage, timeline: 'wJ' }] });
+    assert.equal(wrongTimeline.headAccessory.nativeStage, null);
     assertClean(h.world);
   }
 });

@@ -396,7 +396,14 @@ function createWorld(opts = {}) {
     ['musicMachine', C['LLAS.Scene.Live.Components.LiveMusicMachine'].type], ['synchronizedTime', T['System.Double']], ['duration', T['System.Double']]]);
   cls('LLAS.Scene.Live.LiveSeListener', null, [['volume', F]]);
   cls('LLAS.DM.ValueObject.Live3DMemberVO', null, [['<MemberMasterId>k__BackingField', I], ['<FormationPosition>k__BackingField', I], ['<SuitId>k__BackingField', T['System.Nullable`1<System.Int32>']]]);
-  cls('LLAS.DM.ValueObject.Live3DAssetVO', null, [['<Members>k__BackingField', arrayOf(C['LLAS.DM.ValueObject.Live3DMemberVO'].type)]]);
+  const VO = 'LLAS.DM.ValueObject.';
+  cls(VO + 'StageModelPathVO', null, [['<Pavement>k__BackingField', S]]);
+  cls(VO + 'LiveStage3DAssetVO', null, [['<SceneName>k__BackingField', S],
+    ['<ModelAsset>k__BackingField', C[VO + 'StageModelPathVO'].type]]);
+  cls(VO + 'LiveTimelinePathVO', null, [['<Pavement>k__BackingField', S]]);
+  cls(VO + 'LiveTimelineAssetVO', null, [['<Asset>k__BackingField', C[VO + 'LiveTimelinePathVO'].type]]);
+  cls(VO + 'Live3DAssetVO', null, [['<Members>k__BackingField', arrayOf(C[VO + 'Live3DMemberVO'].type)],
+    ['<MainStage>k__BackingField', C[VO + 'LiveStage3DAssetVO'].type], ['<Timeline>k__BackingField', C[VO + 'LiveTimelineAssetVO'].type]]);
   cls('LLAS.DM.ValueObject.LiveQualitySettingVO', null, [['<PostEffect>k__BackingField', B], ['<RenderingResolution>k__BackingField', I],
     ['<Quality>k__BackingField', E['LLAS.DM.LiveQuality']], ['<FrameRate60Fps>k__BackingField', B], ['<MemberSwingBone>k__BackingField', B]]);
   cls('LLAS.Scene.Live.LiveDirectorBase', MB);
@@ -829,7 +836,13 @@ function createWorld(opts = {}) {
   }
   const memberVO = newManaged(C['LLAS.DM.ValueObject.Live3DMemberVO'], { '<MemberMasterId>k__BackingField': 212, '<FormationPosition>k__BackingField': 1,
     '<SuitId>k__BackingField': [true, 100212001] });
-  const assetVO = newManaged(C['LLAS.DM.ValueObject.Live3DAssetVO'], { '<Members>k__BackingField': newArray(C['LLAS.DM.ValueObject.Live3DMemberVO'].type, [memberVO]) });
+  const stageModelPath = newManaged(C[VO + 'StageModelPathVO'], { '<Pavement>k__BackingField': newString('13') });
+  const stageVO = newManaged(C[VO + 'LiveStage3DAssetVO'], { '<SceneName>k__BackingField': newString('bg0006_01_s1'),
+    '<ModelAsset>k__BackingField': stageModelPath });
+  const timelinePath = newManaged(C[VO + 'LiveTimelinePathVO'], { '<Pavement>k__BackingField': newString('1$') });
+  const timelineVO = newManaged(C[VO + 'LiveTimelineAssetVO'], { '<Asset>k__BackingField': timelinePath });
+  const assetVO = newManaged(C[VO + 'Live3DAssetVO'], { '<Members>k__BackingField': newArray(C[VO + 'Live3DMemberVO'].type, [memberVO]),
+    '<MainStage>k__BackingField': stageVO, '<Timeline>k__BackingField': timelineVO });
   const qualityVO = newManaged(C['LLAS.DM.ValueObject.LiveQualitySettingVO'], { '<PostEffect>k__BackingField': false, '<RenderingResolution>k__BackingField': 720,
     '<Quality>k__BackingField': 30, '<FrameRate60Fps>k__BackingField': false, '<MemberSwingBone>k__BackingField': true });
   component(directorGo, 'LLAS.Scene.Live.LiveDirector', {}, { '<TimelineDirector>k__BackingField': director, asset: assetVO,

@@ -1,8 +1,8 @@
-name: Native GL head accessory stock startup diagnostic
+name: Native GL head accessory graft proof
 
 on:
   push:
-    branches: [codex/native-gl-head-accessory-startup-qa]
+    branches: [codex/native-gl-head-accessory-graft-qa]
     paths:
       - .github/workflows/mv-native-head-accessory.yml
       - qa-mvdump/compact_head_accessory_capture.py
@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-gl-head-accessory-startup
+  group: native-gl-head-accessory-graft
   cancel-in-progress: false
 
 env:
@@ -37,7 +37,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [stock]
+        variant: [graft]
     env:
       QA_REGION: GL
       QA_VARIANT: ${{ matrix.variant }}

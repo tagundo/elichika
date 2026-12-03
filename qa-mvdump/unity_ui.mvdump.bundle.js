@@ -5954,6 +5954,25 @@ function splashFadeRGBA(splash) {
     }
     return null;
   }
+  function pinnedAccessoryStage(ctx, catalog) {
+    if (!Array.isArray(catalog) || catalog.length > 3) return null;
+    var matched = {};
+    liveDirectors(ctx).forEach(function (director) {
+      var asset = fv(director, "asset"), mainStage = fv(asset, "<MainStage>k__BackingField");
+      var timeline = fv(asset, "<Timeline>k__BackingField");
+      var scene = str(fv(mainStage, "<SceneName>k__BackingField"));
+      var model = str(fv(fv(mainStage, "<ModelAsset>k__BackingField"), "<Pavement>k__BackingField"));
+      var playback = str(fv(fv(timeline, "<Asset>k__BackingField"), "<Pavement>k__BackingField"));
+      if (!scene || !model || !playback) return;
+      catalog.forEach(function (row) {
+        if (row && Number.isInteger(row.asset) && row.scene === scene && row.model === model && row.timeline === playback) {
+          matched[row.asset] = { asset: row.asset, scene: scene };
+        }
+      });
+    });
+    var ids = Object.keys(matched);
+    return ids.length === 1 ? matched[ids[0]] : null;
+  }
   function readHeadAccessory(ctx, probe) {
     // Opt-in targeted read of one wearer and one native skinned renderer. A
     // matching prefab name alone does not establish that the test suit loaded.
@@ -6021,6 +6040,7 @@ function splashFadeRGBA(splash) {
         if (child && activeGo(ctx, child)) result.stageModels.push(pathInfo(ctx, child).path);
       }
     }
+    if (probe.stageAssets) result.nativeStage = pinnedAccessoryStage(ctx, probe.stageAssets);
     result.ribbonWeightedVertices = countRibbonWeights(ctx, M, mesh, result);
     return result;
   }
