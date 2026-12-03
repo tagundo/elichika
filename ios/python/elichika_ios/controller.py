@@ -9,6 +9,18 @@ import threading
 import time
 
 
+def start_go(native, options):
+    """Sample the current process headroom for each actual Go start."""
+    launch_options = dict(options)
+    launch_options.pop("client_db_memory_bytes", None)
+    measure = getattr(native, "available_memory_bytes", None)
+    if measure is not None:
+        available = measure()
+        if type(available) is int and 0 < available < (1 << 63):
+            launch_options["client_db_memory_bytes"] = available
+    return native.go_start(json.dumps(launch_options))
+
+
 class GoController:
     def __init__(self, native, options, timeout=45):
         self.native = native
@@ -90,7 +102,7 @@ class GoController:
                 generation = status.get("generation")
                 if self._generation is not None and generation != self._generation:
                     return False
-                started = self.native.go_start(json.dumps(self.options))
+                started = start_go(self.native, self.options)
                 started = json.loads(started) if isinstance(started, str) else started
                 if isinstance(started, dict) and started.get("error"):
                     error = started["error"]

@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'build'))
 from probe_watchdog import ProbeWatchdog, STAGE_SECONDS, read_progress, stage_budgets
-from run_simulator import retain_failure
+from run_simulator import retain_client_db_worker_samples, retain_failure
 
 
 def progress(stage='native_start', sequence=1, elapsed=0, stage_elapsed=0, *, launch=1, detail='', status='running', parity=False):
@@ -23,6 +23,20 @@ def progress(stage='native_start', sequence=1, elapsed=0, stage_elapsed=0, *, la
 
 
 class WatchdogTests(unittest.TestCase):
+    def test_worker_diagnostic_retains_only_bounded_numeric_samples(self):
+        with tempfile.TemporaryDirectory() as work:
+            source, report = (Path(work) / name for name in ('stderr.txt', 'worker-policy.json'))
+            source.write_text('unrelated private command output\n' +
+                              'iOS client database worker policy: available_memory_bytes=0 cpu_limit=4 workers=1\n' +
+                              'iOS client database worker policy: available_memory_bytes=1073741824 cpu_limit=4 workers=4\n' * 50)
+            retain_client_db_worker_samples(source, report)
+            result = json.loads(report.read_bytes())
+            self.assertTrue(result['diagnostic_only_not_readiness'])
+            self.assertEqual(len(result['samples']), 32)
+            self.assertEqual(result['samples'][0], {'available_memory_bytes': 0, 'cpu_limit': 4, 'workers': 1})
+            self.assertEqual(result['samples'][1], {'available_memory_bytes': 1 << 30, 'cpu_limit': 4, 'workers': 4})
+            self.assertNotIn('private', report.read_text())
+
     def test_late_first_progress_cannot_revive_expired_launch(self):
         watchdog = ProbeWatchdog(1, 0)
         watchdog.check(59.9)

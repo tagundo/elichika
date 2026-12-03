@@ -622,6 +622,20 @@ def retain_failure(evidence, label, identifier, process, watchdog, error, reply_
     write_json(evidence / (label + '-failure.json'), diagnostics)
 
 
+def retain_client_db_worker_samples(stderr_log, report_path):
+    """Keep only bounded numeric observations, including unsuccessful launches."""
+    pattern = rb'iOS client database worker policy: available_memory_bytes=([0-9]{1,19}) cpu_limit=([0-9]{1,4}) workers=([0-8])'
+    try:
+        with stderr_log.open('rb') as stream:
+            matches = re.findall(pattern, stream.read(128 * 1024))
+        samples = [{'available_memory_bytes': int(memory), 'cpu_limit': int(cpus), 'workers': int(workers)}
+                   for memory, cpus, workers in matches[:32]]
+        if samples:
+            write_json(report_path, {'schema': 1, 'diagnostic_only_not_readiness': True, 'samples': samples})
+    except OSError:
+        pass
+
+
 def execute_environment_only(evidence):
     """Diagnose two owned UIKit destinations without building/installing our app."""
     evidence = Path(evidence).resolve()
@@ -819,6 +833,7 @@ def execute(app, evidence, *, core_only, require_parity_ui=False):
                         raise
                     finally:
                         cleanup_owned_probe(identifier, process, terminate_only=True)
+                        retain_client_db_worker_samples(stderr_log, evidence / (label + '-client-db-workers.json'))
                 await_closed()
         finally:
             if identifier:

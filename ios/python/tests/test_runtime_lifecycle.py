@@ -10,6 +10,19 @@ import elichika_ios_runtime as runtime
 
 
 class RetryTests(unittest.TestCase):
+    def test_each_go_start_uses_fresh_real_headroom_or_omits_the_hint(self):
+        samples = iter((1 << 30, 512 << 20, None, 0, True, -1, 1 << 63))
+        started = []
+        native = types.SimpleNamespace(available_memory_bytes=lambda: next(samples),
+                                       go_start=lambda raw: started.append(json.loads(raw)))
+        options = {"region": "gl", "client_db_memory_bytes": 1}
+        for _ in range(7):
+            runtime.start_go(native, options)
+        self.assertEqual(started, [{"region": "gl", "client_db_memory_bytes": 1 << 30},
+                                   {"region": "gl", "client_db_memory_bytes": 512 << 20},
+                                   *[{"region": "gl"}] * 5])
+        self.assertEqual(options["client_db_memory_bytes"], 1)
+
     def test_stage_callback_is_absent_for_device_and_core_runtime(self):
         stages = []
         native = types.SimpleNamespace(probe_stage=stages.append)

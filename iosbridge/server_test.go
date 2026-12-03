@@ -47,11 +47,39 @@ func TestOptionsRejectUnsafeHostAndAmbiguousJSON(t *testing.T) {
 		`{"data_root":"` + root + `","ready_token":"bad"}`,
 		`{"data_root":"` + root + `","region":"jp","language":"en"}`,
 		`{"data_root":"` + root + `","unknown":true}`,
+		`{"data_root":"` + root + `","client_db_memory_bytes":-1}`,
+		`{"data_root":"` + root + `","client_db_memory_bytes":9223372036854775808}`,
+		`{"data_root":"` + root + `","client_db_memory_bytes":true}`,
 		`{"data_root":"` + root + `"} {}`,
 	} {
 		if _, err := parseOptions(input); err == nil {
 			t.Errorf("accepted %s", input)
 		}
+	}
+}
+
+func TestStartupMemorySampleReachesTheOwnedServerPreparation(t *testing.T) {
+	const available = 1 << 30
+	root := t.TempDir()
+	samples := make(chan uint64, 2)
+	c := newController(func(options Options, _ func(string)) (http.Handler, func() error, error) {
+		samples <- options.ClientDBMemoryBytes
+		return http.NewServeMux(), nil, nil
+	})
+	for _, sample := range []uint64{available, 0} {
+		input, err := json.Marshal(Options{Schema: 1, DataRoot: root, ListenAddress: "127.0.0.1:0", ClientDBMemoryBytes: sample})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := c.start(string(input)); got.State != "starting" {
+			t.Fatalf("start state: %+v", got)
+		}
+		waitState(t, c, "ready")
+		if got := <-samples; got != sample {
+			t.Fatalf("launch memory sample: got %d, want %d", got, sample)
+		}
+		c.stop()
+		waitState(t, c, "stopped")
 	}
 }
 

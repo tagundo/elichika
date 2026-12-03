@@ -9,6 +9,8 @@ import tempfile
 import time
 from types import SimpleNamespace
 
+from elichika_ios.controller import start_go
+
 
 class _Timings:
     """Observe serial probe phases without changing their operation deadlines."""
@@ -214,7 +216,7 @@ def lifecycle(native, *, progress=None):
         # Do not return the command's config/result: it may contain user secrets.
         result["read_only_command_succeeded"] = True
         timings.enter("go_restart")
-        checked(native.go_start(json.dumps(_controller.options)))
+        checked(start_go(native, _controller.options))
         restarted = wait(lambda current: bool(current.get("ready")))
         result.update(ready=True, restarted=bool(restarted.get("ready")), generation_after=restarted.get("generation"))
     except Exception as error:

@@ -5,6 +5,7 @@
 package runtimeinit
 
 const InProcess = false
+const ClientDBMemoryBytes uint64 = 0
 
 var RebuildAssets bool
 

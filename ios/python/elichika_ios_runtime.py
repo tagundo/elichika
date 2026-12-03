@@ -20,7 +20,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from elichika_ios.controller import GoController
+from elichika_ios.controller import GoController, start_go
 from elichika_ios.scoped_imports import ScopedImports
 from elichika_ios.listeners import bind_panels, panel_urls
 
@@ -208,7 +208,7 @@ def _start(config):
                       "region": config.get("region", "gl"), "language": config.get("language", "en"),
                       "ready_token": config["ready_token"], "local_webui_token": token, "web_token": token}
         _probe_stage("go_start")
-        start_result = _native.go_start(json.dumps(go_options))
+        start_result = start_go(_native, go_options)
         if isinstance(start_result, str):
             start_result = json.loads(start_result)
         if isinstance(start_result, dict) and start_result.get("error"):

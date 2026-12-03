@@ -17,16 +17,17 @@ import (
 )
 
 type Options struct {
-	Schema          int    `json:"schema"`
-	ResourcesRoot   string `json:"resources_root"`
-	DataRoot        string `json:"data_root"`
-	PacksRoot       string `json:"packs_root"`
-	ListenAddress   string `json:"listen_address"`
-	Region          string `json:"region"`
-	Language        string `json:"language"`
-	ReadyToken      string `json:"ready_token"`
-	WebToken        string `json:"web_token"`
-	LocalWebUIToken string `json:"local_webui_token,omitempty"`
+	Schema              int    `json:"schema"`
+	ResourcesRoot       string `json:"resources_root"`
+	DataRoot            string `json:"data_root"`
+	PacksRoot           string `json:"packs_root"`
+	ListenAddress       string `json:"listen_address"`
+	Region              string `json:"region"`
+	Language            string `json:"language"`
+	ReadyToken          string `json:"ready_token"`
+	WebToken            string `json:"web_token"`
+	LocalWebUIToken     string `json:"local_webui_token,omitempty"`
+	ClientDBMemoryBytes uint64 `json:"client_db_memory_bytes,omitempty"`
 }
 
 func decodeJSON(input string, target any) error {
@@ -51,6 +52,9 @@ func parseOptions(input string) (Options, error) {
 	}
 	if options.Schema != 0 && options.Schema != 1 {
 		return options, fmt.Errorf("unsupported schema")
+	}
+	if options.ClientDBMemoryBytes >= 1<<63 {
+		return options, fmt.Errorf("client_db_memory_bytes exceeds the process sample range")
 	}
 	if !filepath.IsAbs(options.DataRoot) {
 		return options, fmt.Errorf("data_root must be absolute")

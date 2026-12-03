@@ -33,6 +33,7 @@ func prepareServer(options Options, progress func(string)) (handler http.Handler
 			err = fmt.Errorf("game service initialization: %v", failure)
 		}
 		runtimeinit.Progress = nil
+		runtimeinit.ClientDBMemoryBytes = 0
 	}()
 	if err = config.ConfigureRoot(options.DataRoot); err != nil {
 		return
@@ -63,6 +64,7 @@ func prepareServer(options Options, progress func(string)) (handler http.Handler
 	}
 	config.ConfigureHost(options.ListenAddress, options.PacksRoot, language)
 	runtimeinit.Progress = progress
+	runtimeinit.ClientDBMemoryBytes = options.ClientDBMemoryBytes
 	if err = runtimeinit.Initialize(); err != nil {
 		return
 	}

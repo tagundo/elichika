@@ -24,6 +24,10 @@ var closers []func() error
 // Progress is assigned by the serialized host before initializing services.
 var Progress func(string)
 
+// ClientDBMemoryBytes is the active host's process headroom sample. The
+// serialized startup owner resets it before releasing the initialization scope.
+var ClientDBMemoryBytes uint64
+
 func Register(name string, initialize func()) {
 	initializers = append(initializers, initializer{name, initialize})
 }

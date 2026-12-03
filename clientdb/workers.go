@@ -1,7 +1,10 @@
 package clientdb
 
 import (
+	"elichika/runtimeinit"
+
 	"fmt"
+	"log"
 	"os"
 	"path"
 	"runtime"
@@ -39,6 +42,12 @@ func clientDBWorkerCount(jobs int) int {
 	cpus := runtime.NumCPU()
 	if maximum := runtime.GOMAXPROCS(0); maximum < cpus {
 		cpus = maximum
+	}
+	if runtime.GOOS == "ios" {
+		available := runtimeinit.ClientDBMemoryBytes
+		workers := clientDBWorkerLimit(jobs, cpus, available, available != 0)
+		log.Printf("iOS client database worker policy: available_memory_bytes=%d cpu_limit=%d workers=%d", available, cpus, workers)
+		return workers
 	}
 	if runtime.GOOS == "darwin" {
 		// The native wrapper provides a Mach available-memory snapshot. Never
