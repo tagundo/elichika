@@ -8,6 +8,7 @@ on:
       - qa-mvdump/compact_head_accessory_capture.py
       - qa-mvdump/head_accessory_fixture.py
       - qa-mvdump/head_accessory_navigation.py
+      - qa-mvdump/head_accessory_startup_http.py
       - qa-mvdump/keys/mvdump-keys-12006.json
       - qa-mvdump/mv_runtime_dump.js
       - qa-mvdump/mvdump_sampler.py
@@ -215,7 +216,19 @@ jobs:
         run: |
           python3 self/qa-mvdump/compact_head_accessory_capture.py \
             toolkit/evidence/mv-runtime-dump.json.gz "public-proof/$QA_VARIANT-native.json.gz" \
-            --screenshot "public-proof/$QA_VARIANT-playing.png"
+            --screenshot "public-proof/$QA_VARIANT-playing.png" \
+            --diagnostics "public-proof/$QA_VARIANT-native-diagnostics.json"
+
+      - name: Retain safe startup HTTP failure IDs
+        if: always()
+        run: |
+          test -f toolkit/server-source/assets/db/gl/asset_a_en.db || exit 0
+          mkdir -p public-proof
+          python3 self/qa-mvdump/head_accessory_startup_http.py \
+            --server-log toolkit/evidence/elichika-client-session.log \
+            --asset-db toolkit/server-source/assets/db/gl/asset_a_en.db \
+            --driver-report toolkit/evidence/mv-focus-report.json \
+            --output public-proof/startup-http.json
 
       - name: Report limited native diagnostics
         if: failure()
@@ -243,6 +256,7 @@ jobs:
           PY
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: native-gl-head-accessory-${{ matrix.variant }}
           path: public-proof/
