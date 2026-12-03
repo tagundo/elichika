@@ -47,7 +47,9 @@ def stage_budgets(require_parity_ui=False):
     for name, budget in STAGE_SECONDS.items():
         budgets[name] = budget
         if name == 'native_start':
-            budgets['native_backend'] = 90
+            # Match the Go readiness deadline. Cold iPhone CI finished DB
+            # initialization about 98 seconds after the worker entered Go.
+            budgets['native_backend'] = 120
             # The existing worker callback enters this phase after Go is ready
             # and before registering Python dependencies, codecs and tool servers.
             # Hosted iPad startup had only bound the first panel at 60s.

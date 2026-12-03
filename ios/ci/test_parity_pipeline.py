@@ -105,7 +105,8 @@ class ParityDataTests(unittest.TestCase):
         self.assertTrue(any('./config' in args for args in normal))
         self.assertFalse(any('./clientdb' in args for args in normal),
                          'normal package tests need the real eager-init fixture cwd')
-        self.assertIn('python3 -B ios/ci/run_normal_clientdb.py --repo .', primary)
+        self.assertTrue(all('-ldflags=-linkmode=external' in args for args in tagged + normal))
+        self.assertIn('python3 -B ios/ci/run_normal_clientdb.py --repo . --external-link', primary)
         self.assertIn('--output "$RUNNER_TEMP/ios-evidence/go-normal-clientdb-tests.json"', primary)
 
     def test_exact_data_only_policy_accepts_reviewed_go_consumers_not_data_producers(self):
@@ -222,7 +223,7 @@ class ParitySimulatorTests(unittest.TestCase):
                 with self.subTest(missing=missing), self.assertRaisesRegex(ValueError, 'retained_panels'):
                     validate_reply(value, False, launch_number=1, require_parity_ui=True)
 
-    def test_backend_phase_has_its_own_90_seconds_after_real_data_preparation(self):
+    def test_backend_phase_matches_the_real_go_readiness_deadline_after_data_preparation(self):
         self.assertEqual(list(stage_budgets(True))[:4], ['native_start','native_backend','native_dependencies','native_health'])
         self.assertEqual(len(stage_budgets(True)),14)
         self.assertNotIn('native_backend',stage_budgets())
@@ -232,13 +233,13 @@ class ParitySimulatorTests(unittest.TestCase):
         watchdog.observe(progress(elapsed=224,stage_elapsed=224,detail='payload_prepare'),224)
         backend=progress('native_backend',2,elapsed=224.618,detail='go_start',parity=True)
         watchdog.observe(backend,224.618)
-        self.assertAlmostEqual(watchdog.stage_deadline,314.618)
-        backend.update(elapsed_seconds=313.618,stage_elapsed_seconds=89,
-                       sample_uptime_seconds=1313.618)
-        watchdog.observe(backend,313.618)
-        self.assertAlmostEqual(watchdog.stage_deadline,314.618)
-        late=progress('native_dependencies',3,elapsed=315,detail='tool_dependencies',parity=True)
-        with self.assertRaisesRegex(ValueError,'fixed budget: native_backend'):watchdog.observe(late,315)
+        self.assertAlmostEqual(watchdog.stage_deadline,344.618)
+        backend.update(elapsed_seconds=322.618,stage_elapsed_seconds=98,
+                       sample_uptime_seconds=1322.618)
+        watchdog.observe(backend,322.618)
+        self.assertAlmostEqual(watchdog.stage_deadline,344.618)
+        late=progress('native_dependencies',3,elapsed=345,detail='tool_dependencies',parity=True)
+        with self.assertRaisesRegex(ValueError,'fixed budget: native_backend'):watchdog.observe(late,345)
         watchdog=ProbeWatchdog(1,0,require_parity_ui=True);watchdog.observe(progress(),0)
         late=progress('native_backend',2,elapsed=241,stage_elapsed=16,detail='go_start',parity=True)
         with self.assertRaisesRegex(ValueError,'fixed budget: native_start'):watchdog.observe(late,241)

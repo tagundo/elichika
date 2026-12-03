@@ -161,7 +161,7 @@ def invoke(command: list[str], cwd: Path, timeout: int, log: Path):
     return completed
 
 
-def run(repo: Path, work: Path, output: Path) -> dict:
+def run(repo: Path, work: Path, output: Path, *, external_link: bool = False) -> dict:
     repo, work = repo.resolve(strict=True), work.resolve()
     if work.is_relative_to(repo) or work.exists():
         raise ValueError('normal-test work must be a new directory outside the source checkout')
@@ -173,7 +173,10 @@ def run(repo: Path, work: Path, output: Path) -> dict:
     report = dict(schema=1, probe_kind='real-normal-clientdb-tests-with-eager-init-fixture',
                   passed=False, build_tags=[], runtime_timeout_seconds=120)
     try:
-        built = invoke(['go', 'test', '-c', '-o', str(binary), './clientdb'], repo, 300,
+        compile_command = ['go', 'test', '-c', '-o', str(binary)]
+        if external_link:
+            compile_command.append('-ldflags=-linkmode=external')
+        built = invoke([*compile_command, './clientdb'], repo, 300,
                        output.parent / 'go-normal-clientdb-compile.txt')
         if built.returncode != 0:
             raise ValueError('normal clientdb test compilation failed')
@@ -223,5 +226,7 @@ if __name__ == '__main__':
     parser.add_argument('--repo', required=True, type=Path)
     parser.add_argument('--work', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--external-link', action='store_true',
+                        help='use the native host linker for the untagged test executable')
     arguments = parser.parse_args()
-    run(arguments.repo, arguments.work, arguments.output)
+    run(arguments.repo, arguments.work, arguments.output, external_link=arguments.external_link)

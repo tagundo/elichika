@@ -145,15 +145,18 @@ jobs:
         if: ${{ inputs.mode != 'runtime-inputs' }}
         id: go_tests
         continue-on-error: true
+        env:
+          CGO_ENABLED: '1'
         run: |
           set -euo pipefail
-          go test -p 1 -timeout 120s -count=1 -tags=elichika_inprocess -v ./iosbridge ./runtimeinit ./db ./router ./handler/asset ./nativeaccess ./clientdb \
+          # Use Apple's linker for the LC_UUID required by macOS 26 dyld.
+          go test -ldflags=-linkmode=external -p 1 -timeout 120s -count=1 -tags=elichika_inprocess -v ./iosbridge ./runtimeinit ./db ./router ./handler/asset ./nativeaccess ./clientdb \
             2>&1 | tee "$RUNNER_TEMP/ios-evidence/go-inprocess-tests.txt"
-          go test -p 1 -timeout 120s -count=1 -v ./config \
+          go test -ldflags=-linkmode=external -p 1 -timeout 120s -count=1 -v ./config \
             2>&1 | tee "$RUNNER_TEMP/ios-evidence/go-legacy-config-tests.txt"
           # Standalone clientdb initializes before TestMain/tests; supply its
           # actual relative assets in a disposable cwd, never alter package init.
-          python3 -B ios/ci/run_normal_clientdb.py --repo . \
+          python3 -B ios/ci/run_normal_clientdb.py --repo . --external-link \
             --work "$RUNNER_TEMP/ios-normal-clientdb-tests" \
             --output "$RUNNER_TEMP/ios-evidence/go-normal-clientdb-tests.json"
 

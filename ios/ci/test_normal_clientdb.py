@@ -132,6 +132,16 @@ class NormalClientDBHarnessTests(unittest.TestCase):
             self.assertTrue(report['missing_fixture_eager_init_failed'])
             self.assertTrue(report['all_package_tests_run'])
 
+    def test_external_link_changes_only_test_binary_linking(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'GOFLAGS':''}), \
+                patch.object(harness, 'invoke', side_effect=self.invoke_model):
+            base = Path(directory); repo = base/'repo'; repo.mkdir()
+            report = harness.run(repo, base/'work', base/'result.json', external_link=True)
+            self.assertEqual(self.calls[0][0][5:], ['-ldflags=-linkmode=external', './clientdb'])
+            self.assertEqual(report['build_tags'], [])
+            self.assertTrue(report['missing_fixture_eager_init_failed'])
+            self.assertTrue(report['all_package_tests_run'])
+
     def test_missing_fixture_success_or_wrong_failure_cannot_authorize_normal_test_pass(self):
         for code, text in ((0, 'PASS\n'), (2, 'some other failure\n')):
             with self.subTest(code=code), tempfile.TemporaryDirectory() as directory, \
