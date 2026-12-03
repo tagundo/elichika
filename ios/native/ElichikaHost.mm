@@ -545,8 +545,15 @@ static NSURL *ELAccountsURL(void) {
 }
 #if ELICHIKA_SIMULATOR_PROBE
 static BOOL ELIsOfflineAccountProbeURL(NSURL *url) {
-    return ELIsPanelURL(url) && url.port.integerValue==8772 && !url.query.length && !url.fragment.length &&
-        [url.path isEqual:@"/ios/server/webui/user/login"];
+    if (!ELIsPanelURL(url) || url.port.integerValue!=8772 || url.fragment.length ||
+        ![url.path isEqual:@"/ios/server/webui/user/login"]) return NO;
+    if (!url.query.length) return YES;
+    // A previously authenticated WK data store does not need the redirect
+    // that strips the bootstrap parameter. Accept only this host's exact one.
+    NSArray<NSURLQueryItem *> *query=[NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO].queryItems;
+    NSURLQueryItem *session=query.firstObject;
+    NSString *token=ELConfiguration[@"token"];
+    return query.count==1 && [session.name isEqual:@"session"] && token.length>=32 && [session.value isEqual:token];
 }
 #endif
 static void ELHidePanel(void) {

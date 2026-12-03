@@ -110,6 +110,36 @@ class StableOriginTests(unittest.TestCase):
                 replacement.close()
             self.assertEqual(occupied.getsockname()[1], busy_port)
 
+    def test_authenticated_cookie_keeps_the_existing_accounts_bootstrap_url(self):
+        with fixture_sockets() as reserved:
+            ports = tuple(sock.getsockname()[1] for sock in reserved)
+        token = 'c' * 64
+        servers = listeners.bind_panels(self.modules, token, ports=ports)
+        admin = servers[0]
+        thread = threading.Thread(target=admin.serve_forever, kwargs={'poll_interval':.01}, daemon=True)
+        thread.start()
+        path = '/ios/server/webui/user/login'
+        connection = http.client.HTTPConnection('127.0.0.1', ports[0], timeout=2)
+        try:
+            connection.request('GET', f'{path}?session={token}')
+            redirect = connection.getresponse()
+            self.assertEqual(redirect.status, 303)
+            self.assertEqual(redirect.getheader('Location'), path)
+            cookie = redirect.getheader('Set-Cookie').split(';', 1)[0]
+            redirect.read()
+
+            connection.request('GET', f'{path}?session={token}', headers={'Cookie':cookie})
+            authenticated = connection.getresponse()
+            self.assertEqual(authenticated.status, 200)
+            self.assertIsNone(authenticated.getheader('Location'))
+            self.assertEqual(authenticated.read(), b'ok')
+        finally:
+            connection.close()
+            admin.shutdown()
+            for server in servers:
+                server.server_close()
+            thread.join(timeout=2)
+
     def test_automatic_port_allocation_is_refused(self):
         with self.assertRaisesRegex(ValueError, "automatic allocation is forbidden"):
             listeners.bind_panels(self.modules, "a" * 64, ports=(0, 0))
