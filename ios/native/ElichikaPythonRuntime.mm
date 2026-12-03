@@ -2,6 +2,7 @@
 #import "ElichikaHost.h"
 #import "ElichikaNativeBridges.h"
 #import <dispatch/dispatch.h>
+#include <dlfcn.h>
 #include "ElichikaServerABI.h"
 #include <Python.h>
 #include <atomic>
@@ -109,6 +110,23 @@ static PyObject *ELPostEvent(PyObject *self, PyObject *argument) {
     ElichikaHostReportEvent([[NSString alloc] initWithBytes:raw length:(NSUInteger)size encoding:NSUTF8StringEncoding]);
     Py_RETURN_NONE;
 }
+static PyObject *ELAvailableMemoryBytes(PyObject *self, PyObject *args) {
+    (void)self; (void)args;
+    if (@available(iOS 14.0, *)) {
+        if (NSProcessInfo.processInfo.isiOSAppOnMac) Py_RETURN_NONE;
+    }
+    if (@available(iOS 13.0, *)) {
+        // The process-memory API is absent from some macOS compatibility
+        // runtimes. Resolving it on demand keeps their binary load independent.
+        using AvailableMemory = size_t (*)(void);
+        auto available = reinterpret_cast<AvailableMemory>(dlsym(RTLD_DEFAULT, "os_proc_available_memory"));
+        if (available) {
+            const size_t bytes = available();
+            if (bytes) return PyLong_FromSize_t(bytes);
+        }
+    }
+    Py_RETURN_NONE;
+}
 #if ELICHIKA_SIMULATOR_PROBE
 static PyObject *ELProbeStage(PyObject *self,PyObject *argument) {
     (void)self; Py_ssize_t size=0; const char *raw=PyUnicode_AsUTF8AndSize(argument,&size);
@@ -124,6 +142,7 @@ static PyMethodDef ELMethods[] = {
     {"go_stop", ELGoStop, METH_NOARGS, "Drain the embedded Go backend; return status JSON."},
     {"go_command", ELGoCommand, METH_O, "Execute an embedded server management command; return JSON."},
     {"report_event", ELPostEvent, METH_O, "Publish bounded startup progress to native UI."},
+    {"available_memory_bytes", ELAvailableMemoryBytes, METH_NOARGS, "Sample available memory for the running iOS app."},
 #if ELICHIKA_SIMULATOR_PROBE
     {"probe_stage", ELProbeStage, METH_O, "Test-only bounded stage progress; absent from device runtime."},
 #endif

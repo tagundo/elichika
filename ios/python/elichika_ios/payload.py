@@ -45,6 +45,19 @@ def atomic_json(path: Path, value: dict) -> None:
             os.unlink(temporary)
 
 
+def _available_memory_budget(limit):
+    if type(limit) is not int or not 0 < limit < (1 << 63):
+        limit = None
+    try:
+        from _elichika_ios import available_memory_bytes
+    except ImportError:
+        return limit
+    measured = available_memory_bytes()
+    if type(measured) is not int or not 0 < measured < (1 << 63):
+        return limit
+    return measured if limit is None else min(limit, measured)
+
+
 def install_payload(resources: Path, data: Path, progress=lambda *_: None, *, reset=False, memory_budget_bytes=None, cancelled=lambda: False) -> dict:
     import payload_db_upgrade
     import payload_revision
@@ -105,13 +118,11 @@ def install_payload(resources: Path, data: Path, progress=lambda *_: None, *, re
                 target.chmod(0o600)
                 copied += record["bytes"]
                 report("copying_data", copied, total)
-            # Use the native host's explicit memory snapshot when supplied.
-            # No process environment or desktop-specific memory probe is used.
-            memory_budget = memory_budget_bytes
-            if type(memory_budget) is not int or not 0 < memory_budget < (1 << 63):
-                memory_budget = None
             if cancelled():
                 raise InterruptedError("Payload preparation cancelled before commit")
+            # Query after staging so the shared worker policy sees current app
+            # headroom. An explicit budget can only lower the measured limit.
+            memory_budget = _available_memory_budget(memory_budget_bytes)
             result = json.loads(payload_revision.apply_json(
                 str(data), str(staged), decision["from_version"],
                 manifest["revision"], decision["action"],
