@@ -19,6 +19,7 @@ MEMBER, SUIT, LIVE, ASSET = 205, 402052007, 12006, 1200603
 FIXTURE_USER = 123456789
 SUIT_PATH, SUIT_PACKAGE = '!eH', 'suit:402052007'
 RIBBON_ROOT, RIBBON_BONE = 'RibbonA_Root_Dyna', 'RibbonA1_Dyna'
+LIVE_DISPLAY_ORDER = 33205001
 
 # Individually addressed packs from the signed-off GL Android EN profile.
 PACKS = {
@@ -130,6 +131,16 @@ def configure_fixture(asset_db, master_db, cache, packs, edited):
             assert_row(assets, 'SELECT member_m_id,model_asset_path FROM master.m_suit WHERE id=?',
                        (SUIT,), (MEMBER, SUIT_PATH))
             assert_row(assets, 'SELECT live_member_mapping_id FROM master.m_live WHERE live_id=?', (LIVE,), (LIVE,))
+            assert_row(assets, 'SELECT display_order FROM master.m_live WHERE live_id=?', (LIVE,), (LIVE_DISPLAY_ORDER,))
+            # Keep the exact song and its group. The two isolated accounts see it at the
+            # start of the ordinary carousel, without a circular search from another group.
+            first_order, = assets.execute('SELECT MIN(l.display_order) FROM master.m_live l '
+                                          'JOIN master.m_live_mv v USING(live_id)').fetchone()
+            display_order = first_order - 1
+            assert_row(assets, 'SELECT count(*) FROM master.m_live WHERE display_order=?', (display_order,), (0,))
+            assets.execute('UPDATE master.m_live SET display_order=? WHERE live_id=?', (display_order, LIVE))
+            assert_row(assets, 'SELECT l.live_id FROM master.m_live l JOIN master.m_live_mv v USING(live_id) '
+                       'ORDER BY l.display_order LIMIT 1', (), (LIVE,))
             assert_row(assets, 'SELECT member_master_id,suit_master_id FROM master.m_live_member_mapping WHERE mapping_id=?',
                        (LIVE,), (MEMBER, 102052001))
             stages = assets.execute('SELECT live_stage_master_id,position,live_3d_asset_master_id '
@@ -190,7 +201,7 @@ def configure_fixture(asset_db, master_db, cache, packs, edited):
         require(len(reopened) == size and sha(reopened) == wanted, 'The committed model cannot be read from its served pack')
     return {'pack': pack, 'packBytes': len(cached), 'packSha256': sha(cached),
             'unitySha256': wanted, 'reextractedUnitySha256': sha(reopened),
-            'member': MEMBER, 'suit': SUIT, 'live': LIVE, 'asset': ASSET}
+            'member': MEMBER, 'suit': SUIT, 'live': LIVE, 'asset': ASSET, 'displayOrder': display_order}
 
 
 def assert_row(database, query, args, expected):

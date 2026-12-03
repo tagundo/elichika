@@ -1,0 +1,90 @@
+"""Project diagnostics for the disposable native song navigator onto safe fields."""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+
+TARGET = 12006
+SCENES = {'Home', 'LiveMusicSelect', 'LiveMvDeckSelect', 'LiveMv', 'LiveMvCore', 'Title', 'Loading'}
+TAPS = {'home-basic-live', 'home-live', 'generic-confirm', 'download-song-assets',
+        'download-music-video', 'select-target-song', 'start-mv', 'open-music-video'}
+SONG_STEPS = {'no-mv-control', 'song-download-control-missing', 'mv-download-label-unresponsive', 'wait-capped'}
+REASONS = (
+    ('is listed but not playable', 'target-locked'),
+    ('not in the song list', 'target-not-found'),
+    ('was not the selected song', 'target-not-selected'),
+    ('no hittable MV or download control', 'mv-control-unavailable'),
+    ('MV Download label did not respond', 'mv-download-no-response'),
+    ('differs from MV_EXPORT_LIVE', 'wrong-deck'),
+)
+
+
+def live_id(value):
+    return value if type(value) is int and 10000 <= value < 20000 else None
+
+
+def reason(value):
+    return next((code for text, code in REASONS if text in str(value or '')), 'unclassified')
+
+
+def scene(value):
+    return value if value in SCENES else 'other'
+
+
+def record(tag, data):
+    if tag == 'UI':
+        rows = [row for row in data.get('rows') or [] if isinstance(row, list) and len(row) == 3]
+        target = next((row for row in rows if row[0] == TARGET), None)
+        return {'scene': scene(data.get('scene')), 'targetRow': None if target is None else
+                {'playable': target[1] is True, 'visible': target[2] is True}}
+    if tag == 'SONG':
+        step = data.get('step')
+        return {'selectedLive': live_id(data.get('current')), 'selectionBlocked': data.get('blocker') is True,
+                'songStep': step if step in SONG_STEPS else None}
+    if tag == 'MVSTATE':
+        return {'scene': scene(data.get('scene')), 'nativeMvSceneSeen': True}
+    if tag == 'TAP':
+        route = str(data.get('reason') or '').split(':', 1)[0]
+        return {'tap': route} if route in TAPS else None
+    if tag == 'RESULT':
+        selection = data.get('mv_selection') or {}
+        music, deck = selection.get('music') or {}, selection.get('deck') or {}
+        return {'reason': reason(data.get('blocked_reason')),
+                'scenes': [scene(row.get('scene')) for row in (data.get('scenes') or [])[-12:]],
+                'selectedLive': live_id(music.get('current')), 'deckLive': live_id(deck.get('liveMasterId'))}
+
+
+def report(path):
+    if path.is_file():
+        document = json.loads(path.read_text())
+        for name in ('mv_focus', 'mv_export'):
+            data = document.get(name)
+            if isinstance(data, dict):
+                yield record('RESULT', data)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('private_log', type=Path)
+    parser.add_argument('report', type=Path)
+    args = parser.parse_args()
+    previous = {}
+    with args.private_log.open('x') as private:
+        for line in sys.stdin:
+            private.write(line)
+            tag, sep, raw = line.partition(' ')
+            if sep and tag in ('@@UI', '@@SONG', '@@MVSTATE', '@@TAP', '@@RESULT'):
+                try:
+                    parsed = record(tag[2:], json.loads(raw))
+                except (AttributeError, TypeError, ValueError):
+                    continue
+                if parsed and parsed != previous.get(tag):
+                    print('Native navigation', json.dumps(parsed), flush=True)
+                    previous[tag] = parsed
+    for item in report(args.report):
+        print('Native navigation summary', json.dumps(item), flush=True)
+
+
+if __name__ == '__main__':
+    main()

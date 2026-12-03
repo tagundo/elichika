@@ -7,6 +7,7 @@ on:
       - .github/workflows/mv-native-head-accessory.yml
       - qa-mvdump/compact_head_accessory_capture.py
       - qa-mvdump/head_accessory_fixture.py
+      - qa-mvdump/head_accessory_navigation.py
       - qa-mvdump/keys/mvdump-keys-12006.json
       - qa-mvdump/mv_runtime_dump.js
       - qa-mvdump/mvdump_sampler.py
@@ -42,7 +43,7 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
       OMP_THREAD_LIMIT: '1'
       MV_EXPORT_LIVE: '12006'
-      MV_NAVIGATION_SECONDS: '1500'
+      MV_NAVIGATION_SECONDS: '720'
       MV_EXPORT_SEARCH_DIRECTION: backward
       MV_FOV_ORIENTATION: portrait
       MV_EXPORT_LANDSCAPE: '1'
@@ -207,8 +208,9 @@ jobs:
             --client-apk "$RUNNER_TEMP/client-qa-fixtures/client.apk" \
             --server-source server-source --evidence evidence \
             --mv-focus --unity-agent qa/unity_ui.mvdump.bundle.js \
-            --frida-server "$RUNNER_TEMP/client-qa-fixtures/frida-server" --max-seconds 2400 --one-native-download-retry \
-            > "$RUNNER_TEMP/native-qa-$QA_VARIANT.log" 2>&1
+            --frida-server "$RUNNER_TEMP/client-qa-fixtures/frida-server" --max-seconds 2400 --one-native-download-retry 2>&1 \
+            | python3 -u ../self/qa-mvdump/head_accessory_navigation.py \
+              "$RUNNER_TEMP/native-qa-$QA_VARIANT.log" evidence/mv-focus-report.json
 
       - name: Keep only narrow runtime evidence
         run: |
