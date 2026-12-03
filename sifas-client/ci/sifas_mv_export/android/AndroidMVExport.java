@@ -107,8 +107,9 @@ public final class AndroidMVExport {
     private AndroidMVExport() {}
 
     private static boolean supportsExportQueue(Context context) {
-        // The frozen GL native image provides the deck and scene hooks required for queuing.
-        return "com.klab.lovelive.allstars.global".equals(context.getPackageName());
+        String packageName = context.getPackageName();
+        return "com.klab.lovelive.allstars.global".equals(packageName)
+            || "com.klab.lovelive.allstars".equals(packageName);
     }
 
     private static native int nativeQuery(Object callback);
@@ -175,7 +176,7 @@ public final class AndroidMVExport {
         }
         if (game.get()!=activity) return;
         gameResumed=false;
-        if (Build.VERSION.SDK_INT<24||!FovMod.isGlGameActivity(activity)||activity.isFinishing()) {
+        if (Build.VERSION.SDK_INT<24||!FovMod.isGameActivity(activity)||activity.isFinishing()) {
             leaveGame(activity.isFinishing()?"The game window closed during MP4 export.":null); return;
         }
         // A visible split pane keeps its existing window. For Home or lock,
@@ -260,7 +261,7 @@ public final class AndroidMVExport {
     }
 
     private static void startBackgroundExport(Activity activity) {
-        if (Build.VERSION.SDK_INT<24||!FovMod.isGlGameActivity(activity)||serviceToken!=0) return;
+        if (Build.VERSION.SDK_INT<24||!FovMod.isGameActivity(activity)||serviceToken!=0) return;
         backgroundFailure=null;
         final long token=++nextServiceToken;
         serviceToken=token;

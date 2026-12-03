@@ -309,8 +309,8 @@ def build(args):
     lock = verify_source_lock()
     sys.path.insert(0, str(ROOT/"metadata"))
     from client_build_version import BuildVersion, output_filename
-    from client_metadata import (enable_gl_export_service, enable_gl_multiwindow, update_android_manifest,
-                                 verify_gl_export_service, verify_gl_multiwindow)
+    from client_metadata import (enable_android_export_service, enable_android_multiwindow, update_android_manifest,
+                                 verify_android_export_service, verify_android_multiwindow)
     identity = BuildVersion.parse(args.build)
     patcher = load_module("sifas_mv_elf_patch_build", ROOT/"android/mv_export_elf_patch.py")
     frozen = json.loads((ROOT/"android/android_mv_patch_plan.json").read_text())
@@ -324,8 +324,7 @@ def build(args):
     with zipfile.ZipFile(source) as archive:
         inventory(archive)
         manifest = update_android_manifest(archive.read("AndroidManifest.xml"), identity)
-        if args.region == "GL":
-            manifest = enable_gl_export_service(enable_gl_multiwindow(manifest))
+        manifest = enable_android_export_service(enable_android_multiwindow(manifest, args.region), args.region)
         for kind in (1, 2):
             member = "lib/arm64-v8a/"+("libil2cpp.so" if kind == 1 else "libunity.so")
             with archive.open(member) as incoming:
@@ -360,11 +359,10 @@ def build(args):
         "native_old_load_segments_preserved": True, "runtime_executable_writes": False,
         "runtime_game_tested": False, "signing": "UNSIGNED; stable signer remains a separate root action",
         "publication": "NOT_PERFORMED", "unix": time.time()}
-    if args.region == "GL":
-        with zipfile.ZipFile(output) as archive:
-            manifest = archive.read("AndroidManifest.xml")
-            proof["android_multiwindow"] = verify_gl_multiwindow(manifest)
-            proof["android_background_export"] = verify_gl_export_service(manifest)
+    with zipfile.ZipFile(output) as archive:
+        manifest = archive.read("AndroidManifest.xml")
+        proof["android_multiwindow"] = verify_android_multiwindow(manifest, args.region)
+        proof["android_background_export"] = verify_android_export_service(manifest, args.region)
     (work/(filename+".proof.json")).write_text(json.dumps(proof, indent=2)+"\n")
     (work/"SHA256SUMS").write_text(proof["output"]["sha256"]+"  "+filename+"\n")
     print(json.dumps({k: proof[k] for k in ("status", "region", "build", "output", "helper")}, indent=2))

@@ -21469,5 +21469,67 @@
       "wall_epoch_double": 232,
       "time_scale_float": 252
     }
+  },
+  "queue_hooks": [
+    {
+      "hook_key": "queueMemberAssets",
+      "rva": 40470800,
+      "first64hex": "ff4301d1f70701a9f65702a9f44f03a9fd7b04a9fd030191137802b068b65c39f403002ae8000037284f02b008bd40f9000140b91f6be297e803003268b61c39",
+      "first64sha256": "7a0e0bc0f46d13760fbbe8776ff20ea858a6f3a8c4030d20d2da7cd682b86031",
+      "relocation": {
+        "kind": "copy_non_pc_relative_first_instruction",
+        "word": 3506521087
+      }
+    },
+    {
+      "hook_key": "queueMemberMap",
+      "rva": 40351240,
+      "first64hex": "ff4302d1fc6f03a9fa6704a9f85f05a9f65706a9f44f07a9fd7b08a9fd030291f37802d0682e5839f40300aae11700f9e8000037284c02f0088d42f9000140b9",
+      "first64sha256": "1f52681f9c908e06e7dc975ece9959559128d67cdcd6fbdfa270e9497675a009",
+      "relocation": {
+        "kind": "copy_non_pc_relative_first_instruction",
+        "word": 3506586623
+      }
+    },
+    {
+      "hook_key": "queueSuitMap",
+      "rva": 40355388,
+      "first64hex": "ffc301d1fb0701a9fa6702a9f85f03a9f65704a9f44f05a9fd7b06a9fd830191f47802b088325839f30300aae8000037c8490290083d47f9000140b9d2dbe297",
+      "first64sha256": "31e11bb94bfe77126fb050b5a490aab0312493961d066906896f2880b88eeb79",
+      "relocation": {
+        "kind": "copy_non_pc_relative_first_instruction",
+        "word": 3506553855
+      }
+    },
+    {
+      "hook_key": "queueViewStatus",
+      "rva": 42788568,
+      "first64hex": "002840b9c0035fd6012800b9c0035fd600b04039c0035fd62800001208b00039c0035fd6001040b9c0035fd6011000b9c0035fd6001440b9c0035fd6011400b9",
+      "first64sha256": "2b1e035e74756f37bd910452b0eadb0a7e0142b44c26f65d079ee7d1b9b3691e",
+      "relocation": {
+        "kind": "copy_non_pc_relative_first_instruction",
+        "word": 3107989504
+      }
+    },
+    {
+      "hook_key": "queueQuality",
+      "rva": 39614288,
+      "first64hex": "e0031faa1bff0014f30f1ef8fd7b01a9fd430091937e02b068827d39e8000037a85702d0080547f9000140b991afe597e803003268823d39685102f008d941f9",
+      "first64sha256": "17a28ea389b370b515bd4428b3b2b87fe2f26f19a0d5005efea4949327991899",
+      "relocation": {
+        "kind": "copy_non_pc_relative_first_instruction",
+        "word": 2854159328
+      }
+    }
+  ],
+  "queue_callers": {
+    "queueMemberAssets": {
+      "call_rva": 34980192,
+      "call_word": 2484400620
+    },
+    "queueQuality": {
+      "call_rva": 35823204,
+      "call_word": 2483975739
+    }
   }
 }

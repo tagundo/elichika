@@ -9,11 +9,13 @@ from client_build_version import BUILD_KEY, GAME_VERSION, BuildVersion, validate
 
 NO_INDEX = 0xFFFFFFFF
 ANDROID_NAMESPACE = "http://schemas.android.com/apk/res/android"
-GL_PACKAGE = "com.klab.lovelive.allstars.global"
-GL_UNITY_ACTIVITY = GL_PACKAGE + ".GlobalUnsafeMainActivity"
-GL_UNITY_CONFIG_CHANGES = 0x40003FFF
+ANDROID_GAME = {
+    "GL": ("com.klab.lovelive.allstars.global", "com.klab.lovelive.allstars.global.GlobalUnsafeMainActivity"),
+    "JP": ("com.klab.lovelive.allstars", "com.klab.lovelive.allstars.MainActivity"),
+}
+UNITY_CONFIG_CHANGES = 0x40003FFF
 RESIZEABLE_ACTIVITY = (ANDROID_NAMESPACE, "resizeableActivity")
-GL_MV_EXPORT_SERVICE = "com.klab.lovelive.allstars.fovmod.MVExportService"
+MV_EXPORT_SERVICE = "com.klab.lovelive.allstars.fovmod.MVExportService"
 FOREGROUND_SERVICE_PERMISSION = "android.permission.FOREGROUND_SERVICE"
 WAKE_LOCK_PERMISSION = "android.permission.WAKE_LOCK"
 
@@ -259,7 +261,7 @@ def update_android_manifest(blob: bytes, build: BuildVersion) -> bytes:
     return bytes(result)
 
 
-def _gl_window_flag(blob: bytes) -> tuple[int, int]:
+def _android_window_flag(blob: bytes, region: str) -> tuple[int, int]:
     chunks, _, pool, root, root_attrs = _manifest_parts(blob)
 
     def text_attribute(attrs, key):
@@ -268,8 +270,9 @@ def _gl_window_flag(blob: bytes) -> tuple[int, int]:
             return None
         return pool.values[value]
 
-    if text_attribute(root_attrs, (None, "package")) != GL_PACKAGE:
-        raise ValueError("Multi-window manifest policy requires the exact GL package")
+    package, unity_activity = ANDROID_GAME[region]
+    if text_attribute(root_attrs, (None, "package")) != package:
+        raise ValueError("Multi-window manifest policy requires the exact game package")
 
     maps = [(header, section) for _, kind, header, section in chunks if kind == 0x180]
     if len(maps) != 1 or maps[0][0] != 8:
@@ -306,50 +309,50 @@ def _gl_window_flag(blob: bytes) -> tuple[int, int]:
         name = _xml_string(pool, key)
         if parent == root and name == "application":
             if application is not None:
-                raise ValueError("Duplicate GL application element")
+                raise ValueError("Duplicate Game application element")
             attrs = _element_attributes(section, pool)
             flag_offset, datatype, flag = framework_attribute(section, attrs, RESIZEABLE_ACTIVITY, 0x010104F6)
             if datatype != 0x12 or flag not in (0, 0xFFFFFFFF):
-                raise ValueError("GL application resizability must be a compiled boolean")
+                raise ValueError("Game application resizability must be a compiled boolean")
             resizeable_data = position + flag_offset + 16
             application = index
         elif application is not None and parent == application and name == "activity":
             attrs = _element_attributes(section, pool)
-            if text_attribute(attrs, (ANDROID_NAMESPACE, "name")) != GL_UNITY_ACTIVITY:
+            if text_attribute(attrs, (ANDROID_NAMESPACE, "name")) != unity_activity:
                 continue
             if unity is not None or RESIZEABLE_ACTIVITY in attrs:
-                raise ValueError("GL Unity activity must uniquely inherit application resizability")
+                raise ValueError("Game Unity activity must uniquely inherit application resizability")
             _, datatype, config = framework_attribute(section, attrs, (ANDROID_NAMESPACE, "configChanges"), 0x0101001F)
-            if datatype != 0x11 or config != GL_UNITY_CONFIG_CHANGES:
-                raise ValueError("GL Unity configuration callback flags changed")
+            if datatype != 0x11 or config != UNITY_CONFIG_CHANGES:
+                raise ValueError("Game Unity configuration callback flags changed")
             unity = index
         elif unity is not None and parent == unity and name == "layout":
-            raise ValueError("GL Unity activity must have no window layout or minimum dimensions")
+            raise ValueError("Game Unity activity must have no window layout or minimum dimensions")
     if parents or application is None or unity is None:
-        raise ValueError("Missing complete GL application and Unity activity elements")
+        raise ValueError("Missing complete Game application and Unity activity elements")
     return resizeable_data, flag
 
 
-def enable_gl_multiwindow(blob: bytes) -> bytes:
-    offset, flag = _gl_window_flag(blob)
+def enable_android_multiwindow(blob: bytes, region: str) -> bytes:
+    offset, flag = _android_window_flag(blob, region)
     if flag:
         return blob
     return blob[:offset] + b"\xff" * 4 + blob[offset + 4:]
 
 
-def verify_gl_multiwindow(blob: bytes) -> dict:
-    _, flag = _gl_window_flag(blob)
+def verify_android_multiwindow(blob: bytes, region: str) -> dict:
+    _, flag = _android_window_flag(blob, region)
     if not flag:
-        raise ValueError("GL application must enable multi-window resizing")
-    return {"resizeable_activity": True, "unity_activity": GL_UNITY_ACTIVITY,
-            "unity_config_changes": hex(GL_UNITY_CONFIG_CHANGES), "window_layout_override": False}
+        raise ValueError("Game application must enable multi-window resizing")
+    return {"resizeable_activity": True, "unity_activity": ANDROID_GAME[region][1],
+            "unity_config_changes": hex(UNITY_CONFIG_CHANGES), "window_layout_override": False}
 
 
-def _gl_export_service_manifest(blob):
+def _android_export_service_manifest(blob, region):
     chunks, pool_index, pool, root, root_attrs = _manifest_parts(blob)
     package = root_attrs.get((None, "package"))
-    if not package or package[2] != 3 or pool.values[package[3]] != GL_PACKAGE:
-        raise ValueError("Background export requires the exact GL package")
+    if not package or package[2] != 3 or pool.values[package[3]] != ANDROID_GAME[region][0]:
+        raise ValueError("Background export requires the exact game package")
     maps = [chunk[3] for chunk in chunks if chunk[1] == 0x180 and chunk[2] == 8]
     if len(maps) != 1:
         raise ValueError("Expected one Android XML resource map")
@@ -387,7 +390,7 @@ def _gl_export_service_manifest(blob):
         name = _xml_string(pool, key)
         if parent == root and name == "application":
             if application is not None:
-                raise ValueError("Duplicate GL application element")
+                raise ValueError("Duplicate Game application element")
             application = index
             continue
         if not ((parent == root and name == "uses-permission")
@@ -400,20 +403,20 @@ def _gl_export_service_manifest(blob):
         value = pool.values[declared[1]]
         if name == "uses-permission":
             permissions.append(value)
-        elif value == GL_MV_EXPORT_SERVICE:
+        elif value == MV_EXPORT_SERVICE:
             if service or android_attr(section, attrs, "exported") != (0x12, 0):
                 raise ValueError("Background export service must be a single private component")
             service = True
     if parents or application is None or permissions.count(WAKE_LOCK_PERMISSION) != 1:
-        raise ValueError("GL background export requires an application and wake-lock permission")
+        raise ValueError("Android background export requires an application and wake-lock permission")
     permission_count = permissions.count(FOREGROUND_SERVICE_PERMISSION)
     if permission_count > 1:
         raise ValueError("Duplicate foreground-service permission")
     return chunks, pool_index, pool, resource_map, application, bool(permission_count), service
 
 
-def enable_gl_export_service(blob: bytes) -> bytes:
-    chunks, pool_index, pool, resource_map, application, permission, service = _gl_export_service_manifest(blob)
+def enable_android_export_service(blob: bytes, region: str) -> bytes:
+    chunks, pool_index, pool, resource_map, application, permission, service = _android_export_service_manifest(blob, region)
     if permission and service:
         return blob
     strings = {value: index for index, value in enumerate(pool.values)}
@@ -446,19 +449,19 @@ def enable_gl_export_service(blob: bytes) -> bytes:
     if not permission:
         sections[application] = named_element("uses-permission", FOREGROUND_SERVICE_PERMISSION) + sections[application]
     if not service:
-        sections[application] += named_element("service", GL_MV_EXPORT_SERVICE, exported=0)
+        sections[application] += named_element("service", MV_EXPORT_SERVICE, exported=0)
     sections[pool_index] = pool.append(additions)
     result = bytearray(blob[:8] + b"".join(sections))
     struct.pack_into("<I", result, 4, len(result))
-    verify_gl_export_service(result)
+    verify_android_export_service(result, region)
     return bytes(result)
 
 
-def verify_gl_export_service(blob: bytes) -> dict:
-    *_, permission, service = _gl_export_service_manifest(blob)
+def verify_android_export_service(blob: bytes, region: str) -> dict:
+    *_, permission, service = _android_export_service_manifest(blob, region)
     if not permission or not service:
-        raise ValueError("Missing GL background export service")
-    return {"service": GL_MV_EXPORT_SERVICE, "exported": False,
+        raise ValueError("Missing Android background export service")
+    return {"service": MV_EXPORT_SERVICE, "exported": False,
             "foreground_service_permission": True, "wake_lock_permission": True}
 
 

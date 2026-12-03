@@ -31,6 +31,7 @@ struct Sidecar {
     uint8_t source[32],profile[32]; uintptr_t callback[9],slot_padding,original[9]; uint8_t tail[72];
 };
 enum QueueSlot {QUEUED_ASSETS,QUEUED_MEMBER_MAP,QUEUED_SUIT_MAP,QUEUED_VIEW,QUEUED_QUALITY,QUEUE_SLOTS};
+enum QueueCaller {QUEUE_ASSET_CALL,QUEUE_SETTING_CALL,QUEUE_CALLS};
 struct QueueSidecar {
     Sidecar base;
     uintptr_t callback[QUEUE_SLOTS],original[QUEUE_SLOTS];
@@ -137,6 +138,7 @@ std::atomic<bool> scoped_render_dimensions{false};
 bool quarantined;
 std::atomic<bool> active{false};
 uint32_t region,reentry;
+uintptr_t queue_callers[QUEUE_CALLS];
 Sidecar *il_sidecar,*unity_sidecar;
 uintptr_t il_bias,unity_bias;
 void *director,*overlay,*timeline,*music,*members,*camera_manager,*session_overlay,*mv_scene,*clock_manager;
@@ -1322,10 +1324,10 @@ void *member_assets(int32_t live_id,uint64_t raw_deck,const void *info) {
     using Fn=void *(*)(int32_t,uint64_t,const void *);
     Fn original=(Fn)queue_original[QUEUED_ASSETS];
     const QueueSelection &wanted=queue_work.selection;
-    // GL's Nullable<enum> passes value in the low word and HasValue at +4.
+    // Both exact Android inputs pass Nullable<enum> with value in the low word and HasValue at +4.
     const int32_t deck=((raw_deck>>32)&0xff)==1?(int32_t)raw_deck:0;
     if(!expected_playback()||asset_scope||live_id!=wanted.live||deck!=wanted.deck)return original(live_id,raw_deck,info);
-    bool loading_scene=(uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0))==il_bias+0x210ea84;
+    bool loading_scene=(uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0))==queue_callers[QUEUE_ASSET_CALL];
     AssetScope scope{wanted};
     scope.members=deck_map(wanted,false);scope.suits=deck_map(wanted,true);
     if(!scope.members||!scope.suits){asset_error=true;return original(live_id,raw_deck,info);}
@@ -1372,7 +1374,7 @@ void *quality(const void *info) {
     // Override only LiveMvScene.OnEnter's settings object, never the UI or
     // a global preference. All fields on this managed value object are scalars.
     if(!expected_playback()||!read_live_state(wanted)||
-        (uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0))!=il_bias+0x223f410)return original(info);
+        (uintptr_t)__builtin_extract_return_addr(__builtin_return_address(0))!=queue_callers[QUEUE_SETTING_CALL])return original(info);
     void *setting=e.object_new(graphic_mode.owner);
     if(!setting){asset_error=true;return original(info);}
     put<int32_t>(setting,graphic_mode.offset,wanted.graphic_mode);
@@ -1441,7 +1443,7 @@ void pump() {
         queue_scene.generation=0;
     }
     if(queue_work.generation!=queue_generation.load())return finish(nullptr,"MV queue was cancelled");
-    if(region!=1||!queue_original[QUEUED_ASSETS])return finish(nullptr,"This client does not support the MV export queue");
+    if(!queue_original[QUEUED_ASSETS])return finish(nullptr,"This client does not support the MV export queue");
     if(quarantined)return finish(nullptr,"The previous MV export could not safely restore the game. Restart the game before using the export queue.");
     const double when=now();
     if(when>=expires)return finish(nullptr,queue_work.selection.live?
@@ -2344,6 +2346,11 @@ bool image_valid(const Image &image,const AmvPatchImageProfile &profile) {
             load<uint32_t>((void *)image.bias,profile.entry_rva[i])!=profile.entry_patch_word[i]||
             memcmp((void *)(image.bias+profile.shim_rva[i]),profile.shim_bytes[i],64))return false;
     }
+    for(unsigned i=0;extended&&i<QUEUE_CALLS;i++){
+        const auto call=profile.queue_call_rva[i];
+        if(!call||!mapped(image,call,4,PF_R|PF_X)||
+            load<uint32_t>((void *)image.bias,call)!=profile.queue_call_word[i])return false;
+    }
     return true;
 }
 bool exports(void *library) {
@@ -2396,6 +2403,7 @@ extern "C" int amv_game_try_bind_loaded() {
         QueueSidecar *extra=reinterpret_cast<QueueSidecar *>(il);
         uintptr_t queue_callbacks[]={(uintptr_t)queue::member_assets,(uintptr_t)queue::member_map,
             (uintptr_t)queue::suit_map,(uintptr_t)queue::view_status,(uintptr_t)queue::quality};
+        for(unsigned i=0;i<QUEUE_CALLS;i++)queue_callers[i]=found.il.bias+il_profile.queue_call_rva[i]+4;
         for(unsigned i=0;i<QUEUE_SLOTS;i++){
             queue_original[i]=found.il.bias+extra->original[i];
             extra->callback[i]=queue_callbacks[i];

@@ -33,9 +33,14 @@ QUEUE_SIDECAR_BYTES = SIDECAR_BYTES + 16 * len(QUEUE_SLOTS)
 # stack store from these exact profiles. Arbitrary instruction relocation is
 # deliberately unsupported. A tail B is decoded/re-encoded separately.
 COPY_WORDS = {0xF81E0FF3, 0xFC1D0FE8, 0xA9BD57F6, 0xA9BE4FF4, 0xFC1E0FE8}
-# Exact GL 3.12.0 queue factory and dictionary stack setup, member-view field
+# Exact GL and JP 3.12.0 queue factory and dictionary stack setup, member-view field
 # read and quality getter's first non-PC-relative register instruction.
 QUEUE_COPY_WORDS = {0xD10143FF, 0xD10243FF, 0xD101C3FF, 0xB9402800, 0xAA1F03E0}
+QUEUE_CALLER_KEYS = ("queueMemberAssets", "queueQuality")
+GL_QUEUE_CALLERS = {
+    "queueMemberAssets": {"call_rva": 0x210EA80, "call_word": 0x94146113},
+    "queueQuality": {"call_rva": 0x223F40C, "call_word": 0x940EB147},
+}
 
 
 def require(ok, message):
@@ -223,9 +228,22 @@ def make_plan(source, profile, profile_sha, image_kind):
             {SLOTS[h["hook_key"]] for h in hooks} == ({0} if unity else set(range(1, 9))),
             "Missing or duplicate typed hook slot")
     queue_hooks = profile.get("queue_hooks", []) if not unity else []
+    queue_callers = {}
     if queue_hooks:
-        require(profile["region"] == "GL" and len(queue_hooks) == len(QUEUE_SLOTS) and
-                {h["hook_key"] for h in queue_hooks} == set(QUEUE_SLOTS), "Unexpected GL queue hook set")
+        require(len(queue_hooks) == len(QUEUE_SLOTS) and
+                {h["hook_key"] for h in queue_hooks} == set(QUEUE_SLOTS), "Unexpected queue hook set")
+        queue_callers = profile.get("queue_callers", GL_QUEUE_CALLERS if profile["region"] == "GL" else {})
+        require(set(queue_callers) == set(QUEUE_CALLER_KEYS), "Unexpected queue caller set")
+        queue_targets = {h["hook_key"]: h["rva"] for h in queue_hooks}
+        for key in QUEUE_CALLER_KEYS:
+            pc = queue_callers[key]["call_rva"]
+            expected_word = queue_callers[key]["call_word"]
+            require(pc % 4 == 0 and any(p[0] == 1 and p[1] & 1 and p[3] <= pc <= p[3] + p[5] - 4
+                                        for p in old_phdrs), "Queue caller must be in executable PT_LOAD")
+            before = struct.unpack("<I", read_exact(source, file_offset(old_phdrs, pc, 4), 4))[0]
+            require(before == expected_word and before & 0xFC000000 == 0x94000000 and
+                    branch_target(pc, before & 0x7FFFFFFF) == queue_targets[key],
+                    "Exact queue caller differs: " + key)
     sidecar_size = QUEUE_SIDECAR_BYTES if queue_hooks else SIDECAR_BYTES
     rx_offset = align(source_bytes)
     rx_rva = align(max(p[3] + p[6] for p in old_phdrs if p[0] == 1))
@@ -288,6 +306,7 @@ def make_plan(source, profile, profile_sha, image_kind):
             "output_sha256": output_sha, "output_bytes": output_bytes,
             "sidecar_rva": rw_rva, "rx_rva": rx_rva,
             "get_time_manager_rva": profile["time_manager"]["get_rva"] if unity else 0,
+            "queue_callers": queue_callers,
             "source_program_headers": old_phdrs, "program_headers": phdrs,
             "hooks": records, "patches": sorted(mutations, key=lambda p: p["offset"]), "appends": appends,
             "old_load_segments_preserved": True, "runtime_code_writes": False,
@@ -301,6 +320,7 @@ def generated_header(plans):
              "#include <stdint.h>",
              "typedef struct { uint32_t region, image_kind, sidecar_bytes; uint64_t sidecar_rva, rx_rva, get_time_manager_rva;",
              "  unsigned char source_sha256[32], profile_sha256[32];",
+             "  uint64_t queue_call_rva[2]; uint32_t queue_call_word[2];",
              "  uint64_t entry_rva[14], shim_rva[14], original_rva[14]; uint32_t entry_patch_word[14];",
              "  unsigned char shim_bytes[14][64]; } AmvPatchImageProfile;",
              "static const AmvPatchImageProfile amv_patch_images[] = {"]
@@ -313,6 +333,9 @@ def generated_header(plans):
         lines += ["  { /* " + plan["region"] + "/" + str(plan["image_kind"]) + " */",
                   "    " + ",".join(map(str, [1 if plan["region"] == "GL" else 2, plan["image_kind"], len(bytes.fromhex(plan["appends"][1]["hex"])), plan["sidecar_rva"], plan["rx_rva"], plan["get_time_manager_rva"]])) + ",",
                   "    " + rawbytes(plan["source_sha256"]) + "," + rawbytes(plan["profile_sha256"]) + ","]
+        callers = plan["queue_callers"]
+        for key in ("call_rva", "call_word"):
+            lines.append("    " + values(callers[caller][key] if caller in callers else 0 for caller in QUEUE_CALLER_KEYS) + ",")
         for key in ("entry_rva", "shim_rva", "original_rva", "entry_patch_word"):
             lines.append("    " + values(hooks[n][key] if n in hooks else 0 for n in range(len(ALL_SLOTS))) + ",")
         lines.append("    {" + ",".join(rawbytes(hooks[n]["shim_hex"]) if n in hooks else "{0}" for n in range(len(ALL_SLOTS))) + "}")

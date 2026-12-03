@@ -8,10 +8,9 @@ from client_build_version import (
     android_build_label, metadata_plan, output_filename, validate_android_source_name,
 )
 from client_metadata import (
-    ANDROID_NAMESPACE, FOREGROUND_SERVICE_PERMISSION, GL_MV_EXPORT_SERVICE, GL_PACKAGE,
-    GL_UNITY_ACTIVITY, GL_UNITY_CONFIG_CHANGES, NO_INDEX, StringPool, WAKE_LOCK_PERMISSION,
-    android_manifest_versions, enable_gl_export_service, enable_gl_multiwindow, ios_info_overrides,
-    update_android_manifest, update_ios_info_plist, verify_gl_export_service, verify_gl_multiwindow,
+    ANDROID_NAMESPACE, FOREGROUND_SERVICE_PERMISSION, MV_EXPORT_SERVICE, ANDROID_GAME, UNITY_CONFIG_CHANGES, NO_INDEX, StringPool, WAKE_LOCK_PERMISSION,
+    android_manifest_versions, enable_android_export_service, enable_android_multiwindow, ios_info_overrides,
+    update_android_manifest, update_ios_info_plist, verify_android_export_service, verify_android_multiwindow,
     xml_chunks,
 )
 
@@ -70,15 +69,17 @@ def manifest_fixture(utf8=False, styled=False, raw_code=False, hex_code=False, n
     return struct.pack("<HHI", 3, 8, 8 + len(chunks)) + chunks
 
 
-def window_manifest_fixture(*, package=GL_PACKAGE, resize_id=0x010104F6, activity_override=False,
-                            layout_override=False, config=GL_UNITY_CONFIG_CHANGES,
+def window_manifest_fixture(*, region="GL", package=None, resize_id=0x010104F6, activity_override=False,
+                            layout_override=False, config=UNITY_CONFIG_CHANGES,
                             permission=False, wake_lock=True, service_exported=None):
+    expected_package, unity_activity = ANDROID_GAME[region]
+    package = expected_package if package is None else package
     ids = {"name": 0x01010003, "configChanges": 0x0101001F, "resizeableActivity": resize_id,
            "exported": 0x01010010}
     values = [*ids, "manifest", "application", "activity", "layout", "versionName", "versionCode",
-              "3.12.0-fovmod.b25", "package", package, GL_UNITY_ACTIVITY, ANDROID_NAMESPACE,
+              "3.12.0-fovmod.b25", "package", package, unity_activity, ANDROID_NAMESPACE,
               "uses-permission", "service", WAKE_LOCK_PERMISSION, FOREGROUND_SERVICE_PERMISSION,
-              GL_MV_EXPORT_SERVICE]
+              MV_EXPORT_SERVICE]
 
     def attr(key, datatype, value, namespace=ANDROID_NAMESPACE):
         raw = NO_INDEX
@@ -93,11 +94,11 @@ def window_manifest_fixture(*, package=GL_PACKAGE, resize_id=0x010104F6, activit
         end = struct.pack("<HH5I", 0x103, 16, 24, 1, NO_INDEX, NO_INDEX, values.index(name))
         return start + b"".join(attrs) + children + end
 
-    activity = [attr("name", 3, GL_UNITY_ACTIVITY), attr("configChanges", 17, config)]
+    activity = [attr("name", 3, unity_activity), attr("configChanges", 17, config)]
     if activity_override:
         activity.append(attr("resizeableActivity", 18, 0))
     layout = element("layout", []) if layout_override else b""
-    services = (element("service", [attr("name", 3, GL_MV_EXPORT_SERVICE),
+    services = (element("service", [attr("name", 3, MV_EXPORT_SERVICE),
                                     attr("exported", 0x12, service_exported)])
                 if service_exported is not None else b"")
     permissions = element("uses-permission", [attr("name", 3, WAKE_LOCK_PERMISSION)]) if wake_lock else b""
@@ -174,51 +175,54 @@ class BuildVersionTests(unittest.TestCase):
 
 
 class AndroidMetadataTests(unittest.TestCase):
-    def test_gl_export_permission_and_service_are_private_and_idempotent(self):
-        for permission, service in [(False, None), (True, None), (False, 0), (True, 0)]:
-            with self.subTest(permission=permission, service=service):
-                before = enable_gl_multiwindow(window_manifest_fixture(permission=permission, service_exported=service))
-                after = enable_gl_export_service(before)
-                self.assertEqual(android_manifest_versions(after), android_manifest_versions(before))
-                self.assertEqual(verify_gl_multiwindow(after), verify_gl_multiwindow(before))
-                self.assertEqual(verify_gl_export_service(after),
-                    {"service": GL_MV_EXPORT_SERVICE, "exported": False,
-                     "foreground_service_permission": True, "wake_lock_permission": True})
-                self.assertEqual(enable_gl_export_service(after), after)
+    def test_android_export_permission_and_service_are_private_and_idempotent(self):
+        for region in ANDROID_GAME:
+            for permission, service in [(False, None), (True, None), (False, 0), (True, 0)]:
+                with self.subTest(region=region, permission=permission, service=service):
+                    before = enable_android_multiwindow(window_manifest_fixture(
+                        region=region, permission=permission, service_exported=service), region)
+                    after = enable_android_export_service(before, region)
+                    self.assertEqual(android_manifest_versions(after), android_manifest_versions(before))
+                    self.assertEqual(verify_android_multiwindow(after, region), verify_android_multiwindow(before, region))
+                    self.assertEqual(verify_android_multiwindow(after, region)["unity_activity"], ANDROID_GAME[region][1])
+                    self.assertEqual(verify_android_export_service(after, region),
+                        {"service": MV_EXPORT_SERVICE, "exported": False,
+                         "foreground_service_permission": True, "wake_lock_permission": True})
+                    self.assertEqual(enable_android_export_service(after, region), after)
 
-    def test_gl_export_rejects_other_apps_and_public_service(self):
+    def test_android_export_rejects_other_apps_and_public_service(self):
         for options, reason in [
-            ({"package": "com.klab.lovelive.allstars"}, "exact GL package"),
+            ({"package": "com.klab.lovelive.allstars"}, "exact game package"),
             ({"wake_lock": False}, "wake-lock permission"),
             ({"service_exported": 0xFFFFFFFF}, "private component"),
         ]:
             with self.subTest(options=options), self.assertRaisesRegex(ValueError, reason):
-                enable_gl_export_service(window_manifest_fixture(**options))
+                enable_android_export_service(window_manifest_fixture(**options), "GL")
 
-    def test_gl_window_policy_changes_only_application_boolean(self):
+    def test_android_window_policy_changes_only_application_boolean(self):
         before = update_android_manifest(window_manifest_fixture(), BUILD)
         with self.assertRaisesRegex(ValueError, "must enable multi-window"):
-            verify_gl_multiwindow(before)
-        after = enable_gl_multiwindow(before)
+            verify_android_multiwindow(before, "GL")
+        after = enable_android_multiwindow(before, "GL")
         self.assertEqual(len(after), len(before))
         changed = [i for i, (old, new) in enumerate(zip(before, after)) if old != new]
         self.assertEqual(len(changed), 4)
         self.assertEqual(changed, list(range(changed[0], changed[0] + 4)))
         self.assertEqual(after[changed[0]:changed[-1] + 1], b"\xff" * 4)
         self.assertEqual(android_manifest_versions(after), android_manifest_versions(before))
-        self.assertEqual(enable_gl_multiwindow(after), after)
-        self.assertEqual(verify_gl_multiwindow(after)["unity_config_changes"], hex(GL_UNITY_CONFIG_CHANGES))
+        self.assertEqual(enable_android_multiwindow(after, "GL"), after)
+        self.assertEqual(verify_android_multiwindow(after, "GL")["unity_config_changes"], hex(UNITY_CONFIG_CHANGES))
 
-    def test_gl_window_policy_rejects_other_packages_and_incompatible_activity(self):
+    def test_android_window_policy_rejects_other_packages_and_incompatible_activity(self):
         for options, reason in [
-            ({"package": "com.klab.lovelive.allstars"}, "exact GL package"),
+            ({"package": "com.klab.lovelive.allstars"}, "exact game package"),
             ({"resize_id": 0}, "compiled Android resizeableActivity"),
             ({"activity_override": True}, "inherit application resizability"),
             ({"layout_override": True}, "no window layout"),
-            ({"config": GL_UNITY_CONFIG_CHANGES & ~0x400}, "configuration callback flags changed"),
+            ({"config": UNITY_CONFIG_CHANGES & ~0x400}, "configuration callback flags changed"),
         ]:
             with self.subTest(options=options), self.assertRaisesRegex(ValueError, reason):
-                enable_gl_multiwindow(window_manifest_fixture(**options))
+                enable_android_multiwindow(window_manifest_fixture(**options), "GL")
 
     def test_utf8_utf16_styled_shared_references_and_variable_length(self):
         for utf8 in (False, True):

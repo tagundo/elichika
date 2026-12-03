@@ -130,15 +130,45 @@ class PackagingTests(unittest.TestCase):
                 patcher.write_image(io.BytesIO(broken), plan, failed)
             self.assertFalse(failed.exists())
 
-    def test_gl_queue_uses_an_extension_to_the_base_sidecar(self):
+
+    def test_queue_caller_must_branch_to_the_exact_hook(self):
+        source, profile = synthetic()
+        data = bytearray(source)
+        profile["region"] = "JP"
+        profile["queue_hooks"], profile["queue_callers"] = [], {}
+        for index, key in enumerate(patcher.QUEUE_SLOTS):
+            entry = 0x1800 + index * 0x80
+            first = 0xAA1F03E0
+            body = patcher.word(first) + bytes(60)
+            data[entry:entry + len(body)] = body
+            profile["queue_hooks"].append({"hook_key": key, "rva": entry,
+                "first64hex": body.hex(), "first64sha256": patcher.digest(body),
+                "relocation": {"kind": "copy_non_pc_relative_first_instruction", "word": first}})
+            if key in patcher.QUEUE_CALLER_KEYS:
+                caller = 0x2600 + index * 4
+                target = entry + 4 if key == "queueQuality" else entry
+                instruction = patcher.branch(caller, target) | 0x80000000
+                struct.pack_into("<I", data, caller, instruction)
+                profile["queue_callers"][key] = {"call_rva": caller, "call_word": instruction}
+        profile["native_sha256"] = patcher.digest(data)
+        with self.assertRaisesRegex(ValueError, "Exact queue caller differs: queueQuality"):
+            patcher.make_plan(io.BytesIO(data), profile, "55" * 32, 1)
+
+    def test_both_regions_use_the_queue_sidecar(self):
         frozen = json.loads((ROOT / "android_mv_patch_plan.json").read_text())
         for plan in frozen["images"]:
             sidecar = bytes.fromhex(plan["appends"][1]["hex"])
-            extended = plan["region"] == "GL" and plan["image_kind"] == 1
+            extended = plan["image_kind"] == 1
             self.assertEqual(len(sidecar), patcher.QUEUE_SIDECAR_BYTES if extended else patcher.SIDECAR_BYTES)
             self.assertEqual(struct.unpack_from("<I", sidecar, 8)[0], 3 if extended else 2)
             if not extended:
                 continue
+            self.assertEqual(set(plan["queue_callers"]), set(patcher.QUEUE_CALLER_KEYS))
+            for name, caller in plan["queue_callers"].items():
+                hook = next(hook for hook in plan["hooks"] if hook["key"] == name)
+                pc, instruction = caller["call_rva"], caller["call_word"]
+                self.assertEqual(instruction & 0xFC000000, 0x94000000)
+                self.assertEqual(patcher.branch_target(pc, instruction & 0x7FFFFFFF), hook["entry_rva"])
             self.assertEqual(sidecar[320:360], bytes(40))
             original_rvas = dict(zip(patcher.QUEUE_SLOTS.values(), struct.unpack_from("<5Q", sidecar, 360)))
             self.assertEqual(original_rvas, {hook["slot"]: hook["shim_rva"] + 32
@@ -255,7 +285,7 @@ class AuthoredArm64Tests(unittest.TestCase):
                         with self.subTest(region=region, slot=slot, bias=bias, state=state):
                             self.execute(hook, slot, bias, state)
                             count += 1
-        self.assertEqual(count, 368)
+        self.assertEqual(count, 448)
 
 
 if __name__ == "__main__":

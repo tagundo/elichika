@@ -65,7 +65,7 @@ public final class UpdateFovDex {
         return new ImmutableClassDef(original.getType(), original.getAccessFlags(), original.getSuperclass(),
             original.getInterfaces(), original.getSourceFile(), original.getAnnotations(), original.getFields(), methods);
     }
-    static ClassDef gameActivity(ClassDef original, boolean windowing) {
+    static ClassDef gameActivity(ClassDef original) {
         ArrayList<Method> methods = new ArrayList<>();
         int orientation = 0;
         for (Method method : original.getMethods()) {
@@ -73,8 +73,8 @@ public final class UpdateFovDex {
             // Exact released GL/JP b25 classes have no result override. Keep the
             // inherited Firebase/Unity result chain and reject a changed input.
             require(!signature(method).equals(ACTIVITY_RESULT), "Game already has result override; review new baseline");
-            require(!windowing || !signature(method).equals(CONFIGURATION_CHANGED),
-                "GL game already owns configuration callbacks; review new baseline");
+            require(!signature(method).equals(CONFIGURATION_CHANGED),
+                "Game already owns configuration callbacks; review new baseline");
             if (signature(method).equals("setRequestedOrientation(I)V")) orientation++;
             methods.add(method);
         }
@@ -99,7 +99,7 @@ public final class UpdateFovDex {
             "Z", AccessFlags.PUBLIC.getValue(), Collections.emptySet(), Collections.emptySet(),
             new ImmutableMethodImplementation(4, code, Collections.emptyList(), Collections.emptyList())));
         methods.add(activityResult(original));
-        if (windowing) methods.add(activityConfiguration(original));
+        methods.add(activityConfiguration(original));
         return withMethods(original, methods);
     }
     static Method activityConfiguration(ClassDef original) {
@@ -300,17 +300,17 @@ public final class UpdateFovDex {
         require(create == 1 && save == 1 && note == 1, "Expected original settings methods absent");
         return withMethods(original, methods);
     }
-    static ClassDef omitAllowedMethods(ClassDef original, String activity, boolean windowing) {
+    static ClassDef omitAllowedMethods(ClassDef original, String activity) {
         String type = original.getType();
         Set<String> allowed;
         if (type.equals(activity)) {
             allowed = new HashSet<>(Arrays.asList("dispatchTouchEvent("+MOTION+")Z", ACTIVITY_RESULT));
-            if (windowing) allowed.add(CONFIGURATION_CHANGED);
+            allowed.add(CONFIGURATION_CHANGED);
         } else if (type.equals(SETTINGS)) {
             allowed = new HashSet<>(Arrays.asList("onCreate(Landroid/os/Bundle;)V", "saveAndLaunch()V"));
-        } else if (windowing && type.equals(UNITY_ACTIVITY)) {
+        } else if (type.equals(UNITY_ACTIVITY)) {
             allowed = new HashSet<>(Arrays.asList("onPause()V", "onResume()V", "onStart()V", "onStop()V"));
-        } else if (windowing && type.equals(UNITY_RESUME_STATE)) {
+        } else if (type.equals(UNITY_RESUME_STATE)) {
             allowed = Collections.singleton("f()Z");
         } else allowed = Collections.emptySet();
         ArrayList<Method> methods = new ArrayList<>();
@@ -325,9 +325,9 @@ public final class UpdateFovDex {
         }
         return hash.digest();
     }
-    static byte[] preservedDigest(Map<String,ClassDef> classes, String activity, boolean windowing, File directory) throws Exception {
+    static byte[] preservedDigest(Map<String,ClassDef> classes, String activity, File directory) throws Exception {
         ArrayList<ClassDef> preserved = new ArrayList<>();
-        for (ClassDef cls : classes.values()) if (!replacement(cls.getType())) preserved.add(omitAllowedMethods(cls, activity, windowing));
+        for (ClassDef cls : classes.values()) if (!replacement(cls.getType())) preserved.add(omitAllowedMethods(cls, activity));
         File temp = File.createTempFile("preserved-dex-", ".dex", directory);
         try {
             DexFileFactory.writeDexFile(temp.toString(), new ImmutableDexFile(OPS, preserved));
@@ -339,17 +339,17 @@ public final class UpdateFovDex {
             if (name.equals(field.getName()) && type.equals(field.getType())) return true;
         return false;
     }
-    static void verifyGlBackgroundDisplay(Map<String,ClassDef> classes, String activity) {
+    static void verifyBackgroundDisplay(Map<String,ClassDef> classes, String activity) {
         Set<String> ancestors = new HashSet<>();
         String type = activity;
         while (!UNITY_ACTIVITY.equals(type)) {
             ClassDef current = classes.get(type);
-            require(current != null && ancestors.add(type), "GL Activity must inherit the patched Unity Activity");
+            require(current != null && ancestors.add(type), "Game Activity must inherit the patched Unity Activity");
             type = current.getSuperclass();
         }
         ClassDef host = classes.get(UNITY_ACTIVITY), player = classes.get(UNITY_PLAYER);
         require(host != null && hasInstanceField(host, "mUnityPlayer", UNITY_PLAYER),
-            "Active GL Unity Activity must own the Unity player field");
+            "Active Unity Activity must own the Unity player field");
         require(player != null && hasInstanceField(player, "r", "Landroid/view/SurfaceView;"),
             "Unity player primary SurfaceView contract differs");
         Set<String> methods = new HashSet<>();
@@ -359,7 +359,7 @@ public final class UpdateFovDex {
             "Unity player surface handoff methods differ");
 
         ClassDef carrier = classes.get(FOV.substring(0, FOV.length()-1) + "$BackgroundDisplay;");
-        require(carrier != null, "GL offscreen display carrier absent");
+        require(carrier != null, "Offscreen display carrier absent");
         Set<String> reflected = new HashSet<>();
         for (Method method : carrier.getDirectMethods()) {
             if (!"<init>".equals(method.getName()) || method.getImplementation() == null) continue;
@@ -371,13 +371,12 @@ public final class UpdateFovDex {
         }
         String hostName = UNITY_ACTIVITY.substring(1, UNITY_ACTIVITY.length()-1).replace('/', '.');
         require(reflected.contains(hostName) && reflected.contains("mUnityPlayer") && reflected.contains("r"),
-            "GL background carrier must reflect the field on the installed Activity's actual Unity ancestor");
+            "Background carrier must reflect the field on the installed Activity's actual Unity ancestor");
     }
     public static void main(String[] args) throws Exception {
         require(args.length == 5, "Usage: UpdateFovDex B25.dex REPLACEMENT.dex OUTPUT.dex GL|JP VERIFY_TMP_DIR");
         require(!new File(args[2]).exists(), "Fresh output DEX required");
-        boolean windowing = args[3].equals("GL");
-        String activity = windowing ? "Lcom/klab/lovelive/allstars/global/GlobalUnsafeMainActivity;"
+        String activity = args[3].equals("GL") ? "Lcom/klab/lovelive/allstars/global/GlobalUnsafeMainActivity;"
             : args[3].equals("JP") ? "Lcom/klab/lovelive/allstars/MainActivity;" : null;
         require(activity != null, "Region must be GL or JP");
         File temporary = new File(args[4]); require(temporary.isDirectory(), "Owned verification temporary directory required");
@@ -387,14 +386,14 @@ public final class UpdateFovDex {
         for (ClassDef cls : input.getClasses()) {
             require(original.put(cls.getType(), cls) == null, "Duplicate original class");
             if (replacement(cls.getType())) { removed++; continue; }
-            if (cls.getType().equals(activity)) { cls = gameActivity(cls, windowing); activityChanges++; }
+            if (cls.getType().equals(activity)) { cls = gameActivity(cls); activityChanges++; }
             else if (cls.getType().equals(SETTINGS)) { cls = settings(cls); settingsChanges++; }
-            else if (windowing && cls.getType().equals(UNITY_ACTIVITY)) { cls = unityActivity(cls); unityChanges++; }
-            else if (windowing && cls.getType().equals(UNITY_RESUME_STATE)) { cls = unityResumeState(cls); unityChanges++; }
+            else if (cls.getType().equals(UNITY_ACTIVITY)) { cls = unityActivity(cls); unityChanges++; }
+            else if (cls.getType().equals(UNITY_RESUME_STATE)) { cls = unityResumeState(cls); unityChanges++; }
             classes.put(cls.getType(), cls);
         }
         require(activityChanges == 1 && settingsChanges == 1 && removed >= 1, "Exact original game/settings/bridge classes absent");
-        require(!windowing || unityChanges == 2, "Exact GL Unity window lifecycle classes absent");
+        require(unityChanges == 2, "Exact Unity window lifecycle classes absent");
         for (ClassDef cls : bridge.getClasses()) {
             require(replacement(cls.getType()), "Unexpected replacement class: " + cls.getType());
             require(classes.put(cls.getType(), cls) == null, "Duplicate replacement class"); inserted++;
@@ -427,9 +426,9 @@ public final class UpdateFovDex {
         TreeMap<String,ClassDef> emitted = new TreeMap<>();
         for (ClassDef cls : output.getClasses()) emitted.put(cls.getType(), cls);
         require(emitted.size() == original.size()-removed+inserted, "DEX class count changed unexpectedly");
-        if (windowing) verifyGlBackgroundDisplay(emitted, activity);
-        require(Arrays.equals(preservedDigest(original, activity, windowing, temporary), preservedDigest(emitted, activity, windowing, temporary)),
+        verifyBackgroundDisplay(emitted, activity);
+        require(Arrays.equals(preservedDigest(original, activity, temporary), preservedDigest(emitted, activity, temporary)),
             "Unrelated classes, orientation, fields, settings methods or original save branch changed");
-        System.out.println("{\"status\":\"PASS_INCREMENTAL_B25_DEX_UPDATE\",\"region\":\""+args[3]+"\",\"original_classes\":"+original.size()+",\"output_classes\":"+emitted.size()+",\"removed_fov_classes\":"+removed+",\"inserted_fov_classes\":"+inserted+",\"added_touch_overrides\":1,\"added_document_result_overrides\":1,\"added_game_configuration_overrides\":"+(windowing?1:0)+",\"changed_unity_visibility_methods\":"+(windowing?5:0)+",\"mv_settings_buttons\":1,\"settings_title_and_help_methods\":1,\"in_game_save_return\":1,\"all_unrelated_class_bytes_preserved_canonically\":true}");
+        System.out.println("{\"status\":\"PASS_INCREMENTAL_B25_DEX_UPDATE\",\"region\":\""+args[3]+"\",\"original_classes\":"+original.size()+",\"output_classes\":"+emitted.size()+",\"removed_fov_classes\":"+removed+",\"inserted_fov_classes\":"+inserted+",\"added_touch_overrides\":1,\"added_document_result_overrides\":1,\"added_game_configuration_overrides\":1,\"changed_unity_visibility_methods\":5,\"mv_settings_buttons\":1,\"settings_title_and_help_methods\":1,\"in_game_save_return\":1,\"all_unrelated_class_bytes_preserved_canonically\":true}");
     }
 }

@@ -25,12 +25,12 @@
       "sha256": "4c041624dd49d6a86b431340975e56805137e89bdb1b28a7d1fd82ac93e9ba7d"
     },
     "android/AndroidMVExport.java": {
-      "bytes": 127119,
-      "sha256": "525581d3e030bad8e0f840a1a31de523fce758a4f8cd52ba2e8acf65f612288a"
+      "bytes": 127127,
+      "sha256": "6f7d7bad4449a322caeda7a5a5111ca2268c6e9194f9bc7a5fc7fd58f2ca11e8"
     },
     "android/FovMod.java": {
-      "bytes": 53489,
-      "sha256": "a646f7b4f4fe9bed8e40e4fe2bd1798fb64885db65fc859c2841276eedcbed12"
+      "bytes": 53407,
+      "sha256": "202b72bc6e1e6e8f279fcb189e01b85764b7fb4fe9cf5bc6df36d4d7755aaf52"
     },
     "android/GestureStateTest.java": {
       "bytes": 12371,
@@ -61,12 +61,12 @@
       "sha256": "7c882b09936793012fac4f0624270924590190dd6d0623e32ff98f220dc943cd"
     },
     "android/UpdateFovDex.java": {
-      "bytes": 33084,
-      "sha256": "50cbb43b26ba8e001f7598c40e9ae29c419ea302172d8b0aa155b40b94cbd368"
+      "bytes": 32766,
+      "sha256": "10aa7d3f1bf2e4ebcb1cdbe797f25489156c77f0a4edce61a986ef46e72c9635"
     },
     "android/UpdateFovDexTest.java": {
-      "bytes": 17141,
-      "sha256": "4a4d1d47eff3622552124d61d0ee5c3fc0531a4ee7497e54d070262bafe7a755"
+      "bytes": 16901,
+      "sha256": "aa2b1d118f9385f918bdd936b596c88c497dba8cefad31cb3a7ec24fb12c30a7"
     },
     "android/android_mv_audio_provider.cpp": {
       "bytes": 22722,
@@ -89,32 +89,32 @@
       "sha256": "7be8ea2b3dc418f4b5be44a55226d1dd95b48b8c0939fb9d35c8b86ab6bd4c0f"
     },
     "android/android_mv_game_bindings.cpp": {
-      "bytes": 163973,
-      "sha256": "81a30c385e02a8ad5e5d18778894e9401d5dc2ae771a49582d33eb5f3072862a"
+      "bytes": 164482,
+      "sha256": "8f539884a640439ccc8bdf436b19ce9f19198edd7d97b6748acc5ab01061361f"
     },
     "android/android_mv_game_bindings.h": {
       "bytes": 5112,
       "sha256": "5d1490005f501d2f23507d48283220ac042e4ca473d6158b94198ed16caed719"
     },
     "android/android_mv_patch_plan.json": {
-      "bytes": 78646,
-      "sha256": "ca77808298ee9407bc18dfc308e5a01a8e39f8b1a02b3afa07833d3d6b5658ff"
+      "bytes": 84247,
+      "sha256": "1f086dbad8d64b3a4a634e63989d5625297daa6113d9da740a7dd66de3c3078c"
     },
     "android/android_mv_patch_profiles.h": {
-      "bytes": 7873,
-      "sha256": "543afb27dc743c10cbff1963f6c54ab33fcf0014428744d330e8484cf3cf726c"
+      "bytes": 9234,
+      "sha256": "ce5588156968f71676a17003d88e75c5891a905859b9b056dbfbd157ab045e27"
     },
     "android/android_mv_patch_validation.json": {
-      "bytes": 2964,
-      "sha256": "40c0a2657e4a4b28e9ed65a2449f236f430042d7181b8b80a9c4b52e42c2c7e4"
+      "bytes": 3618,
+      "sha256": "692a4b5c2ed87debe4af45f2da7af7ca6e4d4522e0a16a1b0f9b7000e4515504"
     },
     "android/android_mv_profile_GL.json": {
       "bytes": 687801,
       "sha256": "572ca40d381813eae50b6a432a4cdf37529ac8b01f3f5e02b2b77c1ad1bc66d2"
     },
     "android/android_mv_profile_JP.json": {
-      "bytes": 685628,
-      "sha256": "ca2247b72dcaff77db89eb32341389161103344c4ab78b14f8ffe2604ee40d0a"
+      "bytes": 688005,
+      "sha256": "0bc220756745e5cfd30d4a46eb483fb541dd8c9c6ac4e43b50cfda0854b09b4c"
     },
     "android/android_mv_render_report.h": {
       "bytes": 11925,
@@ -177,8 +177,8 @@
       "sha256": "5b408f57622e859687933202136df321455eaec58536c1cad9d1fad54b5246be"
     },
     "android/mv_export_elf_patch.py": {
-      "bytes": 21656,
-      "sha256": "4eb27a16871e65504eb2fa02d6c8be937da141a7e9585259c3668f8abb8558c4"
+      "bytes": 23160,
+      "sha256": "d2c2cce73743b8f86783f7ffa7452e7daeffd5d852f2d3686b5935010b24bc15"
     },
     "android/mv_particle_culling.h": {
       "bytes": 2455,
@@ -273,8 +273,8 @@
       "sha256": "889b0a5c80b3bc76061bccd769f1aee93b99050a4dcf9751eafb1e6ecf7795f7"
     },
     "android/test_mv_export_elf_patch.py": {
-      "bytes": 14708,
-      "sha256": "a47c80e2d7c4458c56071f138ed7cfe3730ea89d46b81cc2321e38e9924c3b74"
+      "bytes": 16492,
+      "sha256": "6769afd2336695850066d546753f58ce7f2fec6933b76dd752f14f8c365fb52e"
     },
     "android/test_mv_particle_culling.cpp": {
       "bytes": 1932,
@@ -289,24 +289,24 @@
       "sha256": "e8ba5a5fb2f17c6685104a1a63e7f385d6b21d2ff77ccf38176e95871d961d33"
     },
     "build_android_mv.py": {
-      "bytes": 21996,
-      "sha256": "e504bbf2e8a4ce5b5d0a37e09eed94e23dc1ef8248de01f6b0e678417ba9540c"
+      "bytes": 22008,
+      "sha256": "2b5e78d73e672c2a364b9357c4624b73bdb5d95299aab5af2b0ab5d41dd93ab2"
     },
     "metadata/client_build_version.py": {
       "bytes": 4300,
       "sha256": "a8b49b9a2b9900385fe0086271cd148d6dee513dd3298f7e6f550f6dddba49ac"
     },
     "metadata/client_metadata.py": {
-      "bytes": 22431,
-      "sha256": "5164200e40cb4bf6fbdc1bf7e72577931cef79d1fc6d17d6632b07842a41fdd5"
+      "bytes": 22777,
+      "sha256": "c11d28df0a8d6ee63782588737fce9a76c5c68c518772f32db0ba00dc3a41a63"
     },
     "metadata/date_build_metadata.py": {
       "bytes": 2108,
       "sha256": "bb802e27e8b1e06d56c0d6430d34b668d259f7441e6e6cefff7d758c29f2fd48"
     },
     "metadata/tests/test_date_metadata.py": {
-      "bytes": 21273,
-      "sha256": "730c7a974c898f78c56702ba421dd110ed9441e3038cb94bf0aa38d047833050"
+      "bytes": 21794,
+      "sha256": "c552e346ec74920469703645b3875a0e1caa5f102272d9bb8ff27d12beb0cedf"
     },
     "test_build_android_mv.py": {
       "bytes": 5634,

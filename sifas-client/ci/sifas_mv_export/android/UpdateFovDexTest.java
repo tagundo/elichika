@@ -148,7 +148,7 @@ public final class UpdateFovDexTest {
         String activity = "Ltest/Game;", firebase = "Ltest/Firebase;";
         Method orientation = method(activity, "setRequestedOrientation", Collections.singletonList(new ImmutableMethodParameter("I", Collections.emptySet(), "orientation")), 2,
             Collections.<Instruction>singletonList(new ImmutableInstruction10x(Opcode.RETURN_VOID)));
-        ClassDef game = UpdateFovDex.gameActivity(cls(activity, firebase, orientation),true);
+        ClassDef game = UpdateFovDex.gameActivity(cls(activity, firebase, orientation));
         Method dispatch = null, result = null, configuration = null;
         for (Method m : game.getMethods()) {
             if (m.getName().equals("dispatchTouchEvent")) dispatch = m;
@@ -157,16 +157,13 @@ public final class UpdateFovDexTest {
             if (m.getName().equals("setRequestedOrientation")) check(m == orientation, "Existing orientation override is copied unchanged");
         }
         check(configuration != null && configuration.getAccessFlags() == AccessFlags.PUBLIC.getValue(),
-            "GL exposes the original public configuration callback contract");
+            "The game exposes the original public configuration callback contract");
         List<Instruction> configurationCode = instructions(configuration);
         check(configurationCode.get(0).getOpcode() == Opcode.INVOKE_SUPER &&
             UpdateFovDex.call(configurationCode.get(0),firebase,UpdateFovDex.CONFIGURATION_CHANGED),
-            "The GL configuration reaches Firebase and Unity before the panel refresh");
+            "The game configuration reaches Firebase and Unity before the panel refresh");
         check(UpdateFovDex.callRegisters(configurationCode.get(1),Opcode.INVOKE_STATIC,UpdateFovDex.FOV,
-            "handleGameConfiguration("+UpdateFovDex.ACTIVITY+")V",0), "Configuration refresh receives the GL Activity");
-        for (Method m : UpdateFovDex.gameActivity(cls(activity,firebase,orientation),false).getMethods()) {
-            check(!m.getName().equals("onConfigurationChanged"), "JP retains its inherited configuration callback");
-        }
+            "handleGameConfiguration("+UpdateFovDex.ACTIVITY+")V",0), "Configuration refresh receives the game Activity");
         check(dispatch != null && dispatch.getReturnType().equals("Z"), "Game dispatch override returns the original boolean contract");
         List<Instruction> code = instructions(dispatch);
         check(UpdateFovDex.call(code.get(0), UpdateFovDex.FOV, "handleGameTouch(Landroid/app/Activity;Landroid/view/MotionEvent;)Z"), "Gesture helper observes input first");
@@ -186,7 +183,7 @@ public final class UpdateFovDexTest {
         check(Arrays.equals(simulateResult(result,true),new int[]{1,0}), "Only handled export request skips inherited callback");
         check(Arrays.equals(simulateResult(result,false),new int[]{1,1}), "Unrelated/cancelled-unhandled request reaches inherited callback exactly once");
         boolean rejected = false;
-        try { UpdateFovDex.gameActivity(game,true); } catch (IllegalStateException expected) { rejected = true; }
+        try { UpdateFovDex.gameActivity(game); } catch (IllegalStateException expected) { rejected = true; }
         check(rejected, "Already-patched touch routing is rejected instead of patched twice");
         Method existingResult=method(activity,"onActivityResult",Arrays.asList(
             new ImmutableMethodParameter("I",Collections.emptySet(),"request"),
@@ -194,7 +191,7 @@ public final class UpdateFovDexTest {
             new ImmutableMethodParameter("Landroid/content/Intent;",Collections.emptySet(),"data")),4,
             Collections.<Instruction>singletonList(new ImmutableInstruction10x(Opcode.RETURN_VOID)));
         rejected=false;
-        try { UpdateFovDex.gameActivity(cls(activity,firebase,orientation,existingResult),true); }
+        try { UpdateFovDex.gameActivity(cls(activity,firebase,orientation,existingResult)); }
         catch (IllegalStateException expected) { rejected=true; }
         check(rejected,"Changed baseline result override is rejected without losing original implementation");
         checkUnityLifecycle("onPause","pause","pauseUnityOnActivityPause",null);

@@ -143,7 +143,7 @@ public final class FovMod {
                 if (isGameActivity(activity)) AndroidMVExport.onGameResumed(activity);
             }
             public void onActivityStarted(Activity activity) {
-                if (isGlGameActivity(activity)) AndroidMVExport.onGameStarted(activity);
+                if (isGameActivity(activity)) AndroidMVExport.onGameStarted(activity);
             }
             public void onActivityPaused(Activity activity) {
                 GameGesture gesture = gestures.get(activity);
@@ -155,7 +155,7 @@ public final class FovMod {
                 if (!usesVisibleUnityLifecycle(activity) || !activity.isChangingConfigurations()) {
                     dismissGamePanelFor(activity);
                 }
-                if (isGlGameActivity(activity)) AndroidMVExport.onGameStopped(activity);
+                if (isGameActivity(activity)) AndroidMVExport.onGameStopped(activity);
             }
             public void onActivitySaveInstanceState(Activity activity, Bundle state) {}
             public void onActivityDestroyed(Activity activity) {
@@ -168,16 +168,15 @@ public final class FovMod {
         });
     }
 
-    private static boolean isGameActivity(Activity activity) {
-        return isGlGameActivity(activity) || activity.getClass().getName().equals("com.klab.lovelive.allstars.MainActivity");
-    }
-
-    static boolean isGlGameActivity(Activity activity) {
-        return activity != null && activity.getClass().getName().equals("com.klab.lovelive.allstars.global.GlobalUnsafeMainActivity");
+    static boolean isGameActivity(Activity activity) {
+        if (activity == null) return false;
+        String name = activity.getClass().getName();
+        return "com.klab.lovelive.allstars.global.GlobalUnsafeMainActivity".equals(name)
+            || "com.klab.lovelive.allstars.MainActivity".equals(name);
     }
 
     private static boolean usesVisibleUnityLifecycle(Activity activity) {
-        return Build.VERSION.SDK_INT >= 24 && isGlGameActivity(activity);
+        return Build.VERSION.SDK_INT >= 24 && isGameActivity(activity);
     }
 
     /** DEX hooks run after the original Android Activity lifecycle calls. */
@@ -322,9 +321,9 @@ public final class FovMod {
         configure(activity, false);
     }
 
-    /** Runs after the exact GL Activity's inherited Unity surface refresh. */
+    /** Runs after the exact game Activity's inherited Unity surface refresh. */
     public static void handleGameConfiguration(Activity activity) {
-        if (!isGlGameActivity(activity)) return;
+        if (!isGameActivity(activity)) return;
         ensureGesture(activity).cancel();
         applyOrientation(activity);
         AndroidMVExport.onGameConfigurationChanged(activity);
