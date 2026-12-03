@@ -463,7 +463,7 @@ final class AppModel: ObservableObject {
                 : (region: consoleRegion, platform: consolePlatform, language: consoleGameLanguage)
             try await runConsoleAction(resolved, region: scope.region, platform: scope.platform,
                                        gameLanguage: scope.language,
-                                       missingOnly: action == .downloadPacks && resolved == .downloadArchiveProfile)
+                                       missingOnly: action != .downloadArchive && resolved == .downloadArchiveProfile)
             dismissConsolePresentation()
             return true
         } catch {

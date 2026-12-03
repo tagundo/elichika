@@ -1066,8 +1066,8 @@ class MainActivity : AppCompatActivity() {
      *  server) before launching; run others straight away. */
     private fun confirmAndRunBinary(a: JSONObject) {
         val id = a.optString("id")
-        if (id == "download_archive") { confirmGameDownload(a, missingOnly = false); return }
-        if (id == "download_packs") { confirmGameDownload(a, missingOnly = true); return }
+        if (id == "download_archive") { confirmGameDownload(a, archiveOnly = true); return }
+        if (id == "download_packs") { confirmGameDownload(a, archiveOnly = false); return }
         val stops = a.optBoolean("stop_server", true)
         if (!(stops && Bus.serverRunning)) { runBinary(a); return }
         val msg = getString(R.string.confirm_stops_server)
@@ -1109,7 +1109,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Select an Archive or CDN scope in the game's download dialog. */
-    private fun confirmGameDownload(a: JSONObject, missingOnly: Boolean) {
+    private fun confirmGameDownload(a: JSONObject, archiveOnly: Boolean) {
         val builder = appDialog()
         val dialogContext = builder.context
         val regionValues = arrayOf("gl", "jp", "both")
@@ -1138,7 +1138,7 @@ class MainActivity : AppCompatActivity() {
                 parent.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
         }
-        val source = if (missingOnly) selector(R.string.download_source, arrayOf("CDN", "archive.org")) else null
+        val source = if (archiveOnly) null else selector(R.string.download_source, arrayOf("CDN", "archive.org"))
         fun useArchiveSource() = source == null || source.selectedItemPosition == 1
         fun choices() = LinearLayout(dialogContext).apply {
             orientation = LinearLayout.VERTICAL
@@ -1196,10 +1196,10 @@ class MainActivity : AppCompatActivity() {
         if (stopServer && Bus.serverRunning) paragraph(getString(R.string.confirm_stops_server))
         val scroll = NestedScrollView(dialogContext).apply { addView(form) }
         builder
-            .setTitle(if (missingOnly) R.string.act_download_packs else R.string.act_download_archive)
+            .setTitle(if (archiveOnly) R.string.act_download_archive else R.string.act_download_packs)
             .setView(scroll)
             .setPositiveButton(R.string.confirm_continue) { _, _ ->
-                val args = if (useArchiveSource()) scopes[scope.selectedItemPosition].command(missingOnly)
+                val args = if (useArchiveSource()) scopes[scope.selectedItemPosition].command(missingOnly = true)
                     else listOf("download_packs", "4", "--region", regionValues[region.selectedItemPosition],
                         "--platform", platformValues[platform.selectedItemPosition], "--language", languageValues[language.selectedItemPosition])
                 ServerService.runAction(this, args, stopServer)

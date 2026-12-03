@@ -1631,11 +1631,11 @@ final class NativeSmokeTest {
             throw NativeError.invalidResponse
         }
         try png.write(to: directory.appendingPathComponent("console-menus.png"), options: .atomic)
-        model.presentConsole(.action(.downloadArchive))
+        model.presentConsole(.action(.downloadArchiveProfile))
         let archiveDefault = ConsoleArchiveScope.preferred(
-            region: ConsoleRegion.defaultRegion(language: model.language), allPlatforms: true)
+            region: ConsoleRegion.defaultRegion(language: model.language), allPlatforms: false)
         try require(model.consoleArchiveScope == archiveDefault && ConsoleArchiveScope.allCases.count == 7,
-                    "The archive picker must provide seven scopes and default to all platforms in the initial region.")
+                    "Archive repair must provide seven scopes and default to iOS in the initial region.")
         try require(model.consolePresentation != nil, "The actual archive action must present its native confirmation.")
         try await Task.sleep(nanoseconds: 150_000_000)
         model.dismissConsolePresentation()

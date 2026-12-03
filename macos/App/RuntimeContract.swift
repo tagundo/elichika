@@ -289,8 +289,8 @@ enum ConsoleAction: String, Decodable, Identifiable {
     func title(_ language: String) -> String {
         let values: (String, String, String)
         switch self {
-        case .downloadArchive: values = ("Download all (archive.org)…", "전체 받기 (archive.org)…", "全ファイル取得 (archive.org)…")
-        case .downloadArchiveProfile: values = ("Download selected files (archive.org)…", "선택한 파일 받기 (archive.org)…", "選択したファイルを取得 (archive.org)…")
+        case .downloadArchive: values = ("Download full archive scope…", "선택한 아카이브 범위 전체 받기…", "選択範囲のアーカイブをすべて取得…")
+        case .downloadArchiveProfile: values = ("Download missing files (archive.org)…", "누락분 받기 (archive.org)…", "不足ファイルを取得 (archive.org)…")
         case .downloadPacks: values = ("Download missing…", "누락분 받기…", "不足分を取得…")
         case .cdnCacheToggle: values = ("CDN cache", "CDN 캐시", "CDNキャッシュ")
         case .rebuildAssets: values = ("Rebuild master data…", "마스터 데이터 재빌드…", "マスターデータ再構築…")
