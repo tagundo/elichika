@@ -48,6 +48,8 @@ def aggregate(root, parity=True):
             reply['management_ui_required'] = True
             reply['management_ui_probe'] = dict.fromkeys(UI_KEYS, True)
             reply['management_ui_probe']['error'] = False
+            reply['management_ui_probe']['offline_accounts_http_status'] = 200
+            reply['management_ui_probe']['offline_accounts_phase'] = 'verified'
             reply['unified_menu_probe'] = {**dict.fromkeys(MENU_KEYS, True),
                 'fake_client_controls': True, 'real_game_fov': False,
                 'source_tag': 'SIMULATOR_FAKE_CLIENT_UI_ONLY', 'error': False}
@@ -288,7 +290,8 @@ class ParitySimulatorTests(unittest.TestCase):
                     with self.subTest(row=row_number,key=key), self.assertRaises(ValueError):
                         simulator_gates(path, result['source'], require_parity_ui=True)
             for change in ('auth','empty-css','duplicate','old-source','missing-launch','old-history','source-a-history',
-                           'backend-no-boundary','dependencies-no-boundary','missing-panel-start','error','no-native-flag'):
+                           'backend-no-boundary','dependencies-no-boundary','missing-panel-start','account-http-error',
+                           'account-response-unverified','error','no-native-flag'):
                 changed = copy.deepcopy(result); reply = changed['results'][0]['reply']
                 http = reply['runtime_probe']['tools_probe']['management_http_probe']
                 if change == 'auth': http['unauthenticated_status'] = 200
@@ -305,6 +308,8 @@ class ParitySimulatorTests(unittest.TestCase):
                 elif change == 'missing-panel-start':
                     reply['probe_timing']['events'] = [r for r in reply['probe_timing']['events']
                                                          if r['detail'] != 'tool_panels_started']
+                elif change == 'account-http-error': reply['management_ui_probe']['offline_accounts_http_status'] = 303
+                elif change == 'account-response-unverified': reply['management_ui_probe']['offline_accounts_phase'] = 'response_pending'
                 elif change == 'error': reply['management_ui_probe']['error'] = 'failed'
                 elif change == 'no-native-flag': reply['management_ui_required'] = False
                 write_json(path, changed)

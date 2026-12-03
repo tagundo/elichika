@@ -449,6 +449,8 @@ def validate_reply(value, core_only, *, launch_number=None, require_parity_ui=Fa
                         'state_fetch', 'controls_present', 'native_binding', 'go_stopped', 'server_restarted',
                         'offline_accounts', 'retained_panels'):
                 require(ui.get(key) is True, 'Actual current management WebView gate failed: ' + key)
+            require(ui.get('offline_accounts_http_status') == 200 and ui.get('offline_accounts_phase') == 'verified',
+                    'Actual offline Accounts navigation and response proof is incomplete')
             error = ui.get('error')
             require(error is None or error is False or error == '', 'Actual management WebView probe reported an error')
             menu = value.get('unified_menu_probe', {})

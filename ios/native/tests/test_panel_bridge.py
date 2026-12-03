@@ -190,6 +190,65 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
 
 
 class PanelBridgeTests(unittest.TestCase):
+    def test_account_observer_binds_the_real_fetch_to_the_current_bridge_document(self):
+        node = shutil.which('node')
+        self.assertIsNotNone(node, 'Node is required to exercise the shipped bridge')
+        source = (Path(__file__).resolve().parents[1] / 'ElichikaHost.mm').read_text()
+        helper = source.split('static NSString *ELAccountResponseObserverScript(void) {', 1)[1].split('\n}', 1)[0]
+        observer = ''.join(json.loads(match.group(1)) for match in _LITERAL.finditer(helper))
+        scripts = {'bridge': _published_scripts(source)['bridge'], 'observer': observer}
+        code = r'''
+const assert=require('node:assert/strict'),http=require('node:http'),vm=require('node:vm');
+const scripts=JSON.parse(process.argv[1]),binding={nonce:'fixture-probe',generation:4};
+const endpoint='/ios/server/webui/user/native_accounts';
+let hits=0,serial=0;
+const server=http.createServer((req,res)=>{
+  hits++;
+  assert.equal(req.url,endpoint);
+  res.writeHead(req.headers.authorization==='Bearer fixture-auth'?200:403,{'Content-Type':'application/json'});
+  res.end(JSON.stringify({accounts:[{user_id:7,rank:4}]}));
+});
+function page(origin){
+  const context={URL,Request,crypto:{randomUUID:()=>`doc-${++serial}`},
+    location:{origin,pathname:'/ios/server/webui/user/login',href:origin+'/ios/server/webui/user/login'},
+    addEventListener:()=>{},fetch:(url,options)=>fetch(new URL(url,origin),{
+      ...options,headers:{Authorization:'Bearer fixture-auth'}})};
+  context.window=context;vm.createContext(context);
+  const run=script=>vm.runInContext(script,context);
+  // A document-start observer must work even if its independent bridge
+  // script has not executed yet. The actual page fetch runs after both.
+  run(scripts.observer.replace('__ELICHIKA_ACCOUNT_BINDING__',JSON.stringify(binding)));
+  run(scripts.bridge);
+  return {context,run};
+}
+async function observed(context){
+  for(let i=0;i<50;i++){
+    if(context.__elichikaAccountResponse?.observed)return context.__elichikaAccountResponse;
+    await new Promise(resolve=>setTimeout(resolve,10));
+  }
+  throw Error('Observed account response was never published');
+}
+(async()=>{
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const origin=`http://127.0.0.1:${server.address().port}`,active=page(origin);
+  const response=await active.context.fetch(endpoint,{cache:'no-store'});
+  assert.equal((await response.json()).accounts.length,1);
+  const receipt=await observed(active.context);
+  assert.equal(receipt.valid,true);assert.equal(receipt.http_status,200);assert.equal(receipt.count,1);
+  assert.equal(receipt.nonce,binding.nonce);assert.equal(receipt.generation,binding.generation);
+  assert.equal(receipt.document,active.context.__elichikaNativeDocument);
+  assert.equal(hits,1);
+  const departed=page(origin),responseFromOldDocument=departed.context.fetch(endpoint);
+  departed.run(scripts.bridge);
+  await responseFromOldDocument;
+  await new Promise(resolve=>setTimeout(resolve,40));
+  assert.equal(departed.context.__elichikaAccountResponse.observed,false);
+  assert.equal(hits,2);
+})().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>server.close());
+'''
+        result = subprocess.run([node, '-e', code, json.dumps(scripts)], capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_full_published_probe_programs_execute_their_real_composition(self):
         source = (Path(__file__).resolve().parents[1] / 'ElichikaHost.mm').read_text()
         result = _run_full_probe_scripts(source)
