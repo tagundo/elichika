@@ -56,6 +56,7 @@ def aggregate(root, parity=True):
                 'fake_client_controls': True, 'real_game_fov': False,
                 'source_tag': 'SIMULATOR_FAKE_CLIENT_UI_ONLY', 'error': False}
             stages = [(name, detail) for name in stage_budgets(True)
+                      if name != 'native_payload_verify'
                       for detail in (TOOL_STARTUP_DETAILS if name == 'native_dependencies'
                                      else (PARITY_NATIVE_BOUNDARIES.get(name, ''),))]
             reply['probe_timing']['events'] = [dict(stage=name, detail=detail, elapsed_seconds=n)
@@ -224,8 +225,9 @@ class ParitySimulatorTests(unittest.TestCase):
                     validate_reply(value, False, launch_number=1, require_parity_ui=True)
 
     def test_backend_phase_matches_the_real_go_readiness_deadline_after_data_preparation(self):
-        self.assertEqual(list(stage_budgets(True))[:4], ['native_start','native_backend','native_dependencies','native_health'])
-        self.assertEqual(len(stage_budgets(True)),14)
+        self.assertEqual(list(stage_budgets(True))[:5],
+                         ['native_start','native_payload_verify','native_backend','native_dependencies','native_health'])
+        self.assertEqual(len(stage_budgets(True)),15)
         self.assertNotIn('native_backend',stage_budgets())
         self.assertNotIn('native_dependencies',stage_budgets())
         watchdog=ProbeWatchdog(1,0,require_parity_ui=True)
@@ -247,6 +249,24 @@ class ParitySimulatorTests(unittest.TestCase):
         watchdog=ProbeWatchdog(1,0,require_parity_ui=True);watchdog.observe(progress(),0)
         late=progress('native_backend',2,elapsed=241,stage_elapsed=16,detail='go_start',parity=True)
         with self.assertRaisesRegex(ValueError,'fixed budget: native_start'):watchdog.observe(late,241)
+
+    def test_real_payload_verification_does_not_renew_on_publish_or_heartbeat(self):
+        watchdog = ProbeWatchdog(1, 0, require_parity_ui=True)
+        with self.assertRaisesRegex(ValueError, 'cannot skip payload preparation'):
+            watchdog.observe(progress('native_payload_verify', 2, elapsed=2, detail='payload_verify', parity=True), 2)
+        watchdog.observe(progress(elapsed=1, stage_elapsed=1, parity=True), 1)
+        watchdog.observe(progress(elapsed=90.911, stage_elapsed=90.911, detail='payload_merge', parity=True), 90.911)
+        first = progress('native_payload_verify', 2, elapsed=236.071, detail='payload_verify', parity=True)
+        watchdog.observe(first, 236.071)
+        self.assertAlmostEqual(watchdog.stage_deadline, 316.071)
+        publish = progress('native_payload_verify', 2, elapsed=290, stage_elapsed=53.929,
+                           detail='payload_publish', parity=True)
+        watchdog.observe(publish, 290)
+        self.assertAlmostEqual(watchdog.stage_deadline, 316.071)
+        with self.assertRaisesRegex(ValueError, 'fixed budget: native_payload_verify'):
+            watchdog.check(317)
+        watchdog.observe(progress('native_backend', 3, elapsed=292.5, detail='go_start', parity=True), 292.5)
+        self.assertAlmostEqual(watchdog.stage_deadline, 442.5)
 
     def test_native_dependencies_budget_starts_after_go_with_immutable_entry(self):
         watchdog = ProbeWatchdog(1,0,require_parity_ui=True)
@@ -308,6 +328,34 @@ class ParitySimulatorTests(unittest.TestCase):
                     validate_reply(reply, False, launch_number=1, require_parity_ui=True)
                 else:
                     with self.assertRaisesRegex(ValueError, 'one verified regional completion window'):
+                        validate_reply(reply, False, launch_number=1, require_parity_ui=True)
+
+    def test_cold_payload_receipt_must_prove_the_ordered_verification_boundary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = aggregate(Path(directory))['results'][0]['reply']
+        for merge, boundary, go_entry, valid in (
+                (True, 'payload_verify', 292.5, True),
+                (False, 'payload_verify', 292.5, False),
+                (True, 'payload_publish', 292.5, False),
+                (True, None, 292.5, False),
+                (True, 'payload_verify', 317, False)):
+            with self.subTest(merge=merge, boundary=boundary, go_entry=go_entry):
+                reply = copy.deepcopy(base)
+                timing = reply['probe_timing']
+                events = timing['events']
+                index = next(i for i, row in enumerate(events) if row['stage'] == 'native_backend')
+                delta = go_entry - events[index]['elapsed_seconds']
+                for row in events[index:]:
+                    row['elapsed_seconds'] += delta
+                timing['elapsed_seconds'] += delta
+                if boundary:
+                    events.insert(index, dict(stage='native_payload_verify', detail=boundary, elapsed_seconds=236.071))
+                if merge:
+                    events.insert(index, dict(stage='native_start', detail='payload_merge', elapsed_seconds=90.911))
+                if valid:
+                    validate_reply(reply, False, launch_number=1, require_parity_ui=True)
+                else:
+                    with self.assertRaises(ValueError):
                         validate_reply(reply, False, launch_number=1, require_parity_ui=True)
 
     def test_all_four_fresh_replies_require_actual_wk_and_authenticated_resources(self):

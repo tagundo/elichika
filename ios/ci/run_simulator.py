@@ -401,11 +401,22 @@ def validate_reply(value, core_only, *, launch_number=None, require_parity_ui=Fa
         previous_elapsed = at
     expected_stages = (['native_start', 'native_health', 'tls', 'python_complete', 'complete']
                        if core_only else list(budgets))
+    payload_merged = any(event['stage'] == 'native_start' and event['detail'] == 'payload_merge'
+                         for event in events)
+    if require_parity_ui and not payload_merged:
+        expected_stages.remove('native_payload_verify')
     require(stages == expected_stages, 'Native probe did not complete its exact ordered stage history')
     if require_parity_ui:
         for stage, detail in PARITY_NATIVE_BOUNDARIES.items():
+            if stage not in stages:
+                continue
             first = next(event for event in events if event['stage'] == stage)
             require(first['detail'] == detail, 'Native probe budget must begin at the actual ' + detail + ' boundary')
+        if 'native_payload_verify' in stages:
+            verification = next(event['elapsed_seconds'] for event in events if event['stage'] == 'native_payload_verify')
+            go_entry = next(event['elapsed_seconds'] for event in events if event['stage'] == 'native_backend')
+            require(verification < 240 and go_entry - verification < 80,
+                    'Prepared payload verification did not follow its merge within the fixed budget')
         go_events = [event for event in events if event['stage'] == 'native_backend']
         go_finish = next(event for event in events if event['stage'] == 'native_dependencies')
         entered = go_events[0]['elapsed_seconds']

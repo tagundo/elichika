@@ -19,8 +19,6 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from elichika_ios.controller import start_go
-
 # This native adapter already validates absolute app-owned paths and uses
 # descriptor-relative IO. The legacy application's relative-path os facade
 # must not reinterpret a filename supplied with dir_fd. This is local binding,
@@ -327,6 +325,7 @@ class Management:
             with self.controller._lock, self.manager._lock:
                 if self.manager._active or self.controller._job or any(not job.is_done for job in self.manager._jobs.values()):
                     raise ManagementError("BUSY", "Wait for the current tool or management job before starting the server.", 409)
+                from elichika_ios.controller import start_go
                 self._checked(start_go(self.native, self.controller.options))
             self._log("[management] Local server start requested.")
             return {"server": self._server()}

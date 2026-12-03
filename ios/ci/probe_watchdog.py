@@ -29,11 +29,13 @@ TOOL_STARTUP_DETAILS = ('tool_dependencies', 'tool_codecs', 'tool_registries', '
 DETAILS = {
     'native_start': {'payload_prepare', 'payload_copy', 'payload_validate', 'payload_merge',
                      'payload_verify', 'payload_publish', 'go_start', 'go_verified_clientdb', *TOOL_STARTUP_DETAILS},
+    'native_payload_verify': {'payload_verify', 'payload_publish'},
     'native_backend': {'go_start', 'go_verified_clientdb'},
     'native_dependencies': set(TOOL_STARTUP_DETAILS),
     'tools': {'dependencies', 'registries', 'texture_codecs', 'model_glb'},
 }
-PARITY_NATIVE_BOUNDARIES = {'native_backend': 'go_start', 'native_dependencies': 'tool_dependencies'}
+PARITY_NATIVE_BOUNDARIES = {'native_payload_verify': 'payload_verify', 'native_backend': 'go_start',
+                            'native_dependencies': 'tool_dependencies'}
 FIELDS = {'schema', 'probe_kind', 'launch_number', 'sequence', 'stage', 'detail',
           'elapsed_seconds', 'stage_elapsed_seconds', 'stage_budget_seconds', 'status',
           'start_uptime_seconds', 'stage_enter_uptime_seconds', 'sample_uptime_seconds'}
@@ -47,6 +49,7 @@ def stage_budgets(require_parity_ui=False):
     for name, budget in STAGE_SECONDS.items():
         budgets[name] = budget
         if name == 'native_start':
+            budgets['native_payload_verify'] = 80
             # The real bootstrap can spend 30 extra seconds only after the
             # same Go start reports recent, verified regional publications.
             budgets['native_backend'] = 150
@@ -116,6 +119,9 @@ class ProbeWatchdog:
             # policy and final receipt still require the exact worker entry.
             require(value.get('detail') in DETAILS[stage],
                     'Simulator progress did not enter the native stage at its worker boundary: ' + stage)
+            if stage == 'native_payload_verify':
+                require(self.last is not None and self.last['stage'] == 'native_start',
+                        'Simulator verification cannot skip payload preparation')
         if self.last is not None:
             require(elapsed >= self.last['elapsed_seconds']
                     and start == self.last['start_uptime_seconds']

@@ -6,19 +6,20 @@ namespace elichika {
 struct ProbeStage { const char *name; double seconds; };
 inline constexpr ProbeStage probeStages[]={{"native_start",240},{"native_health",20},{"tls",30},{"tools",60},
     {"go_stop",30},{"config_read",90},{"go_restart",90},{"python_complete",10},{"web_admin",45},{"web_tools",45},{"complete",5}};
-inline constexpr ProbeStage parityProbeStages[]={{"native_start",240},{"native_backend",150},{"native_dependencies",120},
+inline constexpr ProbeStage parityProbeStages[]={{"native_start",240},{"native_payload_verify",80},
+    {"native_backend",150},{"native_dependencies",120},
     {"native_health",20},{"tls",30},{"tools",60},
     {"go_stop",30},{"config_read",90},{"go_restart",90},{"python_complete",10},{"web_admin",45},{"web_tools",45},
     {"management_ui",120},{"complete",5}};
 inline int probeStageIndex(const char *name,bool parity=false) {
     if (!name) return -1;
     if (!std::strcmp(name,"payload_prepare") || !std::strcmp(name,"payload_copy") ||
-        !std::strcmp(name,"payload_validate") || !std::strcmp(name,"payload_merge") ||
-        !std::strcmp(name,"payload_verify") || !std::strcmp(name,"payload_publish")) return 0;
-    if (!std::strcmp(name,"go_start") || !std::strcmp(name,"go_verified_clientdb")) return parity ? 1 : 0;
+        !std::strcmp(name,"payload_validate") || !std::strcmp(name,"payload_merge")) return 0;
+    if (!std::strcmp(name,"payload_verify") || !std::strcmp(name,"payload_publish")) return parity ? 1 : 0;
+    if (!std::strcmp(name,"go_start") || !std::strcmp(name,"go_verified_clientdb")) return parity ? 2 : 0;
     if (!std::strcmp(name,"tool_dependencies") || !std::strcmp(name,"tool_codecs") ||
         !std::strcmp(name,"tool_registries") || !std::strcmp(name,"tool_panels") ||
-        !std::strcmp(name,"tool_panels_started")) return parity ? 2 : 0;
+        !std::strcmp(name,"tool_panels_started")) return parity ? 3 : 0;
     if (!std::strcmp(name,"dependencies") || !std::strcmp(name,"registries") ||
         !std::strcmp(name,"texture_codecs") || !std::strcmp(name,"model_glb")) name="tools";
     const auto *stages=parity ? parityProbeStages : probeStages;
@@ -39,15 +40,19 @@ public:
     bool advance(const char *name,double now) {
         const int next=probeStageIndex(name,parity_);
         if (sealed_ || next<index_ || next<0 || now<event_ || expired(now)) return false;
-        // Only actual worker callbacks show the end of payload preparation
-        // and Go readiness. The stage labels alone cannot unlock those budgets.
-        if (parity_ && ((index_==0 && next==1 && std::strcmp(name,"go_start")) ||
-                        (index_==1 && next==2 && std::strcmp(name,"tool_dependencies")))) return false;
+        // Only actual ordered worker callbacks can unlock a startup budget.
+        if (parity_ && next!=index_) {
+            if ((next==1 && (!payloadMerged_ || std::strcmp(name,"payload_verify"))) ||
+                (next==2 && std::strcmp(name,"go_start")) ||
+                (next==3 && std::strcmp(name,"tool_dependencies"))) return false;
+        }
+        const bool preparedPayload = parity_ && !payloadMerged_ && index_==0 && next==2;
         if (next!=index_) {
             const bool allowed=coreOnly_ ? ((index_==0 && next==1) || (index_==1 && next==2) ||
-                (index_==2 && next==7) || (index_==7 && next==10)) : next==index_+1;
+                (index_==2 && next==7) || (index_==7 && next==10)) : next==index_+1 || preparedPayload;
             if (!allowed) return false;
         }
+        if (parity_ && !std::strcmp(name,"payload_merge")) payloadMerged_=true;
         if (next!=index_) { index_=next; entered_=now; ++sequence_; }
         event_=now;
         return true;
@@ -70,7 +75,7 @@ private:
     double start_,entered_,event_;
     int index_=0;
     std::uint64_t sequence_=1;
-    bool sealed_=false;
+    bool sealed_=false,payloadMerged_=false;
     bool coreOnly_=false;
     bool parity_=false;
 };
