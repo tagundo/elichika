@@ -1,0 +1,3317 @@
+{
+  "schema": 1,
+  "region": "JP",
+  "image_sha256": "32177423acdecfa39fce1c7ed9d4f18d6ad57ed980b39d5967229a5c56221e6a",
+  "metadata_sha256": "63d7e0630bcb579bcdc8022e2d549409634521c1ec9a15b62f1887bc15574b82",
+  "registration_va": "0x104d811c8",
+  "code_registration_va": "0x104b2bb20",
+  "method_pointer_table_va": "0x104e3af80",
+  "registrations": {
+    "types": {
+      "count": 166890,
+      "pointer": "0x1050de788"
+    },
+    "field_offsets": {
+      "count": 18770,
+      "pointer": "0x105316bd0"
+    },
+    "type_sizes": {
+      "count": 18770,
+      "pointer": "0x10533b660"
+    }
+  },
+  "native": {
+    "initialize_metadata": {
+      "va": "0x101035ed4",
+      "first32hex": "f44fbea9fd7b01a9fd430091ff8300d1083d02f0089941f9093d02f0299d41f9",
+      "original_call_contract": "Original generated managed method initialization calls"
+    },
+    "object_new": {
+      "va": "0x101012bf0",
+      "first32hex": "bf000014f657bda9f44f01a9fd7b02a9fd830091f30300aa760240f9c88a4439",
+      "original_call_contract": "Original generated managed CLR object allocation calls"
+    },
+    "particle_wake": {
+      "va": "0x100610284",
+      "first32hex": "eb2bbb6de923016df65702a9f44f03a9fd7b04a9fd030191f30300aa682640f9",
+      "original_call_contract": "Original JP particle system culling wake, BL at 0x100622b14"
+    },
+    "clock_now": {
+      "va": "0x100a90040",
+      "first32hex": "fd7bbfa9fd030091aeffff9728690290015146fd2820601e81000054005106fd",
+      "original_call_contract": "Original JP TimeManager.Update, BL at 0x1008129a8"
+    },
+    "type_from_handle": {
+      "va": "0x103b87f1c",
+      "return_type": "System.Type",
+      "parameter_types": [
+        "System.RuntimeTypeHandle"
+      ],
+      "parameter_type_indices": [
+        15111
+      ],
+      "is_static": true,
+      "ownerFullName": "System.Type",
+      "method_name": "GetTypeFromHandle",
+      "metadata_index": 3530,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091e00700f953dd00f068026b39e8000037"
+    },
+    "is_instance": {
+      "va": "0x103ae3198",
+      "return_type": "System.Boolean",
+      "parameter_types": [
+        "System.Object"
+      ],
+      "parameter_type_indices": [
+        1
+      ],
+      "is_static": false,
+      "ownerFullName": "System.RuntimeType",
+      "method_name": "IsInstanceOfType",
+      "metadata_index": 2825,
+      "first32hex": "5c2954175b295417f657bda9f44f01a9fd7b02a9fd830091f40301aaf30300aa"
+    },
+    "gchandle_alloc": {
+      "va": "0x103a82330",
+      "return_type": "System.Runtime.InteropServices.GCHandle",
+      "parameter_types": [
+        "System.Object"
+      ],
+      "parameter_type_indices": [
+        1
+      ],
+      "is_static": true,
+      "ownerFullName": "System.Runtime.InteropServices.GCHandle",
+      "method_name": "Alloc",
+      "metadata_index": 10494,
+      "first32hex": "01008052420080524ce755173f100071480080522230881a0100805247e75517"
+    },
+    "gchandle_get_target": {
+      "va": "0x103a821ec",
+      "return_type": "System.Object",
+      "parameter_types": [
+        "System.Int32"
+      ],
+      "parameter_type_indices": [
+        177
+      ],
+      "is_static": true,
+      "ownerFullName": "System.Runtime.InteropServices.GCHandle",
+      "method_name": "GetTarget",
+      "metadata_index": 10500,
+      "first32hex": "9ee75517f44fbea9fd7b01a9fd430091e80301aaf30300aa010040b9e00308aa"
+    },
+    "gchandle_free": {
+      "va": "0x103a823fc",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "System.Int32"
+      ],
+      "parameter_type_indices": [
+        177
+      ],
+      "is_static": true,
+      "ownerFullName": "System.Runtime.InteropServices.GCHandle",
+      "method_name": "FreeHandle",
+      "metadata_index": 10502,
+      "first32hex": "fde65517010080d262a40714f44fbea9fd7b01a9fd430091f30300aa94e50090"
+    },
+    "white_texture": {
+      "va": "0x10395a74c",
+      "return_type": "UnityEngine.Texture2D",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": true,
+      "ownerFullName": "UnityEngine.Texture2D",
+      "method_name": "get_whiteTexture",
+      "metadata_index": 22636,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091b3ee00d060b640f9c00100b580490090"
+    },
+    "object_instance_id": {
+      "va": "0x10393ebc4",
+      "return_type": "System.Int32",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Object",
+      "method_name": "GetInstanceID",
+      "metadata_index": 22850,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa94ef00b088025039e8000037"
+    },
+    "object_alive": {
+      "va": "0x10393ef18",
+      "return_type": "System.Boolean",
+      "parameter_types": [
+        "UnityEngine.Object"
+      ],
+      "parameter_type_indices": [
+        6361
+      ],
+      "is_static": true,
+      "ownerFullName": "UnityEngine.Object",
+      "method_name": "op_Implicit",
+      "metadata_index": 22853,
+      "first32hex": "f44fbea9fd7b01a9fd430091f30300aa94ef00b0880a5039e8000037287300d0"
+    },
+    "reference_list_add": {
+      "va": "0x1023033bc",
+      "first32hex": "f85fbca9f65701a9f44f02a9fd7b03a9fdc30091f50302aaf40301aaf30300aa",
+      "command_buffer_call_va": "0x10147b650",
+      "command_buffer_call_word": "0x943a1f5b",
+      "size_load_va": "0x1023033dc",
+      "size_load_word": "0xb9401816",
+      "items_load_va": "0x1023033e0",
+      "items_load_word": "0xf9400817"
+    }
+  },
+  "methods": {
+    "hook[LIVE]": {
+      "va": "0x10151e618",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.LiveDirectorBase",
+      "method_name": "Update",
+      "metadata_index": 90656,
+      "first32hex": "e923bd6df44f01a9fd7b02a9fd83009108804039c8040034f30300aa143440f9"
+    },
+    "hook[MUSIC]": {
+      "va": "0x101499c60",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveMusicMachine",
+      "method_name": "Update",
+      "metadata_index": 94359,
+      "first32hex": "9bffff17fd7bbfa9fd0300916cfdff97fd7bc1a801000014f44fbea9fd7b01a9"
+    },
+    "hook[MEMBER]": {
+      "va": "0x101485550",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreMemberManager",
+      "method_name": "Update",
+      "metadata_index": 94038,
+      "first32hex": "f44fbea9fd7b01a9fd430091f30300aa0100805209000094a0000034e00313aa"
+    },
+    "hook[LATE]": {
+      "va": "0x1014857e8",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreMemberManager",
+      "method_name": "LateUpdate",
+      "metadata_index": 94039,
+      "first32hex": "f44fbea9fd7b01a9fd430091f30300aa0100805263ffff976002003468424239"
+    },
+    "alive": {
+      "va": "0x10393ef18",
+      "return_type": "System.Boolean",
+      "parameter_types": [
+        "UnityEngine.Object"
+      ],
+      "parameter_type_indices": [
+        6361
+      ],
+      "is_static": true,
+      "ownerFullName": "UnityEngine.Object",
+      "method_name": "op_Implicit",
+      "metadata_index": 22853,
+      "first32hex": "f44fbea9fd7b01a9fd430091f30300aa94ef00b0880a5039e8000037287300d0"
+    },
+    "hook[POST]": {
+      "va": "0x103923d88",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "UnityEngine.Camera"
+      ],
+      "parameter_type_indices": [
+        6334
+      ],
+      "is_static": true,
+      "ownerFullName": "UnityEngine.Camera",
+      "method_name": "FireOnPostRender",
+      "metadata_index": 21066,
+      "first32hex": "f44fbea9fd7b01a9fd430091f30300aa54f000f0884a5d39e8000037e87200b0"
+    },
+    "overlay_camera": {
+      "va": "0x10147c358",
+      "return_type": "UnityEngine.Camera",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreOverlayCamera",
+      "method_name": "get_Camera",
+      "metadata_index": 93934,
+      "first32hex": "002440f9c0035fd6f85fbca9f65701a9f44f02a9fd7b03a9fdc30091f30301aa"
+    },
+    "behaviour_enabled": {
+      "va": "0x10391c0d0",
+      "return_type": "System.Boolean",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Behaviour",
+      "method_name": "get_enabled",
+      "metadata_index": 20830,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa94f000d081ce41f9e10100b5"
+    },
+    "behaviour_set_enabled": {
+      "va": "0x10391c13c",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "System.Boolean"
+      ],
+      "parameter_type_indices": [
+        478
+      ],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Behaviour",
+      "method_name": "set_enabled",
+      "metadata_index": 20831,
+      "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa95f000d0"
+    },
+    "overlay_paused": {
+      "va": "0x101489f5c",
+      "return_type": "System.Boolean",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreOverlayCamera",
+      "method_name": "IsPause",
+      "metadata_index": 93940,
+      "first32hex": "f44fbea9fd7b01a9fd430091f30300aab41402d0880a5639e8000037a8980190"
+    },
+    "camera_target": {
+      "va": "0x103920460",
+      "return_type": "UnityEngine.RenderTexture",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Camera",
+      "method_name": "get_targetTexture",
+      "metadata_index": 20968,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa74f000d081f642f9e10100b5"
+    },
+    "camera_set_target": {
+      "va": "0x1039204cc",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "UnityEngine.RenderTexture"
+      ],
+      "parameter_type_indices": [
+        11786
+      ],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Camera",
+      "method_name": "set_targetTexture",
+      "metadata_index": 20969,
+      "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa75f000d0"
+    },
+    "camera_width": {
+      "va": "0x1039202b0",
+      "return_type": "System.Int32",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Camera",
+      "method_name": "get_pixelWidth",
+      "metadata_index": 20964,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa74f000d081e642f9e10100b5"
+    },
+    "camera_height": {
+      "va": "0x10392031c",
+      "return_type": "System.Int32",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Camera",
+      "method_name": "get_pixelHeight",
+      "metadata_index": 20965,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa74f000d081ea42f9e10100b5"
+    },
+    "texture_width": {
+      "va": "0x103959c30",
+      "return_type": "System.Int32",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Texture",
+      "method_name": "get_width",
+      "metadata_index": 22612,
+      "first32hex": "caffff17f44fbea9fd7b01a9fd430091b3ee00f068224439e8000037a87200f0"
+    },
+    "texture_height": {
+      "va": "0x103959c9c",
+      "return_type": "System.Int32",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Texture",
+      "method_name": "get_height",
+      "metadata_index": 22614,
+      "first32hex": "caffff17f44fbea9fd7b01a9fd430091b3ee00f068264439e8000037a87200f0"
+    },
+    "camera_update": {
+      "va": "0x10147d00c",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "method_name": "Update",
+      "metadata_index": 93889,
+      "first32hex": "fa67bba9f85f01a9f65702a9f44f03a9fd7b04a9fd030191f30300aa141502d0"
+    },
+    "camera_resume": {
+      "va": "0x10147ce38",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "method_name": "Resume",
+      "metadata_index": 93885,
+      "first32hex": "f44fbea9fd7b01a9fd430091f30300aa1f7400b9142c40f9740000b5000080d2"
+    },
+    "core_camera": {
+      "va": "0x10147b0c4",
+      "return_type": "UnityEngine.Camera",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCamera",
+      "method_name": "get_Camera",
+      "metadata_index": 93852,
+      "first32hex": "f44fbea9fd7b01a9fd430091130c40f9730000b5000080d25c8dee97e00313aa"
+    },
+    "cutin_camera": {
+      "va": "0x10184efa8",
+      "return_type": "UnityEngine.Camera",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Components.SkillCutin.SkillCutinCamera",
+      "method_name": "get_Camera",
+      "metadata_index": 95034,
+      "first32hex": "000c40f9c0035fd6f44fbea9fd7b01a9fd430091f30300aa140c40f9740000b5"
+    },
+    "quality_get": {
+      "va": "0x101fda4f0",
+      "return_type": "System.Int32",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+      "method_name": "get_RenderingResolution",
+      "metadata_index": 56554,
+      "first32hex": "001840b9c0035fd6011800b9c0035fd600704039c0035fd601700039c0035fd6"
+    },
+    "quality_set": {
+      "va": "0x101fda4f8",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "System.Int32"
+      ],
+      "parameter_type_indices": [
+        177
+      ],
+      "is_static": false,
+      "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+      "method_name": "set_RenderingResolution",
+      "metadata_index": 56555,
+      "first32hex": "011800b9c0035fd600704039c0035fd601700039c0035fd600744039c0035fd6"
+    },
+    "quality_post_effect": {
+      "va": "0x101fda5c0",
+      "return_type": "System.Boolean",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+      "method_name": "get_PostEffect",
+      "metadata_index": 56580,
+      "first32hex": "00a04039c0035fd601a00039c0035fd600a44039c0035fd601a40039c0035fd6"
+    },
+    "command_clear": {
+      "va": "0x10394d394",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Rendering.CommandBuffer",
+      "method_name": "Clear",
+      "metadata_index": 22473,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa14ef00d0814a45f9e10100b5"
+    },
+    "command_blit": {
+      "va": "0x10394dae4",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "UnityEngine.Texture",
+        "UnityEngine.Rendering.RenderTargetIdentifier"
+      ],
+      "parameter_type_indices": [
+        6732,
+        6578
+      ],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Rendering.CommandBuffer",
+      "method_name": "Blit",
+      "metadata_index": 22491,
+      "first32hex": "ff4301d1f65702a9f44f03a9fd7b04a9fd030191f30302aaf40301aaf50300aa"
+    },
+    "command_target": {
+      "va": "0x10394d8e8",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "UnityEngine.Rendering.RenderTargetIdentifier"
+      ],
+      "parameter_type_indices": [
+        6578
+      ],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Rendering.CommandBuffer",
+      "method_name": "SetRenderTarget",
+      "metadata_index": 22486,
+      "first32hex": "ff0301d1fd7b03a9fdc30091200440ade00700ad281040f9e81300f9e1030091"
+    },
+    "builtin_identifier": {
+      "va": "0x10394ddd0",
+      "return_type": "UnityEngine.Rendering.RenderTargetIdentifier",
+      "parameter_types": [
+        "UnityEngine.Rendering.BuiltinRenderTextureType"
+      ],
+      "parameter_type_indices": [
+        120027
+      ],
+      "is_static": true,
+      "ownerFullName": "UnityEngine.Rendering.RenderTargetIdentifier",
+      "method_name": "op_Implicit",
+      "metadata_index": 21820,
+      "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f40300aaf30308aa15ef00d0a8226b39"
+    },
+    "target_identifier": {
+      "va": "0x10394dea0",
+      "return_type": "UnityEngine.Rendering.RenderTargetIdentifier",
+      "parameter_types": [
+        "UnityEngine.Texture"
+      ],
+      "parameter_type_indices": [
+        6732
+      ],
+      "is_static": true,
+      "ownerFullName": "UnityEngine.Rendering.RenderTargetIdentifier",
+      "method_name": "op_Implicit",
+      "metadata_index": 21822,
+      "first32hex": "ff4301d1f44f03a9fd7b04a9fd030191e10300aaf30308aaff1300f900e4004f"
+    },
+    "camera_commands": {
+      "va": "0x103923754",
+      "return_type": "UnityEngine.Rendering.CommandBuffer[]",
+      "parameter_types": [
+        "UnityEngine.Rendering.CameraEvent"
+      ],
+      "parameter_type_indices": [
+        13164
+      ],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Camera",
+      "method_name": "GetCommandBuffers",
+      "metadata_index": 21063,
+      "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa55f000f0"
+    },
+    "camera_clear_get": {
+      "va": "0x10391f618",
+      "return_type": "UnityEngine.CameraClearFlags",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Camera",
+      "method_name": "get_clearFlags",
+      "metadata_index": 20940,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa74f000f081aa42f9e10100b5"
+    },
+    "camera_clear_set": {
+      "va": "0x10391f684",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "UnityEngine.CameraClearFlags"
+      ],
+      "parameter_type_indices": [
+        119709
+      ],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Camera",
+      "method_name": "set_clearFlags",
+      "metadata_index": 20941,
+      "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa75f000f0"
+    },
+    "camera_render": {
+      "va": "0x103922e80",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Camera",
+      "method_name": "Render",
+      "metadata_index": 21049,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa74f00090817643f9e10100b5"
+    },
+    "resume_broadcast": {
+      "va": "0x10369bef4",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "KLab.MessageBuses.DeferredMessageBus",
+      "method_name": "Broadcast",
+      "metadata_index": 28578,
+      "first32hex": "f44fbea9fd7b01a9fd430091130840f9730000b5000080d2d009669728008052"
+    },
+    "resume_dispatch": {
+      "va": "0x10369bf24",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "KLab.MessageBuses.DeferredMessageBus",
+      "method_name": "Dispatch",
+      "metadata_index": 28579,
+      "first32hex": "f44fbea9fd7b01a9fd430091130840f9730000b5000080d2c4096697e00313aa"
+    },
+    "pause_se_voices": {
+      "va": "0x101499c78",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveMusicMachine",
+      "method_name": "PauseSEAndVoices",
+      "metadata_index": 94364,
+      "first32hex": "f44fbea9fd7b01a9fd430091331402d0681a5839e8000037289801b01f2003d5"
+    },
+    "dm_pause_get": {
+      "va": "0x101ea6528",
+      "return_type": "System.Boolean",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": true,
+      "ownerFullName": "LLAS.DM.LiveGamePauseDM",
+      "method_name": "get_IsPause",
+      "metadata_index": 48203,
+      "first32hex": "f44fbea9fd7b01a9fd430091000080d210fef097f30300aa400000b542e0c597"
+    },
+    "dm_pause_set": {
+      "va": "0x101ea65bc",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "System.Boolean"
+      ],
+      "parameter_type_indices": [
+        478
+      ],
+      "is_static": true,
+      "ownerFullName": "LLAS.DM.LiveGamePauseDM",
+      "method_name": "SetPause",
+      "metadata_index": 48205,
+      "first32hex": "f44fbea9fd7b01a9fd430091f30300aa000080d2eafdf097600300b4000080d2"
+    },
+    "dm_wait_get": {
+      "va": "0x101ea6574",
+      "return_type": "System.Boolean",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": true,
+      "ownerFullName": "LLAS.DM.LiveGamePauseDM",
+      "method_name": "get_IsWaitingTutorialAction",
+      "metadata_index": 48204,
+      "first32hex": "f44fbea9fd7b01a9fd430091000080d2fdfdf097f30300aa400000b52fe0c597"
+    },
+    "dm_wait_set": {
+      "va": "0x101ea664c",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "System.Boolean"
+      ],
+      "parameter_type_indices": [
+        478
+      ],
+      "is_static": true,
+      "ownerFullName": "LLAS.DM.LiveGamePauseDM",
+      "method_name": "SetWaitingTutorialAction",
+      "metadata_index": 48206,
+      "first32hex": "f44fbea9fd7b01a9fd430091f30300aa000080d2c6fdf097f40300aa400000b5"
+    },
+    "state_instance": {
+      "va": "0x101ae5d78",
+      "return_type": "DotUnder.StateObject",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": true,
+      "ownerFullName": "DotUnder.State",
+      "method_name": "get_Inst",
+      "metadata_index": 111672,
+      "first32hex": "f44fbea9fd7b01a9fd430091f3e101d068aa5839e8000037486601901f2003d5"
+    },
+    "live_state": {
+      "va": "0x101ae6c94",
+      "return_type": "DotUnder.LiveState.LiveState",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "DotUnder.StateObject",
+      "method_name": "get_LiveState",
+      "metadata_index": 114388,
+      "first32hex": "005c40f9c0035fd6015c00f9c0035fd6006040f9c0035fd6016000f9c0035fd6"
+    },
+    "cri_sheet": {
+      "va": "0x1012c05cc",
+      "return_type": "CriAtomCueSheet",
+      "parameter_types": [
+        "System.String"
+      ],
+      "parameter_type_indices": [
+        87
+      ],
+      "is_static": true,
+      "ownerFullName": "CriAtom",
+      "method_name": "GetCueSheet",
+      "metadata_index": 31452,
+      "first32hex": "f44fbea9fd7b01a9fd430091f30300aaf42202b088527b39e800003728a60190"
+    },
+    "component_gameobject": {
+      "va": "0x103924f80",
+      "return_type": "UnityEngine.GameObject",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Component",
+      "method_name": "get_gameObject",
+      "metadata_index": 21164,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa54f000d0817e44f9e10100b5"
+    },
+    "gameobject_scene": {
+      "va": "0x10392d930",
+      "return_type": "UnityEngine.SceneManagement.Scene",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.GameObject",
+      "method_name": "get_scene",
+      "metadata_index": 21342,
+      "first32hex": "ff8300d1fd7b01a9fd430091ff0b00b9e123009105000094e00b40b9fd7b41a9"
+    },
+    "active_scene": {
+      "va": "0x10394f8b4",
+      "return_type": "UnityEngine.SceneManagement.Scene",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": true,
+      "ownerFullName": "UnityEngine.SceneManagement.SceneManager",
+      "method_name": "GetActiveScene",
+      "metadata_index": 23543,
+      "first32hex": "ff8300d1fd7b01a9fd430091ff0b00b9e023009105000094e00b40b9fd7b41a9"
+    },
+    "stage_manager": {
+      "va": "0x10151de14",
+      "return_type": "LLAS.Scene.Live.Components.LiveCoreStageManager",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.LiveDirectorBase",
+      "method_name": "get_StageManager",
+      "metadata_index": 90643,
+      "first32hex": "002c40f9c0035fd6000c40f9c0035fd6f44fbea9fd7b01a9fd430091131002d0"
+    },
+    "stage_roots": {
+      "va": "0x101490130",
+      "return_type": "LLAS.Scene.Live.Components.LiveCoreStage[]",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreStageManager",
+      "method_name": "get_Stages",
+      "metadata_index": 94589,
+      "first32hex": "000c40f9c0035fd6010c00f9c0035fd6f44fbea9fd7b01a9fd430091130c40f9"
+    },
+    "find_all_particles": {
+      "va": "0x10394ecfc",
+      "return_type": "UnityEngine.Object[]",
+      "parameter_types": [
+        "System.Type"
+      ],
+      "parameter_type_indices": [
+        6
+      ],
+      "is_static": true,
+      "ownerFullName": "UnityEngine.Resources",
+      "method_name": "FindObjectsOfTypeAll",
+      "metadata_index": 22501,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa14ef00b0816e45f9e10100b5"
+    },
+    "particle_time": {
+      "va": "0x10398d90c",
+      "return_type": "System.Single",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.ParticleSystem",
+      "method_name": "get_time",
+      "metadata_index": 25488,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa14ed00f081e646f9e10100b5"
+    },
+    "find_objects": {
+      "va": "0x10393f698",
+      "return_type": "UnityEngine.Object[]",
+      "parameter_types": [
+        "System.Type"
+      ],
+      "parameter_type_indices": [
+        6
+      ],
+      "is_static": true,
+      "ownerFullName": "UnityEngine.Object",
+      "method_name": "FindObjectsOfType",
+      "metadata_index": 22868,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa94ef0090811a42f9e10100b5"
+    },
+    "timeline": {
+      "va": "0x10151c574",
+      "return_type": "UnityEngine.Playables.PlayableDirector",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.LiveDirectorBase",
+      "method_name": "get_TimelineDirector",
+      "metadata_index": 90640,
+      "first32hex": "002040f9c0035fd6fa67bba9f85f01a9f65702a9f44f03a9fd7b04a9fd030191"
+    },
+    "camera_manager": {
+      "va": "0x1015180e4",
+      "return_type": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.LiveDirectorBase",
+      "method_name": "get_CameraManager",
+      "metadata_index": 90641,
+      "first32hex": "002440f9c0035fd6f44fbea9fd7b01a9fd430091131440f9730000b5000080d2"
+    },
+    "member_manager": {
+      "va": "0x10151c73c",
+      "return_type": "LLAS.Scene.Live.Components.LiveCoreMemberManager",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.LiveDirectorBase",
+      "method_name": "get_MemberManager",
+      "metadata_index": 90642,
+      "first32hex": "002840f9c0035fd6f85fbca9f65701a9f44f02a9fd7b03a9fdc30091f30303aa"
+    },
+    "music_machine": {
+      "va": "0x10151e4c4",
+      "return_type": "LLAS.Scene.Live.Components.LiveMusicMachine",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.LiveDirectorBase",
+      "method_name": "get_MusicMachine",
+      "metadata_index": 90645,
+      "first32hex": "003440f9c0035fd6013400f9c0035fd6003840f9c0035fd6013800f9c0035fd6"
+    },
+    "final_overlay": {
+      "va": "0x10147b900",
+      "return_type": "LLAS.Scene.Live.Components.LiveCoreOverlayCamera",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "method_name": "get_OverlayCamera",
+      "metadata_index": 93867,
+      "first32hex": "002440f9c0035fd6003440f9c0035fd6013400f9c0035fd6f44fbea9fd7b01a9"
+    },
+    "reset_components": {
+      "va": "0x10151e748",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "System.Boolean"
+      ],
+      "parameter_type_indices": [
+        478
+      ],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.LiveDirectorBase",
+      "method_name": "ResetComponents",
+      "metadata_index": 90658,
+      "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30301aaf40300aa152440f9750000b5"
+    },
+    "resize_cameras": {
+      "va": "0x10147be14",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "method_name": "Update3DCameraRenderTextures",
+      "metadata_index": 93876,
+      "first32hex": "ff0302d1eb2b016de923026dfa6703a9f85f04a9f65705a9f44f06a9fd7b07a9"
+    },
+    "time_get": {
+      "va": "0x103968b90",
+      "return_type": "System.Double",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Playables.PlayableDirector",
+      "method_name": "get_time",
+      "metadata_index": 24703,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa54ee009081f243f9e10100b5"
+    },
+    "time_set": {
+      "va": "0x103968b14",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "System.Double"
+      ],
+      "parameter_type_indices": [
+        793
+      ],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Playables.PlayableDirector",
+      "method_name": "set_time",
+      "metadata_index": 24702,
+      "first32hex": "ff0301d1e923016df44f02a9fd7b03a9fdc300910840601ef30300aa54ee0090"
+    },
+    "mode_set": {
+      "va": "0x103968a98",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "UnityEngine.Playables.DirectorUpdateMode"
+      ],
+      "parameter_type_indices": [
+        120837
+      ],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Playables.PlayableDirector",
+      "method_name": "set_timeUpdateMode",
+      "metadata_index": 24701,
+      "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aa55ee0090"
+    },
+    "state_get": {
+      "va": "0x10396867c",
+      "return_type": "UnityEngine.Playables.PlayState",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Playables.PlayableDirector",
+      "method_name": "get_state",
+      "metadata_index": 24693,
+      "first32hex": "01000014ffc300d1f44f01a9fd7b02a9fd830091f30300aa54ee0090811244f9"
+    },
+    "play": {
+      "va": "0x103968cd4",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Playables.PlayableDirector",
+      "method_name": "Play",
+      "metadata_index": 24706,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa54ee009081fe43f9e10100b5"
+    },
+    "stop": {
+      "va": "0x103968d40",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Playables.PlayableDirector",
+      "method_name": "Stop",
+      "metadata_index": 24707,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa54ee0090810244f9e10100b5"
+    },
+    "pause": {
+      "va": "0x103968dac",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Playables.PlayableDirector",
+      "method_name": "Pause",
+      "metadata_index": 24708,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa54ee0090810644f9e10100b5"
+    },
+    "evaluate": {
+      "va": "0x103968c68",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Playables.PlayableDirector",
+      "method_name": "Evaluate",
+      "metadata_index": 24705,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa54ee009081fa43f9e10100b5"
+    },
+    "rt_constructor": {
+      "va": "0x10394b5b4",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "System.Int32",
+        "System.Int32",
+        "System.Int32",
+        "UnityEngine.RenderTextureFormat",
+        "UnityEngine.RenderTextureReadWrite"
+      ],
+      "parameter_type_indices": [
+        177,
+        177,
+        177,
+        119966,
+        119975
+      ],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.RenderTexture",
+      "method_name": ".ctor",
+      "metadata_index": 22765,
+      "first32hex": "f85fbca9f65701a9f44f02a9fd7b03a9fdc30091f30305aaf50304aaf60303aa"
+    },
+    "rt_create": {
+      "va": "0x10394be20",
+      "return_type": "System.Boolean",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.RenderTexture",
+      "method_name": "Create",
+      "metadata_index": 22786,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa34ef0090819a44f9e10100b5"
+    },
+    "rt_created": {
+      "va": "0x10394bef8",
+      "return_type": "System.Boolean",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.RenderTexture",
+      "method_name": "IsCreated",
+      "metadata_index": 22788,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa34ef009081a244f9e10100b5"
+    },
+    "rt_release": {
+      "va": "0x10394be8c",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.RenderTexture",
+      "method_name": "Release",
+      "metadata_index": 22787,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aa34ef0090819e44f9e10100b5"
+    },
+    "rt_active_get": {
+      "va": "0x10394bc80",
+      "return_type": "UnityEngine.RenderTexture",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": true,
+      "ownerFullName": "UnityEngine.RenderTexture",
+      "method_name": "get_active",
+      "metadata_index": 22780,
+      "first32hex": "cdffff17e4ffff17ff8300d1fd7b01a9fd430091ff7f00a9e103009105000094"
+    },
+    "rt_active_set": {
+      "va": "0x10394bc84",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "UnityEngine.RenderTexture"
+      ],
+      "parameter_type_indices": [
+        11786
+      ],
+      "is_static": true,
+      "ownerFullName": "UnityEngine.RenderTexture",
+      "method_name": "set_active",
+      "metadata_index": 22781,
+      "first32hex": "e4ffff17ff8300d1fd7b01a9fd430091ff7f00a9e103009105000094e00740a9"
+    },
+    "texture_constructor": {
+      "va": "0x10395a58c",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "System.Int32",
+        "System.Int32",
+        "UnityEngine.TextureFormat",
+        "System.Boolean"
+      ],
+      "parameter_type_indices": [
+        177,
+        177,
+        119960,
+        478
+      ],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Texture2D",
+      "method_name": ".ctor",
+      "metadata_index": 22632,
+      "first32hex": "f85fbca9f65701a9f44f02a9fd7b03a9fdc30091f30304aaf40303aaf50302aa"
+    },
+    "read_pixels": {
+      "va": "0x10395c28c",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "UnityEngine.Rect",
+        "System.Int32",
+        "System.Int32",
+        "System.Boolean"
+      ],
+      "parameter_type_indices": [
+        6703,
+        177,
+        177,
+        478
+      ],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Texture2D",
+      "method_name": "ReadPixels",
+      "metadata_index": 22692,
+      "first32hex": "ffc301d1eb2b016de923026df85f03a9f65704a9f44f05a9fd7b06a9fd830191"
+    },
+    "image_pointer": {
+      "va": "0x10395b02c",
+      "return_type": "System.IntPtr",
+      "parameter_types": [
+        "System.Int32"
+      ],
+      "parameter_type_indices": [
+        177
+      ],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Texture2D",
+      "method_name": "GetWritableImageData",
+      "metadata_index": 22652,
+      "first32hex": "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f30301aaf40300aab5ee00b0"
+    },
+    "image_size": {
+      "va": "0x10395b0a8",
+      "return_type": "System.Int64",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Texture2D",
+      "method_name": "GetRawImageDataSize",
+      "metadata_index": 22653,
+      "first32hex": "ffc300d1f44f01a9fd7b02a9fd830091f30300aab4ee00b081ea40f9e10100b5"
+    },
+    "blit": {
+      "va": "0x10392e648",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "UnityEngine.Texture",
+        "UnityEngine.RenderTexture"
+      ],
+      "parameter_type_indices": [
+        6732,
+        11786
+      ],
+      "is_static": true,
+      "ownerFullName": "UnityEngine.Graphics",
+      "method_name": "Blit",
+      "metadata_index": 21386,
+      "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30301aaf40300aa15f00090a8027339"
+    },
+    "destroy": {
+      "va": "0x10393f54c",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "UnityEngine.Object"
+      ],
+      "parameter_type_indices": [
+        6361
+      ],
+      "is_static": true,
+      "ownerFullName": "UnityEngine.Object",
+      "method_name": "Destroy",
+      "metadata_index": 22865,
+      "first32hex": "f44fbea9fd7b01a9fd430091f30300aa94ef009088625039e8000037287300b0"
+    },
+    "job_complete": {
+      "va": "0x10018f408",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "Unity.Jobs.JobHandle",
+      "method_name": "Complete",
+      "metadata_index": 23627,
+      "first32hex": "004000911022de14004000914322de14f657bda9f44f01a9fd7b02a9fd830091",
+      "unboxed_call_va": "0x103917c4c",
+      "unboxed_first32hex": "f44fbea9fd7b01a9fd430091f30300aab4f000f088a24839e8000037087400b0",
+      "boxed_adjustor_this_bytes": 16,
+      "original_member_unboxed_calls": [
+        {
+          "va": "0x1014856fc",
+          "instruction": "0x94924954"
+        },
+        {
+          "va": "0x10148573c",
+          "instruction": "0x94924944"
+        }
+      ]
+    },
+    "apply_transform": {
+      "va": "0x101485ddc",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreMemberManager",
+      "method_name": "ApplyTransform",
+      "metadata_index": 94046,
+      "first32hex": "ff4303d1eb2b056de923066dfc6f07a9fa6708a9f85f09a9f6570aa9f44f0ba9"
+    },
+    "request_safe": {
+      "va": "0x101485bd8",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreMemberManager",
+      "method_name": "RequestAllSafeCorrect",
+      "metadata_index": 94042,
+      "first32hex": "4800805208a000b9c0035fd6ff4302d1eb2b016de923026dfc6f03a9fa6704a9"
+    },
+    "manager_bones": {
+      "va": "0x10183987c",
+      "return_type": "LLAS.Components.Members.SwingBone[]",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Components.Members.SwingBoneManager",
+      "method_name": "GetSwingBones",
+      "metadata_index": 96123,
+      "first32hex": "002840f9c0035fd6002040f9c0035fd6f85fbca9f65701a9f44f02a9fd7b03a9"
+    },
+    "manager_pause_get": {
+      "va": "0x101836cb4",
+      "return_type": "System.Boolean",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.Components.Members.SwingBoneManager",
+      "method_name": "get_Paused",
+      "metadata_index": 96085,
+      "first32hex": "008c4139c0035fd6018c0139c0035fd600e04039c0035fd601e00039c0035fd6"
+    },
+    "manager_pause_set": {
+      "va": "0x101836cbc",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "System.Boolean"
+      ],
+      "parameter_type_indices": [
+        478
+      ],
+      "is_static": false,
+      "ownerFullName": "LLAS.Components.Members.SwingBoneManager",
+      "method_name": "set_Paused",
+      "metadata_index": 96086,
+      "first32hex": "018c0139c0035fd600e04039c0035fd601e00039c0035fd600e44039c0035fd6"
+    },
+    "position": {
+      "va": "0x10395f510",
+      "return_type": "UnityEngine.Vector3",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Transform",
+      "method_name": "get_position",
+      "metadata_index": 23703,
+      "first32hex": "ff8300d1fd7b01a9fd430091ff0b00b9ff0300f9e103009106000094e007402d"
+    },
+    "rotation_get": {
+      "va": "0x10395fad0",
+      "return_type": "UnityEngine.Quaternion",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Transform",
+      "method_name": "get_localRotation",
+      "metadata_index": 23722,
+      "first32hex": "ff8300d1fd7b01a9fd430091ff7f00a9e1030091d8010094e007402de20f412d"
+    },
+    "rotation_set": {
+      "va": "0x10395fba8",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "UnityEngine.Quaternion"
+      ],
+      "parameter_type_indices": [
+        6598
+      ],
+      "is_static": false,
+      "ownerFullName": "UnityEngine.Transform",
+      "method_name": "set_localRotation",
+      "metadata_index": 23723,
+      "first32hex": "ff8300d1fd7b01a9fd430091e007002de20f012de1030091c0010094fd7b41a9"
+    },
+    "sound_pause": {
+      "va": "0x10165d150",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "System.Boolean"
+      ],
+      "parameter_type_indices": [
+        478
+      ],
+      "is_static": false,
+      "ownerFullName": "LLAS.SoundPlayer",
+      "method_name": "Pause",
+      "metadata_index": 41153,
+      "first32hex": "f44fbea9fd7b01a9fd430091130840f921010034730000b5000080d23805e797"
+    },
+    "sound_paused": {
+      "va": "0x10165d760",
+      "return_type": "System.Boolean",
+      "parameter_types": [],
+      "parameter_type_indices": [],
+      "is_static": false,
+      "ownerFullName": "LLAS.SoundPlayer",
+      "method_name": "IsPaused",
+      "metadata_index": 41175,
+      "first32hex": "f44fbea9fd7b01a9fd430091130840f9730000b5000080d2b503e797e00313aa"
+    },
+    "hook[OVERLAY]": {
+      "va": "0x101489e1c",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "UnityEngine.RenderTexture",
+        "UnityEngine.RenderTexture"
+      ],
+      "parameter_type_indices": [
+        11786,
+        11786
+      ],
+      "is_static": false,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreOverlayCamera",
+      "method_name": "OnRenderImage",
+      "metadata_index": 93939,
+      "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30302aaf40301aaf50300aab61402d0"
+    },
+    "cri_waveform": {
+      "va": "0x1012c6ed8",
+      "return_type": "System.Boolean",
+      "parameter_types": [
+        "System.String",
+        "WaveformInfo&"
+      ],
+      "parameter_type_indices": [
+        87,
+        124599
+      ],
+      "is_static": false,
+      "ownerFullName": "CriAtomExAcb",
+      "method_name": "GetWaveFormInfo",
+      "metadata_index": 31836,
+      "first32hex": "ffc301d1f85f03a9f65704a9f44f05a9fd7b06a9fd830191f40302aaf50301aa"
+    },
+    "pause_broadcast": {
+      "va": "0x1032a70b0",
+      "return_type": "System.Void",
+      "parameter_types": [
+        "LLAS.MBus.Live.PauseMessage"
+      ],
+      "is_static": false,
+      "ownerFullName": "KLab.MessageBuses.DeferredMessageBus`1",
+      "method_name": "Broadcast",
+      "metadata_index": 28630,
+      "method_spec_index": 24965,
+      "method_info_cell_va": "0x1058a62d0",
+      "method_info_usage_lists": [
+        42485,
+        42486
+      ],
+      "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f50302aaf30301aa140840f9740000b5",
+      "generic_argument": "LLAS.MBus.Live.PauseMessage",
+      "invoker_index": 3874
+    },
+    "pause_dispatch": {
+      "va": "0x1032a7100",
+      "return_type": "System.Void",
+      "parameter_types": [],
+      "is_static": false,
+      "ownerFullName": "KLab.MessageBuses.DeferredMessageBus`1",
+      "method_name": "Dispatch",
+      "metadata_index": 28631,
+      "method_spec_index": 24254,
+      "method_info_cell_va": "0x1058a62e8",
+      "method_info_usage_lists": [
+        42319,
+        44165,
+        44166
+      ],
+      "first32hex": "f44fbea9fd7b01a9fd430091f40301aa130840f9730000b5000080d24cdd7597",
+      "generic_argument": "LLAS.MBus.Live.PauseMessage",
+      "invoker_index": 23
+    }
+  },
+  "fields": {
+    "loading": {
+      "offset": 24,
+      "size": 1,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveMusicMachine",
+      "type": "System.Boolean",
+      "metadata_index": 67009,
+      "type_index": 109359,
+      "field_name": "isLoading"
+    },
+    "music_time": {
+      "offset": 28,
+      "size": 4,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveMusicMachine",
+      "type": "System.Int32",
+      "metadata_index": 67010,
+      "type_index": 109331,
+      "field_name": "musicPlayingTime"
+    },
+    "length": {
+      "offset": 64,
+      "size": 4,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveMusicMachine",
+      "type": "System.Int32",
+      "metadata_index": 67016,
+      "type_index": 109331,
+      "field_name": "<MusicLength>k__BackingField"
+    },
+    "gain": {
+      "offset": 36,
+      "size": 4,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveMusicMachine",
+      "type": "System.Single",
+      "metadata_index": 67012,
+      "type_index": 113816,
+      "field_name": "defaultMusicVolume"
+    },
+    "sound": {
+      "offset": 40,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveMusicMachine",
+      "type": "LLAS.ISoundPlayer",
+      "metadata_index": 67013,
+      "type_index": 154394,
+      "field_name": "soundPlayer"
+    },
+    "cue": {
+      "offset": 120,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveMusicMachine",
+      "type": "LLAS.DM.ValueObject.SoundCueVO",
+      "metadata_index": 67027,
+      "type_index": 129900,
+      "field_name": "musicCue"
+    },
+    "playing": {
+      "offset": 80,
+      "size": 1,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveMusicMachine",
+      "type": "System.Boolean",
+      "metadata_index": 67018,
+      "type_index": 109359,
+      "field_name": "<IsPlayingMusic>k__BackingField"
+    },
+    "pausing": {
+      "offset": 81,
+      "size": 1,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveMusicMachine",
+      "type": "System.Boolean",
+      "metadata_index": 67019,
+      "type_index": 109359,
+      "field_name": "<IsPausingMusic>k__BackingField"
+    },
+    "paused": {
+      "offset": 82,
+      "size": 1,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveMusicMachine",
+      "type": "System.Boolean",
+      "metadata_index": 67020,
+      "type_index": 109359,
+      "field_name": "<IsPausedMusic>k__BackingField"
+    },
+    "finished": {
+      "offset": 83,
+      "size": 1,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveMusicMachine",
+      "type": "System.Boolean",
+      "metadata_index": 67021,
+      "type_index": 109359,
+      "field_name": "<IsFinishedMusic>k__BackingField"
+    },
+    "managers": {
+      "offset": 32,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreMemberManager",
+      "type": "LLAS.Components.Members.SwingBoneManager[]",
+      "metadata_index": 66719,
+      "type_index": 154289,
+      "field_name": "swingBoneManagers"
+    },
+    "bone_array": {
+      "offset": 48,
+      "size": 16,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreMemberManager",
+      "type": "Unity.Collections.NativeArray`1<LLAS.Components.Members.SwingBoneTransformBuffer>",
+      "metadata_index": 66721,
+      "type_index": 154290,
+      "field_name": "boneTransforms"
+    },
+    "collider_array": {
+      "offset": 80,
+      "size": 16,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreMemberManager",
+      "type": "Unity.Collections.NativeArray`1<LLAS.Components.Members.SwingColliderTransformBuffer>",
+      "metadata_index": 66723,
+      "type_index": 154292,
+      "field_name": "colliderTransforms"
+    },
+    "job_index": {
+      "offset": 164,
+      "size": 4,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreMemberManager",
+      "type": "System.Int32",
+      "metadata_index": 66731,
+      "type_index": 109331,
+      "field_name": "keyJobBuffer"
+    },
+    "safety": {
+      "offset": 160,
+      "size": 4,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreMemberManager",
+      "type": "System.Int32",
+      "metadata_index": 66730,
+      "type_index": 109331,
+      "field_name": "requestSkirtSafeCount"
+    },
+    "knee_l": {
+      "offset": 120,
+      "size": 12,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreMemberManager",
+      "type": "UnityEngine.Vector3",
+      "metadata_index": 66726,
+      "type_index": 119698,
+      "field_name": "workKneeL"
+    },
+    "knee_r": {
+      "offset": 132,
+      "size": 12,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreMemberManager",
+      "type": "UnityEngine.Vector3",
+      "metadata_index": 66727,
+      "type_index": 119698,
+      "field_name": "workKneeR"
+    },
+    "jobs_a": {
+      "offset": 168,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreMemberManager",
+      "type": "Unity.Jobs.JobHandle[]",
+      "metadata_index": 66732,
+      "type_index": 154295,
+      "field_name": "swingBoneJobHandle"
+    },
+    "jobs_b": {
+      "offset": 176,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreMemberManager",
+      "type": "Unity.Jobs.JobHandle[]",
+      "metadata_index": 66733,
+      "type_index": 154295,
+      "field_name": "transformJobHandle"
+    },
+    "child": {
+      "offset": 32,
+      "size": 8,
+      "ownerFullName": "LLAS.Components.Members.SwingBone",
+      "type": "UnityEngine.Transform",
+      "metadata_index": 68151,
+      "type_index": 121136,
+      "field_name": "child"
+    },
+    "transform": {
+      "offset": 152,
+      "size": 8,
+      "ownerFullName": "LLAS.Components.Members.SwingBone",
+      "type": "UnityEngine.Transform",
+      "metadata_index": 68170,
+      "type_index": 121136,
+      "field_name": "transformCache"
+    },
+    "scalar_first": {
+      "offset": 176,
+      "size": 16,
+      "ownerFullName": "LLAS.Components.Members.SwingBone",
+      "type": "UnityEngine.Quaternion",
+      "metadata_index": 68174,
+      "type_index": 121142,
+      "field_name": "localRotation"
+    },
+    "scalar_end": {
+      "offset": 272,
+      "size": 8,
+      "ownerFullName": "LLAS.Components.Members.SwingBone",
+      "type": "System.Collections.Generic.List`1<UnityEngine.Quaternion>",
+      "metadata_index": 68189,
+      "type_index": 155125,
+      "field_name": "childOtherRot"
+    },
+    "current_tip": {
+      "offset": 200,
+      "size": 12,
+      "ownerFullName": "LLAS.Components.Members.SwingBone",
+      "type": "UnityEngine.Vector3",
+      "metadata_index": 68177,
+      "type_index": 119698,
+      "field_name": "currentTipPosition"
+    },
+    "previous_tip": {
+      "offset": 212,
+      "size": 12,
+      "ownerFullName": "LLAS.Components.Members.SwingBone",
+      "type": "UnityEngine.Vector3",
+      "metadata_index": 68178,
+      "type_index": 119698,
+      "field_name": "previousTipPosition"
+    },
+    "correct_adjust": {
+      "offset": 264,
+      "size": 1,
+      "ownerFullName": "LLAS.Components.Members.SwingBone",
+      "type": "System.Boolean",
+      "metadata_index": 68187,
+      "type_index": 109359,
+      "field_name": "<SafeCorrectAdjust>k__BackingField"
+    },
+    "ratio": {
+      "offset": 268,
+      "size": 4,
+      "ownerFullName": "LLAS.Components.Members.SwingBone",
+      "type": "System.Single",
+      "metadata_index": 68188,
+      "type_index": 113816,
+      "field_name": "skirtRotRatio"
+    },
+    "scene_pre_final": {
+      "offset": 121,
+      "size": 1,
+      "ownerFullName": "LLAS.Scene.EntryPoint.LiveMvScene",
+      "type": "System.Boolean",
+      "metadata_index": 62307,
+      "type_index": 109359,
+      "field_name": "isPreFinalized"
+    },
+    "scene_post_final": {
+      "offset": 122,
+      "size": 1,
+      "ownerFullName": "LLAS.Scene.EntryPoint.LiveMvScene",
+      "type": "System.Boolean",
+      "metadata_index": 62308,
+      "type_index": 109359,
+      "field_name": "isPostFinalized"
+    },
+    "scene_paused": {
+      "offset": 120,
+      "size": 1,
+      "ownerFullName": "LLAS.Scene.EntryPoint.LiveMvScene",
+      "type": "System.Boolean",
+      "metadata_index": 62306,
+      "type_index": 109359,
+      "field_name": "isPause"
+    },
+    "overlay_blur": {
+      "offset": 24,
+      "size": 1,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreOverlayCamera",
+      "type": "System.Boolean",
+      "metadata_index": 66671,
+      "type_index": 109359,
+      "field_name": "isBlur"
+    },
+    "camera_quality": {
+      "offset": 40,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "type": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+      "metadata_index": 66624,
+      "type_index": 151560,
+      "field_name": "liveQualitySetting"
+    },
+    "particle_native": {
+      "offset": 16,
+      "size": 8,
+      "ownerFullName": "UnityEngine.Object",
+      "type": "System.IntPtr",
+      "metadata_index": 13729,
+      "type_index": 109302,
+      "field_name": "m_CachedPtr"
+    },
+    "camera_split": {
+      "offset": 104,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "type": "LLAS.Scene.Live.Components.LiveSplitScreenEffect",
+      "metadata_index": 66632,
+      "type_index": 154237,
+      "field_name": "<SplitScreenEffect>k__BackingField"
+    },
+    "split_cameras": {
+      "offset": 40,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveSplitScreenEffect",
+      "type": "UnityEngine.Camera[]",
+      "metadata_index": 67067,
+      "type_index": 147699,
+      "field_name": "cameras"
+    },
+    "camera_buffers[0]": {
+      "offset": 120,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "type": "UnityEngine.RenderTexture",
+      "metadata_index": 66637,
+      "type_index": 125836,
+      "field_name": "beforePostprocessingBuffer"
+    },
+    "camera_buffers[1]": {
+      "offset": 128,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "type": "UnityEngine.RenderTexture",
+      "metadata_index": 66638,
+      "type_index": 125836,
+      "field_name": "afterPostprocessingBuffer"
+    },
+    "camera_buffers[2]": {
+      "offset": 136,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "type": "UnityEngine.RenderTexture",
+      "metadata_index": 66639,
+      "type_index": 125836,
+      "field_name": "depthBuffer"
+    },
+    "camera_buffers[3]": {
+      "offset": 144,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "type": "UnityEngine.RenderTexture",
+      "metadata_index": 66640,
+      "type_index": 125836,
+      "field_name": "captureRenderTexture"
+    },
+    "camera_list": {
+      "offset": 56,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "type": "LLAS.Scene.Live.Components.LiveCoreCamera[]",
+      "metadata_index": 66626,
+      "type_index": 154234,
+      "field_name": "cameras"
+    },
+    "camera_cutin": {
+      "offset": 64,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "type": "LLAS.Components.SkillCutin.SkillCutinCamera",
+      "metadata_index": 66627,
+      "type_index": 154235,
+      "field_name": "cutinCamera"
+    },
+    "camera_overlay": {
+      "offset": 72,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "type": "LLAS.Scene.Live.Components.LiveCoreOverlayCamera",
+      "metadata_index": 66628,
+      "type_index": 154236,
+      "field_name": "overlayCamera"
+    },
+    "camera_cutin_overlay": {
+      "offset": 80,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "type": "LLAS.Scene.Live.Components.LiveCoreOverlayCamera",
+      "metadata_index": 66629,
+      "type_index": 154236,
+      "field_name": "cutinOverlayCamera"
+    },
+    "core_command_buffers": {
+      "offset": 64,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCamera",
+      "type": "System.Collections.Generic.List`1<UnityEngine.Rendering.CommandBuffer>",
+      "metadata_index": 66617,
+      "type_index": 154230,
+      "field_name": "commandBuffers"
+    },
+    "core_quality": {
+      "offset": 56,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCamera",
+      "type": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+      "metadata_index": 66616,
+      "type_index": 151560,
+      "field_name": "liveQualitySetting"
+    },
+    "camera_current_width": {
+      "offset": 152,
+      "size": 4,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "type": "System.Int32",
+      "metadata_index": 66641,
+      "type_index": 109331,
+      "field_name": "currentWidth"
+    },
+    "camera_current_height": {
+      "offset": 156,
+      "size": 4,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "type": "System.Int32",
+      "metadata_index": 66642,
+      "type_index": 109331,
+      "field_name": "currentHeight"
+    },
+    "camera_pause_step": {
+      "offset": 116,
+      "size": 4,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "type": "CameraPauseStep",
+      "metadata_index": 66636,
+      "type_index": 154238,
+      "field_name": "cameraPauseStep"
+    },
+    "camera_live_blur": {
+      "offset": 96,
+      "size": 1,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "type": "System.Boolean",
+      "metadata_index": 66631,
+      "type_index": 109359,
+      "field_name": "isLiveEndBlur"
+    },
+    "camera_skill_pause": {
+      "offset": 113,
+      "size": 1,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "type": "System.Boolean",
+      "metadata_index": 66634,
+      "type_index": 109359,
+      "field_name": "isSkillCutinPause"
+    },
+    "camera_msaa_changed": {
+      "offset": 37,
+      "size": 1,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "type": "System.Boolean",
+      "metadata_index": 66623,
+      "type_index": 109359,
+      "field_name": "isMSAALevelChanged"
+    },
+    "camera_buffer_write": {
+      "offset": 112,
+      "size": 1,
+      "ownerFullName": "LLAS.Scene.Live.Components.LiveCoreCameraManager",
+      "type": "System.Boolean",
+      "metadata_index": 66633,
+      "type_index": 109359,
+      "field_name": "<BufferWrite>k__BackingField"
+    },
+    "scene_mediator": {
+      "offset": 96,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.EntryPoint.LiveMvScene",
+      "type": "LLAS.Scene.Live.LivePauseMediator",
+      "metadata_index": 62303,
+      "type_index": 145125,
+      "field_name": "pauseMediator"
+    },
+    "mediator_state": {
+      "offset": 16,
+      "size": 4,
+      "ownerFullName": "LLAS.Scene.Live.LivePauseMediator",
+      "type": "State",
+      "metadata_index": 63928,
+      "type_index": 152850,
+      "field_name": "currentState"
+    },
+    "mediator_pause_bus": {
+      "offset": 24,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.LivePauseMediator",
+      "type": "LLAS.MBus.Live.PauseMBus",
+      "metadata_index": 63929,
+      "type_index": 145147,
+      "field_name": "pauseMBus"
+    },
+    "mediator_resume_bus": {
+      "offset": 40,
+      "size": 8,
+      "ownerFullName": "LLAS.Scene.Live.LivePauseMediator",
+      "type": "LLAS.MBus.Live.ResumeMBus",
+      "metadata_index": 63931,
+      "type_index": 145148,
+      "field_name": "resumeMBus"
+    },
+    "cri_acb": {
+      "offset": 40,
+      "size": 8,
+      "ownerFullName": "CriAtomCueSheet",
+      "type": "CriAtomExAcb",
+      "metadata_index": 18297,
+      "type_index": 124399,
+      "field_name": "acb"
+    },
+    "cri_acb_path": {
+      "offset": 24,
+      "size": 8,
+      "ownerFullName": "CriAtomCueSheet",
+      "type": "System.String",
+      "metadata_index": 18295,
+      "type_index": 109434,
+      "field_name": "acbFile"
+    },
+    "cri_awb_path": {
+      "offset": 32,
+      "size": 8,
+      "ownerFullName": "CriAtomCueSheet",
+      "type": "System.String",
+      "metadata_index": 18296,
+      "type_index": 109434,
+      "field_name": "awbFile"
+    },
+    "wave_id": {
+      "offset": 16,
+      "size": 4,
+      "ownerFullName": "WaveformInfo",
+      "type": "System.Int32",
+      "metadata_index": 18506,
+      "type_index": 109376,
+      "field_name": "waveId"
+    },
+    "wave_rate": {
+      "offset": 24,
+      "size": 4,
+      "ownerFullName": "WaveformInfo",
+      "type": "System.Int32",
+      "metadata_index": 18508,
+      "type_index": 109376,
+      "field_name": "samplingRate"
+    },
+    "wave_channels": {
+      "offset": 28,
+      "size": 4,
+      "ownerFullName": "WaveformInfo",
+      "type": "System.Int32",
+      "metadata_index": 18509,
+      "type_index": 109376,
+      "field_name": "numChannels"
+    },
+    "wave_samples": {
+      "offset": 32,
+      "size": 8,
+      "ownerFullName": "WaveformInfo",
+      "type": "System.Int64",
+      "metadata_index": 18510,
+      "type_index": 109602,
+      "field_name": "numSamples"
+    },
+    "wave_streaming": {
+      "offset": 40,
+      "size": 1,
+      "ownerFullName": "WaveformInfo",
+      "type": "System.Boolean",
+      "metadata_index": 18511,
+      "type_index": 109646,
+      "field_name": "streamingFlag"
+    },
+    "cue_sheet": {
+      "offset": 16,
+      "size": 8,
+      "ownerFullName": "LLAS.DM.ValueObject.SoundCueVO",
+      "type": "System.String",
+      "metadata_index": 34310,
+      "type_index": 109356,
+      "field_name": "<CueSheetName>k__BackingField"
+    },
+    "cue_name": {
+      "offset": 24,
+      "size": 8,
+      "ownerFullName": "LLAS.DM.ValueObject.SoundCueVO",
+      "type": "System.String",
+      "metadata_index": 34311,
+      "type_index": 109356,
+      "field_name": "<CueName>k__BackingField"
+    },
+    "list_items": {
+      "offset": 16,
+      "size": 8,
+      "ownerFullName": "System.Collections.Generic.List`1",
+      "type": "!13:335[]",
+      "metadata_index": 6484,
+      "type_index": 114236,
+      "field_name": "_items",
+      "metadata_open_generic_offset": 0,
+      "layout_proof": "JP SetRenderTextures -> shared List.Add -> ldr x23,[x0,#0x10]"
+    },
+    "list_size": {
+      "offset": 24,
+      "size": 4,
+      "ownerFullName": "System.Collections.Generic.List`1",
+      "type": "System.Int32",
+      "metadata_index": 6485,
+      "type_index": 109331,
+      "field_name": "_size",
+      "metadata_open_generic_offset": 0,
+      "layout_proof": "JP SetRenderTextures -> shared List.Add -> ldr w22,[x0,#0x18]"
+    }
+  },
+  "classes": {
+    "CriAtom": {
+      "type_index": 4481,
+      "il2cpp_type_index": 109157,
+      "raw_type_va": "0x1047fdf00",
+      "value_size": null,
+      "instance_size": 64,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.MonoBehaviour"
+    },
+    "CriAtomCueSheet": {
+      "type_index": 4480,
+      "il2cpp_type_index": 11546,
+      "raw_type_va": "0x1047cddf0",
+      "value_size": null,
+      "instance_size": 56,
+      "native_size": 4294967295,
+      "parent": "System.Object"
+    },
+    "CriAtomExAcb": {
+      "type_index": 4550,
+      "il2cpp_type_index": 124404,
+      "raw_type_va": "0x1048271f0",
+      "value_size": null,
+      "instance_size": 56,
+      "native_size": 4294967295,
+      "parent": "CriDisposable"
+    },
+    "DotUnder.State": {
+      "type_index": 17578,
+      "il2cpp_type_index": 163824,
+      "raw_type_va": "0x104889000",
+      "value_size": null,
+      "instance_size": 16,
+      "native_size": 4294967295,
+      "parent": "System.Object"
+    },
+    "DotUnder.StateObject": {
+      "type_index": 17746,
+      "il2cpp_type_index": 163826,
+      "raw_type_va": "0x104889020",
+      "value_size": null,
+      "instance_size": 848,
+      "native_size": 4294967295,
+      "parent": "System.Object"
+    },
+    "KLab.MessageBuses.DeferredMessageBus": {
+      "type_index": 4119,
+      "il2cpp_type_index": 122949,
+      "raw_type_va": "0x104823eb0",
+      "value_size": null,
+      "instance_size": 24,
+      "native_size": 4294967295,
+      "parent": "System.Object"
+    },
+    "KLab.MessageBuses.DeferredMessageBus`1": {
+      "type_index": 4127,
+      "il2cpp_type_index": 123000,
+      "raw_type_va": "0x104824050",
+      "value_size": null,
+      "instance_size": 0,
+      "native_size": 0,
+      "parent": "System.Object"
+    },
+    "LLAS.Components.Members.SwingBone": {
+      "type_index": 15104,
+      "il2cpp_type_index": 86414,
+      "raw_type_va": "0x1047efc90",
+      "value_size": null,
+      "instance_size": 280,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.MonoBehaviour"
+    },
+    "LLAS.Components.Members.SwingBoneManager": {
+      "type_index": 15109,
+      "il2cpp_type_index": 86441,
+      "raw_type_va": "0x1047efd20",
+      "value_size": null,
+      "instance_size": 184,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.MonoBehaviour"
+    },
+    "LLAS.Components.SkillCutin.SkillCutinCamera": {
+      "type_index": 14965,
+      "il2cpp_type_index": 108937,
+      "raw_type_va": "0x1047fb680",
+      "value_size": null,
+      "instance_size": 48,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.MonoBehaviour"
+    },
+    "LLAS.DM.LiveGamePauseDM": {
+      "type_index": 7518,
+      "il2cpp_type_index": 133632,
+      "raw_type_va": "0x10483fc80",
+      "value_size": null,
+      "instance_size": 16,
+      "native_size": 4294967295,
+      "parent": "System.Object"
+    },
+    "LLAS.DM.ValueObject.LiveQualitySettingVO": {
+      "type_index": 8618,
+      "il2cpp_type_index": 133589,
+      "raw_type_va": "0x10483f9f0",
+      "value_size": null,
+      "instance_size": 56,
+      "native_size": 4294967295,
+      "parent": "System.Object"
+    },
+    "LLAS.DM.ValueObject.SoundCueVO": {
+      "type_index": 8772,
+      "il2cpp_type_index": 18431,
+      "raw_type_va": "0x1047d2400",
+      "value_size": null,
+      "instance_size": 40,
+      "native_size": 4294967295,
+      "parent": "System.Object"
+    },
+    "LLAS.MBus.Live.PauseMessage": {
+      "type_index": 6767,
+      "il2cpp_type_index": 24497,
+      "raw_type_va": "0x1047d3ff0",
+      "value_size": 1,
+      "instance_size": 17,
+      "native_size": 4,
+      "parent": "System.ValueType"
+    },
+    "LLAS.Scene.EntryPoint.LiveMvScene": {
+      "type_index": 13850,
+      "il2cpp_type_index": 151579,
+      "raw_type_va": "0x10486b560",
+      "value_size": null,
+      "instance_size": 136,
+      "native_size": 4294967295,
+      "parent": "LLAS.ProductSceneBase`1<TransitionData>"
+    },
+    "LLAS.Scene.Live.Components.LiveCoreCamera": {
+      "type_index": 14784,
+      "il2cpp_type_index": 85070,
+      "raw_type_va": "0x1047ee7f0",
+      "value_size": null,
+      "instance_size": 80,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.MonoBehaviour"
+    },
+    "LLAS.Scene.Live.Components.LiveCoreCameraManager": {
+      "type_index": 14785,
+      "il2cpp_type_index": 152770,
+      "raw_type_va": "0x10486ef60",
+      "value_size": null,
+      "instance_size": 160,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.MonoBehaviour"
+    },
+    "LLAS.Scene.Live.Components.LiveCoreMemberManager": {
+      "type_index": 14801,
+      "il2cpp_type_index": 85170,
+      "raw_type_va": "0x1047eede0",
+      "value_size": null,
+      "instance_size": 184,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.MonoBehaviour"
+    },
+    "LLAS.Scene.Live.Components.LiveCoreOverlayCamera": {
+      "type_index": 14792,
+      "il2cpp_type_index": 154233,
+      "raw_type_va": "0x104872450",
+      "value_size": null,
+      "instance_size": 80,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.MonoBehaviour"
+    },
+    "LLAS.Scene.Live.Components.LiveCoreStageManager": {
+      "type_index": 14878,
+      "il2cpp_type_index": 152771,
+      "raw_type_va": "0x10486efa0",
+      "value_size": null,
+      "instance_size": 32,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.MonoBehaviour"
+    },
+    "LLAS.Scene.Live.Components.LiveMusicMachine": {
+      "type_index": 14845,
+      "il2cpp_type_index": 76679,
+      "raw_type_va": "0x1047e7170",
+      "value_size": null,
+      "instance_size": 136,
+      "native_size": 4294967295,
+      "parent": "LLAS.MonoSingleton`1<LLAS.Scene.Live.Components.LiveMusicMachine>"
+    },
+    "LLAS.Scene.Live.Components.LiveSplitScreenEffect": {
+      "type_index": 14853,
+      "il2cpp_type_index": 85256,
+      "raw_type_va": "0x1047ef240",
+      "value_size": null,
+      "instance_size": 104,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.MonoBehaviour"
+    },
+    "LLAS.Scene.Live.LiveDirectorBase": {
+      "type_index": 14303,
+      "il2cpp_type_index": 152800,
+      "raw_type_va": "0x10486f130",
+      "value_size": null,
+      "instance_size": 120,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.MonoBehaviour"
+    },
+    "LLAS.Scene.Live.LivePauseMediator": {
+      "type_index": 14310,
+      "il2cpp_type_index": 152848,
+      "raw_type_va": "0x104858530",
+      "value_size": null,
+      "instance_size": 48,
+      "native_size": 4294967295,
+      "parent": "System.Object"
+    },
+    "LLAS.SoundPlayer": {
+      "type_index": 6252,
+      "il2cpp_type_index": 129917,
+      "raw_type_va": "0x1048370a0",
+      "value_size": null,
+      "instance_size": 32,
+      "native_size": 4294967295,
+      "parent": "System.Object"
+    },
+    "System.Collections.Generic.List`1": {
+      "type_index": 1470,
+      "il2cpp_type_index": 109176,
+      "raw_type_va": "0x1047fe1d0",
+      "value_size": null,
+      "instance_size": 0,
+      "native_size": 0,
+      "parent": "System.Object"
+    },
+    "Unity.Jobs.JobHandle": {
+      "type_index": 3486,
+      "il2cpp_type_index": 86498,
+      "raw_type_va": "0x1047efdd0",
+      "value_size": 16,
+      "instance_size": 32,
+      "native_size": 16,
+      "parent": "System.ValueType"
+    },
+    "UnityEngine.Behaviour": {
+      "type_index": 2993,
+      "il2cpp_type_index": 6343,
+      "raw_type_va": "0x1047ca3b0",
+      "value_size": null,
+      "instance_size": 24,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.Component"
+    },
+    "UnityEngine.Camera": {
+      "type_index": 2998,
+      "il2cpp_type_index": 6334,
+      "raw_type_va": "0x1047ca350",
+      "value_size": null,
+      "instance_size": 24,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.Behaviour"
+    },
+    "UnityEngine.Component": {
+      "type_index": 3012,
+      "il2cpp_type_index": 6352,
+      "raw_type_va": "0x1047ca3e0",
+      "value_size": null,
+      "instance_size": 24,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.Object"
+    },
+    "UnityEngine.GameObject": {
+      "type_index": 3032,
+      "il2cpp_type_index": 6417,
+      "raw_type_va": "0x1047ca670",
+      "value_size": null,
+      "instance_size": 24,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.Object"
+    },
+    "UnityEngine.Graphics": {
+      "type_index": 3041,
+      "il2cpp_type_index": 119870,
+      "raw_type_va": "0x10481b8d0",
+      "value_size": null,
+      "instance_size": 16,
+      "native_size": 4294967295,
+      "parent": "System.Object"
+    },
+    "UnityEngine.Object": {
+      "type_index": 3328,
+      "il2cpp_type_index": 6361,
+      "raw_type_va": "0x1047ca410",
+      "value_size": null,
+      "instance_size": 24,
+      "native_size": 8,
+      "parent": "System.Object"
+    },
+    "UnityEngine.ParticleSystem": {
+      "type_index": 3688,
+      "il2cpp_type_index": 9801,
+      "raw_type_va": "0x1047cd4d0",
+      "value_size": null,
+      "instance_size": 24,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.Component"
+    },
+    "UnityEngine.Playables.PlayableDirector": {
+      "type_index": 3618,
+      "il2cpp_type_index": 7199,
+      "raw_type_va": "0x1047cb700",
+      "value_size": null,
+      "instance_size": 48,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.Behaviour"
+    },
+    "UnityEngine.RenderTexture": {
+      "type_index": 3320,
+      "il2cpp_type_index": 11786,
+      "raw_type_va": "0x1047ce150",
+      "value_size": null,
+      "instance_size": 24,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.Texture"
+    },
+    "UnityEngine.Rendering.CommandBuffer": {
+      "type_index": 3288,
+      "il2cpp_type_index": 6388,
+      "raw_type_va": "0x1047ca550",
+      "value_size": null,
+      "instance_size": 24,
+      "native_size": 4294967295,
+      "parent": "System.Object"
+    },
+    "UnityEngine.Rendering.RenderTargetIdentifier": {
+      "type_index": 3101,
+      "il2cpp_type_index": 6578,
+      "raw_type_va": "0x1047ca960",
+      "value_size": 40,
+      "instance_size": 56,
+      "native_size": 40,
+      "parent": "System.ValueType"
+    },
+    "UnityEngine.Resources": {
+      "type_index": 3290,
+      "il2cpp_type_index": 120462,
+      "raw_type_va": "0x10481d8c0",
+      "value_size": null,
+      "instance_size": 16,
+      "native_size": 4294967295,
+      "parent": "System.Object"
+    },
+    "UnityEngine.SceneManagement.SceneManager": {
+      "type_index": 3455,
+      "il2cpp_type_index": 120983,
+      "raw_type_va": "0x10481f190",
+      "value_size": null,
+      "instance_size": 16,
+      "native_size": 4294967295,
+      "parent": "System.Object"
+    },
+    "UnityEngine.Texture": {
+      "type_index": 3314,
+      "il2cpp_type_index": 6732,
+      "raw_type_va": "0x1047caed0",
+      "value_size": null,
+      "instance_size": 24,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.Object"
+    },
+    "UnityEngine.Texture2D": {
+      "type_index": 3315,
+      "il2cpp_type_index": 6723,
+      "raw_type_va": "0x1047cae30",
+      "value_size": null,
+      "instance_size": 24,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.Texture"
+    },
+    "UnityEngine.Transform": {
+      "type_index": 3504,
+      "il2cpp_type_index": 6580,
+      "raw_type_va": "0x1047ca980",
+      "value_size": null,
+      "instance_size": 24,
+      "native_size": 4294967295,
+      "parent": "UnityEngine.Component"
+    },
+    "WaveformInfo": {
+      "type_index": 4516,
+      "il2cpp_type_index": 11598,
+      "raw_type_va": "0x1047cdf30",
+      "value_size": 40,
+      "instance_size": 56,
+      "native_size": 32,
+      "parent": "System.ValueType"
+    },
+    "UnityEngine.SceneManagement.Scene": {
+      "type_index": 3453,
+      "il2cpp_type_index": 6898,
+      "raw_type_va": "0x1047cb1b0",
+      "value_size": 4,
+      "instance_size": 20,
+      "native_size": 4,
+      "parent": "System.ValueType"
+    },
+    "UnityEngine.Vector3": {
+      "type_index": 3126,
+      "il2cpp_type_index": 6379,
+      "raw_type_va": "0x1047ca4a0",
+      "value_size": 12,
+      "instance_size": 28,
+      "native_size": 12,
+      "parent": "System.ValueType"
+    },
+    "UnityEngine.Quaternion": {
+      "type_index": 3127,
+      "il2cpp_type_index": 6598,
+      "raw_type_va": "0x1047caa10",
+      "value_size": 16,
+      "instance_size": 32,
+      "native_size": 16,
+      "parent": "System.ValueType"
+    },
+    "UnityEngine.Rect": {
+      "type_index": 3283,
+      "il2cpp_type_index": 6703,
+      "raw_type_va": "0x1047cacb0",
+      "value_size": 16,
+      "instance_size": 32,
+      "native_size": 16,
+      "parent": "System.ValueType"
+    },
+    "System.Runtime.InteropServices.GCHandle": {
+      "type_index": 1350,
+      "il2cpp_type_index": 4014,
+      "raw_type_va": "0x1047c8df0",
+      "value_size": 4,
+      "instance_size": 20,
+      "native_size": 4,
+      "parent": "System.ValueType"
+    },
+    "LLAS.Components.Members.SwingBoneTransformBuffer": {
+      "type_index": 15113,
+      "il2cpp_type_index": 86450,
+      "raw_type_va": "0x1047efd50",
+      "value_size": 96,
+      "instance_size": 112,
+      "native_size": 96,
+      "parent": "System.ValueType"
+    },
+    "LLAS.Components.Members.SwingColliderTransformBuffer": {
+      "type_index": 15114,
+      "il2cpp_type_index": 86474,
+      "raw_type_va": "0x1047efd90",
+      "value_size": 64,
+      "instance_size": 80,
+      "native_size": 64,
+      "parent": "System.ValueType"
+    }
+  },
+  "queue": {
+    "classes": {
+      "queueDeckSceneClass": {
+        "ownerFullName": "LLAS.Scene.EntryPoint.LiveMvDeckSelectScene",
+        "type_index": 13892,
+        "il2cpp_type_index": 78375,
+        "raw_type_va": "0x1047e8dc0",
+        "value_size": null,
+        "instance_size": 88,
+        "native_size": 4294967295,
+        "parent": "LLAS.ProductSceneBase`1<TransitionData>"
+      },
+      "queueDeckRootClass": {
+        "ownerFullName": "LLAS.Scene.LiveMvDeckSelect.LiveMvDeckSelectRoot",
+        "type_index": 12077,
+        "il2cpp_type_index": 146582,
+        "raw_type_va": "0x10485c650",
+        "value_size": null,
+        "instance_size": 168,
+        "native_size": 4294967295,
+        "parent": "LLAS.UIComponent`1<TransitionData>"
+      },
+      "queueMemberAssetClass": {
+        "ownerFullName": "LLAS.DM.ValueObject.LiveMember3DAssetVO",
+        "type_index": 8582,
+        "il2cpp_type_index": 17011,
+        "raw_type_va": "0x1047d1340",
+        "value_size": null,
+        "instance_size": 104,
+        "native_size": 4294967295,
+        "parent": "System.Object"
+      },
+      "queueQualityClass": {
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type_index": 8618,
+        "il2cpp_type_index": 133589,
+        "raw_type_va": "0x10483f9f0",
+        "value_size": null,
+        "instance_size": 56,
+        "native_size": 4294967295,
+        "parent": "System.Object"
+      },
+      "queueLiveVOClass": {
+        "ownerFullName": "LiveMvVO",
+        "type_index": 7612,
+        "il2cpp_type_index": 133958,
+        "raw_type_va": "0x104840870",
+        "value_size": null,
+        "instance_size": 48,
+        "native_size": 4294967295,
+        "parent": "System.Object"
+      },
+      "queueSettingClass": {
+        "ownerFullName": "LLAS.DM.ValueObject.LiveSettingVO",
+        "type_index": 8634,
+        "il2cpp_type_index": 133588,
+        "raw_type_va": "0x10483f9b0",
+        "value_size": null,
+        "instance_size": 80,
+        "native_size": 4294967295,
+        "parent": "System.Object"
+      },
+      "queueModelPathClass": {
+        "ownerFullName": "LLAS.DM.ValueObject.MemberModelPathVO",
+        "type_index": 8665,
+        "il2cpp_type_index": 130514,
+        "raw_type_va": "0x104838b60",
+        "value_size": null,
+        "instance_size": 24,
+        "native_size": 4294967295,
+        "parent": "System.Object"
+      },
+      "queueFacialPathClass": {
+        "ownerFullName": "LLAS.DM.ValueObject.MemberFacialPathVO",
+        "type_index": 8653,
+        "il2cpp_type_index": 130511,
+        "raw_type_va": "0x104838b00",
+        "value_size": null,
+        "instance_size": 24,
+        "native_size": 4294967295,
+        "parent": "System.Object"
+      },
+      "queueFacialAnimationPathClass": {
+        "ownerFullName": "LLAS.DM.ValueObject.MemberFacialAnimationPathVO",
+        "type_index": 8652,
+        "il2cpp_type_index": 130508,
+        "raw_type_va": "0x104838aa0",
+        "value_size": null,
+        "instance_size": 24,
+        "native_size": 4294967295,
+        "parent": "System.Object"
+      }
+    },
+    "methods": {
+      "kQueueCurrentState": {
+        "va": "0x101ae5d78",
+        "return_type": "DotUnder.StateObject",
+        "parameter_types": [],
+        "parameter_type_indices": [],
+        "is_static": true,
+        "ownerFullName": "DotUnder.State",
+        "method_name": "get_Inst",
+        "metadata_index": 111672,
+        "first32hex": "f44fbea9fd7b01a9fd430091f3e101d068aa5839e8000037486601901f2003d5"
+      },
+      "kQueueUserMembers": {
+        "va": "0x101e32d54",
+        "return_type": "System.Collections.Generic.Dictionary`2<System.Int32,DotUnder.Structure.UserMember>",
+        "parameter_types": [],
+        "parameter_type_indices": [],
+        "is_static": false,
+        "ownerFullName": "DotUnder.Structure.UserModel",
+        "method_name": "get_UserMemberByMemberId",
+        "metadata_index": 119711,
+        "first32hex": "000c40f9c0035fd6010c00f9c0035fd6001040f9c0035fd6011000f9c0035fd6"
+      },
+      "kQueueClickDeck": {
+        "va": "0x1018b9fc0",
+        "return_type": "System.Void",
+        "parameter_types": [
+          "System.Int32"
+        ],
+        "parameter_type_indices": [
+          177
+        ],
+        "is_static": false,
+        "ownerFullName": "LLAS.Components.UI.LiveMvDeckTabGroup",
+        "method_name": "OnClickDeckSwitchButton",
+        "metadata_index": 99270,
+        "first32hex": "015000b9b2ffff17ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f40301aa"
+      },
+      "kQueueGetTab": {
+        "va": "0x1018b9aa4",
+        "return_type": "DeckTabVO",
+        "parameter_types": [],
+        "parameter_type_indices": [],
+        "is_static": false,
+        "ownerFullName": "LLAS.Components.UI.LiveMvDeckTabGroup",
+        "method_name": "get_CurrentDeckTab",
+        "metadata_index": 99267,
+        "first32hex": "f44fbea9fd7b01a9fd430091132c40f9145080b9730000b5000080d2e392dd97"
+      },
+      "kQueueChangeStage": {
+        "va": "0x101578818",
+        "return_type": "System.Void",
+        "parameter_types": [
+          "System.Int32"
+        ],
+        "parameter_type_indices": [
+          177
+        ],
+        "is_static": false,
+        "ownerFullName": "LLAS.Scene.LiveMvDeckSelect.LiveMvDeckSelectRoot",
+        "method_name": "OnChangeStageToggle",
+        "metadata_index": 77237,
+        "first32hex": "f44fbea9fd7b01a9fd430091f30300aa26feff97603e00f9fd7b41a9f44fc2a8"
+      },
+      "kQueuePlayRoutine": {
+        "va": "0x101578784",
+        "return_type": "System.Collections.IEnumerator",
+        "parameter_types": [],
+        "parameter_type_indices": [],
+        "is_static": false,
+        "ownerFullName": "LLAS.Scene.LiveMvDeckSelect.LiveMvDeckSelectRoot",
+        "method_name": "ClickedPlayButton",
+        "metadata_index": 77236,
+        "first32hex": "f44fbea9fd7b01a9fd430091f30300aa340d02f088927c39e8000037289101d0"
+      },
+      "kQueueStartCoroutine": {
+        "va": "0x10393c8e4",
+        "return_type": "UnityEngine.Coroutine",
+        "parameter_types": [
+          "System.Collections.IEnumerator"
+        ],
+        "parameter_type_indices": [
+          7808
+        ],
+        "is_static": false,
+        "ownerFullName": "UnityEngine.MonoBehaviour",
+        "method_name": "StartCoroutine",
+        "metadata_index": 22281,
+        "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30301aaf40300aa95ef00f0a8364d39"
+      },
+      "kQueueSceneTransitioning": {
+        "va": "0x101628f7c",
+        "return_type": "System.Boolean",
+        "parameter_types": [],
+        "parameter_type_indices": [],
+        "is_static": false,
+        "ownerFullName": "LLAS.SceneManager",
+        "method_name": "get_IsTransition",
+        "metadata_index": 40190,
+        "first32hex": "f44fbea9fd7b01a9fd430091131040f9730000b5000080d2aed5e797681640f9"
+      },
+      "kQueueChangeScene": {
+        "va": "0x101618df4",
+        "return_type": "System.Void",
+        "parameter_types": [
+          "LLAS.TransitionDataBase",
+          "LLAS.DM.Dbapi.SceneId"
+        ],
+        "parameter_type_indices": [
+          15838,
+          129512
+        ],
+        "is_static": false,
+        "ownerFullName": "LLAS.SceneManager",
+        "method_name": "TransitionScene",
+        "metadata_index": 40200,
+        "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f60302aaf50301aaf30300aa54080290"
+      },
+      "kQueueLeaveScene": {
+        "va": "0x101375524",
+        "return_type": "System.Void",
+        "parameter_types": [],
+        "parameter_type_indices": [],
+        "is_static": false,
+        "ownerFullName": "LLAS.Scene.EntryPoint.LiveMvScene",
+        "method_name": "OnBreakLiveMv",
+        "metadata_index": 87988,
+        "first32hex": "f44fbea9fd7b01a9fd430091f30300aa541d02b088ea6039e800003748a101b0"
+      },
+      "kQueueTransitionCtor": {
+        "va": "0x101375230",
+        "return_type": "System.Void",
+        "parameter_types": [
+          "System.Int32",
+          "System.Int32"
+        ],
+        "parameter_type_indices": [
+          177,
+          177
+        ],
+        "is_static": false,
+        "ownerFullName": "TransitionData",
+        "method_name": ".ctor",
+        "metadata_index": 88253,
+        "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f30302aaf50301aaf40300aa561d02b0"
+      },
+      "kQueueMemberByID": {
+        "va": "0x1031ff1f4",
+        "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f60303aaf30302aaf40301aaf50300aa"
+      },
+      "kQueueMapCtor": {
+        "va": "0x1031e4090",
+        "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f50302aaf30301aaf40300aa400000b5"
+      },
+      "kQueueMapAdd": {
+        "va": "0x1031e4b04",
+        "first32hex": "f657bda9f44f01a9fd7b02a9fd830091f60303aaf30302aaf40301aaf50300aa"
+      },
+      "kQueueGetSceneManager": {
+        "va": "0x1035a8824",
+        "first32hex": "ff4301d1f85f01a9f65702a9f44f03a9fd7b04a9fd030191f30300aa340c0190"
+      },
+      "kQueueClassInit": {
+        "va": "0x10102c5f8",
+        "first32hex": "f657bda9f44f01a9fd7b02a9fd830091ff0301d1f30300aa689e443908010836"
+      }
+    },
+    "fields": [
+      {
+        "offset": 16,
+        "size": null,
+        "ownerFullName": "DotUnder.StateObject",
+        "type": "DotUnder.Structure.UserModel",
+        "metadata_index": 77413,
+        "type_index": 164616,
+        "field_name": "<UserModel>k__BackingField"
+      },
+      {
+        "offset": 168,
+        "size": null,
+        "ownerFullName": "DotUnder.StateObject",
+        "type": "DotUnder.Structure.Live",
+        "metadata_index": 77435,
+        "type_index": 164626,
+        "field_name": "<Live>k__BackingField"
+      },
+      {
+        "offset": 176,
+        "size": null,
+        "ownerFullName": "DotUnder.StateObject",
+        "type": "DotUnder.Structure.LiveMv",
+        "metadata_index": 77436,
+        "type_index": 164627,
+        "field_name": "<LiveMv>k__BackingField"
+      },
+      {
+        "offset": 16,
+        "size": null,
+        "ownerFullName": "DotUnder.Structure.LiveMv",
+        "type": "System.Int64",
+        "metadata_index": 78822,
+        "type_index": 109583,
+        "field_name": "<UniqId>k__BackingField"
+      },
+      {
+        "offset": 24,
+        "size": null,
+        "ownerFullName": "DotUnder.Structure.LiveMv",
+        "type": "System.Int32",
+        "metadata_index": 78823,
+        "type_index": 109331,
+        "field_name": "<LiveMasterId>k__BackingField"
+      },
+      {
+        "offset": 28,
+        "size": null,
+        "ownerFullName": "DotUnder.Structure.LiveMv",
+        "type": "System.Nullable`1<LLAS.DM.Dbapi.LiveMvDeckType>",
+        "metadata_index": 78824,
+        "type_index": 165745,
+        "field_name": "<LiveMvDeckType>k__BackingField"
+      },
+      {
+        "offset": 36,
+        "size": null,
+        "ownerFullName": "DotUnder.Structure.LiveMv",
+        "type": "System.Int32",
+        "metadata_index": 78825,
+        "type_index": 109331,
+        "field_name": "<LiveStageMasterId>k__BackingField"
+      },
+      {
+        "offset": 32,
+        "size": null,
+        "ownerFullName": "DotUnder.Structure.Live",
+        "type": "DotUnder.Structure.LiveStage",
+        "metadata_index": 78721,
+        "type_index": 165702,
+        "field_name": "<LiveStage>k__BackingField"
+      },
+      {
+        "offset": 16,
+        "size": null,
+        "ownerFullName": "DotUnder.Structure.LiveStage",
+        "type": "System.Int32",
+        "metadata_index": 78726,
+        "type_index": 109331,
+        "field_name": "<LiveDifficultyId>k__BackingField"
+      },
+      {
+        "offset": 16,
+        "size": null,
+        "ownerFullName": "DotUnder.Structure.UserMember",
+        "type": "System.Int32",
+        "metadata_index": 79676,
+        "type_index": 109331,
+        "field_name": "<MemberMasterId>k__BackingField"
+      },
+      {
+        "offset": 16,
+        "size": null,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveMember3DAssetVO",
+        "type": "System.Int32",
+        "metadata_index": 33408,
+        "type_index": 109331,
+        "field_name": "<MemberMasterId>k__BackingField"
+      },
+      {
+        "offset": 40,
+        "size": null,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveMember3DAssetVO",
+        "type": "System.Int32",
+        "metadata_index": 33411,
+        "type_index": 109331,
+        "field_name": "<FormationPosition>k__BackingField"
+      },
+      {
+        "offset": 48,
+        "size": null,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveMember3DAssetVO",
+        "type": "LLAS.DM.ValueObject.MemberModelPathVO",
+        "metadata_index": 33412,
+        "type_index": 134874,
+        "field_name": "<ModelAsset>k__BackingField"
+      },
+      {
+        "offset": 56,
+        "size": null,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveMember3DAssetVO",
+        "type": "LLAS.DM.ValueObject.MemberFacialPathVO",
+        "metadata_index": 33413,
+        "type_index": 134875,
+        "field_name": "<FacialAsset>k__BackingField"
+      },
+      {
+        "offset": 64,
+        "size": null,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveMember3DAssetVO",
+        "type": "LLAS.DM.ValueObject.MemberFacialAnimationPathVO",
+        "metadata_index": 33414,
+        "type_index": 134876,
+        "field_name": "<EyeFacialAnimationAsset>k__BackingField"
+      },
+      {
+        "offset": 72,
+        "size": null,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveMember3DAssetVO",
+        "type": "LLAS.DM.ValueObject.MemberFacialAnimationPathVO",
+        "metadata_index": 33415,
+        "type_index": 134876,
+        "field_name": "<MouthFacialAnimationAsset>k__BackingField"
+      },
+      {
+        "offset": 80,
+        "size": null,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveMember3DAssetVO",
+        "type": "System.Nullable`1<System.Int32>",
+        "metadata_index": 33416,
+        "type_index": 111855,
+        "field_name": "<SuitId>k__BackingField"
+      },
+      {
+        "offset": 16,
+        "size": null,
+        "ownerFullName": "LLAS.DM.ValueObject.MemberModelPathVO",
+        "type": "System.String",
+        "metadata_index": 33865,
+        "type_index": 109356,
+        "field_name": "<Pavement>k__BackingField"
+      },
+      {
+        "offset": 16,
+        "size": null,
+        "ownerFullName": "LLAS.DM.ValueObject.MemberFacialPathVO",
+        "type": "System.String",
+        "metadata_index": 33837,
+        "type_index": 109343,
+        "field_name": "<Pavement>k__BackingField"
+      },
+      {
+        "offset": 16,
+        "size": null,
+        "ownerFullName": "LLAS.DM.ValueObject.MemberFacialAnimationPathVO",
+        "type": "System.String",
+        "metadata_index": 33836,
+        "type_index": 109343,
+        "field_name": "<Pavement>k__BackingField"
+      },
+      {
+        "offset": 24,
+        "size": null,
+        "ownerFullName": "LiveMvVO",
+        "type": "LLAS.DM.ValueObject.LiveSettingVO",
+        "metadata_index": 29431,
+        "type_index": 133963,
+        "field_name": "<Setting>k__BackingField"
+      },
+      {
+        "offset": 16,
+        "size": null,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveSettingVO",
+        "type": "LLAS.DM.Dbapi.LiveQualityMode",
+        "metadata_index": 33730,
+        "type_index": 134162,
+        "field_name": "<QualityMode>k__BackingField"
+      },
+      {
+        "offset": 48,
+        "size": null,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveSettingVO",
+        "type": "System.Int32",
+        "metadata_index": 33738,
+        "type_index": 109424,
+        "field_name": "<BrightnessRawValue>k__BackingField"
+      },
+      {
+        "offset": 52,
+        "size": null,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveSettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33739,
+        "type_index": 109425,
+        "field_name": "<LiveMvScreenRatio>k__BackingField"
+      },
+      {
+        "offset": 16,
+        "size": null,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "LLAS.DM.Dbapi.LiveQualityMode",
+        "metadata_index": 33628,
+        "type_index": 136894,
+        "field_name": "<Quality>k__BackingField"
+      },
+      {
+        "offset": 20,
+        "size": null,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33629,
+        "type_index": 109359,
+        "field_name": "<MovieLive>k__BackingField"
+      },
+      {
+        "offset": 24,
+        "size": null,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Int32",
+        "metadata_index": 33630,
+        "type_index": 109331,
+        "field_name": "<RenderingResolution>k__BackingField"
+      },
+      {
+        "offset": 64,
+        "size": null,
+        "ownerFullName": "LLAS.Scene.EntryPoint.LiveMvDeckSelectScene",
+        "type": "LLAS.Scene.LiveMvDeckSelect.LiveMvDeckSelectRoot",
+        "metadata_index": 62456,
+        "type_index": 151696,
+        "field_name": "root"
+      },
+      {
+        "offset": 72,
+        "size": null,
+        "ownerFullName": "LLAS.Scene.EntryPoint.LiveMvDeckSelectScene",
+        "type": "TransitionData",
+        "metadata_index": 62457,
+        "type_index": 146590,
+        "field_name": "transitionData"
+      },
+      {
+        "offset": 32,
+        "size": null,
+        "ownerFullName": "LLAS.Scene.LiveMvDeckSelect.LiveMvDeckSelectRoot",
+        "type": "LLAS.Components.UI.LiveMvDeckTabGroup",
+        "metadata_index": 54500,
+        "type_index": 146585,
+        "field_name": "tabGroup"
+      },
+      {
+        "offset": 120,
+        "size": null,
+        "ownerFullName": "LLAS.Scene.LiveMvDeckSelect.LiveMvDeckSelectRoot",
+        "type": "SelectableStageVO",
+        "metadata_index": 54511,
+        "type_index": 146589,
+        "field_name": "selectedStage"
+      },
+      {
+        "offset": 152,
+        "size": null,
+        "ownerFullName": "LLAS.Scene.LiveMvDeckSelect.LiveMvDeckSelectRoot",
+        "type": "LiveMvDeckSelectVO",
+        "metadata_index": 54515,
+        "type_index": 146591,
+        "field_name": "liveMvDeckSelectVO"
+      },
+      {
+        "offset": 88,
+        "size": null,
+        "ownerFullName": "LLAS.Components.UI.LiveMvDeckTabGroup",
+        "type": "DeckTabVO[]",
+        "metadata_index": 70157,
+        "type_index": 146592,
+        "field_name": "deckTabVOs"
+      },
+      {
+        "offset": 16,
+        "size": null,
+        "ownerFullName": "LiveMvDeckSelectVO",
+        "type": "System.Int32",
+        "metadata_index": 29323,
+        "type_index": 109331,
+        "field_name": "<LiveMasterId>k__BackingField"
+      },
+      {
+        "offset": 24,
+        "size": null,
+        "ownerFullName": "LiveMvDeckSelectVO",
+        "type": "StageVO",
+        "metadata_index": 29325,
+        "type_index": 133891,
+        "field_name": "<StageVO>k__BackingField"
+      },
+      {
+        "offset": 40,
+        "size": null,
+        "ownerFullName": "LiveMvDeckSelectVO",
+        "type": "System.Boolean",
+        "metadata_index": 29327,
+        "type_index": 109425,
+        "field_name": "<IsMovieLive>k__BackingField"
+      },
+      {
+        "offset": 41,
+        "size": null,
+        "ownerFullName": "LiveMvDeckSelectVO",
+        "type": "System.Boolean",
+        "metadata_index": 29328,
+        "type_index": 109425,
+        "field_name": "<Is2dOnly>k__BackingField"
+      },
+      {
+        "offset": 16,
+        "size": null,
+        "ownerFullName": "StageVO",
+        "type": "SelectableStageVO[]",
+        "metadata_index": 29332,
+        "type_index": 133898,
+        "field_name": "<SelectableStageVOs>k__BackingField"
+      },
+      {
+        "offset": 16,
+        "size": null,
+        "ownerFullName": "DeckTabVO",
+        "type": "System.Int32",
+        "metadata_index": 29339,
+        "type_index": 109424,
+        "field_name": "<LiveMasterId>k__BackingField"
+      },
+      {
+        "offset": 20,
+        "size": null,
+        "ownerFullName": "DeckTabVO",
+        "type": "System.Nullable`1<LLAS.DM.Dbapi.LiveMvDeckType>",
+        "metadata_index": 29340,
+        "type_index": 133902,
+        "field_name": "<LiveMvDeckType>k__BackingField"
+      },
+      {
+        "offset": 16,
+        "size": null,
+        "ownerFullName": "SelectableStageVO",
+        "type": "System.Int32",
+        "metadata_index": 29334,
+        "type_index": 109331,
+        "field_name": "<StageId>k__BackingField"
+      },
+      {
+        "offset": 32,
+        "size": null,
+        "ownerFullName": "SelectableStageVO",
+        "type": "System.Boolean",
+        "metadata_index": 29336,
+        "type_index": 109359,
+        "field_name": "<IsLocked>k__BackingField"
+      },
+      {
+        "offset": 28,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33631,
+        "type_index": 109359,
+        "field_name": "<FrameRate60Fps>k__BackingField"
+      },
+      {
+        "offset": 29,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33632,
+        "type_index": 109359,
+        "field_name": "<RefreshRateMode>k__BackingField"
+      },
+      {
+        "offset": 30,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33633,
+        "type_index": 109359,
+        "field_name": "<BaseLight>k__BackingField"
+      },
+      {
+        "offset": 31,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33634,
+        "type_index": 109359,
+        "field_name": "<StageAmbient>k__BackingField"
+      },
+      {
+        "offset": 32,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33635,
+        "type_index": 109359,
+        "field_name": "<StageAnimation>k__BackingField"
+      },
+      {
+        "offset": 33,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33636,
+        "type_index": 109359,
+        "field_name": "<StageColoring>k__BackingField"
+      },
+      {
+        "offset": 34,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33637,
+        "type_index": 109359,
+        "field_name": "<StageControl>k__BackingField"
+      },
+      {
+        "offset": 35,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33638,
+        "type_index": 109359,
+        "field_name": "<StageOverlayEffect>k__BackingField"
+      },
+      {
+        "offset": 36,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33639,
+        "type_index": 109359,
+        "field_name": "<StageFlashLight>k__BackingField"
+      },
+      {
+        "offset": 37,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33640,
+        "type_index": 109359,
+        "field_name": "<StageDisplay>k__BackingField"
+      },
+      {
+        "offset": 38,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33641,
+        "type_index": 109359,
+        "field_name": "<StageAudience>k__BackingField"
+      },
+      {
+        "offset": 39,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33642,
+        "type_index": 109359,
+        "field_name": "<StageEmissive>k__BackingField"
+      },
+      {
+        "offset": 40,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33643,
+        "type_index": 109359,
+        "field_name": "<PostEffect>k__BackingField"
+      },
+      {
+        "offset": 41,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33644,
+        "type_index": 109359,
+        "field_name": "<StageCubemap>k__BackingField"
+      },
+      {
+        "offset": 42,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33645,
+        "type_index": 109359,
+        "field_name": "<MemberAmbient>k__BackingField"
+      },
+      {
+        "offset": 43,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33646,
+        "type_index": 109359,
+        "field_name": "<MemberRimLight>k__BackingField"
+      },
+      {
+        "offset": 44,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33647,
+        "type_index": 109359,
+        "field_name": "<MemberSpotLightShaft>k__BackingField"
+      },
+      {
+        "offset": 45,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33648,
+        "type_index": 109359,
+        "field_name": "<MemberSpotLightArea>k__BackingField"
+      },
+      {
+        "offset": 46,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33649,
+        "type_index": 109359,
+        "field_name": "<MemberSwingBone>k__BackingField"
+      },
+      {
+        "offset": 47,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33650,
+        "type_index": 109359,
+        "field_name": "<PropAmbient>k__BackingField"
+      },
+      {
+        "offset": 48,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33651,
+        "type_index": 109359,
+        "field_name": "<PropRimLight>k__BackingField"
+      },
+      {
+        "offset": 49,
+        "size": 1,
+        "ownerFullName": "LLAS.DM.ValueObject.LiveQualitySettingVO",
+        "type": "System.Boolean",
+        "metadata_index": 33652,
+        "type_index": 109359,
+        "field_name": "<SplitScreen>k__BackingField"
+      }
+    ],
+    "cells": {
+      "kQueueMemberByIDInfo": "0x105888600",
+      "kQueueMapClass": "0x105852e70",
+      "kQueueMapCtorInfo": "0x1058c9168",
+      "kQueueMapAddInfo": "0x1058c9178",
+      "kQueueSceneManagerClass": "0x105853900",
+      "kQueueGetManagerInfo": "0x1058db2e8",
+      "kQueueTransitionClass": "0x10586d0e8"
+    },
+    "usage": {
+      "kQueueMapUsage": 42464,
+      "kQueuePickerUsage": 41970
+    },
+    "callers": {
+      "kQueueAssetsCaller": {
+        "return_va": "0x101e8b954",
+        "instruction": "0x97fbf081",
+        "target": "0x101d87b54"
+      },
+      "kQueueNextSceneCaller": {
+        "return_va": "0x101375c30",
+        "instruction": "0x97fffda3",
+        "target": "0x1013752b8"
+      },
+      "kQueueLiveVOCaller": {
+        "return_va": "0x101375d8c",
+        "instruction": "0x942d3f76",
+        "target": "0x101ec5b60"
+      },
+      "kQueueQualityCaller": {
+        "return_va": "0x101375d98",
+        "instruction": "0x942d415b",
+        "target": "0x101ec6300"
+      }
+    }
+  },
+  "missing": []
+}

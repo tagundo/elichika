@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Resolve the Android export contract against the exact GL iOS metadata.
+"""Resolve the export contract against the exact regional iOS metadata.
 
 All addresses come from the signed-input image's registrations. No API address
 is inferred from an Android RVA or from adjacent stripped functions.
@@ -209,7 +209,7 @@ def branch_target(address, word, link=False):
     return address + displacement * 4
 
 
-def annotate_job_handle_abi(method, read_at):
+def annotate_job_handle_abi(method, read_at, body_address=0x10392B49C, original_calls=(0x101489B24, 0x101489B64)):
     """The method table names boxed adjustors; job arrays hold unboxed values."""
     assert method['ownerFullName'] == 'Unity.Jobs.JobHandle'
     boxed = int(method['va'], 16)
@@ -217,10 +217,10 @@ def annotate_job_handle_abi(method, read_at):
     add, branch = struct.unpack('<II', prefix)
     assert add == 0x91004000, 'Expected boxed JobHandle this+16 adjustor'
     body = branch_target(boxed + 4, branch)
-    assert body == 0x10392B49C
+    assert body == body_address
     assert prefix == bytes.fromhex(method['first32hex'])[:8]
     calls = []
-    for call in (0x101489B24, 0x101489B64):
+    for call in original_calls:
         word = struct.unpack('<I', read_at(call, 4))[0]
         assert branch_target(call, word, link=True) == body
         calls.append(dict(va=hex(call), instruction=hex(word)))
@@ -303,17 +303,235 @@ def generate(image, metadata, contract):
     return dict(schema=1, image_sha256=hashlib.sha256(image).hexdigest(), metadata_sha256=hashlib.sha256(metadata).hexdigest(), registration_va=hex(r.REGISTRATION), method_pointer_table_va=hex(r.METHOD_POINTERS), registrations={name: dict(count=pair[0], pointer=hex(pair[1])) for name, pair in [('types', r.raw_types), ('field_offsets', r.offsets), ('type_sizes', r.sizes)]}, native=native, methods=methods, fields=fields, classes=classes, missing=missing)
 
 
+class JpRegistry(Registry):
+    METHOD_POINTERS = 0x104E3AF80
+    REGISTRATION = 0x104D811C8
+    CODE_REGISTRATION = 0x104B2BB20
+
+
+def generate_jp_queue(r, native_pin):
+    scene = 'LLAS.Scene.EntryPoint.LiveMvDeckSelectScene'
+    root = 'LLAS.Scene.LiveMvDeckSelect.LiveMvDeckSelectRoot'
+    tabs = 'LLAS.Components.UI.LiveMvDeckTabGroup'
+    members = 'LLAS.DM.ValueObject.LiveMember3DAssetVO'
+    quality = 'LLAS.DM.ValueObject.LiveQualitySettingVO'
+    setting = 'LLAS.DM.ValueObject.LiveSettingVO'
+    queue_classes = {
+        'queueDeckSceneClass': scene, 'queueDeckRootClass': root, 'queueMemberAssetClass': members,
+        'queueQualityClass': quality, 'queueLiveVOClass': 'LiveMvVO', 'queueSettingClass': setting,
+        'queueModelPathClass': 'LLAS.DM.ValueObject.MemberModelPathVO',
+        'queueFacialPathClass': 'LLAS.DM.ValueObject.MemberFacialPathVO',
+        'queueFacialAnimationPathClass': 'LLAS.DM.ValueObject.MemberFacialAnimationPathVO',
+    }
+    methods = {}
+    for key, owner, name, result, params, static in [
+        ('kQueueCurrentState', 'DotUnder.State', 'get_Inst', 'DotUnder.StateObject', [], True),
+        ('kQueueUserMembers', 'DotUnder.Structure.UserModel', 'get_UserMemberByMemberId',
+            'System.Collections.Generic.Dictionary`2<System.Int32,DotUnder.Structure.UserMember>', [], False),
+        ('kQueueClickDeck', tabs, 'OnClickDeckSwitchButton', 'System.Void', ['System.Int32'], False),
+        ('kQueueGetTab', tabs, 'get_CurrentDeckTab', 'DeckTabVO', [], False),
+        ('kQueueChangeStage', root, 'OnChangeStageToggle', 'System.Void', ['System.Int32'], False),
+        ('kQueuePlayRoutine', root, 'ClickedPlayButton', 'System.Collections.IEnumerator', [], False),
+        ('kQueueStartCoroutine', 'UnityEngine.MonoBehaviour', 'StartCoroutine', 'UnityEngine.Coroutine', ['System.Collections.IEnumerator'], False),
+        ('kQueueSceneTransitioning', 'LLAS.SceneManager', 'get_IsTransition', 'System.Boolean', [], False),
+        ('kQueueChangeScene', 'LLAS.SceneManager', 'TransitionScene', 'System.Void', ['LLAS.TransitionDataBase', 'LLAS.DM.Dbapi.SceneId'], False),
+        ('kQueueLeaveScene', 'LLAS.Scene.EntryPoint.LiveMvScene', 'OnBreakLiveMv', 'System.Void', [], False),
+    ]:
+        methods[key] = r.resolve_method(owner, name, static, result, params)
+
+    nested = []
+    for typedef in r.types:
+        if typedef['name'] != 'TransitionData':
+            continue
+        declaring = struct.unpack_from('<i', r.metadata, r.h[40] + 100 * typedef['index'] + 16)[0]
+        if declaring >= 0 and r.typename(declaring) == scene:
+            nested.append(typedef)
+    assert len(nested) == 1
+    ctor = [r.method_row(r.methods[i]) for i in range(nested[0]['methodstart'], nested[0]['methodstart'] + nested[0]['methodcount'])
+            if r.methods[i]['name'] == '.ctor' and r.methods[i]['params'] == 2]
+    assert len(ctor) == 1 and ctor[0]['parameter_types'] == ['System.Int32', 'System.Int32']
+    methods['kQueueTransitionCtor'] = ctor[0]
+
+    for name, value in {
+        'kQueueMemberByID': 0x1031FF1F4, 'kQueueMapCtor': 0x1031E4090, 'kQueueMapAdd': 0x1031E4B04,
+        'kQueueGetSceneManager': 0x1035A8824, 'kQueueClassInit': 0x10102C5F8,
+    }.items():
+        methods[name] = native_pin(value)
+    assert branch_target(0x101374814, r.unpack('<I', 0x101374814)[0], link=True) == 0x10102C5F8
+    assert branch_target(0x101374824, r.unpack('<I', 0x101374824)[0], link=True) == 0x1035A8824
+    usage = {'kQueueMapUsage': 42464, 'kQueuePickerUsage': 41970}
+    cells = {
+        'kQueueMemberByIDInfo': 0x105888600,
+        'kQueueMapClass': 0x105852E70, 'kQueueMapCtorInfo': 0x1058C9168, 'kQueueMapAddInfo': 0x1058C9178,
+        'kQueueSceneManagerClass': 0x105853900, 'kQueueGetManagerInfo': 0x1058DB2E8, 'kQueueTransitionClass': 0x10586D0E8,
+    }
+
+    def usage_cells(index):
+        first, count = struct.unpack_from('<II', r.metadata, r.h[48] + index * 8)
+        rows = [struct.unpack_from('<II', r.metadata, r.h[50] + i * 8) for i in range(first, first + count)]
+        return {r.ptr(r.usages[1] + dest * 8): source for dest, source in rows}
+
+    for index, names in [(40569, ('kQueueMemberByIDInfo',)),
+                         (usage['kQueueMapUsage'], ('kQueueMapClass', 'kQueueMapCtorInfo', 'kQueueMapAddInfo')),
+                         (usage['kQueuePickerUsage'], ('kQueueSceneManagerClass', 'kQueueGetManagerInfo', 'kQueueTransitionClass'))]:
+        assert {cells[name] for name in names} <= usage_cells(index).keys()
+    transition_type = usage_cells(usage['kQueuePickerUsage'])[cells['kQueueTransitionClass']]
+    assert transition_type >> 29 == 1
+    assert r.unpack('<Q', r.raw(transition_type & 0x1FFFFFFF))[0] == nested[0]['index']
+    assert branch_target(0x101569A08, r.unpack('<I', 0x101569A08)[0], link=True) == int(ctor[0]['va'], 16)
+    callers = {}
+    for name, ret, callee in [('kQueueAssetsCaller', 0x101E8B954, 0x101D87B54),
+                               ('kQueueNextSceneCaller', 0x101375C30, 0x1013752B8),
+                               ('kQueueLiveVOCaller', 0x101375D8C, 0x101EC5B60),
+                               ('kQueueQualityCaller', 0x101375D98, 0x101EC6300)]:
+        word = r.unpack('<I', ret - 4)[0]
+        assert branch_target(ret - 4, word, link=True) == callee
+        callers[name] = dict(return_va=hex(ret), instruction=hex(word), target=hex(callee))
+
+    # The common queue uses these field offsets directly. Assert each layout
+    # from the JP registrations, including the contiguous graphics flags.
+    fields = []
+    for owner, pairs in [
+        ('DotUnder.StateObject', [('<UserModel>k__BackingField', 0x10), ('<Live>k__BackingField', 0xA8), ('<LiveMv>k__BackingField', 0xB0)]),
+        ('DotUnder.Structure.LiveMv', [('<UniqId>k__BackingField', 0x10), ('<LiveMasterId>k__BackingField', 0x18),
+            ('<LiveMvDeckType>k__BackingField', 0x1C), ('<LiveStageMasterId>k__BackingField', 0x24)]),
+        ('DotUnder.Structure.Live', [('<LiveStage>k__BackingField', 0x20)]),
+        ('DotUnder.Structure.LiveStage', [('<LiveDifficultyId>k__BackingField', 0x10)]),
+        ('DotUnder.Structure.UserMember', [('<MemberMasterId>k__BackingField', 0x10)]),
+        (members, [('<MemberMasterId>k__BackingField', 0x10), ('<FormationPosition>k__BackingField', 0x28),
+            ('<ModelAsset>k__BackingField', 0x30), ('<FacialAsset>k__BackingField', 0x38),
+            ('<EyeFacialAnimationAsset>k__BackingField', 0x40), ('<MouthFacialAnimationAsset>k__BackingField', 0x48), ('<SuitId>k__BackingField', 0x50)]),
+        (queue_classes['queueModelPathClass'], [('<Pavement>k__BackingField', 0x10)]),
+        (queue_classes['queueFacialPathClass'], [('<Pavement>k__BackingField', 0x10)]),
+        (queue_classes['queueFacialAnimationPathClass'], [('<Pavement>k__BackingField', 0x10)]),
+        ('LiveMvVO', [('<Setting>k__BackingField', 0x18)]),
+        (setting, [('<QualityMode>k__BackingField', 0x10), ('<BrightnessRawValue>k__BackingField', 0x30), ('<LiveMvScreenRatio>k__BackingField', 0x34)]),
+        (quality, [('<Quality>k__BackingField', 0x10), ('<MovieLive>k__BackingField', 0x14), ('<RenderingResolution>k__BackingField', 0x18)]),
+        (scene, [('root', 0x40), ('transitionData', 0x48)]),
+        (root, [('tabGroup', 0x20), ('selectedStage', 0x78), ('liveMvDeckSelectVO', 0x98)]),
+        (tabs, [('deckTabVOs', 0x58)]),
+        ('LiveMvDeckSelectVO', [('<LiveMasterId>k__BackingField', 0x10), ('<StageVO>k__BackingField', 0x18),
+            ('<IsMovieLive>k__BackingField', 0x28), ('<Is2dOnly>k__BackingField', 0x29)]),
+        ('StageVO', [('<SelectableStageVOs>k__BackingField', 0x10)]),
+        ('DeckTabVO', [('<LiveMasterId>k__BackingField', 0x10), ('<LiveMvDeckType>k__BackingField', 0x14)]),
+        ('SelectableStageVO', [('<StageId>k__BackingField', 0x10), ('<IsLocked>k__BackingField', 0x20)]),
+    ]:
+        for name, offset in pairs:
+            field = r.resolve_field(owner, name)
+            assert field['offset'] == offset, f'JP queue field layout differs: {owner}.{name}'
+            fields.append(field)
+    flags = ('FrameRate60Fps', 'RefreshRateMode', 'BaseLight', 'StageAmbient', 'StageAnimation', 'StageColoring',
+             'StageControl', 'StageOverlayEffect', 'StageFlashLight', 'StageDisplay', 'StageAudience', 'StageEmissive',
+             'PostEffect', 'StageCubemap', 'MemberAmbient', 'MemberRimLight', 'MemberSpotLightShaft', 'MemberSpotLightArea',
+             'MemberSwingBone', 'PropAmbient', 'PropRimLight', 'SplitScreen')
+    for i, name in enumerate(flags):
+        field = r.resolve_field(quality, f'<{name}>k__BackingField', 'System.Boolean', 1)
+        assert field['offset'] == 0x1C + i
+        fields.append(field)
+    classes = {key: {'ownerFullName': owner, **r.class_row(r.by_name[owner])} for key, owner in queue_classes.items()}
+    return dict(classes=classes, methods=methods, fields=fields,
+                cells={key: hex(va) for key, va in cells.items()}, usage=usage, callers=callers)
+
+
+def generate_jp(image, metadata, contract):
+    """Use the common callable signatures, resolving all addresses in JP."""
+    image_sha = hashlib.sha256(image).hexdigest()
+    metadata_sha = hashlib.sha256(metadata).hexdigest()
+    assert image_sha == '32177423acdecfa39fce1c7ed9d4f18d6ad57ed980b39d5967229a5c56221e6a'
+    assert metadata_sha == '63d7e0630bcb579bcdc8022e2d549409634521c1ec9a15b62f1887bc15574b82'
+    r = JpRegistry(image, metadata)
+    assert r.unpack('<QQ', r.CODE_REGISTRATION) == (114272, r.METHOD_POINTERS)
+
+    def read_at(address, size=32):
+        offset = r.off(address)
+        return image[offset:offset + size]
+
+    methods = {}
+    for key, row in contract['methods'].items():
+        owner, name = row['ownerFullName'], row['method_name']
+        if 'generic_argument' in row:
+            methods[key] = r.closed_method(owner, name, row['generic_argument'])
+        else:
+            methods[key] = r.resolve_method(owner, name, row['is_static'], row['return_type'], row['parameter_types'])
+        assert methods[key]['va'], f'No JP AOT body for {owner}.{name}'
+    fields = {key: r.resolve_field(row['ownerFullName'], row['field_name'], row['type'], row['size'])
+              for key, row in contract['fields'].items()}
+    classes = {key: r.class_row(r.by_name[key]) for key in contract['classes']}
+    for name, size in [('Unity.Jobs.JobHandle', 16), ('UnityEngine.SceneManagement.Scene', 4),
+                       ('UnityEngine.Vector3', 12), ('UnityEngine.Quaternion', 16), ('UnityEngine.Rect', 16),
+                       ('UnityEngine.Rendering.RenderTargetIdentifier', 40), ('LLAS.MBus.Live.PauseMessage', 1),
+                       ('System.Runtime.InteropServices.GCHandle', 4),
+                       ('LLAS.Components.Members.SwingBoneTransformBuffer', 96),
+                       ('LLAS.Components.Members.SwingColliderTransformBuffer', 64)]:
+        actual = r.class_row(r.by_name[name])
+        assert actual['value_size'] == size, f'JP value ABI differs for {name}'
+        classes.setdefault(name, actual)
+    assert fields['knee_r']['offset'] == fields['knee_l']['offset'] + 12
+    annotate_job_handle_abi(methods['job_complete'], read_at, 0x103917C4C, (0x1014856FC, 0x10148573C))
+
+    def native_pin(address, **proof):
+        return dict(va=hex(address), first32hex=read_at(address).hex(), **proof)
+
+    # Native targets are anchored by original JP callers or the registration
+    # tables. These checks keep the call contracts tied to the exact IPA.
+    helpers = {
+        'initialize_metadata': (0x101035ED4, 'Original generated managed method initialization calls'),
+        'object_new': (0x101012BF0, 'Original generated managed CLR object allocation calls'),
+        'particle_wake': (0x100610284, 'Original JP particle system culling wake, BL at 0x100622b14'),
+        'clock_now': (0x100A90040, 'Original JP TimeManager.Update, BL at 0x1008129a8'),
+    }
+    for call, name in [(0x100622B14, 'particle_wake'), (0x1008129A8, 'clock_now')]:
+        assert branch_target(call, r.unpack('<I', call)[0], link=True) == helpers[name][0]
+    native = {name: native_pin(address, original_call_contract=proof) for name, (address, proof) in helpers.items()}
+    for key, owner, method, is_static, result, params in [
+        ('type_from_handle', 'System.Type', 'GetTypeFromHandle', True, 'System.Type', ['System.RuntimeTypeHandle']),
+        ('is_instance', 'System.RuntimeType', 'IsInstanceOfType', False, 'System.Boolean', ['System.Object']),
+        ('gchandle_alloc', 'System.Runtime.InteropServices.GCHandle', 'Alloc', True, 'System.Runtime.InteropServices.GCHandle', ['System.Object']),
+        ('gchandle_get_target', 'System.Runtime.InteropServices.GCHandle', 'GetTarget', True, 'System.Object', ['System.Int32']),
+        ('gchandle_free', 'System.Runtime.InteropServices.GCHandle', 'FreeHandle', True, 'System.Void', ['System.Int32']),
+        ('white_texture', 'UnityEngine.Texture2D', 'get_whiteTexture', True, 'UnityEngine.Texture2D', []),
+        ('object_instance_id', 'UnityEngine.Object', 'GetInstanceID', False, 'System.Int32', []),
+    ]:
+        native[key] = r.resolve_method(owner, method, is_static, result, params)
+    native['object_alive'] = methods['alive']
+    add = 0x1023033BC
+    call = 0x10147B650
+    branch = r.unpack('<I', call)[0]
+    assert branch_target(call, branch, link=True) == add
+    size_word, items_word = r.unpack('<II', add + 0x20)
+    assert (size_word, items_word) == (0xB9401816, 0xF9400817)
+    fields['list_items'].update(offset=16, metadata_open_generic_offset=0, layout_proof='JP SetRenderTextures -> shared List.Add -> ldr x23,[x0,#0x10]')
+    fields['list_size'].update(offset=24, metadata_open_generic_offset=0, layout_proof='JP SetRenderTextures -> shared List.Add -> ldr w22,[x0,#0x18]')
+    native['reference_list_add'] = native_pin(add, command_buffer_call_va=hex(call), command_buffer_call_word=hex(branch),
+        size_load_va=hex(add + 0x20), size_load_word=hex(size_word), items_load_va=hex(add + 0x24), items_load_word=hex(items_word))
+    return dict(schema=1, region='JP', image_sha256=image_sha, metadata_sha256=metadata_sha,
+        registration_va=hex(r.REGISTRATION), code_registration_va=hex(r.CODE_REGISTRATION),
+        method_pointer_table_va=hex(r.METHOD_POINTERS),
+        registrations={name: dict(count=pair[0], pointer=hex(pair[1])) for name, pair in
+                       [('types', r.raw_types), ('field_offsets', r.offsets), ('type_sizes', r.sizes)]},
+        native=native, methods=methods, fields=fields, classes=classes, queue=generate_jp_queue(r, native_pin), missing=[])
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--ipa', type=Path, required=True)
+    p.add_argument('--region', choices=('GL', 'JP'), default='GL')
     p.add_argument('--contract', type=Path, default=Path(__file__).resolve().parents[2] / 'ci/sifas_mv_export/android/android_mv_game_bindings.cpp')
-    p.add_argument('--out', type=Path, default=Path(__file__).resolve().parents[1] / 'native/SIFASMVStaticProfile.json')
+    p.add_argument('--out', type=Path)
     a = p.parse_args()
+    native = Path(__file__).resolve().parents[1] / 'native'
+    app = 'allstars' if a.region == 'JP' else 'global'
     with zipfile.ZipFile(a.ipa) as z:
-        image = z.read('Payload/global.app/global')
-        metadata = z.read('Payload/global.app/Data/Managed/Metadata/global-metadata.dat')
-    result = generate(image, metadata, a.contract.read_text())
-    a.out.write_text(json.dumps(result, indent=2) + '\n')
+        image = z.read(f'Payload/{app}.app/{app}')
+        metadata = z.read(f'Payload/{app}.app/Data/Managed/Metadata/global-metadata.dat')
+    if a.region == 'JP':
+        contract = json.loads((native / 'SIFASMVStaticProfile.json').read_text())
+        result = generate_jp(image, metadata, contract)
+        output = a.out or native / 'SIFASMVStaticProfileJP.json'
+    else:
+        result = generate(image, metadata, a.contract.read_text())
+        output = a.out or native / 'SIFASMVStaticProfile.json'
+    output.write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(dict(methods=len(result['methods']), fields=len(result['fields']), classes=len(result['classes']), missing=result['missing'])))
     return bool(result['missing'])
 

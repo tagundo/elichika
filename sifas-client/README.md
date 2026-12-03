@@ -62,11 +62,18 @@ python3 -B ios/build/linux/package_standalone.py --repo . --source "$work/input.
 The JP build keeps the published JP v5 game's FOV, orientation, connection,
 and intro controls. The client settings menu adds a choice of 32–160 point
 areas and 0.5–5 second hold times. The default keeps the original 90 × 44 pt
-area and 2 second hold. The JP build contains no MP4 exporter or unified
-Elichika host.
+area and 2 second hold. The corner-only package uses the original JP game
+and settings and contains no MP4 exporter.
 
 The Linux packager reads `SIFAS_JP_3.12.0_PlayCover_v5.ipa` from
 [tagundo/elichika v2026.11.14.1](https://github.com/tagundo/elichika/releases/tag/v2026.11.14.1)
 and verifies the exact source IPA, original JP code, and ad-hoc signatures.
 Run `python3 ios/build/linux/build_jp_corner_client.py --help` for its pinned
 NDK, SDK and signer path arguments. The verification does not run PlayCover.
+
+To build the JP client with MV export, pass `--region JP` to both
+`ios/build/linux/compile_standalone.py` and `ios/build/linux/package_standalone.py`.
+The exporter verifies the JP v5 executable and its own 16 ARM64 entry shims,
+metadata/runtime bindings, FOV preferences, and PlayCover Metal callbacks.
+The build uses the same queue and MP4 controls as GL. This packaging step
+does not exercise them in the running game.

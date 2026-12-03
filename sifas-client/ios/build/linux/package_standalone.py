@@ -130,7 +130,7 @@ def preserve_single_fat_wrappers(source, stage, app, bundle_id, signer):
                         '--code-resources-file',str(resources),str(executable)],check=True)
     return sorted(adjusted)
 
-def package(repo, source, compile_dir, work, output, version, signer):
+def package(repo, source, compile_dir, work, output, version, signer, region="GL"):
     repo, source, compile_dir, work, output, signer = map(
         lambda path: Path(path).resolve(), (repo, source, compile_dir, work, output, signer)
     )
@@ -141,9 +141,11 @@ def package(repo, source, compile_dir, work, output, version, signer):
     require(not work.exists() and not output.exists() and not work.is_relative_to(repo) and not output.is_relative_to(repo),
             'Fresh paths outside source are required')
     require(sha256(signer)==SIGNER_SHA256,'Unexpected Linux signer bytes')
-    lock=json.loads((repo/'ios/build/inputs.lock.json').read_text()); pin=lock['game']
+    lock_name = 'inputs_jp.lock.json' if region == 'JP' else 'inputs.lock.json'
+    lock=json.loads((repo/'ios/build'/lock_name).read_text()); pin=lock['game']
     verify_file(source,pin)
     compile_proof=json.loads((compile_dir/'compile-proof.json').read_text())
+    require(compile_proof.get('region', 'GL') == region, 'Compiled native region differs from IPA region')
     for key in ('source_sha256','project_dependencies_sha256'):
         for rel,digest in compile_proof[key].items(): require(sha256(safe_member(repo,rel))==digest,'Sources changed after compile: '+rel)
     dylib=compile_dir/official.LIBRARY
@@ -188,6 +190,7 @@ def package(repo, source, compile_dir, work, output, version, signer):
     verify_file(source,pin)
     digest=sha256(output)
     report=dict(status='LINUX_CROSS_BUILD_ADHOC_PLAYCOVER_RUNTIME_UNTESTED',build=info['SIFASBuildVersion'],original=pin,
+         region=region,features={'mp4_export': True, 'mp4_queue': True, 'background_render': True},
          source_commit=compile_proof['source_commit'],compile=compile_proof,patch=patch_proof,
          signature=signature,preservation=preservation,signer=str(signer),signer_sha256=SIGNER_SHA256,
          restored_original_fat_wrappers=wrappers,
@@ -201,5 +204,6 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     for option in ('repo','source','compile-dir','work','output'): parser.add_argument('--'+option,required=True,type=Path)
     parser.add_argument('--version',required=True)
+    parser.add_argument('--region', choices=('GL','JP'), default='GL')
     parser.add_argument('--signer', required=True, type=Path, help='Pinned rcodesign 0.29.0 Linux x86_64 musl executable')
     package(**vars(parser.parse_args()))

@@ -36,7 +36,7 @@
 namespace {
 namespace rules = elichika::corner;
 
-#if defined(SIFAS_JP_CORNER_ONLY)
+#if defined(SIFAS_JP_CORNER_ONLY) || defined(SIFAS_MV_JP)
 // Public JP v5. Independently checked its original poll's 2-second timer,
 // 90×44 pt rectangle and the Objective-C delegate implementation addresses.
 constexpr uint8_t featureUUID[] = {0x4c, 0x4c, 0x44, 0x79, 0x55, 0x55, 0x31, 0x44,
@@ -199,7 +199,7 @@ const char *checkFeatures(Method receive, Method begin) {
         if (!text || text->addr != featureTextAddress || text->size != featureTextSize ||
             fnv1a(reinterpret_cast<const uint8_t *>(slide + text->addr), text->size) != featureTextFNV1a)
             return "corner.feature-code";
-#if defined(SIFAS_JP_CORNER_ONLY)
+#if defined(SIFAS_JP_CORNER_ONLY) || defined(SIFAS_MV_JP)
         Method poll=class_getInstanceMethod(objc_getClass("SIFASFeatures"), @selector(poll:));
         if (!poll || reinterpret_cast<uintptr_t>(method_getImplementation(poll)) != slide + 0x4024)
             return "corner.feature-poll";

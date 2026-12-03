@@ -20,21 +20,8 @@ from package_ipa import archive_stage, extract_original, zip_inventory
 from package_standalone import (SIGNER_SHA256, preserve_single_fat_wrappers,
                                 safe_member, verify_signed_app)
 
-PIN = {
-    'name': 'SIFAS_JP_3.12.0_PlayCover_v5.ipa',
-    'bytes': 63222269,
-    'sha256': 'cc1e0c8d4c0d573b61351bac066832d07e4cb1aa776594a9ba525e21ccfbe6cb',
-    'app': 'Payload/allstars.app/',
-    'executable': 'allstars',
-    'bundle_id': 'com.klab.lovelive.allstars',
-    'main_sha256': '32177423acdecfa39fce1c7ed9d4f18d6ad57ed980b39d5967229a5c56221e6a',
-    'main_uuid': 'a9bc7cec19e43a3e899dd2a3daa05723',
-    'feature_sha256': 'bc27ed2cdab364f0fd23e6c59a0043892a3a33fb14a1c5f6f9968aad3488774e',
-    'allowed_original_symlinks': {
-        'Payload/allstars.app/Frameworks/CydiaSubstrate.framework/Libraries/SubstrateInjection.dylib':
-            'SubstrateBootstrap.dylib',
-    },
-}
+PIN_PATH = Path(__file__).resolve().parents[1] / 'inputs_jp.lock.json'
+PIN = json.loads(PIN_PATH.read_text())['game']
 LIBRARY = 'SIFASCornerHold.dylib'
 LOAD = '@executable_path/Frameworks/' + LIBRARY
 SDK_COMMIT = '0222fd5413cf4b9af096f37b4621afa2688572f7'
@@ -73,7 +60,7 @@ def build(source, work, output, sdk, toolchain, signer, version):
     helper_paths = [build_script.with_name('package_standalone.py'), build_script.with_name('verify_adhoc_pages.py')]
     helper_paths += [build_script.parents[1] / name for name in
                      ('build_standalone_mv.py', 'common.py', 'package_ipa.py', 'signature_proof.py')]
-    source_paths = [native / name for name in SOURCE_NAMES + HEADER_NAMES] + [build_script, *helper_paths]
+    source_paths = [native / name for name in SOURCE_NAMES + HEADER_NAMES] + [build_script, PIN_PATH, *helper_paths]
     pins = {p.name: sha256(p) for p in source_paths}
     source_root = build_script.parents[4]
     source_commit = None

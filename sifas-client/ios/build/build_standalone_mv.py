@@ -83,7 +83,7 @@ def patched_main(original, pin):
     return result, proof
 
 
-def source_inputs(repo):
+def source_inputs(repo, region="GL"):
     native = repo / 'ios/native'
     sources = [native / name for name in SOURCES]
     decoder = repo / 'ci/sifas_mv_export/android/mv_audio_codec/clhca.c'
@@ -96,7 +96,8 @@ def source_inputs(repo):
                decoder.parent.parent / 'mv_particle_culling.h']
     require(all(p.is_file() and not p.is_symlink() for p in inputs),
             'Standalone native source closure is incomplete')
-    require((native / 'SIFASMVExportPatchProfile.h').read_text() == generated_header(load_profile()),
+    header = 'SIFASMVExportPatchProfileJP.h' if region == 'JP' else 'SIFASMVExportPatchProfile.h'
+    require((native / header).read_text() == generated_header(load_profile(region)),
             'Native shim header differs from the verified generated patch profile')
     return sources, decoder, inputs
 

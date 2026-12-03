@@ -1,0 +1,18 @@
+{
+  "purpose": "Exact published JP PlayCover v5 source IPA",
+  "game": {
+    "name": "SIFAS_JP_3.12.0_PlayCover_v5.ipa",
+    "bytes": 63222269,
+    "sha256": "cc1e0c8d4c0d573b61351bac066832d07e4cb1aa776594a9ba525e21ccfbe6cb",
+    "app": "Payload/allstars.app/",
+    "executable": "allstars",
+    "bundle_id": "com.klab.lovelive.allstars",
+    "main_sha256": "32177423acdecfa39fce1c7ed9d4f18d6ad57ed980b39d5967229a5c56221e6a",
+    "main_uuid": "a9bc7cec19e43a3e899dd2a3daa05723",
+    "feature_sha256": "bc27ed2cdab364f0fd23e6c59a0043892a3a33fb14a1c5f6f9968aad3488774e",
+    "allowed_original_symlinks": {
+      "Payload/allstars.app/Frameworks/CydiaSubstrate.framework/Libraries/SubstrateInjection.dylib": "SubstrateBootstrap.dylib"
+    },
+    "preserve_game_short_version": "3.12.0"
+  }
+}

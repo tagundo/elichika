@@ -13,7 +13,7 @@ FRAMEWORKS=('Foundation','CoreFoundation','UIKit','AVFoundation','CoreMedia','Co
 def run(cmd, cwd=None, *, capture=False):
     return subprocess.run([str(v) for v in cmd], cwd=cwd, text=True, check=True, stdout=subprocess.PIPE if capture else None).stdout
 
-def compile(repo, out, sdk, toolchain, source_commit=None):
+def compile(repo, out, sdk, toolchain, source_commit=None, region="GL"):
     repo, out, sdk, toolchain = map(lambda path: Path(path).resolve(), (repo, out, sdk, toolchain))
     sys.path.insert(0,str(repo/'ios/build'))
     import build_standalone_mv as official
@@ -29,10 +29,13 @@ def compile(repo, out, sdk, toolchain, source_commit=None):
         status=run(['git','status','--porcelain','--','ios/native','ios/build','ci/sifas_mv_export'],repo,capture=True)
         require(not status.strip(),'Native source check requires a clean checkout or an immutable scratch source snapshot')
     require(source_commit and len(source_commit)==40,'Specify the source commit for a Git archive tree')
-    sources,decoder,inputs=official.source_inputs(repo)
-    proof_inputs=inputs + [repo/x for x in ('ios/build/build_standalone_mv.py','ios/build/mv_export_profile.json','ios/build/inputs.lock.json')]
+    sources,decoder,inputs=official.source_inputs(repo, region)
+    profile, pin = (('mv_export_profile_JP.json','inputs_jp.lock.json') if region == 'JP' else
+                    ('mv_export_profile.json','inputs.lock.json'))
+    proof_inputs=inputs + [repo/'ios/build'/x for x in ('build_standalone_mv.py','mv_export_patch.py',profile,pin)]
     pins={p.relative_to(repo).as_posix():sha256(p) for p in proof_inputs}
     flags=['-target','arm64-apple-ios13.0','-isysroot',str(sdk),'-O2','-fvisibility=hidden','-DSIFAS_STANDALONE=1']
+    if region == 'JP': flags.append('-DSIFAS_MV_JP=1')
     cxx_flags=['-isystem',str(sdk/'usr/include/c++/v1'),'-std=c++17','-fobjc-arc','-fblocks','-Wall','-Wextra','-Wno-deprecated-declarations','-Wno-nullability-completeness','-I',str(repo/'ios/native')]
     out.mkdir(parents=True)
     cmds=[]; objects=[]
@@ -68,7 +71,7 @@ def compile(repo, out, sdk, toolchain, source_commit=None):
     background_inc='ios/native/SIFASMVMacBackground.inc'
     if (repo/background_inc).is_file():
         require(background_inc in pins and background_inc in project_dependencies,'Background helper was not pinned and compiled')
-    report=dict(source_commit=source_commit,source_sha256=pins,project_dependencies_sha256=project_dependencies,
+    report=dict(region=region,source_commit=source_commit,source_sha256=pins,project_dependencies_sha256=project_dependencies,
         native_compilation='Linux-host LLVM with commit-pinned Theos iPhoneOS16.5 SDK; no Xcode claim',
         SDK={'path':str(sdk),'commit':SDK_COMMIT,'tree':SDK_TREE},toolchain={'compiler':run([toolchain/'clang++','--version'],capture=True).splitlines()[0],
         'linker':run([toolchain/'ld64.lld','--version'],capture=True).splitlines()[0]},MachO=image,
@@ -85,5 +88,6 @@ if __name__=='__main__':
     parser.add_argument('--sdk', required=True, type=Path, help='iPhoneOS16.5.sdk in the pinned Theos SDK checkout')
     parser.add_argument('--toolchain', required=True, type=Path, help='NDK 28.2.13676358 host LLVM bin directory')
     parser.add_argument('--source-commit')
+    parser.add_argument('--region', choices=('GL','JP'), default='GL')
     args=parser.parse_args()
-    compile(args.repo, args.out, args.sdk, args.toolchain, args.source_commit)
+    compile(args.repo, args.out, args.sdk, args.toolchain, args.source_commit, args.region)
