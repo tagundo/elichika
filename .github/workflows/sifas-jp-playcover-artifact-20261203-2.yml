@@ -1,0 +1,88 @@
+name: Reproduce verified JP PlayCover 2026.12.03.2
+
+on:
+  push:
+    branches: [codex/sifas-client-jp-playcover-ci-20261203.2]
+    paths: [.github/workflows/sifas-jp-playcover-artifact-20261203-2.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SIFAS_SOURCE_COMMIT: 7aed85d2ec3578fea9975ed0a4a3924185f1e75a
+      LC_ALL: C
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ env.SIFAS_SOURCE_COMMIT }}
+          persist-credentials: false
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          cmdline-tools-version: '11076708'
+          packages: 'ndk;28.2.13676358'
+      - name: Restore exact game, Python, SDK, and signer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          original=SIFAS_JP_3.12.0_PlayCover_v5.ipa
+          gh release download v2026.11.14.1 --repo tagundo/elichika --pattern "$original"
+          printf '%s  %s\n' cc1e0c8d4c0d573b61351bac066832d07e4cb1aa776594a9ba525e21ccfbe6cb "$original" | sha256sum -c
+          python_archive=cpython-3.12.14+20260825-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
+          gh release download 20260825 --repo astral-sh/python-build-standalone --pattern "$python_archive"
+          printf '%s  %s\n' 7ce4a71285d913955a76053cc7605ea96da8ecada54dba9cf395245961816421 "$python_archive" | sha256sum -c
+          tar -xzf "$python_archive"
+          git clone --quiet --filter=blob:none --no-checkout https://github.com/theos/sdks.git theos-sdks
+          git -C theos-sdks sparse-checkout set iPhoneOS16.5.sdk
+          git -C theos-sdks checkout --quiet --detach 0222fd5413cf4b9af096f37b4621afa2688572f7
+          signer_archive=apple-codesign-0.29.0-x86_64-unknown-linux-musl.tar.gz
+          curl --fail --silent --show-error --location --retry 3 --output "$signer_archive" \
+            "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/0.29.0/$signer_archive"
+          printf '%s  %s\n' dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002 "$signer_archive" | sha256sum -c
+          tar -xzf "$signer_archive"
+      - name: Build, sign, and compare the complete IPA
+        working-directory: sifas-client
+        run: |
+          set -euo pipefail
+          # The reviewed archive records permissions for newly added members.
+          umask 077
+          test "$(git rev-parse HEAD)" = "$SIFAS_SOURCE_COMMIT"
+          python="$RUNNER_TEMP/python/bin/python3"
+          toolchain="$ANDROID_SDK_ROOT/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          printf '%s  %s\n' \
+            fa67443527ed9647f760d807e2a38f26340757123e643c4639cf273ed15d5ea7 "$RUNNER_TEMP/python/bin/python3.12" \
+            6156dd4e5e466333197a00b8d20bca72c292186643b749dcaaa3aa9164afb1de "$toolchain/clang" \
+            0bb0398c038e4c8b5e01e61061f6d9349961fb495efb4cbf2552e36058acf0be "$toolchain/ld64.lld" | sha256sum -c
+          export SIFAS_MV_SOURCE_IPA_JP="$RUNNER_TEMP/SIFAS_JP_3.12.0_PlayCover_v5.ipa"
+          "$python" -B -m unittest discover -s ios/ci -p 'test_mv_export_patch.py'
+          "$python" -B -m unittest discover -s ios/ci -p 'test_packaging.py'
+          delivery="$RUNNER_TEMP/jp-playcover-delivery"
+          compile="$RUNNER_TEMP/jp-playcover-compile"
+          packaging="$RUNNER_TEMP/jp-playcover-package"
+          ipa=SIFAS_JP_3.12.0_PlayCover_2026.12.03.2.ipa
+          mkdir "$delivery"
+          "$python" -B ios/build/linux/compile_standalone.py \
+            --repo . --region JP --out "$compile" --sdk "$RUNNER_TEMP/theos-sdks/iPhoneOS16.5.sdk" \
+            --toolchain "$toolchain" --source-commit "$SIFAS_SOURCE_COMMIT"
+          "$python" -B ios/build/linux/package_standalone.py \
+            --repo . --region JP --source "$SIFAS_MV_SOURCE_IPA_JP" --compile-dir "$compile" \
+            --work "$packaging" --output "$delivery/$ipa" --version 2026.12.03.2 \
+            --signer "$RUNNER_TEMP/apple-codesign-0.29.0-x86_64-unknown-linux-musl/rcodesign"
+          printf '%s  %s\n' 33420dc319846a3de5c4ce0fbe5e4dfa4bede09d0d0718f534126437c08806da "$ipa" \
+            > "$delivery/SHA256SUMS.txt"
+          (cd "$delivery" && sha256sum -c SHA256SUMS.txt)
+          cp "$packaging/package-proof.json" "$delivery/"
+      - name: Upload the verified IPA and build receipts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sifas-playcover-jp-2026.12.03.2
+          path: ${{ runner.temp }}/jp-playcover-delivery/
+          if-no-files-found: error
+          retention-days: 3
