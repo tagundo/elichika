@@ -10,7 +10,7 @@ inline constexpr ProbeStage parityProbeStages[]={{"native_start",240},{"native_p
     {"native_backend",150},{"native_dependencies",120},
     {"native_health",20},{"tls",30},{"tools",60},
     {"go_stop",30},{"config_read",90},{"go_restart",90},{"python_complete",10},{"web_admin",45},{"web_tools",45},
-    {"management_ui",120},{"complete",5}};
+    {"management_ui",120},{"management_go_restart",45},{"complete",5}};
 inline int probeStageIndex(const char *name,bool parity=false) {
     if (!name) return -1;
     if (!std::strcmp(name,"payload_prepare") || !std::strcmp(name,"payload_copy") ||
@@ -20,12 +20,21 @@ inline int probeStageIndex(const char *name,bool parity=false) {
     if (!std::strcmp(name,"tool_dependencies") || !std::strcmp(name,"tool_codecs") ||
         !std::strcmp(name,"tool_registries") || !std::strcmp(name,"tool_panels") ||
         !std::strcmp(name,"tool_panels_started")) return parity ? 3 : 0;
+    if (!std::strcmp(name,"management_restart_accepted")) return parity ? 14 : -1;
     if (!std::strcmp(name,"dependencies") || !std::strcmp(name,"registries") ||
         !std::strcmp(name,"texture_codecs") || !std::strcmp(name,"model_glb")) name="tools";
     const auto *stages=parity ? parityProbeStages : probeStages;
     const auto count=parity ? sizeof(parityProbeStages)/sizeof(*parityProbeStages) : sizeof(probeStages)/sizeof(*probeStages);
     for (unsigned i=0;i<count;++i) if (!std::strcmp(name,stages[i].name)) return i;
     return -1;
+}
+enum class ManagementRestartObservation { Waiting, Starting, Ready, Invalid };
+inline ManagementRestartObservation observeManagementRestart(std::uint64_t before,std::uint64_t current,
+                                                            bool stopped,bool starting,bool ready) {
+    if (!before || (current!=before && current!=before+1)) return ManagementRestartObservation::Invalid;
+    if (current==before) return stopped ? ManagementRestartObservation::Waiting : ManagementRestartObservation::Invalid;
+    if (ready) return ManagementRestartObservation::Ready;
+    return starting ? ManagementRestartObservation::Starting : ManagementRestartObservation::Invalid;
 }
 /* Test-only monotonic deadline policy. Alias/detail transitions and repeated
  * heartbeats cannot renew a parent stage's budget. Forward stages cannot escape
@@ -40,6 +49,7 @@ public:
     bool advance(const char *name,double now) {
         const int next=probeStageIndex(name,parity_);
         if (sealed_ || next<index_ || next<0 || now<event_ || expired(now)) return false;
+        if (parity_ && next==14 && (index_!=13 || now-entered_>=115 || std::strcmp(name,"management_restart_accepted"))) return false;
         // Only actual ordered worker callbacks can unlock a startup budget.
         if (parity_ && next!=index_) {
             if ((next==1 && (!payloadMerged_ || std::strcmp(name,"payload_verify"))) ||

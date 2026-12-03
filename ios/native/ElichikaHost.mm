@@ -6,6 +6,9 @@
 #include "SIFASProfile.h"
 #include "RSAPublicKey.hpp"
 #include "CandidatePolicy.hpp"
+#if ELICHIKA_SIMULATOR_PROBE
+#include "ProbeBudget.hpp"
+#endif
 #import <WebKit/WebKit.h>
 #import <Security/Security.h>
 #import <CommonCrypto/CommonDigest.h>
@@ -478,6 +481,9 @@ static const elichika::AppUISize &ELStoredAppUISize(void) {
 @property(nonatomic,copy) NSString *managementAccountNonce;
 @property(nonatomic,assign) NSInteger managementProbeStep;
 @property(nonatomic,assign) NSInteger managementProbeHTTPStatus;
+@property(nonatomic,assign) NSUInteger managementStoppedServerGeneration;
+@property(nonatomic,assign) BOOL managementRestartAccepted;
+@property(nonatomic,assign) NSTimeInterval managementInteractionDeadline;
 @property(nonatomic,assign) BOOL retentionProbeRunning;
 @property(nonatomic,assign) BOOL retainedDocumentsChecked;
 - (void)probeStorageService:(NSString *)service port:(NSInteger)port launch:(NSUInteger)launch completion:(void (^)(NSDictionary *reply))completion;
@@ -1181,6 +1187,30 @@ BOOL ElichikaHostShowGame(void) {
         if (self.managementProbeReply && self.managementProbeGeneration==generation) [self pollManagementProbe];
     });
 }
+- (void)observeManagementRestart:(NSDictionary *)value {
+    using Observation = elichika::ManagementRestartObservation;
+    NSString *state=value[@"server_state"];
+    NSUInteger current=[value[@"server_generation"] unsignedIntegerValue];
+    Observation observed=elichika::observeManagementRestart(_managementStoppedServerGeneration,current,
+        [state isEqual:@"stopped"],[state isEqual:@"starting"],[state isEqual:@"ready"] && [value[@"server_ready"] boolValue]);
+    if (observed==Observation::Invalid || (_managementRestartAccepted && observed==Observation::Waiting)) {
+        [self finishManagementProbe:@"The management service did not retain the accepted Go restart generation."]; return;
+    }
+    if (observed==Observation::Waiting) return;
+    if (!_managementRestartAccepted) {
+        if (NSProcessInfo.processInfo.systemUptime>=_managementInteractionDeadline) {
+            [self finishManagementProbe:@"Management did not accept the Go restart before its interaction deadline."]; return;
+        }
+        _managementRestartAccepted=YES;
+        _managementProof[@"accepted_restart_server_generation"]=@(current);
+        ElichikaHostProbeStage(@"management_restart_accepted");
+    }
+    if (observed==Observation::Ready && ELCore().ready() && _managementAvailable) {
+        _managementProof[@"ready_restart_server_generation"]=@(current);
+        _managementProof[@"server_restarted"]=@YES;
+        [self finishManagementProbe:nil];
+    }
+}
 - (void)pollManagementProbe {
     if (!_managementProbeReply) return;
     if (_managementProbeStep==0 && !_retainedDocumentsChecked) {
@@ -1209,10 +1239,11 @@ BOOL ElichikaHostShowGame(void) {
         ? ELAccountResponseValidationScript()
         : @"if(!window.ElichikaManagementReady||typeof window.ElichikaManagementProbe!=='function')return{waiting:true};"
         "const p=await window.ElichikaManagementProbe();if(p.error)return{error:true};"
-        "const s=window.ElichikaManagementProof||{};const r={javascript_ready:!!p.javascript_ready,state_fetch:!!p.state_fetch,controls_present:!!p.controls_present,native_binding:!!p.native_binding,server_ready:!!p.server_ready};"
+        "const s=window.ElichikaManagementProof||{};const g=Number.isSafeInteger(p.server_generation)&&p.server_generation>0?p.server_generation:0;"
+        "const r={javascript_ready:!!p.javascript_ready,state_fetch:!!p.state_fetch,controls_present:!!p.controls_present,native_binding:!!p.native_binding,server_ready:!!p.server_ready,server_state:p.server_state||'unknown',server_generation:g};"
         "if(step===0){const b=document.getElementById('server-stop');if(!b||b.disabled||!r.server_ready)return{waiting:true};b.click();r.requested='stop';}"
         "else if(step===1){if(r.server_ready||s.server_state!=='stopped'||!allowStart)return{waiting:true};r.requested='offline_accounts';}"
-        "else if(step===3){if(r.server_ready||s.server_state!=='stopped'||!allowStart)return{waiting:true};const b=document.getElementById('server-start');if(!b||b.disabled)return{waiting:true};b.click();r.requested='start';}"
+        "else if(step===3){if(r.server_ready||r.server_state!=='stopped'||!g||!allowStart)return{waiting:true};const b=document.getElementById('server-start');if(!b||b.disabled)return{waiting:true};b.click();r.requested='start';}"
         "return r;";
     if (@available(iOS 14.0,*)) {
         WKWebView *origin=_web;
@@ -1245,9 +1276,12 @@ BOOL ElichikaHostShowGame(void) {
                     else [self scheduleManagementPoll:generation];
                     return;
                 }
-                else if (self.managementProbeStep==3 && [value[@"requested"] isEqual:@"start"]) self.managementProbeStep=4;
-                else if (self.managementProbeStep==4 && [value[@"server_ready"] boolValue] && ELCore().ready() && self.managementAvailable) {
-                    self.managementProof[@"server_restarted"]=@YES; [self finishManagementProbe:nil]; return;
+                else if (self.managementProbeStep==3 && [value[@"requested"] isEqual:@"start"]) {
+                    self.managementStoppedServerGeneration=[value[@"server_generation"] unsignedIntegerValue];
+                    self.managementProof[@"stopped_server_generation"]=@(self.managementStoppedServerGeneration);
+                    self.managementProbeStep=4;
+                } else if (self.managementProbeStep==4) {
+                    [self observeManagementRestart:value];
                 }
             }
             [self scheduleManagementPoll:generation];
@@ -1258,6 +1292,8 @@ BOOL ElichikaHostShowGame(void) {
     if (_managementProbeReply || _storageProbeReply) { completion(@{@"ready":@NO,@"error":@"A management WebView probe is already running."}); return; }
     _managementProbeReply=[completion copy]; NSUInteger generation=++_managementProbeGeneration;
     _managementProbeStep=0; _managementProbeHTTPStatus=0; _managementAccountNonce=NSUUID.UUID.UUIDString; _retainedDocumentsChecked=NO; _retentionProbeRunning=NO;
+    _managementStoppedServerGeneration=0; _managementRestartAccepted=NO;
+    _managementInteractionDeadline=NSProcessInfo.processInfo.systemUptime+115;
     _managementProof=[@{@"schema":@1,@"ready":@NO,@"actual_management_webview":@(_web && [_web isDescendantOfView:self.view] && _web.navigationDelegate==self),
         @"page_loaded":@NO,@"javascript_ready":@NO,@"state_fetch":@NO,@"controls_present":@NO,@"native_binding":@NO,@"retained_panels":@NO,@"go_stopped":@NO,@"offline_accounts":@NO,@"server_restarted":@NO,@"error":@NO} mutableCopy];
     NSURLComponents *parts=[NSURLComponents componentsWithString:ELRuntimeStatus[@"admin_url"] ?: @""];
@@ -1265,7 +1301,8 @@ BOOL ElichikaHostShowGame(void) {
     _managementProbeNavigation=[self loadPanelURL:parts.URL];
     if (!_managementProbeNavigation) { [self finishManagementProbe:@"The actual management page URL was unavailable."]; return; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,115*NSEC_PER_SEC),dispatch_get_main_queue(),^{
-        if (self.managementProbeReply && self.managementProbeGeneration==generation) [self finishManagementProbe:@"Management stop/start proof exceeded its fixed deadline."];
+        if (self.managementProbeReply && self.managementProbeGeneration==generation && !self.managementRestartAccepted)
+            [self finishManagementProbe:@"Management interaction and restart acceptance exceeded the fixed deadline."];
     });
 }
 #endif

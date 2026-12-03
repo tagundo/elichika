@@ -428,6 +428,10 @@ def validate_reply(value, core_only, *, launch_number=None, require_parity_ui=Fa
                 'Extended Go startup must have one verified regional completion window')
         startup = tuple(event['detail'] for event in events if event['stage'] == 'native_dependencies')
         require(startup == TOOL_STARTUP_DETAILS, 'Native probe did not complete the dependency and listener boundaries in order')
+        management = next(event['elapsed_seconds'] for event in events if event['stage'] == 'management_ui')
+        restart = [event['elapsed_seconds'] for event in events if event['stage'] == 'management_go_restart']
+        require(len(restart) == 1 and restart[0] - management < 115 and elapsed - restart[0] < 45,
+                'Management must finish one accepted Go restart within both fixed windows')
     if not core_only:
         runtime = value.get('runtime_probe', {})
         tools = runtime.get('tools_probe', {})
@@ -471,6 +475,13 @@ def validate_reply(value, core_only, *, launch_number=None, require_parity_ui=Fa
                 require(ui.get(key) is True, 'Actual current management WebView gate failed: ' + key)
             require(ui.get('offline_accounts_http_status') == 200 and ui.get('offline_accounts_phase') == 'verified',
                     'Actual offline Accounts navigation and response proof is incomplete')
+            stopped_generation = ui.get('stopped_server_generation')
+            restarted_generation = ui.get('accepted_restart_server_generation')
+            ready_generation = ui.get('ready_restart_server_generation')
+            require(type(stopped_generation) is int and type(restarted_generation) is int
+                    and type(ready_generation) is int and stopped_generation > 0
+                    and restarted_generation == stopped_generation + 1 == ready_generation,
+                    'Actual management restart must belong to the new Go generation')
             error = ui.get('error')
             require(error is None or error is False or error == '', 'Actual management WebView probe reported an error')
             menu = value.get('unified_menu_probe', {})

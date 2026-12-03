@@ -136,7 +136,8 @@
   global.ElichikaManagementProbe=async function(){
     var value=await api("state?after="+after),native=global.ElichikaIOS&&await global.ElichikaIOS.request("status",{});
     var controls=["manage-home-tab","manage-downloads-tab","manage-app-tab","manage-server-tab","manage-help-tab","server-start","server-stop","logs","download-form","app-settings-form","server-settings-form"];
-    return {schema:1,javascript_ready:global.ElichikaManagementReady===true,state_fetch:value.schema===1&&!!value.server,controls_present:controls.every(function(id){return !!document.getElementById(id);}),native_binding:!!native&&typeof native==="object",server_ready:!!(value.server&&value.server.ready),state_fetches:stateFetches,error:false};
+    var server=value.server||{};
+    return {schema:1,javascript_ready:global.ElichikaManagementReady===true,state_fetch:value.schema===1&&!!value.server,controls_present:controls.every(function(id){return !!document.getElementById(id);}),native_binding:!!native&&typeof native==="object",server_ready:server.ready===true,server_state:server.state||server.phase||"unknown",server_generation:Number.isSafeInteger(server.generation)?server.generation:0,state_fetches:stateFetches,error:false};
   };
   function updateHeading(){setText($("management-title"),t({home:"home",downloads:"downloads",app:"appSettings",server:"serverSettings",help:"help"}[page]||"home"));}
   function selectPage(next){if(["home","downloads","app","server","help"].indexOf(next)<0)return;page=next;updateHeading();document.querySelectorAll("[data-view]").forEach(function(node){node.hidden=node.dataset.view!==page;});document.querySelectorAll("[data-page]").forEach(function(node){var active=node.dataset.page===page;node.classList.toggle("active",active);if(active)node.setAttribute("aria-current","page");else node.removeAttribute("aria-current");});if(global.ElichikaManagementReady)updateProof(true);}

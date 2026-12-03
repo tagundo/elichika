@@ -52,6 +52,9 @@ def aggregate(root, parity=True):
             reply['management_ui_probe']['error'] = False
             reply['management_ui_probe']['offline_accounts_http_status'] = 200
             reply['management_ui_probe']['offline_accounts_phase'] = 'verified'
+            reply['management_ui_probe']['stopped_server_generation'] = 7
+            reply['management_ui_probe']['accepted_restart_server_generation'] = 8
+            reply['management_ui_probe']['ready_restart_server_generation'] = 8
             reply['unified_menu_probe'] = {**dict.fromkeys(MENU_KEYS, True),
                 'fake_client_controls': True, 'real_game_fov': False,
                 'source_tag': 'SIMULATOR_FAKE_CLIENT_UI_ONLY', 'error': False}
@@ -227,7 +230,7 @@ class ParitySimulatorTests(unittest.TestCase):
     def test_backend_phase_matches_the_real_go_readiness_deadline_after_data_preparation(self):
         self.assertEqual(list(stage_budgets(True))[:5],
                          ['native_start','native_payload_verify','native_backend','native_dependencies','native_health'])
-        self.assertEqual(len(stage_budgets(True)),15)
+        self.assertEqual(len(stage_budgets(True)),16)
         self.assertNotIn('native_backend',stage_budgets())
         self.assertNotIn('native_dependencies',stage_budgets())
         watchdog=ProbeWatchdog(1,0,require_parity_ui=True)
@@ -415,6 +418,36 @@ class ParitySimulatorTests(unittest.TestCase):
         row = dict(progress('complete',11,elapsed=599),stage='management_ui',stage_budget_seconds=120)
         watchdog.observe(row,599); self.assertEqual(watchdog.stage_deadline,600)
         with self.assertRaisesRegex(ValueError,'absolute 600'): watchdog.check(600)
+
+    def test_management_restart_is_a_single_accepted_same_generation_within_both_windows(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = aggregate(Path(directory))['results'][0]['reply']
+        for change in ('actual slow restart', 'skipped boundary', 'unaccepted stage label',
+                       'repeated boundary', 'late acceptance', 'late readiness', 'wrong acceptance generation',
+                       'wrong final generation', 'never ready'):
+            with self.subTest(change=change):
+                reply = copy.deepcopy(base)
+                timing = reply['probe_timing']
+                events = timing['events']
+                management = next(row['elapsed_seconds'] for row in events if row['stage'] == 'management_ui')
+                restart = next(row for row in events if row['stage'] == 'management_go_restart')
+                restart['elapsed_seconds'] = management + 94
+                events[-1]['elapsed_seconds'] = restart['elapsed_seconds'] + 31
+                timing['elapsed_seconds'] = events[-1]['elapsed_seconds'] + .1
+                ui = reply['management_ui_probe']
+                if change == 'actual slow restart':
+                    validate_reply(reply, False, launch_number=1, require_parity_ui=True)
+                    continue
+                if change == 'skipped boundary': events.remove(restart)
+                if change == 'unaccepted stage label': restart['detail'] = ''
+                if change == 'repeated boundary': events.insert(-1, dict(restart))
+                if change == 'late acceptance': restart['elapsed_seconds'] = management + 115
+                if change == 'late readiness': timing['elapsed_seconds'] = restart['elapsed_seconds'] + 45
+                if change == 'wrong acceptance generation': ui['accepted_restart_server_generation'] = 9
+                if change == 'wrong final generation': ui['ready_restart_server_generation'] = 9
+                if change == 'never ready': ui['server_restarted'] = False
+                with self.assertRaises(ValueError):
+                    validate_reply(reply, False, launch_number=1, require_parity_ui=True)
 
 
 def native_fixture(root):

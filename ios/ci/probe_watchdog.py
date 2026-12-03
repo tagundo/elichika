@@ -32,10 +32,12 @@ DETAILS = {
     'native_payload_verify': {'payload_verify', 'payload_publish'},
     'native_backend': {'go_start', 'go_verified_clientdb'},
     'native_dependencies': set(TOOL_STARTUP_DETAILS),
+    'management_go_restart': {'management_restart_accepted'},
     'tools': {'dependencies', 'registries', 'texture_codecs', 'model_glb'},
 }
 PARITY_NATIVE_BOUNDARIES = {'native_payload_verify': 'payload_verify', 'native_backend': 'go_start',
-                            'native_dependencies': 'tool_dependencies'}
+                            'native_dependencies': 'tool_dependencies',
+                            'management_go_restart': 'management_restart_accepted'}
 FIELDS = {'schema', 'probe_kind', 'launch_number', 'sequence', 'stage', 'detail',
           'elapsed_seconds', 'stage_elapsed_seconds', 'stage_budget_seconds', 'status',
           'start_uptime_seconds', 'stage_enter_uptime_seconds', 'sample_uptime_seconds'}
@@ -59,6 +61,7 @@ def stage_budgets(require_parity_ui=False):
             budgets['native_dependencies'] = 120
         if name == 'web_tools':
             budgets['management_ui'] = 120
+            budgets['management_go_restart'] = 45
     return budgets
 
 
@@ -122,6 +125,10 @@ class ProbeWatchdog:
             if stage == 'native_payload_verify':
                 require(self.last is not None and self.last['stage'] == 'native_start',
                         'Simulator verification cannot skip payload preparation')
+            if stage == 'management_go_restart':
+                require(self.last is not None and self.last['stage'] == 'management_ui'
+                        and entered - self.last['stage_enter_uptime_seconds'] < 115,
+                        'Simulator restart must follow the bounded management interaction')
         if self.last is not None:
             require(elapsed >= self.last['elapsed_seconds']
                     and start == self.last['start_uptime_seconds']

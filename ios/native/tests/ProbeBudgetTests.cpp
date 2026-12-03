@@ -60,7 +60,15 @@ int main() {
     assert(elichika::probeStageIndex("tool_panels_started")==0);
     assert(elichika::probeStageIndex("dependencies",true)==6);
     assert(elichika::probeStageIndex("management_ui",true)==13);
-    assert(elichika::probeStageIndex("complete",true)==14);
+    assert(elichika::probeStageIndex("management_restart_accepted",true)==14);
+    assert(elichika::probeStageIndex("complete",true)==15);
+    using Restart = elichika::ManagementRestartObservation;
+    assert(elichika::observeManagementRestart(7,7,true,false,false)==Restart::Waiting);
+    assert(elichika::observeManagementRestart(7,8,false,true,false)==Restart::Starting);
+    assert(elichika::observeManagementRestart(7,8,false,false,true)==Restart::Ready);
+    assert(elichika::observeManagementRestart(7,9,false,true,false)==Restart::Invalid);
+    assert(elichika::observeManagementRestart(7,7,false,true,false)==Restart::Invalid);
+    assert(elichika::observeManagementRestart(7,8,true,false,false)==Restart::Invalid);
     elichika::ProbeBudget coldPayload(0,false,true);
     assert(!coldPayload.advance("payload_verify",60));
     assert(coldPayload.advance("payload_merge",90.911));
@@ -119,10 +127,19 @@ int main() {
     assert(parity.advance("management_ui",40));
     assert(parity.entered()==12 && parity.sequence()==paritySequence);
     assert(!parity.advance("complete",132)); // Repeating UI heartbeat cannot renew120.
+    assert(!parity.advance("complete",100)); // Ready proof requires an accepted new Go generation.
+    assert(!parity.advance("management_go_restart",106));
+    assert(!parity.advance("management_restart_accepted",127));
+    assert(parity.advance("management_restart_accepted",106));
+    assert(parity.stage().seconds==45 && parity.entered()==106);
+    assert(!parity.advance("management_restart_accepted",130));
+    assert(!parity.advance("complete",151));
+    assert(parity.advance("complete",137));
     const double parityTimes[]={239,328,347,366,395,454,483,553,554,563,599};
     elichika::ProbeBudget parityAbsolute(0,false,true);
     for (unsigned i=0;i<11;++i) assert(parityAbsolute.advance(parityStages[i],parityTimes[i]));
     assert(parityAbsolute.advance("management_ui",599.5));
+    assert(parityAbsolute.advance("management_restart_accepted",599.75));
     assert(!parityAbsolute.advance("complete",600));
     assert(parityAbsolute.expired(600));
     elichika::ProbeBudget queuedParity(0,false,true);
