@@ -14,11 +14,11 @@ import (
 )
 
 func spoolArchiveRequired(dataRoot string, selection assetdata.DownloadSelection) (result managementResponse, err error) {
-	names, err := asset.ArchiveRequiredFiles(selection)
+	plan, err := asset.ArchiveRequired(selection)
 	if err != nil {
 		return result, err
 	}
-	body, err := json.Marshal(names)
+	body, err := json.Marshal(plan)
 	if err != nil {
 		return result, err
 	}

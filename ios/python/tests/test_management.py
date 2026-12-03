@@ -483,7 +483,10 @@ class ManagementTests(unittest.TestCase):
         spool = self.data / Management.SPOOL_NAME
         spool.mkdir(mode=0o700)
         manifest = spool / "response-archive.body"
-        manifest.write_text('["original-pack"]')
+        preview = {"name": "gls3aw", "metapack": "dh50wv", "offset": 1567225, "size": 538144,
+                   "metapack_size": 9502709, "sha256": "2075b1d02708b111cc8837d91bc234142ff1b9bfbcdc8da4146174dcb93ebdc4"}
+        plan = {"names": ["original-pack"], "compact": [preview]}
+        manifest.write_text(json.dumps(plan))
         manifest.chmod(0o600)
         response = {"body_file": str(manifest), "body_bytes": manifest.stat().st_size}
         scope = {"region": "gl", "platform": "ios", "language": "en"}
@@ -493,7 +496,9 @@ class ManagementTests(unittest.TestCase):
             self.management.action(self.confirmed("download_archive", missing_only=True, **scope))
             self.assertEqual(self.wait()["status"], "done")
         self.assertEqual(command.call_args.args[0], {"command": "archive_required", **scope})
-        self.assertEqual(download.call_args.kwargs["required_names"], {"original-pack"})
+        from archive_profile_download import CompactPack, RequiredFiles
+        self.assertEqual(download.call_args.kwargs["required_names"],
+                         RequiredFiles(frozenset({"original-pack"}), (CompactPack(**preview),)))
         self.assertFalse(manifest.exists())
 
     def test_reset_requires_double_confirmation_and_restores_before_account_reset(self):

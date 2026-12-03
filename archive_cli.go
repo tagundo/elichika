@@ -56,15 +56,22 @@ func writeArchiveRequired(writer io.Writer, args []string) error {
 	if err != nil || missing {
 		return fmt.Errorf("invalid required Archive scope")
 	}
-	names, err := asset.ArchiveRequiredFiles(scope)
+	plan, err := asset.ArchiveRequired(scope)
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(names)
+	body, err := json.Marshal(plan.LegacyNames())
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(writer, "ELICHIKA_ARCHIVE_REQUIRED=%s\n", body)
+	if _, err := fmt.Fprintf(writer, "ELICHIKA_ARCHIVE_REQUIRED=%s\n", body); err != nil || len(plan.Compact) == 0 {
+		return err
+	}
+	body, err = json.Marshal(plan)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(writer, "ELICHIKA_ARCHIVE_COMPACT_REQUIRED=%s\n", body)
 	return err
 }
 
@@ -73,14 +80,14 @@ func runArchiveDownload(args []string) error {
 	if err != nil {
 		return err
 	}
-	var names []string
+	var plan *asset.ArchiveRequirement
 	if missing {
-		names, err = asset.ArchiveRequiredFiles(scope)
+		plan, err = asset.ArchiveRequired(scope)
 		if err != nil {
 			return err
 		}
 	}
-	namesJSON, err := json.Marshal(names)
+	planJSON, err := json.Marshal(plan)
 	if err != nil {
 		return err
 	}
@@ -113,7 +120,7 @@ try:
     packs, static, region, platform, language, workers = sys.argv[1:]
     provider.download(source, packs, static_packs=static, region=region, platform=platform,
                       language=language, workers=int(workers),
-                      required_names=json.loads(` + strconv.Quote(string(namesJSON)) + `), progress=progress)
+                      required_names=provider.decode_required_files(json.loads(` + strconv.Quote(string(planJSON)) + `)), progress=progress)
 except provider.DownloadError as error:
     print(str(error), file=sys.stderr)
     sys.exit(1)

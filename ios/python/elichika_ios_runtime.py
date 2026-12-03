@@ -34,9 +34,17 @@ _scope = None
 _cancel = threading.Event()
 _bootstrap_thread = None
 _management = None
+_PAYLOAD_PROGRESS_INTERVAL = .15
+_PAYLOAD_PROBE_STAGES = {
+    "copying_data": "payload_copy",
+    "validating": "payload_validate",
+    "merging": "payload_merge",
+    "verifying": "payload_verify",
+    "publishing": "payload_publish",
+}
 _PROBE_STAGES = frozenset({"payload_prepare", "go_start", "tool_dependencies", "tls", "tools",
                            "dependencies", "registries", "texture_codecs", "model_glb",
-                           "go_stop", "config_read", "go_restart", "python_complete"})
+                           "go_stop", "config_read", "go_restart", "python_complete", *_PAYLOAD_PROBE_STAGES.values()})
 
 
 def _probe_stage(stage):
@@ -83,14 +91,24 @@ def _prepare_data(config):
     payload_started = time.monotonic()
     payload_stage = [None, payload_started]
     substages = {}
+    last_report = payload_started
     def payload_progress(stage, completed, total, current=""):
+        nonlocal last_report
         now = time.monotonic()
-        if stage != payload_stage[0]:
+        stage_changed = stage != payload_stage[0]
+        if stage_changed:
             if payload_stage[0] is not None:
                 previous = payload_stage[0]
                 substages[previous] = substages.get(previous, 0) + now - payload_stage[1]
             payload_stage[:] = [stage, now]
-        _event("installing", stage=stage, completed=completed, total=total)
+            if stage in _PAYLOAD_PROBE_STAGES:
+                _probe_stage(_PAYLOAD_PROBE_STAGES[stage])
+        # Large payloads report progress for thousands of small files. The
+        # native bridge rebuilds UI work for every event, so send stage changes,
+        # completions and periodic counter updates.
+        if stage_changed or completed == total or now - last_report >= _PAYLOAD_PROGRESS_INTERVAL:
+            _event("installing", stage=stage, completed=completed, total=total)
+            last_report = now
     install_payload(seed.parent, root,
                     progress=payload_progress,
                     memory_budget_bytes=config.get("memory_budget_bytes"), cancelled=_cancel.is_set)

@@ -3,6 +3,11 @@
 int main() {
     elichika::ProbeBudget first(100);
     assert(first.advance("payload_prepare",150));
+    assert(first.advance("payload_copy",151));
+    assert(first.advance("payload_validate",155));
+    assert(first.advance("payload_merge",220));
+    assert(first.advance("payload_verify",225));
+    assert(first.advance("payload_publish",245));
     assert(first.advance("go_start",250));
     assert(first.entered()==100 && first.sequence()==1);
     assert(!first.advance("native_health",340)); // aliases did not extend startup240

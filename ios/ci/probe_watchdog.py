@@ -26,7 +26,8 @@ STAGE_SECONDS = {
     'complete': 5,
 }
 DETAILS = {
-    'native_start': {'payload_prepare', 'go_start', 'tool_dependencies'},
+    'native_start': {'payload_prepare', 'payload_copy', 'payload_validate', 'payload_merge',
+                     'payload_verify', 'payload_publish', 'go_start', 'tool_dependencies'},
     'native_backend': {'go_start'},
     'native_dependencies': {'tool_dependencies'},
     'tools': {'dependencies', 'registries', 'texture_codecs', 'model_glb'},

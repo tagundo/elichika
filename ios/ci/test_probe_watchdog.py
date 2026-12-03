@@ -40,6 +40,9 @@ class WatchdogTests(unittest.TestCase):
     def test_heartbeat_and_startup_detail_do_not_reset_stage_entrance(self):
         watchdog = ProbeWatchdog(1, 0)
         watchdog.observe(progress(detail='payload_prepare'), 0)
+        watchdog.observe(progress(elapsed=10, stage_elapsed=10, detail='payload_copy'), 10)
+        watchdog.observe(progress(elapsed=110, stage_elapsed=110, detail='payload_merge'), 110)
+        watchdog.observe(progress(elapsed=215, stage_elapsed=215, detail='payload_verify'), 215)
         watchdog.observe(progress(elapsed=239, stage_elapsed=239, detail='go_start'), 239)
         self.assertEqual(watchdog.stage_deadline, 240)
         with self.assertRaisesRegex(ValueError, 'fixed budget'):

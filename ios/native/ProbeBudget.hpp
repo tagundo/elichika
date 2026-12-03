@@ -12,7 +12,9 @@ inline constexpr ProbeStage parityProbeStages[]={{"native_start",240},{"native_b
     {"management_ui",120},{"complete",5}};
 inline int probeStageIndex(const char *name,bool parity=false) {
     if (!name) return -1;
-    if (!std::strcmp(name,"payload_prepare")) return 0;
+    if (!std::strcmp(name,"payload_prepare") || !std::strcmp(name,"payload_copy") ||
+        !std::strcmp(name,"payload_validate") || !std::strcmp(name,"payload_merge") ||
+        !std::strcmp(name,"payload_verify") || !std::strcmp(name,"payload_publish")) return 0;
     if (!std::strcmp(name,"go_start")) return parity ? 1 : 0;
     if (!std::strcmp(name,"tool_dependencies")) return parity ? 2 : 0;
     if (!std::strcmp(name,"dependencies") || !std::strcmp(name,"registries") ||

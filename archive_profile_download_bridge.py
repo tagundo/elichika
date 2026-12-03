@@ -8,9 +8,10 @@ import subprocess
 import time
 
 from archive_profile_download import (DEFAULT_WORKERS, MAX_WORKERS, Source, Cancelled, DownloadError, digest, download, console_progress_record,
-                                      select_profiles, validate_required_names)
+                                      decode_required_files, select_profiles, validate_required_names)
 
 REQUIRED_MARKER = b"ELICHIKA_ARCHIVE_REQUIRED="
+COMPACT_REQUIRED_MARKER = b"ELICHIKA_ARCHIVE_COMPACT_REQUIRED="
 MAX_REQUIRED_OUTPUT = 16 * 1024 * 1024
 REQUIRED_TIMEOUT = 180
 
@@ -138,16 +139,26 @@ def required_from_server(server_executable, data_dir, region, platform, language
         raise DownloadError(f"The local server could not determine required Archive files (exit {status}).")
     # Go may print startup diagnostics. They can contain runtime settings, so
     # surface only the exact machine-readable selection and suppress all logs.
-    marked = [line[len(REQUIRED_MARKER):] for line in capture.splitlines() if line.startswith(REQUIRED_MARKER)]
+    lines = capture.splitlines()
+    marked = [line[len(REQUIRED_MARKER):] for line in lines if line.startswith(REQUIRED_MARKER)]
+    compact = [line[len(COMPACT_REQUIRED_MARKER):] for line in lines if line.startswith(COMPACT_REQUIRED_MARKER)]
     if len(marked) != 1:
         raise DownloadError("The local server did not return a unique required Archive file list.")
+    if len(compact) > 1:
+        raise DownloadError("The local server did not return a unique compact Archive selection.")
     try:
         value = json.loads(marked[0])
+        plan = decode_required_files(json.loads(compact[0])) if compact else None
     except (ValueError, UnicodeError):
         raise DownloadError("The local server returned an unreadable required Archive file list.") from None
     if not isinstance(value, list):
         raise DownloadError("The local server returned an invalid required Archive file list.")
-    return validate_required_names(value)
+    names = validate_required_names(value)
+    if compact:
+        if plan is None or plan.names | {pack.metapack for pack in plan.compact} != names:
+            raise DownloadError("The local server's compact and whole Archive file lists disagree.")
+        return plan
+    return names
 
 
 def run_from_config(config_path, packs, region, platform, language, *, static_packs=None, required_names=None,

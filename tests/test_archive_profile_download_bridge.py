@@ -161,6 +161,22 @@ printf '%s\n' 'private config error' >&2
             with patch.object(bridge, "REQUIRED_TIMEOUT", .01), self.assertRaisesRegex(DownloadError, "timed out"):
                 bridge.required_from_server(binary, data, "gl", "android", "en")
 
+    def test_required_file_selection_prefers_the_optional_compact_plan(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            binary = data / "fake-server"
+            plan = dict(names=["existing"], compact=[dict(name="gl-preview", metapack="original", offset=6,
+                                                         size=20, metapack_size=60, sha256="1" * 64)])
+            command = "#!/bin/sh\ncat <<'END'\nELICHIKA_ARCHIVE_REQUIRED=%s\nELICHIKA_ARCHIVE_COMPACT_REQUIRED=" + json.dumps(plan) + "\nEND\n"
+            binary.write_text(command % '["existing","original"]')
+            binary.chmod(0o700)
+            result = bridge.required_from_server(binary, data, "gl", "ios", "ko")
+            self.assertEqual(result.names, {"existing"})
+            self.assertEqual((result.compact[0].name, result.compact[0].offset), ("gl-preview", 6))
+            binary.write_text(command % '["existing","wrong"]')
+            with self.assertRaisesRegex(DownloadError, "lists disagree"):
+                bridge.required_from_server(binary, data, "gl", "ios", "ko")
+
     def test_android_only_requests_filtered_plan_when_executable_is_present(self):
         with tempfile.TemporaryDirectory() as directory:
             data, library = Path(directory, "data"), Path(directory, "library")

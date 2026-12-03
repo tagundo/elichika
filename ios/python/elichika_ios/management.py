@@ -558,7 +558,7 @@ class Management:
         import ssl
         import urllib.request
         import certifi
-        from archive_profile_download import ArchiveRedirects, PublicHTTP, Cancelled, download, validate_required_names
+        from archive_profile_download import ArchiveRedirects, PublicHTTP, Cancelled, decode_required_files, download
         from archive_profile_download_bridge import MAX_REQUIRED_OUTPUT, load_source_config, resolve_download_settings
         from database_maintenance import guard
         source = load_source_config(self.catalog)
@@ -581,7 +581,9 @@ class Management:
                 path, stream = self._open_response_spool(reply, register=True)
                 try:
                     with stream:
-                        required_names = validate_required_names(json.loads(stream.read(MAX_REQUIRED_OUTPUT + 1)))
+                        required_names = decode_required_files(json.loads(stream.read(MAX_REQUIRED_OUTPUT + 1)))
+                        if required_names is None:
+                            raise ManagementError("INVALID_ARCHIVE_LIST", "The embedded server returned an empty Archive file plan.", 502)
                 finally:
                     self._discard_spool(path)
                 if job.should_stop():
