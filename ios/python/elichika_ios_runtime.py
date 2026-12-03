@@ -43,6 +43,7 @@ _PAYLOAD_PROBE_STAGES = {
     "publishing": "payload_publish",
 }
 _PROBE_STAGES = frozenset({"payload_prepare", "go_start", "tool_dependencies", "tls", "tools",
+                           "tool_codecs", "tool_registries", "tool_panels", "tool_panels_started",
                            "dependencies", "registries", "texture_codecs", "model_glb",
                            "go_stop", "config_read", "go_restart", "python_complete", *_PAYLOAD_PROBE_STAGES.values()})
 
@@ -236,10 +237,12 @@ def _start(config):
         dependencies = probe()
         if not dependencies["ready"]:
             raise RuntimeError("Bundled iOS dependencies failed: " + json.dumps(dependencies["failures"]))
+        _probe_stage("tool_codecs")
         from elichika_ios.codecs import install as install_codecs
         dependencies["codecs"] = install_codecs(payload.parent.parent / "Frameworks")
         if _cancel.is_set():
             raise InterruptedError("Setup cancelled")
+        _probe_stage("tool_registries")
         modules = [importlib.import_module(name) for name in ("adminui.server", "webtools.server")]
         _bind_managers(root, modules)
         from adminui.serverctl import register_controller
@@ -253,6 +256,7 @@ def _start(config):
             _server_lock.acquire()
             if _cancel.is_set():
                 raise InterruptedError("Setup cancelled")
+            _probe_stage("tool_panels")
             _servers.extend(bind_panels(modules, token, config.get("language", "en"), config.get("experimental_device") is True,
                                         management=_management))
             for server in _servers:
@@ -267,6 +271,7 @@ def _start(config):
             _server_lock.release()
         if _cancel.is_set():
             raise InterruptedError("Setup cancelled")
+        _probe_stage("tool_panels_started")
         urls = panel_urls(_servers, token)
         admin = urlsplit(urls[0])
         management_url = admin._replace(path="/ios/").geturl()

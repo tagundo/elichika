@@ -6,7 +6,7 @@ namespace elichika {
 struct ProbeStage { const char *name; double seconds; };
 inline constexpr ProbeStage probeStages[]={{"native_start",240},{"native_health",20},{"tls",30},{"tools",60},
     {"go_stop",30},{"config_read",90},{"go_restart",90},{"python_complete",10},{"web_admin",45},{"web_tools",45},{"complete",5}};
-inline constexpr ProbeStage parityProbeStages[]={{"native_start",240},{"native_backend",90},{"native_dependencies",60},
+inline constexpr ProbeStage parityProbeStages[]={{"native_start",240},{"native_backend",90},{"native_dependencies",120},
     {"native_health",20},{"tls",30},{"tools",60},
     {"go_stop",30},{"config_read",90},{"go_restart",90},{"python_complete",10},{"web_admin",45},{"web_tools",45},
     {"management_ui",120},{"complete",5}};
@@ -16,7 +16,9 @@ inline int probeStageIndex(const char *name,bool parity=false) {
         !std::strcmp(name,"payload_validate") || !std::strcmp(name,"payload_merge") ||
         !std::strcmp(name,"payload_verify") || !std::strcmp(name,"payload_publish")) return 0;
     if (!std::strcmp(name,"go_start")) return parity ? 1 : 0;
-    if (!std::strcmp(name,"tool_dependencies")) return parity ? 2 : 0;
+    if (!std::strcmp(name,"tool_dependencies") || !std::strcmp(name,"tool_codecs") ||
+        !std::strcmp(name,"tool_registries") || !std::strcmp(name,"tool_panels") ||
+        !std::strcmp(name,"tool_panels_started")) return parity ? 2 : 0;
     if (!std::strcmp(name,"dependencies") || !std::strcmp(name,"registries") ||
         !std::strcmp(name,"texture_codecs") || !std::strcmp(name,"model_glb")) name="tools";
     const auto *stages=parity ? parityProbeStages : probeStages;

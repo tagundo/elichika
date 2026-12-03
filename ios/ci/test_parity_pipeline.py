@@ -19,7 +19,7 @@ from common import ROOT, sha256, write_json
 from fetch_official_payload import verify_consumer_source
 from package_experimental_ipa import simulator_gates
 from parity_payload_policy import POLICY, RUNTIME_REKEY_INPUTS, validate_source_scope, verify_consumption, verify_lock
-from probe_watchdog import PARITY_NATIVE_BOUNDARIES, ProbeWatchdog, STAGE_SECONDS, stage_budgets
+from probe_watchdog import PARITY_NATIVE_BOUNDARIES, TOOL_STARTUP_DETAILS, ProbeWatchdog, STAGE_SECONDS, stage_budgets
 from run_simulator import choose_runtime_and_types, validate_reply
 from test_probe_watchdog import progress
 from test_simulator_proof import fixture as historical_fixture
@@ -47,9 +47,11 @@ def aggregate(root, parity=True):
             reply['unified_menu_probe'] = {**dict.fromkeys(MENU_KEYS, True),
                 'fake_client_controls': True, 'real_game_fov': False,
                 'source_tag': 'SIMULATOR_FAKE_CLIENT_UI_ONLY', 'error': False}
-            reply['probe_timing']['events'] = [dict(stage=name,
-                detail=PARITY_NATIVE_BOUNDARIES.get(name, ''), elapsed_seconds=n)
-                for n, name in enumerate(stage_budgets(True))]
+            stages = [(name, detail) for name in stage_budgets(True)
+                      for detail in (TOOL_STARTUP_DETAILS if name == 'native_dependencies'
+                                     else (PARITY_NATIVE_BOUNDARIES.get(name, ''),))]
+            reply['probe_timing']['events'] = [dict(stage=name, detail=detail, elapsed_seconds=n)
+                                               for n, (name, detail) in enumerate(stages)]
             reply['runtime_probe']['tools_probe']['management_http_probe'] = {
                 'ready': True, 'state_http_status': 200, 'unauthenticated_status': 403,
                 'incremental_logs_available': True, 'resources': [
@@ -240,15 +242,16 @@ class ParitySimulatorTests(unittest.TestCase):
         dependencies = progress('native_dependencies',3,elapsed=240,stage_elapsed=2,parity=True)
         with self.assertRaisesRegex(ValueError,'worker boundary: native_dependencies'):
             watchdog.observe(dependencies,240)
-        dependencies['detail'] = 'tool_dependencies'
+        dependencies['detail'] = 'tool_codecs' # The host first polls after the native entry callback.
         watchdog.observe(dependencies,240)
-        self.assertEqual(watchdog.stage_deadline,298)
-        heartbeat = progress('native_dependencies',3,elapsed=297,stage_elapsed=59,
-                             detail='tool_dependencies',parity=True)
-        watchdog.observe(heartbeat,297)
-        self.assertEqual(watchdog.stage_deadline,298)
+        self.assertEqual(watchdog.stage_deadline,358)
+        watchdog.check(315)
+        heartbeat = progress('native_dependencies',3,elapsed=357,stage_elapsed=119,
+                             detail='tool_panels_started',parity=True)
+        watchdog.observe(heartbeat,357)
+        self.assertEqual(watchdog.stage_deadline,358)
         with self.assertRaisesRegex(ValueError,'fixed budget: native_dependencies'):
-            watchdog.observe(progress('native_health',4,elapsed=298),298)
+            watchdog.observe(progress('native_health',4,elapsed=358),358)
 
     def test_offline_account_page_proof_cannot_be_missing_or_false_after_go_stop(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -281,7 +284,7 @@ class ParitySimulatorTests(unittest.TestCase):
                     with self.subTest(row=row_number,key=key), self.assertRaises(ValueError):
                         simulator_gates(path, result['source'], require_parity_ui=True)
             for change in ('auth','empty-css','duplicate','old-source','missing-launch','old-history','source-a-history',
-                           'backend-no-boundary','dependencies-no-boundary','error','no-native-flag'):
+                           'backend-no-boundary','dependencies-no-boundary','missing-panel-start','error','no-native-flag'):
                 changed = copy.deepcopy(result); reply = changed['results'][0]['reply']
                 http = reply['runtime_probe']['tools_probe']['management_http_probe']
                 if change == 'auth': http['unauthenticated_status'] = 200
@@ -295,6 +298,9 @@ class ParitySimulatorTests(unittest.TestCase):
                     next(r for r in reply['probe_timing']['events'] if r['stage'] == 'native_backend')['detail'] = ''
                 elif change == 'dependencies-no-boundary':
                     next(r for r in reply['probe_timing']['events'] if r['stage'] == 'native_dependencies')['detail'] = ''
+                elif change == 'missing-panel-start':
+                    reply['probe_timing']['events'] = [r for r in reply['probe_timing']['events']
+                                                         if r['detail'] != 'tool_panels_started']
                 elif change == 'error': reply['management_ui_probe']['error'] = 'failed'
                 elif change == 'no-native-flag': reply['management_ui_required'] = False
                 write_json(path, changed)

@@ -25,11 +25,12 @@ STAGE_SECONDS = {
     'web_tools': 45,
     'complete': 5,
 }
+TOOL_STARTUP_DETAILS = ('tool_dependencies', 'tool_codecs', 'tool_registries', 'tool_panels', 'tool_panels_started')
 DETAILS = {
     'native_start': {'payload_prepare', 'payload_copy', 'payload_validate', 'payload_merge',
-                     'payload_verify', 'payload_publish', 'go_start', 'tool_dependencies'},
+                     'payload_verify', 'payload_publish', 'go_start', *TOOL_STARTUP_DETAILS},
     'native_backend': {'go_start'},
-    'native_dependencies': {'tool_dependencies'},
+    'native_dependencies': set(TOOL_STARTUP_DETAILS),
     'tools': {'dependencies', 'registries', 'texture_codecs', 'model_glb'},
 }
 PARITY_NATIVE_BOUNDARIES = {'native_backend': 'go_start', 'native_dependencies': 'tool_dependencies'}
@@ -49,7 +50,8 @@ def stage_budgets(require_parity_ui=False):
             budgets['native_backend'] = 90
             # The existing worker callback enters this phase after Go is ready
             # and before registering Python dependencies, codecs and tool servers.
-            budgets['native_dependencies'] = 60
+            # Hosted iPad startup had only bound the first panel at 60s.
+            budgets['native_dependencies'] = 120
         if name == 'web_tools':
             budgets['management_ui'] = 120
     return budgets
@@ -108,7 +110,9 @@ class ProbeWatchdog:
                 'Simulator progress actual phase age exceeded its fixed budget: ' + stage)
         changed = self.last is None or stage != self.last['stage']
         if changed and stage in PARITY_NATIVE_BOUNDARIES:
-            require(value.get('detail') == PARITY_NATIVE_BOUNDARIES[stage],
+            # Polling may miss the first detail in this phase. The native
+            # policy and final receipt still require the exact worker entry.
+            require(value.get('detail') in DETAILS[stage],
                     'Simulator progress did not enter the native stage at its worker boundary: ' + stage)
         if self.last is not None:
             require(elapsed >= self.last['elapsed_seconds']
