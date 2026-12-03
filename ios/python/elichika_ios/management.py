@@ -26,6 +26,23 @@ from urllib.parse import parse_qs, unquote, urlsplit
 os = importlib.import_module("os")
 
 
+def _simulator_account_response_page(body):
+    anchor = "const data = await result.json()"
+    if body.count(anchor) != 1:
+        raise ManagementError("ACCOUNTS_PROBE_TEMPLATE", "The account picker response probe had no unique JSON seam.", 502)
+    capture = """
+                const accountEndpoint = new URL('/ios/server/webui/user/native_accounts', location.href);
+                const responseURL = new URL(result.url);
+                const validAccounts = result.status === 200 && result.ok && !result.redirected &&
+                    responseURL.href === accountEndpoint.href && !!data && Array.isArray(data.accounts) &&
+                    data.accounts.every(row => !!row && Number.isInteger(row.user_id) && Number.isInteger(row.rank));
+                window.__elichikaAccountResponse = Object.freeze({
+                    schema: 1, document: window.__elichikaNativeDocument, observed: true,
+                    valid: validAccounts, http_status: result.status, count: validAccounts ? data.accounts.length : 0
+                });"""
+    return body.replace(anchor, anchor + capture, 1)
+
+
 class ManagementError(RuntimeError):
     def __init__(self, code, message, status=400):
         super().__init__(message)
@@ -863,6 +880,9 @@ class Management:
                     except UnicodeError:
                         raise ManagementError("INVALID_WEBUI_ENCODING", "The account/admin interface is not valid UTF-8.", 502) from None
                     if media_type == "text/html":
+                        if (self.config.get("simulator_probe_only") is True and
+                                urlsplit(handler.path).path == "/ios/server/webui/user/login"):
+                            body = _simulator_account_response_page(body)
                         link = '<nav style="margin:8px"><a href="/ios/">Management / 관리 / 管理</a></nav>'
                         body, count = re.subn(r"(<body\b[^>]*>)", lambda match: match[0] + link, body, count=1, flags=re.IGNORECASE)
                         if not count:

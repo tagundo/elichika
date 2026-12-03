@@ -2,6 +2,7 @@
 """Orchestrate actual Apple builds; compile evidence cannot become an IPA."""
 from __future__ import annotations
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -32,6 +33,7 @@ def prepare_probe(probe, runtime, payload, evidence, *, full, probe_only=False):
 
 
 def main():
+    build_started_utc = datetime.now(timezone.utc)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=('sdk-compile', 'core-runtime', 'tools-runtime', 'experimental-candidate', 'experimental-package', 'experimental-parity', 'full-candidate'), default='sdk-compile')
     parser.add_argument('--repo', type=Path, default=ROOT)
@@ -64,7 +66,7 @@ def main():
                    'sdk_simulator': run(['xcrun', '--sdk', 'iphonesimulator', '--show-sdk-version'], capture=True).strip(),
                    'source_lock_sha256': sha256(repo / 'ios/build/inputs.lock.json'),
                    'runtime_lock_sha256': sha256(repo / 'ios/runtime/runtime-lock.json'),
-                   'workflow_run': os.environ.get('GITHUB_RUN_ID'),
+                   'workflow_run': os.environ.get('GITHUB_RUN_ID'), 'build_started_utc': build_started_utc.isoformat(),
                    'actual_phone_gameplay_verified': False}
     write_json(evidence / 'environment.json', environment)
     full = args.mode == 'full-candidate'
@@ -72,7 +74,8 @@ def main():
     package_only = args.mode == 'experimental-package'
     parity = args.mode == 'experimental-parity'
     if parity and not args.version:
-        args.version = bundle_versions()['canonical'].rsplit('.', 1)[0] + '.3'
+        args.version = bundle_versions(now=build_started_utc)['canonical'].rsplit('.', 1)[0] + '.3'
+    versions = bundle_versions(args.version, now=build_started_utc)
     experimental = args.mode in ('experimental-candidate', 'experimental-package', 'experimental-parity')
     full_tools = full or tools_probe or experimental
     require(package_only or args.simulator_proof_root is None, 'Only experimental-package may consume prior Simulator proof')
@@ -140,11 +143,12 @@ def main():
     if not tools_probe:
         native = work / 'device/ElichikaHost.framework'
         build_host(repo, 'iphoneos', runtimes['device'] / 'Frameworks/Python.framework', archives['device'],
-                   native, evidence / 'native-device.json', build_version=args.version)
+                   native, evidence / 'native-device.json', build_version=versions['canonical'], build_started_utc=build_started_utc)
     if not package_only:
         probe = work / 'simulator/ElichikaSimulatorProbe.app'
         build_host(repo, 'iphonesimulator', runtimes['simulator'] / 'Frameworks/Python.framework', archives['simulator'],
-                   probe, evidence / 'native-simulator.json', simulator_probe=True, build_version=args.version)
+                   probe, evidence / 'native-simulator.json', simulator_probe=True, build_version=versions['canonical'],
+                   build_started_utc=build_started_utc)
     if args.mode == 'sdk-compile':
         write_json(evidence / 'result.json', {**environment, 'status': 'PASS_REAL_DEVICE_AND_SIMULATOR_SDK_COMPILE_ONLY',
                    'runtime_executed': False, 'IPA_produced': False, 'toolset_complete': False,
@@ -197,7 +201,6 @@ def main():
         run([sys.executable, '-B', repo / 'ios/build/fetch_game.py', '--output', source,
              '--report', evidence / 'game-input-provenance.json', *local_input], cwd=repo)
         environment['game_input_provenance'] = json.loads((evidence / 'game-input-provenance.json').read_text())
-    versions = bundle_versions(args.version)
     if experimental:
         from package_experimental_ipa import package_experimental
         output = args.delivery / ('Elichika-SIFAS-GL-' + versions['canonical'] + '-EXPERIMENTAL-ARCHIVE_PENDING-UNTESTED_DEVICE.ipa')
@@ -206,12 +209,13 @@ def main():
                       lock=json.loads((repo / 'ios/build/inputs.lock.json').read_text()),
                       version=versions['canonical'], repo=repo,
                       payload_consumption=environment.get('official_payload_consumption'),
-                      simulator_consumption=simulator_consumption, require_parity_ui=parity)
+                      simulator_consumption=simulator_consumption, require_parity_ui=parity, build_started_utc=build_started_utc)
     else:
         output = args.delivery / ('Elichika-SIFAS-GL-' + versions['canonical'] + '-UNTESTED-iPhone-iPad.ipa')
         receipt = package(source, runtimes['device'], native, payload, output, work / 'ipa-stage',
                           evidence / 'IPA-build.json', lock=json.loads((repo / 'ios/build/inputs.lock.json').read_text()),
-                          version=versions['canonical'], repo=repo, simulator_report=simulator_report)
+                          version=versions['canonical'], repo=repo, simulator_report=simulator_report,
+                          build_started_utc=build_started_utc)
     (args.delivery / 'SHA256SUMS').write_text(receipt['IPA']['sha256'] + '  ' + output.name + '\n')
     write_json(args.delivery / 'candidate-manifest.json', receipt)
     result_status = ('PASS_FRESH_PARITY_DEVICE_AND_SIMULATOR_GATES_PENDING_MAC' if parity else

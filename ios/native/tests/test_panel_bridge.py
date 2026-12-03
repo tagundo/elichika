@@ -3,6 +3,7 @@
 This does not substitute for the real retained-WK Simulator proof.
 """
 from pathlib import Path
+import importlib.util
 import json
 import re
 import shutil
@@ -153,18 +154,22 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   picker.fields.set('native-account-picker',{hidden:false});let count=1,nativeReady=false,fetches=0;
   picker.fields.set('native-account-list',{querySelectorAll:()=>Array(count).fill({})});
   picker.context.fetch=()=>{++fetches;throw Error('Proof must not repeat the account page request')};
-  picker.onRequest=r=>queueMicrotask(()=>deliver(picker,r,{real_backend_ready:nativeReady}));
+  let wrongNonce=false;
+  picker.onRequest=r=>queueMicrotask(()=>deliver(picker,r,{real_backend_ready:nativeReady,
+    nonce:wrongNonce?'stale':r.nonce,generation:r.generation}));
   const accountArgs={step:2,allowStart:true,accountNonce:'fresh-probe',accountGeneration:4};
-  const captured={schema:1,nonce:accountArgs.accountNonce,generation:accountArgs.accountGeneration,
-    document:picker.context.__elichikaNativeDocument,observed:true,valid:true,http_status:200,count:1};
+  const captured={schema:1,document:picker.context.__elichikaNativeDocument,observed:true,valid:true,http_status:200,count:1};
   picker.context.__elichikaAccountResponse={...captured};
   value=await body(picker,code.offline_body,accountArgs);assert.equal(value.offline_accounts,true);
-  assert.equal(picker.requests.at(-1).action,'status');
+  assert.equal(picker.requests.at(-1).action,'__probe_accounts_status');
+  assert.equal(picker.requests.at(-1).nonce,accountArgs.accountNonce);
+  assert.equal(picker.requests.at(-1).generation,accountArgs.accountGeneration);
+  wrongNonce=true;value=await body(picker,code.offline_body,accountArgs);assert.equal(value.offline_accounts,false);wrongNonce=false;
   for(const invalid of [{http_status:500},{valid:false},{count:-1},{count:1.5}]){
     picker.context.__elichikaAccountResponse={...captured,...invalid};
     value=await body(picker,code.offline_body,accountArgs);assert.equal(value.error,true);
   }
-  for(const stale of [{nonce:'old-probe'},{generation:3},{document:'old-document'},{observed:false},{schema:2}]){
+  for(const stale of [{document:'old-document'},{observed:false},{schema:2}]){
     picker.context.__elichikaAccountResponse={...captured,...stale};
     value=await body(picker,code.offline_body,accountArgs);assert.equal(value.waiting,true);
   }
@@ -190,16 +195,21 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
 
 
 class PanelBridgeTests(unittest.TestCase):
-    def test_account_observer_binds_the_real_fetch_to_the_current_bridge_document(self):
+    def test_account_picker_records_its_single_authenticated_response_in_the_current_document(self):
         node = shutil.which('node')
         self.assertIsNotNone(node, 'Node is required to exercise the shipped bridge')
-        source = (Path(__file__).resolve().parents[1] / 'ElichikaHost.mm').read_text()
-        helper = source.split('static NSString *ELAccountResponseObserverScript(void) {', 1)[1].split('\n}', 1)[0]
-        observer = ''.join(json.loads(match.group(1)) for match in _LITERAL.finditer(helper))
-        scripts = {'bridge': _published_scripts(source)['bridge'], 'observer': observer}
+        root = Path(__file__).resolve().parents[3]
+        source = (root / 'ios/native/ElichikaHost.mm').read_text()
+        spec = importlib.util.spec_from_file_location('management_probe_fixture', root / 'ios/python/elichika_ios/management.py')
+        management = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(management)
+        original = (root / 'webui/user/login.html').read_text()
+        html = management._simulator_account_response_page(management.Management._rewrite_webui(original))
+        account_page = re.search(r'<script>\s*(async function try_login\(\).*?)</script>', html, re.DOTALL).group(1)
+        scripts = {'bridge': _published_scripts(source)['bridge'], 'accountPage': account_page}
         code = r'''
 const assert=require('node:assert/strict'),http=require('node:http'),vm=require('node:vm');
-const scripts=JSON.parse(process.argv[1]),binding={nonce:'fixture-probe',generation:4};
+const scripts=JSON.parse(process.argv[1]);
 const endpoint='/ios/server/webui/user/native_accounts';
 let hits=0,serial=0;
 const server=http.createServer((req,res)=>{
@@ -209,41 +219,31 @@ const server=http.createServer((req,res)=>{
   res.end(JSON.stringify({accounts:[{user_id:7,rank:4}]}));
 });
 function page(origin){
+  const fields = new Map();
+  for (const id of ['login_form','native-account-picker','native-account-empty','native-account-list'])
+    fields.set(id,{hidden:true,children:[],appendChild(el){this.children.push(el)}});
   const context={URL,Request,crypto:{randomUUID:()=>`doc-${++serial}`},
     location:{origin,pathname:'/ios/server/webui/user/login',href:origin+'/ios/server/webui/user/login'},
     addEventListener:()=>{},fetch:(url,options)=>fetch(new URL(url,origin),{
-      ...options,headers:{Authorization:'Bearer fixture-auth'}})};
+      ...options,headers:{Authorization:'Bearer fixture-auth'}}),document:{
+      body:{dataset:{}},getElementById:id=>fields.get(id),createElement:()=>({dataset:{}})}};
   context.window=context;vm.createContext(context);
   const run=script=>vm.runInContext(script,context);
-  // A document-start observer must work even if its independent bridge
-  // script has not executed yet. The actual page fetch runs after both.
-  run(scripts.observer.replace('__ELICHIKA_ACCOUNT_BINDING__',JSON.stringify(binding)));
   run(scripts.bridge);
-  return {context,run};
-}
-async function observed(context){
-  for(let i=0;i<50;i++){
-    if(context.__elichikaAccountResponse?.observed)return context.__elichikaAccountResponse;
-    await new Promise(resolve=>setTimeout(resolve,10));
-  }
-  throw Error('Observed account response was never published');
+  run(scripts.accountPage);
+  return {context,fields};
 }
 (async()=>{
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const origin=`http://127.0.0.1:${server.address().port}`,active=page(origin);
-  const response=await active.context.fetch(endpoint,{cache:'no-store'});
-  assert.equal((await response.json()).accounts.length,1);
-  const receipt=await observed(active.context);
+  await active.context.try_login();
+  const receipt=active.context.__elichikaAccountResponse;
+  assert.equal(receipt.schema,1);assert.equal(receipt.observed,true);
   assert.equal(receipt.valid,true);assert.equal(receipt.http_status,200);assert.equal(receipt.count,1);
-  assert.equal(receipt.nonce,binding.nonce);assert.equal(receipt.generation,binding.generation);
+  assert.equal(active.fields.get('native-account-list').children.length,1);
+  assert.equal(active.fields.get('native-account-picker').hidden,false);
   assert.equal(receipt.document,active.context.__elichikaNativeDocument);
   assert.equal(hits,1);
-  const departed=page(origin),responseFromOldDocument=departed.context.fetch(endpoint);
-  departed.run(scripts.bridge);
-  await responseFromOldDocument;
-  await new Promise(resolve=>setTimeout(resolve,40));
-  assert.equal(departed.context.__elichikaAccountResponse.observed,false);
-  assert.equal(hits,2);
 })().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>server.close());
 '''
         result = subprocess.run([node, '-e', code, json.dumps(scripts)], capture_output=True, text=True, timeout=15)

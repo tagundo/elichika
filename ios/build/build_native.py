@@ -73,7 +73,8 @@ def build_go(repo, sdk, output, report):
     return result
 
 
-def build_host(repo, sdk, python_framework, go_archive, output, report, *, simulator_probe=False, build_version=None):
+def build_host(repo, sdk, python_framework, go_archive, output, report, *, simulator_probe=False, build_version=None,
+               build_started_utc=None):
     repo, python_framework, go_archive = map(lambda p: Path(p).resolve(), (repo, python_framework, go_archive))
     output = Path(output).absolute()
     require(not output.exists(), 'Fresh native framework/app output required')
@@ -135,7 +136,7 @@ def build_host(repo, sdk, python_framework, go_archive, output, report, *, simul
             'CFBundleShortVersionString': '1.0', 'CFBundleVersion': '1', 'MinimumOSVersion': '13.0',
             'CFBundleSupportedPlatforms': ['iPhoneSimulator' if simulator_probe else 'iPhoneOS']}
     from package_ipa import bundle_versions
-    versions = bundle_versions(build_version)
+    versions = bundle_versions(build_version, now=build_started_utc)
     info['ElichikaUnifiedBuildVersion'] = versions['canonical']
     if simulator_probe:
         info.update(CFBundleVersion=versions['CFBundleVersion'], UIDeviceFamily=[1, 2],

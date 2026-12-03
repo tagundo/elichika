@@ -380,40 +380,18 @@ NSString *ElichikaHostDiagnosticsJSON(void) {
 @end
 
 #if ELICHIKA_SIMULATOR_PROBE
-static NSString *ELAccountResponseObserverScript(void) {
-    return @"/* ELICHIKA_ACCOUNT_RESPONSE_OBSERVER */((binding)=>{"
-    "const original=window.fetch;let sequence=0,receipt=null;"
-    "Object.defineProperty(window,'__elichikaAccountResponse',{get:()=>receipt});"
-    "const publish=(id,doc,status,valid,count)=>{if(id!==sequence||window.__elichikaNativeDocument!==doc)return;"
-    "receipt=Object.freeze({schema:1,nonce:binding.nonce,generation:binding.generation,document:doc,observed:true,valid:valid,http_status:status,count:count});};"
-    "window.fetch=function(...args){const pending=Reflect.apply(original,this,args);try{"
-    "const doc=window.__elichikaNativeDocument,input=args[0],options=args[1]||{};let address,method='GET',credentials='same-origin';"
-    "if(typeof input==='string')address=input;else if(typeof URL!=='undefined'&&input instanceof URL)address=input.href;"
-    "else if(typeof Request!=='undefined'&&input instanceof Request){address=input.url;method=input.method;credentials=input.credentials;}else return pending;"
-    "if(options.method!==undefined)method=options.method;if(options.credentials!==undefined)credentials=options.credentials;"
-    "const requested=new URL(address,location.href),endpoint=location.pathname.startsWith('/ios/server/')?'/ios/server/webui/user/native_accounts':'/webui/user/native_accounts';"
-    "if(typeof doc!=='string'||!doc||String(method).toUpperCase()!=='GET'||credentials==='omit'||requested.origin!==location.origin||"
-    "requested.username||requested.password||requested.search||requested.hash||requested.pathname!==endpoint)return pending;"
-    "const id=++sequence;receipt=Object.freeze({schema:1,nonce:binding.nonce,generation:binding.generation,document:doc,observed:false,valid:false,http_status:0,count:0});"
-    "pending.then(response=>{try{const received=new URL(response.url);"
-    "if(response.status!==200||!response.ok||response.redirected||received.origin!==location.origin||received.username||received.password||received.search||received.hash||received.pathname!==endpoint){publish(id,doc,response.status,false,0);return;}"
-    "response.clone().json().then(data=>{const valid=!!data&&typeof data==='object'&&Array.isArray(data.accounts)&&"
-    "data.accounts.every(a=>!!a&&typeof a==='object'&&Number.isInteger(a.user_id)&&Number.isInteger(a.rank));"
-    "publish(id,doc,200,valid,valid?data.accounts.length:0);},()=>publish(id,doc,200,false,0));"
-    "}catch(_){publish(id,doc,0,false,0);}},()=>publish(id,doc,0,false,0));"
-    "}catch(_){}return pending;};})(__ELICHIKA_ACCOUNT_BINDING__);";
-}
 static NSString *ELAccountResponseValidationScript(void) {
     return @"if(location.pathname!=='/ios/server/webui/user/login')return{waiting:true,reason:'accounts_route'};"
     "const picker=document.getElementById('native-account-picker'),list=document.getElementById('native-account-list');"
     "if(!picker||!list||picker.hidden||document.body.dataset.elichikaLocalAccess!=='true')return{waiting:true,reason:'picker_pending'};"
     "const r=window.__elichikaAccountResponse;"
     "if(!r)return{waiting:true,reason:'request_not_observed'};"
-    "if(r.schema!==1||r.nonce!==accountNonce||r.generation!==accountGeneration||typeof r.document!=='string'||!r.document||r.document!==window.__elichikaNativeDocument)return{waiting:true,reason:'observer_binding'};"
+    "if(r.schema!==1||typeof r.document!=='string'||!r.document||r.document!==window.__elichikaNativeDocument)return{waiting:true,reason:'observer_binding'};"
     "if(!r.observed)return{waiting:true,reason:'response_pending'};"
     "if(r.valid!==true||r.http_status!==200||!Number.isInteger(r.count)||r.count<0)return{error:true};"
     "if(list.querySelectorAll('button[data-user-id]').length!==r.count)return{waiting:true,reason:'picker_render_pending'};"
-    "const native=await window.ElichikaIOS.request('status');return{offline_accounts:native.real_backend_ready===false};";
+    "const native=await window.ElichikaIOS.request('__probe_accounts_status',{nonce:accountNonce,generation:accountGeneration});"
+    "return{offline_accounts:native.real_backend_ready===false&&native.nonce===accountNonce&&native.generation===accountGeneration};";
 }
 #endif
 
@@ -1262,16 +1240,6 @@ BOOL ElichikaHostShowGame(void) {
                 if (self.managementProbeStep==0 && [value[@"requested"] isEqual:@"stop"]) self.managementProbeStep=1;
                 else if (self.managementProbeStep==1 && [value[@"requested"] isEqual:@"offline_accounts"]) {
                     self.managementProof[@"go_stopped"]=@YES; self.managementProbeStep=2; self.selectedWebSection=1;
-                    WKWebView *accounts=[self activateSection:1];
-                    WKUserContentController *scripts=accounts.configuration.userContentController;
-                    NSArray<WKUserScript *> *existing=[scripts.userScripts copy];
-                    [scripts removeAllUserScripts];
-                    for (WKUserScript *item in existing) {
-                        if (![item.source hasPrefix:@"/* ELICHIKA_ACCOUNT_RESPONSE_OBSERVER */"]) [scripts addUserScript:item];
-                    }
-                    NSString *observer=[ELAccountResponseObserverScript() stringByReplacingOccurrencesOfString:@"__ELICHIKA_ACCOUNT_BINDING__"
-                        withString:ELJSON(@{@"nonce":self.managementAccountNonce,@"generation":@(generation)})];
-                    [scripts addUserScript:[[WKUserScript alloc] initWithSource:observer injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
                     self.managementProbeHTTPStatus=0; self.managementProbeNavigation=[self loadPanelURL:ELAccountsURL()];
                     if (!self.managementProbeNavigation) [self finishManagementProbe:@"Could not open Accounts while the game server was stopped."];
                     else [self scheduleManagementPoll:generation];
@@ -1420,6 +1388,14 @@ BOOL ElichikaHostShowGame(void) {
     if (![identifier isKindOfClass:NSString.class] || identifier.length>64 || ![action isKindOfClass:NSString.class] ||
         ![document isKindOfClass:NSString.class] || !document.length || document.length>128) return;
 #if ELICHIKA_SIMULATOR_PROBE
+    if ([action isEqual:@"__probe_accounts_status"]) {
+        BOOL current=_managementProbeReply && _managementProbeStep==2 && source==_web && source==_sectionWebViews[@1] &&
+            ELIsOfflineAccountProbeURL(message.frameInfo.request.URL) && ELIsOfflineAccountProbeURL(source.URL) &&
+            [request[@"nonce"] isEqual:_managementAccountNonce] && [request[@"generation"] isEqual:@(_managementProbeGeneration)];
+        if (!current) { [self reply:identifier inWebView:source document:document result:nil error:@"Stale Accounts probe."]; return; }
+        [self reply:identifier inWebView:source document:document result:@{@"nonce":_managementAccountNonce,
+            @"generation":@(_managementProbeGeneration),@"real_backend_ready":@(ELCore().ready())} error:nil]; return;
+    }
     if ([action isEqual:@"__probe_deferred_status"]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/5),dispatch_get_main_queue(),^{
             [self reply:identifier inWebView:source document:document result:@{@"returned_to_origin":@YES,@"other_tab_active":@(self.web!=source)} error:nil];

@@ -94,7 +94,7 @@ def simulator_gates(path, source, *, require_parity_ui=False):
 
 def package_experimental(source, runtime, native, payload, output, work, report, *, simulator_report,
                          lock, version=None, repo=ROOT, payload_consumption=None, simulator_consumption=None,
-                         require_parity_ui=False):
+                         require_parity_ui=False, build_started_utc=None):
     source, runtime, native, payload, output, work = map(Path, (source, runtime, native, payload, output, work))
     capability = require_pending_archive(repo)
     require('EXPERIMENTAL-ARCHIVE_PENDING-UNTESTED_DEVICE' in output.name,
@@ -124,7 +124,7 @@ def package_experimental(source, runtime, native, payload, output, work, report,
     capability['runtime'] = {key: runtime_report[key] for key in
         ('target', 'python_abi', 'experimental_device', 'simulator_probe_only', 'core_only',
          'toolset_complete', 'archive_publication_guard_passed')}
-    versions = bundle_versions(version)
+    versions = bundle_versions(version, now=build_started_utc)
     require(native.name == 'ElichikaHost.framework'
             and not any('SimulatorProbe' in path.name for path in native.rglob('*')),
             'Actual device host framework is required without Simulator artifacts')
@@ -173,6 +173,8 @@ def package_experimental(source, runtime, native, payload, output, work, report,
                   'server_runs_in_process': True, 'simulator_probe_included': False,
                   'production_release': False, 'archive_publication_guard_passed': False,
                   'physical_iPhone_iPad_gameplay_tested': False, 'SideStore_user_resigning_required': True}
+    if build_started_utc is not None:
+        provenance['build_started_utc'] = build_started_utc.isoformat()
     write_json(resources / 'bundle-provenance.json', provenance)
     binaries = sign_app(app)
     preservation = original_preservation(source, work, lock['game'], info)

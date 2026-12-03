@@ -2,6 +2,7 @@
 import ast
 from contextlib import ExitStack
 import copy
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -431,6 +433,10 @@ class StandardPackageSimulatorProofTests(unittest.TestCase):
             (payload/'payload/publickey.pem').write_text('fixture key')
             (payload/'payload_revision.json').write_text('{}')
             output, stage, report = root/'test-NOT-IPA.ipa', root/'stage', root/'package.json'
+            started = datetime(2026, 12, 3, 14, 59, tzinfo=timezone.utc)
+            finished = datetime(2026, 12, 3, 15, 1, tzinfo=timezone.utc)
+            self.assertNotEqual(package_ipa.bundle_versions(now=started)['Seoul_build_date'],
+                                package_ipa.bundle_versions(now=finished)['Seoul_build_date'])
             pin = {'app':'Payload/global.app/', 'bundle_id':'fixture.game', 'executable':'global',
                    'preserve_game_short_version':'1.0', 'sha256':'0'*64}
             lock = {'game':pin, 'server_public_key_sha256':sha256(payload/'payload/publickey.pem')}
@@ -448,6 +454,8 @@ class StandardPackageSimulatorProofTests(unittest.TestCase):
                 self.assertTrue(provenance['fresh_simulator_execution_claimed'])
                 self.assertEqual(provenance['full_tools_simulator_evidence'], expected)
                 self.assertEqual(provenance['source'], simulator['source'])
+                self.assertEqual(provenance['build_started_utc'], started.isoformat())
+                self.assertEqual(provenance['version']['canonical'], '2026.12.03.6')
                 return []
 
             with ExitStack() as stack:
@@ -461,10 +469,20 @@ class StandardPackageSimulatorProofTests(unittest.TestCase):
                 stack.enter_context(patch.object(package_ipa, 'sign_app', side_effect=sign))
                 stack.enter_context(patch.object(package_ipa, 'archive_stage',
                                                 side_effect=lambda _stage, _source, destination: destination.write_bytes(b'fixture only')))
+                clock = SimpleNamespace(datetime=SimpleNamespace(now=lambda _: finished),
+                                        timezone=timezone, date=package_ipa.datetime.date)
+                stack.enter_context(patch.object(package_ipa, 'datetime', clock))
                 receipt = package_ipa.package(root/'original.ipa', runtime, native, payload, output, stage, report,
-                                              lock=lock, simulator_report=simulator_path)
+                                              lock=lock, simulator_report=simulator_path, version='2026.12.03.6',
+                                              build_started_utc=started)
                 self.assertEqual(receipt['full_tools_simulator_evidence'], expected)
+                self.assertEqual(receipt['build_started_utc'], started.isoformat())
                 self.assertEqual(json.loads(report.read_text()), receipt)
+
+                with self.assertRaisesRegex(ValueError, 'actual build day in Seoul'):
+                    package_ipa.package(root/'original.ipa', runtime, native, payload, output, root/'bad-date-stage',
+                                        report, lock=lock, simulator_report=simulator_path, version='2026.12.04.6',
+                                        build_started_utc=started)
 
                 simulator['results'].pop()
                 write_json(simulator_path, simulator)
