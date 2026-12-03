@@ -1,7 +1,7 @@
 {
   "android": {
     "build": true,
-    "version": "2026.12.03.1",
+    "version": "2026.12.03.2",
     "sign": true,
     "signing_cert_sha256": "fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930",
     "region": "JP"
