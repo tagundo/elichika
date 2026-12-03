@@ -1066,8 +1066,8 @@ class MainActivity : AppCompatActivity() {
      *  server) before launching; run others straight away. */
     private fun confirmAndRunBinary(a: JSONObject) {
         val id = a.optString("id")
-        if (id == "download_archive") { confirmGameDownload(a, showCdnChoice = false); return }
-        if (id == "download_packs") { confirmGameDownload(a, showCdnChoice = true); return }
+        if (id == "download_archive") { confirmGameDownload(a, missingOnly = false); return }
+        if (id == "download_packs") { confirmGameDownload(a, missingOnly = true); return }
         val stops = a.optBoolean("stop_server", true)
         if (!(stops && Bus.serverRunning)) { runBinary(a); return }
         val msg = getString(R.string.confirm_stops_server)
@@ -1109,7 +1109,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Select an Archive or CDN scope in the game's download dialog. */
-    private fun confirmGameDownload(a: JSONObject, showCdnChoice: Boolean) {
+    private fun confirmGameDownload(a: JSONObject, missingOnly: Boolean) {
         val builder = appDialog()
         val dialogContext = builder.context
         val regionValues = arrayOf("gl", "jp", "both")
@@ -1138,26 +1138,18 @@ class MainActivity : AppCompatActivity() {
                 parent.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
         }
-        val source = if (showCdnChoice) selector(R.string.download_source, arrayOf("CDN", "archive.org")) else null
+        val source = if (missingOnly) selector(R.string.download_source, arrayOf("CDN", "archive.org")) else null
         fun useArchiveSource() = source == null || source.selectedItemPosition == 1
-        fun choices(parent: LinearLayout = form) = LinearLayout(dialogContext).apply {
+        fun choices() = LinearLayout(dialogContext).apply {
             orientation = LinearLayout.VERTICAL
-            parent.addView(this)
+            form.addView(this)
         }
         val archive = choices()
         paragraph(getString(R.string.confirm_download_archive), archive)
         val scopes = ArchiveDownloadScope.entries
         val scope = selector(R.string.archive_download_scope, scopes.map { getString(it.label) }.toTypedArray(), archive)
-        val appLanguage = Lang.effective(this)
-        val initialJP = appLanguage == "ja"
+        val initialJP = Lang.effective(this) == "ja"
         scope.setSelection(if (initialJP) ArchiveDownloadScope.JP_ANDROID.ordinal else ArchiveDownloadScope.GL_ANDROID.ordinal)
-        val archiveLanguages = ArchiveGlLanguage.entries
-        val archiveLanguageGroup = choices(archive)
-        val archiveLanguage = selector(R.string.download_game_language,
-            archiveLanguages.map { it.label ?: getString(R.string.download_language_all) }.toTypedArray(),
-            archiveLanguageGroup)
-        archiveLanguage.setSelection(ArchiveGlLanguage.forAppLanguage(appLanguage).ordinal)
-        val archiveFixedLanguage = paragraph("", archive)
 
         val cdn = choices()
         paragraph(getString(R.string.confirm_download_packs), cdn)
@@ -1171,13 +1163,6 @@ class MainActivity : AppCompatActivity() {
             val showArchive = useArchiveSource()
             archive.visibility = if (showArchive) View.VISIBLE else View.GONE
             cdn.visibility = if (showArchive) View.GONE else View.VISIBLE
-            val selectedScope = scopes[scope.selectedItemPosition]
-            archiveLanguageGroup.visibility = if (selectedScope.hasGlLanguageChoice) View.VISIBLE else View.GONE
-            archiveFixedLanguage.visibility = if (selectedScope.hasGlLanguageChoice) View.GONE else View.VISIBLE
-            if (!selectedScope.hasGlLanguageChoice) {
-                val fixedLabel = if (selectedScope.region == "jp") "日本語 (JA)" else getString(R.string.download_language_all)
-                archiveFixedLanguage.text = getString(R.string.archive_fixed_game_language, fixedLabel)
-            }
             selection.text = getString(R.string.download_scope_selection,
                 region.selectedItem.toString(), platform.selectedItem.toString(), language.selectedItem.toString()) +
                 " · CDN"
@@ -1187,7 +1172,6 @@ class MainActivity : AppCompatActivity() {
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
         source?.onItemSelectedListener = summaryListener
-        scope.onItemSelectedListener = summaryListener
         platform.onItemSelectedListener = summaryListener
         language.onItemSelectedListener = summaryListener
         region.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -1212,12 +1196,11 @@ class MainActivity : AppCompatActivity() {
         if (stopServer && Bus.serverRunning) paragraph(getString(R.string.confirm_stops_server))
         val scroll = NestedScrollView(dialogContext).apply { addView(form) }
         builder
-            .setTitle(if (showCdnChoice) R.string.act_download_packs else R.string.act_download_archive)
+            .setTitle(if (missingOnly) R.string.act_download_packs else R.string.act_download_archive)
             .setView(scroll)
             .setPositiveButton(R.string.confirm_continue) { _, _ ->
-                val args = if (useArchiveSource()) {
-                    scopes[scope.selectedItemPosition].command(archiveLanguages[archiveLanguage.selectedItemPosition])
-                } else listOf("download_packs", "4", "--region", regionValues[region.selectedItemPosition],
+                val args = if (useArchiveSource()) scopes[scope.selectedItemPosition].command(missingOnly)
+                    else listOf("download_packs", "4", "--region", regionValues[region.selectedItemPosition],
                         "--platform", platformValues[platform.selectedItemPosition], "--language", languageValues[language.selectedItemPosition])
                 ServerService.runAction(this, args, stopServer)
             }

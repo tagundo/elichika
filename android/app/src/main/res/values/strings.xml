@@ -43,7 +43,7 @@
     <string name="restart_hint">Applied. Restart the server to update the web UIs.</string>
     <string name="about_body">elichika is a private server for SIFAS (Love Live! School Idol Festival All Stars). This app runs the server, its WebUI, and the dev/modding tools on your phone — point the game at 127.0.0.1:8080.\n\nServer + dev tools by the elichika project (forks of YumeMichi / arina999999997 / tatara_hisoka). Modding tools: SIFAS-MODDING-HELPING-TOOLS.</string>
 
-    <string name="act_download_archive">Download missing files (archive.org)</string>
+    <string name="act_download_archive">Download all game files (archive.org)</string>
     <string name="act_download_packs">Download missing…</string>
     <string name="act_cdn_cache">CDN cache on/off</string>
     <string name="act_import_addon">Import addon zip</string>
@@ -81,8 +81,7 @@
     <string name="confirm_title">Please confirm</string>
     <string name="confirm_continue">Continue</string>
     <string name="cancel">Cancel</string>
-    <string name="confirm_download_archive">Download required game files for the selected scope, including shared files. Matching files are reused. The file count and download size appear during preparation.</string>
-    <string name="archive_fixed_game_language">Game language · %1$s</string>
+    <string name="confirm_download_archive">Download original game files for the selected scope, including shared files. Existing files are checked by SHA256. Matching files are reused and missing or different files are downloaded. The selected count and size appear during preparation.</string>
     <string name="archive_download_scope">Archive scope</string>
     <string name="archive_scope_gl_android">GL · Android</string>
     <string name="archive_scope_gl_ios">GL · iOS / PlayCover</string>

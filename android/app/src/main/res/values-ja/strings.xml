@@ -41,7 +41,7 @@
     <string name="restart_hint">適用しました。Web UI に反映するにはサーバーを再起動してください。</string>
     <string name="about_body">elichika は SIFAS（ラブライブ！スクールアイドルフェスティバル ALL STARS）用の私設サーバーです。このアプリはサーバー・WebUI・開発/MODツールを端末上で動かします — ゲームを 127.0.0.1:8080 に接続してください。\n\nサーバー・開発ツール: elichika プロジェクト（YumeMichi / arina999999997 / tatara_hisoka フォーク）。MODツール: SIFAS-MODDING-HELPING-TOOLS。</string>
 
-    <string name="act_download_archive">不足ファイルを取得 (archive.org)</string>
+    <string name="act_download_archive">全ゲームファイルを取得 (archive.org)</string>
     <string name="act_download_packs">不足分を取得…</string>
     <string name="act_cdn_cache">CDNキャッシュ オン/オフ</string>
     <string name="act_import_addon">アドオンzipを取り込む</string>
@@ -79,8 +79,7 @@
     <string name="confirm_title">確認</string>
     <string name="confirm_continue">続行</string>
     <string name="cancel">キャンセル</string>
-    <string name="confirm_download_archive">選択範囲に必要なゲームファイルと共通ファイルを取得します。内容が一致する既存ファイルは再利用します。準備中にファイル数とダウンロード容量を表示します。</string>
-    <string name="archive_fixed_game_language">ゲーム言語 · %1$s</string>
+    <string name="confirm_download_archive">選択範囲のゲームファイルと共通ファイルを取得します。既存ファイルは SHA256 が一致すれば再利用し、不足しているファイルや内容が異なるファイルを取得します。準備中にファイル数と容量を表示します。</string>
     <string name="archive_download_scope">アーカイブの取得範囲</string>
     <string name="archive_scope_gl_android">グローバル版 · Android</string>
     <string name="archive_scope_gl_ios">グローバル版 · iOS / PlayCover</string>
