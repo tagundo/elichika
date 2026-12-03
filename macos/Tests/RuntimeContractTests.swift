@@ -365,19 +365,18 @@ final class RuntimeContractTests: XCTestCase {
             XCTAssertEqual(ConsoleRegion.defaultRegion(language: language), .gl)
         }
         XCTAssertEqual(Set(ConsoleRegion.allCases.map(\.rawValue)), ["gl", "jp", "both"])
-        XCTAssertEqual(ConsoleAction.downloadArchive.requestBody(region: .both, platform: .ios, gameLanguage: .ja) as? [String: String],
+        XCTAssertEqual(ConsoleAction.downloadArchive.requestBody(region: .both, platform: .ios, gameLanguage: .ja),
             ["action": "download_archive", "confirmation": "STOP_SERVER", "region": "both"])
-        XCTAssertEqual(ConsoleAction.downloadPacks.requestBody(region: .jp, platform: .android, gameLanguage: .ja) as? [String: String],
+        XCTAssertEqual(ConsoleAction.downloadPacks.requestBody(region: .jp, platform: .android, gameLanguage: .ja),
             ["action": "download_packs", "confirmation": "STOP_SERVER", "region": "jp", "platform": "android", "language": "ja"])
-        XCTAssertEqual(ConsoleAction.downloadPacks.requestBody() as? [String: String],
+        XCTAssertEqual(ConsoleAction.downloadPacks.requestBody(),
             ["action": "download_packs", "confirmation": "STOP_SERVER", "region": "gl", "platform": "ios", "language": "all"])
         XCTAssertEqual(ConsoleGameLanguage.choices(region: .gl), [.all, .en, .ko, .zh])
         XCTAssertEqual(ConsoleGameLanguage.choices(region: .jp), [.ja])
         XCTAssertEqual(ConsoleGameLanguage.choices(region: .both), [.all])
         let archive = ConsoleAction.downloadArchiveProfile.requestBody(region: .gl, platform: .android, gameLanguage: .en)
-        XCTAssertEqual(archive["platform"] as? String, "android")
-        XCTAssertEqual(archive["language"] as? String, "en")
-        XCTAssertEqual(archive["missing_only"] as? Bool, true)
+        XCTAssertEqual(archive["platform"], "android")
+        XCTAssertEqual(archive["language"], "en")
     }
 
     @MainActor
@@ -395,9 +394,6 @@ final class RuntimeContractTests: XCTestCase {
         XCTAssertEqual(model.consoleGameLanguage, .all)
         XCTAssertEqual(model.consolePlatform, .ios)
         XCTAssertEqual(model.consoleDownloadSource, .cdn)
-        model.language = "ko"
-        model.consoleDownloadSource = .archive
-        XCTAssertEqual(model.consoleGameLanguage, .ko)
     }
 
     func testMissingDownloadSourceKeepsCDNDefaultAndResolvesArchiveProfileAction() {
@@ -409,37 +405,34 @@ final class RuntimeContractTests: XCTestCase {
         XCTAssertEqual(ConsoleAction.rebuildAssets.resolvedDownloadAction(source: .archive), .rebuildAssets)
         let request = ConsoleAction.downloadPacks.resolvedDownloadAction(source: .archive)
             .requestBody(region: .gl, platform: .android, gameLanguage: .ko)
-        XCTAssertEqual(request["action"] as? String, "download_archive_profile")
-        XCTAssertEqual(request["confirmation"] as? String, "STOP_SERVER")
-        XCTAssertEqual(request["region"] as? String, "gl")
-        XCTAssertEqual(request["platform"] as? String, "android")
-        XCTAssertEqual(request["language"] as? String, "ko")
-        XCTAssertEqual(request["missing_only"] as? Bool, true)
+        XCTAssertEqual(request, ["action":"download_archive_profile", "confirmation":"STOP_SERVER", "region":"gl", "platform":"android", "language":"ko"])
         XCTAssertNil(request["source"])
     }
 
-    func testArchiveLanguageDefaultsAndExplicitFullScope() {
-        let defaults: [(String, ConsoleGameLanguage)] = [("en", .en), ("ko", .ko), ("zh", .zh), ("ja", .en)]
-        for (appLanguage, glLanguage) in defaults {
-            XCTAssertEqual(ConsoleGameLanguage.archiveDefault(region: .gl, appLanguage: appLanguage), glLanguage)
-            XCTAssertEqual(ConsoleGameLanguage.archiveDefault(region: .jp, appLanguage: appLanguage), .ja)
-            XCTAssertEqual(ConsoleGameLanguage.archiveDefault(region: .both, appLanguage: appLanguage), .all)
-        }
-        for region in ConsoleRegion.allCases {
-            for language in ConsoleGameLanguage.choices(region: region) {
-                let selected = ConsoleAction.downloadArchiveProfile.requestBody(
-                    region: region, platform: .both, gameLanguage: language)
-                XCTAssertEqual(selected["region"] as? String, region.rawValue)
-                XCTAssertEqual(selected["platform"] as? String, "both")
-                XCTAssertEqual(selected["language"] as? String, language.rawValue)
-                XCTAssertEqual(selected["missing_only"] as? Bool, true)
-
-                let full = ConsoleAction.downloadArchive.resolvedDownloadAction(source: .archive)
-                    .requestBody(region: region, platform: .both, gameLanguage: language, missingOnly: false)
-                XCTAssertEqual(full as? [String: String], ["action": "download_archive_profile", "confirmation": "STOP_SERVER",
-                    "region": region.rawValue, "platform": "both", "language": language.rawValue])
+    func testArchivePresetScopesUseVerifiedProfileAction() {
+        let presets: [(ConsoleArchiveScope, String, String, String)] = [
+            (.all, "both", "both", "all"),
+            (.glAll, "gl", "both", "all"),
+            (.jpAll, "jp", "both", "ja"),
+            (.glAndroid, "gl", "android", "all"),
+            (.glIOS, "gl", "ios", "all"),
+            (.jpAndroid, "jp", "android", "ja"),
+            (.jpIOS, "jp", "ios", "ja"),
+        ]
+        XCTAssertEqual(ConsoleArchiveScope.allCases, presets.map { $0.0 })
+        for (preset, region, platform, language) in presets {
+            let selected = preset.selection
+            for action in [ConsoleAction.downloadArchive, .downloadPacks] {
+                let request = action.resolvedDownloadAction(source: .archive)
+                    .requestBody(region: selected.region, platform: selected.platform, gameLanguage: selected.language)
+                XCTAssertEqual(request, ["action": "download_archive_profile", "confirmation": "STOP_SERVER",
+                    "region": region, "platform": platform, "language": language])
             }
         }
+        XCTAssertEqual(ConsoleArchiveScope.preferred(region: .gl, allPlatforms: true), .glAll)
+        XCTAssertEqual(ConsoleArchiveScope.preferred(region: .jp, allPlatforms: true), .jpAll)
+        XCTAssertEqual(ConsoleArchiveScope.preferred(region: .gl, allPlatforms: false), .glIOS)
+        XCTAssertEqual(ConsoleArchiveScope.preferred(region: .jp, allPlatforms: false), .jpIOS)
     }
 
     func testConsoleActionsUseFixedNamesAndExplicitResetConfirmation() throws {
@@ -449,10 +442,10 @@ final class RuntimeContractTests: XCTestCase {
                                                      "rebuild_assets", "fix_training_trees", "reset_server"])
         for action in actions {
             let body = action.requestBody(region: .gl)
-            XCTAssertEqual(body["action"] as? String, action.rawValue)
-            XCTAssertEqual(body["confirmation"] as? String, "STOP_SERVER")
+            XCTAssertEqual(body["action"], action.rawValue)
+            XCTAssertEqual(body["confirmation"], "STOP_SERVER")
             if action == .resetServer {
-                XCTAssertEqual(body["reset_confirmation"] as? String, "RESET_SERVER_AND_ACCOUNTS")
+                XCTAssertEqual(body["reset_confirmation"], "RESET_SERVER_AND_ACCOUNTS")
             } else {
                 XCTAssertNil(body["reset_confirmation"])
             }

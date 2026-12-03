@@ -72,21 +72,16 @@ final class AppModel: ObservableObject {
     @Published var consolePresentation: ConsolePresentation?
     @Published var consoleRegion: ConsoleRegion = .gl {
         didSet {
-            if consoleRegion != oldValue && usesArchiveDownload {
-                consoleGameLanguage = .archiveDefault(region: consoleRegion, appLanguage: language)
-            } else if !ConsoleGameLanguage.choices(region: consoleRegion).contains(consoleGameLanguage) {
+            if !ConsoleGameLanguage.choices(region: consoleRegion).contains(consoleGameLanguage) {
                 consoleGameLanguage = ConsoleGameLanguage.choices(region: consoleRegion)[0]
             }
         }
     }
     @Published var consolePlatform: ConsolePlatform = .ios
+    @Published var consoleArchiveScope: ConsoleArchiveScope = .glIOS
     @Published var consoleDownloadSource: ConsoleDownloadSource = .cdn {
         didSet {
-            guard consoleDownloadSource != oldValue else { return }
-            consoleActionError = nil
-            if consoleDownloadSource == .archive {
-                consoleGameLanguage = .archiveDefault(region: consoleRegion, appLanguage: language)
-            }
+            if consoleDownloadSource != oldValue { consoleActionError = nil }
         }
     }
     @Published var consoleGameLanguage: ConsoleGameLanguage = .all
@@ -408,13 +403,14 @@ final class AppModel: ObservableObject {
 
     func runConsoleAction(_ action: ConsoleAction, region: ConsoleRegion? = nil,
                           platform: ConsolePlatform? = nil, gameLanguage: ConsoleGameLanguage? = nil,
-                          missingOnly: Bool = true) async throws {
+                          missingOnly: Bool = false) async throws {
         guard canRunConsoleAction else {
             throw NativeError.service(text("Wait for the current operation to finish.", "현재 작업이 끝날 때까지 기다리세요.", "現在の処理が終わるまでお待ちください。"))
         }
         submittingConsoleAction = true
         defer { submittingConsoleAction = false }
-        let body = action.requestBody(region: region, platform: platform, gameLanguage: gameLanguage, missingOnly: missingOnly)
+        var body: [String: Any] = action.requestBody(region: region, platform: platform, gameLanguage: gameLanguage)
+        if missingOnly && action == .downloadArchiveProfile { body["missing_only"] = true }
         // A lost POST response may still mean the irreversible reset started.
         // Retain that uncertainty until a successful shutdown gates admission.
         if action == .resetServer {
@@ -442,18 +438,11 @@ final class AppModel: ObservableObject {
         consoleRegion = ConsoleRegion.defaultRegion(language: language)
         consolePlatform = .ios
         consoleDownloadSource = .cdn
-        if presentation.action?.resolvedDownloadAction(source: .cdn) == .downloadArchiveProfile {
-            consoleGameLanguage = .archiveDefault(region: consoleRegion, appLanguage: language)
-        } else {
-            consoleGameLanguage = consoleRegion == .jp ? .ja : .all
-        }
+        consoleGameLanguage = consoleRegion == .jp ? .ja : .all
+        consoleArchiveScope = .preferred(region: consoleRegion, allPlatforms: presentation.action == .downloadArchive)
         consoleResetFinal = false
         consoleActionError = nil
         consolePresentation = presentation
-    }
-
-    private var usesArchiveDownload: Bool {
-        consolePresentation?.action?.resolvedDownloadAction(source: consoleDownloadSource) == .downloadArchiveProfile
     }
 
     func dismissConsolePresentation() {
@@ -469,8 +458,12 @@ final class AppModel: ObservableObject {
         if action == .resetServer && !consoleResetFinal { consoleResetFinal = true; return false }
         do {
             let resolved = action.resolvedDownloadAction(source: consoleDownloadSource)
-            try await runConsoleAction(resolved, region: consoleRegion, platform: consolePlatform,
-                                       gameLanguage: consoleGameLanguage, missingOnly: action != .downloadArchive)
+            let scope = resolved == .downloadArchiveProfile
+                ? consoleArchiveScope.selection
+                : (region: consoleRegion, platform: consolePlatform, language: consoleGameLanguage)
+            try await runConsoleAction(resolved, region: scope.region, platform: scope.platform,
+                                       gameLanguage: scope.language,
+                                       missingOnly: action == .downloadPacks && resolved == .downloadArchiveProfile)
             dismissConsolePresentation()
             return true
         } catch {

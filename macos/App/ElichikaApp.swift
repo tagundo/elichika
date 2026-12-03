@@ -423,7 +423,7 @@ private struct ConsoleActionsView: View {
             HStack(alignment: .top, spacing: 12) {
                 GroupBox(model.text("Game data", "게임 데이터", "ゲームデータ")) {
                     VStack(spacing: 6) {
-                        actionButton(.downloadArchiveProfile, symbol: "arrow.down.circle")
+                        actionButton(.downloadArchive, symbol: "arrow.down.circle")
                         actionButton(.downloadPacks, symbol: "arrow.down.doc")
                         Button { model.presentConsole(.action(.cdnCacheToggle)) } label: {
                             Label(cacheTitle, systemImage: model.consoleState?.cacheEnabled == true ? "checkmark.circle" : "circle")
@@ -462,13 +462,10 @@ private struct ConsoleActionsView: View {
                 }.frame(maxWidth: .infinity).accessibilityIdentifier("console.modPages")
             }
             DisclosureGroup(isExpanded: $advancedExpanded) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        actionButton(.rebuildAssets, symbol: "arrow.triangle.2.circlepath")
-                        actionButton(.fixTrainingTrees, symbol: "wrench.and.screwdriver")
-                        actionButton(.resetServer, symbol: "exclamationmark.triangle", destructive: true)
-                    }
-                    actionButton(.downloadArchive, symbol: "archivebox")
+                HStack(spacing: 8) {
+                    actionButton(.rebuildAssets, symbol: "arrow.triangle.2.circlepath")
+                    actionButton(.fixTrainingTrees, symbol: "wrench.and.screwdriver")
+                    actionButton(.resetServer, symbol: "exclamationmark.triangle", destructive: true)
                 }.padding(.top, 6)
             } label: {
                 Label(model.text("Advanced", "고급", "高度な操作"), systemImage: "slider.horizontal.3").font(.callout)
@@ -504,7 +501,7 @@ private struct ConsoleJobView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 if job.running { ProgressView().controlSize(.small) }
-                Text(title).font(.callout.weight(.medium))
+                Text(job.action.title(model.language)).font(.callout.weight(.medium))
                 if job.action == .downloadPacks { Text("CDN").font(.caption).foregroundStyle(.secondary) }
                 if let region = job.region { Text(region.rawValue.uppercased()).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
@@ -537,13 +534,6 @@ private struct ConsoleJobView: View {
         }.padding(10).background(Color.secondary.opacity(0.08)).cornerRadius(8)
             .accessibilityIdentifier("console.job")
     }
-    private var title: String {
-        if job.action == .downloadArchiveProfile {
-            return model.text("Archive download", "아카이브 다운로드", "アーカイブのダウンロード")
-        }
-        return job.action.title(model.language)
-    }
-
     private var statusTitle: String {
         switch job.status {
         case "queued": return model.text("Queued", "대기 중", "待機中")
@@ -584,7 +574,9 @@ private struct ConsoleSheet: View {
                 }.pickerStyle(.segmented).disabled(model.submittingConsoleAction)
                     .accessibilityIdentifier("console.downloadSource")
             }
-            if usesArchiveScope || action == .downloadPacks {
+            if usesArchiveScope {
+                archiveScopePicker
+            } else if action == .downloadPacks {
                 downloadScopePickers
             }
             if let error = model.consoleActionError { Text(error).font(.callout).foregroundStyle(.red).textSelection(.enabled).accessibilityIdentifier("console.actionError") }
@@ -598,7 +590,7 @@ private struct ConsoleSheet: View {
                         Task { await model.confirmConsoleAction() }
                     } label: {
                         if model.submittingConsoleAction { ProgressView().controlSize(.small) }
-                        else { Text(confirmTitle(action)) }
+                        else { Text(action == .resetServer && model.consoleResetFinal ? model.text("Reset everything", "전부 초기화", "すべて初期化") : model.text("Continue", "계속", "続ける")) }
                     }
                     .disabled(!model.canRunConsoleAction)
                     .accessibilityIdentifier(model.consoleResetFinal ? "console.resetFinal" : "console.confirm")
@@ -611,14 +603,12 @@ private struct ConsoleSheet: View {
             .interactiveDismissDisabled(model.submittingConsoleAction)
     }
 
-    private func confirmTitle(_ action: ConsoleAction) -> String {
-        if action == .resetServer && model.consoleResetFinal {
-            return model.text("Reset everything", "전부 초기화", "すべて初期化")
-        }
-        if action == .downloadArchive {
-            return model.text("Download full scope", "선택 범위 전체 받기", "選択範囲をすべて取得")
-        }
-        return model.text("Continue", "계속", "続ける")
+    private var archiveScopePicker: some View {
+        Picker(model.text("Archive scope", "Archive 받기 범위", "Archiveの取得範囲"),
+               selection: $model.consoleArchiveScope) {
+            ForEach(ConsoleArchiveScope.allCases) { scope in Text(scope.title(model.language)).tag(scope) }
+        }.pickerStyle(.menu).disabled(model.submittingConsoleAction)
+            .accessibilityIdentifier("console.archiveScope")
     }
 
     private var downloadRegionPicker: some View {
@@ -672,16 +662,13 @@ private struct ConsoleSheet: View {
             switch action {
             case .downloadArchive, .downloadArchiveProfile, .downloadPacks:
                 if usesArchiveScope {
-                    if action != .downloadArchive {
+                    if action == .downloadPacks {
                         return model.text(
                             "Check the files required by the server's current game catalog for this scope. Download missing or invalid original files from archive.org. Local files that match their published SHA-256 are reused.",
                             "이 범위에서 현재 서버 카탈로그에 필요한 파일을 검사합니다. 누락되거나 손상된 원본 파일은 archive.org에서 받습니다. 공개된 SHA-256과 일치하는 로컬 파일은 재사용합니다.",
                             "選択範囲について、サーバーの現在のゲームカタログに必要なファイルを確認します。不足または破損した元ファイルをarchive.orgから取得し、公開SHA-256と一致するローカルファイルは再利用します。")
                     }
-                    return model.text(
-                        "Download the entire published archive.org file set for this scope, including files the current server catalog does not use. Local files that match their published SHA-256 are reused.",
-                        "현재 서버 카탈로그에서 사용하지 않는 파일까지 포함해 선택한 범위에서 archive.org에 공개된 파일을 모두 받습니다. 공개된 SHA-256과 일치하는 로컬 파일은 재사용합니다.",
-                        "現在のサーバーカタログで使用しないファイルも含め、選択範囲についてarchive.orgで公開されているすべてのファイルを取得します。公開SHA-256と一致するローカルファイルは再利用します。")
+                    return model.text("Use archive.org for the selected original game files and required shared files. Existing files are checked by SHA256: matching files are reused, and missing or different files are downloaded and repaired. The selected count and size appear during preparation. Wi-Fi is recommended.", "선택한 원본 게임 파일과 필요한 공용 파일을 archive.org에서 받습니다. 기존 파일은 SHA256으로 확인해 일치하면 재사용하고, 없거나 내용이 다르면 내려받아 복구합니다. 준비 중 선택된 파일 수와 용량이 표시됩니다. Wi-Fi를 권장합니다.", "選択した元ゲームファイルと必要な共通ファイルをarchive.orgから取得します。既存ファイルをSHA256で確認し、一致すれば再利用、不足または内容が異なるファイルは取得して修復します。準備中にファイル数と容量を表示します。Wi-Fiを推奨します。")
                 }
                 return model.text("Use the configured original CDN to download missing files for the region, game platform and game language selected below, including required shared files. The selected and missing file counts appear in the console after scanning. Game language is independent of app language. Wi-Fi is recommended.", "설정된 원본 CDN에서 아래 지역·게임 플랫폼·게임 언어에 필요한 누락 파일과 공용 파일을 받습니다. 검사 후 선택 범위와 누락 파일 수가 콘솔에 표시됩니다. 게임 언어는 앱 언어와 별개입니다. Wi-Fi를 권장합니다.", "設定済みの元CDNから、以下の地域・ゲームプラットフォーム・ゲーム言語に必要な不足ファイルと共通ファイルを取得します。走査後、選択範囲と不足ファイル数をコンソールに表示します。ゲーム言語はアプリの言語とは別です。Wi-Fiを推奨します。")
             case .cdnCacheToggle:
@@ -707,9 +694,9 @@ private struct ConsoleSheet: View {
     private var guideText: String {
         let address = model.connectionAddress ?? "http://127.0.0.1:8080"
         return model.text(
-            "1. Wait for the bundled tools to be ready. Your asset library is selected in App settings.\n2. Click Start server.\n3. Point the game app at \(address) (see the LL-hax guide). For another device, set the listen address to 0.0.0.0:8080 and connect the game to your Mac’s LAN address. Keep the original game CDN address unchanged.\n4. Optional: use Download missing to choose CDN or archive.org, then select your region, game platform, and game language. Archive downloads use the current server catalog and reuse matching local files. To retrieve every published file in a scope, use Advanced → Download full archive scope.\n\nAndroid game: In game, hold the top-right corner for 2 seconds to open FOV settings. iOS / PlayCover: Settings is shown initially. After hiding its button, hold the top-right corner for 2 seconds to reopen the menu.\n\nCDN cache: when on, missing packs download as needed during play and are saved to packs/. Pre-downloading is optional. Keep Elichika running while downloads finish.\n\nPages: Server settings / Accounts = server WebUI; Server content = development tools; Asset editing tools = modding tools; 3D model = model viewer.\n\nAsset library: \(model.libraryDirectory)\nextracted = decrypted models (edit input); modded = edited bundles (edit output); suit / live / card / livetimeline = add-on drop folders; sql = DB patches; packs = game pack cache; backup = DB backups; logs = logs.\n\nUse Server content to make DB backups and Accounts to export your accounts before resetting the server.",
-            "1. 내장 도구 준비가 끝날 때까지 기다리세요. 에셋 보관 폴더는 앱 설정에서 선택합니다.\n2. ‘서버 시작’을 누르세요.\n3. 게임 앱을 \(address)으로 연결하세요(LL-hax 가이드 참고). 다른 기기는 수신 주소를 0.0.0.0:8080으로 설정하고 게임을 Mac의 LAN 주소로 연결하세요. 원본 게임 CDN 주소는 유지하세요.\n4. 선택 사항: ‘누락분 받기’에서 CDN 또는 archive.org를 고른 뒤 지역·게임 플랫폼·게임 언어를 선택하세요. 아카이브는 현재 서버 카탈로그를 기준으로 받고 일치하는 로컬 파일은 재사용합니다. 선택 범위의 공개 파일을 모두 받으려면 ‘고급 → 선택한 아카이브 범위 전체 받기’를 사용하세요.\n\nAndroid 게임: 게임 화면 오른쪽 위를 2초간 길게 누르면 FOV 설정창을 열 수 있습니다. iOS / PlayCover: 처음에는 Settings 버튼이 표시됩니다. 버튼을 숨긴 뒤에도 오른쪽 위를 2초간 길게 누르면 설정 메뉴를 다시 열 수 있습니다.\n\nCDN 캐시: 켜져 있으면 플레이 중 필요한 팩을 자동으로 받아 packs/에 저장합니다. 미리 받기는 필수가 아닙니다. 다운로드가 끝날 때까지 Elichika를 실행해 두세요.\n\n화면: 서버 설정 / 계정 = 서버 웹 UI; 서버 콘텐츠 = 개발 도구; 에셋 편집 도구 = 모딩 도구; 3D 모델 = 모델 뷰어.\n\n에셋 보관 폴더: \(model.libraryDirectory)\nextracted = 복호화된 모델(편집 입력); modded = 편집된 번들(편집 출력); suit / live / card / livetimeline = 애드온 드롭 폴더; sql = DB 패치; packs = 게임 팩 캐시; backup = DB 백업; logs = 로그.\n\n서버 초기화 전에 서버 콘텐츠에서 DB를 백업하고 계정에서 계정을 내보내세요.",
-            "1. 内蔵ツールの準備が終わるまでお待ちください。アセット保存先はアプリ設定で選択できます。\n2. 「サーバー起動」をクリック。\n3. ゲームアプリを\(address)に接続（LL-haxガイド参照）。別端末では待ち受けアドレスを0.0.0.0:8080にし、MacのLANアドレスに接続してください。元のゲームCDNアドレスは維持してください。\n4. 任意：「不足分を取得」でCDNまたはarchive.orgを選び、地域・ゲームプラットフォーム・ゲーム言語を指定します。アーカイブは現在のサーバーカタログを使い、一致するローカルファイルを再利用します。選択範囲の公開ファイルをすべて取得するには「高度な操作 → 選択した範囲のアーカイブをすべて取得」を使用します。\n\nAndroidゲーム：ゲーム画面の右上を2秒間長押しするとFOV設定を開けます。iOS / PlayCover：最初はSettingsボタンが表示されます。ボタンを非表示にした後も、右上を2秒間長押しするとメニューを再び開けます。\n\nCDNキャッシュ：オンの場合、プレイ中に必要なパックを自動取得してpacks/に保存します。事前取得は任意です。完了までElichikaを起動したままにしてください。\n\n画面：サーバー設定 / アカウント = サーバーWeb UI、サーバーコンテンツ = 開発ツール、アセット編集ツール = MODツール、3Dモデル = モデルビューア。\n\nアセット保存先：\(model.libraryDirectory)\nextracted = 復号済みモデル（編集入力）、modded = 編集済みバンドル（編集出力）、suit / live / card / livetimeline = アドオンのドロップ先、sql = DBパッチ、packs = パックキャッシュ、backup = DBバックアップ、logs = ログ。\n\nサーバー初期化前に、サーバーコンテンツでDBをバックアップし、アカウントでエクスポートしてください。")
+            "1. Wait for the bundled tools to be ready. Your asset library is selected in App settings.\n2. Click Start server.\n3. Point the game app at \(address) (see the LL-hax guide). For another device, set the listen address to 0.0.0.0:8080 and connect the game to your Mac’s LAN address. Keep the original game CDN address unchanged.\n4. Optional: choose one of seven Archive scopes from Download all (archive.org) or Download missing → archive.org. Matching local files are reused. Download missing → CDN lets you select the region, game platform, and game language separately.\n\nAndroid game: In game, hold the top-right corner for 2 seconds to open FOV settings. iOS / PlayCover: Settings is shown initially. After hiding its button, hold the top-right corner for 2 seconds to reopen the menu.\n\nCDN cache: when on, missing packs download as needed during play and are saved to packs/. Pre-downloading is optional. Keep Elichika running while downloads finish.\n\nPages: Server settings / Accounts = server WebUI; Server content = development tools; Asset editing tools = modding tools; 3D model = model viewer.\n\nAsset library: \(model.libraryDirectory)\nextracted = decrypted models (edit input); modded = edited bundles (edit output); suit / live / card / livetimeline = add-on drop folders; sql = DB patches; packs = game pack cache; backup = DB backups; logs = logs.\n\nUse Server content to make DB backups and Accounts to export your accounts before resetting the server.",
+            "1. 내장 도구 준비가 끝날 때까지 기다리세요. 에셋 보관 폴더는 앱 설정에서 선택합니다.\n2. ‘서버 시작’을 누르세요.\n3. 게임 앱을 \(address)으로 연결하세요(LL-hax 가이드 참고). 다른 기기는 수신 주소를 0.0.0.0:8080으로 설정하고 게임을 Mac의 LAN 주소로 연결하세요. 원본 게임 CDN 주소는 유지하세요.\n4. 선택 사항: ‘전체 받기’(archive.org) 또는 ‘누락분 받기 → archive.org’에서 일곱 범위 중 하나를 선택하세요. 일치하는 로컬 파일은 재사용합니다. ‘누락분 받기 → CDN’에서는 지역·게임 플랫폼·게임 언어를 따로 선택할 수 있습니다.\n\nAndroid 게임: 게임 화면 오른쪽 위를 2초간 길게 누르면 FOV 설정창을 열 수 있습니다. iOS / PlayCover: 처음에는 Settings 버튼이 표시됩니다. 버튼을 숨긴 뒤에도 오른쪽 위를 2초간 길게 누르면 설정 메뉴를 다시 열 수 있습니다.\n\nCDN 캐시: 켜져 있으면 플레이 중 필요한 팩을 자동으로 받아 packs/에 저장합니다. 미리 받기는 필수가 아닙니다. 다운로드가 끝날 때까지 Elichika를 실행해 두세요.\n\n화면: 서버 설정 / 계정 = 서버 웹 UI; 서버 콘텐츠 = 개발 도구; 에셋 편집 도구 = 모딩 도구; 3D 모델 = 모델 뷰어.\n\n에셋 보관 폴더: \(model.libraryDirectory)\nextracted = 복호화된 모델(편집 입력); modded = 편집된 번들(편집 출력); suit / live / card / livetimeline = 애드온 드롭 폴더; sql = DB 패치; packs = 게임 팩 캐시; backup = DB 백업; logs = 로그.\n\n서버 초기화 전에 서버 콘텐츠에서 DB를 백업하고 계정에서 계정을 내보내세요.",
+            "1. 内蔵ツールの準備が終わるまでお待ちください。アセット保存先はアプリ設定で選択できます。\n2. 「サーバー起動」をクリック。\n3. ゲームアプリを\(address)に接続（LL-haxガイド参照）。別端末では待ち受けアドレスを0.0.0.0:8080にし、MacのLANアドレスに接続してください。元のゲームCDNアドレスは維持してください。\n4. 任意：「全ファイル取得」（archive.org）または「不足分を取得 → archive.org」で7種類の範囲を選べます。一致するローカルファイルは再利用します。「不足分を取得 → CDN」では地域・ゲームプラットフォーム・ゲーム言語を個別に選べます。\n\nAndroidゲーム：ゲーム画面の右上を2秒間長押しするとFOV設定を開けます。iOS / PlayCover：最初はSettingsボタンが表示されます。ボタンを非表示にした後も、右上を2秒間長押しするとメニューを再び開けます。\n\nCDNキャッシュ：オンの場合、プレイ中に必要なパックを自動取得してpacks/に保存します。事前取得は任意です。完了までElichikaを起動したままにしてください。\n\n画面：サーバー設定 / アカウント = サーバーWeb UI、サーバーコンテンツ = 開発ツール、アセット編集ツール = MODツール、3Dモデル = モデルビューア。\n\nアセット保存先：\(model.libraryDirectory)\nextracted = 復号済みモデル（編集入力）、modded = 編集済みバンドル（編集出力）、suit / live / card / livetimeline = アドオンのドロップ先、sql = DBパッチ、packs = パックキャッシュ、backup = DBバックアップ、logs = ログ。\n\nサーバー初期化前に、サーバーコンテンツでDBをバックアップし、アカウントでエクスポートしてください。")
     }
 }
 
