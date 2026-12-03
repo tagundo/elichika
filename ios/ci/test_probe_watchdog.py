@@ -9,15 +9,15 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'build'))
-from probe_watchdog import ProbeWatchdog, STAGE_SECONDS, read_progress
+from probe_watchdog import ProbeWatchdog, STAGE_SECONDS, read_progress, stage_budgets
 from run_simulator import retain_failure
 
 
-def progress(stage='native_start', sequence=1, elapsed=0, stage_elapsed=0, *, launch=1, detail='', status='running'):
+def progress(stage='native_start', sequence=1, elapsed=0, stage_elapsed=0, *, launch=1, detail='', status='running', parity=False):
     return {'schema': 1, 'probe_kind': 'native-simulator-progress', 'launch_number': launch,
             'sequence': sequence, 'stage': stage, 'detail': detail,
             'elapsed_seconds': elapsed, 'stage_elapsed_seconds': stage_elapsed,
-            'stage_budget_seconds': STAGE_SECONDS[stage], 'status': status,
+            'stage_budget_seconds': (stage_budgets(True) if parity else STAGE_SECONDS)[stage], 'status': status,
             'start_uptime_seconds': 1000, 'stage_enter_uptime_seconds': 1000+elapsed-stage_elapsed,
             'sample_uptime_seconds': 1000+elapsed}
 

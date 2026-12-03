@@ -27,9 +27,11 @@ STAGE_SECONDS = {
 }
 DETAILS = {
     'native_start': {'payload_prepare', 'go_start', 'tool_dependencies'},
-    'native_backend': {'go_start', 'tool_dependencies'},
+    'native_backend': {'go_start'},
+    'native_dependencies': {'tool_dependencies'},
     'tools': {'dependencies', 'registries', 'texture_codecs', 'model_glb'},
 }
+PARITY_NATIVE_BOUNDARIES = {'native_backend': 'go_start', 'native_dependencies': 'tool_dependencies'}
 FIELDS = {'schema', 'probe_kind', 'launch_number', 'sequence', 'stage', 'detail',
           'elapsed_seconds', 'stage_elapsed_seconds', 'stage_budget_seconds', 'status',
           'start_uptime_seconds', 'stage_enter_uptime_seconds', 'sample_uptime_seconds'}
@@ -42,12 +44,11 @@ def stage_budgets(require_parity_ui=False):
     budgets = {}
     for name, budget in STAGE_SECONDS.items():
         budgets[name] = budget
-        # Actual A first install spent216.234s in data preparation; Go began
-        # at224.618s, leaving only15.382s of240 for its separate DB startup.
-        # B retains the data cap and adds a real go_start boundary, not a
-        # heartbeat extension. The600s absolute cap remains unchanged.
         if name == 'native_start':
             budgets['native_backend'] = 90
+            # The existing worker callback enters this phase after Go is ready
+            # and before registering Python dependencies, codecs and tool servers.
+            budgets['native_dependencies'] = 60
         if name == 'web_tools':
             budgets['management_ui'] = 120
     return budgets
@@ -105,6 +106,9 @@ class ProbeWatchdog:
         require(elapsed < ABSOLUTE_SECONDS and stage_elapsed < budget,
                 'Simulator progress actual phase age exceeded its fixed budget: ' + stage)
         changed = self.last is None or stage != self.last['stage']
+        if changed and stage in PARITY_NATIVE_BOUNDARIES:
+            require(value.get('detail') == PARITY_NATIVE_BOUNDARIES[stage],
+                    'Simulator progress did not enter the native stage at its worker boundary: ' + stage)
         if self.last is not None:
             require(elapsed >= self.last['elapsed_seconds']
                     and start == self.last['start_uptime_seconds']

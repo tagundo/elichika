@@ -19,7 +19,7 @@ from common import ROOT, sha256, write_json
 from fetch_official_payload import verify_consumer_source
 from package_experimental_ipa import simulator_gates
 from parity_payload_policy import POLICY, RUNTIME_REKEY_INPUTS, validate_source_scope, verify_consumption, verify_lock
-from probe_watchdog import ProbeWatchdog, STAGE_SECONDS, stage_budgets
+from probe_watchdog import PARITY_NATIVE_BOUNDARIES, ProbeWatchdog, STAGE_SECONDS, stage_budgets
 from run_simulator import choose_runtime_and_types, validate_reply
 from test_probe_watchdog import progress
 from test_simulator_proof import fixture as historical_fixture
@@ -48,7 +48,7 @@ def aggregate(root, parity=True):
                 'fake_client_controls': True, 'real_game_fov': False,
                 'source_tag': 'SIMULATOR_FAKE_CLIENT_UI_ONLY', 'error': False}
             reply['probe_timing']['events'] = [dict(stage=name,
-                detail='go_start' if name == 'native_backend' else '', elapsed_seconds=n)
+                detail=PARITY_NATIVE_BOUNDARIES.get(name, ''), elapsed_seconds=n)
                 for n, name in enumerate(stage_budgets(True))]
             reply['runtime_probe']['tools_probe']['management_http_probe'] = {
                 'ready': True, 'state_http_status': 200, 'unauthenticated_status': 403,
@@ -213,25 +213,42 @@ class ParitySimulatorTests(unittest.TestCase):
                     validate_reply(value, False, launch_number=1, require_parity_ui=True)
 
     def test_backend_phase_has_its_own_90_seconds_after_real_data_preparation(self):
-        self.assertEqual(list(stage_budgets(True))[:3], ['native_start','native_backend','native_health'])
-        self.assertEqual(len(stage_budgets(True)),13)
+        self.assertEqual(list(stage_budgets(True))[:4], ['native_start','native_backend','native_dependencies','native_health'])
+        self.assertEqual(len(stage_budgets(True)),14)
         self.assertNotIn('native_backend',stage_budgets())
+        self.assertNotIn('native_dependencies',stage_budgets())
         watchdog=ProbeWatchdog(1,0,require_parity_ui=True)
         watchdog.observe(progress(),0)
         watchdog.observe(progress(elapsed=224,stage_elapsed=224,detail='payload_prepare'),224)
-        backend=dict(progress('native_health',2,elapsed=224.618),stage='native_backend',
-                     stage_budget_seconds=90,detail='go_start')
+        backend=progress('native_backend',2,elapsed=224.618,detail='go_start',parity=True)
         watchdog.observe(backend,224.618)
         self.assertAlmostEqual(watchdog.stage_deadline,314.618)
         backend.update(elapsed_seconds=313.618,stage_elapsed_seconds=89,
-                       sample_uptime_seconds=1313.618,detail='tool_dependencies')
+                       sample_uptime_seconds=1313.618)
         watchdog.observe(backend,313.618)
         self.assertAlmostEqual(watchdog.stage_deadline,314.618)
-        with self.assertRaises(ValueError):watchdog.check(314.618)
+        late=progress('native_dependencies',3,elapsed=315,detail='tool_dependencies',parity=True)
+        with self.assertRaisesRegex(ValueError,'fixed budget: native_backend'):watchdog.observe(late,315)
         watchdog=ProbeWatchdog(1,0,require_parity_ui=True);watchdog.observe(progress(),0)
-        late=dict(progress('native_health',2,elapsed=241,stage_elapsed=16),stage='native_backend',
-                  stage_budget_seconds=90,detail='go_start')
+        late=progress('native_backend',2,elapsed=241,stage_elapsed=16,detail='go_start',parity=True)
         with self.assertRaisesRegex(ValueError,'fixed budget: native_start'):watchdog.observe(late,241)
+
+    def test_native_dependencies_budget_starts_after_go_with_immutable_entry(self):
+        watchdog = ProbeWatchdog(1,0,require_parity_ui=True)
+        watchdog.observe(progress(),0)
+        watchdog.observe(progress('native_backend',2,elapsed=169,detail='go_start',parity=True),169)
+        dependencies = progress('native_dependencies',3,elapsed=240,stage_elapsed=2,parity=True)
+        with self.assertRaisesRegex(ValueError,'worker boundary: native_dependencies'):
+            watchdog.observe(dependencies,240)
+        dependencies['detail'] = 'tool_dependencies'
+        watchdog.observe(dependencies,240)
+        self.assertEqual(watchdog.stage_deadline,298)
+        heartbeat = progress('native_dependencies',3,elapsed=297,stage_elapsed=59,
+                             detail='tool_dependencies',parity=True)
+        watchdog.observe(heartbeat,297)
+        self.assertEqual(watchdog.stage_deadline,298)
+        with self.assertRaisesRegex(ValueError,'fixed budget: native_dependencies'):
+            watchdog.observe(progress('native_health',4,elapsed=298),298)
 
     def test_offline_account_page_proof_cannot_be_missing_or_false_after_go_stop(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -263,7 +280,8 @@ class ParitySimulatorTests(unittest.TestCase):
                     write_json(path, changed)
                     with self.subTest(row=row_number,key=key), self.assertRaises(ValueError):
                         simulator_gates(path, result['source'], require_parity_ui=True)
-            for change in ('auth','empty-css','duplicate','old-source','missing-launch','old-history','source-a-history','backend-no-boundary','error','no-native-flag'):
+            for change in ('auth','empty-css','duplicate','old-source','missing-launch','old-history','source-a-history',
+                           'backend-no-boundary','dependencies-no-boundary','error','no-native-flag'):
                 changed = copy.deepcopy(result); reply = changed['results'][0]['reply']
                 http = reply['runtime_probe']['tools_probe']['management_http_probe']
                 if change == 'auth': http['unauthenticated_status'] = 200
@@ -274,7 +292,9 @@ class ParitySimulatorTests(unittest.TestCase):
                 elif change == 'old-history': reply['probe_timing']['events'] = [r for r in reply['probe_timing']['events'] if r['stage'] != 'management_ui']
                 elif change == 'source-a-history': reply['probe_timing']['events'] = [r for r in reply['probe_timing']['events'] if r['stage'] != 'native_backend']
                 elif change == 'backend-no-boundary':
-                    next(r for r in reply['probe_timing']['events'] if r['stage'] == 'native_backend')['detail'] = 'tool_dependencies'
+                    next(r for r in reply['probe_timing']['events'] if r['stage'] == 'native_backend')['detail'] = ''
+                elif change == 'dependencies-no-boundary':
+                    next(r for r in reply['probe_timing']['events'] if r['stage'] == 'native_dependencies')['detail'] = ''
                 elif change == 'error': reply['management_ui_probe']['error'] = 'failed'
                 elif change == 'no-native-flag': reply['management_ui_required'] = False
                 write_json(path, changed)

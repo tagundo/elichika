@@ -21,7 +21,8 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'build'))
 from common import inventory, require, run, write_json
-from probe_watchdog import DETAILS, FIRST_PROGRESS_SECONDS, STAGE_SECONDS, ProbeWatchdog, read_progress, stage_budgets
+from probe_watchdog import (DETAILS, FIRST_PROGRESS_SECONDS, PARITY_NATIVE_BOUNDARIES, STAGE_SECONDS,
+                           ProbeWatchdog, read_progress, stage_budgets)
 from probe_launch import launch_owned, launch_command as probe_launch_command
 from simulator_diagnostics import capture_owned_diagnostics
 import simulator_diagnostics as diagnostics
@@ -402,9 +403,9 @@ def validate_reply(value, core_only, *, launch_number=None, require_parity_ui=Fa
                        if core_only else list(budgets))
     require(stages == expected_stages, 'Native probe did not complete its exact ordered stage history')
     if require_parity_ui:
-        backend_events = [event for event in events if event['stage'] == 'native_backend']
-        require(backend_events and backend_events[0]['detail'] == 'go_start',
-                'Native backend budget must begin at the actual go_start boundary')
+        for stage, detail in PARITY_NATIVE_BOUNDARIES.items():
+            first = next(event for event in events if event['stage'] == stage)
+            require(first['detail'] == detail, 'Native probe budget must begin at the actual ' + detail + ' boundary')
     if not core_only:
         runtime = value.get('runtime_probe', {})
         tools = runtime.get('tools_probe', {})
