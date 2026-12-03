@@ -4,6 +4,9 @@ import (
 	"sort"
 
 	"elichika/assetdata"
+	"elichika/clientdb/upgrades"
+	"elichika/config"
+	"elichika/log"
 )
 
 type archiveCompactPack struct {
@@ -26,6 +29,13 @@ func ArchiveRequired(scope assetdata.DownloadSelection) (*ArchiveRequirement, er
 	selected, err := SelectedDownloadFiles(scope)
 	if err != nil {
 		return nil, err
+	}
+	removed, err := upgrades.PruneLegacyGLArchiveMetapacks(config.AssetPath, scope, selected,
+		config.CdnPackDirectory(), config.StaticDataPath)
+	if err != nil {
+		log.Printf("Archive selection kept legacy GL metapacks: %v", err)
+	} else if removed != 0 {
+		log.Printf("Archive selection omitted %d unreferenced legacy GL metapacks.", removed)
 	}
 	return planArchiveRequirement(selected), nil
 }
