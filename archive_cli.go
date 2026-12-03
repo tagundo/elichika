@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"elichika/assetdata"
+	"elichika/clientdb/upgrades"
 	"elichika/config"
 	"elichika/handler/asset"
 )
@@ -67,6 +68,13 @@ func archiveRequired(scope assetdata.DownloadSelection) (*archiveRequirement, er
 	selected, err := asset.SelectedDownloadFiles(scope)
 	if err != nil {
 		return nil, err
+	}
+	removed, err := upgrades.PruneLegacyGLArchiveMetapacks(config.AssetPath, scope, selected,
+		config.CdnPackDirectory(), config.StaticDataPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Archive selection kept legacy GL metapacks: %v\n", err)
+	} else if removed != 0 {
+		fmt.Fprintf(os.Stderr, "Archive selection omitted %d unreferenced legacy GL metapacks.\n", removed)
 	}
 	return planArchiveRequirement(selected), nil
 }
