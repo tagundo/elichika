@@ -352,6 +352,7 @@ func initialize() {
 
 	config.MasterVersionGl = readMasterdataManinest(config.GlMasterdataPath + "masterdata_a_en")
 	config.MasterVersionJp = readMasterdataManinest(config.JpMasterdataPath + "masterdata_a_ja")
+	runtimeinit.ReportClientDBPublications()
 
 	log.Println("gl master version:", config.MasterVersionGl)
 	log.Println("jp master version:", config.MasterVersionJp)

@@ -8,6 +8,7 @@ import (
 )
 
 const InProcess = true
+const ClientDBPublicationsVerified = "client database publications verified"
 
 var RebuildAssets bool
 
@@ -27,6 +28,12 @@ var Progress func(string)
 // ClientDBMemoryBytes is the active host's process headroom sample. The
 // serialized startup owner resets it before releasing the initialization scope.
 var ClientDBMemoryBytes uint64
+
+func ReportClientDBPublications() {
+	if Progress != nil {
+		Progress(ClientDBPublicationsVerified)
+	}
+}
 
 func Register(name string, initialize func()) {
 	initializers = append(initializers, initializer{name, initialize})

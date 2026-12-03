@@ -4,6 +4,7 @@ package iosbridge
 
 import (
 	"elichika/config"
+	"elichika/runtimeinit"
 	"encoding/json"
 	"errors"
 	"io"
@@ -81,6 +82,35 @@ func TestStartupMemorySampleReachesTheOwnedServerPreparation(t *testing.T) {
 		c.stop()
 		waitState(t, c, "stopped")
 	}
+}
+
+func TestVerifiedClientDBPublicationOnlyBelongsToTheCurrentStart(t *testing.T) {
+	root := t.TempDir()
+	publish := true
+	c := newController(func(_ Options, progress func(string)) (http.Handler, func() error, error) {
+		if publish {
+			progress(runtimeinit.ClientDBPublicationsVerified)
+		}
+		progress("next initializer")
+		return http.NewServeMux(), nil, nil
+	})
+	if got := c.start(startOptions(t, root)); got.ClientDBPublicationsVerified {
+		t.Fatal("start claimed work before the initializer ran")
+	}
+	first := waitState(t, c, "ready")
+	if !first.ClientDBPublicationsVerified {
+		t.Fatal("verified publication did not survive the next initializer")
+	}
+	c.stop()
+	waitState(t, c, "stopped")
+	publish = false
+	c.start(startOptions(t, root))
+	second := waitState(t, c, "ready")
+	if second.Generation <= first.Generation || second.ClientDBPublicationsVerified {
+		t.Fatal("new generation inherited a verified publication")
+	}
+	c.stop()
+	waitState(t, c, "stopped")
 }
 
 func TestLifecycleDrainsBeforeCleanupAndReloadsWithoutChangingCWD(t *testing.T) {

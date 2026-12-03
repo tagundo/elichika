@@ -233,13 +233,17 @@ class ParitySimulatorTests(unittest.TestCase):
         watchdog.observe(progress(elapsed=224,stage_elapsed=224,detail='payload_prepare'),224)
         backend=progress('native_backend',2,elapsed=224.618,detail='go_start',parity=True)
         watchdog.observe(backend,224.618)
-        self.assertAlmostEqual(watchdog.stage_deadline,344.618)
+        self.assertAlmostEqual(watchdog.stage_deadline,374.618)
         backend.update(elapsed_seconds=322.618,stage_elapsed_seconds=98,
                        sample_uptime_seconds=1322.618)
         watchdog.observe(backend,322.618)
-        self.assertAlmostEqual(watchdog.stage_deadline,344.618)
-        late=progress('native_dependencies',3,elapsed=345,detail='tool_dependencies',parity=True)
-        with self.assertRaisesRegex(ValueError,'fixed budget: native_backend'):watchdog.observe(late,345)
+        self.assertAlmostEqual(watchdog.stage_deadline,374.618)
+        grace=progress('native_backend',2,elapsed=344.618,stage_elapsed=120,
+                       detail='go_verified_clientdb',parity=True)
+        watchdog.observe(grace,344.618)
+        self.assertAlmostEqual(watchdog.stage_deadline,374.618)
+        late=progress('native_dependencies',3,elapsed=375,detail='tool_dependencies',parity=True)
+        with self.assertRaisesRegex(ValueError,'fixed budget: native_backend'):watchdog.observe(late,375)
         watchdog=ProbeWatchdog(1,0,require_parity_ui=True);watchdog.observe(progress(),0)
         late=progress('native_backend',2,elapsed=241,stage_elapsed=16,detail='go_start',parity=True)
         with self.assertRaisesRegex(ValueError,'fixed budget: native_start'):watchdog.observe(late,241)
@@ -280,6 +284,31 @@ class ParitySimulatorTests(unittest.TestCase):
             old = aggregate(Path(directory), False)['results'][0]['reply']
             validate_reply(old, False, launch_number=1)
             with self.assertRaises(ValueError): validate_reply(old, False, launch_number=1, require_parity_ui=True)
+
+    def test_extended_go_receipt_has_exactly_one_bounded_completion_window(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = aggregate(Path(directory))['results'][0]['reply']
+        for name, waited, observations, valid in (
+                ('ordinary', 40, (), True), ('actual cold case', 125, (120,), True),
+                ('missing', 125, (), False), ('too early', 125, (119,), False),
+                ('repeated', 125, (120, 123), False), ('hard cap', 150, (120,), False)):
+            with self.subTest(name=name):
+                reply = copy.deepcopy(base)
+                timing = reply['probe_timing']
+                events = timing['events']
+                index = next(i for i, row in enumerate(events) if row['stage'] == 'native_dependencies')
+                began = events[index-1]['elapsed_seconds']
+                delta = began + waited - events[index]['elapsed_seconds']
+                for row in events[index:]:
+                    row['elapsed_seconds'] += delta
+                timing['elapsed_seconds'] += delta
+                events[index:index] = [{'stage': 'native_backend', 'detail': 'go_verified_clientdb',
+                                         'elapsed_seconds': began + age} for age in observations]
+                if valid:
+                    validate_reply(reply, False, launch_number=1, require_parity_ui=True)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'one verified regional completion window'):
+                        validate_reply(reply, False, launch_number=1, require_parity_ui=True)
 
     def test_all_four_fresh_replies_require_actual_wk_and_authenticated_resources(self):
         with tempfile.TemporaryDirectory() as directory:

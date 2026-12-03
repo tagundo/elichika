@@ -17,6 +17,7 @@ import (
 	"elichika/assetdata"
 	"elichika/clientdb"
 	"elichika/handler/asset"
+	"elichika/runtimeinit"
 )
 
 type Failure struct {
@@ -35,20 +36,21 @@ type Job struct {
 }
 
 type State struct {
-	Schema          int      `json:"schema"`
-	State           string   `json:"state"`
-	Phase           string   `json:"phase"`
-	Detail          string   `json:"detail,omitempty"`
-	Ready           bool     `json:"ready"`
-	Endpoint        *string  `json:"endpoint"`
-	URL             string   `json:"url"`
-	Error           *Failure `json:"error"`
-	Generation      uint64   `json:"generation"`
-	DataRoot        string   `json:"data_root,omitempty"`
-	ReadyToken      string   `json:"ready_token,omitempty"`
-	WebToken        string   `json:"web_token,omitempty"`
-	LocalWebUIToken string   `json:"local_webui_token,omitempty"`
-	Job             *Job     `json:"job,omitempty"`
+	Schema                       int      `json:"schema"`
+	State                        string   `json:"state"`
+	Phase                        string   `json:"phase"`
+	Detail                       string   `json:"detail,omitempty"`
+	Ready                        bool     `json:"ready"`
+	Endpoint                     *string  `json:"endpoint"`
+	URL                          string   `json:"url"`
+	Error                        *Failure `json:"error"`
+	Generation                   uint64   `json:"generation"`
+	DataRoot                     string   `json:"data_root,omitempty"`
+	ReadyToken                   string   `json:"ready_token,omitempty"`
+	WebToken                     string   `json:"web_token,omitempty"`
+	LocalWebUIToken              string   `json:"local_webui_token,omitempty"`
+	Job                          *Job     `json:"job,omitempty"`
+	ClientDBPublicationsVerified bool     `json:"client_db_publications_verified,omitempty"`
 }
 
 type prepareFunc func(Options, func(string)) (http.Handler, func() error, error)
@@ -139,6 +141,9 @@ func (c *controller) start(input string) State {
 func (c *controller) progress(detail string) {
 	c.mu.Lock()
 	c.state.Detail = detail
+	if detail == runtimeinit.ClientDBPublicationsVerified && c.state.State == "starting" {
+		c.state.ClientDBPublicationsVerified = true
+	}
 	c.mu.Unlock()
 	_, _ = c.logs.Write([]byte("[server] " + detail + "\n"))
 }

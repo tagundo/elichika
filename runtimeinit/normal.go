@@ -9,6 +9,8 @@ const ClientDBMemoryBytes uint64 = 0
 
 var RebuildAssets bool
 
+func ReportClientDBPublications() {}
+
 func Register(_ string, initialize func()) { initialize() }
 
 func Initialize() error { return nil }

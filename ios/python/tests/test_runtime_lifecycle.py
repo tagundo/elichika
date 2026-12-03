@@ -10,6 +10,41 @@ import elichika_ios_runtime as runtime
 
 
 class RetryTests(unittest.TestCase):
+    def test_go_readiness_grace_requires_recent_verified_work_by_this_generation(self):
+        cases = (
+            ("cold completion", 116, 125, None, True, 120, None),
+            ("warm completion", 10, 38, None, True, None, None),
+            ("stalled", None, None, None, True, None, TimeoutError),
+            ("repeated old publication", 45, 125, None, True, None, TimeoutError),
+            ("publication after deadline", 122, 125, None, True, None, TimeoutError),
+            ("overrun after verified work", 116, 151, None, True, 120, TimeoutError),
+            ("explicit shorter limit", 116, 125, None, False, None, TimeoutError),
+            ("replaced generation", 116, 125, (118, {"generation": 8}), True, None, InterruptedError),
+            ("real initialization error", 116, 125, (121, {"phase": "error", "error": "db failure"}),
+             True, 120, RuntimeError),
+        )
+        for name, published_at, ready_at, override, allowed, grace_at, error in cases:
+            with self.subTest(name=name):
+                now, emitted = [0], []
+                def read_status():
+                    state = {"generation": 7, "phase": "starting", "ready": ready_at is not None and now[0] >= ready_at,
+                             "client_db_publications_verified": published_at is not None and now[0] >= published_at}
+                    if override and now[0] >= override[0]:
+                        state.update(override[1])
+                    return json.dumps(state)
+                native = types.SimpleNamespace(go_status=read_status)
+                cancel = types.SimpleNamespace(is_set=lambda: False, wait=lambda _: now.__setitem__(0, now[0] + 1))
+                with patch.object(runtime, "_native", native), patch.object(runtime, "_cancel", cancel), \
+                     patch.object(runtime.time, "monotonic", lambda: now[0]), \
+                     patch.object(runtime, "_probe_stage", lambda stage: emitted.append((stage, now[0]))):
+                    if error is None:
+                        runtime._wait_for_go_ready({"generation": 7}, 120, completion_grace=allowed)
+                        self.assertEqual(now[0], ready_at)
+                    else:
+                        with self.assertRaises(error):
+                            runtime._wait_for_go_ready({"generation": 7}, 120, completion_grace=allowed)
+                self.assertEqual(emitted, [] if grace_at is None else [("go_verified_clientdb", grace_at)])
+
     def test_each_go_start_uses_fresh_real_headroom_or_omits_the_hint(self):
         samples = iter((1 << 30, 512 << 20, None, 0, True, -1, 1 << 63))
         started = []

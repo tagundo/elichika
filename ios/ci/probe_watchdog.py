@@ -28,8 +28,8 @@ STAGE_SECONDS = {
 TOOL_STARTUP_DETAILS = ('tool_dependencies', 'tool_codecs', 'tool_registries', 'tool_panels', 'tool_panels_started')
 DETAILS = {
     'native_start': {'payload_prepare', 'payload_copy', 'payload_validate', 'payload_merge',
-                     'payload_verify', 'payload_publish', 'go_start', *TOOL_STARTUP_DETAILS},
-    'native_backend': {'go_start'},
+                     'payload_verify', 'payload_publish', 'go_start', 'go_verified_clientdb', *TOOL_STARTUP_DETAILS},
+    'native_backend': {'go_start', 'go_verified_clientdb'},
     'native_dependencies': set(TOOL_STARTUP_DETAILS),
     'tools': {'dependencies', 'registries', 'texture_codecs', 'model_glb'},
 }
@@ -47,9 +47,9 @@ def stage_budgets(require_parity_ui=False):
     for name, budget in STAGE_SECONDS.items():
         budgets[name] = budget
         if name == 'native_start':
-            # Match the Go readiness deadline. Cold iPhone CI finished DB
-            # initialization about 98 seconds after the worker entered Go.
-            budgets['native_backend'] = 120
+            # The real bootstrap can spend 30 extra seconds only after the
+            # same Go start reports recent, verified regional publications.
+            budgets['native_backend'] = 150
             # The existing worker callback enters this phase after Go is ready
             # and before registering Python dependencies, codecs and tool servers.
             # Hosted iPad startup had only bound the first panel at 60s.

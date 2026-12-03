@@ -406,6 +406,15 @@ def validate_reply(value, core_only, *, launch_number=None, require_parity_ui=Fa
         for stage, detail in PARITY_NATIVE_BOUNDARIES.items():
             first = next(event for event in events if event['stage'] == stage)
             require(first['detail'] == detail, 'Native probe budget must begin at the actual ' + detail + ' boundary')
+        go_events = [event for event in events if event['stage'] == 'native_backend']
+        go_finish = next(event for event in events if event['stage'] == 'native_dependencies')
+        entered = go_events[0]['elapsed_seconds']
+        go_elapsed = go_finish['elapsed_seconds'] - entered
+        grace = [event['elapsed_seconds'] - entered for event in go_events[1:]]
+        require(all(event['detail'] == 'go_verified_clientdb' for event in go_events[1:])
+                and len(grace) <= 1 and all(120 <= age < 150 for age in grace)
+                and go_elapsed < 150 and (go_elapsed <= 121 or bool(grace)),
+                'Extended Go startup must have one verified regional completion window')
         startup = tuple(event['detail'] for event in events if event['stage'] == 'native_dependencies')
         require(startup == TOOL_STARTUP_DETAILS, 'Native probe did not complete the dependency and listener boundaries in order')
     if not core_only:

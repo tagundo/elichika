@@ -42,7 +42,7 @@ _PAYLOAD_PROBE_STAGES = {
     "verifying": "payload_verify",
     "publishing": "payload_publish",
 }
-_PROBE_STAGES = frozenset({"payload_prepare", "go_start", "tool_dependencies", "tls", "tools",
+_PROBE_STAGES = frozenset({"payload_prepare", "go_start", "go_verified_clientdb", "tool_dependencies", "tls", "tools",
                            "tool_codecs", "tool_registries", "tool_panels", "tool_panels_started",
                            "dependencies", "registries", "texture_codecs", "model_glb",
                            "go_stop", "config_read", "go_restart", "python_complete", *_PAYLOAD_PROBE_STAGES.values()})
@@ -163,6 +163,40 @@ def _serve(server):
         server.server_close()
 
 
+def _wait_for_go_ready(start_result, timeout, *, completion_grace):
+    generation = start_result.get("generation") if isinstance(start_result, dict) else None
+    known_generation = type(generation) is int and generation > 0
+    deadline = time.monotonic() + timeout
+    published_at = None
+    while True:
+        if _cancel.is_set():
+            raise InterruptedError("Setup cancelled")
+        now = time.monotonic()
+        if now >= deadline:
+            # Recent, completed GL and JP manifest publications can justify
+            # one bounded window for remaining Go initializers and binding.
+            if (not completion_grace or published_at is None or deadline - published_at > 20
+                    or now >= deadline + 30):
+                raise TimeoutError("Embedded Go server did not become ready")
+            completion_grace = False
+            deadline += 30
+            _probe_stage("go_verified_clientdb")
+        server_state = json.loads(_native.go_status())
+        observed_at = time.monotonic()
+        if known_generation and server_state.get("generation") != generation:
+            raise InterruptedError("Embedded Go startup no longer owns the active server operation")
+        if server_state.get("phase") in ("failed", "error"):
+            raise RuntimeError(_error_message(server_state.get("error")))
+        if observed_at >= deadline:
+            continue
+        if server_state.get("ready"):
+            return
+        if (completion_grace and known_generation and published_at is None
+                and server_state.get("client_db_publications_verified") is True):
+            published_at = observed_at
+        _cancel.wait(min(0.05, deadline - observed_at))
+
+
 def _start(config):
     global _scope, _management
     try:
@@ -214,18 +248,8 @@ def _start(config):
         if isinstance(start_result, dict) and start_result.get("error"):
             raise RuntimeError(_error_message(start_result["error"]))
         _event("starting_server")
-        deadline = time.monotonic() + config.get("startup_timeout", 120)
-        while time.monotonic() < deadline:
-            if _cancel.is_set():
-                raise InterruptedError("Setup cancelled")
-            server_state = json.loads(_native.go_status())
-            if server_state.get("ready"):
-                break
-            if server_state.get("phase") in ("failed", "error"):
-                raise RuntimeError(_error_message(server_state.get("error")))
-            _cancel.wait(0.05)
-        else:
-            raise TimeoutError("Embedded Go server did not become ready")
+        _wait_for_go_ready(start_result, config.get("startup_timeout", 120),
+                           completion_grace="startup_timeout" not in config)
         # Explicitly labelled proof mode is useful for the first native link.
         # A distributable full-feature IPA must use the default tools mode.
         if config.get("core_only", False):

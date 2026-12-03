@@ -66,14 +66,14 @@ int main() {
     assert(!boundary.advance("native_backend",224));
     assert(!boundary.advance("tool_dependencies",224));
     assert(boundary.advanceAt("go_start",224.618,225));
-    assert(boundary.stage().seconds==120 && boundary.entered()==224.618);
+    assert(boundary.stage().seconds==150 && boundary.entered()==224.618);
     const auto backendSequence=boundary.sequence();
     assert(!boundary.advance("native_dependencies",250));
     assert(!boundary.advance("tool_panels",250));
     assert(!boundary.advance("native_health",250));
     assert(boundary.advance("go_start",250));
     assert(boundary.entered()==224.618 && boundary.sequence()==backendSequence);
-    assert(!boundary.advance("tool_dependencies",345));
+    assert(!boundary.advance("tool_dependencies",375));
     assert(!boundary.advanceAt("tool_dependencies",289,409));
     assert(boundary.advanceAt("tool_dependencies",289,300));
     assert(boundary.stage().seconds==120 && boundary.entered()==289 && boundary.sequence()==backendSequence+1);
@@ -85,15 +85,15 @@ int main() {
     assert(!boundary.advance("native_health",409));
     elichika::ProbeBudget coldPhone(0,false,true);
     assert(coldPhone.advance("go_start",224.618));
-    assert(coldPhone.advance("go_start",322.618)); // Cold hosted iPhone DB initialization.
+    assert(coldPhone.advance("go_verified_clientdb",344.618));
     assert(coldPhone.entered()==224.618 && coldPhone.sequence()==2);
-    assert(!coldPhone.advance("tool_dependencies",345));
-    assert(coldPhone.advance("tool_dependencies",323));
+    assert(!coldPhone.advance("tool_dependencies",375));
+    assert(coldPhone.advance("tool_dependencies",349.618));
     elichika::ProbeBudget lateBoundary(0,false,true);
     assert(!lateBoundary.advance("go_start",240));
     assert(lateBoundary.index()==0 && lateBoundary.entered()==0);
     elichika::ProbeBudget queuedBackend(0,false,true);
-    assert(!queuedBackend.advanceAt("go_start",224,344));
+    assert(!queuedBackend.advanceAt("go_start",224,374));
     assert(queuedBackend.index()==0 && queuedBackend.entered()==0);
     const char *parityStages[]={"go_start","tool_dependencies","native_health","tls","tools","go_stop","config_read","go_restart","python_complete","web_admin","web_tools"};
     elichika::ProbeBudget parity(0,false,true);
