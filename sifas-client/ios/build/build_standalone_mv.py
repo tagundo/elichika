@@ -87,8 +87,12 @@ def source_inputs(repo, region="GL"):
     native = repo / 'ios/native'
     sources = [native / name for name in SOURCES]
     decoder = repo / 'ci/sifas_mv_export/android/mv_audio_codec/clhca.c'
+    suffix = 'JP' if region == 'JP' else ''
+    runtime_profile = native / f'SIFASMVStaticProfile{suffix}.json'
+    runtime_bindings = native / f'SIFASMVStaticBindings{suffix}.hpp'
     inputs = sources + sorted(native.glob('*.h')) + sorted(native.glob('*.hpp'))
     inputs += [native / 'SIFASMVQueueBindings.inc', native / 'SIFASMVMacBackground.inc']
+    inputs += [runtime_profile, repo / 'ios/build/emit_mv_static_header.py']
     inputs += [decoder, decoder.with_name('clhca.h'), decoder.with_name('clhca_data.h'),
                decoder.parent.parent / 'android_mv_audio_provider.cpp',
                decoder.parent.parent / 'android_mv_audio_provider.h',
@@ -96,9 +100,15 @@ def source_inputs(repo, region="GL"):
                decoder.parent.parent / 'mv_particle_culling.h']
     require(all(p.is_file() and not p.is_symlink() for p in inputs),
             'Standalone native source closure is incomplete')
-    header = 'SIFASMVExportPatchProfileJP.h' if region == 'JP' else 'SIFASMVExportPatchProfile.h'
-    require((native / header).read_text() == generated_header(load_profile(region)),
+    profile = load_profile(region)
+    header = native / f'SIFASMVExportPatchProfile{suffix}.h'
+    require(header.read_text() == generated_header(profile),
             'Native shim header differs from the verified generated patch profile')
+    require(json.loads(runtime_profile.read_text())['image_sha256'] == profile['source_main_sha256'],
+            'Native runtime profile is for a different game executable')
+    require(runtime_bindings.read_text().startswith(
+        f'// Generated; exact profile SHA256 {sha256(runtime_profile)}\n'),
+        'Native runtime bindings do not cite the exact runtime profile')
     return sources, decoder, inputs
 
 

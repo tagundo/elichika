@@ -172,7 +172,8 @@ def package(repo, source, compile_dir, work, output, version, signer, region="GL
     signature=verify_signed_app(app)
     preservation=official.preservation(source,stage,pin,info,patched)
     require(original_main in preservation['MachO_signing_only_or_exact_main_patch_proofs'],'Main executable preservation missing')
-    archive_stage(stage,source,output)
+    release_date = tuple(int(part) for part in info['SIFASBuildVersion'].split('.')[:3])
+    archive_stage(stage,source,output,added_entries_timestamp=(*release_date,0,0,0))
     with zipfile.ZipFile(output) as archive:
         require(archive.testzip() is None and archive.read(original_main)==(stage/original_main).read_bytes(),
                 'Packaged signed main or ZIP CRC differs')
