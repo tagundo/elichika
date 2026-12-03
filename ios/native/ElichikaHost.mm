@@ -923,6 +923,9 @@ BOOL ElichikaHostShowGame(void) {
     if (!web) {
         WKWebViewConfiguration *configuration=[WKWebViewConfiguration new];
         configuration.websiteDataStore=WKWebsiteDataStore.defaultDataStore;
+        // MV Studio starts its sound from the motion clock, which may run
+        // after WebKit's gesture token for the Play button has expired.
+        if (section==3) configuration.mediaTypesRequiringUserActionForPlayback=WKAudiovisualMediaTypeNone;
         ELPanelMessageHandler *handler=[ELPanelMessageHandler new]; handler.target=self;
         [configuration.userContentController addScriptMessageHandler:handler name:@"elichika"];
         // A reply also carries this document's nonce: navigating the same WK
@@ -1346,7 +1349,15 @@ BOOL ElichikaHostShowGame(void) {
     (void)web;
     if (!frame.isMainFrame || !ELIsPanelURL(frame.request.URL)) { completion(nil); return; }
     if (@available(iOS 18.4,*)) {
-        BOOL multiple=parameters.allowsMultipleSelection,folders=parameters.allowsDirectories;
+        // The iOS delegate can run with an SDK that forward-declares this
+        // parameters class. Read its optional properties from the runtime.
+        id options=parameters;
+        SEL multipleSelection=NSSelectorFromString(@"allowsMultipleSelection");
+        SEL directorySelection=NSSelectorFromString(@"allowsDirectories");
+        BOOL multiple=[options respondsToSelector:multipleSelection] &&
+            ((BOOL(*)(id,SEL))[options methodForSelector:multipleSelection])(options,multipleSelection);
+        BOOL folders=[options respondsToSelector:directorySelection] &&
+            ((BOOL(*)(id,SEL))[options methodForSelector:directorySelection])(options,directorySelection);
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
             NSError *error=nil; NSArray<NSString *> *paths=ElichikaHostImportDocuments(folders ? @[@"public.folder"] : @[@"public.item"],multiple,&error);
             NSMutableArray<NSURL *> *urls=[NSMutableArray new]; for (NSString *path in paths) [urls addObject:[NSURL fileURLWithPath:path]];
