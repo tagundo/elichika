@@ -17,6 +17,7 @@ CERT_SHA = 'fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930'
 ARCHIVE = 'https://archive.org/download/elichika-assets-20261115-e316340d-fa6f6031-'
 MEMBER, SUIT, LIVE, ASSET = 205, 402052007, 12006, 1200601
 FIXTURE_USER = 123456789
+STOCK_DEFAULT_SUIT = 102051001
 SUIT_PATH, SUIT_PACKAGE = '!eH', 'suit:402052007'
 RIBBON_ROOT, RIBBON_BONE = 'RibbonA_Root_Dyna', 'RibbonA1_Dyna'
 LIVE_DISPLAY_ORDER = 33205001
@@ -130,6 +131,15 @@ def configure_fixture(asset_db, master_db, cache, packs, edited):
                            (asset,), (pack, offset, size, key1, key2))
             assert_row(assets, 'SELECT member_m_id,model_asset_path FROM master.m_suit WHERE id=?',
                        (SUIT,), (MEMBER, SUIT_PATH))
+            assert_row(assets, 'SELECT member_m_id,model_asset_path FROM master.m_suit WHERE id=?',
+                       (STOCK_DEFAULT_SUIT,), (MEMBER, '.y'))
+            assert_row(assets, 'SELECT suit_m_id FROM master.m_member_init WHERE member_m_id=?',
+                       (MEMBER,), (STOCK_DEFAULT_SUIT,))
+            # The game's observed Original MV resolves the wearer's default outfit.
+            # Point only the disposable Ai wardrobe at an outfit she already owns.
+            assets.execute('UPDATE master.m_member_init SET suit_m_id=? WHERE member_m_id=? AND suit_m_id=?',
+                           (SUIT, MEMBER, STOCK_DEFAULT_SUIT))
+            assert_row(assets, 'SELECT suit_m_id FROM master.m_member_init WHERE member_m_id=?', (MEMBER,), (SUIT,))
             assert_row(assets, 'SELECT live_member_mapping_id FROM master.m_live WHERE live_id=?', (LIVE,), (LIVE,))
             assert_row(assets, 'SELECT display_order FROM master.m_live WHERE live_id=?', (LIVE,), (LIVE_DISPLAY_ORDER,))
             # Keep the exact song and its group. The two isolated accounts see it at the
@@ -195,7 +205,8 @@ def configure_fixture(asset_db, master_db, cache, packs, edited):
         require(len(reopened) == size and sha(reopened) == wanted, 'The committed model cannot be read from its served pack')
     return {'pack': pack, 'packBytes': len(cached), 'packSha256': sha(cached),
             'unitySha256': wanted, 'reextractedUnitySha256': sha(reopened),
-            'member': MEMBER, 'suit': SUIT, 'live': LIVE, 'asset': ASSET, 'displayOrder': display_order}
+            'member': MEMBER, 'suit': SUIT, 'stockDefaultSuit': STOCK_DEFAULT_SUIT,
+            'live': LIVE, 'asset': ASSET, 'displayOrder': display_order}
 
 
 def assert_row(database, query, args, expected):
@@ -203,7 +214,7 @@ def assert_row(database, query, args, expected):
 
 
 def seed_native_decks(user_db):
-    # Both native tabs deliberately select the same stock-owned Ai suit. The
+    # Both native tabs and the account's worn outfit select the same owned Ai suit. The
     # live probe still records the deck actually resolved by the game client.
     columns = [f'{field}_{i}' for field in ('member_master_id', 'suit_master_id') for i in range(1, 13)]
     values = [str(MEMBER), *(['null'] * 11), str(SUIT), *(['null'] * 11)]
@@ -211,6 +222,12 @@ def seed_native_decks(user_db):
         assert_row(db, 'SELECT user_id FROM u_status', (), (FIXTURE_USER,))
         assert_row(db, 'SELECT count(*) FROM u_suit WHERE user_id=? AND suit_master_id=?',
                    (FIXTURE_USER, SUIT), (1,))
+        assert_row(db, 'SELECT count(*) FROM u_member WHERE user_id=? AND member_master_id=? '
+                   'AND suit_master_id IN (?,?)', (FIXTURE_USER, MEMBER, STOCK_DEFAULT_SUIT, SUIT), (1,))
+        db.execute('UPDATE u_member SET suit_master_id=? WHERE user_id=? AND member_master_id=? AND suit_master_id=?',
+                   (SUIT, FIXTURE_USER, MEMBER, STOCK_DEFAULT_SUIT))
+        assert_row(db, 'SELECT suit_master_id FROM u_member WHERE user_id=? AND member_master_id=?',
+                   (FIXTURE_USER, MEMBER), (SUIT,))
         marks = ', '.join('?' for _ in range(len(columns) + 2))
         updates = ', '.join(f'{name}=excluded.{name}' for name in columns)
         for table in ('u_live_mv_deck', 'u_live_mv_deck_custom'):
