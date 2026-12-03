@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -49,27 +48,6 @@ func archiveScope(args []string) (assetdata.DownloadSelection, bool, error) {
 	return scope, missing, scope.Validate()
 }
 
-func archiveRequired(scope assetdata.DownloadSelection) ([]string, error) {
-	selected, err := asset.SelectedDownloadFiles(scope)
-	if err != nil {
-		return nil, err
-	}
-	for name := range selected {
-		// The published Archive supplies original files. The server can extract
-		// compact previews offline from those originals after Archive repair.
-		if pack, compact := assetdata.FindGLPreviewPack(name); compact {
-			selected[pack.Metapack] = struct{}{}
-			delete(selected, name)
-		}
-	}
-	names := make([]string, 0, len(selected))
-	for name := range selected {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names, nil
-}
-
 func writeArchiveRequired(writer io.Writer, args []string) error {
 	if len(args) != 3 {
 		return fmt.Errorf("archive_required expects region, platform, and language")
@@ -78,7 +56,7 @@ func writeArchiveRequired(writer io.Writer, args []string) error {
 	if err != nil || missing {
 		return fmt.Errorf("invalid required Archive scope")
 	}
-	names, err := archiveRequired(scope)
+	names, err := asset.ArchiveRequiredFiles(scope)
 	if err != nil {
 		return err
 	}
@@ -97,7 +75,7 @@ func runArchiveDownload(args []string) error {
 	}
 	var names []string
 	if missing {
-		names, err = archiveRequired(scope)
+		names, err = asset.ArchiveRequiredFiles(scope)
 		if err != nil {
 			return err
 		}

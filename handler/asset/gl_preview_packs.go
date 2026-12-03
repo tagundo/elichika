@@ -2,6 +2,7 @@ package asset
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -37,13 +38,13 @@ func readGLPreviewFile(file string, offset int, pack assetdata.GLPreviewPack) ([
 	return readGLPreviewBytes(io.NewSectionReader(source, int64(offset), int64(pack.Size)), pack)
 }
 
-func downloadGLPreviewBytes(pack assetdata.GLPreviewPack, request *http.Request) ([]byte, error) {
+func downloadGLPreviewBytes(ctx context.Context, pack assetdata.GLPreviewPack, request *http.Request) ([]byte, error) {
 	url, err := sourceCDNURL(*config.Conf.CdnServer, pack.Metapack, request)
 	if err != nil {
 		return nil, err
 	}
 	last := pack.Offset + pack.Size - 1
-	res, err := cdnGetRange(url, pack.Offset, last, request)
+	res, err := cdnGetRangeWithContext(ctx, url, pack.Offset, last, request)
 	if err != nil {
 		return nil, err
 	}
@@ -69,9 +70,16 @@ func downloadGLPreviewBytes(pack assetdata.GLPreviewPack, request *http.Request)
 }
 
 func prepareGLPreviewPack(pack assetdata.GLPreviewPack, request *http.Request, cache bool) ([]byte, error) {
+	return prepareGLPreviewPackContext(context.Background(), pack, request, cache)
+}
+
+func prepareGLPreviewPackContext(ctx context.Context, pack assetdata.GLPreviewPack, request *http.Request, cache bool) ([]byte, error) {
 	lock := cacheLockFor(pack.Name)
 	lock.Lock()
 	defer lock.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if local, ok := localPath(pack.Name); ok {
 		if data, err := readGLPreviewFile(local, 0, pack); err == nil {
 			return data, nil
@@ -83,7 +91,7 @@ func prepareGLPreviewPack(pack assetdata.GLPreviewPack, request *http.Request, c
 	}
 	if data == nil {
 		var err error
-		if data, err = downloadGLPreviewBytes(pack, request); err != nil {
+		if data, err = downloadGLPreviewBytes(ctx, pack, request); err != nil {
 			return nil, err
 		}
 	}

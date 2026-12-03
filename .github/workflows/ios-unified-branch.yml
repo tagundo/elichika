@@ -1,0 +1,16 @@
+name: Unified IPA development build
+
+on:
+  push:
+    branches:
+      - codex/ios-unified-current-20261203
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  candidate:
+    uses: ./.github/workflows/ios-unified.yml
+    with:
+      mode: full-candidate
