@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 
 if [[ $# != 2 || -e "$2" ]]; then
-  echo "Usage: $0 android|playcover NEW_OUTPUT_FILE" >&2
+  echo "Usage: $0 android|android-jp|playcover NEW_OUTPUT_FILE" >&2
   exit 2
 fi
 output=$2
@@ -14,6 +14,13 @@ case "$1" in
     url=https://github.com/tagundo/elichika/releases/download/v2026.11.14.1/LLAS_GL_FOVMOD_b25.apk
     expected_size=83535736
     expected_sha=157f92a46fcaefaca52c2c8209b35e059773be62fc74a8c8e20c2ac3f9dea738
+    curl --fail --silent --show-error --location --retry 2 --max-time 240 \
+      --max-filesize "$expected_size" --output "$staging" "$url"
+    ;;
+  android-jp)
+    url=https://github.com/tagundo/elichika/releases/download/v2026.11.14.1/LLAS_JP_FOVMOD_b25.apk
+    expected_size=79691554
+    expected_sha=488d727001bbc125fc1c16f83f6bd29482384359b9bee0c22e7c6f7664742220
     curl --fail --silent --show-error --location --retry 2 --max-time 240 \
       --max-filesize "$expected_size" --output "$staging" "$url"
     ;;

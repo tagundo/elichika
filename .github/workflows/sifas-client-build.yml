@@ -2,7 +2,7 @@ name: SIFAS client build (Android FOVMOD and PlayCover)
 
 # Builds the modified SIFAS clients from sifas-client/ in this repository.
 # Both build inputs come from the public v2026.11.14.1 release:
-#   Android:   LLAS_GL_FOVMOD_b25.apk
+#   Android:   LLAS_GL_FOVMOD_b25.apk or LLAS_JP_FOVMOD_b25.apk
 #   PlayCover: SIFAS_GL_Local_3.12.0_PlayCover_v5.ipa, restored to the pinned
 #              input with sifas-client/ios/build/inputs/SIFASFeatures.dylib
 #
@@ -32,6 +32,8 @@ jobs:
     outputs:
       android: ${{ steps.read.outputs.android }}
       android_version: ${{ steps.read.outputs.android_version }}
+      android_region: ${{ steps.read.outputs.android_region }}
+      android_region_slug: ${{ steps.read.outputs.android_region_slug }}
       android_sign: ${{ steps.read.outputs.android_sign }}
       android_cert: ${{ steps.read.outputs.android_cert }}
       playcover: ${{ steps.read.outputs.playcover }}
@@ -54,6 +56,10 @@ jobs:
           for name, part in (('android', android), ('playcover', playcover)):
               if part.get('build'):
                   assert version.fullmatch(part['version']), f'{name}.version must look like YYYY.MM.DD.N'
+          region = android.get('region', 'GL')
+          assert region in ('GL', 'JP'), 'android.region must be GL or JP'
+          print(f'android_region={region}')
+          print(f'android_region_slug={region.lower()}')
           cert = android.get('signing_cert_sha256', '').replace(':', '').lower()
           assert not android.get('sign') or re.fullmatch(r'[0-9a-f]{64}', cert), \
               'A signed build needs android.signing_cert_sha256'
@@ -124,22 +130,32 @@ jobs:
       - name: Build the unsigned APK
         env:
           BUILD_VERSION: ${{ needs.request.outputs.android_version }}
+          REGION: ${{ needs.request.outputs.android_region }}
         run: |
           set -euo pipefail
           delivery="$RUNNER_TEMP/client-delivery"
           mkdir -p "$delivery"
-          scripts/fetch-build-input.sh android "$RUNNER_TEMP/LLAS_GL_FOVMOD_b25.apk"
-          python3 -B ci/sifas_mv_export/build_android_mv.py --execute --region GL \
-            --input-apk "$RUNNER_TEMP/LLAS_GL_FOVMOD_b25.apk" \
+          input="$RUNNER_TEMP/LLAS_${REGION}_FOVMOD_b25.apk"
+          case "$REGION" in
+            GL) input_variant=android ;;
+            JP) input_variant=android-jp ;;
+            *) exit 2 ;;
+          esac
+          scripts/fetch-build-input.sh "$input_variant" "$input"
+          python3 -B ci/sifas_mv_export/build_android_mv.py --execute --region "$REGION" \
+            --input-apk "$input" \
             --sdk "$ANDROID_SDK_ROOT" --work "$RUNNER_TEMP/client-build" --build "$BUILD_VERSION"
           cp "$RUNNER_TEMP/client-build/"*.apk "$RUNNER_TEMP/client-build/"*.proof.json "$delivery/"
-          python3 -B qa/verify_reference_payloads.py --report-only \
-            --apk "$delivery/LLAS_GL_FOVMOD_$BUILD_VERSION-unsigned.apk" \
-            | tee "$delivery/reference-hashes.json"
+          if [[ "$REGION" == GL ]]; then
+            python3 -B qa/verify_reference_payloads.py --report-only \
+              --apk "$delivery/LLAS_GL_FOVMOD_$BUILD_VERSION-unsigned.apk" \
+              | tee "$delivery/reference-hashes.json"
+          fi
       - name: Sign with the Elichika release key
         if: needs.request.outputs.android_sign == 'true'
         env:
           BUILD_VERSION: ${{ needs.request.outputs.android_version }}
+          REGION: ${{ needs.request.outputs.android_region }}
           EXPECTED_CERT: ${{ needs.request.outputs.android_cert }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
@@ -150,8 +166,8 @@ jobs:
           umask 077
           delivery="$RUNNER_TEMP/client-delivery"
           tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
-          unsigned="$delivery/LLAS_GL_FOVMOD_$BUILD_VERSION-unsigned.apk"
-          signed="$delivery/LLAS_GL_FOVMOD_$BUILD_VERSION.apk"
+          unsigned="$delivery/LLAS_${REGION}_FOVMOD_$BUILD_VERSION-unsigned.apk"
+          signed="$delivery/LLAS_${REGION}_FOVMOD_$BUILD_VERSION.apk"
           keystore=$(mktemp "$RUNNER_TEMP/client-signing.XXXXXXXX")
           trap 'unlink "$keystore"' EXIT
           printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode --ignore-garbage > "$keystore"
@@ -172,7 +188,7 @@ jobs:
       - name: Upload the APK and build receipts
         uses: actions/upload-artifact@v4
         with:
-          name: sifas-android-gl-fovmod-${{ needs.request.outputs.android_version }}
+          name: sifas-android-${{ needs.request.outputs.android_region_slug }}-fovmod-${{ needs.request.outputs.android_version }}
           path: ${{ runner.temp }}/client-delivery/
           if-no-files-found: error
           retention-days: 3
