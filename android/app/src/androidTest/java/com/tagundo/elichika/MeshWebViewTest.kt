@@ -274,8 +274,42 @@ class MeshWebViewTest {
             return JSON.stringify({width:innerWidth,height:innerHeight,pageY:scrollY,pageRange:root.scrollHeight-root.clientHeight,
                 files:box('viewer-files-panel'),stage:box('viewer-stage'),panel:box('viewer-control-panel'),
                 panelY:p.scrollTop,remaining:p.scrollHeight-p.clientHeight-p.scrollTop,
+                visualTop:visualViewport ? visualViewport.offsetTop : 0,
+                visualHeight:visualViewport ? visualViewport.height : innerHeight,
                 last:box('viewer-lower-transplant'),modelId:ModelViewer.getState().modelId});
         """.trimIndent())
+        fun tap(selector: String) {
+            val point = evaluate(webView, """
+                var el=document.querySelector(${JSONObject.quote(selector)}), r=el.getBoundingClientRect();
+                var left=visualViewport ? visualViewport.offsetLeft : 0, top=visualViewport ? visualViewport.offsetTop : 0;
+                var x=r.left+r.width/2, y=r.top+r.height/2, hit=document.elementFromPoint(x,y);
+                return JSON.stringify({visible:r.width>0&&r.height>0&&(hit===el||el.contains(hit)),
+                    x:x-left,y:y-top,width:innerWidth});
+            """.trimIndent())
+            assertTrue("Menu control is visible and tappable: $selector ($point)", point.getBoolean("visible"))
+            val location = IntArray(2)
+            val bounds = Rect()
+            instrumentation.runOnMainSync {
+                webView.getLocationOnScreen(location)
+                assertTrue(webView.getGlobalVisibleRect(bounds))
+            }
+            val scale = bounds.width() / point.getDouble("width")
+            val x = (location[0] + point.getDouble("x") * scale).toInt()
+            val y = (location[1] + point.getDouble("y") * scale).toInt()
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("input tap $x $y"))
+                .bufferedReader().use { assertFalse(it.readText().contains("Error")) }
+        }
+        fun assertWorkspaceAnchored(before: JSONObject, after: JSONObject, action: String) {
+            assertEquals("$action must not scroll the document", 0.0, after.getDouble("pageY"), 1.0)
+            assertTrue("$action must not create a root scroll range", after.getDouble("pageRange") <= 1)
+            for (part in listOf("files", "stage", "panel")) {
+                for (edge in listOf("top", "bottom")) {
+                    assertEquals("$part $edge must stay in place after $action",
+                        before.getJSONObject(part).getDouble(edge) - before.getDouble("visualTop"),
+                        after.getJSONObject(part).getDouble(edge) - after.getDouble("visualTop"), 1.0)
+                }
+            }
+        }
         fun swipe(metrics: JSONObject, fromGap: Boolean = false) {
             val panel = metrics.getJSONObject("panel")
             val location = IntArray(2)
@@ -313,6 +347,32 @@ class MeshWebViewTest {
                         (if (changesSize) "&&innerWidth!==$priorWidth" else "") + ",width:innerWidth});"
                 }
                 evaluate(webView, """
+                    document.getElementById('viewer-display-options').open=false;
+                    document.getElementById('viewer-control-panel').scrollTop=0;
+                    return JSON.stringify({ok:true});
+                """.trimIndent())
+                Thread.sleep(200)
+                val beforeMenu = snapshot()
+                tap("#viewer-display-options > summary")
+                waitForDom(webView, "the opened display menu") {
+                    "return JSON.stringify({ok:document.getElementById('viewer-display-options').open});"
+                }
+                Thread.sleep(200)
+                val afterMenu = snapshot()
+                assertWorkspaceAnchored(beforeMenu, afterMenu, "opening Display options")
+                tap("#viewer-add")
+                waitForDom(webView, "the native WebView file chooser") {
+                    "return JSON.stringify({ok:!document.getElementById('picker').classList.contains('hidden')});"
+                }
+                Thread.sleep(200)
+                val afterPicker = snapshot()
+                assertWorkspaceAnchored(beforeMenu, afterPicker, "opening the file chooser")
+                tap("#picker-cancel")
+                waitForDom(webView, "the closed file chooser") {
+                    "return JSON.stringify({ok:document.getElementById('picker').classList.contains('hidden')});"
+                }
+                evaluate(webView, """
+                    document.getElementById('viewer-display-options').open=false;
                     document.getElementById('viewer-part-transplant').open=true;
                     document.getElementById('viewer-lower-transplant').open=false;
                     document.getElementById('viewer-texture-tools').open=${size == AppUiSize.SMALL};
@@ -334,7 +394,9 @@ class MeshWebViewTest {
                 swipe(end)
                 swipe(end, fromGap = true)
                 val after = snapshot()
-                reports.put(JSONObject().put("size", size.name).put("initial", first).put("end", end).put("after", after))
+                reports.put(JSONObject().put("size", size.name).put("beforeMenu", beforeMenu)
+                    .put("afterMenu", afterMenu).put("afterPicker", afterPicker)
+                    .put("initial", first).put("end", end).put("after", after))
                 output.writeText(reports.toString(2))
                 assertEquals("Android swipes must only scroll the inspector", 0.0, after.getDouble("pageY"), 1.0)
                 assertTrue("The split workspace must not leave a root scroll range", after.getDouble("pageRange") <= 1)
