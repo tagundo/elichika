@@ -30,16 +30,35 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ConsoleLayoutTest {
     @Test
-    fun everyArchivePresetUsesTheVerifiedCommandWithTheRequestedMode() {
+    fun everyArchivePresetRepairsOnlyTheRequestedGameProfiles() {
         val scopes = ArchiveDownloadScope.entries
-        val expected = listOf(
+        val expectedScopes = listOf(
             "gl" to "android", "gl" to "ios", "gl" to "both",
             "jp" to "android", "jp" to "ios", "jp" to "both",
             "both" to "both"
-        ).map { (region, platform) -> listOf("download_archive_profile", region, platform, "all") }
-        assertEquals(expected, scopes.map { it.command(missingOnly = false) })
-        assertEquals(expected.map { it + "--missing" }, scopes.map { it.command(missingOnly = true) })
-        assertEquals(expected.size, scopes.map { it.label }.toSet().size)
+        )
+        assertEquals(expectedScopes, scopes.map { it.region to it.platform })
+        assertEquals(expectedScopes.size, scopes.map { it.label }.toSet().size)
+        for (scope in scopes) {
+            assertEquals(scope.region == "gl", scope.hasGlLanguageChoice)
+            for (language in ArchiveGlLanguage.entries) {
+                val expectedLanguage = when (scope.region) {
+                    "gl" -> language.code
+                    "jp" -> "ja"
+                    else -> "all"
+                }
+                assertEquals(listOf("download_archive_profile", scope.region, scope.platform,
+                    expectedLanguage, "--missing"), scope.command(language))
+            }
+        }
+    }
+
+    @Test
+    fun archiveGlobalLanguageDefaultsToTheAppLanguageWhenSupported() {
+        assertEquals(ArchiveGlLanguage.ENGLISH, ArchiveGlLanguage.forAppLanguage("en"))
+        assertEquals(ArchiveGlLanguage.KOREAN, ArchiveGlLanguage.forAppLanguage("ko"))
+        assertEquals(ArchiveGlLanguage.TRADITIONAL_CHINESE, ArchiveGlLanguage.forAppLanguage("zh"))
+        assertEquals(ArchiveGlLanguage.ENGLISH, ArchiveGlLanguage.forAppLanguage("ja"))
     }
 
     @Test
