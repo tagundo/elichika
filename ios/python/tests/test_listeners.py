@@ -38,10 +38,13 @@ def fixture_sockets():
 class StableOriginTests(unittest.TestCase):
     modules = (types.SimpleNamespace(Handler=Handler), types.SimpleNamespace(Handler=Handler))
 
-    def request(self, port, token):
+    def request(self, port, token, host=None):
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
         try:
-            connection.request("GET", "/", headers={"Authorization": "Bearer " + token})
+            headers = {"Authorization": "Bearer " + token}
+            if host is not None:
+                headers["Host"] = host
+            connection.request("GET", "/", headers=headers)
             response = connection.getresponse()
             response.read()
             return response.status
@@ -55,7 +58,7 @@ class StableOriginTests(unittest.TestCase):
         def capture(address, handler):
             requested.append(address)
             return types.SimpleNamespace(server_port=address[1], server_close=lambda: None)
-        with patch.object(listeners, "ThreadingHTTPServer", side_effect=capture):
+        with patch.object(listeners, "_LoopbackHTTPServer", side_effect=capture):
             listeners.bind_panels(self.modules, "a" * 64)
         self.assertEqual(requested, [("127.0.0.1", ports["admin"]), ("127.0.0.1", ports["tools"])])
 
@@ -65,10 +68,14 @@ class StableOriginTests(unittest.TestCase):
         origins = []
         old_token = "a" * 64
         for token in (old_token, "b" * 64):
-            servers = listeners.bind_panels(self.modules, token, ports=ports)
+            with patch("socket.getfqdn", side_effect=AssertionError("Private loopback bind performed reverse DNS")):
+                servers = listeners.bind_panels(self.modules, token, ports=ports)
             threads = []
             try:
-                for server in servers:
+                for server, port in zip(servers, ports):
+                    self.assertEqual((server.server_name, server.server_port), ("127.0.0.1", port))
+                    self.assertEqual(server.socket.getsockname(), ("127.0.0.1", port))
+                    self.assertTrue(server.socket.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR))
                     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
                     thread.start()
                     threads.append(thread)
@@ -76,6 +83,7 @@ class StableOriginTests(unittest.TestCase):
                 origins.append([(urlsplit(url).scheme, urlsplit(url).netloc) for url in urls])
                 for port in ports:
                     self.assertEqual(self.request(port, token), 200)
+                    self.assertEqual(self.request(port, token, f"localhost:{port}"), 403)
                     if token != old_token:
                         self.assertEqual(self.request(port, old_token), 403)
             finally:

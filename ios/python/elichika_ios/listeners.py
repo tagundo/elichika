@@ -1,10 +1,19 @@
 """Fixed authenticated panel origins; bind the pair atomically before serving."""
 from http.server import ThreadingHTTPServer
+from socketserver import TCPServer
 from urllib.parse import urlencode
 
 from elichika_ios.security import authenticated_handler
 
 PANEL_PORTS = (("admin", 8772), ("tools", 8770))
+
+
+class _LoopbackHTTPServer(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer performs a reverse lookup even for a numeric loopback.
+        # These authenticated panels use their numeric endpoint throughout.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def bind_panels(modules, token, language="en", experimental_device=False, *, ports=None, management=None):
@@ -25,7 +34,7 @@ def bind_panels(modules, token, language="en", experimental_device=False, *, por
             handler = authenticated_handler(module.Handler, token, language, experimental_device,
                                             management=management if name == "admin" else None)
             try:
-                server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+                server = _LoopbackHTTPServer(("127.0.0.1", port), handler)
             except OSError as error:
                 detail = error.strerror or str(error)
                 raise RuntimeError(f"The {name} panel could not bind 127.0.0.1:{port}: {detail}") from error
