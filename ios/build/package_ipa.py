@@ -235,13 +235,19 @@ def archive_stage(stage, source, output):
             archive.write(path, name)
 
 
-def package(source, runtime, native, payload, output, work, report, *, lock, version=None, repo=ROOT):
+def package(source, runtime, native, payload, output, work, report, *, lock, version=None, repo=ROOT, simulator_report=None):
     source, runtime, native, payload, output, work = map(Path, (source, runtime, native, payload, output, work))
     verify_file(source, lock['game'])
     archive_config_sha256 = require_full_archive(repo)
     require(not work.exists() and work.resolve() != Path(repo).resolve(), 'Fresh isolated packaging directory required')
     runtime_report = validate_runtime(runtime, 'device', full=True)
     versions = bundle_versions(version)
+    identity = source_identity(repo)
+    simulator = {}
+    if simulator_report is not None:
+        from package_experimental_ipa import simulator_gates
+        simulator = {'fresh_simulator_execution_claimed': True,
+                     'full_tools_simulator_evidence': simulator_gates(simulator_report, identity, require_parity_ui=True)}
     require(native.name == 'ElichikaHost.framework', 'Device host framework required')
     require(not any('SimulatorProbe' in p.name for p in native.rglob('*')),
             'A Simulator test artifact must never enter the device framework')
@@ -286,12 +292,12 @@ def package(source, runtime, native, payload, output, work, report, *, lock, ver
             and original_info['UIDeviceFamily'] == [1, 2], 'Original iPhone/iPad game metadata differs')
     info = intended_app_info(original_info, versions)
     (app / 'Info.plist').write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY, sort_keys=False))
-    provenance = {'schema': 1, 'status': 'UNVALIDATED_PHYSICAL_DEVICE_CANDIDATE', 'source': source_identity(repo),
+    provenance = {'schema': 1, 'status': 'UNVALIDATED_PHYSICAL_DEVICE_CANDIDATE', 'source': identity,
                   'version': versions, 'game_input': lock, 'Python_runtime_receipt': runtime_report,
                   'native_framework_sha256': sha256(native / 'ElichikaHost'),
                   'physical_iPhone_iPad_gameplay_tested': False, 'SideStore_user_resigning_required': True,
                   'simulator_probe_included': False, 'server_runs_in_process': True,
-                  'archive_catalog_publication_claimed': False}
+                  'archive_catalog_publication_claimed': False, **simulator}
     provenance['validated_archive_config_sha256'] = archive_config_sha256
     write_json(resources / 'bundle-provenance.json', provenance)
     binaries = sign_app(app)
@@ -302,7 +308,7 @@ def package(source, runtime, native, payload, output, work, report, *, lock, ver
               'IPA': {'name': output.name, 'bytes': output.stat().st_size, 'sha256': sha256(output)},
               'load_patch': load_proof, 'preservation': preservation, 'ad_hoc_signed_MachO': binaries,
               'codesign_strict_deep_verified': True, 'physical_iPhone_iPad_gameplay_tested': False,
-              'simulator_probe_included': False, 'SideStore_user_resigning_required': True}
+              'simulator_probe_included': False, 'SideStore_user_resigning_required': True, **simulator}
     write_json(report, result)
     return result
 

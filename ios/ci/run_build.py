@@ -211,11 +211,7 @@ def main():
         output = args.delivery / ('Elichika-SIFAS-GL-' + versions['canonical'] + '-UNTESTED-iPhone-iPad.ipa')
         receipt = package(source, runtimes['device'], native, payload, output, work / 'ipa-stage',
                           evidence / 'IPA-build.json', lock=json.loads((repo / 'ios/build/inputs.lock.json').read_text()),
-                          version=versions['canonical'], repo=repo)
-        from package_experimental_ipa import simulator_gates
-        receipt['full_tools_simulator_evidence'] = simulator_gates(simulator_report, identity,
-                                                                    require_parity_ui=True)
-        receipt['fresh_simulator_execution_claimed'] = True
+                          version=versions['canonical'], repo=repo, simulator_report=simulator_report)
     (args.delivery / 'SHA256SUMS').write_text(receipt['IPA']['sha256'] + '  ' + output.name + '\n')
     write_json(args.delivery / 'candidate-manifest.json', receipt)
     result_status = ('PASS_FRESH_PARITY_DEVICE_AND_SIMULATOR_GATES_PENDING_MAC' if parity else

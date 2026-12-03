@@ -1,9 +1,11 @@
 """Negative parity-proof boundaries. Fixtures are never live runtime evidence."""
 import ast
+from contextlib import ExitStack
 import copy
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import shlex
 import struct
@@ -16,7 +18,9 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'build'))
 from common import ROOT, sha256, write_json
+from build_native import host_input_paths
 from fetch_official_payload import verify_consumer_source
+import package_ipa
 from package_experimental_ipa import simulator_gates
 from parity_payload_policy import POLICY, RUNTIME_REKEY_INPUTS, validate_source_scope, verify_consumption, verify_lock
 from probe_watchdog import PARITY_NATIVE_BOUNDARIES, TOOL_STARTUP_DETAILS, ProbeWatchdog, STAGE_SECONDS, stage_budgets
@@ -329,9 +333,12 @@ class ParitySimulatorTests(unittest.TestCase):
 
 
 def native_fixture(root):
-    repo = root / 'repo'; native = repo / 'ios/native'; native.mkdir(parents=True)
-    for name in ('ElichikaHost.mm','ElichikaPythonRuntime.mm','ElichikaNativeBridges.mm','Host.h'):
-        (native/name).write_text('test compiler-input fixture\n')
+    repo = root / 'repo'
+    sources = [path.relative_to(ROOT) for path in host_input_paths(ROOT)]
+    for relative in sources:
+        path = repo / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('test compiler-input fixture\n')
     app = root / 'global.app'; (app/'ElichikaResources').mkdir(parents=True)
     current = {'source_sha':'current'}
     write_json(app/'ElichikaResources/bundle-provenance.json', {'source':current,
@@ -342,7 +349,7 @@ def native_fixture(root):
         'simulator_probe_only':False,'actual_Apple_SDK_compile':True,'device_IPA_contains_probe':False,
         'physical_device_execution':False,'binary_sha256':'c'*64,
         'MachO':{'filetype':6,'version':{'platform':2},'install_name':'@rpath/ElichikaHost.framework/ElichikaHost'},
-        'source_sha256':{p.relative_to(repo).as_posix():sha256(p) for p in native.iterdir()},
+        'source_sha256':{p.as_posix():sha256(repo / p) for p in sources},
         'nonruntime_debug_resources':[dict(DEBUG_RESOURCE,bytes=debug.stat().st_size,sha256=sha256(debug),MachO_kind=10)]}
     path = root/'native-device.json';write_json(path,report)
     return repo,app,path,report,current,debug
@@ -374,11 +381,15 @@ class FreshNativeDebugTests(unittest.TestCase):
             with patch.dict(os.environ,{'GITHUB_SHA':'current'}),patch('common.source_identity',return_value=current):
                 pin,_ = fresh_debug_resource(app,path,repo)
                 self.assertEqual(split_code_and_debug(app,[debug],{DEBUG_RESOURCE['path']:headers(debug)},pin),([],[debug]))
-                for change in ('source','input-closure','input-hash','kind','path','simulator','stale-sim-proof'):
+                for change in ('source','input-closure','input-hash','queue-source','decoder-hash',
+                               'kind','path','simulator','stale-sim-proof'):
                     bad = copy.deepcopy(report)
                     if change == 'source': bad['source'] = {'source_sha':'old-source13'}
                     elif change == 'input-closure': bad['source_sha256'].pop(next(iter(bad['source_sha256'])))
                     elif change == 'input-hash': bad['source_sha256'][next(iter(bad['source_sha256']))] = '0'*64
+                    elif change == 'queue-source': bad['source_sha256'].pop('ios/native/SIFASMVExportSession.mm')
+                    elif change == 'decoder-hash':
+                        bad['source_sha256']['sifas-client/ci/sifas_mv_export/android/mv_audio_codec/clhca.c'] = '0'*64
                     elif change == 'kind': bad['nonruntime_debug_resources'][0]['MachO_kind'] = 6
                     elif change == 'path': bad['nonruntime_debug_resources'][0]['path'] = 'Frameworks/arbitrary'
                     elif change == 'simulator': bad['simulator_probe_only'] = True
@@ -395,6 +406,68 @@ class FreshNativeDebugTests(unittest.TestCase):
                 pin,_=fresh_debug_resource(app,path,repo)
             raw=bytearray(debug.read_bytes());raw[-1]^=1;debug.write_bytes(raw)
             with self.assertRaises(ValueError): split_code_and_debug(app,[debug],{DEBUG_RESOURCE['path']:{'kind':10}},pin)
+
+
+class StandardPackageSimulatorProofTests(unittest.TestCase):
+    def test_signed_standard_app_and_delivery_receipt_share_the_exact_four_launch_proof(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            simulator = aggregate(root)
+            simulator_path = root / 'simulator.json'
+            write_json(simulator_path, simulator)
+            expected = simulator_gates(simulator_path, simulator['source'], require_parity_ui=True)
+            runtime, native, payload = root/'runtime', root/'ElichikaHost.framework', root/'payload-bundle'
+            (runtime/'ElichikaResources').mkdir(parents=True)
+            (runtime/'runtime-report.json').write_text('{}')
+            native.mkdir()
+            (native/'ElichikaHost').write_text('fixture host')
+            (payload/'payload').mkdir(parents=True)
+            (payload/'tool-data').mkdir()
+            (payload/'payload/publickey.pem').write_text('fixture key')
+            (payload/'payload_revision.json').write_text('{}')
+            output, stage, report = root/'test-NOT-IPA.ipa', root/'stage', root/'package.json'
+            pin = {'app':'Payload/global.app/', 'bundle_id':'fixture.game', 'executable':'global',
+                   'preserve_game_short_version':'1.0', 'sha256':'0'*64}
+            lock = {'game':pin, 'server_public_key_sha256':sha256(payload/'payload/publickey.pem')}
+
+            def extract(_source, staging, _pin):
+                app = staging / pin['app']
+                app.mkdir(parents=True)
+                (app/'global').write_bytes(b'fixture original executable')
+                (app/'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':pin['bundle_id'],
+                    'CFBundleExecutable':'global', 'CFBundleShortVersionString':'1.0',
+                    'UIDeviceFamily':[1,2], 'MinimumOSVersion':'13.0'}))
+
+            def sign(app):
+                provenance = json.loads((app/'ElichikaResources/bundle-provenance.json').read_text())
+                self.assertTrue(provenance['fresh_simulator_execution_claimed'])
+                self.assertEqual(provenance['full_tools_simulator_evidence'], expected)
+                self.assertEqual(provenance['source'], simulator['source'])
+                return []
+
+            with ExitStack() as stack:
+                returns = {'verify_file':None, 'require_full_archive':'0'*64, 'validate_runtime':{},
+                           'source_identity':simulator['source'], 'macho':{'install_name':package_ipa.HOST_LOAD},
+                           'run':'fixture key', 'patch_main':(b'fixture patched entry', {}), 'original_preservation':{}}
+                for name, result in returns.items():
+                    stack.enter_context(patch.object(package_ipa, name, return_value=result))
+                stack.enter_context(patch('payload_revision.verify_packaged_manifest'))
+                stack.enter_context(patch.object(package_ipa, 'extract_original', side_effect=extract))
+                stack.enter_context(patch.object(package_ipa, 'sign_app', side_effect=sign))
+                stack.enter_context(patch.object(package_ipa, 'archive_stage',
+                                                side_effect=lambda _stage, _source, destination: destination.write_bytes(b'fixture only')))
+                receipt = package_ipa.package(root/'original.ipa', runtime, native, payload, output, stage, report,
+                                              lock=lock, simulator_report=simulator_path)
+                self.assertEqual(receipt['full_tools_simulator_evidence'], expected)
+                self.assertEqual(json.loads(report.read_text()), receipt)
+
+                simulator['results'].pop()
+                write_json(simulator_path, simulator)
+                incomplete_stage = root/'incomplete-stage'
+                with self.assertRaisesRegex(ValueError, 'two full-tools launches'):
+                    package_ipa.package(root/'original.ipa', runtime, native, payload, output, incomplete_stage,
+                                        report, lock=lock, simulator_report=simulator_path)
+                self.assertFalse(incomplete_stage.exists())
 
 
 class FinalSealTests(unittest.TestCase):

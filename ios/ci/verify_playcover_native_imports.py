@@ -148,6 +148,7 @@ def split_code_and_debug(app,natives,before,debug_resource=None):
 def fresh_debug_resource(app,report_path,repo):
     """A fresh build may replace ONLY the old, exact host debug-resource pin."""
     sys.path.insert(0,str(Path(repo)/'ios/build'))
+    from build_native import host_input_paths
     from common import source_identity, sha256
     report_path=Path(report_path)
     need(report_path.is_file() and not report_path.is_symlink() and report_path.stat().st_size<=4*CHUNK,
@@ -161,15 +162,12 @@ def fresh_debug_resource(app,report_path,repo):
          and report['MachO']['filetype']==6 and report['MachO']['version']['platform']==2
          and report['MachO']['install_name']=='@rpath/ElichikaHost.framework/ElichikaHost',
          'Fresh native build identity/platform/scope differs')
-    native_root=Path(repo)/'ios/native'
-    expected_sources={str(p.relative_to(repo)) for p in
-        [*(native_root/name for name in ('ElichikaHost.mm','ElichikaPythonRuntime.mm','ElichikaNativeBridges.mm')),
-         *native_root.glob('*.h'),*native_root.glob('*.hpp')]}
-    need(set(report['source_sha256'])==expected_sources,'Fresh native compiler source closure is incomplete')
-    for name,expected in report['source_sha256'].items():
-        path=Path(repo)/name
-        need(name.startswith('ios/native/') and path.is_file() and not path.is_symlink()
-             and sha256(path)==expected,'Fresh native compiler source differs')
+    expected_sources={path.relative_to(repo).as_posix():path for path in host_input_paths(repo)}
+    reported_sources=report['source_sha256']
+    need(set(reported_sources)==set(expected_sources),'Fresh native compiler source closure is incomplete')
+    for name,path in expected_sources.items():
+        need(path.is_file() and not path.is_symlink() and sha256(path)==reported_sources[name],
+             'Fresh native compiler source differs')
     provenance=json.loads((app/'ElichikaResources/bundle-provenance.json').read_text())
     need(provenance['source']==current and provenance['native_framework_sha256']==report['binary_sha256']
          and provenance['fresh_simulator_execution_claimed'] is True,

@@ -21,6 +21,19 @@ SOURCES = ('ElichikaHost.mm', 'ElichikaPythonRuntime.mm', 'ElichikaNativeBridges
            'SIFASMVExportBootstrap.mm', 'SIFASMVExportSession.mm', 'SIFASMVStandaloneAdapter.mm')
 
 
+def host_input_paths(repo, *, simulator_probe=False):
+    native = Path(repo) / 'ios/native'
+    audio = Path(repo) / 'sifas-client/ci/sifas_mv_export/android'
+    inputs = [native / name for name in SOURCES] + sorted(native.glob('*.h')) + sorted(native.glob('*.hpp'))
+    inputs += [native / name for name in ('SIFASMVQueueBindings.inc', 'SIFASMVMacBackground.inc')]
+    inputs += [audio / name for name in ('android_mv_audio_provider.cpp', 'android_mv_audio_provider.h',
+        'mv_capture_camera.h', 'mv_particle_culling.h', 'mv_audio_codec/clhca.h',
+        'mv_audio_codec/clhca_data.h', 'mv_audio_codec/clhca.c')]
+    if simulator_probe:
+        inputs.append(native / 'tests/SimulatorProbe.mm')
+    return inputs
+
+
 def target_settings(sdk):
     require(sdk in ('iphoneos', 'iphonesimulator'), 'An actual iOS SDK is required')
     require(platform.system() == 'Darwin', 'Apple SDK builds require macOS/Xcode')
@@ -72,13 +85,7 @@ def build_host(repo, sdk, python_framework, go_archive, output, report, *, simul
     native = repo / 'ios/native'
     audio = repo / 'sifas-client/ci/sifas_mv_export/android'
     decoder = audio / 'mv_audio_codec/clhca.c'
-    inputs = [native / name for name in SOURCES] + sorted(native.glob('*.h')) + sorted(native.glob('*.hpp'))
-    inputs += [native / name for name in ('SIFASMVQueueBindings.inc', 'SIFASMVMacBackground.inc')]
-    inputs += [audio / name for name in ('android_mv_audio_provider.cpp', 'android_mv_audio_provider.h',
-        'mv_capture_camera.h', 'mv_particle_culling.h', 'mv_audio_codec/clhca.h', 'mv_audio_codec/clhca_data.h')]
-    inputs.append(decoder)
-    if simulator_probe:
-        inputs += [native / 'tests/SimulatorProbe.mm']
+    inputs = host_input_paths(repo, simulator_probe=simulator_probe)
     require(all(p.is_file() for p in inputs), 'Native host source closure is incomplete')
     pins = {str(p.relative_to(repo)): sha256(p) for p in inputs}
     output.mkdir(parents=True)
