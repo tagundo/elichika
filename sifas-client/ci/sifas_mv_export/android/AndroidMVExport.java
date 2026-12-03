@@ -106,6 +106,11 @@ public final class AndroidMVExport {
 
     private AndroidMVExport() {}
 
+    private static boolean supportsExportQueue(Context context) {
+        // The frozen GL native image provides the deck and scene hooks required for queuing.
+        return "com.klab.lovelive.allstars.global".equals(context.getPackageName());
+    }
+
     private static native int nativeQuery(Object callback);
     private static native int nativeQueueSelection(Object callback);
     private static native int nativeQueueOpen(String selectionJson,Object callback);
@@ -411,10 +416,12 @@ public final class AndroidMVExport {
             if (!usable(activity)) { toast(settings,"Open the game and load an MV first."); return; }
             saveWhenResumed=false; queueWhenResumed=false; openWhenResumed=true; settings.finish();
         } });
-        action(parent,"Export queue",new Runnable() { public void run() {
-            if (!usable(game.get())) { toast(settings,"Open the game to see the export queue."); return; }
-            openWhenResumed=false; saveWhenResumed=false; queueWhenResumed=true; settings.finish();
-        } });
+        if (supportsExportQueue(settings)) {
+            action(parent,"Export queue",new Runnable() { public void run() {
+                if (!usable(game.get())) { toast(settings,"Open the game to see the export queue."); return; }
+                openWhenResumed=false; saveWhenResumed=false; queueWhenResumed=true; settings.finish();
+            } });
+        }
         final File previous=findCompleted(settings.getApplicationContext());
         if (previous!=null) {
             Button save=new Button(settings); save.setText("Save last completed MP4");
@@ -435,7 +442,9 @@ public final class AndroidMVExport {
             if (!foreground(activity)) return;
             close.run(); openWhenResumed=false; saveWhenResumed=false; queueWhenResumed=false; pendingNotice=null; completedWaiting=false; requestSetup(activity);
         } });
-        action(parent,"Export queue",new Runnable() { public void run() { close.run(); showQueue(activity); } });
+        if (supportsExportQueue(activity)) {
+            action(parent,"Export queue",new Runnable() { public void run() { close.run(); showQueue(activity); } });
+        }
         final File previous=findCompleted(activity);
         if (previous!=null) {
             Button save=new Button(activity); save.setText("Save last completed MP4"); parent.addView(save);
@@ -621,12 +630,14 @@ public final class AndroidMVExport {
             if (options==null) return;
             close.run(); start(activity,options);
         } });
-        action(form,"Add to export queue",new Runnable() { public void run() {
-            ExportOptions options=readOptions(widthPixels,heightPixels,rate,codec,bitrate,preferences);
-            if (options==null) return;
-            close.run(); registerQueued(activity,options);
-        } });
-        action(form,"View export queue",new Runnable() { public void run() { close.run(); showQueue(activity); } });
+        if (supportsExportQueue(activity)) {
+            action(form,"Add to export queue",new Runnable() { public void run() {
+                ExportOptions options=readOptions(widthPixels,heightPixels,rate,codec,bitrate,preferences);
+                if (options==null) return;
+                close.run(); registerQueued(activity,options);
+            } });
+            action(form,"View export queue",new Runnable() { public void run() { close.run(); showQueue(activity); } });
+        }
         action(form,"Cancel",close);
         setupPanel=FovMod.showGamePanel(activity,"Export MP4",form,close);
     }
