@@ -317,6 +317,11 @@ func publishManifests(writes []manifestWrite) {
 func init() {
 	databaseInit()
 
+	cacheLock := lockClientCache(config.StaticDataPath)
+	if cacheLock != nil {
+		defer cacheLock.Close()
+	}
+
 	// Gl
 	masterdataRefGls := []string{}
 	for _, p := range config.Platforms {

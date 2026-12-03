@@ -3,6 +3,7 @@
 package main
 
 import (
+	"elichika/clientdb"
 	"elichika/config"
 	_ "elichika/handler"
 	"elichika/handler/asset"
@@ -15,6 +16,7 @@ import (
 	"elichika/userdata"
 	_ "elichika/webui"
 
+	"net"
 	"os"
 	"runtime"
 
@@ -116,7 +118,13 @@ func main() {
 	log.Println("server address: ", *config.Conf.ServerAddress)
 	log.Println("WebUI address: ", *config.Conf.ServerAddress+"/webui/...")
 	go func() {
-		if err := r.Run(*config.Conf.ServerAddress); err != nil {
+		listener, err := net.Listen("tcp", *config.Conf.ServerAddress)
+		if err != nil {
+			log.Panic(err)
+			return
+		}
+		go clientdb.PruneClientDBCache()
+		if err := r.RunListener(listener); err != nil {
 			log.Panic(err)
 		}
 	}()
