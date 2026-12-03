@@ -41,7 +41,7 @@ concurrency:
 jobs:
   apple-sdk:
     if: ${{ inputs.mode != 'mv-export-standalone' && inputs.mode != 'mv-export-native' && inputs.mode != 'mv-export-android-game' && inputs.mode != 'simulator-environment-only' }}
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 90
     env:
       PYTHONDONTWRITEBYTECODE: '1'
