@@ -1,9 +1,14 @@
 package com.tagundo.elichika
 
 import android.app.Activity
+import android.graphics.Rect
 import android.net.Uri
+import android.os.Build
+import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -13,15 +18,23 @@ import java.util.UUID
 /** Asset tools, the model viewer, and MV Studio share one live tool document. */
 internal class AssetNavigationBridge(
     private val activity: Activity,
+    private val viewportScale: () -> Float,
     private val onSection: (WebView, String, Boolean) -> Unit,
 ) {
+    private data class Viewport(val visibleFraction: Double, val imeVisible: Boolean)
+
     private val attached = HashSet<WebView>()
     private val legacyTokens = HashMap<WebView, String>()
+    private val sentViewports = HashMap<WebView, Viewport>()
+    private val pendingViewports = HashSet<WebView>()
+    private val onViewLayout = View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+        scheduleViewport(view as WebView)
+    }
     private var disposed = false
-    private var useLayoutViewportHeight = false
 
     fun attach(view: WebView) {
         if (disposed || !attached.add(view)) return
+        view.addOnLayoutChangeListener(onViewLayout)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(view, BRIDGE, setOf(ORIGIN)) { source, message, origin, mainFrame, _ ->
                 if (mainFrame && trustedOrigin(origin) && message.type == WebMessageCompat.TYPE_STRING) {
@@ -31,11 +44,15 @@ internal class AssetNavigationBridge(
         }
     }
 
-    fun onPageStarted(view: WebView) { legacyTokens.remove(view) }
+    fun onPageStarted(view: WebView) {
+        legacyTokens.remove(view)
+        sentViewports.remove(view)
+    }
 
     fun onPageFinished(view: WebView) {
         if (!trustedView(view)) return
-        applyViewportHeight(view)
+        sentViewports.remove(view)
+        publishViewport(view)
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             // Older providers get the same fixed section messages through a
             // capability URL scoped to this loaded document.
@@ -56,23 +73,56 @@ internal class AssetNavigationBridge(
         }
     }
 
-    fun setUseLayoutViewportHeight(enabled: Boolean) {
-        if (useLayoutViewportHeight == enabled) return
-        useLayoutViewportHeight = enabled
-        attached.forEach(::applyViewportHeight)
+    fun onViewportChanged() {
+        attached.forEach(::scheduleViewport)
     }
 
-    private fun applyViewportHeight(view: WebView) {
+    private fun scheduleViewport(view: WebView) {
+        if (disposed || !pendingViewports.add(view)) return
+        view.postOnAnimation {
+            if (pendingViewports.remove(view)) publishViewport(view)
+        }
+    }
+
+    private fun publishViewport(view: WebView) {
         if (!trustedView(view)) return
+        if (!view.isAttachedToWindow || view.height <= 0 || !view.isShown) return
+        val imeType = WindowInsetsCompat.Type.ime()
+        val insets = ViewCompat.getRootWindowInsets(view)
+        val imeBottom = insets?.getInsets(imeType)?.bottom ?: 0
+        val imeVisible = insets?.isVisible(imeType) == true || imeBottom > 0
+        val visibleFraction = if (imeVisible) visibleFraction(view, imeBottom) else 1.0
+        val viewport = Viewport(visibleFraction, imeVisible)
+        if (sentViewports.put(view, viewport) == viewport) return
+        val payload = JSONObject().put("visibleFraction", visibleFraction).put("imeVisible", imeVisible)
         view.evaluateJavascript(
             "if(window.ModelViewer&&window.ModelViewer.setAndroidViewport)" +
-                "window.ModelViewer.setAndroidViewport($useLayoutViewportHeight);",
+                "window.ModelViewer.setAndroidViewport($payload);",
             null,
         )
     }
 
+    private fun visibleFraction(view: WebView, imeBottom: Int): Double {
+        val location = IntArray(2)
+        view.getLocationOnScreen(location)
+        // AppUiViewport uses an ancestor transform. Work in screen pixels on
+        // both sides so Chromium's unscaled WebView inset cannot shrink twice.
+        val viewHeight = view.height * viewportScale().toDouble()
+        val keyboardTop = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (imeBottom == 0) return 1.0 // Floating keyboards do not inset the bottom edge.
+            activity.windowManager.currentWindowMetrics.bounds.bottom - imeBottom
+        } else {
+            val visible = Rect()
+            view.getWindowVisibleDisplayFrame(visible)
+            if (visible.isEmpty) return 1.0
+            visible.bottom
+        }
+        return ((keyboardTop - location[1]) / viewHeight).coerceIn(0.0, 1.0)
+    }
+
     fun showSection(view: WebView, section: String) {
         if (section !in SECTIONS || !trustedView(view)) return
+        scheduleViewport(view)
         // Native already owns the selected tab. Suppressing its echo also
         // prevents a late acknowledgement of an earlier tap changing it back.
         view.evaluateJavascript(
@@ -113,8 +163,11 @@ internal class AssetNavigationBridge(
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             attached.forEach { WebViewCompat.removeWebMessageListener(it, BRIDGE) }
         }
+        attached.forEach { it.removeOnLayoutChangeListener(onViewLayout) }
         attached.clear()
         legacyTokens.clear()
+        sentViewports.clear()
+        pendingViewports.clear()
     }
 
     companion object {

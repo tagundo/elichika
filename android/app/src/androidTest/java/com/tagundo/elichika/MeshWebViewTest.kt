@@ -10,6 +10,7 @@ import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.view.KeyEvent
+import android.view.WindowInsets
 import android.webkit.WebView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -264,9 +265,11 @@ class MeshWebViewTest {
         val directory = File(context.filesDir, "split-viewer-qa-${System.nanoTime()}")
         assertTrue(directory.mkdir())
         val source = File(directory, "neutral-rig.unity")
-        source.writeBytes(instrumentation.context.assets.open("viewer_rig.unity").use { it.readBytes() })
+        source.writeBytes(instrumentation.context.assets.open("viewer_game_physics.unity").use { it.readBytes() })
         val reports = JSONArray()
         val output = File(context.cacheDir, "viewer-split-scroll-report.json")
+        val imeReports = JSONArray()
+        val imeOutput = File(context.cacheDir, "viewer-split-ime-report.json")
         fun snapshot() = evaluate(webView, """
             function box(id) { var r=document.getElementById(id).getBoundingClientRect();
                 return {top:r.top,bottom:r.bottom,left:r.left,width:r.width}; }
@@ -371,8 +374,16 @@ class MeshWebViewTest {
                 waitForDom(webView, "the closed file chooser") {
                     "return JSON.stringify({ok:document.getElementById('picker').classList.contains('hidden')});"
                 }
+                val imeReport = JSONObject().put("size", size.name)
+                imeReports.put(imeReport)
+                try {
+                    exerciseSplitViewerIme(activity, webView, size, ::tap, imeReport)
+                } finally {
+                    imeOutput.writeText(imeReports.toString(2))
+                }
                 evaluate(webView, """
                     document.getElementById('viewer-display-options').open=false;
+                    document.getElementById('viewer-adjustments').open=false;
                     document.getElementById('viewer-part-transplant').open=true;
                     document.getElementById('viewer-lower-transplant').open=false;
                     document.getElementById('viewer-texture-tools').open=${size == AppUiSize.SMALL};
@@ -422,6 +433,143 @@ class MeshWebViewTest {
             else preferences.edit().putString("ui_size", savedSize).commit()
             source.delete()
             directory.delete()
+        }
+    }
+
+    private fun exerciseSplitViewerIme(
+        activity: MainActivity,
+        webView: WebView,
+        size: AppUiSize,
+        tap: (String) -> Unit,
+        report: JSONObject,
+    ) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val selector = "input[data-native-ime-qa]"
+        val cycles = JSONArray()
+        report.put("cycles", cycles)
+        val prepare = """
+            var panel=document.getElementById('viewer-control-panel');
+            var region=document.getElementById('viewer-physics-components');
+            var kind=document.getElementById('viewer-physics-component-kind');
+            kind.value='collider'; kind.dispatchEvent(new Event('change',{bubbles:true}));
+            var input=region.querySelector('details[data-physics-component-editor]:not([hidden]) input[data-physics-field=radius]');
+            if(!input||input.disabled)throw new Error('A writable SwingCollider radius is required');
+            input.setAttribute('data-native-ime-qa','');
+            for(var item=input.parentElement;item&&item!==panel;item=item.parentElement)
+                if(item.tagName==='DETAILS')item.open=true;
+            return JSON.stringify({ok:true});
+        """.trimIndent()
+        evaluate(webView, prepare)
+        fun native(): JSONObject {
+            val observed = JSONObject()
+            instrumentation.runOnMainSync {
+                val location = IntArray(2)
+                val visible = Rect()
+                val frame = Rect()
+                webView.getLocationOnScreen(location)
+                webView.getWindowVisibleDisplayFrame(frame)
+                check(webView.getGlobalVisibleRect(visible))
+                val insets = checkNotNull(webView.rootWindowInsets)
+                val imeVisible = insets.isVisible(WindowInsets.Type.ime())
+                val imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom
+                val windowBottom = activity.windowManager.currentWindowMetrics.bounds.bottom
+                val webBottom = location[1] + webView.height * visible.width().toDouble() / webView.width
+                val usableBottom = if (imeVisible) minOf(frame.bottom, windowBottom - imeBottom) else frame.bottom
+                observed.put("ime", imeVisible).put("imeInset", imeBottom)
+                    .put("webY", location[1]).put("webWidth", visible.width())
+                    .put("webBottom", webBottom).put("visibleFrameBottom", frame.bottom)
+                    .put("usableBottom", usableBottom)
+            }
+            return observed
+        }
+        fun waitForIme(visible: Boolean): JSONObject {
+            val deadline = android.os.SystemClock.uptimeMillis() + 7000
+            var previousBottom = Double.NaN
+            var previousInset = -1
+            var stableFrames = 0
+            var result: JSONObject
+            do {
+                result = native()
+                val inset = result.getInt("imeInset")
+                val bottom = result.getDouble("usableBottom")
+                stableFrames = if (result.getBoolean("ime") == visible && (!visible || inset > 0) &&
+                    previousInset == inset && previousBottom == bottom) stableFrames + 1 else 0
+                if (stableFrames >= 2) return result
+                previousInset = inset
+                previousBottom = bottom
+                Thread.sleep(120)
+            } while (android.os.SystemClock.uptimeMillis() < deadline)
+            throw AssertionError("Expected the real Android software keyboard visible=$visible: $result")
+        }
+        fun snapshot(host: JSONObject): JSONObject = evaluate(webView, """
+            function box(element){var r=element.getBoundingClientRect();return {top:r.top,bottom:r.bottom};}
+            var input=document.querySelector('$selector'),r=input.getBoundingClientRect(),
+                p=document.getElementById('viewer-control-panel'),s=ModelViewer.getState(),v=visualViewport;
+            var hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+            return JSON.stringify({model:s.modelId, value:input.value, focused:input===document.activeElement,
+                hit:hit===input, field:box(input), panel:box(p), stage:box(document.getElementById('viewer-stage')),
+                width:innerWidth, pageY:scrollY, visualTop:v?v.offsetTop:0});
+        """.trimIndent()).put("host", host)
+        fun onScreen(sample: JSONObject, element: String, edge: String): Double {
+            val host = sample.getJSONObject("host")
+            val cssY = sample.getJSONObject(element).getDouble(edge) - sample.getDouble("visualTop")
+            return host.getDouble("webY") + cssY * host.getDouble("webWidth") / sample.getDouble("width")
+        }
+        fun assertFillsWorkspace(sample: JSONObject) {
+            val bottom = sample.getJSONObject("host").getDouble("usableBottom")
+            for (item in listOf("stage", "panel")) {
+                val space = bottom - onScreen(sample, item, "bottom")
+                assertTrue("$item must fill the native space above the IME or system bars: $space px, $sample", space in -6.0..32.0)
+            }
+            assertEquals("The native keyboard must never pan the document", 0.0, sample.getDouble("pageY"), 1.0)
+        }
+        fun saveFrame(phase: String) {
+            instrumentation.uiAutomation.takeScreenshot()?.let { bitmap ->
+                val file = File(instrumentation.targetContext.cacheDir, "viewer-split-ime-${size.name.lowercase()}-$phase.png")
+                file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                bitmap.recycle()
+            }
+        }
+        try {
+            repeat(2) { attempt ->
+                val cycle = JSONObject().put("attempt", attempt + 1)
+                cycles.put(cycle)
+                evaluate(webView, """
+                    var input=document.querySelector('$selector');input.blur();
+                    var p=document.getElementById('viewer-control-panel');
+                    p.scrollTop+=input.getBoundingClientRect().bottom-p.getBoundingClientRect().bottom+16;
+                    return JSON.stringify({ok:true});
+                """.trimIndent())
+                val before = snapshot(waitForIme(false))
+                cycle.put("before", before)
+                assertFillsWorkspace(before)
+                tap(selector)
+                val opened = snapshot(waitForIme(true))
+                cycle.put("opened", opened)
+                if (attempt == 0) saveFrame("open")
+                assertFillsWorkspace(opened)
+                assertTrue("The collider radius must keep focus and be tappable: $opened", opened.getBoolean("focused") && opened.getBoolean("hit"))
+                assertTrue("The focused field must stay completely within the inspector above the keyboard: $opened",
+                    onScreen(opened, "field", "top") >= onScreen(opened, "panel", "top") - 1 &&
+                        onScreen(opened, "field", "bottom") <= onScreen(opened, "panel", "bottom") + 1)
+                val value = if (attempt == 0) "0.045" else "0.055"
+                evaluate(webView, """
+                    var input=document.querySelector('$selector');input.value='$value';
+                    input.dispatchEvent(new Event('input',{bubbles:true}));return JSON.stringify({ok:true});
+                """.trimIndent())
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("input keyevent KEYCODE_BACK"))
+                    .bufferedReader().use { assertFalse(it.readText().contains("Error")) }
+                val closed = snapshot(waitForIme(false))
+                cycle.put("closed", closed)
+                if (attempt == 1) saveFrame("dismissed")
+                assertFillsWorkspace(closed)
+                assertEquals("Dismissal must restore the original workspace bottom", onScreen(before, "panel", "bottom"), onScreen(closed, "panel", "bottom"), 3.0)
+                assertEquals(before.getString("model"), opened.getString("model"))
+                assertEquals(before.getString("model"), closed.getString("model"))
+                assertEquals("Dismissing the keyboard retains the edited value", value, closed.getString("value"))
+            }
+        } finally {
+            evaluate(webView, "var input=document.querySelector('$selector');if(input){input.blur();input.removeAttribute('data-native-ime-qa');}return JSON.stringify({ok:true});")
         }
     }
 

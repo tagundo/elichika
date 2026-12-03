@@ -602,11 +602,42 @@ jobs:
           adb -s 127.0.0.1:5555 shell wm density | tr -d '\r' >> evidence/portrait-display-before.txt
           previous_size=$(sed -n 's/^Override size: //p' evidence/portrait-display-before.txt)
           previous_density=$(sed -n 's/^Override density: //p' evidence/portrait-display-before.txt)
+          previous_hardware_ime=$(adb -s 127.0.0.1:5555 shell settings --user 0 get secure show_ime_with_hard_keyboard | tr -d '\r')
+          previous_default_ime=$(adb -s 127.0.0.1:5555 shell settings --user 0 get secure default_input_method | tr -d '\r')
+          system_ime='com.android.inputmethod.latin/.LatinIME'
+          restore_enabled_ime=false
           restore_display() {
             adb -s 127.0.0.1:5555 shell wm density "${previous_density:-reset}" || true
             adb -s 127.0.0.1:5555 shell wm size "${previous_size:-reset}" || true
+            if [ "$previous_default_ime" = null ]; then
+              adb -s 127.0.0.1:5555 shell settings --user 0 delete secure default_input_method || true
+            elif [ "$previous_default_ime" != "$system_ime" ]; then
+              adb -s 127.0.0.1:5555 shell ime set --user 0 "$previous_default_ime" || true
+            fi
+            if [ "$restore_enabled_ime" = true ]; then
+              adb -s 127.0.0.1:5555 shell ime disable --user 0 "$system_ime" || true
+            fi
+            if [ "$previous_hardware_ime" = null ]; then
+              adb -s 127.0.0.1:5555 shell settings --user 0 delete secure show_ime_with_hard_keyboard || true
+            else
+              adb -s 127.0.0.1:5555 shell settings --user 0 put secure show_ime_with_hard_keyboard "$previous_hardware_ime" || true
+            fi
           }
           trap restore_display EXIT
+          adb -s 127.0.0.1:5555 shell ime list -a -s --user 0 | tr -d '\r' > evidence/native-viewer-ime-providers.txt
+          if ! grep -Fxq "$system_ime" evidence/native-viewer-ime-providers.txt; then
+            echo "The Android software keyboard required for the viewer regression is unavailable."
+            exit 1
+          fi
+          adb -s 127.0.0.1:5555 shell ime list -s --user 0 | tr -d '\r' > evidence/native-viewer-ime-enabled-before.txt
+          if ! grep -Fxq "$system_ime" evidence/native-viewer-ime-enabled-before.txt; then
+            adb -s 127.0.0.1:5555 shell ime enable --user 0 "$system_ime"
+            restore_enabled_ime=true
+          fi
+          if [ "$previous_default_ime" != "$system_ime" ]; then
+            adb -s 127.0.0.1:5555 shell ime set --user 0 "$system_ime"
+          fi
+          adb -s 127.0.0.1:5555 shell settings --user 0 put secure show_ime_with_hard_keyboard 1
           adb -s 127.0.0.1:5555 shell wm size 1152x1280
           adb -s 127.0.0.1:5555 shell wm density 240
           adb -s 127.0.0.1:5555 shell am force-stop com.tagundo.elichika
@@ -617,7 +648,24 @@ jobs:
             | tee evidence/native-split-viewer-ui.txt
           adb -s 127.0.0.1:5555 exec-out cat /data/user/0/com.tagundo.elichika/cache/viewer-split-scroll-report.json > evidence/viewer-split-scroll-report.json
           adb -s 127.0.0.1:5555 exec-out cat /data/user/0/com.tagundo.elichika/cache/viewer-split-scroll.png > evidence/viewer-split-scroll.png
-          python3 -c 'import json; from pathlib import Path; text=Path("evidence/native-split-viewer-ui.txt").read_text(); assert "OK (1 test)" in text and "FAILURES" not in text, text; report=json.loads(Path("evidence/viewer-split-scroll-report.json").read_text()); assert [entry["size"] for entry in report] == ["SMALL", "SLIGHTLY_LARGE"], report'
+          adb -s 127.0.0.1:5555 exec-out cat /data/user/0/com.tagundo.elichika/cache/viewer-split-ime-report.json > evidence/viewer-split-ime-report.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          path = Path('evidence')
+          text = (path / 'native-split-viewer-ui.txt').read_text()
+          assert 'OK (1 test)' in text and 'FAILURES' not in text, text
+          sizes = ['SMALL', 'SLIGHTLY_LARGE']
+          scroll = json.loads((path / 'viewer-split-scroll-report.json').read_text())
+          assert [entry['size'] for entry in scroll] == sizes, scroll
+          ime = json.loads((path / 'viewer-split-ime-report.json').read_text())
+          assert [entry['size'] for entry in ime] == sizes, ime
+          for entry in ime:
+              assert len(entry['cycles']) == 2, entry
+              for cycle in entry['cycles']:
+                  assert not cycle['before']['host']['ime'] and cycle['opened']['host']['ime'] and not cycle['closed']['host']['ime'], cycle
+          PY
           adb -s 127.0.0.1:5555 shell wm size 900x2400
           adb -s 127.0.0.1:5555 shell wm density 320
           adb -s 127.0.0.1:5555 shell wm size > evidence/portrait-display-active.txt
@@ -688,6 +736,13 @@ jobs:
           adb -s 127.0.0.1:5555 exec-out cat /data/user/0/com.tagundo.elichika/cache/model-viewer-rig-report.json > evidence/model-viewer-rig-report.json 2>/dev/null || true
           adb -s 127.0.0.1:5555 exec-out cat /data/user/0/com.tagundo.elichika/cache/model-viewer-rig-resume-geometry.json > evidence/model-viewer-rig-resume-geometry.json 2>/dev/null || true
           adb -s 127.0.0.1:5555 exec-out cat /data/user/0/com.tagundo.elichika/cache/model-viewer-section-keyboard.json > evidence/model-viewer-section-keyboard.json 2>/dev/null || true
+          adb -s 127.0.0.1:5555 exec-out cat /data/user/0/com.tagundo.elichika/cache/viewer-split-ime-report.json > evidence/viewer-split-ime-report.json 2>/dev/null || true
+          for size in small slightly_large; do
+            for phase in open dismissed; do
+              name="viewer-split-ime-$size-$phase.png"
+              adb -s 127.0.0.1:5555 exec-out cat "/data/user/0/com.tagundo.elichika/cache/$name" > "evidence/$name" 2>/dev/null || true
+            done
+          done
           adb -s 127.0.0.1:5555 exec-out cat /data/user/0/com.tagundo.elichika/cache/model-viewer-shader-report.json > evidence/model-viewer-shader-report.json 2>/dev/null || true
           adb -s 127.0.0.1:5555 exec-out cat /data/user/0/com.tagundo.elichika/cache/viewer-persistence-report.json > evidence/viewer-persistence-report.json 2>/dev/null || true
           adb -s 127.0.0.1:5555 exec-out cat /data/user/0/com.tagundo.elichika/cache/viewer-persistence.png > evidence/viewer-persistence.png 2>/dev/null || true

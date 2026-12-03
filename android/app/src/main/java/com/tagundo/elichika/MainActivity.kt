@@ -32,7 +32,6 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnPreDraw
 import androidx.core.widget.NestedScrollView
 import androidx.webkit.WebSettingsCompat
@@ -157,12 +156,11 @@ class MainActivity : AppCompatActivity() {
             listOf(findViewById(R.id.app_header), findViewById(R.id.tabs))) { view ->
             tabs[currentTab].section == "viewer" && webViews[webToolsUrl] === view && view.visibility == View.VISIBLE
         }
-        assetNavigation = AssetNavigationBridge(this, ::onAssetSection)
+        assetNavigation = AssetNavigationBridge(this, { appViewport.uiSize.scale }, ::onAssetSection)
         ViewCompat.setOnApplyWindowInsetsListener(appViewport) { _, insets ->
-            updateAssetViewportHeight(insets)
+            assetNavigation.onViewportChanged()
             insets
         }
-        updateAssetViewportHeight(ViewCompat.getRootWindowInsets(appViewport))
 
         consolePanel = layoutInflater.inflate(R.layout.panel_console, content, false)
         logText = consolePanel.findViewById(R.id.log_text)
@@ -553,14 +551,7 @@ class MainActivity : AppCompatActivity() {
     internal fun applyUiSize(size: AppUiSize) {
         size.save(this)
         appViewport.uiSize = size
-        updateAssetViewportHeight(ViewCompat.getRootWindowInsets(appViewport))
-    }
-
-    private fun updateAssetViewportHeight(insets: WindowInsetsCompat?) {
-        // Chromium uses the WebView's untransformed height when it computes
-        // bottom overlap. The scaled app fits the window until the IME opens.
-        val keyboardVisible = insets?.isVisible(WindowInsetsCompat.Type.ime()) == true
-        assetNavigation.setUseLayoutViewportHeight(appViewport.uiSize.scale < 1f && !keyboardVisible)
+        assetNavigation.onViewportChanged()
     }
 
     private fun appDialog() = AlertDialog.Builder(appViewport.uiSize.dialogContext(this))
