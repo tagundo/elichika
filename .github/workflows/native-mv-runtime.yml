@@ -277,7 +277,7 @@ jobs:
             python3 -m venv "$work/editor-venv"
             "$work/editor-venv/bin/pip" install --disable-pip-version-check websockets==15.0.1
             "$work/editor-venv/bin/python" -B qa/native-mv/local-app/editor_transport_qa.py \
-              --serial "$device" --report "$work/evidence/editor-transport.json" || transport_result=$?
+              --serial "$device" --verify-live-floor --report "$work/evidence/editor-transport.json" || transport_result=$?
             attempts=1
           else
             adb -s "$device" shell am start -W -n com.tagundo.elichika/.mv.NativeMvActivity \
