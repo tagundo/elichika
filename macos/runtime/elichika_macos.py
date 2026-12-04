@@ -41,6 +41,10 @@ from elichika_macos_payload import atomic_json, ensure_config, install_payload, 
 
 MAX_BODY = 64 * 1024
 COOKIE_NAME = "elichika_desktop_session"
+PLAYCOVER_COOKIE = "elichika_playcover_mv_session"
+PLAYCOVER_PAIR_HEADER = "X-Elichika-PlayCover-Pair"
+PLAYCOVER_PAIR_SECONDS = 120
+PLAYCOVER_SESSION_SECONDS = 8 * 60 * 60
 CONSOLE_COMMANDS = {
     "cdn_cache_toggle": ("cdn_cache", "toggle"),
     "rebuild_assets": ("rebuild_assets",),
@@ -206,7 +210,18 @@ def _body(handler):
     return value
 
 
-def secure_ui_handler(base, runtime):
+def playcover_mv_route(path, method):
+    if path.startswith("/api/mv-studio/"):
+        return True
+    if path.startswith("/api/jobs/"):
+        return method in ("GET", "HEAD") and path.endswith("/events")
+    return method in ("GET", "HEAD") and (path.startswith("/static/") or path in {
+        "/mv-studio", "/api/tools", "/api/i18n", "/api/fs/roots", "/api/fs/list",
+        "/api/fs/image-preview", "/api/download",
+    })
+
+
+def secure_ui_handler(base, runtime, *, playcover=False):
     """Authenticate all local UI reads and reject foreign-origin writes."""
     class SecureUI(base):
         def log_message(self, *_args):
@@ -215,6 +230,9 @@ def secure_ui_handler(base, runtime):
         def end_headers(self):
             if getattr(self, "_issue_cookie", False):
                 self.send_header("Set-Cookie", COOKIE_NAME + "=" + runtime.ui_token + "; Path=/; HttpOnly; SameSite=Strict")
+            if getattr(self, "_playcover_session", None):
+                self.send_header("Set-Cookie", PLAYCOVER_COOKIE + "=" + self._playcover_session +
+                                 "; Path=/; HttpOnly; SameSite=Strict")
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
@@ -223,6 +241,7 @@ def secure_ui_handler(base, runtime):
 
         def _authorize(self, write=False):
             self._issue_cookie = False
+            self._playcover_session = None
             if not _host_matches(self):
                 _json(self, {"error": "Invalid local host."}, 403)
                 return False
@@ -280,14 +299,30 @@ def secure_ui_handler(base, runtime):
                 pass
             entry = cookie.get(COOKIE_NAME)
             trusted_cookie = entry is not None and _matches(entry.value, runtime.ui_token)
-            if not trusted_header and not trusted_cookie:
-                _json(self, {"error": "Open this panel from Elichika."}, 401)
-                return False
-            self._issue_cookie = trusted_header
-            return True
+            if trusted_header or trusted_cookie:
+                self._issue_cookie = trusted_header
+                return True
+            if playcover:
+                path = urlsplit(self.path).path
+                pair = self.headers.get_all(PLAYCOVER_PAIR_HEADER, [])
+                if self.command == "GET" and path == "/mv-studio" and len(pair) == 1:
+                    self._playcover_session = runtime.redeem_playcover_pair(pair[0])
+                    if self._playcover_session:
+                        return True
+                entry = cookie.get(PLAYCOVER_COOKIE)
+                if entry and runtime.is_playcover_session(entry.value):
+                    if playcover_mv_route(path, self.command):
+                        return True
+                    _json(self, {"error": "PlayCover can access only the 3D MV editor."}, 403)
+                    return False
+            _json(self, {"error": "Open this panel from Elichika."}, 401)
+            return False
 
         def do_GET(self):
             if self._authorize():
+                if playcover and urlsplit(self.path).path == "/mv-studio":
+                    query = urlsplit(self.path).query
+                    self.path = "/?" + query
                 return super().do_GET()
 
         def do_HEAD(self):
@@ -405,6 +440,8 @@ class ControlHandler(BaseHTTPRequestHandler):
                 return _json(self, runtime.run_console(value), 202)
             if value:
                 raise RuntimeErrorResponse("Unexpected request fields.")
+            if path.path == "/v1/playcover/pair":
+                return _json(self, runtime.new_playcover_pair())
             if path.path == "/v1/management/stop":
                 runtime.controller.disable_management()
                 return _json(self, runtime.state(), 202)
@@ -476,6 +513,8 @@ class Runtime:
         self._prepare_thread = None
         self._instance_lock = None
         self._manager = None
+        self._playcover_pair = None
+        self._playcover_session = None
         self._console_job = None
         self._console_thread = None
         self._console_cancel = threading.Event()
@@ -913,7 +952,32 @@ class Runtime:
         original_list = filebrowser.list_dir
         filebrowser.list_dir = lambda path: original_list(path or str(self.sukusta))
         self._servers["admin"].RequestHandlerClass = secure_ui_handler(admin.Handler, self)
-        self._servers["tools"].RequestHandlerClass = secure_ui_handler(tools.Handler, self)
+        self._servers["tools"].RequestHandlerClass = secure_ui_handler(tools.Handler, self, playcover=True)
+
+    def new_playcover_pair(self):
+        with self._lock:
+            if not self._prepared or self.stop_event.is_set():
+                raise RuntimeErrorResponse("The 3D MV editor is unavailable.", 409)
+            code = secrets.token_urlsafe(16)
+            self._playcover_pair = (code, time.monotonic() + PLAYCOVER_PAIR_SECONDS)
+            port = self._servers["tools"].server_port
+        return {"url": f"http://127.0.0.1:{port}/mv-studio?embedded=1&lang={self.language}#mv",
+                "code": code, "expires_in": PLAYCOVER_PAIR_SECONDS}
+
+    def redeem_playcover_pair(self, code):
+        with self._lock:
+            expected = self._playcover_pair
+            if not expected or time.monotonic() >= expected[1] or not _matches(code, expected[0]):
+                return None
+            self._playcover_pair = None
+            token = secrets.token_urlsafe(32)
+            self._playcover_session = (token, time.monotonic() + PLAYCOVER_SESSION_SECONDS)
+            return token
+
+    def is_playcover_session(self, token):
+        with self._lock:
+            session = self._playcover_session
+            return bool(session and time.monotonic() < session[1] and _matches(token, session[0]))
 
     def request_shutdown(self):
         self.stop_event.set()

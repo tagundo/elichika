@@ -352,6 +352,40 @@ final class AppModel: ObservableObject {
         return data
     }
 
+    func pairPlayCover() {
+        guard toolsReady else { return }
+        Task {
+            do {
+                struct Pairing: Decodable {
+                    let url: URL
+                    let code: String
+                }
+                let data = try await request("/v1/playcover/pair", method: "POST")
+                let pairing = try JSONDecoder().decode(Pairing.self, from: data)
+                guard let ready = connection, let origin = TrustedOrigin(ready.toolsURL),
+                      origin.contains(pairing.url), pairing.url.path == "/mv-studio" else {
+                    throw NativeError.invalidResponse
+                }
+                let instructions = NSAlert()
+                instructions.messageText = text("Connect PlayCover", "PlayCover 연결", "PlayCoverに接続")
+                instructions.informativeText = text(
+                    "Copy the pairing details and paste them into the 3D MV Editor in PlayCover within two minutes.",
+                    "연결 정보를 복사하고 2분 안에 PlayCover의 3D MV 편집기에 붙여넣으세요.",
+                    "接続情報をコピーし、2分以内にPlayCoverの3D MVエディターに貼り付けてください。"
+                )
+                instructions.addButton(withTitle: text("Copy pairing details", "연결 정보 복사", "接続情報をコピー"))
+                instructions.addButton(withTitle: text("Cancel", "취소", "キャンセル"))
+                if instructions.runModal() == .alertFirstButtonReturn {
+                    let clipboard = NSPasteboard.general
+                    clipboard.clearContents()
+                    clipboard.setString(pairing.url.absoluteString + "\n" + pairing.code, forType: .string)
+                }
+            } catch {
+                message = errorMessage(error)
+            }
+        }
+    }
+
     func refresh() async {
         guard connection != nil, !quitting, !stoppingRuntime else { return }
         let runtimePID = process?.processIdentifier

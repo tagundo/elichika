@@ -57,7 +57,7 @@ class StubRuntime(Runtime):
 
     def _load_tools(self):
         self._servers["admin"].RequestHandlerClass = secure_ui_handler(Echo, self)
-        self._servers["tools"].RequestHandlerClass = secure_ui_handler(Echo, self)
+        self._servers["tools"].RequestHandlerClass = secure_ui_handler(Echo, self, playcover=True)
 
 
 class RuntimeTests(unittest.TestCase):
@@ -96,6 +96,44 @@ class RuntimeTests(unittest.TestCase):
         status, _, raw = self.request(ready["control_url"], path, method="POST", headers=auth,
                                       body=json.dumps(value or {}).encode())
         return status, json.loads(raw)
+
+    def test_playcover_pair_is_one_use_and_mv_scoped(self):
+        runtime, ready = self.start()
+        tools = ready["tools_url"]
+        pair_path = "/v1/playcover/pair"
+        self.assertEqual(self.request(ready["control_url"], pair_path, method="POST")[0], 401)
+        status, pair = self.console_request(ready, path=pair_path)
+        self.assertEqual(status, 200)
+        self.assertEqual(pair["url"], tools + "/mv-studio?embedded=1&lang=en#mv")
+
+        header = {"X-Elichika-PlayCover-Pair": pair["code"]}
+        self.assertEqual(self.request(tools, "/", headers=header)[0], 401)
+        self.assertEqual(self.request(ready["admin_url"], "/mv-studio", headers=header)[0], 401)
+        status, headers, _ = self.request(tools, "/mv-studio", headers=header)
+        self.assertEqual(status, 200)
+        cookie = headers["Set-Cookie"]
+        self.assertIn("HttpOnly; SameSite=Strict", cookie)
+        self.assertNotIn(ready["ui_token"], cookie)
+        self.assertEqual(self.request(tools, "/mv-studio", headers=header)[0], 401)
+
+        browser = {"Cookie": cookie.split(";", 1)[0]}
+        self.assertEqual(self.request(tools, "/api/mv-studio/catalog", headers=browser)[0], 200)
+        self.assertEqual(self.request(tools, "/api/viewer/game/catalog", headers=browser)[0], 403)
+        self.assertEqual(self.request(ready["admin_url"], "/", headers=browser)[0], 401)
+        self.assertEqual(self.request(tools, "/api/mv-studio/apply-job", method="POST", body=b"{}",
+                                      headers={**browser, "Origin": "https://example.invalid"})[0], 403)
+        with patch("elichika_macos.time.monotonic", return_value=runtime._playcover_session[1]):
+            self.assertEqual(self.request(tools, "/api/mv-studio/catalog", headers=browser)[0], 401)
+
+    def test_playcover_pair_expires(self):
+        runtime, ready = self.start()
+        status, pair = self.console_request(ready, path="/v1/playcover/pair")
+        self.assertEqual(status, 200)
+        with patch("elichika_macos.time.monotonic", return_value=runtime._playcover_pair[1]):
+            status, headers, _ = self.request(ready["tools_url"], "/mv-studio",
+                                              headers={"X-Elichika-PlayCover-Pair": pair["code"]})
+        self.assertEqual(status, 401)
+        self.assertNotIn("Set-Cookie", headers)
 
     def console_binary(self, runtime, *, wait=False, exit_code=0, long_output=False):
         runtime.binary.parent.mkdir(parents=True, exist_ok=True)

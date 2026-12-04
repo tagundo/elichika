@@ -42,6 +42,9 @@ struct ElichikaMacApp: App {
                     .keyboardShortcut("3", modifiers: [.command, .shift]).disabled(!model.toolsReady)
                 Button(model.text("Show 3D MV", "3D MV 표시", "3D MVを表示")) { model.perform("showMV") }
                     .keyboardShortcut("4", modifiers: [.command, .shift]).disabled(!model.toolsReady)
+                Button(model.text("Connect PlayCover…", "PlayCover 연결…", "PlayCoverに接続…")) {
+                    model.pairPlayCover()
+                }.disabled(!model.toolsReady)
             }
         }
     }
