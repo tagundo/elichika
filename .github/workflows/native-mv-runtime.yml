@@ -1,10 +1,7 @@
 name: Original Unity inside Android Elichika
 
 on:
-  push:
-    branches: [codex/android-native-mv-runtime]
-    paths: ['qa/native-mv/**', '.github/workflows/native-mv-runtime.yml']
-  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read

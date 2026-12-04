@@ -10,6 +10,11 @@ name: Build Android APK
 on:
   workflow_dispatch:
     inputs:
+      original_mv_runtime_qa:
+        description: "Run only the original Unity startup test on disposable ARM64 Android"
+        type: boolean
+        required: false
+        default: false
       release_tag:
         description: "CalVer tag to publish a GitHub Release as (e.g. v2026.07.02.1). The tag is created on the run's commit — no local git needed. Leave blank to only build APK artifacts."
         required: false
@@ -36,7 +41,15 @@ permissions:
   actions: read
 
 jobs:
+  original-mv-runtime-qa:
+    if: github.event_name == 'workflow_dispatch' && inputs.original_mv_runtime_qa
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/native-mv-runtime.yml
+
   build:
+    if: github.event_name != 'workflow_dispatch' || !inputs.original_mv_runtime_qa
     runs-on: ubuntu-latest
     outputs:
       apk_sha256: ${{ steps.layout.outputs.sha256 }}
