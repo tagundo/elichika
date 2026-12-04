@@ -297,6 +297,7 @@ public final class UnityDexModule {
         Map<String, ClassDef> closure = new TreeMap<>();
         ArrayDeque<String> pending = new ArrayDeque<>();
         all.keySet().stream().filter(name -> name.startsWith(UNITY) && !name.equals(UNITY + "UnityPlayerActivity;")).forEach(pending::add);
+        pending.add("Lbitter/jnibridge/JNIBridge;");
         pending.add("Lorg/fmod/FMODAudioDevice;");
         pending.add("Lcom/criware/filesystem/CriFsWebInstaller;");
         pending.add("Lcom/criware/filesystem/CriFsWebInstaller$Config;");

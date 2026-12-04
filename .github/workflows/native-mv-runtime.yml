@@ -165,9 +165,11 @@ jobs:
             port=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["port"]))' "$fixture/device-endpoint.json")
             adb -s "$device" reverse tcp:8080 "tcp:$port"
             test "$(wc -c < "$fixture/mv-lab-account.bin")" = 40
-            adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; mkdir -p files; cat > files/mv-lab-account.bin'" \
-              < "$fixture/mv-lab-account.bin"
+            { cat "$fixture/mv-lab-account.bin"; sleep 1; } | \
+              adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; mkdir -p files; cat > files/mv-lab-account.bin'"
+            test "$(adb -s "$device" shell "run-as com.tagundo.elichika stat -c '%s %a' files/mv-lab-account.bin" | tr -d '\r')" = '40 600'
           fi
+          adb -s "$device" logcat -b crash -c
           adb -s "$device" shell am start -W -n com.tagundo.elichika/.mv.NativeMvActivity
           marker='original IL2CPP domain and UnityMain thread observed'
           attempts=90
@@ -175,6 +177,11 @@ jobs:
           for attempt in $(seq 1 "$attempts"); do
             adb -s "$device" logcat -d -s ElichikaNativeMV:I AndroidRuntime:E > "$work/evidence/host.log"
             if grep -qF "$marker" "$work/evidence/host.log" || grep -qE 'ElichikaNativeMV: (FAILED|original MV stage -1)' "$work/evidence/host.log"; then break; fi
+            adb -s "$device" logcat -d -b crash > "$work/crash.log"
+            if grep -qF '>>> com.tagundo.elichika <<<' "$work/crash.log"; then
+              cp "$work/crash.log" "$work/evidence/native-crash.log"
+              break
+            fi
             sleep 2
           done
           if [[ "$VERIFY_PLAYBACK" == true ]]; then
