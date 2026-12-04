@@ -24,35 +24,35 @@ final class StockMvFixtureCache {
     private static final long MAX_ZIP_BYTES = 68_762_371 + 1024 * 1024;
     private static final LinkOption NO_LINKS = LinkOption.NOFOLLOW_LINKS;
     private static final List<Pack> PACKS = Arrays.asList(
-            new Pack("pkg20/20xv34", 468999, "5974785c6864e1f2249918af6fa934677a555f717ba4a03a42c4e2438b96bd74"),
-            new Pack("pkg2l/2l3f4e", 9192924, "7afc97d25196e34819d485aeb4d57fef96e68aa4ebbff9828891e7d1d0a1dcad"),
-            new Pack("pkg3j/3j6x7y", 792922, "98e43a161e49dc3326da6017b792ccd639dc625e18de6beca2315fc5c999714e"),
-            new Pack("pkg44/44dev4", 9440, "4c7ec131d6c56120f2f39ac2e7df6149b56a5fb9ac2060b8fdb23a8547f76af7"),
-            new Pack("pkg5d/5dr8om", 1104736, "930028b833214f4f02c50d7e37aba4912dcdd02b065cc60c62f0b3839c8684d3"),
-            new Pack("pkg72/72syqz", 45705, "d957182245cd1eacd630db1dfc2e2300ce77b17edeb6c73e4612a7e5087571fd"),
-            new Pack("pkg7h/7h1qb3", 2459921, "7c8db92076a7636abf44bdb616e379372af68f3a60e1f27c1269862e451b9ba1"),
-            new Pack("pkgd0/d09zd7", 2057741, "d2ee458b27b33fb7233ec4ec1edd4ecb139e8ee2183b89258a7888b15b60585e"),
-            new Pack("pkgde/delkx5", 1401125, "1bea6c502d53805978da9a8823a2b38dab55e8d3a2748c38d96e087eb13a26b4"),
-            new Pack("pkgeb/ebw8c8", 95472, "3d28b8e9c20df16fddefd239d344c7f4f7cf3bfdebaf1bb95058caac93d1aa8d"),
-            new Pack("pkger/erjj4r", 2352256, "92b500f64b28bdfb05a819637f90b361637383ac69af437e8e96b8bc4625baa6"),
-            new Pack("pkggq/gq8ip4", 1394824, "91e508ae7632cffea2af1b8fdf1887f4e99b6ab673a9086d2508365e517fa35e"),
-            new Pack("pkghu/huxh2i", 3525209, "5e133c45599acee2579d37285155481edc7853a9df18be8cf62cdc3c49ad5039"),
-            new Pack("pkghw/hwqiex", 170546, "20c00bdbce403b86b163d20bc306de0b0811659d5c1104f9f7b94c5a76cfdeaa"),
-            new Pack("pkgif/if153x", 3735727, "a2b7b5818aba1b2ac40bd61ede32d7fc4f4b5e42f67bc04264b6433f36a15c95"),
-            new Pack("pkgj5/j5bpp2", 1109487, "8e65d337da520c076fe67aef3153875a72a156ce7260b8c693f6a4a260e0d27f"),
-            new Pack("pkgkg/kgd5wh", 1505596, "e40ce72630489a903212e4ec0c2d2951ef05438c83886e315395942c711c360c"),
-            new Pack("pkglh/lhidk6", 770988, "78563a3d9f2771a6dc02f3cf8e551e327b76b245ddb41fce3a8daad45b7c73f6"),
-            new Pack("pkgnx/nxdmon", 9151, "0884c112761bda0608cb68821db6f4e5a75bcf2e4664006be4b089d406c2667a"),
-            new Pack("pkgpx/pxzhsm", 91210, "a993a6930e1a6df2e38af0f88892985c969966cf368c52c4c43cc6a48d5b452c"),
-            new Pack("pkgr3/r3rk7n", 10450355, "51698c12dc362705e8cdf6ac8ef0a7e8b6638bc0a460fe76629968552618ff0d"),
-            new Pack("pkgs2/s2wvq8", 4258358, "db5bcc73ba5b29e80db5e7fe6957e25fd360137f70c74c5ea04fa8d3c5e83818"),
-            new Pack("pkgt9/t9h11f", 10426730, "06f829e37782cdab12d41e699dec5def8eeff3432a479454f1d3ca17ce620e4c"),
-            new Pack("pkgwr/wr985y", 9010365, "32f795f2d986eafa99afdac607e45a7927fe624130ea5f3f9e1ff24238ee80c6"),
-            new Pack("pkgzk/zkqh7p", 2322584, "44ed54c04c95f968582465ead1180f22d34d89df7c5d1b6adbd17d77d588ba65")
+            new Pack("pkg2/20xv34", 468999, "5974785c6864e1f2249918af6fa934677a555f717ba4a03a42c4e2438b96bd74"),
+            new Pack("pkg2/2l3f4e", 9192924, "7afc97d25196e34819d485aeb4d57fef96e68aa4ebbff9828891e7d1d0a1dcad"),
+            new Pack("pkg3/3j6x7y", 792922, "98e43a161e49dc3326da6017b792ccd639dc625e18de6beca2315fc5c999714e"),
+            new Pack("pkg4/44dev4", 9440, "4c7ec131d6c56120f2f39ac2e7df6149b56a5fb9ac2060b8fdb23a8547f76af7"),
+            new Pack("pkg5/5dr8om", 1104736, "930028b833214f4f02c50d7e37aba4912dcdd02b065cc60c62f0b3839c8684d3"),
+            new Pack("pkg7/72syqz", 45705, "d957182245cd1eacd630db1dfc2e2300ce77b17edeb6c73e4612a7e5087571fd"),
+            new Pack("pkg7/7h1qb3", 2459921, "7c8db92076a7636abf44bdb616e379372af68f3a60e1f27c1269862e451b9ba1"),
+            new Pack("pkgd/d09zd7", 2057741, "d2ee458b27b33fb7233ec4ec1edd4ecb139e8ee2183b89258a7888b15b60585e"),
+            new Pack("pkgd/delkx5", 1401125, "1bea6c502d53805978da9a8823a2b38dab55e8d3a2748c38d96e087eb13a26b4"),
+            new Pack("pkge/ebw8c8", 95472, "3d28b8e9c20df16fddefd239d344c7f4f7cf3bfdebaf1bb95058caac93d1aa8d"),
+            new Pack("pkge/erjj4r", 2352256, "92b500f64b28bdfb05a819637f90b361637383ac69af437e8e96b8bc4625baa6"),
+            new Pack("pkgg/gq8ip4", 1394824, "91e508ae7632cffea2af1b8fdf1887f4e99b6ab673a9086d2508365e517fa35e"),
+            new Pack("pkgh/huxh2i", 3525209, "5e133c45599acee2579d37285155481edc7853a9df18be8cf62cdc3c49ad5039"),
+            new Pack("pkgh/hwqiex", 170546, "20c00bdbce403b86b163d20bc306de0b0811659d5c1104f9f7b94c5a76cfdeaa"),
+            new Pack("pkgi/if153x", 3735727, "a2b7b5818aba1b2ac40bd61ede32d7fc4f4b5e42f67bc04264b6433f36a15c95"),
+            new Pack("pkgj/j5bpp2", 1109487, "8e65d337da520c076fe67aef3153875a72a156ce7260b8c693f6a4a260e0d27f"),
+            new Pack("pkgk/kgd5wh", 1505596, "e40ce72630489a903212e4ec0c2d2951ef05438c83886e315395942c711c360c"),
+            new Pack("pkgl/lhidk6", 770988, "78563a3d9f2771a6dc02f3cf8e551e327b76b245ddb41fce3a8daad45b7c73f6"),
+            new Pack("pkgn/nxdmon", 9151, "0884c112761bda0608cb68821db6f4e5a75bcf2e4664006be4b089d406c2667a"),
+            new Pack("pkgp/pxzhsm", 91210, "a993a6930e1a6df2e38af0f88892985c969966cf368c52c4c43cc6a48d5b452c"),
+            new Pack("pkgr/r3rk7n", 10450355, "51698c12dc362705e8cdf6ac8ef0a7e8b6638bc0a460fe76629968552618ff0d"),
+            new Pack("pkgs/s2wvq8", 4258358, "db5bcc73ba5b29e80db5e7fe6957e25fd360137f70c74c5ea04fa8d3c5e83818"),
+            new Pack("pkgt/t9h11f", 10426730, "06f829e37782cdab12d41e699dec5def8eeff3432a479454f1d3ca17ce620e4c"),
+            new Pack("pkgw/wr985y", 9010365, "32f795f2d986eafa99afdac607e45a7927fe624130ea5f3f9e1ff24238ee80c6"),
+            new Pack("pkgz/zkqh7p", 2322584, "44ed54c04c95f968582465ead1180f22d34d89df7c5d1b6adbd17d77d588ba65")
     );
 
     private record Pack(String path, int size, String hexDigest) {
-        String name() { return path.substring(6); }
+        String name() { return path.substring(5); }
     }
 
     private StockMvFixtureCache() {}
