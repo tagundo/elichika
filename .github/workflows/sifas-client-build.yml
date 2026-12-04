@@ -38,6 +38,7 @@ jobs:
       android_cert: ${{ steps.read.outputs.android_cert }}
       playcover: ${{ steps.read.outputs.playcover }}
       playcover_version: ${{ steps.read.outputs.playcover_version }}
+      playcover_regions: ${{ steps.read.outputs.playcover_regions }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,6 +70,9 @@ jobs:
           print(f'android_cert={cert}')
           print(f"playcover={'true' if playcover.get('build') else 'false'}")
           print(f"playcover_version={playcover.get('version', '')}")
+          regions = playcover.get('regions', ['GL'])
+          assert regions in (['GL'], ['JP'], ['GL', 'JP']), 'playcover.regions must select GL, JP, or both'
+          print(f'playcover_regions={json.dumps(regions)}')
           PY
           cat "$GITHUB_OUTPUT"
       - name: Check that the signing secrets exist
@@ -196,8 +200,14 @@ jobs:
   playcover:
     needs: request
     if: needs.request.outputs.playcover == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        region: ${{ fromJSON(needs.request.outputs.playcover_regions) }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
+    env:
+      PLAYCOVER_REGION: ${{ matrix.region }}
     defaults:
       run:
         shell: bash
@@ -214,10 +224,21 @@ jobs:
           cmdline-tools-version: '11076708'
           packages: 'ndk;28.2.13676358'
       - name: Restore the pinned input and run unit tests
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          scripts/fetch-build-input.sh playcover "$RUNNER_TEMP/playcover-input.ipa"
-          export SIFAS_MV_SOURCE_IPA="$RUNNER_TEMP/playcover-input.ipa"
+          if [[ "$PLAYCOVER_REGION" = JP ]]; then
+            original=SIFAS_JP_3.12.0_PlayCover_v5.ipa
+            gh release download v2026.11.14.1 --repo tagundo/elichika --pattern "$original" --dir "$RUNNER_TEMP"
+            printf '%s  %s\n' cc1e0c8d4c0d573b61351bac066832d07e4cb1aa776594a9ba525e21ccfbe6cb \
+              "$RUNNER_TEMP/$original" | sha256sum --check
+            mv "$RUNNER_TEMP/$original" "$RUNNER_TEMP/playcover-input.ipa"
+            export SIFAS_MV_SOURCE_IPA_JP="$RUNNER_TEMP/playcover-input.ipa"
+          else
+            scripts/fetch-build-input.sh playcover "$RUNNER_TEMP/playcover-input.ipa"
+            export SIFAS_MV_SOURCE_IPA="$RUNNER_TEMP/playcover-input.ipa"
+          fi
           for test_file in test_mv_export_patch.py test_mv_job_handle_abi.py test_mv_queue_nullable.py test_packaging.py; do
             python3 -B -m unittest discover -s ios/ci -p "$test_file"
           done
@@ -242,25 +263,29 @@ jobs:
           delivery="$RUNNER_TEMP/playcover-delivery"
           compile="$RUNNER_TEMP/playcover-compile"
           packaging="$RUNNER_TEMP/playcover-package"
-          ipa="$delivery/SIFAS_GL_Local_3.12.0_PlayCover_${BUILD_VERSION}.ipa"
+          prefix=SIFAS_GL_Local
+          if [[ "$PLAYCOVER_REGION" = JP ]]; then prefix=SIFAS_JP; fi
+          ipa="$delivery/${prefix}_3.12.0_PlayCover_${BUILD_VERSION}.ipa"
           signer="$RUNNER_TEMP/apple-codesign-0.29.0-x86_64-unknown-linux-musl/rcodesign"
           mkdir -p "$delivery"
           # sifas-client/ has no .git of its own, so the build records this commit.
           python3 -B ios/build/linux/compile_standalone.py \
-            --repo . --out "$compile" --sdk "$RUNNER_TEMP/theos-sdks/iPhoneOS16.5.sdk" \
+            --repo . --region "$PLAYCOVER_REGION" --out "$compile" --sdk "$RUNNER_TEMP/theos-sdks/iPhoneOS16.5.sdk" \
             --toolchain "$ANDROID_SDK_ROOT/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin" \
             --source-commit "$GITHUB_SHA"
           python3 -B ios/build/linux/package_standalone.py \
-            --repo . --source "$RUNNER_TEMP/playcover-input.ipa" --compile-dir "$compile" \
+            --repo . --region "$PLAYCOVER_REGION" --source "$RUNNER_TEMP/playcover-input.ipa" --compile-dir "$compile" \
             --work "$packaging" --output "$ipa" --version "$BUILD_VERSION" --signer "$signer"
           cp "$packaging/package-proof.json" "$delivery/"
-          python3 -B qa/verify_reference_payloads.py --report-only --ipa "$ipa" \
-            | tee "$delivery/reference-hashes.json"
+          if [[ "$PLAYCOVER_REGION" = GL ]]; then
+            python3 -B qa/verify_reference_payloads.py --report-only --ipa "$ipa" \
+              | tee "$delivery/reference-hashes.json"
+          fi
           (cd "$delivery" && sha256sum "$(basename "$ipa")" > SHA256SUMS)
       - name: Upload the IPA and build receipts
         uses: actions/upload-artifact@v4
         with:
-          name: sifas-playcover-gl-${{ needs.request.outputs.playcover_version }}
+          name: sifas-playcover-${{ matrix.region == 'GL' && 'gl' || 'jp' }}-${{ needs.request.outputs.playcover_version }}
           path: ${{ runner.temp }}/playcover-delivery/
           if-no-files-found: error
           retention-days: 3
