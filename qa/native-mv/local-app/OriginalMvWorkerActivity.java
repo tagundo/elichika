@@ -41,6 +41,7 @@ public final class OriginalMvWorkerActivity extends Activity {
     private int displayId, taskId;
     private long latestCommand, rejectedCommand;
     private boolean workerProcess, ownerLinked, resumed, requested, finished;
+    private boolean firstFrameReported;
 
     @SuppressWarnings("deprecation")
     @Override protected void onCreate(Bundle saved) {
@@ -142,6 +143,7 @@ public final class OriginalMvWorkerActivity extends Activity {
 
     private void poll() {
         if (finished || engine == null || !requested) return;
+        reportFirstFrame();
         if (!send(owner, token, SNAPSHOT, snapshot(engine.snapshot(), rejectedCommand), null)) {
             finish();
             return;
@@ -151,19 +153,26 @@ public final class OriginalMvWorkerActivity extends Activity {
 
     private void engineStateChanged(boolean ready, boolean failed) {
         if (finished) return;
-        if (ready) {
-            final SurfaceView surface = NativeMvActivity.findSurface(frame);
-            if (surface == null || !surface.getHolder().getSurface().isValid()) return;
-            final int width = surface.getWidth(), height = surface.getHeight();
+        if (ready) reportFirstFrame();
+        else if (failed) send(owner, token, FAILED, null, null);
+    }
+
+    private void reportFirstFrame() {
+        if (firstFrameReported || !visible() || !engine.ready()) return;
+        final SurfaceView surface = NativeMvActivity.findSurface(frame);
+        if (surface == null || !surface.getHolder().getSurface().isValid()) return;
+        final int width = surface.getWidth(), height = surface.getHeight();
+        if (width < 2 || height < 2) return;
+        final Bundle captured = snapshot(engine.snapshot(), rejectedCommand);
+        captured.putInt("width", width);
+        captured.putInt("height", height);
+        if (send(owner, token, FRAME, captured, null)) {
+            firstFrameReported = true;
             final int[] screen = new int[2];
             surface.getLocationOnScreen(screen);
             Log.i(TAG, "MV_WORKER ORIGINAL_FIRST_FRAME pid=" + Process.myPid() + " x=" + screen[0] +
                     " y=" + screen[1] + " width=" + width + " height=" + height);
-            final Bundle captured = snapshot(engine.snapshot(), rejectedCommand);
-            captured.putInt("width", width);
-            captured.putInt("height", height);
-            send(owner, token, FRAME, captured, null);
-        } else if (failed) send(owner, token, FAILED, null, null);
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -187,7 +196,13 @@ public final class OriginalMvWorkerActivity extends Activity {
         }
         if (ownerOutput != null) ownerOutput.release();
         ownerOutput = next;
-        if (next == null) return;
+        if (next == null) {
+            if (!resumed) {
+                engine.pause();
+                hideViewport();
+            }
+            return;
+        }
         if (visible()) {
             place();
             engine.resume();

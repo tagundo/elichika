@@ -62,7 +62,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     private int outputGeneration, sentOutputGeneration = -1, attachedOutputGeneration = -1;
     private int[] previousOutput;
     private boolean resumed, closed, failed, presented, playerResumed;
-    private boolean editorRaised;
+    private boolean editorRaised, editorResumed;
     private boolean preparingPacks, packsReady;
     private Rect sentViewport;
     private OriginalMvEditorSession.Snapshot snapshot;
@@ -103,6 +103,14 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     boolean keepsEditorVisible() {
         return token != null && !closed && !failed && parent.isShown() &&
                 parent.getWindowVisibility() == View.VISIBLE && !activity.isFinishing();
+    }
+
+    boolean workerOwnsStartup() {
+        return token != null && !editorResumed && !closed && !failed;
+    }
+
+    void editorResumed() {
+        if (editorRaised) editorResumed = true;
     }
 
     @Override public void place(int x, int y, int width, int height) {

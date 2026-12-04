@@ -171,7 +171,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     }
 
     private boolean ownsDocument() {
-        if (!editorSelected || !web.isShown() || activity.isFinishing() || activity.isDestroyed()) return false;
+        if (!editorSelected || activity.isFinishing() || activity.isDestroyed()) return false;
         final String url = web.getUrl();
         if (url == null) return false;
         final Uri uri = Uri.parse(url);
@@ -184,6 +184,10 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private boolean foregroundEditor() {
         return !resumeKnown || resumed ||
                 (engine instanceof OriginalMvWorkerTransport worker && worker.keepsEditorVisible());
+    }
+
+    private boolean workerOwnsStartup() {
+        return engine instanceof OriginalMvWorkerTransport worker && worker.workerOwnsStartup();
     }
 
     private static boolean isOrigin(Uri uri) {
@@ -247,7 +251,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         }
         if (!(web.getParent() instanceof FrameLayout parent)) throw new IOException("Original MV preview is unavailable");
         // The WebView can be attached after the Activity's initial onResume.
-        final boolean focusedAtOpen = activity.hasWindowFocus();
+        final boolean focusedAtOpen = web.isShown() && activity.hasWindowFocus();
         final OriginalMvEditorSession.Observer observer = (ready, failed) -> {
             if ("closed".equals(phase)) return;
             if (failed) phase = "error";
@@ -257,7 +261,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         final OriginalMvEditorTransport opened = OriginalMvWorkerTransport.isConfigured(activity)
                 ? new OriginalMvWorkerTransport(activity, parent, observer, this::workerExited)
                 : new OriginalMvEditorSession(activity, parent, () ->
-                        closing == null && ownsDocument() && (resumeKnown ? resumed : focusedAtOpen), observer);
+                        closing == null && ownsDocument() && web.isShown() && (resumeKnown ? resumed : focusedAtOpen), observer);
         target = requested;
         qualityMode = mode;
         generation = Long.toString(++nextGeneration);
@@ -558,8 +562,12 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
 
     private void layout() {
         if (engine == null) return;
+        final boolean visible = web.isShown() && foregroundEditor();
+        // While the worker Activity is on top it owns pause and resume. Keep
+        // its last viewport while the whole task is away from the foreground.
+        if (!visible && editorSelected && workerOwnsStartup() && closing == null) return;
         final Viewport rect = viewport;
-        if (!ownsDocument() || !foregroundEditor() || ("closed".equals(phase) && closing == null) ||
+        if (!ownsDocument() || !visible || ("closed".equals(phase) && closing == null) ||
                 "error".equals(phase) || rect == null || !rect.visible()) {
             engine.hide();
             return;
@@ -599,6 +607,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     @Override public void onActivityResumed(Activity owner) {
         if (owner != activity) return;
         resumeKnown = resumed = true;
+        if (engine instanceof OriginalMvWorkerTransport worker) worker.editorResumed();
         if (engine != null && (closing != null || (editorSelected && !"closed".equals(phase)))) {
             engine.resume();
             layout();
@@ -612,7 +621,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         if (owner != activity) return;
         resumeKnown = true;
         resumed = false;
-        if (engine != null && !foregroundEditor()) {
+        if (engine != null && !workerOwnsStartup() && !foregroundEditor()) {
             suspend();
             engine.pause();
         }
@@ -638,7 +647,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     @Override public void onActivityCreated(Activity owner, Bundle saved) {}
     @Override public void onActivityStarted(Activity owner) {}
     @Override public void onActivityStopped(Activity owner) {
-        if (owner == activity && engine instanceof OriginalMvWorkerTransport) {
+        if (owner == activity && engine instanceof OriginalMvWorkerTransport worker && !worker.workerOwnsStartup()) {
             engine.hide();
             engine.pause();
         }
