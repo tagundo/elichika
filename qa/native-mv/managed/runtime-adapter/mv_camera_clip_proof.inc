@@ -1,10 +1,22 @@
     struct CameraClipProof {
         struct Lens { int32_t frame; float clipFov, cameraFov, projectionY; };
+        struct GraphHandle {
+            uintptr_t pointer;
+            uint32_t version;
+            uint32_t padding;
+        };
+        struct GraphClipCounts {
+            size_t oldCount = 0, newCount = 0;
+            float oldWeight = 0, newWeight = 0;
+            size_t nodes = 0;
+            bool truncated = false;
+        };
         Game &game;
         const Class playable, animation, animationAsset, bundleClass, bundleRequest, assetRequest, asyncClass, single;
         const Method isDone, getBundle, loadAssets, getAssets, getClip, setClip, getName, getLength, getFps, isLegacy;
-        uint32_t inFlight = 0, bundle = 0, owner = 0, target = 0, original = 0;
+        uint32_t inFlight = 0, bundle = 0, owner = 0, target = 0, original = 0, edited = 0;
         bool replaced = false, done = false;
+        bool graphObserved = false;
         int phase = 0;
         int32_t changedAt = -1;
         Lens baseline{}, preview{};
@@ -37,6 +49,7 @@
             free(bundle);
             free(owner);
             free(target);
+            free(edited);
             free(original);
         }
 
@@ -77,6 +90,94 @@
             result.cameraFov = game.value<float>(game.method(cameraClass,"get_fieldOfView",false,single),render);
             result.frame = game.value<int32_t>(game.method(game.klass("UnityEngine","Time"),"get_frameCount",true,game.klass("System","Int32")));
             return result;
+        }
+
+        GraphClipCounts inspectGraph(Ref timeline) {
+            const Class graph = game.klass("UnityEngine.Playables", "PlayableGraph");
+            const Class handle = game.klass("UnityEngine.Playables", "PlayableHandle");
+            const Class animationPlayable = game.klass("UnityEngine.Animations", "AnimationClipPlayable");
+            const Class integer = game.klass("System", "Int32");
+            const Class noResult = game.klass("System", "Void");
+            const Class boolean = game.klass("System", "Boolean");
+            const Class type = game.klass("System", "Type");
+            uint32_t alignment = 0;
+            if (game.api.class_value_size(graph, &alignment) != sizeof(GraphHandle) || alignment != alignof(GraphHandle) ||
+                game.api.class_value_size(handle, &alignment) != sizeof(GraphHandle) || alignment != alignof(GraphHandle)) {
+                throw std::runtime_error("Original camera graph handle ABI differs");
+            }
+            GraphHandle value = game.value<GraphHandle>(game.method(playable,"get_playableGraph",false,graph), timeline);
+            void *graphArgs[] = {&value};
+            const Method valid = game.method(graph, "IsValid_Injected", true, boolean, {graph});
+            if (!game.value<uint8_t>(valid, nullptr, graphArgs)) throw std::runtime_error("Original camera graph is not valid");
+            int32_t roots = game.value<int32_t>(game.method(graph, "GetRootPlayableCount_Injected", true, integer, {graph}),
+                                               nullptr, graphArgs);
+            if (roots <= 0 || roots > 64) throw std::runtime_error("Original camera graph root count is unsupported");
+            const Method rootAt = game.method(graph,"GetRootPlayableInternal_Injected",true,noResult,{graph,integer,handle});
+            const Method nodeType = game.method(handle,"GetPlayableType_Injected",true,type,{handle});
+            const Method nodeValid = game.method(handle,"IsValid_Injected",true,boolean,{handle});
+            const Method nodeClip = game.method(animationPlayable,"GetAnimationClipInternal",true,animation,{handle});
+            const Method inputs = game.method(handle,"GetInputCount_Injected",true,integer,{handle});
+            const Method inputAt = game.method(handle,"GetInputHandle_Injected",true,noResult,{handle,integer,handle});
+            const Method inputWeight = game.method(handle,"GetInputWeightFromIndex_Injected",true,single,{handle,integer});
+            struct Node { GraphHandle handle; float weight; unsigned depth; };
+            std::vector<Node> frontier;
+            for (int32_t index = 0; index < roots; ++index) {
+                Node root{{}, 1.0F, 0};
+                void *args[] = {&value, &index, &root.handle};
+                game.call(rootAt, nullptr, args);
+                if (root.handle.pointer) frontier.push_back(root);
+            }
+            const Ref stockClip = object(original), editedClip = edited ? object(edited) : nullptr;
+            GraphClipCounts counted{};
+            constexpr size_t nodeLimit = 1200;
+            while (!frontier.empty() && counted.nodes < nodeLimit) {
+                auto node = frontier.back();
+                frontier.pop_back();
+                void *args[] = {&node.handle};
+                if (!game.value<uint8_t>(nodeValid, nullptr, args)) continue;
+                ++counted.nodes;
+                const Ref actual = game.call(nodeType, nullptr, args);
+                if (actual && game.api.class_from_system_type(actual) == animationPlayable) {
+                    const Ref leaf = game.call(nodeClip, nullptr, args);
+                    if (leaf && leaf == stockClip) {
+                        ++counted.oldCount;
+                        counted.oldWeight = std::max(counted.oldWeight, node.weight);
+                    }
+                    if (leaf && leaf == editedClip) {
+                        ++counted.newCount;
+                        counted.newWeight = std::max(counted.newWeight, node.weight);
+                    }
+                    continue;
+                }
+                const auto count = game.value<int32_t>(inputs, nullptr, args);
+                if (count < 0 || count > 256) throw std::runtime_error("Original camera graph input count is unsupported");
+                if (count && (node.depth >= 24 || frontier.size() >= nodeLimit)) {
+                    counted.truncated = true;
+                    continue;
+                }
+                for (int32_t index = 0; index < count; ++index) {
+                    Node child{{}, 0.0F, node.depth + 1};
+                    void *inputArgs[] = {&node.handle, &index, &child.handle};
+                    game.call(inputAt, nullptr, inputArgs);
+                    if (!child.handle.pointer) continue;
+                    const float weight = game.value<float>(inputWeight, nullptr, inputArgs);
+                    child.weight = std::isfinite(weight) ? node.weight * weight : 0;
+                    frontier.push_back(child);
+                }
+            }
+            counted.truncated |= !frontier.empty();
+            return counted;
+        }
+
+        std::string graphDetail(Ref timeline) {
+            try {
+                const auto graph = inspectGraph(timeline);
+                return " nodes=" + std::to_string(graph.nodes) + " stock=" + std::to_string(graph.oldCount) +
+                       "/" + std::to_string(graph.oldWeight) + " edited=" + std::to_string(graph.newCount) +
+                       "/" + std::to_string(graph.newWeight) + (graph.truncated ? " truncated=1" : " truncated=0");
+            } catch (const std::exception &error) {
+                return std::string(" graphProbe=") + error.what();
+            }
         }
 
         void begin(Ref director, Ref rootTimeline, const std::vector<uint8_t> &data) {
@@ -189,14 +290,22 @@
                         throw std::runtime_error("Temporary camera clip does not match the original source");
                     }
                     changedAt=readLens(director).frame;
+                    const auto beforeGraph = graphDetail(object(owner));
+                    edited=hold(replacement);
                     replaced=true;
                     rebuild(replacement,reading);
                     free(inFlight);
                     phase=3;
-                    return "Original temporary camera graph rebuilt frame="+std::to_string(changedAt);
+                    return "Original temporary camera graph rebuilt frame="+std::to_string(changedAt)+beforeGraph;
                 }
                 if (phase==3) {
                     const Lens sample=readLens(director);
+                    if (sample.frame > changedAt && !graphObserved) {
+                        graphObserved=true;
+                        return "Original temporary camera active graph frame=" + std::to_string(sample.frame) +
+                               " authored=" + std::to_string(sample.clipFov) + " rendered=" + std::to_string(sample.cameraFov) +
+                               " projectionY=" + std::to_string(sample.projectionY) + graphDetail(object(owner));
+                    }
                     if (sample.frame <= changedAt || !near(sample.clipFov,30.0724869F,0.02F) ||
                         sample.cameraFov <= baseline.cameraFov + 1.0F || sample.projectionY >= baseline.projectionY - 0.05F) return {};
                     preview=sample;

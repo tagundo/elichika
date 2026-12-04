@@ -56,6 +56,9 @@ struct Api {
     Meta (*assembly_get_image)(Meta);
     Class (*class_from_name)(Meta, const char *, const char *);
     Class (*class_from_type)(Meta);
+#ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
+    Class (*class_from_system_type)(Ref);
+#endif
     Class (*class_get_parent)(Class);
     Class (*class_get_nested_types)(Class, void **);
     const char *(*class_get_name)(Class);
@@ -97,6 +100,9 @@ struct Api {
         EXPORT(assembly_get_image);
         EXPORT(class_from_name);
         EXPORT(class_from_type);
+#ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
+        EXPORT(class_from_system_type);
+#endif
         EXPORT(class_get_parent);
         EXPORT(class_get_nested_types);
         EXPORT(class_get_name);
