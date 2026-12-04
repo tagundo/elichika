@@ -138,7 +138,7 @@ jobs:
             exit 1
           fi
           if [[ "$DELIVER_VERIFIED_APK" == true && ! "$DRAFT_PREDECESSOR_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
-            echo 'A 64-character lowercase SHA-256 of the Android .5 draft APK is required' >&2
+            echo 'A 64-character lowercase SHA-256 of the verified Android .4 draft APK is required' >&2
             exit 1
           fi
           slug="repos/$GITHUB_REPOSITORY/actions/runs/$EDITOR_HOST_RUN_ID"
@@ -621,7 +621,7 @@ jobs:
           apk=$work/local.apk
           release_id=469076820
           draft_tag=android-mv-test-draft-2026.12.04
-          old_asset=elichika-2026.12.04.5-mv-gl-arm64-test.apk
+          old_asset=elichika-2026.12.04.4-mv-gl-arm64-test.apk
           [[ "$DRAFT_PREDECESSOR_SHA256" =~ ^[0-9a-f]{64}$ ]]
           old_digest="sha256:$DRAFT_PREDECESSOR_SHA256"
           new_asset=elichika-2026.12.04.6-mv-gl-arm64-test.apk

@@ -131,7 +131,7 @@ jobs:
       editor_diagnostics: private-worker
       editor_host_run_id: ${{ inputs.original_mv_editor_host_run }}
       deliver_verified_apk: true
-      draft_predecessor_sha256: ${{ vars.ANDROID_MV_DRAFT_5_SHA256 }}
+      draft_predecessor_sha256: '413f868d3bdd2a2bf1f3a5508b4d8eb1430f819aad06a9e585e9a7ef7fab424b'
 
   build:
     if: >-
