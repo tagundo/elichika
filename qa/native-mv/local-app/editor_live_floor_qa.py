@@ -1,0 +1,159 @@
+"""Verify temporary edits through the shipped Android MV Studio Floor controls."""
+
+import json
+import math
+import re
+from collections.abc import Callable
+
+from editor_transport_qa import ensure, wait_for
+
+
+FLOOR_LABEL = "StageEffect/Expert/Control/Floor"
+SOURCE_LABEL = "fx_flo_so2035_01"
+SOURCE_START = 18.316666666666666
+SOURCE_LENGTH = 3.5166666666666657
+TARGET_START = 8.5
+ORIGINAL_COUNT = 4
+EDIT_TIMEOUT = 20
+OBSERVATION = re.compile(
+    r"Original Floor preview edits=(?P<edits>\d+) clipCount=(?P<count>\d+)"
+    r"(?: kind=(?P<kind>[234]) source=(?P<source_start>\d+(?:\.\d+)?)/(?P<source_length>\d+(?:\.\d+)?))?"
+    r"(?: result=(?P<start>\d+(?:\.\d+)?)/(?P<length>\d+(?:\.\d+)?))?"
+)
+
+
+def close_enough(value, expected):
+    return value is not None and math.isclose(float(value), expected, abs_tol=0.02)
+
+
+def floor_state(editor):
+    return editor.evaluate(f"""(() => {{
+        const project = window.MVStudio?.getState()?.project;
+        if (!project?.nativeTimeline) return null;
+        const tracks = project.tracks.filter(t => t.label === {json.dumps(FLOOR_LABEL)});
+        if (tracks.length !== 1) return null;
+        const track = tracks[0];
+        return {{id: track.id, events: track.events.map(e => ({{
+            id: e.id, label: e.label, start: e.start, duration: e.duration, source: e.sourceEvent
+        }}))}};
+    }})()""")
+
+
+def clip_selector(track, clip):
+    return f".mv-clip[data-track={json.dumps(track)}][data-event={json.dumps(clip)}]"
+
+
+def set_field(editor, selector, value, event_type="change"):
+    changed = editor.evaluate(f"""(() => {{
+        const node = document.querySelector({json.dumps(selector)});
+        if (!node || node.disabled) return false;
+        node.value = {json.dumps(value)};
+        node.dispatchEvent(new Event({json.dumps(event_type)}, {{bubbles: true}}));
+        return true;
+    }})()""")
+    ensure(changed, f"The real Floor editor control {selector} is unavailable")
+
+
+def observations(device, pid):
+    text = device.run("logcat", "-d", "-b", "main", "--pid=" + str(pid), "-v", "brief", "-s",
+                      "ElichikaNativeMV:I")
+    return [record.groupdict() for record in OBSERVATION.finditer(text)]
+
+
+def check_original(device, pid, label, action: Callable, count, *, kind=0, changed=None):
+    prior = len(observations(device, pid))
+    action()
+
+    def read():
+        after = observations(device, pid)
+        for event in after[prior:]:
+            if int(event["count"]) != count or int(event["kind"] or 0) != kind:
+                continue
+            if kind == 0 and int(event["edits"]) != 0:
+                continue
+            if kind and (int(event["edits"]) != 1 or not close_enough(event["source_start"], SOURCE_START) or
+                         not close_enough(event["source_length"], SOURCE_LENGTH)):
+                continue
+            if changed and (not close_enough(event["start"], changed[0]) or
+                            not close_enough(event["length"], changed[1])):
+                continue
+            return event
+        return None
+
+    return wait_for(f"the original Unity Floor track to {label}", read, EDIT_TIMEOUT)
+
+
+def exercise_live_floor(editor, device, pid):
+    status = editor.original_status()
+    ensure(status["phase"] == "ready" and status["session"], "Original MV is not ready for live edit QA")
+    ensure("previewEdits" in status["actions"] and {2, 3, 4} <= set(status.get("previewEdits") or ()),
+           "The original engine did not expose live Floor retime, clone, and delete")
+    session = status["session"]
+    if status["playing"]:
+        editor.play_control(True)
+        wait_for("original MV to pause before Floor editing", editor.original_status, 15,
+                 lambda result: result["phase"] == "ready" and not result["playing"])
+
+    baseline = floor_state(editor)
+    ensure(baseline and len(baseline["events"]) == ORIGINAL_COUNT, "The stock Floor clip count differs")
+    candidates = [clip for clip in baseline["events"]
+                  if clip["label"] == SOURCE_LABEL and close_enough(clip["start"], SOURCE_START)
+                  and close_enough(clip["duration"], SOURCE_LENGTH)]
+    ensure(len(candidates) == 1, "The stock active Floor clip is ambiguous")
+    source = candidates[0]
+    selector = clip_selector(baseline["id"], source["id"])
+    editor.click("#mv-tab-effects")
+    set_field(editor, "#mv-track-search", FLOOR_LABEL, "input")
+    wait_for("the stock Floor clip in the real lane", lambda: editor.visible(selector), 15)
+    editor.click(selector)
+
+    timing = '#mv-event-fields [data-mv-field="start"]'
+    wait_for("editable Floor start field", lambda: editor.visible(timing), 15)
+    retimed = check_original(device, pid, "retime the original clip",
+                             lambda: set_field(editor, timing, TARGET_START), ORIGINAL_COUNT,
+                             kind=2, changed=(TARGET_START, SOURCE_LENGTH))
+    original_retime = floor_state(editor)
+    ensure(any(clip["id"] == source["id"] and close_enough(clip["start"], TARGET_START)
+               for clip in original_retime["events"]), "The Floor timing field did not change the project")
+    retime_undo = check_original(device, pid, "restore after Undo", lambda: editor.click("#mv-undo"),
+                                 ORIGINAL_COUNT)
+
+    editor.seek(TARGET_START)
+    wait_for("the original playhead at the empty Floor interval", editor.original_status, 15,
+             lambda result: result["session"] == session and not result["playing"] and
+             math.isclose(result["time"], TARGET_START, abs_tol=0.2))
+    clone = check_original(device, pid, "clone the existing bound Floor effect",
+                           lambda: editor.click("#mv-event-header .mv-add-event"), ORIGINAL_COUNT + 1,
+                           kind=3, changed=(TARGET_START, SOURCE_LENGTH))
+    ensure(any(clip.get("source") == source["id"] and close_enough(clip["start"], TARGET_START)
+               for clip in floor_state(editor)["events"]), "The Floor add-event control did not create a clip")
+    clone_undo = check_original(device, pid, "restore after Undo", lambda: editor.click("#mv-undo"),
+                                ORIGINAL_COUNT)
+
+    editor.click(selector)
+    removed = check_original(device, pid, "delete the stock Floor effect",
+                             lambda: editor.click("#mv-delete-clip"), ORIGINAL_COUNT - 1, kind=4)
+    ensure(all(clip["id"] != source["id"] for clip in floor_state(editor)["events"]),
+           "The Floor delete control did not remove the project clip")
+    ensure(editor.original_status()["session"] == session and device.pid() == pid,
+           "Floor edits changed the Unity session or left the Elichika process")
+
+    restored = check_original(device, pid, "restore the original graph on preview close",
+                               lambda: editor.click("#mv-native-toggle"), ORIGINAL_COUNT)
+    wait_for("the original renderer to close after restoring the stock effect",
+             editor.original_status, 15, lambda result: result["phase"] == "closed")
+    ensure(all(clip["id"] != source["id"] for clip in floor_state(editor)["events"]),
+           "Closing the temporary preview unexpectedly erased the project edit")
+    ensure(device.pid() == pid and all(device.original_engine(pid).values()),
+           "Live Floor editing did not retain the observed Elichika Unity session")
+
+    return {"originalFloorClips": ORIGINAL_COUNT,
+            "retimed": int(retimed["count"]),
+            "retimeUndo": int(retime_undo["count"]),
+            "cloned": int(clone["count"]),
+            "cloneUndo": int(clone_undo["count"]),
+            "deleted": int(removed["count"]),
+            "restored": int(restored["count"]),
+            "newStartSeconds": TARGET_START,
+            "sameAppProcess": True,
+            "projectEditRetained": True}

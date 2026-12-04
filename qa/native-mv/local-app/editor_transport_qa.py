@@ -311,6 +311,7 @@ def main():
     parser.add_argument("--serial", "--device", required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--startup-seconds", type=int, default=420)
+    parser.add_argument("--verify-live-floor", action="store_true")
     args = parser.parse_args()
     device = Device(args.adb, args.serial)
     ensure(not device.run("shell", "pm", "path", "com.klab.lovelive.allstars.global", required=False).strip(),
@@ -323,7 +324,11 @@ def main():
     with device.devtools(pid) as port:
         address = wait_for("trusted Android editor WebView or debug socket", lambda: editor_socket(port), 180)
         with connect(address, open_timeout=12, max_size=1024 * 1024) as socket:
-            result = exercise(Editor(socket), device, pid, args.startup_seconds)
+            editor = Editor(socket)
+            result = exercise(editor, device, pid, args.startup_seconds)
+            if args.verify_live_floor:
+                from editor_live_floor_qa import exercise_live_floor
+                result["liveFloor"] = exercise_live_floor(editor, device, pid)
     report = {"schema": "elichika.android-native-editor-transport/1", "region": "gl", "liveId": int(LIVE),
               "assetId": int(ASSET), "pickerStageId": int(STAGE), "checks": result}
     receipt = json.dumps(report, indent=2) + "\n"
