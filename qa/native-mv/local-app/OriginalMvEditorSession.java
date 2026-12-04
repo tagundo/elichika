@@ -3,6 +3,7 @@ package com.tagundo.elichika.mv;
 import android.app.Activity;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
@@ -52,6 +53,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     private final FrameLayout parent;
     private final FrameLayout overlay;
     private final FrameLayout mount;
+    private final View startupCover;
     private final Observer observer;
     private final BooleanSupplier activeEditor;
     private final BooleanSupplier inlineVisible = this::canResumeWithVisiblePreview;
@@ -107,6 +109,11 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
         overlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         mount = new FrameLayout(activity);
         overlay.addView(mount, new FrameLayout.LayoutParams(-1, -1));
+        // Leave the producer SurfaceView visible to Unity and direct PixelCopy.
+        // Only cover its on-screen presentation while the original game starts.
+        startupCover = new View(activity);
+        startupCover.setBackgroundColor(Color.BLACK);
+        overlay.addView(startupCover, new FrameLayout.LayoutParams(-1, -1));
         overlay.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             if (started && !previewVisible) parkOverlay();
             else scheduleMeasuredStartup();
@@ -255,6 +262,9 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
         Log.i(TAG, "MV_EDITOR " + event + " " + detail);
         if (event == UnityMvHost.Event.FIRST_FRAME) {
             ready = true;
+            // An isolated worker uses this surface only for bootstrap. The
+            // editor shows the separate owner surface after its own frame proof.
+            if (!worker) startupCover.setVisibility(View.GONE);
             observer.stateChanged(true, false);
         } else if (event == UnityMvHost.Event.FAILED) {
             ready = false;
