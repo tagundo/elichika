@@ -670,6 +670,9 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
 
     observed = clip_label()
     keyboard_edit = keyboard_received and observed == label
+    keyboard_receipt = evidence_path.with_name(evidence_path.stem + "-keyboard.json")
+    keyboard_receipt.write_text(json.dumps({"trustedInput": keyboard_received, "clipEditCommitted": keyboard_edit},
+                                         indent=2) + "\n", encoding="utf-8")
     if observed != label:
         if observed != source["label"]:
             editor.click("#mv-undo")
