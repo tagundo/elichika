@@ -214,13 +214,23 @@ class Device:
             host_output = self.run("logcat", "-d", "-b", "main", "--pid=" + str(pid), "-v", "brief", "-s",
                                    "ElichikaNativeMV:I")
             first_frame = (f"MV_WORKER ORIGINAL_FIRST_FRAME pid={renderer}" in output and
-                           f"MV_EDITOR VIRTUAL_FIRST_FRAME hostPid={pid} workerPid={renderer}" in host_output)
+                           f"MV_EDITOR WORKER_FIRST_FRAME hostPid={pid} workerPid={renderer}" in host_output)
             scene = f"MV_EDITOR WORKER_CONNECTED hostPid={pid} workerPid={renderer}" in host_output
         return {
             "originalDomain": "original IL2CPP domain and UnityMain thread observed" in output,
             "originalScene": "original MV stage 3 " in output and scene,
             "originalFrame": first_frame,
         }
+
+    def worker_viewport(self, pid):
+        renderer = self.renderer_pid(pid)
+        ensure(renderer is not None and renderer != pid, "The worker has no independent preview surface")
+        output = self.run("logcat", "-d", "-b", "main", "--pid=" + str(renderer), "-v", "brief", "-s",
+                          "ElichikaNativeMV:I")
+        bounds = re.findall(rf"MV_WORKER VIEWPORT pid={renderer} x=(\d+) y=(\d+) width=(\d+) height=(\d+)", output)
+        if bounds:
+            return tuple(map(int, bounds[-1]))
+        return None
 
     def original_mappings(self, pid):
         maps = self.run("shell", "cat", f"/proc/{pid}/maps", required=False)
@@ -353,7 +363,7 @@ class Editor:
                 getComputedStyle(node).visibility === "visible";
         }})()""", read_only=True)
 
-    def click(self, selector, *, touch=False):
+    def click(self, selector, *, touch=False, physical=False):
         centre = self.evaluate(f"""(() => {{
             const node = document.querySelector({json.dumps(selector)});
             if (!node || node.disabled) return null;
@@ -363,6 +373,22 @@ class Editor:
             return width && height && node.contains(document.elementFromPoint(x, y)) ? {{x, y}} : null;
         }})()""")
         ensure(centre, f"The real editor control {selector} is not on screen")
+        if physical:
+            surface = self.evaluate("""new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+                const box = document.querySelector('#mv-scene').getBoundingClientRect();
+                const viewport = visualViewport;
+                const left = Math.max(box.left, viewport.offsetLeft);
+                const top = Math.max(box.top, viewport.offsetTop);
+                resolve({ left, top, width: Math.min(box.right, viewport.offsetLeft + viewport.width) - left,
+                          height: Math.min(box.bottom, viewport.offsetTop + viewport.height) - top });
+            })))""", read_only=True)
+            ensure(surface["width"] > 0 and surface["height"] > 0, "The editor viewport was hidden before a real touch")
+            x, y, width, height = wait_for("the visible Unity worker bounds",
+                                          lambda: self.device.worker_viewport(self.pid), 5)
+            screen_x = x + round((centre["x"] - surface["left"]) * width / surface["width"])
+            screen_y = y + round((centre["y"] - surface["top"]) * height / surface["height"])
+            self.device.run("shell", "input", "tap", str(screen_x), str(screen_y))
+            return
         if touch:
             self.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[centre])
             self.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
@@ -423,7 +449,7 @@ class Editor:
                 probe.trusted = event.isTrusted;
             }, { capture: true, once: true });
         })()""")
-        self.click(button)
+        self.click(button, physical=self.device.isolated_editor)
         accepted = wait_for("the editor playback button to receive the pointer click",
                             lambda: self.evaluate("window.__elichikaQaPlayback", read_only=True), 3,
                             lambda value: value and value["received"])
@@ -508,9 +534,14 @@ def exercise(editor, device, pid, startup_seconds, evidence_path):
     resumed = wait_for("original engine resume at scrubbed time", read, 15,
                        lambda value: value["playing"] and value["time"] > sought["time"] + 0.3)
 
-    focus = device.run("shell", "dumpsys", "activity", "activities")
-    ensure(any(EDITOR in line and ("ResumedActivity" in line or "mResumed" in line) for line in focus.splitlines()),
-           "The original editor Activity did not stay foreground during playback")
+    if device.isolated_editor:
+        focus = device.run("shell", "dumpsys", "window", "windows")
+        ensure(any(EDITOR in line and "mCurrentFocus=" in line for line in focus.splitlines()),
+               "The original editor window lost focus behind its Unity output")
+    else:
+        focus = device.run("shell", "dumpsys", "activity", "activities")
+        ensure(any(EDITOR in line and ("ResumedActivity" in line or "mResumed" in line) for line in focus.splitlines()),
+               "The original editor Activity did not stay foreground during playback")
     ensure(device.pid() == pid, "The original Elichika editor process did not survive playback")
     renderer = device.renderer_pid(pid)
     ensure(renderer is not None, "The original Unity renderer process disappeared")
@@ -576,8 +607,8 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
     device.require_same_apk_uid(pid, worker)
     editor.click("#mv-native-toggle")
     wait_for_web_handoff(editor, device, pid)
-    ensure(device.renderer_pid(pid) == worker and draft_retained(),
-           "The normal isolation close lost the retained worker or the editor draft")
+    ensure(device.renderer_pid(pid) is None and draft_retained(),
+           "The normal isolation close did not retire the worker and preserve the editor draft")
 
     def open_again(previous_session):
         pressed = editor.evaluate("document.querySelector('#mv-native-toggle')?.getAttribute('aria-pressed')",
@@ -597,11 +628,13 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
         return wait_for("the real original renderer to reopen from the same editor", current, startup_seconds, interval=1)
 
     reopened = open_again(before["session"])
-    ensure(device.renderer_pid(pid) == worker and draft_retained(), "The healthy close did not resume the retained Unity worker")
-    device.require_same_apk_uid(pid, worker)
+    restarted = device.renderer_pid(pid)
+    ensure(restarted is not None and restarted != worker and draft_retained(),
+           "The editor did not reopen its original MV in a fresh worker with the same draft")
+    device.require_same_apk_uid(pid, restarted)
     # Deliberately kill only the app-owned Unity worker in this disposable QA
     # device. The editor's existing document and draft must survive that loss.
-    device.run("shell", "run-as", APP, "kill", "-KILL", str(worker))
+    device.run("shell", "run-as", APP, "kill", "-KILL", str(restarted))
 
     def worker_lost():
         device.require_pid(pid)
@@ -612,7 +645,8 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
     ensure(draft_retained(), "Unity worker loss erased the editor's real project edit")
     recovered = open_again(reopened["session"])
     replacement = device.renderer_pid(pid)
-    ensure(replacement is not None and replacement != worker, "Reopening did not start a fresh private Unity worker")
+    ensure(replacement is not None and replacement not in {worker, restarted},
+           "Reopening did not start a fresh private Unity worker")
     device.require_same_apk_uid(pid, replacement)
     if not recovered["playing"]:
         editor.play_control(False)
@@ -622,7 +656,7 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
     ensure(draft_retained(), "Replacing Unity lost the same editor's project edit")
     device.capture_preview(evidence_path.with_name(evidence_path.stem + "-worker-recovered.png"), pid)
     return {"normalClose": True, "sameEditorDocument": True, "draftRetained": True,
-            "stoppedWorkerPid": worker, "replacementWorkerPid": replacement}
+            "retiredWorkerPid": worker, "stoppedWorkerPid": restarted, "replacementWorkerPid": replacement}
 
 
 def main():
@@ -671,6 +705,9 @@ def main():
                 elif args.verify_stock_close:
                     result["stockClose"] = exercise_stock_close(editor, device, pid, args.report, capture_trace)
                 elif args.verify_isolated_editor:
+                    playback = args.report.with_name(args.report.stem + "-isolated-playback.json")
+                    playback.parent.mkdir(parents=True, exist_ok=True)
+                    playback.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
                     result["isolatedRenderer"] = exercise_isolated_editor(editor, device, pid, args.report, args.startup_seconds)
                 result["devtoolsReconnects"] = editor.reconnections
             except (RuntimeError, ConnectionClosed, InvalidHandshake, OSError, subprocess.TimeoutExpired):
