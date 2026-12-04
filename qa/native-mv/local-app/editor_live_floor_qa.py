@@ -13,6 +13,7 @@ SOURCE_LABEL = "fx_flo_so2035_01"
 SOURCE_START = 18.316666666666666
 SOURCE_LENGTH = 3.5166666666666657
 TARGET_START = 8.5
+FLOOR_FRAME_TIME = 18.957
 ORIGINAL_COUNT = 4
 EDIT_TIMEOUT = 20
 OBSERVATION = re.compile(
@@ -135,7 +136,16 @@ def exercise_running_floor_retime(editor, device, pid):
             "newStartSeconds": float(edited["start"]), "timeBefore": status["time"], "timeAfter": after["time"]}
 
 
-def exercise_live_floor(editor, device, pid):
+def capture_floor_frame(editor, device, pid, session, evidence_path, phase):
+    editor.seek(FLOOR_FRAME_TIME)
+    frame = wait_for(f"the original MV at {FLOOR_FRAME_TIME}s for the {phase} Floor frame", editor.original_status, 15,
+                     lambda result: result["session"] == session and not result["playing"] and
+                     math.isclose(result["time"], FLOOR_FRAME_TIME, abs_tol=0.02))
+    device.capture_preview(evidence_path.with_name(evidence_path.stem + f"-floor-{phase}.png"), pid)
+    return frame["time"]
+
+
+def exercise_live_floor(editor, device, pid, evidence_path):
     status = editor.original_status()
     ensure(status["phase"] == "ready" and status["session"], "Original MV is not ready for live edit QA")
     ensure("previewEdits" in status["actions"] and {2, 3, 4} <= set(status.get("previewEdits") or ()),
@@ -147,14 +157,17 @@ def exercise_live_floor(editor, device, pid):
                  lambda result: result["phase"] == "ready" and not result["playing"])
 
     baseline, source, timing = select_stock_floor(editor)
+    stock_frame = capture_floor_frame(editor, device, pid, session, evidence_path, "stock")
     retimed = check_original(device, pid, "retime the original clip",
                              lambda: set_field(editor, timing, TARGET_START), ORIGINAL_COUNT,
                              kind=2, changed=(TARGET_START, SOURCE_LENGTH))
     original_retime = floor_state(editor)
     ensure(any(clip["id"] == source["id"] and close_enough(clip["start"], TARGET_START)
                for clip in original_retime["events"]), "The Floor timing field did not change the project")
+    retimed_frame = capture_floor_frame(editor, device, pid, session, evidence_path, "retimed")
     retime_undo = check_original(device, pid, "restore after Undo", lambda: editor.click("#mv-undo"),
                                  ORIGINAL_COUNT)
+    restored_frame = capture_floor_frame(editor, device, pid, session, evidence_path, "restored")
 
     editor.seek(TARGET_START)
     wait_for("the original playhead at the empty Floor interval", editor.original_status, 15,
@@ -193,5 +206,6 @@ def exercise_live_floor(editor, device, pid):
             "deleted": int(removed["count"]),
             "restored": int(restored["count"]),
             "newStartSeconds": TARGET_START,
+            "frameTimes": {"stock": stock_frame, "retimed": retimed_frame, "restored": restored_frame},
             "sameAppProcess": True,
             "projectEditRetained": True}

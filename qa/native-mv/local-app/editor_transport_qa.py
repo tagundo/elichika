@@ -509,7 +509,7 @@ def main():
                 transport_passed = True
                 if args.verify_live_floor:
                     from editor_live_floor_qa import exercise_live_floor
-                    result["liveFloor"] = exercise_live_floor(editor, device, pid)
+                    result["liveFloor"] = exercise_live_floor(editor, device, pid, args.report)
                 result["devtoolsReconnects"] = editor.reconnections
             except (RuntimeError, ConnectionClosed, InvalidHandshake, OSError, subprocess.TimeoutExpired):
                 try:
