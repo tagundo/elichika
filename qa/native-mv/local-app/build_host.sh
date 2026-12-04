@@ -27,6 +27,10 @@ if [[ ${MV_LIVE_CAMERA_FOV:-false} == true ]]; then
     camera_preview=(-DELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV)
 fi
 floor_proof=()
+comparison_proof=()
+if [[ ${MV_BEFORE_MOD_PROOF:-false} == true ]]; then
+    comparison_proof=(-DELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF)
+fi
 private_profile=()
 if [[ ${MV_PRIVATE_PROFILE:-false} == true ]]; then
     private_profile=(-DELICHIKA_NATIVE_MV_PRIVATE_PROFILE)
@@ -86,7 +90,7 @@ target_libs="$MV_NDK_SYSROOT/usr/lib/aarch64-linux-android"
 libraries="$target_libs/29"
 link_extra=()
 if [[ ${#adapter[@]} == 1 ]]; then
-    "${clang[@]}" "${observer[@]}" "${camera_proof[@]}" "${floor_proof[@]}" "${private_profile[@]}" "${preview_quality[@]}" "${camera_preview[@]}" -c "${adapter[0]}" -o "$work/adapter.o"
+    "${clang[@]}" "${observer[@]}" "${camera_proof[@]}" "${floor_proof[@]}" "${private_profile[@]}" "${preview_quality[@]}" "${camera_preview[@]}" "${comparison_proof[@]}" -c "${adapter[0]}" -o "$work/adapter.o"
     unwind=${MV_NDK_LIBUNWIND:-$MV_NDK_SYSROOT/../lib/clang/18/lib/linux/aarch64/libunwind.a}
     link_extra=("$work/adapter.o" "$target_libs/libc++_shared.so" "$unwind")
     cp "$target_libs/libc++_shared.so" "$dest/"

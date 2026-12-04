@@ -652,6 +652,44 @@ struct Game {
         }
     }
 
+#ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
+    std::string loadedComparisonIdentity(Ref director, int32_t asset) {
+        const Class boolean = klass("System", "Boolean"), string = klass("System", "String");
+        const Class loaderClass = klass("LLAS.Scene.Live", "LiveAssetLoader");
+        const Class timelineClass = klass("LLAS.Scene.Live", "LiveTimelineAssetLoader");
+        const Class pathClass = klass("LLAS.DM.ValueObject", "LiveTimelinePathVO");
+        Ref loader = nullptr;
+        api.field_get_value(director, field(liveDirector, "assetLoader", loaderClass), &loader);
+        if (!loader || !value<uint8_t>(method(loaderClass, "get_Done", false, boolean), loader)) {
+            throw std::runtime_error("Original MV asset loader was not ready for comparison proof");
+        }
+        const Ref timeline = call(method(loaderClass, "get_Timeline", false, timelineClass), loader);
+        if (!timeline) throw std::runtime_error("Original MV timeline loader was unavailable for comparison proof");
+        Ref path = nullptr;
+        api.field_get_value(timeline, field(timelineClass, "timeline", pathClass), &path);
+        const auto key = path ? text(call(method(pathClass, "get_Pavement", false, string), path)) : std::u16string_view{};
+        if (key.empty()) throw std::runtime_error("Original MV timeline path was empty during comparison proof");
+        constexpr char digits[] = "0123456789abcdef";
+        std::string keyHex;
+        for (const char16_t c : key) {
+            if (c < 0x21 || c > 0x7e) throw std::runtime_error("Unexpected original MV timeline path encoding");
+            keyHex += digits[c >> 4];
+            keyHex += digits[c & 15];
+        }
+        const Ref name = call(method(loaderClass, "get_StageSceneName", false, string), loader);
+        const Class engineManager = klass("UnityEngine.SceneManagement", "SceneManager");
+        const Class engineScene = klass("UnityEngine.SceneManagement", "Scene");
+        void *args[] = {name};
+        const Ref boxed = call(method(engineManager, "GetSceneByName", true, engineScene, {string}), nullptr, args);
+        const Ref scene = boxed ? api.object_unbox(boxed) : nullptr;
+        if (!scene || !value<uint8_t>(method(engineScene, "get_isLoaded", false, boolean), scene)) {
+            throw std::runtime_error("Original MV stage scene was not loaded during comparison proof");
+        }
+        return "Original MV loaded content asset=" + std::to_string(asset) + " timelineKeyHex=" + keyHex +
+            " stageScene=" + shortSceneName(name);
+    }
+#endif
+
     void appendTransitionWorker(std::string &description, Ref manager) {
         const Class controllerClass = klass("LLAS", "SceneGroupController");
         const Class workerClass = klass("LLAS", "SceneTransitionWorker");
@@ -2135,6 +2173,14 @@ struct MvBootstrap {
             }
 #endif
             if (editorTransport) {
+#ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
+                try {
+                    detail += ". " + game->loadedComparisonIdentity(director, request.asset);
+                } catch (const std::exception &failure) {
+                    detail += ". Original MV loaded content unavailable: ";
+                    detail += failure.what();
+                }
+#endif
                 try {
                     detail += game->loadedCostumes(director, identity.deck);
                 } catch (const std::exception &) {
