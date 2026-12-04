@@ -30,6 +30,15 @@ SEEK_TIME = 24.0
 TRUSTED_QUERIES = {f"embedded=1&lang={lang}" for lang in ("en", "ko", "ja")}
 GUIDE_TITLES = {"Getting started", "시작하기", "はじめに"}
 GUIDE_CLOSE = {"Close", "닫기", "閉じる"}
+NATIVE_COMMAND_ERRORS = {
+    "The original MV is still starting.",
+    "An original MV command is already pending.",
+    "The original MV command timed out.",
+    "The original MV rejected this command.",
+    "The original MV engine did not respond.",
+    "The original MV runtime could not complete the request.",
+    "Invalid original MV request.",
+}
 READ_TRANSPORT_ERRORS = (ConnectionClosed, OSError)
 REBIND_ERRORS = (*READ_TRANSPORT_ERRORS, InvalidHandshake)
 
@@ -351,7 +360,22 @@ class Editor:
     def play_control(self, playing):
         button = f"#mv-play[aria-pressed={json.dumps(str(playing).lower())}]"
         wait_for("playback button to reflect the original engine state", lambda: self.visible(button), 15)
+        self.evaluate("""(() => {
+            const probe = window.__elichikaQaPlayback = { received: false, trusted: false };
+            document.querySelector('#mv-play').addEventListener('click', (event) => {
+                probe.received = true;
+                probe.trusted = event.isTrusted;
+            }, { capture: true, once: true });
+        })()""")
         self.click(button)
+        accepted = wait_for("the editor playback button to receive the pointer click",
+                            lambda: self.evaluate("window.__elichikaQaPlayback", read_only=True), 3,
+                            lambda value: value and value["received"])
+        ensure(accepted["trusted"], "The editor playback button received a synthetic DOM click")
+
+    def playback_notice(self):
+        notice = self.evaluate("document.querySelector('#mv-native-status')?.textContent", read_only=True)
+        return notice if notice in NATIVE_COMMAND_ERRORS else None
 
     def seek(self, seconds):
         self.evaluate(f"""(() => {{
@@ -403,6 +427,8 @@ def exercise(editor, device, pid, startup_seconds):
         status = editor.original_status()
         ensure(status.get("phase") == "ready" and status.get("session") == ready["session"],
                "The original MV session changed while controlling its timeline")
+        notice = editor.playback_notice()
+        ensure(not notice, f"The original MV editor reported: {notice}")
         return status
 
     if not ready.get("playing"):
@@ -453,6 +479,7 @@ def main():
     x, y = wait_for("native 3D MV tab", device.tab_position, 90)
     device.run("shell", "input", "tap", str(x), str(y))
     editor = None
+    editor_diagnostics = None
     try:
         with device.devtools(pid) as port:
             address = wait_for("trusted Android editor WebView or debug socket", lambda: editor_socket(port), 180)
@@ -463,12 +490,29 @@ def main():
                     from editor_live_floor_qa import exercise_live_floor
                     result["liveFloor"] = exercise_live_floor(editor, device, pid)
                 result["devtoolsReconnects"] = editor.reconnections
+            except (RuntimeError, ConnectionClosed, InvalidHandshake, OSError, subprocess.TimeoutExpired):
+                try:
+                    if device.pid() == pid:
+                        editor_diagnostics = editor.evaluate("""(() => {
+                            const play = document.querySelector('#mv-play');
+                            const surface = document.querySelector('#mv-scene');
+                            return { playbackClick: window.__elichikaQaPlayback ?? null,
+                                     playbackPressed: play?.getAttribute('aria-pressed'),
+                                     playbackDisabled: play?.disabled,
+                                     viewportVisible: !!surface?.getClientRects().length,
+                                     documentVisible: document.visibilityState === 'visible' };
+                        })()""", read_only=True)
+                except (RuntimeError, ConnectionClosed, InvalidHandshake, OSError, subprocess.TimeoutExpired):
+                    pass  # Preserve the original failure if WebView diagnostics also fail.
+                raise
             finally:
                 editor.close()
     except (RuntimeError, ConnectionClosed, InvalidHandshake, OSError, subprocess.TimeoutExpired) as failure:
         evidence = device.diagnostics(pid)
         evidence["failureType"] = type(failure).__name__
         evidence["devtoolsReconnects"] = editor.reconnections if editor is not None else 0
+        if editor_diagnostics is not None:
+            evidence["editor"] = editor_diagnostics
         diagnostic = args.report.with_name(args.report.stem + "-failure.json")
         diagnostic.parent.mkdir(parents=True, exist_ok=True)
         receipt = json.dumps(evidence, indent=2) + "\n"
