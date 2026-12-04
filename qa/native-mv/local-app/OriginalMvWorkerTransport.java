@@ -41,6 +41,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport {
     private IBinder.DeathRecipient workerDeath;
     private String token;
     private int[] target;
+    private int qualityMode;
     private int workerPid, frameWidth, frameHeight;
     private boolean resumed, closed, failed, presented, playerResumed;
     private Rect sentViewport;
@@ -66,8 +67,9 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport {
         this.unexpectedExit = unexpectedExit;
     }
 
-    @Override public void prepare(int live, int difficulty, int stage, int asset, boolean resumed) {
+    @Override public void prepare(int live, int difficulty, int stage, int asset, int qualityMode, boolean resumed) {
         target = new int[]{live, difficulty, stage, asset};
+        this.qualityMode = qualityMode;
         this.resumed = resumed;
     }
 
@@ -102,6 +104,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport {
         inputs.putInt(DISPLAY, activity.getWindowManager().getDefaultDisplay().getDisplayId());
         inputs.putInt(TASK, activity.getTaskId());
         inputs.putIntArray(TARGET, target);
+        if (qualityMode != 0) inputs.putInt(QUALITY_MODE, qualityMode);
         final Intent intent = new Intent(activity, OriginalMvWorkerActivity.class).putExtras(inputs)
                 .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
         try {
@@ -175,6 +178,8 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport {
     }
 
     @Override public boolean ready() { return presented && snapshot != null && snapshot.ready(); }
+
+    boolean retired() { return token == null; }
 
     @Override public OriginalMvEditorSession.Snapshot snapshot() { return ready() ? snapshot : null; }
 

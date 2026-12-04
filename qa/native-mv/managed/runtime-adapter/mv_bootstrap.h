@@ -59,6 +59,8 @@ typedef struct MvPlaybackSnapshot {
     int32_t playing;
     int32_t commandResult;
     uint32_t editCapabilities;
+    int32_t qualityMode;
+    int32_t stageControl;
 } MvPlaybackSnapshot;
 
 MvBootstrap *mv_bootstrap_create(MvBootstrapRequest request);

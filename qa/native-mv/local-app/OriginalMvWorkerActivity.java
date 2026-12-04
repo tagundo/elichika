@@ -49,10 +49,12 @@ public final class OriginalMvWorkerActivity extends Activity {
         displayId = inputs.getInt(DISPLAY, Display.INVALID_DISPLAY);
         taskId = inputs.getInt(TASK, -1);
         final int[] target = inputs.getIntArray(TARGET);
+        final int qualityMode = inputs.getInt(QUALITY_MODE);
         final IBinder endpoint = inputs.getBinder(OWNER);
         if (!ownsWindow() || token == null || token.length() != 36 || endpoint == null ||
                 target == null || target.length != 4 || target[0] <= 0 ||
-                target[1] <= 0 || target[2] <= 0 || target[3] <= 0) {
+                target[1] <= 0 || target[2] <= 0 || target[3] <= 0 ||
+                (qualityMode != 0 && !validQualityMode(qualityMode))) {
             finish();
             return;
         }
@@ -71,7 +73,7 @@ public final class OriginalMvWorkerActivity extends Activity {
         frame.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> place());
         setContentView(frame);
         engine = new OriginalMvEditorSession(this, frame, this::visible, this::engineStateChanged);
-        engine.prepare(target[0], target[1], target[2], target[3], false);
+        engine.prepare(target[0], target[1], target[2], target[3], qualityMode, false);
         final Bundle connected = new Bundle();
         connected.putInt("pid", Process.myPid());
         if (!send(owner, token, CONNECTED, connected, incoming)) { finish(); return; }

@@ -29,7 +29,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     private static final int FRAME_HEIGHT = 27;
 
     record Snapshot(double time, double duration, long completed, boolean ready, boolean playing, int result,
-                    int editCapabilities) {}
+                    int editCapabilities, int qualityMode, int stageControl) {}
 
     record TimelineEdit(int kind, int track, double sourceStart, double sourceDuration,
                         double start, double duration, double value) {}
@@ -37,6 +37,8 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     interface Observer { void stateChanged(boolean ready, boolean failed); }
 
     private static native boolean selectOriginalTarget(int live, int difficulty, int stage, int asset);
+    private static native boolean nativePreviewQualityAvailable();
+    private static native boolean configureOriginalQuality(int qualityMode);
     private static native boolean sendOriginalCommand(int action, long id, double seconds);
     private static native boolean sendOriginalEdits(long id, int[] kindsAndTracks, double[] values);
     private static native Snapshot readOriginalSnapshot();
@@ -55,7 +57,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     private UnityMvHost host;
     private UnityMvHost.Selection selection;
     private volatile UnityMvHost.SceneSignals signals;
-    private int difficulty, stage, asset;
+    private int difficulty, stage, asset, qualityMode;
     private boolean resumed;
     private boolean previewVisible;
     private boolean started;
@@ -90,11 +92,21 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
         });
     }
 
-    @Override public void prepare(int live, int difficulty, int stage, int asset, boolean resumed) {
+    static boolean supportsPreviewQuality() {
+        try {
+            System.loadLibrary("elichika_mv_host");
+            return nativePreviewQualityAvailable();
+        } catch (LinkageError unavailable) {
+            return false;
+        }
+    }
+
+    @Override public void prepare(int live, int difficulty, int stage, int asset, int qualityMode, boolean resumed) {
         selection = new UnityMvHost.Selection(UnityMvHost.Region.GL, live);
         this.difficulty = difficulty;
         this.stage = stage;
         this.asset = asset;
+        this.qualityMode = qualityMode;
         this.resumed = resumed;
     }
 
@@ -117,6 +129,9 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
             System.loadLibrary("elichika_mv_host");
             if (!selectOriginalTarget(selection.liveId(), difficulty, stage, asset)) {
                 throw new IOException("The original MV target is unavailable");
+            }
+            if (qualityMode != 0 && !configureOriginalQuality(qualityMode)) {
+                throw new IOException("The original MV preview quality is unavailable");
             }
             NativeMvActivity.loadPrivateFixtureAccount(activity);
             NativeMvActivity.loadPrivateStockCache(activity);

@@ -1078,6 +1078,7 @@ struct MvBootstrap {
     std::unique_ptr<Game> game;
     std::unique_ptr<Game::FloorPreview> floorPreview;
     bool checkedFloorPreview = false;
+    int32_t loadedQualityMode = 0, loadedStageControl = -1;
 #ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
     int32_t requestedQuality = 0;
     std::optional<Game::PreviewQuality> previewQuality;
@@ -1137,11 +1138,15 @@ struct MvBootstrap {
             playbackSnapshot.durationSeconds = reading->duration;
             playbackSnapshot.ready = reading->musicPlaying;
             playbackSnapshot.playing = reading->timelinePlaying && reading->musicPlaying && !reading->musicPaused;
-            playbackSnapshot.editCapabilities = floorPreview ? floorEditCapabilities : 0;
+            playbackSnapshot.editCapabilities = floorPreview && loadedStageControl != 0 ? floorEditCapabilities : 0;
+            playbackSnapshot.qualityMode = loadedQualityMode;
+            playbackSnapshot.stageControl = loadedStageControl;
         } else {
             playbackSnapshot.ready = 0;
             playbackSnapshot.playing = 0;
             playbackSnapshot.editCapabilities = 0;
+            playbackSnapshot.qualityMode = 0;
+            playbackSnapshot.stageControl = -1;
         }
         // A request stays pending while UnityMain applies it. If the native
         // scene disappeared just before publication, reject any late request.
@@ -1495,6 +1500,21 @@ struct MvBootstrap {
                              game->value<double>(game->getTime, playable),
                              game->value<uint8_t>(game->isMusicPlaying, music),
                              game->value<int32_t>(game->getMusicTime, music))) {
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+            try {
+                const Class quality = game->klass("LLAS.DM.ValueObject", "LiveQualitySettingVO");
+                const Ref selected = game->loadedMvQuality(director, quality);
+                if (selected && game->api.object_get_class(selected) == quality) {
+                    loadedQualityMode = game->value<int32_t>(game->method(quality, "get_Quality", false,
+                        game->klass("LLAS.DM.Dbapi", "LiveQualityMode")), selected);
+                    loadedStageControl = game->value<uint8_t>(game->method(quality, "get_StageControl", false,
+                        game->klass("System", "Boolean")), selected);
+                }
+            } catch (const std::exception &) {
+                loadedQualityMode = 0;
+                loadedStageControl = -1;
+            }
+#endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
             advance(MV_BOOTSTRAP_TIMELINE_ADVANCED,
                     "Original PlayableDirector and LiveMusicMachine advanced while playing (High Quality, prior preference restored)");

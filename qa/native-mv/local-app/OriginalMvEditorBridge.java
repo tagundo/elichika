@@ -45,8 +45,10 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Activity activity;
     private final WebView web;
+    private final boolean previewQualityAvailable;
     private OriginalMvEditorTransport engine;
     private Target target;
+    private int qualityMode;
     private Viewport viewport;
     private String phase = "idle";
     private long nextGeneration;
@@ -72,6 +74,8 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private OriginalMvEditorBridge(Activity activity, WebView web) {
         this.activity = activity;
         this.web = web;
+        previewQualityAvailable = OriginalMvWorkerTransport.isConfigured(activity) &&
+                OriginalMvEditorSession.supportsPreviewQuality();
     }
 
     public static void attach(WebView view) {
@@ -128,7 +132,11 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
             switch ((String) command) {
                 case "status" -> success(reply, id, status());
                 case "open" -> {
-                    open(readTarget(request.getJSONObject("target")));
+                    final int mode = request.has("qualityMode") ? (int) integer(request, "qualityMode", 10, 40) : 0;
+                    if (mode != 0 && (!previewQualityAvailable || !OriginalMvWorkerMessages.validQualityMode(mode))) {
+                        throw new JSONException("Unsupported original MV preview quality");
+                    }
+                    open(readTarget(request.getJSONObject("target")), mode);
                     success(reply, id, status());
                 }
                 case "close" -> {
@@ -222,10 +230,10 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
                 "closed".equals(phase)) throw new JSONException("Stale original MV session");
     }
 
-    private void open(Target requested) throws IOException {
+    private void open(Target requested, int mode) throws IOException {
         if (closing != null) throw new IOException("The original preview is still closing");
         if (engine != null) {
-            if (!requested.equals(target) || "error".equals(phase)) {
+            if (!requested.equals(target) || (mode != 0 && mode != qualityMode) || "error".equals(phase)) {
                 throw new IOException("The loaded runtime cannot replace this session yet");
             }
             if ("closed".equals(phase)) {
@@ -250,10 +258,11 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
                 : new OriginalMvEditorSession(activity, parent, () ->
                         closing == null && ownsDocument() && (resumeKnown ? resumed : focusedAtOpen), observer);
         target = requested;
+        qualityMode = mode;
         generation = Long.toString(++nextGeneration);
         phase = "opening";
         engine = opened;
-        opened.prepare(requested.live(), requested.difficulty(), requested.stage(), requested.asset(),
+        opened.prepare(requested.live(), requested.difficulty(), requested.stage(), requested.asset(), mode,
                 !resumeKnown || resumed);
         layout();
     }
@@ -279,6 +288,11 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
                 .put("platform", "android").put("region", "gl")
                 .put("session", generation == null ? JSONObject.NULL : generation).put("playing", ready && snapshot.playing())
                 .put("time", ready ? snapshot.time() : 0).put("duration", ready ? snapshot.duration() : 0);
+        if (previewQualityAvailable && engine == null) status.put("qualityModes", new JSONArray().put(10).put(20).put(30).put(40));
+        if (ready && OriginalMvWorkerMessages.validQualityMode(snapshot.qualityMode())) {
+            status.put("qualityMode", snapshot.qualityMode());
+            if (snapshot.stageControl() >= 0) status.put("stageControl", snapshot.stageControl() != 0);
+        }
         if ("error".equals(phase)) status.put("error", "The original game could not start this MV.");
         return status;
     }
@@ -465,13 +479,24 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         generation = null;
         viewport = null;
         if (result <= 0) phase = "error";
-        else if (!"error".equals(phase)) phase = "closed";
+        else if (!"error".equals(phase)) {
+            phase = "closed";
+            discardRetiredWorker();
+        }
         // The editor resumes its WebGL preview after receiving this reply.
         if (finished.reply() != null && ownsDocument()) {
             Log.i(TAG, "MV_EDITOR CLOSE_REPLY_BEGIN");
             finishReply(finished.reply(), finished.id(), result);
             Log.i(TAG, "MV_EDITOR CLOSE_REPLY_SENT");
         }
+    }
+
+    private void discardRetiredWorker() {
+        if (!(engine instanceof OriginalMvWorkerTransport worker) || !worker.retired()) return;
+        worker.close();
+        engine = null;
+        target = null;
+        qualityMode = 0;
     }
 
     private void workerExited() {
@@ -484,6 +509,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         generation = null;
         phase = "closed";
         viewport = null;
+        discardRetiredWorker();
         layout();
     }
 
