@@ -15,6 +15,7 @@ internal object NativeMvPackPreparation {
         liveId: Int,
         assetId: Int,
         stageId: Int,
+        deckType: Int,
         cacheDirectory: String,
         cancelled: BooleanSupplier,
     ): Int {
@@ -23,7 +24,7 @@ internal object NativeMvPackPreparation {
             EmbeddedPython.instance(context).getModule("elichika_launch")
                 .callAttr(
                     "prepare_native_mv_packs", context.filesDir.canonicalPath, liveId, assetId,
-                    stageId, cacheDirectory, cancelled,
+                    stageId, deckType, cacheDirectory, cancelled,
                 ).toInt()
         } catch (_: Exception) {
             throw IOException(PREPARATION_ERROR)

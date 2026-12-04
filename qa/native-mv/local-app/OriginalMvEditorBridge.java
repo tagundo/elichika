@@ -69,7 +69,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private final Runnable pollCommand = this::poll;
     private final Runnable retryClose = this::closeWhenIdle;
 
-    private record Target(int live, int difficulty, int stage, int asset) {}
+    private record Target(int live, int difficulty, int stage, int asset, int deckType) {}
     private record Viewport(double x, double y, double width, double height,
                             double viewportWidth, double viewportHeight, boolean visible) {}
     private record Pending(long command, long expires, IntConsumer completed) {}
@@ -214,7 +214,8 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         return new Target((int) integer(target, "liveId", 1, Integer.MAX_VALUE),
                 (int) integer(target, "nativeDifficultyId", 1, Integer.MAX_VALUE),
                 (int) integer(target, "pickerStageId", 0, Integer.MAX_VALUE),
-                (int) integer(target, "assetId", 1, Integer.MAX_VALUE));
+                (int) integer(target, "assetId", 1, Integer.MAX_VALUE),
+                target.has("deckType") ? (int) integer(target, "deckType", 1, 2) : OriginalMvWorkerMessages.CUSTOM_DECK);
     }
 
     private static Viewport readViewport(JSONObject rect) throws JSONException {
@@ -300,7 +301,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         generation = Long.toString(++nextGeneration);
         phase = "opening";
         engine = opened;
-        opened.prepare(requested.live(), requested.difficulty(), requested.stage(), requested.asset(), mode,
+        opened.prepare(requested.live(), requested.difficulty(), requested.stage(), requested.asset(), requested.deckType(), mode,
                 !resumeKnown || resumed);
         layout();
     }

@@ -956,6 +956,34 @@ struct Game {
         call(play, nullptr, args);
     }
 
+    std::string loadedCostumes(Ref director, int32_t deck) {
+        const Class assetClass = klass("LLAS.DM.ValueObject", "Live3DAssetVO");
+        const Class memberClass = klass("LLAS.DM.ValueObject", "LiveMember3DAssetVO");
+        const Class modelClass = klass("LLAS.DM.ValueObject", "MemberModelPathVO");
+        Ref asset = nullptr;
+        api.field_get_value(director, field(liveDirector, "asset", assetClass), &asset);
+        const Ref members = asset ? call(method(assetClass, "get_Members", false, memberClass, {}, true), asset) : nullptr;
+        const auto count = members ? api.array_length(members) : 0;
+        if (!count || count > 12) throw std::runtime_error("Original loaded MV cast is unavailable");
+        const auto memberId = method(memberClass, "get_MemberMasterId", false, klass("System", "Int32"));
+        const auto model = method(memberClass, "get_ModelAsset", false, modelClass);
+        const auto nullable = api.class_from_type(api.method_get_return_type(named_method(memberClass, "get_SuitId", 0)));
+        uint32_t alignment = 0;
+        if (!nullable || std::strcmp(api.class_get_name(nullable), "Nullable`1") ||
+            api.class_value_size(nullable, &alignment) != sizeof(NullableDeck)) {
+            throw std::runtime_error("Original loaded MV suit layout differs");
+        }
+        const auto suit = field(memberClass, "<SuitId>k__BackingField", nullable);
+        std::string result = ". Original MV costumes deck=" + std::to_string(deck) + " members=";
+        for (int32_t index = 0; index < static_cast<int32_t>(count); ++index) {
+            const Ref member = arrayItem(members, index);
+            if (!member || !call(model, member)) throw std::runtime_error("Original loaded MV member model is unavailable");
+            if (index) result += ",";
+            result += std::to_string(value<int32_t>(memberId, member)) + ":" + std::to_string(getDeck(member, suit));
+        }
+        return result;
+    }
+
     void openScene(Ref manager, Class dataClass, Method constructor, Method sceneAccessor, int32_t expected) {
         const Ref data = api.object_new(dataClass);
         if (!data) throw std::runtime_error("Original scene transition data allocation failed");
@@ -2106,6 +2134,13 @@ struct MvBootstrap {
                 detail += ". Original preview quality " + std::to_string(requestedQuality) + " read bindings restored";
             }
 #endif
+            if (editorTransport) {
+                try {
+                    detail += game->loadedCostumes(director, identity.deck);
+                } catch (const std::exception &) {
+                    detail += ". Original loaded MV costume readback unavailable";
+                }
+            }
         }
     }
 };

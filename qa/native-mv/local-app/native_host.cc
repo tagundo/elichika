@@ -268,15 +268,17 @@ Java_com_tagundo_elichika_mv_NativeMvActivity_verifyExceptionRecovery(JNIEnv *, 
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_tagundo_elichika_mv_OriginalMvEditorSession_selectOriginalTarget(JNIEnv *, jclass, jint live,
-                                                                         jint difficulty, jint stage, jint asset) {
+                                                                         jint difficulty, jint stage, jint asset,
+                                                                         jint deckType) {
 #if defined(ELICHIKA_MV_LINK_ADAPTER)
-    MvBootstrap *const instance = setAdapter({live, difficulty, stage, 2, asset}, false);
+    MvBootstrap *const instance = setAdapter({live, difficulty, stage, deckType, asset}, false);
     return mv_bootstrap_set_editor_transport(instance) ? JNI_TRUE : JNI_FALSE;
 #else
     (void) live;
     (void) difficulty;
     (void) stage;
     (void) asset;
+    (void) deckType;
     return JNI_FALSE;
 #endif
 }

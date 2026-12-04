@@ -42,7 +42,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
 
     interface Observer { void stateChanged(boolean ready, boolean failed); }
 
-    private static native boolean selectOriginalTarget(int live, int difficulty, int stage, int asset);
+    private static native boolean selectOriginalTarget(int live, int difficulty, int stage, int asset, int deckType);
     private static native boolean nativePreviewQualityAvailable();
     private static native boolean configureOriginalQuality(int qualityMode);
     private static native boolean sendOriginalCommand(int action, long id, double seconds);
@@ -71,7 +71,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     private Surface externalOutput;
     private UnityMvHost.Selection selection;
     private volatile UnityMvHost.SceneSignals signals;
-    private int difficulty, stage, asset, qualityMode;
+    private int difficulty, stage, asset, deckType, qualityMode;
     private boolean resumed;
     private boolean previewVisible;
     private boolean started;
@@ -136,11 +136,13 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
         }
     }
 
-    @Override public void prepare(int live, int difficulty, int stage, int asset, int qualityMode, boolean resumed) {
+    @Override public void prepare(int live, int difficulty, int stage, int asset, int deckType, int qualityMode,
+                                  boolean resumed) {
         selection = new UnityMvHost.Selection(UnityMvHost.Region.GL, live);
         this.difficulty = difficulty;
         this.stage = stage;
         this.asset = asset;
+        this.deckType = deckType;
         this.qualityMode = qualityMode;
         this.resumed = resumed;
         if (ownsPreviewServer) {
@@ -179,7 +181,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
         Log.i(TAG, "MV_EDITOR VIEWPORT_READY " + width + "x" + height);
         try {
             System.loadLibrary("elichika_mv_host");
-            if (!selectOriginalTarget(selection.liveId(), difficulty, stage, asset)) {
+            if (!selectOriginalTarget(selection.liveId(), difficulty, stage, asset, deckType)) {
                 throw new IOException("The original MV target is unavailable");
             }
             if (qualityMode != 0 && !configureOriginalQuality(qualityMode)) {

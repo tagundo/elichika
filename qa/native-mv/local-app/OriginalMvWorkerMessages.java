@@ -23,6 +23,10 @@ final class OriginalMvWorkerMessages {
 
     private OriginalMvWorkerMessages() {}
 
+    static final int ORIGINAL_DECK = 1, CUSTOM_DECK = 2;
+
+    static boolean validDeckType(int type) { return type == ORIGINAL_DECK || type == CUSTOM_DECK; }
+
     static boolean validQualityMode(int mode) { return mode == 10 || mode == 20 || mode == 30 || mode == 40; }
 
     static boolean isOwner(Message message, String token) {

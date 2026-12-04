@@ -96,8 +96,9 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         output.getHolder().addCallback(this);
     }
 
-    @Override public void prepare(int live, int difficulty, int stage, int asset, int qualityMode, boolean resumed) {
-        target = new int[]{live, difficulty, stage, asset};
+    @Override public void prepare(int live, int difficulty, int stage, int asset, int deckType, int qualityMode,
+                                  boolean resumed) {
+        target = new int[]{live, difficulty, stage, asset, deckType};
         this.qualityMode = qualityMode;
         this.resumed = resumed;
     }
@@ -267,7 +268,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     private void preparePacks() {
         preparingPacks = true;
         final Context context = activity.getApplicationContext();
-        final int live = target[0], stage = target[2], asset = target[3];
+        final int live = target[0], stage = target[2], asset = target[3], deckType = target[4];
         final BooleanSupplier cancelled = preparationCancelled::get;
         Log.i(TAG, "MV_EDITOR native preview pack preparation started");
         new Thread(() -> {
@@ -277,8 +278,8 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
                 // This QA bridge is compiled separately from the APK that supplies Chaquopy.
                 final Class<?> preparer = Class.forName("com.tagundo.elichika.NativeMvPackPreparation");
                 final Object result = preparer.getMethod("prepare", Context.class, int.class, int.class,
-                                int.class, String.class, BooleanSupplier.class)
-                        .invoke(null, context, live, asset, stage, cache, cancelled);
+                                int.class, int.class, String.class, BooleanSupplier.class)
+                        .invoke(null, context, live, asset, stage, deckType, cache, cancelled);
                 if (!(result instanceof Integer count) || count <= 0) throw new IOException("Empty Unity pack plan");
                 main.post(() -> {
                     if (closed || cancelled.getAsBoolean()) return;
