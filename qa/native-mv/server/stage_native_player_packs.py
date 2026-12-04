@@ -74,7 +74,8 @@ def stage(args):
                 source = spool / name
             check(source.is_file() and not source.is_symlink() and source.stat().st_size == pack["bytes"],
                   f"Original pack is missing or has an invalid size: {name}")
-            relative = Path("pkg" + name[:2]) / name
+            # Original GetPackFilePath uses Substring(0, 1) for its package directory.
+            relative = Path("pkg" + name[0]) / name
             target = cache / relative
             target.parent.mkdir(exist_ok=True)
             shutil.copyfile(source, target)
