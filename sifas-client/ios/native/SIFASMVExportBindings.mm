@@ -1111,10 +1111,10 @@ static void attachEditorPlayback(const editorPlayback::Loaded &loaded) {
     editorPlayback::sessionState = loaded.stateId;
     editorPlayback::editorPaused = false;
 }
-static BOOL editorNavigate(NSDictionary *target, const QueuedSelection &selection, BOOL usePickerDeck) {
+static BOOL editorNavigate(NSDictionary *target, const QueuedSelection &selection) {
     using namespace editorPlayback;
     NSString *nextSession = NSUUID.UUID.UUIDString;
-    BOOL accepted = queueOpenSelection(selection, usePickerDeck, ^(NSString *failure) {
+    BOOL accepted = queueOpenSelection(selection, true, ^(NSString *failure) {
         if (![session isEqual:nextSession]) return;
         opening = false;
         Loaded next;
@@ -1166,7 +1166,7 @@ NSDictionary *SIFASMVBindingsEditorRequest(NSDictionary *request, NSString **err
                     session = NSUUID.UUID.UUIDString;
                     attachEditorPlayback(loaded);
                 }
-            } else if (!editorNavigate(target, selection, YES)) {
+            } else if (!editorNavigate(target, selection)) {
                 return reject(@"The original game could not open the selected MV picker.");
             }
             return status(readiness, loaded);
@@ -1175,16 +1175,6 @@ NSDictionary *SIFASMVBindingsEditorRequest(NSDictionary *request, NSString **err
             return reject(@"Wait for the original MV to finish loading.");
         if (!stableSession(loaded) || ![session isEqual:request[@"session"]])
             return reject(@"The original MV scene changed. Reconnect the preview.");
-        if ([command isEqual:@"reload"]) {
-            id target = request[@"target"];
-            if (!sameTarget(target, loaded) || (editorPaused && !readyToPlay(loaded)))
-                return reject(@"The original MV changed or is still pausing.");
-            NSDictionary *saved = SIFASMVBindingsQueueSelectionChecked(nullptr, nullptr, nullptr);
-            QueuedSelection selection{};
-            if (!saved || !queueDecodeSelection(saved, selection) || !editorNavigate(target, selection, NO))
-                return reject(@"The original MV could not be reloaded with its current formation.");
-            return status(Readiness::Busy, Loaded{});
-        }
         if ([command isEqual:@"close"] && (!editorPaused || readyToPlay(loaded))) {
             if (editorPaused) {
                 using Resume = void (*)(void *, const void *);

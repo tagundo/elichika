@@ -13,7 +13,7 @@ struct Profile {
 const Profile profile{
     {0x10151e4d4, "003840f9c0035fd6"},
     {0x10154d1ec, "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f40301aaf30300aa950e02d0"},
-    {0x10154594c, "ffc300d1f44f01a9fd7b02a9fd830091f30300aae11f007954"},
+    {0x10154594c, "ffc300d1f44f01a9fd7b02a9fd830091f30300aae11f0079d40e02d0882e7339"},
     {0x101545ab8, "f44fbea9fd7b01a9fd430091081040b91f09007161010054"},
     {"LLAS.Scene.Live.Mv.LiveMvCoreScene", 0x1047ed790, false},
     {"LLAS.Scene.Live.Mv.LiveMvManager", 0x104870520, false},
@@ -23,7 +23,7 @@ const Profile profile{
 const Profile profile{
     {0x101522bb0, "003840f9c0035fd6"},
     {0x1015519b4, "ff0301d1f65701a9f44f02a9fd7b03a9fdc30091f40301aaf30300aa350f0290"},
-    {0x10154a114, "ffc300d1f44f01a9fd7b02a9fd830091f30300aae11f007954"},
+    {0x10154a114, "ffc300d1f44f01a9fd7b02a9fd830091f30300aae11f0079540f02f088b66139"},
     {0x10154a280, "f44fbea9fd7b01a9fd430091081040b91f09007161010054"},
     {"LLAS.Scene.Live.Mv.LiveMvCoreScene", 0x104801650, false},
     {"LLAS.Scene.Live.Mv.LiveMvManager", 0x104884410, false},
@@ -159,10 +159,9 @@ NSDictionary *status(Readiness readiness, const Loaded &loaded, bool closed = fa
     if ((ready || readiness == Readiness::Idle) && !closed && !opening)
         [actions addObject:@"open"];
     if (attached && !opening) {
-        if (!editorPaused || readyToPlay(loaded)) {
-            [actions addObject:@"close"];
-            [actions addObject:@"reload"];
-        }
+        if (!editorPaused || readyToPlay(loaded)) [actions addObject:@"close"];
+        // Queue reentry alone cannot prove newly published editor assets are
+        // in the game's catalog, so do not advertise an edit reload here.
         if (readyToSeek(loaded)) [actions addObject:@"seek"];
         if (readyToPause(loaded)) [actions addObject:@"pause"];
         if (readyToPlay(loaded)) [actions addObject:@"play"];
