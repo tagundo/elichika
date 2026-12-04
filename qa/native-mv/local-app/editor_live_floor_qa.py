@@ -142,6 +142,10 @@ def capture_floor_frame(editor, device, pid, session, evidence_path, phase):
     frame = wait_for(f"the original MV at {FLOOR_FRAME_TIME}s for the {phase} Floor frame", editor.original_status, 15,
                      lambda result: result["session"] == session and not result["playing"] and
                      math.isclose(result["time"], FLOOR_FRAME_TIME, abs_tol=0.02))
+    wait_for("the visible playhead to catch up to the original MV",
+             lambda: editor.evaluate("Number(document.querySelector('#mv-seek').value)", read_only=True),
+             5, lambda time: math.isclose(time, FLOOR_FRAME_TIME, abs_tol=0.02))
+    editor.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))", read_only=True)
     device.capture_preview(evidence_path.with_name(evidence_path.stem + f"-floor-{phase}.png"), pid)
     return frame["time"]
 
