@@ -49,7 +49,7 @@ func updateClientDbWithWorkers(baseDir string, masterdataRefs []string, workerLi
 
 type prepareClientCatalog func(sourcePath, destinationPath string) (int64, error)
 
-func updateClientDbWithCatalogs(baseDir string, masterdataRefs []string, workerLimit int, loadPolicy func() (prepareClientCatalog, error)) {
+func updateClientDbWithCatalogs(baseDir string, masterdataRefs []string, workerLimit int, loadPolicy func() (prepareClientCatalog, error)) string {
 	if workerLimit != 0 && workerLimit != 1 && workerLimit != 2 && workerLimit != 4 && workerLimit != 8 {
 		log.Panic("client database workers must be automatic, 1, 2, 4 or 8")
 	}
@@ -222,10 +222,13 @@ func updateClientDbWithCatalogs(baseDir string, masterdataRefs []string, workerL
 	for index, m := range manifests {
 		writes = append(writes, manifestWrite{filepath.Join(outputDir, masterdataRefs[index]), m.serialize()})
 	}
-	for index, m := range manifests {
-		writes = append(writes, manifestWrite{baseDir + masterdataRefs[index], m.serialize()})
+	if config.NativePreview.Root == "" {
+		for index, m := range manifests {
+			writes = append(writes, manifestWrite{baseDir + masterdataRefs[index], m.serialize()})
+		}
 	}
 	publishManifests(writes)
+	return newVersion
 }
 
 func scopedDownloadCommand(args []string) bool {
@@ -315,11 +318,19 @@ func publishManifests(writes []manifestWrite) {
 }
 
 func init() {
-	databaseInit()
+	if config.NativePreview.Root == "" {
+		databaseInit()
+	}
 
 	cacheLock := lockClientCache(config.StaticDataPath)
 	if cacheLock != nil {
 		defer cacheLock.Close()
+	}
+	if config.NativePreview.Root != "" {
+		// Android GL previews use the already installed English assets. Only
+		// publish the Android client catalog to the process's private static tree.
+		config.MasterVersionGl = updateClientDbWithCatalogs(config.GlMasterdataPath, []string{"masterdata_a_en"}, 0, nil)
+		return
 	}
 
 	// Gl

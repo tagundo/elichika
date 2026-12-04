@@ -1,0 +1,79 @@
+//go:build unix
+
+package nativepreview
+
+import (
+	"bytes"
+	"encoding/binary"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestProfileAndHandoffKeepOneAccountWithPrivateFiles(t *testing.T) {
+	root := t.TempDir()
+	profile := filepath.Join(root, profileFile)
+	uid, err := prepareProfile(root)
+	if err != nil || uid <= 0 {
+		t.Fatalf("first profile: %d, %v", uid, err)
+	}
+	profileBytes, err := os.ReadFile(profile)
+	if err != nil || len(profileBytes) != 12 || string(profileBytes[:8]) != "ELMVPR01" || int32(binary.BigEndian.Uint32(profileBytes[8:])) != uid {
+		t.Fatal("profile has incorrect wire format")
+	}
+	if got, err := prepareProfile(root); err != nil || got != uid {
+		t.Fatalf("reopened profile: %d, %v", got, err)
+	}
+
+	preview := Runtime{Root: root, UserID: uid}
+	key := bytes.Repeat([]byte{5}, 32)
+	if err := preview.WriteHandoff(18463, 7, key); err != nil {
+		t.Fatal(err)
+	}
+	handoff := filepath.Join(root, HandoffFile)
+	data, err := os.ReadFile(handoff)
+	if err != nil || len(data) != 52 || string(data[:8]) != "ELMV0001" || binary.BigEndian.Uint32(data[8:12]) != 18463 ||
+		int32(binary.BigEndian.Uint32(data[12:16])) != uid || binary.BigEndian.Uint32(data[16:20]) != 7 || !bytes.Equal(data[20:], key) {
+		t.Fatal("handoff has incorrect wire format")
+	}
+	for _, path := range []string{profile, handoff} {
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("%s is not private", filepath.Base(path))
+		}
+	}
+}
+
+func TestProfileRefusesUnownedDatabasesAndLinkedData(t *testing.T) {
+	owner := filepath.Join(t.TempDir(), "userdata.db")
+	if err := os.WriteFile(owner, []byte("owner data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name     string
+		existing bool
+		setup    func(string) error
+	}{
+		{"unexpected database", false, func(path string) error { return os.WriteFile(path, []byte("private data"), 0600) }},
+		{"symbolic link", true, func(path string) error { return os.Symlink(owner, path) }},
+		{"hard link", true, func(path string) error { return os.Link(owner, path) }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			if test.existing {
+				if _, err := prepareProfile(root); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := test.setup(filepath.Join(root, "userdata.db")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := prepareProfile(root); err == nil {
+				t.Fatal("unsafe database was accepted")
+			}
+			if data, err := os.ReadFile(owner); err != nil || string(data) != "owner data" {
+				t.Fatal("ordinary account data changed")
+			}
+		})
+	}
+}

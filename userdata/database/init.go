@@ -16,7 +16,7 @@ import (
 
 // initialise the engine and add the tables that is constructed from client types
 func init() {
-	if !utils.PathExists(config.UserdataPath) {
+	if config.NativePreview.Root == "" && !utils.PathExists(config.UserdataPath) {
 
 		if utils.PathExists(config.YumemichiPath) {
 

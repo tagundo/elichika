@@ -74,6 +74,10 @@ func staticWhole(ctx *gin.Context) {
 		ctx.File(p)
 		return
 	}
+	if config.NativePreview.Root != "" && assetdata.NameToLocale[file] == "" {
+		ctx.Status(http.StatusNotFound)
+		return
+	}
 	if !cacheEnabled() {
 		// not a caching cdn: serve from static (404 if missing), same as before
 		ctx.File(config.StaticDataPath + file)

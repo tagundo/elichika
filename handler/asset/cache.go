@@ -11,6 +11,7 @@ package asset
 // migrated into the cache dir.
 
 import (
+	"elichika/assetdata"
 	"elichika/config"
 	"elichika/log"
 
@@ -131,6 +132,16 @@ func buildPackIndex() {
 // Called only while holding packIndexBuildMu.
 func publishPackIndex(root string) {
 	idx, directories, problems := scanPackFiles(root)
+	for _, shared := range config.PreviewSharedPackDirectories {
+		files, scanned, _ := scanPackFiles(shared)
+		directories = append(directories, scanned...)
+		for name, path := range files {
+			if _, exists := idx[name]; exists || assetdata.NameToLocale[name] == "" {
+				continue
+			}
+			idx[name] = path
+		}
+	}
 	packIndexMu.Lock()
 	packIndex, packIndexRoot, packIndexDirectories = idx, root, directories
 	packIndexMu.Unlock()
@@ -174,17 +185,47 @@ func indexLookup(name string) (string, bool) {
 	packIndexOnce.Do(buildPackIndex)
 	path, exists, root, directories := indexedPackSnapshot(name)
 	currentRoot := cacheDir()
-	if root == currentRoot && exists && regularPackFile(path) {
+	if root == currentRoot && exists && indexedPackFile(name, path) {
 		return path, true
 	}
 	if root != currentRoot || packDirectoriesChanged(directories) {
 		refreshPackIndexIfChanged()
 		path, exists, root, _ = indexedPackSnapshot(name)
-		if root == cacheDir() && exists && regularPackFile(path) {
+		if root == cacheDir() && exists && indexedPackFile(name, path) {
 			return path, true
 		}
 	}
 	return "", false
+}
+
+func indexedPackFile(name, path string) bool {
+	if config.NativePreview.Root == "" || pathBelow(cacheDir(), path) {
+		return regularPackFile(path)
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	for _, shared := range config.PreviewSharedPackDirectories {
+		root, err := filepath.EvalSymlinks(shared)
+		if err != nil || !pathBelow(root, resolved) {
+			continue
+		}
+		size := 0
+		if pack := assetdata.Pack[name]; pack != nil {
+			size = pack.FileSize
+		} else if meta := assetdata.Metapack[name]; meta != nil {
+			size = meta.FileSize
+		}
+		info, err := os.Stat(resolved)
+		return err == nil && info.Mode().IsRegular() && size > 0 && info.Size() == int64(size)
+	}
+	return false
+}
+
+func pathBelow(root, path string) bool {
+	relative, err := filepath.Rel(root, path)
+	return err == nil && relative != "." && relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator))
 }
 
 // cacheEnabled reports whether elichika should act as a caching CDN.

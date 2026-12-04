@@ -27,7 +27,7 @@ func GetEngine(path string) *xorm.Engine {
 	if exist {
 		return engine
 	}
-	engine, err := xorm.NewEngine("sqlite", path)
+	engine, err := xorm.NewEngine("sqlite", config.AssetDatabasePath(path))
 	utils.CheckErr(err)
 	engines[path] = engine
 	return engine
@@ -46,7 +46,7 @@ func (locale *Locale) LoadGamedata(syncChannel chan struct{}) {
 	locale.Dictionary = new(dictionary.Dictionary)
 	locale.Dictionary.Init(locale.Path, locale.Language)
 	locale.Gamedata = new(gamedata.Gamedata)
-	masterdataDb, err := db.NewDatabase(locale.Path + "masterdata.db")
+	masterdataDb, err := db.NewDatabase(config.AssetDatabasePath(locale.Path + "masterdata.db"))
 	utils.CheckErr(err)
 	locale.Gamedata.Init(locale.Language, masterdataDb, serverdata.Database, locale.Dictionary, syncChannel)
 

@@ -97,6 +97,12 @@ func checkCli() bool {
 }
 
 func main() {
+	if config.NativePreview.Root != "" {
+		if err := serveNativePreview(); err != nil {
+			log.Panic(err)
+		}
+		return
+	}
 	management := managementmode.Enabled()
 	if len(os.Args) > 1 && !management {
 		if !checkCli() {

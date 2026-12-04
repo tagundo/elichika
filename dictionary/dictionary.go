@@ -4,6 +4,7 @@ package dictionary
 import (
 	"elichika/client"
 	_ "elichika/clientdb"
+	"elichika/config"
 	"elichika/generic"
 	"elichika/log"
 	"elichika/serverdata"
@@ -38,7 +39,7 @@ func (dictionary *Dictionary) Init(path string, language string) {
 
 	var err error
 	for _, dictType := range dictionaryTypes {
-		dictionary.Dictionaries[dictType], err = xorm.NewEngine("sqlite", path+"dictionary_"+language+"_"+dictType+".db")
+		dictionary.Dictionaries[dictType], err = xorm.NewEngine("sqlite", config.AssetDatabasePath(path+"dictionary_"+language+"_"+dictType+".db"))
 		utils.CheckErr(err)
 		dictionary.Dictionaries[dictType].SetMaxOpenConns(50)
 		dictionary.Dictionaries[dictType].SetMaxIdleConns(10)

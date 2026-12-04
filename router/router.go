@@ -92,6 +92,13 @@ func ManagementRouter(r *gin.Engine) {
 	configure(r, true)
 }
 
+// NativePreviewRouter mounts only the game and pack routes required by the
+// app-owned original MV worker.
+func NativePreviewRouter(r *gin.Engine) {
+	r.GET(readiness.Path, gin.WrapH(readiness.Handler(os.Getenv(readiness.Environment))))
+	registerGroups(r, false, true)
+}
+
 func configure(r *gin.Engine, management bool) {
 	r.Use(nativeaccess.Middleware(os.Getenv(nativeaccess.Environment)))
 	r.GET(readiness.Path, gin.WrapH(readiness.Handler(os.Getenv(readiness.Environment))))
@@ -114,13 +121,22 @@ func configure(r *gin.Engine, management bool) {
 	}
 	r.SetFuncMap(funcs)
 	r.LoadHTMLFiles(templates...)
+	registerGroups(r, management, false)
+}
 
+func registerGroups(r *gin.Engine, management, preview bool) {
 	for groupPath, groupInfo := range groups {
+		if preview && groupPath != "/" && groupPath != "/static" && groupPath != "/static_map" {
+			continue
+		}
 		if management && groupPath != "/webui/admin" && groupPath != "/webui/user" {
 			continue
 		}
 		groupApi := r.Group(groupPath, groupInfo.InitialHandlers...)
 		for _, handlerInfo := range groupInfo.Handlers {
+			if preview && (handlerInfo.Path == "/login/startup" || handlerInfo.Path == "/takeOver/setTakeOver" || handlerInfo.Path == "/takeOver/checkTakeOver" || handlerInfo.Path == "/takeOver/updatePassWord") {
+				continue
+			}
 			if management && groupPath == "/webui/admin" && (handlerInfo.Path == "/maintenance_mode" || handlerInfo.Path == "/run_alisa") {
 				continue
 			}
