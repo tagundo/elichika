@@ -880,6 +880,9 @@ def main():
                     playback.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
                     result["isolatedRenderer"] = exercise_isolated_editor(editor, device, pid, args.report,
                                                                           args.startup_seconds, private_worker)
+                if args.verify_live_camera and args.verify_live_floor:
+                    compositor_failure = result["liveCamera"]["compositor"].get("failure")
+                    ensure(not compositor_failure, compositor_failure)
                 result["devtoolsReconnects"] = editor.reconnections
             except (RuntimeError, ConnectionClosed, InvalidHandshake, OSError, subprocess.TimeoutExpired):
                 try:

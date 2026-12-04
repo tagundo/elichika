@@ -4,7 +4,7 @@ import json
 import math
 import re
 
-from editor_floor_render_qa import changed_pixels, load_viewport, surface_bounds
+from editor_floor_render_qa import center_preview, changed_pixels, load_viewport, surface_bounds
 from editor_transport_qa import ensure, wait_for, wait_for_web_handoff
 
 
@@ -124,14 +124,12 @@ def exercise_live_camera(editor, device, pid, report, *, leave_open=False):
     def at(seconds):
         return lambda row: close(row["time"], seconds, 0.10)
 
-    def capture(name):
-        editor.evaluate("document.querySelector('#mv-scene').scrollIntoView({block: 'center', inline: 'nearest'})")
-        editor.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
-                        read_only=True)
+    def capture(name, expected_bounds):
         before = editor.original_status()
         ensure(before["session"] == session and not before["playing"] and close(before["time"], IN_SHOT, 0.08),
                "Original Camera1 moved before the compositor capture")
         bounds = surface_bounds(editor, device, pid)
+        ensure(bounds == expected_bounds, "The original preview resized while sampling Camera1")
         path = report.with_name(report.stem + f"-camera-{name}.png")
         device.capture_preview(path, pid)
         after = editor.original_status()
@@ -155,7 +153,6 @@ def exercise_live_camera(editor, device, pid, report, *, leave_open=False):
         return False
 
     wait_for("the original timeline shot selection", select_shot, 10)
-    seek(IN_SHOT)
     editor.select("#mv-cam-shot-mode", "offset")
 
     def change_ui_fov():
@@ -168,10 +165,14 @@ def exercise_live_camera(editor, device, pid, report, *, leave_open=False):
         })()""")
         ensure(applied, "The original editor Camera1 FOV field is unavailable")
 
+    # Scrolling a camera lane into view can temporarily resize and rebind Unity's Surface.
+    # Re-evaluate the stock shot once the editor has returned to the full preview.
+    stock_bounds = center_preview(editor, device, pid)
+    seek(IN_SHOT)
     stock = frame("stock", lambda: send([]), at(IN_SHOT))
     ensure(close(stock["stockFov"], STOCK_FOV) and close(stock["renderedFov"], STOCK_FOV) and
            close(stock["projectionY"], 4.0), "Stock Camera1 values differ from the pinned fixture")
-    stock_capture = capture("stock")
+    stock_capture = capture("stock", stock_bounds)
 
     edit = edit_event(selected, 1, EDITED_FOV)
     preview = frame("preview", change_ui_fov, at(IN_SHOT))
@@ -179,7 +180,7 @@ def exercise_live_camera(editor, device, pid, report, *, leave_open=False):
            close(preview["renderedFov"], EDITED_FOV) and
            close(preview["projectionY"], 1 / math.tan(math.radians(EDITED_FOV / 2)), 0.025),
            "Edited FoV did not reach original Unity projection")
-    edit_capture = capture("preview")
+    edit_capture = capture("preview", stock_bounds)
 
     floor = edit_event(original["floor"], 4)
     send([edit, floor], accepted=False)
@@ -199,7 +200,10 @@ def exercise_live_camera(editor, device, pid, report, *, leave_open=False):
     restored = frame("restored", lambda: editor.click("#mv-undo"), at(IN_SHOT))
     ensure(close(restored["renderedFov"], stock["renderedFov"]) and
            close(restored["projectionY"], stock["projectionY"]), "Undo did not restore the original Camera1 projection")
-    restored_capture = capture("restored")
+    restored_bounds = center_preview(editor, device, pid)
+    seek(IN_SHOT - 0.2)
+    seek(IN_SHOT)
+    restored_capture = capture("restored", restored_bounds)
     edit_evidence = {"editorPid": pid, "rendererPid": renderer, "verifiedTimelineClip": {
         key: value for key, value in selected.items() if key != "fovs"
     }, "originalFovSamples": len(selected["fovs"]), "usedCameraFovInputAndUndoRedo": True,
@@ -210,23 +214,28 @@ def exercise_live_camera(editor, device, pid, report, *, leave_open=False):
            close(edit_evidence["redo"]["projectionY"], preview["projectionY"]),
            "Redo did not reapply the Camera1 projection")
     receipt = report.with_name(report.stem + "-camera-projection.json")
-    receipt.write_text(json.dumps(edit_evidence, indent=2) + "\n", encoding="utf-8")
-
     captures = (stock_capture, edit_capture, restored_capture)
-    ensure(len({row["bounds"] for row in captures}) == 1, "The original Camera1 viewport changed across captures")
-    ensure(max(row["time"] for row in captures) - min(row["time"] for row in captures) <= 0.02,
-           "The original Camera1 scene time changed across captures")
-    stock_image, edit_image, restored_image = [load_viewport(report.parent, row) for row in captures]
-    edited_pixels = changed_pixels(stock_image, edit_image)
-    restored_pixels = changed_pixels(restored_image, edit_image)
-    noise = changed_pixels(stock_image, restored_image)
-    edit_evidence["compositor"] = {"stock": stock_capture, "edited": edit_capture, "restored": restored_capture,
-                                    "stockToEditPixels": edited_pixels, "editToUndoPixels": restored_pixels,
-                                    "stockToUndoPixels": noise}
-    receipt.write_text(json.dumps(edit_evidence, indent=2) + "\n", encoding="utf-8")
-    threshold = max(32, math.ceil(stock_image.width * stock_image.height * 0.001), noise * 4 + 1)
-    ensure(min(edited_pixels, restored_pixels) >= threshold,
-           "The original Camera1 compositor pixels did not distinguish the edit from Undo")
+    compositor = {"stock": stock_capture, "edited": edit_capture, "restored": restored_capture}
+    edit_evidence["compositor"] = compositor
+    try:
+        ensure(len({row["bounds"] for row in captures}) == 1, "The original Camera1 viewport changed across captures")
+        ensure(max(row["time"] for row in captures) - min(row["time"] for row in captures) <= 0.02,
+               "The original Camera1 scene time changed across captures")
+        stock_image, edit_image, restored_image = [load_viewport(report.parent, row) for row in captures]
+        edited_pixels = changed_pixels(stock_image, edit_image)
+        restored_pixels = changed_pixels(restored_image, edit_image)
+        noise = changed_pixels(stock_image, restored_image)
+        threshold = max(32, math.ceil(stock_image.width * stock_image.height * 0.001), noise * 4 + 1)
+        compositor.update({"stockToEditPixels": edited_pixels, "editToUndoPixels": restored_pixels,
+                           "stockToUndoPixels": noise, "requiredPixels": threshold})
+        ensure(min(edited_pixels, restored_pixels) >= threshold,
+               "The original Camera1 compositor pixels did not distinguish the edit from Undo")
+    except RuntimeError as failure:
+        compositor["failure"] = str(failure)
+        if not leave_open:
+            raise
+    finally:
+        receipt.write_text(json.dumps(edit_evidence, indent=2) + "\n", encoding="utf-8")
 
     if leave_open:
         undo = frame("restored", lambda: editor.click("#mv-undo"), at(IN_SHOT))

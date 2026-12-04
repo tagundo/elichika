@@ -3,6 +3,7 @@
 import math
 import os
 import re
+from time import monotonic
 from xml.etree import ElementTree
 
 from PIL import Image, ImageChops
@@ -59,8 +60,20 @@ def webview_bounds(device):
 
 def surface_bounds(editor, device, pid):
     if device.isolated_editor:
-        x, y, width, height = wait_for("the measured Unity worker surface", lambda: device.worker_viewport(pid), 10,
-                                       lambda rect: rect and rect[2] >= 250 and rect[3] >= 120)
+        last = None
+        changed = monotonic()
+
+        def settled_surface():
+            nonlocal last, changed
+            current = device.worker_viewport(pid)
+            if current != last:
+                last = current
+                changed = monotonic()
+            if current and current[2] >= 250 and current[3] >= 120 and monotonic() - changed >= 0.5:
+                return current
+            return None
+
+        x, y, width, height = wait_for("the Unity preview surface to settle", settled_surface, 10)
         return x, y, x + width, y + height
     left, top, right, bottom = webview_bounds(device)
     rect = editor.evaluate("""(() => {
@@ -84,6 +97,12 @@ def surface_bounds(editor, device, pid):
     ensure(bounds[2] - bounds[0] >= 250 and bounds[3] - bounds[1] >= 120,
            "The original preview was clipped too tightly to capture the stage")
     return bounds
+
+
+def center_preview(editor, device, pid):
+    editor.evaluate("document.querySelector('#mv-scene').scrollIntoView({block: 'center', inline: 'nearest'})")
+    editor.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))", read_only=True)
+    return surface_bounds(editor, device, pid)
 
 
 def running_stock_witness(editor, device, pid, session):
@@ -116,7 +135,7 @@ def running_stock_witness(editor, device, pid, session):
 
 def capture_window(editor, device, pid, session, evidence_path, phase, window):
     time = WINDOWS[window]
-    editor.evaluate("document.querySelector('#mv-scene').scrollIntoView({block: 'center', inline: 'nearest'})")
+    bounds = center_preview(editor, device, pid)
     baseline = max((sample["frame"] for sample in render_samples(device, pid)), default=0)
     editor.seek(time)
 
@@ -137,7 +156,7 @@ def capture_window(editor, device, pid, session, evidence_path, phase, window):
 
     observed = wait_for(f"a new Unity Floor render observation at {time:.3f}s", lambda: sample(baseline),
                         12, interval=0.25)
-    bounds = surface_bounds(editor, device, pid)
+    ensure(surface_bounds(editor, device, pid) == bounds, "The original preview resized while sampling the Floor")
     before = editor.original_status()
     ensure(held(before), "Unity moved before capturing the Floor output")
     capture = evidence_path.with_name(evidence_path.stem + f"-floor-{phase}-{window}.png")
