@@ -11,9 +11,9 @@ PRIVATE_ROOT = "files/native-mv-preview-stock"
 
 
 def installed_catalog_hashes(device, expected):
-    names = sorted(name for name in expected if name.endswith(".db"))
+    names = sorted(expected)
     ensure({"masterdata.db", "asset_a_en.db"} <= set(names) and
-           all(re.fullmatch(r"[a-z0-9_]+\.db", name) for name in names), "Invalid fixture catalog receipt")
+           all(re.fullmatch(r"[a-z0-9_]+\.db|masterdata_a_en", name) for name in names), "Invalid fixture catalog receipt")
     paths = [f"files/assets/db/gl/{name}" for name in names]
     rows = device.run("shell", "run-as", APP, "sha256sum", *paths, timeout=60).splitlines()
     result = {}
