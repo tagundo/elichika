@@ -188,6 +188,13 @@ class Device:
         return [name for name in ("libunity.so", "libil2cpp.so") if re.search(
             rf"^\S+\s+r.xp\s+[^\n]*{re.escape(name)}$", maps, re.MULTILINE)]
 
+    def capture_preview(self, path, pid):
+        self.require_pid(pid)
+        capture = subprocess.run([*self.command, "exec-out", "screencap", "-p"], capture_output=True, timeout=10)
+        if capture.returncode == 0 and capture.stdout.startswith(b"\x89PNG\r\n\x1a\n"):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(capture.stdout)
+
 
 def position(node):
     bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
@@ -387,7 +394,7 @@ class Editor:
         }})()""")
 
 
-def exercise(editor, device, pid, startup_seconds):
+def exercise(editor, device, pid, startup_seconds, evidence_path):
     wait_for("shipped Original renderer control", lambda: editor.visible("#mv-native-toggle"), 90)
     editor.click("#mv-native-toggle")
     ensure(editor.evaluate("document.querySelector('#mv-native-toggle').getAttribute('aria-pressed')") == "true",
@@ -422,6 +429,7 @@ def exercise(editor, device, pid, startup_seconds):
 
     ready = wait_for("rendered original Unity MV in the editor", read_ready, startup_seconds, interval=1)
     ensure(ready.get("duration", 0) > SEEK_TIME + 3 and ready.get("session"), "Native clip identity or duration is missing")
+    device.capture_preview(evidence_path.with_name(evidence_path.stem + "-inline.png"), pid)
 
     def read():
         status = editor.original_status()
@@ -485,7 +493,7 @@ def main():
             address = wait_for("trusted Android editor WebView or debug socket", lambda: editor_socket(port), 180)
             editor = Editor(device, pid, port, address)
             try:
-                result = exercise(editor, device, pid, args.startup_seconds)
+                result = exercise(editor, device, pid, args.startup_seconds, args.report)
                 if args.verify_live_floor:
                     from editor_live_floor_qa import exercise_live_floor
                     result["liveFloor"] = exercise_live_floor(editor, device, pid)
