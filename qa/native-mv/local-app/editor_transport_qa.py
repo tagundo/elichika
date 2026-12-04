@@ -314,7 +314,7 @@ class Editor:
                 getComputedStyle(node).visibility === "visible";
         }})()""", read_only=True)
 
-    def click(self, selector):
+    def click(self, selector, *, touch=False):
         centre = self.evaluate(f"""(() => {{
             const node = document.querySelector({json.dumps(selector)});
             if (!node || node.disabled) return null;
@@ -324,6 +324,10 @@ class Editor:
             return width && height && node.contains(document.elementFromPoint(x, y)) ? {{x, y}} : null;
         }})()""")
         ensure(centre, f"The real editor control {selector} is not on screen")
+        if touch:
+            self.call("Input.dispatchTouchEvent", type="touchStart", touchPoints=[centre])
+            self.call("Input.dispatchTouchEvent", type="touchEnd", touchPoints=[])
+            return
         self.call("Input.dispatchMouseEvent", type="mousePressed", button="left", clickCount=1, **centre)
         self.call("Input.dispatchMouseEvent", type="mouseReleased", button="left", clickCount=1, **centre)
 

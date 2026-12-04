@@ -60,6 +60,24 @@ def observations(device, pid):
     return [record.groupdict() for record in OBSERVATION.finditer(text)]
 
 
+def choose_floor_clip(editor, track_id, event_id):
+    selector = clip_selector(track_id, event_id)
+    wait_for("the stock Floor clip in the real lane", lambda: editor.visible(selector), 15)
+
+    def is_selected():
+        current = editor.evaluate("window.MVStudio?.getState()?.selection", read_only=True)
+        return current == {"track": track_id, "event": event_id}
+
+    def select():
+        if not is_selected():
+            editor.click(selector, touch=True)
+        return is_selected()
+
+    # Mobile WebView can redraw a lane between centering it and generating the
+    # tap. A second real tap on an unselected clip leaves the editor in control.
+    wait_for("a touch selection of the original Floor clip", select, 10, interval=0.5)
+
+
 def check_original(device, pid, label, action: Callable, count, *, kind=0, changed=None):
     prior = len(observations(device, pid))
     action()
@@ -91,22 +109,20 @@ def select_stock_floor(editor):
                   and close_enough(clip["duration"], SOURCE_LENGTH)]
     ensure(len(candidates) == 1, "The stock active Floor clip is ambiguous")
     source = candidates[0]
-    selector = clip_selector(baseline["id"], source["id"])
     editor.click("#mv-tab-effects")
     set_field(editor, "#mv-track-search", FLOOR_LABEL, "input")
-    wait_for("the stock Floor clip in the real lane", lambda: editor.visible(selector), 15)
-    editor.click(selector)
+    choose_floor_clip(editor, baseline["id"], source["id"])
 
     timing = '#mv-event-fields [data-mv-field="start"]'
     wait_for("editable Floor start field", lambda: editor.visible(timing), 15)
-    return baseline, source, selector, timing
+    return baseline, source, timing
 
 
 def exercise_running_floor_retime(editor, device, pid):
     status = editor.original_status()
     ensure(status["phase"] == "ready" and status["playing"] and 2 in status.get("previewEdits", ()),
            "Original Unity is unavailable for the independent running Floor retime check")
-    _baseline, _source, _selector, timing = select_stock_floor(editor)
+    _baseline, _source, timing = select_stock_floor(editor)
     edited = check_original(device, pid, "retime while the original MV is running",
                             lambda: set_field(editor, timing, TARGET_START), ORIGINAL_COUNT,
                             kind=2, changed=(TARGET_START, SOURCE_LENGTH))
@@ -130,7 +146,7 @@ def exercise_live_floor(editor, device, pid):
         wait_for("original MV to pause before Floor editing", editor.original_status, 15,
                  lambda result: result["phase"] == "ready" and not result["playing"])
 
-    baseline, source, selector, timing = select_stock_floor(editor)
+    baseline, source, timing = select_stock_floor(editor)
     retimed = check_original(device, pid, "retime the original clip",
                              lambda: set_field(editor, timing, TARGET_START), ORIGINAL_COUNT,
                              kind=2, changed=(TARGET_START, SOURCE_LENGTH))
@@ -152,7 +168,7 @@ def exercise_live_floor(editor, device, pid):
     clone_undo = check_original(device, pid, "restore after Undo", lambda: editor.click("#mv-undo"),
                                 ORIGINAL_COUNT)
 
-    editor.click(selector)
+    choose_floor_clip(editor, baseline["id"], source["id"])
     removed = check_original(device, pid, "delete the stock Floor effect",
                              lambda: editor.click("#mv-delete-clip"), ORIGINAL_COUNT - 1, kind=4)
     ensure(all(clip["id"] != source["id"] for clip in floor_state(editor)["events"]),
