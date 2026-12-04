@@ -8,7 +8,9 @@
         struct GraphClipCounts {
             size_t oldCount = 0, newCount = 0;
             float oldWeight = 0, newWeight = 0;
-            size_t nodes = 0;
+            size_t nodes = 0, edges = 0, rejected = 0;
+            int32_t largestMixer = 0, firstRejectedCount = -1;
+            std::string firstRejectedType;
             bool truncated = false;
         };
         Game &game;
@@ -120,49 +122,92 @@
             const Method inputAt = game.method(handle,"GetInputHandle_Injected",true,noResult,{handle,integer,handle});
             const Method inputWeight = game.method(handle,"GetInputWeightFromIndex_Injected",true,single,{handle,integer});
             struct Node { GraphHandle handle; float weight; unsigned depth; };
-            std::vector<Node> frontier;
+            const auto priority = [](const Node &a, const Node &b) {
+                return a.weight == b.weight ? a.depth > b.depth : a.weight < b.weight;
+            };
+            std::priority_queue<Node, std::vector<Node>, decltype(priority)> frontier(priority);
+            GraphClipCounts counted{};
+            const auto reject = [&](Class actual, int32_t count) {
+                if (counted.rejected++ || !actual) return;
+                const char *className = game.api.class_get_name(actual);
+                counted.firstRejectedType = className ? std::string(className).substr(0, 40) : "unknown";
+                counted.firstRejectedCount = count;
+            };
             for (int32_t index = 0; index < roots; ++index) {
                 Node root{{}, 1.0F, 0};
                 void *args[] = {&value, &index, &root.handle};
-                game.call(rootAt, nullptr, args);
-                if (root.handle.pointer) frontier.push_back(root);
+                try {
+                    game.call(rootAt, nullptr, args);
+                    if (root.handle.pointer) frontier.push(root);
+                } catch (const std::exception &) {
+                    reject(graph, -1);
+                }
             }
             const Ref stockClip = object(original), editedClip = edited ? object(edited) : nullptr;
-            GraphClipCounts counted{};
-            constexpr size_t nodeLimit = 1200;
-            while (!frontier.empty() && counted.nodes < nodeLimit) {
-                auto node = frontier.back();
-                frontier.pop_back();
+            constexpr size_t nodeLimit = 2048, edgeLimit = 8192;
+            constexpr int32_t mixerLimit = 2048;
+            const auto deadline = Clock::now() + std::chrono::milliseconds(120);
+            std::unordered_set<uintptr_t> visited;
+            while (!frontier.empty() && counted.nodes < nodeLimit && Clock::now() < deadline) {
+                auto node = frontier.top();
+                frontier.pop();
+                if (!visited.insert(node.handle.pointer).second) continue;
                 void *args[] = {&node.handle};
-                if (!game.value<uint8_t>(nodeValid, nullptr, args)) continue;
-                ++counted.nodes;
-                const Ref actual = game.call(nodeType, nullptr, args);
-                if (actual && game.api.class_from_system_type(actual) == animationPlayable) {
-                    const Ref leaf = game.call(nodeClip, nullptr, args);
-                    if (leaf && leaf == stockClip) {
-                        ++counted.oldCount;
-                        counted.oldWeight = std::max(counted.oldWeight, node.weight);
+                Class actual = nullptr;
+                int32_t count = -1;
+                try {
+                    if (!game.value<uint8_t>(nodeValid, nullptr, args)) continue;
+                    ++counted.nodes;
+                    const Ref reflected = game.call(nodeType, nullptr, args);
+                    actual = reflected ? game.api.class_from_system_type(reflected) : nullptr;
+                    if (actual == animationPlayable) {
+                        const Ref leaf = game.call(nodeClip, nullptr, args);
+                        if (leaf && leaf == stockClip) {
+                            ++counted.oldCount;
+                            counted.oldWeight = std::max(counted.oldWeight, node.weight);
+                        }
+                        if (leaf && leaf == editedClip) {
+                            ++counted.newCount;
+                            counted.newWeight = std::max(counted.newWeight, node.weight);
+                        }
+                        continue;
                     }
-                    if (leaf && leaf == editedClip) {
-                        ++counted.newCount;
-                        counted.newWeight = std::max(counted.newWeight, node.weight);
-                    }
+                    count = game.value<int32_t>(inputs, nullptr, args);
+                } catch (const std::exception &) {
+                    reject(actual ? actual : handle, count);
                     continue;
                 }
-                const auto count = game.value<int32_t>(inputs, nullptr, args);
-                if (count < 0 || count > 256) throw std::runtime_error("Original camera graph input count is unsupported");
-                if (count && (node.depth >= 24 || frontier.size() >= nodeLimit)) {
+                if (count < 0) {
+                    reject(actual ? actual : handle, count);
+                    continue;
+                }
+                counted.largestMixer = std::max(counted.largestMixer, count);
+                if (count > mixerLimit) {
+                    reject(actual ? actual : handle, count);
+                    counted.truncated = true;
+                }
+                if (count && node.depth >= 32) {
                     counted.truncated = true;
                     continue;
                 }
-                for (int32_t index = 0; index < count; ++index) {
+                const int32_t readCount = std::min(count, mixerLimit);
+                for (int32_t index = 0; index < readCount; ++index) {
+                    if (counted.edges >= edgeLimit || Clock::now() >= deadline) {
+                        counted.truncated = true;
+                        break;
+                    }
+                    ++counted.edges;
                     Node child{{}, 0.0F, node.depth + 1};
                     void *inputArgs[] = {&node.handle, &index, &child.handle};
-                    game.call(inputAt, nullptr, inputArgs);
-                    if (!child.handle.pointer) continue;
-                    const float weight = game.value<float>(inputWeight, nullptr, inputArgs);
-                    child.weight = std::isfinite(weight) ? node.weight * weight : 0;
-                    frontier.push_back(child);
+                    try {
+                        game.call(inputAt, nullptr, inputArgs);
+                        if (!child.handle.pointer) continue;
+                        const float weight = node.weight * game.value<float>(inputWeight, nullptr, inputArgs);
+                        child.weight = std::isfinite(weight) ? weight : 0;
+                    } catch (const std::exception &) {
+                        reject(actual ? actual : handle, count);
+                    }
+                    if (child.handle.pointer) frontier.push(child);
                 }
             }
             counted.truncated |= !frontier.empty();
@@ -172,9 +217,14 @@
         std::string graphDetail(Ref timeline) {
             try {
                 const auto graph = inspectGraph(timeline);
-                return " nodes=" + std::to_string(graph.nodes) + " stock=" + std::to_string(graph.oldCount) +
+                std::string status = " nodes=" + std::to_string(graph.nodes) + " stock=" + std::to_string(graph.oldCount) +
                        "/" + std::to_string(graph.oldWeight) + " edited=" + std::to_string(graph.newCount) +
-                       "/" + std::to_string(graph.newWeight) + (graph.truncated ? " truncated=1" : " truncated=0");
+                       "/" + std::to_string(graph.newWeight) + " maxInputs=" + std::to_string(graph.largestMixer) +
+                       " rejected=" + std::to_string(graph.rejected);
+                if (graph.rejected) {
+                    status += ":" + std::to_string(graph.firstRejectedCount) + "/" + graph.firstRejectedType;
+                }
+                return status + (graph.truncated ? " truncated=1" : " truncated=0");
             } catch (const std::exception &error) {
                 return std::string(" graphProbe=") + error.what();
             }

@@ -1,5 +1,6 @@
 """Build a private one-clip CAB for the in-memory Android GL camera proof."""
 from argparse import ArgumentParser
+from copy import copy
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -17,7 +18,7 @@ def ptr(path_id):
     return {"m_FileID": 0, "m_PathID": path_id}
 
 
-def make_camera_proof(stock_bytes, edited_bytes=None):
+def make_camera_proof(stock_bytes, edited_bytes=None, *, stock_script_binding=False):
     import UnityPy
     from webtools.core.mv_studio_timeline import export_timeline, parse_timeline
 
@@ -55,23 +56,48 @@ def make_camera_proof(stock_bytes, edited_bytes=None):
     assert [entry["script"] for entry in bindings["genericBindings"]] == [ptr(0), ptr(0), ptr(SCRIPT_ID)]
     assert bindings["genericBindings"][2]["attribute"] == 2282594708
     clip_raw = clip.get_raw_data()
-    identity = sha256(b"elichika-camera-proof\0" + clip_raw + script.get_raw_data()).hexdigest()
+    script_reference = ptr(SCRIPT_ID)
+    dependencies, externals = [], []
+    extra_objects = [script]
+    if stock_script_binding:
+        # Reuse the already-loaded original archive's MonoScript instance
+        # for the clipFov binding, without changing that original archive.
+        stock = UnityPy.load(stock_bytes)
+        stock_root, = (obj for obj in stock.objects if obj.path_id == 1 and obj.type.name == "AssetBundle")
+        stock_file = stock_root.assets_file
+        stock_bundle_name = stock_root.read_typetree()["m_AssetBundleName"]
+        assert stock_file.name == "CAB-2b0f3449d98ea2679bdee5e841dc2315"
+        assert stock_bundle_name == "so2035_expert.bindings.unity3d"
+        assert stock_file.objects[SCRIPT_ID].get_raw_data() == script.get_raw_data()
+        reference = copy(stock_file.externals[0])
+        archive = stock_file.name.lower()
+        assert reference.type == 0 and reference.guid == bytes(16)
+        reference.path = f"archive:/{archive}/{archive}"
+        externals.append(reference)
+        dependencies.append(stock_bundle_name)
+        script_reference["m_FileID"] = 1
+        bindings["genericBindings"][2]["script"] = script_reference
+        clip.save_typetree(clip_value)
+        identity = sha256(b"elichika-camera-proof-linked\0" + clip_raw + stock_file.name.encode()).hexdigest()
+        extra_objects = []
+    else:
+        identity = sha256(b"elichika-camera-proof\0" + clip_raw + script.get_raw_data()).hexdigest()
     cab_name = "CAB-" + identity[:32]
     asset_name = "elichika_camera_" + identity[32:56]
     assert cab_name not in bundle.files
 
     asset_ref = {"preloadIndex": 0, "preloadSize": 2, "asset": ptr(3)}
     root = asset.read_typetree()
-    root.update(m_Name=asset_name, m_AssetBundleName=asset_name, m_Dependencies=[], m_SceneHashes=[],
-                m_PreloadTable=[ptr(SCRIPT_ID), ptr(3)], m_Container=[(ASSET_PATH, asset_ref)], m_MainAsset=asset_ref)
+    root.update(m_Name=asset_name, m_AssetBundleName=asset_name, m_Dependencies=dependencies, m_SceneHashes=[],
+                m_PreloadTable=[script_reference, ptr(3)], m_Container=[(ASSET_PATH, asset_ref)], m_MainAsset=asset_ref)
     asset.save_typetree(root)
     clip.path_id = 3
-    serialized.objects = {obj.path_id: obj for obj in (asset, clip, script)}
+    serialized.objects = {obj.path_id: obj for obj in (asset, clip, *extra_objects)}
     serialized.types = [obj.serialized_type for obj in serialized.objects.values()]
     for index, obj in enumerate(serialized.objects.values()):
         obj.type_id = index
     serialized.script_types = []
-    serialized.externals = []
+    serialized.externals = externals
     serialized.name = cab_name
     bundle.files = {cab_name: serialized}
     output = bundle.save(packer="none")
@@ -80,18 +106,25 @@ def make_camera_proof(stock_bytes, edited_bytes=None):
     rebuilt_bundle, = checked.files.values()
     rebuilt, = rebuilt_bundle.files.values()
     assert list(rebuilt_bundle.files) == [cab_name]
-    assert len(rebuilt.types) == 3 and not rebuilt.externals and not rebuilt.script_types
-    assert set(rebuilt.objects) == {1, 3, SCRIPT_ID}
-    assert rebuilt.objects[3].get_raw_data() == clip_raw
+    assert len(rebuilt.types) == len(serialized.types) and not rebuilt.script_types
+    assert [entry.path for entry in rebuilt.externals] == [entry.path for entry in externals]
+    assert set(rebuilt.objects) == set(serialized.objects)
+    rewritten = rebuilt.objects[3]
+    if stock_script_binding:
+        assert rewritten.read_typetree() == clip_value
+    else:
+        assert rewritten.get_raw_data() == clip_raw
     main = rebuilt.objects[1].read_typetree()
     assert main["m_Container"] == [(ASSET_PATH, asset_ref)] and main["m_MainAsset"] == asset_ref
+    assert main["m_PreloadTable"] == [script_reference, ptr(3)] and main["m_Dependencies"] == dependencies
 
     return output, {
         "region": "gl", "platform": "android", "assetId": 1203503, "liveMasterId": 12035, "cab": cab_name,
         "cabSha256": sha256(output).hexdigest(), "cabBytes": len(output),
-        "clipBytesSha256": sha256(clip_raw).hexdigest(), "originalTimelineSha256": sha256(stock_bytes).hexdigest(),
+        "clipBytesSha256": sha256(rewritten.get_raw_data()).hexdigest(), "originalTimelineSha256": sha256(stock_bytes).hexdigest(),
         "editedTimelineSha256": sha256(edited_bytes).hexdigest(), "clip": CLIP_NAME, "assetPath": ASSET_PATH,
         "expectedStockFov": before[0]["fov"], "expectedEditedFov": after[0]["fov"], "keyframes": len(before),
+        "stockScriptArchive": externals[0].path if externals else None,
     }
 
 
@@ -102,6 +135,8 @@ def main():
     source.add_argument("--stock-cache", type=Path)
     parser.add_argument("--catalog", type=Path)
     parser.add_argument("--camera-timeline", type=Path)
+    parser.add_argument("--stock-script-binding", action="store_true",
+                        help="Reference the MonoScript in the active original timeline CAB.")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     if args.stock_cache and not args.catalog:
@@ -110,7 +145,7 @@ def main():
         parser.error("Use a fresh private output directory.")
     stock = load_stock_bundle(args)
     edited = args.camera_timeline.read_bytes() if args.camera_timeline else None
-    cab, receipt = make_camera_proof(stock, edited)
+    cab, receipt = make_camera_proof(stock, edited, stock_script_binding=args.stock_script_binding)
     with TemporaryDirectory(prefix=".native-camera-proof-", dir=args.output.parent) as temporary:
         staging = Path(temporary) / "camera-proof"
         staging.mkdir(mode=0o700)

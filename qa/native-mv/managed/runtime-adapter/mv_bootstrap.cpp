@@ -11,6 +11,10 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
+#include <queue>
+#include <unordered_set>
+#endif
 #include <stdexcept>
 #include <string>
 #include <string_view>
