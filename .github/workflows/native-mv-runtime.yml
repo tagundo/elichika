@@ -175,7 +175,7 @@ jobs:
           attempts=90
           if [[ "$VERIFY_PLAYBACK" == true ]]; then marker='FIRST_FRAME'; attempts=300; fi
           for attempt in $(seq 1 "$attempts"); do
-            adb -s "$device" logcat -d -s ElichikaNativeMV:I AndroidRuntime:E > "$work/evidence/host.log"
+            adb -s "$device" logcat -d -s ElichikaNativeMV:I Unity:E AndroidRuntime:E > "$work/evidence/host.log"
             if grep -qF "$marker" "$work/evidence/host.log" || grep -qE 'ElichikaNativeMV: (FAILED|original MV stage -1)' "$work/evidence/host.log"; then break; fi
             adb -s "$device" logcat -d -b crash > "$work/crash.log"
             if grep -qF '>>> com.tagundo.elichika <<<' "$work/crash.log"; then

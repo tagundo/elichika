@@ -304,6 +304,7 @@ public final class UnityDexModule {
         pending.add("Lcom/klab/nativeinput/NativeInputJava;");
         pending.add("Lcom/klab/jackpot/UnityBridge;");
         pending.add("Lcom/klab/jackpot/UnityPermissionBridge;");
+        pending.add("Lcom/klab/jackpot/billing/UnityBridge;");
         pending.add("Lcom/klab/jackpot/Listener;");
         pending.add("Lcom/klab/jackpot/PermissionListener;");
         Set<String> hostSharedReferences = new TreeSet<>();
@@ -320,10 +321,12 @@ public final class UnityDexModule {
             String ancestor = name;
             while (ancestor != null && all.containsKey(ancestor)) {
                 ancestor = all.get(ancestor).getSuperclass();
-                require(ancestor == null || !Set.of("Landroid/app/Activity;", "Landroid/app/Application;",
-                        "Landroid/app/Service;", "Landroid/content/BroadcastReceiver;",
-                        "Landroid/content/ContentProvider;").contains(ancestor),
-                        "Runtime closure would add an Android component: " + name);
+                boolean component = ancestor != null && Set.of("Landroid/app/Activity;",
+                        "Landroid/app/Application;", "Landroid/app/Service;",
+                        "Landroid/content/BroadcastReceiver;", "Landroid/content/ContentProvider;").contains(ancestor);
+                require(!component || Set.of("Lcom/android/billingclient/api/ProxyBillingActivity;",
+                        "Lcom/android/billingclient/api/zzg;").contains(name),
+                        "Unexpected Android component class in the DEX closure: " + name);
             }
 
             closure.put(name, cls);
@@ -349,7 +352,7 @@ public final class UnityDexModule {
         System.out.println("Non-framework unresolved names: " + missing);
         System.out.println("Host-provided focus policy: " + focusCalls);
         System.out.println("Reused host-owned classes: " + hostSharedReferences);
-        System.out.println("Excluded Android components, Adjust, and Google Play auth/game APIs");
+        System.out.println("No manifest changes. Only two allowed billing SDK Activity class definitions; no Adjust or Play auth/game APIs");
 
         System.out.println("Original Unity strings: " + observedStrings);
         System.out.println("Render call: " + sig(render.method()) + " at " + render.index()
