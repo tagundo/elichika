@@ -313,6 +313,7 @@ jobs:
               }
             ' "$work/private-host.log" > "$work/evidence/host.log"
             if grep -qE 'ElichikaNativeMV: (FAILED|original MV stage -1)' "$work/evidence/host.log"; then break; fi
+            if [[ "$VERIFY_CAMERA_CLIP" == true ]] && grep -qF 'Original temporary camera failed:' "$work/evidence/host.log"; then break; fi
             if grep -qF "$marker" "$work/evidence/host.log" &&
                { [[ "$VERIFY_EDITED_TIMELINE" != true ]] || grep -qF 'Original replay t=' "$work/evidence/host.log"; } &&
                { [[ "$VERIFY_CAMERA_CLIP" != true ]] || grep -qF 'Original temporary camera restored frame=' "$work/evidence/host.log"; }; then break; fi
