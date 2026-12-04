@@ -637,9 +637,85 @@ def verify_paused_preview(device, pid, read, settled, evidence_path, evidence, p
     evidence["stage"] = "stock-pause-popup-absent"
 
 
+def verify_catalog_controls(editor):
+    wait_for("the installed GL song catalog", lambda: editor.visible("#mv-game-load"), 90)
+    hide, performance, act = "#mv-game-hide-unlisted", "#mv-game-performance", "#mv-game-act"
+    ensure(editor.evaluate(f"""{json.dumps([hide, performance, act])}.every(id =>
+        [...document.querySelector(id).labels].some(label => label.textContent.trim()))""", read_only=True),
+           "The Android MV picker filters need accessible labels")
+
+    def options(selector):
+        return set(editor.evaluate(f"""[...document.querySelector({json.dumps(selector)}).options]
+            .filter(option => !option.disabled).map(option => option.value)""", read_only=True))
+
+    ensure({"group:1", "group:2", "group:3", "unit:2"} <= options(act),
+           "The GL picker is missing a stock group or BiBi")
+    songs = "#mv-game-song"
+    listed = options(songs)
+    checked = f"document.querySelector({json.dumps(hide)}).checked"
+    ensure(editor.evaluate(checked, read_only=True) and {LIVE, "10043"} <= listed and "50043" not in listed,
+           "The GL picker did not hide the live-only Cutie Panther entry by default")
+    editor.click(hide)
+    try:
+        ensure("50043" in options(songs), "Turning off Hide entries did not reveal the live-only Cutie Panther entry")
+    finally:
+        editor.click(hide)
+    try:
+        editor.select(performance, "solo")
+        solo = options(songs)
+        ensure(LIVE in solo and "10001" not in solo, "The solo filter returned the wrong GL songs")
+        editor.select(performance, "group")
+        groups = options(songs)
+        ensure({"10001", "11001"} <= groups and LIVE not in groups, "The group filter returned the wrong GL songs")
+        editor.select(act, "group:1")
+        muse = options(songs)
+        ensure("10001" in muse and "11001" not in muse and muse < groups, "The μ's filter returned the wrong GL songs")
+        editor.select(act, "unit:2")
+        bibi = options(songs)
+        ensure({"10005", "10043"} <= bibi and "10001" not in bibi and bibi < muse,
+               "The BiBi filter returned the wrong GL songs")
+    finally:
+        editor.select(act, "")
+        editor.select(performance, "")
+    ensure(options(songs) == listed, "Resetting the picker filters did not restore the GL song list")
+    return {"hiddenByDefault": True, "liveOnlySong": 50043, "soloSongs": len(solo), "groupSongs": len(groups),
+            "museSongs": len(muse), "bibiSongs": len(bibi)}
+
+
+def verify_playhead_reveal(editor):
+    follow, zoom, scroll = "#mv-follow-playhead", "#mv-zoom", "document.querySelector('#mv-timeline-scroll')"
+    pressed = f"document.querySelector({json.dumps(follow)}).getAttribute('aria-pressed')"
+    original_pressed = editor.evaluate(pressed, read_only=True)
+    original_zoom, original_scroll = editor.evaluate(f"[document.querySelector('#mv-zoom').value, {scroll}.scrollLeft]",
+                                                    read_only=True)
+
+    def visible():
+        return editor.evaluate(f"""(() => {{
+            const scroll = {scroll}, head = scroll.querySelector('.mv-playhead').getBoundingClientRect();
+            const lane = scroll.querySelector('.mv-lane-label').getBoundingClientRect();
+            const right = scroll.getBoundingClientRect().left + scroll.clientLeft + scroll.clientWidth;
+            return head.left >= lane.right && head.right <= right;
+        }})()""", read_only=True)
+
+    try:
+        if original_pressed == "true":
+            editor.click(follow)
+        editor.select(zoom, "96")
+        editor.evaluate(f"{scroll}.scrollLeft = {scroll}.scrollWidth")
+        wait_for("the paused playhead to be outside the timeline viewport", lambda: not visible(), 5)
+        editor.click(follow)
+        ensure(editor.evaluate(pressed, read_only=True) == "true", "Follow playhead did not turn on")
+        wait_for("Follow playhead to reveal the paused time", visible, 5)
+    finally:
+        if editor.evaluate(pressed, read_only=True) != original_pressed:
+            editor.click(follow)
+        editor.select(zoom, original_zoom)
+        editor.evaluate(f"{scroll}.scrollLeft = {original_scroll}")
+
+
 def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_quality=None, private_worker=None,
              opening_home=None, paused_preview=None, preview_layer=None, verify_original_import=False,
-             verify_managed_override=False):
+             verify_managed_override=False, verify_picker_controls=False):
     wait_for("shipped Original renderer control", lambda: editor.visible("#mv-native-toggle"), 90)
     original_toggle = "document.querySelector('#mv-native-toggle').getAttribute('aria-pressed')"
     selected_original = editor.evaluate(original_toggle, read_only=True) == "true"
@@ -657,6 +733,7 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
     editor.click("#mv-import-game")
     editor.select("#mv-game-region", "gl")
     editor.select("#mv-game-platform", "android")
+    picker_controls = verify_catalog_controls(editor) if verify_picker_controls else None
     editor.select("#mv-game-song", LIVE)
     editor.select("#mv-game-variant", ASSET)
     if verify_original_import:
@@ -813,6 +890,12 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
     editor.seek(SEEK_TIME)
     sought = wait_for("original clock scrub while paused", read, 15,
                       lambda value: not value["playing"] and abs(value["time"] - SEEK_TIME) < 0.2)
+    if picker_controls is not None:
+        verify_playhead_reveal(editor)
+        held = read()
+        ensure(not held["playing"] and abs(held["time"] - sought["time"]) < 0.12,
+               "Follow playhead changed the paused original engine time")
+        picker_controls["pausedPlayheadRevealed"] = True
     editor.play_control(False)
     resumed = wait_for("original engine resume at scrubbed time", read, 15,
                        lambda value: value["playing"] and value["time"] > sought["time"] + 0.3)
@@ -836,6 +919,7 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
             **({"rendererPid": renderer, "focusedWindows": device.window_focus()} if device.isolated_editor else {}),
             **({"openingHome": opening_home} if opening_home is not None else {}),
             **({"pausedPreview": paused_preview} if paused_preview is not None else {}),
+            **({"pickerControls": picker_controls} if picker_controls is not None else {}),
             **({"coldOpenWallSeconds": {"firstFrame": round(open_to_first_frame, 3),
                                         "advancingAudio": round(open_to_advancing_audio, 3)}}
                if private_worker and private_worker.verify_boot else {}),
@@ -1086,6 +1170,7 @@ def main():
     parser.add_argument("--verify-opening-home", action="store_true", help="Return from the launcher during original MV startup")
     parser.add_argument("--verify-pause-ui", action="store_true", help="Verify the paused editor has no stock game popup")
     parser.add_argument("--verify-preview-layer", action="store_true", help="Check the editor menu over the Unity stage on Android")
+    parser.add_argument("--verify-picker-controls", action="store_true", help="Check the GL picker filters and paused Follow playhead")
     parser.add_argument("--verify-before-mod-fixture", type=Path,
                         help="Check a prepared disposable managed-slot fixture in ordinary and before-mod Unity")
     parser.add_argument("--reopen-native", action="store_true", help="Use the editor's native reopen control for worker lifecycle tests")
@@ -1152,7 +1237,8 @@ def main():
                                   private_worker=private_worker, opening_home=opening_home,
                                   paused_preview=paused_preview, preview_layer=preview_layer,
                                   verify_original_import=args.verify_original_import,
-                                  verify_managed_override=before_mod is not None)
+                                  verify_managed_override=before_mod is not None,
+                                  verify_picker_controls=args.verify_picker_controls)
                 if preview_layer is not None:
                     result["previewLayer"] = preview_layer
                 if before_mod is not None:
