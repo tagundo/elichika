@@ -10,6 +10,7 @@ import com.android.tools.smali.dexlib2.iface.Method;
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction;
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction;
 import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction;
+import com.android.tools.smali.dexlib2.iface.instruction.OffsetInstruction;
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction;
 import com.android.tools.smali.dexlib2.iface.reference.*;
 import com.android.tools.smali.dexlib2.iface.value.*;
@@ -302,6 +303,72 @@ public final class UnityDexModule {
                 new ImmutableMethodReference(MV_HOST, "setUnityDecorVisibility", List.of(VIEW, "I"), "V"));
     }
 
+    private static ClassDef beforeNativeWindowStartup(ClassDef player, boolean patch) {
+        final String ctor = PLAYER + "-><init>(" + CONTEXT + ")V";
+        final var init = new ImmutableMethodReference(PLAYER, "initJni", List.of(CONTEXT), "V");
+        final var prepare = new ImmutableMethodReference(MV_HOST, "prepareUnityWindowPolicy", List.of(CONTEXT), "V");
+        Method owner = null;
+        for (Method candidate : player.getMethods()) {
+            if (!sig(candidate).equals(ctor)) continue;
+            require(owner == null, "Duplicate Unity constructor");
+            owner = candidate;
+        }
+        require(owner != null && owner.getAccessFlags() == 0x10001 && owner.getImplementation() != null,
+                "Pinned Unity constructor differs");
+        var implementation = owner.getImplementation();
+        List<Instruction> instructions = new ArrayList<>();
+        implementation.getInstructions().forEach(instructions::add);
+        int nativeIndex = -1;
+        for (int index = 0; index < instructions.size(); ++index) {
+            if (!call(instructions.get(index), sig(init))) continue;
+            require(nativeIndex == -1, "Duplicate original Unity initJni call");
+            nativeIndex = index;
+        }
+        require(nativeIndex > 2 && nativeIndex + 1 < instructions.size() && implementation.getRegisterCount() == 8 &&
+                        implementation.getTryBlocks().isEmpty() && instructions.get(nativeIndex).getOpcode() == Opcode.INVOKE_DIRECT &&
+                        instructions.get(nativeIndex) instanceof FiveRegisterInstruction nativeRegisters &&
+                        nativeRegisters.getRegisterCount() == 2 && nativeRegisters.getRegisterC() == 6 &&
+                        nativeRegisters.getRegisterD() == 7 && instructions.get(nativeIndex + 1).getOpcode() == Opcode.IGET_OBJECT,
+                "Pinned Unity initJni call or registers differ");
+        int preparationIndex = patch ? nativeIndex : nativeIndex - 1;
+        require(instructions.get(preparationIndex - 1).getOpcode() == Opcode.RETURN_VOID,
+                "Original Unity constructor failed-load exit moved");
+        if (!patch) {
+            final var preparation = instructions.get(preparationIndex);
+            require(preparation.getOpcode() == Opcode.INVOKE_STATIC && call(preparation, sig(prepare)) &&
+                            preparation instanceof FiveRegisterInstruction prepRegisters &&
+                            prepRegisters.getRegisterCount() == 1 && prepRegisters.getRegisterC() == 7,
+                    "Unity window preparation callback is not on the initJni entry");
+        }
+
+        int address = 0;
+        for (int i = 0; i < preparationIndex; ++i) address += instructions.get(i).getCodeUnits();
+        int current = 0;
+        boolean afterLoad = false, afterSuccess = false;
+        for (int i = 0; i < preparationIndex; ++i) {
+            final Instruction instruction = instructions.get(i);
+            afterLoad |= call(instruction, PLAYER + "->a(Landroid/content/pm/ApplicationInfo;)V");
+            if (afterLoad && i >= 2 && instruction.getOpcode() == Opcode.IF_NEZ &&
+                    instruction instanceof OffsetInstruction branch && current + branch.getCodeOffset() == address &&
+                    call(instructions.get(i - 2), UNITY + "n;->c()Z") &&
+                    instructions.get(i - 1).getOpcode() == Opcode.MOVE_RESULT) afterSuccess = true;
+            current += instruction.getCodeUnits();
+        }
+        require(afterSuccess, "Unity window preparation is not reached by the native loader success branch");
+        var body = new MutableMethodImplementation(implementation);
+        final var original = new BuilderInstruction35c(Opcode.INVOKE_DIRECT, 2, 6, 7, 0, 0, 0, init);
+        if (patch) {
+            // Keep the loader's success label on the guard, not on the moved
+            // native call after it.
+            body.replaceInstruction(nativeIndex, new BuilderInstruction35c(Opcode.INVOKE_STATIC, 1, 7, 0, 0, 0, 0, prepare));
+            body.addInstruction(nativeIndex + 1, original);
+        } else {
+            body.removeInstruction(nativeIndex);
+            body.replaceInstruction(preparationIndex, original);
+        }
+        return withMethod(new RenderSite(player, owner, instructions, preparationIndex), body);
+    }
+
     private static ClassDef replaceWindowRequest(ClassDef owner, boolean patch, String method,
                                                  int flags, int registers, int length, int index, int value,
                                                  int receiver, int first, int second,
@@ -368,7 +435,7 @@ public final class UnityDexModule {
         try {
             write(unpatched, classes);
             Map<String, ClassDef> edited = new TreeMap<>(classes);
-            edited.put(PLAYER, windowRequests(withMethod(oldLabel, labelBody), true));
+            edited.put(PLAYER, beforeNativeWindowStartup(windowRequests(withMethod(oldLabel, labelBody), true), true));
             edited.put(BILLING_RECEIVER, withMethod(oldBilling, billingBody));
             write(patched, edited);
             var decoded = sorted(DexFileFactory.loadDexFile(patched.toFile(), OPS).getClasses());
@@ -384,7 +451,7 @@ public final class UnityDexModule {
             var originalLookup = new ImmutableMethodReference(RESOURCES, "getString", List.of("I"), TEXT);
             restoreLabel.replaceInstruction(emittedLabel.index(),
                     new BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 2, 0, 4, 0, 0, 0, originalLookup));
-            decoded.put(PLAYER, windowRequests(withMethod(emittedLabel, restoreLabel), false));
+            decoded.put(PLAYER, beforeNativeWindowStartup(windowRequests(withMethod(emittedLabel, restoreLabel), false), false));
             RenderSite emitted = site(decoded.values());
             require(sig(emitted.method()).equals(sig(baseline.method())) && emitted.index() == 1
                             && emitted.instructions().size() == 4
@@ -405,7 +472,7 @@ public final class UnityDexModule {
             Files.deleteIfExists(unpatched);
             Files.deleteIfExists(dir);
         }
-        System.out.println("PRESERVATION PASS: tick, accessibility label, billing registration and two scoped window calls; reverting restores all stock DEX bytes");
+        System.out.println("PRESERVATION PASS: tick, accessibility label, billing registration and scoped window calls; reverting restores all stock DEX bytes");
     }
 
     public static void main(String[] args) throws Exception {

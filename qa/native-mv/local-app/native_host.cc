@@ -1,9 +1,11 @@
 #include <android/log.h>
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <dlfcn.h>
 #include <jni.h>
+#include <link.h>
 #include <unistd.h>
 #include <vector>
 
@@ -17,6 +19,80 @@ extern "C" int mv_bootstrap_set_local_account(MvBootstrap *, int32_t, int32_t, c
 namespace {
 
 constexpr char TAG[] = "ElichikaNativeMV";
+
+constexpr ElfW(Addr) unityFullscreenMask = 0xe6bf34;
+constexpr ElfW(Addr) unityFullscreenMaskGuard = 0xe6bf38;
+constexpr uint8_t unityBuildId[] = {
+    0xe8, 0xc9, 0xd4, 0x6c, 0xd7, 0xc5, 0xa4, 0x61, 0xc7, 0x23,
+    0x00, 0x7e, 0x47, 0x14, 0xc3, 0x31, 0x8e, 0xd9, 0x55, 0x3c,
+};
+
+bool mappedUnityRange(const dl_phdr_info &image, ElfW(Addr) offset, size_t length,
+                      ElfW(Word) protection, bool zeroInitialized = false) {
+    for (ElfW(Half) index = 0; index < image.dlpi_phnum; ++index) {
+        const auto &segment = image.dlpi_phdr[index];
+        if (segment.p_type != PT_LOAD || segment.p_flags != protection || offset < segment.p_vaddr) continue;
+        const auto relative = offset - segment.p_vaddr;
+        if (relative <= segment.p_memsz && length <= segment.p_memsz - relative &&
+            (!zeroInitialized || relative >= segment.p_filesz)) return true;
+    }
+    return false;
+}
+
+bool originalUnityBuildId(const dl_phdr_info &image) {
+    for (ElfW(Half) index = 0; index < image.dlpi_phnum; ++index) {
+        const auto &segment = image.dlpi_phdr[index];
+        if (segment.p_type != PT_NOTE || segment.p_filesz > 4096 ||
+            !mappedUnityRange(image, segment.p_vaddr, segment.p_filesz, PF_R | PF_X)) continue;
+        const auto *cursor = reinterpret_cast<const uint8_t *>(image.dlpi_addr + segment.p_vaddr);
+        auto remaining = segment.p_filesz;
+        while (remaining >= sizeof(ElfW(Nhdr))) {
+            ElfW(Nhdr) header;
+            std::memcpy(&header, cursor, sizeof(header));
+            cursor += sizeof(header);
+            remaining -= sizeof(header);
+            const size_t name = (static_cast<size_t>(header.n_namesz) + 3) & ~size_t{3};
+            const size_t desc = (static_cast<size_t>(header.n_descsz) + 3) & ~size_t{3};
+            if (name > remaining || desc > remaining - name) break;
+            if (header.n_type == NT_GNU_BUILD_ID && header.n_namesz == 4 && header.n_descsz == sizeof(unityBuildId) &&
+                std::memcmp(cursor, "GNU\0", 4) == 0 && std::memcmp(cursor + name, unityBuildId, desc) == 0) return true;
+            cursor += name + desc;
+            remaining -= name + desc;
+        }
+    }
+    return false;
+}
+
+template<size_t Count> bool matchesUnityCode(const dl_phdr_info &image, ElfW(Addr) offset,
+                                            const uint32_t (&words)[Count]) {
+    return mappedUnityRange(image, offset, sizeof(words), PF_R | PF_X) &&
+        std::memcmp(reinterpret_cast<const void *>(image.dlpi_addr + offset), words, sizeof(words)) == 0;
+}
+
+struct UnityWindowImage {
+    uintptr_t base = 0;
+    unsigned matches = 0;
+};
+
+int findUnityFullscreenCache(dl_phdr_info *image, size_t, void *user) {
+    const char *file = image->dlpi_name;
+    const char *slash = file ? std::strrchr(file, '/') : nullptr;
+    if (!file || std::strcmp(slash ? slash + 1 : file, "libunity.so") != 0) return 0;
+    auto &result = *static_cast<UnityWindowImage *>(user);
+    ++result.matches;
+    // GL b25: acquire the once guard, cache the Java UI flag mask, then
+    // merge it with the Activity DecorView flags and call the Java setter.
+    if (originalUnityBuildId(*image) &&
+        matchesUnityCode(*image, 0x328628, {0xf0005a08, 0x913ce108, 0x08dffd08, 0x37000428}) &&
+        matchesUnityCode(*image, 0x3286a4, {0xf0005a00, 0xf0005a09, 0x913ce000, 0xb90f3528, 0x941f7e9b}) &&
+        matchesUnityCode(*image, 0x3286e0, {0xf0005a08, 0xb94f3508, 0x7200027f, 0x2a1f03e1, 0x2a000109, 0x0a280008}) &&
+        matchesUnityCode(*image, 0x328724, {0x910023e0, 0x910003e1, 0x9415ec68}) &&
+        mappedUnityRange(*image, unityFullscreenMask, sizeof(uint32_t), PF_R | PF_W, true) &&
+        mappedUnityRange(*image, unityFullscreenMaskGuard, sizeof(uint64_t), PF_R | PF_W, true)) {
+        result.base = image->dlpi_addr;
+    }
+    return 0;
+}
 
 #if defined(ELICHIKA_MV_LINK_ADAPTER)
 std::atomic<MvBootstrap *> configured{nullptr};
@@ -54,6 +130,22 @@ struct UnityRuntime {
 };
 
 }  // namespace
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_elichika_native_1mv_UnityMvHost_preserveNativeWindowPolicy(JNIEnv *, jclass) {
+    UnityWindowImage image;
+    dl_iterate_phdr(findUnityFullscreenCache, &image);
+    if (image.matches != 1 || !image.base) return JNI_FALSE;
+    const auto *mask = reinterpret_cast<const uint32_t *>(image.base + unityFullscreenMask);
+    auto *guard = reinterpret_cast<uint64_t *>(image.base + unityFullscreenMaskGuard);
+    if (__atomic_load_n(mask, __ATOMIC_ACQUIRE) != 0) return JNI_FALSE;
+    uint64_t pristine = 0;
+    // Before the pinned UnityPlayer initJni, keep the zero-filled BSS value
+    // as the SDK's cached full-screen mask. Do not rewrite an active cache.
+    if (!__atomic_compare_exchange_n(guard, &pristine, 1, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) return JNI_FALSE;
+    __android_log_print(ANDROID_LOG_INFO, TAG, "MV_EDITOR original Unity window flag mask preserved");
+    return JNI_TRUE;
+}
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_tagundo_elichika_mv_NativeMvActivity_tickOriginalUnity(JNIEnv *, jclass) {

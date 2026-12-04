@@ -1,9 +1,11 @@
 package dev.elichika.native_mv;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.res.Configuration;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.view.Surface;
 import android.view.View;
 import android.view.Window;
@@ -64,6 +66,7 @@ public final class UnityMvHost implements AutoCloseable {
 
     private static boolean playerClaimed;
     private static final Map<Window, WeakReference<View>> editorWindows = new WeakHashMap<>();
+    private static native boolean preserveNativeWindowPolicy();
 
     public static void preserveEditorWindow(Activity activity) {
         requireMain();
@@ -93,6 +96,18 @@ public final class UnityMvHost implements AutoCloseable {
             }
         }
         decor.setSystemUiVisibility(visibility);
+    }
+
+    /** Called after loading the pinned engine, before its first initJni. */
+    public static void prepareUnityWindowPolicy(Context context) {
+        if (!(context instanceof Activity owner)) return;
+        synchronized (editorWindows) {
+            if (!editorWindows.containsKey(owner.getWindow())) return;
+        }
+        requireMain();
+        if (!preserveNativeWindowPolicy()) {
+            Log.w("ElichikaNativeMV", "MV_EDITOR original Unity window policy could not be readied");
+        }
     }
 
     private final Activity activity;
