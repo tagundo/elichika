@@ -32,6 +32,25 @@ enum MvPlaybackCommandResult {
     MV_PLAYBACK_FAILED = -2,
 };
 
+enum MvTimelineEditKind {
+    MV_EDIT_CAMERA_FOV = 1,
+    MV_EDIT_ASSET_RETIME = 2,
+    MV_EDIT_ASSET_CLONE = 3,
+    MV_EDIT_ASSET_DELETE = 4,
+};
+
+enum MvTimelineTrack {
+    MV_EDIT_CAMERA1 = 1,
+    MV_EDIT_EXPERT_FLOOR = 2,
+};
+
+enum { MV_TIMELINE_EDIT_LIMIT = 8 };
+
+typedef struct MvTimelineEdit {
+    int32_t kind, track;
+    double sourceStartSeconds, sourceDurationSeconds, startSeconds, durationSeconds, value;
+} MvTimelineEdit;
+
 typedef struct MvPlaybackSnapshot {
     double positionSeconds;
     double durationSeconds;
@@ -39,6 +58,7 @@ typedef struct MvPlaybackSnapshot {
     int32_t ready;
     int32_t playing;
     int32_t commandResult;
+    uint32_t editCapabilities;
 } MvPlaybackSnapshot;
 
 MvBootstrap *mv_bootstrap_create(MvBootstrapRequest request);
@@ -54,6 +74,10 @@ int mv_bootstrap_tick(MvBootstrap *bootstrap, void *il2cppHandle);
  * 1 means queued. The snapshot reports the eventual original engine result.
  * The seconds argument is used by seek. Both functions are safe off UnityMain. */
 int mv_bootstrap_enqueue_command(MvBootstrap *bootstrap, int command, int64_t requestId, double seconds);
+/* Replace the previous preview using original event spans. A zero count
+ * restores the original timeline. Supported kinds are advertised by bit
+ * (kind - 1) in the playback snapshot. */
+int mv_bootstrap_enqueue_edits(MvBootstrap *bootstrap, int64_t requestId, const MvTimelineEdit *edits, size_t count);
 int mv_bootstrap_playback_snapshot(MvBootstrap *bootstrap, MvPlaybackSnapshot *snapshot);
 /* Copy the diagnostic on the same thread before the next tick. */
 const char *mv_bootstrap_detail(const MvBootstrap *bootstrap);
