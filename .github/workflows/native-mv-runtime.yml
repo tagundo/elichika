@@ -51,7 +51,8 @@ jobs:
           VERIFY_EDITOR: ${{ inputs.verify_editor }}
           MV_EDITED_TIMELINE_OBSERVER: ${{ inputs.verify_edited_timeline }}
           MV_CAMERA_CLIP_PROOF: ${{ inputs.verify_camera_clip }}
-          MV_FLOOR_RENDER_PROOF: ${{ inputs.editor_diagnostics == 'floor-render' }}
+          MV_FLOOR_RENDER_PROOF: ${{ inputs.editor_diagnostics == 'floor-render' || inputs.editor_diagnostics == 'floor-replay' }}
+          MV_FLOOR_PARTICLE_REPLAY: ${{ inputs.editor_diagnostics == 'floor-replay' }}
         run: |
           set -euo pipefail
           export ANDROID_SDK_ROOT=$ANDROID_HOME
@@ -148,7 +149,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y adb apksigner zipalign aapt
           case "$EDITOR_DIAGNOSTICS" in
-            off|floor-render|page-mv) ;;
+            off|floor-render|floor-replay|page-mv) ;;
             close-stock|close-edited) sudo apt-get install -y gdb ;;
             *) echo "Invalid editor diagnostics mode" >&2; exit 1 ;;
           esac
@@ -352,7 +353,7 @@ jobs:
             editor_packages=(websockets==15.0.1)
             editor_checks=(--verify-live-floor)
             case "$EDITOR_DIAGNOSTICS" in
-              floor-render)
+              floor-render|floor-replay)
                 editor_packages+=(Pillow==11.3.0)
                 export ELICHIKA_QA_FLOOR_RENDER=1
                 ;;
