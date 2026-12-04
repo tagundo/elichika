@@ -43,6 +43,7 @@ public final class OriginalMvWorkerActivity extends Activity {
     private String token;
     private int displayId, taskId;
     private long latestCommand, rejectedCommand;
+    private long latestCamera, rejectedCamera;
     private boolean workerProcess, ownerLinked, resumed, requested, finished;
     private boolean firstFrameReported;
 
@@ -126,6 +127,7 @@ public final class OriginalMvWorkerActivity extends Activity {
             case VIEWPORT -> setViewport(data);
             case OUTPUT_SURFACE -> setOwnerOutput(data);
             case COMMAND, EDITS -> command(message.what, data);
+            case CAMERA -> camera(data);
             case SUSPEND -> {
                 Log.i(TAG, "MV_WORKER PLAYER_PAUSE_BEGIN");
                 pausePlayer();
@@ -138,6 +140,13 @@ public final class OriginalMvWorkerActivity extends Activity {
             default -> { }
         }
         return true;
+    }
+
+    private void camera(Bundle data) {
+        final long id = data.getLong("request");
+        if (id <= latestCamera) return;
+        latestCamera = id;
+        if (!engine.camera(id, data.getFloatArray("pose"))) rejectedCamera = id;
     }
 
     private void command(int operation, Bundle data) {
@@ -163,7 +172,9 @@ public final class OriginalMvWorkerActivity extends Activity {
     private void poll() {
         if (finished || engine == null || !requested) return;
         reportFirstFrame();
-        if (!send(owner, token, SNAPSHOT, snapshot(engine.snapshot(), rejectedCommand), null)) {
+        final Bundle state = snapshot(engine.snapshot(), rejectedCommand);
+        putCameraSnapshot(state, engine.cameraSnapshot(), rejectedCamera);
+        if (!send(owner, token, SNAPSHOT, state, null)) {
             finish();
             return;
         }

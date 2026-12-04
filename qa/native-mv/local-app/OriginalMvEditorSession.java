@@ -38,6 +38,8 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     record TimelineEdit(int kind, int track, double sourceStart, double sourceDuration,
                         double start, double duration, double value) {}
 
+    record CameraSnapshot(float[] pose, long completedRequestId, boolean active, int commandResult) {}
+
     interface Observer { void stateChanged(boolean ready, boolean failed); }
 
     private static native boolean selectOriginalTarget(int live, int difficulty, int stage, int asset);
@@ -46,6 +48,8 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     private static native boolean sendOriginalCommand(int action, long id, double seconds);
     private static native boolean sendOriginalEdits(long id, int[] kindsAndTracks, double[] values);
     private static native Snapshot readOriginalSnapshot();
+    private static native CameraSnapshot readOriginalCamera();
+    private static native boolean sendOriginalCamera(long id, float[] pose);
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Activity activity;
@@ -309,6 +313,12 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
             values[5 * i + 4] = edit.value();
         }
         return sendOriginalEdits(id, kindsAndTracks, values);
+    }
+
+    @Override public CameraSnapshot cameraSnapshot() { return ready && !closed ? readOriginalCamera() : null; }
+
+    @Override public boolean camera(long id, float[] pose) {
+        return ready && !closed && sendOriginalCamera(id, pose);
     }
 
     @Override public void place(int x, int y, int width, int height) {

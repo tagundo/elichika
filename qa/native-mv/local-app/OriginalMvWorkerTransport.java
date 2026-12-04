@@ -67,6 +67,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     private boolean preparingPacks, packsReady;
     private Rect sentViewport;
     private OriginalMvEditorSession.Snapshot snapshot;
+    private OriginalMvEditorSession.CameraSnapshot cameraSnapshot;
     private IntConsumer closeCompletion;
 
     static boolean isConfigured(Activity activity) {
@@ -318,7 +319,10 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         final Bundle data = message.getData();
         switch (message.what) {
             case CONNECTED -> connect(message.replyTo, data.getInt("pid"));
-            case SNAPSHOT -> snapshot = readSnapshot(data);
+            case SNAPSHOT -> {
+                snapshot = readSnapshot(data);
+                cameraSnapshot = readCameraSnapshot(data);
+            }
             case FRAME -> {
                 snapshot = readSnapshot(data);
                 frameWidth = data.getInt("width");
@@ -378,6 +382,16 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         return ready() && edits.length <= EDIT_LIMIT && send(worker, token, EDITS, edits(id, edits), null);
     }
 
+    @Override public OriginalMvEditorSession.CameraSnapshot cameraSnapshot() { return ready() ? cameraSnapshot : null; }
+
+    @Override public boolean camera(long id, float[] pose) {
+        if (cameraSnapshot() == null) return false;
+        final Bundle data = new Bundle();
+        data.putLong("request", id);
+        data.putFloatArray("pose", pose);
+        return send(worker, token, CAMERA, data, null);
+    }
+
     @Override public void resume() {
         resumed = true;
         updateWorker();
@@ -427,6 +441,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         playerResumed = presented = false;
         frameWidth = frameHeight = 0;
         snapshot = null;
+        cameraSnapshot = null;
         main.removeCallbacks(startTimeout);
         main.removeCallbacks(sampleOutput);
         output.setVisibility(View.INVISIBLE);

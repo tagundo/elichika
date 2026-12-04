@@ -45,6 +45,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Activity activity;
     private final WebView web;
+    private final boolean workerAvailable;
     private final boolean previewQualityAvailable;
     private OriginalMvEditorTransport engine;
     private Target target;
@@ -54,6 +55,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private long nextGeneration;
     private String generation;
     private long nextCommand;
+    private long nextCameraCommand;
     private Pending pending;
     private boolean editorSelected;
     private boolean resumeKnown;
@@ -75,8 +77,8 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private OriginalMvEditorBridge(Activity activity, WebView web) {
         this.activity = activity;
         this.web = web;
-        previewQualityAvailable = OriginalMvWorkerTransport.isConfigured(activity) &&
-                OriginalMvEditorSession.supportsPreviewQuality();
+        workerAvailable = OriginalMvWorkerTransport.isConfigured(activity);
+        previewQualityAvailable = workerAvailable && OriginalMvEditorSession.supportsPreviewQuality();
     }
 
     public static void attach(WebView view) {
@@ -161,6 +163,16 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
                     requireSession(request);
                     previewEdits(request.getJSONArray("edits"), id, reply);
                 }
+                case "camera" -> {
+                    requireSession(request);
+                    final float[] pose = readCameraPose(request.get("pose"));
+                    final long token = ++nextCameraCommand;
+                    if (engine == null || !engine.camera(token, pose)) {
+                        error(reply, id, "The original MV camera is unavailable.");
+                    } else {
+                        success(reply, id, new JSONObject().put("status", status()).put("cameraRequestId", token));
+                    }
+                }
                 default -> error(reply, id, "Unsupported original MV command.");
             }
         } catch (JSONException invalid) {
@@ -224,6 +236,25 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         return value.doubleValue();
     }
 
+    private static float[] readCameraPose(Object raw) throws JSONException {
+        if (raw == JSONObject.NULL) return null;
+        if (!(raw instanceof JSONArray values) || values.length() != 8) throw new JSONException("Invalid camera pose");
+        final float[] pose = new float[8];
+        double rotation = 0;
+        for (int i = 0; i < pose.length; i++) {
+            final Object field = values.get(i);
+            if (!(field instanceof Number value) || !Double.isFinite(value.doubleValue())) {
+                throw new JSONException("Invalid camera pose");
+            }
+            final double scalar = value.doubleValue();
+            if (i < 3 && Math.abs(scalar) > 10000) throw new JSONException("Invalid camera position");
+            if (i >= 3 && i < 7) rotation += scalar * scalar;
+            pose[i] = (float) scalar;
+        }
+        if (Math.abs(rotation - 1) > 0.01 || pose[7] < 1 || pose[7] > 179) throw new JSONException("Invalid camera pose");
+        return pose;
+    }
+
     private static long integer(JSONObject object, String key, long minimum, long maximum) throws JSONException {
         final double value = number(object, key);
         if (value < minimum || value > maximum || Math.rint(value) != value) throw new JSONException("Invalid integer");
@@ -258,7 +289,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
             else if (ready) phase = "ready";
             layout();
         };
-        final OriginalMvEditorTransport opened = OriginalMvWorkerTransport.isConfigured(activity)
+        final OriginalMvEditorTransport opened = workerAvailable
                 ? new OriginalMvWorkerTransport(activity, parent, observer, this::workerExited)
                 : new OriginalMvEditorSession(activity, parent, () ->
                         closing == null && ownsDocument() && web.isShown() && (resumeKnown ? resumed : focusedAtOpen), observer);
@@ -295,6 +326,15 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
                 .put("platform", "android").put("region", "gl")
                 .put("session", generation == null ? JSONObject.NULL : generation).put("playing", ready && snapshot.playing())
                 .put("time", ready ? snapshot.time() : 0).put("duration", ready ? snapshot.duration() : 0);
+        if (workerAvailable) status.put("preferredRenderer", "original");
+        final OriginalMvEditorSession.CameraSnapshot camera = ready ? engine.cameraSnapshot() : null;
+        if (camera != null) {
+            final JSONArray pose = new JSONArray();
+            for (float component : camera.pose()) pose.put((double) component);
+            actions.put("camera");
+            status.put("freeCamera", new JSONObject().put("pose", pose).put("active", camera.active())
+                    .put("completedRequestId", camera.completedRequestId()).put("commandResult", camera.commandResult()));
+        }
         if (previewQualityAvailable && (engine == null || reopenable)) {
             status.put("qualityModes", new JSONArray().put(10).put(20).put(30).put(40));
         }

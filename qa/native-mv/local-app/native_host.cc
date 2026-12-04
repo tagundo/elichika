@@ -371,3 +371,47 @@ Java_com_tagundo_elichika_mv_OriginalMvEditorSession_readOriginalSnapshot(JNIEnv
     return nullptr;
 #endif
 }
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_tagundo_elichika_mv_OriginalMvEditorSession_sendOriginalCamera(JNIEnv *env, jclass, jlong id, jfloatArray values) {
+#if defined(ELICHIKA_MV_LINK_ADAPTER)
+    MvBootstrap *const instance = configured.load();
+    if (!instance || id <= 0) return JNI_FALSE;
+    if (!values) return mv_bootstrap_enqueue_free_camera(instance, id, nullptr) ? JNI_TRUE : JNI_FALSE;
+    if (env->GetArrayLength(values) != 8) return JNI_FALSE;
+    jfloat fields[8]{};
+    env->GetFloatArrayRegion(values, 0, 8, fields);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    const MvFreeCameraPose pose{{fields[0], fields[1], fields[2]}, {fields[3], fields[4], fields[5], fields[6]}, fields[7]};
+    return mv_bootstrap_enqueue_free_camera(instance, id, &pose) ? JNI_TRUE : JNI_FALSE;
+#else
+    (void) env;
+    (void) id;
+    (void) values;
+    return JNI_FALSE;
+#endif
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_tagundo_elichika_mv_OriginalMvEditorSession_readOriginalCamera(JNIEnv *env, jclass) {
+#if defined(ELICHIKA_MV_LINK_ADAPTER)
+    MvFreeCameraSnapshot snapshot{};
+    MvBootstrap *const instance = configured.load();
+    if (!instance || !mv_bootstrap_free_camera_snapshot(instance, &snapshot) || !snapshot.available) return nullptr;
+    const jclass type = env->FindClass("com/tagundo/elichika/mv/OriginalMvEditorSession$CameraSnapshot");
+    if (!type) return nullptr;
+    const jmethodID ctor = env->GetMethodID(type, "<init>", "([FJZI)V");
+    const jfloatArray values = env->NewFloatArray(8);
+    if (!ctor || !values) return nullptr;
+    const auto &pose = snapshot.pose;
+    const jfloat fields[]{pose.position[0], pose.position[1], pose.position[2], pose.rotation[0], pose.rotation[1],
+                         pose.rotation[2], pose.rotation[3], pose.verticalFov};
+    env->SetFloatArrayRegion(values, 0, 8, fields);
+    if (env->ExceptionCheck()) return nullptr;
+    return env->NewObject(type, ctor, values, static_cast<jlong>(snapshot.completedRequestId),
+                          static_cast<jboolean>(snapshot.active != 0), static_cast<jint>(snapshot.commandResult));
+#else
+    (void) env;
+    return nullptr;
+#endif
+}

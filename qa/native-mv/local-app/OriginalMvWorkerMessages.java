@@ -17,7 +17,7 @@ final class OriginalMvWorkerMessages {
 
     static final int CONNECTED = 1, SNAPSHOT = 2, FRAME = 3, FAILED = 4, SUSPENDED = 5, OUTPUT_ATTACHED = 6;
     static final int RESUME = 11, PAUSE = 12, COMMAND = 13, EDITS = 14, SUSPEND = 15, FINISH = 16, VIEWPORT = 17;
-    static final int OUTPUT_SURFACE = 18;
+    static final int OUTPUT_SURFACE = 18, CAMERA = 19;
     static final int EDIT_LIMIT = 8;
     static final int MAX_EDIT_KIND = 5;
 
@@ -68,6 +68,27 @@ final class OriginalMvWorkerMessages {
         return new OriginalMvEditorSession.Snapshot(time, duration, data.getLong("request"),
                 data.getBoolean("ready"), data.getBoolean("playing"), data.getInt("result"),
                 data.getInt("capabilities"), data.getInt(QUALITY_MODE), data.getInt("stageControl", -1));
+    }
+
+    static void putCameraSnapshot(Bundle data, OriginalMvEditorSession.CameraSnapshot camera, long rejected) {
+        if (camera == null) return;
+        final Bundle value = new Bundle();
+        final boolean rejectionIsNewer = rejected > camera.completedRequestId();
+        value.putFloatArray("pose", camera.pose());
+        value.putBoolean("active", camera.active());
+        value.putLong("request", rejectionIsNewer ? rejected : camera.completedRequestId());
+        value.putInt("result", rejectionIsNewer ? -1 : camera.commandResult());
+        data.putBundle("camera", value);
+    }
+
+    static OriginalMvEditorSession.CameraSnapshot readCameraSnapshot(Bundle data) {
+        final Bundle value = data.getBundle("camera");
+        if (value == null) return null;
+        final float[] pose = value.getFloatArray("pose");
+        if (pose == null || pose.length != 8) return null;
+        for (float field : pose) if (!Float.isFinite(field)) return null;
+        return new OriginalMvEditorSession.CameraSnapshot(pose, value.getLong("request"),
+                value.getBoolean("active"), value.getInt("result"));
     }
 
     static Bundle edits(long request, OriginalMvEditorSession.TimelineEdit[] edits) {

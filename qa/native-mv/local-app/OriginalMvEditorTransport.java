@@ -11,6 +11,8 @@ interface OriginalMvEditorTransport {
     OriginalMvEditorSession.Snapshot snapshot();
     boolean command(int command, long id, double seconds);
     boolean previewEdits(long id, OriginalMvEditorSession.TimelineEdit[] edits);
+    OriginalMvEditorSession.CameraSnapshot cameraSnapshot();
+    boolean camera(long id, float[] pose);
     void place(int x, int y, int width, int height);
     void hide();
     void resume();
