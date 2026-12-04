@@ -27,7 +27,9 @@ jobs:
           set -euo pipefail
           export ANDROID_SDK_ROOT=$ANDROID_HOME
           ndk=$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64
-          sdkmanager --install 'platforms;android-34' 'build-tools;34.0.0' 'ndk;27.2.12479018'
+          manager=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
+          test -x "$manager"
+          "$manager" --install 'platforms;android-34' 'build-tools;34.0.0' 'ndk;27.2.12479018'
           export MV_NDK_SYSROOT=$ndk/sysroot MV_CLANG=$ndk/bin/clang++
           bash local-app/build_host.sh "$RUNNER_TEMP/mv-host" runtime-module/FovMod.java managed/runtime-adapter/mv_bootstrap.cpp
           readelf --dyn-syms --wide "$RUNNER_TEMP/mv-host/libelichika_mv_host.so" | grep -F 'mv_bootstrap_set_local_account'
