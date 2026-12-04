@@ -310,7 +310,7 @@ FROM m_live_mv WHERE live_id = 12002;   -- 정상 솔로곡을 템플릿으로 �
 
 | 요소 | ① 추출 (noesis-llsifac) | ② SIFAS 형식 변환 | ③ 등록·지정 (이 도구) |
 |------|------------------------|-------------------|----------------------|
-| **카메라** | ✅ `.bscam` → FBX, 또는 **카메라 트랙 JSON**(`sifac_camera.py`) | ⚠️ 타임라인 카메라 키에 주입(샘플 필요, 데이터라 가능) | ✅ 라이브 타임라인으로 함께 설치 |
+| **카메라** | ✅ `.bscam` → FBX, 또는 **카메라 트랙 JSON**(`sifac_camera.py`) | ✅ 3D MV 편집기의 기존 카메라 샷에 위치·회전·FOV 적용 | ✅ 라이브 타임라인으로 함께 설치 |
 | **무대(지오메트리)** | ✅ FBX + PNG (`--preset stages`) | ❌ **Unity 에디터로 SIFAS 무대 번들 재빌드 필요** | ✅ `live_stage_master_id` 지정 |
 | **무대 이펙트** | ⚠️ raw `.efx`/`.efxa`만(변환기 없음) | ❌ 포맷 분석 + Unity 재빌드 필요 | ✅ `stage_effect_asset_path` 지정 |
 
@@ -318,9 +318,8 @@ FROM m_live_mv WHERE live_id = 12002;   -- 정상 솔로곡을 템플릿으로 �
 - **카메라**가 가장 현실적입니다. 지오메트리 번들이 아니라 **키프레임 데이터**(위치·
   회전·FOV)이고, SIFAS에서 카메라는 **라이브 타임라인 안의 키**라서 — 그리고 그
   타임라인은 이 도구가 이미 설치합니다. `noesis-llsifac/tools/sifac_camera.py`가
-  `.bscam`을 SIFAS-space 프레임별 카메라 트랙(JSON)으로 변환합니다. 그 트랙을 실제
-  타임라인의 카메라 키에 써 넣는 단계는 입싱크처럼 **실제 타임라인 샘플에서 필드를
-  고정**해야 합니다.
+  `.bscam`을 프레임별 카메라 트랙(JSON)으로 변환합니다. 3D MV 편집기는
+  `mv-camera-track/1` 형식의 트랙을 편집 가능한 카메라 샷의 샘플 시간에 맞춰 적용합니다.
 - **무대·무대이펙트**는 지오메트리는 뽑히지만(무대는 FBX, 이펙트는 raw만), 작동하는
   SIFAS 번들로 **다시 묶는 건 Unity 에디터 작업**입니다 — elichika가 커스텀 코스튬에
   대해 명시한 한계("assetbundle을 새로 빌드할 방법이 없음", "UABE/UABEA로 기존 에셋
@@ -332,8 +331,7 @@ FROM m_live_mv WHERE live_id = 12002;   -- 정상 솔로곡을 템플릿으로 �
 Unity 필요, **등록·지정은 셋 다 이 도구가 처리**.
 
 > 저장소 코드 + 공개 자료(LL hax, GameBanana 등)를 함께 확인한 **상세 조사 노트**와
-> 출처는 [`sifac_porting_research.md`](sifac_porting_research.md)에 있습니다. 다음
-> 단계 후보(타임라인 TypeTree 인스펙터 → 카메라 주입기)도 거기 정리돼 있습니다.
+> 출처는 [`sifac_porting_research.md`](sifac_porting_research.md)에 있습니다.
 
 ---
 
