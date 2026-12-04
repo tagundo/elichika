@@ -119,6 +119,8 @@ class Device:
 
         crash = crash_record(read("logcat", "-d", "-b", "crash", "-v", "brief", "-t", "300"))
         if crash is None and online and current is None:
+            crash = crash_record(read("shell", "dumpsys", "dropbox", "--print", "data_app_native_crash"))
+        if crash is None and online and current is None:
             recent = read("shell", "ls", "-t", "/data/tombstones")
             names = [name for name in recent.splitlines() if re.fullmatch(r"tombstone_\d{2}", name)]
             for name in names[:4]:
