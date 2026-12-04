@@ -321,7 +321,7 @@ def editor_socket(port):
 
 
 class Editor:
-    def __init__(self, device, pid, port, address):
+    def __init__(self, device, pid, port, address, *, on_event=None):
         self.device = device
         self.pid = pid
         self.port = port
@@ -329,6 +329,7 @@ class Editor:
         self.sequence = 0
         self.reconnections = 0
         self.document_start = None
+        self.on_event = on_event
         self.bind(address, timeout=12)
 
     def close(self):
@@ -385,6 +386,8 @@ class Editor:
         while time.monotonic() < deadline:
             message = json.loads(self.socket.recv(timeout=max(0, deadline - time.monotonic())))
             if message.get("id") != self.sequence:
+                if self.on_event is not None and "method" in message:
+                    self.on_event(message)
                 continue
             if "error" in message:
                 raise RuntimeError(f"WebView DevTools {method} failed")
