@@ -428,6 +428,13 @@ private fun checkCostumeStartup(parent: File, backend: Backend) {
 private fun checkController(parent: File) {
     val context=context(parent,"controller")
     val controller=AndroidServerController(context)
+    check(controller.native_mv_pack_roots().isEmpty())
+    val externalPacks=File(checkNotNull(context.getExternalFilesDir(null)),"files")
+    val internalPacks=File(context.filesDir,"files")
+    check(internalPacks.mkdir())
+    check(controller.native_mv_pack_roots().toList()==listOf(internalPacks.canonicalPath))
+    check(externalPacks.mkdirs())
+    check(controller.native_mv_pack_roots().toList()==listOf(externalPacks.canonicalPath,internalPacks.canonicalPath))
     var databaseGuardHeld=false
     fun service(): ServerService {
         val value=ServerService()

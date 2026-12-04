@@ -112,10 +112,13 @@ def start(server_cwd, sukusta_dir, lang="en", astcenc_bin=None, server_controlle
             modules = {name: importlib.import_module(name)
                        for name in ("adminui.server", "webtools.server")}
             _bind_job_managers(server_cwd, modules)
+            native_pack_roots = getattr(server_controller, "native_mv_pack_roots", None)
             for name, port in (("adminui.server", ADMIN_PORT), ("webtools.server", MOD_PORT)):
                 module = modules[name]
                 server = ThreadingHTTPServer(("127.0.0.1", port), module.Handler)
                 server.daemon_threads = True
+                if name == "webtools.server" and callable(native_pack_roots):
+                    server.native_mv_pack_roots = native_pack_roots
                 servers[name] = server
             # HTTPServer's constructor has already bound and listened. Clients
             # can connect immediately, even before the worker gets its CPU slice.
