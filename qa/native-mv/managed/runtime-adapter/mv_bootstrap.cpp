@@ -1,6 +1,7 @@
 #include "mv_bootstrap.h"
 #include "mv_flow.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstring>
@@ -8,6 +9,8 @@
 #include <initializer_list>
 #include <limits>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -49,6 +52,7 @@ struct Api {
     Meta (*assembly_get_image)(Meta);
     Class (*class_from_name)(Meta, const char *, const char *);
     Class (*class_from_type)(Meta);
+    Class (*class_get_parent)(Class);
     Class (*class_get_nested_types)(Class, void **);
     const char *(*class_get_name)(Class);
     Class (*class_get_element_class)(Class);
@@ -86,6 +90,7 @@ struct Api {
         EXPORT(assembly_get_image);
         EXPORT(class_from_name);
         EXPORT(class_from_type);
+        EXPORT(class_get_parent);
         EXPORT(class_get_nested_types);
         EXPORT(class_get_name);
         EXPORT(class_get_element_class);
@@ -118,6 +123,21 @@ struct Api {
     }
 };
 
+struct PlaybackCommand {
+    int command;
+    int64_t id;
+    double seconds;
+};
+
+struct PlaybackReading {
+    double position;
+    double duration;
+    int32_t audioTime;
+    bool timelinePlaying;
+    bool musicPlaying;
+    bool musicPaused;
+};
+
 struct Game {
     Api &api;
     Ref domain;
@@ -132,6 +152,7 @@ struct Game {
     Method getLanguages, languageCode, setLanguage, savePreferences, splashCtor, splashId;
     Method turnOffAutomaticPlatformSignIn, isAutomaticPlatformSignIn;
     Field tabDeck, stateDeck;
+    Method getDuration = nullptr, getMusicLength = nullptr, isMusicPaused = nullptr;
 
     Game(Api &a, Ref d) : api(a), domain(d) {
         const Class integer = klass("System", "Int32"), boolean = klass("System", "Boolean");
@@ -683,6 +704,142 @@ struct Game {
         void *args[] = {data, &back};
         call(transition, manager, args);
     }
+
+    PlaybackReading readPlayback(Ref timeline, Ref music) {
+        if (!getDuration) {
+            const Class musicClass = klass("LLAS.Scene.Live.Components", "LiveMusicMachine");
+            const Class playableClass = klass("UnityEngine.Playables", "PlayableDirector");
+            const Class durationClass = klass("System", "Double");
+            const Class integer = klass("System", "Int32");
+            const Class boolean = klass("System", "Boolean");
+            const Method duration = method(playableClass, "get_duration", false, durationClass);
+            getMusicLength = method(musicClass, "get_MusicLength", false, integer);
+            isMusicPaused = method(musicClass, "get_IsPausedMusic", false, boolean);
+            getDuration = duration;
+        }
+        const double timelineDuration = value<double>(getDuration, timeline);
+        const double audioDuration = value<int32_t>(getMusicLength, music) / 1000.0;
+        const double position = value<double>(getTime, timeline);
+        if (!std::isfinite(timelineDuration) || !std::isfinite(position) ||
+            timelineDuration <= 0 || audioDuration <= 0 || position < 0) {
+            throw std::runtime_error("Original MV playback clocks are unavailable");
+        }
+        return {position, std::min(timelineDuration, audioDuration), value<int32_t>(getMusicTime, music),
+                value<int32_t>(getPlayState, timeline) == playing, value<uint8_t>(isMusicPlaying, music) != 0,
+                value<uint8_t>(isMusicPaused, music) != 0};
+    }
+
+    bool setPlaybackPaused(bool pause) {
+        const Class scene = klass("LLAS.Scene.EntryPoint", "LiveMvScene");
+        const Ref entry = uniqueObject(scene);
+        if (!entry) return false;
+        const Class mediatorClass = klass("LLAS.Scene.Live", "LivePauseMediator");
+        const Class mediatorState = nested(mediatorClass, "State");
+        Ref mediator = nullptr;
+        api.field_get_value(entry, field(scene, "pauseMediator", mediatorClass), &mediator);
+        if (!mediator) return false;
+        const Field stateField = field(mediatorClass, "currentState", mediatorState);
+        int32_t current = -1;
+        api.field_get_value(mediator, stateField, &current);
+        const int32_t expected = pause ? 2 : 0;
+        if (current == expected) return true;
+        if (current != 0 && current != 2) return false;
+
+        const Class bus = klass("LLAS.MBus.Live", pause ? "PauseMBus" : "ResumeMBus");
+        Ref channel = nullptr;
+        api.field_get_value(mediator, field(mediatorClass, pause ? "pauseMBus" : "resumeMBus", bus), &channel);
+        const Class parent = api.class_get_parent(bus);
+        if (!channel || !parent || api.object_get_class(channel) != bus) return false;
+        const Class boolean = klass("System", "Boolean");
+        const Class noResult = klass("System", "Void");
+        const Method dispatch = method(parent, "Dispatch", false, noResult);
+        Method broadcast = nullptr;
+        if (pause) {
+            const Class message = klass("LLAS.MBus.Live", "PauseMessage");
+            uint32_t alignment = 0;
+            if (api.class_value_size(message, &alignment) != 1) return false;
+            field(message, "<IsWaitingTutorialAction>k__BackingField", boolean);
+            broadcast = method(parent, "Broadcast", false, noResult, {message});
+        } else {
+            broadcast = method(parent, "Broadcast", false, noResult);
+        }
+        const Method setPause = method(klass("LLAS.DM", "LiveGamePauseDM"), "SetPause", true, noResult, {boolean});
+        uint8_t paused = pause;
+        uint8_t waitingForTutorial = 0;
+        void *pauseArgs[] = {&paused};
+        void *broadcastArgs[] = {&waitingForTutorial};
+        call(setPause, nullptr, pauseArgs);
+        // Use the registered receivers directly. The MV manager's separate UI
+        // pause request opens the stock game menu.
+        call(broadcast, channel, pause ? broadcastArgs : nullptr);
+        call(dispatch, channel);
+        api.field_get_value(mediator, stateField, &current);
+        return current == expected;
+    }
+
+    bool seekPlayback(Ref director, Ref timeline, Ref music, double seconds, const PlaybackReading &before) {
+        if (seconds > before.duration || !before.musicPlaying || before.audioTime < 0) return false;
+        const Class actor = klass("LLAS.Scene.Live", "LiveDirectorBase");
+        const Class synchronizerClass = klass("LLAS.Scene.Live", "LiveTimeSynchronizer");
+        const Ref synchronizer = call(method(actor, "get_TimeSynchronizer", false, synchronizerClass), director);
+        if (!synchronizer) return false;
+        const Class playableClass = klass("UnityEngine.Playables", "PlayableDirector");
+        const Class musicClass = klass("LLAS.Scene.Live.Components", "LiveMusicMachine");
+        const Class boolean = klass("System", "Boolean");
+        const Class integer = klass("System", "Int32");
+        const Class noResult = klass("System", "Void");
+        const Method seek = method(synchronizerClass, "SeekTime", false, noResult, {integer});
+        const Method seekMode = method(musicClass, "get_EnableSeekMode", false, boolean);
+        const Method setSeekMode = method(musicClass, "set_EnableSeekMode", false, noResult, {boolean});
+        const Method resume = method(playableClass, "Resume", false, noResult);
+        const Method pause = method(playableClass, "Pause", false, noResult);
+        const Method evaluate = method(playableClass, "Evaluate", false, noResult);
+        const bool rewind = seconds + 0.001 < before.position;
+        const bool wasPaused = !before.timelinePlaying;
+        const bool seekWasEnabled = value<uint8_t>(seekMode, music);
+        const auto lastMillis = static_cast<int32_t>(before.duration * 1000.0) - 1;
+        int32_t milliseconds = std::min(static_cast<int32_t>(std::llround(seconds * 1000.0)), lastMillis);
+        if (milliseconds < 0) return false;
+        uint8_t enabled = 1;
+        uint8_t original = seekWasEnabled;
+        void *enableArgs[] = {&enabled};
+        void *restoreArgs[] = {&original};
+        void *seekArgs[] = {&milliseconds};
+        Method stop = nullptr, playTimeline = nullptr, resetComponents = nullptr;
+        if (rewind) {
+            // Newly built mixers clear remembered clip indices. Reusing the
+            // current graph on rewind can leave old no-seek tracks active.
+            stop = method(playableClass, "Stop", false, noResult);
+            playTimeline = method(playableClass, "Play", false, noResult);
+            resetComponents = method(actor, "ResetComponents", false, noResult, {boolean});
+        }
+        try {
+            if (!seekWasEnabled) call(setSeekMode, music, enableArgs);
+            if (rewind) {
+                uint8_t fullReset = 0;
+                void *resetArgs[] = {&fullReset};
+                call(stop, timeline);
+                call(resetComponents, director, resetArgs);
+                call(playTimeline, timeline);
+            } else if (wasPaused) {
+                // SeekTime requests the stock pause flow when the director is
+                // already paused. Temporarily resume only the director.
+                call(resume, timeline);
+            }
+            call(seek, synchronizer, seekArgs);
+            if (wasPaused) call(pause, timeline);
+            if (wasPaused || rewind) call(evaluate, timeline);
+        } catch (...) {
+            if (!seekWasEnabled) call(setSeekMode, music, restoreArgs);
+            if (wasPaused) call(pause, timeline);
+            throw;
+        }
+        if (!seekWasEnabled) call(setSeekMode, music, restoreArgs);
+        const auto observed = readPlayback(timeline, music);
+        return observed.timelinePlaying == before.timelinePlaying && observed.musicPaused == before.musicPaused &&
+               std::abs(observed.position * 1000.0 - milliseconds) <= 120.0 &&
+               std::abs(static_cast<int64_t>(observed.audioTime) - milliseconds) <= 120;
+    }
 };
 }  // namespace
 
@@ -698,6 +855,11 @@ struct MvBootstrap {
     int64_t activeNonce = 0;
     std::string detail = "Waiting for the application-owned UnityMain callback";
     MvPlaybackProgress playback;
+    std::mutex playbackMutex;
+    MvPlaybackSnapshot playbackSnapshot{};
+    std::optional<PlaybackCommand> pendingPlaybackCommand;
+    int64_t latestPlaybackRequest = 0;
+    Clock::time_point nextPlaybackSample{};
     int32_t userId = 0, priorAuthCount = 0;
     bool localStartupPrepared = false, languageRequested = false, authRequested = false;
     AuthorizationKey authKey{};
@@ -723,7 +885,93 @@ struct MvBootstrap {
         }
     }
 
+    void publishPlayback(const std::optional<PlaybackReading> &reading, const std::optional<PlaybackCommand> &command,
+                         int result) {
+        const std::lock_guard<std::mutex> lock(playbackMutex);
+        if (reading) {
+            playbackSnapshot.positionSeconds = reading->position;
+            playbackSnapshot.durationSeconds = reading->duration;
+            playbackSnapshot.ready = reading->musicPlaying;
+            playbackSnapshot.playing = reading->timelinePlaying && reading->musicPlaying && !reading->musicPaused;
+        } else {
+            playbackSnapshot.ready = 0;
+            playbackSnapshot.playing = 0;
+        }
+        // A request stays pending while UnityMain applies it. If the native
+        // scene disappeared just before publication, reject any late request.
+        if (!reading && !command && pendingPlaybackCommand) {
+            playbackSnapshot.completedRequestId = pendingPlaybackCommand->id;
+            playbackSnapshot.commandResult = MV_PLAYBACK_REJECTED;
+            pendingPlaybackCommand.reset();
+        }
+        if (command) {
+            playbackSnapshot.completedRequestId = command->id;
+            playbackSnapshot.commandResult = result;
+            pendingPlaybackCommand.reset();
+        }
+    }
+
+    void tickPlayback(void *handle) {
+        std::optional<PlaybackCommand> command;
+        {
+            const std::lock_guard<std::mutex> lock(playbackMutex);
+            command = pendingPlaybackCommand;
+        }
+        const auto now = Clock::now();
+        if (!command && now < nextPlaybackSample) return;
+        nextPlaybackSample = now + std::chrono::milliseconds(67);
+        std::optional<PlaybackReading> reading;
+        int result = MV_PLAYBACK_REJECTED;
+        try {
+            if (handle == borrowedHandle && api->thread_current() && api->domain_get() == game->domain) {
+                const Ref manager = game->uniqueObject(game->sceneManager);
+                const Ref currentState = game->call(game->state);
+                const MvGameState identity = currentState ? game->readState(currentState) : MvGameState{};
+                if (manager && currentState && game->value<int32_t>(game->sceneId, manager) == mvScene &&
+                    !game->value<uint8_t>(game->sceneTransitioning, manager) &&
+                    game->value<uint8_t>(game->auth) && game->call(game->user, currentState) &&
+                    matching_new_state(request, identity, nonceBefore) && identity.nonce == activeNonce) {
+                    const Ref director = game->uniqueObject(game->liveDirector);
+                    const Ref timeline = director ? game->call(game->getTimeline, director) : nullptr;
+                    const Ref music = director ? game->call(game->getMusic, director) : nullptr;
+                    if (timeline && music) {
+                        const PlaybackReading before = game->readPlayback(timeline, music);
+                        reading = before;
+                        if (command && before.musicPlaying) {
+                            result = MV_PLAYBACK_FAILED;
+                            if (command->command == MV_PLAYBACK_SEEK) {
+                                if (command->seconds > before.duration) result = MV_PLAYBACK_REJECTED;
+                                else if (game->seekPlayback(director, timeline, music, command->seconds, before)) {
+                                    result = MV_PLAYBACK_APPLIED;
+                                }
+                                reading = game->readPlayback(timeline, music);
+                            } else {
+                                const bool pause = command->command == MV_PLAYBACK_PAUSE;
+                                const bool handled = game->setPlaybackPaused(pause);
+                                reading = game->readPlayback(timeline, music);
+                                if (handled && reading->timelinePlaying != pause && reading->musicPaused == pause) {
+                                    result = MV_PLAYBACK_APPLIED;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (const std::exception &failure) {
+            if (command) {
+                result = MV_PLAYBACK_FAILED;
+                detail = failure.what();
+            }
+            reading.reset();
+        }
+        publishPlayback(reading, command, result);
+    }
+
     void tick(void *handle) {
+        if (status == MV_BOOTSTRAP_TIMELINE_ADVANCED) {
+            tickPlayback(handle);
+            return;
+        }
         if (Clock::now() - phaseStarted > std::chrono::seconds(status == MV_BOOTSTRAP_WAITING_FOR_SERVICES ? 240 : 120)) {
             erase_key(authKey);
             status = MV_BOOTSTRAP_FAILED;
@@ -872,7 +1120,7 @@ extern "C" int mv_bootstrap_tick(MvBootstrap *bootstrap, void *il2cppHandle) {
         bootstrap->phaseStarted = Clock::now();
     }
     if (bootstrap->unityThread != std::this_thread::get_id()) return MV_BOOTSTRAP_FAILED;
-    if (bootstrap->status == MV_BOOTSTRAP_FAILED || bootstrap->status == MV_BOOTSTRAP_TIMELINE_ADVANCED) return bootstrap->status;
+    if (bootstrap->status == MV_BOOTSTRAP_FAILED) return bootstrap->status;
     try {
         bootstrap->tick(il2cppHandle);
     } catch (const std::exception &failure) {
@@ -883,6 +1131,25 @@ extern "C" int mv_bootstrap_tick(MvBootstrap *bootstrap, void *il2cppHandle) {
         bootstrap->advance(MV_BOOTSTRAP_FAILED, "Original MV bootstrap ended unexpectedly");
     }
     return bootstrap->status;
+}
+
+extern "C" int mv_bootstrap_enqueue_command(MvBootstrap *bootstrap, int command, int64_t requestId, double seconds) {
+    if (!bootstrap || requestId <= 0 ||
+        (command != MV_PLAYBACK_PAUSE && command != MV_PLAYBACK_RESUME && command != MV_PLAYBACK_SEEK) ||
+        (command == MV_PLAYBACK_SEEK && (!std::isfinite(seconds) || seconds < 0))) return 0;
+    const std::lock_guard<std::mutex> lock(bootstrap->playbackMutex);
+    if (!bootstrap->playbackSnapshot.ready || bootstrap->pendingPlaybackCommand ||
+        requestId <= bootstrap->latestPlaybackRequest) return 0;
+    bootstrap->latestPlaybackRequest = requestId;
+    bootstrap->pendingPlaybackCommand = PlaybackCommand{command, requestId, seconds};
+    return 1;
+}
+
+extern "C" int mv_bootstrap_playback_snapshot(MvBootstrap *bootstrap, MvPlaybackSnapshot *snapshot) {
+    if (!bootstrap || !snapshot) return 0;
+    const std::lock_guard<std::mutex> lock(bootstrap->playbackMutex);
+    *snapshot = bootstrap->playbackSnapshot;
+    return 1;
 }
 
 extern "C" const char *mv_bootstrap_detail(const MvBootstrap *bootstrap) {

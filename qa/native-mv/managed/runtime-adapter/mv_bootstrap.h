@@ -19,6 +19,28 @@ enum MvBootstrapStatus {
     MV_BOOTSTRAP_TIMELINE_ADVANCED = 3,
 };
 
+enum MvPlaybackCommand {
+    MV_PLAYBACK_PAUSE = 1,
+    MV_PLAYBACK_RESUME = 2,
+    MV_PLAYBACK_SEEK = 3,
+};
+
+enum MvPlaybackCommandResult {
+    MV_PLAYBACK_NO_RESULT = 0,
+    MV_PLAYBACK_APPLIED = 1,
+    MV_PLAYBACK_REJECTED = -1,
+    MV_PLAYBACK_FAILED = -2,
+};
+
+typedef struct MvPlaybackSnapshot {
+    double positionSeconds;
+    double durationSeconds;
+    int64_t completedRequestId;
+    int32_t ready;
+    int32_t playing;
+    int32_t commandResult;
+} MvPlaybackSnapshot;
+
 MvBootstrap *mv_bootstrap_create(MvBootstrapRequest request);
 /* Optional isolated loopback account. Call before starting the Unity thread.
  * Copies exactly 32 raw key bytes and refuses already seeded profiles. */
@@ -28,6 +50,11 @@ int mv_bootstrap_set_local_account(MvBootstrap *bootstrap, int32_t userId,
  * borrowed from the exact, initialized original GL libil2cpp and may initially
  * be null. Calls on another thread are rejected. No Unity runtime is loaded here. */
 int mv_bootstrap_tick(MvBootstrap *bootstrap, void *il2cppHandle);
+/* Acknowledge one increasing request ID for UnityMain processing. A return of
+ * 1 means queued. The snapshot reports the eventual original engine result.
+ * The seconds argument is used by seek. Both functions are safe off UnityMain. */
+int mv_bootstrap_enqueue_command(MvBootstrap *bootstrap, int command, int64_t requestId, double seconds);
+int mv_bootstrap_playback_snapshot(MvBootstrap *bootstrap, MvPlaybackSnapshot *snapshot);
 /* Copy the diagnostic on the same thread before the next tick. */
 const char *mv_bootstrap_detail(const MvBootstrap *bootstrap);
 /* No callback may access the context after this call. */
