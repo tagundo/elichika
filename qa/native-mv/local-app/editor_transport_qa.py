@@ -1085,6 +1085,8 @@ def main():
     parser.add_argument("--verify-opening-home", action="store_true", help="Return from the launcher during original MV startup")
     parser.add_argument("--verify-pause-ui", action="store_true", help="Verify the paused editor has no stock game popup")
     parser.add_argument("--verify-preview-layer", action="store_true", help="Check the editor menu over the Unity stage on Android")
+    parser.add_argument("--verify-before-mod-fixture", type=Path,
+                        help="Check a prepared disposable managed-slot fixture in ordinary and before-mod Unity")
     parser.add_argument("--reopen-native", action="store_true", help="Use the editor's native reopen control for worker lifecycle tests")
     parser.add_argument("--require-page-size", type=int, choices=(4096, 16384),
                         help="Require the Android system to report this kernel page size in bytes")
@@ -1094,6 +1096,8 @@ def main():
         parser.error("Original startup and import checks require --verify-private-worker")
     if args.first_open_only and not args.verify_direct_boot:
         parser.error("--first-open-only requires --verify-direct-boot")
+    if args.verify_before_mod_fixture and not (args.first_open_only and args.verify_original_import):
+        parser.error("--verify-before-mod-fixture requires --first-open-only and --verify-original-import")
     if args.trace_close_container and not (args.verify_live_floor or args.verify_stock_close):
         parser.error("--trace-close-container requires a close test")
     if args.verify_stock_close and (args.verify_live_camera or args.verify_live_floor or args.verify_isolated_editor):
@@ -1106,6 +1110,7 @@ def main():
     opening_home = {"stage": "not-started"} if args.verify_opening_home else None
     paused_preview = {"stage": "not-started"} if args.verify_pause_ui else None
     preview_layer = {"stage": "not-started"} if args.verify_preview_layer else None
+    before_mod = {"stage": "not-started"} if args.verify_before_mod_fixture else None
     if args.verify_private_worker:
         from editor_private_worker_qa import PrivateWorkerProof
         private_worker = PrivateWorkerProof(device, args.report.with_name(args.report.stem + "-private-worker.json"),
@@ -1148,6 +1153,11 @@ def main():
                                   verify_original_import=args.verify_original_import)
                 if preview_layer is not None:
                     result["previewLayer"] = preview_layer
+                if before_mod is not None:
+                    from editor_before_mod_qa import verify_before_mod
+                    fixture = json.loads(args.verify_before_mod_fixture.read_text(encoding="utf-8"))
+                    verify_before_mod(editor, device, pid, args.report, fixture, before_mod)
+                    result["beforeMod"] = before_mod
                 transport_passed = True
                 if args.verify_camera_delete:
                     from editor_live_camera_qa import exercise_camera_delete
@@ -1224,7 +1234,7 @@ def main():
         if private_worker:
             private_worker.save()
         for suffix, diagnostic in (("opening-home", opening_home), ("paused-preview", paused_preview),
-                                   ("preview-layer", preview_layer)):
+                                   ("preview-layer", preview_layer), ("before-mod", before_mod)):
             if diagnostic is not None:
                 path = args.report.with_name(f"{args.report.stem}-{suffix}.json")
                 path.parent.mkdir(parents=True, exist_ok=True)

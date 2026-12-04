@@ -1,0 +1,102 @@
+"""Check ordinary → before-mod → ordinary playback on a disposable managed-slot APK."""
+
+import re
+
+from editor_transport_qa import APP, ASSET, LIVE, STAGE, ensure, wait_for
+
+
+CONTENT = re.compile(r"\bOriginal MV loaded content asset=(\d+) timelineKeyHex=([0-9a-f]+) stageScene=([A-Za-z0-9_-]+)\b")
+PRIVATE_ROOT = "files/native-mv-preview-stock"
+
+
+def installed_catalog_hashes(device, expected):
+    names = sorted(name for name in expected if name.endswith(".db"))
+    ensure({"masterdata.db", "asset_a_en.db"} <= set(names) and
+           all(re.fullmatch(r"[a-z0-9_]+\.db", name) for name in names), "Invalid fixture catalog receipt")
+    paths = [f"files/assets/db/gl/{name}" for name in names]
+    rows = device.run("shell", "run-as", APP, "sha256sum", *paths, timeout=60).splitlines()
+    result = {}
+    for row in rows:
+        fields = row.split()
+        ensure(len(fields) == 2 and fields[1] in paths and re.fullmatch(r"[0-9a-f]{64}", fields[0]),
+               "The ordinary Android catalog checksum receipt was invalid")
+        result[fields[1].split("/")[-1]] = fields[0]
+    ensure(result.keys() == set(names), "The ordinary Android database inventory was incomplete")
+    return result
+
+
+def verify_before_mod(editor, device, pid, report, fixture, evidence):
+    ensure(fixture.get("selection") == {"region": "gl", "liveId": int(LIVE), "assetId": int(ASSET),
+                                        "pickerStageId": int(STAGE)}, "The before-mod QA fixture is for a different selection")
+    ensure(not device.run("reverse", "--list").strip(), "The before-mod QA must use the app-owned preview server")
+    expected_hashes = fixture["canonicalCatalogSha256"]
+    baseline = installed_catalog_hashes(device, expected_hashes)
+    ensure(all(digest == expected_hashes[name] for name, digest in baseline.items()),
+           "The APK does not have the expected disposable managed-slot fixture catalogs")
+    evidence["ordinaryCatalogSha256"] = baseline
+    evidence["profiles"] = []
+
+    def snapshot_count():
+        rows = device.run("shell", "-T", f"run-as {APP} sh -c 'set -e; if [ -d {PRIVATE_ROOT} ]; then "
+                          f"find {PRIVATE_ROOT} -type f -name masterdata.db; fi'").splitlines()
+        ensure(all(re.fullmatch(rf"{PRIVATE_ROOT}/[0-9a-f]{{32}}/gl/masterdata\.db", path) for path in rows),
+               "The app produced an unexpected private stock snapshot layout")
+        return len(rows)
+
+    def project_profile():
+        return editor.evaluate("""(() => {
+            const source = window.MVStudio?.getState()?.project?.source;
+            return source ? {
+                region: source.region, platform: source.platform, liveId: Number(source.liveId),
+                assetId: Number(source.assetId), pickerStageId: Number(source.pickerStageId),
+                beforeMod: source.originalBeforeMod === true, revision: source.timelineOverride?.revision ?? 0,
+            } : null;
+        })()""", read_only=True)
+
+    def check_profile(label, before_mod, previous=None):
+        evidence["stage"] = f"waiting-for-{label}-worker"
+        expected = fixture["stock" if before_mod else "ordinary"]
+
+        def native_ready():
+            device.require_pid(pid)
+            state = editor.original_status()
+            ensure(state.get("phase") != "error", f"The original engine rejected the {label} profile")
+            worker = device.renderer_pid(pid)
+            if (state.get("phase") != "ready" or not state.get("session") or worker is None or
+                    previous and (worker == previous["workerPid"] or state["session"] == previous["session"])):
+                return None
+            return worker, state
+
+        worker, ready = wait_for(f"the {label} original Unity worker", native_ready, 300, interval=1)
+        device.require_same_apk_uid(pid, worker)
+        ensure(editor.current_document() == editor.document_id, "Changing profiles replaced the editor document")
+        ensure(all(device.original_engine(pid).values()), "Unity did not present the real original MV frame")
+        profile = project_profile()
+        ensure(profile == {"region": "gl", "platform": "android", "liveId": int(LIVE), "assetId": int(ASSET),
+                           "pickerStageId": int(STAGE), "beforeMod": before_mod,
+                           "revision": 0 if before_mod else fixture["managedRevision"]},
+               f"The editor reported the wrong project provenance for {label}")
+        output = device.native_mv_log(worker)
+        witness = set(CONTENT.findall(output))
+        ensure(witness == {(ASSET, expected["timelineKeyHex"], expected["stageScene"])},
+               f"The original Unity timeline loader and stage did not match {label}: {sorted(witness)}")
+        marker = "MV_EDITOR private preview stock catalog ready"
+        ensure((marker in output) == before_mod, f"The worker selected the wrong catalog generation for {label}")
+        expected_snapshots = int(before_mod)
+        wait_for(f"{label} stock snapshot lifecycle", snapshot_count, 15, lambda count: count == expected_snapshots)
+        ensure(installed_catalog_hashes(device, expected_hashes) == baseline,
+               f"The ordinary installed Android catalogs changed during {label}")
+        image = report.with_name(f"{report.stem}-before-mod-{label}.png")
+        ensure(device.capture_preview(image, pid), f"Android did not capture the {label} comparison frame")
+        row = {"profile": label, "workerPid": worker, "session": ready["session"], "source": profile,
+               "timelineKeyHex": expected["timelineKeyHex"], "stageScene": expected["stageScene"], "capture": image.name,
+               "privateSnapshotCount": expected_snapshots}
+        evidence["profiles"].append(row)
+        return row
+
+    ordinary = check_profile("ordinary", False)
+    editor.click("#mv-stock-view", physical=True)
+    original = check_profile("stock", True, ordinary)
+    editor.click("#mv-stock-view", physical=True)
+    check_profile("returned", False, original)
+    evidence["stage"] = "ordinary-and-before-mod-unity-content-verified"
