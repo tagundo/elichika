@@ -77,6 +77,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     private boolean started;
     private boolean closed;
     private boolean ready;
+    private boolean packsReady;
     private int lastStage;
     private int[] previous;
     private long measureDeadline;
@@ -89,6 +90,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
         this.activeEditor = activeEditor;
         this.observer = observer;
         ownsPreviewServer = worker && !NativeMvActivity.hasPrivateFixture(activity);
+        packsReady = !ownsPreviewServer;
         overlay = new FrameLayout(activity) {
             @Override protected void onAttachedToWindow() {
                 super.onAttachedToWindow();
@@ -141,6 +143,20 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
         this.asset = asset;
         this.qualityMode = qualityMode;
         this.resumed = resumed;
+        if (ownsPreviewServer) {
+            previewServer = new NativeMvPreviewServer(activity.getApplicationContext());
+            Log.i(TAG, "MV_EDITOR private preview server starting");
+            previewServer.start(() -> main.post(() -> {
+                if (closed) return;
+                Log.i(TAG, "MV_EDITOR private preview server handoff ready");
+                scheduleMeasuredStartup();
+            }), () -> main.post(this::previewServerStopped));
+        }
+    }
+
+    void packsReady() {
+        packsReady = true;
+        scheduleMeasuredStartup();
     }
 
     private void scheduleMeasuredStartup() {
@@ -151,7 +167,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     }
 
     private void startMeasured() {
-        if (started || closed || !resumed || !previewVisible || selection == null) return;
+        if (started || closed || !packsReady || !resumed || !previewVisible || selection == null) return;
         final int width = mount.getWidth(), height = mount.getHeight();
         if (!(overlay.getLayoutParams() instanceof FrameLayout.LayoutParams shape)) return;
         if (!overlay.isShown() || !overlay.isAttachedToWindow() || overlay.getParent() != parent ||
@@ -160,11 +176,6 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
             return;
         }
         measureDeadline = 0;
-        if (ownsPreviewServer && previewServer == null) {
-            previewServer = new NativeMvPreviewServer(activity.getApplicationContext());
-            previewServer.start(() -> main.post(this::scheduleMeasuredStartup), () -> main.post(this::previewServerStopped));
-            return;
-        }
         final byte[] previewProfile = ownsPreviewServer ? previewServer.takeProfile() : null;
         if (ownsPreviewServer && previewProfile == null) return;
         started = true;

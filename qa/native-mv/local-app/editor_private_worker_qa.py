@@ -6,7 +6,7 @@ import re
 import shlex
 import subprocess
 
-from editor_direct_boot_qa import direct_boot_trace, verify_direct_boot
+from editor_direct_boot_qa import EPOCH_LINE, direct_boot_trace, verify_direct_boot
 from editor_transport_qa import APP, ASSET, LIVE, STAGE, ensure, wait_for
 
 
@@ -211,29 +211,59 @@ class PrivateWorkerProof:
         self.profile_unchanged()
         self.assert_no_fixture()
 
-    def prepared_before_launch(self, editor_pid, worker_pid, previous_worker):
-        output = self.device.run("logcat", "-d", "-b", "main", "--pid=" + str(editor_pid), "-v", "brief", "-s",
-                                 "ElichikaNativeMV:I")
-        connected = re.search(rf"MV_EDITOR WORKER_CONNECTED hostPid={editor_pid} workerPid={worker_pid}\b", output)
-        ensure(connected, "The app did not report connecting the new private worker")
+    def startup_prerequisites(self, editor_pid, worker_pid, previous_worker):
+        def events(pid):
+            return [(float(match[1]), match[2])
+                    for line in self.device.native_mv_log(pid, output_format="epoch").splitlines()
+                    if (match := EPOCH_LINE.match(line))]
+
+        editor_events, worker_events = events(editor_pid), events(worker_pid)
+        connected = next((i for i, (_, message) in enumerate(editor_events)
+                          if re.search(rf"MV_EDITOR WORKER_CONNECTED hostPid={editor_pid} workerPid={worker_pid}\b", message)), None)
+        ensure(connected is not None, "The app did not report connecting the new private worker")
         launch_marker = f"MV_EDITOR WORKER_WINDOW_STARTED hostPid={editor_pid} "
-        launched = output.rfind(launch_marker, 0, connected.start())
-        ensure(launched >= 0, "The app did not record launching the original Unity worker")
-        previous_launch = output.rfind(launch_marker, 0, launched)
+        launches = [i for i, (_, message) in enumerate(editor_events[:connected]) if launch_marker in message]
+        ensure(launches, "The app did not record launching the original Unity worker")
+        launched = launches[-1]
+        previous_launch = launches[-2] if len(launches) > 1 else -1
         if previous_worker is not None:
-            closed = re.search(rf"MV_EDITOR WORKER_WINDOW_HIDDEN hostPid={editor_pid} workerPid={previous_worker}\b",
-                               output[previous_launch + 1:launched])
-            ensure(closed, "The editor did not acknowledge closing the previous worker before reopening")
-        prepared = list(PREPARATION.finditer(output[previous_launch + 1:launched]))
-        ensure(len(prepared) == 1, "The app did not complete this worker's native pack preparation before its launch")
-        return int(prepared[0][1])
+            closed = re.compile(rf"MV_EDITOR WORKER_WINDOW_HIDDEN hostPid={editor_pid} workerPid={previous_worker}\b")
+            ensure(any(closed.search(message) for _, message in editor_events[previous_launch + 1:launched]),
+                   "The editor did not acknowledge closing the previous worker before reopening")
+        frame_marker = f"MV_EDITOR WORKER_FIRST_FRAME hostPid={editor_pid} workerPid={worker_pid} "
+        frame = next((time for time, message in editor_events[connected:] if frame_marker in message), None)
+        ensure(frame is not None, "The editor did not record the worker's first frame")
+        opening = [(time, message) for time, message in editor_events[previous_launch + 1:] if time <= frame]
+        preparation = [(time, int(match[1])) for time, message in opening if (match := PREPARATION.search(message))]
+        keys = {
+            "packStart": "MV_EDITOR native preview pack preparation started",
+            "serverStart": "MV_EDITOR private preview server starting",
+            "serverReady": "MV_EDITOR private preview server handoff ready",
+            "unityStart": "MV_EDITOR VIEWPORT_READY ",
+        }
+        times = {key: next((time for time, message in (opening if key == "packStart" else worker_events)
+                            if marker in message), None) for key, marker in keys.items()}
+        ensure(len(preparation) == 1 and all(value is not None for value in times.values()),
+               "The app did not report both original MV preparation tasks")
+        pack_end, count = preparation[0]
+        ensure(times["packStart"] <= pack_end <= times["unityStart"] and
+               times["serverStart"] <= times["serverReady"] <= times["unityStart"] <= frame,
+               "Unity started before the preview server and original packs were ready")
+        overlap = min(pack_end, times["serverReady"]) - max(times["packStart"], times["serverStart"])
+        first = min(times["packStart"], times["serverStart"])
+        receipt = {"packCountBeforeUnityStart": count,
+                   "packPreparationSeconds": round(pack_end - times["packStart"], 3),
+                   "previewServerPreparationSeconds": round(times["serverReady"] - times["serverStart"], 3),
+                   "preparationOverlapSeconds": round(max(0, overlap), 3),
+                   "secondsFromPreparationToFirstFrame": round(frame - first, 3)}
+        return receipt
 
     def running(self, label, editor_pid, owner, *, previous_worker=None):
         row = {"stage": label, "ownerPid": owner}
         self.report["checks"].append(row)
         if self.verify_boot:
             row["directBoot"] = direct_boot_trace(self.device, owner)
-        row["packCountBeforeWorkerLaunch"] = self.prepared_before_launch(editor_pid, owner, previous_worker)
+        row.update(self.startup_prerequisites(editor_pid, owner, previous_worker))
         if previous_worker is not None:
             row["closedWorkerPid"] = previous_worker
         stock_cache = self.stock_cache()

@@ -128,6 +128,7 @@ public final class OriginalMvWorkerActivity extends Activity {
             case OUTPUT_SURFACE -> setOwnerOutput(data);
             case COMMAND, EDITS -> command(message.what, data);
             case CAMERA -> camera(data);
+            case PACKS_READY -> engine.packsReady();
             case SUSPEND -> {
                 Log.i(TAG, "MV_WORKER PLAYER_PAUSE_BEGIN");
                 pausePlayer();

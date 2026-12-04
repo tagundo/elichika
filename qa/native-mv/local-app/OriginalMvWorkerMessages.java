@@ -17,7 +17,7 @@ final class OriginalMvWorkerMessages {
 
     static final int CONNECTED = 1, SNAPSHOT = 2, FRAME = 3, FAILED = 4, SUSPENDED = 5, OUTPUT_ATTACHED = 6;
     static final int RESUME = 11, PAUSE = 12, COMMAND = 13, EDITS = 14, SUSPEND = 15, FINISH = 16, VIEWPORT = 17;
-    static final int OUTPUT_SURFACE = 18, CAMERA = 19;
+    static final int OUTPUT_SURFACE = 18, CAMERA = 19, PACKS_READY = 20;
     static final int EDIT_LIMIT = 8;
     static final int MAX_EDIT_KIND = 5;
 

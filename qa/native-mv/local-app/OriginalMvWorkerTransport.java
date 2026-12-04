@@ -64,7 +64,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     private int[] previousOutput;
     private boolean resumed, closed, failed, presented, playerResumed;
     private boolean editorResumed;
-    private boolean preparingPacks, packsReady;
+    private boolean preparingPacks, packsReady, packsReported;
     private Rect sentViewport;
     private OriginalMvEditorSession.Snapshot snapshot;
     private OriginalMvEditorSession.CameraSnapshot cameraSnapshot;
@@ -243,10 +243,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     private void launch() {
         if (target == null || token != null || closed || failed || !resumed || viewport.isEmpty() ||
                 closeCompletion != null || activity.isFinishing() || activity.isDestroyed()) return;
-        if (!packsReady) {
-            if (!preparingPacks) preparePacks();
-            return;
-        }
+        if (!packsReady && !preparingPacks) preparePacks();
         token = UUID.randomUUID().toString();
         final Bundle inputs = new Bundle();
         inputs.putString(SESSION, token);
@@ -272,6 +269,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         final Context context = activity.getApplicationContext();
         final int live = target[0], stage = target[2], asset = target[3];
         final BooleanSupplier cancelled = preparationCancelled::get;
+        Log.i(TAG, "MV_EDITOR native preview pack preparation started");
         new Thread(() -> {
             try {
                 if (cancelled.getAsBoolean()) return;
@@ -286,7 +284,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
                     if (closed || cancelled.getAsBoolean()) return;
                     packsReady = true;
                     Log.i(TAG, "MV_EDITOR native preview packs prepared count=" + count);
-                    launch();
+                    reportPacksReady();
                 });
             } catch (ReflectiveOperationException | IOException | RuntimeException | LinkageError failure) {
                 final Throwable cause = failure instanceof InvocationTargetException invocation && invocation.getCause() != null
@@ -294,10 +292,18 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
                 main.post(() -> {
                     if (closed || cancelled.getAsBoolean()) return;
                     fail("native preview pack preparation failed (" + cause.getClass().getSimpleName() + ")");
-                    unexpectedExit.run();
                 });
             }
         }, "Original MV pack preparation").start();
+    }
+
+    private void reportPacksReady() {
+        if (!packsReady || packsReported || worker == null || closed || failed || closeCompletion != null) return;
+        if (send(worker, token, PACKS_READY, null, null)) {
+            packsReported = true;
+            main.removeCallbacks(startTimeout);
+            main.postDelayed(startTimeout, 600_000);
+        }
     }
 
     private void updateWorker() {
@@ -348,7 +354,6 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
 
     private void connect(Messenger remote, int pid) {
         if (remote == null || pid <= 0 || pid == Process.myPid() || worker != null) return;
-        if (failed) { send(remote, token, FINISH, null, null); return; }
         worker = remote;
         workerPid = pid;
         final IBinder.DeathRecipient died = () -> main.post(() -> { if (worker == remote) workerExited(); });
@@ -360,8 +365,14 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
             return;
         }
         Log.i(TAG, "MV_EDITOR WORKER_CONNECTED hostPid=" + Process.myPid() + " workerPid=" + pid);
-        if (closeCompletion != null) send(worker, token, SUSPEND, null, null);
-        else updateWorker();
+        if (failed) send(worker, token, FINISH, null, null);
+        else if (closeCompletion != null) send(worker, token, SUSPEND, null, null);
+        else {
+            // Once IPC is connected the pack downloader owns its own deadline.
+            main.removeCallbacks(startTimeout);
+            reportPacksReady();
+            updateWorker();
+        }
     }
 
     @Override public boolean ready() { return presented && snapshot != null && snapshot.ready(); }
@@ -426,10 +437,17 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     private void fail(String reason) {
         if (failed || closed) return;
         failed = true;
+        preparationCancelled.set(true);
         Log.e(TAG, "MV_EDITOR private Unity worker failed: " + reason);
         output.setVisibility(View.INVISIBLE);
         if (worker != null) send(worker, token, FINISH, null, null);
         observer.stateChanged(false, true);
+        if (worker == null) {
+            // A late Activity that never attached to the editor has its own
+            // startup watchdog. Release the failed transport so Open can retry.
+            token = null;
+            unexpectedExit.run();
+        }
     }
 
     private void workerExited() {
