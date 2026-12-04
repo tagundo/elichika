@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - codex/ios-unified-followup-20261204.1
+      - codex/original-mv-editor-unified-ios
 
 permissions:
   contents: read
@@ -14,4 +15,4 @@ jobs:
     uses: ./.github/workflows/ios-unified.yml
     with:
       mode: full-candidate
-      version: '2026.12.04.1'
+      version: ${{ github.ref_name == 'codex/ios-unified-followup-20261204.1' && '2026.12.04.1' || '' }}
