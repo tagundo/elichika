@@ -103,6 +103,7 @@ class Device:
                                "status": int(status[1]) if status else None}
                 break
         focused = read("shell", "dumpsys", "activity", "activities")
+        window_focus = read("shell", "dumpsys", "window", "windows")
         app_log = read("logcat", "-d", "-b", "main", "--pid=" + str(expected), "-v", "brief", "-s",
                        "ElichikaNativeMV:I", "chromium:W", "cr_AwContents:W", "AndroidRuntime:E", "libc:F")
         def crash_record(log):
@@ -136,6 +137,7 @@ class Device:
                     EDITOR in line and ("ResumedActivity" in line or "mResumed" in line)
                     for line in focused.splitlines()),
                 "exitReason": exit_reason, "nativeCrash": crash, "webViewRendererLoss": renderer_loss,
+                "immersiveGuideFocused": self.immersive_guide_focused(window_focus),
                 "surfaceBound": "MV_EDITOR SURFACE_BOUND" in app_log or "MV_EDITOR STOCK_SURFACE_READY" in app_log,
                 "originalDomain": "original IL2CPP domain and UnityMain thread observed" in app_log,
                 "originalFrame": "MV_EDITOR FIRST_FRAME" in app_log}
@@ -194,6 +196,10 @@ class Device:
         if capture.returncode == 0 and capture.stdout.startswith(b"\x89PNG\r\n\x1a\n"):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(capture.stdout)
+
+    @staticmethod
+    def immersive_guide_focused(windows):
+        return any("mCurrentFocus=" in line and "ImmersiveModeConfirmation" in line for line in windows.splitlines())
 
 
 def position(node):
