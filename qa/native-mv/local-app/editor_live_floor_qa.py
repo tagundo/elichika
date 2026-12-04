@@ -137,6 +137,7 @@ def exercise_running_floor_retime(editor, device, pid):
 
 
 def capture_floor_frame(editor, device, pid, session, evidence_path, phase):
+    editor.evaluate("document.querySelector('#mv-scene').scrollIntoView({block: 'center', inline: 'nearest'})")
     editor.seek(FLOOR_FRAME_TIME)
     frame = wait_for(f"the original MV at {FLOOR_FRAME_TIME}s for the {phase} Floor frame", editor.original_status, 15,
                      lambda result: result["session"] == session and not result["playing"] and
