@@ -141,6 +141,18 @@ def ports():
     return [ADMIN_PORT, MOD_PORT]
 
 
+def prepare_native_mv_packs(root, live_id, asset_id, stage_id, destination, cancellation):
+    """Prepare the Unity worker's stock packs for the in-app native editor."""
+    from java import cast
+    from webtools.core import mv_native_cache
+
+    cancelled = cast("Ljava/util/function/BooleanSupplier;", cancellation).getAsBoolean
+    receipt = mv_native_cache.prepare_native_mv_packs(root, live_id=live_id, asset_id=asset_id,
+                                                      stage_id=stage_id, destination=destination,
+                                                      cancelled=cancelled)
+    return receipt["packCount"]
+
+
 def apply_payload_with_progress(root, payload, previous, revision, mode, manifest, observer,
                                 memory_budget_bytes=None):
     """Keep Java callbacks display-only; the journal remains authoritative."""
