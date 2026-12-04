@@ -52,6 +52,7 @@ jobs:
           MV_EDITED_TIMELINE_OBSERVER: ${{ inputs.verify_edited_timeline }}
           MV_CAMERA_CLIP_PROOF: ${{ inputs.verify_camera_clip }}
           MV_FLOOR_RENDER_PROOF: ${{ inputs.editor_diagnostics == 'floor-render' }}
+          MV_LIVE_CAMERA_FOV: ${{ inputs.verify_editor && inputs.editor_diagnostics == 'camera-live' }}
         run: |
           set -euo pipefail
           export ANDROID_SDK_ROOT=$ANDROID_HOME
@@ -352,6 +353,7 @@ jobs:
                 ;;
               close-stock) editor_checks=(--verify-stock-close --trace-close-container elichika-original-mv-qa) ;;
               close-edited) editor_checks+=(--trace-close-container elichika-original-mv-qa) ;;
+              camera-live) editor_checks=(--verify-live-camera) ;;
             esac
             "$work/editor-venv/bin/pip" install --disable-pip-version-check "${editor_packages[@]}"
             "$work/editor-venv/bin/python" -B qa/native-mv/local-app/editor_transport_qa.py \

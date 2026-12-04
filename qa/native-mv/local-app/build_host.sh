@@ -26,6 +26,10 @@ floor_proof=()
 if [[ ${MV_FLOOR_RENDER_PROOF:-false} == true ]]; then
     floor_proof=(-DELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF)
 fi
+camera_preview=()
+if [[ ${MV_LIVE_CAMERA_FOV:-false} == true ]]; then
+    camera_preview=(-DELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV)
+fi
 cd "$(dirname "$0")"
 mkdir -p "$dest"
 work=$(mktemp -d)
@@ -60,7 +64,7 @@ target_libs="$MV_NDK_SYSROOT/usr/lib/aarch64-linux-android"
 libraries="$target_libs/29"
 link_extra=()
 if [[ ${#adapter[@]} == 1 ]]; then
-    "${clang[@]}" "${observer[@]}" "${camera_proof[@]}" "${floor_proof[@]}" -c "${adapter[0]}" -o "$work/adapter.o"
+    "${clang[@]}" "${observer[@]}" "${camera_proof[@]}" "${floor_proof[@]}" "${camera_preview[@]}" -c "${adapter[0]}" -o "$work/adapter.o"
     unwind=${MV_NDK_LIBUNWIND:-$MV_NDK_SYSROOT/../lib/clang/18/lib/linux/aarch64/libunwind.a}
     link_extra=("$work/adapter.o" "$target_libs/libc++_shared.so" "$unwind")
     cp "$target_libs/libc++_shared.so" "$dest/"

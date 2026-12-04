@@ -58,6 +58,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private boolean resumed;
     private boolean pauseWhenIdle;
     private boolean previewMayBeEdited;
+    private int previewTrack;
     private Closing closing;
     private final Runnable pollCommand = this::poll;
     private final Runnable retryClose = this::closeWhenIdle;
@@ -288,7 +289,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
             error(reply, id, "An original MV command is already pending.");
             return;
         }
-        awaitReply(token, id, reply, false);
+        awaitReply(token, id, reply, -1);
     }
 
     private void previewEdits(JSONArray updates, long id, JavaScriptReplyProxy reply) throws JSONException {
@@ -299,14 +300,25 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         }
         final OriginalMvEditorSession.TimelineEdit[] edits =
                 new OriginalMvEditorSession.TimelineEdit[updates.length()];
-        for (int i = 0; i < edits.length; ++i) edits[i] = readEdit(updates.getJSONObject(i), snapshot);
+        for (int i = 0; i < edits.length; ++i) {
+            edits[i] = readEdit(updates.getJSONObject(i), snapshot);
+            if (edits[i].track() != edits[0].track()) {
+                error(reply, id, "Preview Camera1 and Floor separately. Undo the current preview before switching.");
+                return;
+            }
+        }
+        final int track = edits.length == 0 ? 0 : edits[0].track();
+        if (track != 0 && previewTrack != 0 && track != previewTrack) {
+            error(reply, id, "Undo the current preview before switching between Camera1 and Floor.");
+            return;
+        }
         final long token = ++nextCommand;
         if (pending != null || !engine.previewEdits(token, edits)) {
             error(reply, id, "An original MV command is already pending.");
             return;
         }
         if (edits.length > 0) previewMayBeEdited = true;
-        awaitReply(token, id, reply, edits.length == 0);
+        awaitReply(token, id, reply, track);
     }
 
     private static OriginalMvEditorSession.TimelineEdit readEdit(JSONObject edit,
@@ -353,11 +365,14 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         return null;
     }
 
-    private void awaitReply(long token, long id, JavaScriptReplyProxy reply, boolean clearsPreview) {
+    private void awaitReply(long token, long id, JavaScriptReplyProxy reply, int track) {
         final String owner = generation;
         awaitNative(token, result -> {
             Log.i(TAG, "MV_EDITOR COMMAND_ACK token=" + token + " result=" + result);
-            if (result == 1 && clearsPreview) previewMayBeEdited = false;
+            if (result == 1 && track >= 0) {
+                previewTrack = track;
+                previewMayBeEdited = track != 0;
+            }
             if (!ownsDocument() || !owner.equals(generation)) return;
             finishReply(reply, id, result);
         });
@@ -421,12 +436,20 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         if (closing == null || pending != null || (resumeKnown && !resumed)) return;
         main.removeCallbacks(retryClose);
         final OriginalMvEditorSession.Snapshot snapshot = engine.snapshot();
+        if (snapshot != null && !snapshot.ready()) {
+            previewTrack = 0;
+            previewMayBeEdited = false;
+            finishClose(1);
+            return;
+        }
         if (previewMayBeEdited) {
             final long token = ++nextCommand;
             if (engine.previewEdits(token, CLEAR_PREVIEW)) {
                 awaitNative(token, result -> {
-                    if (result == 1) previewMayBeEdited = false;
-                    else finishClose(result);
+                    if (result == 1) {
+                        previewMayBeEdited = false;
+                        previewTrack = 0;
+                    } else finishClose(result);
                 });
                 return;
             }

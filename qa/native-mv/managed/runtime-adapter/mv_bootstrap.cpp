@@ -1,5 +1,8 @@
 #include "mv_bootstrap.h"
 #include "mv_flow.h"
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+#include "mv_live_camera_slot.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -61,7 +64,7 @@ struct Api {
     Meta (*assembly_get_image)(Meta);
     Class (*class_from_name)(Meta, const char *, const char *);
     Class (*class_from_type)(Meta);
-#ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
+#if defined(ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF) || defined(ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV)
     Class (*class_from_system_type)(Ref);
     void *(*resolve_icall)(const char *);
 #endif
@@ -109,7 +112,7 @@ struct Api {
         EXPORT(assembly_get_image);
         EXPORT(class_from_name);
         EXPORT(class_from_type);
-#ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
+#if defined(ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF) || defined(ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV)
         EXPORT(class_from_system_type);
         EXPORT(resolve_icall);
 #endif
@@ -944,6 +947,9 @@ struct Game {
     }
 
 #include "mv_floor_preview.inc"
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+#include "mv_live_camera_preview.inc"
+#endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
 #include "mv_floor_render_proof.inc"
 #endif
@@ -1055,6 +1061,11 @@ struct MvBootstrap {
     std::unique_ptr<Game> game;
     std::unique_ptr<Game::FloorPreview> floorPreview;
     bool checkedFloorPreview = false;
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+    std::unique_ptr<Game::CameraPreview> cameraPreview;
+    Clock::time_point nextCameraCheck{};
+    unsigned cameraCheckAttempts = 0;
+#endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
     int floorRenderRevision = 0;
     int floorRenderLastFrame = -1;
@@ -1095,6 +1106,9 @@ struct MvBootstrap {
             playbackSnapshot.ready = reading->musicPlaying;
             playbackSnapshot.playing = reading->timelinePlaying && reading->musicPlaying && !reading->musicPaused;
             playbackSnapshot.editCapabilities = floorPreview ? floorEditCapabilities : 0;
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+            if (cameraPreview) playbackSnapshot.editCapabilities |= 1U << (MV_EDIT_CAMERA_FOV - 1);
+#endif
         } else {
             playbackSnapshot.ready = 0;
             playbackSnapshot.playing = 0;
@@ -1112,6 +1126,48 @@ struct MvBootstrap {
             playbackSnapshot.commandResult = result;
             pendingPlaybackCommand.reset();
         }
+    }
+
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+    void checkCamera(Ref director, Ref timeline, Ref manager, Clock::time_point now) {
+        if (cameraPreview || now < nextCameraCheck || cameraCheckAttempts >= 8) return;
+        ++cameraCheckAttempts;
+        nextCameraCheck = now + std::chrono::milliseconds(450);
+        try {
+            const auto output = game->findEditableOutputs(director, timeline).first;
+            if (output.track) cameraPreview = std::make_unique<Game::CameraPreview>(*game, director, manager, output);
+        } catch (const std::exception &failure) {
+            detail = std::string("Original Camera1 preview unavailable: ") + failure.what();
+        }
+    }
+#endif
+
+    int replacePreviewEdits(const PlaybackCommand &command, const PlaybackReading &reading, Ref director) {
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+        const bool cameraEdits = command.editCount && command.edits.front().kind == MV_EDIT_CAMERA_FOV;
+        const bool floorEditsActive = floorPreview && !floorPreview->active.empty();
+        if (cameraEdits || (!command.editCount && cameraPreview && !floorEditsActive)) {
+            if (!cameraPreview || floorEditsActive ||
+                !cameraPreview->replace(command, director)) return MV_PLAYBACK_REJECTED;
+            detail = "Original Camera1 preview edits=" + std::to_string(command.editCount);
+            if (!command.editCount) {
+                if (const auto frame = cameraPreview->readFrame()) detail = *frame;
+            }
+            return MV_PLAYBACK_APPLIED;
+        }
+        if (cameraPreview && cameraPreview->count) return MV_PLAYBACK_REJECTED;
+#else
+        (void) director;
+#endif
+        if (!floorPreview) return command.editCount == 0 ? MV_PLAYBACK_APPLIED : MV_PLAYBACK_REJECTED;
+        const auto edited = floorPreview->replace(command, reading);
+        if (!edited) return MV_PLAYBACK_REJECTED;
+        detail = *edited;
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
+        ++floorRenderRevision;
+        floorRenderSamples = 0;
+#endif
+        return MV_PLAYBACK_APPLIED;
     }
 
     void tickPlayback(void *handle) {
@@ -1140,6 +1196,12 @@ struct MvBootstrap {
                     if (timeline && music) {
                         const PlaybackReading before = game->readPlayback(timeline, music);
                         reading = before;
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+                        if (before.musicPlaying) checkCamera(director, timeline, manager, now);
+                        if (cameraPreview && !command) {
+                            if (const auto frame = cameraPreview->readFrame()) detail = *frame;
+                        }
+#endif
                         if (before.musicPlaying && !checkedFloorPreview) {
                             checkedFloorPreview = true;
                             try {
@@ -1208,23 +1270,7 @@ struct MvBootstrap {
                                          std::to_string(before.audioTime) + "/" +
                                          std::to_string(reading->audioTime) + " result=" + std::to_string(result);
                             } else if (command->command == previewEditsCommand) {
-                                if (!floorPreview && command->editCount == 0) {
-                                    result = MV_PLAYBACK_APPLIED;
-                                } else if (floorPreview) {
-                                    const auto edited = floorPreview->replace(*command, before);
-                                    if (edited) {
-                                        detail = *edited;
-                                        result = MV_PLAYBACK_APPLIED;
-#ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
-                                        ++floorRenderRevision;
-                                        floorRenderSamples = 0;
-#endif
-                                    } else {
-                                        result = MV_PLAYBACK_REJECTED;
-                                    }
-                                } else {
-                                    result = MV_PLAYBACK_REJECTED;
-                                }
+                                result = replacePreviewEdits(*command, before, director);
                             } else {
                                 const bool pause = command->command == MV_PLAYBACK_PAUSE;
                                 int32_t priorMediator = -1, currentMediator = -1;
@@ -1267,6 +1313,12 @@ struct MvBootstrap {
                 detail = std::string("Original Floor restoration failed: ") + failure.what();
             }
         }
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+        if (!reading && handle == borrowedHandle && api->thread_current() && api->domain_get() == game->domain) {
+            cameraPreview.reset();
+            cameraCheckAttempts = 0;
+        }
+#endif
         publishPlayback(reading, command, result);
     }
 
@@ -1471,13 +1523,23 @@ extern "C" int mv_bootstrap_enqueue_edits(MvBootstrap *bootstrap, int64_t reques
     PlaybackCommand command{previewEditsCommand, requestId, 0};
     for (size_t index = 0; index < count; ++index) {
         const auto &edit = edits[index];
-        if (edit.kind < MV_EDIT_ASSET_RETIME || edit.kind > MV_EDIT_ASSET_DELETE ||
-            !(state.editCapabilities & (1U << (edit.kind - 1))) || edit.track != MV_EDIT_EXPERT_FLOOR ||
+        if (edit.kind < MV_EDIT_CAMERA_FOV || edit.kind > MV_EDIT_ASSET_DELETE ||
+            !(state.editCapabilities & (1U << (edit.kind - 1))) ||
             !std::isfinite(edit.sourceStartSeconds) || !std::isfinite(edit.sourceDurationSeconds) ||
-            edit.sourceStartSeconds < 0 || edit.sourceDurationSeconds <= 0 ||
-            (edit.kind != MV_EDIT_ASSET_DELETE &&
-             (!std::isfinite(edit.startSeconds) || !std::isfinite(edit.durationSeconds) ||
-              edit.startSeconds < 0 || edit.durationSeconds <= 0))) return 0;
+            edit.sourceStartSeconds < 0 || edit.sourceDurationSeconds <= 0) return 0;
+        const bool camera = edit.kind == MV_EDIT_CAMERA_FOV;
+        if (camera != (edits[0].kind == MV_EDIT_CAMERA_FOV)) return 0;
+        if (camera) {
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+            if (edit.track != MV_EDIT_CAMERA1 || !mv_live_camera::validFov(edit.value) ||
+                edit.startSeconds != 0 || edit.durationSeconds != 0) return 0;
+#else
+            return 0;
+#endif
+        } else if (edit.track != MV_EDIT_EXPERT_FLOOR ||
+                   (edit.kind != MV_EDIT_ASSET_DELETE &&
+                    (!std::isfinite(edit.startSeconds) || !std::isfinite(edit.durationSeconds) ||
+                     edit.startSeconds < 0 || edit.durationSeconds <= 0))) return 0;
         command.edits[index] = edit;
     }
     command.editCount = count;

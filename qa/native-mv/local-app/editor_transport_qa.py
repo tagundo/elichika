@@ -490,6 +490,7 @@ def main():
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--startup-seconds", type=int, default=420)
     parser.add_argument("--verify-live-floor", action="store_true")
+    parser.add_argument("--verify-live-camera", action="store_true")
     args = parser.parse_args()
     device = Device(args.adb, args.serial)
     ensure(not device.run("shell", "pm", "path", "com.klab.lovelive.allstars.global", required=False).strip(),
@@ -512,6 +513,9 @@ def main():
                 if args.verify_live_floor:
                     from editor_live_floor_qa import exercise_live_floor
                     result["liveFloor"] = exercise_live_floor(editor, device, pid, args.report)
+                if args.verify_live_camera:
+                    from editor_live_camera_qa import exercise_live_camera
+                    result["liveCamera"] = exercise_live_camera(editor, device, pid, args.report)
                 result["devtoolsReconnects"] = editor.reconnections
             except (RuntimeError, ConnectionClosed, InvalidHandshake, OSError, subprocess.TimeoutExpired):
                 try:
