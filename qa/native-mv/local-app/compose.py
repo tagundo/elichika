@@ -16,6 +16,8 @@ from zipfile import ZipFile
 HOST_SHA = "8908a27b1ffe18c366687863e2605243cc08fd2e69b404eb8fec7cf2c3cca617"
 RUNTIME_SHA = "cbb589db6c0cad6680c7c1b86d4d423ffa12218a625be480bbcced5d832f0924"
 IL2CPP_SHA = "8e27a43fb725dac65879d4e586f056f3d3a8ff02292a13efd321d23b28b767f1"
+DIRECT_BOOT_IL2CPP_SHA = "54f2b3d632d1a963371b3ea5215b6e0605381aa94633d31cd6a6fd3e480edf52"
+GUARD_IL2CPP_SHA = "3027f4633fe1b853c79b1b96ca1068f0d99526b97d01a3f029ccbb79aacdfff2"
 HOST_PACKAGE = "com.tagundo.elichika"
 ACTIVITY = HOST_PACKAGE + ".mv.NativeMvActivity"
 WORKER_ACTIVITY = HOST_PACKAGE + ".mv.OriginalMvWorkerActivity"
@@ -54,6 +56,20 @@ def stop_at_original_services(library):
           struct.unpack_from("<3I", library, call) == (0x97fffaf8, 0x2a1f03e0, 0x14000010),
           "Original MV launcher transition no longer matches the reviewed call site")
     return library[:call] + struct.pack("<I", 0xd503201f) + library[call + 4:]
+
+
+def use_mv_loading_guard(library):
+    check(hashlib.sha256(library).hexdigest() == DIRECT_BOOT_IL2CPP_SHA,
+          "Expected the pinned direct-boot GL IL2CPP before selecting Guard")
+    # LiveMvScene.TransitionData.GetLoadingType(SceneId) returns 15
+    # (GuardedFullScreenMusicInformation). Return 0 (Guard) while retaining
+    # the stock transition, its input guard, and the actual MV load.
+    method = 0x224034c
+    check(struct.unpack_from("<2I", library, method) == (0x32000fe0, 0xd65f03c0),
+          "The native MV loading-type method no longer matches the reviewed method")
+    output = library[:method] + struct.pack("<I", 0x2a1f03e0) + library[method + 4:]
+    check(hashlib.sha256(output).hexdigest() == GUARD_IL2CPP_SHA, "Unexpected Guard probe ELF output")
+    return output
 
 
 def unique_safe_files(archive):
@@ -201,6 +217,7 @@ def compose(args, metadata):
     check(file_sha(args.runtime) == RUNTIME_SHA, "Expected pinned GL 2026.11.27.1 runtime input")
     check(not args.output.exists(), "Output APK already exists")
     check(not args.direct_original_boot or args.isolated_editor, "Direct MV startup requires the isolated editor")
+    check(not args.guard_mv_transition or args.direct_original_boot, "The Guard probe requires direct MV startup")
     host_dex = args.host_dex.read_bytes()
     runtime_dex = args.runtime_dex.read_bytes()
     for dex in (host_dex, runtime_dex):
@@ -248,6 +265,8 @@ def compose(args, metadata):
                 name = NATIVE_PREFIX + "libil2cpp.so"
                 check(name not in replacements, "Original MV launcher unexpectedly needs native layout changes")
                 replacements[name] = stop_at_original_services(runtime.read(name))
+                if args.guard_mv_transition:
+                    replacements[name] = use_mv_loading_guard(replacements[name])
             with ZipFile(args.output, "x", allowZip64=False) as output:
                 output_started = True
                 for name, member in host_files.items():
@@ -276,6 +295,7 @@ def main():
     parser.add_argument("--repage-original", action="store_true", help="Test the pinned GL native-library layout candidate")
     parser.add_argument("--isolated-editor", action="store_true", help="Use a private preview process for editor QA")
     parser.add_argument("--direct-original-boot", action="store_true", help="Start the original services without the game frontend")
+    parser.add_argument("--guard-mv-transition", action="store_true", help="Probe a guard-only loading transition with the full pack cache")
     parser.add_argument("--host-sha256", default=HOST_SHA,
                         help="Expected same-build host digest when composing a source-built Elichika APK")
     args = parser.parse_args()
