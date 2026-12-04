@@ -5,6 +5,7 @@ on:
     branches:
       - codex/ios-unified-followup-20261204.1
       - codex/original-mv-editor-unified-ios
+      - codex/mv-apple-release-candidate
 
 permissions:
   contents: read
