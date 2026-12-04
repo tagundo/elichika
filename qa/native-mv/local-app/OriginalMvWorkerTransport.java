@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.Handler;
@@ -17,6 +18,12 @@ import android.os.Messenger;
 import android.os.Process;
 import android.os.RemoteException;
 import android.util.Log;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.PixelCopy;
+import android.view.Surface;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
 import android.view.View;
 import android.widget.FrameLayout;
 
@@ -25,16 +32,19 @@ import java.util.function.IntConsumer;
 
 import static com.tagundo.elichika.mv.OriginalMvWorkerMessages.*;
 
-/** Carries editor controls to the same task's touch-through stock Unity window. */
-final class OriginalMvWorkerTransport implements OriginalMvEditorTransport {
+/** Hosts Unity's external output in MainActivity after the private Activity bootstraps the player. */
+final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, SurfaceHolder.Callback {
+    private static final int PROOF_WIDTH = 48, PROOF_HEIGHT = 27;
     private final Activity activity;
     private final FrameLayout parent;
+    private final SurfaceView output;
     private final OriginalMvEditorSession.Observer observer;
     private final Runnable unexpectedExit;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Messenger incoming = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
     private final Runnable closeTimeout = () -> completeClose(0);
     private final Runnable startTimeout = () -> fail("worker startup timed out");
+    private final Runnable sampleOutput = this::sampleOutput;
     private final Rect viewport = new Rect();
     private final int[] editorPosition = new int[2];
     private Messenger worker;
@@ -43,7 +53,10 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport {
     private int[] target;
     private int qualityMode;
     private int workerPid, frameWidth, frameHeight;
+    private int outputGeneration, sentOutputGeneration = -1, attachedOutputGeneration = -1;
+    private int[] previousOutput;
     private boolean resumed, closed, failed, presented, playerResumed;
+    private boolean editorRaised;
     private Rect sentViewport;
     private OriginalMvEditorSession.Snapshot snapshot;
     private IntConsumer closeCompletion;
@@ -65,6 +78,12 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport {
         this.parent = parent;
         this.observer = observer;
         this.unexpectedExit = unexpectedExit;
+        output = new SurfaceView(activity) {
+            @Override public boolean dispatchTouchEvent(MotionEvent event) { return false; }
+        };
+        output.setVisibility(View.INVISIBLE);
+        output.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        output.getHolder().addCallback(this);
     }
 
     @Override public void prepare(int live, int difficulty, int stage, int asset, int qualityMode, boolean resumed) {
@@ -80,6 +99,22 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport {
 
     @Override public void place(int x, int y, int width, int height) {
         if (closed || failed || width < 2 || height < 2) return;
+        final FrameLayout.LayoutParams shape = output.getParent() == null
+                ? new FrameLayout.LayoutParams(width, height, Gravity.TOP | Gravity.LEFT)
+                : (FrameLayout.LayoutParams) output.getLayoutParams();
+        if (output.getParent() == null) {
+            shape.leftMargin = x;
+            shape.topMargin = y;
+            parent.addView(output, shape);
+        } else if (shape.width != width || shape.height != height || shape.leftMargin != x || shape.topMargin != y) {
+            shape.width = width;
+            shape.height = height;
+            shape.leftMargin = x;
+            shape.topMargin = y;
+            output.setLayoutParams(shape);
+        }
+        output.setVisibility(View.VISIBLE);
+        output.bringToFront();
         parent.getLocationOnScreen(editorPosition);
         final int left = editorPosition[0] + x, top = editorPosition[1] + y;
         viewport.set(left, top, left + width, top + height);
@@ -91,7 +126,90 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport {
 
     @Override public void hide() {
         viewport.setEmpty();
+        output.setVisibility(View.INVISIBLE);
         updateViewport();
+    }
+
+    @Override public void surfaceCreated(SurfaceHolder holder) { }
+
+    @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        outputGeneration++;
+        shareOutput();
+    }
+
+    @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        outputGeneration++;
+        attachedOutputGeneration = -1;
+        previousOutput = null;
+        if (sentOutputGeneration < 0 || worker == null || closed) return;
+        sentOutputGeneration = -1;
+        send(worker, token, OUTPUT_SURFACE, null, null);
+    }
+
+    private void shareOutput() {
+        if (worker == null || frameWidth < 2 || frameHeight < 2 || viewport.isEmpty() ||
+                closeCompletion != null || outputGeneration == sentOutputGeneration) return;
+        final Surface surface = output.getHolder().getSurface();
+        if (!output.isShown() || !surface.isValid()) return;
+        final Bundle data = new Bundle();
+        data.putParcelable("surface", surface);
+        data.putInt("generation", outputGeneration);
+        if (send(worker, token, OUTPUT_SURFACE, data, null)) sentOutputGeneration = outputGeneration;
+    }
+
+    @SuppressWarnings("deprecation")
+    private void outputAttached(int generation) {
+        if (generation != outputGeneration || generation != sentOutputGeneration) return;
+        attachedOutputGeneration = generation;
+        previousOutput = null;
+        if (!editorRaised) {
+            editorRaised = true;
+            final Intent intent = new Intent(activity, activity.getClass())
+                    .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            try {
+                activity.startActivity(intent, ActivityOptions.makeCustomAnimation(activity, 0, 0).toBundle());
+                Log.i(TAG, "MV_EDITOR OWNER_WINDOW_REORDERED hostPid=" + Process.myPid() + " task=" + activity.getTaskId());
+            } catch (IllegalArgumentException | IllegalStateException | SecurityException unavailable) {
+                fail("the existing editor could not return above the Unity bootstrap Activity");
+                return;
+            }
+        }
+        main.removeCallbacks(sampleOutput);
+        if (!presented) main.post(sampleOutput);
+    }
+
+    private void sampleOutput() {
+        if (closed || failed || presented || closeCompletion != null) return;
+        if (attachedOutputGeneration != outputGeneration || !output.isShown() || !activity.hasWindowFocus() ||
+                !output.getHolder().getSurface().isValid()) {
+            main.postDelayed(sampleOutput, 125);
+            return;
+        }
+        final int generation = outputGeneration;
+        final Bitmap bitmap = Bitmap.createBitmap(PROOF_WIDTH, PROOF_HEIGHT, Bitmap.Config.ARGB_8888);
+        try {
+            PixelCopy.request(output, bitmap, result -> consumeOutput(bitmap, result, generation), main);
+        } catch (IllegalArgumentException | IllegalStateException unavailable) {
+            bitmap.recycle();
+            main.postDelayed(sampleOutput, 125);
+        }
+    }
+
+    private void consumeOutput(Bitmap bitmap, int result, int generation) {
+        final int[] pixels = new int[PROOF_WIDTH * PROOF_HEIGHT];
+        if (result == PixelCopy.SUCCESS) bitmap.getPixels(pixels, 0, PROOF_WIDTH, 0, 0, PROOF_WIDTH, PROOF_HEIGHT);
+        bitmap.recycle();
+        if (closed || failed || presented || closeCompletion != null) return;
+        if (result == PixelCopy.SUCCESS && generation == outputGeneration && output.isShown() && activity.hasWindowFocus()) {
+            final int[] previous = previousOutput;
+            previousOutput = pixels;
+            if (previous != null && NativeMvActivity.changingFrame(previous, pixels)) {
+                Log.i(TAG, "MV_EDITOR OWNER_SURFACE_FRAME hostPid=" + Process.myPid() + " workerPid=" + workerPid);
+                publishFrame();
+                return;
+            }
+        }
+        main.postDelayed(sampleOutput, 125);
     }
 
     @SuppressWarnings("deprecation")
@@ -121,7 +239,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport {
         if (worker == null || !resumed || viewport.isEmpty() || closeCompletion != null) return;
         updateViewport();
         if (!playerResumed) playerResumed = send(worker, token, RESUME, null, null);
-        publishFrame();
+        shareOutput();
     }
 
     private void updateViewport() {
@@ -141,8 +259,9 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport {
                 snapshot = readSnapshot(data);
                 frameWidth = data.getInt("width");
                 frameHeight = data.getInt("height");
-                publishFrame();
+                shareOutput();
             }
+            case OUTPUT_ATTACHED -> outputAttached(data.getInt("generation", -1));
             case FAILED -> fail("Unity could not render in its private worker window");
             case SUSPENDED -> Log.i(TAG, "MV_EDITOR WORKER_SUSPENDED workerPid=" + workerPid);
             default -> { }
@@ -155,7 +274,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport {
         presented = true;
         main.removeCallbacks(startTimeout);
         Log.i(TAG, "MV_EDITOR WORKER_FIRST_FRAME hostPid=" + Process.myPid() + " workerPid=" + workerPid +
-                " " + frameWidth + "x" + frameHeight);
+                " " + output.getWidth() + "x" + output.getHeight());
         observer.stateChanged(true, false);
     }
 
@@ -220,6 +339,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport {
         closeCompletion = null;
         main.removeCallbacks(closeTimeout);
         viewport.setEmpty();
+        output.setVisibility(View.INVISIBLE);
         Log.i(TAG, "MV_EDITOR WORKER_WINDOW_HIDDEN hostPid=" + Process.myPid() + " workerPid=" + workerPid);
         completion.accept(result);
     }
@@ -228,6 +348,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport {
         if (failed || closed) return;
         failed = true;
         Log.e(TAG, "MV_EDITOR private Unity worker failed: " + reason);
+        output.setVisibility(View.INVISIBLE);
         if (worker != null) send(worker, token, FINISH, null, null);
         observer.stateChanged(false, true);
     }
@@ -242,6 +363,8 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport {
         frameWidth = frameHeight = 0;
         snapshot = null;
         main.removeCallbacks(startTimeout);
+        main.removeCallbacks(sampleOutput);
+        output.setVisibility(View.INVISIBLE);
         Log.i(TAG, "MV_EDITOR WORKER_EXIT hostPid=" + Process.myPid() + " workerPid=" + workerPid);
         if (closeCompletion != null) completeClose(1);
         else if (!closed && !failed) unexpectedExit.run();
@@ -256,6 +379,8 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport {
         closed = true;
         main.removeCallbacksAndMessages(null);
         closeCompletion = null;
+        output.getHolder().removeCallback(this);
+        if (output.getParent() == parent) parent.removeView(output);
         send(worker, token, FINISH, null, null);
     }
 }
