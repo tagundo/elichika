@@ -60,6 +60,20 @@ public final class UnityDexModule {
         return sorted(dex.getClasses());
     }
 
+    private static Map<String, ClassDef> readHost(String apk) throws Exception {
+        var container = DexFileFactory.loadDexContainer(new File(apk), OPS);
+        Map<String, ClassDef> result = new TreeMap<>();
+        for (String name : container.getDexEntryNames()) {
+            if (!name.matches("classes(?:[2-9]\\d*|1\\d+)?\\.dex")) continue;
+            var dex = container.getEntry(name).getDexFile();
+            for (ClassDef item : dex.getClasses()) {
+                require(result.put(item.getType(), item) == null, "Duplicate host DEX class");
+            }
+        }
+        require(result.containsKey("Lcom/tagundo/elichika/MainActivity;"), "Elichika host classes are missing");
+        return result;
+    }
+
     private static Map<String, ClassDef> sorted(Iterable<? extends ClassDef> classes) {
         Map<String, ClassDef> result = new TreeMap<>();
         for (ClassDef item : classes) require(result.put(item.getType(), item) == null, "Duplicate DEX class");
@@ -349,7 +363,7 @@ public final class UnityDexModule {
         require(args.length == 2 || args.length == 3, "Usage: source-gl.apk host.apk [private-output.dex]");
         Path source = Path.of(args[0]);
         checkPin(source);
-        Map<String, ClassDef> all = read(args[0]), host = read(args[1]);
+        Map<String, ClassDef> all = read(args[0]), host = readHost(args[1]);
         Set<String> observedStrings = new TreeSet<>(), missing = new TreeSet<>(), focusCalls = new TreeSet<>();
         Map<String, ClassDef> closure = new TreeMap<>();
         ArrayDeque<String> pending = new ArrayDeque<>();

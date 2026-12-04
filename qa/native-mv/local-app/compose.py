@@ -86,7 +86,7 @@ def annotate_manifest(blob, metadata):
         data = raw if kind == 3 else value
         return struct.pack("<IIIHBBI", string_index(ANDROID), key, raw, 8, 0, kind, data)
 
-    app_start, app_end, stack = None, None, []
+    app_start, app_end, app_debuggable, stack = None, None, None, []
     for i, (_, kind, header, section) in enumerate(chunks):
         if kind not in (0x102, 0x103):
             continue
@@ -99,7 +99,10 @@ def annotate_manifest(blob, metadata):
                 check(name == "manifest" and pool.values[attrs[(None, "package")][3]] == HOST_PACKAGE,
                       "Elichika base manifest is required")
             elif len(stack) == 1 and name == "application":
-                check(app_start is None and (ANDROID, "debuggable") not in attrs, "Unexpected app declaration")
+                check(app_start is None, "Unexpected app declaration")
+                app_debuggable = attrs.get((ANDROID, "debuggable"))
+                check(app_debuggable is None or app_debuggable[2] == 0x12 and app_debuggable[3] != 0,
+                      "An already debuggable host must declare the flag as true")
                 realm = attrs[(ANDROID, "extractNativeLibs")]
                 check(realm[2] == 0x12 and realm[3] != 0, "Host must extract native libraries")
                 app_start = i
@@ -131,18 +134,19 @@ def annotate_manifest(blob, metadata):
         + struct.pack("<HH5I", 0x103, 16, 24, line, NONE, NONE, node)
         + sections[app_end]
     )
-    debuggable = android_attribute(0x0101000F, "debuggable", 0x12, NONE)
-    app = bytearray(sections[app_start])
-    start, stride, count = struct.unpack_from("<HHH", app, 24)
-    check(start == 20 and stride == 20 and len(app) == 36 + stride * count and app[30:36] == bytes(6),
-          "Unknown application attribute format")
-    existing = [bytes(app[i:i + stride]) for i in range(36, len(app), stride)]
-    existing.append(debuggable)
-    existing.sort(key=lambda row: resource_map[struct.unpack_from("<I", row, 4)[0]])
-    app[36:] = b"".join(existing)
-    struct.pack_into("<I", app, 4, len(app))
-    struct.pack_into("<H", app, 28, len(existing))
-    sections[app_start] = bytes(app)
+    if app_debuggable is None:
+        debuggable = android_attribute(0x0101000F, "debuggable", 0x12, NONE)
+        app = bytearray(sections[app_start])
+        start, stride, count = struct.unpack_from("<HHH", app, 24)
+        check(start == 20 and stride == 20 and len(app) == 36 + stride * count and app[30:36] == bytes(6),
+              "Unknown application attribute format")
+        existing = [bytes(app[i:i + stride]) for i in range(36, len(app), stride)]
+        existing.append(debuggable)
+        existing.sort(key=lambda row: resource_map[struct.unpack_from("<I", row, 4)[0]])
+        app[36:] = b"".join(existing)
+        struct.pack_into("<I", app, 4, len(app))
+        struct.pack_into("<H", app, 28, len(existing))
+        sections[app_start] = bytes(app)
     sections[pool_index] = pool.append(additions)
     sections[map_index] = struct.pack(f"<HHI{len(resource_map)}I", 0x180, 8, 8 + 4 * len(resource_map), *resource_map)
     output = struct.pack("<HHI", 3, 8, 8 + sum(map(len, sections))) + b"".join(sections)
@@ -163,7 +167,8 @@ def copy_entry(source, target, info):
 
 
 def compose(args, metadata):
-    check(file_sha(args.host) == HOST_SHA, "Expected pinned Elichika Android 2026.12.03.6")
+    check(re.fullmatch(r"[a-f0-9]{64}", args.host_sha256) and file_sha(args.host) == args.host_sha256,
+          "The Elichika host APK does not match its expected SHA-256")
     check(file_sha(args.runtime) == RUNTIME_SHA, "Expected pinned GL 2026.11.27.1 runtime input")
     check(not args.output.exists(), "Output APK already exists")
     host_dex = args.host_dex.read_bytes()
@@ -184,13 +189,18 @@ def compose(args, metadata):
     try:
         with ZipFile(args.host) as host, ZipFile(args.runtime) as runtime:
             host_files, runtime_files = unique_safe_files(host), unique_safe_files(runtime)
-            check({name for name in host_files if DEX_NAME.fullmatch(name)} == {"classes.dex"},
-                  "Unsupported host DEX layout")
+            host_dex_names = {name for name in host_files if DEX_NAME.fullmatch(name)}
+            next_dex = len(host_dex_names) + 1
+            check(host_dex_names == {"classes.dex", *(f"classes{i}.dex" for i in range(2, next_dex))},
+                  "Host DEX files must be consecutively numbered")
             runtime_names = {name for name in runtime_files if name.startswith(RUNTIME_ASSETS) and
                              not runtime_files[name].is_dir()} | {NATIVE_PREFIX + name for name in RUNTIME_LIBRARIES}
             runtime_names.update(RUNTIME_NETWORK_RESOURCES)
             check(runtime_names <= runtime_files.keys(), "Pinned source missing runtime components")
             check(not host_files.keys() & runtime_names, "Runtime component collides with Elichika content")
+            check(NATIVE_PREFIX + "libelichika_mv_host.so" not in host_files and
+                  (not cxx or NATIVE_PREFIX + "libc++_shared.so" not in host_files),
+                  "The original MV adapter collides with a host library")
             for required in ("boot.config", "globalgamemanagers", "Managed/Metadata/global-metadata.dat"):
                 check("assets/bin/Data/" + required in runtime_names, f"Required Unity asset is absent: {required}")
             manifest = annotate_manifest(host.read("AndroidManifest.xml"), metadata)
@@ -200,8 +210,8 @@ def compose(args, metadata):
                     if not member.is_dir() and name != "AndroidManifest.xml" and not SIGNATURE.fullmatch(name):
                         copy_entry(host, output, member)
                 output.writestr("AndroidManifest.xml", manifest)
-                output.writestr("classes2.dex", host_dex)
-                output.writestr("classes3.dex", runtime_dex)
+                output.writestr(f"classes{next_dex}.dex", host_dex)
+                output.writestr(f"classes{next_dex + 1}.dex", runtime_dex)
                 output.writestr(NATIVE_PREFIX + "libelichika_mv_host.so", bridge)
                 if cxx:
                     output.writestr(NATIVE_PREFIX + "libc++_shared.so", cxx)
@@ -219,6 +229,8 @@ def main():
     for name in ("host", "runtime", "host-dex", "runtime-dex", "bridge", "metadata-tools", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--cxx-runtime", type=Path)
+    parser.add_argument("--host-sha256", default=HOST_SHA,
+                        help="Expected same-build host digest when composing a source-built Elichika APK")
     args = parser.parse_args()
     sys.path.insert(0, os.fspath(args.metadata_tools.resolve()))
     import client_metadata

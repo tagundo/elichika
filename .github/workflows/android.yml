@@ -10,6 +10,10 @@ name: Build Android APK
 on:
   workflow_dispatch:
     inputs:
+      original_mv_editor_qa:
+        description: "Build the editor from this checkout and verify original Unity playback inside it"
+        type: boolean
+        default: false
       original_mv_runtime_qa:
         description: "Run only original Unity QA on disposable ARM64 Android"
         type: boolean
@@ -52,7 +56,7 @@ permissions:
 
 jobs:
   original-mv-runtime-qa:
-    if: github.event_name == 'workflow_dispatch' && inputs.original_mv_runtime_qa
+    if: github.event_name == 'workflow_dispatch' && inputs.original_mv_runtime_qa && !inputs.original_mv_editor_qa
     permissions:
       contents: read
       actions: read
@@ -61,10 +65,24 @@ jobs:
       verify_playback: ${{ inputs.original_mv_playback_qa }}
       prepare_original_cache: ${{ inputs.original_mv_cached_playback_qa }}
 
+  original-mv-editor-qa:
+    if: github.event_name == 'workflow_dispatch' && inputs.original_mv_editor_qa && inputs.release_tag == ''
+    needs: build
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/native-mv-runtime.yml
+    with:
+      verify_playback: true
+      prepare_original_cache: true
+      verify_editor: true
+      editor_host_sha256: ${{ needs.build.outputs.debug_apk_sha256 }}
+
   build:
-    if: github.event_name != 'workflow_dispatch' || !inputs.original_mv_runtime_qa
+    if: github.event_name != 'workflow_dispatch' || (!inputs.original_mv_runtime_qa && !inputs.original_mv_editor_qa) || (inputs.original_mv_editor_qa && inputs.release_tag == '')
     runs-on: ubuntu-latest
     outputs:
+      debug_apk_sha256: ${{ steps.debug_apk.outputs.sha256 }}
       apk_sha256: ${{ steps.layout.outputs.sha256 }}
       version_name: ${{ steps.ver.outputs.name }}
       version_code: ${{ steps.ver.outputs.code }}
@@ -370,10 +388,12 @@ jobs:
           -PappVersionCode="${{ steps.ver.outputs.code }}"
 
       - name: Rename debug APK
+        id: debug_apk
         run: |
           set -eu
           d=android/app/build/outputs/apk/debug
           mv "$d/app-debug.apk" "$d/elichika-${{ steps.ver.outputs.name }}-debug.apk"
+          echo "sha256=$(sha256sum "$d/elichika-${{ steps.ver.outputs.name }}-debug.apk" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
       - name: Bind debug texture editor resources and Python code to reviewed sources
         run: |
@@ -395,6 +415,7 @@ jobs:
       #   RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD
       # Without them, the release build falls back to the committed debug key.
       - name: Decode release keystore
+        if: '!inputs.original_mv_editor_qa'
         id: relkey
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -410,6 +431,7 @@ jobs:
           fi
 
       - name: Build release APK
+        if: '!inputs.original_mv_editor_qa'
         working-directory: android
         env:
           RELEASE_KEYSTORE_FILE: ${{ steps.relkey.outputs.path }}
@@ -425,6 +447,7 @@ jobs:
       # Gradle names the output app-release.apk; give it a versioned, recognisable
       # name so the artifact and the GitHub Release asset read "elichika-<version>.apk".
       - name: Rename release APK
+        if: '!inputs.original_mv_editor_qa'
         run: |
           set -eu
           d=android/app/build/outputs/apk/release
@@ -432,12 +455,14 @@ jobs:
           ls -la "$d"
 
       - name: Bind release texture editor resources and Python code to reviewed sources
+        if: '!inputs.original_mv_editor_qa'
         run: |
           python3 android/ci/verify_texture_editor_apk.py \
             "android/app/build/outputs/apk/release/elichika-${{ steps.ver.outputs.name }}.apk" \
             --report android-texture-editor.json
 
       - name: Reject incompatible native files in the actual APK
+        if: '!inputs.original_mv_editor_qa'
         id: layout
         run: |
           set -euo pipefail
@@ -465,7 +490,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload final APK payload revision evidence
-        if: always()
+        if: always() && !inputs.original_mv_editor_qa
         uses: actions/upload-artifact@v4
         with:
           name: payload-revision-audit-evidence
@@ -473,6 +498,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload release APK
+        if: '!inputs.original_mv_editor_qa'
         uses: actions/upload-artifact@v4
         with:
           name: elichika-release-apk
@@ -480,6 +506,7 @@ jobs:
           if-no-files-found: error
 
       - name: Assemble Android native-package instrumentation
+        if: '!inputs.original_mv_editor_qa'
         working-directory: android
         env:
           RELEASE_KEYSTORE_FILE: ${{ steps.relkey.outputs.path }}
@@ -504,7 +531,7 @@ jobs:
             --report "$GITHUB_WORKSPACE/instrumentation-payload-revision-audit.json"
 
       - name: Upload instrumentation APK payload revision evidence
-        if: always()
+        if: always() && !inputs.original_mv_editor_qa
         uses: actions/upload-artifact@v4
         with:
           name: instrumentation-payload-revision-audit-evidence
@@ -512,6 +539,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload native-package instrumentation APK
+        if: '!inputs.original_mv_editor_qa'
         uses: actions/upload-artifact@v4
         with:
           name: elichika-native-test-apk
@@ -519,6 +547,7 @@ jobs:
           if-no-files-found: error
 
       - name: Build a QA-only same-data APK with a different application version
+        if: '!inputs.original_mv_editor_qa'
         id: noop_probe
         working-directory: android
         env:
@@ -544,6 +573,7 @@ jobs:
           echo "sha256=$(sha256sum "$GITHUB_WORKSPACE/noop-probe/elichika-revision-noop-probe.apk" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
       - name: Upload QA-only version-change probe separately from the release APK
+        if: '!inputs.original_mv_editor_qa'
         uses: actions/upload-artifact@v4
         with:
           name: elichika-revision-noop-probe-apk
@@ -551,6 +581,7 @@ jobs:
           if-no-files-found: error
 
   native-compatibility:
+    if: '!inputs.original_mv_editor_qa'
     needs: build
     uses: ./.github/workflows/android-16k.yml
     with:
@@ -558,6 +589,7 @@ jobs:
       version_name: ${{ needs.build.outputs.version_name }}
 
   android-upgrade:
+    if: '!inputs.original_mv_editor_qa'
     needs: build
     uses: ./.github/workflows/android-smoke.yml
     with:
@@ -567,6 +599,7 @@ jobs:
       noop_probe_sha256: ${{ needs.build.outputs.noop_probe_sha256 }}
 
   apk-audit:
+    if: '!inputs.original_mv_editor_qa'
     needs: build
     uses: ./.github/workflows/release-audit.yml
     with:

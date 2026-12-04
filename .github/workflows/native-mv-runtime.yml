@@ -9,6 +9,12 @@ on:
       prepare_original_cache:
         type: boolean
         default: false
+      verify_editor:
+        type: boolean
+        default: false
+      editor_host_sha256:
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -26,6 +32,8 @@ jobs:
       - name: Compile Elichika host and ARM64 bridge
         working-directory: qa/native-mv
         shell: bash
+        env:
+          VERIFY_EDITOR: ${{ inputs.verify_editor }}
         run: |
           set -euo pipefail
           export ANDROID_SDK_ROOT=$ANDROID_HOME
@@ -34,6 +42,19 @@ jobs:
           test -x "$manager"
           "$manager" --install 'platforms;android-34' 'build-tools;34.0.0' 'ndk;27.2.12479018'
           export MV_NDK_SYSROOT=$ndk/sysroot MV_CLANG=$ndk/bin/clang++
+          if [[ "$VERIFY_EDITOR" == true ]]; then
+            aar="$RUNNER_TEMP/webkit-1.11.0.aar"
+            curl -fsSLo "$aar" https://dl.google.com/dl/android/maven2/androidx/webkit/webkit/1.11.0/webkit-1.11.0.aar
+            echo "4801af58afed7f7f88f5a0216d3f8cafb00473475eba44974e48f957179dd110  $aar" | sha256sum -c
+            export MV_WEBKIT_JAR="$RUNNER_TEMP/androidx-webkit.jar"
+            unzip -p "$aar" classes.jar > "$MV_WEBKIT_JAR"
+            export MV_ANDROIDX_ANNOTATION_JAR="$RUNNER_TEMP/androidx-annotation.jar"
+            curl -fsSLo "$MV_ANDROIDX_ANNOTATION_JAR" https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-jvm/1.6.0/annotation-jvm-1.6.0.jar
+            echo "60b10b5ef5769b79570172e015b8159405c92f034ba88b9391a977589c9deb4e15  $MV_ANDROIDX_ANNOTATION_JAR" | sha256sum -c
+            export MV_KOTLIN_STDLIB_JAR="$RUNNER_TEMP/kotlin-stdlib.jar"
+            curl -fsSLo "$MV_KOTLIN_STDLIB_JAR" https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.24/kotlin-stdlib-1.9.24.jar
+            echo "858b902696da9cf585ab9d98ffc1c2712269828354dfe9107e3711b084a36468  $MV_KOTLIN_STDLIB_JAR" | sha256sum -c
+          fi
           bash local-app/build_host.sh "$RUNNER_TEMP/mv-host" runtime-module/FovMod.java managed/runtime-adapter/mv_bootstrap.cpp
           readelf --dyn-syms --wide "$RUNNER_TEMP/mv-host/libelichika_mv_host.so" | grep -F 'mv_bootstrap_set_local_account'
           readelf -Wl "$RUNNER_TEMP/mv-host/libelichika_mv_host.so" | grep -F 'GNU_EH_FRAME'
@@ -52,6 +73,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       VERIFY_PLAYBACK: ${{ inputs.verify_playback }}
       PREPARE_ORIGINAL_CACHE: ${{ inputs.prepare_original_cache }}
+      VERIFY_EDITOR: ${{ inputs.verify_editor }}
+      EDITOR_HOST_SHA256: ${{ inputs.editor_host_sha256 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -62,6 +85,11 @@ jobs:
         with:
           name: elichika-mv-lab-host
           path: ${{ runner.temp }}/mv-host
+      - uses: actions/download-artifact@v4
+        if: inputs.verify_editor
+        with:
+          name: elichika-debug-apk
+          path: ${{ runner.temp }}/mv-editor
       - name: Prepare native ARM64 Android
         shell: bash
         run: |
@@ -86,8 +114,19 @@ jobs:
           set -euo pipefail
           work=$RUNNER_TEMP/mv
           host=$RUNNER_TEMP/mv-host
-          gh release download v2026.12.03.6 --repo tagundo/elichika \
-            --pattern elichika-2026.12.03.6.apk --dir "$work"
+          host_pin=()
+          if [[ "$VERIFY_EDITOR" == true ]]; then
+            candidates=("$RUNNER_TEMP"/mv-editor/*.apk)
+            test "${#candidates[@]}" = 1
+            host_apk=${candidates[0]}
+            [[ "$EDITOR_HOST_SHA256" =~ ^[0-9a-f]{64}$ ]]
+            echo "$EDITOR_HOST_SHA256  $host_apk" | sha256sum -c
+            host_pin=(--host-sha256 "$EDITOR_HOST_SHA256")
+          else
+            host_apk="$work/elichika-2026.12.03.6.apk"
+            gh release download v2026.12.03.6 --repo tagundo/elichika \
+              --pattern elichika-2026.12.03.6.apk --dir "$work"
+          fi
           gh release download sifas-client-v2026.12.03.2 --repo tagundo/elichika \
             --pattern LLAS_GL_FOVMOD_2026.11.27.1.apk --dir "$work"
           mkdir -p "$work/deps"
@@ -105,8 +144,8 @@ jobs:
           mkdir -p "$work/tool"
           javac --release 17 -cp "$work/deps/*" -d "$work/tool" runtime-module/UnityDexModule.java
           java -cp "$work/tool:$work/deps/*" UnityDexModule "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" \
-            "$work/elichika-2026.12.03.6.apk" "$work/unity.dex"
-          python3 local-app/compose.py --host "$work/elichika-2026.12.03.6.apk" \
+            "$host_apk" "$work/unity.dex"
+          python3 local-app/compose.py --host "$host_apk" "${host_pin[@]}" \
             --runtime "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" --host-dex "$host/classes.dex" \
             --runtime-dex "$work/unity.dex" --bridge "$host/libelichika_mv_host.so" \
             --cxx-runtime "$host/libc++_shared.so" --metadata-tools metadata --output "$work/unsigned.apk"
@@ -188,13 +227,27 @@ jobs:
                 adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; cat > files/mv-lab-stock-cache.zip'"
               size=$(wc -c < "$work/private-mv-cache.zip")
               test "$(adb -s "$device" shell "run-as com.tagundo.elichika stat -c '%s %a' files/mv-lab-stock-cache.zip" | tr -d '\r')" = "$size 600"
+              if [[ "$VERIFY_EDITOR" == true ]]; then
+                adb -s "$device" shell "run-as com.tagundo.elichika sh -c 'umask 077; mkdir -p files/files; unzip -q files/mv-lab-stock-cache.zip -d files/files'"
+              fi
             fi
           fi
           adb -s "$device" logcat -b crash -c
-          adb -s "$device" shell am start -W -n com.tagundo.elichika/.mv.NativeMvActivity --ez verify_unwind true
           marker='original IL2CPP domain and UnityMain thread observed'
           attempts=90
           if [[ "$VERIFY_PLAYBACK" == true ]]; then marker='FIRST_FRAME'; attempts=300; fi
+          transport_result=0
+          if [[ "$VERIFY_EDITOR" == true ]]; then
+            adb -s "$device" shell pm grant com.tagundo.elichika android.permission.POST_NOTIFICATIONS
+            adb -s "$device" shell appops set --uid com.tagundo.elichika MANAGE_EXTERNAL_STORAGE allow
+            python3 -m venv "$work/editor-venv"
+            "$work/editor-venv/bin/pip" install --disable-pip-version-check websockets==15.0.1
+            "$work/editor-venv/bin/python" -B qa/native-mv/local-app/editor_transport_qa.py \
+              --serial "$device" --report "$work/evidence/editor-transport.json" || transport_result=$?
+            attempts=1
+          else
+            adb -s "$device" shell am start -W -n com.tagundo.elichika/.mv.NativeMvActivity --ez verify_unwind true
+          fi
           for attempt in $(seq 1 "$attempts"); do
             adb -s "$device" logcat -d -s ElichikaNativeMV:I Unity:W AndroidRuntime:E AudioTrack:E > "$work/private-host.log"
             awk '
@@ -227,7 +280,11 @@ jobs:
               > "$work/evidence/runtime-maps.log" || true
           fi
           cat "$work/evidence/host.log"
-          grep -F 'Native exception recovery passed' "$work/evidence/host.log"
+          if [[ "$VERIFY_EDITOR" == true ]]; then
+            test "$transport_result" = 0
+          else
+            grep -F 'Native exception recovery passed' "$work/evidence/host.log"
+          fi
           grep -F 'original IL2CPP domain and UnityMain thread observed' "$work/evidence/host.log"
           grep -F "$marker" "$work/evidence/host.log"
           if [[ "$VERIFY_PLAYBACK" == true ]]; then

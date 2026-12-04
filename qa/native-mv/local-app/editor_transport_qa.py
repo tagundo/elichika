@@ -1,0 +1,336 @@
+#!/usr/bin/env python3
+"""Exercise the real Android 3D MV tab, the shipped editor, and Unity's transport.
+
+The caller provides a debuggable composed APK, its private stock GL 12035 fixture,
+and the ADB reverse mapping for the fixture server. The stock packs must also be
+readable by the normal editor importer. This test installs no additional app.
+"""
+
+import argparse
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import re
+import subprocess
+import time
+from urllib.parse import urlsplit
+from urllib.request import urlopen
+from xml.etree import ElementTree
+
+from websockets.sync.client import connect
+
+
+APP = "com.tagundo.elichika"
+EDITOR = f"{APP}/.MainActivity"
+LIVE = "12035"
+ASSET = "1203503"
+STAGE = "1000601"
+SEEK_TIME = 24.0
+TRUSTED_QUERIES = {f"embedded=1&lang={lang}" for lang in ("en", "ko", "ja")}
+GUIDE_TITLES = {"Getting started", "시작하기", "はじめに"}
+GUIDE_CLOSE = {"Close", "닫기", "閉じる"}
+
+
+def ensure(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def wait_for(label, read, seconds, acceptable=bool):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        value = read()
+        if acceptable(value):
+            return value
+        time.sleep(0.25)
+    raise RuntimeError(f"Timed out waiting for {label}")
+
+
+class Device:
+    def __init__(self, adb, serial):
+        self.command = [adb, "-s", serial]
+
+    def run(self, *args, timeout=30, required=True):
+        result = subprocess.run([*self.command, *args], capture_output=True, text=True, timeout=timeout)
+        if required and result.returncode:
+            raise RuntimeError(f"ADB {args[0]} failed (exit {result.returncode})")
+        return result.stdout if not result.returncode else ""
+
+    def pid(self):
+        rows = self.run("shell", "pidof", APP, required=False).split()
+        return int(rows[0]) if len(rows) == 1 and rows[0].isdigit() else None
+
+    def tab_position(self):
+        path = "/data/local/tmp/elichika-editor-transport-qa.xml"
+        self.run("shell", "uiautomator", "dump", path, timeout=15, required=False)
+        hierarchy = self.run("shell", "cat", path, required=False)
+        self.run("shell", "rm", "-f", path, required=False)
+        if not hierarchy:
+            return None
+        nodes = [node for node in ElementTree.fromstring(hierarchy).iter("node") if node.get("package") == APP]
+        if any(node.get("text") in GUIDE_TITLES for node in nodes):
+            close = next((position(node) for node in nodes if node.get("text") in GUIDE_CLOSE), None)
+            if close:
+                self.run("shell", "input", "tap", *map(str, close))
+            return None
+        for node in nodes:
+            if "3D MV" in (node.get("text"), node.get("content-desc")):
+                centre = position(node)
+                if centre:
+                    return centre
+        return None
+
+    @contextmanager
+    def devtools(self, pid):
+        # Android's WebView debugging socket belongs to this exact Elichika process.
+        port = self.run("forward", "tcp:0", f"localabstract:webview_devtools_remote_{pid}").strip()
+        ensure(port.isdigit(), "ADB did not report a DevTools port")
+        try:
+            yield int(port)
+        finally:
+            self.run("forward", "--remove", f"tcp:{port}", required=False)
+
+    def original_engine(self, pid):
+        output = self.run("logcat", "-d", "-b", "main", "--pid=" + str(pid), "-v", "brief", "-s",
+                          "ElichikaNativeMV:I")
+        if "MV_EDITOR FAILED" in output or "original MV stage -1" in output:
+            raise RuntimeError("The original engine reported an editor playback failure")
+        return {
+            "originalDomain": "original IL2CPP domain and UnityMain thread observed" in output,
+            "originalScene": "original MV stage 3 " in output and f"MV_EDITOR SCENE_READY GL live {LIVE}" in output,
+            "originalFrame": "MV_EDITOR FIRST_FRAME" in output,
+        }
+
+    def original_mappings(self, pid):
+        maps = self.run("shell", "cat", f"/proc/{pid}/maps", required=False)
+        if not maps:
+            maps = self.run("shell", "run-as", APP, "cat", f"/proc/{pid}/maps", required=False)
+        return [name for name in ("libunity.so", "libil2cpp.so") if re.search(
+            rf"^\S+\s+r.xp\s+[^\n]*{re.escape(name)}$", maps, re.MULTILINE)]
+
+
+def position(node):
+    bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+    if bounds:
+        left, top, right, bottom = map(int, bounds.groups())
+        if right > left and bottom > top:
+            return (left + right) // 2, (top + bottom) // 2
+    return None
+
+
+def editor_socket(port):
+    try:
+        with urlopen(f"http://127.0.0.1:{port}/json/list", timeout=3) as response:
+            targets = json.load(response)
+    except (OSError, ValueError):
+        return None
+    for page in targets:
+        address = urlsplit(page.get("url", ""))
+        endpoint = urlsplit(page.get("webSocketDebuggerUrl", ""))
+        if (page.get("type") == "page" and address.scheme == "http"
+                and address.netloc == "127.0.0.1:8770" and address.path == "/"
+                and address.query in TRUSTED_QUERIES and address.fragment == "mv"
+                and endpoint.scheme == "ws" and endpoint.path.startswith("/devtools/page/")):
+            return f"ws://127.0.0.1:{port}{endpoint.path}"
+    return None
+
+
+class Editor:
+    def __init__(self, socket):
+        self.socket = socket
+        self.sequence = 0
+
+    def call(self, method, **params):
+        self.sequence += 1
+        self.socket.send(json.dumps({"id": self.sequence, "method": method, "params": params}))
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            message = json.loads(self.socket.recv(timeout=max(0, deadline - time.monotonic())))
+            if message.get("id") != self.sequence:
+                continue
+            if "error" in message:
+                raise RuntimeError(f"WebView DevTools {method} failed")
+            return message["result"]
+        raise RuntimeError(f"WebView DevTools {method} timed out")
+
+    def evaluate(self, javascript):
+        result = self.call("Runtime.evaluate", expression=javascript, returnByValue=True, awaitPromise=True)
+        if "exceptionDetails" in result:
+            raise RuntimeError("The Android editor returned a JavaScript exception during QA")
+        return result["result"].get("value")
+
+    def visible(self, selector):
+        return self.evaluate(f"""(() => {{
+            const node = document.querySelector({json.dumps(selector)});
+            return !!node && !node.disabled && !!node.getClientRects().length &&
+                getComputedStyle(node).visibility === "visible";
+        }})()""")
+
+    def click(self, selector):
+        centre = self.evaluate(f"""(() => {{
+            const node = document.querySelector({json.dumps(selector)});
+            if (!node || node.disabled) return null;
+            node.scrollIntoView({{block: 'nearest', inline: 'nearest'}});
+            const {{left, top, width, height}} = node.getBoundingClientRect();
+            const x = left + width / 2, y = top + height / 2;
+            return width && height && node.contains(document.elementFromPoint(x, y)) ? {{x, y}} : null;
+        }})()""")
+        ensure(centre, f"The real editor control {selector} is not on screen")
+        self.call("Input.dispatchMouseEvent", type="mousePressed", button="left", clickCount=1, **centre)
+        self.call("Input.dispatchMouseEvent", type="mouseReleased", button="left", clickCount=1, **centre)
+
+    def select(self, selector, value, timeout=30):
+        # The dropdown is a genuine editor widget. Select its value without depending on
+        # Android's OEM popup implementation, then let its ordinary handlers run.
+        selected = f"""(() => {{
+            const node = document.querySelector({json.dumps(selector)});
+            const value = {json.dumps(value)};
+            if (!node || node.disabled || ![...node.options].some(option => option.value === value && !option.disabled)) return false;
+            if (node.value !== value) {{
+                node.value = value;
+                node.dispatchEvent(new Event('change', {{bubbles: true}}));
+            }}
+            return true;
+        }})()"""
+        wait_for(f"{value} in {selector}", lambda: self.evaluate(selected), timeout)
+
+    def original_status(self):
+        # A read-only independent bridge request. All launches and controls below go
+        # through actual UI handlers, with no test hooks or substituted time sources.
+        request_id = 2_000_000_000 + self.sequence
+        return self.evaluate(f"""new Promise((resolve, reject) => {{
+            const bridge = window.ElichikaOriginalMvNative;
+            const previous = bridge.onmessage;
+            const events = typeof bridge.addEventListener === 'function';
+            function finish(answer, error) {{
+                clearTimeout(timer);
+                if (events) bridge.removeEventListener('message', receive);
+                else bridge.onmessage = previous;
+                if (error) reject(new Error(error)); else resolve(answer);
+            }}
+            function receive(event) {{
+                if (!events && typeof previous === 'function') previous.call(bridge, event);
+                let answer;
+                try {{ answer = JSON.parse(event.data); }} catch (_) {{ return; }}
+                if (answer.version !== 1 || answer.id !== {request_id}) return;
+                finish(answer.result?.status || answer.result, answer.ok ? null : 'Native status rejected');
+            }}
+            const timer = setTimeout(() => finish(null, 'Native status timed out'), 5000);
+            if (events) bridge.addEventListener('message', receive); else bridge.onmessage = receive;
+            bridge.postMessage(JSON.stringify({{version:1, id:{request_id}, command:'status'}}));
+        }})""")
+
+    def play_control(self, playing):
+        button = f"#mv-play[aria-pressed={json.dumps(str(playing).lower())}]"
+        wait_for("playback button to reflect the original engine state", lambda: self.visible(button), 15)
+        self.click(button)
+
+    def seek(self, seconds):
+        self.evaluate(f"""(() => {{
+            const node = document.querySelector('#mv-seek');
+            if (node.disabled || Number(node.max) < {seconds}) throw new Error('Clip cannot be scrubbed');
+            node.value = {seconds};
+            node.dispatchEvent(new Event('input', {{bubbles: true}}));
+            node.dispatchEvent(new Event('change', {{bubbles: true}}));
+        }})()""")
+
+
+def exercise(editor, device, pid, startup_seconds):
+    wait_for("shipped Original renderer control", lambda: editor.visible("#mv-native-toggle"), 90)
+    editor.click("#mv-native-toggle")
+    ensure(editor.evaluate("document.querySelector('#mv-native-toggle').getAttribute('aria-pressed')") == "true",
+           "The editor did not select its original renderer")
+    editor.click("#mv-import-game")
+    editor.select("#mv-game-region", "gl")
+    editor.select("#mv-game-platform", "android")
+    editor.select("#mv-game-song", LIVE)
+    editor.select("#mv-game-variant", ASSET)
+    editor.click("#mv-game-load")
+
+    def loaded_stage():
+        ensure(not editor.visible("#mv-status.mv-error"), "The installed editor rejected the stock MV import")
+        return editor.visible("#mv-native-open")
+
+    wait_for("imported MV's native stage", loaded_stage, startup_seconds)
+    if editor.visible("#mv-native-stage"):
+        editor.select("#mv-native-stage", STAGE)
+    editor.click("#mv-native-open")
+
+    def read_ready():
+        evidence = device.original_engine(pid)
+        status = editor.original_status()
+        ensure(status.get("phase") != "error", "Unity reported an error opening the imported MV")
+        if evidence["originalFrame"] and status.get("phase") == "ready":
+            ensure(all(evidence.values()), "Unity did not report its original domain, scene, and first frame")
+            return status
+        return None
+
+    ready = wait_for("rendered original Unity MV in the editor", read_ready, startup_seconds)
+    ensure(ready.get("duration", 0) > SEEK_TIME + 3 and ready.get("session"), "Native clip identity or duration is missing")
+
+    def read():
+        status = editor.original_status()
+        ensure(status.get("phase") == "ready" and status.get("session") == ready["session"],
+               "The original MV session changed while controlling its timeline")
+        return status
+
+    if not ready.get("playing"):
+        editor.play_control(False)
+        ready = wait_for("first native play", read, 15, lambda value: value["playing"])
+    rising = wait_for("original music clock to advance", read, 15,
+                      lambda value: value["playing"] and value["time"] > ready["time"] + 0.3)
+    editor.play_control(True)
+    paused = wait_for("original engine pause", read, 15, lambda value: not value["playing"])
+    time.sleep(1)
+    settled = read()
+    ensure(not settled["playing"] and abs(settled["time"] - paused["time"]) < 0.12,
+           "Original clock advanced while paused")
+
+    editor.seek(SEEK_TIME)
+    sought = wait_for("original clock scrub while paused", read, 15,
+                      lambda value: not value["playing"] and abs(value["time"] - SEEK_TIME) < 0.2)
+    editor.play_control(False)
+    resumed = wait_for("original engine resume at scrubbed time", read, 15,
+                       lambda value: value["playing"] and value["time"] > sought["time"] + 0.3)
+
+    focus = device.run("shell", "dumpsys", "activity", "activities")
+    ensure(any(EDITOR in line and ("ResumedActivity" in line or "mResumed" in line) for line in focus.splitlines()),
+           "The original editor Activity did not stay foreground during playback")
+    ensure(device.pid() == pid, "The editor and Unity did not stay in the same Elichika process")
+    mapped = device.original_mappings(pid)
+    ensure(len(mapped) == 2, "Original libunity and libil2cpp executable mappings are missing from Elichika")
+    return {"pid": pid, "activity": EDITOR, "runtimeLibraries": mapped, "duration": ready["duration"],
+            "begin": ready["time"], "playing": rising["time"], "paused": paused["time"],
+            "held": settled["time"], "seek": sought["time"], "resumed": resumed["time"],
+            **device.original_engine(pid)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--adb", default="adb")
+    parser.add_argument("--serial", "--device", required=True)
+    parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--startup-seconds", type=int, default=420)
+    args = parser.parse_args()
+    device = Device(args.adb, args.serial)
+    ensure(not device.run("shell", "pm", "path", "com.klab.lovelive.allstars.global", required=False).strip(),
+           "The standalone GL app is installed on this dedicated test device")
+    launched = device.run("shell", "am", "start", "-W", "-n", EDITOR, timeout=60)
+    ensure("Status: ok" in launched, "Android did not open the normal Elichika Activity")
+    pid = wait_for("normal Elichika process", device.pid, 60)
+    x, y = wait_for("native 3D MV tab", device.tab_position, 90)
+    device.run("shell", "input", "tap", str(x), str(y))
+    with device.devtools(pid) as port:
+        address = wait_for("trusted Android editor WebView or debug socket", lambda: editor_socket(port), 180)
+        with connect(address, open_timeout=12, max_size=1024 * 1024) as socket:
+            result = exercise(Editor(socket), device, pid, args.startup_seconds)
+    report = {"schema": "elichika.android-native-editor-transport/1", "region": "gl", "liveId": int(LIVE),
+              "assetId": int(ASSET), "pickerStageId": int(STAGE), "checks": result}
+    receipt = json.dumps(report, indent=2) + "\n"
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    args.report.write_text(receipt, encoding="utf-8")
+    print(receipt, end="")
+
+
+if __name__ == "__main__":
+    main()
