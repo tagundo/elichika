@@ -204,6 +204,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
           BUILD_VERSION: ${{ inputs.build_version }}
+          BUILD_VERSION_CODE: ${{ steps.ver.outputs.code }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
@@ -212,6 +213,10 @@ jobs:
           set -euo pipefail
           if [[ -n "$RELEASE_TAG" || -z "$BUILD_VERSION" ]]; then
             echo 'The Original MV release candidate requires build_version and an empty release_tag.' >&2
+            exit 1
+          fi
+          if [[ ! "$BUILD_VERSION_CODE" =~ ^[1-9][0-9]*$ ]] || (( BUILD_VERSION_CODE <= 2026120306 )); then
+            echo 'The Original MV release candidate must update the last public Android release (2026.12.03.6).' >&2
             exit 1
           fi
           if [[ -z "$RELEASE_KEYSTORE_BASE64" || -z "$RELEASE_STORE_PASSWORD" ||
