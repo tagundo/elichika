@@ -1,7 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
-#include "../SIFASMVInlineViewport.hpp"
+#include "SIFASMVInlineViewport.hpp"
 
 // A disposable fixture for real UIKit/WebKit composition. This surface has
 // no Unity engine, game binary, game data, rendering hook or game behavior.
@@ -14,11 +14,14 @@ static NSDictionary *ELProbeRect(CGRect rect) {
     return @{@"x":@(rect.origin.x), @"y":@(rect.origin.y), @"width":@(rect.size.width), @"height":@(rect.size.height)};
 }
 
+static id ELProbeColor(UIColor *color) { return color ?: (id)NSNull.null; }
+
 @interface ELInlineMVProbeDelegate : UIResponder <UIApplicationDelegate, WKNavigationDelegate> {
     elichika::InlineMVViewport _viewport;
     CGPoint _originalCenter;
-    BOOL _originalOpaque;
-    UIColor *_originalBackground;
+    NSArray<NSNumber *> *_originalOpaque;
+    NSArray *_originalBackground;
+    UIColor *_originalUnderPageBackground;
     NSURL *_directory;
     BOOL _didAttach;
 }
@@ -26,6 +29,9 @@ static NSDictionary *ELProbeRect(CGRect rect) {
 @property(nonatomic,strong) UIWindow *editor;
 @property(nonatomic,strong) UnityView *unityView;
 @property(nonatomic,strong) WKWebView *web;
+- (BOOL)hitWebAtCenter:(CGRect)rect;
+- (BOOL)originalBackgrounds;
+- (BOOL)editorUnmasked;
 @end
 
 @implementation ELInlineMVProbeDelegate
@@ -52,19 +58,30 @@ static NSDictionary *ELProbeRect(CGRect rect) {
     self.editor.rootViewController=[UIViewController new];
     UIView *upper=self.editor.rootViewController.view;
     upper.backgroundColor=UIColor.magentaColor;
+    upper.opaque=YES;
     self.web=[[WKWebView alloc] initWithFrame:upper.bounds];
     self.web.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    self.web.backgroundColor=UIColor.magentaColor;
+    self.web.opaque=YES;
+    self.web.scrollView.backgroundColor=UIColor.magentaColor;
+    self.web.scrollView.opaque=YES;
+    if (@available(iOS 15.0,*)) self.web.underPageBackgroundColor=UIColor.magentaColor;
     self.web.scrollView.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;
     self.web.navigationDelegate=self;
     [upper addSubview:self.web];
     [self.editor makeKeyAndVisible];
 
     NSString *html=@"<!doctype html><meta name='viewport' content='width=device-width, initial-scale=1'>"
-        "<style>html,body{margin:0;background:#f0f;height:100%;overflow:hidden}"
-        "#preview{position:absolute;left:12vw;top:18vh;width:76vw;height:44vh;background:#000}"
+        "<style>html,body{margin:0;background:transparent;height:100%;overflow:hidden}"
+        "#preview{position:absolute;left:12vw;top:18vh;width:76vw;height:44vh;background:#000;box-shadow:0 0 0 100vmax #f0f}"
+        "body[data-composited] #preview{background:transparent}"
+        "#overlay{position:absolute;left:42vw;top:34vh;width:16vw;height:7vh;background:#f00;color:#000;border:0}"
+        "#overlay[data-hit]{background:#ff8000}"
+        "#panel{position:absolute;left:12vw;top:65vh;width:76vw;height:4vh;background:#f0f}"
         "#timeline{position:absolute;left:12vw;top:73vh;width:76vw;height:10vh;background:#0000ff;color:#000;border:0}"
         "#timeline[data-hit]{background:#ffff00}</style>"
-        "<div id='preview'></div><button id='timeline' onclick='this.dataset.hit=1'>Timeline</button>";
+        "<div id='preview'></div><button id='overlay' onclick='this.dataset.hit=1'>Overlay</button>"
+        "<div id='panel'></div><button id='timeline' onclick='this.dataset.hit=1'>Timeline</button>";
     [self.web loadHTMLString:html baseURL:nil];
     return YES;
 }
@@ -80,12 +97,15 @@ static NSDictionary *ELProbeRect(CGRect rect) {
     _didAttach=YES;
     [self.editor layoutIfNeeded];
     _originalCenter=self.unityView.center;
-    _originalOpaque=self.editor.opaque;
-    _originalBackground=self.editor.backgroundColor;
+    UIView *root=self.editor.rootViewController.view;
+    _originalOpaque=@[@(self.editor.opaque),@(root.opaque),@(self.web.opaque),@(self.web.scrollView.opaque)];
+    _originalBackground=@[ELProbeColor(self.editor.backgroundColor),ELProbeColor(root.backgroundColor),
+                          ELProbeColor(self.web.backgroundColor),ELProbeColor(self.web.scrollView.backgroundColor)];
+    if (@available(iOS 15.0,*)) _originalUnderPageBackground=self.web.underPageBackgroundColor;
 
     NSString *measure=@"(()=>{const preset=id=>{const r=document.getElementById(id).getBoundingClientRect();"
         "return {x:r.left,y:r.top,width:r.width,height:r.height}};"
-        "return {preview:preset('preview'),timeline:preset('timeline'),"
+        "return {preview:preset('preview'),timeline:preset('timeline'),overlay:preset('overlay'),panel:preset('panel'),"
         "viewportWidth:window.visualViewport.width,viewportHeight:window.visualViewport.height}})()";
     [web evaluateJavaScript:measure completionHandler:^(id value,NSError *error) {
         NSDictionary *result=[value isKindOfClass:NSDictionary.class] ? value : nil;
@@ -112,37 +132,80 @@ static NSDictionary *ELProbeRect(CGRect rect) {
     viewport[@"viewportWidth"]=metrics[@"viewportWidth"];
     viewport[@"viewportHeight"]=metrics[@"viewportHeight"];
     viewport[@"visible"]=@YES;
-    BOOL supported=_viewport.supported(self,self.window,self.editor);
+    BOOL supported=_viewport.supported(self,self.window,self.editor,self.web);
+    BOOL unnegotiatedRejected=!_viewport.update(self,self.window,self.editor,self.web,@"simulator-probe",viewport);
+    viewport[@"composited"]=@1;
+    BOOL integerRejected=!_viewport.update(self,self.window,self.editor,self.web,@"simulator-probe",viewport);
+    BOOL unchangedBeforeNegotiation=!_viewport.attached() && !_viewport.session() &&
+        [self originalBackgrounds] && [self editorUnmasked] &&
+        CGPointEqualToPoint(self.unityView.center,_originalCenter) && CGAffineTransformIsIdentity(self.unityView.transform);
+    viewport[@"composited"]=@YES;
     BOOL updated=_viewport.update(self,self.window,self.editor,self.web,@"simulator-probe",viewport);
     CGRect renderBox=[self screenRectForCSS:metrics[@"preview"] metrics:metrics];
     CGRect timeline=[self screenRectForCSS:metrics[@"timeline"] metrics:metrics];
+    CGRect overlay=[self screenRectForCSS:metrics[@"overlay"] metrics:metrics];
+    CGRect panel=[self screenRectForCSS:metrics[@"panel"] metrics:metrics];
     CGRect surfaceWindowRect=[self.unityView convertRect:self.unityView.bounds toView:self.window];
     CGRect surface=[self.window convertRect:surfaceWindowRect toCoordinateSpace:self.window.screen.coordinateSpace];
-    CGPoint timelineCenter=[self.editor convertPoint:CGPointMake(CGRectGetMidX(timeline),CGRectGetMidY(timeline))
-        fromCoordinateSpace:self.window.screen.coordinateSpace];
-    UIView *hit=[self.editor hitTest:timelineCenter withEvent:nil];
-    BOOL webHit=hit==self.web || [hit isDescendantOfView:self.web];
+    BOOL timelineWebHit=[self hitWebAtCenter:timeline];
+    BOOL overlayWebHit=[self hitWebAtCenter:overlay];
+    BOOL overlayInSurface=CGRectContainsRect(surface,overlay);
+    BOOL unmasked=[self editorUnmasked];
     BOOL ownsWindows=self.unityView.window==self.window && self.web.window==self.editor && self.editor.isKeyWindow &&
         self.editor.windowLevel>self.window.windowLevel;
     CGRect screen=self.window.screen.coordinateSpace.bounds;
 
-    NSDictionary *button=metrics[@"timeline"];
-    double x=[button[@"x"] doubleValue]+[button[@"width"] doubleValue]/2.;
-    double y=[button[@"y"] doubleValue]+[button[@"height"] doubleValue]/2.;
-    NSString *click=[NSString stringWithFormat:@"(()=>{const e=document.elementFromPoint(%f,%f);"
-        "if(!e||e.id!=='timeline')return false;e.click();return e.dataset.hit==='1'})()",x,y];
+    NSString *click=@"(()=>{document.body.dataset.composited='1';const hit=id=>{"
+        "const r=document.getElementById(id).getBoundingClientRect();"
+        "const e=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);"
+        "if(!e||e.id!==id)return false;e.click();return e.dataset.hit==='1'};"
+        "return {timeline:hit('timeline'),overlay:hit('overlay')}})()";
     [self.web evaluateJavaScript:click completionHandler:^(id value,NSError *error) {
-        BOOL domHit=[value isEqual:@YES] && !error;
+        NSDictionary *hits=[value isKindOfClass:NSDictionary.class] && !error ? value : nil;
+        BOOL timelineDOMHit=[hits[@"timeline"] isEqual:@YES];
+        BOOL overlayDOMHit=[hits[@"overlay"] isEqual:@YES];
         BOOL attached=self->_viewport.attached();
-        [self write:@{@"ok":@(supported&&updated&&attached&&webHit&&domHit&&ownsWindows),
+        [self write:@{@"ok":@(supported&&unnegotiatedRejected&&integerRejected&&unchangedBeforeNegotiation&&
+            updated&&attached&&unmasked&&ownsWindows&&
+            timelineWebHit&&overlayWebHit&&timelineDOMHit&&overlayDOMHit&&overlayInSurface),
             @"checks":@{@"provider_supported":@(supported),@"viewport_update":@(updated),@"attached":@(attached),
-                @"native_hit_reaches_webkit":@(webHit),@"dom_hit_reaches_timeline":@(domHit),
+                @"composited_negotiation_required":@(unnegotiatedRejected&&integerRejected),
+                @"unchanged_before_negotiation":@(unchangedBeforeNegotiation),@"editor_view_chain_unmasked":@(unmasked),
+                @"native_hit_reaches_webkit":@(timelineWebHit),@"dom_hit_reaches_timeline":@(timelineDOMHit),
+                @"overlapping_overlay_reaches_webkit":@(overlayWebHit),@"dom_hit_reaches_overlay":@(overlayDOMHit),
+                @"overlay_inside_fitted_surface":@(overlayInSurface),
                 @"original_window_order_and_ownership":@(ownsWindows)},
             @"screen":ELProbeRect(screen),@"renderer_box":ELProbeRect(renderBox),
-            @"fitted_surface":ELProbeRect(surface),@"timeline":ELProbeRect(timeline)} file:@"attached.json"];
+            @"fitted_surface":ELProbeRect(surface),@"timeline":ELProbeRect(timeline),
+            @"overlay":ELProbeRect(overlay),@"panel":ELProbeRect(panel)} file:@"attached.json"];
         [NSTimer scheduledTimerWithTimeInterval:0.12 target:self
             selector:@selector(pollRelease:) userInfo:nil repeats:YES];
     }];
+}
+
+- (BOOL)hitWebAtCenter:(CGRect)rect {
+    CGPoint center=[self.editor convertPoint:CGPointMake(CGRectGetMidX(rect),CGRectGetMidY(rect))
+        fromCoordinateSpace:self.window.screen.coordinateSpace];
+    UIView *hit=[self.editor hitTest:center withEvent:nil];
+    return hit==self.web || [hit isDescendantOfView:self.web];
+}
+
+- (BOOL)editorUnmasked {
+    return self.editor.layer.mask==nil && self.editor.rootViewController.view.layer.mask==nil &&
+        self.web.layer.mask==nil && self.web.scrollView.layer.mask==nil;
+}
+
+- (BOOL)originalBackgrounds {
+    NSArray<UIView *> *views=@[self.editor,self.editor.rootViewController.view,self.web,self.web.scrollView];
+    for (NSUInteger i=0;i<views.count;++i) {
+        UIView *view=views[i];
+        if (view.opaque!=[_originalOpaque[i] boolValue] ||
+            ![ELProbeColor(view.backgroundColor) isEqual:_originalBackground[i]]) return NO;
+    }
+    if (@available(iOS 15.0,*)) {
+        return [ELProbeColor(self.web.underPageBackgroundColor) isEqual:ELProbeColor(_originalUnderPageBackground)];
+    }
+    return YES;
 }
 
 - (void)pollRelease:(NSTimer *)timer {
@@ -152,14 +215,18 @@ static NSDictionary *ELProbeRect(CGRect rect) {
     BOOL wrongSessionIgnored=_viewport.update(self,self.window,self.editor,self.web,@"stale-session",@{@"visible":@NO}) &&
         _viewport.attached();
     BOOL released=_viewport.update(self,self.window,self.editor,self.web,@"simulator-probe",@{@"visible":@NO});
-    BOOL restored=!_viewport.attached() && !_viewport.session() &&
-        self.editor.rootViewController.view.layer.mask==nil &&
-        self.editor.opaque==_originalOpaque && [self.editor.backgroundColor isEqual:_originalBackground] &&
+    BOOL backgroundsRestored=[self originalBackgrounds];
+    BOOL restored=!_viewport.attached() && !_viewport.session() && [self editorUnmasked] &&
         CGPointEqualToPoint(self.unityView.center,_originalCenter) && CGAffineTransformIsIdentity(self.unityView.transform);
     BOOL sameWindow=self.unityView.window==self.window && self.web.window==self.editor && self.editor.isKeyWindow;
-    [self write:@{@"ok":@(wrongSessionIgnored&&released&&restored&&sameWindow),
-        @"checks":@{@"stale_session_did_not_release":@(wrongSessionIgnored),@"release_acknowledged":@(released),
-            @"mask_surface_and_window_restored":@(restored),@"original_windows_retained":@(sameWindow)}} file:@"released.json"];
+    [self.web evaluateJavaScript:@"delete document.body.dataset.composited" completionHandler:^(id value,NSError *error) {
+        BOOL pageRestored=[value isEqual:@YES] && !error;
+        [self write:@{@"ok":@(wrongSessionIgnored&&released&&restored&&backgroundsRestored&&sameWindow&&pageRestored),
+            @"checks":@{@"stale_session_did_not_release":@(wrongSessionIgnored),@"release_acknowledged":@(released),
+                @"surface_and_viewport_restored":@(restored),@"original_windows_retained":@(sameWindow),
+                @"window_root_webview_and_scroll_backgrounds_restored":@(backgroundsRestored),
+                @"opaque_page_preview_restored":@(pageRestored)}} file:@"released.json"];
+    }];
 }
 @end
 
