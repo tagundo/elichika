@@ -98,13 +98,13 @@ public final class OriginalMvWorkerActivity extends Activity {
                 main.removeCallbacks(poll);
                 main.post(poll);
             }
-            case PAUSE -> { pausePlayer(); engine.hide(); }
+            case PAUSE -> { pausePlayer(); hideViewport(); }
             case VIEWPORT -> setViewport(data);
             case COMMAND, EDITS -> command(message.what, data);
             case SUSPEND -> {
                 Log.i(TAG, "MV_WORKER PLAYER_PAUSE_BEGIN");
                 pausePlayer();
-                engine.hide();
+                hideViewport();
                 Log.i(TAG, "MV_WORKER PLAYER_PAUSE_RETURNED");
                 send(owner, token, SUSPENDED, null, null);
                 finish();
@@ -183,9 +183,7 @@ public final class OriginalMvWorkerActivity extends Activity {
         final Rect clipped = new Rect(requestedBounds);
         if (!clipped.intersect(x, y, x + frame.getWidth(), y + frame.getHeight()) ||
                 clipped.width() < 2 || clipped.height() < 2) {
-            if (!placedBounds.isEmpty()) Log.i(TAG, "MV_WORKER VIEWPORT_HIDDEN pid=" + Process.myPid());
-            placedBounds.setEmpty();
-            engine.hide();
+            hideViewport();
             return;
         }
         engine.place(clipped.left - x, clipped.top - y, clipped.width(), clipped.height());
@@ -194,6 +192,12 @@ public final class OriginalMvWorkerActivity extends Activity {
             Log.i(TAG, "MV_WORKER VIEWPORT pid=" + Process.myPid() + " x=" + clipped.left + " y=" + clipped.top +
                     " width=" + clipped.width() + " height=" + clipped.height());
         }
+    }
+
+    private void hideViewport() {
+        if (!placedBounds.isEmpty()) Log.i(TAG, "MV_WORKER VIEWPORT_HIDDEN pid=" + Process.myPid());
+        placedBounds.setEmpty();
+        engine.hide();
     }
 
     private void pausePlayer() {
@@ -214,7 +218,7 @@ public final class OriginalMvWorkerActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
-        if (engine != null) { engine.pause(); engine.hide(); }
+        if (engine != null) { engine.pause(); hideViewport(); }
         super.onPause();
     }
 

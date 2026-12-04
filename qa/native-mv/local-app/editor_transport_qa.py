@@ -23,6 +23,7 @@ from websockets.sync.client import connect
 
 APP = "com.tagundo.elichika"
 EDITOR = f"{APP}/.MainActivity"
+EDITOR_WINDOWS = (EDITOR, f"{APP}/{APP}.MainActivity")
 ORIGINAL_WORKER = f"{APP}:original_mv"
 LIVE = "12035"
 ASSET = "1203503"
@@ -107,6 +108,39 @@ class Device:
         detail = f"replacement PID {current}" if current is not None else "process absent"
         raise RuntimeError(f"The original Elichika PID {expected} was lost ({detail})")
 
+    def launch_editor(self):
+        # Use the launcher intent on both entry and return to the existing task.
+        launched = self.run("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
+                            "-c", "android.intent.category.LAUNCHER", "-f", "0x10200000", "-n", EDITOR,
+                            timeout=60)
+        ensure("Status: ok" in launched, "Android did not open the normal Elichika task")
+
+    @staticmethod
+    def parse_window_focus(displays):
+        # Modern Android puts mCurrentFocus in DisplayContent, outside the windows dump.
+        return re.findall(r"(?m)^\s*mCurrentFocus=(Window\{[^\r\n]+\})\s*$", displays)
+
+    def window_focus(self):
+        return self.parse_window_focus(self.run("shell", "dumpsys", "window", "displays"))
+
+    def editor_window_focused(self):
+        return any(component in window for window in self.window_focus() for component in EDITOR_WINDOWS)
+
+    def worker_task(self, pid, worker):
+        host = self.run("logcat", "-d", "-b", "main", "--pid=" + str(pid), "-v", "brief", "-s",
+                        "ElichikaNativeMV:I")
+        preview = self.run("logcat", "-d", "-b", "main", "--pid=" + str(worker), "-v", "brief", "-s",
+                           "ElichikaNativeMV:I")
+        owner_tasks = re.findall(rf"MV_EDITOR WORKER_WINDOW_STARTED hostPid={pid} task=(\d+)", host)
+        worker_tasks = re.findall(rf"MV_WORKER CONNECTED pid={worker} task=(\d+) display=\d+", preview)
+        ensure(owner_tasks and worker_tasks and owner_tasks[-1] == worker_tasks[-1],
+               "Android did not attach the original Unity output to the editor task")
+        return int(worker_tasks[-1])
+
+    def task_in_recents(self, task_id):
+        recents = self.run("shell", "dumpsys", "activity", "recents")
+        return bool(re.search(rf"(?m)^\s*\* Recent #\d+: Task\{{[^\r\n]* #{task_id}\b", recents))
+
     def diagnostics(self, expected):
         def read(*args):
             try:
@@ -129,9 +163,23 @@ class Device:
                                "status": int(status[1]) if status else None}
                 break
         focused = read("shell", "dumpsys", "activity", "activities")
-        window_focus = read("shell", "dumpsys", "window", "windows")
+        window_focus = self.parse_window_focus(read("shell", "dumpsys", "window", "displays"))
         app_log = read("logcat", "-d", "-b", "main", "--pid=" + str(expected), "-v", "brief", "-s",
                        "ElichikaNativeMV:I", "chromium:W", "cr_AwContents:W", "AndroidRuntime:E", "libc:F")
+        original_log = app_log
+        original_frame = "MV_EDITOR FIRST_FRAME" in original_log
+        if self.isolated_editor:
+            frame_workers = re.findall(rf"MV_EDITOR WORKER_FIRST_FRAME hostPid={expected} workerPid=(\d+)", app_log)
+            if frame_workers:
+                worker = frame_workers[-1]
+                original_log = read("logcat", "-d", "-b", "main", "--pid=" + worker, "-v", "brief", "-s",
+                                    "ElichikaNativeMV:I")
+                original_frame = f"MV_WORKER ORIGINAL_FIRST_FRAME pid={worker}" in original_log
+        editor_foreground = (any(component in window for window in window_focus for component in EDITOR_WINDOWS)
+                             if self.isolated_editor else
+                             any(EDITOR in line and ("ResumedActivity" in line or "mResumed" in line)
+                                 for line in focused.splitlines()))
+
         def crash_record(log):
             for record in re.split(r"(?=pid:\s*\d+,\s*tid:)", log):
                 if not re.search(rf"pid:\s*{expected},\s*tid:", record) or f">>> {APP} <<<" not in record:
@@ -161,14 +209,12 @@ class Device:
             r"(?:renderer|render) process[^\n]*(?:crash|died|kill|gone)|onRenderProcessGone",
             app_log, re.IGNORECASE))
         return {"deviceOnline": online, "expectedPid": expected, "observedPid": current, "sameProcess": current == expected,
-                "mainActivityForeground": any(
-                    EDITOR in line and ("ResumedActivity" in line or "mResumed" in line)
-                    for line in focused.splitlines()),
+                "mainActivityForeground": editor_foreground, "focusedWindows": window_focus,
                 "exitReason": exit_reason, "nativeCrash": crash, "webViewRendererLoss": renderer_loss,
-                "immersiveGuideFocused": self.immersive_guide_focused(window_focus),
-                "surfaceBound": "MV_EDITOR SURFACE_BOUND" in app_log or "MV_EDITOR STOCK_SURFACE_READY" in app_log,
-                "originalDomain": "original IL2CPP domain and UnityMain thread observed" in app_log,
-                "originalFrame": "MV_EDITOR FIRST_FRAME" in app_log}
+                "immersiveGuideFocused": any("ImmersiveModeConfirmation" in window for window in window_focus),
+                "surfaceBound": "MV_EDITOR SURFACE_BOUND" in original_log or "MV_EDITOR STOCK_SURFACE_READY" in original_log,
+                "originalDomain": "original IL2CPP domain and UnityMain thread observed" in original_log,
+                "originalFrame": original_frame}
 
     def tab_position(self):
         path = "/data/local/tmp/elichika-editor-transport-qa.xml"
@@ -227,8 +273,9 @@ class Device:
         ensure(renderer is not None and renderer != pid, "The worker has no independent preview surface")
         output = self.run("logcat", "-d", "-b", "main", "--pid=" + str(renderer), "-v", "brief", "-s",
                           "ElichikaNativeMV:I")
-        bounds = re.findall(rf"MV_WORKER VIEWPORT pid={renderer} x=(\d+) y=(\d+) width=(\d+) height=(\d+)", output)
-        if bounds:
+        bounds = re.findall(rf"MV_WORKER (?:VIEWPORT pid={renderer} x=(-?\d+) y=(-?\d+) width=(\d+) height=(\d+)"
+                            rf"|VIEWPORT_HIDDEN pid={renderer}\b)", output)
+        if bounds and all(bounds[-1]):
             return tuple(map(int, bounds[-1]))
         return None
 
@@ -245,10 +292,6 @@ class Device:
         if capture.returncode == 0 and capture.stdout.startswith(b"\x89PNG\r\n\x1a\n"):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(capture.stdout)
-
-    @staticmethod
-    def immersive_guide_focused(windows):
-        return any("mCurrentFocus=" in line and "ImmersiveModeConfirmation" in line for line in windows.splitlines())
 
 
 def position(node):
@@ -535,9 +578,8 @@ def exercise(editor, device, pid, startup_seconds, evidence_path):
                        lambda value: value["playing"] and value["time"] > sought["time"] + 0.3)
 
     if device.isolated_editor:
-        focus = device.run("shell", "dumpsys", "window", "windows")
-        ensure(any(EDITOR in line and "mCurrentFocus=" in line for line in focus.splitlines()),
-               "The original editor window lost focus behind its Unity output")
+        wait_for("the original editor window to hold Android input focus during playback",
+                 device.editor_window_focused, 5)
     else:
         focus = device.run("shell", "dumpsys", "activity", "activities")
         ensure(any(EDITOR in line and ("ResumedActivity" in line or "mResumed" in line) for line in focus.splitlines()),
@@ -588,26 +630,65 @@ def exercise_stock_close(editor, device, pid, evidence_path, capture_trace):
 
 
 def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds):
-    from editor_live_floor_qa import floor_state, select_stock_floor, set_field
+    from editor_live_floor_qa import floor_state, select_stock_floor
 
     _, source, _ = select_stock_floor(editor)
-    label = "Original MV worker recovery QA"
-    set_field(editor, '#mv-event-fields [data-mv-field="label"]', label)
+    label = "OriginalMVWorkerRecoveryQA"
+    focused = editor.evaluate("""(() => {
+        const field = document.querySelector('#mv-event-fields [data-mv-field="label"]');
+        if (!field || field.disabled) return false;
+        window.__elichikaQaKeyboard = false;
+        field.addEventListener('input', event => { window.__elichikaQaKeyboard = event.isTrusted; });
+        field.focus({preventScroll: true});
+        field.select();
+        return document.activeElement === field;
+    })()""")
+    ensure(focused, "The editor could not focus the real Floor clip name")
+    device.run("shell", "input", "text", label)
+    device.run("shell", "input", "keyevent", "KEYCODE_TAB")
+    ensure(editor.evaluate("window.__elichikaQaKeyboard === true", read_only=True),
+           "Android keyboard input did not reach the focused editor while Unity was visible")
 
-    def draft_retained():
+    def clip_label():
         device.require_pid(pid)
         state = floor_state(editor)
-        return bool(state and any(event["id"] == source["id"] and event["label"] == label
-                                  for event in state["events"]))
+        if state is None:
+            return None
+        return next((event["label"] for event in state["events"] if event["id"] == source["id"]), None)
 
-    ensure(draft_retained(), "The original editor project did not accept the test edit")
+    wait_for("the original editor project to commit the typed clip name", clip_label, 8, lambda value: value == label)
+    document_start = editor.document_start
     before = editor.original_status()
     worker = device.renderer_pid(pid)
     ensure(worker is not None, "The private Unity worker is not running")
     device.require_same_apk_uid(pid, worker)
+    task = device.worker_task(pid, worker)
+    device.run("shell", "input", "keyevent", "KEYCODE_HOME")
+
+    def home_foreground():
+        focused = device.window_focus()
+        return focused and all(APP not in window for window in focused)
+
+    wait_for("Android to leave the original editor task", home_foreground, 15)
+    ensure(device.task_in_recents(task), "The original editor did not retain its Android recent task")
+    device.launch_editor()
+    wait_for("Android to return keyboard focus to the original editor window", device.editor_window_focused, 15)
+    device.require_same_apk_uid(pid, worker)
+    ensure(editor.evaluate("performance.timeOrigin", read_only=True) == document_start and clip_label() == label,
+           "Returning to the editor task replaced its document or lost its edit")
+    ensure(device.worker_task(pid, worker) == task, "Returning to the editor launched another Android task")
+    returned = wait_for("the original Unity session to remain ready after returning to the editor",
+                        editor.original_status, 15,
+                        lambda value: value["phase"] == "ready" and value["session"] == before["session"])
+    if not returned["playing"]:
+        editor.play_control(False)
+    wait_for("the same original Unity session to advance after returning to the editor", editor.original_status, 15,
+             lambda value: value["session"] == before["session"] and value["playing"] and
+             value["time"] > returned["time"] + 0.3)
+
     editor.click("#mv-native-toggle")
     wait_for_web_handoff(editor, device, pid)
-    ensure(device.renderer_pid(pid) is None and draft_retained(),
+    ensure(device.renderer_pid(pid) is None and clip_label() == label,
            "The normal isolation close did not retire the worker and preserve the editor draft")
 
     def open_again(previous_session):
@@ -629,7 +710,7 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
 
     reopened = open_again(before["session"])
     restarted = device.renderer_pid(pid)
-    ensure(restarted is not None and restarted != worker and draft_retained(),
+    ensure(restarted is not None and restarted != worker and clip_label() == label,
            "The editor did not reopen its original MV in a fresh worker with the same draft")
     device.require_same_apk_uid(pid, restarted)
     # Deliberately kill only the app-owned Unity worker in this disposable QA
@@ -642,7 +723,7 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
                 editor.original_status()["phase"] in {"error", "closed", "idle"})
 
     wait_for("the editor to handle loss of its private Unity worker", worker_lost, 20)
-    ensure(draft_retained(), "Unity worker loss erased the editor's real project edit")
+    ensure(clip_label() == label, "Unity worker loss erased the editor's real project edit")
     recovered = open_again(reopened["session"])
     replacement = device.renderer_pid(pid)
     ensure(replacement is not None and replacement not in {worker, restarted},
@@ -653,9 +734,17 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
     wait_for("original Unity playback from the replacement worker", editor.original_status, 15,
              lambda status: status["session"] == recovered["session"] and status["playing"] and
              status["time"] > recovered["time"] + 0.3)
-    ensure(draft_retained(), "Replacing Unity lost the same editor's project edit")
+    ensure(clip_label() == label, "Replacing Unity lost the same editor's project edit")
+    editor.click("#mv-undo")
+    wait_for("Undo to restore the original clip name after worker loss", clip_label, 8,
+             lambda value: value == source["label"])
+    editor.click("#mv-redo")
+    wait_for("Redo to restore the typed clip name after worker loss", clip_label, 8, lambda value: value == label)
+    ensure(editor.evaluate("performance.timeOrigin", read_only=True) == document_start,
+           "Recovering Unity replaced the original editor document")
     device.capture_preview(evidence_path.with_name(evidence_path.stem + "-worker-recovered.png"), pid)
     return {"normalClose": True, "sameEditorDocument": True, "draftRetained": True,
+            "keyboardEdit": True, "sameTaskAfterHome": task, "undoRedoRetained": True,
             "retiredWorkerPid": worker, "stoppedWorkerPid": restarted, "replacementWorkerPid": replacement}
 
 
@@ -676,8 +765,7 @@ def main():
     device = Device(args.adb, args.serial, isolated_editor=args.verify_isolated_editor)
     ensure(not device.run("shell", "pm", "path", "com.klab.lovelive.allstars.global", required=False).strip(),
            "The standalone GL app is installed on this dedicated test device")
-    launched = device.run("shell", "am", "start", "-W", "-n", EDITOR, timeout=60)
-    ensure("Status: ok" in launched, "Android did not open the normal Elichika Activity")
+    device.launch_editor()
     pid = wait_for("normal Elichika process", device.pid, 60)
     x, y = wait_for("native 3D MV tab", device.tab_position, 90)
     device.run("shell", "input", "tap", str(x), str(y))
@@ -717,6 +805,7 @@ def main():
                             const play = document.querySelector('#mv-play');
                             const surface = document.querySelector('#mv-scene');
                             return { playbackClick: window.__elichikaQaPlayback ?? null,
+                                     keyboardTrusted: window.__elichikaQaKeyboard ?? null,
                                      playbackPressed: play?.getAttribute('aria-pressed'),
                                      playbackDisabled: play?.disabled,
                                      viewportVisible: !!surface?.getClientRects().length,
