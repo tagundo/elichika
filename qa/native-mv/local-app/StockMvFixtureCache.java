@@ -21,7 +21,7 @@ import java.util.zip.ZipFile;
 
 /** Private QA input for the one original GL MV fixture. Unity still owns the cache ledger. */
 final class StockMvFixtureCache {
-    private static final long MAX_ZIP_BYTES = 39_891_201 + 1024 * 1024;
+    private static final long MAX_ZIP_BYTES = 60_768_286 + 1024 * 1024;
     private static final LinkOption NO_LINKS = LinkOption.NOFOLLOW_LINKS;
     private static final List<Pack> PACKS = Arrays.asList(
             new Pack("pkg20/20xv34", 468999, "5974785c6864e1f2249918af6fa934677a555f717ba4a03a42c4e2438b96bd74"),
@@ -43,6 +43,8 @@ final class StockMvFixtureCache {
             new Pack("pkglh/lhidk6", 770988, "78563a3d9f2771a6dc02f3cf8e551e327b76b245ddb41fce3a8daad45b7c73f6"),
             new Pack("pkgnx/nxdmon", 9151, "0884c112761bda0608cb68821db6f4e5a75bcf2e4664006be4b089d406c2667a"),
             new Pack("pkgpx/pxzhsm", 91210, "a993a6930e1a6df2e38af0f88892985c969966cf368c52c4c43cc6a48d5b452c"),
+            new Pack("pkgr3/r3rk7n", 10450355, "51698c12dc362705e8cdf6ac8ef0a7e8b6638bc0a460fe76629968552618ff0d"),
+            new Pack("pkgt9/t9h11f", 10426730, "06f829e37782cdab12d41e699dec5def8eeff3432a479454f1d3ca17ce620e4c"),
             new Pack("pkgwr/wr985y", 9010365, "32f795f2d986eafa99afdac607e45a7927fe624130ea5f3f9e1ff24238ee80c6"),
             new Pack("pkgzk/zkqh7p", 2322584, "44ed54c04c95f968582465ead1180f22d34d89df7c5d1b6adbd17d77d588ba65")
     );

@@ -31,6 +31,17 @@ PHONE_PORT = 8080
 SONG_PACKAGE_ROWS = {"live:1000601": 5, "live:1203503": 3, "music:12035": 2, "suit:102111001": 3}
 SONG_EXTRA_BYTES = 23_209_095
 SONG_EXTRA_PACKS = {"20xv34", "2l3f4e", "5dr8om", "wr985y", "zkqh7p", "j5bpp2"}
+COMMON_CUTIN_PACKS = (
+    {"name": "r3rk7n", "bytes": 10_450_355,
+     "sha256": "51698c12dc362705e8cdf6ac8ef0a7e8b6638bc0a460fe76629968552618ff0d",
+     "cutinSections": [("skill_timeline", "Lq", 0, 115158), ("skill_effect", "ni", 115158, 118107),
+                       ("skill_timeline", "*Z", 233265, 172707), ("skill_effect", "}G", 405972, 147755),
+                       ("skill_effect", "r4", 553727, 105283)]},
+    {"name": "t9h11f", "bytes": 10_426_730,
+     "sha256": "06f829e37782cdab12d41e699dec5def8eeff3432a479454f1d3ca17ce620e4c",
+     "cutinSections": [("skill_timeline", "#(", 10045927, 256149), ("skill_effect", "eJ", 10302076, 124654)]},
+)
+COMMON_CUTIN_BYTES = sum(pack["bytes"] for pack in COMMON_CUTIN_PACKS)
 
 
 def private_json(path, contents):
@@ -165,6 +176,30 @@ def song_package_extras(session, inventory, catalog):
     return extra
 
 
+def common_cutin_packs(session, inventory, catalog):
+    master = catalog.with_name("masterdata.db")
+    check(file_hash(catalog) == session["catalog"]["assetCatalogSha256"]
+          and file_hash(master) == session["catalog"]["masterdataSha256"], "Common cutin catalogs must be pinned stock GL")
+    with sqlite3.connect(master.as_uri() + "?mode=ro", uri=True) as db:
+        rows = db.execute("SELECT id,cutin_type,effect_name,timeline_asset_path,effect_asset_path,wipe_asset_path "
+                          "FROM m_live_cutin WHERE id BETWEEN 5 AND 8 ORDER BY id").fetchall()
+        check(rows == [(5, 3, "tri_2000_001", "#(", "eJ", None), (6, 3, "tri_2000_002", "Lq", "ni", None),
+                       (7, 3, "tri_2000_003", "*Z", "}G", None), (8, 99, "com_rank", None, "r4", None)],
+              "Stock trio and common skill cutin identities changed")
+    check(inventory["profile"] == "gl/android/en", "Common cutin requires the pinned Archive profile")
+    with sqlite3.connect(catalog.as_uri() + "?mode=ro", uri=True) as db:
+        for pack in COMMON_CUTIN_PACKS:
+            for table, asset, offset, size in pack["cutinSections"]:
+                effect = db.execute(f"SELECT pack_name,head,size FROM {table} WHERE asset_path=?", (asset,)).fetchone()
+                check(effect == (pack["name"], offset, size), "Stock skill cutin has a different section")
+            rows = db.execute("SELECT package_key,file_size,metapack_name,metapack_offset,category "
+                              "FROM m_asset_package_mapping WHERE pack_name=?", (pack["name"],)).fetchall()
+            check(rows == [("main", pack["bytes"], None, 0, 8)], "Stock skill cutin pack mapping changed")
+            found = [(row["size"], row["sha256"]) for row in inventory["objects"] if row["name"] == pack["name"]]
+            check(found == [(pack["bytes"], pack["sha256"])], "Pinned Archive stock skill cutin body differs")
+    return COMMON_CUTIN_PACKS
+
+
 def create_fixture(args):
     os.umask(0o077)
     supplied = args.private_root
@@ -197,6 +232,10 @@ def start(args, home):
         assets_for_session({"packs": extra}, inventory, pack_dir, byte_limit=SONG_EXTRA_BYTES)
         private_json(home / "prefetched-song-packs.json", {"live": 12035, "asset": 1203503,
                      "extraBytes": SONG_EXTRA_BYTES, "verifiedPhysicalPacks": extra})
+    if args.prefetch_common_cutin:
+        cutins = common_cutin_packs(session, inventory, home / GL / "asset_a_en.db")
+        assets_for_session({"packs": cutins}, inventory, pack_dir, byte_limit=COMMON_CUTIN_BYTES)
+        private_json(home / "prefetched-common-cutin-packs.json", {"verifiedPhysicalPacks": cutins})
 
     owner_port = loopback_port()
     origin = f"http://127.0.0.1:{owner_port}"
@@ -269,6 +308,7 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--archive-fallback", action="store_true")
     parser.add_argument("--prefetch-song-packages", action="store_true")
+    parser.add_argument("--prefetch-common-cutin", action="store_true")
     create_fixture(parser.parse_args())
 
 

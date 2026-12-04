@@ -12,13 +12,19 @@ import tempfile
 from zipfile import ZipFile, ZipInfo
 
 from prove_local_mv_session import SESSION_SHA, assets_for_session, check, file_hash
-from start_native_mv_fixture import song_package_extras
+from start_native_mv_fixture import COMMON_CUTIN_BYTES, SONG_EXTRA_BYTES, common_cutin_packs, song_package_extras
 
 
-def plan_packs(session, inventory, catalog):
+def plan_packs(session, inventory, catalog, include_common_cutin=False):
     extra = song_package_extras(session, inventory, catalog)
+    expected_count, expected_bytes = 21, 39_891_201
+    if include_common_cutin:
+        cutins = common_cutin_packs(session, inventory, catalog)
+        extra.extend(cutins)
+        expected_count += len(cutins)
+        expected_bytes += COMMON_CUTIN_BYTES
     packs = {pack["name"]: pack for pack in session["packs"] + extra}
-    check(len(packs) == 21 and sum(pack["bytes"] for pack in packs.values()) == 39_891_201,
+    check(len(packs) == expected_count and sum(pack["bytes"] for pack in packs.values()) == expected_bytes,
           "The complete cache must match the 1203503 fixture")
     profiles = {pack["name"]: pack for pack in inventory["objects"]}
     with sqlite3.connect(catalog.as_uri() + "?mode=ro", uri=True) as database:
@@ -44,7 +50,7 @@ def stage(args):
     session = json.loads(args.session.read_text())
     check(file_hash(args.inventory) == session["catalog"]["archiveCatalogSha256"], "Archive inventory is unpinned")
     inventory = json.loads(args.inventory.read_text())
-    packs, extra = plan_packs(session, inventory, args.catalog)
+    packs, extra = plan_packs(session, inventory, args.catalog, args.include_common_cutin)
     check(not args.output.exists() and not args.output.is_symlink(), "Use a fresh private output path")
 
     with tempfile.TemporaryDirectory(prefix=".elichika-native-cache-", dir=args.output.parent) as temp:
@@ -53,7 +59,8 @@ def stage(args):
         cache.mkdir(mode=0o700)
         missing = [row for row in extra if not (args.physical_root / row["name"]).exists()]
         if missing and args.fetch_extra:
-            assets_for_session({"packs": missing}, inventory, spool, byte_limit=23_209_095)
+            budget = SONG_EXTRA_BYTES + (COMMON_CUTIN_BYTES if args.include_common_cutin else 0)
+            assets_for_session({"packs": missing}, inventory, spool, byte_limit=budget)
         records = []
         for name, pack in sorted(packs.items()):
             source = args.physical_root / name
@@ -98,7 +105,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("session", "inventory", "catalog", "physical-root", "output", "receipt"):
         parser.add_argument("--" + name, required=True, type=lambda path: Path(path).absolute())
-    parser.add_argument("--fetch-extra", action="store_true", help="retrieve only missing members of the pinned six-pack closure")
+    parser.add_argument("--fetch-extra", action="store_true", help="retrieve only missing members of the selected pinned closure")
+    parser.add_argument("--include-common-cutin", action="store_true", help="add the pinned original common and trio cutin packs")
     parser.add_argument("--zip", type=lambda path: Path(path).absolute(), help="also stage a private QA importer ZIP")
     args = parser.parse_args()
     check(args.receipt.parent != args.output and not args.receipt.exists() and not args.receipt.is_symlink(),

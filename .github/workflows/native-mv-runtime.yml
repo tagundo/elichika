@@ -136,7 +136,7 @@ jobs:
           git -C loopback-fixture-source submodule update --init --depth 1 assets
           mkdir -p "$work/fixture"
           options=(--archive-fallback)
-          if [[ "$PREPARE_ORIGINAL_CACHE" == true ]]; then options+=(--prefetch-song-packages); fi
+          if [[ "$PREPARE_ORIGINAL_CACHE" == true ]]; then options+=(--prefetch-song-packages --prefetch-common-cutin); fi
           bash qa/native-mv/server/start_runner_fixture.sh "$PWD/loopback-fixture-source" \
             "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" "$work/fixture" "${options[@]}" > "$work/fixture/private-startup.log" 2>&1 &
           server=$!
@@ -181,7 +181,7 @@ jobs:
                 --inventory "$work/fixture/GL-Android-English.json" \
                 --catalog "$fixture/assets/db/gl/asset_a_en.db" --physical-root "$fixture/packs" \
                 --output "$work/original-packs" --receipt "$work/private-pack-receipt.json" \
-                --zip "$work/private-mv-cache.zip"
+                --zip "$work/private-mv-cache.zip" --include-common-cutin
               { cat "$work/private-mv-cache.zip"; sleep 1; } | \
                 adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; cat > files/mv-lab-stock-cache.zip'"
               size=$(wc -c < "$work/private-mv-cache.zip")
@@ -233,7 +233,7 @@ jobs:
             grep -F '"route":"/login/login","status":200' "$work/evidence/loopback-routes.jsonl"
             grep -F '"route":"/liveMv/start","status":200' "$work/evidence/loopback-routes.jsonl"
             if [[ "$PREPARE_ORIGINAL_CACHE" == true ]]; then
-              grep -F 'Private original MV stock cache verified, installed files=21' "$work/evidence/host.log"
+              grep -F 'Private original MV stock cache verified, installed files=23' "$work/evidence/host.log"
             fi
           fi
           grep -E 'r.xp .*libunity\.so$' "$work/evidence/runtime-maps.log"

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 3 ]]; then
-  printf 'Usage: %s PINNED_ELICHIKA_SOURCE PINNED_GL_APK EMPTY_WORK_DIRECTORY [--archive-fallback] [--prefetch-song-packages]\n' "$0" >&2
+  printf 'Usage: %s PINNED_ELICHIKA_SOURCE PINNED_GL_APK EMPTY_WORK_DIRECTORY [--archive-fallback] [--prefetch-song-packages] [--prefetch-common-cutin]\n' "$0" >&2
   exit 2
 fi
 root=$(cd -- "$1" && pwd)
@@ -11,7 +11,7 @@ work=$(realpath -- "$3")
 shift 3
 for option in "$@"; do
   case "$option" in
-    --archive-fallback|--prefetch-song-packages) ;;
+    --archive-fallback|--prefetch-song-packages|--prefetch-common-cutin) ;;
     *) printf 'Unsupported fixture option: %s\n' "$option" >&2; exit 2 ;;
   esac
 done

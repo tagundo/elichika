@@ -409,17 +409,13 @@ struct Game {
             const Ref scene = api.object_unbox(boxed);
             if (!scene) continue;
             const std::string name = shortSceneName(call(sceneName, scene));
-            if (description.size() + name.size() + 2 > 238) break;
+            if (description.size() + name.size() + 2 > 320) break;
             description += value<uint8_t>(sceneLoaded, scene) ? "+" : "-";
             description += name;
         }
     }
 
-    std::string describeMvTransition(Ref manager, bool transitioning) {
-        const int32_t currentScene = manager ? value<int32_t>(sceneId, manager) : 0;
-        std::string description = "MV startup scene=";
-        description += manager ? std::to_string(currentScene) : "missing";
-        description += transitioning ? " transition=1" : " transition=0";
+    void appendMvComponents(std::string &description) {
         const Ref director = uniqueObject(liveDirector);
         const Ref entry = uniqueObject(klass("LLAS.Scene.EntryPoint", "LiveMvScene"));
         const Ref threeD = uniqueObject(klass("LLAS.Scene.Live", "Live3DScene"));
@@ -457,6 +453,86 @@ struct Game {
                 description += " music=missing";
             }
         }
+    }
+
+    void appendTransitionWorker(std::string &description, Ref manager) {
+        const Class controllerClass = klass("LLAS", "SceneGroupController");
+        const Class workerClass = klass("LLAS", "SceneTransitionWorker");
+        const Class boolean = klass("System", "Boolean");
+        const Class phase = nested(workerClass, "Phase");
+        const Method getPhase = method(sceneManager, "get_CurrentTransitionPhase", false, phase);
+        description += " phase=" + std::to_string(value<int32_t>(getPhase, manager));
+        Ref controller = nullptr;
+        api.field_get_value(manager, field(sceneManager, "sceneGroupController", controllerClass), &controller);
+        if (!controller) {
+            description += " controller=missing";
+            return;
+        }
+        uint8_t paused = 0;
+        api.field_get_value(controller, field(controllerClass, "isPause", boolean), &paused);
+        description += paused ? " paused=1" : " paused=0";
+
+        Ref worker = nullptr;
+        api.field_get_value(controller, field(controllerClass, "worker", workerClass), &worker);
+        if (!worker) {
+            description += " worker=missing";
+            return;
+        }
+        const Method isFinished = method(workerClass, "get_IsTransitionFinish", false, boolean);
+        description += value<uint8_t>(isFinished, worker) ? " worker=finished" : " worker=running";
+        const Class dataClass = klass("LLAS", "TransitionDataBase");
+        Ref data = nullptr;
+        api.field_get_value(worker, field(workerClass, "transitionData", dataClass), &data);
+        if (data) {
+            const Method targetId = method(api.object_get_class(data), "get_Id", false,
+                                           klass("LLAS.DM.Dbapi", "SceneId"));
+            description += " target=" + std::to_string(value<int32_t>(targetId, data));
+        } else {
+            description += " target=missing";
+        }
+    }
+
+    void appendTransitionServices(std::string &description) {
+        const Class popupClass = klass("LLAS", "PopupManager");
+        const Method getPopup = method(popupClass, "get_Instance", true, popupClass);
+        if (const Ref popup = call(getPopup)) {
+            const Method isOpen = method(popupClass, "IsOpen", false, klass("System", "Boolean"));
+            description += value<uint8_t>(isOpen, popup) ? " popup=1" : " popup=0";
+        } else {
+            description += " popup=missing";
+        }
+        const Method getScale = method(klass("UnityEngine", "Time"), "get_timeScale", true, klass("System", "Single"));
+        const auto scale = value<float>(getScale);
+        description += " timeScale=" + (std::isfinite(scale) ? std::to_string(scale).substr(0, 7) : "?");
+    }
+
+    std::string describeMvTransition(Ref manager, bool transitioning) {
+        int32_t currentScene = 0;
+        std::string description = "MV startup scene=";
+        try {
+            if (manager) currentScene = value<int32_t>(sceneId, manager);
+            description += manager ? std::to_string(currentScene) : "missing";
+        } catch (const std::exception &) {
+            description += "?";
+        }
+        description += transitioning ? " transition=1" : " transition=0";
+        if (manager) {
+            try {
+                appendTransitionWorker(description, manager);
+            } catch (const std::exception &) {
+                description += " workerProbe=?";
+            }
+            try {
+                appendTransitionServices(description);
+            } catch (const std::exception &) {
+                description += " servicesProbe=?";
+            }
+        }
+        try {
+            appendMvComponents(description);
+        } catch (const std::exception &) {
+            description += " objects=?";
+        }
         if (currentScene == mvScene) {
             try {
                 const Class quality = klass("LLAS.DM.ValueObject", "LiveQualitySettingVO");
@@ -473,7 +549,11 @@ struct Game {
                 description += " quality=?";
             }
         }
-        appendEngineScenes(description);
+        try {
+            appendEngineScenes(description);
+        } catch (const std::exception &) {
+            description += " scenes=?";
+        }
         return description;
     }
 
