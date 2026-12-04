@@ -27,6 +27,9 @@
 #include <string_view>
 #include <thread>
 #include <vector>
+#ifdef ELICHIKA_NATIVE_MV_FPS_PROBE
+#include <android/log.h>
+#endif
 
 namespace {
 using Clock = std::chrono::steady_clock;
@@ -1195,12 +1198,15 @@ struct Game {
 #include "mv_floor_scene.inc"
 #endif
 #include "mv_floor_preview.inc"
-#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
+#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY) || defined(ELICHIKA_NATIVE_MV_FPS_PROBE)
     Ref loadedMvQuality(Ref director, Class quality) {
         Ref settings = nullptr;
         api.field_get_value(director, field(liveDirector, "qualitySetting", quality), &settings);
         return settings;
     }
+#endif
+#ifdef ELICHIKA_NATIVE_MV_FPS_PROBE
+#include "mv_fps_probe.inc"
 #endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
 #include "mv_floor_quality_proof.inc"
@@ -1331,6 +1337,25 @@ struct MvBootstrap {
     std::unique_ptr<Game::TimelineClipPreview> floorPreview, cameraClipPreview;
     bool checkedClipPreviews = false;
     int32_t loadedQualityMode = 0, loadedStageControl = -1;
+#ifdef ELICHIKA_NATIVE_MV_FPS_PROBE
+    std::optional<Game::FpsProbe> fpsProbe;
+    bool fpsProbeFailed = false;
+
+    void sampleFps(Ref director, const PlaybackReading &reading, bool commandIssued) {
+        if (!editorTransport || fpsProbeFailed) return;
+        if (commandIssued || !reading.timelinePlaying || !reading.musicPlaying || reading.musicPaused) {
+            if (fpsProbe) fpsProbe->first.reset();
+            return;
+        }
+        try {
+            if (!fpsProbe) fpsProbe.emplace(*game);
+            fpsProbe->sample(director, reading);
+        } catch (const std::exception &failure) {
+            fpsProbeFailed = true;
+            __android_log_print(ANDROID_LOG_INFO, "ElichikaNativeMV", "MV_FPS unavailable: %s", failure.what());
+        }
+    }
+#endif
 #ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
     int32_t requestedQuality = 0;
     std::optional<Game::PreviewQuality> previewQuality;
@@ -1819,6 +1844,9 @@ struct MvBootstrap {
 #ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
                         if (reading->musicPlaying) updateFreeCamera(director, timeline, music, *reading, freeCommand, now);
 #endif
+#ifdef ELICHIKA_NATIVE_MV_FPS_PROBE
+                        sampleFps(director, *reading, command.has_value());
+#endif
                     }
                 }
             }
@@ -1858,6 +1886,9 @@ struct MvBootstrap {
             cameraPreview.reset();
             cameraCheckAttempts = 0;
         }
+#endif
+#ifdef ELICHIKA_NATIVE_MV_FPS_PROBE
+        if (!reading && fpsProbe) fpsProbe->first.reset();
 #endif
         publishPlayback(reading, command, result);
     }

@@ -51,6 +51,10 @@ preview_quality=()
 if [[ ${MV_PREVIEW_QUALITY_OVERRIDE:-false} == true ]]; then
     preview_quality=(-DELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
 fi
+fps_probe=()
+if [[ ${MV_FPS_PROBE:-false} == true ]]; then
+    fps_probe=(-DELICHIKA_NATIVE_MV_FPS_PROBE)
+fi
 cd "$(dirname "$0")"
 mkdir -p "$dest"
 work=$(mktemp -d)
@@ -86,7 +90,7 @@ target_libs="$MV_NDK_SYSROOT/usr/lib/aarch64-linux-android"
 libraries="$target_libs/29"
 link_extra=()
 if [[ ${#adapter[@]} == 1 ]]; then
-    "${clang[@]}" "${observer[@]}" "${camera_proof[@]}" "${floor_proof[@]}" "${private_profile[@]}" "${preview_quality[@]}" "${camera_preview[@]}" -c "${adapter[0]}" -o "$work/adapter.o"
+    "${clang[@]}" "${observer[@]}" "${camera_proof[@]}" "${floor_proof[@]}" "${private_profile[@]}" "${preview_quality[@]}" "${camera_preview[@]}" "${fps_probe[@]}" -c "${adapter[0]}" -o "$work/adapter.o"
     unwind=${MV_NDK_LIBUNWIND:-$MV_NDK_SYSROOT/../lib/clang/18/lib/linux/aarch64/libunwind.a}
     link_extra=("$work/adapter.o" "$target_libs/libc++_shared.so" "$unwind")
     cp "$target_libs/libc++_shared.so" "$dest/"

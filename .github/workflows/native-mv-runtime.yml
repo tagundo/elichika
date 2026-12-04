@@ -59,6 +59,7 @@ jobs:
           MV_PAUSED_RENDER_PROOF: ${{ inputs.editor_diagnostics == 'floor-quality-replay' }}
           MV_PRIVATE_PROFILE: ${{ inputs.editor_diagnostics == 'private-profile' || startsWith(inputs.editor_diagnostics, 'private-worker') }}
           MV_DIRECT_ORIGINAL_BOOT: ${{ startsWith(inputs.editor_diagnostics, 'private-worker') }}
+          MV_FPS_PROBE: ${{ inputs.editor_diagnostics == 'private-worker-fps' }}
         run: |
           set -euo pipefail
           export ANDROID_SDK_ROOT=$ANDROID_HOME
@@ -156,7 +157,7 @@ jobs:
           sudo apt-get install -y adb apksigner zipalign aapt
           case "$EDITOR_DIAGNOSTICS" in
             off|floor-render|floor-replay|floor-high|floor-high-replay|floor-quality-replay|camera-live|isolated-editor|private-profile|page-mv) ;;
-            private-worker|private-worker-boot)
+            private-worker|private-worker-boot|private-worker-fps)
               [[ "$VERIFY_EDITOR" == true && "$VERIFY_PLAYBACK" == false && "$PREPARE_ORIGINAL_CACHE" == false &&
                  "$VERIFY_EDITED_TIMELINE" == false && "$VERIFY_CAMERA_CLIP" == false ]]
               ;;
@@ -218,7 +219,7 @@ jobs:
           case "$EDITOR_DIAGNOSTICS" in
             page-mv) layout_options+=(--repage-original) ;;
             isolated-editor|camera-live|floor-quality-replay) layout_options+=(--isolated-editor --repage-original) ;;
-            private-worker|private-worker-boot) layout_options+=(--isolated-editor --repage-original --direct-original-boot) ;;
+            private-worker|private-worker-boot|private-worker-fps) layout_options+=(--isolated-editor --repage-original --direct-original-boot) ;;
           esac
           python3 local-app/compose.py --host "$host_apk" "${host_pin[@]}" \
             --runtime "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" --host-dex "$host/classes.dex" \
@@ -433,6 +434,9 @@ jobs:
               private-worker-boot)
                 editor_checks=(--verify-isolated-editor --verify-private-worker --verify-direct-boot --verify-pause-ui --first-open-only)
                 ;;
+              private-worker-fps)
+                editor_checks=(--verify-isolated-editor --verify-private-worker --verify-direct-boot --verify-original-import --verify-pause-ui --first-open-only --verify-native-fps)
+                ;;
             esac
             "$work/editor-venv/bin/pip" install --disable-pip-version-check "${editor_packages[@]}"
             if [[ "$EDITOR_DIAGNOSTICS" == web-only ]]; then
@@ -480,7 +484,7 @@ jobs:
           fi
           process=com.tagundo.elichika
           case "$EDITOR_DIAGNOSTICS" in
-            isolated-editor|camera-live|floor-quality-replay|private-worker|private-worker-boot) process+=:original_mv ;;
+            isolated-editor|camera-live|floor-quality-replay|private-worker|private-worker-boot|private-worker-fps) process+=:original_mv ;;
           esac
           pid=$(adb -s "$device" shell pidof "$process" | tr -d '\r' || true)
           if [[ -n "$pid" ]]; then
