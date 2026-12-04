@@ -3,14 +3,13 @@ package com.tagundo.elichika.mv;
 import android.app.Activity;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
-import android.graphics.SurfaceTexture;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
-import android.view.Surface;
-import android.view.TextureView;
+import android.view.PixelCopy;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
@@ -20,7 +19,7 @@ import java.io.IOException;
 import dev.elichika.native_mv.UnityMvHost;
 
 /** A single original Unity view and its render-thread controller. */
-final class OriginalMvEditorSession implements TextureView.SurfaceTextureListener {
+final class OriginalMvEditorSession {
     private static final String TAG = "ElichikaNativeMV";
     private static final int FRAME_WIDTH = 48;
     private static final int FRAME_HEIGHT = 27;
@@ -43,17 +42,18 @@ final class OriginalMvEditorSession implements TextureView.SurfaceTextureListene
     private final FrameLayout parent;
     private final FrameLayout overlay;
     private final FrameLayout mount;
-    private final TextureView output;
     private final Observer observer;
     private final Runnable renderTick = this::tickOnUnityThread;
+    private final Runnable startMeasured = this::startMeasured;
     private final ViewTreeObserver.OnWindowFocusChangeListener focusListener;
     private UnityMvHost host;
     private UnityMvHost.Selection selection;
-    private Surface surface;
     private volatile UnityMvHost.SceneSignals signals;
+    private int difficulty, stage, asset;
+    private boolean resumed;
+    private boolean started;
     private boolean closed;
     private boolean ready;
-    private boolean originalSceneReady;
     private int lastStage;
     private int[] previous;
 
@@ -70,38 +70,60 @@ final class OriginalMvEditorSession implements TextureView.SurfaceTextureListene
         overlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         mount = new FrameLayout(activity);
         overlay.addView(mount, new FrameLayout.LayoutParams(-1, -1));
-        output = new TextureView(activity);
-        output.setSurfaceTextureListener(this);
-        overlay.addView(output, new FrameLayout.LayoutParams(-1, -1));
+        overlay.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
+                scheduleMeasuredStartup());
         focusListener = focused -> {
             if (host != null) host.onWindowFocusChanged(focused);
         };
     }
 
-    void start(int live, int difficulty, int stage, int asset, boolean resumed) throws IOException {
-        System.loadLibrary("elichika_mv_host");
-        if (!selectOriginalTarget(live, difficulty, stage, asset)) {
-            throw new IOException("The original MV target is unavailable");
-        }
-        NativeMvActivity.loadPrivateFixtureAccount(activity);
-        NativeMvActivity.loadPrivateStockCache(activity);
+    void prepare(int live, int difficulty, int stage, int asset, boolean resumed) {
         selection = new UnityMvHost.Selection(UnityMvHost.Region.GL, live);
-        parent.addView(overlay, new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.LEFT));
-        parent.getViewTreeObserver().addOnWindowFocusChangeListener(focusListener);
-        host = new UnityMvHost(activity, mount, new UnityMvHost.SceneDriver() {
-            @Override public void prepare(UnityMvHost.Selection requested, UnityMvHost.SceneSignals sink) {
-                signals = sink;
-                NativeMvActivity.useEditorTick(renderTick);
-            }
+        this.difficulty = difficulty;
+        this.stage = stage;
+        this.asset = asset;
+        this.resumed = resumed;
+    }
 
-            @Override public void stop() {
-                signals = null;
-                NativeMvActivity.removeEditorTick(renderTick);
+    private void scheduleMeasuredStartup() {
+        if (!started && !closed) {
+            main.removeCallbacks(startMeasured);
+            main.post(startMeasured);
+        }
+    }
+
+    private void startMeasured() {
+        if (started || closed || !resumed || selection == null || !overlay.isShown() ||
+                !overlay.isAttachedToWindow() || overlay.getParent() != parent) return;
+        final int width = mount.getWidth(), height = mount.getHeight();
+        final FrameLayout.LayoutParams shape = (FrameLayout.LayoutParams) overlay.getLayoutParams();
+        if (width < 2 || height < 2 || width != shape.width || height != shape.height) return;
+        started = true;
+        Log.i(TAG, "MV_EDITOR VIEWPORT_READY " + width + "x" + height);
+        try {
+            System.loadLibrary("elichika_mv_host");
+            if (!selectOriginalTarget(selection.liveId(), difficulty, stage, asset)) {
+                throw new IOException("The original MV target is unavailable");
             }
-        }, this::onHostEvent, 600_000);
-        host.start(selection, resumed);
-        host.onWindowFocusChanged(activity.hasWindowFocus());
-        if (output.isAvailable()) bind(output.getSurfaceTexture());
+            NativeMvActivity.loadPrivateFixtureAccount(activity);
+            NativeMvActivity.loadPrivateStockCache(activity);
+            host = new UnityMvHost(activity, mount, new UnityMvHost.SceneDriver() {
+                @Override public void prepare(UnityMvHost.Selection request, UnityMvHost.SceneSignals sink) {
+                    signals = sink;
+                    NativeMvActivity.useEditorTick(renderTick);
+                }
+
+                @Override public void stop() {
+                    signals = null;
+                    NativeMvActivity.removeEditorTick(renderTick);
+                }
+            }, this::onHostEvent, 600_000);
+            host.start(selection, true);
+            host.onWindowFocusChanged(activity.hasWindowFocus());
+        } catch (IOException | RuntimeException | LinkageError failure) {
+            Log.e(TAG, "MV_EDITOR FAILED original viewport startup: " + failure.getClass().getSimpleName());
+            observer.stateChanged(false, true);
+        }
     }
 
     private void onHostEvent(UnityMvHost.Event event, String detail) {
@@ -123,7 +145,7 @@ final class OriginalMvEditorSession implements TextureView.SurfaceTextureListene
         lastStage = stage;
         if (stage == 3) {
             sink.sceneReady(selection);
-            main.post(() -> originalSceneReady = true);
+            main.post(this::observeSurface);
         } else if (stage < 0) {
             sink.failed("The original game rejected MV startup.");
         }
@@ -155,28 +177,42 @@ final class OriginalMvEditorSession implements TextureView.SurfaceTextureListene
     }
 
     void place(int x, int y, int width, int height) {
-        if (closed || overlay.getParent() != parent) return;
-        final FrameLayout.LayoutParams shape = (FrameLayout.LayoutParams) overlay.getLayoutParams();
-        if (shape.width != width || shape.height != height || shape.leftMargin != x || shape.topMargin != y) {
-            shape.width = width;
-            shape.height = height;
+        if (closed || width < 2 || height < 2) return;
+        if (overlay.getParent() == null) {
+            final FrameLayout.LayoutParams shape = new FrameLayout.LayoutParams(width, height, Gravity.TOP | Gravity.LEFT);
             shape.leftMargin = x;
             shape.topMargin = y;
-            overlay.setLayoutParams(shape);
+            parent.addView(overlay, shape);
+            parent.getViewTreeObserver().addOnWindowFocusChangeListener(focusListener);
+        } else if (overlay.getParent() == parent) {
+            final FrameLayout.LayoutParams shape = (FrameLayout.LayoutParams) overlay.getLayoutParams();
+            if (shape.width != width || shape.height != height || shape.leftMargin != x || shape.topMargin != y) {
+                shape.width = width;
+                shape.height = height;
+                shape.leftMargin = x;
+                shape.topMargin = y;
+                overlay.setLayoutParams(shape);
+            }
         }
         overlay.setVisibility(View.VISIBLE);
         overlay.bringToFront();
+        scheduleMeasuredStartup();
     }
 
     void hide() { overlay.setVisibility(View.INVISIBLE); }
 
     void resume() {
-        if (host == null) return;
+        resumed = true;
+        if (host == null) {
+            scheduleMeasuredStartup();
+            return;
+        }
         host.onResume();
         host.onWindowFocusChanged(activity.hasWindowFocus());
     }
 
     void pause() {
+        resumed = false;
         if (host != null) {
             host.onWindowFocusChanged(false);
             host.onPause();
@@ -194,52 +230,48 @@ final class OriginalMvEditorSession implements TextureView.SurfaceTextureListene
     void close() {
         if (closed) return;
         closed = true;
-        parent.getViewTreeObserver().removeOnWindowFocusChangeListener(focusListener);
         if (host != null) host.close();
-        release();
-        if (overlay.getParent() == parent) parent.removeView(overlay);
+        if (overlay.getParent() == parent) {
+            parent.getViewTreeObserver().removeOnWindowFocusChangeListener(focusListener);
+            parent.removeView(overlay);
+        }
         main.removeCallbacksAndMessages(null);
     }
 
-    @Override public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) { bind(texture); }
-
-    @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) { }
-
-    @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
-        if (host != null && !closed) host.setOutputSurface(null);
-        release();
-        return true;
+    private void observeSurface() {
+        if (closed || ready || signals == null) return;
+        final SurfaceView surface = NativeMvActivity.findSurface(mount);
+        if (surface == null || surface.getWidth() == 0 || surface.getHeight() == 0 ||
+                !surface.getHolder().getSurface().isValid()) {
+            main.postDelayed(this::observeSurface, 125);
+            return;
+        }
+        final int width = surface.getWidth(), height = surface.getHeight();
+        final Bitmap frame = Bitmap.createBitmap(FRAME_WIDTH, FRAME_HEIGHT, Bitmap.Config.ARGB_8888);
+        try {
+            PixelCopy.request(surface, frame, result -> observeFrame(frame, result, width, height), main);
+        } catch (IllegalArgumentException | IllegalStateException staleSurface) {
+            frame.recycle();
+            main.postDelayed(this::observeSurface, 125);
+        }
     }
 
-    @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {
-        if (!originalSceneReady || ready || closed || output.getWidth() < 2 || output.getHeight() < 2) return;
-        final Bitmap frame = output.getBitmap(FRAME_WIDTH, FRAME_HEIGHT);
-        if (frame == null) return;
+    private void observeFrame(Bitmap frame, int result, int width, int height) {
         final int[] pixels = new int[FRAME_WIDTH * FRAME_HEIGHT];
         try {
-            frame.getPixels(pixels, 0, FRAME_WIDTH, 0, 0, FRAME_WIDTH, FRAME_HEIGHT);
+            if (result == PixelCopy.SUCCESS) frame.getPixels(pixels, 0, FRAME_WIDTH, 0, 0, FRAME_WIDTH, FRAME_HEIGHT);
         } finally {
             frame.recycle();
         }
+        final UnityMvHost.SceneSignals sink = signals;
+        if (closed || ready || sink == null) return;
         final int[] before = previous;
         previous = pixels;
-        final UnityMvHost.SceneSignals sink = signals;
-        if (sink != null && NativeMvActivity.changingFrame(before, pixels)) {
-            originalSceneReady = false;
+        if (result == PixelCopy.SUCCESS && NativeMvActivity.changingFrame(before, pixels)) {
             previous = null;
-            sink.framePresented(new UnityMvHost.PresentedFrame(selection, 1, output.getWidth(), output.getHeight()));
+            sink.framePresented(new UnityMvHost.PresentedFrame(selection, 1, width, height));
+        } else {
+            main.postDelayed(this::observeSurface, 125);
         }
-    }
-
-    private void bind(SurfaceTexture texture) {
-        if (host == null || closed || texture == null || surface != null) return;
-        final Surface next = new Surface(texture);
-        if (next.isValid() && host.setOutputSurface(next)) surface = next;
-        else next.release();
-    }
-
-    private void release() {
-        if (surface != null) surface.release();
-        surface = null;
     }
 }

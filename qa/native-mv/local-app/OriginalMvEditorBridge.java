@@ -239,15 +239,9 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         generation = Long.toString(++nextGeneration);
         phase = "opening";
         engine = opened;
-        try {
-            opened.start(requested.live(), requested.difficulty(), requested.stage(), requested.asset(),
-                    !resumeKnown || resumed);
-            layout();
-        } catch (IOException | RuntimeException | LinkageError failure) {
-            phase = "error";
-            opened.close();
-            throw failure;
-        }
+        opened.prepare(requested.live(), requested.difficulty(), requested.stage(), requested.asset(),
+                !resumeKnown || resumed);
+        layout();
     }
 
     private JSONObject status() throws JSONException {
@@ -445,18 +439,16 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         if (engine == null) return;
         final Viewport rect = viewport;
         if (!ownsDocument() || (resumeKnown && !resumed) || ("closed".equals(phase) && closing == null) ||
-                "error".equals(phase) ||
-                (rect != null && !rect.visible())) {
+                "error".equals(phase) || rect == null || !rect.visible()) {
             engine.hide();
             return;
         }
-        if (rect == null) { engine.place(web.getLeft(), web.getTop(), 1, 1); return; }
         final double sx = web.getWidth() / rect.viewportWidth(), sy = web.getHeight() / rect.viewportHeight();
         final int left = clip(rect.x() * sx, web.getWidth());
         final int top = clip(rect.y() * sy, web.getHeight());
         final int right = clip((rect.x() + rect.width()) * sx, web.getWidth());
         final int bottom = clip((rect.y() + rect.height()) * sy, web.getHeight());
-        if (right <= left || bottom <= top) engine.hide();
+        if (right - left < 2 || bottom - top < 2) engine.hide();
         else engine.place(web.getLeft() + left, web.getTop() + top, right - left, bottom - top);
     }
 

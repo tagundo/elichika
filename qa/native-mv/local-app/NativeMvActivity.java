@@ -259,22 +259,23 @@ public final class NativeMvActivity extends Activity {
             }
         }
 
-        private static SurfaceView findSurface(View view) {
-            if (view instanceof SurfaceView surface && surface.getHolder().getSurface().isValid()) return surface;
-            if (view instanceof ViewGroup group) {
-                for (int i = 0; i < group.getChildCount(); i++) {
-                    final SurfaceView surface = findSurface(group.getChildAt(i));
-                    if (surface != null) return surface;
-                }
-            }
-            return null;
-        }
-
         @Override public void stop() {
             if (activeDriver == this) activeDriver = null;
             main.removeCallbacksAndMessages(null);
         }
     }
+
+    static SurfaceView findSurface(View view) {
+        if (view instanceof SurfaceView surface && surface.getHolder().getSurface().isValid()) return surface;
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                final SurfaceView surface = findSurface(group.getChildAt(i));
+                if (surface != null) return surface;
+            }
+        }
+        return null;
+    }
+
     static boolean changingFrame(int[] before, int[] next) {
         if (before == null || before.length != next.length) return false;
         int changed = 0, visible = 0, previouslyVisible = 0;
