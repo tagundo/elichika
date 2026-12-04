@@ -431,7 +431,7 @@ jobs:
                 editor_checks=(--verify-isolated-editor --verify-private-worker --verify-direct-boot --verify-original-import --verify-opening-home --verify-pause-ui --verify-camera-delete --verify-free-camera)
                 ;;
               private-worker-boot)
-                editor_checks=(--verify-isolated-editor --verify-private-worker --verify-direct-boot --verify-pause-ui --first-open-only)
+                editor_checks=(--verify-isolated-editor --verify-private-worker --verify-direct-boot --verify-pause-ui --first-open-only --original-high-quality)
                 ;;
             esac
             "$work/editor-venv/bin/pip" install --disable-pip-version-check "${editor_packages[@]}"
