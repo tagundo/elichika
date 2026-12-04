@@ -170,13 +170,25 @@ class PrivateWorkerProof:
         ensure(self.profile == profile, "The owned preview profile changed after relaunch")
 
     def servers(self):
-        rows = self.device.run("shell", "ps", "-Aw", "-o", "PID,PPID,ARGS")
+        # Toybox ps formats ARGS for display. Read the preview executable's
+        # actual argv and parent process directly on the disposable device.
+        script = r"""for process in /proc/[0-9]*; do
+          args=$(tr '\000' ' ' 2>/dev/null < "$process/cmdline") || continue
+          case "$args" in
+            */libelichika.so\ native-mv-preview\ |libelichika.so\ native-mv-preview\ ) ;;
+            *) continue ;;
+          esac
+          parent=$(sed -n 's/^PPid:[[:space:]]*//p' "$process/status" 2>/dev/null) || continue
+          [ -n "$parent" ] && printf '%s %s\n' "${process##*/}" "$parent"
+        done
+        :"""
+        rows = self.device.run("shell", "-T", "sh -c " + shlex.quote(script))
         servers = {}
         for line in rows.splitlines():
             fields = line.split()
-            if (len(fields) == 4 and fields[0].isdigit() and fields[1].isdigit() and
-                    fields[2].endswith("/libelichika.so") and fields[3] == "native-mv-preview"):
-                servers[int(fields[0])] = int(fields[1])
+            ensure(len(fields) == 2 and all(field.isdigit() for field in fields),
+                   "Could not read the original Android preview process identity")
+            servers[int(fields[0])] = int(fields[1])
         return servers
 
     def start(self):
