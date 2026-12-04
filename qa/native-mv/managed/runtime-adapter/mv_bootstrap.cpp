@@ -943,6 +943,9 @@ struct Game {
         return {cameraAmbiguous ? EditableOutput{} : cameraOutput, floorAmbiguous ? EditableOutput{} : floorOutput};
     }
 
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_PARTICLE_REPLAY
+#include "mv_floor_scene.inc"
+#endif
 #include "mv_floor_preview.inc"
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
 #include "mv_floor_render_proof.inc"
@@ -1144,7 +1147,12 @@ struct MvBootstrap {
                             checkedFloorPreview = true;
                             try {
                                 const auto floor = game->findEditableOutputs(director, timeline).second;
-                                if (floor.track) floorPreview = std::make_unique<Game::FloorPreview>(*game, floor);
+                                if (floor.track) {
+                                    floorPreview = std::make_unique<Game::FloorPreview>(*game, floor);
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_PARTICLE_REPLAY
+                                    floorPreview->fixtureParticleReplay = request.liveMaster == 12035 && request.asset == 1203503;
+#endif
+                                }
                             } catch (const std::exception &failure) {
                                 detail = std::string("Original Floor preview unavailable: ") + failure.what();
                             }
@@ -1198,6 +1206,14 @@ struct MvBootstrap {
                             if (command->command == MV_PLAYBACK_SEEK) {
                                 if (command->seconds > before.duration) result = MV_PLAYBACK_REJECTED;
                                 else if (game->seekPlayback(director, timeline, music, command->seconds, before)) {
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
+                                    floorRenderSamples = 0;
+#endif
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_PARTICLE_REPLAY
+                                    if (floorPreview && floorPreview->fixtureParticleReplay) {
+                                        floorPreview->sampleParticles(before.timelinePlaying);
+                                    }
+#endif
                                     result = MV_PLAYBACK_APPLIED;
                                 }
                                 reading = game->readPlayback(timeline, music);
@@ -1231,6 +1247,11 @@ struct MvBootstrap {
                                 const bool handled = game->setPlaybackPaused(pause, before, priorMediator, currentMediator);
                                 reading = game->readPlayback(timeline, music);
                                 if (handled && reading->timelinePlaying != pause && reading->musicPaused == pause) {
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_PARTICLE_REPLAY
+                                    if (floorPreview && !pause && floorPreview->pausedParticles) {
+                                        floorPreview->sampleParticles(true);
+                                    }
+#endif
                                     result = MV_PLAYBACK_APPLIED;
                                 }
                                 detail = "Original transport token=" + std::to_string(command->id) +
