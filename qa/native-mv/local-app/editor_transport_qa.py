@@ -42,6 +42,7 @@ NATIVE_COMMAND_ERRORS = {
     "The original MV runtime could not complete the request.",
     "Invalid original MV request.",
 }
+NATIVE_PAUSE_REPORT = re.compile(r"\bOriginal transport token=(\d+) pause=1\b([^\r\n]*)")
 READ_TRANSPORT_ERRORS = (ConnectionClosed, OSError)
 REBIND_ERRORS = (*READ_TRANSPORT_ERRORS, InvalidHandshake)
 
@@ -580,8 +581,45 @@ def switch_home_while_opening(editor, device, pid, startup_seconds, evidence_pat
     return session
 
 
+def native_pause_reports(device, worker):
+    return {int(token): dict(re.findall(r"\b([A-Za-z]+)=(\S+)", fields))
+            for token, fields in NATIVE_PAUSE_REPORT.findall(device.native_mv_log(worker))}
+
+
+def verify_paused_preview(device, pid, read, settled, evidence_path, evidence, previous_pauses):
+    worker = evidence["workerPid"]
+    ensure(device.renderer_pid(pid) == worker, "The original Unity worker changed during the pause check")
+    bounds = device.worker_viewport(pid)
+    ensure(bounds and bounds[2] > 1 and bounds[3] > 1, "The paused original preview has no visible viewport")
+    evidence["viewport"] = dict(zip(("x", "y", "width", "height"), bounds))
+    evidence["stage"] = "capturing-paused-preview"
+    capture = evidence_path.with_name(evidence_path.stem + "-paused-preview.png")
+    ensure(device.capture_preview(capture, pid), "Android did not capture the paused editor preview")
+    evidence["capture"] = capture.name
+    captured = read()
+    evidence["time"] = captured["time"]
+    ensure(not captured["playing"] and abs(captured["time"] - settled["time"]) < 0.12,
+           "The original MV no longer held its paused timeline position during the capture")
+
+    def new_report():
+        reports = native_pause_reports(device, worker)
+        return [(token, fields) for token, fields in reports.items() if token not in previous_pauses]
+
+    evidence["stage"] = "checking-original-pause-ui"
+    reports = wait_for("the original Unity pause UI diagnostic", new_report, 5)
+    ensure(len(reports) == 1, "Could not identify the original engine response to the editor pause")
+    token, fields = reports[0]
+    evidence["transport"] = {"token": token, **fields}
+    ensure(re.fullmatch(r"[01]/0", fields.get("timelinePlaying", "")) and
+           re.fullmatch(r"[01]/1", fields.get("musicPaused", "")) and fields.get("result") == "1",
+           "The original Unity timeline and music did not report a paused state")
+    popup = fields.get("stockPausePopup", "missing diagnostic")
+    ensure(popup == "0", f"Expected stock Pause popup visibility 0, observed {popup}")
+    evidence["stage"] = "stock-pause-popup-absent"
+
+
 def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_quality=None, private_worker=None,
-             opening_home=None):
+             opening_home=None, paused_preview=None):
     wait_for("shipped Original renderer control", lambda: editor.visible("#mv-native-toggle"), 90)
     editor.click("#mv-native-toggle")
     ensure(editor.evaluate("document.querySelector('#mv-native-toggle').getAttribute('aria-pressed')") == "true",
@@ -675,12 +713,20 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
         ready = wait_for("first native play", read, 15, lambda value: value["playing"])
     rising = wait_for("original music clock to advance", read, 15,
                       lambda value: value["playing"] and value["time"] > ready["time"] + 0.3)
+    previous_pauses = set()
+    if paused_preview is not None:
+        worker = device.renderer_pid(pid)
+        ensure(worker is not None, "The original Unity worker was unavailable before the editor pause")
+        paused_preview.update({"stage": "pausing-original-preview", "workerPid": worker})
+        previous_pauses.update(native_pause_reports(device, worker))
     editor.play_control(True)
     paused = wait_for("original engine pause", read, 15, lambda value: not value["playing"])
     time.sleep(1)
     settled = read()
     ensure(not settled["playing"] and abs(settled["time"] - paused["time"]) < 0.12,
            "Original clock advanced while paused")
+    if paused_preview is not None:
+        verify_paused_preview(device, pid, read, settled, evidence_path, paused_preview, previous_pauses)
 
     editor.seek(SEEK_TIME)
     sought = wait_for("original clock scrub while paused", read, 15,
@@ -706,6 +752,7 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
     return {"pid": pid, "activity": EDITOR, "runtimeLibraries": mapped, "duration": ready["duration"],
             **({"rendererPid": renderer, "focusedWindows": device.window_focus()} if device.isolated_editor else {}),
             **({"openingHome": opening_home} if opening_home is not None else {}),
+            **({"pausedPreview": paused_preview} if paused_preview is not None else {}),
             "begin": ready["time"], "playing": rising["time"], "paused": paused["time"],
             "held": settled["time"], "seek": sought["time"], "resumed": resumed["time"],
             **device.original_engine(pid)}
@@ -911,6 +958,7 @@ def main():
     parser.add_argument("--original-high-quality", action="store_true")
     parser.add_argument("--verify-private-worker", action="store_true", help="Require a fresh app-owned server and profile")
     parser.add_argument("--verify-opening-home", action="store_true", help="Return from the launcher during original MV startup")
+    parser.add_argument("--verify-pause-ui", action="store_true", help="Verify the paused editor has no stock game popup")
     parser.add_argument("--reopen-native", action="store_true", help="Use the editor's native reopen control for worker lifecycle tests")
     parser.add_argument("--require-page-size", type=int, choices=(4096, 16384),
                         help="Require the Android system to report this kernel page size in bytes")
@@ -920,11 +968,12 @@ def main():
         parser.error("--trace-close-container requires a close test")
     if args.verify_stock_close and (args.verify_live_camera or args.verify_live_floor or args.verify_isolated_editor):
         parser.error("--verify-stock-close must run by itself with the inline renderer")
-    if (args.verify_private_worker or args.reopen_native or args.verify_opening_home) and not args.verify_isolated_editor:
-        parser.error("Private worker, native reopen and opening HOME checks require --verify-isolated-editor")
+    if (args.verify_private_worker or args.reopen_native or args.verify_opening_home or args.verify_pause_ui) and not args.verify_isolated_editor:
+        parser.error("Private worker, native reopen, opening HOME and pause UI checks require --verify-isolated-editor")
     device = Device(args.adb, args.serial, isolated_editor=args.verify_isolated_editor)
     private_worker = None
     opening_home = {"stage": "not-started"} if args.verify_opening_home else None
+    paused_preview = {"stage": "not-started"} if args.verify_pause_ui else None
     if args.verify_private_worker:
         from editor_private_worker_qa import PrivateWorkerProof
         private_worker = PrivateWorkerProof(device, args.report.with_name(args.report.stem + "-private-worker.json"))
@@ -961,7 +1010,8 @@ def main():
             try:
                 result = exercise(editor, device, pid, args.startup_seconds, args.report,
                                   original_quality=10 if args.original_high_quality else None,
-                                  private_worker=private_worker, opening_home=opening_home)
+                                  private_worker=private_worker, opening_home=opening_home,
+                                  paused_preview=paused_preview)
                 transport_passed = True
                 if args.verify_live_camera:
                     from editor_live_camera_qa import exercise_live_camera
@@ -1026,10 +1076,11 @@ def main():
     finally:
         if private_worker:
             private_worker.save()
-        if opening_home is not None:
-            diagnostic = args.report.with_name(args.report.stem + "-opening-home.json")
-            diagnostic.parent.mkdir(parents=True, exist_ok=True)
-            diagnostic.write_text(json.dumps(opening_home, indent=2) + "\n", encoding="utf-8")
+        for suffix, diagnostic in (("opening-home", opening_home), ("paused-preview", paused_preview)):
+            if diagnostic is not None:
+                path = args.report.with_name(f"{args.report.stem}-{suffix}.json")
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(diagnostic, indent=2) + "\n", encoding="utf-8")
     report = {"schema": "elichika.android-native-editor-transport/1", "region": "gl", "liveId": int(LIVE),
               "assetId": int(ASSET), "pickerStageId": int(STAGE), "platform": platform, "checks": result}
     receipt = json.dumps(report, indent=2) + "\n"
