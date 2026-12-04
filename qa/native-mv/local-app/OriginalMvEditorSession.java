@@ -3,6 +3,7 @@ package com.tagundo.elichika.mv;
 import android.app.Activity;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -14,7 +15,10 @@ import android.view.View;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 
+import com.klab.lovelive.allstars.fovmod.FovMod;
+
 import java.io.IOException;
+import java.util.function.BooleanSupplier;
 
 import dev.elichika.native_mv.UnityMvHost;
 
@@ -43,9 +47,11 @@ final class OriginalMvEditorSession {
     private final FrameLayout overlay;
     private final FrameLayout mount;
     private final Observer observer;
+    private final BooleanSupplier activeEditor;
+    private final BooleanSupplier inlineVisible = this::canResumeWithVisiblePreview;
     private final Runnable renderTick = this::tickOnUnityThread;
     private final Runnable startMeasured = this::startMeasured;
-    private final ViewTreeObserver.OnWindowFocusChangeListener focusListener;
+    private final ViewTreeObserver.OnWindowFocusChangeListener focusListener = this::forwardWindowFocus;
     private UnityMvHost host;
     private UnityMvHost.Selection selection;
     private volatile UnityMvHost.SceneSignals signals;
@@ -58,9 +64,10 @@ final class OriginalMvEditorSession {
     private int lastStage;
     private int[] previous;
 
-    OriginalMvEditorSession(Activity activity, FrameLayout parent, Observer observer) {
+    OriginalMvEditorSession(Activity activity, FrameLayout parent, BooleanSupplier activeEditor, Observer observer) {
         this.activity = activity;
         this.parent = parent;
+        this.activeEditor = activeEditor;
         this.observer = observer;
         overlay = new FrameLayout(activity) {
             @Override public void setVisibility(int visibility) {
@@ -81,9 +88,6 @@ final class OriginalMvEditorSession {
             if (started && !previewVisible) parkOverlay();
             else scheduleMeasuredStartup();
         });
-        focusListener = focused -> {
-            if (host != null) host.onWindowFocusChanged(focused);
-        };
     }
 
     void prepare(int live, int difficulty, int stage, int asset, boolean resumed) {
@@ -117,6 +121,7 @@ final class OriginalMvEditorSession {
             NativeMvActivity.loadPrivateFixtureAccount(activity);
             NativeMvActivity.loadPrivateStockCache(activity);
             UnityMvHost.preserveEditorWindow(activity);
+            FovMod.setInlinePreview(activity, inlineVisible);
             host = new UnityMvHost(activity, mount, new UnityMvHost.SceneDriver() {
                 @Override public void prepare(UnityMvHost.Selection request, UnityMvHost.SceneSignals sink) {
                     signals = sink;
@@ -128,12 +133,29 @@ final class OriginalMvEditorSession {
                     NativeMvActivity.removeEditorTick(renderTick);
                 }
             }, this::onHostEvent, 600_000);
-            host.start(selection, true);
-            host.onWindowFocusChanged(activity.hasWindowFocus());
+            host.start(selection, false);
+            forwardWindowFocus(activity.hasWindowFocus());
+            host.onResume();
         } catch (IOException | RuntimeException | LinkageError failure) {
             Log.e(TAG, "MV_EDITOR FAILED original viewport startup: " + failure.getClass().getSimpleName());
             observer.stateChanged(false, true);
         }
+    }
+
+    private boolean canResumeWithVisiblePreview() {
+        return started && !closed && resumed && previewVisible && activeEditor.getAsBoolean() &&
+                overlay.getParent() == parent && overlay.isAttachedToWindow() && overlay.isShown() &&
+                overlay.getWindowVisibility() == View.VISIBLE && overlay.getTranslationX() == 0 &&
+                mount.getWidth() >= 2 && mount.getHeight() >= 2 && mount.getChildCount() == 1 &&
+                mount.getChildAt(0).isAttachedToWindow() &&
+                overlay.getGlobalVisibleRect(new Rect());
+    }
+
+    private void forwardWindowFocus(boolean focused) {
+        if (host == null) return;
+        Log.i(TAG, "MV_EDITOR WINDOW_FOCUS focused=" + focused + " resumed=" + resumed +
+                " previewVisible=" + previewVisible + " shown=" + overlay.isShown());
+        host.onWindowFocusChanged(focused);
     }
 
     private void onHostEvent(UnityMvHost.Event event, String detail) {
@@ -188,6 +210,7 @@ final class OriginalMvEditorSession {
 
     void place(int x, int y, int width, int height) {
         if (closed || width < 2 || height < 2) return;
+        final boolean wasVisible = previewVisible;
         if (overlay.getParent() == null) {
             final FrameLayout.LayoutParams shape = new FrameLayout.LayoutParams(width, height, Gravity.TOP | Gravity.LEFT);
             shape.leftMargin = x;
@@ -208,6 +231,7 @@ final class OriginalMvEditorSession {
         overlay.setTranslationX(0);
         overlay.setVisibility(View.VISIBLE);
         overlay.bringToFront();
+        if (!wasVisible && resumed) forwardWindowFocus(activity.hasWindowFocus());
         scheduleMeasuredStartup();
     }
 
@@ -232,8 +256,8 @@ final class OriginalMvEditorSession {
             scheduleMeasuredStartup();
             return;
         }
+        forwardWindowFocus(activity.hasWindowFocus());
         host.onResume();
-        host.onWindowFocusChanged(activity.hasWindowFocus());
     }
 
     void pause() {
@@ -255,6 +279,7 @@ final class OriginalMvEditorSession {
     void close() {
         if (closed) return;
         closed = true;
+        FovMod.setInlinePreview(activity, null);
         if (host != null) host.close();
         if (overlay.getParent() == parent) {
             parent.getViewTreeObserver().removeOnWindowFocusChangeListener(focusListener);

@@ -1,13 +1,33 @@
 package com.klab.lovelive.allstars.fovmod;
 
 import android.app.Activity;
+import android.os.Looper;
+import android.util.Log;
+
+import java.lang.ref.WeakReference;
+import java.util.function.BooleanSupplier;
 
 /** Focus compatibility for the pinned Unity runtime hosted by Elichika. */
 public final class FovMod {
+    private static WeakReference<Activity> inlineOwner = new WeakReference<>(null);
+    private static WeakReference<BooleanSupplier> inlineVisible = new WeakReference<>(null);
+
     private FovMod() {}
 
+    public static void setInlinePreview(Activity owner, BooleanSupplier visible) {
+        if (Looper.myLooper() != Looper.getMainLooper() || owner == null ||
+                !"com.tagundo.elichika.MainActivity".equals(owner.getClass().getName())) return;
+        if (visible == null && owner != inlineOwner.get()) return;
+        inlineOwner = new WeakReference<>(visible == null ? null : owner);
+        inlineVisible = new WeakReference<>(visible);
+    }
+
     public static boolean canResumeVisibleUnityWithoutFocus(Activity owner) {
-        // The published implementation only opts its own game activities into this path.
-        return false;
+        if (Looper.myLooper() != Looper.getMainLooper() || owner == null || owner != inlineOwner.get()) return false;
+        final BooleanSupplier visible = inlineVisible.get();
+        final boolean allowed = visible != null && !owner.isFinishing() && !owner.isDestroyed() &&
+                visible.getAsBoolean();
+        Log.i("ElichikaNativeMV", "MV_EDITOR FOCUSLESS_RESUME allowed=" + allowed);
+        return allowed;
     }
 }

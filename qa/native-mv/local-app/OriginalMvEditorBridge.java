@@ -231,7 +231,10 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
             return;
         }
         if (!(web.getParent() instanceof FrameLayout parent)) throw new IOException("Original MV preview is unavailable");
-        final OriginalMvEditorSession opened = new OriginalMvEditorSession(activity, parent, (ready, failed) -> {
+        // The WebView can be attached after the Activity's initial onResume.
+        final boolean focusedAtOpen = activity.hasWindowFocus();
+        final OriginalMvEditorSession opened = new OriginalMvEditorSession(activity, parent, () ->
+                closing == null && ownsDocument() && (resumeKnown ? resumed : focusedAtOpen), (ready, failed) -> {
             if ("closed".equals(phase)) return;
             if (failed) phase = "error";
             else if (ready) phase = "ready";
