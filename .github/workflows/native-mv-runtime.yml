@@ -55,15 +55,15 @@ jobs:
           export MV_NDK_SYSROOT=$ndk/sysroot MV_CLANG=$ndk/bin/clang++
           if [[ "$VERIFY_EDITOR" == true ]]; then
             aar="$RUNNER_TEMP/webkit-1.11.0.aar"
-            curl -fsSLo "$aar" https://dl.google.com/dl/android/maven2/androidx/webkit/webkit/1.11.0/webkit-1.11.0.aar
+            curl -fsSLo "$aar" --retry 3 https://dl.google.com/dl/android/maven2/androidx/webkit/webkit/1.11.0/webkit-1.11.0.aar
             echo "4801af58afed7f7f88f5a0216d3f8cafb00473475eba44974e48f957179dd110  $aar" | sha256sum -c
             export MV_WEBKIT_JAR="$RUNNER_TEMP/androidx-webkit.jar"
             unzip -p "$aar" classes.jar > "$MV_WEBKIT_JAR"
             export MV_ANDROIDX_ANNOTATION_JAR="$RUNNER_TEMP/androidx-annotation.jar"
-            curl -fsSLo "$MV_ANDROIDX_ANNOTATION_JAR" https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-jvm/1.6.0/annotation-jvm-1.6.0.jar
+            curl -fsSLo "$MV_ANDROIDX_ANNOTATION_JAR" --retry 3 https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-jvm/1.6.0/annotation-jvm-1.6.0.jar
             echo "60b10b5ef5769b79570172e015b8159405c92f034ba88b9391a977589c9deb4e  $MV_ANDROIDX_ANNOTATION_JAR" | sha256sum -c
             export MV_KOTLIN_STDLIB_JAR="$RUNNER_TEMP/kotlin-stdlib.jar"
-            curl -fsSLo "$MV_KOTLIN_STDLIB_JAR" https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.24/kotlin-stdlib-1.9.24.jar
+            curl -fsSLo "$MV_KOTLIN_STDLIB_JAR" --retry 3 https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.24/kotlin-stdlib-1.9.24.jar
             echo "858b902696da9cf585ab9d98ffc1c2712269828354dfe9107e3711b084a36468  $MV_KOTLIN_STDLIB_JAR" | sha256sum -c
           fi
           bash local-app/build_host.sh "$RUNNER_TEMP/mv-host" runtime-module/FovMod.java managed/runtime-adapter/mv_bootstrap.cpp
@@ -174,9 +174,9 @@ jobs:
           gh release download sifas-client-v2026.12.03.2 --repo tagundo/elichika \
             --pattern LLAS_GL_FOVMOD_2026.11.27.1.apk --dir "$work"
           mkdir -p "$work/deps"
-          curl -fsSLo "$work/deps/smali.jar" https://dl.google.com/dl/android/maven2/com/android/tools/smali/smali-dexlib2/3.0.3/smali-dexlib2-3.0.3.jar
-          curl -fsSLo "$work/deps/guava.jar" https://repo.maven.apache.org/maven2/com/google/guava/guava/31.1-jre/guava-31.1-jre.jar
-          curl -fsSLo "$work/deps/failureaccess.jar" https://repo.maven.apache.org/maven2/com/google/guava/failureaccess/1.0.1/failureaccess-1.0.1.jar
+          curl -fsSLo "$work/deps/smali.jar" --retry 3 https://dl.google.com/dl/android/maven2/com/android/tools/smali/smali-dexlib2/3.0.3/smali-dexlib2-3.0.3.jar
+          curl -fsSLo "$work/deps/guava.jar" --retry 3 https://maven-central.storage-download.googleapis.com/maven2/com/google/guava/guava/31.1-jre/guava-31.1-jre.jar
+          curl -fsSLo "$work/deps/failureaccess.jar" --retry 3 https://maven-central.storage-download.googleapis.com/maven2/com/google/guava/failureaccess/1.0.1/failureaccess-1.0.1.jar
           (
             cd "$work/deps"
             sha256sum -c <<'SHA256'
