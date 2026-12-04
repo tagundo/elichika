@@ -159,7 +159,8 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
 
     @SuppressWarnings("deprecation")
     private void outputAttached(int generation) {
-        if (generation != outputGeneration || generation != sentOutputGeneration) return;
+        if (closed || failed || closeCompletion != null || viewport.isEmpty() ||
+                generation != outputGeneration || generation != sentOutputGeneration) return;
         attachedOutputGeneration = generation;
         previousOutput = null;
         if (!editorRaised) {
