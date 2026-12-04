@@ -105,7 +105,7 @@ def build_host(repo, sdk, python_framework, go_archive, output, report, *, simul
                    '-Wall', '-Wextra', '-Wno-deprecated-declarations', '-Wno-nullability-completeness',
                    '-I', native, '-I', audio, '-I', python_framework / 'Headers', '-F', python_framework.parent,
                    '-framework', 'Python', '-framework', 'Foundation', '-framework', 'CoreFoundation', '-framework', 'UIKit',
-                   '-framework', 'WebKit', '-framework', 'Security', '-framework', 'CoreGraphics',
+                   '-framework', 'WebKit', '-framework', 'Security', '-framework', 'CoreGraphics', '-framework', 'QuartzCore',
                    '-framework', 'AVFoundation', '-framework', 'CoreMedia', '-framework', 'CoreVideo',
                    '-framework', 'AudioToolbox', '-framework', 'VideoToolbox',
                    '-lresolv', '-lc++', '-Wl,-headerpad_max_install_names',
