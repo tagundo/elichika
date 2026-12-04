@@ -13,12 +13,15 @@ final class OriginalMvWorkerMessages {
     static final String DISPLAY = "display";
     static final String TASK = "task";
     static final String TARGET = "target";
+    static final String QUALITY_MODE = "qualityMode";
 
     static final int CONNECTED = 1, SNAPSHOT = 2, FRAME = 3, FAILED = 4, SUSPENDED = 5;
     static final int RESUME = 11, PAUSE = 12, COMMAND = 13, EDITS = 14, SUSPEND = 15, FINISH = 16, VIEWPORT = 17;
     static final int EDIT_LIMIT = 8;
 
     private OriginalMvWorkerMessages() {}
+
+    static boolean validQualityMode(int mode) { return mode == 10 || mode == 20 || mode == 30 || mode == 40; }
 
     static boolean isOwner(Message message, String token) {
         return token != null && message.sendingUid == Process.myUid() &&
@@ -51,6 +54,8 @@ final class OriginalMvWorkerMessages {
         data.putLong("request", rejectionIsNewer ? rejected : snapshot.completed());
         data.putInt("result", rejectionIsNewer ? -1 : snapshot.result());
         data.putInt("capabilities", snapshot.editCapabilities());
+        data.putInt(QUALITY_MODE, snapshot.qualityMode());
+        data.putInt("stageControl", snapshot.stageControl());
         return data;
     }
 
@@ -60,7 +65,7 @@ final class OriginalMvWorkerMessages {
         if (!Double.isFinite(time) || !Double.isFinite(duration) || time < 0 || duration < 0) return null;
         return new OriginalMvEditorSession.Snapshot(time, duration, data.getLong("request"),
                 data.getBoolean("ready"), data.getBoolean("playing"), data.getInt("result"),
-                data.getInt("capabilities"));
+                data.getInt("capabilities"), data.getInt(QUALITY_MODE), data.getInt("stageControl", -1));
     }
 
     static Bundle edits(long request, OriginalMvEditorSession.TimelineEdit[] edits) {
