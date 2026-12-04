@@ -2,7 +2,9 @@
 
 import json
 import math
+import os
 import re
+import time
 from collections.abc import Callable
 
 from editor_transport_qa import ensure, wait_for
@@ -150,6 +152,62 @@ def capture_floor_frame(editor, device, pid, session, evidence_path, phase):
     return frame["time"]
 
 
+def wait_for_web_preview(editor, device, pid):
+    def preview_visible():
+        device.require_pid(pid)
+        return editor.evaluate("""(() => {
+            const toggle = document.querySelector('#mv-native-toggle');
+            const canvas = document.querySelector('#mv-scene canvas');
+            return toggle?.getAttribute('aria-pressed') === 'false' &&
+                !!canvas?.getClientRects().length && canvas.width > 0 && canvas.height > 0;
+        })()""", read_only=True)
+
+    wait_for("the same editor to display its Web preview after closing Unity", preview_visible, 25)
+    # The compositor and WebGL mount asynchronously after the close reply.
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        ensure(preview_visible(), "The restored Web preview became unavailable after closing Unity")
+        time.sleep(0.5)
+
+
+def exercise_reopen(editor, device, pid, previous_session, source_id):
+    wait_for_web_preview(editor, device, pid)
+    editor.click("#mv-native-toggle")
+    wait_for("the retained project to offer the original renderer again", lambda: editor.visible("#mv-native-open"), 15)
+    previous_observations = len(observations(device, pid))
+    editor.click("#mv-native-open")
+
+    def ready():
+        device.require_pid(pid)
+        status = editor.original_status()
+        if status["phase"] == "ready" and status["session"] and status["session"] != previous_session:
+            return status
+        return None
+
+    reopened = wait_for("the original Unity preview to reopen in the same app", ready, 35)
+    wait_for("the retained Floor deletion to reapply on reopen",
+             lambda: any(row["kind"] == "4" and int(row["count"]) == ORIGINAL_COUNT - 1
+                         for row in observations(device, pid)[previous_observations:]), EDIT_TIMEOUT)
+    if not reopened["playing"]:
+        editor.play_control(False)
+
+    def advancing():
+        status = ready()
+        return (status and status["session"] == reopened["session"] and status["playing"]
+                and status["time"] > reopened["time"] + 0.25)
+
+    wait_for("original Unity playback to advance after reopening", advancing, 15)
+    check_original(device, pid, "restore and close the reopened preview while playing",
+                   lambda: editor.click("#mv-native-toggle"), ORIGINAL_COUNT)
+    wait_for("the reopened original engine to close", editor.original_status, 15,
+             lambda status: status["phase"] == "closed")
+    wait_for_web_preview(editor, device, pid)
+    ensure(all(clip["id"] != source_id for clip in floor_state(editor)["events"]),
+           "Reopening and closing Unity erased the retained editor edit")
+    return {"closeCount": 2, "reopenedInSameProcess": True, "originalPlaybackResumed": True,
+            "webPreviewRetained": True}
+
+
 def exercise_live_floor(editor, device, pid, evidence_path):
     status = editor.original_status()
     ensure(status["phase"] == "ready" and status["session"], "Original MV is not ready for live edit QA")
@@ -162,17 +220,57 @@ def exercise_live_floor(editor, device, pid, evidence_path):
                  lambda result: result["phase"] == "ready" and not result["playing"])
 
     baseline, source, timing = select_stock_floor(editor)
-    stock_frame = capture_floor_frame(editor, device, pid, session, evidence_path, "stock")
+    visual_enabled = os.environ.get("ELICHIKA_QA_FLOOR_RENDER") == "1"
+    visual_captures = {}
+    visual_errors = []
+    visual_result = None
+    running_stock = None
+    if visual_enabled:
+        from editor_floor_render_qa import running_stock_witness
+        try:
+            running_stock = running_stock_witness(editor, device, pid, session)
+        except RuntimeError as failure:
+            running_stock = {"error": str(failure)}
+
+    def capture_phase(phase):
+        if not visual_enabled:
+            return capture_floor_frame(editor, device, pid, session, evidence_path, phase)
+        from editor_floor_render_qa import WINDOWS, capture_window
+        rows = visual_captures[phase] = {}
+        for window in WINDOWS:
+            device.require_pid(pid)
+            try:
+                rows[window] = capture_window(editor, device, pid, session, evidence_path, phase, window)
+            except RuntimeError as failure:
+                visual_errors.append(f"{phase}/{window} {failure}")
+        receipt = evidence_path.with_name(evidence_path.stem + "-floor-render-captures.json")
+        receipt.write_text(json.dumps({"runningStock": running_stock, "captures": visual_captures,
+                                       "errors": visual_errors}, indent=2) + "\n",
+                           encoding="utf-8")
+        return rows.get("old", {}).get("timeBefore")
+
+    stock_frame = capture_phase("stock")
     retimed = check_original(device, pid, "retime the original clip",
                              lambda: set_field(editor, timing, TARGET_START), ORIGINAL_COUNT,
                              kind=2, changed=(TARGET_START, SOURCE_LENGTH))
     original_retime = floor_state(editor)
     ensure(any(clip["id"] == source["id"] and close_enough(clip["start"], TARGET_START)
                for clip in original_retime["events"]), "The Floor timing field did not change the project")
-    retimed_frame = capture_floor_frame(editor, device, pid, session, evidence_path, "retimed")
+    retimed_frame = capture_phase("retimed")
     retime_undo = check_original(device, pid, "restore after Undo", lambda: editor.click("#mv-undo"),
                                  ORIGINAL_COUNT)
-    restored_frame = capture_floor_frame(editor, device, pid, session, evidence_path, "restored")
+    restored_frame = capture_phase("restored")
+    if visual_enabled and not visual_errors:
+        from editor_floor_render_qa import verify_render
+        try:
+            visual_result = verify_render(visual_captures, evidence_path.parent)
+        except RuntimeError as failure:
+            visual_errors.append(str(failure))
+    if visual_enabled:
+        verdict = evidence_path.with_name(evidence_path.stem + "-floor-render.json")
+        verdict.write_text(json.dumps({"verified": visual_result is not None, "runningStock": running_stock,
+                                       "errors": visual_errors,
+                                       "result": visual_result}, indent=2) + "\n", encoding="utf-8")
 
     editor.seek(TARGET_START)
     wait_for("the original playhead at the empty Floor interval", editor.original_status, 15,
@@ -203,6 +301,9 @@ def exercise_live_floor(editor, device, pid, evidence_path):
     ensure(device.pid() == pid and all(device.original_engine(pid).values()),
            "Live Floor editing did not retain the observed Elichika Unity session")
 
+    transition = exercise_reopen(editor, device, pid, session, source["id"])
+    ensure(not visual_errors, "The original Floor compositor check failed: " + ", ".join(visual_errors))
+
     return {"originalFloorClips": ORIGINAL_COUNT,
             "retimed": int(retimed["count"]),
             "retimeUndo": int(retime_undo["count"]),
@@ -212,5 +313,7 @@ def exercise_live_floor(editor, device, pid, evidence_path):
             "restored": int(restored["count"]),
             "newStartSeconds": TARGET_START,
             "frameTimes": {"stock": stock_frame, "retimed": retimed_frame, "restored": restored_frame},
+            "rendererTransitions": transition,
+            **({"visualRetime": visual_result} if visual_result else {}),
             "sameAppProcess": True,
             "projectEditRetained": True}
