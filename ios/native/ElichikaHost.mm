@@ -1524,7 +1524,7 @@ BOOL ElichikaHostShowGame(void) {
         BOOL editorVisible=ELCore().started() && !ELPanelWindow.hidden && _web==source &&
             _selectedDestination==(NSInteger)elichika::Destination::mv &&
             UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
-        BOOL mayCompose=editorVisible && _originalMVViewport.supported(ELCapturedController,game,ELPanelWindow) &&
+        BOOL mayCompose=editorVisible && _originalMVViewport.supported(ELCapturedController,game,ELPanelWindow,source) &&
             ![SIFASMVExportStatus()[@"busy"] boolValue];
         NSDictionary *server=[ELRuntimeStatus[@"server"] isKindOfClass:NSDictionary.class] ? ELRuntimeStatus[@"server"] : nil;
         BOOL canOpen=mayCompose && [server[@"ready"] boolValue];
@@ -1558,6 +1558,7 @@ BOOL ElichikaHostShowGame(void) {
         }
         if (result) {
             NSMutableDictionary *extended=[result mutableCopy];
+            extended[@"viewportComposited"]=@(mayCompose && [result[@"available"] boolValue]);
             extended[@"viewportAttached"]=@(_originalMVViewport.attached());
             if (ready) extended[@"actions"]=[result[@"actions"] arrayByAddingObject:@"viewport"];
             if (!mayCompose && !session) extended[@"available"]=@NO;
