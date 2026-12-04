@@ -1,6 +1,7 @@
 """Load the original Android MV project in WebGL without opening a Unity session."""
 
 import argparse
+from collections import deque
 from contextlib import nullcontext
 import json
 from pathlib import Path
@@ -13,6 +14,51 @@ from editor_floor_render_qa import changed_pixels, load_viewport, surface_bounds
 from editor_transport_qa import (
     APP, ASSET, EDITOR, LIVE, SEEK_TIME, Device, Editor, editor_socket, ensure, wait_for,
 )
+
+
+class WebGlTrace:
+    BINDING = "__elichikaWebOnlyQaRecord"
+    EVENT_TYPES = {"context", "compile", "link", "firstDraw"}
+
+    def __init__(self, path):
+        self.path = path
+        self.tail = deque(maxlen=256)
+        self.total = 0
+
+    def enable(self, editor):
+        editor.call("Runtime.addBinding", name=self.BINDING)
+        script = Path(__file__).with_name("editor_web_gl_trace.js").read_text(encoding="utf-8")
+        editor.evaluate(script)
+
+    def record_event(self, message):
+        if message["method"] != "Runtime.bindingCalled":
+            return
+        params = message["params"]
+        if params.get("name") != self.BINDING:
+            return
+        value = params.get("payload")
+        if not isinstance(value, str) or len(value) > 4096:
+            return
+        try:
+            event = json.loads(value)
+        except ValueError:
+            return
+        if isinstance(event, dict) and event.get("event") in self.EVENT_TYPES:
+            self.total += 1
+            self.tail.append(event)
+
+    def save(self, device):
+        provider = None
+        try:
+            rows = device.run("shell", "dumpsys", "webviewupdate", timeout=8, required=False)
+            current = re.search(r"Current WebView package \(name, version\):\s*"
+                                r"\(([A-Za-z0-9_.]+),\s*([A-Za-z0-9_.+-]+)\)", rows)
+            if current:
+                provider = {"package": current[1], "version": current[2]}
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        self.path.write_text(json.dumps({"provider": provider, "totalEvents": self.total,
+                                         "events": list(self.tail)}, indent=2) + "\n", encoding="utf-8")
 
 
 def assert_unity_unloaded(device, pid):
@@ -51,25 +97,6 @@ def project_identity(editor):
     })()""", read_only=True)
 
 
-def watch_scene_draws(editor):
-    editor.evaluate("""(() => {
-        const draws = window.__elichikaWebOnlyQaDraws = { webgl1: 0, webgl2: 0 };
-        for (const [type, key] of [[window.WebGLRenderingContext, "webgl1"],
-                                   [window.WebGL2RenderingContext, "webgl2"]]) {
-            if (!type) continue;
-            for (const name of ["drawElements", "drawArrays", "drawElementsInstanced", "drawArraysInstanced"]) {
-                const actual = type.prototype[name];
-                if (typeof actual !== "function") continue;
-                type.prototype[name] = function(...args) {
-                    const result = Reflect.apply(actual, this, args);
-                    if (this.canvas instanceof HTMLCanvasElement && this.canvas.closest("#mv-scene")) draws[key]++;
-                    return result;
-                };
-            }
-        }
-    })()""")
-
-
 def capture(editor, device, pid, report, seconds):
     editor.evaluate("document.querySelector('#mv-scene').scrollIntoView({block:'center',inline:'nearest'})")
     bounds = surface_bounds(editor, device)
@@ -79,7 +106,7 @@ def capture(editor, device, pid, report, seconds):
     return {"bounds": bounds, "image": image.name, "time": seconds}
 
 
-def exercise(editor, device, pid, report, trace, checks, startup):
+def exercise(editor, device, pid, report, trace, web_gl, checks, startup):
     open_stock_import(editor)
     wait_for("the stock project to load", lambda: editor.visible("#mv-native-open"), startup)
     project = project_identity(editor)
@@ -91,7 +118,7 @@ def exercise(editor, device, pid, report, trace, checks, startup):
     ensure(not editor.original_status().get("session"), "The original engine entered a session during import")
     assert_unity_unloaded(device, pid)
     checks["unityUnloadedBefore"] = True
-    watch_scene_draws(editor)
+    web_gl.enable(editor)
 
     def draw_count():
         device.require_pid(pid)
@@ -145,12 +172,13 @@ def main():
         trace = trace_close(args.trace_container, pid, args.report.with_name(args.report.stem + "-trace.json"))
 
     receipt = {"schema": "elichika.android-web-mv-only/1", "status": "failed", "checks": {}}
+    web_gl = WebGlTrace(args.report.with_name(args.report.stem + "-webgl.json"))
     try:
         with device.devtools(pid) as port:
             address = wait_for("trusted Android editor WebView", lambda: editor_socket(port), 180)
-            editor = Editor(device, pid, port, address)
+            editor = Editor(device, pid, port, address, on_event=web_gl.record_event)
             try:
-                exercise(editor, device, pid, args.report, trace, receipt["checks"], args.startup_seconds)
+                exercise(editor, device, pid, args.report, trace, web_gl, receipt["checks"], args.startup_seconds)
                 receipt["status"] = "passed"
             finally:
                 editor.close()
@@ -162,6 +190,7 @@ def main():
         payload = json.dumps(receipt, indent=2) + "\n"
         args.report.write_text(payload, encoding="utf-8")
         print(payload, end="")
+        web_gl.save(device)
 
 
 if __name__ == "__main__":
