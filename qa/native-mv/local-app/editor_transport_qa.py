@@ -842,6 +842,11 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
                                 "loadedCostumes": witness.removeprefix("Original MV costumes ")})
     if private_worker:
         private_worker.running("first-open", pid, device.renderer_pid(pid), require_stock_packs=not verify_managed_override)
+    if verify_managed_override:
+        # The standard device pass checks the transport controls. This second
+        # pass needs a live edited preview so the stock button can switch it.
+        return {"pid": pid, "activity": EDITOR, "originalImport": original_import,
+                "duration": ready["duration"], **device.original_engine(pid)}
     if opening_home is not None:
         opening_home["stage"] = "original-frame-presented"
         renderer = device.renderer_pid(pid)
