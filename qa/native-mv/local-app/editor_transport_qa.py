@@ -96,14 +96,25 @@ class Device:
         focused = read("shell", "dumpsys", "activity", "activities")
         app_log = read("logcat", "-d", "-b", "main", "--pid=" + str(expected), "-v", "brief", "-s",
                        "ElichikaNativeMV:I", "chromium:W", "cr_AwContents:W", "AndroidRuntime:E", "libc:F")
-        crash_log = read("logcat", "-d", "-b", "crash", "-v", "brief", "-t", "300")
-        crash = None
-        for record in re.split(r"(?=pid:\s*\d+,\s*tid:)", crash_log):
-            if not re.search(rf"pid:\s*{expected},\s*tid:", record) or f">>> {APP} <<<" not in record:
-                continue
-            signal = re.search(r"\bsignal\s+\d+\s+\((SIG[A-Z0-9]+)\)", record)
-            crash = {"signal": signal[1] if signal else None}
-            break
+        def crash_record(log):
+            for record in re.split(r"(?=pid:\s*\d+,\s*tid:)", log):
+                if not re.search(rf"pid:\s*{expected},\s*tid:", record) or f">>> {APP} <<<" not in record:
+                    continue
+                signal = re.search(r"\bsignal\s+\d+\s+\((SIG[A-Z0-9]+)\)", record)
+                frames = re.findall(
+                    r"#\d+\s+pc\s+([0-9a-f]{1,16})\s+\S*/([A-Za-z0-9_.+-]{1,100}\.so)(?:\s|$)", record)
+                return {"signal": signal[1] if signal else None,
+                        "frames": [{"library": library, "pc": pc} for pc, library in frames[:8]]}
+            return None
+
+        crash = crash_record(read("logcat", "-d", "-b", "crash", "-v", "brief", "-t", "300"))
+        if crash is None and online and current is None:
+            recent = read("shell", "ls", "-t", "/data/tombstones")
+            names = [name for name in recent.splitlines() if re.fullmatch(r"tombstone_\d{2}", name)]
+            for name in names[:4]:
+                crash = crash_record(read("shell", "cat", "/data/tombstones/" + name))
+                if crash:
+                    break
         if crash is None:
             signal = re.search(r"Fatal signal\s+\d+\s+\((SIG[A-Z0-9]+)\)", app_log)
             if signal:
@@ -116,7 +127,7 @@ class Device:
                     EDITOR in line and ("ResumedActivity" in line or "mResumed" in line)
                     for line in focused.splitlines()),
                 "exitReason": exit_reason, "nativeCrash": crash, "webViewRendererLoss": renderer_loss,
-                "surfaceBound": "MV_EDITOR SURFACE_BOUND" in app_log,
+                "surfaceBound": "MV_EDITOR SURFACE_BOUND" in app_log or "MV_EDITOR STOCK_SURFACE_READY" in app_log,
                 "originalDomain": "original IL2CPP domain and UnityMain thread observed" in app_log,
                 "originalFrame": "MV_EDITOR FIRST_FRAME" in app_log}
 
