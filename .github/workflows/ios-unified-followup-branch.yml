@@ -5,6 +5,7 @@ on:
     branches:
       - codex/ios-unified-followup-20261204.1
       - codex/original-mv-editor-unified-ios
+      - codex/original-mv-editor-ios-viewport-qa
 
 permissions:
   contents: read
@@ -12,7 +13,25 @@ permissions:
 
 jobs:
   candidate:
+    if: github.ref_name != 'codex/original-mv-editor-ios-viewport-qa'
     uses: ./.github/workflows/ios-unified.yml
     with:
       mode: full-candidate
       version: ${{ github.ref_name == 'codex/ios-unified-followup-20261204.1' && '2026.12.04.1' || '' }}
+  inline-viewport:
+    if: github.ref_name == 'codex/original-mv-editor-ios-viewport-qa'
+    runs-on: macos-26
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify placement, timeline interaction and restoration in Simulator
+        run: python3 -B ios/native/tests/run_inline_mv_viewport_probe.py --out "$RUNNER_TEMP/inline-mv-viewport"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-original-mv-inline-viewport-evidence
+          path: |
+            ${{ runner.temp }}/inline-mv-viewport/result.json
+            ${{ runner.temp }}/inline-mv-viewport/attached.png
+            ${{ runner.temp }}/inline-mv-viewport/released.png
+          if-no-files-found: warn
