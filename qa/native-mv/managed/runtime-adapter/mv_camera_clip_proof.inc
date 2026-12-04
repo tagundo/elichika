@@ -1,5 +1,6 @@
     struct CameraClipProof {
         struct Lens { int32_t frame; float clipFov, cameraFov, projectionY; };
+        struct CameraObjects { Ref work; Ref rendered; };
         struct GraphHandle {
             uintptr_t pointer;
             uint32_t version;
@@ -13,12 +14,17 @@
             std::string firstRejectedType;
             bool truncated = false;
         };
+        struct CameraBinding {
+            Ref animator;
+            int32_t outputCount, outputIndex, ancestorDepth;
+        };
         Game &game;
         const Class playable, animation, animationAsset, bundleClass, bundleRequest, assetRequest, asyncClass, single;
         const Method isDone, getBundle, loadAssets, getAssets, getClip, setClip, getName, getLength, getFps, isLegacy;
-        uint32_t inFlight = 0, bundle = 0, owner = 0, target = 0, original = 0, edited = 0;
+        uint32_t inFlight = 0, bundle = 0, owner = 0, track = 0, target = 0, original = 0, edited = 0;
+        uint32_t reboundAnimator = 0;
         bool replaced = false, done = false;
-        bool graphObserved = false;
+        bool graphObserved = false, rebound = false, reboundObserved = false;
         int phase = 0;
         int32_t changedAt = -1;
         Lens baseline{}, preview{};
@@ -50,9 +56,11 @@
             free(inFlight);
             free(bundle);
             free(owner);
+            free(track);
             free(target);
             free(edited);
             free(original);
+            free(reboundAnimator);
         }
 
         void free(uint32_t &handle) {
@@ -72,7 +80,7 @@
             return result;
         }
 
-        Lens readLens(Ref director) {
+        CameraObjects cameraObjects(Ref director) {
             const auto actor = game.klass("LLAS.Scene.Live","LiveDirectorBase");
             const auto cameraManager = game.klass("LLAS.Scene.Live.Components","LiveCoreCameraManager");
             const auto core = game.klass("LLAS.Scene.Live.Components","LiveCoreCamera");
@@ -83,6 +91,13 @@
             const Ref work = camera ? game.call(game.method(core,"get_CameraWork",false,cameraWork),camera) : nullptr;
             const Ref render = camera ? game.call(game.method(core,"get_Camera",false,cameraClass),camera) : nullptr;
             if (!work || !render) throw std::runtime_error("Camera proof could not find the active original camera");
+            return {work, render};
+        }
+
+        Lens readLens(Ref director) {
+            const auto [work, render] = cameraObjects(director);
+            const Class cameraWork = game.klass("LLAS.Scene.Live.Components","LiveCoreCameraWork");
+            const Class cameraClass = game.klass("UnityEngine","Camera");
             const Class matrix = game.klass("UnityEngine","Matrix4x4");
             const Ref projection = game.call(game.method(cameraClass,"get_projectionMatrix",false,matrix),render);
             if (!projection) throw std::runtime_error("Original camera did not publish a projection");
@@ -92,6 +107,126 @@
             result.cameraFov = game.value<float>(game.method(cameraClass,"get_fieldOfView",false,single),render);
             result.frame = game.value<int32_t>(game.method(game.klass("UnityEngine","Time"),"get_frameCount",true,game.klass("System","Int32")));
             return result;
+        }
+
+        template<typename Callable> Callable unityCall(const char *name) {
+            void *address = game.api.resolve_icall(name);
+            Dl_info location{};
+            const char *file = address && dladdr(address, &location) ? location.dli_fname : nullptr;
+            const char *lastSlash = file ? std::strrchr(file, '/') : nullptr;
+            if (!file || std::strcmp(lastSlash ? lastSlash + 1 : file, "libunity.so") != 0) {
+                throw std::runtime_error(std::string("Original Unity call omitted: ") + name);
+            }
+            return reinterpret_cast<Callable>(address);
+        }
+
+        CameraBinding readBinding(Ref actor) {
+            const Class unityObject = game.klass("UnityEngine", "Object");
+            const Class animatorClass = game.klass("UnityEngine", "Animator");
+            const Class gameObject = game.klass("UnityEngine", "GameObject");
+            const Class component = game.klass("UnityEngine", "Component");
+            const Class transform = game.klass("UnityEngine", "Transform");
+            const Ref ownerObject = object(owner), trackObject = object(track);
+            void *bindingArgs[] = {trackObject};
+            const Ref binding = game.call(game.method(playable, "GetGenericBinding", false, unityObject, {unityObject}),
+                                          ownerObject, bindingArgs);
+            if (!binding) throw std::runtime_error("Original Camera1 has no director binding");
+            Ref animator = binding;
+            if (game.api.object_get_class(binding) == gameObject) {
+                const Class type = game.klass("System", "Type");
+                void *typeArgs[] = {game.api.type_get_object(game.api.class_get_type(animatorClass))};
+                animator = game.call(game.method(gameObject, "GetComponent", false, component, {type}), binding, typeArgs);
+            }
+            if (!animator || game.api.object_get_class(animator) != animatorClass) {
+                throw std::runtime_error("Original Camera1 is not bound to an Animator");
+            }
+            int32_t depth = -1;
+            if (actor) {
+                const Method getTransform = game.method(component, "get_transform", false, transform);
+                const Method getParent = game.method(transform, "get_parent", false, transform);
+                const Ref animatorTransform = game.call(getTransform, animator);
+                Ref workTransform = game.call(getTransform, cameraObjects(actor).work);
+                for (depth = 0; workTransform && workTransform != animatorTransform && depth < 5; ++depth) {
+                    workTransform = game.call(getParent, workTransform);
+                }
+                if (!animatorTransform || workTransform != animatorTransform) {
+                    throw std::runtime_error("Original Camera1 Animator does not own active camera work");
+                }
+            } else if (animator != object(reboundAnimator)) {
+                throw std::runtime_error("Original Camera1 Animator changed before rollback");
+            }
+
+            // GL b25 has these original Unity internal calls but the managed
+            // output enumeration and RebindPlayableGraphOutputs wrappers were stripped.
+            const Class graph = game.klass("UnityEngine.Playables", "PlayableGraph");
+            const Class handle = game.klass("UnityEngine.Playables", "PlayableOutputHandle");
+            const Class animationOutput = game.klass("UnityEngine.Animations", "AnimationPlayableOutput");
+            const Class boolean = game.klass("System", "Boolean");
+            const Class type = game.klass("System", "Type");
+            uint32_t alignment = 0;
+            if (game.api.class_value_size(graph, &alignment) != sizeof(GraphHandle) || alignment != alignof(GraphHandle) ||
+                game.api.class_value_size(handle, &alignment) != sizeof(GraphHandle) || alignment != alignof(GraphHandle)) {
+                throw std::runtime_error("Original camera output handle ABI differs");
+            }
+            GraphHandle graphHandle = game.value<GraphHandle>(game.method(playable, "get_playableGraph", false, graph), ownerObject);
+            void *graphArgs[] = {&graphHandle};
+            if (!game.value<uint8_t>(game.method(graph, "IsValid_Injected", true, boolean, {graph}), nullptr, graphArgs)) {
+                throw std::runtime_error("Original Camera1 output graph is not valid");
+            }
+            const auto getCount = unityCall<int32_t (*)(GraphHandle *)>(
+                "UnityEngine.Playables.PlayableGraph::GetOutputCount_Injected");
+            const auto getAt = unityCall<bool (*)(GraphHandle *, int32_t, GraphHandle *)>(
+                "UnityEngine.Playables.PlayableGraph::GetOutputInternal_Injected");
+            const auto getReference = unityCall<Ref (*)(GraphHandle *)>(
+                "UnityEngine.Playables.PlayableOutputHandle::GetReferenceObject_Injected");
+            const Method getType = game.method(handle, "GetPlayableOutputType_Injected", true, type, {handle});
+            const Method getTarget = game.method(animationOutput, "InternalGetTarget", true, animatorClass, {handle});
+            const int32_t count = getCount(&graphHandle);
+            if (count <= 0 || count > 512) throw std::runtime_error("Original Camera1 output count is unsupported");
+            int32_t indexOfCamera = -1, animatorOutputs = 0;
+            for (int32_t index = 0; index < count; ++index) {
+                GraphHandle output{};
+                if (!getAt(&graphHandle, index, &output) || !output.pointer) continue;
+                void *outputArgs[] = {&output};
+                const Ref reflected = game.call(getType, nullptr, outputArgs);
+                if (!reflected || game.api.class_from_system_type(reflected) != animationOutput) continue;
+                if (game.call(getTarget, nullptr, outputArgs) != animator) continue;
+                ++animatorOutputs;
+                if (getReference(&output) == trackObject) indexOfCamera = index;
+            }
+            if (indexOfCamera < 0 || animatorOutputs != 1) {
+                throw std::runtime_error("Original Camera1 output does not uniquely target its bound Animator (" +
+                                         std::to_string(count) + " outputs, " + std::to_string(animatorOutputs) + " matching)");
+            }
+            return {animator, count, indexOfCamera, depth};
+        }
+
+        CameraBinding rebindOutput(Ref actor) {
+            const CameraBinding binding = readBinding(actor);
+            const Ref ownerObject = object(owner);
+            const auto rebindDirector = unityCall<void (*)(Ref)>("UnityEngine.Playables.PlayableDirector::RebindPlayableGraphOutputs");
+            const Class noResult = game.klass("System", "Void");
+            const Method rebindAnimator = game.method(game.klass("UnityEngine", "Animator"), "Rebind", false,
+                                                       noResult, {game.klass("System", "Boolean")});
+            const Method evaluate = game.method(playable, "Evaluate", false, noResult);
+            const int32_t playState = game.value<int32_t>(game.getPlayState, ownerObject);
+            const double time = game.value<double>(game.getTime, ownerObject);
+            // Preserve the existing Camera1 binding and skip Animator default
+            // values. Only the confirmed camera Animator is rebound.
+            if (!reboundAnimator) reboundAnimator = hold(binding.animator);
+            rebound = true;
+            rebindDirector(ownerObject);
+            uint8_t writeDefaults = 0;
+            void *args[] = {&writeDefaults};
+            game.call(rebindAnimator, binding.animator, args);
+            game.call(evaluate, ownerObject);
+            const CameraBinding found = readBinding(actor);
+            if (found.animator != binding.animator || found.outputIndex != binding.outputIndex ||
+                found.outputCount != binding.outputCount || game.value<int32_t>(game.getPlayState, ownerObject) != playState ||
+                std::abs(game.value<double>(game.getTime, ownerObject) - time) > 0.0001) {
+                throw std::runtime_error("Original Camera1 rebind changed the output, clock or play state");
+            }
+            return found;
         }
 
         GraphClipCounts inspectGraph(Ref timeline) {
@@ -231,15 +366,15 @@
         }
 
         void begin(Ref director, Ref rootTimeline, const std::vector<uint8_t> &data) {
-            const auto track = game.findEditableOutputs(director,rootTimeline).first;
-            if (!track.track) throw std::runtime_error("Original Camera1 not found");
+            const auto output = game.findEditableOutputs(director,rootTimeline).first;
+            if (!output.track) throw std::runtime_error("Original Camera1 not found");
             const Class clip = game.klass("UnityEngine.Timeline","TimelineClip");
             const Class unityObj = game.klass("UnityEngine","Object");
             const Class real = game.klass("System","Double");
             const Method start = game.method(clip,"get_start",false,real);
             const Method duration = game.method(clip,"get_duration",false,real);
             const Method asset = game.method(clip,"get_asset",false,unityObj);
-            const Ref clips = game.call(game.method(game.klass("UnityEngine.Timeline","TrackAsset"),"get_clips",false,clip,{},true),track.track);
+            const Ref clips = game.call(game.method(game.klass("UnityEngine.Timeline","TrackAsset"),"get_clips",false,clip,{},true),output.track);
             if (!clips || game.api.array_length(clips) != 36) throw std::runtime_error("Original Camera1 proof clip count differs");
             Ref selected = nullptr, source = nullptr;
             for (int32_t i=0; i<36; ++i) {
@@ -258,7 +393,8 @@
             if (!selected) throw std::runtime_error("Original Camera1 proof source clip not found");
             target=hold(selected);
             original=hold(source);
-            owner=hold(track.director);
+            owner=hold(output.director);
+            track=hold(output.track);
             const Ref bytes = game.api.array_new(game.byte, data.size());
             if (!bytes) throw std::runtime_error("Original camera bundle allocation failed");
             const Class byteArray = game.api.object_get_class(bytes);
@@ -275,17 +411,17 @@
             inFlight=hold(game.call(game.method(bundleClass,"LoadFromMemoryAsync",true,bundleRequest,{byteArray}),nullptr,loadArgs));
         }
 
-        void rebuild(Ref replacement, const PlaybackReading &reading) {
+        void rebuild(Ref replacement) {
             const Ref timeline = object(owner);
             const Ref asset = object(target);
             const Class noResult=game.klass("System","Void");
             const bool wasPlaying=game.value<int32_t>(game.getPlayState,timeline)==playing;
+            double seconds=game.value<double>(game.getTime,timeline);
             void *replaceArgs[]={replacement};
             game.call(setClip,asset,replaceArgs);
             if (game.call(getClip,asset)!=replacement) throw std::runtime_error("Original AnimationPlayableAsset rejected the clip");
             game.call(game.method(playable,"Stop",false,noResult),timeline);
             game.call(game.method(playable,"Play",false,noResult),timeline);
-            double seconds=reading.position;
             void *positionArgs[]={&seconds};
             game.call(game.method(playable,"set_time",false,noResult,{game.klass("System","Double")}),timeline,positionArgs);
             game.call(game.method(playable,"Evaluate",false,noResult),timeline);
@@ -299,6 +435,12 @@
             void *args[]={&owned};
             game.call(method,object(bundle),args);
             free(bundle);
+        }
+
+        void restoreSource() {
+            rebuild(object(original));
+            replaced = false;
+            if (rebound) rebindOutput(nullptr);
         }
 
         static bool near(float a,float b,float tolerance) { return std::abs(a-b)<tolerance; }
@@ -343,7 +485,7 @@
                     const auto beforeGraph = graphDetail(object(owner));
                     edited=hold(replacement);
                     replaced=true;
-                    rebuild(replacement,reading);
+                    rebuild(replacement);
                     free(inFlight);
                     phase=3;
                     return "Original temporary camera graph rebuilt frame="+std::to_string(changedAt)+beforeGraph;
@@ -356,11 +498,26 @@
                                " authored=" + std::to_string(sample.clipFov) + " rendered=" + std::to_string(sample.cameraFov) +
                                " projectionY=" + std::to_string(sample.projectionY) + graphDetail(object(owner));
                     }
-                    if (sample.frame <= changedAt || !near(sample.clipFov,30.0724869F,0.02F) ||
-                        sample.cameraFov <= baseline.cameraFov + 1.0F || sample.projectionY >= baseline.projectionY - 0.05F) return {};
+                    if (sample.frame <= changedAt) return {};
+                    if (!near(sample.clipFov,30.0724869F,0.02F) || sample.cameraFov <= baseline.cameraFov + 1.0F ||
+                        sample.projectionY >= baseline.projectionY - 0.05F) {
+                        if (!rebound && near(sample.clipFov, baseline.clipFov, 0.02F)) {
+                            const auto binding = rebindOutput(director);
+                            changedAt = sample.frame;
+                            return "Original temporary camera rebound output frame=" + std::to_string(changedAt) +
+                                   " slot=" + std::to_string(binding.outputIndex) + "/" + std::to_string(binding.outputCount) +
+                                   " cameraDepth=" + std::to_string(binding.ancestorDepth);
+                        }
+                        if (rebound && !reboundObserved) {
+                            reboundObserved = true;
+                            return "Original temporary camera after rebind frame=" + std::to_string(sample.frame) +
+                                   " authored=" + std::to_string(sample.clipFov) + " rendered=" + std::to_string(sample.cameraFov) +
+                                   " projectionY=" + std::to_string(sample.projectionY) + graphDetail(object(owner));
+                        }
+                        return {};
+                    }
                     preview=sample;
-                    rebuild(object(original),reading);
-                    replaced=false;
+                    restoreSource();
                     phase=4;
                     return "Original temporary camera preview frame="+std::to_string(sample.frame)+" authored="+std::to_string(sample.clipFov)+
                            " rendered="+std::to_string(sample.cameraFov)+" projectionY="+std::to_string(sample.projectionY);
@@ -377,9 +534,17 @@
                 return {};
             } catch (...) {
                 done=true;
-                if (replaced) rebuild(object(original),reading);
+                const auto initial = std::current_exception();
+                if (replaced) {
+                    try {
+                        restoreSource();
+                    } catch (const std::exception &error) {
+                        if (!replaced) unload();
+                        throw std::runtime_error(std::string("Original camera rollback failed: ") + error.what());
+                    }
+                }
                 unload();
-                throw;
+                std::rethrow_exception(initial);
             }
         }
     };

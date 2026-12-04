@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
+#include <exception>
 #include <queue>
 #include <unordered_set>
 #endif
@@ -62,6 +63,7 @@ struct Api {
     Class (*class_from_type)(Meta);
 #ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
     Class (*class_from_system_type)(Ref);
+    void *(*resolve_icall)(const char *);
 #endif
     Class (*class_get_parent)(Class);
     Class (*class_get_nested_types)(Class, void **);
@@ -106,6 +108,7 @@ struct Api {
         EXPORT(class_from_type);
 #ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
         EXPORT(class_from_system_type);
+        EXPORT(resolve_icall);
 #endif
         EXPORT(class_get_parent);
         EXPORT(class_get_nested_types);
