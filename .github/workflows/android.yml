@@ -21,7 +21,7 @@ on:
       original_mv_editor_diagnostics:
         description: "Additional ARM64 evidence for the original editor renderer"
         type: choice
-        options: ['off', 'floor-render', 'floor-replay', 'close-stock', 'close-edited', 'page-mv', 'page-loader']
+        options: ['off', 'floor-render', 'floor-replay', 'floor-high', 'floor-high-replay', 'close-stock', 'close-edited', 'page-mv', 'page-loader']
         default: 'off'
       original_mv_edited_timeline_qa:
         description: "Verify camera and effect edits in the original Unity engine with a private fixture"
