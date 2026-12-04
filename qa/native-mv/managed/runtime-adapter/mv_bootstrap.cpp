@@ -683,6 +683,31 @@ struct Game {
         void *args[] = {data, &back};
         call(transition, manager, args);
     }
+
+    void openMvFromFixtureTitle(Ref manager) {
+        const Ref title = uniqueObject(klass("LLAS.Scene.EntryPoint", "TitleScene"));
+        if (!title) {
+            throw std::runtime_error("The original Title scene is unavailable for the isolated MV transition");
+        }
+        const Class root = klass("LLAS", "SceneRootBase");
+        const Class boolean = klass("System", "Boolean");
+        const Method enabled = method(root, "get_EnableExecuterAnimation", false, boolean);
+        const Method setAnimation = method(root, "set_EnableExecuterAnimation", false,
+                                           klass("System", "Void"), {boolean});
+        uint8_t wasEnabled = value<uint8_t>(enabled, title);
+        uint8_t disabled = 0;
+        void *disableArgs[] = {&disabled};
+        // The Elichika Activity owns the outgoing presentation for the private fixture.
+        // Only the original Title animation is disabled. The engine still enters the MV normally.
+        if (wasEnabled) call(setAnimation, title, disableArgs);
+        try {
+            openScene(manager, transitionData, transitionCtor, transitionId, mvScene);
+        } catch (...) {
+            void *restoreArgs[] = {&wasEnabled};
+            if (wasEnabled) call(setAnimation, title, restoreArgs);
+            throw;
+        }
+    }
 };
 }  // namespace
 
@@ -827,7 +852,8 @@ struct MvBootstrap {
                 throw std::runtime_error("Original state resolved to a different MV asset");
             }
             activeNonce = identity.nonce;
-            game->openScene(manager, game->transitionData, game->transitionCtor, game->transitionId, mvScene);
+            if (userId && scene == titleScene) game->openMvFromFixtureTitle(manager);
+            else game->openScene(manager, game->transitionData, game->transitionCtor, game->transitionId, mvScene);
             advance(MV_BOOTSTRAP_TRANSITION_REQUESTED, "Waiting for advancing original Unity MV timeline and audio clocks");
             return;
         }
