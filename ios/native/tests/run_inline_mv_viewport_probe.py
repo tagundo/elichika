@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import platform
 import plistlib
+import re
 import struct
 import subprocess
 import time
@@ -19,6 +20,15 @@ def run(*command, timeout=45, check=True):
     return subprocess.run(
         tuple(map(str, command)), check=check, capture_output=True, text=True, timeout=timeout,
     ).stdout.strip()
+
+
+def safe_diagnostic(value):
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", errors="replace")
+    value = re.sub(r"https?://[^\s<>\"']+", "<URL omitted>", value or "", flags=re.I)
+    value = re.sub(r"(?im)^(\s*(?:proxy-)?authorization\s*:).+$", r"\1 <redacted>", value)
+    value = re.sub(r"(?i)\b((?:[a-z_]*?(?:token|password|secret|api_key))\s*=)\S+", r"\1<redacted>", value)
+    return re.sub(r"(?i)\b(?:gh[pousr]_|github_pat_)[a-z0-9_]+", "<redacted>", value)
 
 
 def wait_json(path, timeout=35):
@@ -74,7 +84,7 @@ def build_app(out, bundle):
         "-fobjc-arc", "-fblocks", "-Wall", "-Wextra", "-Werror",
         "-Wno-nullability-completeness", "-Wno-deprecated-declarations", source,
         "-framework", "Foundation", "-framework", "UIKit", "-framework", "WebKit",
-        "-framework", "QuartzCore", "-o", app / "ELInlineMVProbe", timeout=55)
+        "-framework", "QuartzCore", "-framework", "CoreGraphics", "-o", app / "ELInlineMVProbe", timeout=55)
     run("codesign", "--force", "--sign", "-", "--timestamp=none", app)
     return app
 
@@ -238,9 +248,9 @@ def main():
             raise RuntimeError("The real Simulator screenshots did not show the expected inline and restored frames")
         report["ok"] = True
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-        report["error"] = str(error)
-        if isinstance(error, subprocess.CalledProcessError):
-            report["process_stderr"] = (error.stderr or "")[-8000:]
+        report["error"] = safe_diagnostic(str(error))
+        if isinstance(error, (subprocess.CalledProcessError, subprocess.TimeoutExpired)):
+            report["process_stderr"] = safe_diagnostic(error.stderr)[-8000:]
     finally:
         if device and installed:
             for command in ("terminate", "uninstall"):
@@ -257,7 +267,9 @@ def main():
         (out / "result.json").write_text(json.dumps(report, indent=2) + "\n")
         print(f"{'PASS' if report['ok'] else 'FAIL'} inline MV Simulator fixture: {out / 'result.json'}")
         if not report["ok"]:
-            print(report["error"])
+            print(report.get("error", "Simulator viewport probe was interrupted"))
+            if report.get("process_stderr"):
+                print(report["process_stderr"])
     return 0 if report["ok"] else 1
 
 
