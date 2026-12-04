@@ -5,7 +5,7 @@ import math
 import re
 import time
 
-from editor_floor_render_qa import center_preview, changed_pixels, load_viewport
+from editor_floor_render_qa import center_preview, load_viewport
 from editor_live_camera_qa import IN_SHOT, NUMBER, close
 from editor_transport_qa import ensure, wait_for
 
@@ -61,6 +61,32 @@ def camera_clock_reports(device, worker):
                          "musicPaused": paused == "1", "time": float(position), "audioMS": int(audio)}
             for token, result, active, playing, paused, position, audio in
             CAMERA_REPORT.findall(device.native_mv_log(worker))}
+
+
+def stage_edge_profile(view):
+    # Pausing the director does not stop every light or exposure effect. Track
+    # the vertical stage structure above the audience using horizontal edges.
+    grayscale = view.convert("L")
+    pixels = grayscale.load()
+    return [sum(min(100, abs(pixels[x + 1, y] - pixels[x - 1, y])) for y in range(view.height * 3 // 4))
+            for x in range(1, view.width - 1)]
+
+
+def stage_horizontal_shift(first, second):
+    margin = len(first) // 7
+
+    def normalized(values):
+        average = sum(values) / len(values)
+        centered = [value - average for value in values]
+        norm = math.sqrt(sum(value * value for value in centered))
+        return [value / norm for value in centered] if norm else centered
+
+    left, right = margin, len(first) - margin
+    reference = normalized(first[left:right])
+    shifts = range(-margin, margin + 1)
+    score, shift = max((sum(a * b for a, b in zip(reference, normalized(second[left + delta:right + delta]))), delta)
+                       for delta in shifts)
+    return {"shift": shift, "correlation": round(score, 4)}
 
 
 def exercise_free_camera(editor, device, pid, report):
@@ -176,6 +202,8 @@ def exercise_free_camera(editor, device, pid, report):
         editor.click(GAME_MODE, touch=True)
         restored = camera_after(reset, False)
         proof["restored"] = restored
+        ensure(all(close(value, initial) for value, initial in zip(restored["pose"], entered["pose"])),
+               "Game camera did not resume the original Unity pose")
         capture("restored")
         ensure(editor.visible(f'{GAME_MODE}[aria-pressed="true"]'), "The camera controls did not return to Game camera")
         proof["projectUnchanged"] = project_signature(editor) == project
@@ -203,15 +231,15 @@ def exercise_free_camera(editor, device, pid, report):
                "The same Unity viewport could not be compared across the free camera views")
         times = [row[key] for row in captures.values() for key in ("timeBefore", "timeAfter")]
         ensure(max(times) - min(times) <= 0.02, "The original scene time changed between camera captures")
-        game, free, reset = [load_viewport(report.parent, row) for row in captures.values()]
-        game_to_free = changed_pixels(game, free)
-        free_to_reset = changed_pixels(free, reset)
-        game_to_reset = changed_pixels(game, reset)
-        threshold = max(128, math.ceil(game.width * game.height * 0.005), 4 * game_to_reset + 1)
-        proof["pixels"] = {"gameToFree": game_to_free, "freeToRestored": free_to_reset,
-                           "gameToRestored": game_to_reset, "required": threshold}
-        ensure(min(game_to_free, free_to_reset) >= threshold,
-               "The original view did not change on orbit and return to the Game camera frame")
+        views = [load_viewport(report.parent, row) for row in captures.values()]
+        game, free, returned = map(stage_edge_profile, views)
+        orbit_shift = stage_horizontal_shift(game, free)
+        restored_shift = stage_horizontal_shift(game, returned)
+        width = views[0].width
+        proof["stageEdges"] = {"gameToFree": orbit_shift, "gameToRestored": restored_shift}
+        ensure(orbit_shift["correlation"] > 0.25 and restored_shift["correlation"] > 0.25 and
+               abs(orbit_shift["shift"]) >= width * 0.025 and abs(restored_shift["shift"]) <= width * 0.02,
+               "The Unity stage geometry did not move with the orbit and return to the Game camera view")
 
         proof["stage"] = "resuming-playback"
         editor.play_control(False)
