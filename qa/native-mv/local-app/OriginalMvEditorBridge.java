@@ -455,8 +455,14 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         Log.i(TAG, "MV_EDITOR PLAYER_PAUSE_BEGIN");
         engine.pause();
         Log.i(TAG, "MV_EDITOR PLAYER_PAUSE_RETURNED");
+        Log.i(TAG, "MV_EDITOR CLOSE_HIDE_BEGIN");
         engine.hide();
-        if (finished.reply() != null && ownsDocument()) finishReply(finished.reply(), finished.id(), result);
+        Log.i(TAG, "MV_EDITOR CLOSE_HIDE_RETURNED");
+        if (finished.reply() != null && ownsDocument()) {
+            Log.i(TAG, "MV_EDITOR CLOSE_REPLY_BEGIN");
+            finishReply(finished.reply(), finished.id(), result);
+            Log.i(TAG, "MV_EDITOR CLOSE_REPLY_SENT");
+        }
     }
 
     private void suspend() {

@@ -26,6 +26,12 @@ floor_proof=()
 if [[ ${MV_FLOOR_RENDER_PROOF:-false} == true ]]; then
     floor_proof=(-DELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF)
 fi
+if [[ ${MV_FLOOR_PARTICLE_REPLAY:-false} == true ]]; then
+    floor_proof+=(-DELICHIKA_NATIVE_MV_FLOOR_PARTICLE_REPLAY)
+fi
+if [[ ${MV_FLOOR_HIGH_QUALITY:-false} == true ]]; then
+    floor_proof+=(-DELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY)
+fi
 cd "$(dirname "$0")"
 mkdir -p "$dest"
 work=$(mktemp -d)

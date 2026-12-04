@@ -111,10 +111,28 @@
             if (instance && text(call(name, instance)) == u"fx_flo_so2035_01") ++expected;
         }
         const auto result = observeOriginalFloorParticles(camera, api.string_new("/fx_flo_so2035_01 [Timeline]"));
+        const Class boolean = klass("System", "Boolean");
+        const Class qualityClass = klass("LLAS.DM.ValueObject", "LiveQualitySettingVO");
+        const Class qualityMode = klass("LLAS.DM.Dbapi", "LiveQualityMode");
+        const Ref quality = loadedMvQuality(actor, qualityClass);
+        const int selectedQuality = quality ? value<int32_t>(method(qualityClass, "get_Quality", false, qualityMode), quality) : -1;
+        const int stageControl = quality ? value<uint8_t>(method(qualityClass, "get_StageControl", false, boolean), quality) : -1;
+        const int stageOverlay = quality ? value<uint8_t>(method(qualityClass, "get_StageOverlayEffect", false, boolean), quality) : -1;
+        const Class asset = klass("UnityEngine.Playables", "PlayableAsset");
+        const Method getParent = method(floor.trackClass, "get_parent", false, asset);
+        const Method isMuted = method(floor.trackClass, "get_muted", false, boolean);
+        int muted = 0;
+        Ref node = floor.object(floor.track);
+        for (unsigned depth = 0; depth < 5 && node && api.class_is_assignable_from(floor.trackClass, api.object_get_class(node)); ++depth) {
+            if (value<uint8_t>(isMuted, node)) muted |= 1U << depth;
+            node = call(getParent, node);
+        }
         return "Original Floor render frame=" + std::to_string(frame) + " revision=" + std::to_string(revision) +
                " root=" + std::to_string(reading.position) + " owner=" + std::to_string(time) +
                " expected=" + std::to_string(expected) + " active=" + std::to_string(result.active) +
                " systems=" + std::to_string(result.systems) + " emitting=" + std::to_string(result.emitting) +
                " particles=" + std::to_string(result.particles) + " visible=" + std::to_string(result.eligibleRenderers) +
-               " visibleParticles=" + std::to_string(result.eligibleParticles);
+               " visibleParticles=" + std::to_string(result.eligibleParticles) + " quality=" + std::to_string(selectedQuality) +
+               " stage=" + std::to_string(stageControl) + " overlay=" + std::to_string(stageOverlay) +
+               " mutedLayers=" + std::to_string(muted);
     }

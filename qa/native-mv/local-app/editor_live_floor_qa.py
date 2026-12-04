@@ -6,8 +6,9 @@ import os
 import re
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 
-from editor_transport_qa import ensure, wait_for
+from editor_transport_qa import ensure, wait_for, wait_for_web_handoff
 
 
 FLOOR_LABEL = "StageEffect/Expert/Control/Floor"
@@ -208,7 +209,7 @@ def exercise_reopen(editor, device, pid, previous_session, source_id):
             "webPreviewRetained": True}
 
 
-def exercise_live_floor(editor, device, pid, evidence_path):
+def exercise_live_floor(editor, device, pid, evidence_path, capture_trace=nullcontext):
     status = editor.original_status()
     ensure(status["phase"] == "ready" and status["session"], "Original MV is not ready for live edit QA")
     ensure("previewEdits" in status["actions"] and {2, 3, 4} <= set(status.get("previewEdits") or ()),
@@ -292,10 +293,12 @@ def exercise_live_floor(editor, device, pid, evidence_path):
     ensure(editor.original_status()["session"] == session and device.pid() == pid,
            "Floor edits changed the Unity session or left the Elichika process")
 
-    restored = check_original(device, pid, "restore the original graph on preview close",
-                               lambda: editor.click("#mv-native-toggle"), ORIGINAL_COUNT)
-    wait_for("the original renderer to close after restoring the stock effect",
-             editor.original_status, 15, lambda result: result["phase"] == "closed")
+    with capture_trace():
+        ensure(editor.original_status()["session"] == session, "The native session was lost while arming observation")
+        restored = check_original(device, pid, "restore the original graph on preview close",
+                                   lambda: editor.click("#mv-native-toggle"), ORIGINAL_COUNT)
+        wait_for_web_handoff(editor, device, pid)
+        wait_for_web_preview(editor, device, pid)
     ensure(all(clip["id"] != source["id"] for clip in floor_state(editor)["events"]),
            "Closing the temporary preview unexpectedly erased the project edit")
     ensure(device.pid() == pid and all(device.original_engine(pid).values()),

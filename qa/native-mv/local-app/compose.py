@@ -154,7 +154,7 @@ def annotate_manifest(blob, metadata):
     return output
 
 
-def copy_entry(source, target, info):
+def copy_entry(source, target, info, replacement=None):
     # Preserve stored assets that Unity accesses via file descriptor and offset.
     # zipalign recalculates offsets for the new container.
     from zipfile import ZipInfo
@@ -162,8 +162,12 @@ def copy_entry(source, target, info):
     row.compress_type = info.compress_type
     row.external_attr = info.external_attr
     row.create_system = info.create_system
-    with source.open(info) as inp, target.open(row, "w") as out:
-        shutil.copyfileobj(inp, out, 1024 * 1024)
+    with target.open(row, "w") as out:
+        if replacement is not None:
+            out.write(replacement)
+        else:
+            with source.open(info) as inp:
+                shutil.copyfileobj(inp, out, 1024 * 1024)
 
 
 def compose(args, metadata):
@@ -204,6 +208,14 @@ def compose(args, metadata):
             for required in ("boot.config", "globalgamemanagers", "Managed/Metadata/global-metadata.dat"):
                 check("assets/bin/Data/" + required in runtime_names, f"Required Unity asset is absent: {required}")
             manifest = annotate_manifest(host.read("AndroidManifest.xml"), metadata)
+            replacements = {}
+            if args.repage_original:
+                sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "page-compat"))
+                from relayout import PAGE_PLANS, repage
+
+                check(PAGE_PLANS.keys() <= RUNTIME_LIBRARIES, "Unexpected original runtime layout candidate")
+                replacements = {NATIVE_PREFIX + name: repage(name, runtime.read(NATIVE_PREFIX + name))
+                                for name in PAGE_PLANS}
             with ZipFile(args.output, "x", allowZip64=False) as output:
                 output_started = True
                 for name, member in host_files.items():
@@ -216,7 +228,7 @@ def compose(args, metadata):
                 if cxx:
                     output.writestr(NATIVE_PREFIX + "libc++_shared.so", cxx)
                 for name in sorted(runtime_names):
-                    copy_entry(runtime, output, runtime_files[name])
+                    copy_entry(runtime, output, runtime_files[name], replacements.get(name))
         print(f"Composed host, MV Activity, Unity DEX and {len(runtime_names)} local runtime members")
     except BaseException:
         if output_started:
@@ -229,6 +241,7 @@ def main():
     for name in ("host", "runtime", "host-dex", "runtime-dex", "bridge", "metadata-tools", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--cxx-runtime", type=Path)
+    parser.add_argument("--repage-original", action="store_true", help="Test the pinned GL native-library layout candidate")
     parser.add_argument("--host-sha256", default=HOST_SHA,
                         help="Expected same-build host digest when composing a source-built Elichika APK")
     args = parser.parse_args()

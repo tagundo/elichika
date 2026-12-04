@@ -20,6 +20,11 @@
         uint32_t track = 0, director = 0;
         std::vector<Clip> baseline;
         std::vector<Change> active;
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_PARTICLE_REPLAY
+        std::unique_ptr<FloorScene> particleScene;
+        bool pausedParticles = false;
+        bool fixtureParticleReplay = false;
+#endif
 
         FloorPreview(Game &g, const EditableOutput &output)
             : game(g),
@@ -202,6 +207,27 @@
             changes.clear();
         }
 
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_PARTICLE_REPLAY
+        void sampleParticles(bool playingNow) {
+            const Ref owningDirector = object(director);
+            const Ref floorTrack = object(track);
+            const double time = game.value<double>(game.getTime, owningDirector);
+            const Ref clips = game.call(getClips, floorTrack);
+            const auto count = clips ? game.api.array_length(clips) : 0;
+            if (count > 136 || !std::isfinite(time)) throw std::runtime_error("Original Floor particle time is unavailable");
+            std::vector<Ref> expected;
+            for (int32_t index = 0; index < static_cast<int32_t>(count); ++index) {
+                const Ref clip = game.arrayItem(clips, index);
+                if (!clip) continue;
+                const double start = game.value<double>(getStart, clip), duration = game.value<double>(getDuration, clip);
+                if (time >= start && time < start + duration) expected.push_back(clip);
+            }
+            if (!particleScene) particleScene = std::make_unique<FloorScene>(game);
+            particleScene->sample(owningDirector, floorTrack, getParent, expected, playingNow);
+            pausedParticles = !playingNow && !expected.empty();
+        }
+#endif
+
         void rebuild(Ref parent, const PlaybackReading *before) {
             game.call(sortClips, parent);
             game.call(invalidate, parent);
@@ -215,6 +241,9 @@
             setNumber(setTime, timeline, before->position);
             game.call(evaluate, timeline);
             if (!wasPlaying) game.call(pause, timeline);
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_PARTICLE_REPLAY
+            if (fixtureParticleReplay) sampleParticles(before->timelinePlaying);
+#endif
         }
 
         std::string verify(Ref parent, const std::vector<Change> &changes) {
