@@ -285,7 +285,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         }
         if (ready) {
             actions.put("play").put("pause").put("seek");
-            for (int kind = 1; kind <= 5; ++kind) {
+            for (int kind = 1; kind <= OriginalMvWorkerMessages.MAX_EDIT_KIND; ++kind) {
                 if ((snapshot.editCapabilities() & (1 << (kind - 1))) != 0) editKinds.put(kind);
             }
             if (editKinds.length() > 0) actions.put("previewEdits");
@@ -354,7 +354,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
 
     private static OriginalMvEditorSession.TimelineEdit readEdit(JSONObject edit,
             OriginalMvEditorSession.Snapshot snapshot) throws JSONException {
-        final int kind = (int) integer(edit, "kind", 1, 5);
+        final int kind = (int) integer(edit, "kind", 1, OriginalMvWorkerMessages.MAX_EDIT_KIND);
         final int track = (int) integer(edit, "track", 1, 2);
         final double sourceStart = number(edit, "sourceStartSeconds");
         final double sourceDuration = number(edit, "sourceDurationSeconds");

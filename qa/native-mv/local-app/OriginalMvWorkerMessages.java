@@ -19,6 +19,7 @@ final class OriginalMvWorkerMessages {
     static final int RESUME = 11, PAUSE = 12, COMMAND = 13, EDITS = 14, SUSPEND = 15, FINISH = 16, VIEWPORT = 17;
     static final int OUTPUT_SURFACE = 18;
     static final int EDIT_LIMIT = 8;
+    static final int MAX_EDIT_KIND = 5;
 
     private OriginalMvWorkerMessages() {}
 
@@ -97,8 +98,9 @@ final class OriginalMvWorkerMessages {
         for (double value : numbers) if (!Double.isFinite(value)) return null;
         final OriginalMvEditorSession.TimelineEdit[] edits = new OriginalMvEditorSession.TimelineEdit[types.length / 2];
         for (int i = 0; i < edits.length; i++) {
-            if (types[2 * i] < 1 || types[2 * i] > 4 || types[2 * i + 1] < 1 || types[2 * i + 1] > 2) return null;
-            edits[i] = new OriginalMvEditorSession.TimelineEdit(types[2 * i], types[2 * i + 1],
+            final int kind = types[2 * i], track = types[2 * i + 1];
+            if (kind < 1 || kind > MAX_EDIT_KIND || track < 1 || track > 2) return null;
+            edits[i] = new OriginalMvEditorSession.TimelineEdit(kind, track,
                     numbers[5 * i], numbers[5 * i + 1], numbers[5 * i + 2], numbers[5 * i + 3], numbers[5 * i + 4]);
         }
         return edits;
