@@ -842,7 +842,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showTab(index: Int) {
-        if (index != currentTab) viewerFullscreen.exit()
+        if (index != currentTab) {
+            viewerFullscreen.exit()
+            if (tabs[currentTab].section == "mv") webViews[webToolsUrl]?.let(assetNavigation::suspendOriginalMv)
+        }
         currentTab = index
         val tab = tabs[index]
         // Retain this visible window's management session after first use. Dropping

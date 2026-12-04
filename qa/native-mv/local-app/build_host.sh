@@ -24,11 +24,22 @@ mkdir -p "$work/stub" "$work/classes"
 
 "$JAVA_HOME/bin/javac" --release 17 -classpath "$sdk" -d "$work/stub" \
     ../java/tests/com/unity3d/player/UnityPlayer.java
-"$JAVA_HOME/bin/javac" --release 17 -Xlint:all -Werror -classpath "$sdk:$work/stub" -d "$work/classes" \
-    NativeMvActivity.java StockMvFixtureCache.java OfflineBilling.java ../java/src/dev/elichika/native_mv/UnityMvHost.java "$fov_shim"
+editor_sources=()
+editor_classpath=""
+dex_classpath=(--classpath "$work/stub")
+if [[ -n "${MV_WEBKIT_JAR:-}" ]]; then
+    : "${MV_ANDROIDX_ANNOTATION_JAR:?set AndroidX annotation-jvm jar}"
+    : "${MV_KOTLIN_STDLIB_JAR:?set Kotlin stdlib jar}"
+    editor_sources=(OriginalMvEditorBridge.java OriginalMvEditorSession.java)
+    editor_classpath=":$MV_WEBKIT_JAR:$MV_ANDROIDX_ANNOTATION_JAR:$MV_KOTLIN_STDLIB_JAR"
+    dex_classpath+=(--classpath "$MV_WEBKIT_JAR" --classpath "$MV_ANDROIDX_ANNOTATION_JAR"
+                    --classpath "$MV_KOTLIN_STDLIB_JAR")
+fi
+"$JAVA_HOME/bin/javac" --release 17 -Xlint:all,-classfile -Werror -classpath "$sdk:$work/stub$editor_classpath" -d "$work/classes" \
+    NativeMvActivity.java StockMvFixtureCache.java OfflineBilling.java ../java/src/dev/elichika/native_mv/UnityMvHost.java "$fov_shim" "${editor_sources[@]}"
 "$JAVA_HOME/bin/jar" -cf "$work/classes.jar" -C "$work/classes" .
 JAVA_HOME="$JAVA_HOME" PATH="$JAVA_HOME/bin:$PATH" "$tools/d8" --min-api 29 --lib "$sdk" \
-    --classpath "$work/stub" --output "$dest" "$work/classes.jar"
+    "${dex_classpath[@]}" --output "$dest" "$work/classes.jar"
 
 clang=("$MV_CLANG" --target=aarch64-linux-android29 --sysroot="$MV_NDK_SYSROOT" -std=c++17
     -isystem "$MV_NDK_SYSROOT/usr/include/c++/v1" -fPIC -O2 -Wall -Wextra -Werror)

@@ -35,6 +35,7 @@ internal class AssetNavigationBridge(
     fun attach(view: WebView) {
         if (disposed || !attached.add(view)) return
         view.addOnLayoutChangeListener(onViewLayout)
+        OriginalMvEditorHooks.attach(view)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.addWebMessageListener(view, BRIDGE, setOf(ORIGIN)) { source, message, origin, mainFrame, _ ->
                 if (mainFrame && trustedOrigin(origin) && message.type == WebMessageCompat.TYPE_STRING) {
@@ -45,6 +46,7 @@ internal class AssetNavigationBridge(
     }
 
     fun onPageStarted(view: WebView) {
+        OriginalMvEditorHooks.pageStarted(view)
         legacyTokens.remove(view)
         sentViewports.remove(view)
     }
@@ -122,6 +124,7 @@ internal class AssetNavigationBridge(
 
     fun showSection(view: WebView, section: String) {
         if (section !in SECTIONS || !trustedView(view)) return
+        OriginalMvEditorHooks.select(view, section)
         scheduleViewport(view)
         // Native already owns the selected tab. Suppressing its echo also
         // prevents a late acknowledgement of an earlier tap changing it back.
@@ -130,6 +133,8 @@ internal class AssetNavigationBridge(
             null,
         )
     }
+
+    fun suspendOriginalMv(view: WebView) = OriginalMvEditorHooks.select(view, "")
 
     fun shouldOverride(view: WebView, request: WebResourceRequest): Boolean {
         val uri = request.url
@@ -191,5 +196,26 @@ internal class AssetNavigationBridge(
         /** Standalone pages remain compatible with the existing fullscreen bridge. */
         fun isToolDocument(uri: Uri): Boolean = trustedOrigin(uri) &&
             (uri.path == "/" || uri.path.isNullOrEmpty()) && (uri.query == null || uri.encodedQuery in queries)
+    }
+}
+
+/** The normal APK can resolve these hooks when the optional Unity module is packaged. */
+private object OriginalMvEditorHooks {
+    private val module by lazy(LazyThreadSafetyMode.NONE) {
+        runCatching { Class.forName("com.tagundo.elichika.mv.OriginalMvEditorBridge") }.getOrNull()
+    }
+
+    fun attach(view: WebView) {
+        runCatching { module?.getMethod("attach", WebView::class.java)?.invoke(null, view) }
+    }
+
+    fun select(view: WebView, section: String) {
+        runCatching {
+            module?.getMethod("select", WebView::class.java, String::class.java)?.invoke(null, view, section)
+        }
+    }
+
+    fun pageStarted(view: WebView) {
+        runCatching { module?.getMethod("pageStarted", WebView::class.java)?.invoke(null, view) }
     }
 }

@@ -35,7 +35,8 @@ public final class NativeMvActivity extends Activity {
             new UnityMvHost.Selection(UnityMvHost.Region.GL, 12035);
 
     private static volatile OriginalDriver activeDriver;
-    private static native int tickOriginalUnity();
+    private static volatile Runnable editorTick;
+    static native int tickOriginalUnity();
     private static native boolean configureLocalAccount(int id, int authorizationCount, byte[] key);
     private static native boolean verifyExceptionRecovery();
 
@@ -45,6 +46,16 @@ public final class NativeMvActivity extends Activity {
     public static void onUnityTick() {
         final OriginalDriver driver = activeDriver;
         if (driver != null) driver.tick();
+        else {
+            final Runnable editor = editorTick;
+            if (editor != null) editor.run();
+        }
+    }
+
+    static void useEditorTick(Runnable callback) { editorTick = callback; }
+
+    static void removeEditorTick(Runnable callback) {
+        if (editorTick == callback) editorTick = null;
     }
 
     public static String unityContentDescription(Resources resources, int resourceId) {
@@ -76,7 +87,7 @@ public final class NativeMvActivity extends Activity {
                 }
                 Log.i(TAG, "Native exception recovery passed");
             }
-            loadPrivateFixtureAccount();
+            loadPrivateFixtureAccount(this);
         } catch (IOException error) {
             report("The local MV test account could not be loaded");
             Log.e(TAG, "Invalid private MV test account", error);
@@ -87,7 +98,7 @@ public final class NativeMvActivity extends Activity {
             return;
         }
         try {
-            loadPrivateStockCache();
+            loadPrivateStockCache(this);
         } catch (IOException error) {
             report("The private stock MV cache could not be loaded");
             Log.e(TAG, "FAILED Private stock MV cache verification or installation");
@@ -97,8 +108,8 @@ public final class NativeMvActivity extends Activity {
         host.start(SELECTION, false);
     }
 
-    private void loadPrivateFixtureAccount() throws IOException {
-        final File input = new File(getFilesDir(), "mv-lab-account.bin");
+    static void loadPrivateFixtureAccount(Activity activity) throws IOException {
+        final File input = new File(activity.getFilesDir(), "mv-lab-account.bin");
         if (!input.isFile()) return;
         if (input.length() != 40) throw new IOException("Invalid local account input size");
         final byte[] packed = Files.readAllBytes(input.toPath());
@@ -115,14 +126,14 @@ public final class NativeMvActivity extends Activity {
         }
     }
 
-    private void loadPrivateStockCache() throws IOException {
-        final Path privateFiles = getFilesDir().toPath();
+    static void loadPrivateStockCache(Activity activity) throws IOException {
+        final Path privateFiles = activity.getFilesDir().toPath();
         final Path archive = privateFiles.resolve("mv-lab-stock-cache.zip");
         if (!Files.exists(archive, LinkOption.NOFOLLOW_LINKS)) return;
         if (!Files.isRegularFile(privateFiles.resolve("mv-lab-account.bin"), LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("The stock MV cache requires a private test account");
         }
-        final Path root = StockMvFixtureCache.persistentRoot(getExternalFilesDir(null), getFilesDir());
+        final Path root = StockMvFixtureCache.persistentRoot(activity.getExternalFilesDir(null), activity.getFilesDir());
         final int installed = StockMvFixtureCache.install(archive, root);
         Log.i(TAG, "Private original MV stock cache verified, installed files=" + installed);
     }
@@ -224,27 +235,15 @@ public final class NativeMvActivity extends Activity {
             }
             image.recycle();
             if (activeDriver != this) return;
-            if (result == PixelCopy.SUCCESS && changingFrame(next)) {
+            final int[] before = previous;
+            previous = next;
+            if (result == PixelCopy.SUCCESS && changingFrame(before, next)) {
                 // Two different buffers came from the original Unity SurfaceView.
                 // The native callback has independently confirmed the MV timeline.
                 signals.framePresented(new UnityMvHost.PresentedFrame(SELECTION, 1, width, height));
             } else {
                 main.postDelayed(this::observeSurface, 125);
             }
-        }
-
-        private boolean changingFrame(int[] next) {
-            final int[] before = previous;
-            previous = next;
-            if (before == null) return false;
-            int changed = 0, visible = 0, previouslyVisible = 0;
-            for (int i = 0; i < next.length; i++) {
-                final int a = next[i] & 0xFFFFFF, b = before[i] & 0xFFFFFF;
-                if (a != b) changed++;
-                if (a != 0) visible++;
-                if (b != 0) previouslyVisible++;
-            }
-            return changed > 16 && visible > 32 && previouslyVisible > 32;
         }
 
         private static SurfaceView findSurface(View view) {
@@ -263,4 +262,16 @@ public final class NativeMvActivity extends Activity {
             main.removeCallbacksAndMessages(null);
         }
     }
+    static boolean changingFrame(int[] before, int[] next) {
+        if (before == null || before.length != next.length) return false;
+        int changed = 0, visible = 0, previouslyVisible = 0;
+        for (int i = 0; i < next.length; i++) {
+            final int a = next[i] & 0xFFFFFF, b = before[i] & 0xFFFFFF;
+            if (a != b) changed++;
+            if (a != 0) visible++;
+            if (b != 0) previouslyVisible++;
+        }
+        return changed > 16 && visible > 32 && previouslyVisible > 32;
+    }
+
 }

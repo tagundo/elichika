@@ -1,4 +1,5 @@
 #include <android/log.h>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <dlfcn.h>
@@ -17,9 +18,20 @@ namespace {
 constexpr char TAG[] = "ElichikaNativeMV";
 
 #if defined(ELICHIKA_MV_LINK_ADAPTER)
+std::atomic<MvBootstrap *> configured{nullptr};
+
+MvBootstrap *setAdapter(MvBootstrapRequest request, bool useExisting) {
+    MvBootstrap *previous = configured.load();
+    if (previous) return useExisting ? previous : nullptr;
+    MvBootstrap *const candidate = mv_bootstrap_create(request);
+    if (!candidate) return nullptr;
+    if (configured.compare_exchange_strong(previous, candidate)) return candidate;
+    mv_bootstrap_destroy(candidate);
+    return useExisting ? previous : nullptr;
+}
+
 MvBootstrap *adapter() {
-    static MvBootstrap *const instance = mv_bootstrap_create({12035, 12035301, 1000601, 2, 1203503});
-    return instance;
+    return setAdapter({12035, 12035301, 1000601, 2, 1203503}, true);
 }
 #endif
 
@@ -108,5 +120,54 @@ Java_com_tagundo_elichika_mv_NativeMvActivity_verifyExceptionRecovery(JNIEnv *, 
     return accepted ? JNI_TRUE : JNI_FALSE;
 #else
     return JNI_FALSE;
+#endif
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_tagundo_elichika_mv_OriginalMvEditorSession_selectOriginalTarget(JNIEnv *, jclass, jint live,
+                                                                         jint difficulty, jint stage, jint asset) {
+#if defined(ELICHIKA_MV_LINK_ADAPTER)
+    return setAdapter({live, difficulty, stage, 2, asset}, false) ? JNI_TRUE : JNI_FALSE;
+#else
+    (void) live;
+    (void) difficulty;
+    (void) stage;
+    (void) asset;
+    return JNI_FALSE;
+#endif
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_tagundo_elichika_mv_OriginalMvEditorSession_sendOriginalCommand(JNIEnv *, jclass, jint action, jlong id,
+                                                                         jdouble seconds) {
+#if defined(ELICHIKA_MV_LINK_ADAPTER)
+    MvBootstrap *const instance = configured.load();
+    return instance && mv_bootstrap_enqueue_command(instance, action, id, seconds) ? JNI_TRUE : JNI_FALSE;
+#else
+    (void) action;
+    (void) id;
+    (void) seconds;
+    return JNI_FALSE;
+#endif
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_tagundo_elichika_mv_OriginalMvEditorSession_readOriginalSnapshot(JNIEnv *env, jclass) {
+#if defined(ELICHIKA_MV_LINK_ADAPTER)
+    MvPlaybackSnapshot snapshot{};
+    MvBootstrap *const instance = configured.load();
+    if (!instance || !mv_bootstrap_playback_snapshot(instance, &snapshot)) return nullptr;
+    const jclass type = env->FindClass("com/tagundo/elichika/mv/OriginalMvEditorSession$Snapshot");
+    if (!type) return nullptr;
+    const jmethodID constructor = env->GetMethodID(type, "<init>", "(DDJZZI)V");
+    if (!constructor) return nullptr;
+    return env->NewObject(type, constructor, snapshot.positionSeconds, snapshot.durationSeconds,
+                          static_cast<jlong>(snapshot.completedRequestId),
+                          static_cast<jboolean>(snapshot.ready != 0),
+                          static_cast<jboolean>(snapshot.playing != 0),
+                          static_cast<jint>(snapshot.commandResult));
+#else
+    (void) env;
+    return nullptr;
 #endif
 }
