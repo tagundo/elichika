@@ -527,6 +527,10 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
     editor.select("#mv-game-platform", "android")
     editor.select("#mv-game-song", LIVE)
     editor.select("#mv-game-variant", ASSET)
+    if private_worker:
+        editor.click("#mv-game-download")
+        ensure(editor.evaluate("document.querySelector('#mv-game-download').checked", read_only=True),
+               "The editor did not enable its standard missing-asset download")
     editor.click("#mv-game-load")
 
     def loaded_stage():
