@@ -632,11 +632,16 @@ def verify_paused_preview(device, pid, read, settled, evidence_path, evidence, p
 
 
 def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_quality=None, private_worker=None,
-             opening_home=None, paused_preview=None):
+             opening_home=None, paused_preview=None, verify_original_import=False):
     wait_for("shipped Original renderer control", lambda: editor.visible("#mv-native-toggle"), 90)
-    if editor.evaluate("document.querySelector('#mv-native-toggle').getAttribute('aria-pressed')", read_only=True) != "true":
+    original_toggle = "document.querySelector('#mv-native-toggle').getAttribute('aria-pressed')"
+    selected_original = editor.evaluate(original_toggle, read_only=True) == "true"
+    if verify_original_import:
+        ensure(editor.original_status().get("preferredRenderer") == "original" and selected_original,
+               "The shipped Android editor did not default to the original renderer")
+    elif not selected_original:
         editor.click("#mv-native-toggle")
-    ensure(editor.evaluate("document.querySelector('#mv-native-toggle').getAttribute('aria-pressed')") == "true",
+    ensure(editor.evaluate(original_toggle, read_only=True) == "true",
            "The editor did not select its original renderer")
     editor.click("#mv-import-game")
     editor.select("#mv-game-region", "gl")
@@ -649,6 +654,7 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
             editor.click("#mv-game-download")
         ensure(editor.evaluate(download_option, read_only=True),
                "The editor did not enable its standard missing-asset download")
+    import_started = time.monotonic()
     editor.click("#mv-game-load")
 
     def loaded_stage():
@@ -656,6 +662,25 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
         return editor.visible("#mv-native-open")
 
     wait_for("imported MV's native stage", loaded_stage, startup_seconds)
+    original_import = None
+    if verify_original_import:
+        original_import = editor.evaluate("""(() => {
+            const project = window.MVStudio?.getState()?.project;
+            return project ? {
+                originalTimeline: project.nativeTimeline === true,
+                webPreviewPending: project.webPreviewPending === true,
+                hasConvertedStage: !!project.stage?.glb,
+                hasConvertedSoundtrack: !!project.soundtrack?.url,
+                tracks: project.tracks.length,
+                events: project.tracks.reduce((count, track) => count + track.events.length, 0),
+            } : null;
+        })()""", read_only=True)
+        ensure(original_import and original_import["originalTimeline"] and original_import["webPreviewPending"] and
+               not original_import["hasConvertedStage"] and not original_import["hasConvertedSoundtrack"] and
+               original_import["tracks"] > 0 and original_import["events"] > 0,
+               "The original Android import did not return an editable timeline independently of the Web assets")
+        original_import["seconds"] = round(time.monotonic() - import_started, 3)
+        original_import["defaultRenderer"] = "original"
     if editor.visible("#mv-native-stage"):
         editor.select("#mv-native-stage", STAGE)
     if original_quality is not None:
@@ -767,6 +792,7 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
     if opening_home is not None:
         opening_home.update({"stage": "playback-controls-verified", "sameEditorProcess": True})
     return {"pid": pid, "activity": EDITOR, "runtimeLibraries": mapped, "duration": ready["duration"],
+            **({"originalImport": original_import} if original_import is not None else {}),
             **({"rendererPid": renderer, "focusedWindows": device.window_focus()} if device.isolated_editor else {}),
             **({"openingHome": opening_home} if opening_home is not None else {}),
             **({"pausedPreview": paused_preview} if paused_preview is not None else {}),
@@ -984,6 +1010,7 @@ def main():
     parser.add_argument("--original-high-quality", action="store_true")
     parser.add_argument("--verify-private-worker", action="store_true", help="Require a fresh app-owned server and profile")
     parser.add_argument("--verify-direct-boot", action="store_true", help="Verify the original worker's direct startup sequence")
+    parser.add_argument("--verify-original-import", action="store_true", help="Require the default Original renderer and deferred Web conversion")
     parser.add_argument("--first-open-only", action="store_true", help="Stop the private-worker test after opening and playback")
     parser.add_argument("--verify-opening-home", action="store_true", help="Return from the launcher during original MV startup")
     parser.add_argument("--verify-pause-ui", action="store_true", help="Verify the paused editor has no stock game popup")
@@ -992,8 +1019,8 @@ def main():
                         help="Require the Android system to report this kernel page size in bytes")
     parser.add_argument("--trace-close-container", help="Trace the close in this dedicated local Android container")
     args = parser.parse_args()
-    if args.verify_direct_boot and not args.verify_private_worker:
-        parser.error("--verify-direct-boot requires --verify-private-worker")
+    if (args.verify_direct_boot or args.verify_original_import) and not args.verify_private_worker:
+        parser.error("Original startup and import checks require --verify-private-worker")
     if args.first_open_only and not args.verify_direct_boot:
         parser.error("--first-open-only requires --verify-direct-boot")
     if args.trace_close_container and not (args.verify_live_floor or args.verify_stock_close):
@@ -1045,7 +1072,7 @@ def main():
                 result = exercise(editor, device, pid, args.startup_seconds, args.report,
                                   original_quality=10 if args.original_high_quality else None,
                                   private_worker=private_worker, opening_home=opening_home,
-                                  paused_preview=paused_preview)
+                                  paused_preview=paused_preview, verify_original_import=args.verify_original_import)
                 transport_passed = True
                 if args.verify_camera_delete:
                     from editor_live_camera_qa import exercise_camera_delete
