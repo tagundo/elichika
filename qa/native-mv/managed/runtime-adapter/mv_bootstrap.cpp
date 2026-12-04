@@ -1,4 +1,10 @@
 #include "mv_bootstrap.h"
+#ifdef ELICHIKA_NATIVE_MV_CAMERA_FOV_SLOT_PROOF
+#ifndef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
+#error The private Camera1 FoV slot probe requires the exact camera clip fixture.
+#endif
+#include "mv_fov_slot_probe.hpp"
+#endif
 #include "mv_flow.h"
 
 #include <algorithm>

@@ -37,13 +37,58 @@ def verify(receipt, log):
     return {"verified": True, "assetId": receipt["assetId"], "clipSha256": receipt["cabSha256"], "lens": points}
 
 
+FOV_SLOT = re.compile(
+    r"Original temporary camera slot projection frame=(\d+)"
+    r" stockAuthored=(\d+\.\d+) applied=(\d+\.\d+) corrected=(\d+\.\d+)"
+    r" projectionY=(\d+\.\d+) authorCalls=(\d+) correctionCalls=(\d+)"
+)
+
+
+def verify_fov_slot(receipt, log):
+    matches = set(FOV_SLOT.findall(log))
+    if "FIRST_FRAME" not in log or "Original temporary camera leased exact setter" not in log or len(matches) != 1:
+        raise ValueError("Original frame or exact FoV slot witness is missing")
+    point = {}
+    for phase, frame, authored, rendered, projection in set(LENS.findall(log)):
+        if phase in point:
+            raise ValueError(f"Multiple stock lens observations for {phase}")
+        point[phase] = (int(frame), float(authored), float(rendered), float(projection))
+    if set(point) != {"loading", "restored"}:
+        raise ValueError("Original camera baseline and restoration are both required")
+    frame, original, edited, corrected, projection, authored_calls, corrected_calls = matches.pop()
+    original, edited, corrected, projection = map(float, (original, edited, corrected, projection))
+    before, after = point["loading"], point["restored"]
+    if not (
+        before[0] < int(frame) < after[0]
+        and int(authored_calls) > 0 and int(corrected_calls) > 0
+        and math.isclose(before[1], receipt["expectedStockFov"], abs_tol=.02)
+        and math.isclose(original, before[1], abs_tol=.02)
+        and math.isclose(edited, receipt["expectedEditedFov"], abs_tol=.02)
+        and corrected > before[2] + 1.0
+        and 0 < projection < before[3] - .05
+        and math.isclose(projection, 1.0 / math.tan(math.radians(corrected / 2.0)), abs_tol=.02)
+        and all(math.isclose(a, b, abs_tol=.02) for a, b in zip(before[1:], after[1:]))
+    ):
+        raise ValueError("Original camera slot did not prove stock, edited and restored projection")
+    return {
+        "verified": True, "assetId": receipt["assetId"], "fixtureClipSha256": receipt["cabSha256"],
+        "scope": "Original Camera1 setter/correction and next Unity frame projection",
+        "pixel_comparison_performed": False, "stock": before, "restored": after,
+        "edited": {"frame": int(frame), "originalAuthoredFov": original, "submittedFov": edited,
+                   "correctedFov": corrected, "projectionY": projection,
+                   "authoredSetterCalls": int(authored_calls), "aspectSetterCalls": int(corrected_calls)},
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("receipt", type=Path)
     parser.add_argument("log", type=Path)
     parser.add_argument("report", type=Path)
+    parser.add_argument("--fov-slot", action="store_true")
     args = parser.parse_args()
-    result = verify(json.loads(args.receipt.read_text()), args.log.read_text())
+    check = verify_fov_slot if args.fov_slot else verify
+    result = check(json.loads(args.receipt.read_text()), args.log.read_text())
     args.report.write_text(json.dumps(result, indent=2) + "\n")
 
 

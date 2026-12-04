@@ -21,6 +21,9 @@ on:
       verify_camera_clip:
         type: boolean
         default: false
+      camera_fov_slot_proof:
+        type: boolean
+        default: false
       camera_stock_script_binding:
         type: boolean
         default: false
@@ -51,6 +54,7 @@ jobs:
           VERIFY_EDITOR: ${{ inputs.verify_editor }}
           MV_EDITED_TIMELINE_OBSERVER: ${{ inputs.verify_edited_timeline }}
           MV_CAMERA_CLIP_PROOF: ${{ inputs.verify_camera_clip }}
+          MV_CAMERA_FOV_SLOT_PROOF: ${{ inputs.camera_fov_slot_proof }}
           MV_FLOOR_RENDER_PROOF: ${{ inputs.editor_diagnostics == 'floor-render' || inputs.editor_diagnostics == 'floor-replay' }}
           MV_FLOOR_PARTICLE_REPLAY: ${{ inputs.editor_diagnostics == 'floor-replay' }}
         run: |
@@ -96,6 +100,7 @@ jobs:
       EDITOR_DIAGNOSTICS: ${{ inputs.editor_diagnostics }}
       VERIFY_EDITED_TIMELINE: ${{ inputs.verify_edited_timeline }}
       VERIFY_CAMERA_CLIP: ${{ inputs.verify_camera_clip }}
+      CAMERA_FOV_SLOT_PROOF: ${{ inputs.camera_fov_slot_proof }}
       CAMERA_STOCK_SCRIPT_BINDING: ${{ inputs.camera_stock_script_binding }}
       EDITOR_HOST_SHA256: ${{ inputs.editor_host_sha256 }}
       EDITOR_HOST_RUN_ID: ${{ inputs.editor_host_run_id }}
@@ -427,8 +432,11 @@ jobs:
               "$fixture/edited-replay/edited-replay-receipt.json" "$work/evidence/host.log" "$work/evidence/edited-replay.json"
           fi
           if [[ "$VERIFY_CAMERA_CLIP" == true ]]; then
+            proof_options=()
+            if [[ "$CAMERA_FOV_SLOT_PROOF" == true ]]; then proof_options+=(--fov-slot); fi
             python3 -B qa/native-mv/server/verify_camera_clip_proof.py \
-              "$work/private-camera/camera-proof-receipt.json" "$work/evidence/host.log" "$work/evidence/camera-clip-proof.json"
+              "$work/private-camera/camera-proof-receipt.json" "$work/evidence/host.log" \
+              "$work/evidence/camera-clip-proof.json" "${proof_options[@]}"
           fi
       - uses: actions/upload-artifact@v4
         if: always()

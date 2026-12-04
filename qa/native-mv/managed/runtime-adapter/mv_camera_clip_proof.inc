@@ -32,6 +32,13 @@
         Lens baseline{}, preview{};
         Clock::time_point started{};
         std::chrono::seconds timeout{5};
+#ifdef ELICHIKA_NATIVE_MV_CAMERA_FOV_SLOT_PROOF
+        static constexpr float fixtureEditedFov = 30.0724869F;
+        mv_fov_slot::Lease fovSlot;
+        uint32_t slotCamera = 0;
+        Clock::time_point fovPreviewSince{};
+        bool fovPreviewObserved = false;
+#endif
 
         explicit CameraClipProof(Game &g)
             : game(g),
@@ -55,6 +62,10 @@
               isLegacy(g.method(animation,"get_legacy",false,g.klass("System","Boolean"))) {}
 
         ~CameraClipProof() {
+#ifdef ELICHIKA_NATIVE_MV_CAMERA_FOV_SLOT_PROOF
+            fovSlot.clear();
+            free(slotCamera);
+#endif
             free(inFlight);
             free(bundle);
             free(owner);
@@ -482,6 +493,60 @@
 
         static bool near(float a,float b,float tolerance) { return std::abs(a-b)<tolerance; }
 
+#ifdef ELICHIKA_NATIVE_MV_CAMERA_FOV_SLOT_PROOF
+        void attachFovSlot(Ref director) {
+            const auto [work, camera] = cameraObjects(director);
+            (void)readBinding(director);
+            const Class cameraType = game.klass("UnityEngine", "Camera");
+            const Class workType = game.klass("LLAS.Scene.Live.Components", "LiveCoreCameraWork");
+            const Class boolean = game.klass("System", "Boolean");
+            const Class behaviour = game.klass("UnityEngine", "Behaviour");
+            Ref stockWorkCamera = nullptr;
+            game.api.field_get_value(work, game.field(workType, "cameraComponent", cameraType), &stockWorkCamera);
+            if (stockWorkCamera != camera ||
+                game.value<uint8_t>(game.method(cameraType, "get_orthographic", false, boolean), camera) ||
+                game.value<uint8_t>(game.method(cameraType, "get_usePhysicalProperties", false, boolean), camera) ||
+                !game.value<uint8_t>(game.method(behaviour, "get_isActiveAndEnabled", false, boolean), camera))
+                throw std::runtime_error("Camera1 did not own a live stock perspective camera");
+            slotCamera = hold(camera);
+            const char *setter = "UnityEngine.Camera::set_fieldOfView(System.Single)";
+            if (!fovSlot.attach(camera, fixtureEditedFov, game.api.resolve_icall(setter)))
+                throw std::runtime_error("The exact original Camera1 FoV icall cache could not be leased");
+        }
+
+        std::optional<std::string> observeFovSlot(Ref director) {
+            if (cameraObjects(director).rendered != object(slotCamera))
+                throw std::runtime_error("Original Camera1 rendered camera changed");
+            const Lens sample = readLens(director);
+            const auto observed = fovSlot.observation();
+            if (!observed.authoredCalls || !observed.correctionCalls || sample.frame <= changedAt) return {};
+            const double projection = 1. / std::tan(sample.cameraFov * 0.00872664625997164788);
+            if (!near(sample.clipFov, baseline.clipFov, .02F) ||
+                !near(observed.stockDegrees, baseline.clipFov, .02F) ||
+                !near(observed.authoredDegrees, fixtureEditedFov, .02F) ||
+                sample.cameraFov <= baseline.cameraFov + 1.f ||
+                !near(sample.cameraFov, observed.correctedDegrees, .02F) ||
+                !std::isfinite(projection) || std::abs(projection - sample.projectionY) > .02 ||
+                sample.projectionY >= baseline.projectionY - .05F) return {};
+            if (!fovPreviewObserved) {
+                fovPreviewObserved = true;
+                fovPreviewSince = Clock::now();
+                preview = sample;
+                return "Original temporary camera slot projection frame=" + std::to_string(sample.frame) +
+                    " stockAuthored=" + std::to_string(observed.stockDegrees) +
+                    " applied=" + std::to_string(observed.authoredDegrees) +
+                    " corrected=" + std::to_string(observed.correctedDegrees) +
+                    " projectionY=" + std::to_string(sample.projectionY) +
+                    " authorCalls=" + std::to_string(observed.authoredCalls) +
+                    " correctionCalls=" + std::to_string(observed.correctionCalls);
+            }
+            if (Clock::now() - fovPreviewSince < std::chrono::milliseconds(1500)) return {};
+            if (!fovSlot.clear()) throw std::runtime_error("Original camera FoV slot ownership changed before restoration");
+            phase = 4;
+            return {};
+        }
+#endif
+
         std::optional<std::string> tick(Ref director, Ref timeline, const PlaybackReading &reading, const std::vector<uint8_t> &data) {
             if (done || reading.position < 0.35) return {};
             try {
@@ -519,6 +584,12 @@
                         throw std::runtime_error("Temporary camera clip does not match the original source");
                     }
                     changedAt=readLens(director).frame;
+#ifdef ELICHIKA_NATIVE_MV_CAMERA_FOV_SLOT_PROOF
+                    attachFovSlot(director);
+                    free(inFlight);
+                    phase=3;
+                    return "Original temporary camera leased exact setter frame=" + std::to_string(changedAt);
+#else
                     const auto beforeGraph = graphDetail(object(owner));
                     edited=hold(replacement);
                     replaced=true;
@@ -526,8 +597,12 @@
                     free(inFlight);
                     phase=3;
                     return "Original temporary camera graph rebuilt frame="+std::to_string(changedAt)+beforeGraph;
+#endif
                 }
                 if (phase==3) {
+#ifdef ELICHIKA_NATIVE_MV_CAMERA_FOV_SLOT_PROOF
+                    return observeFovSlot(director);
+#else
                     const Lens sample=readLens(director);
                     if (sample.frame > changedAt && !graphObserved) {
                         graphObserved=true;
@@ -561,6 +636,7 @@
                     phase=4;
                     return "Original temporary camera preview frame="+std::to_string(sample.frame)+" authored="+std::to_string(sample.clipFov)+
                            " rendered="+std::to_string(sample.cameraFov)+" projectionY="+std::to_string(sample.projectionY);
+#endif
                 }
                 if (phase==4) {
                     const Lens sample=readLens(director);
@@ -574,6 +650,11 @@
                 return {};
             } catch (...) {
                 done=true;
+#ifdef ELICHIKA_NATIVE_MV_CAMERA_FOV_SLOT_PROOF
+                const bool restored = fovSlot.clear();
+                free(slotCamera);
+                if (!restored) throw std::runtime_error("Original camera FoV slot could not be restored");
+#endif
                 const auto initial = std::current_exception();
                 if (replaced) {
                     try {

@@ -1,0 +1,18 @@
+name: Private original Camera1 FoV slot proof
+
+on:
+  push:
+    branches: [codex/native-mv-camera-fov-slot-qa]
+
+permissions:
+  contents: read
+
+jobs:
+  camera:
+    uses: ./.github/workflows/native-mv-runtime.yml
+    with:
+      verify_playback: true
+      prepare_original_cache: true
+      verify_camera_clip: true
+      camera_stock_script_binding: true
+      camera_fov_slot_proof: true

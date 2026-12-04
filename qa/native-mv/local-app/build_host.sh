@@ -22,6 +22,10 @@ camera_proof=()
 if [[ ${MV_CAMERA_CLIP_PROOF:-false} == true ]]; then
     camera_proof=(-DELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF)
 fi
+if [[ ${MV_CAMERA_FOV_SLOT_PROOF:-false} == true ]]; then
+    [[ ${MV_CAMERA_CLIP_PROOF:-false} == true ]]
+    camera_proof+=(-DELICHIKA_NATIVE_MV_CAMERA_FOV_SLOT_PROOF)
+fi
 floor_proof=()
 if [[ ${MV_FLOOR_RENDER_PROOF:-false} == true ]]; then
     floor_proof=(-DELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF)
