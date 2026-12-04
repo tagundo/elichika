@@ -171,6 +171,7 @@ NSDictionary *status(Readiness readiness, const Loaded &loaded, bool closed = fa
         (openError || readiness == Readiness::Unavailable) ? @"error" :
         readiness == Readiness::Busy ? @"opening" : @"idle";
     return @{@"available":@(readiness != Readiness::Unavailable), @"phase":phase, @"actions":actions,
+        @"platform":@"ios", @"region":regionCode(),
         @"session":(attached || opening) && session ? session : (id)NSNull.null,
         @"playing":@(ready && loaded.managerState == 1 && loaded.mediatorState == 0),
         @"time":@(ready ? loaded.time : 0), @"duration":@(ready ? loaded.duration : 0),
