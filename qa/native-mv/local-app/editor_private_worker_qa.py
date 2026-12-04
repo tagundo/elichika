@@ -195,14 +195,15 @@ class PrivateWorkerProof:
             servers[int(fields[0])] = int(fields[1])
         return servers
 
-    def start(self, editor_pid):
+    def start(self, editor_pid, *, before_editor_import=False):
         self.editor_pid = editor_pid
         self.assert_no_fixture()
         self.app_shell("test -s files/assets/db/gl/masterdata.db && test -s files/assets/db/gl/asset_a_en.db")
         existing = self.app_shell(f"if [ ! -e {ROOT} ] && [ ! -L {ROOT} ]; then echo absent; fi")
         ensure(existing.strip() == "absent" and not self.servers(), "The disposable install already had a preview server or profile")
         self.cache_before_preview = self.stock_cache()
-        self.report["stockCacheAfterEditorImport"] = self.cache_before_preview
+        cache_status = "stockCacheBeforeEditorImport" if before_editor_import else "stockCacheAfterEditorImport"
+        self.report[cache_status] = self.cache_before_preview
         self.user_databases = self.ordinary_databases()
         self.report["ordinaryDatabasesBeforePreview"] = {path: digest != "absent" for path, digest in self.user_databases.items()}
         self.report["ordinaryPayloadReady"] = True

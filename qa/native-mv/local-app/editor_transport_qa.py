@@ -654,12 +654,16 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
     editor.select("#mv-game-platform", "android")
     editor.select("#mv-game-song", LIVE)
     editor.select("#mv-game-variant", ASSET)
+    if verify_original_import:
+        editor.select("#mv-game-deck", "1")
     if private_worker:
         download_option = "document.querySelector('#mv-game-download')?.checked"
         if not editor.evaluate(download_option, read_only=True):
             editor.click("#mv-game-download")
         ensure(editor.evaluate(download_option, read_only=True),
                "The editor did not enable its standard missing-asset download")
+        if verify_original_import:
+            private_worker.start(pid, before_editor_import=True)
     import_started = time.monotonic()
     editor.click("#mv-game-load")
 
@@ -679,6 +683,9 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
                 webPreviewPending: project.webPreviewPending === true,
                 hasConvertedStage: !!project.stage?.glb,
                 hasConvertedSoundtrack: !!project.soundtrack?.url,
+                deckType: project.source.deck?.deckType,
+                defaultQuality: project.quality?.mode,
+                graphicsFirst: document.querySelector('#mv-inspector > details')?.id === 'mv-quality',
                 tracks: project.tracks.length,
                 events: project.tracks.reduce((count, track) => count + track.events.length, 0),
             } : null;
@@ -687,11 +694,14 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
                not original_import["hasConvertedStage"] and not original_import["hasConvertedSoundtrack"] and
                original_import["tracks"] > 0 and original_import["events"] > 0,
                "The original Android import did not return an editable timeline independently of the Web assets")
+        ensure(original_import.get("deckType") == 1 and original_import.get("defaultQuality") == 10 and
+               original_import.get("graphicsFirst") is True,
+               "The shipped Android editor lost the Original outfit selection or Max 3D graphics defaults")
         original_import["seconds"] = round(time.monotonic() - import_started, 3)
         original_import["defaultRenderer"] = "original"
-    if editor.visible("#mv-native-stage"):
+    if not verify_original_import and editor.visible("#mv-native-stage"):
         editor.select("#mv-native-stage", STAGE)
-    if original_quality is not None:
+    if original_quality is not None and not verify_original_import:
         status = editor.original_status()
         ensure(original_quality in status.get("qualityModes", []),
                "The Android editor worker did not advertise the requested runtime quality preset")
@@ -699,10 +709,11 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
             editor.click("#mv-quality > summary")
         editor.select("#mv-quality-mode", str(original_quality))
     device.capture_preview(evidence_path.with_name(evidence_path.stem + "-before-inline.png"), pid)
-    if private_worker:
+    if private_worker and not verify_original_import:
         private_worker.start(pid)
-    open_started = time.monotonic()
-    editor.click("#mv-native-open")
+    open_started = import_started if verify_original_import else time.monotonic()
+    if not verify_original_import:
+        editor.click("#mv-native-open")
     opening_session = None
     if opening_home is not None:
         opening_session = switch_home_while_opening(editor, device, pid, startup_seconds, evidence_path, opening_home)
@@ -730,6 +741,13 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
     if original_quality is not None:
         ensure(ready.get("qualityMode") == original_quality and ready.get("stageControl") is True,
                "The original Unity renderer did not use the editor's selected quality preset")
+    if verify_original_import:
+        witness = "Original MV costumes deck=1 members=211:102112001"
+        worker = device.renderer_pid(pid)
+        ensure(worker is not None and witness in device.native_mv_log(worker),
+               "The actual Unity MV did not load the original costume selected in the importer")
+        original_import.update({"openedAutomatically": True, "loadedQuality": ready["qualityMode"],
+                                "loadedCostumes": witness.removeprefix("Original MV costumes ")})
     if private_worker:
         private_worker.running("first-open", pid, device.renderer_pid(pid))
     if opening_home is not None:
@@ -1009,11 +1027,13 @@ def verify_original_pack_reuse(editor):
     started = time.monotonic()
     editor.evaluate("""(() => {
         const project = window.MVStudio.getState().project;
-        const {region, platform, liveId, assetId} = project.source;
+        const {region, platform, liveId, assetId, pickerStageId, deck} = project.source;
         window.__elichikaQaPackReuse = null;
         fetch('/api/mv-studio/game?lang=en', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({region, platform, liveId, assetId, previewOf: project.token, download: false})
+            body: JSON.stringify({region, platform, liveId, assetId, pickerStageId,
+                ...(deck ? {deck: {deckType: deck.deckType, ...(deck.userId ? {userId: deck.userId} : {})}} : {}),
+                previewOf: project.token, download: false})
         }).then(async (response) => {
             const prepared = await response.json();
             window.__elichikaQaPackReuse = {
@@ -1107,7 +1127,7 @@ def main():
             editor = Editor(device, pid, port, address)
             try:
                 result = exercise(editor, device, pid, args.startup_seconds, args.report,
-                                  original_quality=10 if args.original_high_quality else None,
+                                  original_quality=10 if args.original_high_quality or args.verify_original_import else None,
                                   private_worker=private_worker, opening_home=opening_home,
                                   paused_preview=paused_preview, verify_original_import=args.verify_original_import)
                 transport_passed = True
