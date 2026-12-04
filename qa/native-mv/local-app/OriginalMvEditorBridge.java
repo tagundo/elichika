@@ -60,7 +60,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private boolean previewMayBeEdited;
     private Closing closing;
     private final Runnable pollCommand = this::poll;
-    private final Runnable retryRestore = this::restoreWhenIdle;
+    private final Runnable retryClose = this::closeWhenIdle;
 
     private record Target(int live, int difficulty, int stage, int asset) {}
     private record Viewport(double x, double y, double width, double height,
@@ -212,7 +212,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     }
 
     private void requireSession(JSONObject request) throws JSONException {
-        if (generation == null || !generation.equals(request.get("session")) ||
+        if (closing != null || generation == null || !generation.equals(request.get("session")) ||
                 "closed".equals(phase)) throw new JSONException("Stale original MV session");
     }
 
@@ -248,11 +248,13 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
 
     private JSONObject status() throws JSONException {
         final OriginalMvEditorSession.Snapshot snapshot = engine == null ? null : engine.snapshot();
-        final boolean ready = "ready".equals(phase) && snapshot != null && snapshot.ready();
+        final boolean ready = closing == null && "ready".equals(phase) && snapshot != null && snapshot.ready();
         final JSONArray actions = new JSONArray();
         final JSONArray editKinds = new JSONArray();
         if (engine == null || ("closed".equals(phase) && closing == null)) actions.put("open");
-        if ("opening".equals(phase) || "ready".equals(phase)) actions.put("close").put("viewport");
+        if (closing == null && ("opening".equals(phase) || "ready".equals(phase))) {
+            actions.put("close").put("viewport");
+        }
         if (ready) {
             actions.put("play").put("pause").put("seek");
             for (int kind = 1; kind <= 4; ++kind) {
@@ -375,7 +377,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         }
         pending = null;
         wait.completed().accept(completed ? snapshot.result() : 0);
-        if (closing != null) restoreWhenIdle();
+        if (closing != null) closeWhenIdle();
         else if (pauseWhenIdle) requestPause();
     }
 
@@ -393,45 +395,64 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     }
 
     private void requestPause() {
-        if (engine == null || !engine.ready()) return;
-        if (pending != null || !engine.command(1, ++nextCommand, 0)) pauseWhenIdle = true;
-        else pauseWhenIdle = false;
+        if (closing != null || engine == null || !engine.ready()) return;
+        final long token = ++nextCommand;
+        pauseWhenIdle = pending != null || !engine.command(1, token, 0);
+        if (!pauseWhenIdle) awaitNative(token, ignored -> {});
     }
 
     private void endSession() { endSession(0, null); }
 
     private void endSession(long id, JavaScriptReplyProxy reply) {
         if (closing != null) return;
-        if (engine != null && !"error".equals(phase)) phase = "closed";
-        generation = null;
-        if (previewMayBeEdited && engine != null && engine.ready()) {
-            closing = new Closing(id, SystemClock.uptimeMillis() + 6500, reply);
-            restoreWhenIdle();
+        if (engine == null) {
+            if (reply != null) finishReply(reply, id, 1);
             return;
         }
-        suspend();
-        if (reply != null) finishReply(reply, id, 1);
+        pauseWhenIdle = false;
+        closing = new Closing(id, SystemClock.uptimeMillis() + 6500, reply);
+        closeWhenIdle();
     }
 
-    private void restoreWhenIdle() {
+    private void closeWhenIdle() {
         if (closing == null || pending != null || (resumeKnown && !resumed)) return;
-        main.removeCallbacks(retryRestore);
-        if (!previewMayBeEdited) {
-            closeRestored(1);
+        main.removeCallbacks(retryClose);
+        final OriginalMvEditorSession.Snapshot snapshot = engine.snapshot();
+        if (previewMayBeEdited) {
+            final long token = ++nextCommand;
+            if (engine.previewEdits(token, CLEAR_PREVIEW)) {
+                awaitNative(token, result -> {
+                    if (result == 1) previewMayBeEdited = false;
+                    else finishClose(result);
+                });
+                return;
+            }
+        } else if (snapshot != null && snapshot.ready() && snapshot.playing()) {
+            final long token = ++nextCommand;
+            if (engine.command(1, token, 0)) {
+                awaitNative(token, this::finishClose);
+                return;
+            }
+        } else {
+            finishClose(1);
             return;
         }
-        final long token = ++nextCommand;
-        if (engine.previewEdits(token, CLEAR_PREVIEW)) awaitNative(token, this::closeRestored);
-        else if (SystemClock.uptimeMillis() < closing.expires()) main.postDelayed(retryRestore, 50);
-        else closeRestored(0);
+        if (SystemClock.uptimeMillis() < closing.expires()) main.postDelayed(retryClose, 50);
+        else finishClose(0);
     }
 
-    private void closeRestored(int result) {
+    private void finishClose(int result) {
         final Closing finished = closing;
         closing = null;
-        if (result == 1) previewMayBeEdited = false;
-        else phase = "error";
-        suspend();
+        generation = null;
+        viewport = null;
+        if (result <= 0) phase = "error";
+        else if (!"error".equals(phase)) phase = "closed";
+        // The editor resumes its WebGL preview after receiving this reply.
+        Log.i(TAG, "MV_EDITOR PLAYER_PAUSE_BEGIN");
+        engine.pause();
+        Log.i(TAG, "MV_EDITOR PLAYER_PAUSE_RETURNED");
+        engine.hide();
         if (finished.reply() != null && ownsDocument()) finishReply(finished.reply(), finished.id(), result);
     }
 
@@ -497,7 +518,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         }
         if (closing != null) closing = new Closing(closing.id(), SystemClock.uptimeMillis() + 6500, closing.reply());
         if (pending != null) awaitNative(pending.command(), pending.completed());
-        else if (closing != null) restoreWhenIdle();
+        else if (closing != null) closeWhenIdle();
     }
 
     @Override public void onActivityPaused(Activity owner) {
