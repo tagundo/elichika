@@ -23,6 +23,8 @@
         const Class playable, animation, animationAsset, bundleClass, bundleRequest, assetRequest, asyncClass, single;
         const Method isDone, getBundle, loadAssets, getAssets, getClip, setClip, getName, getLength, getFps, isLegacy;
         uint32_t inFlight = 0, bundle = 0, owner = 0, track = 0, target = 0, original = 0, edited = 0;
+        uint32_t sourceTimelineClip = 0;
+        bool directlySampled = false;
         uint32_t reboundAnimator = 0, reboundDirectorValue = 0;
         bool replaced = false, done = false;
         bool graphObserved = false, rebound = false, reboundObserved = false;
@@ -62,6 +64,7 @@
             free(target);
             free(edited);
             free(original);
+            free(sourceTimelineClip);
             free(reboundAnimator);
             free(reboundDirectorValue);
         }
@@ -426,6 +429,7 @@
                 if (selected) throw std::runtime_error("Original Camera1 proof clip is ambiguous");
                 selected = playable;
                 source = authored;
+                sourceTimelineClip = hold(candidate);
             }
             if (!selected) throw std::runtime_error("Original Camera1 proof source clip not found");
             target=hold(selected);
@@ -472,6 +476,30 @@
             void *args[]={&owned};
             game.call(method,object(bundle),args);
             free(bundle);
+        }
+
+        Lens sampleDirect(Ref actor, Ref clip) {
+            const Ref bound = object(reboundAnimator);
+            const Class go = game.klass("UnityEngine", "GameObject");
+            const Class component = game.klass("UnityEngine", "Component");
+            const Ref target = game.call(game.method(component, "get_gameObject", false, go), bound);
+            if (!target) throw std::runtime_error("Original Camera1 Animator has no GameObject");
+            const Class noResult = game.klass("System", "Void");
+            const Class real = game.klass("System", "Double");
+            const Class timelineClip = game.klass("UnityEngine.Timeline", "TimelineClip");
+            double ownerTime = game.value<double>(game.getTime, object(owner));
+            void *timeArgs[] = {&ownerTime};
+            const double age = game.value<double>(game.method(timelineClip, "ToLocalTime", false, real, {real}),
+                                                   object(sourceTimelineClip), timeArgs);
+            if (!std::isfinite(age) || age < 0 || age > 442.0 / 60) {
+                throw std::runtime_error("Direct original camera sample is outside the pinned event");
+            }
+            float seconds = static_cast<float>(age);
+            void *args[] = {target, &seconds};
+            game.call(game.method(animation, "SampleAnimation", false, noResult, {go, single}), clip, args);
+            const Class work = game.klass("LLAS.Scene.Live.Components", "LiveCoreCameraWork");
+            game.call(game.method(work, "CorrectFov", false, noResult), cameraObjects(actor).work);
+            return readLens(actor);
         }
 
         void restoreSource() {
@@ -554,10 +582,19 @@
                                    " authored=" + std::to_string(sample.clipFov) + " rendered=" + std::to_string(sample.cameraFov) +
                                    " projectionY=" + std::to_string(sample.projectionY) + graphDetail(object(owner));
                         }
+                        if (rebound && !directlySampled) {
+                            directlySampled = true;
+                            changedAt = sample.frame;
+                            const Lens direct = sampleDirect(director, object(edited));
+                            return "Original temporary camera direct sample frame=" + std::to_string(direct.frame) +
+                                   " authored=" + std::to_string(direct.clipFov) + " rendered=" + std::to_string(direct.cameraFov) +
+                                   " projectionY=" + std::to_string(direct.projectionY);
+                        }
                         return {};
                     }
                     preview=sample;
                     restoreSource();
+                    if (directlySampled) sampleDirect(director, object(original));
                     phase=4;
                     return "Original temporary camera preview frame="+std::to_string(sample.frame)+" authored="+std::to_string(sample.clipFov)+
                            " rendered="+std::to_string(sample.cameraFov)+" projectionY="+std::to_string(sample.projectionY);
@@ -578,6 +615,7 @@
                 if (replaced) {
                     try {
                         restoreSource();
+                        if (directlySampled && reading.position < 7.25) sampleDirect(director, object(original));
                     } catch (const std::exception &error) {
                         if (!replaced) unload();
                         throw std::runtime_error(std::string("Original camera rollback failed: ") + error.what());
