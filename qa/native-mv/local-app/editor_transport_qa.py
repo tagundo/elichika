@@ -128,11 +128,13 @@ class Device:
     def window_focus(self):
         return self.parse_window_focus(self.run("shell", "dumpsys", "window", "displays"))
 
-    def worker_task(self, pid, worker):
-        host = self.run("logcat", "-d", "-b", "main", "--pid=" + str(pid), "-v", "brief", "-s",
+    def native_mv_log(self, pid):
+        return self.run("logcat", "-d", "-b", "main", "--pid=" + str(pid), "-v", "brief", "-s",
                         "ElichikaNativeMV:I")
-        preview = self.run("logcat", "-d", "-b", "main", "--pid=" + str(worker), "-v", "brief", "-s",
-                           "ElichikaNativeMV:I")
+
+    def worker_task(self, pid, worker):
+        host = self.native_mv_log(pid)
+        preview = self.native_mv_log(worker)
         owner_tasks = re.findall(rf"MV_EDITOR WORKER_WINDOW_STARTED hostPid={pid} task=(\d+)", host)
         worker_tasks = re.findall(rf"MV_WORKER CONNECTED pid={worker} task=(\d+) display=\d+", preview)
         ensure(owner_tasks and worker_tasks and owner_tasks[-1] == worker_tasks[-1],
@@ -252,15 +254,13 @@ class Device:
         renderer = self.renderer_pid(pid)
         if renderer is None:
             return {"originalDomain": False, "originalScene": False, "originalFrame": False}
-        output = self.run("logcat", "-d", "-b", "main", "--pid=" + str(renderer), "-v", "brief", "-s",
-                          "ElichikaNativeMV:I")
+        output = self.native_mv_log(renderer)
         if "MV_EDITOR FAILED" in output or "original MV stage -1" in output:
             raise RuntimeError("The original engine reported an editor playback failure")
         first_frame = "MV_EDITOR FIRST_FRAME" in output
         scene = f"MV_EDITOR SCENE_READY GL live {LIVE}" in output
         if self.isolated_editor:
-            host_output = self.run("logcat", "-d", "-b", "main", "--pid=" + str(pid), "-v", "brief", "-s",
-                                   "ElichikaNativeMV:I")
+            host_output = self.native_mv_log(pid)
             first_frame = (f"MV_WORKER ORIGINAL_FIRST_FRAME pid={renderer}" in output and
                            f"MV_EDITOR WORKER_FIRST_FRAME hostPid={pid} workerPid={renderer}" in host_output)
             scene = f"MV_EDITOR WORKER_CONNECTED hostPid={pid} workerPid={renderer}" in host_output
@@ -517,7 +517,50 @@ class Editor:
         }})()""")
 
 
-def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_quality=None, private_worker=None):
+def switch_home_while_opening(editor, device, pid, startup_seconds, evidence):
+    resolved = device.run("shell", "cmd", "package", "resolve-activity", "--brief", "-a",
+                          "android.intent.action.MAIN", "-c", "android.intent.category.HOME")
+    launcher = re.search(r"(?m)^([A-Za-z0-9_.]+)/[A-Za-z0-9_.$]+\s*$", resolved)
+    ensure(launcher is not None and launcher[1] != APP, "Android did not resolve a distinct system launcher")
+
+    def starting_worker():
+        device.require_pid(pid)
+        worker = device.renderer_pid(pid)
+        if worker is None:
+            return None
+        output = device.native_mv_log(worker)
+        ensure("MV_EDITOR FAILED" not in output and "original MV stage -1" not in output,
+               "The original Unity worker stopped before the opening HOME check")
+        if "MV_EDITOR PLAYER_CREATED" not in output:
+            return None
+        status = editor.original_status()
+        ensure(status.get("phase") == "opening" and status.get("session"),
+               "The original Unity worker was no longer opening before the HOME check")
+        return worker
+
+    evidence["stage"] = "waiting-for-opening-worker"
+    worker = wait_for("the original Unity player to start opening", starting_worker, startup_seconds)
+    task = device.worker_task(pid, worker)
+    evidence.update({"stage": "dispatching-home", "openingWorkerPid": worker, "task": task})
+    device.run("shell", "input", "keyevent", "KEYCODE_HOME")
+
+    def focused_launcher():
+        windows = device.window_focus()
+        return windows if any(f" {launcher[1]}/" in window for window in windows) else None
+
+    evidence["launcherFocus"] = wait_for("Android's launcher to take focus", focused_launcher, 15)
+    evidence["stage"] = "launcher-focused"
+    host_log = device.native_mv_log(pid)
+    ensure(f"MV_EDITOR WORKER_FIRST_FRAME hostPid={pid} " not in host_log,
+           "The editor presented an original frame before the launcher switch was observed")
+    evidence["homeBeforeFirstEditorFrame"] = True
+    ensure(device.task_in_recents(task), "Android did not retain the opening editor task in recents")
+    device.launch_editor()
+    evidence["stage"] = "editor-relaunch-requested"
+
+
+def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_quality=None, private_worker=None,
+             opening_home=None):
     wait_for("shipped Original renderer control", lambda: editor.visible("#mv-native-toggle"), 90)
     editor.click("#mv-native-toggle")
     ensure(editor.evaluate("document.querySelector('#mv-native-toggle').getAttribute('aria-pressed')") == "true",
@@ -553,6 +596,8 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
     if private_worker:
         private_worker.start()
     editor.click("#mv-native-open")
+    if opening_home is not None:
+        switch_home_while_opening(editor, device, pid, startup_seconds, opening_home)
 
     def read_ready():
         device.require_pid(pid)
@@ -573,6 +618,20 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
                "The original Unity renderer did not use the editor's selected quality preset")
     if private_worker:
         private_worker.running("first-open", pid, device.renderer_pid(pid))
+    if opening_home is not None:
+        opening_home["stage"] = "original-frame-presented"
+        renderer = device.renderer_pid(pid)
+        ensure(renderer is not None and device.worker_task(pid, renderer) == opening_home["task"],
+               "Android returned the original MV to a different editor task")
+        ensure(editor.evaluate("performance.timeOrigin", read_only=True) == editor.document_start,
+               "Returning during original MV startup replaced the editor document")
+        source = editor.evaluate("""(() => {
+            const source = window.MVStudio?.getState()?.project?.source;
+            return source ? [source.region, source.platform, Number(source.liveId), Number(source.assetId)] : null;
+        })()""", read_only=True)
+        ensure(source == ["gl", "android", int(LIVE), int(ASSET)],
+               "Returning during original MV startup lost the original editor project")
+        opening_home.update({"recoveredWorkerPid": renderer, "sameEditorDocument": True, "sameProject": True})
     device.capture_preview(evidence_path.with_name(evidence_path.stem + "-inline.png"), pid)
 
     def read():
@@ -614,8 +673,11 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
     if device.isolated_editor:
         device.require_same_apk_uid(pid, renderer)
         ensure(not device.original_mappings(pid), "The editor process itself mapped the original Unity engine")
+    if opening_home is not None:
+        opening_home.update({"stage": "playback-controls-verified", "sameEditorProcess": True})
     return {"pid": pid, "activity": EDITOR, "runtimeLibraries": mapped, "duration": ready["duration"],
             **({"rendererPid": renderer, "focusedWindows": device.window_focus()} if device.isolated_editor else {}),
+            **({"openingHome": opening_home} if opening_home is not None else {}),
             "begin": ready["time"], "playing": rising["time"], "paused": paused["time"],
             "held": settled["time"], "seek": sought["time"], "resumed": resumed["time"],
             **device.original_engine(pid)}
@@ -820,6 +882,7 @@ def main():
     parser.add_argument("--verify-isolated-editor", action="store_true")
     parser.add_argument("--original-high-quality", action="store_true")
     parser.add_argument("--verify-private-worker", action="store_true", help="Require a fresh app-owned server and profile")
+    parser.add_argument("--verify-opening-home", action="store_true", help="Return from the launcher during original MV startup")
     parser.add_argument("--reopen-native", action="store_true", help="Use the editor's native reopen control for worker lifecycle tests")
     parser.add_argument("--require-page-size", type=int, choices=(4096, 16384),
                         help="Require the Android system to report this kernel page size in bytes")
@@ -829,10 +892,11 @@ def main():
         parser.error("--trace-close-container requires a close test")
     if args.verify_stock_close and (args.verify_live_camera or args.verify_live_floor or args.verify_isolated_editor):
         parser.error("--verify-stock-close must run by itself with the inline renderer")
-    if (args.verify_private_worker or args.reopen_native) and not args.verify_isolated_editor:
-        parser.error("--verify-private-worker and --reopen-native require --verify-isolated-editor")
+    if (args.verify_private_worker or args.reopen_native or args.verify_opening_home) and not args.verify_isolated_editor:
+        parser.error("Private worker, native reopen and opening HOME checks require --verify-isolated-editor")
     device = Device(args.adb, args.serial, isolated_editor=args.verify_isolated_editor)
     private_worker = None
+    opening_home = {"stage": "not-started"} if args.verify_opening_home else None
     if args.verify_private_worker:
         from editor_private_worker_qa import PrivateWorkerProof
         private_worker = PrivateWorkerProof(device, args.report.with_name(args.report.stem + "-private-worker.json"))
@@ -869,7 +933,7 @@ def main():
             try:
                 result = exercise(editor, device, pid, args.startup_seconds, args.report,
                                   original_quality=10 if args.original_high_quality else None,
-                                  private_worker=private_worker)
+                                  private_worker=private_worker, opening_home=opening_home)
                 transport_passed = True
                 if args.verify_live_camera:
                     from editor_live_camera_qa import exercise_live_camera
@@ -934,6 +998,10 @@ def main():
     finally:
         if private_worker:
             private_worker.save()
+        if opening_home is not None:
+            diagnostic = args.report.with_name(args.report.stem + "-opening-home.json")
+            diagnostic.parent.mkdir(parents=True, exist_ok=True)
+            diagnostic.write_text(json.dumps(opening_home, indent=2) + "\n", encoding="utf-8")
     report = {"schema": "elichika.android-native-editor-transport/1", "region": "gl", "liveId": int(LIVE),
               "assetId": int(ASSET), "pickerStageId": int(STAGE), "platform": platform, "checks": result}
     receipt = json.dumps(report, indent=2) + "\n"
