@@ -58,13 +58,15 @@ final class StockMvFixtureCache {
     private StockMvFixtureCache() {}
 
     static Path persistentRoot(File externalFiles, File internalFiles) throws IOException {
+        Path base = internalFiles.toPath();
         if (externalFiles != null && Files.isDirectory(externalFiles.toPath()) &&
                 Files.isWritable(externalFiles.toPath())) {
-            return externalFiles.toPath().toRealPath();
+            base = externalFiles.toPath();
         }
-        final Path internal = internalFiles.toPath().toRealPath().resolve("files");
-        ensureDirectory(internal);
-        return internal;
+        // The original Android PathResolver appends /files to either Context directory.
+        final Path root = base.toRealPath().resolve("files");
+        ensureDirectory(root);
+        return root;
     }
 
     static synchronized int install(Path archive, Path root) throws IOException {
