@@ -1,6 +1,7 @@
 #import "ElichikaHost.h"
 #import "ElichikaPythonRuntime.h"
 #import "SIFASMVExportSession.h"
+#import "SIFASMVExportBindings.h"
 #include "HostCore.hpp"
 #include "NavigationPolicy.hpp"
 #include "SIFASProfile.h"
@@ -517,6 +518,21 @@ static BOOL ELIsPanelURL(NSURL *url) {
     }
     return url.port && [ports containsObject:url.port];
 }
+static BOOL ELIsOriginalMVEditorURL(NSURL *url) {
+    if (!ELIsPanelURL(url)) return NO;
+    NSURL *tools = [NSURL URLWithString:ELRuntimeStatus[@"tools_url"] ?: @""];
+    return [url.scheme isEqual:tools.scheme] && [url.host isEqual:tools.host] && [url.port isEqual:tools.port];
+}
+static NSString *ELOriginalMVBridgeScript(void) {
+    return @"(()=>{const bridge={onmessage:null,postMessage(payload){"
+        "let request;try{if(typeof payload!=='string'||payload.length>4096)return;request=JSON.parse(payload)}catch(_){return}"
+        "if(!request||request.version!==1||!Number.isSafeInteger(request.id)||request.id<1)return;"
+        "const send=(reply)=>{if(typeof bridge.onmessage==='function')bridge.onmessage({data:JSON.stringify(reply)})};"
+        "window.ElichikaIOS.request('originalMV',{request}).then("
+        "result=>send({version:1,id:request.id,ok:true,result}),"
+        "error=>send({version:1,id:request.id,ok:false,error:String(error.message||error)}));"
+        "}};Object.defineProperty(window,'ElichikaOriginalMvNative',{value:bridge});})();";
+}
 static NSURL *ELAccountsURL(void) {
     NSDictionary *server=[ELRuntimeStatus[@"server"] isKindOfClass:NSDictionary.class] ? ELRuntimeStatus[@"server"] : nil;
     if ([server[@"ready"] boolValue]) return [NSURL URLWithString:@"http://127.0.0.1:8080/webui/user"];
@@ -931,6 +947,10 @@ BOOL ElichikaHostShowGame(void) {
         // while a picker is open cannot resolve a newer document's request ID.
         NSString *script=@"(()=>{window.ElichikaUnifiedNavigation=true;const p=new Map();let n=0;const d=(globalThis.crypto&&crypto.randomUUID)?crypto.randomUUID():String(Date.now())+'-'+Math.random();window.__elichikaNativeDocument=d;window.ElichikaIOS=Object.freeze({request:(action,options={})=>new Promise((resolve,reject)=>{const id=String(++n);p.set(id,{resolve,reject});window.webkit.messageHandlers.elichika.postMessage({...options,id,action,document:d});})});window.addEventListener('elichika-native-result',e=>{const x=e.detail;if(!x||x.document!==d)return;const j=p.get(x.id);if(j){p.delete(x.id);x.error?j.reject(Error(x.error)):j.resolve(x.result)}})})();";
         [configuration.userContentController addUserScript:[[WKUserScript alloc] initWithSource:script injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+        if (section==3) {
+            [configuration.userContentController addUserScript:[[WKUserScript alloc]
+                initWithSource:ELOriginalMVBridgeScript() injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+        }
         if (section==0 || section==3) {
             NSString *languageScript=[NSString stringWithFormat:@"window.ElichikaIOSLanguage=%@;",ELJSON(ELAppUILanguage())];
             [configuration.userContentController addUserScript:[[WKUserScript alloc] initWithSource:languageScript injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
@@ -1441,6 +1461,17 @@ BOOL ElichikaHostShowGame(void) {
 #endif
     if ([action isEqual:@"status"]) {
         [self reply:identifier inWebView:source document:document result:[NSJSONSerialization JSONObjectWithData:[ElichikaHostDiagnosticsJSON() dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL] error:nil]; return;
+    }
+    if ([action isEqual:@"originalMV"]) {
+        if (source!=_sectionWebViews[@3] || !ELIsOriginalMVEditorURL(message.frameInfo.request.URL) ||
+            !ELIsOriginalMVEditorURL(source.URL)) {
+            [self reply:identifier inWebView:source document:document result:nil error:@"The original MV bridge is available only in Elichika's local editor."];
+            return;
+        }
+        NSString *controlError = nil;
+        NSDictionary *result = SIFASMVBindingsEditorRequest(request[@"request"], &controlError);
+        [self reply:identifier inWebView:source document:document result:result error:controlError];
+        return;
     }
     if ([action isEqual:@"setEditorSection"] && source==_sectionWebViews[@3]) {
         id section=request[@"section"];

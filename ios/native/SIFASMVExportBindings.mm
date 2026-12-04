@@ -1070,6 +1070,7 @@ void capture_frame(void *target) {
 }
 
 #include "SIFASMVQueueBindings.inc"
+#include "SIFASMVEditorPlayback.hpp"
 }
 
 BOOL SIFASMVBindingsInstallOriginals(const SIFASMVBindingOriginals *input,NSError **error) {
@@ -1085,6 +1086,130 @@ BOOL SIFASMVBindingsInstallOriginals(const SIFASMVBindingOriginals *input,NSErro
 }
 NSDictionary *SIFASMVBindingsStatus(void) {
     return @{@"profile":@"GL-3.12.0-offline-static",@"installed":@(installed),@"active":@(active.load()),@"quarantined":@(quarantined),@"liveDirectorObserved":@(runtime_ready&&director&&observed_director_root),@"finalOverlayObserved":@(observed_overlay_root!=0),@"simulationTick":@(tick),@"phase":[NSString stringWithUTF8String:cached.phase],@"lastFailure":[NSString stringWithUTF8String:cached.failure]};
+}
+static BOOL queueOpenSelection(QueuedSelection selection, bool usePickerDeck, void (^completion)(NSString *));
+static void attachEditorPlayback(const editorPlayback::Loaded &loaded) {
+    editorPlayback::sessionDirector = loaded.directorId;
+    editorPlayback::sessionState = loaded.stateId;
+    editorPlayback::editorPaused = false;
+}
+static BOOL editorNavigate(NSDictionary *target, const QueuedSelection &selection, BOOL usePickerDeck) {
+    using namespace editorPlayback;
+    NSString *nextSession = NSUUID.UUID.UUIDString;
+    BOOL accepted = queueOpenSelection(selection, usePickerDeck, ^(NSString *failure) {
+        if (![session isEqual:nextSession]) return;
+        opening = false;
+        Loaded next;
+        if (!failure && readLoaded(next) == Readiness::Ready && sameTarget(target, next)) {
+            attachEditorPlayback(next);
+        } else {
+            clearSession();
+            openError = failure ?: @"The original game loaded a different MV, stage or timeline.";
+        }
+    });
+    if (!accepted) return NO;
+    clearSession();
+    session = nextSession;
+    opening = true;
+    openError = nil;
+    return YES;
+}
+NSDictionary *SIFASMVBindingsEditorCurrentTarget(void) {
+    try {
+        editorPlayback::Loaded loaded;
+        return editorPlayback::readLoaded(loaded) == editorPlayback::Readiness::Ready ?
+            editorPlayback::targetOf(loaded) : nil;
+    } catch (...) { return nil; }
+}
+NSDictionary *SIFASMVBindingsEditorRequest(NSDictionary *request, NSString **error) {
+    using namespace editorPlayback;
+    auto reject = [&](NSString *message) -> NSDictionary * { if (error) *error = message; return nil; };
+    if (![NSThread isMainThread] || ![request isKindOfClass:NSDictionary.class])
+        return reject(@"Invalid original MV request.");
+    NSString *command = request[@"command"];
+    int32_t version;
+    if (![command isKindOfClass:NSString.class] || command.length > 16 ||
+        !queueSelectionInt(request[@"version"], 1, version) || version != 1)
+        return reject(@"Invalid original MV request.");
+    try {
+        Loaded loaded;
+        const Readiness readiness = readLoaded(loaded);
+        if ([command isEqual:@"status"]) return status(readiness, loaded);
+        if ([command isEqual:@"open"]) {
+            QueuedSelection selection{};
+            id target = request[@"target"];
+            if (!targetSelection(target, selection)) return reject(@"Invalid original MV target for this client region.");
+            if (opening || (readiness != Readiness::Idle && readiness != Readiness::Ready))
+                return reject(@"The original game is not ready to change MVs.");
+            openError = nil;
+            if (readiness == Readiness::Ready && sameTarget(target, loaded)) {
+                if (!stableSession(loaded)) {
+                    clearSession();
+                    session = NSUUID.UUID.UUIDString;
+                    attachEditorPlayback(loaded);
+                }
+            } else if (!editorNavigate(target, selection, YES)) {
+                return reject(@"The original game could not open the selected MV picker.");
+            }
+            return status(readiness, loaded);
+        }
+        if (opening || readiness != Readiness::Ready)
+            return reject(@"Wait for the original MV to finish loading.");
+        if (!stableSession(loaded) || ![session isEqual:request[@"session"]])
+            return reject(@"The original MV scene changed. Reconnect the preview.");
+        if ([command isEqual:@"reload"]) {
+            id target = request[@"target"];
+            if (!sameTarget(target, loaded) || (editorPaused && !readyToPlay(loaded)))
+                return reject(@"The original MV changed or is still pausing.");
+            NSDictionary *saved = SIFASMVBindingsQueueSelectionChecked(nullptr, nullptr, nullptr);
+            QueuedSelection selection{};
+            if (!saved || !queueDecodeSelection(saved, selection) || !editorNavigate(target, selection, NO))
+                return reject(@"The original MV could not be reloaded with its current formation.");
+            return status(Readiness::Busy, Loaded{});
+        }
+        if ([command isEqual:@"close"] && (!editorPaused || readyToPlay(loaded))) {
+            if (editorPaused) {
+                using Resume = void (*)(void *, const void *);
+                native<Resume>(profile.resume.address)(loaded.mediator, nullptr);
+            }
+            clearSession();
+            return status(readiness, loaded, true);
+        }
+        if ([command isEqual:@"pause"] && readyToPause(loaded)) {
+            // Two original bool fields: tutorial waiting and audio fade. The
+            // original mediator queues the real stage/audio/animation pause.
+            using Pause = void (*)(void *, uint16_t, const void *);
+            native<Pause>(profile.pause.address)(loaded.mediator, 0, nullptr);
+            editorPaused = true;
+        } else if ([command isEqual:@"play"] && readyToPlay(loaded)) {
+            // Reuse the stock mediated resume in an editor-owned pause.
+            // The game manager is still in ordinary playback state.
+            using Resume = void (*)(void *, const void *);
+            native<Resume>(profile.resume.address)(loaded.mediator, nullptr);
+            editorPaused = false;
+        } else if ([command isEqual:@"seek"] && readyToSeek(loaded)) {
+            id time = request[@"time"];
+            if (![time isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)time) == CFBooleanGetTypeID())
+                return reject(@"Invalid original MV position.");
+            double seconds = [time doubleValue];
+            if (!isfinite(seconds) || seconds < 0 || seconds > loaded.duration)
+                return reject(@"Original MV position is outside the song.");
+            int32_t ms = static_cast<int32_t>(llround(seconds * 1000));
+            const int32_t last = static_cast<int32_t>(llround(loaded.duration * 1000)) - 1;
+            if (ms > last) ms = last;
+            // Stock SeekTime updates CRI, the timeline and its synchronization
+            // baseline together, and evaluates the paused graph immediately.
+            using Seek = void (*)(void *, int32_t, const void *);
+            native<Seek>(profile.seek.address)(loaded.synchronizer, ms, nullptr);
+        } else {
+            return reject(@"This original MV action is unavailable in the current game state.");
+        }
+        Loaded updated;
+        const auto updatedReadiness = readLoaded(updated);
+        return status(updatedReadiness, updated);
+    } catch (...) {
+        return reject(@"The original game rejected the MV control.");
+    }
 }
 NSDictionary *SIFASMVBindingsSongSnapshot(void) {
     if(![NSThread isMainThread]||active)return @{};
@@ -1128,7 +1253,7 @@ NSString *SIFASMVBindingsQueueSelectionDefect(NSDictionary *input) {
     if(queueDecodeSelection(input,selection,&legacySuit))return nil;
     return legacySuit?@"selection.legacy-suit":@"selection.invalid";
 }
-BOOL SIFASMVBindingsQueueOpen(NSDictionary *input,void (^completion)(NSString *)) {
+static BOOL queueOpenSelection(QueuedSelection selection, bool usePickerDeck, void (^completion)(NSString *)) {
     if(!completion)return NO;
     if(!queueOnUnityThread()){queueLog("open rejected at thread.unity: not on the Unity main thread");return NO;}
     if(!queueEnsureRuntime()){queueLog("open rejected at runtime.rejected: the static export profile did not verify");return NO;}
@@ -1137,14 +1262,6 @@ BOOL SIFASMVBindingsQueueOpen(NSDictionary *input,void (^completion)(NSString *)
         return NO;
     }
     if(queueNavigation.phase!=QueueNavigationPhase::Idle){queueLog("open rejected at navigation.busy: phase %d",static_cast<int>(queueNavigation.phase));return NO;}
-    QueuedSelection selection{};
-    bool legacySuit=false;
-    if(!queueDecodeSelection(input,selection,&legacySuit)){
-        queueLog("open rejected at selection.decode: %s",legacySuit?
-            "an earlier build saved the Nullable HasValue byte as the suit id (suit_id 1); register the MV again":
-            "the saved selection is invalid");
-        return NO;
-    }
     try {
         void *manager=queueSceneManager();
         if(!manager){queueLog("open rejected at scene-manager: unavailable");return NO;}
@@ -1152,6 +1269,7 @@ BOOL SIFASMVBindingsQueueOpen(NSDictionary *input,void (^completion)(NSString *)
         void *scene=queueFindUniqueUnityObject(*f.scene_pre_final.owner,true);
         if(scene&&!(queueNavigation.sourceScene=root(scene))){queueLog("open rejected at scene.retain: the loaded MV scene could not be retained");return NO;}
         queueNavigation.selection=selection;
+        queueNavigation.usePickerDeck=usePickerDeck;
         queueNavigation.sourceDirector=director&&alive(director)?
             native<int32_t (*)(void *,const void *)>(0x103952b08)(director,nullptr):0;
         void *transition=queueDeckTransition(selection);
@@ -1173,6 +1291,17 @@ BOOL SIFASMVBindingsQueueOpen(NSDictionary *input,void (^completion)(NSString *)
         queueLog("open rejected at game.exception: %s",managed_failure[0]?managed_failure:"a game call threw while opening the MV");
         queueCompleteNavigation(nil);return NO;
     }
+}
+BOOL SIFASMVBindingsQueueOpen(NSDictionary *input,void (^completion)(NSString *)) {
+    QueuedSelection selection{};
+    bool legacySuit=false;
+    if(!queueDecodeSelection(input,selection,&legacySuit)){
+        queueLog("open rejected at selection.decode: %s",legacySuit?
+            "an earlier build saved the Nullable HasValue byte as the suit id (suit_id 1); register the MV again":
+            "the saved selection is invalid");
+        return NO;
+    }
+    return queueOpenSelection(selection, false, completion);
 }
 void SIFASMVBindingsQueueCancelNavigation(void) {
     if(queueOnUnityThread()&&queueNavigation.phase!=QueueNavigationPhase::Idle)
@@ -1307,7 +1436,7 @@ extern "C" void *SIFASMVQueueMemberAssets(int32_t liveMaster,uint64_t deck,const
     const auto caller=reinterpret_cast<intptr_t>(__builtin_return_address(0));
     const bool sceneLoad=caller==0x101ea098c+slide;
     if(!queueOnUnityThread() || queueAssetScope)return fallback(liveMaster,deck,mi);
-    if(queueNavigation.phase!=QueueNavigationPhase::Playing ||
+    if(queueNavigation.usePickerDeck || queueNavigation.phase!=QueueNavigationPhase::Playing ||
        queueNavigation.selection.liveMaster!=liveMaster || queueNavigation.selection.deck!=queueNullableValue(deck)) {
         void *assets=fallback(liveMaster,deck,mi);
         if(sceneLoad && queueObserved.stateId==queueLiveStateId() &&
@@ -1384,6 +1513,7 @@ extern "C" void *SIFASMVQueueLiveVO(const void *mi) {
     const auto caller=reinterpret_cast<intptr_t>(__builtin_return_address(0));
     void *liveVO=queueOriginals.queueLiveVO(mi);
     if(caller!=0x101379ac0+slide || !queueOnUnityThread())return liveVO;
+    editorPlayback::observeLiveVO(liveVO);
     void *setting=static_instance(liveVO,&queueLiveVOClass)?load<void *>(liveVO,0x18):nullptr;
     if(queueApplyingSelection()) {
         queueMarkOverriddenLoad(queueLiveStateId());

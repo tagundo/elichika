@@ -51,6 +51,11 @@ typedef struct {
 
 FOUNDATION_EXPORT BOOL SIFASMVBindingsInstallOriginals(const SIFASMVBindingOriginals *originals, NSError **error);
 FOUNDATION_EXPORT NSDictionary *SIFASMVBindingsStatus(void);
+/* Only call on the established original Unity main thread. No native scene
+ * is impersonated when the selected MV has not been loaded in the game. */
+FOUNDATION_EXPORT NSDictionary *_Nullable SIFASMVBindingsEditorCurrentTarget(void);
+FOUNDATION_EXPORT NSDictionary *_Nullable SIFASMVBindingsEditorRequest(NSDictionary *request, NSString *_Nullable *_Nullable error);
+
 FOUNDATION_EXPORT NSDictionary *SIFASMVBindingsSongSnapshot(void);
 FOUNDATION_EXPORT NSDictionary *SIFASMVBindingsAudioSelection(void);
 /* The loaded MV's selection only when the scene load itself confirms it: a
