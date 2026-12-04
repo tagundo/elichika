@@ -19,7 +19,7 @@ struct QueueNavigation {
     QueuedSelection selection;
     uint32_t sourceScene, transition;
     int32_t sourceDirector;
-    bool consumedAssetSelection, qualityApplied, settingApplied, assetFailure;
+    bool pickerOnly, consumedAssetSelection, qualityApplied, settingApplied, assetFailure;
 };
 QueueNavigation queueNavigation{};
 QueuedSelection queueLoadedSelection{};
@@ -68,7 +68,11 @@ constexpr StaticClass queueFacialPathClass{"LLAS.DM.ValueObject.MemberFacialPath
 constexpr StaticClass queueFacialAnimationPathClass{"LLAS.DM.ValueObject.MemberFacialAnimationPathVO",0x10484c980,false};
 
 bool queueOnUnityThread() {
-    return [NSThread isMainThread] && thread_known && pthread_equal(pthread_self(),unity_thread);
+    if(![NSThread isMainThread])return false;
+    pthread_mutex_lock(&guard);
+    const bool owner=thread_known && pthread_equal(pthread_self(),unity_thread);
+    pthread_mutex_unlock(&guard);
+    return owner;
 }
 bool queueReadyForBindings() {
     return queueOnUnityThread() && installed && runtime_ready && !active && !quarantined;
@@ -417,28 +421,41 @@ bool queueBeginningPicker(void *deckScene) {
     void *vo=load<void *>(picker,0x98);
     if(!vo||load<int32_t>(vo,0x10)!=queueNavigation.selection.liveMaster)return false;
     if(load<uint8_t>(vo,0x28)||load<uint8_t>(vo,0x29))return false;
-    void *tabGroup=load<void *>(picker,0x20);
-    void *tabs=tabGroup?load<void *>(tabGroup,0x58):nullptr;
     void *stageVO=load<void *>(vo,0x18);
     void *stages=stageVO?load<void *>(stageVO,0x10):nullptr;
-    uint32_t countTabs=length(tabs,16),countStages=length(stages,64);
-    if(countTabs==UINT32_MAX||countStages==UINT32_MAX)return false;
-    int32_t tabIndex=-1,stageIndex=-1;
+    uint32_t countStages=length(stages,64);
+    if(countStages==UINT32_MAX)return false;
+    int32_t stageIndex=-1;
+    for(uint32_t i=0;i<countStages;i++) {
+        void *stage=element(stages,i);
+        if(stage&&!load<uint8_t>(stage,0x20)&&load<int32_t>(stage,0x10)==queueNavigation.selection.stage)stageIndex=i;
+    }
+    if(stageIndex<0)return false;
+    auto selectStage=[&]() {
+        native<void (*)(void *,int32_t,const void *)>(0x10157cc48)(picker,stageIndex,nullptr);
+    };
+    // Stay in the game's ordinary picker. The export-only Play coroutine and
+    // selection overrides are reached only after entering Playing below.
+    if(queueNavigation.pickerOnly) {
+        selectStage();
+        return load<void *>(picker,0x78)==element(stages,stageIndex);
+    }
+
+    void *tabGroup=load<void *>(picker,0x20);
+    void *tabs=tabGroup?load<void *>(tabGroup,0x58):nullptr;
+    uint32_t countTabs=length(tabs,16);
+    if(countTabs==UINT32_MAX)return false;
+    int32_t tabIndex=-1;
     for(uint32_t i=0;i<countTabs;i++) {
         void *tab=element(tabs,i);
         if(tab&&load<int32_t>(tab,0x10)==queueNavigation.selection.liveMaster&&
            queueNullableValue(load<uint64_t>(tab,0x14))==queueNavigation.selection.deck)tabIndex=i;
     }
-    for(uint32_t i=0;i<countStages;i++) {
-        void *stage=element(stages,i);
-        if(stage&&!load<uint8_t>(stage,0x20)&&load<int32_t>(stage,0x10)==queueNavigation.selection.stage)stageIndex=i;
-    }
-    if(tabIndex<0||stageIndex<0)return false;
+    if(tabIndex<0)return false;
     native<void (*)(void *,int32_t,const void *)>(0x1018c02a0)(tabGroup,tabIndex,nullptr);
-    native<void (*)(void *,int32_t,const void *)>(0x10157cc48)(picker,stageIndex,nullptr);
+    selectStage();
     void *selectedTab=native<void *(*)(void *,const void *)>(0x1018bfd84)(tabGroup,nullptr);
-    void *selectedStage=load<void *>(picker,0x78);
-    if(selectedTab!=element(tabs,tabIndex)||selectedStage!=element(stages,stageIndex))return false;
+    if(selectedTab!=element(tabs,tabIndex)||load<void *>(picker,0x78)!=element(stages,stageIndex))return false;
     // The original picker coroutine prefetches these models, then dispatches
     // the regular Play RPC and normal LiveMvScene coroutine via its callback.
     void *routine=native<void *(*)(void *,const void *)>(0x10157cbb4)(picker,nullptr);
@@ -458,7 +475,11 @@ void queueCompleteNavigation(NSString *error) {
 void queuePollNavigation(uint64_t generation, unsigned remaining) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,250*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
         if(generation!=queueNavigationGeneration || queueNavigation.phase==QueueNavigationPhase::Idle)return;
-        if(!remaining) { queueCompleteNavigation(@"Timed out while preparing the registered MV."); return; }
+        if(!remaining) {
+            queueCompleteNavigation(queueNavigation.pickerOnly ? @"Timed out waiting for the game's MV picker." :
+                                                                  @"Timed out while preparing the registered MV.");
+            return;
+        }
         try {
             void *manager=queueSceneManager();
             if(manager && !native<uint8_t (*)(void *,const void *)>(0x10162d11c)(manager,nullptr)) {
@@ -468,7 +489,10 @@ void queuePollNavigation(uint64_t generation, unsigned remaining) {
                     if(picker) {
                         void *data=load<void *>(picker,0x48);
                         if(data==e.gchandle_get_target(queueNavigation.transition)) {
-                            if(!queueBeginningPicker(picker))queueCompleteNavigation(@"The registered MV deck or stage is unavailable.");
+                            const bool pickerOnly=queueNavigation.pickerOnly;
+                            if(!queueBeginningPicker(picker))queueCompleteNavigation(pickerOnly ? @"The game's selected MV or stage is unavailable." :
+                                                                                                 @"The registered MV deck or stage is unavailable.");
+                            else if(pickerOnly)queueCompleteNavigation(nil);
                         }
                     }
                 } else if(queueNavigation.assetFailure) {

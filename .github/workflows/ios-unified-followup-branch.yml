@@ -1,9 +1,9 @@
-name: Unified IPA head accessory candidate
+name: Unified IPA native 3D MV candidate
 
 on:
   push:
     branches:
-      - codex/ios-unified-head-accessory-rig
+      - codex/native-mv-in-elichika
 
 permissions:
   contents: read
@@ -14,4 +14,4 @@ jobs:
     uses: ./.github/workflows/ios-unified.yml
     with:
       mode: full-candidate
-      version: '2026.12.04.2'
+      version: '2026.12.04.3'

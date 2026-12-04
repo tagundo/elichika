@@ -74,6 +74,11 @@ FOUNDATION_EXPORT NSDictionary *_Nullable SIFASMVBindingsQueueSelectionChecked(N
 FOUNDATION_EXPORT NSString *_Nullable SIFASMVBindingsQueueSelectionDefect(NSDictionary *selection);
 FOUNDATION_EXPORT BOOL SIFASMVBindingsQueueOpen(NSDictionary *selection,
                                               void (^completion)(NSString *_Nullable error));
+/* Opens the original deck picker with the requested stage selected. Difficulty
+ * is the game's LiveDifficultyId for liveMaster. YES means accepted; completion
+ * reports whether the picker opened. The player starts playback in the picker. */
+FOUNDATION_EXPORT BOOL SIFASMVBindingsOpenPicker(int32_t liveMaster, int32_t difficulty, int32_t pickerStage,
+                                                void (^completion)(NSString *_Nullable error));
 FOUNDATION_EXPORT void SIFASMVBindingsQueueCancelNavigation(void);
 FOUNDATION_EXPORT BOOL SIFASMVBindingsBegin(SIFASMVBindingConfiguration configuration,
                                           SIFASMVBindingCallbacks callbacks, NSError **error);

@@ -2,6 +2,7 @@
 #error SimulatorProbe is test-only and must never be compiled into a game IPA.
 #endif
 #import <UIKit/UIKit.h>
+#import <WebKit/WebKit.h>
 #import "../ElichikaHost.h"
 #import "../ElichikaPythonRuntime.h"
 #include "../ProbeBudget.hpp"
@@ -14,6 +15,119 @@ static void ELProbeStartupMarker(const char *stage) {
 }
 
 static NSUInteger ELFakeGameStarts;
+
+static UIView *ELProbeView(UIView *root, NSString *identifier) {
+    if ([root.accessibilityIdentifier isEqualToString:identifier]) return root;
+    for (UIView *child in root.subviews)
+        if (UIView *match=ELProbeView(child,identifier)) return match;
+    return nil;
+}
+
+static BOOL ELProbeVisible(UIView *view) {
+    if (!view.window) return NO;
+    for (UIView *ancestor=view; ancestor; ancestor=ancestor.superview)
+        if (ancestor.hidden || ancestor.alpha<=0.01) return NO;
+    return YES;
+}
+
+typedef void (^ELProbeNativePicker)(int32_t live, int32_t difficulty, int32_t stage,
+                                    void (^completion)(NSString *error));
+
+@protocol ELProbeNativeCatalog <NSObject>
+@property(nonatomic,copy) ELProbeNativePicker openPicker;
+- (void)receiveCatalog:(NSDictionary *)catalog;
+@end
+
+static BOOL ELProbeNativeMVSelection(UIView *view, UITableView *songs, UIButton *open) {
+    id<ELProbeNativeCatalog> panel=(id<ELProbeNativeCatalog>)view;
+    if (![panel respondsToSelector:@selector(receiveCatalog:)] || ![panel respondsToSelector:@selector(openPicker)]) return NO;
+    ELProbeNativePicker original=panel.openPicker;
+    if (!original) return NO;
+    // The GL Umi 10004 special variant uses distinct picker, asset and scene IDs.
+    // Supply catalog metadata to UIKit, substituting only the native picker at the boundary.
+    [panel receiveCatalog:@{@"songs":@[
+        @{@"id":@12035,@"title":@"I'm Still...",@"variants":@[
+            @{@"id":@1203503,@"source":@"mv",@"label":@"Special Stage",@"nativeDifficultyId":@12035301,
+              @"pickerStageId":@1000601,@"stageId":@1000601}]},
+        @{@"id":@10004,@"title":@"Yuuki no Reason",@"variants":@[
+            @{@"id":@1000401,@"source":@"mv",@"label":@"First Stage",@"nativeDifficultyId":@10004101,
+              @"pickerStageId":@1000702,@"stageId":@1000702},
+            @{@"id":@1000403,@"source":@"mv",@"label":@"Special Stage",@"nativeDifficultyId":@10004301,
+              @"pickerStageId":@1000401,@"stageId":@1000301},
+            @{@"id":@1000404,@"source":@"difficulty",@"label":@"Rhythm Game Only",@"nativeDifficultyId":@10004401,
+              @"pickerStageId":@1000702,@"stageId":@1000702}]}]}];
+    if ([songs.dataSource tableView:songs numberOfRowsInSection:0]!=2) return NO;
+    NSIndexPath *second=[NSIndexPath indexPathForRow:1 inSection:0];
+    [songs.delegate tableView:songs didSelectRowAtIndexPath:second];
+    if ([songs.dataSource tableView:songs numberOfRowsInSection:0]!=2 || open.enabled || !ELProbeVisible(open)) return NO;
+    [songs.delegate tableView:songs didSelectRowAtIndexPath:second];
+    if (!open.enabled) return NO;
+    __block NSUInteger calls=0;
+    __block BOOL matched=NO;
+    panel.openPicker=^(int32_t live,int32_t difficulty,int32_t stage,void (^finished)(NSString *)) {
+        ++calls;
+        matched=live==10004 && difficulty==10004301 && stage==1000401;
+        finished(@"Simulator picker fixture");
+    };
+    [open sendActionsForControlEvents:UIControlEventTouchUpInside];
+    panel.openPicker=original;
+    return calls==1 && matched && open.enabled;
+}
+
+static void ELProbeTimelineDestination(WKWebView *editor, NSString *document, NSTimeInterval deadline,
+                                       void (^completion)(BOOL)) {
+    if (NSProcessInfo.processInfo.systemUptime>=deadline) { completion(NO); return; }
+    [editor evaluateJavaScript:@"({document:window.__elichikaNativeDocument,section:window.ElichikaNavigation?.currentSection()})"
+        completionHandler:^(id value, NSError *error) {
+        if (error || ![value isKindOfClass:NSDictionary.class] || ![value[@"document"] isEqual:document]) {
+            completion(NO); return;
+        }
+        if (ELProbeVisible(editor) && [value[@"section"] isEqual:@"mv"]) { completion(YES); return; }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_MSEC*100),dispatch_get_main_queue(),^{
+            ELProbeTimelineDestination(editor,document,deadline,completion);
+        });
+    }];
+}
+
+// Use the production UIView controls and their actions in the retained host.
+// This Simulator target supplies a fake game; only a real device can prove Unity playback.
+static void ELProbeNativeMVDestination(void (^completion)(NSDictionary *)) {
+    UIViewController *presenter=ElichikaHostPresenter();
+    if ([presenter isKindOfClass:UINavigationController.class])
+        presenter=((UINavigationController *)presenter).visibleViewController;
+    UIView *view=presenter.view;
+    UIButton *destination=(UIButton *)ELProbeView(view,@"elichika.destination.mv");
+    NSDictionary *documents=[presenter respondsToSelector:NSSelectorFromString(@"sectionWebViews")]
+        ? [presenter valueForKey:@"sectionWebViews"] : nil;
+    WKWebView *editor=documents[@3];
+    NSMutableDictionary *result=[@{ @"scope":@"SIMULATOR_NATIVE_MV_ROUTE_ONLY", @"actual_unity_playback":@NO,
+        @"native_default":@NO, @"selection_forwarded":@NO, @"editor_explicit_and_retained":@NO, @"reselect_native_default":@NO } mutableCopy];
+    if (![destination isKindOfClass:UIButton.class] || !destination.enabled || !editor || !view.window) {
+        completion(result); return;
+    }
+    [editor evaluateJavaScript:@"window.__elichikaNativeDocument" completionHandler:^(id document, NSError *error) {
+        if (error || ![document isKindOfClass:NSString.class] || ![document length]) { completion(result); return; }
+        [destination sendActionsForControlEvents:UIControlEventTouchUpInside];
+        UIView *native=ELProbeView(view,@"elichika.nativeMV");
+        UITableView *songs=(UITableView *)ELProbeView(native,@"elichika.nativeMV.songs");
+        UIButton *open=(UIButton *)ELProbeView(native,@"elichika.nativeMV.open");
+        UIButton *timeline=(UIButton *)ELProbeView(native,@"elichika.nativeMV.timeline");
+        BOOL nativeDefault=ELProbeVisible(native) && [songs isKindOfClass:UITableView.class] && ELProbeVisible(songs) &&
+            [open isKindOfClass:UIButton.class] && !open.enabled && !ELProbeVisible(editor) &&
+            [timeline isKindOfClass:UIButton.class] && timeline.enabled && ELProbeVisible(timeline);
+        result[@"native_default"]=@(nativeDefault);
+        if (!nativeDefault) { completion(result); return; }
+        result[@"selection_forwarded"]=@(ELProbeNativeMVSelection(native,songs,open));
+        [timeline sendActionsForControlEvents:UIControlEventTouchUpInside];
+        ELProbeTimelineDestination(editor,document,NSProcessInfo.processInfo.systemUptime+3,^(BOOL explicitEditor) {
+            result[@"editor_explicit_and_retained"]=@(explicitEditor && !ELProbeVisible(native));
+            [destination sendActionsForControlEvents:UIControlEventTouchUpInside];
+            result[@"reselect_native_default"]=@(ELProbeVisible(ELProbeView(view,@"elichika.nativeMV")) && !ELProbeVisible(editor));
+            completion([result copy]);
+        });
+    }];
+}
+
 @interface ELProbeGame : NSObject
 - (void)startUnity:(UIApplication *)application;
 @end
@@ -319,8 +433,18 @@ static NSUInteger ELFakeGameStarts;
                                 status[@"probe_pass"]=@NO; status[@"phase"]=@"error";
                                 status[@"error"]=[menu[@"error"] isKindOfClass:NSString.class] && [menu[@"error"] length]
                                     ? menu[@"error"] : @"The actual UIKit unified-menu fixture failed.";
+                                [self write:status]; return;
                             }
-                            [self write:status];
+                            ELProbeNativeMVDestination(^(NSDictionary *route) {
+                                if (self.completed) return;
+                                status[@"native_mv_route_probe"]=route;
+                                for (NSString *key in @[@"native_default",@"selection_forwarded",@"editor_explicit_and_retained",@"reselect_native_default"]) {
+                                    if ([route[key] isEqual:@YES]) continue;
+                                    status[@"probe_pass"]=@NO; status[@"phase"]=@"error";
+                                    status[@"error"]=[@"Native 3D MV navigation failed at " stringByAppendingString:key]; break;
+                                }
+                                [self write:status];
+                            });
                         });
                     });
                 });

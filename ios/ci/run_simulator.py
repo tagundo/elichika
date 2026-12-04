@@ -494,6 +494,12 @@ def validate_reply(value, core_only, *, launch_number=None, require_parity_ui=Fa
                 require(menu.get(key) is True, 'Actual UIKit unified-menu fixture failed: ' + key)
             error = menu.get('error')
             require(error is None or error is False or error == '', 'Unified menu fixture reported an error')
+            native_mv = value.get('native_mv_route_probe')
+            require(isinstance(native_mv, dict) and native_mv.get('scope') == 'SIMULATOR_NATIVE_MV_ROUTE_ONLY'
+                    and native_mv.get('actual_unity_playback') is False,
+                    'Native 3D MV probe must identify its Simulator-only route scope')
+            for key in ('native_default', 'selection_forwarded', 'editor_explicit_and_retained', 'reselect_native_default'):
+                require(native_mv.get(key) is True, 'Native 3D MV route failed: ' + key)
     return value
 
 

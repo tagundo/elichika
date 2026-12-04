@@ -37,6 +37,7 @@ UI_KEYS = ('ready','actual_management_webview','page_loaded','javascript_ready',
 MENU_KEYS = ('ready','original_poll_preserved','old_button_hidden','old_gesture_disabled',
              'decoys_unchanged','show_settings_redirected','fov_route','orientation_route',
              'right_corner_gesture','wide_sidebar','compact_navigation','retained_navigation')
+MV_ROUTE_KEYS = ('native_default', 'selection_forwarded', 'editor_explicit_and_retained', 'reselect_native_default')
 
 
 def aggregate(root, parity=True):
@@ -58,6 +59,8 @@ def aggregate(root, parity=True):
             reply['unified_menu_probe'] = {**dict.fromkeys(MENU_KEYS, True),
                 'fake_client_controls': True, 'real_game_fov': False,
                 'source_tag': 'SIMULATOR_FAKE_CLIENT_UI_ONLY', 'error': False}
+            reply['native_mv_route_probe'] = {**dict.fromkeys(MV_ROUTE_KEYS, True),
+                'scope': 'SIMULATOR_NATIVE_MV_ROUTE_ONLY', 'actual_unity_playback': False}
             stages = [(name, detail) for name in stage_budgets(True)
                       if name != 'native_payload_verify'
                       for detail in (TOOL_STARTUP_DETAILS if name == 'native_dependencies'
@@ -165,6 +168,21 @@ class ParityDataTests(unittest.TestCase):
 
 
 class ParitySimulatorTests(unittest.TestCase):
+    def test_native_mv_requires_default_and_explicit_editor_without_claiming_unity_playback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            reply = aggregate(Path(directory))['results'][0]['reply']
+            validate_reply(reply, False, launch_number=1, require_parity_ui=True)
+            invalid_values = dict.fromkeys(MV_ROUTE_KEYS, False)
+            invalid_values.update(scope='ACTUAL_GAME', actual_unity_playback=True)
+            for key, replacement in invalid_values.items():
+                changed = copy.deepcopy(reply)
+                changed['native_mv_route_probe'][key] = replacement
+                with self.subTest(key=key), self.assertRaisesRegex(ValueError, 'Native 3D MV'):
+                    validate_reply(changed, False, launch_number=1, require_parity_ui=True)
+            del reply['native_mv_route_probe']
+            with self.assertRaisesRegex(ValueError, 'Simulator-only route scope'):
+                validate_reply(reply, False, launch_number=1, require_parity_ui=True)
+
     def test_unified_menu_requires_each_real_uikit_route_and_honest_fake_client_scope(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory); result = aggregate(root); path = root/'current.json'

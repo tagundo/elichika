@@ -1128,7 +1128,7 @@ NSString *SIFASMVBindingsQueueSelectionDefect(NSDictionary *input) {
     if(queueDecodeSelection(input,selection,&legacySuit))return nil;
     return legacySuit?@"selection.legacy-suit":@"selection.invalid";
 }
-BOOL SIFASMVBindingsQueueOpen(NSDictionary *input,void (^completion)(NSString *)) {
+static BOOL queueOpenNavigation(const QueuedSelection &selection,bool pickerOnly,void (^completion)(NSString *)) {
     if(!completion)return NO;
     if(!queueOnUnityThread()){queueLog("open rejected at thread.unity: not on the Unity main thread");return NO;}
     if(!queueEnsureRuntime()){queueLog("open rejected at runtime.rejected: the static export profile did not verify");return NO;}
@@ -1137,23 +1137,25 @@ BOOL SIFASMVBindingsQueueOpen(NSDictionary *input,void (^completion)(NSString *)
         return NO;
     }
     if(queueNavigation.phase!=QueueNavigationPhase::Idle){queueLog("open rejected at navigation.busy: phase %d",static_cast<int>(queueNavigation.phase));return NO;}
-    QueuedSelection selection{};
-    bool legacySuit=false;
-    if(!queueDecodeSelection(input,selection,&legacySuit)){
-        queueLog("open rejected at selection.decode: %s",legacySuit?
-            "an earlier build saved the Nullable HasValue byte as the suit id (suit_id 1); register the MV again":
-            "the saved selection is invalid");
-        return NO;
-    }
     try {
+        if(pickerOnly) {
+            void *state=queueCurrentState();
+            if(!state || !load<void *>(state,0x10)) {
+                queueLog("open rejected at player-state: the game's user model is unavailable");return NO;
+            }
+        }
         void *manager=queueSceneManager();
         if(!manager){queueLog("open rejected at scene-manager: unavailable");return NO;}
         if(native<uint8_t (*)(void *,const void *)>(0x10162d11c)(manager,nullptr)){queueLog("open rejected at scene-manager: a scene transition is in progress");return NO;}
-        void *scene=queueFindUniqueUnityObject(*f.scene_pre_final.owner,true);
+        uint32_t matchingScenes=0;
+        void *scene=queueFindUniqueUnityObject(*f.scene_pre_final.owner,true,&matchingScenes);
+        if(pickerOnly && !scene && matchingScenes!=0) {
+            queueLog("open rejected at scene.lookup: the current MV scene could not be determined");return NO;
+        }
         if(scene&&!(queueNavigation.sourceScene=root(scene))){queueLog("open rejected at scene.retain: the loaded MV scene could not be retained");return NO;}
         queueNavigation.selection=selection;
-        queueNavigation.sourceDirector=director&&alive(director)?
-            native<int32_t (*)(void *,const void *)>(0x103952b08)(director,nullptr):0;
+        queueNavigation.pickerOnly=pickerOnly;
+        queueNavigation.sourceDirector=pickerOnly ? 0 : queueDirectorIdentity();
         void *transition=queueDeckTransition(selection);
         if(!transition) {
             queueLog("open rejected at deck-transition: live %d difficulty %d",selection.liveMaster,selection.difficulty);
@@ -1173,6 +1175,25 @@ BOOL SIFASMVBindingsQueueOpen(NSDictionary *input,void (^completion)(NSString *)
         queueLog("open rejected at game.exception: %s",managed_failure[0]?managed_failure:"a game call threw while opening the MV");
         queueCompleteNavigation(nil);return NO;
     }
+}
+BOOL SIFASMVBindingsQueueOpen(NSDictionary *input,void (^completion)(NSString *)) {
+    QueuedSelection selection{};
+    bool legacySuit=false;
+    if(!queueDecodeSelection(input,selection,&legacySuit)){
+        queueLog("open rejected at selection.decode: %s",legacySuit?
+            "an earlier build saved the Nullable HasValue byte as the suit id (suit_id 1); register the MV again":
+            "the saved selection is invalid");
+        return NO;
+    }
+    return queueOpenNavigation(selection,false,completion);
+}
+BOOL SIFASMVBindingsOpenPicker(int32_t liveMaster,int32_t difficulty,int32_t pickerStage,void (^completion)(NSString *)) {
+    if(liveMaster<=0 || difficulty<=0 || pickerStage<0)return NO;
+    QueuedSelection selection{};
+    selection.liveMaster=liveMaster;
+    selection.difficulty=difficulty;
+    selection.stage=pickerStage;
+    return queueOpenNavigation(selection,true,completion);
 }
 void SIFASMVBindingsQueueCancelNavigation(void) {
     if(queueOnUnityThread()&&queueNavigation.phase!=QueueNavigationPhase::Idle)

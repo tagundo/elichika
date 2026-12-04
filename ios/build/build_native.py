@@ -25,7 +25,7 @@ def host_input_paths(repo, *, simulator_probe=False):
     native = Path(repo) / 'ios/native'
     audio = Path(repo) / 'sifas-client/ci/sifas_mv_export/android'
     inputs = [native / name for name in SOURCES] + sorted(native.glob('*.h')) + sorted(native.glob('*.hpp'))
-    inputs += [native / name for name in ('SIFASMVQueueBindings.inc', 'SIFASMVMacBackground.inc')]
+    inputs += [native / name for name in ('NativeMVPanel.inc', 'SIFASMVQueueBindings.inc', 'SIFASMVMacBackground.inc')]
     inputs += [audio / name for name in ('android_mv_audio_provider.cpp', 'android_mv_audio_provider.h',
         'mv_capture_camera.h', 'mv_particle_culling.h', 'mv_audio_codec/clhca.h',
         'mv_audio_codec/clhca_data.h', 'mv_audio_codec/clhca.c')]

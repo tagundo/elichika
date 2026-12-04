@@ -1,6 +1,7 @@
 #import "ElichikaHost.h"
 #import "ElichikaPythonRuntime.h"
 #import "SIFASMVExportSession.h"
+#import "SIFASMVExportBindings.h"
 #include "HostCore.hpp"
 #include "NavigationPolicy.hpp"
 #include "SIFASProfile.h"
@@ -436,6 +437,8 @@ static const elichika::AppUISize &ELStoredAppUISize(void) {
 }
 @end
 
+#include "NativeMVPanel.inc"
+
 @interface ELPanelController : UIViewController <WKNavigationDelegate,WKScriptMessageHandler,WKUIDelegate,WKDownloadDelegate>
 @property(nonatomic,strong) UILabel *statusLabel;
 @property(nonatomic,strong) UIActivityIndicatorView *spinner;
@@ -444,6 +447,8 @@ static const elichika::AppUISize &ELStoredAppUISize(void) {
 @property(nonatomic,assign) BOOL managementAvailable;
 @property(nonatomic,copy) NSString *managementPage;
 @property(nonatomic,copy) NSString *editorPage;
+@property(nonatomic,strong) ELNativeMVPanel *nativeMVPanel;
+@property(nonatomic,assign) BOOL editingMVTimeline;
 @property(nonatomic,strong) UIScrollView *sidebar;
 @property(nonatomic,strong) NSLayoutConstraint *sidebarContentWidth;
 @property(nonatomic,strong) UIButton *destinationPicker;
@@ -496,6 +501,11 @@ static const elichika::AppUISize &ELStoredAppUISize(void) {
 - (void)applyDestinationToWebView:(WKWebView *)web;
 - (void)applyLanguageToWebView:(WKWebView *)web;
 - (void)selectDestination:(NSInteger)destination;
+- (void)configureNativeMV;
+- (void)activateNativeMV;
+- (void)openMVTimelineEditor;
+- (void)openNativeMV:(int32_t)live difficulty:(int32_t)difficulty stage:(int32_t)stage
+         completion:(void (^)(NSString *error))completion;
 @end
 static ELPanelController *ELPanel;
 static void ELBeginBackend(void);
@@ -602,6 +612,7 @@ BOOL ElichikaHostShowGame(void) {
     for (const auto destination : elichika::navigationOrder) {
         const NSInteger index=(NSInteger)destination;
         UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem]; button.tag=index;
+        if (destination==elichika::Destination::mv) button.accessibilityIdentifier=@"elichika.destination.mv";
         button.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
         button.contentEdgeInsets=UIEdgeInsetsMake(8,10,8,8); button.layer.cornerRadius=6;
         button.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
@@ -682,6 +693,7 @@ BOOL ElichikaHostShowGame(void) {
     const auto choice=static_cast<elichika::Destination>(destination);
     if (choice==elichika::Destination::gameSettings) { [self showGameSettings]; return; }
     if (!_managementAvailable) return;
+    _editingMVTimeline=NO;
     _selectedDestination=destination; _selectedWebSection=elichika::webSection(choice);
     if (const char *page=elichika::managementPage(choice)) _managementPage=[NSString stringWithUTF8String:page];
     if (const char *page=elichika::editorPage(choice)) _editorPage=[NSString stringWithUTF8String:page];
@@ -889,6 +901,7 @@ BOOL ElichikaHostShowGame(void) {
             button.backgroundColor=button.tag==_selectedDestination ? [self.view.tintColor colorWithAlphaComponent:0.14] : UIColor.clearColor;
         }
         [_destinationPicker setTitle:[[self destinationTitle:_selectedDestination] stringByAppendingString:@"  ▾"] forState:UIControlStateNormal];
+        if (_nativeMVPanel && !_nativeMVPanel.hidden) [self configureNativeMV];
     }
     NSString *cornerHint=ElichikaHostCornerHoldHint();
     _cornerGuidance.text=cornerHint;
@@ -897,6 +910,9 @@ BOOL ElichikaHostShowGame(void) {
     if (_managementAvailable && !_initialPanelLoaded) { _initialPanelLoaded=YES; [self openSection]; }
 }
 - (void)openSection {
+    if (_selectedDestination==(NSInteger)elichika::Destination::mv && !_editingMVTimeline) {
+        [self activateNativeMV]; [self refresh]; return;
+    }
     NSString *url;
     if (_selectedWebSection==0) {
         NSURLComponents *parts=[NSURLComponents componentsWithString:ELRuntimeStatus[@"admin_url"] ?: @""];
@@ -916,8 +932,89 @@ BOOL ElichikaHostShowGame(void) {
     else [self applyDestinationToWebView:web];
     [self refresh];
 }
+- (void)configureNativeMV {
+    NSURLComponents *parts=[NSURLComponents componentsWithString:ELRuntimeStatus[@"tools_url"] ?: @""];
+    NSURL *catalog=nil;
+    if (ELIsPanelURL(parts.URL) && parts.port.integerValue==8770) {
+        parts.path=@"/api/mv-studio/catalog"; parts.fragment=nil;
+        parts.queryItems=@[[NSURLQueryItem queryItemWithName:@"region" value:ELClientRegion ?: @"gl"],
+                           [NSURLQueryItem queryItemWithName:@"platform" value:@"ios"],
+                           [NSURLQueryItem queryItemWithName:@"lang" value:ELAppUILanguage()],
+                           [NSURLQueryItem queryItemWithName:@"native" value:@"1"]];
+        catalog=parts.URL;
+    }
+    [_nativeMVPanel displayCatalogAtURL:catalog access:ELConfiguration[@"token"]];
+}
+- (void)openMVTimelineEditor {
+    if (!_managementAvailable || _selectedDestination!=(NSInteger)elichika::Destination::mv) return;
+    _editingMVTimeline=YES;
+    [self openSection];
+}
+- (void)activateNativeMV {
+    WKWebView *editor=_sectionWebViews[@3];
+    if (editor) {
+        [editor evaluateJavaScript:@"window.MVStudio&&window.MVStudio.setVisible(false)" completionHandler:nil];
+    }
+    for (WKWebView *old in _sectionWebViews.allValues) old.hidden=YES;
+    _web=nil;
+    if (!_nativeMVPanel) {
+        ELNativeMVPanel *panel=[[ELNativeMVPanel alloc] initWithFrame:CGRectZero];
+        panel.translatesAutoresizingMaskIntoConstraints=NO; [_webContainer addSubview:panel];
+        [NSLayoutConstraint activateConstraints:@[
+            [panel.topAnchor constraintEqualToAnchor:_webContainer.topAnchor],
+            [panel.leadingAnchor constraintEqualToAnchor:_webContainer.leadingAnchor],
+            [panel.trailingAnchor constraintEqualToAnchor:_webContainer.trailingAnchor],
+            [panel.bottomAnchor constraintEqualToAnchor:_webContainer.bottomAnchor]]];
+        __weak ELPanelController *weakSelf=self;
+        panel.editTimeline=^{ [weakSelf openMVTimelineEditor]; };
+        panel.openPicker=^(int32_t live,int32_t difficulty,int32_t stage,void (^finish)(NSString *error)) {
+            [weakSelf openNativeMV:live difficulty:difficulty stage:stage completion:finish];
+        };
+        _nativeMVPanel=panel;
+    }
+    _nativeMVPanel.hidden=NO;
+    [_webContainer bringSubviewToFront:_nativeMVPanel];
+    [self configureNativeMV];
+}
+- (void)openNativeMV:(int32_t)live difficulty:(int32_t)difficulty stage:(int32_t)stage
+         completion:(void (^)(NSString *error))completion {
+    if (_selectedDestination!=(NSInteger)elichika::Destination::mv || _editingMVTimeline || _nativeMVPanel.hidden) {
+        completion(nil); return;
+    }
+#if ELICHIKA_SIMULATOR_PROBE
+    (void)live; (void)difficulty; (void)stage;
+    completion(ELButtonText(@"The original MV engine is unavailable in this build.",
+        @"이 빌드에서는 원본 MV 엔진을 사용할 수 없습니다.",@"このビルドでは元のMVエンジンを利用できません。"));
+#else
+    if (!ELCore().ready()) {
+        completion(ELButtonText(@"Start the local server before opening the MV.",
+            @"MV를 열기 전에 로컬 서버를 시작하세요.",@"MVを開く前にローカルサーバーを起動してください。"));
+        return;
+    }
+    if (!ELCore().started() || !(ELGameWindow ?: ELFindGameWindow())) {
+        completion(ELButtonText(@"The game is still starting.",@"게임 시작을 기다려 주세요.",@"ゲームの起動をお待ちください。"));
+        return;
+    }
+    __weak ELPanelController *weakSelf=self;
+    BOOL accepted=SIFASMVBindingsOpenPicker(live,difficulty,stage,^(NSString *error) {
+        dispatch_async(dispatch_get_main_queue(),^{
+            if (!error.length) { completion(nil); return; }
+            completion(ELButtonText(@"The game could not open this song or stage.",
+                @"게임에서 이 곡이나 스테이지를 열지 못했습니다.",@"ゲームでこの曲またはステージを開けませんでした。"));
+            ELPanelController *owner=weakSelf;
+            if (owner && owner.selectedDestination==(NSInteger)elichika::Destination::mv &&
+                !owner.editingMVTimeline && ELPanelWindow.hidden) ElichikaHostShowManagement();
+        });
+    });
+    if (accepted) ElichikaHostShowGame();
+    else completion(ELButtonText(@"The game cannot open the MV picker right now.",
+        @"지금은 게임에서 MV 선택 화면을 열 수 없습니다.",@"現在、ゲームのMV選択画面を開けません。"));
+#endif
+}
 - (WKWebView *)activateSection:(NSInteger)section {
     if (section<0 || section>3) return nil;
+    if (!_nativeMVPanel.hidden) [_nativeMVPanel endEditing:YES];
+    _nativeMVPanel.hidden=YES;
     NSNumber *key=@(section); WKWebView *web=_sectionWebViews[key];
     if (!web) {
         WKWebViewConfiguration *configuration=[WKWebViewConfiguration new];
@@ -2036,8 +2133,7 @@ void ElichikaHostProbeUnifiedMenu(id fixture,void (^completion)(NSDictionary *))
                 proof[@"error"]=@"The real retained documents could not be seeded."; completion(proof); return;
             }
             NSArray *routes=@[@[@0,@0,@"home"],@[@2,@0,@"server"],@[@6,@0,@"app"],@[@8,@0,@"downloads"],
-                @[@9,@0,@"help"],@[@4,@3,@"tools"],@[@5,@3,@"viewer"],
-                @[@((NSInteger)elichika::Destination::mv),@3,@"mv"],@[@4,@3,@"tools"]];
+                @[@9,@0,@"help"],@[@4,@3,@"tools"],@[@5,@3,@"viewer"],@[@4,@3,@"tools"]];
             __block void (^next)(NSUInteger);
             void (^finish)(NSString *)=^(NSString *error) {
                 next=nil; [ELPanel selectDestination:0];
