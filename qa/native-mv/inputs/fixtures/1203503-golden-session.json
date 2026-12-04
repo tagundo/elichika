@@ -1,0 +1,697 @@
+{
+  "schema": "elichika.native-mv-session-inputs/1",
+  "state": "prepared",
+  "picker": {
+    "liveId": 12035,
+    "nativeDifficultyId": 12035301,
+    "pickerStageId": 1000601
+  },
+  "expected": {
+    "assetId": 1203503,
+    "stageId": 1000601,
+    "sceneName": "bg0006_01_s1"
+  },
+  "language": "en",
+  "predictedAccount": {
+    "deckType": 2,
+    "performers": [
+      {
+        "position": 1,
+        "memberId": 211,
+        "costumeId": 102111001,
+        "viewStatus": 1,
+        "suitSource": "memberInit"
+      }
+    ],
+    "kind": "newAccountDefault"
+  },
+  "music": {
+    "cue": "music_2035",
+    "streamingAwbIds": [
+      0
+    ]
+  },
+  "catalog": {
+    "masterdataSha256": "a9b825cc7691991719c8a550a096e00481cd8dcd69575fbff0cbc126c1d6922e",
+    "assetCatalogName": "asset_a_en.db",
+    "assetCatalogSha256": "382686684af4a12dd606ea523fef84529e8ddd06bea98e5ea6017a4706a01455",
+    "archiveCatalogSha256": "ffe3108328bba399c2ec8cde57df170c84b3116e1831d1a3a5cdb343ac029b53",
+    "resolverSourceSha256": "c7803e69ded0a52d66e8bbc40cc9314271fdc0267eb027cd7b030f5ddacdd952"
+  },
+  "packCounts": {
+    "logicalResources": 26,
+    "byTable": {
+      "live_timeline": 2,
+      "m_asset_sound": 2,
+      "member_model": 4,
+      "shader": 16,
+      "stage": 1,
+      "stage_effect": 1
+    },
+    "logicalBytes": 8045831,
+    "physicalObjects": 15,
+    "physicalBytes": 16682106
+  },
+  "packs": [
+    {
+      "name": "3j6x7y",
+      "bytes": 792922,
+      "sha256": "98e43a161e49dc3326da6017b792ccd639dc625e18de6beca2315fc5c999714e",
+      "sections": [
+        {
+          "assetTable": "live_timeline",
+          "assetKey": "UGp",
+          "roles": [
+            {
+              "role": "choreography"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "3j6x7y",
+          "offset": 0,
+          "bytes": 792922,
+          "sha256": "997870abcba17bb51e6573b00b3c2cb50130647d720e5f90aa791b0c5e90b716"
+        }
+      ]
+    },
+    {
+      "name": "44dev4",
+      "bytes": 9440,
+      "sha256": "4c7ec131d6c56120f2f39ac2e7df6149b56a5fb9ac2060b8fdb23a8547f76af7",
+      "sections": [
+        {
+          "assetTable": "m_asset_sound",
+          "assetKey": "44dev4",
+          "roles": [
+            {
+              "role": "audioBank"
+            }
+          ],
+          "format": "acb",
+          "logicalPack": "44dev4",
+          "offset": 0,
+          "bytes": 9440,
+          "sha256": "4c7ec131d6c56120f2f39ac2e7df6149b56a5fb9ac2060b8fdb23a8547f76af7"
+        }
+      ]
+    },
+    {
+      "name": "72syqz",
+      "bytes": 45705,
+      "sha256": "d957182245cd1eacd630db1dfc2e2300ce77b17edeb6c73e4612a7e5087571fd",
+      "sections": [
+        {
+          "assetTable": "shader",
+          "assetKey": "§n8#",
+          "roles": [
+            {
+              "role": "shader"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "72syqz",
+          "offset": 0,
+          "bytes": 5608,
+          "sha256": "001c21b3e9d8e7b5c04a87b22573a0875f6851309e8b819b38b677219245cbf5"
+        },
+        {
+          "assetTable": "shader",
+          "assetKey": "§y7",
+          "roles": [
+            {
+              "role": "shader"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "72syqz",
+          "offset": 12003,
+          "bytes": 5663,
+          "sha256": "b1164b85145de453943a5e7b4aa3c1de9fa9f9db4fda0809dc1ce14e0af37246"
+        },
+        {
+          "assetTable": "shader",
+          "assetKey": "§?{:",
+          "roles": [
+            {
+              "role": "shader"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "72syqz",
+          "offset": 32893,
+          "bytes": 5368,
+          "sha256": "b246b770ae648870344a86c83ea93a498b8c7eec27bd2fb0f72ded8a2d3f5b59"
+        }
+      ]
+    },
+    {
+      "name": "7h1qb3",
+      "bytes": 2459921,
+      "sha256": "7c8db92076a7636abf44bdb616e379372af68f3a60e1f27c1269862e451b9ba1",
+      "sections": [
+        {
+          "assetTable": "shader",
+          "assetKey": "§r?",
+          "roles": [
+            {
+              "role": "shader"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "7h1qb3",
+          "offset": 970223,
+          "bytes": 6977,
+          "sha256": "64a43cbb720ad3a7da6756afa742da1811d670c7ac9a5c9f65ca86009a006224"
+        }
+      ]
+    },
+    {
+      "name": "d09zd7",
+      "bytes": 2057741,
+      "sha256": "d2ee458b27b33fb7233ec4ec1edd4ecb139e8ee2183b89258a7888b15b60585e",
+      "sections": [
+        {
+          "assetTable": "stage",
+          "assetKey": "13",
+          "roles": [
+            {
+              "role": "stage"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "d09zd7",
+          "offset": 0,
+          "bytes": 2057741,
+          "sha256": "80e36719b0532191c05af41e870e63c55f2f3daf5c1f9f5c3c08cdb442caa3fb"
+        }
+      ]
+    },
+    {
+      "name": "delkx5",
+      "bytes": 1401125,
+      "sha256": "1bea6c502d53805978da9a8823a2b38dab55e8d3a2748c38d96e087eb13a26b4",
+      "sections": [
+        {
+          "assetTable": "stage_effect",
+          "assetKey": "`fg",
+          "roles": [
+            {
+              "role": "effect"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "delkx5",
+          "offset": 0,
+          "bytes": 1100269,
+          "sha256": "ebdb7fbdf46bdad2ba9bf2a5c333f2b1f474d1aff61f63bc1a1198ba9cfe2acd"
+        },
+        {
+          "assetTable": "live_timeline",
+          "assetKey": "$lv",
+          "roles": [
+            {
+              "role": "timeline"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "delkx5",
+          "offset": 1100269,
+          "bytes": 300856,
+          "sha256": "097f00cedc71dd6d0bec3fd7c25dee9d8df8ec2b840a0a216bc3d89d649ac917"
+        }
+      ]
+    },
+    {
+      "name": "ebw8c8",
+      "bytes": 95472,
+      "sha256": "3d28b8e9c20df16fddefd239d344c7f4f7cf3bfdebaf1bb95058caac93d1aa8d",
+      "sections": [
+        {
+          "assetTable": "shader",
+          "assetKey": "§gn",
+          "roles": [
+            {
+              "role": "shader"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "ebw8c8",
+          "offset": 45169,
+          "bytes": 6204,
+          "sha256": "2cf091f02fd3588eeabe19b565eb391ff255af5c83227dd3f8c6b6068062f7c9"
+        },
+        {
+          "assetTable": "shader",
+          "assetKey": "§Vr",
+          "roles": [
+            {
+              "role": "shader"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "ebw8c8",
+          "offset": 51373,
+          "bytes": 7209,
+          "sha256": "4adae48d9063bc5f254ece2c730ac1c797895b4f98151a9252685dba0d71f13f"
+        }
+      ]
+    },
+    {
+      "name": "erjj4r",
+      "bytes": 2352256,
+      "sha256": "92b500f64b28bdfb05a819637f90b361637383ac69af437e8e96b8bc4625baa6",
+      "sections": [
+        {
+          "assetTable": "m_asset_sound",
+          "assetKey": "erjj4r",
+          "roles": [
+            {
+              "role": "streamingWaveBank"
+            }
+          ],
+          "format": "awb",
+          "logicalPack": "erjj4r",
+          "offset": 0,
+          "bytes": 2352256,
+          "sha256": "92b500f64b28bdfb05a819637f90b361637383ac69af437e8e96b8bc4625baa6"
+        }
+      ]
+    },
+    {
+      "name": "gq8ip4",
+      "bytes": 1394824,
+      "sha256": "91e508ae7632cffea2af1b8fdf1887f4e99b6ab673a9086d2508365e517fa35e",
+      "sections": [
+        {
+          "assetTable": "shader",
+          "assetKey": "§_3",
+          "roles": [
+            {
+              "role": "shader"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "gq8ip4",
+          "offset": 212070,
+          "bytes": 6347,
+          "sha256": "4be0ca6be0334d4a0dfef3252604446c23a8a2fdcd234059aaedddc43c0b04ab"
+        }
+      ]
+    },
+    {
+      "name": "huxh2i",
+      "bytes": 3525209,
+      "sha256": "5e133c45599acee2579d37285155481edc7853a9df18be8cf62cdc3c49ad5039",
+      "sections": [
+        {
+          "assetTable": "shader",
+          "assetKey": "§?D#",
+          "roles": [
+            {
+              "role": "shader"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "huxh2i",
+          "offset": 0,
+          "bytes": 4798,
+          "sha256": "fa84f15b8abc49ed53cfcb8705e8b342b8dfb1ded1dd81ab858b6e1cc94df293"
+        },
+        {
+          "assetTable": "shader",
+          "assetKey": "§v(U",
+          "roles": [
+            {
+              "role": "shader"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "huxh2i",
+          "offset": 48518,
+          "bytes": 5357,
+          "sha256": "2fb243259865a1b64994bf81ea2461ccf3998cf7c958ea1e2c869fe04d72db5c"
+        },
+        {
+          "assetTable": "shader",
+          "assetKey": "§j^",
+          "roles": [
+            {
+              "role": "shader"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "huxh2i",
+          "offset": 59713,
+          "bytes": 6759,
+          "sha256": "4f70c46a96dee063ff0bb68ceed16afaa055901c7bc9dd9224a6c354a2153864"
+        },
+        {
+          "assetTable": "shader",
+          "assetKey": "§8X8",
+          "roles": [
+            {
+              "role": "shader"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "huxh2i",
+          "offset": 93959,
+          "bytes": 6377,
+          "sha256": "544c91fda91d1741de453bbef54a05b2abe184574aff98963357147c07b14ecc"
+        },
+        {
+          "assetTable": "shader",
+          "assetKey": "§fR=",
+          "roles": [
+            {
+              "role": "shader"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "huxh2i",
+          "offset": 100336,
+          "bytes": 6186,
+          "sha256": "cccc8303b323f70adbf4bd247879182326c6bc84388d01dae8cde4a462d281d8"
+        }
+      ]
+    },
+    {
+      "name": "hwqiex",
+      "bytes": 170546,
+      "sha256": "20c00bdbce403b86b163d20bc306de0b0811659d5c1104f9f7b94c5a76cfdeaa",
+      "sections": [
+        {
+          "assetTable": "shader",
+          "assetKey": "§{;",
+          "roles": [
+            {
+              "role": "shader"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "hwqiex",
+          "offset": 0,
+          "bytes": 170546,
+          "sha256": "429232faa11a605df37b1829d76158dab55a4f454956391af7e0321e02c32aa5"
+        }
+      ]
+    },
+    {
+      "name": "kgd5wh",
+      "bytes": 1505596,
+      "sha256": "e40ce72630489a903212e4ec0c2d2951ef05438c83886e315395942c711c360c",
+      "sections": [
+        {
+          "assetTable": "member_model",
+          "assetKey": "w\";",
+          "roles": [
+            {
+              "role": "performerCompanion",
+              "position": 1
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "kgd5wh",
+          "offset": 0,
+          "bytes": 385855,
+          "sha256": "6e4db8306f3e2f5936ab6c23a9ffafb2cf2998c64c79167f49075290f2ee01c8"
+        },
+        {
+          "assetTable": "member_model",
+          "assetKey": "0W=",
+          "roles": [
+            {
+              "role": "performerCompanion",
+              "position": 1
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "kgd5wh",
+          "offset": 1496094,
+          "bytes": 5365,
+          "sha256": "47f6ead9b04eb5267b5059f17fa3c552afa6a56fdad3bda520e4a9bbecae5c67"
+        },
+        {
+          "assetTable": "member_model",
+          "assetKey": "Qp?",
+          "roles": [
+            {
+              "role": "performerCompanion",
+              "position": 1
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "kgd5wh",
+          "offset": 1501459,
+          "bytes": 4137,
+          "sha256": "e14eabb0985a6a9136341b1b1e4c277720d9fef26499c3c2172a714c7dc21cb7"
+        }
+      ]
+    },
+    {
+      "name": "lhidk6",
+      "bytes": 770988,
+      "sha256": "78563a3d9f2771a6dc02f3cf8e551e327b76b245ddb41fce3a8daad45b7c73f6",
+      "sections": [
+        {
+          "assetTable": "member_model",
+          "assetKey": "_(Z",
+          "roles": [
+            {
+              "role": "costume",
+              "position": 1
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "lhidk6",
+          "offset": 0,
+          "bytes": 770988,
+          "sha256": "fd1097333ac8fa0ec204cbcd6c145dcd7181c3f821662deb9dc4db20b20e9378"
+        }
+      ]
+    },
+    {
+      "name": "nxdmon",
+      "bytes": 9151,
+      "sha256": "0884c112761bda0608cb68821db6f4e5a75bcf2e4664006be4b089d406c2667a",
+      "sections": [
+        {
+          "assetTable": "shader",
+          "assetKey": "§Vf",
+          "roles": [
+            {
+              "role": "shader"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "nxdmon",
+          "offset": 0,
+          "bytes": 9151,
+          "sha256": "353f0b345fef4f9297f85c6846a26317f6e423e10194090429a06220df9b6d13"
+        }
+      ]
+    },
+    {
+      "name": "pxzhsm",
+      "bytes": 91210,
+      "sha256": "a993a6930e1a6df2e38af0f88892985c969966cf368c52c4c43cc6a48d5b452c",
+      "sections": [
+        {
+          "assetTable": "shader",
+          "assetKey": "§~+",
+          "roles": [
+            {
+              "role": "shader"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "pxzhsm",
+          "offset": 56097,
+          "bytes": 7573,
+          "sha256": "27b1cc044ab5d0cab641e7124375ed7f5ef1fa60771c932fab6659d63f4457fb"
+        },
+        {
+          "assetTable": "shader",
+          "assetKey": "§M|",
+          "roles": [
+            {
+              "role": "shader"
+            }
+          ],
+          "format": "unity",
+          "logicalPack": "pxzhsm",
+          "offset": 71390,
+          "bytes": 5879,
+          "sha256": "70c454eb4ce024ea86e0a12db1cdd7c3f2467a91209e81d47b49cc4c6e5319b9"
+        }
+      ]
+    }
+  ],
+  "nativeProviderInputs": {
+    "platform": "android",
+    "region": "gl",
+    "abi": "arm64-v8a",
+    "package": "com.klab.lovelive.allstars.global",
+    "zipName": "LLAS_GL_FOVMOD_2026.11.27.1.apk",
+    "sha256": "cbb589db6c0cad6680c7c1b86d4d423ffa12218a625be480bbcced5d832f0924",
+    "unityVersion": "2018.4.23f1",
+    "runtimeMembers": {
+      "applicationManifest": {
+        "path": "AndroidManifest.xml",
+        "bytes": 23964,
+        "sha256": "1de32b9cc85e05149a727aaded2c3427bf373fc206b0a79da407b5e9b15b8577"
+      },
+      "javaBootstrap": {
+        "path": "classes.dex",
+        "bytes": 7336160,
+        "sha256": "951a85691c7fddd08b65eb82c2761acd57ab74bb26967b9ed8c55c2787e19a9d"
+      },
+      "unitySettings": {
+        "path": "assets/bin/Data/globalgamemanagers",
+        "bytes": 6019832,
+        "sha256": "09c28f60070e505740e297018c61523d1d5110912a8ab44e9f69d21fb1073124"
+      },
+      "unityOptions": {
+        "path": "assets/bin/Data/boot.config",
+        "bytes": 182,
+        "sha256": "998e19575f5a81bbb41f7d9c59f550ac16c95ee47c1c50e43946270b97beff58"
+      },
+      "gameMetadata": {
+        "path": "assets/bin/Data/Managed/Metadata/global-metadata.dat",
+        "bytes": 19966932,
+        "sha256": "c1ac82ff0b68351ffb3a58fce275b940c26316da64cdfc8201413382afdec14f"
+      },
+      "jniLoader": {
+        "path": "lib/arm64-v8a/libmain.so",
+        "bytes": 6144,
+        "sha256": "9d19a756c82aefe516b4e7d39ae5ba1fc61974f047552d907ca50831d4af8c17"
+      },
+      "gameCode": {
+        "path": "lib/arm64-v8a/libil2cpp.so",
+        "bytes": 122880400,
+        "sha256": "8e27a43fb725dac65879d4e586f056f3d3a8ff02292a13efd321d23b28b767f1"
+      },
+      "unityEngine": {
+        "path": "lib/arm64-v8a/libunity.so",
+        "bytes": 15073600,
+        "sha256": "d7fd66743ea7064ab805a1198dadc4074db9edeabf4467707e5a891ed6dd3846"
+      },
+      "criRuntime": {
+        "path": "lib/arm64-v8a/libcri_ware_unity.so",
+        "bytes": 1741384,
+        "sha256": "0e3b35b061d4e2fe5a8bc23adc8091a6923914fd9425bddf31f19f52eecaf38a"
+      }
+    },
+    "scenes": [
+      {
+        "name": "Launcher.unity",
+        "scope": "startup",
+        "buildIndex": 0,
+        "path": "assets/bin/Data/level0",
+        "bytes": 5152,
+        "sha256": "fdf35c876d07794d23ec5d0491f615b90f272bb79e02ff61210afbfdfba723d6"
+      },
+      {
+        "name": "SceneGroupController.unity",
+        "scope": "startup",
+        "buildIndex": 2,
+        "path": "assets/bin/Data/level2",
+        "bytes": 5568,
+        "sha256": "58fa2353a2273e3b8897e1c12f97760da46a76f5485c8b4b2663133e1ab72c9e"
+      },
+      {
+        "name": "Live3D.unity",
+        "scope": "mv",
+        "buildIndex": 35,
+        "path": "assets/bin/Data/level35",
+        "bytes": 15220,
+        "sha256": "0c968ea4f4a19955402ef8653356f4104e04a5536acb1acb1ca47a4f01e4f40d"
+      },
+      {
+        "name": "LiveMv.unity",
+        "scope": "mv",
+        "buildIndex": 43,
+        "path": "assets/bin/Data/level43",
+        "bytes": 7280,
+        "sha256": "c08046446a919f06393706ecde575c2adc643d1239dd21fcc4579e13ec567b2b"
+      },
+      {
+        "name": "LiveMvCore.unity",
+        "scope": "mv",
+        "buildIndex": 44,
+        "path": "assets/bin/Data/level44",
+        "bytes": 4856,
+        "sha256": "f3ae01fe18cba9faaa421b2d77d8d8bd7c290199f944999f7abb8903ceab501d"
+      }
+    ],
+    "declaredSceneResourceBytes": 4882612,
+    "declaredSceneResources": [
+      {
+        "path": "assets/bin/Data/0000000000000000f000000000000000",
+        "bytes": 122704,
+        "sha256": "b81022ebf2b8aee85714222e24bc4bda75d13e5870d704605996df89a401f04c"
+      },
+      {
+        "path": "assets/bin/Data/9096ca020b555ab46b7a1c943bf49074",
+        "bytes": 6676,
+        "sha256": "d0b09c68937f8126bb3a1806ed6651f6bfc0253122dfc3777b017c239b711bbf"
+      },
+      {
+        "path": "assets/bin/Data/Resources/unity_builtin_extra",
+        "bytes": 273048,
+        "sha256": "818505032b0dda0f925004f915ec1071348fca75ad54a39918543dbf376af965"
+      },
+      {
+        "path": "assets/bin/Data/f517ac548b80d3548af61d6e6c7afc65",
+        "bytes": 11980,
+        "sha256": "137678e4f05f6f1152598f5dc7215768fb63d4b6df7b0a7e0fb4434dc69815b8"
+      },
+      {
+        "path": "assets/bin/Data/globalgamemanagers.assets",
+        "bytes": 823536,
+        "sha256": "3e8c38f02aa3e91d1904f8bc11ac2cb3404b249709bd4c48e4c258584c25606f"
+      },
+      {
+        "path": "assets/bin/Data/level35",
+        "bytes": 15220,
+        "sha256": "0c968ea4f4a19955402ef8653356f4104e04a5536acb1acb1ca47a4f01e4f40d"
+      },
+      {
+        "path": "assets/bin/Data/level43",
+        "bytes": 7280,
+        "sha256": "c08046446a919f06393706ecde575c2adc643d1239dd21fcc4579e13ec567b2b"
+      },
+      {
+        "path": "assets/bin/Data/level44",
+        "bytes": 4856,
+        "sha256": "f3ae01fe18cba9faaa421b2d77d8d8bd7c290199f944999f7abb8903ceab501d"
+      },
+      {
+        "path": "assets/bin/Data/sharedassets35.assets",
+        "bytes": 6684,
+        "sha256": "511fcacbbbd618a63ad401987de87c6e5b0e246f97f4eb8e77ddfffa29958dba"
+      },
+      {
+        "path": "assets/bin/Data/sharedassets43.assets",
+        "bytes": 4712,
+        "sha256": "e2f7af268738256b41af0238025fee0d58f99bd0619c397379b3edb0fa984562"
+      },
+      {
+        "path": "assets/bin/Data/unity default resources",
+        "bytes": 3605916,
+        "sha256": "4ba3287c14e88ed96e4dd17f558c6c413b765c2ba2bc295fe9ab6b3003b512dc"
+      }
+    ]
+  },
+  "provenance": {
+    "catalogInputProofSha256": "40a4897911d3e179c54ca2af513ca6b153c303564f0b03822687859e44288b57",
+    "bootstrapAuditSha256": "a3ab85fca325076f7c8c9a93769fcfb80ae5003cd7df3263e85b68ed5ec0aedb"
+  },
+  "runtimeVerificationRequired": [
+    "nativeProviderSession",
+    "selectedLiveAnd3DAsset",
+    "activeStageScene",
+    "memberAndCostumeReadback",
+    "playbackAndAudioClock"
+  ]
+}

@@ -2,6 +2,10 @@ name: Original Unity inside Android Elichika
 
 on:
   workflow_call:
+    inputs:
+      verify_playback:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,6 +44,7 @@ jobs:
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
+      VERIFY_PLAYBACK: ${{ inputs.verify_playback }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -103,7 +108,37 @@ jobs:
             -alias qa -dname CN=Elichika-MV-Local-QA -keyalg RSA -validity 1 -noprompt
           apksigner sign --ks "$work/qa.jks" --ks-pass pass:android --out "$work/local.apk" "$work/aligned.apk"
           apksigner verify "$work/local.apk"
-      - name: Boot the original runtime in the Elichika Activity
+      - uses: actions/setup-go@v5
+        if: inputs.verify_playback
+        with:
+          go-version: '1.22.12'
+          cache: false
+      - name: Checkout pinned loopback server source
+        if: inputs.verify_playback
+        uses: actions/checkout@v4
+        with:
+          ref: f67b48f93fe70ee90fa2605d020c84acdb693995
+          path: loopback-fixture-source
+          persist-credentials: false
+      - name: Prepare the pinned loopback account and archive ranges
+        if: inputs.verify_playback
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$RUNNER_TEMP/mv
+          git -C loopback-fixture-source submodule update --init --depth 1 assets
+          mkdir -p "$work/fixture"
+          bash qa/native-mv/server/start_runner_fixture.sh "$PWD/loopback-fixture-source" \
+            "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" "$work/fixture" > "$work/fixture/private-startup.log" 2>&1 &
+          server=$!
+          for attempt in $(seq 1 240); do
+            if [[ -s "$work/fixture/device-fixture/device-endpoint.json" ]]; then exit 0; fi
+            if ! kill -0 "$server" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          tail -8 "$work/fixture/private-startup.log"
+          exit 1
+      - name: Run original Unity in the Elichika Activity
         shell: bash
         run: |
           set -euo pipefail
@@ -122,15 +157,35 @@ jobs:
           adb -s "$device" shell getprop ro.product.cpu.abi | grep -F arm64-v8a
           test -z "$(adb -s "$device" shell pm path com.klab.lovelive.allstars.global)"
           adb -s "$device" install --abi arm64-v8a --no-streaming "$work/local.apk"
-          adb -s "$device" shell am start -W -n com.tagundo.elichika/.mv.NativeMvActivity
           mkdir -p "$work/evidence"
-          for attempt in $(seq 1 90); do
+          if [[ "$VERIFY_PLAYBACK" == true ]]; then
+            fixture=$work/fixture/device-fixture
+            port=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["port"]))' "$fixture/device-endpoint.json")
+            adb -s "$device" reverse tcp:8080 "tcp:$port"
+            test "$(wc -c < "$fixture/mv-lab-account.bin")" = 40
+            adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; mkdir -p files; cat > files/mv-lab-account.bin'" \
+              < "$fixture/mv-lab-account.bin"
+          fi
+          adb -s "$device" shell am start -W -n com.tagundo.elichika/.mv.NativeMvActivity
+          marker='original IL2CPP domain and UnityMain thread observed'
+          attempts=90
+          if [[ "$VERIFY_PLAYBACK" == true ]]; then marker='FIRST_FRAME'; attempts=300; fi
+          for attempt in $(seq 1 "$attempts"); do
             adb -s "$device" logcat -d -s ElichikaNativeMV:I AndroidRuntime:E > "$work/evidence/host.log"
-            if grep -qF 'original IL2CPP domain and UnityMain thread observed' "$work/evidence/host.log"; then break; fi
+            if grep -qF "$marker" "$work/evidence/host.log" || grep -qF 'original MV stage -1' "$work/evidence/host.log"; then break; fi
             sleep 2
           done
+          if [[ "$VERIFY_PLAYBACK" == true ]]; then
+            cp "$fixture/traffic.jsonl" "$work/evidence/loopback-routes.jsonl"
+          fi
           cat "$work/evidence/host.log"
           grep -F 'original IL2CPP domain and UnityMain thread observed' "$work/evidence/host.log"
+          grep -F "$marker" "$work/evidence/host.log"
+          if [[ "$VERIFY_PLAYBACK" == true ]]; then
+            grep -F 'original MV stage 3 ' "$work/evidence/host.log"
+            grep -F '"route":"/login/login","status":200' "$work/evidence/loopback-routes.jsonl"
+            grep -F '"route":"/liveMv/start","status":200' "$work/evidence/loopback-routes.jsonl"
+          fi
           pid=$(adb -s "$device" shell pidof com.tagundo.elichika | tr -d '\r')
           test -n "$pid"
           adb -s "$device" shell "cat /proc/$pid/maps" | grep -E '(libunity|libil2cpp)\.so$' > "$work/evidence/runtime-maps.log"
@@ -139,7 +194,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-arm64-original-unity-startup
+          name: native-arm64-original-mv-evidence
           path: ${{ runner.temp }}/mv/evidence
           retention-days: 7
       - name: Stop the test device

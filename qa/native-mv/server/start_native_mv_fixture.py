@@ -1,0 +1,232 @@
+"""Serve a private disposable GL Android MV fixture and meter exact cache misses."""
+
+import argparse
+import base64
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import sqlite3
+import struct
+import subprocess
+from threading import Lock, Thread
+import time
+import urllib.request
+from zipfile import ZipFile
+
+from archive_https import PublicHTTP
+from prove_local_mv_session import GL, SESSION_SHA, assets_for_session, check, file_hash, loopback_port, protocol_module
+
+
+PACK_PATH = re.compile(r"/(?:static|static_map|static_virtual)/([a-z0-9]{6})\Z")
+GIN_LINE = re.compile(r"\|\s*(\d{3})\s*\|.*?\|\s*(GET|POST|HEAD)\s+\"([^\"]+)\"")
+API_PATH = re.compile(r"/[a-zA-Z_0-9/.-]{1,130}\Z")
+MAX_CACHE_MISS_BYTES = 128_000_000
+PHONE_PORT = 8080
+
+
+def private_json(path, contents):
+    with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w", encoding="utf-8") as handle:
+        json.dump(contents, handle, indent=2, ensure_ascii=False)
+        handle.write("\n")
+
+
+def verify_and_copy_keys(args, home, protocol):
+    private = args.product / "privatekey.pem"
+    public = args.product / "publickey.pem"
+    n, e = protocol.rsa_public_numbers(public.read_bytes())
+
+    def encode(num):
+        return base64.b64encode(num.to_bytes((num.bit_length()+7)//8, "big"))
+
+    modulus, exponent = encode(n), encode(e)
+    literal = b"<RSAKeyValue><Modulus>" + modulus + b"</Modulus><Exponent>" + exponent + b"</Exponent></RSAKeyValue>"
+    with ZipFile(args.apk) as apk:
+        original = apk.read("assets/bin/Data/Managed/Metadata/global-metadata.dat")
+        check(literal in original, "The development public key does not match the original local requester configuration")
+    for origin in (private, public):
+        target = home / origin.name
+        target.write_bytes(origin.read_bytes())
+        target.chmod(0o600)
+    return n, e
+
+
+class Monitor:
+    def __init__(self, root, profiles, executor):
+        self.root, self.profiles = root, profiles
+        self.executor = executor
+        self.status = root / "traffic.jsonl"
+        self.status.touch(mode=0o600, exist_ok=False)
+        self.lock = Lock()
+        self.scheduled = set()
+        self.total = 0
+
+    def emit(self, **record):
+        with self.lock, self.status.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(record, separators=(",", ":")) + "\n")
+
+    def watch(self, stream):
+        for line in stream:
+            data = GIN_LINE.search(line)
+            if not data:
+                continue
+            status, method, target = data.groups()
+            endpoint = target.partition("?")[0]
+            if not API_PATH.fullmatch(endpoint) or endpoint == "/_elichika/ready":
+                continue
+            code = int(status)
+            self.emit(method=method, route=endpoint, status=code)
+            pack = PACK_PATH.fullmatch(endpoint)
+            if method == "GET" and pack and code in (404, 500, 502, 503, 504):
+                self.executor.submit(self.recover, endpoint, pack[1])
+
+    def recover(self, endpoint, name):
+        with sqlite3.connect((self.root / GL / "asset_a_en.db").as_uri() + "?mode=ro", uri=True) as database:
+            if endpoint.startswith("/static_map/") or endpoint.startswith("/static_virtual/") or name not in self.profiles:
+                matches = {row[0] for row in database.execute(
+                    "SELECT metapack_name FROM m_asset_package_mapping WHERE pack_name=? AND metapack_name IS NOT NULL",
+                    (name,))}
+                if len(matches) == 1:
+                    name = matches.pop()
+            source = self.profiles.get(name)
+        if source is None:
+            self.emit(cacheMiss="outside-pinned-inventory", resource=name)
+            return
+        cache = self.root / "packs"
+        target = cache / name
+        with self.lock:
+            if name in self.scheduled or target.exists():
+                return
+            self.scheduled.add(name)
+            too_large = self.total + source["size"] > MAX_CACHE_MISS_BYTES
+            if not too_large:
+                self.total += source["size"]
+        if too_large:
+            self.emit(cacheMiss="budget-limit", resource=name, bytes=source["size"])
+            return
+        temporary = cache / ("incoming-" + name)
+        for _ in range(2):
+            try:
+                with PublicHTTP().open(source["url"], source["size"]) as stream:
+                    raw = stream.read(source["size"] + 1)
+                check(len(raw) == source["size"] and hashlib.sha256(raw).hexdigest() == source["sha256"],
+                      "The requested native pack did not match the trusted inventory")
+                temporary.write_bytes(raw)
+                temporary.replace(target)
+                self.emit(cacheMiss="filled", resource=name, bytes=source["size"])
+                return
+            except Exception:
+                temporary.unlink(missing_ok=True)
+        self.emit(cacheMiss="unavailable", resource=name)
+
+
+def write_device_account(home, user_id, authorization_count, authorization_key):
+    check(type(user_id) is int and 0 < user_id < 1 << 31 and type(authorization_count) is int
+          and 0 <= authorization_count < 1 << 31 and len(authorization_key) == 32,
+          "The device test account does not fit the guarded Android import format")
+    target = home / "mv-lab-account.bin"
+    with os.fdopen(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as output:
+        output.write(struct.pack(">ii", user_id, authorization_count))
+        output.write(authorization_key)
+
+
+def create_fixture(args):
+    os.umask(0o077)
+    supplied = args.private_root
+    supplied.mkdir(mode=0o700, parents=False, exist_ok=False)
+    try:
+        start(args, supplied)
+    except Exception as error:
+        # Profile data and keys go only in the private tree; console may be forwarded.
+        private_json(supplied / "failure.json", {"type": type(error).__name__, "message": str(error)[:150]})
+        raise SystemExit("Native MV fixture did not start. Inspect the private diagnostic file.")
+
+
+def start(args, home):
+    check(file_hash(args.session) == SESSION_SHA, "The session input proof is not pinned")
+    session = json.loads(args.session.read_text())
+    check(file_hash(args.apk) == session["nativeProviderInputs"]["sha256"], "The runtime APK is not the pinned GL client")
+    check(file_hash(args.archive_inventory) == session["catalog"]["archiveCatalogSha256"], "Archive inventory differs")
+    inventory = json.loads(args.archive_inventory.read_text())
+    for name, fingerprint in (("masterdata.db", "masterdataSha256"), ("asset_a_en.db", "assetCatalogSha256")):
+        check(file_hash(args.product / GL / name) == session["catalog"][fingerprint], "Installed source catalog differs")
+    for name in ("assets", "server init jsons", "webui"):
+        shutil.copytree(args.product / name, home / name, ignore=shutil.ignore_patterns(".git", "*.db-wal", "*.db-shm"))
+    protocol = protocol_module(args.protocol)
+    numbers = verify_and_copy_keys(args, home, protocol)
+    pack_dir = home / "packs"
+    pack_dir.mkdir(mode=0o700)
+    assets_for_session(session, inventory, pack_dir)
+
+    owner_port = loopback_port()
+    origin = f"http://127.0.0.1:{owner_port}"
+    private_json(home / "config.json", {"server_address": f"127.0.0.1:{owner_port}",
+                 "cdn_server": "http://127.0.0.1:1/static/", "cdn_cache_dir": str(pack_dir), "cdn_cache": True})
+    tools = home / "installed-app-path"
+    tools.mkdir(mode=0o700)
+    nonce = secrets.token_hex(16)
+    child_env = {**os.environ, "ELICHIKA_READY_TOKEN": nonce, "PATH": str(tools)}
+    transport = urllib.request.build_opener(urllib.request.ProxyHandler({}), protocol.NoRedirect())
+
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        monitor = Monitor(home, {row["name"]: row for row in inventory["objects"]}, executor)
+        process = subprocess.Popen([str(args.binary.resolve())], cwd=home, env=child_env, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, text=True, errors="replace")
+        thread = Thread(target=monitor.watch, args=(process.stdout,), daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 360
+            while time.monotonic() < deadline:
+                check(process.poll() is None, "Go child exited before its device readiness check")
+                try:
+                    with transport.open(origin + "/_elichika/ready", timeout=1) as response:
+                        body = json.loads(response.read(4096))
+                except OSError:
+                    time.sleep(.25)
+                    continue
+                check(body == {"ready": True, "token": nonce}, "Another child answered the local endpoint")
+                break
+            else:
+                raise RuntimeError("Go child did not become ready")
+
+            # Leave the synthetic account unlogged. Native performs its first login and owns
+            # the session counters from there. No retained session key or UID reaches traffic.
+            client = protocol.Client(origin, "en", numbers, [])
+            client.create("android-native-local-qa-" + secrets.token_hex(16))
+            account = protocol.account_snapshot(home / "userdata.db", client)
+            check(account["auth_count"] == 0, "The cold fixture account already logged in")
+            private_json(home / "synthetic-account.json", {
+                "user_id": client.uid, "authorization_count": account["auth_count"],
+                "authorization_key_b64": base64.b64encode(client.auth).decode("ascii"),
+            })
+            write_device_account(home, client.uid, account["auth_count"], client.auth)
+            monitor.emit(status="ready-and-cold-account-created", fixture="1203503")
+            private_json(home / "device-endpoint.json", {"host": "127.0.0.1", "port": owner_port,
+                         "devicePort": PHONE_PORT, "serverPid": process.pid, "fixture": "gl/android/en/1203503"})
+            print(f"Native MV fixture ready on host port {owner_port}; guest port {PHONE_PORT}.", flush=True)
+            process.wait()
+            check(process.returncode == 0, "Go fixture stopped unexpectedly")
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            thread.join(timeout=3)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("binary", "product", "archive-inventory", "session", "protocol", "apk", "private-root"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    create_fixture(parser.parse_args())
+
+
+if __name__ == "__main__":
+    main()
