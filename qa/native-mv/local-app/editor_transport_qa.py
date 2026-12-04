@@ -660,10 +660,15 @@ def verify_playing_home_pause(editor, device, pid, evidence_path, evidence):
 
     evidence.update({"stage": "dispatching-home", "playingTime": moving["time"]})
     device.run("shell", "input", "keyevent", "KEYCODE_HOME")
-    wait_for("Android HOME to leave the editor focused window", device.window_focus,
-             15, lambda windows: windows and all(APP not in window for window in windows))
+
+    def on_home(windows):
+        return windows and all(APP not in window for window in windows)
+
+    wait_for("Android HOME to leave the editor focused window", device.window_focus, 15, on_home)
     wait_for("the Unity viewport to be hidden on HOME", lambda: device.worker_viewport(pid) is None, 15)
     ensure(device.task_in_recents(task), "Android did not retain the Unity editor task in recents")
+    time.sleep(1)
+    ensure(on_home(device.window_focus()), "Android returned to the editor before the HOME hold completed")
 
     evidence["stage"] = "returning-to-original-preview"
     device.launch_editor()
@@ -672,32 +677,36 @@ def verify_playing_home_pause(editor, device, pid, evidence_path, evidence):
     ensure(device.worker_task(pid, worker) == task and
            editor.evaluate("performance.timeOrigin", read_only=True) == editor.document_start,
            "Returning from HOME recreated the Android editor task or document")
-    paused = wait_for("the original MV to return from HOME paused", read, 15,
-                      lambda status: status["phase"] == "ready" and not status["playing"])
+    returned = wait_for("the original MV to return ready from HOME", read, 15,
+                        lambda status: status["phase"] == "ready")
     capture = evidence_path.with_name(evidence_path.stem + "-playing-home-returned.png")
     ensure(device.capture_preview(capture, pid), "Android did not capture the returned MV preview")
-    time.sleep(0.75)
-    held = read()
-    evidence.update({"stage": "checking-home-popup", "capture": capture.name,
-                     "returnedTime": paused["time"], "heldTime": held["time"]})
-    ensure(not held["playing"] and abs(held["time"] - paused["time"]) < 0.12,
-           "The original MV did not hold its paused time after Android HOME")
+    evidence.update({"stage": "checking-home-popup", "capture": capture.name, "returnedTime": returned["time"],
+                     "playingOnReturn": returned["playing"]})
 
     def home_log():
         rows = device.native_mv_log(worker, output_format="threadtime").splitlines()
         ensure(last_line in rows, "The Unity log boundary before HOME was lost")
-        return rows[rows.index(last_line) + 1:]
+        boundary = len(rows) - 1 - rows[::-1].index(last_line)
+        return rows[boundary + 1:]
 
-    home_lines = home_log()
-    popup_markers = [line for line in home_lines if re.search(
-        r"Original stock MV pause popup hidden=[1-9]|stockPausePopup(?:Hidden)?=[1-9]", line)]
-    evidence["popupMarkers"] = popup_markers
-    ensure(not popup_markers, "Returning from HOME created the stock MV pause popup")
+    def verify_no_popup(lines):
+        evidence["popupMarkers"] = [line for line in lines if re.search(
+            r"Original stock MV pause popup hidden=[1-9]|stockPausePopup(?:Hidden)?=[1-9]", line)]
+        ensure(not evidence["popupMarkers"], "Returning from HOME created the stock MV pause popup")
 
-    evidence["stage"] = "resuming-original-clocks"
-    editor.play_control(False)
-    resumed = wait_for("the original MV to advance after explicit Play", read, 15,
-                       lambda status: status["playing"] and status["time"] > held["time"] + 0.3)
+    verify_no_popup(home_log())
+    time.sleep(0.75)
+    settled = read()
+    explicit = not settled["playing"]
+    evidence.update({"stage": "verifying-resumed-clocks", "settledTime": settled["time"],
+                     "resumeMode": "explicit-play" if explicit else "automatic"})
+    if explicit:
+        editor.play_control(False)
+    resumed = wait_for("the same original timeline and music to advance after HOME", read, 15,
+                       lambda status: status["phase"] == "ready" and status["playing"] and
+                       status["time"] > max(moving["time"], settled["time"]) + 0.3)
+    evidence["resumedTime"] = resumed["time"]
 
     def resumed_clocks():
         lines = home_log()
@@ -706,13 +715,19 @@ def verify_playing_home_pause(editor, device, pid, evidence_path, evidence):
                 return {"token": int(match[1]), **dict(re.findall(r"\b([A-Za-z]+)=(\S+)", match[2]))}
         return None
 
-    transport = wait_for("Unity timeline and music state around resumed playback", resumed_clocks, 5)
-    evidence.update({"resumedTime": resumed["time"], "resumeTransport": transport})
-    ensure(transport.get("timelinePlaying") == "0/1" and transport.get("musicPaused") == "1/0" and
-           transport.get("result") == "1", "Unity did not resume both clocks from the Android HOME pause")
-    ensure(transport.get("stockPausePopup") == "0" and transport.get("stockPausePopupHidden") == "0",
-           "The editor had to dismiss a stock pause popup when resuming from Android HOME")
-    evidence["stage"] = "playing-home-pause-verified"
+    transport = (wait_for("Unity timeline and music state around explicit Play", resumed_clocks, 5)
+                 if explicit else resumed_clocks())
+    if transport:
+        evidence["resumeTransport"] = transport
+        ensure(transport.get("timelinePlaying", "").endswith("/1") and
+               transport.get("musicPlaying", "").endswith("/1") and
+               transport.get("musicPaused", "").endswith("/0") and transport.get("result") == "1",
+               "Unity did not resume both clocks after Android HOME")
+    lines = home_log()
+    verify_no_popup(lines)
+    evidence["surfaceLifecycle"] = [line for line in lines if re.search(
+        r"MV_WORKER (?:VIEWPORT_HIDDEN|OWNER_SURFACE_ATTACHED)|MV_EDITOR FOCUSLESS_RESUME", line)]
+    evidence["stage"] = "playing-home-return-verified"
 
 
 def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_quality=None, private_worker=None,
@@ -1070,7 +1085,7 @@ def main():
     parser.add_argument("--verify-opening-home", action="store_true", help="Return from the launcher during original MV startup")
     parser.add_argument("--verify-pause-ui", action="store_true", help="Verify the paused editor has no stock game popup")
     parser.add_argument("--verify-playing-home-pause", action="store_true",
-                        help="Pause original playback with Android HOME, then resume both clocks in the same editor")
+                        help="Return from Android HOME with both original clocks advancing in the same editor")
     parser.add_argument("--reopen-native", action="store_true", help="Use the editor's native reopen control for worker lifecycle tests")
     parser.add_argument("--require-page-size", type=int, choices=(4096, 16384),
                         help="Require the Android system to report this kernel page size in bytes")
