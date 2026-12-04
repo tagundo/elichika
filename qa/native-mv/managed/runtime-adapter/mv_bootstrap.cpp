@@ -204,8 +204,8 @@ struct Game {
     Method turnOffAutomaticPlatformSignIn, isAutomaticPlatformSignIn;
     Field tabDeck, stateDeck;
     Method getDuration = nullptr, getMusicLength = nullptr, isMusicPaused = nullptr;
-    Class stockPausePopup = nullptr;
-    Method popupGameObject = nullptr, setPopupActive = nullptr, isPopupActive = nullptr;
+    Class stockPausePopup = nullptr, stockPauseFrame = nullptr;
+    Method popupFrame = nullptr, popupGameObject = nullptr, setPopupActive = nullptr, isPopupActive = nullptr;
 
     Game(Api &a, Ref d) : api(a), domain(d) {
         const Class integer = klass("System", "Int32"), boolean = klass("System", "Boolean");
@@ -440,18 +440,25 @@ struct Game {
             const Class gameObject = klass("UnityEngine", "GameObject");
             const Class boolean = klass("System", "Boolean");
             const Class popup = klass("LLAS.Scene.Live.Mv", "LiveMvPausePopup");
-            if (!api.class_is_assignable_from(component, popup)) {
+            const Class frame = klass("LLAS", "BasicPopupFrame");
+            if (!api.class_is_assignable_from(component, popup) || !api.class_is_assignable_from(component, frame)) {
                 throw std::runtime_error("Original MV pause popup is not a Unity component");
             }
+            popupFrame = method(component, "GetComponentInParent", false, component, {klass("System", "Type")});
             popupGameObject = method(component, "get_gameObject", false, gameObject);
             setPopupActive = method(gameObject, "SetActive", false, klass("System", "Void"), {boolean});
             isPopupActive = method(gameObject, "get_activeInHierarchy", false, boolean);
+            stockPauseFrame = frame;
             stockPausePopup = popup;
         }
         const Ref popups = findObjects(stockPausePopup);
         if (!popups) throw std::runtime_error("Original MV pause popup query unavailable");
         const auto count = api.array_length(popups);
         if (count > 8) throw std::runtime_error("Too many active original MV pause popups");
+        if (count == 0) return 0;
+        const Ref frameType = api.type_get_object(api.class_get_type(stockPauseFrame));
+        if (!frameType) throw std::runtime_error("Original popup frame type is unavailable");
+        void *frameArgs[] = {frameType};
         int visible = 0;
         uint8_t hidden = 0;
         void *hideArgs[] = {&hidden};
@@ -460,8 +467,14 @@ struct Game {
             if (!popup || api.object_get_class(popup) != stockPausePopup) {
                 throw std::runtime_error("Unexpected original MV pause popup type");
             }
-            const Ref object = call(popupGameObject, popup);
-            if (!object) throw std::runtime_error("Original MV pause popup object is unavailable");
+            // The specific MV content is nested inside the stock frame, which owns its buttons and blur.
+            const Ref frame = call(popupFrame, popup, frameArgs);
+            if (!frame || !api.class_is_assignable_from(stockPauseFrame, api.object_get_class(frame))) {
+                ++visible;
+                continue;
+            }
+            const Ref object = call(popupGameObject, frame);
+            if (!object) throw std::runtime_error("Original MV pause popup frame object is unavailable");
             if (value<uint8_t>(isPopupActive, object)) {
                 call(setPopupActive, object, hideArgs);
                 if (value<uint8_t>(isPopupActive, object)) ++visible;
