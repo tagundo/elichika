@@ -19,6 +19,7 @@ REDROID_BACKING_ROOT = f"/data/media/0/Android/data/{APP}/files/files"
 SESSION_REFERENCE = Path(__file__).resolve().parents[1] / "inputs/fixtures/1203503-golden-session.json"
 SAMPLE_ROLES = {"choreography", "timeline", "stage", "audioBank", "streamingWaveBank"}
 PREPARATION = re.compile(r"MV_EDITOR native preview packs prepared count=([1-9][0-9]*)\b")
+PREPARATION_START = "MV_EDITOR native preview pack preparation started"
 LOGIN_MESSAGES = {
     "Waiting for the original loopback login and authenticated user model": "loopback",
     "Requested original login with the saved private preview account": "requestedSavedAccount",
@@ -233,26 +234,28 @@ class PrivateWorkerProof:
         frame_marker = f"MV_EDITOR WORKER_FIRST_FRAME hostPid={editor_pid} workerPid={worker_pid} "
         frame = next((time for time, message in editor_events[connected:] if frame_marker in message), None)
         ensure(frame is not None, "The editor did not record the worker's first frame")
-        opening = [(time, message) for time, message in editor_events[previous_launch + 1:] if time <= frame]
+        starts = [i for i in range(previous_launch + 1, launched) if PREPARATION_START in editor_events[i][1]]
+        ensure(starts, "The app did not record starting this worker's native pack preparation")
+        pack_start = editor_events[starts[-1]][0]
+        opening = [(time, message) for time, message in editor_events[starts[-1]:] if time <= frame]
         preparation = [(time, int(match[1])) for time, message in opening if (match := PREPARATION.search(message))]
         keys = {
-            "packStart": "MV_EDITOR native preview pack preparation started",
             "serverStart": "MV_EDITOR private preview server starting",
             "serverReady": "MV_EDITOR private preview server handoff ready",
             "unityStart": "MV_EDITOR VIEWPORT_READY ",
         }
-        times = {key: next((time for time, message in (opening if key == "packStart" else worker_events)
-                            if marker in message), None) for key, marker in keys.items()}
+        times = {key: next((time for time, message in worker_events if marker in message), None)
+                 for key, marker in keys.items()}
         ensure(len(preparation) == 1 and all(value is not None for value in times.values()),
                "The app did not report both original MV preparation tasks")
         pack_end, count = preparation[0]
-        ensure(times["packStart"] <= pack_end <= times["unityStart"] and
+        ensure(pack_start <= pack_end <= times["unityStart"] and
                times["serverStart"] <= times["serverReady"] <= times["unityStart"] <= frame,
                "Unity started before the preview server and original packs were ready")
-        overlap = min(pack_end, times["serverReady"]) - max(times["packStart"], times["serverStart"])
-        first = min(times["packStart"], times["serverStart"])
+        overlap = min(pack_end, times["serverReady"]) - max(pack_start, times["serverStart"])
+        first = min(pack_start, times["serverStart"])
         receipt = {"packCountBeforeUnityStart": count,
-                   "packPreparationSeconds": round(pack_end - times["packStart"], 3),
+                   "packPreparationSeconds": round(pack_end - pack_start, 3),
                    "previewServerPreparationSeconds": round(times["serverReady"] - times["serverStart"], 3),
                    "preparationOverlapSeconds": round(max(0, overlap), 3),
                    "secondsFromPreparationToFirstFrame": round(frame - first, 3)}
