@@ -7,7 +7,7 @@ readable by the normal editor importer. This test installs no additional app.
 """
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 from pathlib import Path
 import re
@@ -63,7 +63,8 @@ class Device:
         self.command = [adb, "-s", serial]
 
     def run(self, *args, timeout=30, required=True):
-        result = subprocess.run([*self.command, *args], capture_output=True, text=True, timeout=timeout)
+        result = subprocess.run([*self.command, *args], capture_output=True, encoding="utf-8", errors="replace",
+                                timeout=timeout)
         if required and result.returncode:
             raise RuntimeError(f"ADB {args[0]} failed (exit {result.returncode})")
         return result.stdout if not result.returncode else ""
@@ -483,14 +484,49 @@ def exercise(editor, device, pid, startup_seconds, evidence_path):
             **device.original_engine(pid)}
 
 
+def wait_for_web_handoff(editor, device, pid):
+    wait_for("the native close acknowledgement", editor.original_status, 15,
+             lambda status: status["phase"] == "closed" and status["session"] is None)
+    wait_for("the WebGL preview in the original editor document", lambda: editor.evaluate("""(() => {
+        const canvas = document.querySelector('#mv-scene canvas');
+        return !!canvas?.getClientRects().length && !!window.MVStudio?.getState()?.project?.nativeTimeline &&
+               performance.timeOrigin;
+    })()""", read_only=True), 15, lambda start: start == editor.document_start)
+    editor.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))", read_only=True)
+    device.require_pid(pid)
+
+
+def exercise_stock_close(editor, device, pid, evidence_path, capture_trace):
+    from editor_live_floor_qa import observations
+
+    ensure(not observations(device, pid), "Stock close baseline already contains Floor edits")
+    with capture_trace():
+        before = editor.original_status()
+        ensure(before["phase"] == "ready" and before["playing"], "Stock MV was not playing before close")
+        advanced = wait_for("the stock Unity clock with close observation armed", editor.original_status, 15,
+                            lambda status: status["playing"] and status["session"] == before["session"] and
+                            status["time"] > before["time"] + 0.1)
+        editor.click("#mv-native-toggle")
+        wait_for_web_handoff(editor, device, pid)
+        device.capture_preview(evidence_path.with_name(evidence_path.stem + "-stock-closed.png"), pid)
+    ensure(not observations(device, pid), "Stock closure rebuilt the edited Floor graph")
+    return {"sameAppProcess": True, "sameEditorDocument": True, "webPreviewReturned": True,
+            "clockBeforeClose": [before["time"], advanced["time"]]}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--serial", "--device", required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--startup-seconds", type=int, default=420)
-    parser.add_argument("--verify-live-floor", action="store_true")
+    close_test = parser.add_mutually_exclusive_group()
+    close_test.add_argument("--verify-live-floor", action="store_true")
+    close_test.add_argument("--verify-stock-close", action="store_true")
+    parser.add_argument("--trace-close-container", help="Trace the close in this dedicated local Android container")
     args = parser.parse_args()
+    if args.trace_close_container and not (args.verify_live_floor or args.verify_stock_close):
+        parser.error("--trace-close-container requires a close test")
     device = Device(args.adb, args.serial)
     ensure(not device.run("shell", "pm", "path", "com.klab.lovelive.allstars.global", required=False).strip(),
            "The standalone GL app is installed on this dedicated test device")
@@ -502,6 +538,14 @@ def main():
     editor = None
     editor_diagnostics = None
     transport_passed = False
+
+    def capture_trace():
+        if not args.trace_close_container:
+            return nullcontext()
+        from editor_native_close_trace import trace_close
+        return trace_close(args.trace_close_container, pid,
+                           args.report.with_name(args.report.stem + "-native-close-trace.json"))
+
     try:
         with device.devtools(pid) as port:
             address = wait_for("trusted Android editor WebView or debug socket", lambda: editor_socket(port), 180)
@@ -511,7 +555,9 @@ def main():
                 transport_passed = True
                 if args.verify_live_floor:
                     from editor_live_floor_qa import exercise_live_floor
-                    result["liveFloor"] = exercise_live_floor(editor, device, pid, args.report)
+                    result["liveFloor"] = exercise_live_floor(editor, device, pid, args.report, capture_trace)
+                elif args.verify_stock_close:
+                    result["stockClose"] = exercise_stock_close(editor, device, pid, args.report, capture_trace)
                 result["devtoolsReconnects"] = editor.reconnections
             except (RuntimeError, ConnectionClosed, InvalidHandshake, OSError, subprocess.TimeoutExpired):
                 try:
