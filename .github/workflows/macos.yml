@@ -362,6 +362,10 @@ jobs:
           github-token: ${{ github.token }}
           merge-multiple: true
           path: ${{ runner.temp }}/mv-stage/ipa
+      - name: Install the APK certificate verifier used by Android release QA
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y apksigner
       - name: Verify the installables and stage a new draft without overwriting assets
         shell: bash
         env:
@@ -380,10 +384,12 @@ jobs:
           cd "$work/files"
           printf '%s  %s\n' "$APK_SHA" "$APK_NAME" "$MAC_SHA" "$MAC_NAME" "$IPA_SHA" "$IPA_NAME" > SHA256SUMS
           sha256sum --check SHA256SUMS
-          signer_tool=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner -type f | sort -V | tail -1)
-          test -x "$signer_tool"
-          signer=$("$signer_tool" verify --print-certs "$APK_NAME" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}')
-          test "$signer" = fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
+          apksigner verify --print-certs "$APK_NAME" | tee "$work/evidence/apk-signature.txt"
+          signer=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' "$work/evidence/apk-signature.txt")
+          if [[ "$signer" != fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930 ]]; then
+            echo 'Verified APK does not have the expected official update certificate.' >&2
+            exit 1
+          fi
 
           marker="<!-- elichika-verified-mv-draft:$RELEASE_SOURCE -->"
           cat > "$work/release-notes.md" <<'NOTES'
