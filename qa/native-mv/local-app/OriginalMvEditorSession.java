@@ -12,6 +12,7 @@ import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.PixelCopy;
+import android.view.Surface;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewTreeObserver;
@@ -63,6 +64,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     private final boolean ownsPreviewServer;
     private NativeMvPreviewServer previewServer;
     private UnityMvHost host;
+    private Surface externalOutput;
     private UnityMvHost.Selection selection;
     private volatile UnityMvHost.SceneSignals signals;
     private int difficulty, stage, asset, qualityMode;
@@ -231,7 +233,15 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
         }
     }
 
+    boolean setExternalOutput(Surface output) {
+        if (host == null || !host.setOutputSurface(output)) return false;
+        externalOutput = output;
+        return true;
+    }
+
     private boolean canResumeWithVisiblePreview() {
+        if (externalOutput != null) return started && !closed && resumed && activeEditor.getAsBoolean() &&
+                externalOutput.isValid();
         return started && !closed && resumed && previewVisible && activeEditor.getAsBoolean() &&
                 overlay.getParent() == parent && overlay.isAttachedToWindow() && overlay.isShown() &&
                 overlay.getWindowVisibility() == View.VISIBLE && overlay.getTranslationX() == 0 &&
