@@ -754,7 +754,7 @@ struct Game {
                 value<uint8_t>(isMusicPaused, music) != 0};
     }
 
-    bool setPlaybackPaused(bool pause, int32_t &before, int32_t &after) {
+    bool setPlaybackPaused(bool pause, const PlaybackReading &playback, int32_t &before, int32_t &after) {
         const Class scene = klass("LLAS.Scene.EntryPoint", "LiveMvScene");
         const Ref entry = uniqueObject(scene);
         if (!entry) return false;
@@ -767,7 +767,11 @@ struct Game {
         api.field_get_value(mediator, stateField, &before);
         after = before;
         const int32_t expected = pause ? 2 : 0;
-        if (before == expected) return true;
+        const bool clocksMatch = playback.timelinePlaying != pause && playback.musicPaused == pause;
+        // The stock mediator can still report Paused after the original MV has
+        // started both clocks. Only treat the transport as already settled
+        // when the real timeline and audio agree with its state.
+        if (before == expected && clocksMatch) return true;
         if (before != 0 && before != 2) return false;
 
         const Class bus = klass("LLAS.MBus.Live", pause ? "PauseMBus" : "ResumeMBus");
@@ -1188,7 +1192,7 @@ struct MvBootstrap {
                             } else {
                                 const bool pause = command->command == MV_PLAYBACK_PAUSE;
                                 int32_t priorMediator = -1, currentMediator = -1;
-                                const bool handled = game->setPlaybackPaused(pause, priorMediator, currentMediator);
+                                const bool handled = game->setPlaybackPaused(pause, before, priorMediator, currentMediator);
                                 reading = game->readPlayback(timeline, music);
                                 if (handled && reading->timelinePlaying != pause && reading->musicPaused == pause) {
                                     result = MV_PLAYBACK_APPLIED;
