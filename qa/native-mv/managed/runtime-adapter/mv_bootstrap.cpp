@@ -655,20 +655,22 @@ struct Game {
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
     std::string loadedComparisonIdentity(Ref director, int32_t asset) {
         const Class boolean = klass("System", "Boolean"), string = klass("System", "String");
-        const Class loaderClass = klass("LLAS.Scene.Live", "LiveAssetLoader");
-        const Class timelineClass = klass("LLAS.Scene.Live", "LiveTimelineAssetLoader");
+        const Class assetClass = klass("LLAS.DM.ValueObject", "Live3DAssetVO");
+        const Class timelineClass = klass("LLAS.DM.ValueObject", "LiveTimelineAssetVO");
         const Class pathClass = klass("LLAS.DM.ValueObject", "LiveTimelinePathVO");
-        Ref loader = nullptr;
-        api.field_get_value(director, field(liveDirector, "assetLoader", loaderClass), &loader);
-        if (!loader || !value<uint8_t>(method(loaderClass, "get_Done", false, boolean), loader)) {
-            throw std::runtime_error("Original MV asset loader was not ready for comparison proof");
-        }
-        const Ref timeline = call(method(loaderClass, "get_Timeline", false, timelineClass), loader);
-        if (!timeline) throw std::runtime_error("Original MV timeline loader was unavailable for comparison proof");
-        Ref path = nullptr;
-        api.field_get_value(timeline, field(timelineClass, "timeline", pathClass), &path);
+        // Unity releases the loader after spawning its scene. The live director
+        // keeps the asset used to create that loader and its bound PlayableAsset.
+        Ref liveAsset = nullptr;
+        api.field_get_value(director, field(liveDirector, "asset", assetClass), &liveAsset);
+        const Ref timeline = liveAsset ? call(method(assetClass, "get_Timeline", false, timelineClass), liveAsset) : nullptr;
+        const Ref path = timeline ? call(method(timelineClass, "get_Asset", false, pathClass), timeline) : nullptr;
         const auto key = path ? text(call(method(pathClass, "get_Pavement", false, string), path)) : std::u16string_view{};
-        if (key.empty()) throw std::runtime_error("Original MV timeline path was empty during comparison proof");
+        const Class playableClass = klass("UnityEngine.Playables", "PlayableDirector");
+        const Class playableAsset = klass("UnityEngine.Playables", "PlayableAsset");
+        const Ref playable = call(getTimeline, director);
+        if (key.empty() || !playable || !call(method(playableClass, "get_playableAsset", false, playableAsset), playable)) {
+            throw std::runtime_error("Original MV timeline path or bound asset was unavailable during comparison proof");
+        }
         constexpr char digits[] = "0123456789abcdef";
         std::string keyHex;
         for (const char16_t c : key) {
@@ -676,7 +678,11 @@ struct Game {
             keyHex += digits[c >> 4];
             keyHex += digits[c & 15];
         }
-        const Ref name = call(method(loaderClass, "get_StageSceneName", false, string), loader);
+        const Class liveSceneClass = klass("LLAS.Scene.Live", "Live3DScene");
+        const Ref liveScene = uniqueObject(liveSceneClass);
+        Ref name = nullptr;
+        if (liveScene) api.field_get_value(liveScene, field(liveSceneClass, "stageSceneName", string), &name);
+        if (text(name).empty()) throw std::runtime_error("Original MV stage scene name was unavailable during comparison proof");
         const Class engineManager = klass("UnityEngine.SceneManagement", "SceneManager");
         const Class engineScene = klass("UnityEngine.SceneManagement", "Scene");
         void *args[] = {name};
