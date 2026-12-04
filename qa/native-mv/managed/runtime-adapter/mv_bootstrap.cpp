@@ -819,6 +819,26 @@ struct Game {
         return after == expected;
     }
 
+#ifdef ELICHIKA_NATIVE_MV_PAUSED_RENDER_PROOF
+    void resumePausedRender(Ref director) {
+        const Class camera = klass("LLAS.Scene.Live.Components", "LiveCoreCameraManager");
+        const Method getCamera = method(klass("LLAS.Scene.Live", "LiveDirectorBase"), "get_CameraManager", false, camera);
+        const Method isPaused = method(camera, "get_IsPause", false, klass("System", "Boolean"));
+        const Ref manager = call(getCamera, director);
+        if (!manager || api.object_get_class(manager) != camera) {
+            throw std::runtime_error("Original paused preview camera manager is unavailable");
+        }
+        // Preserve the original director/audio pause and let the stock camera
+        // manager draw it. Its pause normally blits the retained pause image.
+        if (value<uint8_t>(isPaused, manager)) {
+            call(method(camera, "Resume", false, klass("System", "Void")), manager);
+        }
+        if (value<uint8_t>(isPaused, manager)) {
+            throw std::runtime_error("Original preview still uses the frozen pause capture");
+        }
+    }
+#endif
+
     bool seekPlayback(Ref director, Ref timeline, Ref music, double seconds, const PlaybackReading &before) {
         if (seconds > before.duration || !before.musicPlaying || before.audioTime < 0) return false;
         const Class actor = klass("LLAS.Scene.Live", "LiveDirectorBase");
@@ -1287,6 +1307,18 @@ struct MvBootstrap {
                                 const bool handled = game->setPlaybackPaused(pause, before, priorMediator, currentMediator);
                                 reading = game->readPlayback(timeline, music);
                                 if (handled && reading->timelinePlaying != pause && reading->musicPaused == pause) {
+#ifdef ELICHIKA_NATIVE_MV_PAUSED_RENDER_PROOF
+                                    if (pause && request.liveMaster == 12035 && request.asset == 1203503 &&
+                                        request.difficulty == 12035301 && request.stage == 1000601 && request.deck == 2) {
+                                        const auto settled = *reading;
+                                        game->resumePausedRender(director);
+                                        reading = game->readPlayback(timeline, music);
+                                        if (reading->timelinePlaying || !reading->musicPaused ||
+                                            reading->position != settled.position || reading->audioTime != settled.audioTime) {
+                                            throw std::runtime_error("Original preview camera wake changed a paused clock");
+                                        }
+                                    }
+#endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_PARTICLE_REPLAY
                                     if (floorPreview && !pause && floorPreview->pausedParticles) {
                                         floorPreview->sampleParticles(true);

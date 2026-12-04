@@ -32,6 +32,9 @@ fi
 if [[ ${MV_FLOOR_HIGH_QUALITY:-false} == true ]]; then
     floor_proof+=(-DELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY)
 fi
+if [[ ${MV_PAUSED_RENDER_PROOF:-false} == true ]]; then
+    floor_proof+=(-DELICHIKA_NATIVE_MV_PAUSED_RENDER_PROOF)
+fi
 preview_quality=()
 if [[ ${MV_PREVIEW_QUALITY_OVERRIDE:-false} == true || ${MV_PREVIEW_QUALITY_OVERRIDE_QA:-false} == true ]]; then
     preview_quality=(-DELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
