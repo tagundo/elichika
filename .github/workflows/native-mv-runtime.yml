@@ -363,7 +363,6 @@ jobs:
           import os
           from pathlib import Path
           import sys
-          from urllib.error import URLError
           from urllib.request import build_opener, ProxyHandler
 
           from editor_transport_qa import APP, Device, ensure, wait_for
@@ -400,7 +399,7 @@ jobs:
               try:
                   with opener.open(f'http://127.0.0.1:{port}/static/mv-studio-native.js', timeout=2) as response:
                       return response.status == 200 and b'MVStudioNative' in response.read(512 * 1024)
-              except (URLError, TimeoutError):
+              except OSError:
                   return False
 
           try:
