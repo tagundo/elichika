@@ -8,6 +8,31 @@ from editor_transport_qa import APP, ASSET, LIVE, STAGE, ensure, wait_for
 
 CONTENT = re.compile(r"\bOriginal MV loaded content asset=(\d+) timelineKeyHex=([0-9a-f]+) stageScene=([A-Za-z0-9_-]+)\b")
 PRIVATE_ROOT = "files/native-mv-preview-stock"
+MANAGED_PACK = re.compile(r"mvstudio_[0-9a-f]{16}_[0-9a-f]{12}")
+EXTERNAL_CACHE = f"/data/media/0/Android/data/{APP}/files/files"
+
+
+def managed_pack_name(pack):
+    name = pack.get("name", "")
+    ensure(MANAGED_PACK.fullmatch(name) and re.fullmatch(r"[0-9a-f]{64}", pack.get("sha256", "")) and
+           type(pack.get("bytes")) is int and 0 < pack["bytes"] <= 32 * 1024 * 1024,
+           "Invalid managed timeline pack receipt")
+    return name
+
+
+def verify_installed_managed_pack(device, pack, *, require_cached=False):
+    name = managed_pack_name(pack)
+    path = f"files/static/{name}"
+    expected = pack["sha256"]
+    ensure(device.run("shell", "run-as", APP, "sha256sum", path, timeout=60).split() == [expected, path],
+           "The ordinary installed managed timeline pack changed")
+    if require_cached:
+        relative = f"pkg{name[0]}/{name}"
+        external = f"{EXTERNAL_CACHE}/{relative}"
+        internal = f"files/files/{relative}"
+        matches = (device.run("shell", "sha256sum", external, required=False).split() == [expected, external] or
+                   device.run("shell", "run-as", APP, "sha256sum", internal, required=False).split() == [expected, internal])
+        ensure(matches, "The managed worker did not populate the original Unity cache with the installed edited pack")
 
 
 def installed_catalog_hashes(device, expected):
@@ -31,6 +56,7 @@ def verify_before_mod(editor, device, pid, report, fixture, evidence, private_wo
                                         "pickerStageId": int(STAGE)}, "The before-mod QA fixture is for a different selection")
     ensure(not device.run("reverse", "--list").strip(), "The before-mod QA must use the app-owned preview server")
     expected_hashes = fixture["canonicalCatalogSha256"]
+    pack = fixture["managedPack"]
     baseline = installed_catalog_hashes(device, expected_hashes)
     ensure(all(digest == expected_hashes[name] for name, digest in baseline.items()),
            "The APK does not have the expected disposable managed-slot fixture catalogs")
@@ -97,6 +123,7 @@ def verify_before_mod(editor, device, pid, report, fixture, evidence, private_wo
                  lambda counts: counts == (expected_snapshots, expected_snapshots))
         ensure(installed_catalog_hashes(device, expected_hashes) == baseline,
                f"The ordinary installed Android catalogs changed during {label}")
+        verify_installed_managed_pack(device, pack, require_cached=not before_mod)
         if previous:
             private_worker.running(f"before-mod-{label}", pid, worker, previous_worker=previous["workerPid"],
                                    require_stock_packs=before_mod)
@@ -104,7 +131,7 @@ def verify_before_mod(editor, device, pid, report, fixture, evidence, private_wo
         ensure(device.capture_preview(image, pid), f"Android did not capture the {label} comparison frame")
         row = {"profile": label, "workerPid": worker, "session": ready["session"], "source": profile,
                "timelineKeyHex": expected["timelineKeyHex"], "stageScene": expected["stageScene"], "capture": image.name,
-               "privateSnapshotCount": expected_snapshots}
+               "privateSnapshotCount": expected_snapshots, "managedPackSha256": pack["sha256"]}
         evidence["profiles"].append(row)
         return row
 

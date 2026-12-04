@@ -14,7 +14,7 @@ import tarfile
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
-from editor_before_mod_qa import installed_catalog_hashes
+from editor_before_mod_qa import installed_catalog_hashes, managed_pack_name, verify_installed_managed_pack
 from editor_transport_qa import APP, Device, Editor, editor_socket, ensure, wait_for
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
@@ -116,17 +116,24 @@ def capture_catalogs(device, destination, hashes):
                 transfer.kill()
 
 
-def install_catalog_changes(device, source, names):
+def install_catalog_changes(device, source, names, pack):
     files = " ".join(names)
+    pack_name = managed_pack_name(pack)
     command = f"""set -eu
         umask 077
         test -s {DESCRIPTOR}
         test ! -e {JOURNAL}
         test -d {CATALOGS}
         test ! -L {CATALOGS}
+        mkdir -p files/static
+        test ! -L files/static
+        test ! -e files/static/{pack_name}
+        test ! -L files/static/{pack_name}
         stage=$(mktemp -d files/.before-mod-fixture.XXXXXX)
         trap 'rm -rf -- "$stage"' EXIT
         tar -xf - -C "$stage"
+        test -f "$stage/{pack_name}"
+        test ! -L "$stage/{pack_name}"
         for name in {files}; do
           test -f "$stage/$name"
           test ! -L "$stage/$name"
@@ -135,6 +142,8 @@ def install_catalog_changes(device, source, names):
           test ! -e {CATALOGS}/"$name-wal"
           test ! -e {CATALOGS}/"$name-journal"
         done
+        chmod 600 "$stage/{pack_name}"
+        mv "$stage/{pack_name}" files/static/{pack_name}
         for name in {files}; do
           chmod 600 "$stage/$name"
           mv -f "$stage/$name" {CATALOGS}/"$name"
@@ -144,9 +153,13 @@ def install_catalog_changes(device, source, names):
         try:
             with tarfile.open(fileobj=transfer.stdin, mode="w|") as archive:
                 for name in names:
-                    path = source / name
+                    path = source / RELATIVE_CATALOGS / name
                     ensure(path.is_file() and not path.is_symlink(), "The fixture contains a linked or missing database")
                     archive.add(path, arcname=name, recursive=False)
+                generated = source / "static" / pack_name
+                ensure(generated.is_file() and not generated.is_symlink() and generated.stat().st_size == pack["bytes"] and
+                       digest(generated) == pack["sha256"], "The fixture's managed edited pack is missing or changed")
+                archive.add(generated, arcname=pack_name, recursive=False)
             transfer.stdin.close()
             ensure(transfer.wait(timeout=120) == 0, "The disposable app rejected the managed fixture catalogs")
         finally:
@@ -154,7 +167,7 @@ def install_catalog_changes(device, source, names):
                 transfer.kill()
 
 
-def prepare(device, apk, expected_sha, fixture_root, receipt_path):
+def prepare(device, apk, expected_sha, fixture_root, receipt_path, stock_pack):
     ensure(device.run("shell", "id", "-u").strip() == "0" and
            device.platform()["abi"] == "arm64-v8a" and not device.run("reverse", "--list").strip(),
            "The disposable ARM64 delivery device has unexpected privileges or connections")
@@ -181,7 +194,7 @@ def prepare(device, apk, expected_sha, fixture_root, receipt_path):
     with TemporaryDirectory(prefix="before-mod-initialized-") as temporary:
         captured = Path(temporary)
         capture_catalogs(device, captured / RELATIVE_CATALOGS, initialized)
-        fixture = stage_fixture(captured, fixture_root)
+        fixture = stage_fixture(captured, fixture_root, stock_pack)
     names = fixture["changedCatalogs"]
     ensure(fixture["sourceCatalogSha256"] == initialized and
            "masterdata.db" in names and "asset_a_en.db" in names and len(names) == len(set(names)) and
@@ -195,7 +208,9 @@ def prepare(device, apk, expected_sha, fixture_root, receipt_path):
         receipt.write("\n")
     ensure(installed_catalog_hashes(device, initialized) == initialized,
            "The stopped app's initialized catalogs changed before fixture installation")
-    install_catalog_changes(device, fixture_root / RELATIVE_CATALOGS, names)
+    pack = fixture["managedPack"]
+    install_catalog_changes(device, fixture_root, names, pack)
+    verify_installed_managed_pack(device, pack)
     expected = fixture["canonicalCatalogSha256"]
     actual = installed_catalog_hashes(device, expected)
     ensure(actual == expected and verify_installed_payload(device, manifest) == official,
@@ -203,7 +218,7 @@ def prepare(device, apk, expected_sha, fixture_root, receipt_path):
     return {"installedFromCandidateApk": expected_sha, "disposableSerial": SERIAL,
             "signedPayloadRevision": manifest["revision"], "signedPayloadManifestSha256": manifest_sha,
             "officialInputsMatchApk": True, "fixtureUsesInitializedCatalogs": True,
-            "changedCatalogs": names, "appOwnedCatalogSha256": actual}
+            "changedCatalogs": names, "appOwnedCatalogSha256": actual, "managedPack": pack}
 
 
 def main():
@@ -212,9 +227,10 @@ def main():
     parser.add_argument("--apk-sha256", required=True)
     parser.add_argument("--fixture-root", required=True, type=Path)
     parser.add_argument("--fixture", required=True, type=Path)
+    parser.add_argument("--stock-pack", required=True, type=Path)
     args = parser.parse_args()
     result = prepare(Device("adb", SERIAL, isolated_editor=True), args.apk, args.apk_sha256,
-                     args.fixture_root, args.fixture)
+                     args.fixture_root, args.fixture, args.stock_pack)
     print(json.dumps(result, indent=2, sort_keys=True))
 
 

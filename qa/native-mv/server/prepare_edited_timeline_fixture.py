@@ -31,22 +31,26 @@ def crypt_timeline(data, key1, key2):
     return bytes(output)
 
 
+def read_stock_pack_timeline(pack, catalog):
+    source = catalog.resolve(strict=True).as_uri() + "?mode=ro"
+    with sqlite3.connect(source, uri=True) as stock:
+        name, head, size, key1, key2 = stock.execute(
+            "SELECT pack_name, head, size, key1, key2 FROM live_timeline WHERE asset_path=?", (TIMELINE_KEY,)
+        ).fetchone()
+    assert (name, head, size) == ("delkx5", 1100269, 300856)
+    assert sha256(pack).hexdigest() == STOCK_PACK_SHA256
+    raw = crypt_timeline(pack[head:head + size], key1, key2)
+    assert sha256(raw).hexdigest() == STOCK_TIMELINE_SHA256
+    return raw
+
+
 def load_stock_bundle(args):
     if args.stock_timeline:
         raw = args.stock_timeline.read_bytes()
-    else:
-        source = args.catalog.resolve(strict=True).as_uri() + "?mode=ro"
-        with sqlite3.connect(source, uri=True) as stock:
-            name, head, size, key1, key2 = stock.execute(
-                "SELECT pack_name, head, size, key1, key2 FROM live_timeline WHERE asset_path=?", (TIMELINE_KEY,)
-            ).fetchone()
-        assert (name, head, size) == ("delkx5", 1100269, 300856)
-        with ZipFile(args.stock_cache) as stock:
-            pack = stock.read("pkgd/delkx5")
-        assert sha256(pack).hexdigest() == STOCK_PACK_SHA256
-        raw = crypt_timeline(pack[head:head + size], key1, key2)
-    assert sha256(raw).hexdigest() == STOCK_TIMELINE_SHA256
-    return raw
+        assert sha256(raw).hexdigest() == STOCK_TIMELINE_SHA256
+        return raw
+    with ZipFile(args.stock_cache) as stock:
+        return read_stock_pack_timeline(stock.read("pkgd/delkx5"), args.catalog)
 
 
 def add_camera_edit(raw, original, export_timeline):
