@@ -82,6 +82,11 @@ struct Api {
     uint32_t (*method_get_flags)(Method, uint32_t *);
     Meta (*field_get_type)(Field);
     void (*field_get_value)(Ref, Field, void *);
+#ifdef ELICHIKA_NATIVE_MV_PRIVATE_PROFILE
+    uint32_t (*field_get_flags)(Field);
+    void (*field_static_set_value)(Field, void *);
+    void (*runtime_class_init)(Class);
+#endif
     Ref (*type_get_object)(Meta);
     Ref (*method_get_object)(Method, Class);
     uintptr_t (*array_length)(Ref);
@@ -89,7 +94,7 @@ struct Api {
     Ref (*value_box)(Class, void *);
     const char16_t *(*string_chars)(Ref);
     int32_t (*string_length)(Ref);
-#ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
+#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE)
     Ref (*string_new)(const char *);
 #endif
     Ref (*object_new)(Class);
@@ -130,6 +135,11 @@ struct Api {
         EXPORT(method_get_flags);
         EXPORT(field_get_type);
         EXPORT(field_get_value);
+#ifdef ELICHIKA_NATIVE_MV_PRIVATE_PROFILE
+        EXPORT(field_get_flags);
+        EXPORT(field_static_set_value);
+        EXPORT(runtime_class_init);
+#endif
         EXPORT(type_get_object);
         EXPORT(method_get_object);
         EXPORT(array_length);
@@ -137,7 +147,7 @@ struct Api {
         EXPORT(value_box);
         EXPORT(string_chars);
         EXPORT(string_length);
-#ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
+#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE)
         EXPORT(string_new);
 #endif
         EXPORT(object_new);
@@ -616,8 +626,35 @@ struct Game {
         return description;
     }
 
+#ifdef ELICHIKA_NATIVE_MV_PRIVATE_PROFILE
+    std::u16string privateEndpoint;
+
+    void configurePrivateEndpoint(uint16_t port) {
+        requireLocalEndpoint();
+        const Class server = klass("DotUnder", "ServerConfig");
+        const Field serverEndpoint = field(server, "ServerEndpoint", klass("System", "String"));
+        constexpr uint32_t staticField = 0x10;
+        if (!(api.field_get_flags(serverEndpoint) & staticField)) {
+            throw std::runtime_error("The original endpoint field is not static");
+        }
+        api.runtime_class_init(server);
+        const std::string endpointText = "http://127.0.0.1:" + std::to_string(port);
+        Ref endpointValue = api.string_new(endpointText.c_str());
+        if (!endpointValue) throw std::runtime_error("The private preview endpoint could not be constructed");
+        api.field_static_set_value(serverEndpoint, &endpointValue);
+        privateEndpoint.assign(endpointText.begin(), endpointText.end());
+        requireLocalEndpoint();
+    }
+#endif
+
     void requireLocalEndpoint() {
         const auto configured = text(call(endpoint));
+#ifdef ELICHIKA_NATIVE_MV_PRIVATE_PROFILE
+        if (!privateEndpoint.empty()) {
+            if (configured != privateEndpoint) throw std::runtime_error("The private preview endpoint was not selected");
+            return;
+        }
+#endif
         if (configured != u"http://localhost:8080" && configured != u"http://localhost:8080/" &&
             configured != u"http://127.0.0.1:8080" && configured != u"http://127.0.0.1:8080/") {
             throw std::runtime_error("Isolated native account requires the original local server endpoint");
@@ -1062,6 +1099,9 @@ struct MvBootstrap {
     bool observedEditedReplay = false;
 #endif
     int32_t userId = 0, priorAuthCount = 0;
+#ifdef ELICHIKA_NATIVE_MV_PRIVATE_PROFILE
+    uint16_t privatePort = 0;
+#endif
     bool localStartupPrepared = false, languageRequested = false, authRequested = false;
     AuthorizationKey authKey{};
     std::unique_ptr<Api> api;
@@ -1344,6 +1384,9 @@ struct MvBootstrap {
                 return;
             }
             game = std::make_unique<Game>(*api, domain);
+#ifdef ELICHIKA_NATIVE_MV_PRIVATE_PROFILE
+            if (privatePort) game->configurePrivateEndpoint(privatePort);
+#endif
         }
         if (game->domain != domain) throw std::runtime_error("Original IL2CPP domain changed during startup");
         const Ref manager = game->uniqueObject(game->sceneManager);
@@ -1479,6 +1522,16 @@ extern "C" int mv_bootstrap_set_local_account(MvBootstrap *bootstrap, int32_t us
     bootstrap->priorAuthCount = authorizationCount;
     return 1;
 }
+
+#ifdef ELICHIKA_NATIVE_MV_PRIVATE_PROFILE
+extern "C" int mv_bootstrap_set_private_profile(MvBootstrap *bootstrap, int32_t port, int32_t userId,
+                                                int32_t authorizationCount, const uint8_t *key, size_t keySize) {
+    if (port < 1024 || port > 65535 ||
+        !mv_bootstrap_set_local_account(bootstrap, userId, authorizationCount, key, keySize)) return 0;
+    bootstrap->privatePort = static_cast<uint16_t>(port);
+    return 1;
+}
+#endif
 
 extern "C" int mv_bootstrap_tick(MvBootstrap *bootstrap, void *il2cppHandle) {
     if (!bootstrap) return MV_BOOTSTRAP_FAILED;

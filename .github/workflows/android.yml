@@ -21,7 +21,7 @@ on:
       original_mv_editor_diagnostics:
         description: "Additional ARM64 evidence for the original editor renderer"
         type: choice
-        options: ['off', 'floor-render', 'floor-replay', 'floor-high', 'floor-high-replay', 'close-stock', 'close-edited', 'web-only', 'isolated-editor', 'page-mv', 'page-loader']
+        options: ['off', 'floor-render', 'floor-replay', 'floor-high', 'floor-high-replay', 'close-stock', 'close-edited', 'web-only', 'isolated-editor', 'private-profile', 'page-mv', 'page-loader']
         default: 'off'
       original_mv_edited_timeline_qa:
         description: "Verify camera and effect edits in the original Unity engine with a private fixture"
@@ -83,14 +83,14 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' && !inputs.original_mv_editor_qa && inputs.release_tag == '' &&
       inputs.original_mv_editor_diagnostics != 'page-loader' &&
-      (inputs.original_mv_runtime_qa || inputs.original_mv_edited_timeline_qa || inputs.original_mv_camera_clip_qa != 'off' || inputs.original_mv_editor_diagnostics == 'page-mv')
+      (inputs.original_mv_runtime_qa || inputs.original_mv_edited_timeline_qa || inputs.original_mv_camera_clip_qa != 'off' || inputs.original_mv_editor_diagnostics == 'page-mv' || inputs.original_mv_editor_diagnostics == 'private-profile')
     permissions:
       contents: read
       actions: read
     uses: ./.github/workflows/native-mv-runtime.yml
     with:
-      verify_playback: ${{ inputs.original_mv_playback_qa || inputs.original_mv_edited_timeline_qa || inputs.original_mv_camera_clip_qa != 'off' || inputs.original_mv_editor_diagnostics == 'page-mv' }}
-      prepare_original_cache: ${{ inputs.original_mv_cached_playback_qa || inputs.original_mv_edited_timeline_qa || inputs.original_mv_camera_clip_qa != 'off' || inputs.original_mv_editor_diagnostics == 'page-mv' }}
+      verify_playback: ${{ inputs.original_mv_playback_qa || inputs.original_mv_edited_timeline_qa || inputs.original_mv_camera_clip_qa != 'off' || inputs.original_mv_editor_diagnostics == 'page-mv' || inputs.original_mv_editor_diagnostics == 'private-profile' }}
+      prepare_original_cache: ${{ inputs.original_mv_cached_playback_qa || inputs.original_mv_edited_timeline_qa || inputs.original_mv_camera_clip_qa != 'off' || inputs.original_mv_editor_diagnostics == 'page-mv' || inputs.original_mv_editor_diagnostics == 'private-profile' }}
       verify_edited_timeline: ${{ inputs.original_mv_edited_timeline_qa }}
       verify_camera_clip: ${{ inputs.original_mv_camera_clip_qa != 'off' }}
       camera_stock_script_binding: ${{ inputs.original_mv_camera_clip_qa == 'stock-linked' }}
@@ -118,7 +118,7 @@ jobs:
     if: >-
       github.event_name != 'workflow_dispatch' ||
       (inputs.original_mv_editor_diagnostics != 'page-loader' &&
-       ((!inputs.original_mv_runtime_qa && !inputs.original_mv_editor_qa && !inputs.original_mv_edited_timeline_qa && inputs.original_mv_camera_clip_qa == 'off' && inputs.original_mv_editor_diagnostics != 'page-mv') ||
+       ((!inputs.original_mv_runtime_qa && !inputs.original_mv_editor_qa && !inputs.original_mv_edited_timeline_qa && inputs.original_mv_camera_clip_qa == 'off' && inputs.original_mv_editor_diagnostics != 'page-mv' && inputs.original_mv_editor_diagnostics != 'private-profile') ||
         (inputs.original_mv_editor_qa && inputs.release_tag == '' && inputs.original_mv_editor_host_run == '')))
     runs-on: ubuntu-latest
     outputs:

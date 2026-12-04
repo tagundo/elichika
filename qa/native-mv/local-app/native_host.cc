@@ -199,6 +199,28 @@ Java_com_tagundo_elichika_mv_NativeMvActivity_configureLocalAccount(JNIEnv *env,
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
+Java_com_tagundo_elichika_mv_NativeMvActivity_configurePrivatePreview(JNIEnv *env, jclass, jint port,
+                                                                    jint user, jint count, jbyteArray key) {
+#if defined(ELICHIKA_MV_LINK_ADAPTER) && defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE)
+    if (!key || env->GetArrayLength(key) != 32) return JNI_FALSE;
+    jbyte private_key[32]{};
+    env->GetByteArrayRegion(key, 0, 32, private_key);
+    const bool accepted = !env->ExceptionCheck() &&
+        mv_bootstrap_set_private_profile(adapter(), port, user, count,
+                                         reinterpret_cast<const uint8_t *>(private_key), sizeof(private_key)) > 0;
+    for (volatile jbyte &item : private_key) item = 0;
+    return accepted ? JNI_TRUE : JNI_FALSE;
+#else
+    (void) env;
+    (void) port;
+    (void) user;
+    (void) count;
+    (void) key;
+    return JNI_FALSE;
+#endif
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_tagundo_elichika_mv_NativeMvActivity_configureCameraClipProof(JNIEnv *env, jclass, jbyteArray clip) {
 #if defined(ELICHIKA_MV_LINK_ADAPTER) && defined(ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF)
     if (!clip) return JNI_FALSE;

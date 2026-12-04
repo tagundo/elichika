@@ -66,6 +66,11 @@ MvBootstrap *mv_bootstrap_create(MvBootstrapRequest request);
  * Copies exactly 32 raw key bytes and refuses already seeded profiles. */
 int mv_bootstrap_set_local_account(MvBootstrap *bootstrap, int32_t userId,
                                    int32_t authorizationCount, const uint8_t *key, size_t keySize);
+#ifdef ELICHIKA_NATIVE_MV_PRIVATE_PROFILE
+/* Configure the worker's private IPv4 loopback account before UnityMain starts. */
+int mv_bootstrap_set_private_profile(MvBootstrap *bootstrap, int32_t port, int32_t userId,
+                                     int32_t authorizationCount, const uint8_t *key, size_t keySize);
+#endif
 #ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
 /* Only the private pinned stock fixture may supply its expected CAB before UnityMain starts. */
 int mv_bootstrap_set_camera_proof(MvBootstrap *bootstrap, const uint8_t *cab, size_t bytes);

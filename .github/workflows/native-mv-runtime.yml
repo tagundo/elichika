@@ -54,6 +54,7 @@ jobs:
           MV_FLOOR_RENDER_PROOF: ${{ startsWith(inputs.editor_diagnostics, 'floor-') }}
           MV_FLOOR_PARTICLE_REPLAY: ${{ inputs.editor_diagnostics == 'floor-replay' || inputs.editor_diagnostics == 'floor-high-replay' }}
           MV_FLOOR_HIGH_QUALITY: ${{ inputs.editor_diagnostics == 'floor-high' || inputs.editor_diagnostics == 'floor-high-replay' }}
+          MV_PRIVATE_PROFILE: ${{ inputs.editor_diagnostics == 'private-profile' }}
         run: |
           set -euo pipefail
           export ANDROID_SDK_ROOT=$ANDROID_HOME
@@ -150,7 +151,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y adb apksigner zipalign aapt
           case "$EDITOR_DIAGNOSTICS" in
-            off|floor-render|floor-replay|floor-high|floor-high-replay|isolated-editor|page-mv) ;;
+            off|floor-render|floor-replay|floor-high|floor-high-replay|isolated-editor|private-profile|page-mv) ;;
             close-stock|close-edited|web-only) sudo apt-get install -y gdb ;;
             *) echo "Invalid editor diagnostics mode" >&2; exit 1 ;;
           esac
@@ -289,11 +290,29 @@ jobs:
           if [[ "$VERIFY_PLAYBACK" == true ]]; then
             fixture=$work/fixture/device-fixture
             port=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["port"]))' "$fixture/device-endpoint.json")
-            adb -s "$device" reverse tcp:8080 "tcp:$port"
-            test "$(wc -c < "$fixture/mv-lab-account.bin")" = 40
-            { cat "$fixture/mv-lab-account.bin"; sleep 1; } | \
+            device_port=8080
+            account_input="$fixture/mv-lab-account.bin"
+            test "$(wc -c < "$account_input")" = 40
+            if [[ "$EDITOR_DIAGNOSTICS" == private-profile ]]; then
+              device_port=18463
+              python3 -B - "$account_input" "$work/private-preview-profile.bin" "$device_port" <<'PY'
+          import os
+          import pathlib
+          import struct
+          import sys
+
+          account = pathlib.Path(sys.argv[1]).read_bytes()
+          fd = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+          with os.fdopen(fd, "wb") as output:
+              output.write(struct.pack(">8sI", b"ELMV0001", int(sys.argv[3])) + account)
+          PY
+              account_input="$work/private-preview-profile.bin"
+              test "$(wc -c < "$account_input")" = 52
+            fi
+            adb -s "$device" reverse "tcp:$device_port" "tcp:$port"
+            { cat "$account_input"; sleep 1; } | \
               adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; mkdir -p files; cat > files/mv-lab-account.bin'"
-            test "$(adb -s "$device" shell "run-as com.tagundo.elichika stat -c '%s %a' files/mv-lab-account.bin" | tr -d '\r')" = '40 600'
+            test "$(adb -s "$device" shell "run-as com.tagundo.elichika stat -c '%s %a' files/mv-lab-account.bin" | tr -d '\r')" = "$(wc -c < "$account_input") 600"
             if [[ "$PREPARE_ORIGINAL_CACHE" == true ]]; then
               if [[ "$VERIFY_EDITED_TIMELINE" == true ]]; then
                 python3 -B - "$fixture/edited-replay/mv-lab-edited-cache.zip" "$work/private-mv-cache.zip" <<'PY'

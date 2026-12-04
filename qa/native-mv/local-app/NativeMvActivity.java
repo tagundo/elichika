@@ -38,6 +38,7 @@ public final class NativeMvActivity extends Activity {
     private static volatile Runnable editorTick;
     static native int tickOriginalUnity();
     private static native boolean configureLocalAccount(int id, int authorizationCount, byte[] key);
+    private static native boolean configurePrivatePreview(int port, int id, int authorizationCount, byte[] key);
     private static native boolean configureCameraClipProof(byte[] clip);
     private static native boolean verifyExceptionRecovery();
 
@@ -124,18 +125,29 @@ public final class NativeMvActivity extends Activity {
     static void loadPrivateFixtureAccount(Activity activity) throws IOException {
         final File input = new File(activity.getFilesDir(), "mv-lab-account.bin");
         if (!input.isFile()) return;
-        if (input.length() != 40) throw new IOException("Invalid local account input size");
+        final long size = input.length();
+        if (size != 40 && size != 52) throw new IOException("Invalid local account input size");
         final byte[] packed = Files.readAllBytes(input.toPath());
-        final byte[] key = Arrays.copyOfRange(packed, 8, packed.length);
+        byte[] key = null;
         try {
+            if (packed.length != size) throw new IOException("Local account input changed");
             final ByteBuffer inputHeader = ByteBuffer.wrap(packed);
+            int port = 0;
+            if (size == 52) {
+                if (inputHeader.getLong() != 0x454c4d5630303031L) throw new IOException("Unknown preview profile format");
+                port = inputHeader.getInt();
+                if (port < 1024 || port > 65535) throw new IOException("Invalid preview profile port");
+            }
             final int user = inputHeader.getInt(), count = inputHeader.getInt();
-            if (user <= 0 || count < 0 || !configureLocalAccount(user, count, key)) {
+            key = Arrays.copyOfRange(packed, inputHeader.position(), packed.length);
+            final boolean accepted = user > 0 && count >= 0 && (port == 0
+                    ? configureLocalAccount(user, count, key) : configurePrivatePreview(port, user, count, key));
+            if (!accepted) {
                 throw new IOException("Original account input rejected");
             }
         } finally {
             Arrays.fill(packed, (byte) 0);
-            Arrays.fill(key, (byte) 0);
+            if (key != null) Arrays.fill(key, (byte) 0);
         }
     }
 
