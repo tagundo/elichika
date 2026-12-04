@@ -2,20 +2,26 @@
 set -euo pipefail
 
 if [[ $# -lt 3 ]]; then
-  printf 'Usage: %s PINNED_ELICHIKA_SOURCE PINNED_GL_APK EMPTY_WORK_DIRECTORY [--archive-fallback] [--prefetch-song-packages] [--prefetch-common-cutin] [--prefetch-loading-card]\n' "$0" >&2
+  printf 'Usage: %s PINNED_ELICHIKA_SOURCE PINNED_GL_APK EMPTY_WORK_DIRECTORY [--archive-fallback] [--prefetch-song-packages] [--prefetch-common-cutin] [--prefetch-loading-card] [--edited-replay]\n' "$0" >&2
   exit 2
 fi
 root=$(cd -- "$1" && pwd)
 apk=$(realpath -- "$2")
 work=$(realpath -- "$3")
 shift 3
+edited_replay=false
 for option in "$@"; do
   case "$option" in
     --archive-fallback|--prefetch-song-packages|--prefetch-common-cutin|--prefetch-loading-card) ;;
+    --edited-replay) edited_replay=true ;;
     *) printf 'Unsupported fixture option: %s\n' "$option" >&2; exit 2 ;;
   esac
 done
 lab=$(cd -- "$(dirname -- "$0")/.." && pwd)
+if "$edited_replay"; then
+  editor_root=$(cd -- "$lab/../.." && pwd)
+  export PYTHONPATH="$editor_root:$editor_root/modtools${PYTHONPATH:+:$PYTHONPATH}"
+fi
 expected_source=f67b48f93fe70ee90fa2605d020c84acdb693995
 expected_assets=1b0154db2976ba345fb30f3516018bb04d408ce1
 profile_size=16391747

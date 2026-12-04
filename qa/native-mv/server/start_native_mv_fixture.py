@@ -14,10 +14,11 @@ import shutil
 import sqlite3
 import struct
 import subprocess
+from tempfile import TemporaryDirectory
 from threading import Lock, Thread
 import time
 import urllib.request
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 from archive_https import PublicHTTP
 from prove_local_mv_session import GL, SESSION_SHA, assets_for_session, check, file_hash, loopback_port, protocol_module
@@ -231,6 +232,35 @@ def loading_card_packs(session, inventory, catalog):
     return LOADING_CARD_PACKS
 
 
+def install_edited_replay(home, catalog, pack_dir, verified_packs):
+    from prepare_edited_timeline_fixture import NEW_PACK, make_replay
+
+    packs = {pack["name"]: pack for pack in verified_packs}
+    check(len(packs) == 25, "Edited QA needs the full verified 25-pack stock fixture")
+    destination = home / "edited-replay"
+    destination.mkdir(mode=0o700)
+    with TemporaryDirectory(prefix=".native-mv-stock-", dir=home) as work:
+        stock_zip = Path(work) / "stock.zip"
+        with ZipFile(stock_zip, "x") as archive:
+            for name, pack in sorted(packs.items()):
+                source = pack_dir / name
+                check(re.fullmatch(r"[a-z0-9]{6}", name) and source.is_file() and not source.is_symlink(),
+                      "Invalid original file for edited QA")
+                check(source.stat().st_size == pack["bytes"] and file_hash(source) == pack["sha256"],
+                      "Original cache pack changed before edited QA")
+                archive.writestr(ZipInfo(f"pkg{name[0]}/{name}"), source.read_bytes())
+        inputs = argparse.Namespace(catalog=catalog, stock_cache=stock_zip, stock_timeline=None, camera_timeline=None)
+        receipt = make_replay(inputs, destination)
+    # Both are private fixture copies. The process has not started yet and
+    # the published stock fingerprints above were already verified.
+    shutil.copyfile(destination / "asset_a_en.db", catalog)
+    with (pack_dir / NEW_PACK).open("xb") as target, (destination / NEW_PACK).open("rb") as source:
+        shutil.copyfileobj(source, target)
+    check(file_hash(catalog) == receipt["catalogSha256"] and file_hash(pack_dir / NEW_PACK) == receipt["newPackSha256"],
+          "Edited fixture differs from its private staging receipt")
+    return receipt
+
+
 def create_fixture(args):
     os.umask(0o077)
     supplied = args.private_root
@@ -257,20 +287,26 @@ def start(args, home):
     numbers = verify_and_copy_keys(args, home, protocol)
     pack_dir = home / "packs"
     pack_dir.mkdir(mode=0o700)
+    catalog = home / GL / "asset_a_en.db"
+    verified_packs = list(session["packs"])
     assets_for_session(session, inventory, pack_dir)
     if args.prefetch_song_packages:
-        extra = song_package_extras(session, inventory, home / GL / "asset_a_en.db")
+        extra = song_package_extras(session, inventory, catalog)
         assets_for_session({"packs": extra}, inventory, pack_dir, byte_limit=SONG_EXTRA_BYTES)
+        verified_packs.extend(extra)
         private_json(home / "prefetched-song-packs.json", {"live": 12035, "asset": 1203503,
                      "extraBytes": SONG_EXTRA_BYTES, "verifiedPhysicalPacks": extra})
     if args.prefetch_common_cutin:
-        cutins = common_cutin_packs(session, inventory, home / GL / "asset_a_en.db")
+        cutins = common_cutin_packs(session, inventory, catalog)
         assets_for_session({"packs": cutins}, inventory, pack_dir, byte_limit=COMMON_CUTIN_BYTES)
+        verified_packs.extend(cutins)
         private_json(home / "prefetched-common-cutin-packs.json", {"verifiedPhysicalPacks": cutins})
     if args.prefetch_loading_card:
-        loading = loading_card_packs(session, inventory, home / GL / "asset_a_en.db")
+        loading = loading_card_packs(session, inventory, catalog)
         assets_for_session({"packs": loading}, inventory, pack_dir, byte_limit=LOADING_CARD_BYTES)
+        verified_packs.extend(loading)
         private_json(home / "prefetched-loading-card-packs.json", {"verifiedPhysicalPacks": loading})
+    edited = install_edited_replay(home, catalog, pack_dir, verified_packs) if args.edited_replay else None
 
     owner_port = loopback_port()
     origin = f"http://127.0.0.1:{owner_port}"
@@ -283,6 +319,9 @@ def start(args, home):
     with ExitStack() as services, ThreadPoolExecutor(max_workers=3) as executor:
         monitor = Monitor(home, {row["name"]: row for row in inventory["objects"]}, executor,
                           recover_missing=not args.archive_fallback)
+        if edited:
+            monitor.emit(status="edited-catalog-staged", fixture="1203503", pack=edited["newPack"],
+                         packSha256=edited["newPackSha256"], catalogSha256=edited["catalogSha256"])
         cdn = "http://127.0.0.1:1/static/"
         if args.archive_fallback:
             from archive_fallback import private_archive_origin
@@ -345,7 +384,12 @@ def main():
     parser.add_argument("--prefetch-song-packages", action="store_true")
     parser.add_argument("--prefetch-common-cutin", action="store_true")
     parser.add_argument("--prefetch-loading-card", action="store_true")
-    create_fixture(parser.parse_args())
+    parser.add_argument("--edited-replay", action="store_true",
+                        help="Serve a freshly prepared camera and Floor edit for the private test")
+    args = parser.parse_args()
+    if args.edited_replay and not (args.prefetch_song_packages and args.prefetch_common_cutin and args.prefetch_loading_card):
+        parser.error("--edited-replay requires the song, common cut-in and loading card pack options.")
+    create_fixture(args)
 
 
 if __name__ == "__main__":

@@ -11,6 +11,9 @@ from zipfile import ZipFile, ZipInfo
 NEW_PACK = "mvqa23"
 TIMELINE_KEY = "$lv"
 PACK_PATH = f"pkg{NEW_PACK[0]}/{NEW_PACK}"
+STOCK_PACK_SHA256 = "1bea6c502d53805978da9a8823a2b38dab55e8d3a2748c38d96e087eb13a26b4"
+STOCK_TIMELINE_SHA256 = "097f00cedc71dd6d0bec3fd7c25dee9d8df8ec2b840a0a216bc3d89d649ac917"
+CAMERA_TRACK = "CameraMotion/Camera1"
 
 
 def track(document, name):
@@ -19,13 +22,56 @@ def track(document, name):
     return selected[0]
 
 
-def make_bundle(stock_timeline, camera_timeline):
+def crypt_timeline(data, key1, key2):
+    from llas_asset_extractor import FIXED_KEY0
+    from sifas_asset_crypto import decrypt_section_scalar
+
+    output = bytearray(data)
+    decrypt_section_scalar(output, FIXED_KEY0, key1, key2)
+    return bytes(output)
+
+
+def load_stock_bundle(args):
+    if args.stock_timeline:
+        raw = args.stock_timeline.read_bytes()
+    else:
+        source = args.catalog.resolve(strict=True).as_uri() + "?mode=ro"
+        with sqlite3.connect(source, uri=True) as stock:
+            name, head, size, key1, key2 = stock.execute(
+                "SELECT pack_name, head, size, key1, key2 FROM live_timeline WHERE asset_path=?", (TIMELINE_KEY,)
+            ).fetchone()
+        assert (name, head, size) == ("delkx5", 1100269, 300856)
+        with ZipFile(args.stock_cache) as stock:
+            pack = stock.read("pkgd/delkx5")
+        assert sha256(pack).hexdigest() == STOCK_PACK_SHA256
+        raw = crypt_timeline(pack[head:head + size], key1, key2)
+    assert sha256(raw).hexdigest() == STOCK_TIMELINE_SHA256
+    return raw
+
+
+def add_camera_edit(raw, original, export_timeline):
+    revised = deepcopy(original)
+    camera = track(revised, CAMERA_TRACK)
+    source = camera["events"][0]
+    assert source["label"] == "0_442" and source["start"] == 0.0
+    clone = deepcopy(source)
+    clone["id"] = camera["id"] + ":u1"
+    clone["sourceEvent"] = source["id"]
+    clone["label"] = "Timeline QA"
+    clone["start"] = 1.25
+    camera["events"].append(clone)
+    for keyframe in source["values"]["keyframes"]:
+        keyframe["fov"] += 2.0
+    return export_timeline(raw, "stock", revised["tracks"])
+
+
+def make_bundle(stock_bytes, existing_camera_bytes):
     from webtools.core.mv_studio_timeline import export_timeline, parse_timeline
 
-    original = parse_timeline(stock_timeline.read_bytes(), "stock")
-    camera_bytes = camera_timeline.read_bytes()
+    original = parse_timeline(stock_bytes, "stock")
+    camera_bytes = existing_camera_bytes if existing_camera_bytes else add_camera_edit(stock_bytes, original, export_timeline)
     camera_edit = parse_timeline(camera_bytes, "camera-edit")
-    camera = "CameraMotion/Camera1"
+    camera = CAMERA_TRACK
     floor = "StageEffect/Expert/Control/Floor"
     assert len(track(original, camera)["events"]) == 36
     assert len(track(camera_edit, camera)["events"]) == 37
@@ -67,7 +113,7 @@ def make_bundle(stock_timeline, camera_timeline):
                     "originalFloorClipCount": len(track(original, floor)["events"]),
                     "editedFloorClipCount": len(new_floor["events"]),
                     "floorAddedStart": 8.5, "floorAddedEnd": 10.0,
-                    "duration": parsed["duration"]}
+                    "duration": parsed["duration"]}, sha256(camera_bytes).hexdigest()
 
 
 def configure_catalog(original_catalog, output_path, replacement_bytes):
@@ -110,24 +156,28 @@ def fingerprint(path):
 
 
 def make_replay(args, work):
-    bundle, facts = make_bundle(args.stock_timeline, args.camera_timeline)
+    stock_bytes = load_stock_bundle(args)
+    camera = args.camera_timeline.read_bytes() if args.camera_timeline else None
+    bundle, facts, camera_hash = make_bundle(stock_bytes, camera)
+    encrypted = crypt_timeline(bundle, 0, 0)
+    assert encrypted != bundle and crypt_timeline(encrypted, 0, 0) == bundle
     bundle_path = work / NEW_PACK
-    bundle_path.write_bytes(bundle)
-    catalog = configure_catalog(args.catalog, work / "asset_a_en.db", len(bundle))
+    bundle_path.write_bytes(encrypted)
+    catalog = configure_catalog(args.catalog, work / "asset_a_en.db", len(encrypted))
     output = work / "mv-lab-edited-cache.zip"
     with ZipFile(args.stock_cache) as stock, ZipFile(output, "x") as edited:
         assert len(stock.namelist()) == 25 and PACK_PATH not in stock.namelist()
         for name in stock.namelist():
             edited.writestr(ZipInfo(name), stock.read(name))
-        edited.writestr(ZipInfo(PACK_PATH), bundle)
+        edited.writestr(ZipInfo(PACK_PATH), encrypted)
     with ZipFile(output) as edited:
-        assert len(edited.namelist()) == 26 and edited.read(PACK_PATH) == bundle
+        assert len(edited.namelist()) == 26 and edited.read(PACK_PATH) == encrypted
     receipt = {"region": "gl", "platform": "android", "language": "en",
                "liveMasterId": 12035, "assetId": 1203503, "timelineKey": TIMELINE_KEY,
                "newPack": NEW_PACK, "deviceCacheRelativePath": "files/files/" + PACK_PATH,
-               "newPackBytes": len(bundle), "newPackSha256": sha256(bundle).hexdigest(),
-               "stockTimelineSha256": fingerprint(args.stock_timeline),
-               "cameraTimelineSha256": fingerprint(args.camera_timeline),
+               "newPackBytes": len(encrypted), "newPackSha256": sha256(encrypted).hexdigest(),
+               "editedTimelineSha256": sha256(bundle).hexdigest(), "stockTimelineSha256": sha256(stock_bytes).hexdigest(),
+               "cameraTimelineSha256": camera_hash,
                "stockCatalogSha256": fingerprint(args.catalog), "stockCacheSha256": fingerprint(args.stock_cache),
                "catalogSha256": fingerprint(catalog), "editedCacheSha256": fingerprint(output),
                "expectedNativeTimeline": facts,
@@ -138,8 +188,10 @@ def make_replay(args, work):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("--stock-timeline", required=True, type=Path)
-    parser.add_argument("--camera-timeline", required=True, type=Path)
+    parser.add_argument("--stock-timeline", type=Path,
+                        help="Use the pinned decrypted timeline instead of reading the verified stock cache ZIP.")
+    parser.add_argument("--camera-timeline", type=Path,
+                        help="Reuse the original camera-only QA edit instead of generating it from stock.")
     parser.add_argument("--catalog", required=True, type=Path)
     parser.add_argument("--stock-cache", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
