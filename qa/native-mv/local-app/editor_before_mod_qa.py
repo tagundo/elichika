@@ -1,6 +1,7 @@
 """Check ordinary → before-mod → ordinary playback on a disposable managed-slot APK."""
 
 import re
+import shlex
 
 from editor_transport_qa import APP, ASSET, LIVE, STAGE, ensure, wait_for
 
@@ -25,7 +26,7 @@ def installed_catalog_hashes(device, expected):
     return result
 
 
-def verify_before_mod(editor, device, pid, report, fixture, evidence):
+def verify_before_mod(editor, device, pid, report, fixture, evidence, private_worker):
     ensure(fixture.get("selection") == {"region": "gl", "liveId": int(LIVE), "assetId": int(ASSET),
                                         "pickerStageId": int(STAGE)}, "The before-mod QA fixture is for a different selection")
     ensure(not device.run("reverse", "--list").strip(), "The before-mod QA must use the app-owned preview server")
@@ -37,11 +38,16 @@ def verify_before_mod(editor, device, pid, report, fixture, evidence):
     evidence["profiles"] = []
 
     def snapshot_count():
-        rows = device.run("shell", "-T", f"run-as {APP} sh -c 'set -e; if [ -d {PRIVATE_ROOT} ]; then "
-                          f"find {PRIVATE_ROOT} -type f -name masterdata.db; fi'").splitlines()
-        ensure(all(re.fullmatch(rf"{PRIVATE_ROOT}/[0-9a-f]{{32}}/gl/masterdata\.db", path) for path in rows),
-               "The app produced an unexpected private stock snapshot layout")
-        return len(rows)
+        script = f"""for generation in {PRIVATE_ROOT}/*; do
+          if [ ! -d "$generation" ]; then continue; fi
+          if [ -L "$generation" ]; then exit 1; fi
+          if [ -s "$generation/gl/masterdata.db" ]; then ready=1; else ready=0; fi
+          printf '%s %s\\n' "$ready" "$generation"
+        done"""
+        rows = device.run("shell", "-T", f"run-as {APP} sh -c {shlex.quote(script)}").splitlines()
+        states = [re.fullmatch(rf"([01]) {PRIVATE_ROOT}/[0-9a-f]{{32}}", path) for path in rows]
+        ensure(all(states), "The app produced an unexpected private stock snapshot layout")
+        return len(states), sum(int(state[1]) for state in states)
 
     def project_profile():
         return editor.evaluate("""(() => {
@@ -83,9 +89,13 @@ def verify_before_mod(editor, device, pid, report, fixture, evidence):
         marker = "MV_EDITOR private preview stock catalog ready"
         ensure((marker in output) == before_mod, f"The worker selected the wrong catalog generation for {label}")
         expected_snapshots = int(before_mod)
-        wait_for(f"{label} stock snapshot lifecycle", snapshot_count, 15, lambda count: count == expected_snapshots)
+        wait_for(f"{label} stock snapshot lifecycle", snapshot_count, 15,
+                 lambda counts: counts == (expected_snapshots, expected_snapshots))
         ensure(installed_catalog_hashes(device, expected_hashes) == baseline,
                f"The ordinary installed Android catalogs changed during {label}")
+        if previous:
+            private_worker.running(f"before-mod-{label}", pid, worker, previous_worker=previous["workerPid"],
+                                   require_stock_packs=before_mod)
         image = report.with_name(f"{report.stem}-before-mod-{label}.png")
         ensure(device.capture_preview(image, pid), f"Android did not capture the {label} comparison frame")
         row = {"profile": label, "workerPid": worker, "session": ready["session"], "source": profile,

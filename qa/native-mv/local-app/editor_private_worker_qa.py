@@ -262,7 +262,7 @@ class PrivateWorkerProof:
                    "secondsFromPreparationToFirstFrame": round(frame - first, 3)}
         return receipt
 
-    def running(self, label, editor_pid, owner, *, previous_worker=None):
+    def running(self, label, editor_pid, owner, *, previous_worker=None, require_stock_packs=True):
         row = {"stage": label, "ownerPid": owner}
         self.report["checks"].append(row)
         if self.verify_boot:
@@ -272,15 +272,17 @@ class PrivateWorkerProof:
             row["closedWorkerPid"] = previous_worker
         stock_cache = self.stock_cache()
         row["stockCache"] = stock_cache
-        verified = [kind for kind, packs in stock_cache.items()
-                    if all(packs.get(path, {}).get("sha256") == digest for path, digest in self.stock_packs.items())]
-        ensure(verified, "The Unity cache does not contain the verified stock stage, timeline and soundtrack packs")
-        if self.first_cache_root is None:
-            self.first_cache_root = verified[0]
-            row["packsAddedSinceEditorImport"] = sorted(set(self.stock_packs) -
-                                                        self.cache_before_preview[self.first_cache_root].keys())
-        ensure(self.first_cache_root in verified, "The original stock pack cache changed across worker reopen")
-        row["verifiedStockCache"] = self.first_cache_root
+        row["stockPackEqualityRequired"] = require_stock_packs
+        if require_stock_packs:
+            verified = [kind for kind, packs in stock_cache.items()
+                        if all(packs.get(path, {}).get("sha256") == digest for path, digest in self.stock_packs.items())]
+            ensure(verified, "The Unity cache does not contain the verified stock stage, timeline and soundtrack packs")
+            if self.first_cache_root is None:
+                self.first_cache_root = verified[0]
+                row["packsAddedSinceEditorImport"] = sorted(set(self.stock_packs) -
+                                                            self.cache_before_preview[self.first_cache_root].keys())
+            ensure(self.first_cache_root in verified, "The original stock pack cache changed across worker reopen")
+            row["verifiedStockCache"] = self.first_cache_root
         if self.verify_boot:
             verify_direct_boot(row["directBoot"])
             row["originalLogin"] = "direct"

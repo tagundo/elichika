@@ -638,7 +638,8 @@ def verify_paused_preview(device, pid, read, settled, evidence_path, evidence, p
 
 
 def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_quality=None, private_worker=None,
-             opening_home=None, paused_preview=None, preview_layer=None, verify_original_import=False):
+             opening_home=None, paused_preview=None, preview_layer=None, verify_original_import=False,
+             verify_managed_override=False):
     wait_for("shipped Original renderer control", lambda: editor.visible("#mv-native-toggle"), 90)
     original_toggle = "document.querySelector('#mv-native-toggle').getAttribute('aria-pressed')"
     selected_original = editor.evaluate(original_toggle, read_only=True) == "true"
@@ -759,7 +760,7 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
         original_import.update({"openedAutomatically": True, "loadedQuality": ready["qualityMode"],
                                 "loadedCostumes": witness.removeprefix("Original MV costumes ")})
     if private_worker:
-        private_worker.running("first-open", pid, device.renderer_pid(pid))
+        private_worker.running("first-open", pid, device.renderer_pid(pid), require_stock_packs=not verify_managed_override)
     if opening_home is not None:
         opening_home["stage"] = "original-frame-presented"
         renderer = device.renderer_pid(pid)
@@ -1150,13 +1151,14 @@ def main():
                                   original_quality=10 if args.original_high_quality or args.verify_original_import else None,
                                   private_worker=private_worker, opening_home=opening_home,
                                   paused_preview=paused_preview, preview_layer=preview_layer,
-                                  verify_original_import=args.verify_original_import)
+                                  verify_original_import=args.verify_original_import,
+                                  verify_managed_override=before_mod is not None)
                 if preview_layer is not None:
                     result["previewLayer"] = preview_layer
                 if before_mod is not None:
                     from editor_before_mod_qa import verify_before_mod
                     fixture = json.loads(args.verify_before_mod_fixture.read_text(encoding="utf-8"))
-                    verify_before_mod(editor, device, pid, args.report, fixture, before_mod)
+                    verify_before_mod(editor, device, pid, args.report, fixture, before_mod, private_worker)
                     result["beforeMod"] = before_mod
                 transport_passed = True
                 if args.verify_camera_delete:

@@ -99,7 +99,7 @@ jobs:
   original-mv-editor-qa:
     if: >-
       always() && github.event_name == 'workflow_dispatch' && inputs.original_mv_editor_qa && inputs.release_tag == '' &&
-      github.ref != 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.4' &&
+      github.ref != 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.5' &&
       inputs.original_mv_editor_diagnostics != 'page-loader' &&
       (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.original_mv_editor_host_run != ''))
     needs: build
@@ -118,9 +118,9 @@ jobs:
   original-mv-draft-delivery:
     if: >-
       github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.4' && inputs.release_tag == ''
+      github.ref == 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.5' && inputs.release_tag == ''
     concurrency:
-      group: android-mv-exact-draft-delivery-20261204.4
+      group: android-mv-exact-draft-delivery-20261204.5
       cancel-in-progress: false
     permissions:
       actions: read
@@ -131,11 +131,12 @@ jobs:
       editor_diagnostics: private-worker
       editor_host_run_id: ${{ inputs.original_mv_editor_host_run }}
       deliver_verified_apk: true
+      draft_predecessor_sha256: ${{ vars.ANDROID_MV_DRAFT_4_SHA256 }}
 
   build:
     if: >-
       github.event_name != 'workflow_dispatch' ||
-      (github.ref != 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.4' && inputs.original_mv_editor_diagnostics != 'page-loader' &&
+      (github.ref != 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.5' && inputs.original_mv_editor_diagnostics != 'page-loader' &&
        ((!inputs.original_mv_runtime_qa && !inputs.original_mv_editor_qa && !inputs.original_mv_edited_timeline_qa && inputs.original_mv_camera_clip_qa == 'off' && inputs.original_mv_editor_diagnostics != 'page-mv' && inputs.original_mv_editor_diagnostics != 'private-profile' && !startsWith(inputs.original_mv_editor_diagnostics, 'private-worker')) ||
         (inputs.original_mv_editor_qa && inputs.release_tag == '' && inputs.original_mv_editor_host_run == '')))
     runs-on: ubuntu-latest

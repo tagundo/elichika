@@ -33,6 +33,9 @@ on:
       deliver_verified_apk:
         type: boolean
         default: false
+      draft_predecessor_sha256:
+        type: string
+        default: ''
 
 jobs:
   compile-host:
@@ -61,6 +64,7 @@ jobs:
           MV_PAUSED_RENDER_PROOF: ${{ inputs.editor_diagnostics == 'floor-quality-replay' }}
           MV_PRIVATE_PROFILE: ${{ inputs.editor_diagnostics == 'private-profile' || startsWith(inputs.editor_diagnostics, 'private-worker') }}
           MV_DIRECT_ORIGINAL_BOOT: ${{ startsWith(inputs.editor_diagnostics, 'private-worker') }}
+          MV_BEFORE_MOD_PROOF: ${{ inputs.deliver_verified_apk }}
         run: |
           set -euo pipefail
           export ANDROID_SDK_ROOT=$ANDROID_HOME
@@ -95,7 +99,7 @@ jobs:
   native-startup:
     runs-on: ubuntu-24.04-arm
     needs: compile-host
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.deliver_verified_apk && 45 || 30 }}
     # Normal callers grant read access. The dedicated draft caller grants write access.
     env:
       VERIFY_PLAYBACK: ${{ inputs.verify_playback }}
@@ -108,6 +112,8 @@ jobs:
       EDITOR_HOST_SHA256: ${{ inputs.editor_host_sha256 }}
       EDITOR_HOST_RUN_ID: ${{ inputs.editor_host_run_id }}
       DELIVER_VERIFIED_APK: ${{ inputs.deliver_verified_apk }}
+      DRAFT_PREDECESSOR_SHA256: ${{ inputs.draft_predecessor_sha256 }}
+      REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
       - uses: actions/checkout@v4
         with:
@@ -129,6 +135,10 @@ jobs:
           set -euo pipefail
           if ! [[ "$EDITOR_HOST_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]; then
             echo 'A valid original_mv_editor_host_run is required' >&2
+            exit 1
+          fi
+          if [[ "$DELIVER_VERIFIED_APK" == true && ! "$DRAFT_PREDECESSOR_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo 'A 64-character lowercase SHA-256 of the Android .4 draft APK is required' >&2
             exit 1
           fi
           slug="repos/$GITHUB_REPOSITORY/actions/runs/$EDITOR_HOST_RUN_ID"
@@ -178,9 +188,8 @@ jobs:
             sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
           fi
           mkdir -p "$RUNNER_TEMP/mv/android-data"
-          image=redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
           docker run --detach --privileged --name elichika-original-mv-qa \
-            --publish 127.0.0.1:5555:5555 --volume "$RUNNER_TEMP/mv/android-data:/data" "$image" \
+            --publish 127.0.0.1:5555:5555 --volume "$RUNNER_TEMP/mv/android-data:/data" "$REDROID_IMAGE" \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest \
             androidboot.redroid_width=1280 androidboot.redroid_height=720 androidboot.redroid_fps=30 ro.secure=0
       - name: Compose a private local runtime candidate
@@ -194,7 +203,8 @@ jobs:
           host=$RUNNER_TEMP/mv-host
           if [[ "$DELIVER_VERIFIED_APK" == true ]]; then
             [[ "$GITHUB_REPOSITORY" == tagundo/elichika && "$GITHUB_EVENT_NAME" == workflow_dispatch &&
-               "$GITHUB_REF" == refs/heads/codex/android-mv-exact-draft-delivery-20261204.4 &&
+               "$GITHUB_REF" == refs/heads/codex/android-mv-exact-draft-delivery-20261204.5 &&
+               "$DRAFT_PREDECESSOR_SHA256" =~ ^[0-9a-f]{64}$ &&
                "$EDITOR_HOST_RUN_ID" =~ ^[1-9][0-9]{0,19}$ && "$EDITOR_DIAGNOSTICS" == private-worker &&
                "$VERIFY_EDITOR" == true && "$VERIFY_PLAYBACK" == false && "$PREPARE_ORIGINAL_CACHE" == false &&
                "$VERIFY_EDITED_TIMELINE" == false && "$VERIFY_CAMERA_CLIP" == false ]]
@@ -212,7 +222,7 @@ jobs:
             host_pin=(--host-sha256 "$EDITOR_HOST_SHA256")
             if [[ "$DELIVER_VERIFIED_APK" == true ]]; then
               package=$(aapt dump badging "$host_apk" | sed -n '/^package: /p')
-              [[ "$package" == "package: name='com.tagundo.elichika' versionCode='2026120404' versionName='2026.12.04.4'"* ]]
+              [[ "$package" == "package: name='com.tagundo.elichika' versionCode='2026120405' versionName='2026.12.04.5'"* ]]
             fi
           else
             host_apk="$work/elichika-2026.12.03.6.apk"
@@ -553,6 +563,54 @@ jobs:
             python3 -B qa/native-mv/server/verify_camera_clip_proof.py \
               "$work/private-camera/camera-proof-receipt.json" "$work/evidence/host.log" "$work/evidence/camera-clip-proof.json"
           fi
+      - name: Verify before-mod playback in a second disposable Android install
+        if: success() && inputs.deliver_verified_apk
+        shell: bash
+        timeout-minutes: 19
+        run: |
+          set -euo pipefail
+          work=$RUNNER_TEMP/mv
+          device=127.0.0.1:5556
+          app=com.tagundo.elichika
+          sha256sum -c "$work/delivery-apk.sha256"
+          digest=$(cut -d ' ' -f 1 "$work/delivery-apk.sha256")
+          python3 -B qa/native-mv/server/original_before_mod_fixture.py stage \
+            --source-apk "$work/local.apk" --apk-sha256 "$digest" --output "$work/disposable-override" \
+            > "$work/evidence/before-mod-fixture.json"
+
+          docker stop elichika-original-mv-qa >/dev/null
+          mkdir -m 700 "$work/android-before-mod-data"
+          docker run --detach --privileged --name elichika-original-mv-before-mod-qa \
+            --publish "$device:5555" --volume "$work/android-before-mod-data:/data" "$REDROID_IMAGE" \
+            androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest \
+            androidboot.redroid_width=1280 androidboot.redroid_height=720 androidboot.redroid_fps=30 ro.secure=0
+          for attempt in $(seq 1 90); do
+            adb connect "$device" >/dev/null || true
+            if [[ $(adb -s "$device" shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; then break; fi
+            sleep 2
+          done
+          test "$(adb -s "$device" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          test -z "$(adb -s "$device" shell pm path "$app")"
+          test -z "$(adb -s "$device" shell pm path com.klab.lovelive.allstars.global)"
+          adb -s "$device" install --abi arm64-v8a --no-streaming "$work/local.apk"
+          adb -s "$device" shell pm grant "$app" android.permission.POST_NOTIFICATIONS
+          adb -s "$device" shell appops set --uid "$app" MANAGE_EXTERNAL_STORAGE allow
+          "$work/editor-venv/bin/python" -B qa/native-mv/local-app/prepare_before_mod_device.py \
+            --fixture-root "$work/disposable-override" --fixture "$work/evidence/before-mod-fixture.json" \
+            > "$work/evidence/before-mod-installed.json"
+          adb -s "$device" logcat -b crash -c
+          result=0
+          "$work/editor-venv/bin/python" -B qa/native-mv/local-app/editor_transport_qa.py \
+            --serial "$device" --verify-isolated-editor --verify-private-worker --verify-direct-boot \
+            --verify-original-import --first-open-only --startup-seconds 300 \
+            --verify-before-mod-fixture "$work/evidence/before-mod-fixture.json" \
+            --report "$work/evidence/before-mod-transport.json" > "$work/before-mod-transport.log" 2>&1 || result=$?
+          adb -s "$device" logcat -d -s ElichikaNativeMV:I > "$work/evidence/before-mod-host.log"
+          if (( result != 0 )); then
+            tail -14 "$work/before-mod-transport.log" >&2
+            exit "$result"
+          fi
+          sha256sum -c "$work/delivery-apk.sha256"
       - name: Attach the exact Android APK that passed verification to the draft
         if: success() && inputs.deliver_verified_apk
         shell: bash
@@ -564,9 +622,10 @@ jobs:
           apk=$work/local.apk
           release_id=469076820
           draft_tag=android-mv-test-draft-2026.12.04
-          old_asset=elichika-2026.12.04.3-mv-gl-arm64-test.apk
-          old_digest=sha256:11da58616c1b8c44ccaa66672b7aa650a98f39dcedc2b42147f373330e1cc29f
-          new_asset=elichika-2026.12.04.4-mv-gl-arm64-test.apk
+          old_asset=elichika-2026.12.04.4-mv-gl-arm64-test.apk
+          [[ "$DRAFT_PREDECESSOR_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          old_digest="sha256:$DRAFT_PREDECESSOR_SHA256"
+          new_asset=elichika-2026.12.04.5-mv-gl-arm64-test.apk
           certificate=ecf3aacae2c6653648774f8bd130a7222689ffeac2d9ff647c8b34bc96db6112
 
           sha256sum -c "$work/delivery-apk.sha256"
@@ -574,7 +633,7 @@ jobs:
           signer=$(apksigner verify --print-certs "$apk" | awk '/^Signer #1 certificate SHA-256 digest:/ {print tolower($NF)}')
           test "$signer" = "$certificate"
           package=$(aapt dump badging "$apk" | sed -n '/^package: /p')
-          [[ "$package" == "package: name='com.tagundo.elichika' versionCode='2026120404' versionName='2026.12.04.4'"* ]]
+          [[ "$package" == "package: name='com.tagundo.elichika' versionCode='2026120405' versionName='2026.12.04.5'"* ]]
           jq -e '.checks | .originalDomain and .originalScene and .originalFrame and
               (.originalImport.defaultRenderer == "original" and .originalImport.originalTimeline and .originalImport.webPreviewPending
                 and .originalImport.hasConvertedStage == false and .originalImport.hasConvertedSoundtrack == false
@@ -592,6 +651,21 @@ jobs:
           jq -e '.noFixtureInputs and .ordinaryPayloadReady and
               ([.checks[] | select(.stage == "first-open" and .originalLogin == "direct" and
                 .ordinaryDatabasesUnchanged)] | length == 1)' "$work/evidence/editor-transport-private-worker.json" >/dev/null
+          jq -e --arg digest "$digest" '.installedFromCandidateApk == $digest and
+              (.changedCatalogs | index("masterdata.db") != null and index("asset_a_en.db") != null)' \
+            "$work/evidence/before-mod-installed.json" >/dev/null
+          jq -es '.[0] as $f | .[1].checks.beforeMod as $p |
+              $p.stage == "ordinary-and-before-mod-unity-content-verified" and
+              ($p.profiles | map(.profile) == ["ordinary", "stock", "returned"] and
+                map(.privateSnapshotCount) == [0, 1, 0] and (map(.workerPid) | unique | length) == 3 and
+                map([.timelineKeyHex, .stageScene]) ==
+                [[$f.ordinary.timelineKeyHex, $f.ordinary.stageScene], [$f.stock.timelineKeyHex, $f.stock.stageScene],
+                 [$f.ordinary.timelineKeyHex, $f.ordinary.stageScene]])' \
+            "$work/evidence/before-mod-fixture.json" "$work/evidence/before-mod-transport.json" >/dev/null
+          jq -e '.noFixtureInputs and .ordinaryPayloadReady and
+              ([.checks[] | select(.ordinaryDatabasesUnchanged and .originalLogin == "direct")]| length == 3) and
+              ([.checks[] | select(.stage == "before-mod-stock" and .stockPackEqualityRequired and .verifiedStockCache)] | length == 1)' \
+            "$work/evidence/before-mod-transport-private-worker.json" >/dev/null
 
           endpoint="repos/tagundo/elichika/releases/$release_id"
           gh api "$endpoint" | jq -e --arg tag "$draft_tag" --arg name "$old_asset" --arg hash "$old_digest" \
@@ -618,4 +692,4 @@ jobs:
           retention-days: 7
       - name: Stop the test device
         if: always()
-        run: docker stop elichika-original-mv-qa || true
+        run: docker stop elichika-original-mv-qa elichika-original-mv-before-mod-qa || true

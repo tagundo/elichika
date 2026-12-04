@@ -108,9 +108,11 @@ def stage_fixture(source, output):
             current["timelineSection"] == donor["timelineSection"], "The managed fixture did not change both resources")
     require({name: digest(gl / name) for name in source_hashes} == source_hashes,
             "An installed input catalog changed while making the disposable fixture")
+    edited_hashes = {name: digest(disposable / name) for name in source_hashes}
     return {"selection": {"region": "gl", "liveId": LIVE, "assetId": TARGET_ASSET, "pickerStageId": PICKER_STAGE},
             "stock": original, "ordinary": current, "managedRevision": override["revision"],
-            "canonicalCatalogSha256": {name: digest(disposable / name) for name in source_hashes}}
+            "sourceCatalogSha256": source_hashes, "canonicalCatalogSha256": edited_hashes,
+            "changedCatalogs": sorted(name for name, actual in edited_hashes.items() if actual != source_hashes[name])}
 
 
 def stage_apk(apk, expected_sha, output):
