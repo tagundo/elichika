@@ -58,11 +58,14 @@ public final class OriginalMvWorkerActivity extends Activity {
         taskId = inputs.getInt(TASK, -1);
         final int[] target = inputs.getIntArray(TARGET);
         final int qualityMode = inputs.getInt(QUALITY_MODE);
+        final String stockCatalogToken = inputs.getString(STOCK_CATALOG_TOKEN);
         final IBinder endpoint = inputs.getBinder(OWNER);
         if (!ownsWindow() || token == null || token.length() != 36 || endpoint == null ||
                 target == null || target.length != 5 || target[0] <= 0 ||
                 target[1] <= 0 || target[2] < 0 || target[3] <= 0 || !validDeckType(target[4]) ||
-                (qualityMode != 0 && !validQualityMode(qualityMode))) {
+                (qualityMode != 0 && !validQualityMode(qualityMode)) ||
+                (inputs.containsKey(STOCK_CATALOG_TOKEN) &&
+                        (!validStockCatalogToken(stockCatalogToken) || NativeMvActivity.hasPrivateFixture(this)))) {
             finish();
             return;
         }
@@ -88,7 +91,7 @@ public final class OriginalMvWorkerActivity extends Activity {
         });
         setContentView(frame);
         engine = new OriginalMvEditorSession(this, frame, this::visible, this::engineStateChanged);
-        engine.prepare(target[0], target[1], target[2], target[3], target[4], qualityMode, false);
+        engine.prepare(target[0], target[1], target[2], target[3], target[4], qualityMode, false, stockCatalogToken);
         final Bundle connected = new Bundle();
         connected.putInt("pid", Process.myPid());
         if (!send(owner, token, CONNECTED, connected, incoming)) { finish(); return; }

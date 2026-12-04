@@ -24,6 +24,11 @@ func prepareNativePreview() error {
 	NativePreview = preview
 	AssetPath = filepath.Join(preview.Source, "assets") + "/"
 	GlMasterdataPath = AssetPath + "db/gl/"
+	if preview.StockCatalog != "" {
+		GlMasterdataPath = preview.StockCatalog + "/"
+		// Stock-only rekeyed client files expire with the same leased generation.
+		StaticDataPath = filepath.Join(filepath.Dir(preview.StockCatalog), "static") + "/"
+	}
 	JpMasterdataPath = AssetPath + "db/jp/"
 	ServerInitJsons = filepath.Join(preview.Source, "server init jsons") + "/"
 	Conf = defaultConfigs()

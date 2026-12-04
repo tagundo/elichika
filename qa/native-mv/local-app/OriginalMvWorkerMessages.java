@@ -14,6 +14,7 @@ final class OriginalMvWorkerMessages {
     static final String TASK = "task";
     static final String TARGET = "target";
     static final String QUALITY_MODE = "qualityMode";
+    static final String STOCK_CATALOG_TOKEN = "stockCatalogToken";
 
     static final int CONNECTED = 1, SNAPSHOT = 2, FRAME = 3, FAILED = 4, SUSPENDED = 5, OUTPUT_ATTACHED = 6;
     static final int RESUME = 11, PAUSE = 12, COMMAND = 13, EDITS = 14, SUSPEND = 15, FINISH = 16, VIEWPORT = 17;
@@ -28,6 +29,8 @@ final class OriginalMvWorkerMessages {
     static boolean validDeckType(int type) { return type == ORIGINAL_DECK || type == CUSTOM_DECK; }
 
     static boolean validQualityMode(int mode) { return mode == 10 || mode == 20 || mode == 30 || mode == 40; }
+
+    static boolean validStockCatalogToken(String token) { return token != null && token.matches("[a-f0-9]{32}"); }
 
     static boolean isOwner(Message message, String token) {
         return token != null && message.sendingUid == Process.myUid() &&

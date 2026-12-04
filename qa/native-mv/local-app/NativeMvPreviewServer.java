@@ -30,11 +30,15 @@ final class NativeMvPreviewServer {
     private static final long START_TIMEOUT_MS = 300_000;
 
     private final Context context;
+    private final String stockCatalogToken;
     private volatile java.lang.Process child;
     private volatile boolean closed;
     private byte[] pendingProfile;
 
-    NativeMvPreviewServer(Context context) { this.context = context; }
+    NativeMvPreviewServer(Context context, String stockCatalogToken) {
+        this.context = context;
+        this.stockCatalogToken = stockCatalogToken;
+    }
 
     void start(Runnable ready, Runnable failed) {
         new Thread(() -> {
@@ -69,6 +73,8 @@ final class NativeMvPreviewServer {
         launch.environment().put("ELICHIKA_MV_PREVIEW_ROOT", root.toString());
         launch.environment().put("ELICHIKA_MV_PREVIEW_SOURCE", source.toString());
         launch.environment().put("ELICHIKA_MV_PREVIEW_PARENT_PID", Integer.toString(Process.myPid()));
+        if (stockCatalogToken == null) launch.environment().remove("ELICHIKA_MV_PREVIEW_STOCK_TOKEN");
+        else launch.environment().put("ELICHIKA_MV_PREVIEW_STOCK_TOKEN", stockCatalogToken);
         launch.environment().put("ELICHIKA_READY_TOKEN", token);
         launch.environment().put("HOME", root.toString());
 
@@ -105,6 +111,7 @@ final class NativeMvPreviewServer {
 
     private synchronized boolean publishProfile(byte[] profile) {
         if (closed) return false;
+        if (stockCatalogToken != null) Log.i(TAG, "MV_EDITOR private preview stock catalog ready");
         Log.i(TAG, "MV_EDITOR private preview server handoff ready");
         pendingProfile = profile;
         return true;

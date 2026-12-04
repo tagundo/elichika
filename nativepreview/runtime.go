@@ -32,7 +32,9 @@ const (
 type Runtime struct {
 	Root            string
 	Source          string
+	StockCatalog    string
 	UserID          int32
+	stockLease      *os.File
 	parentGone      <-chan struct{}
 	startupComplete chan struct{}
 }
@@ -67,6 +69,16 @@ func Prepare() (Runtime, error) {
 	if err != nil || info.Mode().Perm() != 0700 || !owns(info) {
 		return Runtime{}, errors.New("native MV preview working directory must be private and owned by the launcher")
 	}
+	stock, lease, err := openStockCatalog(source, os.Getenv(StockTokenEnvironment))
+	if err != nil {
+		return Runtime{}, err
+	}
+	retainLease := false
+	defer func() {
+		if lease != nil && !retainLease {
+			lease.Close()
+		}
+	}()
 	if err := acquirePreviewLock(root, parent); err != nil {
 		return Runtime{}, err
 	}
@@ -82,7 +94,9 @@ func Prepare() (Runtime, error) {
 	parentGone := make(chan struct{})
 	startupComplete := make(chan struct{})
 	go watchParent(parent, parentGone, startupComplete)
-	return Runtime{Root: root, Source: source, UserID: uid, parentGone: parentGone, startupComplete: startupComplete}, nil
+	retainLease = true
+	return Runtime{Root: root, Source: source, StockCatalog: stock, UserID: uid, stockLease: lease,
+		parentGone: parentGone, startupComplete: startupComplete}, nil
 }
 
 func acquirePreviewLock(root string, parent int) error {

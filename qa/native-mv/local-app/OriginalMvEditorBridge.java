@@ -48,6 +48,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private final WebView web;
     private final boolean workerAvailable;
     private final boolean previewQualityAvailable;
+    private final boolean stockCatalogAvailable;
     private OriginalMvEditorTransport engine;
     private Target target;
     private int qualityMode;
@@ -69,7 +70,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private final Runnable pollCommand = this::poll;
     private final Runnable retryClose = this::closeWhenIdle;
 
-    private record Target(int live, int difficulty, int stage, int asset, int deckType) {}
+    private record Target(int live, int difficulty, int stage, int asset, int deckType, boolean stockCatalog) {}
     private record Viewport(double x, double y, double width, double height,
                             double viewportWidth, double viewportHeight, boolean visible) {}
     private record Pending(long command, long expires, IntConsumer completed) {}
@@ -80,6 +81,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         this.web = web;
         workerAvailable = OriginalMvWorkerTransport.isConfigured(activity);
         previewQualityAvailable = workerAvailable && OriginalMvEditorSession.supportsPreviewQuality();
+        stockCatalogAvailable = workerAvailable && OriginalMvWorkerTransport.supportsStockCatalog(activity);
     }
 
     public static void attach(WebView view) {
@@ -211,11 +213,14 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
 
     private static Target readTarget(JSONObject target) throws JSONException {
         if (!"gl".equals(target.get("region"))) throw new JSONException("Unsupported title region");
+        final Object source = target.has("stockCatalog") ? target.get("stockCatalog") : false;
+        if (!(source instanceof Boolean stockCatalog)) throw new JSONException("Invalid original MV catalog request");
         return new Target((int) integer(target, "liveId", 1, Integer.MAX_VALUE),
                 (int) integer(target, "nativeDifficultyId", 1, Integer.MAX_VALUE),
                 (int) integer(target, "pickerStageId", 0, Integer.MAX_VALUE),
                 (int) integer(target, "assetId", 1, Integer.MAX_VALUE),
-                target.has("deckType") ? (int) integer(target, "deckType", 1, 2) : OriginalMvWorkerMessages.CUSTOM_DECK);
+                target.has("deckType") ? (int) integer(target, "deckType", 1, 2) : OriginalMvWorkerMessages.CUSTOM_DECK,
+                stockCatalog);
     }
 
     private static Viewport readViewport(JSONObject rect) throws JSONException {
@@ -270,6 +275,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     }
 
     private void open(Target requested, int mode) throws IOException {
+        if (requested.stockCatalog() && !stockCatalogAvailable) throw new IOException("Original stock MV catalog is unavailable");
         if (closing != null) throw new IOException("The original preview is still closing");
         if (engine != null) {
             if (!requested.equals(target) || (mode != 0 && mode != qualityMode) || "error".equals(phase)) {
@@ -293,7 +299,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
             layout();
         };
         final OriginalMvEditorTransport opened = workerAvailable
-                ? new OriginalMvWorkerTransport(activity, parent, web, observer, this::workerExited)
+                ? new OriginalMvWorkerTransport(activity, parent, web, observer, this::workerExited, requested.stockCatalog())
                 : new OriginalMvEditorSession(activity, parent, () ->
                         closing == null && ownsDocument() && web.isShown() && (resumeKnown ? resumed : focusedAtOpen), observer);
         target = requested;
@@ -330,6 +336,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
                 .put("session", generation == null ? JSONObject.NULL : generation).put("playing", ready && snapshot.playing())
                 .put("time", ready ? snapshot.time() : 0).put("duration", ready ? snapshot.duration() : 0);
         if (workerAvailable) status.put("preferredRenderer", "original").put("viewportComposited", true);
+        if (stockCatalogAvailable) status.put("stockCatalogAvailable", true);
         final OriginalMvEditorSession.CameraSnapshot camera = ready ? engine.cameraSnapshot() : null;
         if (camera != null) {
             final JSONArray pose = new JSONArray();

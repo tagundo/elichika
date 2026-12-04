@@ -107,3 +107,58 @@ func TestPreviewReopenWaitsForDrainingLease(t *testing.T) {
 	}
 	managementmode.Release()
 }
+
+func TestStockCatalogUsesOnlyItsOwnedGeneration(t *testing.T) {
+	const token = "79ef98d7bb5744f8bda49b599a26d469"
+	source, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	generation := filepath.Join(source, "native-mv-preview-stock", token)
+	catalog := filepath.Join(generation, "gl")
+	if err := os.MkdirAll(catalog, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(generation, ".lease"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for name := range stockCatalogFiles {
+		if err := os.WriteFile(filepath.Join(catalog, name), []byte("snapshot"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opened, lease, err := openStockCatalog(source, token)
+	if err != nil || opened != catalog || lease == nil {
+		t.Fatalf("expected owned preview catalog, got %q, %v", opened, err)
+	}
+	lease.Close()
+	if original, unused, err := openStockCatalog(source, ""); err != nil || original != "" || unused != nil {
+		t.Fatal("normal preview unexpectedly requires a snapshot")
+	}
+	for _, invalid := range []string{"../assets", token + "/gl", "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"} {
+		if _, lease, err := openStockCatalog(source, invalid); err == nil {
+			lease.Close()
+			t.Fatal("invalid stock catalog generation was accepted")
+		}
+	}
+	installed := filepath.Join(source, "installed.db")
+	if err := os.WriteFile(installed, []byte("installed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	stockMaster := filepath.Join(catalog, "masterdata.db")
+	if err := os.Remove(stockMaster); err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range []func(string, string) error{os.Link, os.Symlink} {
+		if err := link(installed, stockMaster); err != nil {
+			t.Fatal(err)
+		}
+		if _, lease, err := openStockCatalog(source, token); err == nil {
+			lease.Close()
+			t.Fatal("installed database link was accepted into the private stock catalog")
+		}
+		if err := os.Remove(stockMaster); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

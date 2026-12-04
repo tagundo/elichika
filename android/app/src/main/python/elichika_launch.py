@@ -156,6 +156,31 @@ def prepare_native_mv_packs(root, live_id, asset_id, stage_id, deck_type, destin
     return receipt["packCount"]
 
 
+def prepare_native_mv_stock_packs(root, live_id, asset_id, stage_id, deck_type, destination,
+                                  catalog_directory, catalog_ready, cancellation):
+    """Publish one app-owned snapshot for the private server and pack resolver."""
+    from pathlib import Path
+
+    from java import cast
+    from mv_studio_stock import prepare_stock_mv_snapshot
+    from webtools.core import mv_native_cache
+
+    cancelled = cast("Ljava/util/function/BooleanSupplier;", cancellation).getAsBoolean
+    catalog = Path(catalog_directory)
+    snapshot = prepare_stock_mv_snapshot(root, asset_id=asset_id, destination=catalog, cancelled=cancelled)
+    if (snapshot["assetId"] != asset_id or not snapshot["stockKey"] or
+            catalog != catalog.resolve(strict=True) or Path(snapshot["catalogPath"]) != catalog):
+        raise ValueError("The original MV snapshot does not match its request")
+    if cancelled():
+        raise InterruptedError("Original MV snapshot cancelled")
+    cast("Ljava/lang/Runnable;", catalog_ready).run()
+    receipt = mv_native_cache.prepare_native_mv_packs(
+        root, live_id=live_id, asset_id=asset_id, stage_id=stage_id, deck_type=deck_type,
+        destination=destination, cancelled=cancelled, catalog_path=catalog,
+    )
+    return receipt["packCount"]
+
+
 def apply_payload_with_progress(root, payload, previous, revision, mode, manifest, observer,
                                 memory_budget_bytes=None):
     """Keep Java callbacks display-only; the journal remains authoritative."""

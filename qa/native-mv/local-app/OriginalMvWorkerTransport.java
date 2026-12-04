@@ -33,6 +33,7 @@ import android.widget.FrameLayout;
 
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
@@ -43,6 +44,7 @@ import static com.tagundo.elichika.mv.OriginalMvWorkerMessages.*;
 /** Hosts Unity's external output in MainActivity after the private Activity bootstraps the player. */
 final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, SurfaceHolder.Callback {
     private static final int PROOF_WIDTH = 48, PROOF_HEIGHT = 27;
+    private static final String PACK_PREPARER = "com.tagundo.elichika.NativeMvPackPreparation";
     private final Activity activity;
     private final FrameLayout parent;
     private final WebView editor;
@@ -50,6 +52,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     private final SurfaceView output;
     private final OriginalMvEditorSession.Observer observer;
     private final Runnable unexpectedExit;
+    private final String stockCatalogToken;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Messenger incoming = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
     private final Runnable closeTimeout = () -> completeClose(0);
@@ -70,6 +73,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     private boolean resumed, closed, failed, presented, playerResumed;
     private boolean editorResumed;
     private boolean preparingPacks, packsReady, packsReported;
+    private boolean stockCatalogReady, stockCleanupScheduled;
     private Rect sentViewport;
     private OriginalMvEditorSession.Snapshot snapshot;
     private OriginalMvEditorSession.CameraSnapshot cameraSnapshot;
@@ -86,8 +90,25 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         }
     }
 
+    private static Method stockPreparer(Class<?> type) throws NoSuchMethodException {
+        return type.getMethod("prepareStock", Context.class, int.class, int.class, int.class, int.class,
+                String.class, String.class, Runnable.class, BooleanSupplier.class);
+    }
+
+    static boolean supportsStockCatalog(Activity activity) {
+        if (NativeMvActivity.hasPrivateFixture(activity)) return false;
+        try {
+            final Class<?> type = Class.forName(PACK_PREPARER, false, activity.getClassLoader());
+            stockPreparer(type);
+            type.getMethod("releaseStockCatalog", Context.class, String.class);
+            return true;
+        } catch (ReflectiveOperationException | LinkageError unavailable) {
+            return false;
+        }
+    }
+
     OriginalMvWorkerTransport(Activity activity, FrameLayout parent, WebView editor, OriginalMvEditorSession.Observer observer,
-                              Runnable unexpectedExit) {
+                              Runnable unexpectedExit, boolean stockCatalog) {
         this.activity = activity;
         this.parent = parent;
         this.editor = editor;
@@ -95,7 +116,8 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         editor.setBackgroundColor(Color.TRANSPARENT);
         this.observer = observer;
         this.unexpectedExit = unexpectedExit;
-        packsReady = NativeMvActivity.hasPrivateFixture(activity);
+        stockCatalogToken = stockCatalog ? UUID.randomUUID().toString().replace("-", "") : null;
+        packsReady = stockCatalogToken == null && NativeMvActivity.hasPrivateFixture(activity);
         output = new SurfaceView(activity) {
             @Override public boolean dispatchTouchEvent(MotionEvent event) { return false; }
         };
@@ -254,6 +276,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         if (target == null || token != null || closed || failed || !resumed || viewport.isEmpty() ||
                 closeCompletion != null || activity.isFinishing() || activity.isDestroyed()) return;
         if (!packsReady && !preparingPacks) preparePacks();
+        if (stockCatalogToken != null && !stockCatalogReady) return;
         token = UUID.randomUUID().toString();
         final Bundle inputs = new Bundle();
         inputs.putString(SESSION, token);
@@ -262,6 +285,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         inputs.putInt(TASK, activity.getTaskId());
         inputs.putIntArray(TARGET, target);
         if (qualityMode != 0) inputs.putInt(QUALITY_MODE, qualityMode);
+        if (stockCatalogToken != null) inputs.putString(STOCK_CATALOG_TOKEN, stockCatalogToken);
         final Intent intent = new Intent(activity, OriginalMvWorkerActivity.class).putExtras(inputs)
                 .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
         try {
@@ -285,10 +309,22 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
                 if (cancelled.getAsBoolean()) return;
                 final String cache = NativeMvActivity.originalPackRoot(context).toString();
                 // This QA bridge is compiled separately from the APK that supplies Chaquopy.
-                final Class<?> preparer = Class.forName("com.tagundo.elichika.NativeMvPackPreparation");
-                final Object result = preparer.getMethod("prepare", Context.class, int.class, int.class,
-                                int.class, int.class, String.class, BooleanSupplier.class)
-                        .invoke(null, context, live, asset, stage, deckType, cache, cancelled);
+                final Class<?> preparer = Class.forName(PACK_PREPARER);
+                final Object result;
+                if (stockCatalogToken == null) {
+                    result = preparer.getMethod("prepare", Context.class, int.class, int.class, int.class,
+                                    int.class, String.class, BooleanSupplier.class)
+                            .invoke(null, context, live, asset, stage, deckType, cache, cancelled);
+                } else {
+                    final Runnable catalogReady = () -> main.post(() -> {
+                        if (closed || failed || cancelled.getAsBoolean()) return;
+                        stockCatalogReady = true;
+                        Log.i(TAG, "MV_EDITOR stock preview catalog prepared asset=" + asset + " stage=" + stage);
+                        launch();
+                    });
+                    result = stockPreparer(preparer)
+                            .invoke(null, context, live, asset, stage, deckType, cache, stockCatalogToken, catalogReady, cancelled);
+                }
                 if (!(result instanceof Integer count) || count <= 0) throw new IOException("Empty Unity pack plan");
                 main.post(() -> {
                     if (closed || cancelled.getAsBoolean()) return;
@@ -305,6 +341,25 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
                 });
             }
         }, "Original MV pack preparation").start();
+    }
+
+    private void retireStockCatalog() {
+        if (stockCatalogToken == null || stockCleanupScheduled) return;
+        stockCleanupScheduled = true;
+        final Context context = activity.getApplicationContext();
+        new Thread(() -> {
+            try {
+                final Method release = Class.forName(PACK_PREPARER).getMethod("releaseStockCatalog", Context.class, String.class);
+                for (int attempt = 0; attempt < 20; attempt++) {
+                    if (Boolean.TRUE.equals(release.invoke(null, context, stockCatalogToken))) return;
+                    Thread.sleep(500);
+                }
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                // Future stock opens prune generations left by a failed worker.
+            }
+        }, "Original MV stock catalog cleanup").start();
     }
 
     private void reportPacksReady() {
@@ -428,7 +483,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         resumed = false;
         preparationCancelled.set(true);
         closeCompletion = completion;
-        if (token == null) { completeClose(1); return; }
+        if (token == null) { retireStockCatalog(); completeClose(1); return; }
         if (worker != null) send(worker, token, SUSPEND, null, null);
         main.postDelayed(closeTimeout, 5000);
     }
@@ -448,6 +503,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         if (failed || closed) return;
         failed = true;
         preparationCancelled.set(true);
+        retireStockCatalog();
         Log.e(TAG, "MV_EDITOR private Unity worker failed: " + reason);
         output.setVisibility(View.INVISIBLE);
         if (worker != null) send(worker, token, FINISH, null, null);
@@ -461,6 +517,8 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     }
 
     private void workerExited() {
+        if (stockCatalogToken != null) preparationCancelled.set(true);
+        retireStockCatalog();
         if (worker != null && workerDeath != null) worker.getBinder().unlinkToDeath(workerDeath, 0);
         worker = null;
         workerDeath = null;
@@ -486,6 +544,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         if (closed) return;
         closed = true;
         preparationCancelled.set(true);
+        retireStockCatalog();
         main.removeCallbacksAndMessages(null);
         closeCompletion = null;
         output.getHolder().removeCallback(this);
