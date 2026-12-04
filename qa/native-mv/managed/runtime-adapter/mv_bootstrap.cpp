@@ -311,7 +311,12 @@ struct Game {
     Ref call(Method method, Ref instance = nullptr, void **arguments = nullptr) {
         Ref exception = nullptr;
         Ref result = api.runtime_invoke(method, instance, arguments, &exception);
-        if (exception) throw std::runtime_error(std::string("Original managed exception in ") + api.method_get_name(method));
+        if (exception) {
+            const Class type = api.object_get_class(exception);
+            const char *name = type ? api.class_get_name(type) : nullptr;
+            throw std::runtime_error(std::string("Original managed ") + (name ? name : "exception") +
+                                     " in " + api.method_get_name(method));
+        }
         return result;
     }
 

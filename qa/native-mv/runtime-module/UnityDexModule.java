@@ -365,6 +365,7 @@ public final class UnityDexModule {
         pending.add("Lcom/klab/jackpot/platformmessage/UnityBridge;");
         pending.add("Lcom/klab/jackpot/notification/UnityBridge;");
         pending.add("Lpenguin/klab/com/nativeutility/network/UnityBridge;");
+        pending.add("Lcom/klab/jackpot/SignGenerator;");
         pending.add("Lcom/klab/jackpot/Listener;");
         pending.add("Lcom/klab/jackpot/PermissionListener;");
         Set<String> hostSharedReferences = new TreeSet<>();
