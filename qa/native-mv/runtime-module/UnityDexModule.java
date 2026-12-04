@@ -1,0 +1,306 @@
+import com.android.tools.smali.dexlib2.DexFileFactory;
+import com.android.tools.smali.dexlib2.Opcode;
+import com.android.tools.smali.dexlib2.Opcodes;
+import com.android.tools.smali.dexlib2.builder.MutableMethodImplementation;
+import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction35c;
+import com.android.tools.smali.dexlib2.iface.Annotation;
+import com.android.tools.smali.dexlib2.iface.AnnotationElement;
+import com.android.tools.smali.dexlib2.iface.ClassDef;
+import com.android.tools.smali.dexlib2.iface.Method;
+import com.android.tools.smali.dexlib2.iface.instruction.Instruction;
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction;
+import com.android.tools.smali.dexlib2.iface.reference.*;
+import com.android.tools.smali.dexlib2.iface.value.*;
+import com.android.tools.smali.dexlib2.immutable.ImmutableClassDef;
+import com.android.tools.smali.dexlib2.immutable.ImmutableDexFile;
+import com.android.tools.smali.dexlib2.immutable.ImmutableMethod;
+import com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference;
+
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.*;
+
+public final class UnityDexModule {
+    private static final String APK_SHA = "cbb589db6c0cad6680c7c1b86d4d423ffa12218a625be480bbcced5d832f0924";
+    private static final String UNITY = "Lcom/unity3d/player/";
+    private static final String PLAYER = UNITY + "UnityPlayer;";
+    private static final String HOST = "Lcom/tagundo/elichika/mv/NativeMvActivity;";
+    private static final String FOCUS = "Lcom/klab/lovelive/allstars/fovmod/FovMod;";
+    private static final Opcodes OPS = Opcodes.forApi(23);
+
+    private static void require(boolean okay, String message) {
+        if (!okay) throw new IllegalStateException(message);
+    }
+
+    private static void checkPin(Path file) throws Exception {
+        var digest = MessageDigest.getInstance("SHA-256");
+        try (var stream = Files.newInputStream(file)) {
+            byte[] chunk = new byte[1024 * 1024];
+            int count;
+            while ((count = stream.read(chunk)) != -1) digest.update(chunk, 0, count);
+        }
+        require(APK_SHA.equals(HexFormat.of().formatHex(digest.digest())), "Exact local official GL APK required");
+    }
+
+    private static Map<String, ClassDef> read(String apk) throws Exception {
+        var dex = DexFileFactory.loadDexEntry(new File(apk), "classes.dex", true, OPS).getDexFile();
+        return sorted(dex.getClasses());
+    }
+
+    private static Map<String, ClassDef> sorted(Iterable<? extends ClassDef> classes) {
+        Map<String, ClassDef> result = new TreeMap<>();
+        for (ClassDef item : classes) require(result.put(item.getType(), item) == null, "Duplicate DEX class");
+        return result;
+    }
+
+    private static String sig(MethodReference m) {
+        StringBuilder value = new StringBuilder(m.getDefiningClass()).append("->").append(m.getName()).append('(');
+        for (CharSequence parameter : m.getParameterTypes()) value.append(parameter);
+        return value.append(')').append(m.getReturnType()).toString();
+    }
+
+    private static boolean call(Instruction instruction, String expected) {
+        return instruction instanceof ReferenceInstruction ref
+            && ref.getReference() instanceof MethodReference method && sig(method).equals(expected);
+    }
+
+    private static void collectType(Set<String> out, String descriptor) {
+        if (descriptor == null) return;
+        int start = 0;
+        while (start < descriptor.length() && descriptor.charAt(start) == '[') start++;
+        if (start < descriptor.length() && descriptor.charAt(start) == 'L') out.add(descriptor.substring(start));
+    }
+
+    private static void collectReference(Set<String> out, Reference ref) {
+        if (ref instanceof TypeReference type) collectType(out, type.getType());
+        if (ref instanceof FieldReference field) {
+            collectType(out, field.getDefiningClass());
+            collectType(out, field.getType());
+        }
+        if (ref instanceof MethodReference method) {
+            collectType(out, method.getDefiningClass());
+            collectType(out, method.getReturnType());
+            method.getParameterTypes().forEach(parameter -> collectType(out, parameter.toString()));
+        }
+    }
+
+    private static void collectValue(Set<String> out, EncodedValue value) {
+        if (value instanceof TypeEncodedValue type) collectType(out, type.getValue());
+        if (value instanceof FieldEncodedValue field) collectReference(out, field.getValue());
+        if (value instanceof EnumEncodedValue field) collectReference(out, field.getValue());
+        if (value instanceof MethodEncodedValue method) collectReference(out, method.getValue());
+        if (value instanceof ArrayEncodedValue array) array.getValue().forEach(item -> collectValue(out, item));
+        if (value instanceof AnnotationEncodedValue annotation) {
+            collectType(out, annotation.getType());
+            for (AnnotationElement element : annotation.getElements()) collectValue(out, element.getValue());
+        }
+        require(!(value instanceof MethodHandleEncodedValue || value instanceof MethodTypeEncodedValue),
+                "Unexpected encoded method handle or prototype in the pinned legacy DEX");
+    }
+
+    private static void collectAnnotation(Set<String> out, Annotation annotation) {
+        collectType(out, annotation.getType());
+        for (AnnotationElement element : annotation.getElements()) collectValue(out, element.getValue());
+    }
+
+    private static Set<String> references(ClassDef owner, Set<String> observedStrings, Set<String> focusCalls) {
+        Set<String> out = new TreeSet<>();
+        collectType(out, owner.getSuperclass());
+        owner.getInterfaces().forEach(item -> collectType(out, item));
+        owner.getAnnotations().forEach(item -> collectAnnotation(out, item));
+        for (var field : owner.getFields()) {
+            collectReference(out, field);
+            collectValue(out, field.getInitialValue());
+            field.getAnnotations().forEach(item -> collectAnnotation(out, item));
+        }
+        for (Method method : owner.getMethods()) {
+            collectReference(out, method);
+            method.getAnnotations().forEach(item -> collectAnnotation(out, item));
+            for (var parameter : method.getParameters()) {
+                parameter.getAnnotations().forEach(item -> collectAnnotation(out, item));
+            }
+            var body = method.getImplementation();
+            if (body == null) continue;
+            for (var block : body.getTryBlocks()) {
+                for (var handler : block.getExceptionHandlers()) collectType(out, handler.getExceptionType());
+            }
+            for (Instruction instruction : body.getInstructions()) {
+                if (!(instruction instanceof ReferenceInstruction reference)) continue;
+                Reference ref = reference.getReference();
+                require(!(ref instanceof CallSiteReference || ref instanceof MethodHandleReference
+                            || ref instanceof MethodProtoReference), "Unexpected advanced DEX reference");
+                collectReference(out, ref);
+                if (ref instanceof MethodReference methodRef && FOCUS.equals(methodRef.getDefiningClass())) {
+                    focusCalls.add(sig(methodRef));
+                }
+                if (ref instanceof StringReference literal) {
+                    String value = literal.getString();
+                    if (value.startsWith("unity.") || value.startsWith("unityplayer.")
+                            || value.startsWith("com.unity3d.") || value.startsWith("assets/bin/")
+                            || value.contains("unity_splash") || value.equals("unity")) {
+                        observedStrings.add(value);
+                    }
+                    if (value.matches("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)+")) {
+                        collectType(out, "L" + value.replace('.', '/') + ";");
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    private record RenderSite(ClassDef owner, Method method, List<? extends Instruction> instructions, int index) {}
+
+    private static RenderSite site(Iterable<ClassDef> classes) {
+        RenderSite match = null;
+        for (ClassDef owner : classes) {
+            for (Method method : owner.getMethods()) {
+                if (method.getImplementation() == null) continue;
+                List<Instruction> instructions = new ArrayList<>();
+                method.getImplementation().getInstructions().forEach(instructions::add);
+                for (int i = 0; i < instructions.size(); i++) {
+                    if (!call(instructions.get(i), PLAYER + "->nativeRender()Z")) continue;
+                    require(match == null, "More than one Unity nativeRender call site");
+                    match = new RenderSite(owner, method, instructions, i);
+                }
+            }
+        }
+        require(match != null, "Unity nativeRender call site absent");
+        return match;
+    }
+
+    private static ClassDef withMethod(RenderSite site, MutableMethodImplementation body) {
+        var target = site.method();
+        List<Method> methods = new ArrayList<>();
+        for (Method method : site.owner().getMethods()) {
+            if (sig(method).equals(sig(target))) {
+                method = new ImmutableMethod(target.getDefiningClass(), target.getName(), target.getParameters(),
+                        target.getReturnType(), target.getAccessFlags(), target.getAnnotations(),
+                        target.getHiddenApiRestrictions(), body);
+            }
+            methods.add(method);
+        }
+        var owner = site.owner();
+        return new ImmutableClassDef(owner.getType(), owner.getAccessFlags(), owner.getSuperclass(),
+                owner.getInterfaces(), owner.getSourceFile(), owner.getAnnotations(), owner.getFields(), methods);
+    }
+
+    private static void write(Path file, Map<String, ClassDef> classes) throws Exception {
+        DexFileFactory.writeDexFile(file.toString(), new ImmutableDexFile(OPS, classes.values()));
+    }
+
+    private static void patchAndVerify(Path output, Map<String, ClassDef> classes, RenderSite baseline) throws Exception {
+        require(!Files.exists(output), "Fresh private DEX output expected");
+        var instructions = baseline.instructions();
+        require(sig(baseline.method()).equals(PLAYER + "->c(" + PLAYER + ")Z")
+                        && baseline.index() == 0 && instructions.size() == 3
+                        && baseline.method().getImplementation().getTryBlocks().isEmpty()
+                        && instructions.get(0).getOpcode() == Opcode.INVOKE_DIRECT
+                        && instructions.get(1).getOpcode() == Opcode.MOVE_RESULT
+                        && instructions.get(2).getOpcode() == Opcode.RETURN,
+                "Unexpected nativeRender accessor control flow");
+        var callback = new ImmutableMethodReference(HOST, "onUnityTick", List.of(), "V");
+        var body = new MutableMethodImplementation(baseline.method().getImplementation());
+        body.addInstruction(0, new BuilderInstruction35c(Opcode.INVOKE_STATIC, 0, 0, 0, 0, 0, 0, callback));
+
+        Path dir = Files.createTempDirectory(output.getParent(), ".unity-dex-verification-");
+        Path unpatched = dir.resolve("stock.dex"), patched = dir.resolve("overlay.dex"), reverted = dir.resolve("reverted.dex");
+        try {
+            write(unpatched, classes);
+            Map<String, ClassDef> edited = new TreeMap<>(classes);
+            edited.put(baseline.owner().getType(), withMethod(baseline, body));
+            write(patched, edited);
+            var decoded = sorted(DexFileFactory.loadDexFile(patched.toFile(), OPS).getClasses());
+            RenderSite emitted = site(decoded.values());
+            require(sig(emitted.method()).equals(sig(baseline.method())) && emitted.index() == 1
+                            && emitted.instructions().size() == 4
+                            && call(emitted.instructions().get(0), HOST + "->onUnityTick()V")
+                            && emitted.instructions().get(0).getOpcode() == Opcode.INVOKE_STATIC
+                            && emitted.instructions().get(2).getOpcode() == Opcode.MOVE_RESULT,
+                    "Inserted callback or nativeRender adjacency did not round-trip");
+            var reverse = new MutableMethodImplementation(emitted.method().getImplementation());
+            reverse.removeInstruction(0);
+            decoded.put(emitted.owner().getType(), withMethod(emitted, reverse));
+            write(reverted, decoded);
+            require(Files.mismatch(unpatched, reverted) == -1,
+                    "Restoring the one hook did not recover all stock closure bytes");
+            Files.move(patched, output);
+        } finally {
+            Files.deleteIfExists(reverted);
+            Files.deleteIfExists(patched);
+            Files.deleteIfExists(unpatched);
+            Files.deleteIfExists(dir);
+        }
+        System.out.println("PRESERVATION PASS: one tick invocation, stock DEX body recoverable byte-for-byte");
+    }
+
+    public static void main(String[] args) throws Exception {
+        require(args.length == 2 || args.length == 3, "Usage: source-gl.apk host.apk [private-output.dex]");
+        Path source = Path.of(args[0]);
+        checkPin(source);
+        Map<String, ClassDef> all = read(args[0]), host = read(args[1]);
+        Set<String> observedStrings = new TreeSet<>(), missing = new TreeSet<>(), focusCalls = new TreeSet<>();
+        Map<String, ClassDef> closure = new TreeMap<>();
+        ArrayDeque<String> pending = new ArrayDeque<>();
+        all.keySet().stream().filter(name -> name.startsWith(UNITY) && !name.equals(UNITY + "UnityPlayerActivity;")).forEach(pending::add);
+        pending.add("Lorg/fmod/FMODAudioDevice;");
+        pending.add("Lcom/criware/filesystem/CriFsWebInstaller;");
+        pending.add("Lcom/criware/filesystem/CriFsWebInstaller$Config;");
+        pending.add("Lcom/klab/nativeinput/NativeInputJava;");
+        pending.add("Lcom/klab/jackpot/UnityBridge;");
+        pending.add("Lcom/klab/jackpot/UnityPermissionBridge;");
+        pending.add("Lcom/klab/jackpot/Listener;");
+        pending.add("Lcom/klab/jackpot/PermissionListener;");
+        Set<String> hostSharedReferences = new TreeSet<>();
+        while (!pending.isEmpty()) {
+            String name = pending.remove();
+            if (closure.containsKey(name)) continue;
+            ClassDef cls = all.get(name);
+            require(cls != null, "Class closure omitted an input");
+            require(!host.containsKey(name), "Host already has class " + name);
+            require(!name.startsWith("Lcom/klab/lovelive/"), "Unity closure would add an original game Java class");
+            require(!name.startsWith("Lcom/adjust/") && !name.startsWith("Lcom/google/android/gms/auth/")
+                    && !name.startsWith("Lcom/google/android/gms/games/"),
+                    "Unexpected analytics or Play auth library in the SDK closure");
+            String ancestor = name;
+            while (ancestor != null && all.containsKey(ancestor)) {
+                ancestor = all.get(ancestor).getSuperclass();
+                require(ancestor == null || !Set.of("Landroid/app/Activity;", "Landroid/app/Application;",
+                        "Landroid/app/Service;", "Landroid/content/BroadcastReceiver;",
+                        "Landroid/content/ContentProvider;").contains(ancestor),
+                        "Runtime closure would add an Android component: " + name);
+            }
+
+            closure.put(name, cls);
+            for (String ref : references(cls, observedStrings, focusCalls)) {
+                if (FOCUS.equals(ref)) continue;
+                if (host.containsKey(ref)) {
+                    if (all.containsKey(ref)) hostSharedReferences.add(ref);
+                    continue;
+                }
+
+                if (all.containsKey(ref) && !closure.containsKey(ref)) pending.add(ref);
+                else if (!all.containsKey(ref) && !host.containsKey(ref)
+                            && !ref.startsWith("Ljava/") && !ref.startsWith("Ljavax/")
+                            && !ref.startsWith("Landroid/") && !ref.startsWith("Lorg/json/")
+                            && !ref.startsWith("Ldalvik/")) missing.add(ref);
+            }
+        }
+        require(focusCalls.equals(Set.of(FOCUS + "->canResumeVisibleUnityWithoutFocus(Landroid/app/Activity;)Z")),
+                "Unexpected Unity-to-FOV focus dependency " + focusCalls);
+        RenderSite render = site(closure.values());
+        System.out.println("Unity closure class count: " + closure.size());
+        System.out.println("Non-Unity support classes: " + closure.keySet().stream().filter(x -> !x.startsWith(UNITY)).toList());
+        System.out.println("Non-framework unresolved names: " + missing);
+        System.out.println("Host-provided focus policy: " + focusCalls);
+        System.out.println("Reused host-owned classes: " + hostSharedReferences);
+        System.out.println("Excluded Android components, Adjust, and Google Play auth/game APIs");
+
+        System.out.println("Original Unity strings: " + observedStrings);
+        System.out.println("Render call: " + sig(render.method()) + " at " + render.index()
+                + " opcodes " + render.instructions().stream().map(Instruction::getOpcode).toList());
+        if (args.length == 3) patchAndVerify(Path.of(args[2]).toAbsolutePath(), closure, render);
+    }
+}

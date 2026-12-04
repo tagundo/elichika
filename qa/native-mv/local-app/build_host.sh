@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${ANDROID_SDK_ROOT:?set Android SDK root}"
+: "${JAVA_HOME:?set JDK home}"
+: "${MV_NDK_SYSROOT:?set Android NDK sysroot}"
+: "${MV_CLANG:?set clang++}"
+[[ $# == 2 || $# == 3 ]] || { printf 'Usage: %s OUTPUT_DIR FOV_SHIM_SOURCE [BOOTSTRAP_SOURCE]\n' "$0" >&2; exit 2; }
+dest=$(realpath -m "$1")
+fov_shim=$(realpath "$2")
+adapter=()
+flags=()
+if [[ $# == 3 ]]; then
+    adapter=("$(realpath "$3")")
+    flags=(-DELICHIKA_MV_LINK_ADAPTER -I../managed/runtime-adapter)
+fi
+cd "$(dirname "$0")"
+mkdir -p "$dest"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+sdk="$ANDROID_SDK_ROOT/platforms/android-34/android.jar"
+tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+mkdir -p "$work/stub" "$work/classes"
+
+"$JAVA_HOME/bin/javac" --release 17 -classpath "$sdk" -d "$work/stub" \
+    ../java/tests/com/unity3d/player/UnityPlayer.java
+"$JAVA_HOME/bin/javac" --release 17 -Xlint:all -Werror -classpath "$sdk:$work/stub" -d "$work/classes" \
+    NativeMvActivity.java ../java/src/dev/elichika/native_mv/UnityMvHost.java "$fov_shim"
+"$JAVA_HOME/bin/jar" -cf "$work/classes.jar" -C "$work/classes" .
+JAVA_HOME="$JAVA_HOME" PATH="$JAVA_HOME/bin:$PATH" "$tools/d8" --min-api 29 --lib "$sdk" \
+    --classpath "$work/stub" --output "$dest" "$work/classes.jar"
+
+clang=("$MV_CLANG" --target=aarch64-linux-android29 --sysroot="$MV_NDK_SYSROOT" -std=c++17
+    -isystem "$MV_NDK_SYSROOT/usr/include/c++/v1" -fPIC -O2 -Wall -Wextra -Werror)
+"${clang[@]}" "${flags[@]}" -c native_host.cc -o "$work/host.o"
+target_libs="$MV_NDK_SYSROOT/usr/lib/aarch64-linux-android"
+libraries="$target_libs/29"
+link_extra=()
+if [[ ${#adapter[@]} == 1 ]]; then
+    "${clang[@]}" -c "${adapter[0]}" -o "$work/adapter.o"
+    unwind=${MV_NDK_LIBUNWIND:-$MV_NDK_SYSROOT/../lib/clang/18/lib/linux/aarch64/libunwind.a}
+    link_extra=("$work/adapter.o" "$target_libs/libc++_shared.so" "$unwind")
+    cp "$target_libs/libc++_shared.so" "$dest/"
+fi
+"$tools/lld" -flavor gnu -m aarch64linux -shared -z max-page-size=16384 -z noexecstack \
+    --no-undefined -soname libelichika_mv_host.so -L"$libraries" "$libraries/crtbegin_so.o" \
+    "$work/host.o" "${link_extra[@]}" -lc -ldl -llog "$libraries/crtend_so.o" -o "$dest/libelichika_mv_host.so"

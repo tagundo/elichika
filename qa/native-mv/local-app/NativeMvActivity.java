@@ -1,0 +1,231 @@
+package com.tagundo.elichika.mv;
+
+import android.app.Activity;
+import android.content.pm.ActivityInfo;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.PixelCopy;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.util.Arrays;
+
+import dev.elichika.native_mv.UnityMvHost;
+
+/** Local Android test of the original runtime, launched in the Elichika process. */
+public final class NativeMvActivity extends Activity {
+    private static final String TAG = "ElichikaNativeMV";
+    private static final UnityMvHost.Selection SELECTION =
+            new UnityMvHost.Selection(UnityMvHost.Region.GL, 12035);
+
+    private static volatile OriginalDriver activeDriver;
+    private static native int tickOriginalUnity();
+    private static native boolean configureLocalAccount(int id, int authorizationCount, byte[] key);
+
+    private UnityMvHost host;
+    private TextView cover;
+
+    public static void onUnityTick() {
+        final OriginalDriver driver = activeDriver;
+        if (driver != null) driver.tick();
+    }
+
+    @Override protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        final FrameLayout root = new FrameLayout(this);
+        final FrameLayout surface = new FrameLayout(this);
+        root.addView(surface, new FrameLayout.LayoutParams(-1, -1));
+        cover = new TextView(this);
+        cover.setBackgroundColor(Color.BLACK);
+        cover.setTextColor(Color.WHITE);
+        cover.setTextSize(19);
+        cover.setGravity(Gravity.CENTER);
+        cover.setClickable(true);
+        report("Starting the original MV runtime");
+        root.addView(cover, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(root);
+        try {
+            System.loadLibrary("elichika_mv_host");
+            loadPrivateFixtureAccount();
+        } catch (IOException error) {
+            report("The local MV test account could not be loaded");
+            Log.e(TAG, "Invalid private MV test account", error);
+            return;
+        } catch (LinkageError error) {
+            report("Runtime bridge could not be loaded");
+            Log.e(TAG, "Original Unity bridge load failed", error);
+            return;
+        }
+        host = new UnityMvHost(this, surface, new OriginalDriver(surface), this::onHostEvent, 600000);
+        host.start(SELECTION, false);
+    }
+
+    private void loadPrivateFixtureAccount() throws IOException {
+        final File input = new File(getFilesDir(), "mv-lab-account.bin");
+        if (!input.isFile()) return;
+        if (input.length() != 40) throw new IOException("Invalid local account input size");
+        final byte[] packed = Files.readAllBytes(input.toPath());
+        final byte[] key = Arrays.copyOfRange(packed, 8, packed.length);
+        try {
+            final ByteBuffer inputHeader = ByteBuffer.wrap(packed);
+            final int user = inputHeader.getInt(), count = inputHeader.getInt();
+            if (user <= 0 || count < 0 || !configureLocalAccount(user, count, key)) {
+                throw new IOException("Original account input rejected");
+            }
+        } finally {
+            Arrays.fill(packed, (byte) 0);
+            Arrays.fill(key, (byte) 0);
+        }
+    }
+
+    private void onHostEvent(UnityMvHost.Event event, String detail) {
+        Log.i(TAG, event + " " + detail);
+        if (event == UnityMvHost.Event.FIRST_FRAME) cover.setVisibility(View.GONE);
+        if (event == UnityMvHost.Event.FAILED) report(detail);
+    }
+
+    private void report(String detail) {
+        cover.setText(detail);
+        cover.setVisibility(View.VISIBLE);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (host != null) host.onResume();
+    }
+
+    @Override protected void onPause() {
+        if (host != null) host.onPause();
+        super.onPause();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (host != null) host.onWindowFocusChanged(focused);
+    }
+
+    @Override public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        if (host != null) host.onConfigurationChanged(configuration);
+    }
+
+    @Override public void onLowMemory() {
+        super.onLowMemory();
+        if (host != null) host.onLowMemory();
+    }
+
+    @Override protected void onDestroy() {
+        if (host != null) host.close();
+        super.onDestroy();
+    }
+
+    private static final class OriginalDriver implements UnityMvHost.SceneDriver {
+        private final Handler main = new Handler(Looper.getMainLooper());
+        private final FrameLayout container;
+        private UnityMvHost.SceneSignals signals;
+        private int[] previous;
+        private boolean sceneReported;
+        private int lastTickState;
+
+        OriginalDriver(FrameLayout container) { this.container = container; }
+
+        @Override public void prepare(UnityMvHost.Selection selection, UnityMvHost.SceneSignals callbacks) {
+            if (!SELECTION.equals(selection)) throw new IllegalArgumentException("Unsupported local MV fixture");
+            signals = callbacks;
+            activeDriver = this;
+        }
+
+        void tick() {
+            final int state = tickOriginalUnity();
+            if (state == lastTickState) return;
+            lastTickState = state;
+            if (state == 3) main.post(this::observeScene);
+            if (state < 0) signals.failed("The original MV engine rejected startup. Check the Android log.");
+        }
+
+        private void observeScene() {
+            if (activeDriver != this || sceneReported) return;
+            sceneReported = true;
+            signals.sceneReady(SELECTION);
+            observeSurface();
+        }
+
+        private void observeSurface() {
+            if (activeDriver != this) return;
+            final SurfaceView surface = findSurface(container);
+            if (surface == null || surface.getWidth() == 0 || surface.getHeight() == 0 ||
+                    !surface.getHolder().getSurface().isValid()) {
+                main.postDelayed(this::observeSurface, 125);
+                return;
+            }
+            final int width = surface.getWidth(), height = surface.getHeight();
+            final Bitmap image = Bitmap.createBitmap(48, 27, Bitmap.Config.ARGB_8888);
+            try {
+                PixelCopy.request(surface, image, result -> receiveBuffer(image, result, width, height), main);
+            } catch (IllegalArgumentException | IllegalStateException staleSurface) {
+                image.recycle();
+                main.postDelayed(this::observeSurface, 125);
+            }
+        }
+
+        private void receiveBuffer(Bitmap image, int result, int width, int height) {
+            final int[] next = new int[image.getWidth() * image.getHeight()];
+            if (result == PixelCopy.SUCCESS) {
+                image.getPixels(next, 0, image.getWidth(), 0, 0, image.getWidth(), image.getHeight());
+            }
+            image.recycle();
+            if (activeDriver != this) return;
+            if (result == PixelCopy.SUCCESS && changingFrame(next)) {
+                // Two different buffers came from the original Unity SurfaceView.
+                // The native callback has independently confirmed the MV timeline.
+                signals.framePresented(new UnityMvHost.PresentedFrame(SELECTION, 1, width, height));
+            } else {
+                main.postDelayed(this::observeSurface, 125);
+            }
+        }
+
+        private boolean changingFrame(int[] next) {
+            final int[] before = previous;
+            previous = next;
+            if (before == null) return false;
+            int changed = 0, visible = 0, previouslyVisible = 0;
+            for (int i = 0; i < next.length; i++) {
+                final int a = next[i] & 0xFFFFFF, b = before[i] & 0xFFFFFF;
+                if (a != b) changed++;
+                if (a != 0) visible++;
+                if (b != 0) previouslyVisible++;
+            }
+            return changed > 16 && visible > 32 && previouslyVisible > 32;
+        }
+
+        private static SurfaceView findSurface(View view) {
+            if (view instanceof SurfaceView surface && surface.getHolder().getSurface().isValid()) return surface;
+            if (view instanceof ViewGroup group) {
+                for (int i = 0; i < group.getChildCount(); i++) {
+                    final SurfaceView surface = findSurface(group.getChildAt(i));
+                    if (surface != null) return surface;
+                }
+            }
+            return null;
+        }
+
+        @Override public void stop() {
+            if (activeDriver == this) activeDriver = null;
+            main.removeCallbacksAndMessages(null);
+        }
+    }
+}

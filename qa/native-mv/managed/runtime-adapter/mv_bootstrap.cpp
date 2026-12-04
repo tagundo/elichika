@@ -1,0 +1,638 @@
+#include "mv_bootstrap.h"
+#include "mv_flow.h"
+
+#include <array>
+#include <chrono>
+#include <cstring>
+#include <dlfcn.h>
+#include <initializer_list>
+#include <limits>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+
+namespace {
+using Clock = std::chrono::steady_clock;
+using Ref = void *;
+using Meta = const void *;
+using Class = void *;
+using Method = const void *;
+using Field = void *;
+
+// Exact Build 3.12.0 GL managed constants; see the original enum metadata.
+constexpr int32_t mvScene = 35;
+constexpr int32_t noScene = 1;
+constexpr int32_t splashScene = 30;
+constexpr int32_t titleScene = 31;
+constexpr int32_t languageScene = 61;
+constexpr int32_t playing = 1;
+constexpr uint32_t isStatic = 0x10;
+
+struct NullableDeck {
+    int32_t value;
+    uint8_t hasValue;
+    uint8_t padding[3];
+};
+static_assert(sizeof(NullableDeck) == 8);
+
+using AuthorizationKey = std::array<uint8_t, 32>;
+
+void erase_key(AuthorizationKey &key) {
+    for (volatile uint8_t &byte : key) byte = 0;
+}
+
+struct Api {
+    Ref (*domain_get)();
+    const Meta *(*domain_get_assemblies)(Ref, size_t *);
+    Meta (*assembly_get_image)(Meta);
+    Class (*class_from_name)(Meta, const char *, const char *);
+    Class (*class_from_type)(Meta);
+    Class (*class_get_nested_types)(Class, void **);
+    const char *(*class_get_name)(Class);
+    Class (*class_get_element_class)(Class);
+    int32_t (*class_get_rank)(Class);
+    Meta (*class_get_type)(Class);
+    int32_t (*class_value_size)(Class, uint32_t *);
+    bool (*class_is_assignable_from)(Class, Class);
+    Field (*class_get_field_from_name)(Class, const char *);
+    Method (*class_get_methods)(Class, void **);
+    const char *(*method_get_name)(Method);
+    uint32_t (*method_get_param_count)(Method);
+    Meta (*method_get_param)(Method, uint32_t);
+    Meta (*method_get_return_type)(Method);
+    uint32_t (*method_get_flags)(Method, uint32_t *);
+    Meta (*field_get_type)(Field);
+    void (*field_get_value)(Ref, Field, void *);
+    Ref (*type_get_object)(Meta);
+    Ref (*method_get_object)(Method, Class);
+    uintptr_t (*array_length)(Ref);
+    Ref (*array_new)(Class, uintptr_t);
+    Ref (*value_box)(Class, void *);
+    const char16_t *(*string_chars)(Ref);
+    int32_t (*string_length)(Ref);
+    Ref (*object_new)(Class);
+    Class (*object_get_class)(Ref);
+    void *(*object_unbox)(Ref);
+    Ref (*runtime_invoke)(Method, Ref, void **, Ref *);
+    Ref (*thread_current)();
+
+    explicit Api(void *handle) {
+#define EXPORT(name) name = reinterpret_cast<decltype(name)>(dlsym(handle, "il2cpp_" #name)); \
+    if (!name) throw std::runtime_error("Original IL2CPP export unavailable: " #name)
+        EXPORT(domain_get);
+        EXPORT(domain_get_assemblies);
+        EXPORT(assembly_get_image);
+        EXPORT(class_from_name);
+        EXPORT(class_from_type);
+        EXPORT(class_get_nested_types);
+        EXPORT(class_get_name);
+        EXPORT(class_get_element_class);
+        EXPORT(class_get_rank);
+        EXPORT(class_get_type);
+        EXPORT(class_value_size);
+        EXPORT(class_is_assignable_from);
+        EXPORT(class_get_field_from_name);
+        EXPORT(class_get_methods);
+        EXPORT(method_get_name);
+        EXPORT(method_get_param_count);
+        EXPORT(method_get_param);
+        EXPORT(method_get_return_type);
+        EXPORT(method_get_flags);
+        EXPORT(field_get_type);
+        EXPORT(field_get_value);
+        EXPORT(type_get_object);
+        EXPORT(method_get_object);
+        EXPORT(array_length);
+        EXPORT(array_new);
+        EXPORT(value_box);
+        EXPORT(string_chars);
+        EXPORT(string_length);
+        EXPORT(object_new);
+        EXPORT(object_get_class);
+        EXPORT(object_unbox);
+        EXPORT(runtime_invoke);
+        EXPORT(thread_current);
+#undef EXPORT
+    }
+};
+
+struct Game {
+    Api &api;
+    Ref domain;
+    Class sceneManager, liveDirector, transitionData, splashTransitionData, action, byte;
+    Method find, getArrayItem, alive, auth, state, sceneInitialized, sceneTransitioning, sceneId;
+    Method user, live, liveMv, assetState, commonState, liveState, liveStage, difficulty;
+    Method nonce, liveMaster, stage, vo, assetId;
+    Method deckSource, getTabs, getStages, deckTabLive, stageId, stageLocked, is2d, isMovie, play;
+    Method transitionCtor, transitionId, transition, getTimeline, getTime, getPlayState;
+    Method getMusic, getMusicTime, isMusicPlaying;
+    Method login, endpoint, currentUserId, setIdAndPassword, setAuthCount, setArrayItem, createDelegate, completionMethod;
+    Method getLanguages, languageCode, setLanguage, savePreferences, splashCtor, splashId;
+    Field tabDeck, stateDeck;
+
+    Game(Api &a, Ref d) : api(a), domain(d) {
+        const Class integer = klass("System", "Int32"), boolean = klass("System", "Boolean");
+        const Class wide = klass("System", "Int64"), doubleType = klass("System", "Double");
+        const Class voidType = klass("System", "Void");
+        action = klass("System", "Action");
+        byte = klass("System", "Byte");
+        const Class object = klass("System", "Object"), type = klass("System", "Type"), string = klass("System", "String");
+        const Class array = klass("System", "Array"), unityObject = klass("UnityEngine", "Object");
+        const Class sceneEnum = klass("LLAS.DM.Dbapi", "SceneId");
+        const Class playEnum = klass("UnityEngine.Playables", "PlayState");
+        const Class playable = klass("UnityEngine.Playables", "PlayableDirector");
+        const Class directorBase = klass("LLAS.Scene.Live", "LiveDirectorBase");
+        const Class music = klass("LLAS.Scene.Live.Components", "LiveMusicMachine");
+        const Class account = klass("DotUnder.Structure", "UserModel"), stateObject = klass("DotUnder", "StateObject");
+        const Class mvRecord = klass("DotUnder.Structure", "LiveMv"), liveRecord = klass("DotUnder.Structure", "Live");
+        const Class stageRecord = klass("DotUnder.Structure", "LiveStage");
+        const Class dm = klass("LLAS.DM", "LiveMvDeckSelectDM"), liveDm = klass("LLAS.DM", "LiveMvDM");
+        const Class deckVo = nested(dm, "LiveMvDeckSelectVO"), tabVo = nested(dm, "DeckTabVO");
+        const Class stageVo = nested(dm, "SelectableStageVO"), mvVo = nested(liveDm, "LiveMvVO");
+        sceneManager = klass("LLAS", "SceneManager");
+        liveDirector = klass("LLAS.Scene.Live", "LiveDirector");
+        transitionData = nested(klass("LLAS.Scene.EntryPoint", "LiveMvScene"), "TransitionData");
+        splashTransitionData = nested(klass("LLAS.Scene.EntryPoint", "SplashScene"), "TransitionData");
+
+        find = method(unityObject, "FindObjectsOfType", true, unityObject, {type}, true);
+        alive = method(unityObject, "op_Implicit", true, boolean, {unityObject});
+        getArrayItem = method(array, "GetValue", false, object, {integer});
+        const Class authDm = klass("LLAS.DM", "AuthDM"), userKey = klass("DotUnder", "UserKey");
+        auth = method(authDm, "get_IsLoggedIn", true, boolean);
+        login = method(authDm, "Login", true, voidType, {action});
+        endpoint = method(klass("DotUnder", "Config"), "get_ServerEndpoint", true, string);
+        currentUserId = named_method(userKey, "GetID", 0);
+        const Class nullableId = api.class_from_type(api.method_get_return_type(currentUserId));
+        if (!nullableId || std::strcmp(api.class_get_name(nullableId), "Nullable`1") != 0) {
+            throw std::runtime_error("Original stored user ID accessor differs");
+        }
+        const Ref emptyBytes = api.array_new(byte, 0);
+        if (!emptyBytes) throw std::runtime_error("Original authorization array class unavailable");
+        setIdAndPassword = method(userKey, "SetIDPW", true, voidType, {integer, api.object_get_class(emptyBytes)});
+        setAuthCount = method(userKey, "SetAuthCount", true, voidType, {integer});
+        setArrayItem = method(array, "SetValue", false, voidType, {object, integer});
+        const Class delegate = klass("System", "Delegate");
+        createDelegate = method(delegate, "CreateDelegate", true, delegate,
+                                {type, klass("System.Reflection", "MethodInfo")});
+        completionMethod = method(klass("System.Runtime.CompilerServices", "RuntimeHelpers"),
+                                  "PrepareConstrainedRegions", true, voidType);
+        const Class settings = klass("LLAS.DM", "SettingsDM"), language = nested(settings, "Language");
+        getLanguages = method(settings, "GetLanguageList", true, language, {}, true);
+        languageCode = method(language, "get_Code", false, string);
+        setLanguage = method(settings, "SetCurrentLanguage", true, voidType, {language});
+        savePreferences = method(klass("DotUnder", "LocalStorage"), "Save", true, voidType);
+        state = method(klass("DotUnder", "State"), "get_Inst", true, stateObject);
+        sceneInitialized = method(sceneManager, "get_Initialized", false, boolean);
+        sceneTransitioning = method(sceneManager, "get_IsTransition", false, boolean);
+        sceneId = method(sceneManager, "get_CurrentSceneId", false, sceneEnum);
+        user = method(stateObject, "get_UserModel", false, account);
+        live = method(stateObject, "get_Live", false, liveRecord);
+        liveMv = method(stateObject, "get_LiveMv", false, mvRecord);
+        assetState = method(stateObject, "get_LiveAssetState", false, klass("DotUnder", "LiveAssetState"));
+        commonState = method(stateObject, "get_LiveCommonState", false, klass("DotUnder", "LiveCommonState"));
+        liveState = method(stateObject, "get_LiveState", false, klass("DotUnder.LiveState", "LiveState"));
+        liveStage = method(liveRecord, "get_LiveStage", false, stageRecord);
+        difficulty = method(stageRecord, "get_LiveDifficultyId", false, integer);
+        nonce = method(mvRecord, "get_UniqId", false, wide);
+        liveMaster = method(mvRecord, "get_LiveMasterId", false, integer);
+        stage = method(mvRecord, "get_LiveStageMasterId", false, integer);
+        vo = method(liveDm, "GetLiveMvVO", true, mvVo);
+        assetId = method(mvVo, "get_AssetMasterId", false, integer);
+        deckSource = method(dm, "GetLiveMvDeckSelectVO", true, deckVo, {integer});
+        getTabs = method(dm, "GetTabVOs", true, tabVo, {integer}, true);
+        getStages = method(dm, "GetSelectableStageVOs", true, stageVo, {integer}, true);
+        deckTabLive = method(tabVo, "get_LiveMasterId", false, integer);
+        stageId = method(stageVo, "get_StageId", false, integer);
+        stageLocked = method(stageVo, "get_IsLocked", false, boolean);
+        is2d = method(deckVo, "get_Is2dOnly", false, boolean);
+        isMovie = method(deckVo, "get_IsMovieLive", false, boolean);
+        play = method(dm, "Play", true, voidType, {tabVo, integer, integer, action});
+        const Class nullable = api.class_from_type(api.method_get_return_type(named_method(tabVo, "get_LiveMvDeckType", 0)));
+        uint32_t nullableAlignment = 0;
+        if (!nullable || std::strcmp(api.class_get_name(nullable), "Nullable`1") ||
+            api.class_value_size(nullable, &nullableAlignment) != sizeof(NullableDeck)) {
+            throw std::runtime_error("Original deck nullable layout differs");
+        }
+        tabDeck = field(tabVo, "<LiveMvDeckType>k__BackingField", nullable);
+        stateDeck = field(mvRecord, "<LiveMvDeckType>k__BackingField", nullable);
+        transitionCtor = method(transitionData, ".ctor", false, voidType);
+        transitionId = method(transitionData, "get_Id", false, sceneEnum);
+        splashCtor = method(splashTransitionData, ".ctor", false, voidType);
+        splashId = method(splashTransitionData, "get_Id", false, sceneEnum);
+        transition = method(sceneManager, "TransitionScene", false, voidType,
+                            {klass("LLAS", "TransitionDataBase"), sceneEnum});
+        getTimeline = method(directorBase, "get_TimelineDirector", false, playable);
+        getTime = method(playable, "get_time", false, doubleType);
+        getPlayState = method(playable, "get_state", false, playEnum);
+        getMusic = method(directorBase, "get_MusicMachine", false, music);
+        getMusicTime = method(music, "get_MusicPlayingTime", false, integer);
+        isMusicPlaying = method(music, "get_IsPlayingMusic", false, boolean);
+    }
+
+    Class klass(const char *space, const char *name) {
+        size_t count = 0;
+        const Meta *assemblies = api.domain_get_assemblies(domain, &count);
+        if (!assemblies || count == 0 || count > 512) throw std::runtime_error("Original managed domain has no expected assembly list");
+        Class found = nullptr;
+        for (size_t i = 0; i < count; ++i) {
+            const Meta image = api.assembly_get_image(assemblies[i]);
+            const Class match = image ? api.class_from_name(image, space, name) : nullptr;
+            if (!match) continue;
+            if (found && found != match) throw std::runtime_error(std::string("Ambiguous managed class: ") + name);
+            found = match;
+        }
+        if (!found) throw std::runtime_error(std::string("Original class unavailable: ") + space + "." + name);
+        return found;
+    }
+
+    Class nested(Class owner, const char *name) {
+        void *iterator = nullptr;
+        Class found = nullptr;
+        while (const Class child = api.class_get_nested_types(owner, &iterator)) {
+            if (std::strcmp(api.class_get_name(child), name) != 0) continue;
+            if (found) throw std::runtime_error(std::string("Ambiguous original nested class: ") + name);
+            found = child;
+        }
+        if (!found) throw std::runtime_error(std::string("Original nested class unavailable: ") + name);
+        return found;
+    }
+
+    Method named_method(Class owner, const char *name, uint32_t count) {
+        void *iterator = nullptr;
+        Method found = nullptr;
+        while (const Method candidate = api.class_get_methods(owner, &iterator)) {
+            if (std::strcmp(api.method_get_name(candidate), name) != 0 || api.method_get_param_count(candidate) != count) continue;
+            if (found) throw std::runtime_error(std::string("Ambiguous original method: ") + name);
+            found = candidate;
+        }
+        if (!found) throw std::runtime_error(std::string("Original method unavailable: ") + name);
+        return found;
+    }
+
+    Method method(Class owner, const char *name, bool staticMethod, Class result,
+                  std::initializer_list<Class> parameters = {}, bool arrayResult = false) {
+        Method found = nullptr;
+        void *iterator = nullptr;
+        while (const Method candidate = api.class_get_methods(owner, &iterator)) {
+            uint32_t modifications = 0;
+            if (std::strcmp(api.method_get_name(candidate), name) != 0 ||
+                api.method_get_param_count(candidate) != parameters.size() ||
+                !!(api.method_get_flags(candidate, &modifications) & isStatic) != staticMethod) continue;
+            const Class returned = api.class_from_type(api.method_get_return_type(candidate));
+            if (!returned || (arrayResult ? api.class_get_element_class(returned) : returned) != result) continue;
+            if (arrayResult && api.class_get_rank(returned) != 1) continue;
+            uint32_t index = 0;
+            bool equal = true;
+            for (Class parameter : parameters) {
+                if (api.class_from_type(api.method_get_param(candidate, index++)) != parameter) equal = false;
+            }
+            if (!equal) continue;
+            if (found) throw std::runtime_error(std::string("Ambiguous original signature: ") + name);
+            found = candidate;
+        }
+        if (!found) throw std::runtime_error(std::string("Original method signature differs: ") + name);
+        return found;
+    }
+
+    Field field(Class owner, const char *name, Class type) {
+        const Field found = api.class_get_field_from_name(owner, name);
+        if (!found || api.class_from_type(api.field_get_type(found)) != type) {
+            throw std::runtime_error(std::string("Original field type differs: ") + name);
+        }
+        return found;
+    }
+
+    Ref call(Method method, Ref instance = nullptr, void **arguments = nullptr) {
+        Ref exception = nullptr;
+        Ref result = api.runtime_invoke(method, instance, arguments, &exception);
+        if (exception) throw std::runtime_error(std::string("Original managed exception in ") + api.method_get_name(method));
+        return result;
+    }
+
+    template<typename T> T value(Method method, Ref instance = nullptr, void **arguments = nullptr) {
+        const Ref result = call(method, instance, arguments);
+        const void *data = result ? api.object_unbox(result) : nullptr;
+        if (!data) throw std::runtime_error(std::string("Original value unavailable: ") + api.method_get_name(method));
+        T copy{};
+        std::memcpy(&copy, data, sizeof(copy));
+        return copy;
+    }
+
+    Ref arrayItem(Ref array, int32_t index) {
+        void *args[] = {&index};
+        return call(getArrayItem, array, args);
+    }
+
+    Ref uniqueObject(Class clazz) {
+        const Ref type = api.type_get_object(api.class_get_type(clazz));
+        if (!type) throw std::runtime_error("Original Unity type unavailable");
+        void *args[] = {type};
+        const Ref array = call(find, nullptr, args);
+        if (!array) return nullptr;
+        const auto count = api.array_length(array);
+        if (count > 32) throw std::runtime_error("Original scene object search exceeds scope");
+        Ref selected = nullptr;
+        for (int32_t i = 0; i < static_cast<int32_t>(count); ++i) {
+            const Ref item = arrayItem(array, i);
+            if (!item) continue;
+            if (!api.class_is_assignable_from(clazz, api.object_get_class(item))) {
+                throw std::runtime_error("Original Unity scene search returned an unexpected object type");
+            }
+            void *itemArg[] = {item};
+            if (!value<uint8_t>(alive, nullptr, itemArg)) continue;
+            if (selected) return nullptr;
+            selected = item;
+        }
+        return selected;
+    }
+
+    int32_t getDeck(Ref obj, Field field) {
+        NullableDeck value{};
+        api.field_get_value(obj, field, &value);
+        if (value.hasValue > 1) throw std::runtime_error("Original deck field contains an invalid nullable flag");
+        return value.hasValue == 1 ? value.value : 0;
+    }
+
+    MvGameState readState(Ref current) {
+        const Ref selection = call(liveMv, current);
+        if (!selection) return {};
+        const Ref record = call(live, current);
+        const Ref stageRecord = record ? call(liveStage, record) : nullptr;
+        return {value<int64_t>(nonce, selection), value<int32_t>(liveMaster, selection),
+                stageRecord ? value<int32_t>(difficulty, stageRecord) : 0,
+                value<int32_t>(stage, selection), getDeck(selection, stateDeck)};
+    }
+
+    std::u16string_view text(Ref value) {
+        const int32_t length = value ? api.string_length(value) : 0;
+        const char16_t *contents = length > 0 && length < 64 ? api.string_chars(value) : nullptr;
+        return contents ? std::u16string_view(contents, static_cast<size_t>(length)) : std::u16string_view{};
+    }
+
+    void requireLocalEndpoint() {
+        const auto configured = text(call(endpoint));
+        if (configured != u"http://localhost:8080" && configured != u"http://localhost:8080/" &&
+            configured != u"http://127.0.0.1:8080" && configured != u"http://127.0.0.1:8080/") {
+            throw std::runtime_error("Isolated native account requires the original local server endpoint");
+        }
+    }
+
+    void loginLocal(int32_t userId, int32_t priorCount, AuthorizationKey &key) {
+        requireLocalEndpoint();
+        if (call(currentUserId)) throw std::runtime_error("Isolated native account requires a fresh application profile");
+        const Ref type = api.type_get_object(api.class_get_type(action));
+        const Ref methodInfo = api.method_get_object(completionMethod, nullptr);
+        if (!type || !methodInfo) throw std::runtime_error("Original authorization completion method unavailable");
+        void *completionArgs[] = {type, methodInfo};
+        const Ref callback = call(createDelegate, nullptr, completionArgs);
+        if (!callback || api.object_get_class(callback) != action) {
+            throw std::runtime_error("Original authorization completion delegate unavailable");
+        }
+        const Ref managedKey = api.array_new(byte, key.size());
+        if (!managedKey) throw std::runtime_error("Original authorization array allocation failed");
+        for (int32_t i = 0; i < static_cast<int32_t>(key.size()); ++i) {
+            const Ref item = api.value_box(byte, &key[i]);
+            if (!item) throw std::runtime_error("Original authorization array element unavailable");
+            void *args[] = {item, &i};
+            call(setArrayItem, managedKey, args);
+        }
+        erase_key(key);
+        void *credentialArgs[] = {&userId, managedKey};
+        call(setIdAndPassword, nullptr, credentialArgs);
+        void *countArgs[] = {&priorCount};
+        call(setAuthCount, nullptr, countArgs);
+        void *loginArgs[] = {callback};
+        // AuthDM invokes this original, harmless System.Action after installing
+        // the real account response and updating its original asset database.
+        call(login, nullptr, loginArgs);
+    }
+
+    void chooseLabLanguage(Ref manager) {
+        requireLocalEndpoint();
+        const Ref languages = call(getLanguages);
+        if (!languages || api.array_length(languages) > 12) {
+            throw std::runtime_error("Original language list unavailable");
+        }
+        Ref english = nullptr;
+        for (int32_t i = 0; i < static_cast<int32_t>(api.array_length(languages)); ++i) {
+            const Ref entry = arrayItem(languages, i);
+            if (!entry || text(call(languageCode, entry)) != u"en") continue;
+            if (english) throw std::runtime_error("Original English language value is ambiguous");
+            english = entry;
+        }
+        if (!english) throw std::runtime_error("Original English language value unavailable");
+        void *arguments[] = {english};
+        call(setLanguage, nullptr, arguments);
+        call(savePreferences);
+        openScene(manager, splashTransitionData, splashCtor, splashId, splashScene);
+    }
+
+    void requestPlay(MvBootstrapRequest request) {
+        void *liveArgs[] = {&request.liveMaster};
+        const Ref source = call(deckSource, nullptr, liveArgs);
+        if (!source || value<uint8_t>(is2d, source) || value<uint8_t>(isMovie, source)) {
+            throw std::runtime_error("Original selector does not expose a 3D MV for this live");
+        }
+        const Ref tabs = call(getTabs, nullptr, liveArgs);
+        const Ref stages = call(getStages, nullptr, liveArgs);
+        if (!tabs || !stages || api.array_length(tabs) > 12 || api.array_length(stages) > 64) {
+            throw std::runtime_error("Original deck or stage catalog is unavailable");
+        }
+        Ref deckTab = nullptr;
+        for (int32_t i = 0; i < static_cast<int32_t>(api.array_length(tabs)); ++i) {
+            const Ref item = arrayItem(tabs, i);
+            if (!item || getDeck(item, tabDeck) != request.deck || value<int32_t>(deckTabLive, item) != request.liveMaster) continue;
+            if (deckTab) throw std::runtime_error("Original deck tab is ambiguous");
+            deckTab = item;
+        }
+        bool foundStage = false;
+        for (int32_t i = 0; i < static_cast<int32_t>(api.array_length(stages)); ++i) {
+            const Ref item = arrayItem(stages, i);
+            if (!item || value<int32_t>(stageId, item) != request.stage || value<uint8_t>(stageLocked, item)) continue;
+            if (foundStage) throw std::runtime_error("Original selected stage is ambiguous");
+            foundStage = true;
+        }
+        if (!deckTab || !foundStage) throw std::runtime_error("Original game does not offer the requested deck and unlocked stage");
+        // The original RPC success continuation populates all live state before
+        // checking its optional Action. Observe completion on the next engine tick.
+        void *args[] = {deckTab, &request.difficulty, &request.stage, nullptr};
+        call(play, nullptr, args);
+    }
+
+    void openScene(Ref manager, Class dataClass, Method constructor, Method sceneAccessor, int32_t expected) {
+        const Ref data = api.object_new(dataClass);
+        if (!data) throw std::runtime_error("Original scene transition data allocation failed");
+        call(constructor, data);
+        if (value<int32_t>(sceneAccessor, data) != expected) throw std::runtime_error("Original transition destination differs");
+        int32_t back = noScene;
+        void *args[] = {data, &back};
+        call(transition, manager, args);
+    }
+};
+}  // namespace
+
+struct MvBootstrap {
+    explicit MvBootstrap(MvBootstrapRequest value) : request(value) {}
+    ~MvBootstrap() { erase_key(authKey); }
+    MvBootstrapRequest request;
+    std::thread::id unityThread;
+    Clock::time_point phaseStarted{};
+    int status = MV_BOOTSTRAP_WAITING_FOR_SERVICES;
+    int64_t nonceBefore = 0;
+    int64_t activeNonce = 0;
+    std::string detail = "Waiting for the application-owned UnityMain callback";
+    MvPlaybackProgress playback;
+    int32_t userId = 0, priorAuthCount = 0;
+    bool languageRequested = false, authRequested = false;
+    AuthorizationKey authKey{};
+    std::unique_ptr<Api> api;
+    std::unique_ptr<Game> game;
+    void *borrowedHandle = nullptr;
+
+    void advance(int next, const char *message) {
+        status = next;
+        detail = message;
+        phaseStarted = Clock::now();
+    }
+
+    void tick(void *handle) {
+        if (Clock::now() - phaseStarted > std::chrono::seconds(status == MV_BOOTSTRAP_WAITING_FOR_SERVICES ? 240 : 120)) {
+            throw std::runtime_error(detail + " (timed out)");
+        }
+        if (!handle) return;
+        if (!api) {
+            api = std::make_unique<Api>(handle);
+            borrowedHandle = handle;
+        } else if (handle != borrowedHandle) {
+            throw std::runtime_error("Original IL2CPP library changed during startup");
+        }
+        if (!api->thread_current()) {
+            detail = "Waiting for the original managed thread to be attached";
+            return;
+        }
+        const Ref domain = api->domain_get();
+        if (!domain) return;
+        if (!game) {
+            size_t count = 0;
+            if (!api->domain_get_assemblies(domain, &count) || count == 0) {
+                detail = "Waiting for original managed assemblies";
+                return;
+            }
+            game = std::make_unique<Game>(*api, domain);
+        }
+        if (game->domain != domain) throw std::runtime_error("Original IL2CPP domain changed during startup");
+        const Ref manager = game->uniqueObject(game->sceneManager);
+        if (!manager || !game->value<uint8_t>(game->sceneInitialized, manager)) {
+            detail = "Waiting for the original Unity SceneManager to finish initialization";
+            return;
+        }
+        if (game->value<uint8_t>(game->sceneTransitioning, manager)) return;
+        const Ref state = game->call(game->state);
+        const int32_t scene = game->value<int32_t>(game->sceneId, manager);
+        const bool authenticated = state && game->call(game->user, state) && game->value<uint8_t>(game->auth);
+        if (userId && !authRequested) {
+            if (authenticated) throw std::runtime_error("Isolated native account cannot replace an active application session");
+            if (scene == languageScene && !languageRequested) {
+                if (state || game->call(game->currentUserId)) {
+                    throw std::runtime_error("Isolated native account language setup requires a fresh application profile");
+                }
+                game->chooseLabLanguage(manager);
+                languageRequested = true;
+                detail = "Selected original English locale and requested its Splash scene";
+                return;
+            }
+            if (scene != titleScene) {
+                detail = "Waiting for the original Title scene and startup services (scene " + std::to_string(scene) + ")";
+                return;
+            }
+            if (state) throw std::runtime_error("Isolated native account requires an empty original session");
+            game->loginLocal(userId, priorAuthCount, authKey);
+            authRequested = true;
+            detail = "Waiting for the original loopback login and authenticated user model";
+            return;
+        }
+        if (!authenticated) {
+            if (!authRequested) detail = "Waiting for the original session and user model";
+            return;
+        }
+        const MvGameState identity = game->readState(state);
+        if (status == MV_BOOTSTRAP_WAITING_FOR_SERVICES) {
+            if (scene == mvScene) throw std::runtime_error("A different original MV scene is already active");
+            nonceBefore = identity.nonce;
+            game->requestPlay(request);
+            advance(MV_BOOTSTRAP_PLAY_REQUESTED, "Waiting for the original Play RPC and live state");
+            return;
+        }
+        if (!matching_new_state(request, identity, nonceBefore)) return;
+        if (status == MV_BOOTSTRAP_PLAY_REQUESTED) {
+            if (!game->call(game->assetState, state) || !game->call(game->commonState, state) ||
+                !game->call(game->liveState, state)) return;
+            const Ref liveVo = game->call(game->vo);
+            if (!liveVo || game->value<int32_t>(game->assetId, liveVo) != request.asset) {
+                throw std::runtime_error("Original state resolved to a different MV asset");
+            }
+            activeNonce = identity.nonce;
+            game->openScene(manager, game->transitionData, game->transitionCtor, game->transitionId, mvScene);
+            advance(MV_BOOTSTRAP_TRANSITION_REQUESTED, "Waiting for advancing original Unity MV timeline and audio clocks");
+            return;
+        }
+        if (identity.nonce != activeNonce) throw std::runtime_error("Original MV nonce changed during the scene transition");
+        if (scene != mvScene) return;
+        const Ref director = game->uniqueObject(game->liveDirector);
+        if (!director) return;
+        const Ref playable = game->call(game->getTimeline, director);
+        const Ref music = game->call(game->getMusic, director);
+        if (!playable || !music) return;
+        if (playback.observe(game->value<int32_t>(game->getPlayState, playable) == playing,
+                             game->value<double>(game->getTime, playable),
+                             game->value<uint8_t>(game->isMusicPlaying, music),
+                             game->value<int32_t>(game->getMusicTime, music))) {
+            advance(MV_BOOTSTRAP_TIMELINE_ADVANCED, "Original PlayableDirector and LiveMusicMachine advanced while playing");
+        }
+    }
+};
+
+extern "C" MvBootstrap *mv_bootstrap_create(MvBootstrapRequest request) {
+    if (request.liveMaster <= 0 || request.difficulty <= 0 || request.stage < 0 ||
+        (request.deck != 1 && request.deck != 2) || request.asset <= 0) return nullptr;
+    try { return new MvBootstrap(request); } catch (...) { return nullptr; }
+}
+
+extern "C" int mv_bootstrap_set_local_account(MvBootstrap *bootstrap, int32_t userId,
+                                              int32_t authorizationCount, const uint8_t *key, size_t keySize) {
+    if (!bootstrap || bootstrap->unityThread != std::thread::id{} || bootstrap->userId ||
+        userId <= 0 || authorizationCount < 0 || authorizationCount == std::numeric_limits<int32_t>::max() ||
+        !key || keySize != bootstrap->authKey.size()) return 0;
+    std::memcpy(bootstrap->authKey.data(), key, keySize);
+    bootstrap->userId = userId;
+    bootstrap->priorAuthCount = authorizationCount;
+    return 1;
+}
+
+extern "C" int mv_bootstrap_tick(MvBootstrap *bootstrap, void *il2cppHandle) {
+    if (!bootstrap) return MV_BOOTSTRAP_FAILED;
+    if (bootstrap->unityThread == std::thread::id{}) {
+        bootstrap->unityThread = std::this_thread::get_id();
+        bootstrap->phaseStarted = Clock::now();
+    }
+    if (bootstrap->unityThread != std::this_thread::get_id()) return MV_BOOTSTRAP_FAILED;
+    if (bootstrap->status == MV_BOOTSTRAP_FAILED || bootstrap->status == MV_BOOTSTRAP_TIMELINE_ADVANCED) return bootstrap->status;
+    try {
+        bootstrap->tick(il2cppHandle);
+    } catch (const std::exception &failure) {
+        erase_key(bootstrap->authKey);
+        bootstrap->advance(MV_BOOTSTRAP_FAILED, failure.what());
+    } catch (...) {
+        erase_key(bootstrap->authKey);
+        bootstrap->advance(MV_BOOTSTRAP_FAILED, "Original MV bootstrap ended unexpectedly");
+    }
+    return bootstrap->status;
+}
+
+extern "C" const char *mv_bootstrap_detail(const MvBootstrap *bootstrap) {
+    return bootstrap ? bootstrap->detail.c_str() : "Invalid original MV bootstrap request";
+}
+
+extern "C" void mv_bootstrap_destroy(MvBootstrap *bootstrap) { delete bootstrap; }

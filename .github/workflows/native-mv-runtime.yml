@@ -1,0 +1,150 @@
+name: Original Unity inside Android Elichika
+
+on:
+  push:
+    branches: [codex/android-native-mv-runtime]
+    paths: ['qa/native-mv/**', '.github/workflows/native-mv-runtime.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compile Elichika host and ARM64 bridge
+        working-directory: qa/native-mv
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_SDK_ROOT=$ANDROID_HOME
+          ndk=$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64
+          sdkmanager --install 'platforms;android-34' 'build-tools;34.0.0' 'ndk;27.2.12479018'
+          export MV_NDK_SYSROOT=$ndk/sysroot MV_CLANG=$ndk/bin/clang++
+          bash local-app/build_host.sh "$RUNNER_TEMP/mv-host" runtime-module/FovMod.java managed/runtime-adapter/mv_bootstrap.cpp
+          readelf --dyn-syms --wide "$RUNNER_TEMP/mv-host/libelichika_mv_host.so" | grep -F 'mv_bootstrap_set_local_account'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: elichika-mv-lab-host
+          path: ${{ runner.temp }}/mv-host
+          retention-days: 1
+          if-no-files-found: error
+
+  native-startup:
+    runs-on: ubuntu-24.04-arm
+    needs: compile-host
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          name: elichika-mv-lab-host
+          path: ${{ runner.temp }}/mv-host
+      - name: Prepare native ARM64 Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          sudo apt-get update -qq
+          sudo apt-get install -y adb apksigner zipalign aapt
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          mkdir -p "$RUNNER_TEMP/mv/android-data"
+          image=redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
+          docker run --detach --privileged --name elichika-original-mv-qa \
+            --publish 127.0.0.1:5555:5555 --volume "$RUNNER_TEMP/mv/android-data:/data" "$image" \
+            androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest \
+            androidboot.redroid_width=1280 androidboot.redroid_height=720 androidboot.redroid_fps=30 ro.secure=0
+      - name: Compose a private local runtime candidate
+        working-directory: qa/native-mv
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$RUNNER_TEMP/mv
+          host=$RUNNER_TEMP/mv-host
+          gh release download v2026.12.03.6 --repo tagundo/elichika \
+            --pattern elichika-2026.12.03.6.apk --dir "$work"
+          gh release download sifas-client-v2026.12.03.2 --repo tagundo/elichika \
+            --pattern LLAS_GL_FOVMOD_2026.11.27.1.apk --dir "$work"
+          mkdir -p "$work/deps"
+          curl -fsSLo "$work/deps/smali.jar" https://dl.google.com/dl/android/maven2/com/android/tools/smali/smali-dexlib2/3.0.3/smali-dexlib2-3.0.3.jar
+          curl -fsSLo "$work/deps/guava.jar" https://repo.maven.apache.org/maven2/com/google/guava/guava/31.1-jre/guava-31.1-jre.jar
+          curl -fsSLo "$work/deps/failureaccess.jar" https://repo.maven.apache.org/maven2/com/google/guava/failureaccess/1.0.1/failureaccess-1.0.1.jar
+          (
+            cd "$work/deps"
+            sha256sum -c <<'SHA256'
+          11cc5e7b75b23feb65e41e28e5c225b4a77dbf7210d6cedd4bdb3f04c1f6ea24  smali.jar
+          a42edc9cab792e39fe39bb94f3fca655ed157ff87a8af78e1d6ba5b07c4a00ab  guava.jar
+          a171ee4c734dd2da837e4b16be9df4661afab72a41adaf31eb84dfdaf936ca26  failureaccess.jar
+          SHA256
+          )
+          mkdir -p "$work/tool"
+          javac --release 17 -cp "$work/deps/*" -d "$work/tool" runtime-module/UnityDexModule.java
+          java -cp "$work/tool:$work/deps/*" UnityDexModule "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" \
+            "$work/elichika-2026.12.03.6.apk" "$work/unity.dex"
+          python3 local-app/compose.py --host "$work/elichika-2026.12.03.6.apk" \
+            --runtime "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" --host-dex "$host/classes.dex" \
+            --runtime-dex "$work/unity.dex" --bridge "$host/libelichika_mv_host.so" \
+            --cxx-runtime "$host/libc++_shared.so" --metadata-tools metadata --output "$work/unsigned.apk"
+          zipalign -f 4 "$work/unsigned.apk" "$work/aligned.apk"
+          keytool -genkeypair -keystore "$work/qa.jks" -storepass android -keypass android \
+            -alias qa -dname CN=Elichika-MV-Local-QA -keyalg RSA -validity 1 -noprompt
+          apksigner sign --ks "$work/qa.jks" --ks-pass pass:android --out "$work/local.apk" "$work/aligned.apk"
+          apksigner verify "$work/local.apk"
+      - name: Boot the original runtime in the Elichika Activity
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$RUNNER_TEMP/mv
+          device=127.0.0.1:5555
+          ready=0
+          for attempt in $(seq 1 90); do
+            adb connect "$device" >/dev/null || true
+            if [[ $(adb -s "$device" shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = 1
+          adb -s "$device" shell getprop ro.product.cpu.abi | grep -F arm64-v8a
+          test -z "$(adb -s "$device" shell pm path com.klab.lovelive.allstars.global)"
+          adb -s "$device" install --abi arm64-v8a --no-streaming "$work/local.apk"
+          adb -s "$device" shell am start -W -n com.tagundo.elichika/.mv.NativeMvActivity
+          mkdir -p "$work/evidence"
+          for attempt in $(seq 1 90); do
+            adb -s "$device" logcat -d -s ElichikaNativeMV:I AndroidRuntime:E > "$work/evidence/host.log"
+            if grep -qF 'original IL2CPP domain and UnityMain thread observed' "$work/evidence/host.log"; then break; fi
+            sleep 2
+          done
+          cat "$work/evidence/host.log"
+          grep -F 'original IL2CPP domain and UnityMain thread observed' "$work/evidence/host.log"
+          pid=$(adb -s "$device" shell pidof com.tagundo.elichika | tr -d '\r')
+          test -n "$pid"
+          adb -s "$device" shell "cat /proc/$pid/maps" | grep -E '(libunity|libil2cpp)\.so$' > "$work/evidence/runtime-maps.log"
+          grep -E 'r.xp .*libunity\.so$' "$work/evidence/runtime-maps.log"
+          grep -E 'r.xp .*libil2cpp\.so$' "$work/evidence/runtime-maps.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-arm64-original-unity-startup
+          path: ${{ runner.temp }}/mv/evidence
+          retention-days: 7
+      - name: Stop the test device
+        if: always()
+        run: docker stop elichika-original-mv-qa || true
