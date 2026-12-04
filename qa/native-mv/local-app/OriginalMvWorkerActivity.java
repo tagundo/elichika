@@ -28,6 +28,7 @@ public final class OriginalMvWorkerActivity extends Activity {
     private final Messenger incoming = new Messenger(new Handler(Looper.getMainLooper(), this::receive));
     private final IBinder.DeathRecipient ownerLost = () -> main.post(this::finish);
     private final Runnable poll = this::poll;
+    private final Runnable placeAfterLayout = this::place;
     private final Runnable ownerStartupTimeout = this::finish;
     private final Rect requestedBounds = new Rect(), placedBounds = new Rect();
     private final int[] windowPosition = new int[2];
@@ -68,7 +69,11 @@ public final class OriginalMvWorkerActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
         frame = new FrameLayout(this);
-        frame.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> place());
+        frame.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            main.removeCallbacks(placeAfterLayout);
+            // Install the child after Android has finished laying out its parent.
+            main.post(placeAfterLayout);
+        });
         setContentView(frame);
         engine = new OriginalMvEditorSession(this, frame, this::visible, this::engineStateChanged);
         engine.prepare(target[0], target[1], target[2], target[3], false);
