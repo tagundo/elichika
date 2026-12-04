@@ -11,6 +11,10 @@ on:
         description: "Publish already-validated APK/Mac artifacts using the reviewed JSON manifest; blank performs the normal app build"
         required: false
         default: ""
+      stage_verified_mv_release:
+        description: "Stage the exact verified 2026.12.05.3 MV app artifacts in a GitHub draft"
+        type: boolean
+        default: false
   pull_request:
     paths:
       - 'macos/**'
@@ -46,7 +50,7 @@ concurrency:
 
 jobs:
   apple-silicon:
-    if: ${{ !inputs.validated_release }}
+    if: ${{ !inputs.validated_release && !inputs.stage_verified_mv_release }}
     # Explicit standard ARM64 label; macos-14 retired in November 2026.
     runs-on: macos-15
     timeout-minutes: 60
@@ -255,7 +259,7 @@ jobs:
           if-no-files-found: warn
 
   publish-validated-apps:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.validated_release != '' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.validated_release != '' && !inputs.stage_verified_mv_release }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -289,4 +293,189 @@ jobs:
         with:
           name: validated-app-release-evidence-${{ github.run_attempt }}
           path: ${{ runner.temp }}/validated-app-release/publish-result.json
+          if-no-files-found: warn
+
+  stage-verified-mv-release:
+    if: >-
+      github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/codex/stage-verified-mv-release-20261205.3' &&
+      inputs.stage_verified_mv_release && inputs.validated_release == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    concurrency:
+      group: stage-verified-mv-release-20261205.3
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    env:
+      RELEASE_TAG: v2026.12.05.3
+      RELEASE_SOURCE: 8eebce4856c4fd8282c3d6ff0fd3623984a6a2ee
+      APK_NAME: elichika-2026.12.05.1.apk
+      APK_SHA: 9e4514e7b9ebc2b60cb9c2f962c291fec955fd73862f60daf6a6d52cd483e7bf
+      MAC_NAME: Elichika-2026.12.05.3-AppleSilicon.app.zip
+      MAC_SHA: 80dd4b02767f7e3b867ab7eb30eb66d59ef37d37e179059d646b0731b50016fa
+      IPA_NAME: Elichika-SIFAS-GL-2026.12.05.3-UNTESTED-iPhone-iPad.ipa
+      IPA_SHA: b733c9496baf184def2440945da39cd99e764c08ac8ecc1b4ed6990cd64952a1
+    steps:
+      - name: Verify the three exact successful source runs and artifact identities
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          verify() {
+            local run=$1 artifact=$2 source=$3 workflow=$4 name=$5 archive_sha=$6
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e \
+              --arg repo "$GITHUB_REPOSITORY" --arg source "$source" --arg path ".github/workflows/$workflow" \
+              '.repository.full_name == $repo and .head_repository.full_name == $repo and
+                .head_sha == $source and .path == $path and .status == "completed" and .conclusion == "success"' >/dev/null
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact" | jq -e \
+              --argjson run "$run" --argjson artifact "$artifact" --arg source "$source" --arg name "$name" --arg sha "sha256:$archive_sha" \
+              '.id == $artifact and .name == $name and .expired == false and .digest == $sha and
+                .workflow_run.id == $run and .workflow_run.head_sha == $source' >/dev/null
+          }
+          verify 47391389150 15870344098 fae5a54487020e7084297216c20834c2a2a3c23d android.yml \
+            elichika-original-mv-release-apk 5781324f785a8951bc902e19646f3b9545c2a6843de66d6d164fabcf7a544eee
+          verify 47391983402 15876930614 "$RELEASE_SOURCE" macos.yml \
+            elichika-macos-apple-silicon 381b67982463ddc155916cccc318bb315475d15607fe196716738fde38a45883
+          verify 47391885229 15878048363 "$RELEASE_SOURCE" ios-unified-followup-branch.yml \
+            "elichika-sifas-ios-UNTESTED-$RELEASE_SOURCE" 4808a2ec6f7c6c8866cdea3a49ffbbe98dff58e25efe8a154eb1b5388bd6f3db
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 15870344098
+          run-id: 47391389150
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/mv-stage/apk
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 15876930614
+          run-id: 47391983402
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/mv-stage/mac
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 15878048363
+          run-id: 47391885229
+          github-token: ${{ github.token }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/mv-stage/ipa
+      - name: Verify the installables and stage a new draft without overwriting assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work=$RUNNER_TEMP/mv-stage
+          endpoint="repos/$GITHUB_REPOSITORY"
+          mkdir -p "$work/files" "$work/evidence"
+          for pair in "apk:$APK_NAME" "mac:$MAC_NAME" "ipa:$IPA_NAME"; do
+            platform=${pair%%:*}
+            name=${pair#*:}
+            test -f "$work/$platform/$name" && test ! -L "$work/$platform/$name"
+            mv "$work/$platform/$name" "$work/files/$name"
+          done
+          cd "$work/files"
+          printf '%s  %s\n' "$APK_SHA" "$APK_NAME" "$MAC_SHA" "$MAC_NAME" "$IPA_SHA" "$IPA_NAME" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          signer_tool=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner -type f | sort -V | tail -1)
+          test -x "$signer_tool"
+          signer=$("$signer_tool" verify --print-certs "$APK_NAME" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}')
+          test "$signer" = fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
+
+          marker="<!-- elichika-verified-mv-draft:$RELEASE_SOURCE -->"
+          cat > "$work/release-notes.md" <<'NOTES'
+          ### Android
+
+          `elichika-2026.12.05.1.apk` uses the existing official Android update key. The exact nondebuggable APK passed a clean install and opened the embedded MV editor on ARM64 Android. The separate `.6` device run exercised actual Unity playback, before-mod comparison, and restoration of the editor draft.
+
+          [Exact Android startup and signing proof](https://github.com/tagundo/elichika/actions/runs/47391389150) · [Unity playback and editor QA](https://github.com/tagundo/elichika/actions/runs/47381915211)
+
+          ### macOS
+
+          `Elichika-2026.12.05.3-AppleSilicon.app.zip` is an ad-hoc-signed Apple Silicon app. The packaged app passed launch, relocation, and relaunch tests.
+
+          [Mac app packaging and launch proof](https://github.com/tagundo/elichika/actions/runs/47391983402)
+
+          ### iPhone and iPad
+
+          `Elichika-SIFAS-GL-2026.12.05.3-UNTESTED-iPhone-iPad.ipa` requires user re-signing through SideStore. Packaging and Simulator backend checks passed. The actual PlayCover import check stopped at signature verification of the converted app, and physical-device gameplay validation is pending.
+
+          [Unified IPA packaging and Simulator proof](https://github.com/tagundo/elichika/actions/runs/47391885229) · [PlayCover import check](https://github.com/tagundo/elichika/actions/runs/47392824425)
+
+          ### Source and checksums
+
+          The Mac app and iOS IPA use source `8eebce4856c4fd8282c3d6ff0fd3623984a6a2ee`. The Android host uses `e5eb8294235578bad74f9f89a590d1e944dd42da` and was composed, signed, and tested by `fae5a54487020e7084297216c20834c2a2a3c23d`. `SHA256SUMS` lists the exact attached installables.
+          NOTES
+          printf '\n%s\n' "$marker" >> "$work/release-notes.md"
+
+          python3 -B - "$APK_NAME" "$MAC_NAME" "$IPA_NAME" SHA256SUMS > "$work/expected.json" <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import sys
+
+          def entries(names):
+              for name in names:
+                  path = Path(name)
+                  with path.open('rb') as source:
+                      yield dict(name=name, size=path.stat().st_size,
+                                 digest='sha256:' + hashlib.file_digest(source, 'sha256').hexdigest())
+
+          print(json.dumps(list(entries(sys.argv[1:]))))
+          PY
+
+          gh api --paginate "$endpoint/releases?per_page=100" | jq -cs --arg tag "$RELEASE_TAG" \
+            '[.[][] | select(.tag_name == $tag)] | if length <= 1 then .[0] else error("ambiguous release") end' \
+            > "$work/release.json"
+          check_release() {
+            jq -e --arg tag "$RELEASE_TAG" --arg source "$RELEASE_SOURCE" --arg marker "$marker" \
+              --slurpfile expected "$work/expected.json" '
+                .draft and (.prerelease == false) and .tag_name == $tag and .target_commitish == $source and
+                (.body | contains($marker)) and
+                (.assets | map(.name) | (length == (unique | length))) and
+                all(.assets[]; . as $asset | any($expected[0][];
+                  .name == $asset.name and .size == $asset.size and .digest == $asset.digest and $asset.state == "uploaded"))' \
+              "$work/release.json" >/dev/null
+          }
+          if [[ $(cat "$work/release.json") != null ]]; then check_release; fi
+
+          refs=$(gh api "$endpoint/git/matching-refs/tags/$RELEASE_TAG")
+          if [[ $(jq --arg ref "refs/tags/$RELEASE_TAG" '[.[] | select(.ref == $ref)] | length' <<< "$refs") == 0 ]]; then
+            gh api --method POST "$endpoint/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$RELEASE_SOURCE" >/dev/null
+          fi
+          verify_tag() {
+            gh api "$endpoint/git/ref/tags/$RELEASE_TAG" | jq -e --arg sha "$RELEASE_SOURCE" \
+              '.object.type == "commit" and .object.sha == $sha' >/dev/null
+          }
+          verify_tag
+
+          if [[ $(cat "$work/release.json") == null ]]; then
+            jq -n --arg tag "$RELEASE_TAG" --arg source "$RELEASE_SOURCE" --rawfile notes "$work/release-notes.md" \
+              '{tag_name:$tag,target_commitish:$source,name:("Elichika " + ($tag|ltrimstr("v"))),draft:true,prerelease:false,body:$notes}' | \
+              gh api --method POST "$endpoint/releases" --input - > "$work/release.json"
+          fi
+          check_release
+          id=$(jq -er '.id | select(type == "number" and . > 0)' "$work/release.json")
+          for asset in "$APK_NAME" "$MAC_NAME" "$IPA_NAME" SHA256SUMS; do
+            if jq -e --arg name "$asset" 'any(.assets[]; .name == $name)' "$work/release.json" >/dev/null; then continue; fi
+            curl --fail-with-body --silent --show-error --request POST --upload-file "$asset" \
+              --header "Authorization: Bearer $GH_TOKEN" --header 'Content-Type: application/octet-stream' \
+              "https://uploads.github.com/$endpoint/releases/$id/assets?name=$asset" >/dev/null
+          done
+          gh api "$endpoint/releases/$id" > "$work/release.json"
+          check_release
+          verify_tag
+          jq -e --arg source "$RELEASE_SOURCE" --arg signer "$signer" '
+            select(.draft and (.assets | length == 4)) |
+            {id, draft, html_url, tag_name, source:$source, android_signer_sha256:$signer,
+              assets:[.assets[]|{id,name,size,digest,state}]}' "$work/release.json" | tee "$work/evidence/draft-stage.json"
+          cp SHA256SUMS "$work/evidence/"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verified-mv-draft-stage-evidence
+          path: ${{ runner.temp }}/mv-stage/evidence/
           if-no-files-found: warn
