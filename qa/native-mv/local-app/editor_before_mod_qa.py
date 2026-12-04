@@ -106,10 +106,11 @@ def verify_before_mod(editor, device, pid, report, fixture, evidence, private_wo
             import_error = editor.evaluate("document.querySelector('#mv-status.mv-error')?.textContent ?? ''", read_only=True)
             ensure(not import_error, f"The editor could not load the {label} profile: {import_error}")
             state = editor.original_status()
-            ensure(state.get("phase") != "error", f"The original engine rejected the {label} profile")
             worker = device.renderer_pid(pid)
-            if (state.get("phase") != "ready" or not state.get("session") or worker is None or
-                    previous and (worker == previous["workerPid"] or state["session"] == previous["session"])):
+            if previous and (worker == previous["workerPid"] or state.get("session") == previous["session"]):
+                return None
+            ensure(state.get("phase") != "error", f"The original engine rejected the {label} profile")
+            if state.get("phase") != "ready" or not state.get("session") or worker is None:
                 return None
             return worker, state
 

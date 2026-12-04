@@ -516,6 +516,12 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private void closeWhenIdle() {
         if (closing == null || suspendingForClose || pending != null || !foregroundEditor()) return;
         main.removeCallbacks(retryClose);
+        if (engine instanceof OriginalMvWorkerTransport) {
+            // Retirement discards this process's preview edits and waits for
+            // its exit. A hidden viewport may no longer service Unity commands.
+            finishClose(1);
+            return;
+        }
         final OriginalMvEditorSession.Snapshot snapshot = engine.snapshot();
         if (snapshot != null && !snapshot.ready()) {
             previewTrack = 0;
@@ -560,7 +566,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         generation = null;
         viewport = null;
         if (result <= 0) phase = "error";
-        else if (!"error".equals(phase)) {
+        else if (engine instanceof OriginalMvWorkerTransport || !"error".equals(phase)) {
             phase = "closed";
             discardRetiredWorker();
         }
