@@ -641,7 +641,7 @@ struct Game {
         const std::string endpointText = "http://127.0.0.1:" + std::to_string(port);
         Ref endpointValue = api.string_new(endpointText.c_str());
         if (!endpointValue) throw std::runtime_error("The private preview endpoint could not be constructed");
-        api.field_static_set_value(serverEndpoint, &endpointValue);
+        api.field_static_set_value(serverEndpoint, endpointValue);
         privateEndpoint.assign(endpointText.begin(), endpointText.end());
         requireLocalEndpoint();
     }
