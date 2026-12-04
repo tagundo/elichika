@@ -6,6 +6,7 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
@@ -18,6 +19,8 @@ import android.util.Log;
 import android.view.Display;
 import android.view.Surface;
 import android.view.SurfaceView;
+import android.view.View;
+import android.view.Window;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 
@@ -70,14 +73,17 @@ public final class OriginalMvWorkerActivity extends Activity {
             finish();
             return;
         }
-        getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
-        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        configureViewportWindow();
         frame = new FrameLayout(this);
         frame.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
             main.removeCallbacks(placeAfterLayout);
             // Install the child after Android has finished laying out its parent.
             main.post(placeAfterLayout);
+        });
+        frame.setOnApplyWindowInsetsListener((view, insets) -> {
+            main.removeCallbacks(placeAfterLayout);
+            main.post(placeAfterLayout);
+            return view.onApplyWindowInsets(insets);
         });
         setContentView(frame);
         engine = new OriginalMvEditorSession(this, frame, this::visible, this::engineStateChanged);
@@ -87,6 +93,19 @@ public final class OriginalMvWorkerActivity extends Activity {
         if (!send(owner, token, CONNECTED, connected, incoming)) { finish(); return; }
         main.postDelayed(ownerStartupTimeout, 5000);
         Log.i(TAG, "MV_WORKER CONNECTED pid=" + Process.myPid() + " task=" + taskId + " display=" + displayId);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void configureViewportWindow() {
+        final Window window = getWindow();
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        // The viewport arrives in screen coordinates; keep the worker's transparent
+        // content in that space even while Android is applying system bar insets.
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false);
+        else window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE |
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
     }
 
     private boolean receive(Message message) {

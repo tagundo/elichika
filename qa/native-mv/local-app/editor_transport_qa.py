@@ -546,6 +546,7 @@ def switch_home_while_opening(editor, device, pid, startup_seconds, evidence_pat
     worker, session = wait_for("the original Unity player to start opening", starting_worker, startup_seconds)
     task = device.worker_task(pid, worker)
     screenshot = evidence_path.with_name(evidence_path.stem + "-opening-before-home.png")
+    opening_bounds = device.worker_viewport(pid)
     try:
         # The frame is supporting evidence. Give screencap a short budget so it cannot hold the transition.
         if device.capture_preview(screenshot, pid, timeout=1):
@@ -578,6 +579,18 @@ def switch_home_while_opening(editor, device, pid, startup_seconds, evidence_pat
     evidence["launcherHoldSeconds"] = round(time.monotonic() - started, 3)
     device.launch_editor()
     evidence["stage"] = "editor-relaunch-requested"
+    before = evidence_path.with_name(evidence_path.stem + "-before-inline.png")
+    if opening_bounds and screenshot.is_file() and before.is_file():
+        from PIL import Image
+
+        x, y, width, _ = opening_bounds
+        band = (x + 8, max(0, y - 28), x + width - 8, y - 4)
+        with Image.open(before) as original, Image.open(screenshot) as opened:
+            reference = original.convert("RGB").crop(band).getdata()
+            visible = opened.convert("RGB").crop(band).getdata()
+            covered = sum(old != (0, 0, 0) and new == (0, 0, 0) for old, new in zip(reference, visible)) / len(visible)
+        evidence["openingBlackOutsideViewport"] = round(covered, 4)
+        ensure(covered < 0.8, "Unity's startup cover obscured the toolbar above the original preview")
     return session
 
 
