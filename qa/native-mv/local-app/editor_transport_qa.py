@@ -75,6 +75,11 @@ class Device:
     def pid(self):
         return self.process_id(APP)
 
+    def platform(self):
+        abi = self.run("shell", "getprop", "ro.product.cpu.abi", timeout=10, required=False).strip()
+        raw_size = self.run("shell", "getconf", "PAGE_SIZE", timeout=10, required=False).strip()
+        return {"abi": abi or None, "pageSize": int(raw_size) if re.fullmatch(r"[1-9][0-9]*", raw_size) else None}
+
     def process_id(self, name):
         rows = self.run("shell", "pidof", name, required=False).split()
         return int(rows[0]) if len(rows) == 1 and rows[0].isdigit() else None
@@ -805,6 +810,8 @@ def main():
     parser.add_argument("--verify-isolated-editor", action="store_true")
     parser.add_argument("--original-high-quality", action="store_true")
     parser.add_argument("--verify-private-worker", action="store_true", help="Require a fresh app-owned server and profile")
+    parser.add_argument("--require-page-size", type=int, choices=(4096, 16384),
+                        help="Require the Android system to report this kernel page size in bytes")
     parser.add_argument("--trace-close-container", help="Trace the close in this dedicated local Android container")
     args = parser.parse_args()
     if args.trace_close_container and not (args.verify_live_floor or args.verify_stock_close):
@@ -818,12 +825,8 @@ def main():
     if args.verify_private_worker:
         from editor_private_worker_qa import PrivateWorkerProof
         private_worker = PrivateWorkerProof(device, args.report.with_name(args.report.stem + "-private-worker.json"))
-    ensure(not device.run("shell", "pm", "path", "com.klab.lovelive.allstars.global", required=False).strip(),
-           "The standalone GL app is installed on this dedicated test device")
-    device.launch_editor()
-    pid = wait_for("normal Elichika process", device.pid, 60)
-    x, y = wait_for("native 3D MV tab", device.tab_position, 90)
-    device.run("shell", "input", "tap", str(x), str(y))
+    platform = {"abi": None, "pageSize": None}
+    pid = None
     editor = None
     editor_diagnostics = None
     transport_passed = False
@@ -836,6 +839,17 @@ def main():
                            args.report.with_name(args.report.stem + "-native-close-trace.json"))
 
     try:
+        platform.update(device.platform())
+        ensure(platform["abi"] and platform["pageSize"], "Android did not report an ABI and kernel page size")
+        if args.require_page_size is not None:
+            ensure(platform["pageSize"] == args.require_page_size,
+                   f"Expected {args.require_page_size} byte Android pages, measured {platform['pageSize']} bytes")
+        ensure(not device.run("shell", "pm", "path", "com.klab.lovelive.allstars.global", required=False).strip(),
+               "The standalone GL app is installed on this dedicated test device")
+        device.launch_editor()
+        pid = wait_for("normal Elichika process", device.pid, 60)
+        x, y = wait_for("native 3D MV tab", device.tab_position, 90)
+        device.run("shell", "input", "tap", str(x), str(y))
         with device.devtools(pid) as port:
             address = wait_for("trusted Android editor WebView or debug socket", lambda: editor_socket(port), 180)
             editor = Editor(device, pid, port, address)
@@ -885,7 +899,10 @@ def main():
             finally:
                 editor.close()
     except (RuntimeError, ConnectionClosed, InvalidHandshake, OSError, subprocess.TimeoutExpired) as failure:
-        evidence = device.diagnostics(pid)
+        evidence = device.diagnostics(pid) if pid is not None else {}
+        evidence["platform"] = platform
+        if args.require_page_size is not None:
+            evidence["requiredPageSize"] = args.require_page_size
         evidence["failureType"] = type(failure).__name__
         evidence["devtoolsReconnects"] = editor.reconnections if editor is not None else 0
         if editor_diagnostics is not None:
@@ -900,7 +917,7 @@ def main():
         if private_worker:
             private_worker.save()
     report = {"schema": "elichika.android-native-editor-transport/1", "region": "gl", "liveId": int(LIVE),
-              "assetId": int(ASSET), "pickerStageId": int(STAGE), "checks": result}
+              "assetId": int(ASSET), "pickerStageId": int(STAGE), "platform": platform, "checks": result}
     receipt = json.dumps(report, indent=2) + "\n"
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(receipt, encoding="utf-8")
