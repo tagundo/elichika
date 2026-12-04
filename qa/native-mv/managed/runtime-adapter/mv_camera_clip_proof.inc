@@ -15,16 +15,18 @@
             bool truncated = false;
         };
         struct CameraBinding {
-            Ref animator;
+            Ref animator, directorValue;
             int32_t outputCount, outputIndex, ancestorDepth;
+            unsigned missingOutputCalls, foreignOutputCalls;
         };
         Game &game;
         const Class playable, animation, animationAsset, bundleClass, bundleRequest, assetRequest, asyncClass, single;
         const Method isDone, getBundle, loadAssets, getAssets, getClip, setClip, getName, getLength, getFps, isLegacy;
         uint32_t inFlight = 0, bundle = 0, owner = 0, track = 0, target = 0, original = 0, edited = 0;
-        uint32_t reboundAnimator = 0;
+        uint32_t reboundAnimator = 0, reboundDirectorValue = 0;
         bool replaced = false, done = false;
         bool graphObserved = false, rebound = false, reboundObserved = false;
+        bool reboundByBindingCycle = false;
         int phase = 0;
         int32_t changedAt = -1;
         Lens baseline{}, preview{};
@@ -61,6 +63,7 @@
             free(edited);
             free(original);
             free(reboundAnimator);
+            free(reboundDirectorValue);
         }
 
         void free(uint32_t &handle) {
@@ -109,15 +112,14 @@
             return result;
         }
 
-        template<typename Callable> Callable unityCall(const char *name) {
+        template<typename Callable> Callable unityCall(const char *name, bool *foreign = nullptr) {
             void *address = game.api.resolve_icall(name);
             Dl_info location{};
             const char *file = address && dladdr(address, &location) ? location.dli_fname : nullptr;
             const char *lastSlash = file ? std::strrchr(file, '/') : nullptr;
-            if (!file || std::strcmp(lastSlash ? lastSlash + 1 : file, "libunity.so") != 0) {
-                throw std::runtime_error(std::string("Original Unity call omitted: ") + name);
-            }
-            return reinterpret_cast<Callable>(address);
+            const bool original = file && std::strcmp(lastSlash ? lastSlash + 1 : file, "libunity.so") == 0;
+            if (foreign) *foreign = address && !original;
+            return original ? reinterpret_cast<Callable>(address) : nullptr;
         }
 
         CameraBinding readBinding(Ref actor) {
@@ -152,7 +154,7 @@
                 if (!animatorTransform || workTransform != animatorTransform) {
                     throw std::runtime_error("Original Camera1 Animator does not own active camera work");
                 }
-            } else if (animator != object(reboundAnimator)) {
+            } else if (animator != object(reboundAnimator) || binding != object(reboundDirectorValue)) {
                 throw std::runtime_error("Original Camera1 Animator changed before rollback");
             }
 
@@ -173,12 +175,16 @@
             if (!game.value<uint8_t>(game.method(graph, "IsValid_Injected", true, boolean, {graph}), nullptr, graphArgs)) {
                 throw std::runtime_error("Original Camera1 output graph is not valid");
             }
+            bool foreignCount = false, foreignGetAt = false, foreignReference = false;
             const auto getCount = unityCall<int32_t (*)(GraphHandle *)>(
-                "UnityEngine.Playables.PlayableGraph::GetOutputCount_Injected");
+                "UnityEngine.Playables.PlayableGraph::GetOutputCount_Injected", &foreignCount);
             const auto getAt = unityCall<bool (*)(GraphHandle *, int32_t, GraphHandle *)>(
-                "UnityEngine.Playables.PlayableGraph::GetOutputInternal_Injected");
+                "UnityEngine.Playables.PlayableGraph::GetOutputInternal_Injected", &foreignGetAt);
             const auto getReference = unityCall<Ref (*)(GraphHandle *)>(
-                "UnityEngine.Playables.PlayableOutputHandle::GetReferenceObject_Injected");
+                "UnityEngine.Playables.PlayableOutputHandle::GetReferenceObject_Injected", &foreignReference);
+            const unsigned missing = (!getCount ? 1U : 0U) | (!getAt ? 2U : 0U) | (!getReference ? 4U : 0U);
+            const unsigned foreign = (foreignCount ? 1U : 0U) | (foreignGetAt ? 2U : 0U) | (foreignReference ? 4U : 0U);
+            if (missing) return {animator, binding, 0, -1, depth, missing, foreign};
             const Method getType = game.method(handle, "GetPlayableOutputType_Injected", true, type, {handle});
             const Method getTarget = game.method(animationOutput, "InternalGetTarget", true, animatorClass, {handle});
             const int32_t count = getCount(&graphHandle);
@@ -198,7 +204,34 @@
                 throw std::runtime_error("Original Camera1 output does not uniquely target its bound Animator (" +
                                          std::to_string(count) + " outputs, " + std::to_string(animatorOutputs) + " matching)");
             }
-            return {animator, count, indexOfCamera, depth};
+            return {animator, binding, count, indexOfCamera, depth, 0, 0};
+        }
+
+        void cycleBinding(Ref ownerObject, Ref key, Ref originalValue) {
+            const Class unityObject = game.klass("UnityEngine", "Object");
+            const Class noResult = game.klass("System", "Void");
+            const Method set = game.method(playable, "SetGenericBinding", false, noResult, {unityObject, unityObject});
+            const Method get = game.method(playable, "GetGenericBinding", false, unityObject, {unityObject});
+            const Method evaluate = game.method(playable, "Evaluate", false, noResult);
+            void *clearArgs[] = {key, nullptr};
+            void *restoreArgs[] = {key, originalValue};
+            void *readArgs[] = {key};
+            try {
+                game.call(set, ownerObject, clearArgs);
+                if (game.call(get, ownerObject, readArgs)) {
+                    throw std::runtime_error("Original Camera1 did not clear its binding");
+                }
+                game.call(evaluate, ownerObject);
+                game.call(set, ownerObject, restoreArgs);
+            } catch (...) {
+                // Restore the captured binding even if the null readback or
+                // reassignment failed. No other director slots are touched.
+                game.call(set, ownerObject, restoreArgs);
+                throw;
+            }
+            if (game.call(get, ownerObject, readArgs) != originalValue) {
+                throw std::runtime_error("Original Camera1 did not restore its binding");
+            }
         }
 
         CameraBinding rebindOutput(Ref actor) {
@@ -214,14 +247,18 @@
             // Preserve the existing Camera1 binding and skip Animator default
             // values. Only the confirmed camera Animator is rebound.
             if (!reboundAnimator) reboundAnimator = hold(binding.animator);
+            if (!reboundDirectorValue) reboundDirectorValue = hold(binding.directorValue);
             rebound = true;
-            rebindDirector(ownerObject);
+            reboundByBindingCycle = !rebindDirector || binding.missingOutputCalls;
+            if (reboundByBindingCycle) cycleBinding(ownerObject, object(track), binding.directorValue);
+            else rebindDirector(ownerObject);
             uint8_t writeDefaults = 0;
             void *args[] = {&writeDefaults};
             game.call(rebindAnimator, binding.animator, args);
             game.call(evaluate, ownerObject);
             const CameraBinding found = readBinding(actor);
-            if (found.animator != binding.animator || found.outputIndex != binding.outputIndex ||
+            if (found.animator != binding.animator || found.directorValue != binding.directorValue ||
+                found.outputIndex != binding.outputIndex ||
                 found.outputCount != binding.outputCount || game.value<int32_t>(game.getPlayState, ownerObject) != playState ||
                 std::abs(game.value<double>(game.getTime, ownerObject) - time) > 0.0001) {
                 throw std::runtime_error("Original Camera1 rebind changed the output, clock or play state");
@@ -506,7 +543,10 @@
                             changedAt = sample.frame;
                             return "Original temporary camera rebound output frame=" + std::to_string(changedAt) +
                                    " slot=" + std::to_string(binding.outputIndex) + "/" + std::to_string(binding.outputCount) +
-                                   " cameraDepth=" + std::to_string(binding.ancestorDepth);
+                                   " cameraDepth=" + std::to_string(binding.ancestorDepth) +
+                                   " missingOutputCalls=" + std::to_string(binding.missingOutputCalls) +
+                                   " foreignOutputCalls=" + std::to_string(binding.foreignOutputCalls) +
+                                   (reboundByBindingCycle ? " binding=selected-track" : " binding=director");
                         }
                         if (rebound && !reboundObserved) {
                             reboundObserved = true;
