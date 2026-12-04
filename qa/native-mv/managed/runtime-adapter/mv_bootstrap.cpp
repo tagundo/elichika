@@ -130,6 +130,7 @@ struct Game {
     Method getMusic, getMusicTime, isMusicPlaying;
     Method login, endpoint, currentUserId, setIdAndPassword, setAuthCount, setArrayItem, createDelegate, completionMethod;
     Method getLanguages, languageCode, setLanguage, savePreferences, splashCtor, splashId;
+    Method turnOffAutomaticPlatformSignIn, isAutomaticPlatformSignIn;
     Field tabDeck, stateDeck;
 
     Game(Api &a, Ref d) : api(a), domain(d) {
@@ -183,6 +184,9 @@ struct Game {
         languageCode = method(language, "get_Code", false, string);
         setLanguage = method(settings, "SetCurrentLanguage", true, voidType, {language});
         savePreferences = method(klass("DotUnder", "LocalStorage"), "Save", true, voidType);
+        turnOffAutomaticPlatformSignIn = method(klass("LLAS.DM", "HomeMenuTopPopupDM"),
+                                               "SetAutoGPGSSignInOff", true, voidType);
+        isAutomaticPlatformSignIn = method(klass("LLAS.DM", "TitleDM"), "IsAutoGPGSSignIn", true, boolean);
         state = method(klass("DotUnder", "State"), "get_Inst", true, stateObject);
         sceneInitialized = method(sceneManager, "get_Initialized", false, boolean);
         sceneTransitioning = method(sceneManager, "get_IsTransition", false, boolean);
@@ -379,6 +383,21 @@ struct Game {
         }
     }
 
+    void prepareLocalStartup() {
+        requireLocalEndpoint();
+        if (call(state) || call(currentUserId)) {
+            throw std::runtime_error("Isolated native startup requires a fresh application profile");
+        }
+        if (!value<uint8_t>(isAutomaticPlatformSignIn)) return;
+        // Use the original opt-out action for optional Play Games sign-in.
+        // Splash will still take its ordinary path to Title and Elichika login.
+        call(turnOffAutomaticPlatformSignIn);
+        if (value<uint8_t>(isAutomaticPlatformSignIn)) {
+            throw std::runtime_error("Original optional platform sign-in remains enabled");
+        }
+        call(savePreferences);
+    }
+
     Ref makeCompletion() {
         const Ref type = api.type_get_object(api.class_get_type(action));
         const Ref methodInfo = api.method_get_object(completionMethod, nullptr);
@@ -490,7 +509,7 @@ struct MvBootstrap {
     std::string detail = "Waiting for the application-owned UnityMain callback";
     MvPlaybackProgress playback;
     int32_t userId = 0, priorAuthCount = 0;
-    bool languageRequested = false, authRequested = false;
+    bool localStartupPrepared = false, languageRequested = false, authRequested = false;
     AuthorizationKey authKey{};
     std::unique_ptr<Api> api;
     std::unique_ptr<Game> game;
@@ -534,6 +553,12 @@ struct MvBootstrap {
         const Ref manager = game->uniqueObject(game->sceneManager);
         if (!manager) {
             detail = "Waiting for a unique active original Unity SceneManager";
+            return;
+        }
+        if (userId && !localStartupPrepared) {
+            game->prepareLocalStartup();
+            localStartupPrepared = true;
+            detail = "Confirmed original optional Play Games sign-in is disabled for isolated local startup";
             return;
         }
         if (!game->value<uint8_t>(game->sceneInitialized, manager)) {

@@ -176,17 +176,29 @@ jobs:
           attempts=90
           if [[ "$VERIFY_PLAYBACK" == true ]]; then marker='FIRST_FRAME'; attempts=300; fi
           for attempt in $(seq 1 "$attempts"); do
-            adb -s "$device" logcat -d -s ElichikaNativeMV:I Unity:E AndroidRuntime:E > "$work/evidence/host.log"
+            adb -s "$device" logcat -d -s ElichikaNativeMV:I Unity:E AndroidRuntime:E > "$work/private-host.log"
+            awk '
+              / ElichikaNativeMV: / { print; next }
+              / (Unity *|AndroidRuntime): / && match($0, /(java\.[[:alnum:]_.$]+Exception|[[:alnum:]_]+Exception)(: [[:alnum:]_.$]+)?/) {
+                print substr($0, 1, 33) " " substr($0, RSTART, RLENGTH)
+              }
+            ' "$work/private-host.log" > "$work/evidence/host.log"
             if grep -qF "$marker" "$work/evidence/host.log" || grep -qE 'ElichikaNativeMV: (FAILED|original MV stage -1)' "$work/evidence/host.log"; then break; fi
             adb -s "$device" logcat -d -b crash > "$work/crash.log"
             if grep -qF '>>> com.tagundo.elichika <<<' "$work/crash.log"; then
-              cp "$work/crash.log" "$work/evidence/native-crash.log"
+              grep -E '>>> com.tagundo.elichika <<<|signal [0-9]+ \(SIG[A-Z]+\)|#[0-9]{2} pc ' "$work/crash.log" \
+                > "$work/evidence/native-crash.log"
               break
             fi
             sleep 2
           done
           if [[ "$VERIFY_PLAYBACK" == true ]]; then
             cp "$fixture/traffic.jsonl" "$work/evidence/loopback-routes.jsonl"
+          fi
+          pid=$(adb -s "$device" shell pidof com.tagundo.elichika | tr -d '\r' || true)
+          if [[ -n "$pid" ]]; then
+            adb -s "$device" shell "cat /proc/$pid/maps" | grep -E '(libunity|libil2cpp)\.so$' \
+              > "$work/evidence/runtime-maps.log" || true
           fi
           cat "$work/evidence/host.log"
           grep -F 'Native exception recovery passed' "$work/evidence/host.log"
@@ -197,9 +209,6 @@ jobs:
             grep -F '"route":"/login/login","status":200' "$work/evidence/loopback-routes.jsonl"
             grep -F '"route":"/liveMv/start","status":200' "$work/evidence/loopback-routes.jsonl"
           fi
-          pid=$(adb -s "$device" shell pidof com.tagundo.elichika | tr -d '\r')
-          test -n "$pid"
-          adb -s "$device" shell "cat /proc/$pid/maps" | grep -E '(libunity|libil2cpp)\.so$' > "$work/evidence/runtime-maps.log"
           grep -E 'r.xp .*libunity\.so$' "$work/evidence/runtime-maps.log"
           grep -E 'r.xp .*libil2cpp\.so$' "$work/evidence/runtime-maps.log"
       - uses: actions/upload-artifact@v4
