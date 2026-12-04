@@ -18,6 +18,10 @@ on:
         description: "Optional prior successful editor host build, for an unchanged APK source"
         type: string
         default: ''
+      original_mv_release_candidate:
+        description: "Compose a nondebuggable Original MV APK, sign it with the official update key, and test a clean install"
+        type: boolean
+        default: false
       original_mv_editor_diagnostics:
         description: "Additional ARM64 evidence for the original editor renderer"
         type: choice
@@ -118,7 +122,8 @@ jobs:
   original-mv-draft-delivery:
     if: >-
       github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.6' && inputs.release_tag == ''
+      github.ref == 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.6' &&
+      !inputs.original_mv_release_candidate && inputs.release_tag == ''
     concurrency:
       group: android-mv-exact-draft-delivery-20261204.6
       cancel-in-progress: false
@@ -132,6 +137,29 @@ jobs:
       editor_host_run_id: ${{ inputs.original_mv_editor_host_run }}
       deliver_verified_apk: true
       draft_predecessor_sha256: '413f868d3bdd2a2bf1f3a5508b4d8eb1430f819aad06a9e585e9a7ef7fab424b'
+
+  original-mv-release-candidate:
+    if: >-
+      github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      github.ref != 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.6' &&
+      inputs.original_mv_release_candidate && inputs.release_tag == ''
+    needs: build
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/native-mv-runtime.yml
+    with:
+      verify_editor: true
+      editor_diagnostics: private-worker
+      editor_host_sha256: ${{ needs.build.outputs.apk_sha256 }}
+      release_signed_candidate: true
+      release_version_name: ${{ needs.build.outputs.version_name }}
+      release_version_code: ${{ needs.build.outputs.version_code }}
+    secrets:
+      RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+      RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+      RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+      RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
 
   build:
     if: >-
@@ -170,6 +198,27 @@ jobs:
             --build-version "${BUILD_VERSION:-}" \
             --ref "$GITHUB_REF" \
             --github-output "$GITHUB_OUTPUT"
+
+      - name: Require explicit artifact-only release signing inputs for Original MV
+        if: inputs.original_mv_release_candidate
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          BUILD_VERSION: ${{ inputs.build_version }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$RELEASE_TAG" || -z "$BUILD_VERSION" ]]; then
+            echo 'The Original MV release candidate requires build_version and an empty release_tag.' >&2
+            exit 1
+          fi
+          if [[ -z "$RELEASE_KEYSTORE_BASE64" || -z "$RELEASE_STORE_PASSWORD" ||
+                -z "$RELEASE_KEY_ALIAS" || -z "$RELEASE_KEY_PASSWORD" ]]; then
+            echo 'The Original MV release candidate requires all four official Android signing secrets.' >&2
+            exit 1
+          fi
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -669,7 +718,7 @@ jobs:
 
   publish:
     needs: [build, native-compatibility, android-upgrade, apk-audit]
-    if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
+    if: ${{ !inputs.original_mv_release_candidate && (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != '') }}
     runs-on: ubuntu-latest
     steps:
       - name: Download validated release APK

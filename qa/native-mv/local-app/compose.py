@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compose a disposable Elichika APK with locally supplied, pinned Unity inputs."""
+"""Compose an Elichika APK with locally supplied, pinned Unity inputs."""
 
 import argparse
 import hashlib
@@ -80,7 +80,7 @@ def unique_safe_files(archive):
     return rows
 
 
-def annotate_manifest(blob, metadata, isolated_editor=False):
+def annotate_manifest(blob, metadata, isolated_editor=False, production=False):
     # Reuse the repo's tested binary XML chunks, string-pool and attribute reader.
     chunks = metadata.xml_chunks(blob)
     sections = [part[3] for part in chunks]
@@ -127,8 +127,9 @@ def annotate_manifest(blob, metadata, isolated_editor=False):
             elif len(stack) == 1 and name == "application":
                 check(app_start is None, "Unexpected app declaration")
                 app_debuggable = attrs.get((ANDROID, "debuggable"))
-                check(app_debuggable is None or app_debuggable[2] == 0x12 and app_debuggable[3] != 0,
-                      "An already debuggable host must declare the flag as true")
+                if app_debuggable is not None:
+                    check(app_debuggable[2] == 0x12 and bool(app_debuggable[3]) != production,
+                          "Host debuggability is incompatible with the requested APK mode")
                 realm = attrs[(ANDROID, "extractNativeLibs")]
                 check(realm[2] == 0x12 and realm[3] != 0, "Host must extract native libraries")
                 app_start = i
@@ -144,13 +145,6 @@ def annotate_manifest(blob, metadata, isolated_editor=False):
 
     # Allow shell startup only on the disposable application. Existing launcher,
     # components, namespaces and resource references all retain their original IDs.
-    attributes = [
-        android_attribute(0x01010000, "theme", 1, 0x0103022E),  # Theme.Material.NoActionBar
-        android_attribute(0x01010001, "label", 3, "Elichika Original MV"),
-        android_attribute(0x01010003, "name", 3, ACTIVITY),
-        android_attribute(0x01010010, "exported", 0x12, NONE),
-        android_attribute(0x0101001F, "configChanges", 0x11, 0x4DA0),
-    ]
     line = struct.unpack_from("<I", sections[app_start], 8)[0]
     node = string_index("activity")
 
@@ -160,7 +154,15 @@ def annotate_manifest(blob, metadata, isolated_editor=False):
                 + b"".join(attrs)
                 + struct.pack("<HH5I", 0x103, 16, 24, line, NONE, NONE, node))
 
-    nodes = activity_node(attributes)
+    nodes = b""
+    if not production:
+        nodes += activity_node([
+            android_attribute(0x01010000, "theme", 1, 0x0103022E),  # Theme.Material.NoActionBar
+            android_attribute(0x01010001, "label", 3, "Elichika Original MV"),
+            android_attribute(0x01010003, "name", 3, ACTIVITY),
+            android_attribute(0x01010010, "exported", 0x12, NONE),
+            android_attribute(0x0101001F, "configChanges", 0x11, 0x4DA0),
+        ])
     if isolated_editor:
         nodes += activity_node([
             android_attribute(0x01010000, "theme", 1, 0x01030010),  # Theme.Translucent.NoTitleBar
@@ -170,7 +172,7 @@ def annotate_manifest(blob, metadata, isolated_editor=False):
             android_attribute(0x0101001F, "configChanges", 0x11, 0x4DA0),
         ])
     sections[app_end] = nodes + sections[app_end]
-    if app_debuggable is None:
+    if app_debuggable is None and not production:
         debuggable = android_attribute(0x0101000F, "debuggable", 0x12, NONE)
         app = bytearray(sections[app_start])
         start, stride, count = struct.unpack_from("<HHH", app, 24)
@@ -212,6 +214,7 @@ def compose(args, metadata):
     check(file_sha(args.runtime) == RUNTIME_SHA, "Expected pinned GL 2026.11.27.1 runtime input")
     check(not args.output.exists(), "Output APK already exists")
     check(not args.direct_original_boot or args.isolated_editor, "Direct MV startup requires the isolated editor")
+    check(not args.production or args.isolated_editor, "Production MV requires the isolated editor")
     host_dex = args.host_dex.read_bytes()
     runtime_dex = args.runtime_dex.read_bytes()
     for dex in (host_dex, runtime_dex):
@@ -246,7 +249,7 @@ def compose(args, metadata):
                   "The original MV adapter collides with a host library")
             for required in ("boot.config", "globalgamemanagers", "Managed/Metadata/global-metadata.dat"):
                 check("assets/bin/Data/" + required in runtime_names, f"Required Unity asset is absent: {required}")
-            manifest = annotate_manifest(host.read("AndroidManifest.xml"), metadata, args.isolated_editor)
+            manifest = annotate_manifest(host.read("AndroidManifest.xml"), metadata, args.isolated_editor, args.production)
             replacements = {}
             if args.repage_original:
                 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "page-compat"))
@@ -272,7 +275,7 @@ def compose(args, metadata):
                     output.writestr(NATIVE_PREFIX + "libc++_shared.so", cxx)
                 for name in sorted(runtime_names):
                     copy_entry(runtime, output, runtime_files[name], replacements.get(name))
-        print(f"Composed host, MV Activity, Unity DEX and {len(runtime_names)} local runtime members")
+        print(f"Composed host, original MV bridge, Unity DEX and {len(runtime_names)} runtime members")
     except BaseException:
         if output_started:
             args.output.unlink()
@@ -286,6 +289,7 @@ def main():
     parser.add_argument("--cxx-runtime", type=Path)
     parser.add_argument("--repage-original", action="store_true", help="Test the pinned GL native-library layout candidate")
     parser.add_argument("--isolated-editor", action="store_true", help="Use a private preview process for editor QA")
+    parser.add_argument("--production", action="store_true", help="Keep the nondebuggable host and install only the private worker")
     parser.add_argument("--direct-original-boot", action="store_true", help="Start the original services without the game frontend")
     parser.add_argument("--host-sha256", default=HOST_SHA,
                         help="Expected same-build host digest when composing a source-built Elichika APK")
