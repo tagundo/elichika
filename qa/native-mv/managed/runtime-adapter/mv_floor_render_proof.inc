@@ -102,7 +102,7 @@
         for (int32_t index = 0; index < static_cast<int32_t>(count); ++index) {
             const Ref clip = arrayItem(clips, index);
             const Ref asset = clip ? call(floor.getAsset, clip) : nullptr;
-            if (!asset || api.object_get_class(asset) != floor.controlClass) continue;
+            if (!asset || api.object_get_class(asset) != floor.assetClass) continue;
             const double start = value<double>(floor.getStart, clip);
             const double duration = value<double>(floor.getDuration, clip);
             if (time < start || time >= start + duration) continue;
