@@ -428,7 +428,7 @@ jobs:
               isolated-editor) editor_checks=(--verify-isolated-editor) ;;
               private-worker)
                 editor_packages+=(Pillow==11.3.0)
-                editor_checks=(--verify-isolated-editor --verify-private-worker --verify-direct-boot --verify-original-import --verify-opening-home --verify-pause-ui --verify-camera-delete --verify-free-camera)
+                editor_checks=(--verify-isolated-editor --verify-private-worker --verify-direct-boot --verify-original-import --verify-opening-home --verify-pause-ui --verify-preview-layer --verify-camera-delete --verify-free-camera)
                 ;;
               private-worker-boot)
                 editor_checks=(--verify-isolated-editor --verify-private-worker --verify-direct-boot --verify-pause-ui --first-open-only)

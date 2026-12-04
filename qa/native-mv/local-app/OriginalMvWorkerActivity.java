@@ -199,10 +199,8 @@ public final class OriginalMvWorkerActivity extends Activity {
         captured.putInt("height", height);
         if (send(owner, token, FRAME, captured, null)) {
             firstFrameReported = true;
-            final int[] screen = new int[2];
-            surface.getLocationOnScreen(screen);
-            Log.i(TAG, "MV_WORKER ORIGINAL_FIRST_FRAME pid=" + Process.myPid() + " x=" + screen[0] +
-                    " y=" + screen[1] + " width=" + width + " height=" + height);
+            Log.i(TAG, "MV_WORKER ORIGINAL_FIRST_FRAME pid=" + Process.myPid() +
+                    " width=" + width + " height=" + height);
         }
     }
 

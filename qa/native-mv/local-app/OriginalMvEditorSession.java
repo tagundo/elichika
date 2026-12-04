@@ -118,9 +118,11 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
         overlay.addView(mount, new FrameLayout.LayoutParams(-1, -1));
         // Leave the producer SurfaceView visible to Unity and direct PixelCopy.
         // Only cover its on-screen presentation while the original game starts.
-        startupCover = new View(activity);
-        startupCover.setBackgroundColor(Color.BLACK);
-        overlay.addView(startupCover, new FrameLayout.LayoutParams(-1, -1));
+        startupCover = worker ? null : new View(activity);
+        if (startupCover != null) {
+            startupCover.setBackgroundColor(Color.BLACK);
+            overlay.addView(startupCover, new FrameLayout.LayoutParams(-1, -1));
+        }
         overlay.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             if (started && !previewVisible) parkOverlay();
             else scheduleMeasuredStartup();
@@ -259,10 +261,10 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
                 externalOutput.isValid();
         return started && !closed && resumed && previewVisible && activeEditor.getAsBoolean() &&
                 overlay.getParent() == parent && overlay.isAttachedToWindow() && overlay.isShown() &&
-                overlay.getWindowVisibility() == View.VISIBLE && overlay.getTranslationX() == 0 &&
+                overlay.getWindowVisibility() == View.VISIBLE &&
                 mount.getWidth() >= 2 && mount.getHeight() >= 2 && mount.getChildCount() == 1 &&
                 mount.getChildAt(0).isAttachedToWindow() &&
-                overlay.getGlobalVisibleRect(new Rect());
+                (worker || overlay.getTranslationX() == 0 && overlay.getGlobalVisibleRect(new Rect()));
     }
 
     private void forwardWindowFocus(boolean focused) {
@@ -278,7 +280,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
             ready = true;
             // An isolated worker uses this surface only for bootstrap. The
             // editor shows the separate owner surface after its own frame proof.
-            if (!worker) startupCover.setVisibility(View.GONE);
+            if (startupCover != null) startupCover.setVisibility(View.GONE);
             observer.stateChanged(true, false);
         } else if (event == UnityMvHost.Event.FAILED) {
             ready = false;
@@ -351,7 +353,10 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
             }
         }
         previewVisible = true;
-        overlay.setTranslationX(0);
+        // The private Activity needs a measured producer, but it must not
+        // paint atop the existing editor while waiting for the owner surface.
+        if (worker) parkOverlay();
+        else overlay.setTranslationX(0);
         overlay.setVisibility(View.VISIBLE);
         overlay.bringToFront();
         if (!wasVisible && resumed) forwardWindowFocus(activity.hasWindowFocus());
