@@ -90,6 +90,7 @@ struct Api {
     uint32_t (*method_get_flags)(Method, uint32_t *);
     Meta (*field_get_type)(Field);
     void (*field_get_value)(Ref, Field, void *);
+    void (*field_set_value)(Ref, Field, void *);
 #ifdef ELICHIKA_NATIVE_MV_PRIVATE_PROFILE
     uint32_t (*field_get_flags)(Field);
     void (*field_static_set_value)(Field, void *);
@@ -145,6 +146,7 @@ struct Api {
         EXPORT(method_get_flags);
         EXPORT(field_get_type);
         EXPORT(field_get_value);
+        EXPORT(field_set_value);
 #ifdef ELICHIKA_NATIVE_MV_PRIVATE_PROFILE
         EXPORT(field_get_flags);
         EXPORT(field_static_set_value);
@@ -434,7 +436,44 @@ struct Game {
         return selected;
     }
 
-    int suppressStockPausePopups(int &hiddenCount) {
+    bool clearStockPauseBlur(Ref frame, int &ended) {
+        const Class popupBase = klass("Jigbox.Components", "PopupBase");
+        const Class transitionBase = klass("Jigbox.Components", "PopupTransitionBase");
+        const Class productTransition = klass("LLAS", "ProductBasicPopupTransition");
+        Ref transition = nullptr;
+        api.field_get_value(frame, field(popupBase, "transition", transitionBase), &transition);
+        if (!transition) return true;
+        if (api.object_get_class(transition) != productTransition) return false;
+
+        const Class boolean = klass("System", "Boolean");
+        const Class noResult = klass("System", "Void");
+        const Class guid = klass("System", "Guid");
+        std::array<uint32_t, 4> ownedBlur{};
+        uint32_t alignment = 0;
+        if (api.class_value_size(guid, &alignment) != sizeof(ownedBlur) || alignment > alignof(decltype(ownedBlur))) {
+            throw std::runtime_error("Original popup blur identity differs");
+        }
+        const Field blurField = field(productTransition, "blurGuid", guid);
+        api.field_get_value(transition, blurField, ownedBlur.data());
+        uint8_t disabled = 0;
+        void *disableArgs[] = {&disabled};
+        call(method(productTransition, "set_IsBlurBackground", false, noResult, {boolean}), transition, disableArgs);
+        if (ownedBlur == decltype(ownedBlur){}) return true;
+
+        const Class blurManager = klass("LLAS", "FullScreenBlurManager");
+        const Ref manager = uniqueObject(blurManager);
+        if (!manager) return false;
+        uint8_t resumePrevious = 1;
+        void *endArgs[] = {ownedBlur.data(), &resumePrevious};
+        // Match the frame's normal transition-out cleanup without running its close callbacks.
+        call(method(blurManager, "EndBlur", false, noResult, {guid, boolean}), manager, endArgs);
+        ownedBlur.fill(0);
+        api.field_set_value(transition, blurField, ownedBlur.data());
+        ++ended;
+        return true;
+    }
+
+    int suppressStockPausePopups(int &hiddenCount, int &blurEnded) {
         if (!stockPausePopup) {
             const Class component = klass("UnityEngine", "Component");
             const Class gameObject = klass("UnityEngine", "GameObject");
@@ -476,6 +515,10 @@ struct Game {
             const Ref object = call(popupGameObject, frame);
             if (!object) throw std::runtime_error("Original MV pause popup frame object is unavailable");
             if (value<uint8_t>(isPopupActive, object)) {
+                if (!clearStockPauseBlur(frame, blurEnded)) {
+                    ++visible;
+                    continue;
+                }
                 call(setPopupActive, object, hideArgs);
                 if (value<uint8_t>(isPopupActive, object)) ++visible;
                 else ++hiddenCount;
@@ -1454,9 +1497,11 @@ struct MvBootstrap {
                         // Android background/foreground can open the stock modal independently of the toolbar.
                         if (editorTransport && !command && (!before.timelinePlaying || before.musicPaused)) {
                             int hidden = 0;
-                            const int visible = game->suppressStockPausePopups(hidden);
+                            int blurEnded = 0;
+                            const int visible = game->suppressStockPausePopups(hidden, blurEnded);
                             if (hidden) detail = "Original stock MV pause popup hidden=" + std::to_string(hidden) +
-                                " stockPausePopup=" + std::to_string(visible);
+                                " stockPausePopup=" + std::to_string(visible) +
+                                " stockPauseBlurEnded=" + std::to_string(blurEnded);
                         }
 #ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
                         if (before.musicPlaying) checkCamera(director, timeline, manager, now);
@@ -1558,8 +1603,9 @@ struct MvBootstrap {
                                 int32_t priorMediator = -1, currentMediator = -1;
                                 const bool handled = game->setPlaybackPaused(pause, before, priorMediator, currentMediator);
                                 int hiddenStockPopups = 0;
+                                int endedStockBlur = 0;
                                 const int stockPausePopupCount = editorTransport
-                                    ? game->suppressStockPausePopups(hiddenStockPopups) : -1;
+                                    ? game->suppressStockPausePopups(hiddenStockPopups, endedStockBlur) : -1;
                                 reading = game->readPlayback(timeline, music);
                                 if (handled && (!editorTransport || stockPausePopupCount == 0) &&
                                     reading->timelinePlaying != pause && reading->musicPaused == pause) {
@@ -1592,7 +1638,8 @@ struct MvBootstrap {
                                          std::to_string(before.musicPaused) + "/" +
                                          std::to_string(reading->musicPaused) + " result=" + std::to_string(result) +
                                          " stockPausePopup=" + std::to_string(stockPausePopupCount) +
-                                         " stockPausePopupHidden=" + std::to_string(hiddenStockPopups);
+                                         " stockPausePopupHidden=" + std::to_string(hiddenStockPopups) +
+                                         " stockPauseBlurEnded=" + std::to_string(endedStockBlur);
                             }
                         }
                     }
