@@ -30,14 +30,16 @@ on:
       editor_host_run_id:
         type: string
         default: ''
-
-permissions:
-  contents: read
+      deliver_verified_apk:
+        type: boolean
+        default: false
 
 jobs:
   compile-host:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -94,8 +96,8 @@ jobs:
     runs-on: ubuntu-24.04-arm
     needs: compile-host
     timeout-minutes: 30
+    # Normal callers grant read access. The dedicated draft caller grants write access.
     env:
-      GH_TOKEN: ${{ github.token }}
       VERIFY_PLAYBACK: ${{ inputs.verify_playback }}
       PREPARE_ORIGINAL_CACHE: ${{ inputs.prepare_original_cache }}
       VERIFY_EDITOR: ${{ inputs.verify_editor }}
@@ -105,8 +107,11 @@ jobs:
       CAMERA_STOCK_SCRIPT_BINDING: ${{ inputs.camera_stock_script_binding }}
       EDITOR_HOST_SHA256: ${{ inputs.editor_host_sha256 }}
       EDITOR_HOST_RUN_ID: ${{ inputs.editor_host_run_id }}
+      DELIVER_VERIFIED_APK: ${{ inputs.deliver_verified_apk }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -116,11 +121,16 @@ jobs:
           name: elichika-mv-lab-host
           path: ${{ runner.temp }}/mv-host
       - name: Verify that the previous editor APK used the same app inputs
-        if: inputs.verify_editor && inputs.editor_host_run_id != ''
+        if: inputs.deliver_verified_apk || (inputs.verify_editor && inputs.editor_host_run_id != '')
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          [[ "$EDITOR_HOST_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
+          if ! [[ "$EDITOR_HOST_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]; then
+            echo 'A valid original_mv_editor_host_run is required' >&2
+            exit 1
+          fi
           slug="repos/$GITHUB_REPOSITORY/actions/runs/$EDITOR_HOST_RUN_ID"
           prior=$(gh api "$slug" | jq -er --arg repo "$GITHUB_REPOSITORY" \
             'select(.head_repository.full_name == $repo and .path == ".github/workflows/android.yml") | .head_sha')
@@ -176,10 +186,19 @@ jobs:
       - name: Compose a private local runtime candidate
         working-directory: qa/native-mv
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           work=$RUNNER_TEMP/mv
           host=$RUNNER_TEMP/mv-host
+          if [[ "$DELIVER_VERIFIED_APK" == true ]]; then
+            [[ "$GITHUB_REPOSITORY" == tagundo/elichika && "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+               "$GITHUB_REF" == refs/heads/codex/android-mv-exact-draft-delivery-20261204.3 &&
+               "$EDITOR_HOST_RUN_ID" =~ ^[1-9][0-9]{0,19}$ && "$EDITOR_DIAGNOSTICS" == private-worker &&
+               "$VERIFY_EDITOR" == true && "$VERIFY_PLAYBACK" == false && "$PREPARE_ORIGINAL_CACHE" == false &&
+               "$VERIFY_EDITED_TIMELINE" == false && "$VERIFY_CAMERA_CLIP" == false ]]
+          fi
           host_pin=()
           if [[ "$VERIFY_EDITOR" == true ]]; then
             candidates=("$RUNNER_TEMP"/mv-editor/*.apk)
@@ -191,6 +210,10 @@ jobs:
             [[ "$EDITOR_HOST_SHA256" =~ ^[0-9a-f]{64}$ ]]
             echo "$EDITOR_HOST_SHA256  $host_apk" | sha256sum -c
             host_pin=(--host-sha256 "$EDITOR_HOST_SHA256")
+            if [[ "$DELIVER_VERIFIED_APK" == true ]]; then
+              package=$(aapt dump badging "$host_apk" | sed -n '/^package: /p')
+              [[ "$package" == "package: name='com.tagundo.elichika' versionCode='2026120403' versionName='2026.12.04.3'"* ]]
+            fi
           else
             host_apk="$work/elichika-2026.12.03.6.apk"
             gh release download v2026.12.03.6 --repo tagundo/elichika \
@@ -229,9 +252,16 @@ jobs:
             python3 ../../android/ci/audit_native.py "$work/unsigned.apk" --report "$work/evidence/relaid-apk-layout.json"
           fi
           zipalign -f 4 "$work/unsigned.apk" "$work/aligned.apk"
-          keytool -genkeypair -keystore "$work/qa.jks" -storepass android -keypass android \
-            -alias qa -dname CN=Elichika-MV-Local-QA -keyalg RSA -validity 1 -noprompt
-          apksigner sign --ks "$work/qa.jks" --ks-pass pass:android --out "$work/local.apk" "$work/aligned.apk"
+          if [[ "$DELIVER_VERIFIED_APK" == true ]]; then
+            apksigner sign --ks ../../android/app/elichika-debug.keystore --ks-pass pass:android \
+              --ks-key-alias elichika --key-pass pass:android --v4-signing-enabled false \
+              --out "$work/local.apk" "$work/aligned.apk"
+            sha256sum "$work/local.apk" > "$work/delivery-apk.sha256"
+          else
+            keytool -genkeypair -keystore "$work/qa.jks" -storepass android -keypass android \
+              -alias qa -dname CN=Elichika-MV-Local-QA -keyalg RSA -validity 1 -noprompt
+            apksigner sign --ks "$work/qa.jks" --ks-pass pass:android --out "$work/local.apk" "$work/aligned.apk"
+          fi
           apksigner verify "$work/local.apk"
       - uses: actions/setup-go@v5
         if: inputs.verify_playback
@@ -311,6 +341,7 @@ jobs:
           mkdir -p "$work/evidence"
           printf '{"abi":"%s","pageSize":%s}\n' "$abi" "$page_size" | tee "$work/evidence/android-platform.json"
           test -z "$(adb -s "$device" shell pm path com.klab.lovelive.allstars.global)"
+          if [[ "$DELIVER_VERIFIED_APK" == true ]]; then sha256sum -c "$work/delivery-apk.sha256"; fi
           adb -s "$device" install --abi arm64-v8a --no-streaming "$work/local.apk"
           install_stock_cache() {
             local cache_zip=$1 size
@@ -522,6 +553,58 @@ jobs:
             python3 -B qa/native-mv/server/verify_camera_clip_proof.py \
               "$work/private-camera/camera-proof-receipt.json" "$work/evidence/host.log" "$work/evidence/camera-clip-proof.json"
           fi
+      - name: Attach the exact Android APK that passed verification to the draft
+        if: success() && inputs.deliver_verified_apk
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work=$RUNNER_TEMP/mv
+          apk=$work/local.apk
+          release_id=469076820
+          draft_tag=android-mv-test-draft-2026.12.04
+          old_asset=elichika-2026.12.04.2-mv-gl-arm64-test.apk
+          old_digest=sha256:1f9c07af63bb68cf11450e3432575e36d32269a87973849d85ef7c2c00a6ab1e
+          new_asset=elichika-2026.12.04.3-mv-gl-arm64-test.apk
+          certificate=ecf3aacae2c6653648774f8bd130a7222689ffeac2d9ff647c8b34bc96db6112
+
+          sha256sum -c "$work/delivery-apk.sha256"
+          digest=$(cut -d ' ' -f 1 "$work/delivery-apk.sha256")
+          signer=$(apksigner verify --print-certs "$apk" | awk '/^Signer #1 certificate SHA-256 digest:/ {print tolower($NF)}')
+          test "$signer" = "$certificate"
+          package=$(aapt dump badging "$apk" | sed -n '/^package: /p')
+          [[ "$package" == "package: name='com.tagundo.elichika' versionCode='2026120403' versionName='2026.12.04.3'"* ]]
+          jq -e '.checks | .originalDomain and .originalScene and .originalFrame and
+              (.originalImport.defaultRenderer == "original" and .originalImport.originalTimeline and .originalImport.webPreviewPending
+                and .originalImport.hasConvertedStage == false and .originalImport.hasConvertedSoundtrack == false) and
+              (.originalPackReuse.ok and .originalPackReuse.stage and .originalPackReuse.soundtrack
+                and .originalPackReuse.performers > 0 and .originalPackReuse.downloadRequested == false) and
+              (.openingHome.stage == "playback-controls-verified") and (.pausedPreview.stage == "stock-pause-popup-absent") and
+              (.cameraDeletion.stage == "verified") and (.freeCamera.stage == "verified") and .freeCamera.projectUnchanged and
+              .isolatedRenderer.normalClose and .isolatedRenderer.undoRedoRetained' \
+            "$work/evidence/editor-transport.json" >/dev/null
+          jq -e '.noFixtureInputs and .ordinaryPayloadReady and
+              ([.checks[] | select(.stage == "first-open" and .originalLogin == "direct" and
+                .ordinaryDatabasesUnchanged)] | length == 1)' "$work/evidence/editor-transport-private-worker.json" >/dev/null
+
+          endpoint="repos/tagundo/elichika/releases/$release_id"
+          gh api "$endpoint" | jq -e --arg tag "$draft_tag" --arg name "$old_asset" --arg hash "$old_digest" \
+            --arg new "$new_asset" '
+              .draft and .tag_name == $tag and
+              ([.assets[] | select(.name == $name and .digest == $hash)] | length == 1) and
+              ([.assets[] | select(.name == $new)] | length == 0)' >/dev/null
+          curl --fail-with-body --silent --show-error --request POST --upload-file "$apk" \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Content-Type: application/vnd.android.package-archive' \
+            "https://uploads.github.com/$endpoint/assets?name=$new_asset" >/dev/null
+
+          gh api "$endpoint" | jq -e --arg tag "$draft_tag" --arg name "$old_asset" --arg old "$old_digest" \
+            --arg new "$new_asset" --arg hash "sha256:$digest" '
+              select(.draft and .tag_name == $tag and
+                  ([.assets[] | select(.name == $name and .digest == $old)] | length == 1) and
+                  ([.assets[] | select(.name == $new and .digest == $hash and .state == "uploaded")] | length == 1)) |
+              {draft, html_url, assets: [.assets[] | {name, size, state, digest}]}' | tee "$work/evidence/draft-delivery.json"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
