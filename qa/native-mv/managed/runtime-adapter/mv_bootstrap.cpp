@@ -8,6 +8,9 @@
 #include <dlfcn.h>
 #include <initializer_list>
 #include <limits>
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+#include <link.h>
+#endif
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -63,6 +66,8 @@ struct Api {
     Class (*class_from_type)(Meta);
 #ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
     Class (*class_from_system_type)(Ref);
+#endif
+#if defined(ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
     void *(*resolve_icall)(const char *);
 #endif
     Class (*class_get_parent)(Class);
@@ -89,7 +94,7 @@ struct Api {
     Ref (*value_box)(Class, void *);
     const char16_t *(*string_chars)(Ref);
     int32_t (*string_length)(Ref);
-#ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
+#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
     Ref (*string_new)(const char *);
 #endif
     Ref (*object_new)(Class);
@@ -111,6 +116,8 @@ struct Api {
         EXPORT(class_from_type);
 #ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
         EXPORT(class_from_system_type);
+#endif
+#if defined(ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
         EXPORT(resolve_icall);
 #endif
         EXPORT(class_get_parent);
@@ -137,7 +144,7 @@ struct Api {
         EXPORT(value_box);
         EXPORT(string_chars);
         EXPORT(string_length);
-#ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
+#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
         EXPORT(string_new);
 #endif
         EXPORT(object_new);
@@ -947,7 +954,7 @@ struct Game {
 #include "mv_floor_scene.inc"
 #endif
 #include "mv_floor_preview.inc"
-#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY)
+#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
     Ref loadedMvQuality(Ref director, Class quality) {
         Ref settings = nullptr;
         api.field_get_value(director, field(liveDirector, "qualitySetting", quality), &settings);
@@ -956,6 +963,9 @@ struct Game {
 #endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
 #include "mv_floor_quality_proof.inc"
+#endif
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+#include "mv_preview_quality.inc"
 #endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
 #include "mv_floor_render_proof.inc"
@@ -1068,6 +1078,17 @@ struct MvBootstrap {
     std::unique_ptr<Game> game;
     std::unique_ptr<Game::FloorPreview> floorPreview;
     bool checkedFloorPreview = false;
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+    int32_t requestedQuality = 0;
+    std::optional<Game::PreviewQuality> previewQuality;
+
+    void restorePreviewQuality() {
+        if (!previewQuality) return;
+        const bool restored = previewQuality->restore();
+        previewQuality.reset();
+        if (!restored) throw std::runtime_error("Original preview quality read bindings did not restore");
+    }
+#endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
     std::optional<Game::FloorQualityProof> floorQuality;
 
@@ -1317,6 +1338,9 @@ struct MvBootstrap {
         }
         if (Clock::now() - phaseStarted > std::chrono::seconds(status == MV_BOOTSTRAP_WAITING_FOR_SERVICES ? 240 : 120)) {
             erase_key(authKey);
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+            restorePreviewQuality();
+#endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
             restoreFloorQuality();
 #endif
@@ -1421,7 +1445,16 @@ struct MvBootstrap {
                 throw std::runtime_error("Original state resolved to a different MV asset");
             }
             activeNonce = identity.nonce;
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+            if (requestedQuality) {
+                previewQuality.emplace(*game, requestedQuality);
+                previewQuality->install();
+            }
+#endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+            if (requestedQuality) throw std::runtime_error("Choose one original preview quality diagnostic");
+#endif
             if (request.liveMaster != 12035 || request.difficulty != 12035301 || request.stage != 1000601 ||
                 request.asset != 1203503 || request.deck != 2 || !localStartupPrepared || !userId || !authRequested) {
                 throw std::runtime_error("Floor quality proof requires the isolated original MV fixture");
@@ -1438,6 +1471,15 @@ struct MvBootstrap {
         if (scene != mvScene) return;
         const Ref director = game->uniqueObject(game->liveDirector);
         if (!director) return;
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+        if (previewQuality) {
+            const Ref quality = game->loadedMvQuality(director, previewQuality->settings);
+            if (!quality) return;
+            const bool matched = previewQuality->matches(quality);
+            restorePreviewQuality();
+            if (!matched) throw std::runtime_error("Original loaded MV did not select the requested preview quality");
+        }
+#endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
         if (floorQuality) {
             const Ref quality = game->loadedMvQuality(director, floorQuality->settings);
@@ -1469,6 +1511,15 @@ extern "C" MvBootstrap *mv_bootstrap_create(MvBootstrapRequest request) {
     try { return new MvBootstrap(request); } catch (...) { return nullptr; }
 }
 
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+extern "C" int mv_bootstrap_set_preview_quality(MvBootstrap *bootstrap, int32_t mode) {
+    if (!bootstrap || bootstrap->unityThread != std::thread::id{} || bootstrap->requestedQuality ||
+        (mode != 10 && mode != 20 && mode != 30 && mode != 40)) return 0;
+    bootstrap->requestedQuality = mode;
+    return 1;
+}
+#endif
+
 extern "C" int mv_bootstrap_set_local_account(MvBootstrap *bootstrap, int32_t userId,
                                               int32_t authorizationCount, const uint8_t *key, size_t keySize) {
     if (!bootstrap || bootstrap->unityThread != std::thread::id{} || bootstrap->userId ||
@@ -1497,6 +1548,15 @@ extern "C" int mv_bootstrap_tick(MvBootstrap *bootstrap, void *il2cppHandle) {
         erase_key(bootstrap->authKey);
         bootstrap->advance(MV_BOOTSTRAP_FAILED, "Original MV bootstrap ended unexpectedly");
     }
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+    if (bootstrap->status == MV_BOOTSTRAP_FAILED) {
+        try {
+            bootstrap->restorePreviewQuality();
+        } catch (...) {
+            bootstrap->detail += " (original preview quality read bindings restoration failed)";
+        }
+    }
+#endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
     if (bootstrap->status == MV_BOOTSTRAP_FAILED) {
         try {
