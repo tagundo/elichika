@@ -302,26 +302,36 @@ static void CaptureRequestedClip(ELMVExportCoordinator *coordinator,SEL selector
             simulateMac=YES;
             [UIAlertController alertControllerWithTitle:@"Client settings" message:message preferredStyle:UIAlertControllerStyleAlert];
             if (editorHandler) editorHandler(nil);
-            UIView *gameView=self.window.rootViewController.view;
+            UIWindow *editorWindow=nil;
             UIView *editor=nil;
-            for (UIView *child in gameView.subviews) {
-                if ([child.accessibilityIdentifier isEqualToString:@"elichika-original-mv-editor"]) editor=child;
+            for (UIWindow *window in UIApplication.sharedApplication.windows) {
+                UIView *root=window.rootViewController.viewIfLoaded;
+                if ([root.accessibilityIdentifier isEqualToString:@"elichika-original-mv-editor"]) {
+                    editorWindow=window;
+                    editor=root;
+                }
             }
-            [gameView layoutIfNeeded];
-            const BOOL editorKeepsGameVisible=editor.window==self.window &&
-                editor.bounds.size.width>0 && editor.bounds.size.width<=gameView.bounds.size.width*0.5;
-            editor.hidden=YES;
+            [editorWindow layoutIfNeeded];
+            const BOOL fullEditor=editor.window==editorWindow && editorWindow!=self.window &&
+                editorWindow.windowLevel>self.window.windowLevel && !self.window.hidden &&
+                CGRectEqualToRect(editorWindow.frame,self.window.frame) &&
+                CGRectEqualToRect(editor.bounds,editorWindow.bounds);
+            SEL closeEditor=NSSelectorFromString(@"exitEditor");
+            auto exit=[editor respondsToSelector:closeEditor] ?
+                reinterpret_cast<void (*)(id,SEL)>([editor methodForSelector:closeEditor]) : nullptr;
+            if (exit) exit(editor,closeEditor);
+            const BOOL restoredGameWindow=editorWindow.hidden && self.window.isKeyWindow;
             if (editorHandler) editorHandler(nil);
-            const BOOL editorRetained=editor.superview==gameView && !editor.hidden;
-            [editor removeFromSuperview];
+            const BOOL editorRetained=editor.window==editorWindow && !editorWindow.hidden && editorWindow.isKeyWindow;
+            if (exit) exit(editor,closeEditor);
             simulateMac=NO;
             productionHandler=phoneMP4Handler;
             method_setImplementation(factory,reinterpret_cast<IMP>(originalActionFactory));
             if (!productionHandler) { Finish(NO,@"Production MP4 action was not captured."); return; }
-            if (!editorHiddenOnPhone || !editorKeepsGameVisible || !editorRetained) {
+            if (!editorHiddenOnPhone || !fullEditor || !editorRetained || !restoredGameWindow) {
                 Finish(NO,@"PlayCover editor was unavailable or replaced the game window."); return;
             }
-            checks[@"playcover_editor_retains_game_and_stays_mac_only"]=@YES;
+            checks[@"playcover_fullscreen_editor_keeps_original_game_window"]=@YES;
             [self.window.rootViewController presentViewController:self.menu animated:NO completion:^{
                 checks[@"alert_presented"]=@(self.menu.presentingViewController!=nil);
                 [self.window.rootViewController dismissViewControllerAnimated:NO completion:^{

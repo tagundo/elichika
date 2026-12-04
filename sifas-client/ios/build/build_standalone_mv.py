@@ -134,7 +134,7 @@ def compile_library(repo, work):
                '-I', repo / 'ios/native', '-dynamiclib',
                '-Wl,-install_name,' + LOAD, '-Wl,-headerpad_max_install_names']
     for framework in ('Foundation', 'CoreFoundation', 'UIKit', 'AVFoundation', 'CoreMedia', 'CoreVideo',
-                      'VideoToolbox', 'AudioToolbox', 'CoreGraphics', 'WebKit'):
+                      'VideoToolbox', 'AudioToolbox', 'CoreGraphics', 'QuartzCore', 'WebKit'):
         command += ['-framework', framework]
     command += [*sources, obj, '-o', binary]
     run(command, cwd=repo)

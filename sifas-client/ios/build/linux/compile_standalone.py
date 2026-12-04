@@ -8,7 +8,7 @@ from pathlib import Path
 
 SDK_COMMIT='0222fd5413cf4b9af096f37b4621afa2688572f7'
 SDK_TREE='81466d46b666daa04ae3d2b0b9d5324f0f621359'
-FRAMEWORKS=('Foundation','CoreFoundation','UIKit','AVFoundation','CoreMedia','CoreVideo','VideoToolbox','AudioToolbox','CoreGraphics','WebKit')
+FRAMEWORKS=('Foundation','CoreFoundation','UIKit','AVFoundation','CoreMedia','CoreVideo','VideoToolbox','AudioToolbox','CoreGraphics','QuartzCore','WebKit')
 
 def run(cmd, cwd=None, *, capture=False):
     return subprocess.run([str(v) for v in cmd], cwd=cwd, text=True, check=True, stdout=subprocess.PIPE if capture else None).stdout

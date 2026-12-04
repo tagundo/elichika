@@ -1,6 +1,8 @@
 #import "SIFASMVEditorPlayCover.h"
 #import "SIFASMVEditorWebPolicy.hpp"
 #import "SIFASMVExportBindings.h"
+#import "SIFASMVExportSession.h"
+#import "SIFASMVInlineViewport.hpp"
 #import "SIFASMVStandaloneAdapter.h"
 #import <WebKit/WebKit.h>
 #include <cmath>
@@ -29,7 +31,7 @@ BOOL validVersion(id value) {
            CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID() && [value isEqual:@1];
 }
 
-BOOL canShowOriginal(NSDictionary *status) {
+BOOL attachedToOriginal(NSDictionary *status) {
     return [status[@"available"] boolValue] && [status[@"phase"] isEqual:@"ready"] &&
            [status[@"session"] isKindOfClass:NSString.class] && [status[@"session"] length] != 0;
 }
@@ -70,7 +72,10 @@ NSString *const bridgeScript =
 }
 @end
 
-@interface SIFASMVPlayCoverEditorPanel : UIView <WKNavigationDelegate, WKScriptMessageHandler>
+@interface SIFASMVPlayCoverEditorPanel : UIView <WKNavigationDelegate, WKScriptMessageHandler> {
+    elichika::InlineMVViewport _viewport;
+}
+@property(nonatomic, weak) UIWindow *gameWindow;
 @property(nonatomic, strong) UIStackView *body;
 @property(nonatomic, strong) UIStackView *connection;
 @property(nonatomic, strong) UITextView *pairDetails;
@@ -80,6 +85,9 @@ NSString *const bridgeScript =
 @property(nonatomic, strong) WKWebView *web;
 @property(nonatomic, assign) uint16_t pairedPort;
 @property(nonatomic, assign) BOOL trustedDocument;
+@property(nonatomic, assign) CGRect lastWebFrame;
+- (void)restoreViewport;
+- (void)exitEditor;
 @end
 
 @implementation SIFASMVPlayCoverEditorPanel
@@ -88,10 +96,6 @@ NSString *const bridgeScript =
     if (!self) return nil;
     self.accessibilityIdentifier = @"elichika-original-mv-editor";
     self.backgroundColor = UIColor.systemBackgroundColor;
-    self.clipsToBounds = YES;
-    self.layer.cornerRadius = 10;
-    self.layer.borderWidth = 1;
-    self.layer.borderColor = UIColor.separatorColor.CGColor;
 
     UILabel *heading = [UILabel new];
     heading.text = title(@"3D MV editor", @"3D MV 편집기", @"3D MVエディター");
@@ -99,8 +103,8 @@ NSString *const bridgeScript =
     heading.adjustsFontSizeToFitWidth = YES;
     _change = textButton(title(@"Connection", @"연결", @"接続"), self, @selector(changeConnection));
     _change.hidden = YES;
-    UIButton *hide = textButton(title(@"Hide", @"숨기기", @"非表示"), self, @selector(hideEditor));
-    UIStackView *toolbar = [[UIStackView alloc] initWithArrangedSubviews:@[heading, _change, hide]];
+    UIButton *exit = textButton(title(@"Close editor", @"편집기 닫기", @"エディターを閉じる"), self, @selector(exitEditor));
+    UIStackView *toolbar = [[UIStackView alloc] initWithArrangedSubviews:@[heading, _change, exit]];
     toolbar.alignment = UIStackViewAlignmentCenter;
     toolbar.spacing = 12;
     [heading setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
@@ -136,23 +140,53 @@ NSString *const bridgeScript =
     _body.spacing = 8;
     _body.translatesAutoresizingMaskIntoConstraints = NO;
     [self addSubview:_body];
+    UILayoutGuide *safe = self.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [_body.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:12],
-        [_body.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-12],
-        [_body.topAnchor constraintEqualToAnchor:self.topAnchor constant:8],
-        [_body.bottomAnchor constraintLessThanOrEqualToAnchor:self.bottomAnchor constant:-8],
+        [_body.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [_body.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [_body.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [_body.bottomAnchor constraintLessThanOrEqualToAnchor:safe.bottomAnchor],
     ]];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(applicationWillResignActive:)
+                                              name:UIApplicationWillResignActiveNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowDidBecomeHidden:)
+                                              name:UIWindowDidBecomeHiddenNotification object:nil];
     return self;
 }
 
-- (void)hideEditor {
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (!CGRectEqualToRect(self.lastWebFrame, self.web.frame)) [self restoreViewport];
+    self.lastWebFrame = self.web.frame;
+}
+
+- (void)restoreViewport {
+    _viewport.restore();
+}
+
+- (void)applicationWillResignActive:(NSNotification *)notification {
+    (void)notification;
+    [self restoreViewport];
+}
+
+- (void)windowDidBecomeHidden:(NSNotification *)notification {
+    if (notification.object == self.window || notification.object == self.gameWindow)
+        [self restoreViewport];
+}
+
+- (void)exitEditor {
+    [self restoreViewport];
     [self endEditing:YES];
-    // Keep an in-progress editor and its local project available from the
-    // corner menu. Unity stays visible and the hidden panel cannot command it.
-    self.hidden = YES;
+    self.window.hidden = YES;
+    [self.gameWindow makeKeyWindow];
 }
 
 - (void)changeConnection {
+    [self restoreViewport];
     self.trustedDocument = NO;
     self.pairedPort = 0;
     if (self.web) {
@@ -207,7 +241,7 @@ NSString *const bridgeScript =
     self.web.navigationDelegate = self;
     self.web.hidden = YES;
     [self.body addArrangedSubview:self.web];
-    [self.web.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-8].active = YES;
+    [self.web.bottomAnchor constraintEqualToAnchor:self.safeAreaLayoutGuide.bottomAnchor].active = YES;
 
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:address]
                                                         cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
@@ -254,6 +288,14 @@ NSString *const bridgeScript =
     web.hidden = NO;
 }
 
+- (void)webView:(WKWebView *)web didStartProvisionalNavigation:(WKNavigation *)navigation {
+    (void)navigation;
+    if (web == self.web) {
+        self.trustedDocument = NO;
+        [self restoreViewport];
+    }
+}
+
 - (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
     (void)navigation;
     if (web != self.web || ([error.domain isEqualToString:NSURLErrorDomain] &&
@@ -274,10 +316,51 @@ NSString *const bridgeScript =
                                     @"エディターが終了しました。新しい接続コードで再接続してください。")];
 }
 
+- (NSDictionary *)dispatchOriginalMV:(NSDictionary *)request error:(NSString **)error {
+    NSString *command = request[@"command"];
+    if (!validVersion(request[@"version"]) || ![command isKindOfClass:NSString.class]) {
+        *error = @"Invalid original MV request.";
+        return nil;
+    }
+    const BOOL viewportRequest = [command isEqualToString:@"viewport"];
+    NSSet *commands = [NSSet setWithArray:@[@"status", @"open", @"play", @"pause", @"seek", @"close"]];
+    if (!viewportRequest && ![commands containsObject:command]) {
+        *error = @"Invalid original MV request.";
+        return nil;
+    }
+    if ([command isEqualToString:@"close"]) [self restoreViewport];
+
+    NSDictionary *nativeRequest = viewportRequest ? @{@"version":@1, @"command":@"status"} : request;
+    NSDictionary *result = SIFASMVBindingsEditorRequest(nativeRequest, error);
+    id unityController = UIApplication.sharedApplication.delegate;
+    UIWindow *editor = self.window;
+    const BOOL canCompose = attachedToOriginal(result) && !editor.hidden &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
+        ![SIFASMVExportStatus()[@"busy"] boolValue] &&
+        _viewport.supported(unityController, self.gameWindow, editor);
+    if (_viewport.session() && (!canCompose || ![_viewport.session() isEqual:result[@"session"]]))
+        [self restoreViewport];
+    if (viewportRequest &&
+        (!canCompose || ![result[@"session"] isEqual:request[@"session"]] ||
+         !_viewport.update(unityController, self.gameWindow, editor, self.web,
+                           request[@"session"], request[@"viewport"]))) {
+        [self restoreViewport];
+        *error = @"The original game viewport is unavailable.";
+        return nil;
+    }
+    if (canCompose) {
+        NSMutableDictionary *extended = [result mutableCopy];
+        extended[@"actions"] = [result[@"actions"] arrayByAddingObject:@"viewport"];
+        extended[@"viewportAttached"] = @(_viewport.attached());
+        result = extended;
+    }
+    return result;
+}
+
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
     WKSecurityOrigin *origin = message.frameInfo.securityOrigin;
     WKWebView *web = self.web;
-    if (self.hidden || !self.trustedDocument || web == nil || message.webView != web ||
+    if (!self.window || self.window.hidden || !self.trustedDocument || web == nil || message.webView != web ||
         controller != web.configuration.userContentController || ![message.name isEqualToString:channel] ||
         !message.frameInfo.isMainFrame || ![origin.protocol isEqualToString:@"http"] ||
         ![origin.host isEqualToString:@"127.0.0.1"] || origin.port != self.pairedPort ||
@@ -291,29 +374,8 @@ NSString *const bridgeScript =
     if (![parsed isKindOfClass:NSDictionary.class]) return;
     NSDictionary *request = parsed;
     if (!validID(request[@"id"])) return;
-    NSString *command = request[@"command"];
     NSString *error = nil;
-    NSDictionary *result = nil;
-    BOOL showOriginal = NO;
-    if (validVersion(request[@"version"]) && [command isKindOfClass:NSString.class]) {
-        NSSet *commands = [NSSet setWithArray:@[@"status", @"open", @"play", @"pause", @"seek", @"close"]];
-        if ([command isEqualToString:@"show"]) {
-            NSDictionary *status = SIFASMVBindingsEditorRequest(@{@"version":@1, @"command":@"status"}, &error);
-            if (canShowOriginal(status) && [status[@"session"] isEqual:request[@"session"]]) {
-                result = status;
-                showOriginal = YES;
-            } else {
-                error = @"The original MV session changed. Reconnect the preview.";
-            }
-        } else if ([commands containsObject:command]) {
-            result = SIFASMVBindingsEditorRequest(request, &error);
-        }
-    }
-    if (canShowOriginal(result)) {
-        NSMutableDictionary *supported = [result mutableCopy];
-        supported[@"actions"] = [result[@"actions"] arrayByAddingObject:@"show"];
-        result = supported;
-    }
+    NSDictionary *result = [self dispatchOriginalMV:request error:&error];
     NSDictionary *response = result ? @{@"version":@1, @"id":request[@"id"], @"ok":@YES, @"result":result}
         : @{@"version":@1, @"id":request[@"id"], @"ok":@NO, @"error":error ?: @"Invalid original MV request."};
     NSData *encoded = [NSJSONSerialization dataWithJSONObject:response options:0 error:nullptr];
@@ -325,36 +387,50 @@ NSString *const bridgeScript =
          "if(b&&typeof b.onmessage==='function')b.onmessage({data:new TextDecoder()"
          ".decode(Uint8Array.from(atob('%@'),c=>c.charCodeAt(0)))});})();",
          [encoded base64EncodedStringWithOptions:0]];
-    [web evaluateJavaScript:script completionHandler:^(__unused id output, NSError *javascriptError) {
-        if (showOriginal && !javascriptError && web == self.web) [self hideEditor];
-    }];
+    [web evaluateJavaScript:script completionHandler:nil];
+}
+@end
+
+@interface SIFASMVPlayCoverEditorWindowController : UIViewController
+@property(nonatomic, weak) UIViewController *gameController;
+@end
+
+@implementation SIFASMVPlayCoverEditorWindowController
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return self.gameController ? self.gameController.supportedInterfaceOrientations
+                               : [super supportedInterfaceOrientations];
+}
+- (BOOL)shouldAutorotate {
+    return self.gameController ? self.gameController.shouldAutorotate : [super shouldAutorotate];
+}
+- (BOOL)prefersStatusBarHidden {
+    return self.gameController ? self.gameController.prefersStatusBarHidden : [super prefersStatusBarHidden];
 }
 @end
 
 void SIFASMVPresentPlayCoverEditor(UIViewController *presenter) {
     if (![NSThread isMainThread] || !SIFASMVStandaloneRunOnMac()) return;
-    UIView *gameView = (presenter ?: SIFASMVStandalonePresenter()).viewIfLoaded;
-    if (!gameView.window) return;
-    static __weak SIFASMVPlayCoverEditorPanel *previousPanel;
-    SIFASMVPlayCoverEditorPanel *panel = previousPanel;
-    if (panel.superview == gameView) {
-        panel.hidden = NO;
-        [gameView bringSubviewToFront:panel];
-        return;
+    UIWindow *game = (presenter ?: SIFASMVStandalonePresenter()).viewIfLoaded.window;
+    if (!game) return;
+    static UIWindow *editor;
+    if (game == editor) return;
+    SIFASMVPlayCoverEditorPanel *panel = (SIFASMVPlayCoverEditorPanel *)editor.rootViewController.viewIfLoaded;
+    if (panel.gameWindow != game || editor.windowScene != game.windowScene) {
+        [panel exitEditor];
+        UIWindowScene *scene = game.windowScene;
+        editor = scene ? [[UIWindow alloc] initWithWindowScene:scene]
+                       : [[UIWindow alloc] initWithFrame:game.frame];
+        if (!scene && editor.screen != game.screen) editor.screen = game.screen;
+        editor.windowLevel = game.windowLevel + 1;
+        editor.backgroundColor = UIColor.clearColor;
+        editor.opaque = NO;
+        panel = [[SIFASMVPlayCoverEditorPanel alloc] initWithFrame:game.bounds];
+        panel.gameWindow = game;
+        SIFASMVPlayCoverEditorWindowController *root = [SIFASMVPlayCoverEditorWindowController new];
+        root.gameController = game.rootViewController;
+        root.view = panel;
+        editor.rootViewController = root;
     }
-    [panel removeFromSuperview];
-    panel = [[SIFASMVPlayCoverEditorPanel alloc] initWithFrame:CGRectZero];
-    previousPanel = panel;
-    panel.translatesAutoresizingMaskIntoConstraints = NO;
-    [gameView addSubview:panel];
-    UILayoutGuide *safe = gameView.safeAreaLayoutGuide;
-    NSLayoutConstraint *width = [panel.widthAnchor constraintEqualToAnchor:safe.widthAnchor multiplier:0.49];
-    width.priority = UILayoutPriorityDefaultHigh;
-    [NSLayoutConstraint activateConstraints:@[
-        [panel.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:8],
-        [panel.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
-        [panel.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-8],
-        [panel.widthAnchor constraintLessThanOrEqualToConstant:620],
-        width,
-    ]];
+    editor.frame = game.frame;
+    [editor makeKeyAndVisible];
 }

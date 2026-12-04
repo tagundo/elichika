@@ -66,6 +66,7 @@ def main() -> int:
                  'ElichikaMVEncoder.mm','tests/MVMenuProbe.mm')]
         closure=sources+[adapter,codec,native/'SIFASMVExportSession.h',native/'SIFASMVExportBindings.h',native/'SIFASMVExportFOV.hpp',
                  native/'SIFASMVStandaloneAdapter.h',native/'SIFASMVEditorPlayCover.h',native/'SIFASMVEditorWebPolicy.hpp',
+                 native/'SIFASMVInlineViewport.hpp',native/'SIFASMVInlineViewportGeometry.hpp',
                  native/'SIFASMVCornerHold.h',native/'ElichikaMVEncoder.h',native/'MVExportClock.hpp',
                  android/'android_mv_audio_provider.cpp',android/'android_mv_audio_provider.h',
                  android/'mv_audio_codec/clhca.h',android/'mv_audio_codec/clhca_data.h']
@@ -79,7 +80,7 @@ def main() -> int:
                                '-DSIFASMVStandaloneShowGame=SIFASMVProbeRealShowGame']
         run('compile-adapter',[*objc,*fake_fov_symbols,*fake_platform_symbols,'-c',str(adapter),'-o',str(adapter_object)],60)
         command=[*objc,*map(str,sources),str(adapter_object),str(codec_object)]
-        for framework in ('Foundation','UIKit','CoreGraphics','CoreFoundation','AVFoundation','CoreMedia','CoreVideo','AudioToolbox','VideoToolbox','WebKit'):
+        for framework in ('Foundation','UIKit','CoreGraphics','CoreFoundation','AVFoundation','CoreMedia','CoreVideo','AudioToolbox','VideoToolbox','QuartzCore','WebKit'):
             command+=['-framework',framework]
         run('compile-menu-probe',command+['-o',str(app/'MVMenuProbe')],120)
         run('adhoc-sign',['codesign','--force','--sign','-','--timestamp=none',str(app)],30)
