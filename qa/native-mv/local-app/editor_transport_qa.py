@@ -15,6 +15,7 @@ import subprocess
 import time
 from urllib.parse import urlsplit
 from urllib.request import urlopen
+from uuid import uuid4
 from xml.etree import ElementTree
 
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
@@ -347,7 +348,8 @@ class Editor:
         self.device.require_pid(self.pid)
         self.socket = connect(address, open_timeout=timeout, close_timeout=1, max_size=1024 * 1024)
         try:
-            observed = self.current_document(read_only=False)
+            observed = wait_for("the Android editor document to finish attaching",
+                                lambda: self.current_document(read_only=False), timeout)
             if self.document_id is None:
                 self.document_id = observed
             else:
@@ -407,12 +409,14 @@ class Editor:
         return self.read(take) if read_only else take()
 
     def current_document(self, *, read_only=True):
-        return self.evaluate("""(() => {
-            if (!document.__elichikaQaDocumentId) Object.defineProperty(document, '__elichikaQaDocumentId', {
-                value: crypto.randomUUID()
-            });
+        marker = json.dumps(uuid4().hex)
+        return self.evaluate(f"""(() => {{
+            if (typeof document === 'undefined' || !document.body || location.hash !== '#mv') return null;
+            if (!document.__elichikaQaDocumentId) Object.defineProperty(document, '__elichikaQaDocumentId', {{
+                value: {marker}
+            }});
             return document.__elichikaQaDocumentId;
-        })()""", read_only=read_only)
+        }})()""", read_only=read_only)
 
     def visible(self, selector):
         return self.evaluate(f"""(() => {{
