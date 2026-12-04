@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from urllib.request import urlopen
 from xml.etree import ElementTree
 
+from websockets.exceptions import ConnectionClosed, InvalidHandshake
 from websockets.sync.client import connect
 
 
@@ -29,6 +30,8 @@ SEEK_TIME = 24.0
 TRUSTED_QUERIES = {f"embedded=1&lang={lang}" for lang in ("en", "ko", "ja")}
 GUIDE_TITLES = {"Getting started", "시작하기", "はじめに"}
 GUIDE_CLOSE = {"Close", "닫기", "閉じる"}
+READ_TRANSPORT_ERRORS = (ConnectionClosed, OSError)
+REBIND_ERRORS = (*READ_TRANSPORT_ERRORS, InvalidHandshake)
 
 
 def ensure(condition, message):
@@ -36,13 +39,13 @@ def ensure(condition, message):
         raise RuntimeError(message)
 
 
-def wait_for(label, read, seconds, acceptable=bool):
+def wait_for(label, read, seconds, acceptable=bool, *, interval=0.25):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         value = read()
         if acceptable(value):
             return value
-        time.sleep(0.25)
+        time.sleep(interval)
     raise RuntimeError(f"Timed out waiting for {label}")
 
 
@@ -59,6 +62,63 @@ class Device:
     def pid(self):
         rows = self.run("shell", "pidof", APP, required=False).split()
         return int(rows[0]) if len(rows) == 1 and rows[0].isdigit() else None
+
+    def require_pid(self, expected):
+        current = self.pid()
+        if current == expected:
+            return
+        if self.run("get-state", timeout=8, required=False).strip() != "device":
+            raise RuntimeError("The Android device was unavailable while checking the Elichika process")
+        detail = f"replacement PID {current}" if current is not None else "process absent"
+        raise RuntimeError(f"The original Elichika PID {expected} was lost ({detail})")
+
+    def diagnostics(self, expected):
+        def read(*args):
+            try:
+                return self.run(*args, timeout=8, required=False)
+            except subprocess.TimeoutExpired:
+                return ""
+
+        online = read("get-state").strip() == "device"
+        rows = read("shell", "pidof", APP).split()
+        current = int(rows[0]) if len(rows) == 1 and rows[0].isdigit() else None
+        exit_info = read("shell", "dumpsys", "activity", "exit-info", APP)
+        exit_reason = None
+        for record in re.split(r"ApplicationExitInfo #\d+:", exit_info):
+            if not re.search(rf"\bpid\s*=\s*{expected}\b", record):
+                continue
+            reason = re.search(r"\breason\s*=\s*(\d+)(?:\s*\(([A-Z0-9_]+)\))?", record)
+            status = re.search(r"\bstatus\s*=\s*(-?\d+)", record)
+            if reason:
+                exit_reason = {"code": int(reason[1]), "name": reason[2],
+                               "status": int(status[1]) if status else None}
+                break
+        focused = read("shell", "dumpsys", "activity", "activities")
+        app_log = read("logcat", "-d", "-b", "main", "--pid=" + str(expected), "-v", "brief", "-s",
+                       "ElichikaNativeMV:I", "chromium:W", "cr_AwContents:W", "AndroidRuntime:E", "libc:F")
+        crash_log = read("logcat", "-d", "-b", "crash", "-v", "brief", "-t", "300")
+        crash = None
+        for record in re.split(r"(?=pid:\s*\d+,\s*tid:)", crash_log):
+            if not re.search(rf"pid:\s*{expected},\s*tid:", record) or f">>> {APP} <<<" not in record:
+                continue
+            signal = re.search(r"\bsignal\s+\d+\s+\((SIG[A-Z0-9]+)\)", record)
+            crash = {"signal": signal[1] if signal else None}
+            break
+        if crash is None:
+            signal = re.search(r"Fatal signal\s+\d+\s+\((SIG[A-Z0-9]+)\)", app_log)
+            if signal:
+                crash = {"signal": signal[1]}
+        renderer_loss = bool(re.search(
+            r"(?:renderer|render) process[^\n]*(?:crash|died|kill|gone)|onRenderProcessGone",
+            app_log, re.IGNORECASE))
+        return {"deviceOnline": online, "expectedPid": expected, "observedPid": current, "sameProcess": current == expected,
+                "mainActivityForeground": any(
+                    EDITOR in line and ("ResumedActivity" in line or "mResumed" in line)
+                    for line in focused.splitlines()),
+                "exitReason": exit_reason, "nativeCrash": crash, "webViewRendererLoss": renderer_loss,
+                "surfaceBound": "MV_EDITOR SURFACE_BOUND" in app_log,
+                "originalDomain": "original IL2CPP domain and UnityMain thread observed" in app_log,
+                "originalFrame": "MV_EDITOR FIRST_FRAME" in app_log}
 
     def tab_position(self):
         path = "/data/local/tmp/elichika-editor-transport-qa.xml"
@@ -136,9 +196,62 @@ def editor_socket(port):
 
 
 class Editor:
-    def __init__(self, socket):
-        self.socket = socket
+    def __init__(self, device, pid, port, address):
+        self.device = device
+        self.pid = pid
+        self.port = port
+        self.socket = None
         self.sequence = 0
+        self.reconnections = 0
+        self.document_start = None
+        self.bind(address, timeout=12)
+
+    def close(self):
+        if self.socket is not None:
+            self.socket.close()
+            self.socket = None
+
+    def bind(self, address, timeout):
+        self.device.require_pid(self.pid)
+        self.socket = connect(address, open_timeout=timeout, close_timeout=1, max_size=1024 * 1024)
+        try:
+            observed = self.evaluate("performance.timeOrigin")
+            ensure(isinstance(observed, (int, float)) and observed > 0,
+                   "The trusted Android editor document is not initialized")
+            if self.document_start is None:
+                self.document_start = observed
+            else:
+                ensure(observed == self.document_start, "The Android editor document was replaced after transport loss")
+            self.device.require_pid(self.pid)
+        except BaseException:
+            self.close()
+            raise
+
+    def reconnect(self):
+        self.close()
+        # The forward belongs to this package and PID. Discover the trusted
+        # /#mv target again without launching or reloading the app or editor.
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            self.device.require_pid(self.pid)
+            address = editor_socket(self.port)
+            if address is not None:
+                try:
+                    self.bind(address, timeout=3)
+                    self.reconnections += 1
+                    return
+                except REBIND_ERRORS:
+                    pass
+            time.sleep(0.5)
+        self.device.require_pid(self.pid)
+        raise RuntimeError("The same Elichika process did not restore its trusted editor transport")
+
+    def read(self, action):
+        try:
+            return action()
+        except READ_TRANSPORT_ERRORS:
+            self.reconnect()
+            return action()
 
     def call(self, method, **params):
         self.sequence += 1
@@ -151,20 +264,22 @@ class Editor:
             if "error" in message:
                 raise RuntimeError(f"WebView DevTools {method} failed")
             return message["result"]
-        raise RuntimeError(f"WebView DevTools {method} timed out")
+        raise TimeoutError(f"WebView DevTools {method} timed out")
 
-    def evaluate(self, javascript):
-        result = self.call("Runtime.evaluate", expression=javascript, returnByValue=True, awaitPromise=True)
-        if "exceptionDetails" in result:
-            raise RuntimeError("The Android editor returned a JavaScript exception during QA")
-        return result["result"].get("value")
+    def evaluate(self, javascript, read_only=False):
+        def take():
+            result = self.call("Runtime.evaluate", expression=javascript, returnByValue=True, awaitPromise=True)
+            if "exceptionDetails" in result:
+                raise RuntimeError("The Android editor returned a JavaScript exception during QA")
+            return result["result"].get("value")
+        return self.read(take) if read_only else take()
 
     def visible(self, selector):
         return self.evaluate(f"""(() => {{
             const node = document.querySelector({json.dumps(selector)});
             return !!node && !node.disabled && !!node.getClientRects().length &&
                 getComputedStyle(node).visibility === "visible";
-        }})()""")
+        }})()""", read_only=True)
 
     def click(self, selector):
         centre = self.evaluate(f"""(() => {{
@@ -195,8 +310,10 @@ class Editor:
         wait_for(f"{value} in {selector}", lambda: self.evaluate(selected), timeout)
 
     def original_status(self):
-        # A read-only independent bridge request. All launches and controls below go
-        # through actual UI handlers, with no test hooks or substituted time sources.
+        return self.read(self._original_status)
+
+    def _original_status(self):
+        # All launches and controls go through actual UI handlers.
         request_id = 2_000_000_000 + self.sequence
         return self.evaluate(f"""new Promise((resolve, reject) => {{
             const bridge = window.ElichikaOriginalMvNative;
@@ -205,7 +322,7 @@ class Editor:
             function finish(answer, error) {{
                 clearTimeout(timer);
                 if (events) bridge.removeEventListener('message', receive);
-                else bridge.onmessage = previous;
+                else if (bridge.onmessage === receive) bridge.onmessage = previous;
                 if (error) reject(new Error(error)); else resolve(answer);
             }}
             function receive(event) {{
@@ -257,15 +374,18 @@ def exercise(editor, device, pid, startup_seconds):
     editor.click("#mv-native-open")
 
     def read_ready():
+        device.require_pid(pid)
         evidence = device.original_engine(pid)
+        if not evidence["originalFrame"]:
+            return None
         status = editor.original_status()
         ensure(status.get("phase") != "error", "Unity reported an error opening the imported MV")
-        if evidence["originalFrame"] and status.get("phase") == "ready":
+        if status.get("phase") == "ready":
             ensure(all(evidence.values()), "Unity did not report its original domain, scene, and first frame")
             return status
         return None
 
-    ready = wait_for("rendered original Unity MV in the editor", read_ready, startup_seconds)
+    ready = wait_for("rendered original Unity MV in the editor", read_ready, startup_seconds, interval=1)
     ensure(ready.get("duration", 0) > SEEK_TIME + 3 and ready.get("session"), "Native clip identity or duration is missing")
 
     def read():
@@ -321,14 +441,29 @@ def main():
     pid = wait_for("normal Elichika process", device.pid, 60)
     x, y = wait_for("native 3D MV tab", device.tab_position, 90)
     device.run("shell", "input", "tap", str(x), str(y))
-    with device.devtools(pid) as port:
-        address = wait_for("trusted Android editor WebView or debug socket", lambda: editor_socket(port), 180)
-        with connect(address, open_timeout=12, max_size=1024 * 1024) as socket:
-            editor = Editor(socket)
-            result = exercise(editor, device, pid, args.startup_seconds)
-            if args.verify_live_floor:
-                from editor_live_floor_qa import exercise_live_floor
-                result["liveFloor"] = exercise_live_floor(editor, device, pid)
+    editor = None
+    try:
+        with device.devtools(pid) as port:
+            address = wait_for("trusted Android editor WebView or debug socket", lambda: editor_socket(port), 180)
+            editor = Editor(device, pid, port, address)
+            try:
+                result = exercise(editor, device, pid, args.startup_seconds)
+                if args.verify_live_floor:
+                    from editor_live_floor_qa import exercise_live_floor
+                    result["liveFloor"] = exercise_live_floor(editor, device, pid)
+                result["devtoolsReconnects"] = editor.reconnections
+            finally:
+                editor.close()
+    except (RuntimeError, ConnectionClosed, InvalidHandshake, OSError, subprocess.TimeoutExpired) as failure:
+        evidence = device.diagnostics(pid)
+        evidence["failureType"] = type(failure).__name__
+        evidence["devtoolsReconnects"] = editor.reconnections if editor is not None else 0
+        diagnostic = args.report.with_name(args.report.stem + "-failure.json")
+        diagnostic.parent.mkdir(parents=True, exist_ok=True)
+        receipt = json.dumps(evidence, indent=2) + "\n"
+        diagnostic.write_text(receipt, encoding="utf-8")
+        print(receipt, end="")
+        raise
     report = {"schema": "elichika.android-native-editor-transport/1", "region": "gl", "liveId": int(LIVE),
               "assetId": int(ASSET), "pickerStageId": int(STAGE), "checks": result}
     receipt = json.dumps(report, indent=2) + "\n"
