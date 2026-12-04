@@ -285,7 +285,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         }
         if (ready) {
             actions.put("play").put("pause").put("seek");
-            for (int kind = 1; kind <= 4; ++kind) {
+            for (int kind = 1; kind <= 5; ++kind) {
                 if ((snapshot.editCapabilities() & (1 << (kind - 1))) != 0) editKinds.put(kind);
             }
             if (editKinds.length() > 0) actions.put("previewEdits");
@@ -354,14 +354,14 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
 
     private static OriginalMvEditorSession.TimelineEdit readEdit(JSONObject edit,
             OriginalMvEditorSession.Snapshot snapshot) throws JSONException {
-        final int kind = (int) integer(edit, "kind", 1, 4);
+        final int kind = (int) integer(edit, "kind", 1, 5);
         final int track = (int) integer(edit, "track", 1, 2);
         final double sourceStart = number(edit, "sourceStartSeconds");
         final double sourceDuration = number(edit, "sourceDurationSeconds");
         final double start = edit.has("startSeconds") ? number(edit, "startSeconds") : 0;
         final double duration = edit.has("durationSeconds") ? number(edit, "durationSeconds") : 0;
         final double value = edit.has("value") ? number(edit, "value") : 0;
-        if ((snapshot.editCapabilities() & (1 << (kind - 1))) == 0 || track != (kind == 1 ? 1 : 2) ||
+        if ((snapshot.editCapabilities() & (1 << (kind - 1))) == 0 || track != (kind == 1 || kind == 5 ? 1 : 2) ||
                 !validSpan(sourceStart, sourceDuration, snapshot.duration() + ORIGINAL_SPAN_TOLERANCE)) {
             throw new JSONException("Unsupported original MV source event");
         }

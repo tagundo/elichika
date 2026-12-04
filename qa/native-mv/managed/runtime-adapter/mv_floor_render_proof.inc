@@ -72,7 +72,7 @@
         return observation;
     }
 
-    std::optional<std::string> observeFloorRender(Ref actor, FloorPreview &floor, const PlaybackReading &reading,
+    std::optional<std::string> observeFloorRender(Ref actor, TimelineClipPreview &floor, const PlaybackReading &reading,
                                                   int revision, int &lastFrame) {
         const Class integer = klass("System", "Int32");
         const int frame = value<int32_t>(method(klass("UnityEngine", "Time"), "get_frameCount", true, integer));

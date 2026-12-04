@@ -51,7 +51,7 @@ jobs:
           VERIFY_EDITOR: ${{ inputs.verify_editor }}
           MV_EDITED_TIMELINE_OBSERVER: ${{ inputs.verify_edited_timeline }}
           MV_CAMERA_CLIP_PROOF: ${{ inputs.verify_camera_clip }}
-          MV_LIVE_CAMERA_FOV: ${{ inputs.verify_editor && (inputs.editor_diagnostics == 'camera-live' || inputs.editor_diagnostics == 'floor-quality-replay') }}
+          MV_LIVE_CAMERA_FOV: ${{ inputs.verify_editor && (inputs.editor_diagnostics == 'camera-live' || inputs.editor_diagnostics == 'floor-quality-replay' || inputs.editor_diagnostics == 'private-worker') }}
           MV_FLOOR_RENDER_PROOF: ${{ startsWith(inputs.editor_diagnostics, 'floor-') }}
           MV_FLOOR_PARTICLE_REPLAY: ${{ inputs.editor_diagnostics == 'floor-replay' || inputs.editor_diagnostics == 'floor-high-replay' || inputs.editor_diagnostics == 'floor-quality-replay' }}
           MV_FLOOR_HIGH_QUALITY: ${{ inputs.editor_diagnostics == 'floor-high' || inputs.editor_diagnostics == 'floor-high-replay' }}

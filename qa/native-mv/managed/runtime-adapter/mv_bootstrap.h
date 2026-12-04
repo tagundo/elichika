@@ -37,6 +37,7 @@ enum MvTimelineEditKind {
     MV_EDIT_ASSET_RETIME = 2,
     MV_EDIT_ASSET_CLONE = 3,
     MV_EDIT_ASSET_DELETE = 4,
+    MV_EDIT_CAMERA_DELETE = 5,
 };
 
 enum MvTimelineTrack {
