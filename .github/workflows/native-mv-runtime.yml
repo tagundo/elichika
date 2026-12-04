@@ -276,6 +276,16 @@ jobs:
           done
           tail -8 "$work/fixture/private-startup.log"
           exit 1
+      - name: Prepare verified WebView control packs
+        if: inputs.verify_editor && inputs.editor_diagnostics == 'web-only' && !inputs.verify_playback
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$RUNNER_TEMP/mv
+          git submodule update --init --depth 1 assets
+          mkdir -p "$work/web-only"
+          bash qa/native-mv/server/start_runner_fixture.sh "$PWD" \
+            "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" "$work/web-only" --stock-packs-only
       - name: Run original Unity in the Elichika Activity
         shell: bash
         run: |
@@ -300,6 +310,16 @@ jobs:
           printf '{"abi":"%s","pageSize":%s}\n' "$abi" "$page_size" | tee "$work/evidence/android-platform.json"
           test -z "$(adb -s "$device" shell pm path com.klab.lovelive.allstars.global)"
           adb -s "$device" install --abi arm64-v8a --no-streaming "$work/local.apk"
+          install_stock_cache() {
+            local cache_zip=$1 size
+            { cat "$cache_zip"; sleep 1; } | \
+              adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; mkdir -p files; cat > files/mv-lab-stock-cache.zip'"
+            size=$(wc -c < "$cache_zip")
+            test "$(adb -s "$device" shell "run-as com.tagundo.elichika stat -c '%s %a' files/mv-lab-stock-cache.zip" | tr -d '\r')" = "$size 600"
+            if [[ "$VERIFY_EDITOR" == true ]]; then
+              adb -s "$device" shell "run-as com.tagundo.elichika sh -c 'umask 077; mkdir -p files/files; unzip -q files/mv-lab-stock-cache.zip -d files/files'"
+            fi
+          }
           if [[ "$VERIFY_PLAYBACK" == true ]]; then
             fixture=$work/fixture/device-fixture
             port=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["port"]))' "$fixture/device-endpoint.json")
@@ -351,13 +371,7 @@ jobs:
                   --output "$work/original-packs" --receipt "$work/private-pack-receipt.json" \
                   --zip "$work/private-mv-cache.zip" --include-common-cutin --include-loading-card
               fi
-              { cat "$work/private-mv-cache.zip"; sleep 1; } | \
-                adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; cat > files/mv-lab-stock-cache.zip'"
-              size=$(wc -c < "$work/private-mv-cache.zip")
-              test "$(adb -s "$device" shell "run-as com.tagundo.elichika stat -c '%s %a' files/mv-lab-stock-cache.zip" | tr -d '\r')" = "$size 600"
-              if [[ "$VERIFY_EDITOR" == true ]]; then
-                adb -s "$device" shell "run-as com.tagundo.elichika sh -c 'umask 077; mkdir -p files/files; unzip -q files/mv-lab-stock-cache.zip -d files/files'"
-              fi
+              install_stock_cache "$work/private-mv-cache.zip"
               if [[ "$VERIFY_CAMERA_CLIP" == true ]]; then
                 clip_options=()
                 clip_sha=767a671ec8648f5ec8f6c1158d916dd6df076b63d99a1cf7779e008b70d2a52e
@@ -374,6 +388,11 @@ jobs:
                   adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; cat > files/mv-lab-camera-clip.unity'"
               fi
             fi
+          elif [[ "$EDITOR_DIAGNOSTICS" == web-only ]]; then
+            reverse_maps=$(adb -s "$device" reverse --list)
+            test -z "$reverse_maps"
+            install_stock_cache "$work/web-only/private-mv-cache.zip"
+            cp "$work/web-only/stock-pack-receipt.json" "$work/evidence/web-only-stock-packs.json"
           fi
           adb -s "$device" logcat -b crash -c
           marker='original IL2CPP domain and UnityMain thread observed'

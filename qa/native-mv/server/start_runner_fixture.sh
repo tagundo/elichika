@@ -2,13 +2,18 @@
 set -euo pipefail
 
 if [[ $# -lt 3 ]]; then
-  printf 'Usage: %s PINNED_ELICHIKA_SOURCE PINNED_GL_APK EMPTY_WORK_DIRECTORY [--archive-fallback] [--prefetch-song-packages] [--prefetch-common-cutin] [--prefetch-loading-card] [--edited-replay]\n' "$0" >&2
+  printf 'Usage: %s ELICHIKA_SOURCE PINNED_GL_APK EMPTY_WORK_DIRECTORY [--stock-packs-only | --archive-fallback --prefetch-song-packages --prefetch-common-cutin --prefetch-loading-card --edited-replay]\n' "$0" >&2
   exit 2
 fi
 root=$(cd -- "$1" && pwd)
 apk=$(realpath -- "$2")
 work=$(realpath -- "$3")
 shift 3
+stock_packs_only=false
+if [[ $# == 1 && "${1:-}" == --stock-packs-only ]]; then
+  stock_packs_only=true
+  shift
+fi
 edited_replay=false
 for option in "$@"; do
   case "$option" in
@@ -28,7 +33,9 @@ profile_size=16391747
 profile_sha=ffe3108328bba399c2ec8cde57df170c84b3116e1831d1a3a5cdb343ac029b53
 profile_url=https://archive.org/download/elichika-assets-20261115-e316340d-fa6f6031-b00/elichika-selective-five-v1/profiles/gl/android/en.json
 
-[[ "$(git -C "$root" rev-parse HEAD)" == "$expected_source" ]]
+if ! "$stock_packs_only"; then
+  [[ "$(git -C "$root" rev-parse HEAD)" == "$expected_source" ]]
+fi
 [[ "$(git -C "$root/assets" rev-parse HEAD)" == "$expected_assets" ]]
 [[ -z "$(git -C "$root" status --porcelain --untracked-files=no)" ]]
 [[ -d "$work" && ! -e "$work/device-fixture" ]]
@@ -51,6 +58,14 @@ if len(payload) != size or hashlib.sha256(payload).hexdigest() != expected:
 with Path(output).open("xb") as inventory:
     inventory.write(payload)
 PY
+
+if "$stock_packs_only"; then
+  exec python3 -B "$lab/server/stage_native_player_packs.py" \
+    --session "$lab/inputs/fixtures/1203503-golden-session.json" \
+    --inventory "$work/GL-Android-English.json" --catalog "$root/assets/db/gl/asset_a_en.db" \
+    --physical-root "$work/packs" --output "$work/original-packs" --receipt "$work/stock-pack-receipt.json" \
+    --zip "$work/private-mv-cache.zip" --fetch-missing --include-common-cutin --include-loading-card
+fi
 
 (cd -- "$root" && go build -o "$work/elichika-server" .)
 protocol="$lab/server/probe_protocol.py"

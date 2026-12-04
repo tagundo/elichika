@@ -107,7 +107,7 @@ jobs:
       actions: read
     uses: ./.github/workflows/native-mv-runtime.yml
     with:
-      verify_playback: ${{ inputs.original_mv_editor_diagnostics != 'private-worker' }}
+      verify_playback: ${{ inputs.original_mv_editor_diagnostics != 'private-worker' && inputs.original_mv_editor_diagnostics != 'web-only' }}
       prepare_original_cache: ${{ inputs.original_mv_editor_diagnostics != 'private-worker' }}
       verify_editor: true
       editor_diagnostics: ${{ inputs.original_mv_editor_diagnostics }}

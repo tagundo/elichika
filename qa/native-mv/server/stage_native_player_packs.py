@@ -63,9 +63,14 @@ def stage(args):
         spool = Path(temp)
         cache = spool / "packed-files"
         cache.mkdir(mode=0o700)
-        missing = [row for row in extra if not (args.physical_root / row["name"]).exists()]
-        if missing and args.fetch_extra:
-            budget = sum(pack["bytes"] for pack in extra)
+        fetchable = ()
+        if args.fetch_missing:
+            fetchable = packs.values()
+        elif args.fetch_extra:
+            fetchable = extra
+        missing = [row for row in fetchable if not (args.physical_root / row["name"]).exists()]
+        if missing:
+            budget = sum(pack["bytes"] for pack in fetchable)
             assets_for_session({"packs": missing}, inventory, spool, byte_limit=budget)
         records = []
         for name, pack in sorted(packs.items()):
@@ -112,7 +117,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("session", "inventory", "catalog", "physical-root", "output", "receipt"):
         parser.add_argument("--" + name, required=True, type=lambda path: Path(path).absolute())
-    parser.add_argument("--fetch-extra", action="store_true", help="retrieve only missing members of the selected pinned closure")
+    fetch = parser.add_mutually_exclusive_group()
+    fetch.add_argument("--fetch-extra", action="store_true", help="retrieve missing additions to the base fixture")
+    fetch.add_argument("--fetch-missing", action="store_true", help="retrieve any missing packs in the selected pinned closure")
     parser.add_argument("--include-common-cutin", action="store_true", help="add the pinned original common and trio cutin packs")
     parser.add_argument("--include-loading-card", action="store_true", help="add the exact stock jacket and transition backdrop packs")
     parser.add_argument("--zip", type=lambda path: Path(path).absolute(), help="also stage a private QA importer ZIP")
