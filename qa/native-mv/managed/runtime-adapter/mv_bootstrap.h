@@ -66,6 +66,10 @@ MvBootstrap *mv_bootstrap_create(MvBootstrapRequest request);
  * Copies exactly 32 raw key bytes and refuses already seeded profiles. */
 int mv_bootstrap_set_local_account(MvBootstrap *bootstrap, int32_t userId,
                                    int32_t authorizationCount, const uint8_t *key, size_t keySize);
+#ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
+/* Only the private pinned stock fixture may supply its expected CAB before UnityMain starts. */
+int mv_bootstrap_set_camera_proof(MvBootstrap *bootstrap, const uint8_t *cab, size_t bytes);
+#endif
 /* The host invokes this only from its real UnityMain callback. The handle is
  * borrowed from the exact, initialized original GL libil2cpp and may initially
  * be null. Calls on another thread are rejected. No Unity runtime is loaded here. */

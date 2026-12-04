@@ -921,6 +921,9 @@ struct Game {
     }
 
 #include "mv_floor_preview.inc"
+#ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
+#include "mv_camera_clip_proof.inc"
+#endif
 
 #ifdef ELICHIKA_NATIVE_MV_EDITED_REPLAY_OBSERVER
     struct ObservedReplayTrack {
@@ -1026,6 +1029,11 @@ struct MvBootstrap {
     std::unique_ptr<Game> game;
     std::unique_ptr<Game::FloorPreview> floorPreview;
     bool checkedFloorPreview = false;
+#ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
+    std::vector<uint8_t> cameraProofBytes;
+    std::unique_ptr<Game::CameraClipProof> cameraClipProof;
+    bool cameraClipProofFailed = false;
+#endif
     void *borrowedHandle = nullptr;
 
     void advance(int next, const char *message) {
@@ -1120,6 +1128,19 @@ struct MvBootstrap {
                             } catch (const std::exception &failure) {
                                 detail = std::string("Original replay observation unavailable: ") + failure.what();
                                 observedEditedReplay = true;
+                            }
+                        }
+#endif
+#ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
+                        if (!cameraProofBytes.empty() && !cameraClipProofFailed && before.musicPlaying) {
+                            try {
+                                if (!cameraClipProof) cameraClipProof = std::make_unique<Game::CameraClipProof>(*game);
+                                if (const auto witness = cameraClipProof->tick(director, timeline, before, cameraProofBytes)) {
+                                    detail = *witness;
+                                }
+                            } catch (const std::exception &error) {
+                                cameraClipProofFailed = true;
+                                detail = std::string("Original temporary camera failed: ") + error.what();
                             }
                         }
 #endif
@@ -1357,6 +1378,21 @@ extern "C" int mv_bootstrap_enqueue_command(MvBootstrap *bootstrap, int command,
     bootstrap->pendingPlaybackCommand = PlaybackCommand{command, requestId, seconds};
     return 1;
 }
+
+#ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
+extern "C" int mv_bootstrap_set_camera_proof(MvBootstrap *bootstrap, const uint8_t *cab, size_t bytes) {
+    if (!bootstrap || bootstrap->unityThread != std::thread::id{} || !bootstrap->cameraProofBytes.empty() ||
+        bootstrap->request.liveMaster != 12035 || bootstrap->request.asset != 1203503 ||
+        bootstrap->request.difficulty != 12035301 || bootstrap->request.stage != 1000601 || bootstrap->request.deck != 2 ||
+        !cab || bytes < 1024 || bytes > 256 * 1024 || std::memcmp(cab, "UnityFS", 8) != 0) return 0;
+    try {
+        bootstrap->cameraProofBytes.assign(cab, cab + bytes);
+        return 1;
+    } catch (const std::bad_alloc &) {
+        return 0;
+    }
+}
+#endif
 
 extern "C" int mv_bootstrap_enqueue_edits(MvBootstrap *bootstrap, int64_t requestId, const MvTimelineEdit *edits, size_t count) {
     if (!bootstrap || requestId <= 0 || count > MV_TIMELINE_EDIT_LIMIT || (count && !edits)) return 0;
