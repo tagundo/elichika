@@ -209,7 +209,8 @@ func jpGlobalTables(query jpGlobalQueryer, schema string) (map[string]string, er
 			return nil, err
 		}
 		key := strings.ToLower(name)
-		if strings.HasPrefix(key, "sqlite_") || key == "assetversion" || key == jpGlobalMarker {
+		// MV Studio's stock MV bookkeeping is region-local (jp_global_mv_studio.go).
+		if strings.HasPrefix(key, "sqlite_") || key == "assetversion" || key == jpGlobalMarker || key == jpGlobalStockTimelines {
 			continue
 		}
 		tables[key] = name
@@ -368,6 +369,11 @@ func mergeJPGlobalPair(pair jpGlobalPair, fingerprint string) (int64, int64, err
 	if err != nil {
 		return 0, 0, err
 	}
+	// JP's MV Studio stock overrides stay in JP (jp_global_mv_studio.go).
+	overrides, err := readJPGlobalPairOverrides(pair)
+	if err != nil {
+		return 0, 0, err
+	}
 	before := map[string]int64{}
 	if pair.asset {
 		rows, err := tx.Query("SELECT package_key, COUNT(*) FROM main.m_asset_package_mapping GROUP BY package_key")
@@ -389,6 +395,11 @@ func mergeJPGlobalPair(pair jpGlobalPair, fingerprint string) (int64, int64, err
 			return 0, 0, err
 		}
 	}
+	// The stage-only JP overrides of MVs GL already has (before JP's rows are inserted).
+	glAssets, err := overrides.glAssets(tx, plan)
+	if err != nil {
+		return 0, 0, err
+	}
 	var inserted int64
 	for _, table := range plan {
 		var columns []string
@@ -396,7 +407,8 @@ func mergeJPGlobalPair(pair jpGlobalPair, fingerprint string) (int64, int64, err
 			columns = append(columns, quoteJPGlobalIdentifier(column.name))
 		}
 		list := strings.Join(columns, ", ")
-		result, err := tx.Exec("INSERT INTO main." + quoteJPGlobalIdentifier(table.name) + " (" + list + ") SELECT " + list + " FROM jp_content." + quoteJPGlobalIdentifier(table.sourceName) + " WHERE true ON CONFLICT DO NOTHING")
+		exclusion, args := overrides.exclusion(table)
+		result, err := tx.Exec("INSERT INTO main."+quoteJPGlobalIdentifier(table.name)+" ("+list+") SELECT "+list+" FROM jp_content."+quoteJPGlobalIdentifier(table.sourceName)+" WHERE true"+exclusion+" ON CONFLICT DO NOTHING", args...)
 		if err != nil {
 			return 0, 0, fmt.Errorf("%s: %w", table.name, err)
 		}
@@ -412,6 +424,8 @@ func mergeJPGlobalPair(pair jpGlobalPair, fingerprint string) (int64, int64, err
 		if err != nil {
 			return 0, 0, err
 		}
+	} else if err = overrides.restoreStockTimelines(tx, plan, glAssets); err != nil {
+		return 0, 0, err
 	}
 	if _, err = tx.Exec("CREATE TABLE IF NOT EXISTS " + quoteJPGlobalIdentifier(jpGlobalMarker) + " (id INTEGER PRIMARY KEY CHECK(id = 1), source_sha TEXT NOT NULL, algorithm_version TEXT NOT NULL)"); err != nil {
 		return 0, 0, err
@@ -450,6 +464,16 @@ func updateJPGlobalPackages(tx *sql.Tx, plan []jpGlobalTable, before map[string]
 	if err != nil {
 		return 0, err
 	}
+	columns := jpGlobalMappingColumns(plan)
+	for _, item := range changed {
+		if err := writeJPGlobalPackage(tx, columns, item.key, item.count); err != nil {
+			return 0, err
+		}
+	}
+	return int64(len(changed)), nil
+}
+
+func jpGlobalMappingColumns(plan []jpGlobalTable) []string {
 	var columns []string
 	for _, table := range plan {
 		if strings.EqualFold(table.name, "m_asset_package_mapping") {
@@ -458,48 +482,50 @@ func updateJPGlobalPackages(tx *sql.Tx, plan []jpGlobalTable, before map[string]
 			}
 		}
 	}
+	return columns
+}
+
+func writeJPGlobalPackage(tx *sql.Tx, columns []string, key string, packCount int64) error {
 	list := strings.Join(columns, ", ")
-	for _, item := range changed {
-		rows, err := tx.Query("SELECT "+list+" FROM m_asset_package_mapping WHERE package_key = ? ORDER BY "+list, item.key)
-		if err != nil {
-			return 0, err
-		}
-		hash := sha1.New() // Client package versions are 40 hexadecimal characters.
-		io.WriteString(hash, jpGlobalAlgorithm+"\n"+list+"\n")
-		for rows.Next() {
-			values := make([]any, len(columns))
-			pointers := make([]any, len(values))
-			for index := range values {
-				pointers[index] = &values[index]
-			}
-			if err = rows.Scan(pointers...); err != nil {
-				rows.Close()
-				return 0, err
-			}
-			encoded, err := json.Marshal(values)
-			if err != nil {
-				rows.Close()
-				return 0, err
-			}
-			hash.Write(encoded)
-			hash.Write([]byte{'\n'})
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return 0, err
-		}
-		result, err := tx.Exec("UPDATE m_asset_package SET version = ?, pack_num = ? WHERE package_key = ?", hex.EncodeToString(hash.Sum(nil)), item.count, item.key)
-		if err != nil {
-			return 0, err
-		}
-		count, err := result.RowsAffected()
-		if err != nil {
-			return 0, err
-		}
-		if count != 1 {
-			return 0, fmt.Errorf("package mappings have no unique package header: %s", item.key)
-		}
+	rows, err := tx.Query("SELECT "+list+" FROM m_asset_package_mapping WHERE package_key = ? ORDER BY "+list, key)
+	if err != nil {
+		return err
 	}
-	return int64(len(changed)), nil
+	hash := sha1.New() // Client package versions are 40 hexadecimal characters.
+	io.WriteString(hash, jpGlobalAlgorithm+"\n"+list+"\n")
+	for rows.Next() {
+		values := make([]any, len(columns))
+		pointers := make([]any, len(values))
+		for index := range values {
+			pointers[index] = &values[index]
+		}
+		if err = rows.Scan(pointers...); err != nil {
+			rows.Close()
+			return err
+		}
+		encoded, err := json.Marshal(values)
+		if err != nil {
+			rows.Close()
+			return err
+		}
+		hash.Write(encoded)
+		hash.Write([]byte{'\n'})
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	result, err := tx.Exec("UPDATE m_asset_package SET version = ?, pack_num = ? WHERE package_key = ?", hex.EncodeToString(hash.Sum(nil)), packCount, key)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count != 1 {
+		return fmt.Errorf("package mappings have no unique package header: %s", key)
+	}
+	return nil
 }

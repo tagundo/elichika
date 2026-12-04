@@ -7,6 +7,10 @@ on:
         description: "Review app version YYYY.MM.DD[.N]; blank uses macos/VERSION"
         required: false
         default: ""
+      validated_release:
+        description: "Publish already-validated APK/Mac artifacts using the reviewed JSON manifest; blank performs the normal app build"
+        required: false
+        default: ""
   pull_request:
     paths:
       - 'macos/**'
@@ -37,11 +41,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: macos-${{ inputs.validated_release && 'validated-release' || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ !inputs.validated_release }}
 
 jobs:
   apple-silicon:
+    if: ${{ !inputs.validated_release }}
     # Explicit standard ARM64 label; macos-14 retired in November 2026.
     runs-on: macos-15
     timeout-minutes: 60
@@ -120,6 +125,9 @@ jobs:
           python3 macos/build/build_payload.py --repo . --output "$RUNNER_TEMP/elichika-macos-shared"
 
       - name: Build self-contained signed app with private Python and executables
+        id: bundle_build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           python3 macos/build/build_app.py --repo . \
@@ -133,6 +141,32 @@ jobs:
           python3 macos/ci/audit_bundle.py \
             --app "$RUNNER_TEMP/elichika-macos-built/Elichika.app" --arch arm64 \
             --report "$RUNNER_TEMP/macos-evidence/bundle-before-launch.json"
+
+      - name: Preserve the signed candidate before mandatory execution gates
+        if: ${{ always() && steps.bundle_build.outcome == 'success' }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, sys
+          sys.path.insert(0, 'macos/build')
+          from common import archive_app, write_json
+          temporary = pathlib.Path(os.environ['RUNNER_TEMP'])
+          destination = temporary / 'macos-candidate'
+          destination.mkdir(exist_ok=True)
+          name = 'Elichika-' + os.environ['ELICHIKA_MAC_VERSION'] + '-UNVALIDATED-AppleSilicon.app.zip'
+          receipt = archive_app(temporary / 'elichika-macos-built/Elichika.app', destination / name)
+          receipt.update(status='UNVALIDATED_CANDIDATE_NOT_FOR_DELIVERY', source_commit=os.environ['GITHUB_SHA'],
+                         workflow_run=os.environ['GITHUB_RUN_ID'], mandatory_execution_gates='PENDING')
+          write_json(destination / 'candidate-manifest.json', receipt)
+          PY
+
+      - name: Upload candidate for exact-byte diagnostic reruns
+        if: ${{ always() && steps.bundle_build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: elichika-macos-unvalidated-candidate
+          path: ${{ runner.temp }}/macos-candidate/
+          if-no-files-found: error
+          compression-level: 0
 
       - name: Test bundled interpreter, native codecs and HTTPS without runtime installation
         run: |
@@ -157,11 +191,28 @@ jobs:
           print(evidence, end='')
           if result.returncode or 'skipped=' in evidence or "... skipped " in evidence:
               raise SystemExit('Bundled runtime tests must all pass without skipped integrations')
+          required_texture_cases = (
+              'test_large_png_and_layer_project_roundtrip_preserves_every_pixel',
+              'test_large_texture_state_exports_packages_and_restores_exact_pixels',
+              'test_texture_envelopes_remain_bounded_and_same_origin_authenticated',
+          )
+          for name in required_texture_cases:
+              passed = name + ' (test_macos_runtime_texture_io.MacTextureIOTests.' + name + ') ... ok'
+              if evidence.splitlines().count(passed) != 1:
+                  raise SystemExit('Bundled texture HTTP integration must execute and pass exactly once: ' + name)
           PY
 
-      - name: Exercise actual app, shared 3D editing, clean quit and relocated relaunch
+      - name: Verify packaged motion, physics, mesh and transplant workbench
         run: |
-          python3 macos/ci/run_app_smoke.py \
+          python3 macos/ci/verify_workbench.py --repo . \
+            --app "$RUNNER_TEMP/elichika-macos-built/Elichika.app" \
+            --report "$RUNNER_TEMP/macos-evidence/workbench-tests.json"
+
+      - name: Exercise actual app, shared 3D editing, clean quit and relocated relaunch
+        env:
+          ELICHIKA_NATIVE_PCM_GAME_QA: "1"
+        run: |
+          python3 macos/ci/diagnose_app_smoke.py --repo . \
             --app "$RUNNER_TEMP/elichika-macos-built/Elichika.app" \
             --evidence "$RUNNER_TEMP/macos-evidence" \
             --relocation "$RUNNER_TEMP/이동한 Elichika 앱/Elichika.app"
@@ -201,4 +252,41 @@ jobs:
             ${{ runner.temp }}/macos-evidence/
             !${{ runner.temp }}/macos-evidence/native-app-data/application-support/**
             !${{ runner.temp }}/macos-evidence/native-app-data/sukusta/**
+          if-no-files-found: warn
+
+  publish-validated-apps:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.validated_release != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Check out the exact reviewed publisher source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify all three runs and publish their exact validated app bytes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VALIDATED_RELEASE_JSON: ${{ inputs.validated_release }}
+          APP_SOURCE_SHA: ${{ fromJSON(inputs.validated_release).source_sha }}
+        run: |
+          python3 macos/ci/publish_validated_apps.py \
+            --manifest-env VALIDATED_RELEASE_JSON \
+            --repository "$GITHUB_REPOSITORY" \
+            --source-sha "$APP_SOURCE_SHA" \
+            --publisher-source-sha "$GITHUB_SHA" \
+            --version-file macos/VERSION \
+            --work-dir "$RUNNER_TEMP/validated-app-release"
+
+      - name: Preserve validated publication evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: validated-app-release-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/validated-app-release/publish-result.json
           if-no-files-found: warn

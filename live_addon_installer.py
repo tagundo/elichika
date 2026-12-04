@@ -24,7 +24,7 @@ import sys
 import shutil
 import hashlib
 from datetime import datetime
-from sukusta_paths import installer_scan_path, termux_storage_missing
+from sukusta_paths import installer_dictionary_text, installer_scan_path, termux_storage_missing
 
 # ============================================================
 # 1. 데이터 테이블
@@ -596,8 +596,7 @@ def insert_package_rows(cursor):
 # ============================================================
 
 # ---- 어필 찬스 미션 문구 사전 (4개 사전 DB에서 exec 됨) ----
-with open("dictionary_live_en.txt", 'r', encoding='utf-8') as key_file:
-    keyload = key_file.read()
+keyload = installer_dictionary_text("dictionary_live_en.txt")
 
 # ---- 애드온 설정 기본값 (zip 안의 .txt가 exec로 덮어씀) ----
 appeal_chance_easy = None
@@ -1057,14 +1056,7 @@ for package_db_path in PACKAGE_DB_PATHS:
 print("deleting temp folder")
 shutil.rmtree(temp_directory, ignore_errors=True)
 
-with open(check_json_config, 'r') as f:
-    config_elichika = json.load(f)
-    xcheck_cdn = config_elichika.get('cdn_server')
-    if xcheck_cdn != "http://127.0.0.1:8080/static":
-        config_elichika['cdn_server'] = "http://127.0.0.1:8080/static"
-        with open(check_json_config, 'w') as f:
-            json.dump(config_elichika, f, indent=4)
-            print("CDN server updated to http://127.0.0.1:8080/static")
+print("Added files are served automatically by Elichika; the source CDN setting is unchanged.")
 
 print("FINISHED")
 sys.exit(1)

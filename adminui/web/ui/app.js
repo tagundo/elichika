@@ -1,6 +1,7 @@
 "use strict";
 
-const state = { tools: [], currentTool: null, es: null, jobId: null, lang: null, languages: [], deleteReview: null, formGeneration: 0, running: false };
+const state = { tools: [], currentTool: null, es: null, jobId: null, lang: null, languages: [], deleteReview: null, formGeneration: 0, running: false, thumbnailRenderController: null };
+const addonFileControls = new Set();
 const $ = (s) => document.querySelector(s);
 // Only presentation is queued. SSE parsing, progress and job decisions remain
 // synchronous, and no raw line is summarized, retimed, deduplicated or dropped.
@@ -30,6 +31,7 @@ async function loadI18n() {
   } catch (e) { I18N = {}; }
 }
 function applyStaticI18n() {
+  document.documentElement.lang = state.lang || "en";
   document.querySelectorAll("[data-i18n]").forEach((n) => { n.textContent = T(n.dataset.i18n); });
 }
 const el = (tag, attrs = {}, children = []) => {
@@ -75,6 +77,7 @@ async function loadTools() {
 function buildLangSelect() {
   const sel = $("#lang-select");
   if (!sel) return;
+  sel.setAttribute("aria-label", T("Language"));
   sel.innerHTML = "";
   const langs = state.languages.length ? state.languages : [["en", "English"]];
   for (const [code, name] of langs) {
@@ -86,6 +89,7 @@ function buildLangSelect() {
 }
 
 async function changeLang(code) {
+  invalidateInstallerThumbnail();
   state.lang = code;
   localStorage.setItem("sifas_lang", code);
   await loadI18n();
@@ -117,41 +121,67 @@ function selectTool(id) {
 }
 
 function renderForm() {
+  cancelAddonFileImports();
+  invalidateInstallerThumbnail();
   state.formGeneration += 1;
   state.deleteReview = null;
   const tool = state.currentTool;
   const panel = $("#tool-panel");
+  if (window.GameQualitySettings) window.GameQualitySettings.unmount(panel);
   panel.innerHTML = "";
   panel.appendChild(el("h2", { text: tool.label }));
   panel.appendChild(el("p", { class: "desc", text: tool.description || "" }));
 
+  if (tool.id === "game_quality" && window.GameQualitySettings) {
+    window.GameQualitySettings.mount(panel, { language: state.lang, onBusy: setRunning, isBusy: () => state.running });
+    return;
+  }
+
   const form = el("form", { id: "tool-form", onsubmit: (e) => { e.preventDefault(); runTool(); } });
-  if (tool.id === "costume_delete") {
+  if (isRemovalTool(tool.id)) {
     form.appendChild(el("p", { id: "delete-phase", class: "removal-phase", role: "status",
-      text: T("Select costumes, review their use, then confirm removal.") }));
+      text: T(removalText("Select costumes, review their use, then confirm removal.", "Select clones, review their use, then confirm removal.")) }));
   }
   for (const field of tool.fields) form.appendChild(renderField(field));
   const run = el("button", { class: "run-btn", type: "submit",
-    text: T(tool.id === "costume_delete" ? "Review removal" : "Run") });
+    text: T(isRemovalTool(tool.id) ? "Review removal" : "Run") });
   run.disabled = state.running;
   form.appendChild(run);
-  if (tool.id === "costume_delete") {
+  if (isRemovalTool(tool.id)) {
     form.addEventListener("change", (event) => {
       if (!event.target.matches("[data-name]")) return;
       invalidateRemovalReview();
-      if (!state.running) setRemovalPhase("Select costumes, review their use, then confirm removal.");
+      if (!state.running) setRemovalPhase(removalText("Select costumes, review their use, then confirm removal.", "Select clones, review their use, then confirm removal."));
     });
   }
+  if (tool.id === "install_costume") {
+    const thumbnailOptionsChanged = () => {
+      state.formGeneration += 1;
+      invalidateInstallerThumbnail();
+      const automatic = $("#f_auto_thumbnail"), full = $("#f_thumbnail_fit_full");
+      if (automatic && full) full.disabled = !automatic.checked;
+    };
+    form.addEventListener("input", thumbnailOptionsChanged);
+    form.addEventListener("change", thumbnailOptionsChanged);
+  }
   panel.appendChild(form);
+  if (tool.id === "install_costume") {
+    const automatic = $("#f_auto_thumbnail"), full = $("#f_thumbnail_fit_full");
+    if (automatic && full) full.disabled = !automatic.checked;
+  }
 
   // auto-load dynamic selects that don't depend on another field
   for (const field of tool.fields) {
-    if (field.type === "dynamic_select" && (!field.depends_on || tool.id === "costume_delete")) loadOptions(field);
+    if (field.type === "dynamic_select" && (!field.depends_on || isRemovalTool(tool.id) || tool.id === "restore_costume_cdn")) loadOptions(field);
   }
 }
 
 function renderField(field) {
   const wrap = el("div", { class: "field" + (field.type === "checkbox" ? " checkbox" : "") });
+  if (field.type === "help") {
+    wrap.appendChild(el("p", { class: "help", text: field.help || field.label || "" }));
+    return wrap;
+  }
   const id = "f_" + field.name;
 
   if (field.type === "checkbox") {
@@ -173,13 +203,18 @@ function renderField(field) {
     wrap.appendChild(el("label", { for: id, text: field.label }));
     const sel = el("select", { id });
     sel.dataset.name = field.name; sel.dataset.ftype = "select";
+    // The native host sets the initial form choice. The requested platform
+    // always controls which game catalog the server reads.
+    const nativeMac = window.ElichikaPlatform && window.ElichikaPlatform.info().platform === "macos";
+    const selected = state.currentTool.id === "extract_assets" && field.name === "platform" && nativeMac
+      ? "ios" : field.default;
     if (field.multi) sel.multiple = true;
     for (const opt of field.options || []) {
       // options may be plain strings (value == label) or {value, label} objects
       const value = (opt && typeof opt === "object") ? opt.value : opt;
       const label = (opt && typeof opt === "object") ? opt.label : opt;
       const o = el("option", { value: String(value), text: String(label) });
-      if (value === field.default) o.selected = true;
+      if (value === selected) o.selected = true;
       sel.appendChild(o);
     }
     if (field.multi) {
@@ -212,15 +247,16 @@ function renderField(field) {
     }
     const refresh = el("button", { type: "button", title: T("Load options"), text: "↻",
       onclick: () => loadOptions(field) });
-    if (field.multi && state.currentTool.id === "costume_delete") {
+    if (field.multi && isRemovalTool(state.currentTool.id)) {
       sel.hidden = true;
-      const search = el("input", { id: id + "_search", type: "search", placeholder: T("Search costumes"),
-        "aria-label": T("Search costumes") });
+      const search = el("input", { id: id + "_search", type: "search", placeholder: T(removalText("Search costumes", "Search clones")),
+        "aria-label": T(removalText("Search costumes", "Search clones")) });
       search.addEventListener("input", () => filterRemovalChoices(sel, search));
       wrap.appendChild(el("div", { class: "dyn-row" }, [sel, search, refresh]));
       wrap.appendChild(el("div", { id: id + "_choices", class: "multi-choices removal-choices", role: "group", "aria-label": field.label }));
-      wrap.appendChild(el("div", { id: id + "_count", class: "help", "aria-live": "polite", text: T("Selected costumes: ") + "0" }));
+      wrap.appendChild(el("div", { id: id + "_count", class: "help", "aria-live": "polite", text: T(removalText("Selected costumes: ", "Selected clones: ")) + "0" }));
     } else wrap.appendChild(el("div", { class: "dyn-row" }, [sel, refresh]));
+    if (field.name === "addon" && field.file_add) renderAddonFilePicker(wrap, field, sel, refresh);
   } else {
     wrap.appendChild(el("label", { for: id, text: field.label }));
     const input = el("input", { type: "text", id, value: field.default !== undefined ? String(field.default) : "" });
@@ -259,9 +295,11 @@ async function loadOptions(field) {
   if (!sel) return;
   const toolId = state.currentTool.id;
   const selectedBefore = new Set(Array.from(sel.selectedOptions).map((option) => option.value));
-  if (toolId === "costume_delete") invalidateRemovalReview();
+  if (isRemovalTool(toolId)) invalidateRemovalReview();
   const request = String((Number(sel.dataset.optionsRequest) || 0) + 1);
   sel.dataset.optionsRequest = request;
+  sel.dataset.optionsLoading = "true";
+  syncAddonFileControls();
   const isCurrent = () => sel.isConnected && sel.dataset.optionsRequest === request &&
     state.currentTool && state.currentTool.id === toolId;
   const params = collectParams();
@@ -278,22 +316,151 @@ async function loadOptions(field) {
     if (!opts.length) sel.appendChild(el("option", { value: "", text: T("— none —") }));
     for (const o of opts) {
       const option = el("option", { value: o.value, text: o.label });
+      if (typeof o.kind === "string") option.dataset.kind = o.kind;
       if (sel.multiple) option.selected = selectedBefore.has(String(o.value));
       sel.appendChild(option);
     }
     if (data.error) sel.appendChild(el("option", { value: "", text: "(error: " + data.error + ")" }));
-    if (toolId === "costume_delete") renderRemovalChoices(sel);
+    if (isRemovalTool(toolId)) renderRemovalChoices(sel);
   } catch (e) {
     if (!isCurrent()) return;
     sel.innerHTML = "<option value=''>(error: " + e + ")</option>";
-    if (toolId === "costume_delete") renderRemovalChoices(sel);
+    if (isRemovalTool(toolId)) renderRemovalChoices(sel);
+  } finally {
+    if (isCurrent()) { delete sel.dataset.optionsLoading; syncAddonFileControls(); }
   }
+}
+
+// Reuse Asset Editing's compact Add files/removable-list interaction. The
+// original folder dropdown remains unchanged until an explicit native choice.
+function cancelAddonFileImports() {
+  for (const control of addonFileControls) if (control.controller) control.controller.abort();
+  addonFileControls.clear();
+}
+function addonImportsPending() {
+  return Array.from(addonFileControls).some(control => control.wrap.isConnected && control.pending);
+}
+function syncAddonFileControls() {
+  for (const control of addonFileControls) control.sync();
+  document.querySelectorAll("#tool-form .run-btn, #delete-confirm").forEach(button => {
+    button.disabled = state.running || addonImportsPending();
+  });
+}
+function renderAddonFilePicker(wrap, field, select, refresh) {
+  const owner = state.currentTool.id, language = state.lang, spec = field.file_add;
+  const extensions = spec.extensions || [], maximum = spec.max_files || 128;
+  const control = { wrap, select, active: false, files: [], pending: false, controller: null };
+  const picker = el("input", { type: "file", multiple: "multiple", hidden: "hidden",
+    accept: extensions.map(value => "." + value).join(","), "data-addon-file-input": field.name });
+  const list = el("ul", { class: "multi-list addon-file-list", hidden: "hidden" });
+  const hint = el("div", { class: "help", role: "status", "aria-live": "polite", hidden: "hidden" });
+  const add = el("button", { type: "button", text: T("Add files"), "data-addon-files-add": field.name,
+    onclick: () => { if (!add.disabled && isCurrent()) picker.click(); } });
+  const reset = el("button", { type: "button", text: T("Use existing selection"), hidden: "hidden",
+    onclick: () => {
+      if (!isCurrent() || control.pending || state.running) return;
+      control.active = false; control.files = []; control.error = "";
+      hint.textContent = T("Using the existing selection shown above."); hint.hidden = false;
+      render(); changed();
+    } });
+  const isCurrent = () => wrap.isConnected && state.currentTool && state.currentTool.id === owner && state.lang === language;
+  const changed = () => select.dispatchEvent(new Event("change", { bubbles: true }));
+  function render() {
+    list.replaceChildren(); list.hidden = !control.active; reset.hidden = !control.active;
+    if (control.active) {
+      hint.hidden = false;
+      hint.textContent = control.error || (control.pending ? T("Adding files…") : control.files.length
+        ? T("Using only the {count} added files.").replace("{count}", String(control.files.length))
+        : T("Choose files or use the existing selection."));
+      if (!control.files.length) list.appendChild(el("li", { class: "muted", text: T("No files selected.") }));
+      for (const [index, item] of control.files.entries()) {
+        const remove = el("button", { type: "button", class: "multi-rm", text: "✕",
+          "aria-label": T("Remove") + " " + item.label, title: item.value,
+          onclick: () => {
+            if (!isCurrent() || control.pending || state.running) return;
+            const focused = document.activeElement === remove;
+            control.files = control.files.filter(value => value.value !== item.value); control.error = "";
+            render(); changed();
+            if (focused && isCurrent()) {
+              const buttons = list.querySelectorAll(".multi-rm"), next = buttons[Math.min(index, buttons.length - 1)] || add;
+              try { next.focus({ preventScroll: true }); } catch (_) { next.focus(); }
+            }
+          } });
+        list.appendChild(el("li", {}, [el("span", { text: item.label, title: item.value }), remove]));
+      }
+    }
+    syncAddonFileControls();
+  }
+  control.sync = () => {
+    const busy = state.running || control.pending;
+    select.disabled = busy || control.active;
+    refresh.disabled = busy || control.active;
+    add.disabled = busy || select.dataset.optionsLoading === "true";
+    reset.disabled = busy;
+    list.querySelectorAll(".multi-rm").forEach(button => { button.disabled = busy; });
+  };
+  control.params = () => control.active ? control.files.map(item => item.value) : null;
+  picker.addEventListener("change", async () => {
+    const files = Array.from(picker.files || []); picker.value = "";
+    if (!files.length || !isCurrent() || control.pending || state.running) return;
+    // Manual files replace the default input. They never merge with a scanned
+    // folder/default choice, including when an upload fails or the list empties.
+    control.active = true; control.pending = true; control.error = "";
+    const controller = new AbortController(); control.controller = controller;
+    render(); changed();
+    try {
+      if (control.files.length + files.length > maximum) throw new Error(T("Choose up to 128 files at once."));
+      for (const file of files) {
+        if (!extensions.some(extension => file.name.toLowerCase().endsWith("." + extension))) {
+          throw new Error(T("Choose files supported by this installer."));
+        }
+        if (!(file.size > 0 && file.size <= spec.max_bytes)) throw new Error(T("Each file must be nonempty and at most 512 MiB."));
+      }
+      const total = files.reduce((sum, file) => sum + file.size, 0) + control.files.reduce((sum, file) => sum + file.size, 0);
+      if (total > spec.max_total_bytes) throw new Error(T("Added files must total at most 8 GiB."));
+      const batchResponse = await fetch(withLang("/api/addon-files/" + owner + "/batch"), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ files: files.map(file => ({ name: file.name, size: file.size })) }), signal: controller.signal,
+      });
+      const batch = await batchResponse.json();
+      if (!isCurrent()) return;
+      if (!batchResponse.ok || batch.error) throw new Error(T(batch.error || "The files could not be added."));
+      if (!/^[0-9a-f]{32}$/.test(batch.token || "")) throw new Error(T("The file selection response is invalid."));
+      const imported = [];
+      for (const [index, file] of files.entries()) {
+        const response = await fetch(withLang("/api/addon-files/" + owner + "?name=" + encodeURIComponent(file.name) +
+          "&batch=" + encodeURIComponent(batch.token) + "&index=" + index), {
+          method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file, signal: controller.signal,
+        });
+        const result = await response.json();
+        if (!isCurrent()) return;
+        if (!response.ok || result.error) throw new Error(T(result.error || "The files could not be added."));
+        const item = result.file;
+        if (!item || typeof item.value !== "string" || !item.value || /[\/\\\x00-\x1f\x7f]/.test(item.value) ||
+            item.value === "." || item.value === ".." || typeof item.label !== "string") throw new Error(T("The file selection response is invalid."));
+        imported.push({ value: item.value, label: item.label, size: file.size });
+      }
+      if (!isCurrent()) return;
+      const seen = new Set(control.files.map(item => item.value));
+      for (const item of imported) if (!seen.has(item.value)) { seen.add(item.value); control.files.push(item); }
+    } catch (error) {
+      if (isCurrent()) control.error = error.name === "AbortError" ? T("Adding files was cancelled.") : T(String(error.message || error));
+    } finally {
+      control.pending = false;
+      if (control.controller === controller) control.controller = null;
+      if (isCurrent()) { render(); changed(); }
+    }
+  });
+  addonFileControls.add(control);
+  wrap.appendChild(picker); wrap.appendChild(el("div", { class: "addon-file-actions" }, [add, reset]));
+  wrap.appendChild(hint); wrap.appendChild(list); render();
 }
 
 function renderRemovalChoices(sel) {
   const choices = document.getElementById(sel.id + "_choices");
   if (!choices) return;
   choices.replaceChildren();
+  let legacyGroup = null;
   for (const option of sel.options) {
     if (!option.value) continue;
     const check = el("input", { type: "checkbox", value: option.value });
@@ -305,7 +472,15 @@ function renderRemovalChoices(sel) {
     });
     const row = el("label", {}, [check, document.createTextNode(option.textContent)]);
     row.dataset.search = (option.textContent + " " + option.value).toLocaleLowerCase();
-    choices.appendChild(row);
+    if (option.dataset.kind === "legacy") {
+      if (!legacyGroup) {
+        legacyGroup = el("div", { class: "removal-legacy-group", role: "group", "aria-label": T("Unclassified legacy installations") });
+        legacyGroup.appendChild(el("p", { class: "help", text: T("Unclassified legacy installations") }));
+        legacyGroup.appendChild(el("p", { class: "help", text: T("Without an installation receipt, its costume or clone type cannot be verified. Review and a recovery backup are still required; unowned assets remain cached.") }));
+        choices.appendChild(legacyGroup);
+      }
+      legacyGroup.appendChild(row);
+    } else choices.appendChild(row);
   }
   if (!choices.childElementCount) choices.appendChild(el("p", { class: "help", text: T("— none —") }));
   updateRemovalCount(sel);
@@ -314,7 +489,9 @@ function renderRemovalChoices(sel) {
 
 function updateRemovalCount(sel) {
   const count = document.getElementById(sel.id + "_count");
-  if (count) count.textContent = T("Selected costumes: ") + Array.from(sel.selectedOptions).filter((o) => o.value).length;
+  const selected = Array.from(sel.selectedOptions).filter((o) => o.value);
+  if (count) count.textContent = T(selected.some((o) => o.dataset.kind === "legacy") ? "Selected installations: "
+    : removalText("Selected costumes: ", "Selected clones: ")) + selected.length;
 }
 
 function filterRemovalChoices(sel, search) {
@@ -322,6 +499,16 @@ function filterRemovalChoices(sel, search) {
   if (!choices) return;
   const text = search ? search.value.trim().toLocaleLowerCase() : "";
   for (const row of choices.querySelectorAll("label")) row.hidden = !row.dataset.search.includes(text);
+  const legacyGroup = choices.querySelector(".removal-legacy-group");
+  if (legacyGroup) legacyGroup.hidden = !Array.from(legacyGroup.querySelectorAll("label")).some((row) => !row.hidden);
+}
+
+function isRemovalTool(id) { return id === "costume_delete" || id === "clone_delete"; }
+
+function removalEvent(id, phase) { return (id === "clone_delete" ? "clone" : "costume") + "-delete-" + phase; }
+
+function removalText(costume, clone, id = state.currentTool && state.currentTool.id) {
+  return id === "clone_delete" ? clone : costume;
 }
 
 function removalIds(value) {
@@ -349,7 +536,8 @@ function setRemovalPhase(message, kind = "") {
 
 function setRunning(running) {
   state.running = running;
-  document.querySelectorAll("#tool-form .run-btn, #delete-confirm").forEach((button) => { button.disabled = running; });
+  syncAddonFileControls();
+  window.dispatchEvent(new CustomEvent("elichika-admin-running-changed"));
 }
 
 function parseJobRecord(line) {
@@ -370,21 +558,90 @@ function collectParams() {
     else if (inp.multiple) params[inp.dataset.name] = Array.from(inp.selectedOptions).map((o) => o.value);
     else params[inp.dataset.name] = inp.value;
   });
+  for (const control of addonFileControls) {
+    if (!control.wrap.isConnected) continue;
+    const selected = control.params();
+    if (selected !== null) params[control.select.dataset.name] = selected;
+  }
   return params;
 }
 
+function invalidateInstallerThumbnail() {
+  const preview = $("#costume-install-thumbnail-preview");
+  if (preview) preview.remove();
+  const controller = state.thumbnailRenderController;
+  if (controller) {
+    controller.selectionChanged = true;
+    controller.abort();
+  }
+}
+
+async function prepareCostumeInstallationThumbnails(tool, params, context) {
+  if (!window.ViewerThumbnails || typeof window.ViewerThumbnails.renderPlan !== "function") {
+    throw new Error(T("The automatic 3D thumbnail renderer is unavailable."));
+  }
+  const form = $("#tool-form"), selection = JSON.stringify(collectParams()), language = state.lang;
+  const unchanged = () => state.currentTool === tool && $("#tool-form") === form && state.lang === language &&
+    state.formGeneration === context.generation && JSON.stringify(collectParams()) === selection;
+  const changed = () => new Error(T("The costume selection or thumbnail settings changed. Run again."));
+  const controller = new AbortController();
+  state.thumbnailRenderController = controller;
+  $("#console-title").textContent = tool.label + " — " + T("Rendering costume thumbnail…");
+  try {
+    const response = await fetch(withLang("/api/costume-thumbnail/plan"), {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params), signal: controller.signal,
+    });
+    const plan = await response.json();
+    if (!response.ok || plan.error) throw new Error(plan.error || T("The automatic 3D thumbnail could not be prepared."));
+    if (!unchanged()) throw changed();
+    const thumbnails = await window.ViewerThumbnails.renderPlan(plan, {
+      signal: controller.signal,
+      onProgress: (done, total, name) => {
+        if (!unchanged()) { controller.selectionChanged = true; controller.abort(); return; }
+        setProgress(done, total);
+        if (name) appendLog(T("Rendering costume thumbnail…") + " " + name);
+      },
+      onPreview: (png, receipt) => {
+        if (controller.signal.aborted || !unchanged()) return;
+        const field = $("#f_auto_thumbnail");
+        if (!field) return;
+        let preview = $("#costume-install-thumbnail-preview");
+        if (!preview) {
+          preview = el("img", { id: "costume-install-thumbnail-preview", alt: T("Costume thumbnail"), width: "128", height: "128" });
+          field.parentNode.parentNode.appendChild(preview);
+        }
+        preview.src = png;
+        preview.dataset.sha256 = receipt.sha256;
+      },
+    });
+    if (controller.selectionChanged || !unchanged()) throw changed();
+    if (controller.signal.aborted) throw new DOMException(T("Thumbnail rendering cancelled."), "AbortError");
+    if (!thumbnails || thumbnails.token !== plan.token || !/^[a-f0-9]{32}$/.test(thumbnails.token)) {
+      throw new Error(T("The automatic 3D thumbnail could not be prepared."));
+    }
+    params.thumbnail_plan = thumbnails.token;
+  } catch (error) {
+    if (controller.selectionChanged) throw changed();
+    throw error;
+  } finally {
+    if (state.thumbnailRenderController === controller) state.thumbnailRenderController = null;
+  }
+}
+
 async function runTool(overrides = null) {
-  if (state.running || !state.currentTool) return;
+  if (state.running || addonImportsPending() || !state.currentTool) return;
   const tool = state.currentTool;
   const params = Object.assign(collectParams(), overrides || {});
-  if (tool.id === "costume_delete") {
+  if (isRemovalTool(tool.id)) {
     params.installations = removalIds(params);
     delete params.installation;
     if (params.installations.length > 100) {
-      setRemovalPhase("Select up to 100 costumes per removal.", "warning");
+      setRemovalPhase(removalText("Select up to 100 costumes per removal.", "Select up to 100 clones per removal."), "warning");
       return;
     }
     params.action = params.action || "preview";
+    if (tool.id === "clone_delete") params.allow_original = false;
     if (params.action === "delete" && (!state.deleteReview ||
         !sameRemovalIds(state.deleteReview, params) || !sameRemovalIds(collectParams(), params) ||
         state.deleteReview.review_token !== params.review_token ||
@@ -393,28 +650,43 @@ async function runTool(overrides = null) {
   }
   const missing = [];
   for (const f of tool.fields) {
-    const value = tool.id === "costume_delete" && f.name === "installation" ? params.installations : params[f.name];
+    const value = isRemovalTool(tool.id) && f.name === "installation" ? params.installations : params[f.name];
     if (f.required && (Array.isArray(value) ? !value.length : !String(value ?? "").trim())) missing.push(f.label);
   }
   if (missing.length) return alert(T("Please fill in: ") + missing.join(", "));
 
-  if (tool.id === "costume_delete") {
+  if (isRemovalTool(tool.id)) {
     invalidateRemovalReview();
     const previous = $("#delete-result");
     if (previous) previous.remove();
-    setRemovalPhase(params.action === "delete" ? "Removing selected costumes…" : "Reviewing selected costumes…");
+    setRemovalPhase(params.action === "delete"
+      ? removalText("Removing selected costumes…", "Removing selected clones…", tool.id)
+      : removalText("Reviewing selected costumes…", "Reviewing selected clones…", tool.id));
   }
   const generation = ++state.formGeneration;
   const context = { toolId: tool.id, toolLabel: tool.label, params, generation };
   setRunning(true);
-  openConsole(tool.label, tool.id === "costume_delete"
-    ? (params.action === "delete" ? "Removing selected costumes…" : "Reviewing selected costumes…") : "running…");
+  openConsole(tool.label, isRemovalTool(tool.id)
+    ? (params.action === "delete"
+      ? removalText("Removing selected costumes…", "Removing selected clones…", tool.id)
+      : removalText("Reviewing selected costumes…", "Reviewing selected clones…", tool.id)) : "running…");
   let resp;
   try {
+    if (tool.id === "install_costume" && params.auto_thumbnail !== false) {
+      await prepareCostumeInstallationThumbnails(tool, params, context);
+      $("#console-title").textContent = tool.label + " — " + T("running…");
+      setProgress(0, 1);
+    }
     resp = await (await fetch(withLang("/api/run/" + tool.id), {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(params),
     })).json();
-  } catch (e) { appendLog(T("ERROR: ") + e); finishConsole("error", context); setRunning(false); return; }
+  } catch (e) {
+    const preview = $("#costume-install-thumbnail-preview");
+    if (preview) preview.remove();
+    appendLog(T("ERROR: ") + e);
+    finishConsole(e && e.name === "AbortError" ? "cancelled" : "error", context);
+    setRunning(false); return;
+  }
   if (resp.error || !resp.job_id) {
     appendLog(T("ERROR: ") + (resp.error || T("No job was started.")));
     finishConsole("error", context); setRunning(false); return;
@@ -432,15 +704,15 @@ function streamJob(jobId, context) {
     if (state.es !== es) return;
     let msg; try { msg = JSON.parse(ev.data); } catch { return; }
     if (msg.type === "log") {
-      if (context.toolId === "costume_delete") {
+      if (isRemovalTool(context.toolId)) {
         const value = parseJobRecord(msg.line);
         if (value && sameRemovalIds(value, context.params)) {
-          if (context.params.action === "preview" && value.event === "costume-delete-review" &&
+          if (context.params.action === "preview" && value.event === removalEvent(context.toolId, "review") &&
               value.action_performed === false && typeof value.deletable === "boolean" &&
               typeof value.review_token === "string" && value.review_token &&
               value.replace_in_use === context.params.replace_in_use && value.allow_original === context.params.allow_original)
             removalReview = value;
-          else if (context.params.action === "delete" && value.event === "costume-delete-complete" &&
+          else if (context.params.action === "delete" && value.event === removalEvent(context.toolId, "complete") &&
               value.status === "deleted" && value.action_performed === true &&
               value.deleted_count === removalIds(context.params).length && typeof value.backup === "string" && value.backup)
             removalComplete = value;
@@ -451,9 +723,11 @@ function streamJob(jobId, context) {
     else if (msg.type === "progress") setProgress(msg.done, msg.total);
     else if (msg.type === "done") {
       if (msg.summary) appendLog("\n" + msg.summary);
-      finishConsole(msg.status, context, { removalReview, removalComplete });
+      const consent = consentRequest(msg, context);
+      finishConsole(msg.status, context, { removalReview, removalComplete, consent });
       es.close(); state.es = null; state.jobId = null; setRunning(false);
-      if (context.toolId === "costume_delete" &&
+      if (consent) askJobConsent(consent, context);
+      if (isRemovalTool(context.toolId) &&
           state.formGeneration === context.generation &&
           state.currentTool && state.currentTool.id === context.toolId &&
           sameRemovalIds(collectParams(), context.params)) {
@@ -467,6 +741,72 @@ function streamJob(jobId, context) {
     }
   };
   es.onerror = () => {};
+}
+
+function consentPack(consent) {
+  // The sha256 of the file a question is about (consent.pack), sent back as consent_pack: the server
+  // takes the consent only for that same file.
+  return typeof consent.pack === "string" && /^[0-9a-f]{64}$/.test(consent.pack) ? consent.pack : undefined;
+}
+
+function consentRequest(msg, context) {
+  // A job that stopped before doing anything because it needs the user's explicit choice
+  // (adminui.jobs: done.consent, e.g. an MV timeline pack whose values could not be checked).
+  // Asked once: a run that already carried the consent for the same file is not asked again.
+  const consent = msg && msg.status === "error" ? msg.consent : null;
+  if (!consent || typeof consent !== "object" || typeof consent.param !== "string" ||
+      !/^[a-z_]{1,64}$/.test(consent.param) ||
+      (context.params[consent.param] === true && context.params.consent_pack === consentPack(consent))) return null;
+  return consent;
+}
+
+async function askJobConsent(consent, context) {
+  const accepted = await confirmJobConsent(consent);
+  const tool = state.currentTool;
+  // Run again only for the same, unchanged form: the consent covers what was asked about.
+  const asked = Object.assign({}, context.params);
+  delete asked[consent.param];
+  delete asked.consent_pack;
+  if (!accepted || state.running || !tool || tool.id !== context.toolId ||
+      state.formGeneration !== context.generation ||
+      JSON.stringify(collectParams()) !== JSON.stringify(asked)) {
+    if (!state.running && tool && tool.id === context.toolId) finishConsole("cancelled", context);
+    return;
+  }
+  const pack = consentPack(consent);
+  runTool(Object.assign({ [consent.param]: true }, pack ? { consent_pack: pack } : {}));
+}
+
+function confirmJobConsent(consent) {
+  // The same explicit, cancellable modal as the built-in costume removal (no native confirm panels).
+  return new Promise((resolve) => {
+    const dialog = el("dialog", { class: "original-confirm job-consent", "aria-labelledby": "job-consent-title" });
+    if (typeof dialog.showModal !== "function") { resolve(false); return; }
+    const previousFocus = document.activeElement;
+    let finished = false;
+    const finish = (accepted) => {
+      if (finished) return;
+      finished = true;
+      if (dialog.open) dialog.close();
+      dialog.remove();
+      if (previousFocus && previousFocus.isConnected) previousFocus.focus();
+      resolve(accepted);
+    };
+    const text = (value) => (typeof value === "string" ? value : "");
+    dialog.appendChild(el("h3", { id: "job-consent-title", text: text(consent.title) }));
+    dialog.appendChild(el("p", { text: text(consent.message) }));
+    const items = el("ul");
+    for (const item of Array.isArray(consent.items) ? consent.items : []) items.appendChild(el("li", { text: text(item) }));
+    if (items.childNodes.length) dialog.appendChild(items);
+    const cancel = el("button", { type: "button", autofocus: "", text: T("Cancel"), onclick: () => finish(false) });
+    const accept = el("button", { type: "button", class: "job-consent-accept", text: text(consent.accept),
+      onclick: () => finish(true) });
+    dialog.appendChild(el("div", { class: "original-confirm-actions" }, [cancel, accept]));
+    dialog.addEventListener("cancel", (event) => { event.preventDefault(); finish(false); });
+    dialog.addEventListener("close", () => finish(false));
+    document.body.appendChild(dialog);
+    try { dialog.showModal(); cancel.focus(); } catch { finish(false); }
+  });
 }
 
 function confirmOriginalRemoval(plan) {
@@ -486,13 +826,16 @@ function confirmOriginalRemoval(plan) {
       resolve(accepted);
     };
     dialog.appendChild(el("h3", { id: "original-confirm-title", text: T("Remove selected built-in costumes?") }));
-    dialog.appendChild(el("p", { text: T("This selection includes built-in costumes. Remove all selected costumes? A backup will be kept. This affects every account.") }));
+    const hasLegacy = removalItems(plan).some((item) => item.kind === "legacy");
+    dialog.appendChild(el("p", { text: T(hasLegacy
+      ? "This selection includes built-in costumes. Remove all selected installations? A backup will be kept. This affects every account."
+      : "This selection includes built-in costumes. Remove all selected costumes? A backup will be kept. This affects every account.") }));
     const names = el("ul");
     for (const item of removalItems(plan)) names.appendChild(el("li", { text: item.label || item.install_id }));
     dialog.appendChild(names);
     dialog.appendChild(el("p", { text: T("Costume IDs: ") + (plan.suit_ids || []).join(", ") }));
     const cancel = el("button", { type: "button", autofocus: "", text: T("Cancel"), onclick: () => finish(false) });
-    const confirm = el("button", { type: "button", class: "danger", text: T("Remove all selected costumes"), onclick: () => finish(true) });
+    const confirm = el("button", { type: "button", class: "danger", text: T(hasLegacy ? "Remove all selected installations" : "Remove all selected costumes"), onclick: () => finish(true) });
     dialog.appendChild(el("div", { class: "original-confirm-actions" }, [cancel, confirm]));
     dialog.addEventListener("cancel", (event) => { event.preventDefault(); finish(false); });
     dialog.addEventListener("close", () => finish(false));
@@ -521,13 +864,27 @@ function showRemovalReview(plan) {
   const panel = el("section", { id: "delete-review", class: "removal-review", "aria-live": "polite" });
   panel.appendChild(el("h3", { text: T("Removal review") }));
   panel.appendChild(el("p", { class: "removal-review-notice", text: T("Review complete — not deleted yet") }));
-  panel.appendChild(el("p", { text: T("Selected costumes: ") + removalIds(plan).length }));
+  const hasLegacy = removalItems(plan).some((item) => item.kind === "legacy");
+  panel.appendChild(el("p", { text: T(hasLegacy ? "Selected installations: " : removalText("Selected costumes: ", "Selected clones: ")) + removalIds(plan).length }));
   const selected = el("ul", { class: "removal-items" });
   for (const item of removalItems(plan)) selected.appendChild(el("li", {
-    text: (item.is_original ? T("Built-in costume: ") : "") + (item.label || item.install_id),
+    text: item.kind === "legacy" ? T("Unclassified legacy installation: ") + (item.suit_ids || [item.install_id]).join(", ")
+      : (item.is_original ? T("Built-in costume: ") : "") + (item.label || item.install_id),
   }));
   panel.appendChild(selected);
   panel.appendChild(el("p", { text: T("Costume IDs: ") + (plan.suit_ids || []).join(", ") }));
+  if (hasLegacy) panel.appendChild(el("p", { class: "help", text: T("Without an installation receipt, its costume or clone type cannot be verified. Review and a recovery backup are still required; unowned assets remain cached.") }));
+  const dependencies = plan.scene_donor_dependencies || [];
+  if (dependencies.length) {
+    panel.appendChild(el("p", { text: T("Remove these dependent installations first, then review again. They are not included in this removal.") }));
+    const list = el("ul", { class: "removal-dependencies" });
+    for (const item of dependencies) list.appendChild(el("li", {
+      text: (item.kind === "clone" ? T("Clone: ") : T("Costume / scene: ")) +
+        (item.label || item.install_id || item.receipt_file || "") +
+        (item.suit_ids ? " · " + T("Costume IDs: ") + item.suit_ids.join(", ") : ""),
+    }));
+    panel.appendChild(list);
+  }
   if (plan.deletable) {
     setRemovalPhase("Review complete — not deleted yet", "ready");
     panel.appendChild(el("p", { text: T("Database rows: ") + plan.row_count + " · " + T("Owned files: ") + plan.file_count }));
@@ -544,7 +901,7 @@ function showRemovalReview(plan) {
       panel.appendChild(list);
     }
     const confirm = el("button", { id: "delete-confirm", type: "button", class: "run-btn danger",
-      text: T("Back up and remove selected costumes / clones"), onclick: async () => {
+      text: T(hasLegacy ? "Back up and remove selected installations" : removalText("Back up and remove selected costumes", "Back up and remove selected clones")), onclick: async () => {
         if (state.running || state.deleteReview !== plan) return;
         confirm.disabled = true;
         try {
@@ -580,7 +937,7 @@ function showRemovalResult(result, status) {
   if (old) old.remove();
   const panel = el("section", { id: "delete-result", class: "removal-review removal-result", role: "status" });
   panel.appendChild(el("h3", { text: T("Removal complete") }));
-  panel.appendChild(el("p", { text: T("Removed costumes: ") + result.deleted_count }));
+  panel.appendChild(el("p", { text: T(result.contains_legacy ? "Removed installations: " : removalText("Removed costumes: ", "Removed clones: ")) + result.deleted_count }));
   panel.appendChild(el("p", { text: T("Restart the server and game to apply the removal.") }));
   panel.appendChild(el("p", { text: T("Recovery backup: ") + result.backup }));
   if (status !== "done") panel.appendChild(el("p", { class: "original-warning", text: T("Removal finished, but the job reported an error or cancellation. Check the log.") }));
@@ -591,6 +948,11 @@ function showRemovalResult(result, status) {
 }
 
 async function cancelRun() {
+  if (state.thumbnailRenderController) {
+    appendLog(T("[cancelling…]"));
+    state.thumbnailRenderController.abort();
+    return;
+  }
   if (!state.jobId) return;
   appendLog(T("[cancelling…]"));
   // Start the control request before spending any time rendering queued text.
@@ -613,8 +975,9 @@ function finishConsole(status, context = null, outcome = {}) {
   // The final summary is enqueued by streamJob immediately before this call.
   // It must be available for reading/copying before a terminal state is shown.
   flushPendingLogs();
-  let source = status === "done" ? "done ✓" : status === "cancelled" ? "cancelled" : "error ✗";
-  if (context && context.toolId === "costume_delete") {
+  let source = status === "done" ? "done ✓" : status === "cancelled" ? "cancelled"
+    : outcome.consent ? "Not installed — waiting for your choice" : "error ✗";
+  if (context && isRemovalTool(context.toolId)) {
     if (context.params.action === "preview") {
       source = status === "done"
         ? (outcome.removalReview ? (outcome.removalReview.deletable ? "Review complete — not deleted yet" : "Review complete — removal blocked") : "Review result unavailable — review again")

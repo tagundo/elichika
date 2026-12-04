@@ -15,11 +15,18 @@ from adminui.tools.assets_extract import run_extract
 from adminui.tools.backup import run_backup
 from adminui.tools.reset import run_clear_packs
 from adminui.tools.costume_clone import character_choices, costume_options, run_costume_clone
-from adminui.tools.costume_delete import costume_delete_options, run_costume_delete
+from adminui.tools.costume_delete import (
+    clone_delete_options, costume_delete_options, run_clone_delete, run_costume_delete,
+)
+from adminui.tools.costume_cdn import costume_cdn_options, run_costume_cdn
+from adminui.tools.game_quality import run_game_quality
 from adminui.tools.installers import (
     options_for, run_camera, run_card, run_costume, run_db, run_dictionary, run_live, run_tower,
 )
 from adminui.tools.restore import restore_options, run_restore
+from adminui.tools.mv_timeline import override_options, pack_options
+from adminui.tools.mv_timeline import run_install as run_mv_timeline_pack
+from adminui.tools.mv_timeline import run_restore as run_mv_timeline_restore
 
 _BACKUP = {"name": "backup", "label": "Back up the database first", "type": "checkbox", "default": True}
 _STOP = {"name": "stop_server", "label": "Stop the elichika server first", "type": "checkbox",
@@ -43,6 +50,9 @@ def _addon(folder, multi=False):
     picker becomes a multi-select so several files can be installed in one run."""
     f = {"name": "addon", "label": "File to install", "type": "dynamic_select",
          "source": "addon", "required": True,
+         "file_add": {"extensions": ["sql" if folder == "sql" else "zip"],
+                      "max_files": 128, "max_bytes": 512 * 1024 * 1024,
+                      "max_total_bytes": 8 * 1024 * 1024 * 1024},
          "help": "Files in sukusta/{folder} and …/addons appear here.",
          "help_folder": folder}
     if multi:
@@ -78,6 +88,13 @@ def _char_field(name, label, help_text=None, choices=None, required=True, multi=
 # -----------------------------------------------------------------------------
 
 TOOLS = [
+    {
+        "id": "game_quality",
+        "label": "Game Graphics Quality",
+        "description": "Edit the game’s live and MV graphics profiles. Changes are saved to the game database and apply after reconnecting the game.",
+        "run": run_game_quality,
+        "fields": [],
+    },
     {
         "id": "clear_packs",
         "label": "Clear Pack Cache",
@@ -128,8 +145,8 @@ TOOLS = [
     },
     {
         "id": "costume_delete",
-        "label": "Remove Costume / Clone",
-        "description": ("Review and remove installed costumes or clones. Original game costumes and "
+        "label": "Remove Costume",
+        "description": ("Review and remove installed costumes. Original game costumes and "
                         "costumes currently in use are protected. A recovery backup is always kept."),
         "run": run_costume_delete,
         "options": costume_delete_options,
@@ -137,12 +154,54 @@ TOOLS = [
             {"name": "allow_original", "label": "Show and allow removal of built-in costumes (advanced)",
              "type": "checkbox", "default": False,
              "help": "Built-in costumes require an additional confirmation popup. Game-required references stay protected."},
-            {"name": "installation", "label": "Installed costumes or clones", "type": "dynamic_select",
+            {"name": "installation", "label": "Installed costumes", "type": "dynamic_select",
              "source": "installation", "depends_on": "allow_original", "required": True, "multi": True,
-             "help": "Select up to 100 costumes. Review first, then confirm removal."},
+             "help": "Select up to 100 installations. Review first, then confirm removal. Older installations without a receipt appear in the unclassified legacy group."},
             {"name": "replace_in_use", "label": "Change used costumes to the character's default before removing",
              "type": "checkbox", "default": False,
              "help": "Review the HOME and MV slots that will change before confirming removal."},
+        ],
+    },
+    {
+        "id": "clone_delete",
+        "label": "Remove Clone",
+        "description": ("Review and remove installed clones. Costumes and original game assets are protected. "
+                        "A recovery backup is always kept."),
+        "run": run_clone_delete,
+        "options": clone_delete_options,
+        "fields": [
+            {"name": "installation", "label": "Installed clones", "type": "dynamic_select",
+             "source": "installation", "required": True, "multi": True,
+             "help": "Select up to 100 clones. Review first, then confirm removal. Only verified clones are listed; unclassified legacy installations are available under Remove Costume."},
+            {"name": "replace_in_use", "label": "Change used costumes to the character's default before removing",
+             "type": "checkbox", "default": False,
+             "help": "Review the HOME and MV slots that will change before confirming removal."},
+        ],
+    },
+    {
+        "id": "restore_costume_cdn",
+        "label": "Restore Costume from CDN",
+        "description": ("Download the selected original costume again, verify it, and replace its local model packs. "
+                        "A recovery backup is kept; shared faces, custom costumes and extracted models are preserved."),
+        "run": run_costume_cdn,
+        "options": costume_cdn_options,
+        "fields": [
+            {"name": "region", "label": "Game region", "type": "select", "default": "gl",
+             "options": [{"value": "gl", "label": "Global (GL)"}, {"value": "jp", "label": "Japan (JP)"}]},
+            {"name": "platform", "label": "Asset platform", "type": "select", "default": "both",
+             "options": [{"value": "both", "label": "Both Android and iOS"},
+                         {"value": "android", "label": "Android"}, {"value": "ios", "label": "iOS"}]},
+            _char_field("character", "Character", "Pick a character to list their costumes — or use search below.",
+                        choices=_EXTRACT_CHARACTERS, required=False),
+            {"name": "search", "label": "Or search costumes", "type": "text",
+             "help": "Type part of a costume or character name to search across everyone."},
+            {"name": "costume", "label": "Original costume to restore", "type": "dynamic_select", "required": True,
+             "source": "costume", "depends_on": ["region", "platform", "character", "search"],
+             "help": "Only official costumes are listed. Custom costumes and clones have no original CDN package."},
+            {"name": "server_help", "label": "", "type": "help",
+             "help": "Downloads are checked first. In the app, replacement briefly stops a running server and restarts it on success. Failed or cancelled replacement stays stopped with a recovery backup. Standalone servers need a manual restart."},
+            {"name": "restore_help", "label": "", "type": "help",
+             "help": "After restoring, load the costume again through 3D Model → Game assets. Reimporting an already extracted file only reopens that copy. Restart the game/server to refresh its cache."},
         ],
     },
     {
@@ -154,6 +213,8 @@ TOOLS = [
         "run": run_extract,
         "options": extract_costume_options,
         "fields": [
+            {"name": "platform", "label": "Asset platform", "type": "select", "default": "android",
+             "options": [{"value": "android", "label": "Android"}, {"value": "ios", "label": "iOS"}]},
             _char_field("character", "Character",
                         "Pick a character to list their costumes — or use search below.",
                         choices=_EXTRACT_CHARACTERS, required=False),
@@ -181,7 +242,14 @@ TOOLS = [
                         "sukusta/suit (or use the file picker), then pick it."),
         "run": run_costume,
         "options": options_for("costume"),
-        "fields": [_addon("suit", multi=True), _BACKUP, _STOP, _RESTART],
+        "fields": [_addon("suit", multi=True),
+            {"name": "auto_thumbnail", "label": "Generate high-quality 3D thumbnail",
+             "type": "checkbox", "default": True,
+             "help": "Render the costume's head, hair and upper body with its member color and SDK frame. Off keeps the thumbnail supplied in the ZIP. Rendering failure stops installation instead of using a texture."},
+            {"name": "thumbnail_fit_full", "label": "Fit full character in thumbnail",
+             "type": "checkbox", "default": False,
+             "help": "Optional: fit the full character instead of the usual head and upper-body framing."},
+            _BACKUP, _STOP, _RESTART],
     },
     {
         "id": "install_live",
@@ -217,6 +285,52 @@ TOOLS = [
         "run": run_camera,
         "options": options_for("camera"),
         "fields": [_addon("livetimeline", multi=True), _BACKUP, _STOP],
+    },
+    {
+        "id": "install_mv_timeline_pack",
+        "label": "Install MV timeline pack (.sifasmv)",
+        "description": ("Install an MV timeline pack from MV Studio (or an old live camera timeline zip) into a "
+                        "3D MV slot, per region and platform, with a backup. It can be undone with Restore MV "
+                        "timeline. Drop the file into sukusta/mvtimeline."),
+        "run": run_mv_timeline_pack,
+        "options": pack_options,
+        "fields": [
+            {"name": "addon", "label": "File to install", "type": "dynamic_select", "source": "addon",
+             "required": True,
+             "file_add": {"extensions": ["sifasmv", "zip"], "max_files": 128, "max_bytes": 512 * 1024 * 1024,
+                          "max_total_bytes": 8 * 1024 * 1024 * 1024},
+             "help": "Files in sukusta/{folder} and …/addons appear here.", "help_folder": "mvtimeline"},
+            {"name": "target", "label": "Target 3D MV slot", "type": "dynamic_select", "depends_on": "addon",
+             "help": "The pack's own target comes first; the pack's details are shown with it."},
+            {"name": "target_custom", "label": "Other target 3D asset ID (optional)", "type": "text", "default": "",
+             "help": "Any 3D MV of the region, e.g. 1012001. Overrides the slot above."},
+            {"name": "region", "label": "Region", "type": "select", "default": "gl",
+             "options": [{"value": "gl", "label": "GL"}, {"value": "jp", "label": "JP"},
+                         {"value": "both", "label": "GL and JP"}]},
+            {"name": "apply_stage", "label": "Change the stage too (recommended)", "type": "checkbox",
+             "default": True,
+             "help": ("Puts the pack's stage, stage effect, props, quality and shader into the slot with the "
+                      "timeline. Off: the slot keeps its own stage, and the timeline's stage-bound tracks (stage "
+                      "effects, stage lights) may address objects that stage does not have.")},
+            {"name": "convert", "label": "Convert a missing platform's timeline", "type": "checkbox",
+             "default": True,
+             "help": ("Uses MV timeline platform conversion from the asset editing tools for a platform the "
+                      "pack has no timeline for. Off, or without those tools: that platform plays the source "
+                      "MV's original timeline.")},
+            _BACKUP, _STOP,
+        ],
+    },
+    {
+        "id": "restore_mv_timeline",
+        "label": "Restore MV timeline",
+        "description": ("Put back the original timeline and stage of a 3D MV that MV Studio's \"apply to game\" or "
+                        "an MV timeline pack replaced. A backup is taken first."),
+        "run": run_mv_timeline_restore,
+        "options": override_options,
+        "fields": [
+            {"name": "override", "label": "Replaced MV timeline", "type": "dynamic_select", "required": True},
+            _BACKUP, _STOP,
+        ],
     },
     {
         "id": "install_db",
@@ -257,6 +371,10 @@ def _translate_field(field, lang):
     folder = f.pop("help_folder", None)
     if folder and "help" in f:
         f["help"] = f["help"].replace("{folder}", folder)
+    if "options" in f:
+        f["options"] = [dict(option, label=i18n.tr(option.get("label", ""), lang))
+                        if isinstance(option, dict) else i18n.tr(option, lang)
+                        for option in f["options"]]
     return f
 
 
@@ -273,6 +391,8 @@ def public_tools(lang=None):
                 tool[k] = i18n.tr(v, lang=lang)
             elif k == "fields":
                 tool[k] = [_translate_field(f, lang) for f in v]
+                if t["id"] == "restore_costume_cdn":
+                    next(field for field in tool[k] if field["name"] == "region")["default"] = "jp" if i18n.normalize(lang) == "ja" else "gl"
             else:
                 tool[k] = v
         out.append(tool)

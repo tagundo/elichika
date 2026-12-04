@@ -26,6 +26,7 @@ import hashlib
 import zlib
 from datetime import datetime
 from sukusta_paths import configured_root, installer_scan_path, library_path, termux_storage_missing, use_cli_picker
+from costume_installer_defaults import DEFAULT_THUMBNAILS, DEPENDENCIES
 
 # ============================================================
 # 1. 데이터 테이블
@@ -114,342 +115,9 @@ CHARACTER_NAMES = {1: 'Honoka Kousaka',
  211: 'Mia Taylor',
  212: 'Lanzhu Zhong'}
 
-DEFAULT_THUMBNAILS = {1: 'Y0',
- 2: 'y{',
- 3: 'q[',
- 4: '~5',
- 5: 'hE',
- 6: 'r5',
- 7: 'd>',
- 8: 'uY',
- 9: ';s',
- 101: 'h\\',
- 102: '(+',
- 103: 'j{',
- 104: '<_',
- 105: 'a6',
- 106: 'O_',
- 107: '`8',
- 108: 'fQ',
- 109: "Y'",
- 201: 'a}',
- 202: 'E|',
- 203: 'TO',
- 204: 'TF',
- 205: '4]',
- 206: 'R)',
- 207: ',',
- 208: '7`',
- 209: '-/',
- 210: '[]Z',
- 211: '5|[',
- 212: '-C;'}
-
-DEPENDENCIES = {1: [('face_or', 'C', '{#'),
-     ('dep', 'C', 'Q9'),
-     ('dep', 'C', 'aE'),
-     ('dep', 'C', '§?D#'),
-     ('dep', 'C', '§n8#'),
-     ('dep', 'C', '§~+'),
-     ('dep', 'C', '§y7'),
-     ('dep', 'C', '§j^'),
-     ('dep', 'C', '§Vr'),
-     ('dep', 'C', '§M|')],
- 2: [('face_or', 'C', '.]'),
-     ('dep', 'C', '8C'),
-     ('dep', 'C', 'k?'),
-     ('dep', 'C', '§?D#'),
-     ('dep', 'C', '§n8#'),
-     ('dep', 'C', '§~+'),
-     ('dep', 'C', '§y7'),
-     ('dep', 'C', '§j^'),
-     ('dep', 'C', '§Vr'),
-     ('dep', 'C', '§M|')],
- 3: [('face_or', 'C', 'g4'),
-     ('dep', 'C', 'T1'),
-     ('dep', 'C', 'v'),
-     ('dep', 'C', '§?D#'),
-     ('dep', 'C', '§n8#'),
-     ('dep', 'C', '§~+'),
-     ('dep', 'C', '§y7'),
-     ('dep', 'C', '§j^'),
-     ('dep', 'C', '§Vr'),
-     ('dep', 'C', '§M|')],
- 4: [('face_or', 'C', 'M!'),
-     ('dep', 'C', '_|'),
-     ('dep', 'C', 't$'),
-     ('dep', 'C', '§?D#'),
-     ('dep', 'C', '§M|'),
-     ('dep', 'C', '§Vr'),
-     ('dep', 'C', '§j^'),
-     ('dep', 'C', '§n8#'),
-     ('dep', 'C', '§y7'),
-     ('dep', 'C', '§~+')],
- 5: [('face_or', 'C', '!{'),
-     ('dep', 'C', '?A'),
-     ('dep', 'C', 'M_'),
-     ('dep', 'C', '§?D#'),
-     ('dep', 'C', '§n8#'),
-     ('dep', 'C', '§~+'),
-     ('dep', 'C', '§y7'),
-     ('dep', 'C', '§j^'),
-     ('dep', 'C', '§Vr'),
-     ('dep', 'C', '§M|')],
- 6: [('dep', 'C', '1Q'),
-     ('face_or', 'C', 'YS'),
-     ('dep', 'C', '~Y'),
-     ('dep', 'C', '§?D#'),
-     ('dep', 'C', '§M|'),
-     ('dep', 'C', '§Vr'),
-     ('dep', 'C', '§j^'),
-     ('dep', 'C', '§n8#'),
-     ('dep', 'C', '§y7'),
-     ('dep', 'C', '§~+')],
- 7: [('face_or', 'C', 'J9'),
-     ('dep', 'C', 'L_'),
-     ('dep', 'C', '}x'),
-     ('dep', 'C', '§?D#'),
-     ('dep', 'C', '§M|'),
-     ('dep', 'C', '§Vr'),
-     ('dep', 'C', '§j^'),
-     ('dep', 'C', '§n8#'),
-     ('dep', 'C', '§y7'),
-     ('dep', 'C', '§~+')],
- 8: [('dep', 'C', 'BX'),
-     ('face_or', 'C', '[*'),
-     ('dep', 'C', 'dR'),
-     ('dep', 'C', '§?D#'),
-     ('dep', 'C', '§M|'),
-     ('dep', 'C', '§Vr'),
-     ('dep', 'C', '§j^'),
-     ('dep', 'C', '§n8#'),
-     ('dep', 'C', '§y7'),
-     ('dep', 'C', '§~+')],
- 9: [('face_or', 'C', 'Z7'),
-     ('dep', 'C', 'C{'),
-     ('dep', 'C', '#s'),
-     ('dep', 'C', '§?D#'),
-     ('dep', 'C', '§n8#'),
-     ('dep', 'C', '§~+'),
-     ('dep', 'C', '§y7'),
-     ('dep', 'C', '§j^'),
-     ('dep', 'C', '§Vr'),
-     ('dep', 'C', '§M|')],
- 101: [('face_or', 'C', '5]'),
-       ('dep', 'C', '85'),
-       ('dep', 'C', 'MS'),
-       ('dep', 'C', '§?D#'),
-       ('dep', 'C', '§M|'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§j^'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§~+')],
- 102: [('face_or', 'C', 'Bz'),
-       ('dep', 'C', 'F$'),
-       ('dep', 'C', '0*'),
-       ('dep', 'C', '§?D#'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§~+'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§j^'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§M|')],
- 103: [('dep', 'C', "'x"),
-       ('face_or', 'C', '(A'),
-       ('dep', 'C', 't~'),
-       ('dep', 'C', '§?D#'),
-       ('dep', 'C', '§M|'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§j^'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§~+')],
- 104: [('face_or', 'C', '.q'),
-       ('dep', 'C', 'Iu'),
-       ('dep', 'C', 'x='),
-       ('dep', 'C', '§?D#'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§~+'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§j^'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§M|')],
- 105: [('dep', 'C', 'iy'),
-       ('face_or', 'C', 'jo'),
-       ('dep', 'C', 'lR'),
-       ('dep', 'C', '§?D#'),
-       ('dep', 'C', '§M|'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§j^'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§~+')],
- 106: [('face_or', 'C', 'Wm'),
-       ('dep', 'C', "Z'"),
-       ('dep', 'C', 'di'),
-       ('dep', 'C', '§?D#'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§~+'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§j^'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§M|')],
- 107: [('dep', 'C', '2*'),
-       ('dep', 'C', ';L'),
-       ('face_or', 'C', 'Tv'),
-       ('dep', 'C', '§?D#'),
-       ('dep', 'C', '§M|'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§j^'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§~+')],
- 108: [('face_or', 'C', 'B*'),
-       ('dep', 'C', '^5'),
-       ('dep', 'C', '_v'),
-       ('dep', 'C', '§?D#'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§~+'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§j^'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§M|')],
- 109: [('face_or', 'C', 'p2'),
-       ('dep', 'C', 'a|'),
-       ('dep', 'C', 'U}'),
-       ('dep', 'C', '§?D#'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§~+'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§j^'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§M|')],
- 201: [('dep', 'C', ".'"),
-       ('face_or', 'C', 'f%'),
-       ('dep', 'C', 'sq'),
-       ('dep', 'C', '§?D#'),
-       ('dep', 'C', '§M|'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§j^'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§~+')],
- 202: [('face_or', 'C', '"{'),
-       ('dep', 'C', '_K'),
-       ('dep', 'C', 'uK'),
-       ('dep', 'C', '§?D#'),
-       ('dep', 'C', '§M|'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§j^'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§~+')],
- 203: [('face_or', 'C', '^g'),
-       ('dep', 'C', 'bS'),
-       ('dep', 'C', '#M'),
-       ('dep', 'C', '§?D#'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§~+'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§j^'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§M|')],
- 204: [('dep', 'C', '7,'),
-       ('dep', 'C', 'Aa'),
-       ('face_or', 'C', 'io'),
-       ('dep', 'C', '§?D#'),
-       ('dep', 'C', '§M|'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§j^'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§~+')],
- 205: [('face_or', 'C', '("'),
-       ('dep', 'C', '1]'),
-       ('dep', 'C', 'a+'),
-       ('dep', 'C', '§?D#'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§~+'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§j^'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§M|')],
- 206: [('dep', 'C', ')#'),
-       ('face_or', 'C', 'LB'),
-       ('dep', 'C', 'Si'),
-       ('dep', 'C', '§?D#'),
-       ('dep', 'C', '§M|'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§j^'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§~+')],
- 207: [('face_or', 'C', '8m'),
-       ('dep', 'C', 'fl'),
-       ('dep', 'C', '(Q'),
-       ('dep', 'C', '§?D#'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§~+'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§j^'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§M|')],
- 208: [('face_or', 'C', 'g_'),
-       ('dep', 'C', 'dE'),
-       ('dep', 'C', '28'),
-       ('dep', 'C', '§?D#'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§~+'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§j^'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§M|')],
- 209: [('dep', 'C', 'ID'),
-       ('dep', 'C', 'wS'),
-       ('dep', 'C', '§M|'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§~+'),
-       ('face_or', 'R', 'Z$'),
-       ('dep', 'R', 'xU'),
-       ('dep', 'R', ';k'),
-       ('dep', 'R', '§?D#'),
-       ('dep', 'R', '§n8#'),
-       ('dep', 'R', '§~+'),
-       ('dep', 'R', '§y7'),
-       ('dep', 'R', '§j^'),
-       ('dep', 'R', '§Vr'),
-       ('dep', 'R', '§M|')],
- 210: [('face_or', 'C', '^/)'),
-       ('dep', 'C', '$EZ'),
-       ('dep', 'C', 'sgs'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§~+'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§M|')],
- 211: [('face_or', 'C', 'w";'),
-       ('dep', 'C', '0W='),
-       ('dep', 'C', 'Qp?'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§~+'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§M|')],
- 212: [('dep', 'C', '4fS'),
-       ('dep', 'C', '?l='),
-       ('face_or', 'C', 'oq0'),
-       ('dep', 'C', '§M|'),
-       ('dep', 'C', '§Vr'),
-       ('dep', 'C', '§n8#'),
-       ('dep', 'C', '§y7'),
-       ('dep', 'C', '§~+')]}
-
 # DEPENDENCIES 형식:
 #   ('dep',     target, value) -> 무조건 (target_path, value) 삽입
-#   ('face_or', target, value) -> facedynamic 파일이 있으면 (costume_path, facedynamic_path) 삽입,
+#   ('face_or', target, value) -> facedynamic 파일이 있으면 (target_path, facedynamic_path) 삽입,
 #                                 없으면 (target_path, value) 삽입
 #   target: 'C' = costume_path, 'R' = rina_unmask_costume_path (리나 가면 해제 전용)
 
@@ -908,11 +576,26 @@ def insert_dependencies(cursor, chara, costume_path, facedynamic_path, rina_path
         if kind == 'face_or' and has_facedynamic:
             cursor.execute(
                 "INSERT INTO main.member_model_dependency (asset_path, dependency) VALUES (?, ?);",
-                (costume_path, facedynamic_path))
+                (targets[target], facedynamic_path))
         else:
             cursor.execute(
                 "INSERT INTO main.member_model_dependency (asset_path, dependency) VALUES (?, ?);",
                 (targets[target], value))
+
+
+def facedynamic_for_db(ctx, db_path):
+    """Return this platform's optional private face, never the other platform's.
+
+    A single-platform archive uses the unsuffixed manifest field even on iOS.
+    Older dual-platform archives may contain only an Android custom face; iOS
+    then keeps the character's public default dependency instead of receiving
+    an incompatible Android pack. Asset paths are shared only where a private
+    face actually exists; no existing public member_model row is replaced.
+    """
+    suffix = '_ios' if ctx.get('dual') and db_platform(db_path) == 'ios' else ''
+    present = ctx.get('has_facedynamic' + suffix, False)
+    return (ctx.get('facedynamic_filename' + suffix),
+            ctx.get('facedynamic_size' + suffix)) if present else (None, None)
 
 
 def insert_asset_records(db_path, ctx, first_db=False):
@@ -930,6 +613,7 @@ def insert_asset_records(db_path, ctx, first_db=False):
     costume_size = ctx['costume_size_ios'] if use_ios else ctx['costume_size']
     rina_filename = ctx.get('rina_filename_ios') if use_ios else ctx.get('rina_filename')
     rina_size = ctx.get('rina_size_ios') if use_ios else ctx.get('rina_size')
+    facedynamic_filename, facedynamic_size = facedynamic_for_db(ctx, db_path)
 
     with sqlite3.connect(db_path) as conn:
         cursor = conn.cursor()
@@ -941,16 +625,20 @@ def insert_asset_records(db_path, ctx, first_db=False):
                 print(f"This costume already exists in the database (skip)")
                 return False
 
-        if ctx['has_facedynamic']:
-            if first_db:
-                ctx['facedynamic_path'] = unique_asset_path(cursor, 'member_model')
+        if first_db and (ctx['has_facedynamic'] or ctx.get('has_facedynamic_ios')):
+            ctx['facedynamic_path'] = unique_asset_path(cursor, 'member_model')
+        if facedynamic_filename:
             cursor.execute("INSERT INTO main.m_asset_pack (pack_name, auto_delete) VALUES (?, '0');",
-                           (ctx['facedynamic_filename'],))
+                           (facedynamic_filename,))
             cursor.execute("INSERT INTO main.member_model (asset_path, pack_name, head, size, key1, key2) VALUES (?, ?, '0', ?, '0', '0');",
-                           (ctx['facedynamic_path'], ctx['facedynamic_filename'], ctx['facedynamic_size']))
+                           (ctx['facedynamic_path'], facedynamic_filename, facedynamic_size))
 
         if first_db:
             ctx['costume_path'] = unique_asset_path(cursor, 'member_model')
+            while ctx['costume_path'] == ctx['facedynamic_path']:
+                # The face may exist only in the later iOS catalog, so it is
+                # not necessarily present in this database's member_model yet.
+                ctx['costume_path'] = unique_asset_path(cursor, 'member_model')
 
         if ctx['has_thumbnail']:
             if first_db:
@@ -973,12 +661,14 @@ def insert_asset_records(db_path, ctx, first_db=False):
 
         if ctx['chara_id'] == 209:
             if first_db:
-                ctx['rina_path'] = unique_asset_path(cursor, 'texture')
+                ctx['rina_path'] = unique_asset_path(cursor, 'member_model')
+                while ctx['rina_path'] == ctx['facedynamic_path']:
+                    ctx['rina_path'] = unique_asset_path(cursor, 'member_model')
             cursor.execute("INSERT INTO main.member_model (asset_path, pack_name, head, size, key1, key2) VALUES (?, ?, '0', ?, '0', '0');",
                            (ctx['rina_path'], rina_filename, rina_size))
 
         insert_dependencies(cursor, ctx['chara_id'], ctx['costume_path'],
-                            ctx['facedynamic_path'], ctx['rina_path'], ctx['has_facedynamic'])
+                            ctx['facedynamic_path'], ctx['rina_path'], bool(facedynamic_filename))
     return True
 
 
@@ -991,6 +681,7 @@ def insert_package_records(db_path, ctx):
     costume_size = ctx['costume_size_ios'] if use_ios else ctx['costume_size']
     rina_filename = ctx.get('rina_filename_ios') if use_ios else ctx.get('rina_filename')
     rina_size = ctx.get('rina_size_ios') if use_ios else ctx.get('rina_size')
+    facedynamic_filename, facedynamic_size = facedynamic_for_db(ctx, db_path)
 
     with sqlite3.connect(db_path) as conn:
         cursor = conn.cursor()
@@ -1016,8 +707,8 @@ def insert_package_records(db_path, ctx):
         if ctx['chara_id'] == 209:
             map_costume(rina_filename, rina_size)
             pack_num += 1
-        if ctx['has_facedynamic']:
-            map_costume(ctx['facedynamic_filename'], ctx['facedynamic_size'])
+        if facedynamic_filename:
+            map_costume(facedynamic_filename, facedynamic_size)
             pack_num += 1
         cursor.execute("INSERT INTO main.m_asset_package (package_key, version, pack_num) VALUES (?, ?, ?);",
                        (package_key_costume, fresh_version, str(pack_num)))
@@ -1046,6 +737,7 @@ rina_unmask_costume_file = ""
 thumbnail_file = ""
 # 듀얼 플랫폼(합본) 애드온용 - 구버전 인스톨러는 이 변수를 몰라 무시한다
 costume_file_ios = ""
+costume_facedynamic_file_ios = ""
 rina_unmask_costume_file_ios = ""
 chara_id = None
 chara_id_append = None
@@ -1166,6 +858,14 @@ for nested_root, dirs, nested_files in os.walk(nested_path_batch):
 
 # ---- 애드온별 설치 루프 ----
 for mass_addon in batch_proccess_list:
+    # Generated private-face ZIPs have an exact literal schema and a managed
+    # ownership receipt. Unknown legacy archives retain the original path.
+    from costume_face_installer import is_generated_face_package, install_package as install_face_package
+    if is_generated_face_package(mass_addon):
+        install_face_package(mass_addon, root=os.getcwd(), do_backup=False)
+        mod_installed = True
+        installed_count += 1
+        continue
     if os.path.exists(temp_directory):
         print(f"cleaning up temp folder")
         shutil.rmtree(temp_directory, ignore_errors=True)
@@ -1174,6 +874,10 @@ for mass_addon in batch_proccess_list:
     # 듀얼 플랫폼 변수는 애드온 간 이월되면 위험하므로 매번 초기화한다
     # (구형 애드온 zip의 modinstall.txt에는 이 변수가 없어 리셋되지 않기 때문)
     costume_file_ios = ""
+    # Optional faces belong to one archive only. Omitting the field in the
+    # next addon must not inherit a previous costume's edited face.
+    costume_facedynamic_file = ""
+    costume_facedynamic_file_ios = ""
     rina_unmask_costume_file_ios = ""
 
     with open(mass_addon, 'rb') as zip_file:
@@ -1236,12 +940,26 @@ for mass_addon in batch_proccess_list:
 
     # ---- 듀얼 플랫폼(합본) 애드온: iOS 번들 처리 ----
     is_dual_platform = costume_file_ios != ""
+    if costume_facedynamic_file_ios and not is_dual_platform:
+        print('An iOS facedynamic companion requires costume_file_ios; '
+              'single-platform iOS addons use costume_facedynamic_file. Skipping addon.')
+        shutil.rmtree(temp_directory, ignore_errors=True)
+        continue
     if is_dual_platform:
         start_encrypt1_ios, costume_filename_ios, costume_filesize_ios, encrypted_costume_ios = crc32_prefix_rename(costume_file_ios)
         if not valid_pack_filename(costume_filename_ios):
             print('Invalid iOS Costume Filename, Exiting.')
             shutil.rmtree(temp_directory, ignore_errors=True)
             continue
+
+        if costume_facedynamic_file_ios:
+            start_encrypt4_ios, facedynamic_costume_filename_ios, facedynamic_costume_size_ios, encrypted_facedynamic_ios = crc32_prefix_rename(costume_facedynamic_file_ios)
+            if not valid_pack_filename(facedynamic_costume_filename_ios):
+                print('Invalid iOS Facedynamic Filename, Exiting.')
+                shutil.rmtree(temp_directory, ignore_errors=True)
+                continue
+        elif costume_facedynamic_file:
+            print('WARNING: no iOS facedynamic file - iOS keeps its public default face')
 
         rina_has_own_ios_file = False
         if chara_id == 209:
@@ -1335,6 +1053,8 @@ for mass_addon in batch_proccess_list:
         encrypt_to_static(start_encrypt3, encrypted_rina_unmask, "rina unmask costume")
     if is_dual_platform:
         encrypt_to_static(start_encrypt1_ios, encrypted_costume_ios, "costume (ios)")
+        if costume_facedynamic_file_ios:
+            encrypt_to_static(start_encrypt4_ios, encrypted_facedynamic_ios, "facedynamic (ios)")
         if chara_id == 209 and rina_has_own_ios_file:
             encrypt_to_static(start_encrypt3_ios, encrypted_rina_unmask_ios, "rina unmask costume (ios)")
     print("assets encrypted")
@@ -1347,6 +1067,9 @@ for mass_addon in batch_proccess_list:
         'has_facedynamic': costume_facedynamic_file != "",
         'facedynamic_filename': facedynamic_costume_filename if costume_facedynamic_file != "" else None,
         'facedynamic_size': facedynamic_costume_size if costume_facedynamic_file != "" else None,
+        'has_facedynamic_ios': is_dual_platform and costume_facedynamic_file_ios != "",
+        'facedynamic_filename_ios': facedynamic_costume_filename_ios if (is_dual_platform and costume_facedynamic_file_ios) else None,
+        'facedynamic_size_ios': facedynamic_costume_size_ios if (is_dual_platform and costume_facedynamic_file_ios) else None,
         'has_thumbnail': thumbnail_file != "",
         'thumbnail_filename': thumbnail_costume_filename if thumbnail_file != "" else None,
         'thumbnail_size': thumbnail_costume_size if thumbnail_file != "" else None,
@@ -1459,16 +1182,9 @@ for mass_addon in batch_proccess_list:
     mod_installed = True
     installed_count += 1
 
-# ---- 마무리: CDN 주소 보정 및 임시 폴더 정리 ----
+# ---- 마무리: 다운로드 안내 및 임시 폴더 정리 ----
 if mod_installed:
-    with open(check_json_config, 'r') as f:
-        config_elichika = json.load(f)
-        xcheck_cdn = config_elichika.get('cdn_server')
-        if xcheck_cdn != "http://127.0.0.1:8080/static":
-            config_elichika['cdn_server'] = "http://127.0.0.1:8080/static"
-            with open(check_json_config, 'w') as f:
-                json.dump(config_elichika, f, indent=4)
-                print("CDN server updated to http://127.0.0.1:8080/static")
+    print("Added files are served automatically by Elichika; the source CDN setting is unchanged.")
 
     print("deleting nested folder")
     shutil.rmtree(nested_path_batch, ignore_errors=True)

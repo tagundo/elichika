@@ -8,7 +8,6 @@ for inspection instead of making an incomplete role family look installed.
 """
 from __future__ import annotations
 
-import ast
 from contextlib import ExitStack, closing
 import copy
 import hashlib
@@ -52,13 +51,21 @@ def _safe_file(path):
     return path
 
 
-def _codec():
+def _codec_module():
     # Desktop development keeps modtools as a submodule; app payloads flatten it.
     child = Path(__file__).resolve().parent / "modtools"
     if child.is_dir() and str(child) not in sys.path:
         sys.path.insert(0, str(child))
     from webtools.core import viewer_scene_format
     return viewer_scene_format
+
+
+def _codec():
+    return _codec_module()
+
+
+def _shared_capabilities_valid(manifest):
+    return _codec_module().shared_capabilities_valid(manifest)
 
 
 def is_scene_package(path):
@@ -122,19 +129,11 @@ def _insert(db, table, row):
 
 
 def _defaults():
-    # Importing the legacy installer would execute its interactive main flow.
-    # Only its two literal public lookup tables are shared here.
-    source = Path(__file__).with_name("costume_addon_installer.py")
-    wanted = {"DEPENDENCIES", "DEFAULT_THUMBNAILS"}
-    output = {}
-    for node in ast.parse(source.read_text(encoding="utf-8")).body:
-        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
-            name = node.targets[0].id
-            if name in wanted:
-                output[name] = ast.literal_eval(node.value)
-    if set(output) != wanted:
-        raise ValueError("The installed Rina dependency definitions are unavailable.")
-    return output
+    # Chaquopy ships bytecode without adjacent .py files. Import only lookup
+    # data: importing the legacy installer would start its interactive flow.
+    from costume_installer_defaults import DEPENDENCIES, DEFAULT_THUMBNAILS
+    return copy.deepcopy({"DEPENDENCIES": DEPENDENCIES,
+                          "DEFAULT_THUMBNAILS": DEFAULT_THUMBNAILS})
 
 
 def _fresh_suit(dbs, forbidden=()):
@@ -287,7 +286,7 @@ def _routing_contract(manifest):
     shared = version == 2
     if shared:
         target, variant = manifest.get("target_member_id"), manifest.get("default_variant")
-        if (manifest.get("requires") != ["rina-shared-board-v2"]
+        if (not _shared_capabilities_valid(manifest)
                 or type(target) is not int or not 0 < target < 2**31
                 or variant not in ("primary", "unmasked") or target == 209 and variant != "primary"):
             raise ValueError("The shared-board target/default routing contract is invalid.")
@@ -432,11 +431,48 @@ def _rebase_execution_graph(decoded, namespace):
             "execution_identity_rebased": True}
 
 
+def _private_face_contract(manifest, files):
+    """Private logical keys must also have private Unity cache identities."""
+    from costume_clone_assets import _bundle_metadata
+    for platform, authoring in manifest.get("face_authoring", {}).items():
+        runtime = manifest["dependencies"][platform]["facedynamic"]
+        if runtime is None:
+            continue
+        original = _bundle_metadata(files[authoring["original"]["member"]])
+        edited = _bundle_metadata(files[runtime["member"]])
+        original_cabs = {name.lower() for name in original[0]}
+        edited_cabs = {name.lower() for name in edited[0]}
+        original_names = {name.lower() for _, name in original[1]}
+        edited_names = {name.lower() for _, name in edited[1]}
+        if original_cabs.intersection(edited_cabs) or original_names.intersection(edited_names):
+            raise ValueError("The edited face must use private Unity identities; re-export with this costume's face edits included.")
+        active_cabs, active_names = set(edited_cabs), set(edited_names)
+        for role in ("mv_board", "mv_unmasked"):
+            ref = manifest["platforms"][platform][role]
+            body = _bundle_metadata(files[ref["member"]])
+            body_cabs = {name.lower() for name in body[0]}
+            body_names = {name.lower() for _, name in body[1]}
+            if active_cabs.intersection(body_cabs) or active_names.intersection(body_names):
+                raise ValueError("The private face and runtime costume models must use distinct Unity identities.")
+            active_cabs.update(body_cabs)
+            active_names.update(body_names)
+            externals = tuple(path.lower() for path in body[2])
+            dependencies = {name.lower() for name in body[3]}
+            if (any(cab in path for cab in original_cabs for path in externals) or
+                    original_names.intersection(dependencies)):
+                raise ValueError("The runtime costume still references the original face instead of its private edited face.")
+            if role == "mv_unmasked" and not (any(cab in path for cab in edited_cabs for path in externals) or
+                                               edited_names.intersection(dependencies)):
+                raise ValueError("The bare runtime costume is not bound to its private edited face.")
+
+
 def prepare_package(decoded, root="."):
     """Pure catalogue preflight; no pack, database or journal is written here."""
     manifest, files = decoded["manifest"], decoded["files"]
     shared, target, variant, aliases = _routing_contract(manifest)
     graph = _graph_contract(manifest)
+    if not graph:
+        _private_face_contract(manifest, files)
     plan = ScenePlan(root, decoded)
     if graph:
         decoded = _rebase_execution_graph(decoded, plan.install_key)
@@ -535,7 +571,8 @@ def prepare_package(decoded, root="."):
             # In graph mode the private runtime face is a graph node. The
             # separate facedynamic resource remains canonical authoring input.
             authoring_face = manifest.get("dependencies", {}).get(platform, {}).get("facedynamic")
-            face_reuse = authoring_face if shared and not graph else None
+            face_authoring = manifest.get("face_authoring", {}).get(platform)
+            face_reuse = authoring_face if shared and not graph and not face_authoring else None
             face = None if graph or face_reuse else authoring_face
             if face:
                 values["facedynamic"] = face
@@ -570,6 +607,16 @@ def prepare_package(decoded, root="."):
                                                    platform=platform, region=region, source_suit_id=source_suit)
                             reused_face = proof["asset_path"]
                             plan.authoring_face_reuse.append({"database": relative, **proof})
+                        private_face_source = None
+                        if face and face_authoring:
+                            # The edited face has a private runtime CAB. Admit
+                            # its public dependency closure only after proving
+                            # the separate immutable original against the CDN.
+                            from costume_scene_sources import face_preflight
+                            proof = face_preflight(db, files[face_authoring["original"]["member"]], root=plan.root,
+                                                   platform=platform, region=region, source_suit_id=source_suit)
+                            private_face_source = proof["asset_path"]
+                            plan.authoring_face_reuse.append({"database": relative, "runtime_private": True, **proof})
                         package_key = "suit:" + str(plan.suit_id)
                         mapping = {}
                         for role, (pack_name, size) in pack_records[platform].items():
@@ -598,8 +645,10 @@ def prepare_package(decoded, root="."):
                             else:
                                 label = "R" if role == "mv_unmasked" else "C"
                                 outgoing = [value for _, target, value in defaults["DEPENDENCIES"][209] if target == label]
-                            if role == "mv_unmasked" and face:
-                                outgoing = [value for value in outgoing if value != "Z$"] + [face_path]
+                            if face and private_face_source and (private_face_source in outgoing or role == "mv_unmasked"):
+                                outgoing = [value for value in outgoing if value != private_face_source] + [face_path]
+                            elif role == "mv_unmasked" and face:
+                                outgoing = [value for value in outgoing if value != (private_face_source or "Z$")] + [face_path]
                             elif role == "mv_unmasked" and reused_face:
                                 outgoing = [value for value in outgoing if value != "Z$"] + [reused_face]
                             logical = plan.model_paths[role]
@@ -607,6 +656,9 @@ def prepare_package(decoded, root="."):
                             for dependency in outgoing:
                                 if dependency not in dependencies[logical]:
                                     dependencies[logical].append(dependency)
+                        if private_face_source:
+                            dependencies[face_path] = [row[0] for row in db.execute(
+                                "SELECT dependency FROM member_model_dependency WHERE asset_path=?", (private_face_source,))]
                         if graph:
                             for key, node in graph[platform]["nodes"].items():
                                 logical = graph_paths[platform][key]
@@ -678,6 +730,16 @@ def _stage_databases(plan, stage):
             destination.execute("PRAGMA journal_mode=DELETE")
             for item in (item for item in plan.rows if item["db"] == relative):
                 _insert(destination, item["table"], item["row"])
+            for item in getattr(plan, "updates", ()):
+                if item["db"] == relative:
+                    columns = list(item["after"])
+                    before = item["before"]
+                    changed = destination.execute('UPDATE "' + item["table"] + '" SET ' +
+                        ','.join('"' + key + '"=?' for key in columns) + ' WHERE ' +
+                        ' AND '.join('"' + key + '" IS ?' for key in before),
+                        [item["after"][key] for key in columns] + list(before.values())).rowcount
+                    if changed != 1:
+                        raise ValueError("A saved costume selection changed during installation.")
             if relative in plan.shared_updates:
                 mappings = destination.execute("SELECT * FROM m_asset_package_mapping WHERE package_key='main' ORDER BY pack_name").fetchall()
                 destination.execute("UPDATE m_asset_package SET pack_num=?,version=? WHERE package_key='main'",
@@ -694,12 +756,30 @@ def _stage_databases(plan, stage):
 def install_package(path, expected_sha256=None, *, root=".", do_backup=True, log=print):
     """Install one complete scene package; caller must hold its server pause."""
     from database_maintenance import guard
-    from costume_management import begin_install
     root = Path(root).resolve()
     with guard(root):
         decoded = read_package(path, expected_sha256)
         producer_package_sha256 = decoded["sha256"]
         plan = prepare_package(decoded, root)
+        return publish_plan(plan, path, producer_package_sha256, do_backup=do_backup, log=log)
+
+
+def publish_plan(plan, path, producer_package_sha256, *, do_backup=True, log=print,
+                 kind="scene", label=None, source_metadata=None, should_stop=lambda: False):
+    """Publish an already validated, exact insertion plan with durable ownership.
+
+    Scene and generated private-face installers share the same staging,
+    absent-before-write receipt, file publication and rollback boundary.
+    Callers keep their source validation and server pause; no archive code runs.
+    """
+    from database_maintenance import guard
+    from costume_management import begin_install
+    root = Path(plan.root).resolve()
+    def check_cancelled():
+        if should_stop():
+            raise InterruptedError("Costume installation was cancelled.")
+    with guard(root):
+        check_cancelled()
         decoded = plan.decoded
         if do_backup:
             if root != Path.cwd().resolve():
@@ -714,9 +794,9 @@ def install_package(path, expected_sha256=None, *, root=".", do_backup=True, log
         complete = False
         try:
             snapshots = _stage_databases(plan, stage)
+            check_cancelled()
             source_archive = plan.files["source_archive"]["path"]
-            receipt = begin_install(kind="scene", label=decoded["manifest"]["display_name"],
-                source={"package_sha256": decoded["sha256"], "archive_path": str(source_archive),
+            ownership_source = {"package_sha256": decoded["sha256"], "archive_path": str(source_archive),
                         "producer_package_sha256": producer_package_sha256,
                         "manifest": decoded["manifest"], "createdSuitFamily": [plan.suit_id],
                         "runtime_model_paths": plan.runtime_model_paths,
@@ -727,11 +807,15 @@ def install_package(path, expected_sha256=None, *, root=".", do_backup=True, log
                         "main_model_path": plan.main_model_path,
                         "authoring_face_reuse": plan.authoring_face_reuse,
                         "execution_identity_rebased": decoded.get("execution_identity_rebased", False),
-                        "rollback_directory": str(stage), "publication": "staged-databases-v1"},
+                        "rollback_directory": str(stage), "publication": "staged-databases-v1"}
+            ownership_source.update(source_metadata or {})
+            receipt = begin_install(kind=kind, label=label or decoded["manifest"]["display_name"],
+                source=ownership_source,
                 owned_rows=[item for item in plan.rows if item["db"] != "userdata.db"],
                 owned_files=[{key: (str(value[key]) if key == "path" else value[key])
                               for key in ("path", "sha256", "size")} for value in plan.files.values()], root=root)
             for value in plan.files.values():
+                check_cancelled()
                 destination = value["path"]
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 with destination.open("xb") as stream:
@@ -741,6 +825,7 @@ def install_package(path, expected_sha256=None, *, root=".", do_backup=True, log
                     os.fsync(stream.fileno())
                 _sync_directory(destination.parent)
             for relative in sorted(plan.db_paths):
+                check_cancelled()
                 original = root / relative
                 if _hash_file(original) != snapshots[relative]:
                     raise ValueError("A game database changed during scene installation.")
@@ -758,9 +843,10 @@ def install_package(path, expected_sha256=None, *, root=".", do_backup=True, log
                 _sync_directory(original.parent)
             if _hash_file(_safe_file(path)) != producer_package_sha256:
                 raise ValueError("The scene package changed during installation.")
+            check_cancelled()
             receipt.commit()
             complete = True
-            log("Rina scene costume installed: " + str(plan.suit_id))
+            log(("Rina scene costume installed: " if kind == "scene" else "Costume installed: ") + str(plan.suit_id))
             return {"installed": True, "suit_id": plan.suit_id,
                     "receipt_path": str(receipt.path), "package_sha256": decoded["sha256"],
                     "producer_package_sha256": producer_package_sha256,

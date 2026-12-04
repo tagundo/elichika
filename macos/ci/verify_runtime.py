@@ -11,6 +11,66 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "build"))
 from common import require, write_json
 
 
+CDN_CHECKS = (Path(__file__).resolve().parents[2] /
+              "android/app/src/androidTest/assets/native_cdn_checks.py").read_text()
+CDN_PROBE = "cdn_namespace = {}\nexec(" + repr(CDN_CHECKS) + ", cdn_namespace)\n" + r'''
+cdn_index = resources / 'payload/assets/costume-cdn-index.json.gz'
+cdn_catalog_probe = cdn_namespace['check'](resources / 'payload',
+    hashlib.sha256(cdn_index.read_bytes()).hexdigest())
+cdn_catalog_probe['private_bundled_interpreter'] = True
+'''
+
+
+TEXTURE65_PROBE = r'''
+from types import SimpleNamespace
+from webtools.core import decode as texture_decode
+import time
+texture65_binary=private/'bin/texture65'
+assert pathlib.Path(os.environ['ELICHIKA_TEXTURE65_BIN']).resolve()==texture65_binary.resolve()
+assert texture65_binary.is_file() and os.access(texture65_binary,os.X_OK)
+texture65_fixture=resources/'python-app/webtools/core/resources/texture65_decoder/fixtures'
+texture65_source=texture65_fixture/'neutral65.crn'
+texture65_meta=json.loads((texture65_fixture/'neutral65.json').read_text())
+assert (texture65_meta['width'],texture65_meta['height'],texture65_meta['texture_format'])==(16,16,65)
+texture65_encoded=texture65_source.read_bytes()
+texture65_source_sha=hashlib.sha256(texture65_encoded).hexdigest()
+assert texture65_source_sha==texture65_meta['encoded_sha256']
+with tempfile.TemporaryDirectory(prefix='elichika-unitycrunch-test-') as texture65_directory:
+    texture65_output=pathlib.Path(texture65_directory)/'decoded.rgba'
+    real_run([str(texture65_binary),'16','16',str(texture65_source),str(texture65_output)],
+             check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=15)
+    texture65_raw=texture65_output.read_bytes()
+assert len(texture65_raw)==16*16*4
+assert hashlib.sha256(texture65_raw).hexdigest()==texture65_meta['rgba_unflipped_sha256']
+texture65_zero_rgb=sum(texture65_raw[i+3]==0 and any(texture65_raw[i:i+3]) for i in range(0,len(texture65_raw),4))
+texture65_partial=sum(0<texture65_raw[i+3]<255 for i in range(0,len(texture65_raw),4))
+assert texture65_zero_rgb==texture65_meta['zero_alpha_nonzero_rgb_pixels']>0
+assert texture65_partial==texture65_meta['partial_alpha_pixels']>0
+for texture65_space in (0,1):
+    texture65_texture=SimpleNamespace(m_Width=16,m_Height=16,m_TextureFormat=65,
+        m_ImageCount=1,m_TextureDimension=2,m_ColorSpace=texture65_space,
+        image_data=texture65_encoded,get_image_data=lambda:texture65_encoded)
+    texture65_image=texture_decode._android_image(texture65_texture,time.monotonic()+15)
+    assert texture65_image.mode=='RGBA' and texture65_image.size==(16,16)
+    assert hashlib.sha256(texture65_image.tobytes()).hexdigest()==texture65_meta['rgba_display_sha256']
+assert hashlib.sha256(texture65_source.read_bytes()).hexdigest()==texture65_source_sha
+for stage_format,encoded,pixel in (
+        (34,bytes.fromhex('ff00000000000000')*4,bytes((255,2,2,255))),
+        (32,bytes.fromhex('0000000000fc00fc')*4,bytes((255,0,0,255)))):
+    stage_texture=SimpleNamespace(m_Width=8,m_Height=8,m_TextureFormat=stage_format,
+        image_data=encoded,get_image_data=lambda:encoded)
+    with texture_decode._android_image(stage_texture,time.monotonic()+15,stage=True) as stage_image:
+        assert stage_image.size==(8,8) and stage_image.tobytes()==pixel*64
+texture65_probe={'status':'PASS_PRIVATE_EXECUTABLE_EXACT_RGBA','format':65,'width':16,'height':16,
+    'executable_sha256':hashlib.sha256(texture65_binary.read_bytes()).hexdigest(),
+    'encoded_sha256':texture65_source_sha,'rgba_unflipped_sha256':texture65_meta['rgba_unflipped_sha256'],
+    'rgba_display_sha256':texture65_meta['rgba_display_sha256'],
+    'one_vertical_flip':True,'color_space_preserved':True,'straight_alpha':True,
+    'zero_alpha_nonzero_rgb_pixels':texture65_zero_rgb,'partial_alpha_pixels':texture65_partial,
+    'source_unchanged':True,'private_executable':True,'neutral_fixture':True,'mv_stage_formats':[32,34]}
+'''
+
+
 PROBE = r'''
 import ast, hashlib, importlib, importlib.util, io, json, os, pathlib, platform, socket, subprocess, sys, tempfile
 resources = pathlib.Path(sys.argv[1]).resolve()
@@ -48,14 +108,44 @@ assert brotli.decompress(brotli.compress(b'elichika-private-runtime')) == b'elic
 from webtools.core.tkstub import ensure_tk_stub
 ensure_tk_stub()
 modules=['sukusta_paths','adminui.server','webtools.server','webtools.tools.registry',
+         'mv_studio_live','mv_studio_manage','mv_studio_native_assets','webtools.core.mv_studio',
+         'webtools.core.mv_studio_game','webtools.core.mv_studio_timeline','webtools.core.mv_studio_quality',
+         'webtools.core.mv_studio_props','webtools.core.mv_studio_split',
+         'webtools.core.mv_studio_stage_materials','webtools.core.mv_studio_stage_coloring',
+         'webtools.core.mv_studio_stage_display','webtools.core.mv_studio_stage_motion','webtools.core.mv_studio_stage_nodes',
+         'webtools.core.mv_studio_stage_overlay','webtools.core.mv_studio_shaft','webtools.core.mv_studio_stage_title',
+         'webtools.core.model_accessory_unclip','webtools.core.model_edits',
+         'webtools.core.viewer_texture_tools',
+         'webtools.core.texture_image_io',
+         'webtools.core.texture_project_io',
+         'webtools.core.model_outlines', 'webtools.core.viewer_thumbnails', 'webtools.core.viewer_thumbnail_roles',
+         'webtools.core.mod_thumbnail_replace',
+         'webtools.core.viewer_mod_flow', 'webtools.core.viewer_mod_package',
+         'webtools.core.model_viewer', 'webtools.core.bundle_identity',
+         'webtools.core.member_identity',
+         'webtools.core.game_motion_audio',
+         'webtools.core.viewer_physics_runtime',
          'sifas_node_scaling','sifas_mesh_baker','sifas_breast_tuner','skirt_length_changer',
          'hips_size_changer','Upleg_SwingCollider_changer','sifas_accessory_unclip',
-         'costume_transplant','costume_part_transplant','lower_body_swap',
+         'costume_transplant','costume_part_transplant','lower_body_swap','transplant_bundle_io',
+         'graft_texture_atlas','graft_atlas_geometry','graft_game_compat',
+         'graft_uv_reuse','graft_uv_upscale',
          'unity_costumemod_packer','skin_tone_changer','texture_importer',
          'assetbundle_IosApk_batch_import_plus','fix_sifas_bundle_export',
-         'database_backup','database_restore','costume_scene_installer','costume_scene_clones','costume_scene_sources',
+         'database_backup','database_restore','costume_installer_defaults','costume_scene_installer','costume_face_installer','costume_scene_clones','costume_scene_sources',
+         'costume_cdn_catalog','costume_cdn_restore','adminui.tools.costume_cdn',
          'llas_asset_extractor','sifas_asset_crypto','payload_upgrade_progress','elichika_macos_memory','elichika_macos']
 for name in modules: importlib.import_module(name)
+from webtools.core import cri_audio_decode
+hca_library=private/'bin/libelichika_hca.dylib'
+assert pathlib.Path(os.environ['ELICHIKA_HCA_LIBRARY']).resolve()==hca_library
+assert hca_library.is_file()
+hca_native=cri_audio_decode._native_library()
+assert hca_native is not None, 'The packaged HCA decoder must load without host FFmpeg'
+hca_state=hca_native.clHCA_new()
+assert hca_state
+hca_native.clHCA_delete(hca_state)
+''' + TEXTURE65_PROBE + CDN_PROBE + r'''
 from payload_upgrade_progress import ProgressReporter
 payload_progress=[]
 report_progress=ProgressReporter(lambda raw: payload_progress.append(json.loads(raw)))
@@ -146,6 +236,9 @@ print('ELICHIKA_RUNTIME_PROBE=' + json.dumps({'status':'PASS','arch':platform.ma
     'python':platform.python_version(),'packages':packages,'registered_modules':modules,
     'interactive_installer_sources_compiled_not_executed':script_files,
     'private_prefix':True,'no_runtime_pip':True,'offline_imports':True,
+    'hca_decoder':{'native_loaded':True,'bundled_library':True},
+    'texture65_decoder':texture65_probe,
+    'cdn_catalog':cdn_catalog_probe,
     'numpy_blas':True,'clone_crypto':crypto_probe,'pillow_png':True,'lz4_brotli':True,'astc_encode_decode':True,
     'clientdb_memory_bridge':{'fresh_snapshot':True,'available_bytes':memory_bytes,
                             'environment_bytes':int(memory_environment['ELICHIKA_CLIENTDB_MEMORY_BYTES'])},
@@ -156,11 +249,14 @@ print('ELICHIKA_RUNTIME_PROBE=' + json.dumps({'status':'PASS','arch':platform.ma
 def private_environment(resources):
     environment = dict(os.environ)
     for name in list(environment):
-        if name.startswith("DYLD_") or name in {"PYTHONHOME", "PYTHONPATH", "PYTHONUSERBASE", "VIRTUAL_ENV", "CONDA_PREFIX"}:
+        if name.startswith("DYLD_") or name in {"PYTHONHOME", "PYTHONPATH", "PYTHONUSERBASE", "VIRTUAL_ENV", "CONDA_PREFIX",
+                                                "ELICHIKA_TEXTURE65_TEST_BIN"}:
             environment.pop(name, None)
     environment.update(PATH="/usr/bin:/bin:/usr/sbin:/sbin", PYTHONDONTWRITEBYTECODE="1")
     environment["SSL_CERT_FILE"] = str(resources / "runtime/arm64/python/lib/python3.12/site-packages/certifi/cacert.pem")
     environment["REQUESTS_CA_BUNDLE"] = environment["SSL_CERT_FILE"]
+    environment["ELICHIKA_HCA_LIBRARY"] = str(resources / "runtime/arm64/bin/libelichika_hca.dylib")
+    environment["ELICHIKA_TEXTURE65_BIN"] = str(resources / "runtime/arm64/bin/texture65")
     return environment
 
 
@@ -180,8 +276,26 @@ def check(app, report, *, network=False):
     if network:
         # Use the bundled CA roots and stdlib HTTPS client, not host certificates
         # or a package-manager certificate installation helper.
-        source = "import json,urllib.request; r=urllib.request.urlopen('https://archive.org/metadata/llsifas-elichika-static-data',timeout=45); assert r.status==200; d=json.load(r); assert d.get('metadata',{}).get('identifier')=='llsifas-elichika-static-data'; print('ARCHIVE_HTTPS_PASS')"
-        https = subprocess.run([str(python), "-I", "-B", "-c", source],
+        source = """
+import pathlib, sys, tempfile, urllib.request
+app = pathlib.Path(sys.argv[1])
+sys.path.insert(0, str(app))
+from archive_profile_download import MAX_CATALOG, Progress, PublicHTTP, fetch, load_catalog
+from archive_profile_download_bridge import load_source_config
+pin = load_source_config(app / 'archive-hosted-catalog.json', allow_incomplete=True)
+if pin is None:
+    with urllib.request.urlopen('https://archive.org/', timeout=45) as response:
+        assert response.status == 200
+else:
+    with tempfile.TemporaryDirectory() as folder:
+        catalog = pathlib.Path(folder) / 'catalog.json'
+        with catalog.open('w+b') as output:
+            fetch(PublicHTTP(), pin.catalog_url, output, MAX_CATALOG,
+                  Progress(None, lambda: False), sha256=pin.catalog_sha256, attempts=1)
+        load_catalog(catalog, pin)
+print('ARCHIVE_HTTPS_PASS')
+"""
+        https = subprocess.run([str(python), "-I", "-B", "-c", source, str(resources / "python-app")],
                                env=private_environment(resources), capture_output=True, text=True, timeout=60)
         (report.parent / "runtime-https.txt").write_text(https.stdout + https.stderr)
         require(https.returncode == 0 and "ARCHIVE_HTTPS_PASS" in https.stdout,

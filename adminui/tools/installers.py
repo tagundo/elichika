@@ -24,6 +24,7 @@ import importlib
 import os
 import shutil
 import sys
+import unicodedata
 
 from adminui.serverctl import installation_server, stop_server
 from adminui.tools.common import capture_stdout, ensure_repo_on_path
@@ -48,6 +49,11 @@ INSTALLERS = {
                 "scans": ["~/storage/downloads/sukusta/livetimeline", "assets/package/livetimeline"], "ext": ".zip"},
     "db":      {"module": "elichika_db_importer", "folder": "sql",
                 "scans": ["~/storage/downloads/sukusta/sql", "assets/package/sql"], "ext": ".sql"},
+    # MV timeline packs (.sifasmv) and old livetimeline zips: adminui.tools.mv_timeline, no legacy module.
+    "mvpack":  {"module": None, "folder": "mvtimeline",
+                "scans": ["~/storage/downloads/sukusta/mvtimeline", "assets/package/mvtimeline",
+                          "~/storage/downloads/sukusta/livetimeline", "assets/package/livetimeline"],
+                "ext": (".sifasmv", ".zip")},
 }
 
 
@@ -67,6 +73,7 @@ def _candidate_dirs(key):
 
 def _locate(key, name):
     """First existing path of `name` across this installer's candidate folders."""
+    _checked_addon_name(name)
     for d in _candidate_dirs(key):
         p = os.path.join(d, name)
         if os.path.isfile(p):
@@ -164,14 +171,21 @@ def _force_cli_mode():
     return restore
 
 
+def _checked_addon_name(name):
+    if (not isinstance(name, str) or not name or name in (".", "..") or
+            name != os.path.basename(name) or "\\" in name or
+            any(unicodedata.category(char).startswith("C") for char in name)):
+        raise ValueError("Choose add-on filenames from the installer list, without filesystem paths.")
+    return name
+
+
 def _addon_list(raw):
     """Normalise the 'addon' param into a list of filenames. Accepts a single
     filename (single-select installers) or a list (multi-select ones)."""
-    if isinstance(raw, (list, tuple)):
-        return [str(c).strip() for c in raw if str(c).strip()]
-    if raw and str(raw).strip():
-        return [str(raw).strip()]
-    return []
+    values = raw if isinstance(raw, (list, tuple)) else ([] if raw is None or raw == "" else [raw])
+    if len(values) > 128 or any(not isinstance(value, str) for value in values):
+        raise ValueError("Choose up to 128 add-on filenames from the installer list.")
+    return list(dict.fromkeys(_checked_addon_name(value.strip()) for value in values if value.strip()))
 
 
 def _file_sha256(path):
@@ -200,6 +214,15 @@ def _install_one(job, key, spec, chosen, do_backup, *, source_path=None, expecte
             # The same source-bound file and digest reach the strict installer.
             result = install_package(src, expected_sha256, do_backup=do_backup, log=job.log)
             job.scene_install_result = result
+            add_output = getattr(job, "add_output", None)
+            if callable(add_output):
+                add_output(result["receipt_path"])
+            return True
+        from costume_face_installer import is_generated_face_package, install_package as install_face
+        if is_generated_face_package(src):
+            result = install_face(src, expected_sha256, do_backup=do_backup, log=job.log,
+                                  should_stop=job.should_stop)
+            job.face_install_result = result
             add_output = getattr(job, "add_output", None)
             if callable(add_output):
                 add_output(result["receipt_path"])
@@ -260,6 +283,23 @@ def _run_installer(job, key, params):
         raise FileNotFoundError(
             f"{chosen_list[0]} not found in Download/sukusta/{folder} or …/addons.")
 
+    # Existing API/CLI callers retain their supplied ZIP thumbnail. The native
+    # form explicitly enables HQ 3D by default and supplies its render plan.
+    if key == "costume" and params.get("auto_thumbnail", False):
+        from adminui.tools.costume_thumbnail import install_inputs
+        try:
+            with install_inputs(job, params) as thumbnails:
+                return _run_install_batch(job, key, params, spec, chosen_list, thumbnails)
+        except ValueError:
+            if job.should_stop():
+                return "costume: cancelled before installation completed; server kept stopped if already stopped."
+            raise
+    return _run_install_batch(job, key, params, spec, chosen_list)
+
+
+def _run_install_batch(job, key, params, spec, chosen_list, thumbnails=None):
+    folder = spec.get("folder", "addons")
+
     want_backup = bool(params.get("backup", True))
     want_restart = key == "costume" and bool(params.get("restart_server", False))
     total = len(chosen_list)
@@ -277,7 +317,15 @@ def _run_installer(job, key, params):
                 break
             # Back up before the first actual install — missing selections do
             # not consume the batch's single backup.
-            if _install_one(job, key, spec, chosen, do_backup=(want_backup and done == 0)):
+            if thumbnails is not None:
+                item = thumbnails[chosen]
+                if _file_sha256(item["source_path"]) != item["source_sha256"]:
+                    raise ValueError("The selected costume ZIP changed after its thumbnail was rendered: " + chosen)
+                installed = _install_one(job, key, spec, os.path.basename(item["output_path"]),
+                    do_backup=(want_backup and done == 0), source_path=item["output_path"], expected_sha256=item["sha256"])
+            else:
+                installed = _install_one(job, key, spec, chosen, do_backup=(want_backup and done == 0))
+            if installed:
                 done += 1
             else:
                 missing.append(chosen)

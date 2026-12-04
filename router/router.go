@@ -4,6 +4,7 @@ import (
 	"elichika/config"
 	"elichika/i18n"
 	"elichika/log"
+	"elichika/nativeaccess"
 	"elichika/readiness"
 	// "elichika/webui/user"
 
@@ -83,6 +84,16 @@ func AddTemplates(path string) {
 }
 
 func Router(r *gin.Engine) {
+	configure(r, false)
+}
+
+// ManagementRouter exposes only the existing authenticated WebUI.
+func ManagementRouter(r *gin.Engine) {
+	configure(r, true)
+}
+
+func configure(r *gin.Engine, management bool) {
+	r.Use(nativeaccess.Middleware(os.Getenv(nativeaccess.Environment)))
 	r.GET(readiness.Path, gin.WrapH(readiness.Handler(os.Getenv(readiness.Environment))))
 	// whole pack/metapack files are served by the cache-aware /static/:fileName handler
 	// (handler/asset/whole.go), which can download missing packs from the upstream CDN when
@@ -90,6 +101,7 @@ func Router(r *gin.Engine) {
 
 	r.StaticFile("/favicon.ico", config.RootPath+"webui/favicon.ico")
 	r.StaticFile("/webui/webui.css", config.RootPath+"webui/webui.css")
+	r.StaticFile("/webui/native_local.js", config.RootPath+"webui/native_local.js")
 
 	funcs := template.FuncMap{}
 	funcs["noescape"] = func(s string) template.HTML {
@@ -104,8 +116,14 @@ func Router(r *gin.Engine) {
 	r.LoadHTMLFiles(templates...)
 
 	for groupPath, groupInfo := range groups {
+		if management && groupPath != "/webui/admin" && groupPath != "/webui/user" {
+			continue
+		}
 		groupApi := r.Group(groupPath, groupInfo.InitialHandlers...)
 		for _, handlerInfo := range groupInfo.Handlers {
+			if management && groupPath == "/webui/admin" && (handlerInfo.Path == "/maintenance_mode" || handlerInfo.Path == "/run_alisa") {
+				continue
+			}
 			switch handlerInfo.Method {
 			case "POST":
 				groupApi.POST(handlerInfo.Path, handlerInfo.Handler)

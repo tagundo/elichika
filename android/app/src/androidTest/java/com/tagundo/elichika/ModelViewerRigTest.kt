@@ -266,15 +266,18 @@ class ModelViewerRigTest {
             .put("collapsibleSections", sections).put("fullscreenViewport", fullscreen))
         val quality = ViewerQualityNativeQa.exercise(webView, "neutral-rig-quality", 4, 4)
         val highQualityReference = quality.getString("hqReferenceFrame")
-        run(webView, "document.querySelector('.tab[data-tab=\"tools\"]').click();")
-        assertFalse(state(webView).getBoolean("visible"))
-        Thread.sleep(250)
-        run(webView, "document.querySelector('.tab[data-tab=\"viewer\"]').click();" +
-            "if(!document.getElementById('tab-viewer').classList.contains('viewer-expanded'))document.getElementById('viewer-expand').click();")
-        waitForDom(webView, "the retained native rig tab") {
-            "var s=ModelViewer.getState();return JSON.stringify({ok:s.visible&&s.loaded&&!s.loading,error:s.error,state:s});"
-        }
+        val qualityNativeViewport = nativeViewport(session)
+        val qualityPresentation = presentation(webView)
+        for (key in listOf("expanded", "fullscreen")) assertEquals("The recorded presentation must match the quality reference's $key",
+            quality.getJSONObject("finalState").getJSONObject("layout").get(key), qualityPresentation.getJSONObject("layout").get(key))
+        persistReport("model-viewer-rig-resume-geometry.json", JSONObject().put("status", "REFERENCE_CAPTURED")
+            .put("referencePresentation", qualityPresentation).put("referenceNativeViewport", qualityNativeViewport))
+        selectNativeAssetSection(session, MainActivity.TAB_ASSET_TOOLS, "tools")
+        selectNativeAssetSection(session, MainActivity.TAB_MODEL_VIEWER, "viewer")
+        val restoredPresentation = restorePresentation(webView, qualityPresentation)
         assertRetained(retainedState, state(webView))
+        val resumeGeometry = waitForRetainedFramebuffer(session, quality.getJSONObject("high"),
+            quality.getJSONObject("highDriver").getJSONObject("quality"), qualityNativeViewport, restoredPresentation)
         val afterTab = capture(webView, compare = highQualityReference)
         assertRestored("Returning to the viewer must retain its actual adjusted image", afterTab)
         recoverContext(webView)
@@ -313,7 +316,8 @@ class ModelViewerRigTest {
             .put("scrub", scrub).put("playing", playing).put("paused", paused)
             .put("independentPoseAndBodyPanels", independentPanels).put("separateExpressionPanel", expressionPanel)
             .put("collapsibleSections", sections).put("fullscreenViewport", fullscreen).put("highQuality3D", quality)
-            .put("afterTab", afterTab).put("afterContext", afterContext)
+            .put("restoredReferencePresentation", restoredPresentation)
+            .put("retainedFramebufferGeometry", resumeGeometry).put("afterTab", afterTab).put("afterContext", afterContext)
             .put("modelMinimize", minimizedModel)
             .put("sourcePreserved", true).put("gameServerRemainedStopped", true)
         persistReport("model-viewer-rig-report.json", report)
@@ -367,12 +371,371 @@ class ModelViewerRigTest {
         println("MODEL_VIEWER_SHADER_REPORT=$report")
     }
 
-    private data class Session(val activity: MainActivity, val webView: WebView, val defaultPanels: JSONObject)
+    @Test
+    fun outlineControlsKeepExactEditsValidateSaveAndResetOnlyOutlines() = withRig { session ->
+        val webView = session.webView
+        waitForDom(webView, "the genuine source outline catalogue and controls") {
+            "var m=ModelViewer.getEditingMetadata(),s=ModelViewer.getState();return JSON.stringify({ok:" +
+                "!!window.ViewerOutlines&&!!m&&m.available&&!!m.outlines&&m.outlines.meshes.length>0&&" +
+                "!!s.outlines&&s.outlines.available&&!document.getElementById('viewer-outline-number').disabled});"
+        }
+        val initial = evaluate(webView,
+            "var panel=document.getElementById('viewer-outline-card'),expression=document.getElementById('viewer-expression-adjustments')," +
+                "body=document.getElementById('viewer-body-adjustments');return JSON.stringify({collapsed:!panel.open," +
+                "afterExpression:panel.previousElementSibling===expression,beforeBody:panel.nextElementSibling===body," +
+                "meshes:ModelViewer.getEditingMetadata().outlines.meshes.map(function(m){return m.id;})," +
+                "authoring:ModelViewer.getAuthoringState()});")
+        assertTrue("Outline controls must start collapsed", initial.getBoolean("collapsed"))
+        assertTrue("The actual outline card follows Expression", initial.getBoolean("afterExpression"))
+        assertTrue("The actual outline card precedes Body", initial.getBoolean("beforeBody"))
+        val catalogue = initial.getJSONArray("meshes")
+        assertTrue("The fixture supplies original editable outline data", catalogue.length() > 0)
+        run(webView, "document.querySelector('#viewer-outline-card > summary').click();")
+        val detail = runNativeHelper(session, "viewer_detail_qa.js", "NativeDetailQa.run()")
+        assertEquals("PASS", detail.getString("status"))
+        assertEquals(10, detail.getJSONObject("checks").length())
+        assertEquals(4, detail.getJSONObject("mouthGpu").getJSONArray("outlineResults").length())
+        assertTrue(detail.getJSONObject("mouthGpu").getBoolean("outlineFallbackUnchanged"))
+        val detailKeys = detail.getJSONObject("checks").keys()
+        while (detailKeys.hasNext()) assertTrue(detail.getJSONObject("checks").getBoolean(detailKeys.next()))
+        assertTrue("Native all-vertex outline Save must pass", detail.getJSONObject("checks").getBoolean("absoluteOutline"))
+        val absoluteSaved = detail.getJSONObject("absoluteSaved")
+        File(absoluteSaved.getJSONArray("previewPaths").getString(0)).copyTo(File(session.activity.cacheDir, "model-viewer-absolute-outline.unity"), overwrite = true)
+        File(absoluteSaved.getString("recipePath")).copyTo(File(session.activity.cacheDir, "model-viewer-absolute-outline-recipe.json"), overwrite = true)
+        persistReport("model-viewer-detail-report.json", detail.put("sourcePreserved", true))
+        saveScreenshot(session.activity, "model-viewer-detail.png")
+        run(webView, "document.getElementById('viewer-outline-card').open=true;")
 
-    private fun withRig(check: (Session) -> Unit) {
+        boneInput(webView, "BreastSize", "scale", "Y", 1.125)
+        input(webView, "viewer-save-method", "node", "change")
+        val unrelated = evaluate(webView,
+            "var a=ModelViewer.getAuthoringState();delete a.outlines;return JSON.stringify(a);")
+        assertTrue("A separate valid body edit makes Save meaningful", unrelated.getJSONArray("edits").length() > 0)
+        waitForDom(webView, "Save for the unrelated valid body edit") {
+            "return JSON.stringify({ok:!document.getElementById('viewer-save').disabled});"
+        }
+
+        fun outlineState(): JSONObject = evaluate(webView,
+            "return JSON.stringify({authoring:ModelViewer.getAuthoringState(),outline:ModelViewer.getState().outlines," +
+                "saveDisabled:document.getElementById('viewer-save').disabled," +
+                "invalid:!document.getElementById('viewer-outline-number').checkValidity()," +
+                "status:document.getElementById('viewer-outline-status').textContent});")
+        fun assertFactors(observed: JSONObject, expected: Double) {
+            val values = observed.getJSONObject("authoring").getJSONArray("outlines")
+            assertEquals("All original catalogue meshes receive the selected factor", catalogue.length(), values.length())
+            val ids = (0 until catalogue.length()).map { catalogue.getString(it) }.toSet()
+            for (index in 0 until values.length()) {
+                val entry = values.getJSONObject(index)
+                assertTrue("Only original source mesh IDs may be authored", entry.getString("id") in ids)
+                assertEquals("Outline state preserves numeric precision", expected, entry.getDouble("factor"), 1e-12)
+            }
+        }
+        run(webView, "document.getElementById('viewer-outline-number').focus();")
+        input(webView, "viewer-outline-number", "137.123456789")
+        val numbered = outlineState()
+        assertFactors(numbered, 137.123456789 / 100.0)
+        assertFalse("A valid precise outline edit keeps Save enabled", numbered.getBoolean("saveDisabled"))
+
+        input(webView, "viewer-shader", "basic", "change")
+        val basic = outlineState()
+        assertFalse("Basic rendering reports that outline preview is unavailable", basic.getJSONObject("outline").getBoolean("shaderEnabled"))
+        assertTrue("The actual warning identifies SIFAS rendering", basic.getString("status").contains("SIFAS"))
+        assertFactors(basic, 137.123456789 / 100.0)
+        input(webView, "viewer-shader", "sifas", "change")
+        val member = outlineState()
+        assertTrue("Restoring SIFAS rendering restores outline preview eligibility", member.getJSONObject("outline").getBoolean("shaderEnabled"))
+        assertTrue("The basic-renderer warning clears", member.getString("status") != basic.getString("status"))
+        assertFactors(member, 137.123456789 / 100.0)
+
+        run(webView, "document.getElementById('viewer-outline-number').focus();")
+        input(webView, "viewer-outline-number", "201")
+        val invalid = outlineState()
+        assertTrue("Out-of-range outline input is rejected", invalid.getBoolean("invalid"))
+        assertTrue("Invalid outline input blocks real Save", invalid.getBoolean("saveDisabled"))
+        assertFactors(invalid, 137.123456789 / 100.0)
+        run(webView, "document.getElementById('viewer-outline-range').focus();")
+        input(webView, "viewer-outline-range", "80")
+        val ranged = outlineState()
+        assertFactors(ranged, .8)
+        assertFalse("A valid range edit clears the invalid draft", ranged.getBoolean("invalid"))
+        assertFalse("A valid range edit restores Save", ranged.getBoolean("saveDisabled"))
+        click(webView, "viewer-outline-reset")
+        val reset = outlineState()
+        assertEquals("Reset removes outline edits", 0, reset.getJSONObject("authoring").optJSONArray("outlines")?.length() ?: 0)
+        val bodyAfterReset = JSONObject(reset.getJSONObject("authoring").toString()).apply { remove("outlines") }
+        assertEquals("Outline reset preserves every unrelated authoring field", unrelated.toString(), bodyAfterReset.toString())
+        assertFalse("Reset keeps unrelated valid body edits saveable", reset.getBoolean("saveDisabled"))
+        saveScreenshot(session.activity, "model-viewer-outline-controls.png")
+        val report = JSONObject().put("status", "PASS").put("initial", initial).put("number", numbered)
+            .put("basic", basic).put("sifas", member).put("invalid", invalid).put("range", ranged).put("reset", reset)
+            .put("unrelatedAuthoringPreserved", true).put("sourcePreserved", true)
+            .put("scope", "Actual Android WebView controls and original fixture catalogue; no visible outline-width pixel assertion")
+        persistReport("model-viewer-outline-controls-report.json", report)
+        println("MODEL_VIEWER_OUTLINE_CONTROLS_REPORT=$report")
+    }
+
+    @Test
+    fun gamePhysicsUsesOriginalJobsAndPreservesPausedAndSeekState() = withRig("viewer_game_physics.unity", "Neutral MV scale override", expectedExpressionCount = 0) { session ->
+        val webView = session.webView
+        fun snapshot(): JSONObject = evaluate(webView,
+            "var s=ModelViewer.getState();return JSON.stringify({physics:s.rig.physics,time:s.rig.time,playing:s.rig.playing," +
+                "bones:s.rig.bones,authoring:ModelViewer.getAuthoringState(),catalogue:ModelViewer.getEditingMetadata().physics," +
+                "controls:{bonesChecked:document.getElementById('viewer-physics-bones').checked,collidersChecked:document.getElementById('viewer-physics-colliders').checked," +
+                "mode:document.getElementById('viewer-physics-mode').value,frameRate:document.getElementById('viewer-physics-frame-rate').value," +
+                "frameDisabled:document.getElementById('viewer-physics-frame-rate').disabled,profile:document.getElementById('viewer-physics-profile').value," +
+                "profileDisabled:document.getElementById('viewer-physics-profile').disabled," +
+                "gameOptionEnabled:!document.querySelector('#viewer-physics-mode option[value=game]').disabled}});")
+        fun solver(observed: JSONObject): JSONObject = observed.getJSONObject("physics").getJSONObject("solver")
+        fun assertReady(observed: JSONObject, job: String) {
+            val physics = observed.getJSONObject("physics")
+            val actual = solver(observed)
+            assertTrue("Original game metadata remains available: $observed", physics.getBoolean("nativeAvailable"))
+            assertEquals("game", physics.getString("mode"))
+            assertTrue("Original native initialization must complete: $actual", actual.getBoolean("initialized"))
+            assertTrue("The real original job must be available: $actual", actual.getBoolean("available"))
+            assertEquals("No missing input may silently replace original game physics", 0, actual.getJSONArray("unsupported").length())
+            assertEquals(job, actual.getJSONObject("runtimeProfile").getString("job"))
+            val vectors = actual.getJSONArray("bones")
+            assertTrue("Actual original-job bone vectors must be exposed", vectors.length() > 0)
+            for (index in 0 until vectors.length()) {
+                val bone = vectors.getJSONObject(index)
+                for (field in listOf("origin", "tip")) {
+                    val vector = bone.getJSONArray(field)
+                    assertEquals(3, vector.length())
+                    for (axis in 0..2) assertTrue("$field must contain finite native outputs", vector.getDouble(axis).isFinite())
+                }
+            }
+        }
+        fun showControl(id: String): JSONObject = evaluate(webView,
+            "var control=ViewerRigQa.control(" + JSONObject.quote(id) + ",true);" +
+                "if(control.disabled||!control.visible||!control.withinViewport||!control.hittable)" +
+                "throw new Error('The actual physics control must be visible and usable: '+JSON.stringify(control));return JSON.stringify(control);")
+        fun advance(job: String): JSONObject {
+            val before = snapshot()
+            assertReady(before, job)
+            showControl("viewer-play")
+            click(webView, "viewer-play")
+            waitForDom(webView, "real Play advancing $job", 30) {
+                "var s=ModelViewer.getState(),p=s.rig.physics;return JSON.stringify({ok:s.rig.playing&&s.rig.time>.15&&" +
+                    "p.solver.totalNativeSteps>=" + (solver(before).getLong("totalNativeSteps") + 3) +
+                    ",physics:p,time:s.rig.time,error:s.error});"
+            }
+            click(webView, "viewer-play")
+            val after = snapshot()
+            assertFalse("The actual Play action must pause again", after.getBoolean("playing"))
+            assertReady(after, job)
+            assertTrue("Real playback advances the original job", solver(after).getLong("totalNativeSteps") > solver(before).getLong("totalNativeSteps"))
+            val beforeVectors = solver(before).getJSONArray("bones")
+            val afterVectors = solver(after).getJSONArray("bones")
+            var changedTip = false
+            for (index in 0 until afterVectors.length()) for (axis in 0..2) {
+                val previous = beforeVectors.getJSONObject(index).getJSONArray("tip").getDouble(axis)
+                val current = afterVectors.getJSONObject(index).getJSONArray("tip").getDouble(axis)
+                changedTip = changedTip || kotlin.math.abs(current - previous) > 1e-7
+            }
+            assertTrue("Real original-job tip vectors change during playback", changedTip)
+            return JSONObject().put("before", before).put("after", after).put("changedNativeTip", changedTip)
+        }
+        waitForDom(webView, "the native metadata fixture and game-physics controls") {
+            "var s=ModelViewer.getState(),p=s.rig.physics;return JSON.stringify({ok:!!p&&p.available&&p.nativeAvailable&&" +
+                "!!document.getElementById('viewer-physics-mode'),physics:p,error:s.error});"
+        }
+        val initial = snapshot()
+        assertEquals("Complete original data selects game physics by default", "game", initial.getJSONObject("physics").getString("mode"))
+        assertEquals("Fresh physics preview follows display refresh rate", 0, initial.getJSONObject("physics").getInt("frameRate"))
+        assertEquals("0", initial.getJSONObject("controls").getString("frameRate"))
+        assertEquals(0, initial.getJSONObject("physics").getJSONArray("nativeMissing").length())
+        assertTrue("SwingBone must start enabled for a freshly loaded model", initial.getJSONObject("physics").getBoolean("swingBone"))
+        assertTrue("SwingCollider must start enabled for a freshly loaded model", initial.getJSONObject("physics").getBoolean("swingCollider"))
+        assertTrue("Fresh SwingBone checkbox must show enabled", initial.getJSONObject("controls").getBoolean("bonesChecked"))
+        assertTrue("Fresh SwingCollider checkbox must show enabled", initial.getJSONObject("controls").getBoolean("collidersChecked"))
+        assertTrue(initial.getJSONObject("controls").getBoolean("gameOptionEnabled"))
+        if (state(webView).getJSONObject("layout").getBoolean("expanded")) click(webView, "viewer-expand")
+        run(webView, "document.getElementById('viewer-adjustments').open=true;" +
+            "document.querySelectorAll('.viewer-physics-region').forEach(function(region){region.open=true;});")
+        val modeControl = showControl("viewer-physics-mode")
+        val frameControl = showControl("viewer-physics-frame-rate")
+        input(webView, "viewer-physics-frame-rate", "60", "change")
+        assertEquals(60, snapshot().getJSONObject("physics").getInt("frameRate"))
+        input(webView, "viewer-physics-frame-rate", "0", "change")
+        assertEquals(0, snapshot().getJSONObject("physics").getInt("frameRate"))
+        input(webView, "viewer-physics-frame-rate", "30", "change")
+        input(webView, "viewer-motion", "Neutral MV scale override", "change")
+        input(webView, "viewer-time", "0")
+        run(webView, "['viewer-physics-bones','viewer-physics-colliders'].forEach(function(id){var c=document.getElementById(id);if(!c.checked)c.click();});")
+        val ready = snapshot()
+        assertReady(ready, "SwingBoneJob")
+        assertTrue(ready.getJSONObject("physics").getBoolean("swingBone"))
+        assertTrue(ready.getJSONObject("physics").getBoolean("swingCollider"))
+        assertEquals("navi", ready.getJSONObject("physics").getJSONObject("runtime").getString("profile"))
+        assertEquals(30, ready.getJSONObject("physics").getInt("frameRate"))
+        val single = advance("SwingBoneJob")
+
+        showControl("viewer-physics-profile")
+        input(webView, "viewer-physics-profile", "live", "change")
+        input(webView, "viewer-physics-skirt-correction", "enabled", "change")
+        input(webView, "viewer-physics-motion-correction", "disabled", "change")
+        input(webView, "viewer-time", "0")
+        val groupReady = snapshot()
+        assertReady(groupReady, "SwingBoneGroupJob")
+        val groupPhysics = groupReady.getJSONObject("physics")
+        assertEquals("live", groupPhysics.getString("profile"))
+        assertEquals("enabled", groupPhysics.getString("skirtCorrection"))
+        assertEquals("disabled", groupPhysics.getString("motionCorrection"))
+        assertFalse(groupPhysics.getJSONObject("runtime").getBoolean("safeSwingBone"))
+        val managers = groupReady.getJSONObject("catalogue").getJSONArray("managers")
+        val costumeFlags = groupPhysics.getJSONObject("runtime").getJSONObject("skirtsafeDisableBySource")
+        assertTrue("The actual source provides native managers", managers.length() > 0)
+        for (index in 0 until managers.length()) {
+            val manager = managers.getJSONObject(index)
+            assertFalse("Manual MV costume correction supplies an explicit source flag", costumeFlags.getBoolean(manager.getInt("sourceIndex").toString()))
+            val knees = manager.optJSONArray("kneeTransforms")?.takeIf { it.length() >= 2 }
+                ?: manager.getJSONArray("resolvedKneeTransforms")
+            assertEquals("The native MV startup pass has both source knee references", 2, knees.length())
+        }
+        val group = advance("SwingBoneGroupJob")
+
+        val paused = snapshot()
+        showControl("viewer-physics-show-colliders")
+        click(webView, "viewer-physics-show-colliders")
+        val debugOn = snapshot()
+        saveScreenshot(session.activity, "model-viewer-game-physics.png")
+        Thread.sleep(250)
+        val debugHeld = snapshot()
+        click(webView, "viewer-physics-show-colliders")
+        val debugOff = snapshot()
+        assertTrue(debugOn.getJSONObject("physics").getBoolean("showColliders"))
+        assertFalse(debugOff.getJSONObject("physics").getBoolean("showColliders"))
+        for (observed in listOf(debugOn, debugHeld, debugOff)) {
+            assertFalse(observed.getBoolean("playing"))
+            assertEquals("Paused debug changes must not advance time", paused.getDouble("time"), observed.getDouble("time"), 1e-12)
+            for (field in listOf("totalNativeSteps", "resets", "initializationGeneration", "dynamicGeneration")) {
+                assertEquals("Paused debug changes preserve native $field", solver(paused).getLong(field), solver(observed).getLong(field))
+            }
+            assertEquals("Paused debug changes preserve native tip vectors", solver(paused).getJSONArray("bones").toString(), solver(observed).getJSONArray("bones").toString())
+            assertEquals("Paused debug changes preserve the actual rig pose", paused.getJSONArray("bones").toString(), observed.getJSONArray("bones").toString())
+        }
+
+        val parameterControl = evaluate(webView,
+            "var field=document.querySelector('[data-physics-field=dragForce]');if(!field||field.disabled)throw new Error('Original SwingBone drag is unavailable');" +
+                "for(var parent=field.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;" +
+                "var control=ViewerRigQa.control(field,true);if(!control.visible||!control.withinViewport||!control.hittable)" +
+                "throw new Error('The source physics parameter must be visible');" +
+                "field.value='.4';field.dispatchEvent(new Event('input',{bubbles:true}));return JSON.stringify(control);")
+        val authored = snapshot()
+        val physicsEdits = authored.getJSONObject("authoring").getJSONArray("physics")
+        assertEquals(1, physicsEdits.length())
+        assertEquals(.4, physicsEdits.getJSONObject(0).getJSONObject("values").getDouble("dragForce"), 1e-12)
+        input(webView, "viewer-time", ".75")
+        val seeked = snapshot()
+        assertReady(seeked, "SwingBoneGroupJob")
+        assertEquals(.75, seeked.getDouble("time"), 1e-7)
+        assertFalse(seeked.getBoolean("playing"))
+        assertEquals("Seeking preserves precise user physics parameters", physicsEdits.toString(), seeked.getJSONObject("authoring").getJSONArray("physics").toString())
+        assertEquals("Seeking preserves original source physics metadata", initial.getJSONObject("catalogue").toString(), seeked.getJSONObject("catalogue").toString())
+
+        val enhancedControl = showControl("viewer-physics-mode")
+        input(webView, "viewer-physics-mode", "enhanced", "change")
+        val enhanced = snapshot()
+        assertEquals("enhanced", enhanced.getJSONObject("physics").getString("mode"))
+        assertEquals("enhanced", enhanced.getJSONObject("controls").getString("mode"))
+        assertTrue("Game cadence is unavailable in additional-correction mode", enhanced.getJSONObject("controls").getBoolean("frameDisabled"))
+        assertTrue(enhanced.getJSONObject("controls").getBoolean("profileDisabled"))
+        assertEquals(physicsEdits.toString(), enhanced.getJSONObject("authoring").getJSONArray("physics").toString())
+        input(webView, "viewer-physics-mode", "game", "change")
+        val restored = snapshot()
+        assertReady(restored, "SwingBoneGroupJob")
+        assertEquals(30, restored.getJSONObject("physics").getInt("frameRate"))
+        assertEquals("30", restored.getJSONObject("controls").getString("frameRate"))
+        assertFalse(restored.getJSONObject("controls").getBoolean("frameDisabled"))
+        assertEquals(physicsEdits.toString(), restored.getJSONObject("authoring").getJSONArray("physics").toString())
+        run(webView, "window.__nativeUnknownPhysicsResult=null;ViewerRigQa.unknownMotionPhysicsTransitions().then(function(result){" +
+            "window.__nativeUnknownPhysicsResult={ok:true,result:result};},function(error){window.__nativeUnknownPhysicsResult=" +
+            "{ok:false,message:String(error.message||error),stack:String(error.stack||'')};});")
+        waitForDom(webView, "the full-AUTO known and unknown motion metadata transition", 180) {
+            "var r=window.__nativeUnknownPhysicsResult;if(r&&!r.ok)throw new Error(r.message+' '+r.stack);return JSON.stringify({ok:!!r&&r.ok});"
+        }
+        val unknownTransitions = evaluate(webView, "return JSON.stringify(window.__nativeUnknownPhysicsResult.result);")
+        assertEquals("PASS", unknownTransitions.getString("status"))
+        assertTrue(unknownTransitions.getBoolean("fullAuto"))
+        assertTrue(unknownTransitions.getBoolean("authoringAndSourcePreserved"))
+        assertTrue(unknownTransitions.getBoolean("originalPreviewRestored"))
+        val probe = evaluate(webView, "return JSON.stringify(ModelViewer.renderProbe(33));")
+        assertTrue("The actual native WebGL renderer remains ready", probe.getBoolean("ready"))
+        assertEquals(0, probe.getInt("glError"))
+        val report = JSONObject().put("status", "PASS").put("fixture", "viewer_game_physics.unity")
+            .put("initial", initial).put("ready", ready).put("singleJob", single).put("groupReady", groupReady).put("groupJob", group)
+            .put("paused", paused).put("debugOn", debugOn).put("debugHeld", debugHeld).put("debugOff", debugOff)
+            .put("parameterControl", parameterControl).put("authored", authored).put("seeked", seeked)
+            .put("modeControl", modeControl).put("frameControl", frameControl).put("enhancedControl", enhancedControl)
+            .put("enhanced", enhanced).put("restored", restored).put("unknownTransitions", unknownTransitions).put("probe", probe).put("sourcePreserved", true)
+            .put("checks", JSONObject().put("nativeDefault", true).put("singleJobAdvanced", true).put("groupJobAdvanced", true)
+                .put("pausedDebugPreserved", true).put("seekPreservedParameters", true)
+                .put("modeSwitchPreservedParameters", true).put("frameRateRestored30", true))
+            .put("scope", "Actual Android WebView original-job playback, source tip vectors and controls; auxiliary SwingBone is unskinned, so no mesh-pixel motion claim")
+        persistReport("model-viewer-game-physics-report.json", report)
+        println("MODEL_VIEWER_GAME_PHYSICS_REPORT=$report")
+    }
+
+    @Test
+    fun sourceGazePhysicsEditorsAndMotionLibraryUseRealNativeControls() = withRig("viewer_gaze.unity", "Neutral MV scale override", expectedExpressionCount = 0) { session ->
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val motionBytes = assets.open("viewer_library_motion.unity").use { it.readBytes() }
+        val bodyBytes = assets.open("viewer_game_physics.unity").use { it.readBytes() }
+        val motion = File(context.filesDir, "native-library-${System.nanoTime()}.unity")
+        val other = File(context.filesDir, "native-other-body-${System.nanoTime()}.unity")
+        try {
+            motion.writeBytes(motionBytes); other.writeBytes(bodyBytes)
+            val paths = JSONObject().put("sourcePath", session.source.absolutePath).put("motionPath", motion.absolutePath).put("otherBodyPath", other.absolutePath)
+            val extended = runNativeHelper(session, "viewer_extended_qa.js", "NativeExtendedQa.run(" + paths.toString() + ")")
+            assertEquals("PASS", extended.getString("status"))
+            assertEquals(12, extended.getJSONObject("checks").length())
+            val keys = extended.getJSONObject("checks").keys()
+            while (keys.hasNext()) assertTrue(extended.getJSONObject("checks").getBoolean(keys.next()))
+            val uiChecks = extended.getJSONObject("uiChecks")
+            assertEquals(8, uiChecks.length())
+            for (key in listOf("accessoryFreshOpen", "modelOnlyHeader", "motionOnlyPoseList", "modelHeaderUnchangedOnMotionImport", "modelHeaderTracksBodyChange", "modelHeaderRestored", "motionListCleared", "multipleModelCounts")) {
+                assertTrue("The native file lists and initial panel must retain their real ownership: $key", uiChecks.getBoolean(key))
+            }
+            assertTrue(extended.getJSONObject("freshDefaults").getBoolean("accessoryOpen"))
+            val gaze = extended.getJSONObject("gaze")
+            val owner = gaze.getJSONObject("owner")
+            assertTrue(owner.getBoolean("pose") && owner.getBoolean("host"))
+            assertFalse(owner.getBoolean("expression")); assertFalse(owner.getBoolean("body"))
+            val folds = gaze.getJSONArray("folds")
+            assertEquals("The actual Pose summary must close then reopen around gaze editing", 2, folds.length())
+            for (index in 0 until folds.length()) {
+                val row = folds.getJSONObject(index)
+                assertEquals(index == 1, row.getBoolean("open"))
+                assertEquals(gaze.getJSONObject("directed").getJSONObject("rig").getJSONObject("expressionPanel").getJSONObject("gaze").toString(), row.getJSONObject("gaze").toString())
+                assertEquals(gaze.getJSONObject("foldAuthoring").toString(), row.getJSONObject("authoring").toString())
+            }
+            assertTrue("The motion bank source must remain immutable", motion.readBytes().contentEquals(motionBytes))
+            assertTrue("The alternative model source must remain immutable", other.readBytes().contentEquals(bodyBytes))
+            extended.put("sourcePreserved", true).put("motionSourcePreserved", true).put("otherBodySourcePreserved", true)
+            persistReport("model-viewer-extended-report.json", extended)
+            saveScreenshot(session.activity, "model-viewer-extended.png")
+            println("MODEL_VIEWER_EXTENDED_REPORT=$extended")
+        } finally { motion.delete(); other.delete() }
+    }
+
+    private fun runNativeHelper(session: Session, asset: String, invocation: String): JSONObject {
+        if (state(session.webView).getJSONObject("layout").getBoolean("expanded")) click(session.webView, "viewer-expand")
+        val helper = InstrumentationRegistry.getInstrumentation().context.assets.open(asset).bufferedReader().use { it.readText() }
+        run(session.webView, helper + ";window.__nativeFeatureQa={pending:true};Promise.resolve(" + invocation + ").then(function(result){window.__nativeFeatureQa={pending:false,result:result};},function(error){window.__nativeFeatureQa={pending:false,error:String(error.stack||error)};});")
+        waitForDom(session.webView, "the actual native feature probe " + asset, 180) {
+            "var p=window.__nativeFeatureQa;return JSON.stringify({ok:!!p&&!p.pending,error:p&&p.error||''});"
+        }
+        return evaluate(session.webView, "return JSON.stringify(window.__nativeFeatureQa.result);")
+    }
+
+    private data class Session(val activity: MainActivity, val webView: WebView, val defaultPanels: JSONObject, val source: File)
+
+    private fun withRig(fixtureName: String = "viewer_rig.unity", clipName: String = "Neutral swing", expectedExpressionCount: Int = 1, check: (Session) -> Unit) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val fixture = instrumentation.context.assets.open("viewer_rig.unity").use { it.readBytes() }
+        val fixture = instrumentation.context.assets.open(fixtureName).use { it.readBytes() }
         val source = File(context.filesDir, "viewer-rig-qa-${System.nanoTime()}.unity")
         val preferences = context.getSharedPreferences("elichika", Context.MODE_PRIVATE)
         val hadGuide = preferences.contains("seen_guide")
@@ -393,7 +756,7 @@ class ModelViewerRigTest {
             preferences.edit().putBoolean("seen_guide", true).commit()
             val launched = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
             activity = launched
-            instrumentation.runOnMainSync { launched.findViewById<TabLayout>(R.id.tabs).getTabAt(4)!!.select() }
+            instrumentation.runOnMainSync { NativeTabsQa.tab(launched, MainActivity.TAB_MODEL_VIEWER).select() }
             val browser = waitForWebView(launched)
             webView = browser
             waitForDom(browser, "the real offline rig viewer") {
@@ -407,15 +770,15 @@ class ModelViewerRigTest {
             waitForDom(browser, "the genuine Unity skin, morph and animation") {
                 "var s=ModelViewer.getState();return JSON.stringify({ok:s.loaded&&!s.loading&&!s.contextLost&&" +
                     "!!s.rig&&s.rig.available&&s.stats.meshes===1&&s.stats.vertices===6&&s.stats.triangles===4&&" +
-                    "s.stats.textures===1&&s.rig.clipNames.indexOf('Neutral swing')>=0&&s.rig.expressions.length===1," +
+                    "s.stats.textures===1&&s.rig.clipNames.indexOf(" + JSONObject.quote(clipName) + ")>=0&&s.rig.expressions.length===" + expectedExpressionCount + "," +
                     "error:s.error,state:s});"
             }
             val defaultPanels = evaluate(browser,
                 "var pose=document.getElementById('viewer-adjustments'),body=document.getElementById('viewer-body-adjustments'),expression=document.getElementById('viewer-expression-adjustments');" +
-                    "if(!pose||!body||!expression||!pose.open||!body.open||!expression.open||pose.parentNode!==body.parentNode||body.parentNode!==expression.parentNode||" +
-                    "!pose.contains(document.getElementById('viewer-motion'))||body.contains(document.getElementById('viewer-motion'))||" +
+                    "if(!pose||!body||!expression||pose.open||!body.open||expression.open||pose.parentNode!==body.parentNode||body.parentNode!==expression.parentNode||" +
+                    "!pose.contains(document.getElementById('viewer-motion'))||!pose.contains(document.getElementById('viewer-add-motion'))||body.contains(document.getElementById('viewer-motion'))||" +
                     "!body.contains(document.getElementById('viewer-node-fields'))||pose.contains(document.getElementById('viewer-node-fields')))" +
-                    "throw new Error('Pose, body and expressions must default to independent open sibling panels with their actual controls');" +
+                    "throw new Error('Pose and expressions must default collapsed, with body open as independent sibling panels and their actual controls');" +
                     "return JSON.stringify({poseOpen:pose.open,bodyOpen:body.open,expressionOpen:expression.open,distinctControlOwners:true});")
             run(browser, "document.getElementById('viewer-expand').click();" +
                 "document.querySelector('[data-viewer-view=\"front\"]').click();document.getElementById('viewer-fit').click();" +
@@ -426,7 +789,7 @@ class ModelViewerRigTest {
                     "p.nonBackgroundSamples>=3&&p.chromaticSamples>=3&&p.glError===0,probe:p});"
             }
             assertGameStopped()
-            check(Session(launched, browser, defaultPanels))
+            check(Session(launched, browser, defaultPanels, source))
             assertTrue("All rig, shader and scaling operations must preserve the source bytes", source.readBytes().contentEquals(fixture))
             assertGameStopped()
         } finally {
@@ -562,9 +925,8 @@ class ModelViewerRigTest {
             assertEquals("Collapsed expressions must occupy only their summary and chrome",
                 closed.getDouble("summaryHeight") + closed.getDouble("chromeHeight"), closed.getDouble("sectionHeight"), 1.0)
             assertRetained(retained, state(webView))
-            InstrumentationRegistry.getInstrumentation().runOnMainSync { webView.requestFocus() }
-            run(webView, "document.querySelector('#viewer-expression-adjustments > summary').focus();")
-            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
+            val expressionKeyboard = JSONArray()
+            reopenDetailsWithNativeEnter(session, "viewer-expression-adjustments", "#viewer-expression-panel", expressionKeyboard)
             val reopened = waitForDom(webView, "the independently reopened expression panel", 15) {
                 "var section=document.getElementById('viewer-expression-adjustments');return JSON.stringify({ok:section.open&&" +
                     "section.getBoundingClientRect().height>section.querySelector('summary').getBoundingClientRect().height+40," +
@@ -580,7 +942,7 @@ class ModelViewerRigTest {
             val normalRendering = waitForDom(webView, "the real renderer after independent panel reopening", 30) {
                 "var probe=ModelViewer.renderProbe(33);return JSON.stringify({ok:probe.ready&&probe.glError===0&&probe.nonBackgroundSamples>=3,probe:probe});"
             }
-            return JSONObject().put("controls", controls).put("closed", closed).put("keyboardReopened", reopened)
+            return JSONObject().put("controls", controls).put("closed", closed).put("keyboardReopened", reopened).put("keyboardDiagnostics", expressionKeyboard)
                 .put("pixelViewport", "fixed expanded viewport before layout changes").put("referenceFrame", referenceFrame)
                 .put("normalRendering", normalRendering)
                 .put("actualMorphPixelsChanged", changed).put("restoredPixels", restored).put("bodyAndCameraPreserved", true)
@@ -600,11 +962,11 @@ class ModelViewerRigTest {
     }
 
     private fun exerciseSectionCollapse(session: Session, retained: JSONObject): JSONArray {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
         val originallyExpanded = retained.getJSONObject("layout").getBoolean("expanded")
         val originalGroup = retained.getJSONObject("rig").getString("editorGroup")
         val selectedBone = retained.getJSONObject("rig").getString("selectedNode")
         val results = JSONArray()
+        val keyboardDiagnostics = JSONArray()
         fun selectArea(group: String) {
             run(session.webView, "var group=" + JSONObject.quote(group) + ",id=" + JSONObject.quote(selectedBone) + ";" +
                 "var tab=document.getElementById('viewer-editor-'+group+'-tab'),panel=document.getElementById('viewer-editor-'+group+'-panel');" +
@@ -658,12 +1020,20 @@ class ModelViewerRigTest {
                     "var card=document.getElementById(" + JSONObject.quote(id) + "),summary=card.querySelector('summary'),content=card.querySelector(" + JSONObject.quote(content) + ");" +
                         "if(!card.open||content.getBoundingClientRect().height<=0)" +
                         "throw new Error('The normal editing section must initially show its source controls');" +
-                        "summary.scrollIntoView({block:'center'});summary.click();" +
-                        "return JSON.stringify({id:card.id,open:card.open,summaryHeight:summary.getBoundingClientRect().height," +
+                        "summary.scrollIntoView({block:'center'});summary.click();summary.scrollIntoView({block:'center'});" +
+                        "var box=summary.getBoundingClientRect(),hit=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2)," +
+                        "coarse=matchMedia('(pointer:coarse)').matches,fine=matchMedia('(pointer:fine)').matches;" +
+                        "return JSON.stringify({id:card.id,open:card.open,summaryHeight:box.height,summaryWidth:box.width," +
+                        "coarse:coarse,pointer:coarse?'coarse':fine?'fine':'none',minimumTarget:coarse?44:34," +
+                        "hittable:hit===summary||summary.contains(hit),withinViewport:box.left>=0&&box.top>=0&&box.right<=innerWidth+1&&box.bottom<=innerHeight+1," +
                         "contentHeight:content.getBoundingClientRect().height,states:['viewer-common-adjustments','viewer-breast-card','viewer-skirt-card'].map(function(id){return {id:id,open:document.getElementById(id).open};})});")
                 assertFalse("Native details must hide its controls when collapsed", closed.getBoolean("open"))
                 assertEquals("Collapsed content must occupy no space on the native WebView", 0.0, closed.getDouble("contentHeight"), 1e-6)
-                assertTrue("A collapsed section keeps a 44 px summary target", closed.getDouble("summaryHeight") >= 44)
+                val minimumTarget = if (closed.getBoolean("coarse")) 44.0 else 34.0
+                assertTrue("A collapsed section must meet its actual pointer target policy: $closed",
+                    closed.getDouble("summaryHeight") + 1e-6 >= minimumTarget && closed.getDouble("summaryWidth") + 1e-6 >= minimumTarget)
+                assertTrue("A collapsed section must remain visible and hittable: $closed",
+                    closed.getBoolean("hittable") && closed.getBoolean("withinViewport"))
                 val sectionStates = closed.getJSONArray("states")
                 for (index in 0 until sectionStates.length()) {
                     val section = sectionStates.getJSONObject(index)
@@ -671,14 +1041,7 @@ class ModelViewerRigTest {
                 }
                 assertRetained(retained, state(session.webView))
                 assertEquals("Collapsing preserves the shortcut-selected bone", retained.getJSONObject("rig").getString("selectedNode"), state(session.webView).getJSONObject("rig").getString("selectedNode"))
-                instrumentation.runOnMainSync { session.webView.requestFocus() }
-                run(session.webView, "var summary=document.getElementById(" + JSONObject.quote(id) + ").querySelector('summary');summary.focus();" +
-                    "if(document.activeElement!==summary)throw new Error('The native section summary cannot receive keyboard focus');")
-                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
-                val opened = waitForDom(session.webView, "keyboard reopening $id", 15) {
-                    "var card=document.getElementById(" + JSONObject.quote(id) + ");return JSON.stringify({ok:card.open&&" +
-                        "card.querySelector(" + JSONObject.quote(content) + ").getBoundingClientRect().height>0,open:card.open});"
-                }
+                val opened = reopenDetailsWithNativeEnter(session, id, content, keyboardDiagnostics)
                 val current = state(session.webView)
                 assertRetained(retained, current)
                 assertEquals("Keyboard reopening preserves the shortcut-selected bone", retained.getJSONObject("rig").getString("selectedNode"), current.getJSONObject("rig").getString("selectedNode"))
@@ -700,6 +1063,129 @@ class ModelViewerRigTest {
                     "&&Math.abs(stage.width-" + retained.getJSONObject("layout").getJSONObject("stage").getDouble("width") +
                     ")<1&&Math.abs(stage.height-" + retained.getJSONObject("layout").getJSONObject("stage").getDouble("height") + ")<1,state:s});"
             }
+        }
+    }
+
+    private fun keyboardNativeState(session: Session): JSONObject {
+        val observed = AtomicReference<JSONObject>()
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val activity = session.activity
+            val webView = session.webView
+            var focused: View? = activity.currentFocus
+            var focusInside = false
+            while (focused != null) {
+                if (focused === webView) { focusInside = true; break }
+                focused = focused.parent as? View
+            }
+            observed.set(JSONObject().put("resumed", activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+                .put("windowHasFocus", activity.hasWindowFocus()).put("webWindowHasFocus", webView.hasWindowFocus())
+                .put("attached", webView.isAttachedToWindow).put("shown", webView.isShown)
+                .put("webHasFocus", webView.hasFocus()).put("webIsFocused", webView.isFocused)
+                .put("webScrollX", webView.scrollX).put("webScrollY", webView.scrollY)
+                .put("currentFocusInsideWebView", focusInside)
+                .put("focusClass", activity.currentFocus?.javaClass?.name ?: "none")
+                .put("imeVisible", if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+                    webView.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) ?: JSONObject.NULL else JSONObject.NULL))
+        }
+        return observed.get()
+    }
+
+    /** Observe the genuine input channel before one hardware Enter. Passive
+     * observers record delivery/default handling without activating a control. */
+    private fun reopenDetailsWithNativeEnter(session: Session, id: String, content: String,
+                                              attempts: JSONArray): JSONObject {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val webView = session.webView
+        val target = JSONObject.quote(id)
+        val selector = JSONObject.quote(content)
+        val key = JSONObject.quote(System.nanoTime().toString())
+        val report = JSONObject().put("id", id).put("status", "WAITING_FOR_FOCUS").put("hardwareEnterCalls", 0)
+            .put("nativeBefore", keyboardNativeState(session))
+        attempts.put(report)
+        fun persist() {
+            persistReport("model-viewer-section-keyboard.json", JSONObject().put("attempts", attempts))
+            println("MODEL_VIEWER_DETAILS_KEYBOARD=$report")
+        }
+        try {
+            instrumentation.runOnMainSync { webView.requestFocus() }
+            instrumentation.waitForIdleSync()
+            val nativeReady = waitForDom(webView, "the native WebView focus before selecting the $id DOM summary", 15) {
+                val native = keyboardNativeState(session)
+                "var native=$native;return JSON.stringify({ok:!!(native.resumed&&native.windowHasFocus&&native.webWindowHasFocus&&native.attached&&native.shown&&" +
+                    "native.webHasFocus&&(native.webIsFocused||native.currentFocusInsideWebView)),native:native,x:scrollX,y:scrollY});"
+            }
+            report.put("nativeFocusReady", nativeReady)
+            // Expanded-view exit restores its captured focus/scroll on a frame.
+            // Settle that layout work before choosing the next keyboard target.
+            run(webView, "window.__nativeDetailsLayout={key:$key,frames:0};requestAnimationFrame(function(){" +
+                "window.__nativeDetailsLayout.frames=1;requestAnimationFrame(function(){window.__nativeDetailsLayout.frames=2;});});")
+            report.put("layoutFramesReady", waitForDom(webView, "the existing layout focus restoration before selecting the $id DOM summary", 15) {
+                "var frame=window.__nativeDetailsLayout;return JSON.stringify({ok:!!(frame&&frame.key===$key&&frame.frames===2),layoutFrame:frame});"
+            })
+            run(webView, """
+                if(window.__nativeDetailsKeyboard)window.__nativeDetailsKeyboard.dispose();
+                var card=document.getElementById($target),summary=card.querySelector('summary'),events=[];
+                function identity(node){return node?{tag:node.tagName||'',id:node.id||'',parent:node.parentElement&&node.parentElement.id||''}:null;}
+                function observe(event){
+                  var enter=(event.key==='Enter'||event.keyCode===13),isKey=event.type==='keydown'||event.type==='keyup';
+                  if(isKey&&!enter||event.type==='click'&&event.target!==summary&&!summary.contains(event.target)||event.type==='toggle'&&event.target!==card)return;
+                  var record={type:event.type,key:event.key||'',code:event.code||'',keyCode:event.keyCode||0,repeat:!!event.repeat,
+                    isTrusted:event.isTrusted,target:identity(event.target),summaryTarget:event.target===summary||summary.contains(event.target),
+                    documentFocused:document.hasFocus(),active:identity(document.activeElement),defaultPreventedAtCapture:event.defaultPrevented,
+                    cardOpenAtCapture:card.open,timeStamp:event.timeStamp};
+                  if(events.length<64)events.push(record);
+                  setTimeout(function(){record.defaultPreventedAfterDispatch=event.defaultPrevented;record.afterDispatch=true;
+                    record.cardOpenAfterDispatch=card.open;record.activeAfterDispatch=identity(document.activeElement);},0);
+                }
+                var types=['keydown','keyup','click','toggle','focusin','focusout'];
+                types.forEach(function(type){document.addEventListener(type,observe,{capture:true,passive:true});});
+                window.__nativeDetailsKeyboard={key:$key,proof:null,frames:0,dispose:function(){types.forEach(function(type){document.removeEventListener(type,observe,true);});},
+                  snapshot:function(){var box=summary.getBoundingClientRect(),hit=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2),
+                    coarse=matchMedia('(pointer:coarse)').matches,fine=matchMedia('(pointer:fine)').matches;
+                    return {id:card.id,open:card.open,x:scrollX,y:scrollY,contentHeight:card.querySelector($selector).getBoundingClientRect().height,
+                      documentFocused:document.hasFocus(),summaryActive:document.activeElement===summary,connected:card.isConnected&&summary.isConnected,
+                      hitSummary:hit===summary||summary.contains(hit),withinViewport:box.left>=0&&box.top>=0&&box.right<=innerWidth+1&&box.bottom<=innerHeight+1,
+                      coarse:coarse,pointer:coarse?'coarse':fine?'fine':'none',minimumTarget:coarse?44:34,
+                      width:box.width,height:box.height,active:identity(document.activeElement),events:events.slice()};}};
+                summary.scrollIntoView({block:'center'});summary.focus();
+                requestAnimationFrame(function(){window.__nativeDetailsKeyboard.frames=1;requestAnimationFrame(function(){window.__nativeDetailsKeyboard.frames=2;});});
+                """.trimIndent())
+            val ready = waitForDom(webView, "native and DOM keyboard focus for $id in two observations", 15) {
+                val native = keyboardNativeState(session)
+                """
+                var observer=window.__nativeDetailsKeyboard,dom=observer.snapshot(),native=$native;
+                var coherent=!!(native.resumed&&native.windowHasFocus&&native.webWindowHasFocus&&native.attached&&native.shown&&
+                  native.webHasFocus&&(native.webIsFocused||native.currentFocusInsideWebView)&&
+                  observer.frames===2&&dom.documentFocused&&dom.summaryActive&&dom.connected&&dom.hitSummary&&dom.withinViewport&&dom.width+1e-6>=dom.minimumTarget&&dom.height+1e-6>=dom.minimumTarget&&!dom.open);
+                var geometry=JSON.stringify({native:native,active:dom.active,pointer:dom.pointer,minimumTarget:dom.minimumTarget,width:dom.width,height:dom.height}),prior=observer.proof;
+                observer.proof=coherent?geometry:null;
+                return JSON.stringify({ok:!!(coherent&&prior===geometry),coherent:coherent,native:native,dom:dom});
+                """.trimIndent()
+            }
+            report.put("focusReady", ready).put("status", "ONE_HARDWARE_ENTER").put("hardwareEnterCalls", 1)
+            persist()
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
+            val opened = waitForDom(webView, "one trusted hardware Enter reopening $id", 15) {
+                val native = keyboardNativeState(session)
+                """
+                var dom=window.__nativeDetailsKeyboard.snapshot(),keys=dom.events.filter(function(e){return e.type==='keydown'||e.type==='keyup';});
+                var down=keys.filter(function(e){return e.type==='keydown';}),up=keys.filter(function(e){return e.type==='keyup';});
+                var delivered=down.length===1&&up.length===1&&keys[0].type==='keydown'&&keys[1].type==='keyup'&&keys.every(function(e){
+                  return e.summaryTarget&&e.isTrusted&&!e.repeat&&e.documentFocused&&e.afterDispatch&&e.defaultPreventedAfterDispatch===false;});
+                return JSON.stringify({ok:dom.open&&dom.contentHeight>0&&delivered,open:dom.open,delivered:delivered,dom:dom,native:$native});
+                """.trimIndent()
+            }
+            report.put("status", "PASS").put("opened", opened)
+            persist()
+            return opened
+        } catch (failure: AssertionError) {
+            val dom = runCatching { evaluate(webView, "return JSON.stringify(window.__nativeDetailsKeyboard?window.__nativeDetailsKeyboard.snapshot():{observerMissing:true});") }
+                .getOrElse { JSONObject().put("observerUnavailable", true) }
+            report.put("status", "FAIL").put("domAtFailure", dom).put("nativeAtFailure", keyboardNativeState(session))
+            persist()
+            throw failure
+        } finally {
+            runCatching { run(webView, "if(window.__nativeDetailsKeyboard)window.__nativeDetailsKeyboard.dispose();") }
         }
     }
 
@@ -879,7 +1365,7 @@ class ModelViewerRigTest {
                     it.getInt("systemUiVisibility") == normalNative.getInt("systemUiVisibility") &&
                     it.getInt("windowFlags") == normalNative.getInt("windowFlags")
             }
-            assertEquals("Fullscreen Back must stay on the modeling-tools tab", 4, current.getInt("selectedTab"))
+            assertEquals("Fullscreen Back must stay on the model viewer tab", normalNative.getInt("selectedTab"), current.getInt("selectedTab"))
             assertTrue(current.getBoolean("webViewAttached"))
             if (checkFocus) assertEquals("Leaving fullscreen restores the original native focus target", normalNative.getInt("focusIdentity"), current.getInt("focusIdentity"))
             val state = assertPreserved()
@@ -937,7 +1423,7 @@ class ModelViewerRigTest {
                 it.getInt("selectedTab") == 0 && it.getInt("headerVisibility") == normalNative.getInt("headerVisibility") &&
                     it.getInt("tabsVisibility") == normalNative.getInt("tabsVisibility")
             }
-            instrumentation.runOnMainSync { activity.findViewById<TabLayout>(R.id.tabs).getTabAt(4)!!.select() }
+            instrumentation.runOnMainSync { NativeTabsQa.tab(activity, MainActivity.TAB_MODEL_VIEWER).select() }
             waitMode("none")
             val afterNativeTab = assertNormal(checkFocus = false)
             enter()
@@ -1013,6 +1499,118 @@ class ModelViewerRigTest {
         waitForDom(webView, "actual native context restoration", 60) {
             "var s=ModelViewer.getState();return JSON.stringify({ok:!s.contextLost&&s.loaded&&!s.loading&&!document.getElementById('viewer-breast-preset').disabled&&" +
                 "!document.getElementById('viewer-pose-basic').disabled&&document.getElementById('viewer-pose-preview').disabled,state:s});"
+        }
+    }
+
+    private fun presentation(webView: WebView): JSONObject = evaluate(webView,
+        "var s=ModelViewer.getState(),tab=document.getElementById('tab-viewer');return JSON.stringify({layout:s.layout," +
+            "classes:tab.className,expandedClass:tab.classList.contains('viewer-expanded'),fullscreenClass:tab.classList.contains('viewer-fullscreen')," +
+            "section:ElichikaNavigation.currentSection()});")
+
+    private fun selectNativeAssetSection(session: Session, id: String, section: String) {
+        val expectedIndex = AtomicReference<Int>()
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val tab = NativeTabsQa.tab(session.activity, id)
+            expectedIndex.set(tab.position)
+            tab.select()
+        }
+        waitForDom(session.webView, "the native $section tab and its shared document acknowledgement", 30) {
+            val native = nativeViewport(session)
+            "var s=ModelViewer.getState(),native=$native;return JSON.stringify({ok:native.selectedTab===${expectedIndex.get()}&&" +
+                "native.webViewAttached&&ElichikaNavigation.currentSection()===${JSONObject.quote(section)}&&" +
+                "s.visible===${section == "viewer"}" + (if (section == "viewer") "&&s.loaded&&!s.loading" else "") +
+                ",native:native,presentation:{layout:s.layout,classes:document.getElementById('tab-viewer').className}});"
+        }
+    }
+
+    /** Native navigation intentionally exits presentation modes. Re-enter only
+     * the recorded mode through its real controls after both tabs acknowledge. */
+    private fun restorePresentation(webView: WebView, reference: JSONObject): JSONObject {
+        val before = presentation(webView)
+        val expected = reference.getJSONObject("layout")
+        val mode = expected.getString("fullscreen")
+        assertTrue("The native reference must use an observed supported fullscreen mode", mode in setOf("none", "native"))
+        assertFalse("A reference must not contain an unsettled fullscreen command", expected.getBoolean("fullscreenPending"))
+        val actions = JSONArray()
+        persistReport("model-viewer-rig-resume-geometry.json", JSONObject().put("status", "RESTORING_PRESENTATION")
+            .put("referencePresentation", reference).put("afterNativeAcknowledgement", before))
+        fun waitMode(value: String) = waitForDom(webView, "the recorded fullscreen presentation $value", 30) {
+            "var s=ModelViewer.getState();return JSON.stringify({ok:s.layout.fullscreen===${JSONObject.quote(value)}&&" +
+                "!s.layout.fullscreenPending&&s.visible&&s.loaded&&!s.loading,layout:s.layout});"
+        }
+        val currentMode = before.getJSONObject("layout").getString("fullscreen")
+        waitMode(currentMode)
+        if (currentMode != mode) {
+            if (currentMode != "none") { click(webView, "viewer-fullscreen"); actions.put("exit-fullscreen"); waitMode("none") }
+            if (mode != "none") { click(webView, "viewer-fullscreen"); actions.put("enter-" + mode); waitMode(mode) }
+        }
+        if (state(webView).getJSONObject("layout").getBoolean("expanded") != expected.getBoolean("expanded")) {
+            click(webView, "viewer-expand")
+            actions.put("expanded=" + expected.getBoolean("expanded"))
+        }
+        waitForDom(webView, "the original observed presentation after native navigation", 30) {
+            "var p=" + presentationScript + ",expected=$expected;return JSON.stringify({ok:" +
+                "p.section==='viewer'&&p.layout.fullscreen===expected.fullscreen&&!p.layout.fullscreenPending&&" +
+                "p.layout.expanded===expected.expanded&&p.expandedClass===expected.expanded,presentation:p});"
+        }
+        return JSONObject().put("reference", reference).put("afterNativeAcknowledgement", before)
+            .put("actions", actions).put("restored", presentation(webView))
+    }
+
+    private val presentationScript = "(function(){var s=ModelViewer.getState(),tab=document.getElementById('tab-viewer');" +
+        "return {layout:s.layout,classes:tab.className,expandedClass:tab.classList.contains('viewer-expanded')," +
+        "fullscreenClass:tab.classList.contains('viewer-fullscreen'),section:ElichikaNavigation.currentSection()};})()"
+
+    /** A visible/loaded scene may still have a queued resize from section
+     * activation. Require the original exact pixel and CSS geometry before
+     * comparing the original frame; never replace its pixels or camera. */
+    private fun waitForRetainedFramebuffer(session: Session, reference: JSONObject,
+                                           quality: JSONObject, native: JSONObject, presentation: JSONObject): JSONObject {
+        val expected = JSONObject().put("width", reference.getInt("width")).put("height", reference.getInt("height"))
+            .put("cssWidth", quality.getDouble("cssWidth")).put("cssHeight", quality.getDouble("cssHeight"))
+            .put("nativePixelRatio", quality.getDouble("nativePixelRatio"))
+            .put("webViewWidth", native.getInt("webViewWidth")).put("webViewHeight", native.getInt("webViewHeight"))
+            .put("orientation", native.getInt("orientation")).put("selectedTab", native.getInt("selectedTab"))
+            .put("presentation", presentation)
+        val key = JSONObject.quote(System.nanoTime().toString())
+        try {
+            val observation = waitForDom(session.webView, "the original HQ framebuffer and native viewport in two coherent observations", 30) {
+                val currentNative = nativeViewport(session)
+                """
+                var s=ModelViewer.getState(),q=s.quality,stage=document.getElementById('viewer-stage'),canvas=document.getElementById('viewer-canvas');
+                var gl=canvas.getContext('webgl2')||canvas.getContext('webgl')||canvas.getContext('experimental-webgl');
+                var expected=$expected,native=$currentNative,box=stage.getBoundingClientRect();
+                var actual={cssWidth:stage.clientWidth,cssHeight:stage.clientHeight,stageLeft:box.left,stageTop:box.top,
+                  canvasWidth:canvas.width,canvasHeight:canvas.height,drawingWidth:gl&&gl.drawingBufferWidth,drawingHeight:gl&&gl.drawingBufferHeight,
+                  qualityWidth:q&&q.width,qualityHeight:q&&q.height,qualityCssWidth:q&&q.cssWidth,qualityCssHeight:q&&q.cssHeight,
+                  nativePixelRatio:devicePixelRatio,qualityNativePixelRatio:q&&q.nativePixelRatio,viewportWidth:innerWidth,viewportHeight:innerHeight,
+                  webViewWidth:native.webViewWidth,webViewHeight:native.webViewHeight,orientation:native.orientation,selectedTab:native.selectedTab,
+                  expanded:s.layout.expanded,fullscreen:s.layout.fullscreen,fullscreenPending:s.layout.fullscreenPending,
+                  classes:document.getElementById('tab-viewer').className,section:ElichikaNavigation.currentSection()};
+                var coherent=!!(s.visible&&s.loaded&&!s.loading&&!s.contextLost&&q&&q.ready&&q.enabled&&gl&&native.webViewAttached&&
+                  actual.cssWidth===expected.cssWidth&&actual.cssHeight===expected.cssHeight&&
+                  actual.qualityCssWidth===actual.cssWidth&&actual.qualityCssHeight===actual.cssHeight&&
+                  actual.canvasWidth===expected.width&&actual.canvasHeight===expected.height&&
+                  actual.drawingWidth===expected.width&&actual.drawingHeight===expected.height&&
+                  actual.qualityWidth===expected.width&&actual.qualityHeight===expected.height&&
+                  actual.nativePixelRatio===expected.nativePixelRatio&&actual.qualityNativePixelRatio===expected.nativePixelRatio&&
+                  actual.webViewWidth===expected.webViewWidth&&actual.webViewHeight===expected.webViewHeight&&
+                  actual.orientation===expected.orientation&&actual.selectedTab===expected.selectedTab&&
+                  actual.expanded===expected.presentation.reference.layout.expanded&&
+                  actual.fullscreen===expected.presentation.reference.layout.fullscreen&&!actual.fullscreenPending&&actual.section==='viewer');
+                var geometry=JSON.stringify(actual),prior=window.__nativeRigResumeGeometry;
+                var report={ok:!!(coherent&&prior&&prior.key===$key&&prior.geometry===geometry),coherent:coherent,
+                  expected:expected,actual:actual,scope:'Readiness only; the original strict framebuffer and camera oracle follows'};
+                window.__nativeRigResumeGeometry={key:$key,geometry:coherent?geometry:null,report:report};
+                return JSON.stringify(report);
+                """.trimIndent()
+            }
+            persistReport("model-viewer-rig-resume-geometry.json", observation)
+            return observation
+        } catch (failure: AssertionError) {
+            val last = evaluate(session.webView, "return JSON.stringify(window.__nativeRigResumeGeometry&&window.__nativeRigResumeGeometry.report||{ok:false,expected:$expected});")
+            persistReport("model-viewer-rig-resume-geometry.json", last)
+            throw failure
         }
     }
 

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <title>elichika · DB Admin</title>
   <link rel="stylesheet" href="/ui/style.css"/>
+  <link rel="stylesheet" href="/ui/game-quality.css"/>
 </head>
 <body>
   <header>
@@ -12,7 +13,10 @@
     <select id="lang-select" aria-label="Language"></select>
   </header>
   <main>
-    <aside id="tool-list" class="tool-list"></aside>
+    <aside class="tool-navigation">
+      <div id="tools-panel-settings-toolbar" class="panel-settings-toolbar"><button id="tools-panel-settings" class="panel-settings-button" type="button">Panel settings</button></div>
+      <div id="tool-list" class="tool-list"></div>
+    </aside>
     <div id="tool-panel" class="tool-panel">
       <p class="hint" data-i18n="Pick a tool on the left.">Pick a tool on the left.</p>
     </div>
@@ -29,6 +33,14 @@
     <pre id="log"></pre>
   </div>
 
+  <script src="/static/vendor/three-r128/three.min.js"></script>
+  <script src="/static/vendor/three-r128/GLTFLoader.js"></script>
+  <script src="/static/sifas-material.js"></script>
+  <script src="/static/viewer-quality.js"></script>
+  <script src="/static/viewer-thumbnails.js"></script>
+  <script src="/ui/game-quality.js"></script>
+  <script src="/static/platform.js"></script>
   <script src="/ui/app.js"></script>
+  <script src="/ui/panel-settings.js"></script>
 </body>
 </html>

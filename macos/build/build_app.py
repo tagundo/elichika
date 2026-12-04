@@ -14,8 +14,10 @@ from pathlib import Path
 import platform
 import plistlib
 import re
+import shlex
 import shutil
 import sys
+import tempfile
 
 from common import (BUILD_ROOT, copy_tree, clean_python_bytecode, extract_python,
                     readonly_tree, require, run, sha256, sign_bundle,
@@ -45,9 +47,16 @@ def copy_python_sources(repo, destination):
     # The app's managed installation and path helpers always come from parent.
     for name in ("payload_db_upgrade.py", "database_maintenance.py", "payload_file_hash.py",
                  "payload_revision.py", "payload_upgrade_progress.py", "sukusta_paths.py", "costume_management.py",
-                 "costume_scene_installer.py", "costume_scene_clones.py", "costume_scene_sources.py",
+                 "archive_profile_download.py", "archive_profile_download_bridge.py",
+                 "costume_installer_defaults.py", "costume_scene_installer.py", "costume_face_installer.py", "costume_scene_clones.py", "costume_scene_sources.py",
+                 "costume_cdn_catalog.py", "costume_cdn_restore.py",
                  "sifas_asset_crypto.py"):
         shutil.copy2(repo / name, destination / name)
+    # This immutable public index is shared with Android; never copy a user's config.
+    sys.path.insert(0, str(repo))
+    from archive_profile_download_bridge import load_source_config
+    load_source_config(repo / "archive-hosted-catalog.json", allow_incomplete=True)
+    shutil.copy2(repo / "archive-hosted-catalog.json", destination / "archive-hosted-catalog.json")
     runtime = repo / "macos/runtime"
     require((runtime / "elichika_macos.py").is_file(), "The desktop runtime entry point is missing")
     for source in sorted(runtime.glob("*.py")):
@@ -118,6 +127,52 @@ def build_astc(commit, output, cache):
     shutil.copy2(matches[0], output)
 
 
+def build_hca(repo, output):
+    """Build the pinned local ISC decoder; runtime never borrows host FFmpeg."""
+    source = repo / "modtools/webtools/core/resources/cri_hca"
+    names = ("clhca.c", "clhca.h", "clhca_data.h", "LICENSE", "README.md")
+    for name in names:
+        require((source / name).is_file() and not (source / name).is_symlink(),
+                "The pinned HCA decoder source is missing: " + name)
+    run(["xcrun", "clang", "-O2", "-dynamiclib", "-arch", "arm64", "-mmacosx-version-min=13.0",
+         "-Wl,-install_name,@rpath/libelichika_hca.dylib", source / "clhca.c", "-o", output])
+    require(output.is_file(), "The private HCA decoder library was not built")
+    return {"decoder": "clHCA", "license": "ISC", "upstream": "vgmstream",
+            "commit": "6802153425adde134e49394fc653455166d7d2f2",
+            "sources": {name: sha256(source / name) for name in names}, "sha256": sha256(output)}
+
+
+
+def build_texture65(repo, output):
+    """Build the isolated, pinned Unity format65 scalar decoder CLI."""
+    helper = repo / "modtools/webtools/core/resources/texture65_decoder/build.py"
+    require(helper.is_file() and not helper.is_symlink(), "The pinned format65 decoder builder is missing")
+    report = output.parent.parent / "texture65-build.json"
+    compiler = Path(run(["xcrun", "--sdk", "macosx", "--find", "clang++"], capture=True).strip())
+    sdk = Path(run(["xcrun", "--sdk", "macosx", "--show-sdk-path"], capture=True).strip())
+    require(compiler.is_file() and sdk.is_dir(), "The selected macOS C++ compiler/SDK is unavailable")
+    # An absolute Xcode clang++ does not acquire xcrun's SDK environment.
+    # Keep the shared/Android builder bytes untouched while supplying the SDK
+    # explicitly to every Mac compilation through its existing --cxx interface.
+    with tempfile.TemporaryDirectory(prefix="elichika-texture65-compiler-") as directory:
+        launcher = Path(directory) / "clang++"
+        launcher.write_text("#!/bin/sh\nexec " + shlex.quote(str(compiler)) + " -isysroot "
+                            + shlex.quote(str(sdk)) + ' "$@"\n')
+        launcher.chmod(0o755)
+        launcher_sha = sha256(launcher)
+        run([sys.executable, helper, "--target", "macos", "--output", output, "--report", report,
+             "--cxx", launcher])
+    require(output.is_file() and os.access(output, os.X_OK), "The private format65 decoder executable was not built")
+    require(report.is_file() and report.stat().st_size <= 256 * 1024, "The format65 native build receipt is missing")
+    receipt = json.loads(report.read_text())
+    require(receipt.get("status") == "PASS" and receipt.get("target") == "macos"
+            and receipt.get("sha256") == sha256(output), "The format65 build receipt does not match its executable")
+    return {"decoder": "Unity ETC2_RGBA8Crunched", "format": 65, "isolated_cli": True,
+            "sha256": sha256(output), "build": receipt,
+            "toolchain": {"compiler": str(compiler), "sdk": str(sdk), "explicit_sysroot": True,
+                          "launcher_sha256": launcher_sha}}
+
+
 def build(repo, shared, output, cache, version):
     repo, shared, output, cache = (Path(path).resolve() for path in (repo, shared, output, cache))
     require(sys.platform == "darwin" and platform.machine() == "arm64", "Build on an Apple Silicon macOS runner")
@@ -138,15 +193,29 @@ def build(repo, shared, output, cache, version):
         copy_tree(shared / name, resources / name)
     shutil.copy2(shared / "payload_revision.json", resources / "payload_revision.json")
     source_files = copy_python_sources(repo, resources / "python-app")
+    for name in ("neutral65.crn", "neutral65.json"):
+        fixture = resources / "python-app/webtools/core/resources/texture65_decoder/fixtures" / name
+        require(fixture.is_file() and not fixture.is_symlink(), "The neutral format65 runtime fixture is missing: " + name)
     qa = resources / "qa"
     qa.mkdir()
     shutil.copy2(repo / "modtools/tests/fixtures/viewer_persistence.unity", qa / "viewer_persistence.unity")
     shutil.copy2(repo / "android/app/src/androidTest/assets/viewer_rig_qa.js", qa / "viewer_rig_qa.js")
+    shutil.copy2(repo / "android/app/src/androidTest/assets/viewer_game_physics.unity", qa / "viewer_game_physics.unity")
+    shutil.copy2(repo / "macos/ci/native_game_physics_qa.js", qa / "native_game_physics_qa.js")
+    shutil.copy2(repo / "macos/ci/native_pcm_qa.js", qa / "native_pcm_qa.js")
+    for name in ("viewer_detail_qa.js", "viewer_extended_qa.js", "viewer_gaze.unity", "viewer_library_motion.unity",
+                 "viewer_thumbnail_qa.js", "viewer_thumbnail_oracle.py", "viewer_part_selection_qa.js", "viewer_part_oracle.py",
+                 "viewer_part_target.unity", "viewer_part_donor.unity",
+                 "viewer_thumbnail_member_6.zip", "viewer_thumbnail_member_201.zip",
+                 "viewer_thumbnail_updater_qa.js", "viewer_thumbnail_updater_oracle.py"):
+        shutil.copy2(repo / "android/app/src/androidTest/assets" / name, qa / name)
     dependencies = vendor_python(lock["architectures"]["arm64"], private, cache, repo)
     environment = dict(os.environ, CGO_ENABLED="0", GOOS="darwin", GOARCH="arm64",
                        MACOSX_DEPLOYMENT_TARGET="13.0")
     run(["go", "build", "-trimpath", "-o", binaries / "elichika", "."], cwd=repo, env=environment)
     build_astc(lock["astc_commit"], binaries / "astcenc", cache)
+    dependencies["hca"] = build_hca(repo, binaries / "libelichika_hca.dylib")
+    dependencies["texture65"] = build_texture65(repo, binaries / "texture65")
     scratch = cache / "swift-build"
     run(["swift", "build", "--package-path", repo / "macos", "--scratch-path", scratch,
          "--configuration", "release", "--product", "Elichika"])

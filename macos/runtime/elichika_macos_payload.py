@@ -17,6 +17,7 @@ from elichika_macos_memory import available_macos_memory_bytes
 
 _ENGINE_PROGRESS_STAGES = frozenset({"validating", "snapshot", "merging", "verifying",
                                      "publishing", "complete", "recovering"})
+DEFAULT_CDN_SERVER = "https://llsifas.imsofucking.gay/static/"
 
 
 def _report_progress(observer, stage, completed, total, current=""):
@@ -43,7 +44,7 @@ def atomic_json(path: Path, value: dict) -> None:
             os.unlink(temporary)
 
 
-def install_payload(resources: Path, data: Path, progress=lambda *_: None) -> dict:
+def install_payload(resources: Path, data: Path, progress=lambda *_: None, *, reset=False) -> dict:
     import payload_db_upgrade
     import payload_revision
     from database_maintenance import guard
@@ -72,7 +73,7 @@ def install_payload(resources: Path, data: Path, progress=lambda *_: None) -> di
         assert_safe_to_start(data)
         report("recovering", 0, 1)
         payload_db_upgrade.recover_upgrade(data, progress=engine_progress)
-        decision = payload_revision.decide(data, manifest)
+        decision = payload_revision.decide(data, manifest, reset=reset)
         if decision["action"] == "skip":
             report("same_data", 1, 1)
             return {"action": "skip", "revision": manifest["revision"]}
@@ -208,11 +209,13 @@ def ensure_config(data: Path, sukusta: Path, language: str) -> dict:
         return value
     value = {
         "server_address": "127.0.0.1:8080",
-        "cdn_server": "http://127.0.0.1:8080/static",
+        # This is the same upstream default as the Go server. The local game
+        # address is a client destination, not an upstream pack source.
+        "cdn_server": DEFAULT_CDN_SERVER,
         "cdn_partial_file_capability": "nothing",
         "cdn_cache": True,
         "cdn_cache_dir": str(sukusta / "packs"),
-        "archive_connections": 8,
+        "archive_connections": 2,
         "admin_password": "",
         "tap_bond_gain": 20,
         "auto_judge_type": 30,
