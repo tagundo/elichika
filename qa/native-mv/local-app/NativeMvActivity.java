@@ -99,6 +99,11 @@ public final class NativeMvActivity extends Activity {
         }
         try {
             loadPrivateStockCache(this);
+            if (getIntent().getBooleanExtra("verify_edited_timeline", false)) {
+                final Path root = StockMvFixtureCache.persistentRoot(getExternalFilesDir(null), getFilesDir());
+                StockMvFixtureCache.installEditedTimeline(getFilesDir().toPath().resolve("mv-lab-edited-pack"), root);
+                Log.i(TAG, "Private edited MV timeline pack verified");
+            }
         } catch (IOException error) {
             report("The private stock MV cache could not be loaded");
             Log.e(TAG, "FAILED Private stock MV cache verification or installation");
