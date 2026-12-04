@@ -29,6 +29,7 @@ LIVE = "12035"
 ASSET = "1203503"
 STAGE = "1000601"
 SEEK_TIME = 24.0
+OPENING_HOME_HOLD_SECONDS = 7
 TRUSTED_QUERIES = {f"embedded=1&lang={lang}" for lang in ("en", "ko", "ja")}
 GUIDE_TITLES = {"Getting started", "시작하기", "はじめに"}
 GUIDE_CLOSE = {"Close", "닫기", "閉じる"}
@@ -288,12 +289,14 @@ class Device:
         return [name for name in ("libunity.so", "libil2cpp.so") if re.search(
             rf"^\S+\s+r.xp\s+[^\n]*{re.escape(name)}$", maps, re.MULTILINE)]
 
-    def capture_preview(self, path, pid):
+    def capture_preview(self, path, pid, *, timeout=10):
         self.require_pid(pid)
-        capture = subprocess.run([*self.command, "exec-out", "screencap", "-p"], capture_output=True, timeout=10)
+        capture = subprocess.run([*self.command, "exec-out", "screencap", "-p"], capture_output=True, timeout=timeout)
         if capture.returncode == 0 and capture.stdout.startswith(b"\x89PNG\r\n\x1a\n"):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(capture.stdout)
+            return True
+        return False
 
 
 def position(node):
@@ -517,7 +520,7 @@ class Editor:
         }})()""")
 
 
-def switch_home_while_opening(editor, device, pid, startup_seconds, evidence):
+def switch_home_while_opening(editor, device, pid, startup_seconds, evidence_path, evidence):
     resolved = device.run("shell", "cmd", "package", "resolve-activity", "--brief", "-a",
                           "android.intent.action.MAIN", "-c", "android.intent.category.HOME")
     launcher = re.search(r"(?m)^([A-Za-z0-9_.]+)/[A-Za-z0-9_.$]+\s*$", resolved)
@@ -536,11 +539,18 @@ def switch_home_while_opening(editor, device, pid, startup_seconds, evidence):
         status = editor.original_status()
         ensure(status.get("phase") == "opening" and status.get("session"),
                "The original Unity worker was no longer opening before the HOME check")
-        return worker
+        return worker, status["session"]
 
     evidence["stage"] = "waiting-for-opening-worker"
-    worker = wait_for("the original Unity player to start opening", starting_worker, startup_seconds)
+    worker, session = wait_for("the original Unity player to start opening", starting_worker, startup_seconds)
     task = device.worker_task(pid, worker)
+    screenshot = evidence_path.with_name(evidence_path.stem + "-opening-before-home.png")
+    try:
+        # The frame is supporting evidence. Give screencap a short budget so it cannot hold the transition.
+        if device.capture_preview(screenshot, pid, timeout=1):
+            evidence["openingScreenshot"] = screenshot.name
+    except (OSError, subprocess.TimeoutExpired) as failure:
+        evidence["openingScreenshotFailure"] = type(failure).__name__
     evidence.update({"stage": "dispatching-home", "openingWorkerPid": worker, "task": task})
     device.run("shell", "input", "keyevent", "KEYCODE_HOME")
 
@@ -555,8 +565,19 @@ def switch_home_while_opening(editor, device, pid, startup_seconds, evidence):
            "The editor presented an original frame before the launcher switch was observed")
     evidence["homeBeforeFirstEditorFrame"] = True
     ensure(device.task_in_recents(task), "Android did not retain the opening editor task in recents")
+    started = time.monotonic()
+
+    def held_on_launcher():
+        ensure(focused_launcher(), "Android left the launcher during the opening HOME check")
+        ensure(device.renderer_pid(pid) == worker, "The original Unity worker changed while Android was on the launcher")
+        return time.monotonic() - started >= OPENING_HOME_HOLD_SECONDS
+
+    wait_for("seven seconds on the launcher during Unity startup", held_on_launcher,
+             OPENING_HOME_HOLD_SECONDS + 5, interval=0.5)
+    evidence["launcherHoldSeconds"] = round(time.monotonic() - started, 3)
     device.launch_editor()
     evidence["stage"] = "editor-relaunch-requested"
+    return session
 
 
 def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_quality=None, private_worker=None,
@@ -596,13 +617,19 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
     if private_worker:
         private_worker.start()
     editor.click("#mv-native-open")
+    opening_session = None
     if opening_home is not None:
-        switch_home_while_opening(editor, device, pid, startup_seconds, opening_home)
+        opening_session = switch_home_while_opening(editor, device, pid, startup_seconds, evidence_path, opening_home)
 
     def read_ready():
         device.require_pid(pid)
         status = editor.original_status()
         ensure(status.get("phase") not in {"error", "closed"}, "Unity stopped opening the imported MV")
+        if opening_session is not None:
+            ensure(status.get("session") == opening_session,
+                   "Returning during original MV startup replaced the opening native session")
+            ensure(device.renderer_pid(pid) == opening_home["openingWorkerPid"],
+                   "Returning during original MV startup replaced the opening Unity worker")
         evidence = device.original_engine(pid)
         if not evidence["originalFrame"]:
             return None
@@ -631,7 +658,8 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
         })()""", read_only=True)
         ensure(source == ["gl", "android", int(LIVE), int(ASSET)],
                "Returning during original MV startup lost the original editor project")
-        opening_home.update({"recoveredWorkerPid": renderer, "sameEditorDocument": True, "sameProject": True})
+        opening_home.update({"resumedWorkerPid": renderer, "sameNativeSession": True,
+                             "sameEditorDocument": True, "sameProject": True})
     device.capture_preview(evidence_path.with_name(evidence_path.stem + "-inline.png"), pid)
 
     def read():
