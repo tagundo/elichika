@@ -15,7 +15,8 @@ FLOOR_LABEL = "StageEffect/Expert/Control/Floor"
 SOURCE_LABEL = "fx_flo_so2035_01"
 SOURCE_START = 18.316666666666666
 SOURCE_LENGTH = 3.5166666666666657
-TARGET_START = 8.5
+TARGET_START = 21.560
+CLONE_START = 8.5
 FLOOR_FRAME_TIME = 18.957
 ORIGINAL_COUNT = 4
 EDIT_TIMEOUT = 20
@@ -59,7 +60,10 @@ def set_field(editor, selector, value, event_type="change"):
 
 
 def observations(device, pid):
-    text = device.run("logcat", "-d", "-b", "main", "--pid=" + str(pid), "-v", "brief", "-s",
+    renderer = device.renderer_pid(pid)
+    if renderer is None:
+        return []
+    text = device.run("logcat", "-d", "-b", "main", "--pid=" + str(renderer), "-v", "brief", "-s",
                       "ElichikaNativeMV:I")
     return [record.groupdict() for record in OBSERVATION.finditer(text)]
 
@@ -222,6 +226,11 @@ def exercise_live_floor(editor, device, pid, evidence_path, capture_trace=nullco
 
     baseline, source, timing = select_stock_floor(editor)
     visual_enabled = os.environ.get("ELICHIKA_QA_FLOOR_RENDER") == "1"
+    compositor_only = os.environ.get("ELICHIKA_QA_FLOOR_COMPOSITOR_ONLY") == "1"
+    ensure(not compositor_only or visual_enabled, "The standalone Floor verdict requires compositor evidence")
+    if compositor_only:
+        ensure(status.get("qualityMode") == 10 and status.get("stageControl") is True,
+               "The original worker did not apply the selected high-quality Floor preset")
     visual_captures = {}
     visual_errors = []
     visual_result = None
@@ -273,14 +282,23 @@ def exercise_live_floor(editor, device, pid, evidence_path, capture_trace=nullco
                                        "errors": visual_errors,
                                        "result": visual_result}, indent=2) + "\n", encoding="utf-8")
 
-    editor.seek(TARGET_START)
+    if compositor_only:
+        ensure(visual_result is not None, "The original Floor compositor check failed: " + ", ".join(visual_errors))
+        ensure(running_stock and running_stock.get("visibleEffect"), "The original Floor was not visible while playing")
+        ensure(editor.original_status()["session"] == session and device.pid() == pid,
+               "Floor renders did not retain the same editor and Unity session")
+        return {"originalFloorClips": ORIGINAL_COUNT, "retimed": int(retimed["count"]),
+                "retimeUndo": int(retime_undo["count"]), "runningStockFloor": running_stock,
+                "newStartSeconds": TARGET_START, "visualRetime": visual_result, "sameAppProcess": True}
+
+    editor.seek(CLONE_START)
     wait_for("the original playhead at the empty Floor interval", editor.original_status, 15,
              lambda result: result["session"] == session and not result["playing"] and
-             math.isclose(result["time"], TARGET_START, abs_tol=0.2))
+             math.isclose(result["time"], CLONE_START, abs_tol=0.2))
     clone = check_original(device, pid, "clone the existing bound Floor effect",
                            lambda: editor.click("#mv-event-header .mv-add-event"), ORIGINAL_COUNT + 1,
-                           kind=3, changed=(TARGET_START, SOURCE_LENGTH))
-    ensure(any(clip.get("source") == source["id"] and close_enough(clip["start"], TARGET_START)
+                           kind=3, changed=(CLONE_START, SOURCE_LENGTH))
+    ensure(any(clip.get("source") == source["id"] and close_enough(clip["start"], CLONE_START)
                for clip in floor_state(editor)["events"]), "The Floor add-event control did not create a clip")
     clone_undo = check_original(device, pid, "restore after Undo", lambda: editor.click("#mv-undo"),
                                 ORIGINAL_COUNT)

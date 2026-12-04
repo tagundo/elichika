@@ -515,7 +515,7 @@ class Editor:
         }})()""")
 
 
-def exercise(editor, device, pid, startup_seconds, evidence_path):
+def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_quality=None):
     wait_for("shipped Original renderer control", lambda: editor.visible("#mv-native-toggle"), 90)
     editor.click("#mv-native-toggle")
     ensure(editor.evaluate("document.querySelector('#mv-native-toggle').getAttribute('aria-pressed')") == "true",
@@ -534,6 +534,13 @@ def exercise(editor, device, pid, startup_seconds, evidence_path):
     wait_for("imported MV's native stage", loaded_stage, startup_seconds)
     if editor.visible("#mv-native-stage"):
         editor.select("#mv-native-stage", STAGE)
+    if original_quality is not None:
+        status = editor.original_status()
+        ensure(original_quality in status.get("qualityModes", []),
+               "The Android editor worker did not advertise the requested runtime quality preset")
+        if not editor.visible("#mv-quality-mode"):
+            editor.click("#mv-quality > summary")
+        editor.select("#mv-quality-mode", str(original_quality))
     device.capture_preview(evidence_path.with_name(evidence_path.stem + "-before-inline.png"), pid)
     editor.click("#mv-native-open")
 
@@ -551,6 +558,9 @@ def exercise(editor, device, pid, startup_seconds, evidence_path):
 
     ready = wait_for("rendered original Unity MV in the editor", read_ready, startup_seconds, interval=1)
     ensure(ready.get("duration", 0) > SEEK_TIME + 3 and ready.get("session"), "Native clip identity or duration is missing")
+    if original_quality is not None:
+        ensure(ready.get("qualityMode") == original_quality and ready.get("stageControl") is True,
+               "The original Unity renderer did not use the editor's selected quality preset")
     device.capture_preview(evidence_path.with_name(evidence_path.stem + "-inline.png"), pid)
 
     def read():
@@ -757,14 +767,17 @@ def main():
     parser.add_argument("--serial", "--device", required=True)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--startup-seconds", type=int, default=420)
-    close_test = parser.add_mutually_exclusive_group()
-    close_test.add_argument("--verify-live-floor", action="store_true")
-    close_test.add_argument("--verify-stock-close", action="store_true")
-    close_test.add_argument("--verify-isolated-editor", action="store_true")
+    parser.add_argument("--verify-live-floor", action="store_true")
+    parser.add_argument("--verify-stock-close", action="store_true")
+    parser.add_argument("--verify-live-camera", action="store_true")
+    parser.add_argument("--verify-isolated-editor", action="store_true")
+    parser.add_argument("--original-high-quality", action="store_true")
     parser.add_argument("--trace-close-container", help="Trace the close in this dedicated local Android container")
     args = parser.parse_args()
     if args.trace_close_container and not (args.verify_live_floor or args.verify_stock_close):
         parser.error("--trace-close-container requires a close test")
+    if args.verify_stock_close and (args.verify_live_camera or args.verify_live_floor or args.verify_isolated_editor):
+        parser.error("--verify-stock-close must run by itself with the inline renderer")
     device = Device(args.adb, args.serial, isolated_editor=args.verify_isolated_editor)
     ensure(not device.run("shell", "pm", "path", "com.klab.lovelive.allstars.global", required=False).strip(),
            "The standalone GL app is installed on this dedicated test device")
@@ -788,14 +801,19 @@ def main():
             address = wait_for("trusted Android editor WebView or debug socket", lambda: editor_socket(port), 180)
             editor = Editor(device, pid, port, address)
             try:
-                result = exercise(editor, device, pid, args.startup_seconds, args.report)
+                result = exercise(editor, device, pid, args.startup_seconds, args.report,
+                                  original_quality=10 if args.original_high_quality else None)
                 transport_passed = True
+                if args.verify_live_camera:
+                    from editor_live_camera_qa import exercise_live_camera
+                    result["liveCamera"] = exercise_live_camera(editor, device, pid, args.report,
+                                                               leave_open=args.verify_live_floor)
                 if args.verify_live_floor:
                     from editor_live_floor_qa import exercise_live_floor
                     result["liveFloor"] = exercise_live_floor(editor, device, pid, args.report, capture_trace)
                 elif args.verify_stock_close:
                     result["stockClose"] = exercise_stock_close(editor, device, pid, args.report, capture_trace)
-                elif args.verify_isolated_editor:
+                if args.verify_isolated_editor and (args.verify_live_floor or not args.verify_live_camera):
                     playback = args.report.with_name(args.report.stem + "-isolated-playback.json")
                     playback.parent.mkdir(parents=True, exist_ok=True)
                     playback.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

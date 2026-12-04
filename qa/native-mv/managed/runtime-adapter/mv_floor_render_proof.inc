@@ -118,6 +118,9 @@
         const int selectedQuality = quality ? value<int32_t>(method(qualityClass, "get_Quality", false, qualityMode), quality) : -1;
         const int stageControl = quality ? value<uint8_t>(method(qualityClass, "get_StageControl", false, boolean), quality) : -1;
         const int stageOverlay = quality ? value<uint8_t>(method(qualityClass, "get_StageOverlayEffect", false, boolean), quality) : -1;
+        const int cameraPaused = manager ? value<uint8_t>(method(cameraManager, "get_IsPause", false, boolean), manager) : -1;
+        const Class behaviour = klass("UnityEngine", "Behaviour");
+        const int cameraDraws = camera ? value<uint8_t>(method(behaviour, "get_isActiveAndEnabled", false, boolean), camera) : -1;
         const Class asset = klass("UnityEngine.Playables", "PlayableAsset");
         const Method getParent = method(floor.trackClass, "get_parent", false, asset);
         const Method isMuted = method(floor.trackClass, "get_muted", false, boolean);
@@ -134,5 +137,8 @@
                " particles=" + std::to_string(result.particles) + " visible=" + std::to_string(result.eligibleRenderers) +
                " visibleParticles=" + std::to_string(result.eligibleParticles) + " quality=" + std::to_string(selectedQuality) +
                " stage=" + std::to_string(stageControl) + " overlay=" + std::to_string(stageOverlay) +
-               " mutedLayers=" + std::to_string(muted);
+               " mutedLayers=" + std::to_string(muted) + " cameraPaused=" + std::to_string(cameraPaused) +
+               " cameraDraws=" + std::to_string(cameraDraws) + " timelinePlaying=" +
+               std::to_string(reading.timelinePlaying) + " musicPaused=" + std::to_string(reading.musicPaused) +
+               " audioMS=" + std::to_string(reading.audioTime);
     }

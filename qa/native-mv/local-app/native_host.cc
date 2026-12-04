@@ -281,6 +281,26 @@ Java_com_tagundo_elichika_mv_OriginalMvEditorSession_selectOriginalTarget(JNIEnv
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
+Java_com_tagundo_elichika_mv_OriginalMvEditorSession_nativePreviewQualityAvailable(JNIEnv *, jclass) {
+#if defined(ELICHIKA_MV_LINK_ADAPTER) && defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
+    return JNI_TRUE;
+#else
+    return JNI_FALSE;
+#endif
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_tagundo_elichika_mv_OriginalMvEditorSession_configureOriginalQuality(JNIEnv *, jclass, jint mode) {
+#if defined(ELICHIKA_MV_LINK_ADAPTER) && defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
+    MvBootstrap *const instance = configured.load();
+    return instance && mv_bootstrap_set_preview_quality(instance, mode) ? JNI_TRUE : JNI_FALSE;
+#else
+    (void) mode;
+    return JNI_FALSE;
+#endif
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_tagundo_elichika_mv_OriginalMvEditorSession_sendOriginalCommand(JNIEnv *, jclass, jint action, jlong id,
                                                                          jdouble seconds) {
 #if defined(ELICHIKA_MV_LINK_ADAPTER)
@@ -336,14 +356,15 @@ Java_com_tagundo_elichika_mv_OriginalMvEditorSession_readOriginalSnapshot(JNIEnv
     if (!instance || !mv_bootstrap_playback_snapshot(instance, &snapshot)) return nullptr;
     const jclass type = env->FindClass("com/tagundo/elichika/mv/OriginalMvEditorSession$Snapshot");
     if (!type) return nullptr;
-    const jmethodID constructor = env->GetMethodID(type, "<init>", "(DDJZZII)V");
+    const jmethodID constructor = env->GetMethodID(type, "<init>", "(DDJZZIIII)V");
     if (!constructor) return nullptr;
     return env->NewObject(type, constructor, snapshot.positionSeconds, snapshot.durationSeconds,
                           static_cast<jlong>(snapshot.completedRequestId),
                           static_cast<jboolean>(snapshot.ready != 0),
                           static_cast<jboolean>(snapshot.playing != 0),
                           static_cast<jint>(snapshot.commandResult),
-                          static_cast<jint>(snapshot.editCapabilities));
+                          static_cast<jint>(snapshot.editCapabilities),
+                          static_cast<jint>(snapshot.qualityMode), static_cast<jint>(snapshot.stageControl));
 #else
     (void) env;
     return nullptr;

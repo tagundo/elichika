@@ -1,5 +1,8 @@
 #include "mv_bootstrap.h"
 #include "mv_flow.h"
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+#include "mv_live_camera_slot.hpp"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -8,6 +11,9 @@
 #include <dlfcn.h>
 #include <initializer_list>
 #include <limits>
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+#include <link.h>
+#endif
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -61,8 +67,10 @@ struct Api {
     Meta (*assembly_get_image)(Meta);
     Class (*class_from_name)(Meta, const char *, const char *);
     Class (*class_from_type)(Meta);
-#ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
+#if defined(ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF) || defined(ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV)
     Class (*class_from_system_type)(Ref);
+#endif
+#if defined(ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF) || defined(ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
     void *(*resolve_icall)(const char *);
 #endif
     Class (*class_get_parent)(Class);
@@ -94,7 +102,7 @@ struct Api {
     Ref (*value_box)(Class, void *);
     const char16_t *(*string_chars)(Ref);
     int32_t (*string_length)(Ref);
-#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE)
+#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
     Ref (*string_new)(const char *);
 #endif
     Ref (*object_new)(Class);
@@ -114,8 +122,10 @@ struct Api {
         EXPORT(assembly_get_image);
         EXPORT(class_from_name);
         EXPORT(class_from_type);
-#ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
+#if defined(ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF) || defined(ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV)
         EXPORT(class_from_system_type);
+#endif
+#if defined(ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF) || defined(ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
         EXPORT(resolve_icall);
 #endif
         EXPORT(class_get_parent);
@@ -147,7 +157,7 @@ struct Api {
         EXPORT(value_box);
         EXPORT(string_chars);
         EXPORT(string_length);
-#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE)
+#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
         EXPORT(string_new);
 #endif
         EXPORT(object_new);
@@ -881,6 +891,26 @@ struct Game {
         return after == expected;
     }
 
+#if defined(ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV) || defined(ELICHIKA_NATIVE_MV_PAUSED_RENDER_PROOF)
+    void resumePausedRender(Ref director) {
+        const Class camera = klass("LLAS.Scene.Live.Components", "LiveCoreCameraManager");
+        const Method getCamera = method(klass("LLAS.Scene.Live", "LiveDirectorBase"), "get_CameraManager", false, camera);
+        const Method isPaused = method(camera, "get_IsPause", false, klass("System", "Boolean"));
+        const Ref manager = call(getCamera, director);
+        if (!manager || api.object_get_class(manager) != camera) {
+            throw std::runtime_error("Original paused preview camera manager is unavailable");
+        }
+        // Preserve the original director/audio pause and let the stock camera
+        // manager draw it. Its pause normally blits the retained pause image.
+        if (value<uint8_t>(isPaused, manager)) {
+            call(method(camera, "Resume", false, klass("System", "Void")), manager);
+        }
+        if (value<uint8_t>(isPaused, manager)) {
+            throw std::runtime_error("Original preview still uses the frozen pause capture");
+        }
+    }
+#endif
+
     bool seekPlayback(Ref director, Ref timeline, Ref music, double seconds, const PlaybackReading &before) {
         if (seconds > before.duration || !before.musicPlaying || before.audioTime < 0) return false;
         const Class actor = klass("LLAS.Scene.Live", "LiveDirectorBase");
@@ -1016,7 +1046,7 @@ struct Game {
 #include "mv_floor_scene.inc"
 #endif
 #include "mv_floor_preview.inc"
-#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY)
+#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
     Ref loadedMvQuality(Ref director, Class quality) {
         Ref settings = nullptr;
         api.field_get_value(director, field(liveDirector, "qualitySetting", quality), &settings);
@@ -1025,6 +1055,12 @@ struct Game {
 #endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
 #include "mv_floor_quality_proof.inc"
+#endif
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+#include "mv_preview_quality.inc"
+#endif
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+#include "mv_live_camera_preview.inc"
 #endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
 #include "mv_floor_render_proof.inc"
@@ -1141,6 +1177,18 @@ struct MvBootstrap {
     std::unique_ptr<Game> game;
     std::unique_ptr<Game::FloorPreview> floorPreview;
     bool checkedFloorPreview = false;
+    int32_t loadedQualityMode = 0, loadedStageControl = -1;
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+    int32_t requestedQuality = 0;
+    std::optional<Game::PreviewQuality> previewQuality;
+
+    void restorePreviewQuality() {
+        if (!previewQuality) return;
+        const bool restored = previewQuality->restore();
+        previewQuality.reset();
+        if (!restored) throw std::runtime_error("Original preview quality read bindings did not restore");
+    }
+#endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
     std::optional<Game::FloorQualityProof> floorQuality;
 
@@ -1149,6 +1197,11 @@ struct MvBootstrap {
         floorQuality->restore();
         floorQuality.reset();
     }
+#endif
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+    std::unique_ptr<Game::CameraPreview> cameraPreview;
+    Clock::time_point nextCameraCheck{};
+    unsigned cameraCheckAttempts = 0;
 #endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
     int floorRenderRevision = 0;
@@ -1189,11 +1242,18 @@ struct MvBootstrap {
             playbackSnapshot.durationSeconds = reading->duration;
             playbackSnapshot.ready = reading->musicPlaying;
             playbackSnapshot.playing = reading->timelinePlaying && reading->musicPlaying && !reading->musicPaused;
-            playbackSnapshot.editCapabilities = floorPreview ? floorEditCapabilities : 0;
+            playbackSnapshot.editCapabilities = floorPreview && loadedStageControl != 0 ? floorEditCapabilities : 0;
+            playbackSnapshot.qualityMode = loadedQualityMode;
+            playbackSnapshot.stageControl = loadedStageControl;
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+            if (cameraPreview) playbackSnapshot.editCapabilities |= 1U << (MV_EDIT_CAMERA_FOV - 1);
+#endif
         } else {
             playbackSnapshot.ready = 0;
             playbackSnapshot.playing = 0;
             playbackSnapshot.editCapabilities = 0;
+            playbackSnapshot.qualityMode = 0;
+            playbackSnapshot.stageControl = -1;
         }
         // A request stays pending while UnityMain applies it. If the native
         // scene disappeared just before publication, reject any late request.
@@ -1207,6 +1267,48 @@ struct MvBootstrap {
             playbackSnapshot.commandResult = result;
             pendingPlaybackCommand.reset();
         }
+    }
+
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+    void checkCamera(Ref director, Ref timeline, Ref manager, Clock::time_point now) {
+        if (cameraPreview || now < nextCameraCheck || cameraCheckAttempts >= 8) return;
+        ++cameraCheckAttempts;
+        nextCameraCheck = now + std::chrono::milliseconds(450);
+        try {
+            const auto output = game->findEditableOutputs(director, timeline).first;
+            if (output.track) cameraPreview = std::make_unique<Game::CameraPreview>(*game, director, manager, output);
+        } catch (const std::exception &failure) {
+            detail = std::string("Original Camera1 preview unavailable: ") + failure.what();
+        }
+    }
+#endif
+
+    int replacePreviewEdits(const PlaybackCommand &command, const PlaybackReading &reading, Ref director) {
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+        const bool cameraEdits = command.editCount && command.edits.front().kind == MV_EDIT_CAMERA_FOV;
+        const bool floorEditsActive = floorPreview && !floorPreview->active.empty();
+        if (cameraEdits || (!command.editCount && cameraPreview && !floorEditsActive)) {
+            if (!cameraPreview || floorEditsActive ||
+                !cameraPreview->replace(command, director)) return MV_PLAYBACK_REJECTED;
+            detail = "Original Camera1 preview edits=" + std::to_string(command.editCount);
+            if (!command.editCount) {
+                if (const auto frame = cameraPreview->readFrame()) detail = *frame;
+            }
+            return MV_PLAYBACK_APPLIED;
+        }
+        if (cameraPreview && cameraPreview->count) return MV_PLAYBACK_REJECTED;
+#else
+        (void) director;
+#endif
+        if (!floorPreview) return command.editCount == 0 ? MV_PLAYBACK_APPLIED : MV_PLAYBACK_REJECTED;
+        const auto edited = floorPreview->replace(command, reading);
+        if (!edited) return MV_PLAYBACK_REJECTED;
+        detail = *edited;
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
+        ++floorRenderRevision;
+        floorRenderSamples = 0;
+#endif
+        return MV_PLAYBACK_APPLIED;
     }
 
     void tickPlayback(void *handle) {
@@ -1235,6 +1337,12 @@ struct MvBootstrap {
                     if (timeline && music) {
                         const PlaybackReading before = game->readPlayback(timeline, music);
                         reading = before;
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+                        if (before.musicPlaying) checkCamera(director, timeline, manager, now);
+                        if (cameraPreview && !command) {
+                            if (const auto frame = cameraPreview->readFrame()) detail = *frame;
+                        }
+#endif
                         if (before.musicPlaying && !checkedFloorPreview) {
                             checkedFloorPreview = true;
                             try {
@@ -1252,7 +1360,7 @@ struct MvBootstrap {
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
                         if (floorPreview && !command && !floorRenderProbeFailed && request.liveMaster == 12035 &&
                             request.asset == 1203503 && floorRenderSamples < 72 &&
-                            ((before.position >= 8.35 && before.position <= 10.45) ||
+                            ((before.position >= 21.95 && before.position <= 22.45) ||
                              (before.position >= 18.35 && before.position <= 19.75))) {
                             try {
                                 if (const auto sample = game->observeFloorRender(
@@ -1316,29 +1424,25 @@ struct MvBootstrap {
                                          std::to_string(before.audioTime) + "/" +
                                          std::to_string(reading->audioTime) + " result=" + std::to_string(result);
                             } else if (command->command == previewEditsCommand) {
-                                if (!floorPreview && command->editCount == 0) {
-                                    result = MV_PLAYBACK_APPLIED;
-                                } else if (floorPreview) {
-                                    const auto edited = floorPreview->replace(*command, before);
-                                    if (edited) {
-                                        detail = *edited;
-                                        result = MV_PLAYBACK_APPLIED;
-#ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
-                                        ++floorRenderRevision;
-                                        floorRenderSamples = 0;
-#endif
-                                    } else {
-                                        result = MV_PLAYBACK_REJECTED;
-                                    }
-                                } else {
-                                    result = MV_PLAYBACK_REJECTED;
-                                }
+                                result = replacePreviewEdits(*command, before, director);
                             } else {
                                 const bool pause = command->command == MV_PLAYBACK_PAUSE;
                                 int32_t priorMediator = -1, currentMediator = -1;
                                 const bool handled = game->setPlaybackPaused(pause, before, priorMediator, currentMediator);
                                 reading = game->readPlayback(timeline, music);
                                 if (handled && reading->timelinePlaying != pause && reading->musicPaused == pause) {
+#if defined(ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV) || defined(ELICHIKA_NATIVE_MV_PAUSED_RENDER_PROOF)
+                                    if (pause && request.liveMaster == 12035 && request.asset == 1203503 &&
+                                        request.difficulty == 12035301 && request.stage == 1000601 && request.deck == 2) {
+                                        const auto settled = *reading;
+                                        game->resumePausedRender(director);
+                                        reading = game->readPlayback(timeline, music);
+                                        if (reading->timelinePlaying || !reading->musicPaused ||
+                                            reading->position != settled.position || reading->audioTime != settled.audioTime) {
+                                            throw std::runtime_error("Original preview camera wake changed a paused clock");
+                                        }
+                                    }
+#endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_PARTICLE_REPLAY
                                     if (floorPreview && !pause && floorPreview->pausedParticles) {
                                         floorPreview->sampleParticles(true);
@@ -1380,6 +1484,12 @@ struct MvBootstrap {
                 detail = std::string("Original Floor restoration failed: ") + failure.what();
             }
         }
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+        if (!reading && handle == borrowedHandle && api->thread_current() && api->domain_get() == game->domain) {
+            cameraPreview.reset();
+            cameraCheckAttempts = 0;
+        }
+#endif
         publishPlayback(reading, command, result);
     }
 
@@ -1390,6 +1500,9 @@ struct MvBootstrap {
         }
         if (Clock::now() - phaseStarted > std::chrono::seconds(status == MV_BOOTSTRAP_WAITING_FOR_SERVICES ? 240 : 120)) {
             erase_key(authKey);
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+            restorePreviewQuality();
+#endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
             restoreFloorQuality();
 #endif
@@ -1512,7 +1625,16 @@ struct MvBootstrap {
                 throw std::runtime_error("Original state resolved to a different MV asset");
             }
             activeNonce = identity.nonce;
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+            if (requestedQuality) {
+                previewQuality.emplace(*game, requestedQuality);
+                previewQuality->install();
+            }
+#endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+            if (requestedQuality) throw std::runtime_error("Choose one original preview quality diagnostic");
+#endif
             if (request.liveMaster != 12035 || request.difficulty != 12035301 || request.stage != 1000601 ||
                 request.asset != 1203503 || request.deck != 2 || !localStartupPrepared || !userId || !authRequested) {
                 throw std::runtime_error("Floor quality proof requires the isolated original MV fixture");
@@ -1529,6 +1651,15 @@ struct MvBootstrap {
         if (scene != mvScene) return;
         const Ref director = game->uniqueObject(game->liveDirector);
         if (!director) return;
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+        if (previewQuality) {
+            const Ref quality = game->loadedMvQuality(director, previewQuality->settings);
+            if (!quality) return;
+            const bool matched = previewQuality->matches(quality);
+            restorePreviewQuality();
+            if (!matched) throw std::runtime_error("Original loaded MV did not select the requested preview quality");
+        }
+#endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
         if (floorQuality) {
             const Ref quality = game->loadedMvQuality(director, floorQuality->settings);
@@ -1544,11 +1675,31 @@ struct MvBootstrap {
                              game->value<double>(game->getTime, playable),
                              game->value<uint8_t>(game->isMusicPlaying, music),
                              game->value<int32_t>(game->getMusicTime, music))) {
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+            try {
+                const Class quality = game->klass("LLAS.DM.ValueObject", "LiveQualitySettingVO");
+                const Ref selected = game->loadedMvQuality(director, quality);
+                if (selected && game->api.object_get_class(selected) == quality) {
+                    loadedQualityMode = game->value<int32_t>(game->method(quality, "get_Quality", false,
+                        game->klass("LLAS.DM.Dbapi", "LiveQualityMode")), selected);
+                    loadedStageControl = game->value<uint8_t>(game->method(quality, "get_StageControl", false,
+                        game->klass("System", "Boolean")), selected);
+                }
+            } catch (const std::exception &) {
+                loadedQualityMode = 0;
+                loadedStageControl = -1;
+            }
+#endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
             advance(MV_BOOTSTRAP_TIMELINE_ADVANCED,
                     "Original PlayableDirector and LiveMusicMachine advanced while playing (High Quality, prior preference restored)");
 #else
             advance(MV_BOOTSTRAP_TIMELINE_ADVANCED, "Original PlayableDirector and LiveMusicMachine advanced while playing");
+#endif
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+            if (requestedQuality) {
+                detail += ". Original preview quality " + std::to_string(requestedQuality) + " read bindings restored";
+            }
 #endif
         }
     }
@@ -1559,6 +1710,15 @@ extern "C" MvBootstrap *mv_bootstrap_create(MvBootstrapRequest request) {
         (request.deck != 1 && request.deck != 2) || request.asset <= 0) return nullptr;
     try { return new MvBootstrap(request); } catch (...) { return nullptr; }
 }
+
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+extern "C" int mv_bootstrap_set_preview_quality(MvBootstrap *bootstrap, int32_t mode) {
+    if (!bootstrap || bootstrap->unityThread != std::thread::id{} || bootstrap->requestedQuality ||
+        (mode != 10 && mode != 20 && mode != 30 && mode != 40)) return 0;
+    bootstrap->requestedQuality = mode;
+    return 1;
+}
+#endif
 
 extern "C" int mv_bootstrap_set_local_account(MvBootstrap *bootstrap, int32_t userId,
                                               int32_t authorizationCount, const uint8_t *key, size_t keySize) {
@@ -1604,6 +1764,15 @@ extern "C" int mv_bootstrap_tick(MvBootstrap *bootstrap, void *il2cppHandle) {
         erase_key(bootstrap->authKey);
         bootstrap->advance(MV_BOOTSTRAP_FAILED, "Original MV bootstrap ended unexpectedly");
     }
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+    if (bootstrap->status == MV_BOOTSTRAP_FAILED) {
+        try {
+            bootstrap->restorePreviewQuality();
+        } catch (...) {
+            bootstrap->detail += " (original preview quality read bindings restoration failed)";
+        }
+    }
+#endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
     if (bootstrap->status == MV_BOOTSTRAP_FAILED) {
         try {
@@ -1651,13 +1820,23 @@ extern "C" int mv_bootstrap_enqueue_edits(MvBootstrap *bootstrap, int64_t reques
     PlaybackCommand command{previewEditsCommand, requestId, 0};
     for (size_t index = 0; index < count; ++index) {
         const auto &edit = edits[index];
-        if (edit.kind < MV_EDIT_ASSET_RETIME || edit.kind > MV_EDIT_ASSET_DELETE ||
-            !(state.editCapabilities & (1U << (edit.kind - 1))) || edit.track != MV_EDIT_EXPERT_FLOOR ||
+        if (edit.kind < MV_EDIT_CAMERA_FOV || edit.kind > MV_EDIT_ASSET_DELETE ||
+            !(state.editCapabilities & (1U << (edit.kind - 1))) ||
             !std::isfinite(edit.sourceStartSeconds) || !std::isfinite(edit.sourceDurationSeconds) ||
-            edit.sourceStartSeconds < 0 || edit.sourceDurationSeconds <= 0 ||
-            (edit.kind != MV_EDIT_ASSET_DELETE &&
-             (!std::isfinite(edit.startSeconds) || !std::isfinite(edit.durationSeconds) ||
-              edit.startSeconds < 0 || edit.durationSeconds <= 0))) return 0;
+            edit.sourceStartSeconds < 0 || edit.sourceDurationSeconds <= 0) return 0;
+        const bool camera = edit.kind == MV_EDIT_CAMERA_FOV;
+        if (camera != (edits[0].kind == MV_EDIT_CAMERA_FOV)) return 0;
+        if (camera) {
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+            if (edit.track != MV_EDIT_CAMERA1 || !mv_live_camera::validFov(edit.value) ||
+                edit.startSeconds != 0 || edit.durationSeconds != 0) return 0;
+#else
+            return 0;
+#endif
+        } else if (edit.track != MV_EDIT_EXPERT_FLOOR ||
+                   (edit.kind != MV_EDIT_ASSET_DELETE &&
+                    (!std::isfinite(edit.startSeconds) || !std::isfinite(edit.durationSeconds) ||
+                     edit.startSeconds < 0 || edit.durationSeconds <= 0))) return 0;
         command.edits[index] = edit;
     }
     command.editCount = count;

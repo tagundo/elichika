@@ -59,9 +59,14 @@ typedef struct MvPlaybackSnapshot {
     int32_t playing;
     int32_t commandResult;
     uint32_t editCapabilities;
+    int32_t qualityMode;
+    int32_t stageControl;
 } MvPlaybackSnapshot;
 
 MvBootstrap *mv_bootstrap_create(MvBootstrapRequest request);
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+int mv_bootstrap_set_preview_quality(MvBootstrap *bootstrap, int32_t mode);
+#endif
 /* Optional isolated loopback account. Call before starting the Unity thread.
  * Copies exactly 32 raw key bytes and refuses already seeded profiles. */
 int mv_bootstrap_set_local_account(MvBootstrap *bootstrap, int32_t userId,

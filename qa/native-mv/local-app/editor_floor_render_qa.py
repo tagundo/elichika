@@ -1,16 +1,18 @@
 """Opt-in ARM64 QA for the original Floor effect at its old and new times."""
 
 import math
+import os
 import re
 from xml.etree import ElementTree
 
 from PIL import Image, ImageChops
 
+from editor_live_floor_qa import FLOOR_FRAME_TIME, SOURCE_START, TARGET_START
 from editor_transport_qa import APP, ensure, wait_for
 
 
-OLD_TIME = 18.957
-NEW_TIME = 9.140  # Match the old sample's age within the clip after moving it to 8.5s.
+OLD_TIME = FLOOR_FRAME_TIME
+NEW_TIME = TARGET_START + (OLD_TIME - SOURCE_START)
 WINDOWS = {"old": OLD_TIME, "new": NEW_TIME}
 SAMPLE_TOLERANCE = 0.030
 RENDER_SAMPLE = re.compile(
@@ -18,12 +20,18 @@ RENDER_SAMPLE = re.compile(
     r" root=(?P<root>\d+(?:\.\d+)?) owner=(?P<owner>\d+(?:\.\d+)?)"
     r" expected=(?P<expected>\d+) active=(?P<active>[01]) systems=(?P<systems>\d+)"
     r" emitting=(?P<emitting>\d+) particles=(?P<particles>\d+)"
-    r" visible=(?P<visible>\d+) visibleParticles=(?P<visibleParticles>\d+)\b"
+    r" visible=(?P<visible>\d+) visibleParticles=(?P<visibleParticles>\d+)"
+    r" quality=(?P<quality>-?\d+) stage=(?P<stage>-?\d+) overlay=(?P<overlay>-?\d+) mutedLayers=\d+"
+    r" cameraPaused=(?P<cameraPaused>-?\d+) cameraDraws=(?P<cameraDraws>-?\d+)"
+    r" timelinePlaying=(?P<timelinePlaying>[01]) musicPaused=(?P<musicPaused>[01]) audioMS=(?P<audioMS>-?\d+)"
 )
 
 
 def render_samples(device, pid):
-    text = device.run("logcat", "-d", "-b", "main", "--pid=" + str(pid), "-v", "brief", "-s",
+    renderer = device.renderer_pid(pid)
+    if renderer is None:
+        return []
+    text = device.run("logcat", "-d", "-b", "main", "--pid=" + str(renderer), "-v", "brief", "-s",
                       "ElichikaNativeMV:I")
     return [{key: float(raw) if key in ("root", "owner") else int(raw) for key, raw in row.groupdict().items()}
             for row in RENDER_SAMPLE.finditer(text)]
@@ -49,7 +57,11 @@ def webview_bounds(device):
     return matches.pop()
 
 
-def surface_bounds(editor, device):
+def surface_bounds(editor, device, pid):
+    if device.isolated_editor:
+        x, y, width, height = wait_for("the measured Unity worker surface", lambda: device.worker_viewport(pid), 10,
+                                       lambda rect: rect and rect[2] >= 250 and rect[3] >= 120)
+        return x, y, x + width, y + height
     left, top, right, bottom = webview_bounds(device)
     rect = editor.evaluate("""(() => {
         const box = document.querySelector('#mv-scene')?.getBoundingClientRect();
@@ -117,14 +129,15 @@ def capture_window(editor, device, pid, session, evidence_path, phase, window):
              lambda: editor.evaluate("Number(document.querySelector('#mv-seek').value)", read_only=True),
              5, lambda seen: math.isclose(seen, time, abs_tol=SAMPLE_TOLERANCE))
 
-    def sample():
+    def sample(after_frame):
         for observed in reversed(render_samples(device, pid)):
-            if observed["frame"] > baseline and math.isclose(observed["root"], time, abs_tol=SAMPLE_TOLERANCE):
+            if observed["frame"] > after_frame and math.isclose(observed["root"], time, abs_tol=SAMPLE_TOLERANCE):
                 return observed
         return None
 
-    observed = wait_for(f"a new Unity Floor render observation at {time}s", sample, 12, interval=0.25)
-    bounds = surface_bounds(editor, device)
+    observed = wait_for(f"a new Unity Floor render observation at {time:.3f}s", lambda: sample(baseline),
+                        12, interval=0.25)
+    bounds = surface_bounds(editor, device, pid)
     before = editor.original_status()
     ensure(held(before), "Unity moved before capturing the Floor output")
     capture = evidence_path.with_name(evidence_path.stem + f"-floor-{phase}-{window}.png")
@@ -132,7 +145,18 @@ def capture_window(editor, device, pid, session, evidence_path, phase, window):
     after = editor.original_status()
     ensure(held(after) and abs(before["time"] - after["time"]) < 0.008, "Unity moved during the compositor capture")
     ensure(capture.is_file(), "The original Android compositor PNG was not captured")
-    return {"unity": observed, "bounds": bounds, "image": capture.name,
+    clock_evidence = {}
+    if os.environ.get("ELICHIKA_QA_FLOOR_COMPOSITOR_ONLY") == "1":
+        later = wait_for("the Unity Floor and audio clocks after the capture", lambda: sample(observed["frame"]), 5)
+        for row in (observed, later):
+            ensure(row["cameraPaused"] == 0 and row["cameraDraws"] == 1,
+                   "The original camera was not rendering the paused preview")
+            ensure(row["timelinePlaying"] == 0 and row["musicPaused"] == 1 and row["audioMS"] >= 0,
+                   "The original timeline or music was not paused for the Floor capture")
+        ensure(later["audioMS"] == observed["audioMS"] and abs(later["root"] - observed["root"]) < 0.008,
+               "The original timeline or music clock changed during the compositor capture")
+        clock_evidence["unityAfterCapture"] = later
+    return {"unity": observed, **clock_evidence, "bounds": bounds, "image": capture.name,
             "timeBefore": before["time"], "timeAfter": after["time"]}
 
 

@@ -51,9 +51,12 @@ jobs:
           VERIFY_EDITOR: ${{ inputs.verify_editor }}
           MV_EDITED_TIMELINE_OBSERVER: ${{ inputs.verify_edited_timeline }}
           MV_CAMERA_CLIP_PROOF: ${{ inputs.verify_camera_clip }}
+          MV_LIVE_CAMERA_FOV: ${{ inputs.verify_editor && (inputs.editor_diagnostics == 'camera-live' || inputs.editor_diagnostics == 'floor-quality-replay') }}
           MV_FLOOR_RENDER_PROOF: ${{ startsWith(inputs.editor_diagnostics, 'floor-') }}
-          MV_FLOOR_PARTICLE_REPLAY: ${{ inputs.editor_diagnostics == 'floor-replay' || inputs.editor_diagnostics == 'floor-high-replay' }}
+          MV_FLOOR_PARTICLE_REPLAY: ${{ inputs.editor_diagnostics == 'floor-replay' || inputs.editor_diagnostics == 'floor-high-replay' || inputs.editor_diagnostics == 'floor-quality-replay' }}
           MV_FLOOR_HIGH_QUALITY: ${{ inputs.editor_diagnostics == 'floor-high' || inputs.editor_diagnostics == 'floor-high-replay' }}
+          MV_PREVIEW_QUALITY_OVERRIDE: ${{ inputs.verify_editor && (inputs.editor_diagnostics == 'camera-live' || inputs.editor_diagnostics == 'floor-quality-replay') }}
+          MV_PAUSED_RENDER_PROOF: ${{ inputs.editor_diagnostics == 'floor-quality-replay' }}
           MV_PRIVATE_PROFILE: ${{ inputs.editor_diagnostics == 'private-profile' }}
         run: |
           set -euo pipefail
@@ -151,7 +154,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y adb apksigner zipalign aapt
           case "$EDITOR_DIAGNOSTICS" in
-            off|floor-render|floor-replay|floor-high|floor-high-replay|isolated-editor|private-profile|page-mv) ;;
+            off|floor-render|floor-replay|floor-high|floor-high-replay|floor-quality-replay|camera-live|isolated-editor|private-profile|page-mv) ;;
             close-stock|close-edited|web-only) sudo apt-get install -y gdb ;;
             *) echo "Invalid editor diagnostics mode" >&2; exit 1 ;;
           esac
@@ -207,13 +210,15 @@ jobs:
           java -cp "$work/tool:$work/deps/*" UnityDexModule "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" \
             "$host_apk" "$work/unity.dex"
           layout_options=()
-          if [[ "$EDITOR_DIAGNOSTICS" == page-mv ]]; then layout_options+=(--repage-original); fi
-          if [[ "$EDITOR_DIAGNOSTICS" == isolated-editor ]]; then layout_options+=(--isolated-editor --repage-original); fi
+          case "$EDITOR_DIAGNOSTICS" in
+            page-mv) layout_options+=(--repage-original) ;;
+            isolated-editor|camera-live|floor-quality-replay) layout_options+=(--isolated-editor --repage-original) ;;
+          esac
           python3 local-app/compose.py --host "$host_apk" "${host_pin[@]}" \
             --runtime "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" --host-dex "$host/classes.dex" \
             --runtime-dex "$work/unity.dex" --bridge "$host/libelichika_mv_host.so" \
             --cxx-runtime "$host/libc++_shared.so" --metadata-tools metadata "${layout_options[@]}" --output "$work/unsigned.apk"
-          if [[ "$EDITOR_DIAGNOSTICS" == page-mv || "$EDITOR_DIAGNOSTICS" == isolated-editor ]]; then
+          if [[ ${#layout_options[@]} != 0 ]]; then
             mkdir -p "$work/evidence"
             python3 ../../android/ci/audit_native.py "$work/unsigned.apk" --report "$work/evidence/relaid-apk-layout.json"
           fi
@@ -378,6 +383,15 @@ jobs:
                 editor_packages+=(Pillow==11.3.0)
                 export ELICHIKA_QA_FLOOR_RENDER=1
                 ;;
+              floor-quality-replay)
+                editor_packages+=(Pillow==11.3.0)
+                editor_checks=(--verify-live-floor --verify-live-camera --verify-isolated-editor --original-high-quality)
+                export ELICHIKA_QA_FLOOR_RENDER=1 ELICHIKA_QA_FLOOR_COMPOSITOR_ONLY=1
+                ;;
+              camera-live)
+                editor_packages+=(Pillow==11.3.0)
+                editor_checks=(--verify-live-camera --verify-isolated-editor --original-high-quality)
+                ;;
               close-stock) editor_checks=(--verify-stock-close --trace-close-container elichika-original-mv-qa) ;;
               close-edited) editor_checks+=(--trace-close-container elichika-original-mv-qa) ;;
               web-only) editor_packages+=(Pillow==11.3.0) ;;
@@ -428,7 +442,9 @@ jobs:
             cp "$fixture/traffic.jsonl" "$work/evidence/loopback-routes.jsonl"
           fi
           process=com.tagundo.elichika
-          if [[ "$EDITOR_DIAGNOSTICS" == isolated-editor ]]; then process+=:original_mv; fi
+          case "$EDITOR_DIAGNOSTICS" in
+            isolated-editor|camera-live|floor-quality-replay) process+=:original_mv ;;
+          esac
           pid=$(adb -s "$device" shell pidof "$process" | tr -d '\r' || true)
           if [[ -n "$pid" ]]; then
             adb -s "$device" shell "cat /proc/$pid/maps" | grep -E '(libunity|libil2cpp)\.so$' \
@@ -443,6 +459,11 @@ jobs:
           fi
           grep -F 'original IL2CPP domain and UnityMain thread observed' "$work/evidence/host.log"
           grep -F "$marker" "$work/evidence/host.log"
+          if [[ "$EDITOR_DIAGNOSTICS" == floor-quality-replay ]]; then
+            grep -F 'Original preview quality 10 read bindings restored' "$work/evidence/host.log"
+            grep -E 'root=(18\.95[0-9]*|22\.20[0-9]*) .*expected=1 active=1 .*visibleParticles=[1-9][0-9]* quality=10 stage=1 overlay=1 mutedLayers=0 cameraPaused=0 cameraDraws=1 timelinePlaying=0 musicPaused=1' "$work/evidence/host.log"
+            grep -E 'pause=1 .*timelinePlaying=1/0 .*musicPaused=0/1 result=1' "$work/evidence/host.log"
+          fi
           if [[ "$VERIFY_PLAYBACK" == true ]]; then
             grep -F 'original MV stage 3 ' "$work/evidence/host.log"
             grep -F '"route":"/login/login","status":200' "$work/evidence/loopback-routes.jsonl"
@@ -451,8 +472,11 @@ jobs:
               grep -F 'Private original MV stock cache verified, installed files=25' "$work/evidence/host.log"
             fi
           fi
-          grep -E 'r.xp .*libunity\.so$' "$work/evidence/runtime-maps.log"
-          grep -E 'r.xp .*libil2cpp\.so$' "$work/evidence/runtime-maps.log"
+          # Camera QA checks both mappings before intentionally retiring its worker.
+          if [[ "$EDITOR_DIAGNOSTICS" != camera-live ]]; then
+            grep -E 'r.xp .*libunity\.so$' "$work/evidence/runtime-maps.log"
+            grep -E 'r.xp .*libil2cpp\.so$' "$work/evidence/runtime-maps.log"
+          fi
           if [[ "$VERIFY_EDITED_TIMELINE" == true ]]; then
             python3 -B qa/native-mv/server/verify_edited_replay.py \
               "$fixture/edited-replay/edited-replay-receipt.json" "$work/evidence/host.log" "$work/evidence/edited-replay.json"
