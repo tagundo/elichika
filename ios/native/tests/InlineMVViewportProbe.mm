@@ -10,6 +10,15 @@
 @implementation UnityView
 @end
 
+@interface ELProbeWebView : WKWebView
+@property(nonatomic, assign) SEL unavailableSelector;
+@end
+@implementation ELProbeWebView
+- (BOOL)respondsToSelector:(SEL)selector {
+    return (!_unavailableSelector || !sel_isEqual(selector, _unavailableSelector)) && [super respondsToSelector:selector];
+}
+@end
+
 static NSDictionary *ELProbeRect(CGRect rect) {
     return @{@"x":@(rect.origin.x), @"y":@(rect.origin.y), @"width":@(rect.size.width), @"height":@(rect.size.height)};
 }
@@ -28,7 +37,7 @@ static id ELProbeColor(UIColor *color) { return color ?: (id)NSNull.null; }
 @property(nonatomic,strong) UIWindow *window;
 @property(nonatomic,strong) UIWindow *editor;
 @property(nonatomic,strong) UnityView *unityView;
-@property(nonatomic,strong) WKWebView *web;
+@property(nonatomic,strong) ELProbeWebView *web;
 - (BOOL)hitWebAtCenter:(CGRect)rect;
 - (BOOL)originalBackgrounds;
 - (BOOL)editorUnmasked;
@@ -59,7 +68,7 @@ static id ELProbeColor(UIColor *color) { return color ?: (id)NSNull.null; }
     UIView *upper=self.editor.rootViewController.view;
     upper.backgroundColor=UIColor.magentaColor;
     upper.opaque=YES;
-    self.web=[[WKWebView alloc] initWithFrame:upper.bounds];
+    self.web=[[ELProbeWebView alloc] initWithFrame:upper.bounds];
     self.web.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     self.web.backgroundColor=UIColor.magentaColor;
     self.web.opaque=YES;
@@ -136,10 +145,17 @@ static id ELProbeColor(UIColor *color) { return color ?: (id)NSNull.null; }
     BOOL unnegotiatedRejected=!_viewport.update(self,self.window,self.editor,self.web,@"simulator-probe",viewport);
     viewport[@"composited"]=@1;
     BOOL integerRejected=!_viewport.update(self,self.window,self.editor,self.web,@"simulator-probe",viewport);
+    viewport[@"composited"]=@YES;
+    self.web.unavailableSelector=NSSelectorFromString(@"underPageBackgroundColor");
+    BOOL missingGetterRejected=!_viewport.supported(self,self.window,self.editor,self.web) &&
+        !_viewport.update(self,self.window,self.editor,self.web,@"simulator-probe",viewport);
+    self.web.unavailableSelector=NSSelectorFromString(@"setUnderPageBackgroundColor:");
+    BOOL missingSetterRejected=!_viewport.supported(self,self.window,self.editor,self.web) &&
+        !_viewport.update(self,self.window,self.editor,self.web,@"simulator-probe",viewport);
+    self.web.unavailableSelector=nullptr;
     BOOL unchangedBeforeNegotiation=!_viewport.attached() && !_viewport.session() &&
         [self originalBackgrounds] && [self editorUnmasked] &&
         CGPointEqualToPoint(self.unityView.center,_originalCenter) && CGAffineTransformIsIdentity(self.unityView.transform);
-    viewport[@"composited"]=@YES;
     BOOL updated=_viewport.update(self,self.window,self.editor,self.web,@"simulator-probe",viewport);
     CGRect renderBox=[self screenRectForCSS:metrics[@"preview"] metrics:metrics];
     CGRect timeline=[self screenRectForCSS:metrics[@"timeline"] metrics:metrics];
@@ -165,11 +181,13 @@ static id ELProbeColor(UIColor *color) { return color ?: (id)NSNull.null; }
         BOOL timelineDOMHit=[hits[@"timeline"] isEqual:@YES];
         BOOL overlayDOMHit=[hits[@"overlay"] isEqual:@YES];
         BOOL attached=self->_viewport.attached();
-        [self write:@{@"ok":@(supported&&unnegotiatedRejected&&integerRejected&&unchangedBeforeNegotiation&&
+        [self write:@{@"ok":@(supported&&unnegotiatedRejected&&integerRejected&&missingGetterRejected&&
+            missingSetterRejected&&unchangedBeforeNegotiation&&
             updated&&attached&&unmasked&&ownsWindows&&
             timelineWebHit&&overlayWebHit&&timelineDOMHit&&overlayDOMHit&&overlayInSurface),
             @"checks":@{@"provider_supported":@(supported),@"viewport_update":@(updated),@"attached":@(attached),
                 @"composited_negotiation_required":@(unnegotiatedRejected&&integerRejected),
+                @"requires_webkit_color_getter":@(missingGetterRejected),@"requires_webkit_color_setter":@(missingSetterRejected),
                 @"unchanged_before_negotiation":@(unchangedBeforeNegotiation),@"editor_view_chain_unmasked":@(unmasked),
                 @"native_hit_reaches_webkit":@(timelineWebHit),@"dom_hit_reaches_timeline":@(timelineDOMHit),
                 @"overlapping_overlay_reaches_webkit":@(overlayWebHit),@"dom_hit_reaches_overlay":@(overlayDOMHit),
