@@ -46,7 +46,7 @@ JAVA_HOME="$JAVA_HOME" PATH="$JAVA_HOME/bin:$PATH" "$tools/d8" --min-api 29 --li
     "${dex_classpath[@]}" --output "$dest" "$work/classes.jar"
 
 clang=("$MV_CLANG" --target=aarch64-linux-android29 --sysroot="$MV_NDK_SYSROOT" -std=c++17
-    -isystem "$MV_NDK_SYSROOT/usr/include/c++/v1" -fPIC -O2 -Wall -Wextra -Werror)
+    -isystem "$MV_NDK_SYSROOT/usr/include/c++/v1" -fPIC -O2 -fno-outline-atomics -Wall -Wextra -Werror)
 "${clang[@]}" "${flags[@]}" -c native_host.cc -o "$work/host.o"
 target_libs="$MV_NDK_SYSROOT/usr/lib/aarch64-linux-android"
 libraries="$target_libs/29"
