@@ -1,0 +1,99 @@
+name: Exact unified IPA PlayCover MV smoke
+
+on:
+  push:
+    branches: [codex/qa-exact-apple-playcover, codex/qa-exact-apple-playcover-install]
+  workflow_dispatch:
+    inputs:
+      producer_run:
+        description: Exact full-candidate Actions run ID
+        type: string
+        required: true
+      producer_sha:
+        description: Exact source commit used by that run
+        type: string
+        required: true
+  workflow_call:
+    inputs:
+      producer_run:
+        type: string
+        required: true
+      producer_sha:
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  prepare-exact-ipa:
+    if: github.repository == 'tagundo/elichika'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    outputs:
+      source: ${{ steps.producer.outputs.source }}
+      run: ${{ steps.producer.outputs.run }}
+      artifact: ${{ steps.producer.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Wait for the exact producer and its sealed IPA artifact
+        id: producer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IPA_RUN: ${{ inputs.producer_run }}
+          IPA_SOURCE: ${{ inputs.producer_sha }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ -z "$IPA_RUN$IPA_SOURCE" ]; then
+            # The single QA commit sits directly on the source that produced the IPA.
+            IPA_SOURCE=$(git rev-parse HEAD^)
+            set -- --pin ios/ci/playcover-smoke-producer.json
+          else
+            test -n "$IPA_RUN"
+            set -- --run "$IPA_RUN"
+          fi
+          python3 -B ios/ci/prepare_playcover_mv_smoke.py --repo "$GITHUB_REPOSITORY" \
+            --source "$IPA_SOURCE" --output "$GITHUB_OUTPUT" "$@"
+
+  exact-playcover:
+    needs: prepare-exact-ipa
+    runs-on: macos-26
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch the prepared exact IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IPA_RUN: ${{ needs.prepare-exact-ipa.outputs.run }}
+          IPA_ARTIFACT: ${{ needs.prepare-exact-ipa.outputs.artifact }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          gh run download "$IPA_RUN" --repo "$GITHUB_REPOSITORY" \
+            --name "$IPA_ARTIFACT" --dir "$RUNNER_TEMP/exact-playcover-candidate"
+      - name: Import through PlayCover, open the native MV tab and verify the picker
+        env:
+          IPA_SOURCE: ${{ needs.prepare-exact-ipa.outputs.source }}
+        run: |
+          python3 -B ios/ci/playcover_mv_runtime_smoke.py --source "$IPA_SOURCE" \
+            --candidate "$RUNNER_TEMP/exact-playcover-candidate" --work "$RUNNER_TEMP/exact-playcover-work" \
+            --evidence "$RUNNER_TEMP/exact-playcover-evidence"
+      - name: Retain scoped import, startup and MV UI evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exact-playcover-mv-ui-${{ needs.prepare-exact-ipa.outputs.source }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/exact-playcover-evidence/
+          if-no-files-found: warn
+          retention-days: 7
