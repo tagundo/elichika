@@ -26,12 +26,18 @@ import java.io.File;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.IntConsumer;
 
 /** Hosts the original MV preview only in the app-owned MV Studio document. */
 public final class OriginalMvEditorBridge implements Application.ActivityLifecycleCallbacks, ComponentCallbacks {
     private static final String NAME = "ElichikaOriginalMvNative";
     private static final String ORIGIN = "http://127.0.0.1:8770";
     private static final long MAX_ID = 9_007_199_254_740_991L;
+    private static final int MAX_REQUEST_LENGTH = 4096;
+    private static final int MAX_PREVIEW_EDITS = 8;
+    private static final double ORIGINAL_SPAN_TOLERANCE = 0.02;
+    private static final OriginalMvEditorSession.TimelineEdit[] CLEAR_PREVIEW =
+            new OriginalMvEditorSession.TimelineEdit[0];
     private static final Map<WebView, OriginalMvEditorBridge> ATTACHED = new HashMap<>();
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -49,11 +55,16 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private boolean resumeKnown;
     private boolean resumed;
     private boolean pauseWhenIdle;
+    private boolean previewMayBeEdited;
+    private Closing closing;
+    private final Runnable pollCommand = this::poll;
+    private final Runnable retryRestore = this::restoreWhenIdle;
 
     private record Target(int live, int difficulty, int stage, int asset) {}
     private record Viewport(double x, double y, double width, double height,
                             double viewportWidth, double viewportHeight, boolean visible) {}
-    private record Pending(long id, long command, long expires, JavaScriptReplyProxy reply) {}
+    private record Pending(long command, long expires, IntConsumer completed) {}
+    private record Closing(long id, long expires, JavaScriptReplyProxy reply) {}
 
     private OriginalMvEditorBridge(Activity activity, WebView web) {
         this.activity = activity;
@@ -103,7 +114,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
                          JavaScriptReplyProxy reply) {
         final String raw = message.getType() == WebMessageCompat.TYPE_STRING ? message.getData() : null;
         if (view != web || !mainFrame || !isOrigin(origin) || !ownsDocument() ||
-                raw == null || raw.length() > 2048) return;
+                raw == null || raw.length() > MAX_REQUEST_LENGTH) return;
         long id = 0;
         try {
             final JSONObject request = new JSONObject(raw);
@@ -119,8 +130,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
                 }
                 case "close" -> {
                     requireSession(request);
-                    endSession();
-                    success(reply, id, status());
+                    endSession(id, reply);
                 }
                 case "viewport" -> {
                     requireSession(request);
@@ -134,6 +144,10 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
                     final double seconds = action == 3 ? number(request, "time") : 0;
                     if (seconds < 0) throw new JSONException("Invalid time");
                     command(action, seconds, id, reply);
+                }
+                case "previewEdits" -> {
+                    requireSession(request);
+                    previewEdits(request.getJSONArray("edits"), id, reply);
                 }
                 default -> error(reply, id, "Unsupported original MV command.");
             }
@@ -201,6 +215,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     }
 
     private void open(Target requested) throws IOException {
+        if (closing != null) throw new IOException("The original preview is still closing");
         if (engine != null) {
             if (!requested.equals(target) || "error".equals(phase)) {
                 throw new IOException("The loaded runtime cannot replace this session yet");
@@ -239,10 +254,18 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         final OriginalMvEditorSession.Snapshot snapshot = engine == null ? null : engine.snapshot();
         final boolean ready = "ready".equals(phase) && snapshot != null && snapshot.ready();
         final JSONArray actions = new JSONArray();
-        if (engine == null || "closed".equals(phase)) actions.put("open");
+        final JSONArray editKinds = new JSONArray();
+        if (engine == null || ("closed".equals(phase) && closing == null)) actions.put("open");
         if ("opening".equals(phase) || "ready".equals(phase)) actions.put("close").put("viewport");
-        if (ready) actions.put("play").put("pause").put("seek");
+        if (ready) {
+            actions.put("play").put("pause").put("seek");
+            for (int kind = 1; kind <= 4; ++kind) {
+                if ((snapshot.editCapabilities() & (1 << (kind - 1))) != 0) editKinds.put(kind);
+            }
+            if (editKinds.length() > 0) actions.put("previewEdits");
+        }
         final JSONObject status = new JSONObject().put("available", true).put("phase", phase).put("actions", actions)
+                .put("previewEdits", editKinds)
                 .put("platform", "android").put("region", "gl")
                 .put("session", generation == null ? JSONObject.NULL : generation).put("playing", ready && snapshot.playing())
                 .put("time", ready ? snapshot.time() : 0).put("duration", ready ? snapshot.duration() : 0);
@@ -251,43 +274,115 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     }
 
     private void command(int action, double seconds, long id, JavaScriptReplyProxy reply) throws JSONException {
-        final OriginalMvEditorSession.Snapshot snapshot = engine == null ? null : engine.snapshot();
-        if (!"ready".equals(phase) || snapshot == null || !snapshot.ready()) {
-            error(reply, id, "The original MV is still starting.");
-            return;
-        }
+        final OriginalMvEditorSession.Snapshot snapshot = readySnapshot(reply, id);
+        if (snapshot == null) return;
         if (action == 3 && seconds > snapshot.duration()) throw new JSONException("Invalid seek time");
         final long token = ++nextCommand;
         if (pending != null || !engine.command(action, token, seconds)) {
             error(reply, id, "An original MV command is already pending.");
             return;
         }
-        pending = new Pending(id, token, SystemClock.uptimeMillis() + 5000, reply);
-        main.post(this::poll);
+        awaitReply(token, id, reply, false);
+    }
+
+    private void previewEdits(JSONArray updates, long id, JavaScriptReplyProxy reply) throws JSONException {
+        final OriginalMvEditorSession.Snapshot snapshot = readySnapshot(reply, id);
+        if (snapshot == null) return;
+        if (updates.length() > MAX_PREVIEW_EDITS || snapshot.editCapabilities() == 0) {
+            throw new JSONException("Unsupported original MV preview edits");
+        }
+        final OriginalMvEditorSession.TimelineEdit[] edits =
+                new OriginalMvEditorSession.TimelineEdit[updates.length()];
+        for (int i = 0; i < edits.length; ++i) edits[i] = readEdit(updates.getJSONObject(i), snapshot);
+        final long token = ++nextCommand;
+        if (pending != null || !engine.previewEdits(token, edits)) {
+            error(reply, id, "An original MV command is already pending.");
+            return;
+        }
+        if (edits.length > 0) previewMayBeEdited = true;
+        awaitReply(token, id, reply, edits.length == 0);
+    }
+
+    private static OriginalMvEditorSession.TimelineEdit readEdit(JSONObject edit,
+            OriginalMvEditorSession.Snapshot snapshot) throws JSONException {
+        final int kind = (int) integer(edit, "kind", 1, 4);
+        final int track = (int) integer(edit, "track", 1, 2);
+        final double sourceStart = number(edit, "sourceStartSeconds");
+        final double sourceDuration = number(edit, "sourceDurationSeconds");
+        final double start = edit.has("startSeconds") ? number(edit, "startSeconds") : 0;
+        final double duration = edit.has("durationSeconds") ? number(edit, "durationSeconds") : 0;
+        final double value = edit.has("value") ? number(edit, "value") : 0;
+        if ((snapshot.editCapabilities() & (1 << (kind - 1))) == 0 || track != (kind == 1 ? 1 : 2) ||
+                !validSpan(sourceStart, sourceDuration, snapshot.duration() + ORIGINAL_SPAN_TOLERANCE)) {
+            throw new JSONException("Unsupported original MV source event");
+        }
+        if (kind == 1) {
+            if (value < 1 || value > 179 || start != 0 || duration != 0) {
+                throw new JSONException("Invalid original camera FOV");
+            }
+        } else if (kind == 2 || kind == 3) {
+            if (value != 0 || !validSpan(start, duration, snapshot.duration())) {
+                throw new JSONException("Invalid original effect span");
+            }
+        } else if (start != 0 || duration != 0 || value != 0) {
+            throw new JSONException("Invalid original effect deletion");
+        }
+        return new OriginalMvEditorSession.TimelineEdit(kind, track, sourceStart, sourceDuration,
+                start, duration, value);
+    }
+
+    private static boolean validSpan(double start, double duration, double maximum) {
+        return start >= 0 && duration > 0 && start <= maximum && duration <= maximum - start;
+    }
+
+    private OriginalMvEditorSession.Snapshot readySnapshot(JavaScriptReplyProxy reply, long id) {
+        final OriginalMvEditorSession.Snapshot snapshot = engine == null ? null : engine.snapshot();
+        if ("ready".equals(phase) && snapshot != null && snapshot.ready()) return snapshot;
+        error(reply, id, "The original MV is still starting.");
+        return null;
+    }
+
+    private void awaitReply(long token, long id, JavaScriptReplyProxy reply, boolean clearsPreview) {
+        final String owner = generation;
+        awaitNative(token, result -> {
+            if (result == 1 && clearsPreview) previewMayBeEdited = false;
+            if (!ownsDocument() || !owner.equals(generation)) return;
+            finishReply(reply, id, result);
+        });
+    }
+
+    private void awaitNative(long token, IntConsumer completed) {
+        pending = new Pending(token, SystemClock.uptimeMillis() + 5000, completed);
+        main.removeCallbacks(pollCommand);
+        main.post(pollCommand);
     }
 
     private void poll() {
         final Pending wait = pending;
-        if (wait == null) return;
+        if (wait == null || (resumeKnown && !resumed)) return;
         final OriginalMvEditorSession.Snapshot snapshot = engine.snapshot();
-        if (snapshot != null && snapshot.completed() == wait.command()) {
-            pending = null;
-            if (ownsDocument()) {
-                try {
-                    if (snapshot.result() > 0) success(wait.reply(), wait.id(), status());
-                    else error(wait.reply(), wait.id(), "The original MV rejected this command.");
-                } catch (JSONException failed) {
-                    error(wait.reply(), wait.id(), "The original MV status is unavailable.");
-                }
-            }
-        } else if (SystemClock.uptimeMillis() < wait.expires()) {
-            main.postDelayed(this::poll, 30);
+        final boolean completed = snapshot != null && snapshot.completed() == wait.command();
+        if (!completed && SystemClock.uptimeMillis() < wait.expires()) {
+            main.postDelayed(pollCommand, 30);
             return;
-        } else {
-            pending = null;
-            if (ownsDocument()) error(wait.reply(), wait.id(), "The original MV command timed out.");
         }
-        if (pauseWhenIdle) requestPause();
+        pending = null;
+        wait.completed().accept(completed ? snapshot.result() : 0);
+        if (closing != null) restoreWhenIdle();
+        else if (pauseWhenIdle) requestPause();
+    }
+
+    private void finishReply(JavaScriptReplyProxy reply, long id, int result) {
+        if (result <= 0) {
+            error(reply, id, result == 0 ? "The original MV command timed out." :
+                    "The original MV rejected this command.");
+            return;
+        }
+        try {
+            success(reply, id, status());
+        } catch (JSONException invalid) {
+            error(reply, id, "The original MV status is unavailable.");
+        }
     }
 
     private void requestPause() {
@@ -296,10 +391,41 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         else pauseWhenIdle = false;
     }
 
-    private void endSession() {
+    private void endSession() { endSession(0, null); }
+
+    private void endSession(long id, JavaScriptReplyProxy reply) {
+        if (closing != null) return;
         if (engine != null && !"error".equals(phase)) phase = "closed";
         generation = null;
+        if (previewMayBeEdited && engine != null && engine.ready()) {
+            closing = new Closing(id, SystemClock.uptimeMillis() + 6500, reply);
+            restoreWhenIdle();
+            return;
+        }
         suspend();
+        if (reply != null) finishReply(reply, id, 1);
+    }
+
+    private void restoreWhenIdle() {
+        if (closing == null || pending != null || (resumeKnown && !resumed)) return;
+        main.removeCallbacks(retryRestore);
+        if (!previewMayBeEdited) {
+            closeRestored(1);
+            return;
+        }
+        final long token = ++nextCommand;
+        if (engine.previewEdits(token, CLEAR_PREVIEW)) awaitNative(token, this::closeRestored);
+        else if (SystemClock.uptimeMillis() < closing.expires()) main.postDelayed(retryRestore, 50);
+        else closeRestored(0);
+    }
+
+    private void closeRestored(int result) {
+        final Closing finished = closing;
+        closing = null;
+        if (result == 1) previewMayBeEdited = false;
+        else phase = "error";
+        suspend();
+        if (finished.reply() != null && ownsDocument()) finishReply(finished.reply(), finished.id(), result);
     }
 
     private void suspend() {
@@ -318,7 +444,8 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private void layout() {
         if (engine == null) return;
         final Viewport rect = viewport;
-        if (!ownsDocument() || (resumeKnown && !resumed) || "closed".equals(phase) || "error".equals(phase) ||
+        if (!ownsDocument() || (resumeKnown && !resumed) || ("closed".equals(phase) && closing == null) ||
+                "error".equals(phase) ||
                 (rect != null && !rect.visible())) {
             engine.hide();
             return;
@@ -359,7 +486,13 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     @Override public void onActivityResumed(Activity owner) {
         if (owner != activity) return;
         resumeKnown = resumed = true;
-        if (engine != null && editorSelected && !"closed".equals(phase)) { engine.resume(); layout(); }
+        if (engine != null && (closing != null || (editorSelected && !"closed".equals(phase)))) {
+            engine.resume();
+            layout();
+        }
+        if (closing != null) closing = new Closing(closing.id(), SystemClock.uptimeMillis() + 6500, closing.reply());
+        if (pending != null) awaitNative(pending.command(), pending.completed());
+        else if (closing != null) restoreWhenIdle();
     }
 
     @Override public void onActivityPaused(Activity owner) {

@@ -151,6 +151,40 @@ Java_com_tagundo_elichika_mv_OriginalMvEditorSession_sendOriginalCommand(JNIEnv 
 #endif
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_tagundo_elichika_mv_OriginalMvEditorSession_sendOriginalEdits(JNIEnv *env, jclass, jlong id,
+                                                                      jintArray kindsAndTracks, jdoubleArray values) {
+#if defined(ELICHIKA_MV_LINK_ADAPTER)
+    constexpr jsize maxEdits = MV_TIMELINE_EDIT_LIMIT;
+    MvBootstrap *const instance = configured.load();
+    if (!instance || !kindsAndTracks || !values || id <= 0) return JNI_FALSE;
+    const jsize pairCount = env->GetArrayLength(kindsAndTracks);
+    if (pairCount % 2 != 0 || pairCount > maxEdits * 2) return JNI_FALSE;
+    const jsize count = pairCount / 2;
+    if (env->GetArrayLength(values) != count * 5) return JNI_FALSE;
+    if (count == 0) return mv_bootstrap_enqueue_edits(instance, id, nullptr, 0) ? JNI_TRUE : JNI_FALSE;
+
+    jint slots[maxEdits * 2]{};
+    jdouble fields[maxEdits * 5]{};
+    env->GetIntArrayRegion(kindsAndTracks, 0, pairCount, slots);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    env->GetDoubleArrayRegion(values, 0, count * 5, fields);
+    if (env->ExceptionCheck()) return JNI_FALSE;
+    MvTimelineEdit edits[maxEdits]{};
+    for (jsize i = 0; i < count; ++i) {
+        edits[i] = {slots[2 * i], slots[2 * i + 1], fields[5 * i], fields[5 * i + 1],
+                    fields[5 * i + 2], fields[5 * i + 3], fields[5 * i + 4]};
+    }
+    return mv_bootstrap_enqueue_edits(instance, id, edits, static_cast<size_t>(count)) ? JNI_TRUE : JNI_FALSE;
+#else
+    (void) env;
+    (void) id;
+    (void) kindsAndTracks;
+    (void) values;
+    return JNI_FALSE;
+#endif
+}
+
 extern "C" JNIEXPORT jobject JNICALL
 Java_com_tagundo_elichika_mv_OriginalMvEditorSession_readOriginalSnapshot(JNIEnv *env, jclass) {
 #if defined(ELICHIKA_MV_LINK_ADAPTER)
@@ -159,13 +193,14 @@ Java_com_tagundo_elichika_mv_OriginalMvEditorSession_readOriginalSnapshot(JNIEnv
     if (!instance || !mv_bootstrap_playback_snapshot(instance, &snapshot)) return nullptr;
     const jclass type = env->FindClass("com/tagundo/elichika/mv/OriginalMvEditorSession$Snapshot");
     if (!type) return nullptr;
-    const jmethodID constructor = env->GetMethodID(type, "<init>", "(DDJZZI)V");
+    const jmethodID constructor = env->GetMethodID(type, "<init>", "(DDJZZII)V");
     if (!constructor) return nullptr;
     return env->NewObject(type, constructor, snapshot.positionSeconds, snapshot.durationSeconds,
                           static_cast<jlong>(snapshot.completedRequestId),
                           static_cast<jboolean>(snapshot.ready != 0),
                           static_cast<jboolean>(snapshot.playing != 0),
-                          static_cast<jint>(snapshot.commandResult));
+                          static_cast<jint>(snapshot.commandResult),
+                          static_cast<jint>(snapshot.editCapabilities));
 #else
     (void) env;
     return nullptr;

@@ -25,12 +25,17 @@ final class OriginalMvEditorSession implements TextureView.SurfaceTextureListene
     private static final int FRAME_WIDTH = 48;
     private static final int FRAME_HEIGHT = 27;
 
-    record Snapshot(double time, double duration, long completed, boolean ready, boolean playing, int result) {}
+    record Snapshot(double time, double duration, long completed, boolean ready, boolean playing, int result,
+                    int editCapabilities) {}
+
+    record TimelineEdit(int kind, int track, double sourceStart, double sourceDuration,
+                        double start, double duration, double value) {}
 
     interface Observer { void stateChanged(boolean ready, boolean failed); }
 
     private static native boolean selectOriginalTarget(int live, int difficulty, int stage, int asset);
     private static native boolean sendOriginalCommand(int action, long id, double seconds);
+    private static native boolean sendOriginalEdits(long id, int[] kindsAndTracks, double[] values);
     private static native Snapshot readOriginalSnapshot();
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -130,6 +135,23 @@ final class OriginalMvEditorSession implements TextureView.SurfaceTextureListene
 
     boolean command(int command, long id, double seconds) {
         return host != null && !closed && sendOriginalCommand(command, id, seconds);
+    }
+
+    boolean previewEdits(long id, TimelineEdit[] edits) {
+        if (host == null || closed) return false;
+        final int[] kindsAndTracks = new int[2 * edits.length];
+        final double[] values = new double[5 * edits.length];
+        for (int i = 0; i < edits.length; ++i) {
+            final TimelineEdit edit = edits[i];
+            kindsAndTracks[2 * i] = edit.kind();
+            kindsAndTracks[2 * i + 1] = edit.track();
+            values[5 * i] = edit.sourceStart();
+            values[5 * i + 1] = edit.sourceDuration();
+            values[5 * i + 2] = edit.start();
+            values[5 * i + 3] = edit.duration();
+            values[5 * i + 4] = edit.value();
+        }
+        return sendOriginalEdits(id, kindsAndTracks, values);
     }
 
     void place(int x, int y, int width, int height) {
