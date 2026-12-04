@@ -22,6 +22,8 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.Arrays;
 
 import dev.elichika.native_mv.UnityMvHost;
@@ -84,6 +86,13 @@ public final class NativeMvActivity extends Activity {
             Log.e(TAG, "Original Unity bridge load failed", error);
             return;
         }
+        try {
+            loadPrivateStockCache();
+        } catch (IOException error) {
+            report("The private stock MV cache could not be loaded");
+            Log.e(TAG, "FAILED Private stock MV cache verification or installation");
+            return;
+        }
         host = new UnityMvHost(this, surface, new OriginalDriver(surface), this::onHostEvent, 600000);
         host.start(SELECTION, false);
     }
@@ -104,6 +113,18 @@ public final class NativeMvActivity extends Activity {
             Arrays.fill(packed, (byte) 0);
             Arrays.fill(key, (byte) 0);
         }
+    }
+
+    private void loadPrivateStockCache() throws IOException {
+        final Path privateFiles = getFilesDir().toPath();
+        final Path archive = privateFiles.resolve("mv-lab-stock-cache.zip");
+        if (!Files.exists(archive, LinkOption.NOFOLLOW_LINKS)) return;
+        if (!Files.isRegularFile(privateFiles.resolve("mv-lab-account.bin"), LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("The stock MV cache requires a private test account");
+        }
+        final Path root = StockMvFixtureCache.persistentRoot(getExternalFilesDir(null), getFilesDir());
+        final int installed = StockMvFixtureCache.install(archive, root);
+        Log.i(TAG, "Private original MV stock cache verified, installed files=" + installed);
     }
 
     private void onHostEvent(UnityMvHost.Event event, String detail) {

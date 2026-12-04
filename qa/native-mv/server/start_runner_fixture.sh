@@ -1,13 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 3 && ( $# != 4 || "${4-}" != "--archive-fallback" ) ]]; then
-  printf 'Usage: %s PINNED_ELICHIKA_SOURCE PINNED_GL_APK EMPTY_WORK_DIRECTORY [--archive-fallback]\n' "$0" >&2
+if [[ $# -lt 3 ]]; then
+  printf 'Usage: %s PINNED_ELICHIKA_SOURCE PINNED_GL_APK EMPTY_WORK_DIRECTORY [--archive-fallback] [--prefetch-song-packages]\n' "$0" >&2
   exit 2
 fi
 root=$(cd -- "$1" && pwd)
 apk=$(realpath -- "$2")
 work=$(realpath -- "$3")
+shift 3
+for option in "$@"; do
+  case "$option" in
+    --archive-fallback|--prefetch-song-packages) ;;
+    *) printf 'Unsupported fixture option: %s\n' "$option" >&2; exit 2 ;;
+  esac
+done
 lab=$(cd -- "$(dirname -- "$0")/.." && pwd)
 expected_source=f67b48f93fe70ee90fa2605d020c84acdb693995
 expected_assets=1b0154db2976ba345fb30f3516018bb04d408ce1
@@ -44,11 +51,8 @@ protocol="$lab/server/probe_protocol.py"
 expected_protocol=b33ebe671877997a3e0f7f05c74afd923bd18af63dbf58d4b403d8045b879295
 printf '%s  %s\n' "$expected_protocol" "$protocol" | sha256sum --check --status
 
-extra=()
-if [[ $# == 4 ]]; then extra=(--archive-fallback); fi
-
 exec python3 -B "$lab/server/start_native_mv_fixture.py" \
   --binary "$work/elichika-server" --product "$root" --apk "$apk" \
   --session "$lab/inputs/fixtures/1203503-golden-session.json" \
   --archive-inventory "$work/GL-Android-English.json" \
-  --protocol "$protocol" --private-root "$work/device-fixture" "${extra[@]}"
+  --protocol "$protocol" --private-root "$work/device-fixture" "$@"

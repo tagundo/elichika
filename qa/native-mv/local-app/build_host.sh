@@ -25,7 +25,7 @@ mkdir -p "$work/stub" "$work/classes"
 "$JAVA_HOME/bin/javac" --release 17 -classpath "$sdk" -d "$work/stub" \
     ../java/tests/com/unity3d/player/UnityPlayer.java
 "$JAVA_HOME/bin/javac" --release 17 -Xlint:all -Werror -classpath "$sdk:$work/stub" -d "$work/classes" \
-    NativeMvActivity.java OfflineBilling.java ../java/src/dev/elichika/native_mv/UnityMvHost.java "$fov_shim"
+    NativeMvActivity.java StockMvFixtureCache.java OfflineBilling.java ../java/src/dev/elichika/native_mv/UnityMvHost.java "$fov_shim"
 "$JAVA_HOME/bin/jar" -cf "$work/classes.jar" -C "$work/classes" .
 JAVA_HOME="$JAVA_HOME" PATH="$JAVA_HOME/bin:$PATH" "$tools/d8" --min-api 29 --lib "$sdk" \
     --classpath "$work/stub" --output "$dest" "$work/classes.jar"

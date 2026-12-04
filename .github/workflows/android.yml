@@ -20,6 +20,11 @@ on:
         type: boolean
         required: false
         default: false
+      original_mv_cached_playback_qa:
+        description: "Prepare the selected song's verified original packs in the disposable Android cache"
+        type: boolean
+        required: false
+        default: false
       release_tag:
         description: "CalVer tag to publish a GitHub Release as (e.g. v2026.07.02.1). The tag is created on the run's commit — no local git needed. Leave blank to only build APK artifacts."
         required: false
@@ -54,6 +59,7 @@ jobs:
     uses: ./.github/workflows/native-mv-runtime.yml
     with:
       verify_playback: ${{ inputs.original_mv_playback_qa }}
+      prepare_original_cache: ${{ inputs.original_mv_cached_playback_qa }}
 
   build:
     if: github.event_name != 'workflow_dispatch' || !inputs.original_mv_runtime_qa

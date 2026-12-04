@@ -28,6 +28,9 @@ GIN_LINE = re.compile(r"\|\s*(\d{3})\s*\|.*?\|\s*(GET|POST|HEAD)\s+\"([^\"]+)\""
 API_PATH = re.compile(r"/[a-zA-Z_0-9/.-]{1,130}\Z")
 MAX_CACHE_MISS_BYTES = 128_000_000
 PHONE_PORT = 8080
+SONG_PACKAGE_ROWS = {"live:1000601": 5, "live:1203503": 3, "music:12035": 2, "suit:102111001": 3}
+SONG_EXTRA_BYTES = 23_209_095
+SONG_EXTRA_PACKS = {"20xv34", "2l3f4e", "5dr8om", "wr985y", "zkqh7p", "j5bpp2"}
 
 
 def private_json(path, contents):
@@ -136,6 +139,32 @@ def write_device_account(home, user_id, authorization_count, authorization_key):
         output.write(authorization_key)
 
 
+def song_package_extras(session, inventory, catalog):
+    check(inventory["profile"] == "gl/android/en", "Song packs require the pinned GL Android English profile")
+    check(file_hash(catalog) == session["catalog"]["assetCatalogSha256"], "Stock song package catalog differs")
+    sources = {row["name"]: row for row in inventory["objects"]}
+    check(len(sources) == len(inventory["objects"]), "Archive repeats a physical pack")
+    already_cached = {row["name"] for row in session["packs"]}
+    recorded = set()
+    extra = []
+    with sqlite3.connect(catalog.as_uri() + "?mode=ro", uri=True) as db:
+        for package, expected_count in SONG_PACKAGE_ROWS.items():
+            query = "SELECT pack_name, file_size, metapack_name, metapack_offset FROM m_asset_package_mapping WHERE package_key=? ORDER BY pack_name"
+            rows = db.execute(query, (package,)).fetchall()
+            summary = db.execute("SELECT pack_num FROM m_asset_package WHERE package_key=?", (package,)).fetchone()
+            check(len(rows) == expected_count and summary == (expected_count,), "Stock song package count differs")
+            for name, size, metapack, offset in rows:
+                source = sources.get(name)
+                check(name not in recorded and source and metapack is None and offset == 0
+                      and source["size"] == size, "Stock song package does not match a unique audited physical pack")
+                recorded.add(name)
+                if name not in already_cached:
+                    extra.append({"name": name, "bytes": size, "sha256": source["sha256"], "package": package})
+    check({row["name"] for row in extra} == SONG_EXTRA_PACKS and sum(row["bytes"] for row in extra) == SONG_EXTRA_BYTES,
+          "The requested physical pack additions exceed the exact stock song fixture")
+    return extra
+
+
 def create_fixture(args):
     os.umask(0o077)
     supplied = args.private_root
@@ -163,6 +192,11 @@ def start(args, home):
     pack_dir = home / "packs"
     pack_dir.mkdir(mode=0o700)
     assets_for_session(session, inventory, pack_dir)
+    if args.prefetch_song_packages:
+        extra = song_package_extras(session, inventory, home / GL / "asset_a_en.db")
+        assets_for_session({"packs": extra}, inventory, pack_dir, byte_limit=SONG_EXTRA_BYTES)
+        private_json(home / "prefetched-song-packs.json", {"live": 12035, "asset": 1203503,
+                     "extraBytes": SONG_EXTRA_BYTES, "verifiedPhysicalPacks": extra})
 
     owner_port = loopback_port()
     origin = f"http://127.0.0.1:{owner_port}"
@@ -234,6 +268,7 @@ def main():
     for name in ("binary", "product", "archive-inventory", "session", "protocol", "apk", "private-root"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--archive-fallback", action="store_true")
+    parser.add_argument("--prefetch-song-packages", action="store_true")
     create_fixture(parser.parse_args())
 
 

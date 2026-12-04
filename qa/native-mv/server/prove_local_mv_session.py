@@ -53,11 +53,11 @@ def protocol_module(path):
     return module
 
 
-def assets_for_session(manifest, archive, cache):
+def assets_for_session(manifest, archive, cache, byte_limit=RESOURCE_LIMIT):
     check(archive["profile"] == "gl/android/en", "The physical inventory is not GL Android English")
     profiles = {row["name"]: row for row in archive["objects"]}
     packs = manifest["packs"]
-    check(sum(row["bytes"] for row in packs) <= RESOURCE_LIMIT, "The selected fixture exceeds its fetch budget")
+    check(sum(row["bytes"] for row in packs) <= byte_limit, "The selected fixture exceeds its fetch budget")
 
     def fetch(pack):
         source = profiles[pack["name"]]

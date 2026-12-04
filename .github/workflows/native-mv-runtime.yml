@@ -6,6 +6,9 @@ on:
       verify_playback:
         type: boolean
         default: false
+      prepare_original_cache:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -48,6 +51,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       VERIFY_PLAYBACK: ${{ inputs.verify_playback }}
+      PREPARE_ORIGINAL_CACHE: ${{ inputs.prepare_original_cache }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -131,8 +135,10 @@ jobs:
           work=$RUNNER_TEMP/mv
           git -C loopback-fixture-source submodule update --init --depth 1 assets
           mkdir -p "$work/fixture"
+          options=(--archive-fallback)
+          if [[ "$PREPARE_ORIGINAL_CACHE" == true ]]; then options+=(--prefetch-song-packages); fi
           bash qa/native-mv/server/start_runner_fixture.sh "$PWD/loopback-fixture-source" \
-            "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" "$work/fixture" --archive-fallback > "$work/fixture/private-startup.log" 2>&1 &
+            "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" "$work/fixture" "${options[@]}" > "$work/fixture/private-startup.log" 2>&1 &
           server=$!
           for attempt in $(seq 1 240); do
             if [[ -s "$work/fixture/device-fixture/device-endpoint.json" ]]; then exit 0; fi
@@ -169,6 +175,18 @@ jobs:
             { cat "$fixture/mv-lab-account.bin"; sleep 1; } | \
               adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; mkdir -p files; cat > files/mv-lab-account.bin'"
             test "$(adb -s "$device" shell "run-as com.tagundo.elichika stat -c '%s %a' files/mv-lab-account.bin" | tr -d '\r')" = '40 600'
+            if [[ "$PREPARE_ORIGINAL_CACHE" == true ]]; then
+              python3 -B qa/native-mv/server/stage_native_player_packs.py \
+                --session qa/native-mv/inputs/fixtures/1203503-golden-session.json \
+                --inventory "$work/fixture/GL-Android-English.json" \
+                --catalog "$fixture/assets/db/gl/asset_a_en.db" --physical-root "$fixture/packs" \
+                --output "$work/original-packs" --receipt "$work/private-pack-receipt.json" \
+                --zip "$work/private-mv-cache.zip"
+              { cat "$work/private-mv-cache.zip"; sleep 1; } | \
+                adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; cat > files/mv-lab-stock-cache.zip'"
+              size=$(wc -c < "$work/private-mv-cache.zip")
+              test "$(adb -s "$device" shell "run-as com.tagundo.elichika stat -c '%s %a' files/mv-lab-stock-cache.zip" | tr -d '\r')" = "$size 600"
+            fi
           fi
           adb -s "$device" logcat -b crash -c
           adb -s "$device" shell am start -W -n com.tagundo.elichika/.mv.NativeMvActivity --ez verify_unwind true
@@ -179,6 +197,9 @@ jobs:
             adb -s "$device" logcat -d -s ElichikaNativeMV:I Unity:E AndroidRuntime:E > "$work/private-host.log"
             awk '
               / ElichikaNativeMV: / { print; next }
+              / (Unity *|AndroidRuntime): / && match($0, /java\.lang\.(ClassNotFoundException|NoSuchMethodError|NoClassDefFoundError): [[:alnum:]_.$]+/) {
+                print substr($0, 1, 33) " " substr($0, RSTART, RLENGTH); next
+              }
               / (Unity *|AndroidRuntime): / && match($0, /(java\.[[:alnum:]_.$]+Exception|[[:alnum:]_]+Exception)(: [[:alnum:]_.$]+)?/) {
                 print substr($0, 1, 33) " " substr($0, RSTART, RLENGTH)
               }
@@ -208,6 +229,9 @@ jobs:
             grep -F 'original MV stage 3 ' "$work/evidence/host.log"
             grep -F '"route":"/login/login","status":200' "$work/evidence/loopback-routes.jsonl"
             grep -F '"route":"/liveMv/start","status":200' "$work/evidence/loopback-routes.jsonl"
+            if [[ "$PREPARE_ORIGINAL_CACHE" == true ]]; then
+              grep -F 'Private original MV stock cache verified, installed files=21' "$work/evidence/host.log"
+            fi
           fi
           grep -E 'r.xp .*libunity\.so$' "$work/evidence/runtime-maps.log"
           grep -E 'r.xp .*libil2cpp\.so$' "$work/evidence/runtime-maps.log"
