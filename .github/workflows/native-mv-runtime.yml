@@ -470,6 +470,7 @@ jobs:
               private-worker)
                 editor_packages+=(Pillow==11.3.0)
                 editor_checks=(--verify-isolated-editor --verify-private-worker --verify-direct-boot --verify-original-import --verify-opening-home --verify-pause-ui --verify-preview-layer --verify-camera-delete --verify-free-camera)
+                if [[ "$DELIVER_VERIFIED_APK" == true ]]; then editor_checks+=(--verify-picker-controls); fi
                 ;;
               private-worker-boot)
                 editor_checks=(--verify-isolated-editor --verify-private-worker --verify-direct-boot --verify-pause-ui --first-open-only)
@@ -642,6 +643,9 @@ jobs:
                 and .originalPackReuse.performers > 0 and .originalPackReuse.downloadRequested == false) and
               (.openingHome.stage == "playback-controls-verified") and (.pausedPreview.stage == "stock-pause-popup-absent") and
               (.previewLayer.stage == "editor-overlays-composited-over-unity") and
+              (.pickerControls.hiddenByDefault and .pickerControls.liveOnlySong == 50043 and .pickerControls.soloSongs > 0
+                and .pickerControls.groupSongs > .pickerControls.museSongs and .pickerControls.museSongs > .pickerControls.bibiSongs
+                and .pickerControls.bibiSongs >= 2 and .pickerControls.pausedPlayheadRevealed) and
               (.cameraDeletion.stage == "verified") and (.freeCamera.stage == "verified") and .freeCamera.projectUnchanged and
               .freeCamera.lens.active and .freeCamera.reset.active and
               .isolatedRenderer.normalClose and .isolatedRenderer.undoRedoRetained' \
