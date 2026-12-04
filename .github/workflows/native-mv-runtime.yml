@@ -12,6 +12,9 @@ on:
       verify_editor:
         type: boolean
         default: false
+      editor_diagnostics:
+        type: string
+        default: 'off'
       verify_edited_timeline:
         type: boolean
         default: false
@@ -48,6 +51,7 @@ jobs:
           VERIFY_EDITOR: ${{ inputs.verify_editor }}
           MV_EDITED_TIMELINE_OBSERVER: ${{ inputs.verify_edited_timeline }}
           MV_CAMERA_CLIP_PROOF: ${{ inputs.verify_camera_clip }}
+          MV_FLOOR_RENDER_PROOF: ${{ inputs.editor_diagnostics == 'floor-render' }}
         run: |
           set -euo pipefail
           export ANDROID_SDK_ROOT=$ANDROID_HOME
@@ -88,6 +92,7 @@ jobs:
       VERIFY_PLAYBACK: ${{ inputs.verify_playback }}
       PREPARE_ORIGINAL_CACHE: ${{ inputs.prepare_original_cache }}
       VERIFY_EDITOR: ${{ inputs.verify_editor }}
+      EDITOR_DIAGNOSTICS: ${{ inputs.editor_diagnostics }}
       VERIFY_EDITED_TIMELINE: ${{ inputs.verify_edited_timeline }}
       VERIFY_CAMERA_CLIP: ${{ inputs.verify_camera_clip }}
       CAMERA_STOCK_SCRIPT_BINDING: ${{ inputs.camera_stock_script_binding }}
@@ -142,6 +147,11 @@ jobs:
           test "$(uname -m)" = aarch64
           sudo apt-get update -qq
           sudo apt-get install -y adb apksigner zipalign aapt
+          case "$EDITOR_DIAGNOSTICS" in
+            off|floor-render) ;;
+            close-stock|close-edited) sudo apt-get install -y gdb ;;
+            *) echo "Invalid editor diagnostics mode" >&2; exit 1 ;;
+          esac
           if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
             sudo apt-get install -y "linux-modules-extra-$(uname -r)"
             sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
@@ -333,9 +343,19 @@ jobs:
             adb -s "$device" shell pm grant com.tagundo.elichika android.permission.POST_NOTIFICATIONS
             adb -s "$device" shell appops set --uid com.tagundo.elichika MANAGE_EXTERNAL_STORAGE allow
             python3 -m venv "$work/editor-venv"
-            "$work/editor-venv/bin/pip" install --disable-pip-version-check websockets==15.0.1
+            editor_packages=(websockets==15.0.1)
+            editor_checks=(--verify-live-floor)
+            case "$EDITOR_DIAGNOSTICS" in
+              floor-render)
+                editor_packages+=(Pillow==11.3.0)
+                export ELICHIKA_QA_FLOOR_RENDER=1
+                ;;
+              close-stock) editor_checks=(--verify-stock-close --trace-close-container elichika-original-mv-qa) ;;
+              close-edited) editor_checks+=(--trace-close-container elichika-original-mv-qa) ;;
+            esac
+            "$work/editor-venv/bin/pip" install --disable-pip-version-check "${editor_packages[@]}"
             "$work/editor-venv/bin/python" -B qa/native-mv/local-app/editor_transport_qa.py \
-              --serial "$device" --verify-live-floor --report "$work/evidence/editor-transport.json" || transport_result=$?
+              --serial "$device" "${editor_checks[@]}" --report "$work/evidence/editor-transport.json" || transport_result=$?
             attempts=1
           else
             adb -s "$device" shell am start -W -n com.tagundo.elichika/.mv.NativeMvActivity \

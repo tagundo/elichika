@@ -18,6 +18,11 @@ on:
         description: "Optional prior successful editor host build, for an unchanged APK source"
         type: string
         default: ''
+      original_mv_editor_diagnostics:
+        description: "Additional ARM64 evidence for the original editor renderer"
+        type: choice
+        options: ['off', 'floor-render', 'close-stock', 'close-edited']
+        default: 'off'
       original_mv_edited_timeline_qa:
         description: "Verify camera and effect edits in the original Unity engine with a private fixture"
         type: boolean
@@ -94,6 +99,7 @@ jobs:
       verify_playback: true
       prepare_original_cache: true
       verify_editor: true
+      editor_diagnostics: ${{ inputs.original_mv_editor_diagnostics }}
       editor_host_sha256: ${{ needs.build.outputs.debug_apk_sha256 }}
       editor_host_run_id: ${{ inputs.original_mv_editor_host_run }}
 
