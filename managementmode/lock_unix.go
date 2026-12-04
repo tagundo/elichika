@@ -37,7 +37,7 @@ func acquire(root string) (io.Closer, error) {
 	if err = unix.Flock(descriptor, unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		_ = file.Close()
 		if errors.Is(err, unix.EWOULDBLOCK) || errors.Is(err, unix.EAGAIN) {
-			return nil, errors.New("DATABASE_MAINTENANCE_BUSY")
+			return nil, ErrBusy
 		}
 		return nil, errors.New("DATABASE_MAINTENANCE_LOCK_FAILED")
 	}

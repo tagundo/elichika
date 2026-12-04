@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -29,9 +30,11 @@ const (
 )
 
 type Runtime struct {
-	Root   string
-	Source string
-	UserID int32
+	Root            string
+	Source          string
+	UserID          int32
+	parentGone      <-chan struct{}
+	startupComplete chan struct{}
 }
 
 func Requested() bool { return len(os.Args) > 1 && os.Args[1] == Command }
@@ -64,7 +67,7 @@ func Prepare() (Runtime, error) {
 	if err != nil || info.Mode().Perm() != 0700 || !owns(info) {
 		return Runtime{}, errors.New("native MV preview working directory must be private and owned by the launcher")
 	}
-	if err := managementmode.Acquire(root); err != nil {
+	if err := acquirePreviewLock(root, parent); err != nil {
 		return Runtime{}, err
 	}
 	uid, err := prepareProfile(root)
@@ -76,7 +79,48 @@ func Prepare() (Runtime, error) {
 		managementmode.Release()
 		return Runtime{}, err
 	}
-	return Runtime{Root: root, Source: source, UserID: uid}, nil
+	parentGone := make(chan struct{})
+	startupComplete := make(chan struct{})
+	go watchParent(parent, parentGone, startupComplete)
+	return Runtime{Root: root, Source: source, UserID: uid, parentGone: parentGone, startupComplete: startupComplete}, nil
+}
+
+func acquirePreviewLock(root string, parent int) error {
+	// A dying worker's child may still be draining game requests when a
+	// replacement Unity worker opens immediately. Only its live lease is
+	// retryable, and only for slightly longer than the server shutdown bound.
+	deadline := time.Now().Add(6 * time.Second)
+	for {
+		if os.Getppid() != parent {
+			return errors.New("native MV preview owner exited during startup")
+		}
+		err := managementmode.Acquire(root)
+		if !errors.Is(err, managementmode.ErrBusy) || !time.Now().Before(deadline) {
+			return err
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func watchParent(parent int, gone chan<- struct{}, startupComplete <-chan struct{}) {
+	next := time.NewTicker(100 * time.Millisecond)
+	defer next.Stop()
+	for os.Getppid() == parent {
+		<-next.C
+	}
+	close(gone)
+	// Package initialization may still be preparing private client files.
+	// If main has taken over, it drains requests before releasing the lease.
+	select {
+	case <-startupComplete:
+	case <-time.After(time.Second):
+		os.Exit(0)
+	}
+}
+
+func (r Runtime) FinishStartup() <-chan struct{} {
+	close(r.startupComplete)
+	return r.parentGone
 }
 
 func canonicalDirectory(path string) (string, error) {

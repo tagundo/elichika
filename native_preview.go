@@ -57,7 +57,12 @@ func previewAccount(userID int32) (database.UserAuthentication, error) {
 func serveNativePreview() error {
 	defer managementmode.Release()
 	runtime := config.NativePreview
-	parentGone := managementParentGone(os.Getenv(nativepreview.ParentEnvironment))
+	parentGone := runtime.FinishStartup()
+	select {
+	case <-parentGone:
+		return nil
+	default:
+	}
 	userdata.Init()
 	gin.SetMode(gin.ReleaseMode)
 	auth, err := previewAccount(runtime.UserID)

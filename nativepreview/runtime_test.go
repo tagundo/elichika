@@ -4,10 +4,14 @@ package nativepreview
 
 import (
 	"bytes"
+	"elichika/managementmode"
 	"encoding/binary"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestProfileAndHandoffKeepOneAccountWithPrivateFiles(t *testing.T) {
@@ -76,4 +80,30 @@ func TestProfileRefusesUnownedDatabasesAndLinkedData(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPreviewReopenWaitsForDrainingLease(t *testing.T) {
+	root := t.TempDir()
+	previous, err := os.OpenFile(filepath.Join(root, ".database-maintenance.lock"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer previous.Close()
+	if err := unix.Flock(int(previous.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() { result <- acquirePreviewLock(root, os.Getppid()) }()
+	select {
+	case err := <-result:
+		t.Fatalf("preview acquired or rejected an active lease immediately: %v", err)
+	case <-time.After(75 * time.Millisecond):
+	}
+	if err := unix.Flock(int(previous.Fd()), unix.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; err != nil {
+		t.Fatalf("preview could not acquire the released lease: %v", err)
+	}
+	managementmode.Release()
 }

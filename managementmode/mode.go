@@ -2,6 +2,7 @@
 package managementmode
 
 import (
+	"errors"
 	"io"
 	"os"
 	"sync"
@@ -9,6 +10,8 @@ import (
 
 var lifetime io.Closer
 var lock sync.Mutex
+
+var ErrBusy = errors.New("DATABASE_MAINTENANCE_BUSY")
 
 // Enabled never accepts a listener address or arbitrary command arguments.
 func Enabled() bool { return len(os.Args) == 2 && os.Args[1] == "management" }
