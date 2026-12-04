@@ -423,6 +423,7 @@ def exercise(editor, device, pid, startup_seconds, evidence_path):
     wait_for("imported MV's native stage", loaded_stage, startup_seconds)
     if editor.visible("#mv-native-stage"):
         editor.select("#mv-native-stage", STAGE)
+    device.capture_preview(evidence_path.with_name(evidence_path.stem + "-before-inline.png"), pid)
     editor.click("#mv-native-open")
 
     def read_ready():
