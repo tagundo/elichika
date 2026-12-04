@@ -16,6 +16,7 @@ from zipfile import ZipFile
 HOST_SHA = "8908a27b1ffe18c366687863e2605243cc08fd2e69b404eb8fec7cf2c3cca617"
 RUNTIME_SHA = "cbb589db6c0cad6680c7c1b86d4d423ffa12218a625be480bbcced5d832f0924"
 IL2CPP_SHA = "8e27a43fb725dac65879d4e586f056f3d3a8ff02292a13efd321d23b28b767f1"
+EDITOR_IL2CPP_SHA = "3027f4633fe1b853c79b1b96ca1068f0d99526b97d01a3f029ccbb79aacdfff2"
 HOST_PACKAGE = "com.tagundo.elichika"
 ACTIVITY = HOST_PACKAGE + ".mv.NativeMvActivity"
 WORKER_ACTIVITY = HOST_PACKAGE + ".mv.OriginalMvWorkerActivity"
@@ -44,7 +45,7 @@ def file_sha(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def stop_at_original_services(library):
+def configure_editor_scenes(library):
     check(hashlib.sha256(library).hexdigest() == IL2CPP_SHA, "Original MV launcher input differs")
     # GL 3.12.0 Launcher.Initialize.MoveNext has finished CommonInitialize and
     # set isInitialized. Skip only its call to MoveForward, which opens the
@@ -53,7 +54,17 @@ def stop_at_original_services(library):
     check(struct.unpack_from("<I", library, call - 16)[0] == 0x39002109 and
           struct.unpack_from("<3I", library, call) == (0x97fffaf8, 0x2a1f03e0, 0x14000010),
           "Original MV launcher transition no longer matches the reviewed call site")
-    return library[:call] + struct.pack("<I", 0xd503201f) + library[call + 4:]
+    # The MV TransitionData method normally returns
+    # GuardedFullScreenMusicInformation. Guard keeps the transition's input
+    # guard and original asset loading without constructing the music panel.
+    loading_type = 0x224034c
+    check(struct.unpack_from("<2I", library, loading_type) == (0x32000fe0, 0xd65f03c0),
+          "Original MV loading type no longer matches the reviewed method")
+    output = bytearray(library)
+    struct.pack_into("<I", output, call, 0xd503201f)
+    struct.pack_into("<I", output, loading_type, 0x2a1f03e0)
+    check(hashlib.sha256(output).hexdigest() == EDITOR_IL2CPP_SHA, "Original MV editor runtime differs from the verified build")
+    return output
 
 
 def unique_safe_files(archive):
@@ -247,7 +258,7 @@ def compose(args, metadata):
             if args.direct_original_boot:
                 name = NATIVE_PREFIX + "libil2cpp.so"
                 check(name not in replacements, "Original MV launcher unexpectedly needs native layout changes")
-                replacements[name] = stop_at_original_services(runtime.read(name))
+                replacements[name] = configure_editor_scenes(runtime.read(name))
             with ZipFile(args.output, "x", allowZip64=False) as output:
                 output_started = True
                 for name, member in host_files.items():
