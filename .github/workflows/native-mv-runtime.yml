@@ -150,8 +150,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y adb apksigner zipalign aapt
           case "$EDITOR_DIAGNOSTICS" in
-            off|floor-render|floor-replay|floor-high|floor-high-replay|page-mv) ;;
-            close-stock|close-edited) sudo apt-get install -y gdb ;;
+            off|floor-render|floor-replay|floor-high|floor-high-replay|isolated-editor|page-mv) ;;
+            close-stock|close-edited|web-only) sudo apt-get install -y gdb ;;
             *) echo "Invalid editor diagnostics mode" >&2; exit 1 ;;
           esac
           if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
@@ -207,11 +207,12 @@ jobs:
             "$host_apk" "$work/unity.dex"
           layout_options=()
           if [[ "$EDITOR_DIAGNOSTICS" == page-mv ]]; then layout_options+=(--repage-original); fi
+          if [[ "$EDITOR_DIAGNOSTICS" == isolated-editor ]]; then layout_options+=(--isolated-editor --repage-original); fi
           python3 local-app/compose.py --host "$host_apk" "${host_pin[@]}" \
             --runtime "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" --host-dex "$host/classes.dex" \
             --runtime-dex "$work/unity.dex" --bridge "$host/libelichika_mv_host.so" \
             --cxx-runtime "$host/libc++_shared.so" --metadata-tools metadata "${layout_options[@]}" --output "$work/unsigned.apk"
-          if [[ "$EDITOR_DIAGNOSTICS" == page-mv ]]; then
+          if [[ "$EDITOR_DIAGNOSTICS" == page-mv || "$EDITOR_DIAGNOSTICS" == isolated-editor ]]; then
             mkdir -p "$work/evidence"
             python3 ../../android/ci/audit_native.py "$work/unsigned.apk" --report "$work/evidence/relaid-apk-layout.json"
           fi
@@ -360,10 +361,17 @@ jobs:
                 ;;
               close-stock) editor_checks=(--verify-stock-close --trace-close-container elichika-original-mv-qa) ;;
               close-edited) editor_checks+=(--trace-close-container elichika-original-mv-qa) ;;
+              web-only) editor_packages+=(Pillow==11.3.0) ;;
+              isolated-editor) editor_checks=(--verify-isolated-editor) ;;
             esac
             "$work/editor-venv/bin/pip" install --disable-pip-version-check "${editor_packages[@]}"
-            "$work/editor-venv/bin/python" -B qa/native-mv/local-app/editor_transport_qa.py \
-              --serial "$device" "${editor_checks[@]}" --report "$work/evidence/editor-transport.json" || transport_result=$?
+            if [[ "$EDITOR_DIAGNOSTICS" == web-only ]]; then
+              "$work/editor-venv/bin/python" -B qa/native-mv/local-app/editor_web_only_qa.py \
+                --serial "$device" --trace-container elichika-original-mv-qa --report "$work/evidence/editor-web-only.json" || transport_result=$?
+            else
+              "$work/editor-venv/bin/python" -B qa/native-mv/local-app/editor_transport_qa.py \
+                --serial "$device" "${editor_checks[@]}" --report "$work/evidence/editor-transport.json" || transport_result=$?
+            fi
             attempts=1
           else
             adb -s "$device" shell am start -W -n com.tagundo.elichika/.mv.NativeMvActivity \
@@ -400,12 +408,15 @@ jobs:
           if [[ "$VERIFY_PLAYBACK" == true ]]; then
             cp "$fixture/traffic.jsonl" "$work/evidence/loopback-routes.jsonl"
           fi
-          pid=$(adb -s "$device" shell pidof com.tagundo.elichika | tr -d '\r' || true)
+          process=com.tagundo.elichika
+          if [[ "$EDITOR_DIAGNOSTICS" == isolated-editor ]]; then process+=:original_mv; fi
+          pid=$(adb -s "$device" shell pidof "$process" | tr -d '\r' || true)
           if [[ -n "$pid" ]]; then
             adb -s "$device" shell "cat /proc/$pid/maps" | grep -E '(libunity|libil2cpp)\.so$' \
               > "$work/evidence/runtime-maps.log" || true
           fi
           cat "$work/evidence/host.log"
+          if [[ "$EDITOR_DIAGNOSTICS" == web-only ]]; then exit "$transport_result"; fi
           if [[ "$VERIFY_EDITOR" == true ]]; then
             test "$transport_result" = 0
           else

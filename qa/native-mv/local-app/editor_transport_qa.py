@@ -23,6 +23,7 @@ from websockets.sync.client import connect
 
 APP = "com.tagundo.elichika"
 EDITOR = f"{APP}/.MainActivity"
+ORIGINAL_WORKER = f"{APP}:original_mv"
 LIVE = "12035"
 ASSET = "1203503"
 STAGE = "1000601"
@@ -59,8 +60,9 @@ def wait_for(label, read, seconds, acceptable=bool, *, interval=0.25):
 
 
 class Device:
-    def __init__(self, adb, serial):
+    def __init__(self, adb, serial, *, isolated_editor=False):
         self.command = [adb, "-s", serial]
+        self.isolated_editor = isolated_editor
 
     def run(self, *args, timeout=30, required=True):
         result = subprocess.run([*self.command, *args], capture_output=True, encoding="utf-8", errors="replace",
@@ -70,8 +72,31 @@ class Device:
         return result.stdout if not result.returncode else ""
 
     def pid(self):
-        rows = self.run("shell", "pidof", APP, required=False).split()
+        return self.process_id(APP)
+
+    def process_id(self, name):
+        rows = self.run("shell", "pidof", name, required=False).split()
         return int(rows[0]) if len(rows) == 1 and rows[0].isdigit() else None
+
+    def renderer_pid(self, editor_pid):
+        if not self.isolated_editor:
+            return editor_pid
+        worker = self.process_id(ORIGINAL_WORKER)
+        return None if worker == editor_pid else worker
+
+    def require_same_apk_uid(self, editor_pid, renderer_pid):
+        ensure(self.pid() == editor_pid and self.process_id(ORIGINAL_WORKER) == renderer_pid,
+               "The original worker or editor changed during UID verification")
+        rows = self.run("shell", "ps", "-A", "-o", "PID,UID").splitlines()
+        identities = {}
+        for row in rows:
+            fields = row.split()
+            if len(fields) == 2 and all(field.isdigit() for field in fields):
+                identities[int(fields[0])] = int(fields[1])
+        parent = identities.get(editor_pid)
+        worker = identities.get(renderer_pid)
+        ensure(parent is not None and parent == worker, "The original Unity worker did not share the installed Elichika APK UID")
+        return parent
 
     def require_pid(self, expected):
         current = self.pid()
@@ -176,14 +201,25 @@ class Device:
             self.run("forward", "--remove", f"tcp:{port}", required=False)
 
     def original_engine(self, pid):
-        output = self.run("logcat", "-d", "-b", "main", "--pid=" + str(pid), "-v", "brief", "-s",
+        renderer = self.renderer_pid(pid)
+        if renderer is None:
+            return {"originalDomain": False, "originalScene": False, "originalFrame": False}
+        output = self.run("logcat", "-d", "-b", "main", "--pid=" + str(renderer), "-v", "brief", "-s",
                           "ElichikaNativeMV:I")
         if "MV_EDITOR FAILED" in output or "original MV stage -1" in output:
             raise RuntimeError("The original engine reported an editor playback failure")
+        first_frame = "MV_EDITOR FIRST_FRAME" in output
+        scene = f"MV_EDITOR SCENE_READY GL live {LIVE}" in output
+        if self.isolated_editor:
+            host_output = self.run("logcat", "-d", "-b", "main", "--pid=" + str(pid), "-v", "brief", "-s",
+                                   "ElichikaNativeMV:I")
+            first_frame = (f"MV_WORKER ORIGINAL_FIRST_FRAME pid={renderer}" in output and
+                           f"MV_EDITOR VIRTUAL_FIRST_FRAME hostPid={pid} workerPid={renderer}" in host_output)
+            scene = f"MV_EDITOR WORKER_CONNECTED hostPid={pid} workerPid={renderer}" in host_output
         return {
             "originalDomain": "original IL2CPP domain and UnityMain thread observed" in output,
-            "originalScene": "original MV stage 3 " in output and f"MV_EDITOR SCENE_READY GL live {LIVE}" in output,
-            "originalFrame": "MV_EDITOR FIRST_FRAME" in output,
+            "originalScene": "original MV stage 3 " in output and scene,
+            "originalFrame": first_frame,
         }
 
     def original_mappings(self, pid):
@@ -475,10 +511,16 @@ def exercise(editor, device, pid, startup_seconds, evidence_path):
     focus = device.run("shell", "dumpsys", "activity", "activities")
     ensure(any(EDITOR in line and ("ResumedActivity" in line or "mResumed" in line) for line in focus.splitlines()),
            "The original editor Activity did not stay foreground during playback")
-    ensure(device.pid() == pid, "The editor and Unity did not stay in the same Elichika process")
-    mapped = device.original_mappings(pid)
+    ensure(device.pid() == pid, "The original Elichika editor process did not survive playback")
+    renderer = device.renderer_pid(pid)
+    ensure(renderer is not None, "The original Unity renderer process disappeared")
+    mapped = device.original_mappings(renderer)
     ensure(len(mapped) == 2, "Original libunity and libil2cpp executable mappings are missing from Elichika")
+    if device.isolated_editor:
+        device.require_same_apk_uid(pid, renderer)
+        ensure(not device.original_mappings(pid), "The editor process itself mapped the original Unity engine")
     return {"pid": pid, "activity": EDITOR, "runtimeLibraries": mapped, "duration": ready["duration"],
+            **({"rendererPid": renderer} if device.isolated_editor else {}),
             "begin": ready["time"], "playing": rising["time"], "paused": paused["time"],
             "held": settled["time"], "seek": sought["time"], "resumed": resumed["time"],
             **device.original_engine(pid)}
@@ -514,6 +556,75 @@ def exercise_stock_close(editor, device, pid, evidence_path, capture_trace):
             "clockBeforeClose": [before["time"], advanced["time"]]}
 
 
+def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds):
+    from editor_live_floor_qa import floor_state, select_stock_floor, set_field
+
+    _, source, _ = select_stock_floor(editor)
+    label = "Original MV worker recovery QA"
+    set_field(editor, '#mv-event-fields [data-mv-field="label"]', label)
+
+    def draft_retained():
+        device.require_pid(pid)
+        state = floor_state(editor)
+        return bool(state and any(event["id"] == source["id"] and event["label"] == label
+                                  for event in state["events"]))
+
+    ensure(draft_retained(), "The original editor project did not accept the test edit")
+    before = editor.original_status()
+    worker = device.renderer_pid(pid)
+    ensure(worker is not None, "The private Unity worker is not running")
+    device.require_same_apk_uid(pid, worker)
+    editor.click("#mv-native-toggle")
+    wait_for_web_handoff(editor, device, pid)
+    ensure(device.renderer_pid(pid) == worker and draft_retained(),
+           "The normal isolation close lost the retained worker or the editor draft")
+
+    def open_again(previous_session):
+        pressed = editor.evaluate("document.querySelector('#mv-native-toggle')?.getAttribute('aria-pressed')",
+                                  read_only=True)
+        if pressed != "true":
+            editor.click("#mv-native-toggle")
+        wait_for("the same original MV to become available to reopen", lambda: editor.visible("#mv-native-open"), 30)
+        editor.click("#mv-native-open")
+
+        def current():
+            device.require_pid(pid)
+            status = editor.original_status()
+            if status["phase"] == "ready" and status["session"] and status["session"] != previous_session:
+                return status if all(device.original_engine(pid).values()) else None
+            return None
+
+        return wait_for("the real original renderer to reopen from the same editor", current, startup_seconds, interval=1)
+
+    reopened = open_again(before["session"])
+    ensure(device.renderer_pid(pid) == worker and draft_retained(), "The healthy close did not resume the retained Unity worker")
+    device.require_same_apk_uid(pid, worker)
+    # Deliberately kill only the app-owned Unity worker in this disposable QA
+    # device. The editor's existing document and draft must survive that loss.
+    device.run("shell", "run-as", APP, "kill", "-KILL", str(worker))
+
+    def worker_lost():
+        device.require_pid(pid)
+        return (device.renderer_pid(pid) is None and
+                editor.original_status()["phase"] in {"error", "closed", "idle"})
+
+    wait_for("the editor to handle loss of its private Unity worker", worker_lost, 20)
+    ensure(draft_retained(), "Unity worker loss erased the editor's real project edit")
+    recovered = open_again(reopened["session"])
+    replacement = device.renderer_pid(pid)
+    ensure(replacement is not None and replacement != worker, "Reopening did not start a fresh private Unity worker")
+    device.require_same_apk_uid(pid, replacement)
+    if not recovered["playing"]:
+        editor.play_control(False)
+    wait_for("original Unity playback from the replacement worker", editor.original_status, 15,
+             lambda status: status["session"] == recovered["session"] and status["playing"] and
+             status["time"] > recovered["time"] + 0.3)
+    ensure(draft_retained(), "Replacing Unity lost the same editor's project edit")
+    device.capture_preview(evidence_path.with_name(evidence_path.stem + "-worker-recovered.png"), pid)
+    return {"normalClose": True, "sameEditorDocument": True, "draftRetained": True,
+            "stoppedWorkerPid": worker, "replacementWorkerPid": replacement}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adb", default="adb")
@@ -523,11 +634,12 @@ def main():
     close_test = parser.add_mutually_exclusive_group()
     close_test.add_argument("--verify-live-floor", action="store_true")
     close_test.add_argument("--verify-stock-close", action="store_true")
+    close_test.add_argument("--verify-isolated-editor", action="store_true")
     parser.add_argument("--trace-close-container", help="Trace the close in this dedicated local Android container")
     args = parser.parse_args()
     if args.trace_close_container and not (args.verify_live_floor or args.verify_stock_close):
         parser.error("--trace-close-container requires a close test")
-    device = Device(args.adb, args.serial)
+    device = Device(args.adb, args.serial, isolated_editor=args.verify_isolated_editor)
     ensure(not device.run("shell", "pm", "path", "com.klab.lovelive.allstars.global", required=False).strip(),
            "The standalone GL app is installed on this dedicated test device")
     launched = device.run("shell", "am", "start", "-W", "-n", EDITOR, timeout=60)
@@ -558,6 +670,8 @@ def main():
                     result["liveFloor"] = exercise_live_floor(editor, device, pid, args.report, capture_trace)
                 elif args.verify_stock_close:
                     result["stockClose"] = exercise_stock_close(editor, device, pid, args.report, capture_trace)
+                elif args.verify_isolated_editor:
+                    result["isolatedRenderer"] = exercise_isolated_editor(editor, device, pid, args.report, args.startup_seconds)
                 result["devtoolsReconnects"] = editor.reconnections
             except (RuntimeError, ConnectionClosed, InvalidHandshake, OSError, subprocess.TimeoutExpired):
                 try:
