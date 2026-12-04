@@ -3,6 +3,7 @@ package com.tagundo.elichika.mv;
 import android.app.Activity;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
+import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Bundle;
@@ -41,6 +42,10 @@ public final class NativeMvActivity extends Activity {
     public static void onUnityTick() {
         final OriginalDriver driver = activeDriver;
         if (driver != null) driver.tick();
+    }
+
+    public static String unityContentDescription(Resources resources, int resourceId) {
+        return resourceId == 0 ? "3D MV" : resources.getString(resourceId);
     }
 
     @Override protected void onCreate(Bundle saved) {

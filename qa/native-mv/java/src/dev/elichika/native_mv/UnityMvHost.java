@@ -125,7 +125,12 @@ public final class UnityMvHost implements AutoCloseable {
             main.postDelayed(timeout, deadlineMillis);
             if (activityAlreadyResumed) onResume();
         } catch (RuntimeException | LinkageError error) {
-            fail("Unity initialization failed (" + error.getClass().getSimpleName() + ")");
+            final StringBuilder detail = new StringBuilder("Unity initialization failed (")
+                    .append(error.getClass().getSimpleName()).append(')');
+            if (error.getMessage() != null) detail.append(' ').append(error.getMessage());
+            final StackTraceElement[] frames = error.getStackTrace();
+            for (int i = 0; i < Math.min(frames.length, 5); i++) detail.append("\n  at ").append(frames[i]);
+            fail(detail.toString());
         }
     }
 

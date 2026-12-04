@@ -7,6 +7,7 @@ import com.android.tools.smali.dexlib2.iface.Annotation;
 import com.android.tools.smali.dexlib2.iface.AnnotationElement;
 import com.android.tools.smali.dexlib2.iface.ClassDef;
 import com.android.tools.smali.dexlib2.iface.Method;
+import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction;
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction;
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction;
 import com.android.tools.smali.dexlib2.iface.reference.*;
@@ -27,6 +28,10 @@ public final class UnityDexModule {
     private static final String UNITY = "Lcom/unity3d/player/";
     private static final String PLAYER = UNITY + "UnityPlayer;";
     private static final String HOST = "Lcom/tagundo/elichika/mv/NativeMvActivity;";
+    private static final String RESOURCES = "Landroid/content/res/Resources;";
+    private static final String TEXT = "Ljava/lang/String;";
+    private static final String LABEL_LOOKUP = PLAYER + "->a(Landroid/content/Context;)" + TEXT;
+    private static final String LABEL_FALLBACK = HOST + "->unityContentDescription(" + RESOURCES + "I)" + TEXT;
     private static final String FOCUS = "Lcom/klab/lovelive/allstars/fovmod/FovMod;";
     private static final Opcodes OPS = Opcodes.forApi(23);
 
@@ -187,6 +192,41 @@ public final class UnityDexModule {
                 owner.getInterfaces(), owner.getSourceFile(), owner.getAnnotations(), owner.getFields(), methods);
     }
 
+    private static boolean stringLiteral(Instruction instruction, String expected) {
+        return instruction instanceof ReferenceInstruction ref
+                && ref.getReference() instanceof StringReference value && value.getString().equals(expected);
+    }
+
+    private static RenderSite labelLookup(ClassDef owner, boolean patched) {
+        Method target = null;
+        for (Method method : owner.getMethods()) {
+            if (!sig(method).equals(LABEL_LOOKUP)) continue;
+            require(target == null, "More than one Unity accessibility label helper");
+            target = method;
+        }
+        require(target != null && target.getAccessFlags() == 0x000a && target.getImplementation() != null,
+                "Unity accessibility label helper changed");
+        var implementation = target.getImplementation();
+        List<Instruction> instructions = new ArrayList<>();
+        implementation.getInstructions().forEach(instructions::add);
+        require(instructions.size() == 13 && implementation.getRegisterCount() == 5
+                        && implementation.getTryBlocks().isEmpty()
+                        && stringLiteral(instructions.get(4), "game_view_content_description")
+                        && stringLiteral(instructions.get(5), "string")
+                        && call(instructions.get(8), RESOURCES + "->getIdentifier(" + TEXT + TEXT + TEXT + ")I")
+                        && instructions.get(9).getOpcode() == Opcode.MOVE_RESULT,
+                "Unity accessibility resource name/type/lookup changed");
+        Instruction lookup = instructions.get(10);
+        require(lookup instanceof FiveRegisterInstruction registers && registers.getRegisterCount() == 2
+                        && registers.getRegisterC() == 0 && registers.getRegisterD() == 4
+                        && lookup.getOpcode() == (patched ? Opcode.INVOKE_STATIC : Opcode.INVOKE_VIRTUAL)
+                        && call(lookup, patched ? LABEL_FALLBACK : RESOURCES + "->getString(I)" + TEXT)
+                        && instructions.get(11).getOpcode() == Opcode.MOVE_RESULT_OBJECT
+                        && instructions.get(12).getOpcode() == Opcode.RETURN_OBJECT,
+                "Unity accessibility getString call, registers or return flow changed");
+        return new RenderSite(owner, target, instructions, 10);
+    }
+
     private static void write(Path file, Map<String, ClassDef> classes) throws Exception {
         DexFileFactory.writeDexFile(file.toString(), new ImmutableDexFile(OPS, classes.values()));
     }
@@ -204,15 +244,27 @@ public final class UnityDexModule {
         var callback = new ImmutableMethodReference(HOST, "onUnityTick", List.of(), "V");
         var body = new MutableMethodImplementation(baseline.method().getImplementation());
         body.addInstruction(0, new BuilderInstruction35c(Opcode.INVOKE_STATIC, 0, 0, 0, 0, 0, 0, callback));
+        ClassDef tickPatched = withMethod(baseline, body);
+        RenderSite oldLabel = labelLookup(tickPatched, false);
+        var labelBody = new MutableMethodImplementation(oldLabel.method().getImplementation());
+        var fallback = new ImmutableMethodReference(HOST, "unityContentDescription", List.of(RESOURCES, "I"), TEXT);
+        labelBody.replaceInstruction(oldLabel.index(),
+                new BuilderInstruction35c(Opcode.INVOKE_STATIC, 2, 0, 4, 0, 0, 0, fallback));
 
         Path dir = Files.createTempDirectory(output.getParent(), ".unity-dex-verification-");
         Path unpatched = dir.resolve("stock.dex"), patched = dir.resolve("overlay.dex"), reverted = dir.resolve("reverted.dex");
         try {
             write(unpatched, classes);
             Map<String, ClassDef> edited = new TreeMap<>(classes);
-            edited.put(baseline.owner().getType(), withMethod(baseline, body));
+            edited.put(PLAYER, withMethod(oldLabel, labelBody));
             write(patched, edited);
             var decoded = sorted(DexFileFactory.loadDexFile(patched.toFile(), OPS).getClasses());
+            RenderSite emittedLabel = labelLookup(decoded.get(PLAYER), true);
+            var restoreLabel = new MutableMethodImplementation(emittedLabel.method().getImplementation());
+            var originalLookup = new ImmutableMethodReference(RESOURCES, "getString", List.of("I"), TEXT);
+            restoreLabel.replaceInstruction(emittedLabel.index(),
+                    new BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 2, 0, 4, 0, 0, 0, originalLookup));
+            decoded.put(PLAYER, withMethod(emittedLabel, restoreLabel));
             RenderSite emitted = site(decoded.values());
             require(sig(emitted.method()).equals(sig(baseline.method())) && emitted.index() == 1
                             && emitted.instructions().size() == 4
@@ -225,7 +277,7 @@ public final class UnityDexModule {
             decoded.put(emitted.owner().getType(), withMethod(emitted, reverse));
             write(reverted, decoded);
             require(Files.mismatch(unpatched, reverted) == -1,
-                    "Restoring the one hook did not recover all stock closure bytes");
+                    "Restoring both expected edits did not recover all stock closure bytes");
             Files.move(patched, output);
         } finally {
             Files.deleteIfExists(reverted);
@@ -233,7 +285,7 @@ public final class UnityDexModule {
             Files.deleteIfExists(unpatched);
             Files.deleteIfExists(dir);
         }
-        System.out.println("PRESERVATION PASS: one tick invocation, stock DEX body recoverable byte-for-byte");
+        System.out.println("PRESERVATION PASS: one tick and one scoped accessibility getString replacement; reverting both restores stock DEX bytes");
     }
 
     public static void main(String[] args) throws Exception {
