@@ -368,7 +368,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         output.setVisibility(View.INVISIBLE);
         Log.i(TAG, "MV_EDITOR WORKER_EXIT hostPid=" + Process.myPid() + " workerPid=" + workerPid);
         if (closeCompletion != null) completeClose(1);
-        else if (!closed && !failed) unexpectedExit.run();
+        else if (!closed) unexpectedExit.run();
     }
 
     @Override public void setConfiguration(Configuration configuration) { }

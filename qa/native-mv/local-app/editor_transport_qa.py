@@ -554,11 +554,11 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
 
     def read_ready():
         device.require_pid(pid)
+        status = editor.original_status()
+        ensure(status.get("phase") not in {"error", "closed"}, "Unity stopped opening the imported MV")
         evidence = device.original_engine(pid)
         if not evidence["originalFrame"]:
             return None
-        status = editor.original_status()
-        ensure(status.get("phase") != "error", "Unity reported an error opening the imported MV")
         if status.get("phase") == "ready":
             ensure(all(evidence.values()), "Unity did not report its original domain, scene, and first frame")
             return status
@@ -649,7 +649,8 @@ def exercise_stock_close(editor, device, pid, evidence_path, capture_trace):
             "clockBeforeClose": [before["time"], advanced["time"]]}
 
 
-def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds, private_worker=None):
+def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds, *, private_worker=None,
+                             reopen_native=False):
     from editor_live_floor_qa import floor_state, select_stock_floor, set_field
 
     _, source, _ = select_stock_floor(editor)
@@ -726,7 +727,7 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
              value["time"] > returned["time"] + 0.3)
     focused_after_home = device.window_focus()
 
-    if private_worker is None:
+    if private_worker is None and not reopen_native:
         editor.click("#mv-native-toggle")
         wait_for_web_handoff(editor, device, pid)
         ensure(device.renderer_pid(pid) is None and clip_label() == label,
@@ -817,6 +818,7 @@ def main():
     parser.add_argument("--verify-isolated-editor", action="store_true")
     parser.add_argument("--original-high-quality", action="store_true")
     parser.add_argument("--verify-private-worker", action="store_true", help="Require a fresh app-owned server and profile")
+    parser.add_argument("--reopen-native", action="store_true", help="Use the editor's native reopen control for worker lifecycle tests")
     parser.add_argument("--require-page-size", type=int, choices=(4096, 16384),
                         help="Require the Android system to report this kernel page size in bytes")
     parser.add_argument("--trace-close-container", help="Trace the close in this dedicated local Android container")
@@ -825,8 +827,8 @@ def main():
         parser.error("--trace-close-container requires a close test")
     if args.verify_stock_close and (args.verify_live_camera or args.verify_live_floor or args.verify_isolated_editor):
         parser.error("--verify-stock-close must run by itself with the inline renderer")
-    if args.verify_private_worker and not args.verify_isolated_editor:
-        parser.error("--verify-private-worker requires --verify-isolated-editor")
+    if (args.verify_private_worker or args.reopen_native) and not args.verify_isolated_editor:
+        parser.error("--verify-private-worker and --reopen-native require --verify-isolated-editor")
     device = Device(args.adb, args.serial, isolated_editor=args.verify_isolated_editor)
     private_worker = None
     if args.verify_private_worker:
@@ -878,8 +880,9 @@ def main():
                     playback = args.report.with_name(args.report.stem + "-isolated-playback.json")
                     playback.parent.mkdir(parents=True, exist_ok=True)
                     playback.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-                    result["isolatedRenderer"] = exercise_isolated_editor(editor, device, pid, args.report,
-                                                                          args.startup_seconds, private_worker)
+                    result["isolatedRenderer"] = exercise_isolated_editor(
+                        editor, device, pid, args.report, args.startup_seconds,
+                        private_worker=private_worker, reopen_native=args.reopen_native)
                 if args.verify_live_camera and args.verify_live_floor:
                     compositor_failure = result["liveCamera"]["compositor"].get("failure")
                     ensure(not compositor_failure, compositor_failure)
@@ -894,6 +897,7 @@ def main():
                                      keyboardTrusted: window.__elichikaQaKeyboard ?? null,
                                      playbackPressed: play?.getAttribute('aria-pressed'),
                                      playbackDisabled: play?.disabled,
+                                     importStatus: document.querySelector('#mv-status')?.textContent ?? null,
                                      viewportVisible: !!surface?.getClientRects().length,
                                      documentVisible: document.visibilityState === 'visible' };
                         })()""", read_only=True)
