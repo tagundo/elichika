@@ -669,7 +669,7 @@ jobs:
               $i.managedPack == $f.managedPack and ($f.managedPack.editedFov - $f.managedPack.stockFov == 2) and
               $f.ordinary.timelineKeyHex != $f.stock.timelineKeyHex and $f.ordinary.stageScene == $f.stock.stageScene and
               $p.ordinaryCatalogSha256 == $f.canonicalCatalogSha256 and
-              $p.stage == "ordinary-and-before-mod-unity-content-verified" and
+              $p.stage == "ordinary-and-before-mod-unity-content-verified" and $p.draftRestored and
               ($p.profiles | map(.profile) == ["ordinary", "stock", "returned"] and
                 map(.privateSnapshotCount) == [0, 1, 0] and (map(.workerPid) | unique | length) == 3 and
                 map(.managedPackSha256) == [$f.managedPack.sha256, $f.managedPack.sha256, $f.managedPack.sha256] and

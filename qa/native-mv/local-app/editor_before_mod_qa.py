@@ -85,6 +85,14 @@ def verify_before_mod(editor, device, pid, report, fixture, evidence, private_wo
             } : null;
         })()""", read_only=True)
 
+    def draft_digest():
+        return editor.evaluate("""(async () => {
+            const {token, ...draft} = window.MVStudio.getState().project;
+            const bytes = new TextEncoder().encode(window.MVStudioEditHistory.stable(draft));
+            const digest = await crypto.subtle.digest('SHA-256', bytes);
+            return Array.from(new Uint8Array(digest));
+        })()""", read_only=True)
+
     def switch_profile():
         ensure(editor.visible("#mv-stock-view"), "The editor did not offer before-mod comparison")
         editor.evaluate("document.querySelector('#mv-stock-view').click()")
@@ -95,6 +103,8 @@ def verify_before_mod(editor, device, pid, report, fixture, evidence, private_wo
 
         def native_ready():
             device.require_pid(pid)
+            import_error = editor.evaluate("document.querySelector('#mv-status.mv-error')?.textContent ?? ''", read_only=True)
+            ensure(not import_error, f"The editor could not load the {label} profile: {import_error}")
             state = editor.original_status()
             ensure(state.get("phase") != "error", f"The original engine rejected the {label} profile")
             worker = device.renderer_pid(pid)
@@ -136,8 +146,11 @@ def verify_before_mod(editor, device, pid, report, fixture, evidence, private_wo
         return row
 
     ordinary = check_profile("ordinary", False)
+    saved_draft = draft_digest()
     switch_profile()
     original = check_profile("stock", True, ordinary)
     switch_profile()
     check_profile("returned", False, original)
+    evidence["draftRestored"] = draft_digest() == saved_draft
+    ensure(evidence["draftRestored"], "Returning from the original MV changed the saved editor project")
     evidence["stage"] = "ordinary-and-before-mod-unity-content-verified"
