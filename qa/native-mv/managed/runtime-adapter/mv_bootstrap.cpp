@@ -379,17 +379,22 @@ struct Game {
         }
     }
 
-    void loginLocal(int32_t userId, int32_t priorCount, AuthorizationKey &key) {
-        requireLocalEndpoint();
-        if (call(currentUserId)) throw std::runtime_error("Isolated native account requires a fresh application profile");
+    Ref makeCompletion() {
         const Ref type = api.type_get_object(api.class_get_type(action));
         const Ref methodInfo = api.method_get_object(completionMethod, nullptr);
-        if (!type || !methodInfo) throw std::runtime_error("Original authorization completion method unavailable");
+        if (!type || !methodInfo) throw std::runtime_error("Original managed completion method unavailable");
         void *completionArgs[] = {type, methodInfo};
         const Ref callback = call(createDelegate, nullptr, completionArgs);
         if (!callback || api.object_get_class(callback) != action) {
-            throw std::runtime_error("Original authorization completion delegate unavailable");
+            throw std::runtime_error("Original managed completion delegate unavailable");
         }
+        return callback;
+    }
+
+    void loginLocal(int32_t userId, int32_t priorCount, AuthorizationKey &key) {
+        requireLocalEndpoint();
+        if (call(currentUserId)) throw std::runtime_error("Isolated native account requires a fresh application profile");
+        const Ref callback = makeCompletion();
         const Ref managedKey = api.array_new(byte, key.size());
         if (!managedKey) throw std::runtime_error("Original authorization array allocation failed");
         for (int32_t i = 0; i < static_cast<int32_t>(key.size()); ++i) {
@@ -455,9 +460,9 @@ struct Game {
             foundStage = true;
         }
         if (!deckTab || !foundStage) throw std::runtime_error("Original game does not offer the requested deck and unlocked stage");
-        // The original RPC success continuation populates all live state before
-        // checking its optional Action. Observe completion on the next engine tick.
-        void *args[] = {deckTab, &request.difficulty, &request.stage, nullptr};
+        // This overload invokes its completion delegate after populating the live state.
+        // A genuine no-op Action lets the original call complete without starting UI.
+        void *args[] = {deckTab, &request.difficulty, &request.stage, makeCompletion()};
         call(play, nullptr, args);
     }
 

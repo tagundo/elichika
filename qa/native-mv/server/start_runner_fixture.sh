@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 3 ]]; then
-  printf 'Usage: %s PINNED_ELICHIKA_SOURCE PINNED_GL_APK EMPTY_WORK_DIRECTORY\n' "$0" >&2
+if [[ $# != 3 && ( $# != 4 || "${4-}" != "--archive-fallback" ) ]]; then
+  printf 'Usage: %s PINNED_ELICHIKA_SOURCE PINNED_GL_APK EMPTY_WORK_DIRECTORY [--archive-fallback]\n' "$0" >&2
   exit 2
 fi
 root=$(cd -- "$1" && pwd)
@@ -44,8 +44,11 @@ protocol="$lab/server/probe_protocol.py"
 expected_protocol=b33ebe671877997a3e0f7f05c74afd923bd18af63dbf58d4b403d8045b879295
 printf '%s  %s\n' "$expected_protocol" "$protocol" | sha256sum --check --status
 
+extra=()
+if [[ $# == 4 ]]; then extra=(--archive-fallback); fi
+
 exec python3 -B "$lab/server/start_native_mv_fixture.py" \
   --binary "$work/elichika-server" --product "$root" --apk "$apk" \
   --session "$lab/inputs/fixtures/1203503-golden-session.json" \
   --archive-inventory "$work/GL-Android-English.json" \
-  --protocol "$protocol" --private-root "$work/device-fixture"
+  --protocol "$protocol" --private-root "$work/device-fixture" "${extra[@]}"

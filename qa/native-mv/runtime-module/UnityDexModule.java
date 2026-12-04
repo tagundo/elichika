@@ -363,6 +363,8 @@ public final class UnityDexModule {
         pending.add("Lcom/klab/jackpot/UnityPermissionBridge;");
         pending.add("Lcom/klab/jackpot/billing/UnityBridge;");
         pending.add("Lcom/klab/jackpot/platformmessage/UnityBridge;");
+        pending.add("Lcom/klab/jackpot/notification/UnityBridge;");
+        pending.add("Lpenguin/klab/com/nativeutility/network/UnityBridge;");
         pending.add("Lcom/klab/jackpot/Listener;");
         pending.add("Lcom/klab/jackpot/PermissionListener;");
         Set<String> hostSharedReferences = new TreeSet<>();
@@ -383,7 +385,8 @@ public final class UnityDexModule {
                         "Landroid/app/Application;", "Landroid/app/Service;",
                         "Landroid/content/BroadcastReceiver;", "Landroid/content/ContentProvider;").contains(ancestor);
                 require(!component || Set.of("Lcom/android/billingclient/api/ProxyBillingActivity;",
-                        "Lcom/android/billingclient/api/zzg;").contains(name),
+                        "Lcom/android/billingclient/api/zzg;",
+                        "Lcom/klab/jackpot/notification/LocalNotificationReceiver;").contains(name),
                         "Unexpected Android component class in the DEX closure: " + name);
             }
 
@@ -410,7 +413,7 @@ public final class UnityDexModule {
         System.out.println("Non-framework unresolved names: " + missing);
         System.out.println("Host-provided focus policy: " + focusCalls);
         System.out.println("Reused host-owned classes: " + hostSharedReferences);
-        System.out.println("No manifest changes. Only two allowed billing SDK Activity class definitions; no Adjust or Play auth/game APIs");
+        System.out.println("No manifest changes. Unregistered billing/notification SDK definitions; no Adjust or Play auth/game APIs");
 
         System.out.println("Original Unity strings: " + observedStrings);
         System.out.println("Render call: " + sig(render.method()) + " at " + render.index()

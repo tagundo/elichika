@@ -3,6 +3,7 @@
 import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -56,9 +57,10 @@ def verify_and_copy_keys(args, home, protocol):
 
 
 class Monitor:
-    def __init__(self, root, profiles, executor):
+    def __init__(self, root, profiles, executor, recover_missing=True):
         self.root, self.profiles = root, profiles
         self.executor = executor
+        self.recover_missing = recover_missing
         self.status = root / "traffic.jsonl"
         self.status.touch(mode=0o600, exist_ok=False)
         self.lock = Lock()
@@ -81,7 +83,7 @@ class Monitor:
             code = int(status)
             self.emit(method=method, route=endpoint, status=code)
             pack = PACK_PATH.fullmatch(endpoint)
-            if method == "GET" and pack and code in (404, 500, 502, 503, 504):
+            if self.recover_missing and method == "GET" and pack and code in (404, 500, 502, 503, 504):
                 self.executor.submit(self.recover, endpoint, pack[1])
 
     def recover(self, endpoint, name):
@@ -164,16 +166,22 @@ def start(args, home):
 
     owner_port = loopback_port()
     origin = f"http://127.0.0.1:{owner_port}"
-    private_json(home / "config.json", {"server_address": f"127.0.0.1:{owner_port}",
-                 "cdn_server": "http://127.0.0.1:1/static/", "cdn_cache_dir": str(pack_dir), "cdn_cache": True})
     tools = home / "installed-app-path"
     tools.mkdir(mode=0o700)
     nonce = secrets.token_hex(16)
     child_env = {**os.environ, "ELICHIKA_READY_TOKEN": nonce, "PATH": str(tools)}
     transport = urllib.request.build_opener(urllib.request.ProxyHandler({}), protocol.NoRedirect())
 
-    with ThreadPoolExecutor(max_workers=3) as executor:
-        monitor = Monitor(home, {row["name"]: row for row in inventory["objects"]}, executor)
+    with ExitStack() as services, ThreadPoolExecutor(max_workers=3) as executor:
+        monitor = Monitor(home, {row["name"]: row for row in inventory["objects"]}, executor,
+                          recover_missing=not args.archive_fallback)
+        cdn = "http://127.0.0.1:1/static/"
+        if args.archive_fallback:
+            from archive_fallback import private_archive_origin
+
+            cdn = services.enter_context(private_archive_origin(inventory, monitor.emit))
+        private_json(home / "config.json", {"server_address": f"127.0.0.1:{owner_port}",
+                     "cdn_server": cdn, "cdn_cache_dir": str(pack_dir), "cdn_cache": True})
         process = subprocess.Popen([str(args.binary.resolve())], cwd=home, env=child_env, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, text=True, errors="replace")
         thread = Thread(target=monitor.watch, args=(process.stdout,), daemon=True)
@@ -225,6 +233,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("binary", "product", "archive-inventory", "session", "protocol", "apk", "private-root"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--archive-fallback", action="store_true")
     create_fixture(parser.parse_args())
 
 

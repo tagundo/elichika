@@ -21,6 +21,7 @@ ANDROID = "http://schemas.android.com/apk/res/android"
 NONE = 0xFFFFFFFF
 NATIVE_PREFIX = "lib/arm64-v8a/"
 RUNTIME_ASSETS = ("assets/bin/Data/", "assets/Sound/", "assets/HapticEffects/")
+RUNTIME_NETWORK_RESOURCES = {"okhttp3/internal/publicsuffix/publicsuffixes.gz"}
 RUNTIME_LIBRARIES = frozenset({
     "libjackpot-core.so", "libcri_atom_haptix_android.so", "libmain.so", "libPenguin.so",
     "libklbvfs.so", "libil2cpp.so", "libKLab.NativeInput.Native.so", "libSmartBeatNdk.so",
@@ -187,6 +188,7 @@ def compose(args, metadata):
                   "Unsupported host DEX layout")
             runtime_names = {name for name in runtime_files if name.startswith(RUNTIME_ASSETS) and
                              not runtime_files[name].is_dir()} | {NATIVE_PREFIX + name for name in RUNTIME_LIBRARIES}
+            runtime_names.update(RUNTIME_NETWORK_RESOURCES)
             check(runtime_names <= runtime_files.keys(), "Pinned source missing runtime components")
             check(not host_files.keys() & runtime_names, "Runtime component collides with Elichika content")
             for required in ("boot.config", "globalgamemanagers", "Managed/Metadata/global-metadata.dat"):

@@ -132,7 +132,7 @@ jobs:
           git -C loopback-fixture-source submodule update --init --depth 1 assets
           mkdir -p "$work/fixture"
           bash qa/native-mv/server/start_runner_fixture.sh "$PWD/loopback-fixture-source" \
-            "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" "$work/fixture" > "$work/fixture/private-startup.log" 2>&1 &
+            "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" "$work/fixture" --archive-fallback > "$work/fixture/private-startup.log" 2>&1 &
           server=$!
           for attempt in $(seq 1 240); do
             if [[ -s "$work/fixture/device-fixture/device-endpoint.json" ]]; then exit 0; fi
