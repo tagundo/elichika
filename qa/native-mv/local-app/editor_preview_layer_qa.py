@@ -5,7 +5,7 @@ import re
 
 from PIL import Image
 
-from editor_floor_render_qa import center_preview, surface_bounds
+from editor_floor_render_qa import surface_bounds
 from editor_transport_qa import ensure, wait_for
 
 
@@ -16,7 +16,15 @@ def verify_preview_layer(editor, device, pid, read, evidence_path, evidence):
     editor.seek(6.1)
     frame = wait_for("the paused MV frame for the menu check", read, 15,
                      lambda status: not status["playing"] and abs(status["time"] - 6.1) < 0.1)
-    bounds = center_preview(editor, device, pid)
+    # At tablet widths the right-aligned menu opens over the inspector. Fold
+    # the inspector with its own control so the same menu crosses Unity.
+    side_panel = "#mv-inspector-toggle"
+    expanded = editor.visible(side_panel + '[aria-expanded="true"]')
+    if expanded:
+        editor.click(side_panel, touch=True)
+        wait_for("the side inspector to fold", lambda: editor.visible(side_panel + '[aria-expanded="false"]'), 5)
+    editor.evaluate("document.scrollingElement.scrollTop = 0")
+    bounds = surface_bounds(editor, device, pid)
 
     def capture(phase):
         path = evidence_path.with_name(f"{evidence_path.stem}-preview-layer-{phase}.png")
@@ -34,13 +42,18 @@ def verify_preview_layer(editor, device, pid, read, evidence_path, evidence):
         return wait_for(f"{selector} to overlap the actual MV stage", lambda: editor.evaluate(f"""(() => {{
             const panel = document.querySelector({json.dumps(selector)});
             if (!panel) return null;
-            const stage = document.querySelector('#mv-scene').getBoundingClientRect();
+            const scene = document.querySelector('#mv-scene').getBoundingClientRect();
+            const viewport = visualViewport;
+            const stage = {{left: Math.max(scene.left, viewport.offsetLeft), top: Math.max(scene.top, viewport.offsetTop),
+                            right: Math.min(scene.right, viewport.offsetLeft + viewport.width),
+                            bottom: Math.min(scene.bottom, viewport.offsetTop + viewport.height)}};
             const box = panel.getBoundingClientRect();
             const left = Math.max(stage.left, box.left + 4), right = Math.min(stage.right, box.right - 4);
             const top = Math.max(stage.top, box.top + 4), bottom = Math.min(stage.bottom, box.bottom - 4);
             if (right - left < 8 || bottom - top < 8) return null;
-            return {{ left: (left - stage.left) / stage.width, right: (right - stage.left) / stage.width,
-                      top: (top - stage.top) / stage.height, bottom: (bottom - stage.top) / stage.height,
+            const width = stage.right - stage.left, height = stage.bottom - stage.top;
+            return {{ left: (left - stage.left) / width, right: (right - stage.left) / width,
+                      top: (top - stage.top) / height, bottom: (bottom - stage.top) / height,
                       background: getComputedStyle(panel).backgroundColor }};
         }})()""", read_only=True), 8)
 
@@ -63,7 +76,7 @@ def verify_preview_layer(editor, device, pid, read, evidence_path, evidence):
                    for before, after in zip(first.getdata(), second.getdata())) / (first.width * first.height)
 
     clipped = capture("stage")
-    editor.click("#mv-panel-menu > summary", physical=True)
+    editor.click("#mv-panel-menu > summary", touch=True)
     overlap = measure_overlap("#mv-panel-menu[open] #mv-panel-options")
     evidence.update({"stage": "measuring-overlaid-menu", "viewport": bounds, "menuOverlap": overlap})
     ensure(surface_bounds(editor, device, pid) == bounds, "Opening the editor menu changed the original viewport")
@@ -80,10 +93,11 @@ def verify_preview_layer(editor, device, pid, read, evidence_path, evidence):
                      "unchangedVisibleStageShare": round(unchanged, 4)})
     ensure(after >= 0.35 and after - before >= 0.25 and unchanged >= 0.7,
            "The Android compositor did not show the editor menu above the visible Unity frame")
-    editor.click("#mv-panel-menu > summary", physical=True)
+    editor.click("#mv-panel-menu > summary", touch=True)
+    wait_for("the real panel menu to close", lambda: not editor.visible("#mv-panel-menu[open]"), 5)
 
     evidence["stage"] = "measuring-overlaid-dialog"
-    editor.click("#mv-import-game", physical=True)
+    editor.click("#mv-import-game", touch=True)
     overlap = measure_overlap("#mv-game-picker[open]")
     ensure(editor.visible("body.mv-composited-preview") and surface_bounds(editor, device, pid) == bounds,
            "The Android MV dialog detached or moved the underlying Unity surface")
@@ -92,10 +106,12 @@ def verify_preview_layer(editor, device, pid, read, evidence_path, evidence):
                      "dialogColorShareOpen": round(after, 4)})
     ensure(after >= 0.25 and after - before >= 0.2,
            "The Android compositor did not show the song picker above Unity")
-    editor.click("#mv-game-close", physical=True)
+    editor.click("#mv-game-close", touch=True)
     wait_for("the real song picker to close", lambda: not editor.visible("#mv-game-picker"), 5)
     restored = unchanged_pixels(clipped, capture("restored"), uncovered)
     evidence["restoredStageShare"] = round(restored, 4)
     ensure(restored >= 0.7, "Closing the editor dialog did not restore the same visible original MV frame")
+    if expanded:
+        editor.click(side_panel, touch=True)
     evidence["stage"] = "editor-overlays-composited-over-unity"
 
