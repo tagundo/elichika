@@ -55,6 +55,11 @@ FOUNDATION_EXPORT NSDictionary *SIFASMVBindingsStatus(void);
  * is impersonated when the selected MV has not been loaded in the game. */
 FOUNDATION_EXPORT NSDictionary *_Nullable SIFASMVBindingsEditorCurrentTarget(void);
 FOUNDATION_EXPORT NSDictionary *_Nullable SIFASMVBindingsEditorRequest(NSDictionary *request, NSString *_Nullable *_Nullable error);
+typedef NS_ENUM(NSUInteger, SIFASMVEditorVisibility) {
+    SIFASMVEditorVisible, SIFASMVEditorHidden, SIFASMVEditorDetached,
+};
+/* Only a pause owned by this editor may be resumed on handoff to the game. */
+FOUNDATION_EXPORT void SIFASMVBindingsEditorSetVisibility(SIFASMVEditorVisibility visibility);
 
 FOUNDATION_EXPORT NSDictionary *SIFASMVBindingsSongSnapshot(void);
 FOUNDATION_EXPORT NSDictionary *SIFASMVBindingsAudioSelection(void);

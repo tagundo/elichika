@@ -1093,6 +1093,50 @@ static void attachEditorPlayback(const editorPlayback::Loaded &loaded) {
     editorPlayback::sessionState = loaded.stateId;
     editorPlayback::editorPaused = false;
 }
+static void reconcileEditorVisibility() {
+    using namespace editorPlayback;
+    if (!session || visibility == SIFASMVEditorVisible) return;
+    if (visibility == SIFASMVEditorDetached && !editorPaused) {
+        const bool cancelPicker = opening && queueOnUnityThread() && queueNavigation.usePickerDeck;
+        clearSession();
+        // Stop the editor-owned picker work without changing a transition the
+        // game has already accepted. A late callback no longer owns a session.
+        if (cancelPicker) queueCompleteNavigation(@"The original MV editor closed.");
+        return;
+    }
+    if (opening || (visibility == SIFASMVEditorHidden && editorPaused)) return;
+    Loaded loaded;
+    const Readiness readiness = readLoaded(loaded);
+    if (readiness == Readiness::Busy || readiness == Readiness::Unavailable) return;
+    if (readiness != Readiness::Ready || !stableSession(loaded) || loaded.managerState != 1) {
+        clearSession();
+        return;
+    }
+    if (visibility == SIFASMVEditorDetached) {
+        // The mediator may still be processing an editor pause. Restore it
+        // only on the same scene and only after the native pause has settled.
+        if (!readyToPlay(loaded)) return;
+        using Resume = void (*)(void *, const void *);
+        native<Resume>(profile.resume.address)(loaded.mediator, nullptr);
+        clearSession();
+    } else if (readyToPause(loaded)) {
+        using Pause = void (*)(void *, uint16_t, const void *);
+        native<Pause>(profile.pause.address)(loaded.mediator, 0, nullptr);
+        editorPaused = true;
+    }
+}
+void SIFASMVBindingsEditorSetVisibility(SIFASMVEditorVisibility next) {
+    if (![NSThread isMainThread]) return;
+    using namespace editorPlayback;
+    try {
+        if (visibility == SIFASMVEditorDetached && session && next != SIFASMVEditorDetached) {
+            reconcileEditorVisibility();
+            if (session) return;
+        }
+        visibility = next;
+        reconcileEditorVisibility();
+    } catch (...) { }
+}
 static BOOL editorNavigate(NSDictionary *target, const QueuedSelection &selection) {
     using namespace editorPlayback;
     NSString *nextSession = NSUUID.UUID.UUIDString;
@@ -1102,6 +1146,7 @@ static BOOL editorNavigate(NSDictionary *target, const QueuedSelection &selectio
         Loaded next;
         if (!failure && readLoaded(next) == Readiness::Ready && sameTarget(target, next)) {
             attachEditorPlayback(next);
+            reconcileEditorVisibility();
         } else {
             clearSession();
             openError = failure ?: @"The original game loaded a different MV, stage or timeline.";
@@ -1132,14 +1177,16 @@ NSDictionary *SIFASMVBindingsEditorRequest(NSDictionary *request, NSString **err
         !queueSelectionInt(request[@"version"], 1, version) || version != 1)
         return reject(@"Invalid original MV request.");
     try {
+        reconcileEditorVisibility();
         Loaded loaded;
         const Readiness readiness = readLoaded(loaded);
+        if (!opening && readiness == Readiness::Ready && session && !stableSession(loaded)) clearSession();
         if ([command isEqual:@"status"]) return status(readiness, loaded);
         if ([command isEqual:@"open"]) {
             QueuedSelection selection{};
             id target = request[@"target"];
             if (!targetSelection(target, selection)) return reject(@"Invalid original MV target for this client region.");
-            if (opening || (readiness != Readiness::Idle && readiness != Readiness::Ready))
+            if (visibility != SIFASMVEditorVisible || opening || (readiness != Readiness::Idle && readiness != Readiness::Ready))
                 return reject(@"The original game is not ready to change MVs.");
             openError = nil;
             if (readiness == Readiness::Ready && sameTarget(target, loaded)) {
@@ -1165,6 +1212,8 @@ NSDictionary *SIFASMVBindingsEditorRequest(NSDictionary *request, NSString **err
             clearSession();
             return status(readiness, loaded, true);
         }
+        if (visibility != SIFASMVEditorVisible)
+            return reject(@"The original MV editor is hidden.");
         if ([command isEqual:@"pause"] && readyToPause(loaded)) {
             // Two original bool fields: tutorial waiting and audio fade. The
             // original mediator queues the real stage/audio/animation pause.
@@ -1359,7 +1408,13 @@ extern "C" void SIFASMVLiveUpdate(void *self,const void *mi) {
             runtime_rejected=true;record_failure("This game client does not match the verified MV export interfaces");phase("unsupported MV interfaces");}
         if(!runtime_ready){fallback(self,mi);return;}
     }
-    if(!active){observe(self);fallback(self,mi);return;}
+    if(!active){
+        observe(self);
+        if ([NSThread isMainThread] && editorPlayback::visibility != SIFASMVEditorVisible) {
+            try { reconcileEditorVisibility(); } catch (...) { }
+        }
+        fallback(self,mi);return;
+    }
     if(self!=director){abandoned=true;fail("Different live director appeared during export");observe(self);fallback(self,mi);return;}
     if(advancing&&!original_call(LIVE,self))fail("MV beat/shader update failed");
 }

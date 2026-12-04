@@ -442,6 +442,10 @@ static const elichika::AppUISize &ELStoredAppUISize(void) {
     elichika::InlineMVViewport _originalMVViewport;
 }
 - (void)restoreOriginalMVViewport;
+- (void)suspendOriginalMVPreview;
+- (void)detachOriginalMVPreview;
+@property(nonatomic,copy) NSString *originalMVDocument;
+@property(nonatomic,assign) NSUInteger originalMVDocumentGeneration;
 @property(nonatomic,strong) UILabel *statusLabel;
 @property(nonatomic,strong) UIActivityIndicatorView *spinner;
 @property(nonatomic,assign) NSInteger selectedWebSection;
@@ -561,7 +565,7 @@ static BOOL ELIsOfflineAccountProbeURL(NSURL *url) {
 }
 #endif
 static void ELHidePanel(void) {
-    [ELPanel restoreOriginalMVViewport];
+    [ELPanel detachOriginalMVPreview];
     ELPanelWindow.hidden=YES;
     UIWindow *window=ELGameWindow ?: ELFindGameWindow(); [window makeKeyWindow];
 }
@@ -678,6 +682,14 @@ BOOL ElichikaHostShowGame(void) {
 - (void)restoreOriginalMVViewport {
     _originalMVViewport.restore();
 }
+- (void)suspendOriginalMVPreview {
+    [self restoreOriginalMVViewport];
+    SIFASMVBindingsEditorSetVisibility(SIFASMVEditorHidden);
+}
+- (void)detachOriginalMVPreview {
+    [self restoreOriginalMVViewport];
+    SIFASMVBindingsEditorSetVisibility(SIFASMVEditorDetached);
+}
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     [self restoreOriginalMVViewport];
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
@@ -707,8 +719,8 @@ BOOL ElichikaHostShowGame(void) {
     [self presentViewController:menu animated:YES completion:nil];
 }
 - (void)selectDestination:(NSInteger)destination {
-    if (destination!=(NSInteger)elichika::Destination::mv) [self restoreOriginalMVViewport];
     if (destination<0 || destination>=(NSInteger)elichika::Destination::count) return;
+    if (destination!=(NSInteger)elichika::Destination::mv) [self suspendOriginalMVPreview];
     const auto choice=static_cast<elichika::Destination>(destination);
     if (choice==elichika::Destination::gameSettings) { [self showGameSettings]; return; }
     if (!_managementAvailable) return;
@@ -993,20 +1005,36 @@ BOOL ElichikaHostShowGame(void) {
     return [web loadRequest:request];
 }
 - (void)webViewWebContentProcessDidTerminate:(WKWebView *)web {
-    if (web==_sectionWebViews[@3]) [self restoreOriginalMVViewport];
+    if (web==_sectionWebViews[@3]) {
+        ++_originalMVDocumentGeneration;
+        _originalMVDocument=nil;
+        [self detachOriginalMVPreview];
+    }
     if (![_sectionWebViews.allValues containsObject:web]) return;
     [_failedPanels addObject:web];
     [_panelErrors setObject:ELButtonText(@"WebKit ended the page's content process.",@"WebKit이 페이지의 웹 프로세스를 종료했습니다.",@"WebKitがページのコンテンツプロセスを終了しました。") forKey:web];
     if (web==_web) [self refresh];
 }
 - (void)webView:(WKWebView *)web didStartProvisionalNavigation:(WKNavigation *)navigation {
-    if (web==_sectionWebViews[@3]) [self restoreOriginalMVViewport];
+    if (web==_sectionWebViews[@3]) {
+        ++_originalMVDocumentGeneration;
+        _originalMVDocument=nil;
+        [self detachOriginalMVPreview];
+    }
     [_failedPanels removeObject:web]; [_panelErrors removeObjectForKey:web];
 #if ELICHIKA_SIMULATOR_PROBE
     if (web==_web && _managementProbeReply && _managementProbeStep==2) _managementProbeNavigation=navigation;
 #endif
 }
 - (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation {
+    if (web==_sectionWebViews[@3] && ELIsOriginalMVEditorURL(web.URL)) {
+        const NSUInteger generation=_originalMVDocumentGeneration;
+        [web evaluateJavaScript:@"window.__elichikaNativeDocument" completionHandler:^(id value, NSError *error) {
+            if (!error && generation==self.originalMVDocumentGeneration && web==self.sectionWebViews[@3] &&
+                ELIsOriginalMVEditorURL(web.URL) && [value isKindOfClass:NSString.class] &&
+                [value length] && [value length]<=128) self.originalMVDocument=value;
+        }];
+    }
     [self applyLanguageToWebView:web];
     [self applyDestinationToWebView:web];
 #if ELICHIKA_SIMULATOR_PROBE
@@ -1480,7 +1508,7 @@ BOOL ElichikaHostShowGame(void) {
     }
     if ([action isEqual:@"originalMV"]) {
         if (source!=_sectionWebViews[@3] || !ELIsOriginalMVEditorURL(message.frameInfo.request.URL) ||
-            !ELIsOriginalMVEditorURL(source.URL)) {
+            !ELIsOriginalMVEditorURL(source.URL) || ![_originalMVDocument isEqual:document]) {
             [self reply:identifier inWebView:source document:document result:nil error:@"The original MV bridge is available only in Elichika's local editor."];
             return;
         }
@@ -1490,28 +1518,38 @@ BOOL ElichikaHostShowGame(void) {
             return;
         }
         const BOOL viewportRequest=[control[@"command"] isEqual:@"viewport"];
+        const BOOL opening=[control[@"command"] isEqual:@"open"];
         NSDictionary *nativeRequest=viewportRequest ? @{@"version":control[@"version"] ?: @0,@"command":@"status"} : control;
         UIWindow *game=ELFindGameWindow();
-        BOOL mayCompose=ELCore().started() && _web==source && _selectedDestination==(NSInteger)elichika::Destination::mv &&
-            _originalMVViewport.supported(ELCapturedController,game,ELPanelWindow);
-        BOOL needsSurface=[control[@"command"] isEqual:@"open"];
-        if (needsSurface && !mayCompose) {
+        BOOL editorVisible=ELCore().started() && !ELPanelWindow.hidden && _web==source &&
+            _selectedDestination==(NSInteger)elichika::Destination::mv &&
+            UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
+        BOOL mayCompose=editorVisible && _originalMVViewport.supported(ELCapturedController,game,ELPanelWindow) &&
+            ![SIFASMVExportStatus()[@"busy"] boolValue];
+        NSDictionary *server=[ELRuntimeStatus[@"server"] isKindOfClass:NSDictionary.class] ? ELRuntimeStatus[@"server"] : nil;
+        BOOL canOpen=mayCompose && [server[@"ready"] boolValue];
+        if (opening && !canOpen) {
             [self restoreOriginalMVViewport];
-            [self reply:identifier inWebView:source document:document result:nil error:@"The original Unity viewport is unavailable."];
+            [self reply:identifier inWebView:source document:document result:nil error:@"The original Unity viewport or local game server is unavailable."];
             return;
         }
+        if (editorVisible) SIFASMVBindingsEditorSetVisibility(SIFASMVEditorVisible);
 
         NSString *controlError=nil;
         NSDictionary *result=SIFASMVBindingsEditorRequest(nativeRequest,&controlError);
         NSString *session=[result[@"session"] isKindOfClass:NSString.class] ? result[@"session"] : nil;
-        BOOL ready=mayCompose && session && [result[@"phase"] isEqual:@"ready"] && ![SIFASMVExportStatus()[@"busy"] boolValue];
+        BOOL ready=mayCompose && session && [result[@"phase"] isEqual:@"ready"];
         if (_originalMVViewport.session() && (!ready || !_originalMVViewport.attached() ||
             ![_originalMVViewport.session() isEqual:session])) [self restoreOriginalMVViewport];
         if (viewportRequest) {
             id viewport=control[@"viewport"];
             id visibility=[viewport isKindOfClass:NSDictionary.class] ? viewport[@"visible"] : nil;
             const BOOL releasing=[visibility isKindOfClass:NSNumber.class] && [visibility isEqual:@NO];
-            if ((!ready && !releasing) || ![session isEqual:control[@"session"]] ||
+            if (![session isEqual:control[@"session"]]) {
+                [self reply:identifier inWebView:source document:document result:nil error:@"The original MV scene changed. Reconnect the preview."];
+                return;
+            }
+            if ((!ready && !releasing) ||
                 !_originalMVViewport.update(ELCapturedController,game,ELPanelWindow,source,session,viewport)) {
                 [self restoreOriginalMVViewport];
                 [self reply:identifier inWebView:source document:document result:nil error:@"The original Unity viewport is unavailable."];
@@ -1522,9 +1560,11 @@ BOOL ElichikaHostShowGame(void) {
             NSMutableDictionary *extended=[result mutableCopy];
             extended[@"viewportAttached"]=@(_originalMVViewport.attached());
             if (ready) extended[@"actions"]=[result[@"actions"] arrayByAddingObject:@"viewport"];
-            if (!mayCompose) {
-                extended[@"available"]=@NO;
-                extended[@"actions"]=@[@"status"];
+            if (!mayCompose && !session) extended[@"available"]=@NO;
+            if (!canOpen) {
+                NSMutableArray *actions=[extended[@"actions"] mutableCopy];
+                [actions removeObject:@"open"];
+                extended[@"actions"]=actions;
             }
             result=extended;
         }
@@ -2025,8 +2065,10 @@ static void ELObserve(void) {
     [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         (void)note; ELCore().foreground(true); ElichikaPythonLifecycle(@"foreground"); ELPoll(); ELMaybeStartGame();
     }];
+    [center addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        (void)note; [ELPanel suspendOriginalMVPreview];
+    }];
     [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-        [ELPanel restoreOriginalMVViewport];
         (void)note; ELCore().foreground(false); ElichikaPythonLifecycle(@"background");
     }];
     [center addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
