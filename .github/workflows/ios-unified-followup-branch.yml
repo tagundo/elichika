@@ -17,7 +17,7 @@ jobs:
     uses: ./.github/workflows/ios-unified.yml
     with:
       mode: full-candidate
-      version: ${{ github.ref_name == 'codex/ios-unified-followup-20261204.1' && '2026.12.04.1' || github.ref_name == 'codex/mv-apple-viewport-candidate' && '2026.12.05.2' || '' }}
+      version: ${{ github.ref_name == 'codex/ios-unified-followup-20261204.1' && '2026.12.04.1' || github.ref_name == 'codex/mv-apple-viewport-candidate' && '2026.12.05.3' || '' }}
       reuse_inline_payload: ${{ github.ref_name == 'codex/original-mv-editor-unified-ios' }}
   inline-viewport:
     if: github.ref_name == 'codex/mv-apple-viewport-candidate'
