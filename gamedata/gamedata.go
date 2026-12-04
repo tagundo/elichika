@@ -27,11 +27,15 @@ package gamedata
 
 import (
 	"elichika/client"
+	"elichika/config"
 	"elichika/db"
 	"elichika/dictionary"
 	"elichika/generic/drop"
+	"elichika/utils"
 
 	"reflect"
+
+	"xorm.io/xorm"
 )
 
 type loadFunc = func(*Gamedata)
@@ -209,6 +213,11 @@ func (gamedata *Gamedata) Init(language string, masterdata *db.DatabaseSync, ser
 
 	for _, loadFunc := range loadOrder {
 		loadFunc(gamedata)
+	}
+	if config.NativePreview.Root != "" {
+		// The installed database stays open read-only for later queries. End
+		// its startup snapshot so the ordinary app can still acquire a write lock.
+		masterdata.Do(func(session *xorm.Session) { utils.CheckErr(session.Rollback()) })
 	}
 	syncChannel <- struct{}{}
 }
