@@ -1,10 +1,13 @@
 """Stock MV timeline overrides ("게임에 적용", mv_studio_stock) on synthetic GL and JP databases (no game data)."""
 
 import ast
+from contextlib import closing
 import hashlib
 import json
 import os
 from pathlib import Path
+import sqlite3
+import stat
 import time
 import unittest
 from unittest.mock import patch
@@ -492,6 +495,78 @@ class CrossSlotTests(StockCase):
         self.apply(timelines={"android": timeline("a")}, source_asset_id=2101, stage=dict(STAGE_2101))
         song = self.register(template=(21, 2102))["song"]
         self.assertEqual(self.master_row(song["assetId"])[0][1:], ("A2102", 102, "E2102", None, 3, None))
+
+
+class StockPreviewSnapshotTests(StockCase):
+    def setUp(self):
+        super().setUp()
+        # The synthetic store fixtures have one dictionary per language.
+        for name in stock._PREVIEW_DATABASES:
+            path = self.gl / name
+            if not path.exists():
+                with closing(sqlite3.connect(path)) as database:
+                    database.execute("CREATE TABLE fixture(value INTEGER)")
+        (self.gl / stock._PREVIEW_MANIFEST).write_bytes(b"English Android client reference")
+        parent = self.root / "private-preview"
+        parent.mkdir(mode=0o700)
+        self.destination = parent / "gl"
+
+    def test_projects_exact_pre_mod_cross_slot_and_keeps_other_mods(self):
+        stock_packages = {name: self.package(self.gl / name) for name in ("asset_a_en.db", "asset_i_en.db")}
+        self.apply(asset_id=2101, timelines={"android": timeline("other-slot-edit")})
+        other = self.key(2101)
+        self.apply(timelines={"android": timeline("this-slot-edit")}, source_asset_id=2101, stage=STAGE_2101)
+        applied = self.key(2102)
+        installed = {path: path.read_bytes() for path in self.gl.iterdir() if path.is_file()}
+        pack_files = {path: path.read_bytes() for path in (self.root / "static").iterdir() if path.is_file()}
+        backups = self.backups()
+
+        receipt = stock.prepare_stock_mv_snapshot(self.root, asset_id=2102, destination=self.destination)
+
+        self.assertEqual(receipt, {"assetId": 2102, "stockKey": "A2102", "stage": STAGE_2102,
+                                   "revision": 1, "catalogPath": str(self.destination)})
+        self.assertEqual(query(self.destination / "masterdata.db",
+                               "SELECT * FROM m_live_3d_asset WHERE id=2102"),
+                         [(2102, "A2102", 102, "E2102", None, 3, None)])
+        self.assertEqual(query(self.destination / "masterdata.db",
+                               f"SELECT asset_id,timeline_key FROM {TABLE}"), [(2101, other)])
+        for name, package in stock_packages.items():
+            catalog = self.destination / name
+            self.assertEqual(self.package(catalog), package)
+            self.assertEqual(query(catalog, "SELECT COUNT(*) FROM live_timeline WHERE asset_path=?", (applied,)), [(0,)])
+            self.assertEqual(query(catalog, "SELECT COUNT(*) FROM live_timeline WHERE asset_path=?", (other,)), [(1,)])
+        self.assertEqual(set(path.name for path in self.destination.iterdir()),
+                         {*stock._PREVIEW_DATABASES, stock._PREVIEW_MANIFEST})
+        self.assertEqual(stat.S_IMODE(self.destination.stat().st_mode), 0o700)
+        self.assertTrue(all(stat.S_IMODE(path.stat().st_mode) == 0o600 and path.stat().st_nlink == 1
+                            for path in self.destination.iterdir()))
+        self.assertEqual({path: path.read_bytes() for path in installed}, installed)
+        self.assertEqual({path: path.read_bytes() for path in pack_files}, pack_files)
+        self.assertEqual(self.backups(), backups)
+
+    def test_cancelled_snapshot_does_not_leave_a_generation(self):
+        self.apply(timelines={"android": timeline("one-edit")})
+        checks = iter((False, False, True))
+        with self.assertRaises(InterruptedError):
+            stock.prepare_stock_mv_snapshot(self.root, asset_id=2102, destination=self.destination,
+                                            cancelled=lambda: next(checks, True))
+        self.assertEqual(list(self.destination.parent.iterdir()), [])
+
+    def test_missing_or_inconsistent_recovery_records_are_unavailable(self):
+        with self.assertRaisesRegex(ValueError, "no verified before-mod catalog"):
+            stock.prepare_stock_mv_snapshot(self.root, asset_id=2102, destination=self.destination)
+        self.apply(timelines={"android": timeline("one-edit")})
+        with sqlite3.connect(self.gl / "masterdata.db") as database:
+            database.execute(f"UPDATE {TABLE} SET stage='{{}}' WHERE asset_id=2102")
+        with self.assertRaisesRegex(ValueError, "no verified before-mod catalog"):
+            stock.prepare_stock_mv_snapshot(self.root, asset_id=2102, destination=self.destination)
+        self.assertEqual(list(self.destination.parent.iterdir()), [])
+
+    def test_registered_song_has_no_before_mod_catalog_at_its_allocated_id(self):
+        song = self.register()["song"]
+        with self.assertRaisesRegex(ValueError, "no verified before-mod catalog"):
+            stock.prepare_stock_mv_snapshot(self.root, asset_id=song["assetId"], destination=self.destination)
+        self.assertEqual(list(self.destination.parent.iterdir()), [])
 
 
 class SongInterplayTests(StockCase):

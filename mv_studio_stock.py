@@ -45,7 +45,13 @@ plays its stock timeline there.
 """
 
 import hashlib
+import os
+from contextlib import closing
+from pathlib import Path
 import shutil
+import sqlite3
+import stat
+from tempfile import TemporaryDirectory
 import time
 
 import mv_studio_manage as manage
@@ -70,8 +76,15 @@ SOURCE_CHANGED = "The MV's source changes, so every platform needs its timeline 
 STAGE_INPUT = ("Choose the stage explicitly: a stage id, a stage effect and a quality set, with an optional prop "
                "skeleton and shader variant.")
 STAGE_MISSING = "The chosen stage, stage effect, prop skeleton or shader variant is not in this region's game catalogs."
+SNAPSHOT_UNAVAILABLE = "The selected MV has no verified before-mod catalog."
+SNAPSHOT_DIRECTORY = "Choose a new app-owned preview catalog directory."
+SNAPSHOT_INCOMPLETE = "The installed Global Android catalogs are incomplete."
+SNAPSHOT_CHANGED = "The installed Global Android catalogs changed during preview preparation."
+SNAPSHOT_CANCELLED = "Preparing the before-mod catalog was cancelled."
+SNAPSHOT_TIMEOUT = "Preparing the before-mod catalog took too long."
 MESSAGES = (STALE, CHOOSE_ASSET, NO_TIMELINE, SONG_ASSET, FINGERPRINTS, CHOOSE_SOURCE, SOURCE_SONG, SOURCE_CHANGED,
-            STAGE_INPUT, STAGE_MISSING)
+            STAGE_INPUT, STAGE_MISSING, SNAPSHOT_UNAVAILABLE, SNAPSHOT_DIRECTORY, SNAPSHOT_INCOMPLETE,
+            SNAPSHOT_CHANGED, SNAPSHOT_CANCELLED, SNAPSHOT_TIMEOUT)
 
 # The stage fields of m_live_3d_asset an apply may swap, in column order. The legacy live camera
 # timeline tool wrote the same fields except the prop skeleton.
@@ -607,3 +620,146 @@ def apply_mv_timeline(repo_root, *, region, asset_id, timelines, expected_key, o
 def restore_mv_timeline(repo_root, *, region, asset_id, expected_key, backup=True, log=print):
     """Make a stock 3D MV play its original timeline and stage again (backup first); a no-op when it already does."""
     return _apply(repo_root, region, asset_id, None, expected_key, None, None, backup, log, "restore", None, None)
+
+
+_PREVIEW_SCHEMAS = ("asset_a_en", "asset_i_en")
+_PREVIEW_MANIFEST = "masterdata_a_en"
+_PREVIEW_DATABASES = ("masterdata.db", *(name + ".db" for name in _PREVIEW_SCHEMAS),
+                      *(f"dictionary_en_{name}.db" for name in
+                        ("k", "inline_image", "m", "v", "dummy", "petag", "android", "ios", "s")))
+_SNAPSHOT_SECONDS = 180
+
+
+def _stock_snapshot_state(database, asset_id):
+    asset = _asset(database, asset_id)
+    record = manage._timeline_override(database, asset_id)
+    if asset_id in _song_assets(database) or record is None:
+        raise ValueError(SNAPSHOT_UNAVAILABLE)
+    key = record["stock_key"]
+    stage = record["stage"].get("original") if isinstance(record["stage"], dict) else None
+    if (not _text_value(key) or record["timeline_key"] != asset["timeline"] or
+            not isinstance(stage, dict) or set(stage) != set(STAGE_FIELDS) or type(record["revision"]) is not int or
+            record["revision"] < 1 or not isinstance(record["packs"], dict) or not isinstance(record["extras"], dict)):
+        raise ValueError(SNAPSHOT_UNAVAILABLE)
+    stage = _stage_input(stage)
+    if key == asset["timeline"] and stage == _stage_of(asset):
+        raise ValueError(SNAPSHOT_UNAVAILABLE)
+    return asset, record, key, stage
+
+
+def _project_stock_snapshot(connection, asset_id):
+    asset, record, key, stage = _stock_snapshot_state(connection, asset_id)
+    schemas = _PREVIEW_SCHEMAS
+    stock = _stock_rows(connection, schemas, key)
+    _check_stage(connection, schemas, stage, _stage_of(asset))
+    headers, generated, extras = record["packages"], manage._override_packs(record), _record_extras(record)
+    installed_headers = _headers(connection, schemas, asset_id)
+
+    def removed(schema):
+        return generated | extras.get(schema, set())
+
+    for schema in schemas:
+        header = headers.get(schema) if isinstance(headers, dict) else None
+        rows = _mapping(connection, schema, asset_id)
+        stock_rows = [row for row in rows if row["pack_name"] not in removed(schema)]
+        override = record["packs"].get(manage._platform(schema))
+        if override is not None:
+            if (not isinstance(override, list) or len(override) != 2 or not isinstance(override[0], str) or
+                    not manage._PACK_NAME.fullmatch(override[0]) or type(override[1]) is not int or override[1] < 1):
+                raise ValueError(SNAPSHOT_UNAVAILABLE)
+            installed = connection.execute(f"SELECT pack_name,size FROM {schema}.live_timeline WHERE asset_path=?",
+                                           (asset["timeline"],)).fetchone()
+            if installed is None or tuple(installed) != tuple(override):
+                raise ValueError(SNAPSHOT_UNAVAILABLE)
+        if (not isinstance(header, dict) or not isinstance(header.get("version"), str) or not header["version"] or
+                type(header.get("pack_num")) is not int or header["pack_num"] != len(stock_rows) or
+                not extras.get(schema, set()).issubset(row["pack_name"] for row in rows) or
+                not any(row["pack_name"] == stock[schema]["pack_name"] for row in stock_rows) or
+                installed_headers[schema]["version"] !=
+                (manage._package_version(rows) if rows != stock_rows else header["version"])):
+            raise ValueError(SNAPSHOT_UNAVAILABLE)
+
+    connection.execute(f"UPDATE m_live_3d_asset SET timeline=?,{','.join(f'{name}=?' for name in STAGE_FIELDS)} "
+                       "WHERE id=?", (key, *(stage[name] for name in STAGE_FIELDS), asset_id))
+    if asset["timeline"] != key:
+        manage._drop_timeline_key(connection, "gl", asset["timeline"], schemas=schemas)
+    _sync_package(connection, schemas, asset_id, key, {}, removed, headers, {})
+    manage._sync_pack_rows(connection, "gl", generated, schemas=schemas)
+    connection.execute(f"DELETE FROM {TABLE} WHERE asset_id=?", (asset_id,))
+    return {"assetId": asset_id, "stockKey": key, "stage": stage, "revision": record["revision"]}
+
+
+def _snapshot_source_stamp(sources):
+    result = []
+    for path in sources:
+        for suffix in ("", "-wal", "-journal"):
+            try:
+                state = path.with_name(path.name + suffix).lstat()
+            except FileNotFoundError:
+                if not suffix:
+                    raise ValueError(SNAPSHOT_INCOMPLETE) from None
+                result.append(None)
+                continue
+            if not stat.S_ISREG(state.st_mode):
+                raise ValueError(SNAPSHOT_INCOMPLETE)
+            result.append((state.st_dev, state.st_ino, state.st_size, state.st_mtime_ns, state.st_ctime_ns))
+    return result
+
+
+def prepare_stock_mv_snapshot(repo_root, *, asset_id, destination, cancelled=None):
+    """Publish a private Global English catalog of one managed override before it was applied.
+
+    The caller owns a fresh canonical destination named gl and its existing private parent.
+    Catalog files and source data remain separate from the installed databases and pack trees.
+    The returned catalogPath identifies this generation until its owner removes it.
+    """
+    manage._positive(asset_id, CHOOSE_ASSET)
+    root = Path(repo_root).resolve()
+    source = manage._regional_root(root, "gl")
+    target = Path(destination)
+    if (target.name != "gl" or not target.is_absolute() or target.parent.resolve() != target.parent or
+            not target.parent.is_dir() or (root / "assets") in target.parents or
+            (root / "static") in target.parents or target.exists() or target.is_symlink()):
+        raise ValueError(SNAPSHOT_DIRECTORY)
+    if os.name == "posix":
+        owner = target.parent.stat()
+        if owner.st_uid != os.getuid() or owner.st_mode & 0o077:
+            raise ValueError(SNAPSHOT_DIRECTORY)
+    deadline = time.monotonic() + _SNAPSHOT_SECONDS
+
+    def check(*_):
+        if cancelled is not None and cancelled():
+            raise InterruptedError(SNAPSHOT_CANCELLED)
+        if time.monotonic() >= deadline:
+            raise TimeoutError(SNAPSHOT_TIMEOUT)
+
+    check()
+    sources = [source / name for name in (*_PREVIEW_DATABASES, _PREVIEW_MANIFEST)]
+    stamp = _snapshot_source_stamp(sources)
+    with closing(manage._connect(sources[0], "ro")) as current:
+        _stock_snapshot_state(current, asset_id)
+    with TemporaryDirectory(prefix=".stock-mv-", dir=target.parent) as temporary:
+        directory = Path(temporary)
+        for path in sources[:-1]:
+            check()
+            copy = directory / path.name
+            with closing(manage._connect(path, "ro")) as original, closing(sqlite3.connect(copy)) as snapshot:
+                original.backup(snapshot, pages=128, progress=check, sleep=0.05)
+                snapshot.execute("PRAGMA journal_mode=DELETE")
+            copy.chmod(0o600)
+        reference = directory / _PREVIEW_MANIFEST
+        shutil.copyfile(sources[-1], reference)
+        reference.chmod(0o600)
+        with closing(manage._connect(directory / "masterdata.db", "rw")) as snapshot:
+            for schema in _PREVIEW_SCHEMAS:
+                snapshot.execute(f"ATTACH DATABASE ? AS {schema}", (str(directory / (schema + ".db")),))
+            with snapshot:
+                snapshot.execute("BEGIN IMMEDIATE")
+                metadata = _project_stock_snapshot(snapshot, asset_id)
+        check()
+        if stamp != _snapshot_source_stamp(sources):
+            raise ValueError(SNAPSHOT_CHANGED)
+        if target.exists() or target.is_symlink():
+            raise ValueError(SNAPSHOT_DIRECTORY)
+        os.rename(directory, target)
+    return {**metadata, "catalogPath": str(target)}

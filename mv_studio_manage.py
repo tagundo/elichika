@@ -817,9 +817,9 @@ def _sync_main(database, schema, desired, candidates):
     return changed
 
 
-def _sync_pack_rows(database, region, packs):
+def _sync_pack_rows(database, region, packs, *, schemas=None):
     """m_asset_pack holds exactly the listed packs that some row of the catalog still uses."""
-    for schema in _asset_schemas(region):
+    for schema in _asset_schemas(region) if schemas is None else schemas:
         columns = _pack_columns(database, schema)
         for name in sorted(packs):
             used = any(database.execute(f"SELECT 1 FROM {schema}.{_quote(table)} WHERE {_quote(column)}=? LIMIT 1",
@@ -948,11 +948,11 @@ def _dictionary(database, region, key, text):
             database.execute(f"INSERT INTO {schema}.m_dictionary (id,message) VALUES (?,?)", (key, text))
 
 
-def _drop_timeline_key(database, region, key, keep_assets=()):
+def _drop_timeline_key(database, region, key, keep_assets=(), *, schemas=None):
     if database.execute(f"SELECT 1 FROM m_live_3d_asset WHERE timeline=? AND id NOT IN ({_marks(keep_assets)})",
                         (key, *keep_assets)).fetchone():
         return
-    for schema in _asset_schemas(region):
+    for schema in _asset_schemas(region) if schemas is None else schemas:
         database.execute(f"DELETE FROM {schema}.live_timeline_dependency WHERE asset_path=?", (key,))
         database.execute(f"DELETE FROM {schema}.live_timeline WHERE asset_path=?", (key,))
 

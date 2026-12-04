@@ -20,13 +20,14 @@ import mv_studio_manage as manage
 from mv_studio_native_assets import PLATFORMS, _read, prepare_audio
 from mv_studio_stock import (  # re-exported API, see __all__
     MESSAGES as _STOCK_MESSAGES, apply_mv_timeline, describe_mv_timeline, list_mv_timelines, restore_mv_timeline,
-    validate_mv_timelines,
+    prepare_stock_mv_snapshot, validate_mv_timelines,
 )
 
 
 __all__ = ("KEEP", "MESSAGES", "apply_mv_timeline", "attach_live_charts", "chart_templates", "describe_mv_song",
            "describe_mv_timeline", "list_mv_songs", "list_mv_studio_songs", "list_mv_timelines", "next_mv_song_id",
-           "plan_remove_mv_song", "prune_mv_studio_backups", "register_mv_only", "register_mv_song", "remove_mv_song",
+           "plan_remove_mv_song", "prepare_stock_mv_snapshot", "prune_mv_studio_backups",
+           "register_mv_only", "register_mv_song", "remove_mv_song",
            "restore_mv_timeline", "update_mv_song", "validate_mv_timelines")
 _REGIONS = manage.REGIONS
 _SONGS = manage.SONGS
