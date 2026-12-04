@@ -15,6 +15,9 @@ on:
       verify_edited_timeline:
         type: boolean
         default: false
+      verify_camera_clip:
+        type: boolean
+        default: false
       editor_host_sha256:
         type: string
         default: ''
@@ -38,6 +41,7 @@ jobs:
         env:
           VERIFY_EDITOR: ${{ inputs.verify_editor }}
           MV_EDITED_TIMELINE_OBSERVER: ${{ inputs.verify_edited_timeline }}
+          MV_CAMERA_CLIP_PROOF: ${{ inputs.verify_camera_clip }}
         run: |
           set -euo pipefail
           export ANDROID_SDK_ROOT=$ANDROID_HOME
@@ -79,6 +83,7 @@ jobs:
       PREPARE_ORIGINAL_CACHE: ${{ inputs.prepare_original_cache }}
       VERIFY_EDITOR: ${{ inputs.verify_editor }}
       VERIFY_EDITED_TIMELINE: ${{ inputs.verify_edited_timeline }}
+      VERIFY_CAMERA_CLIP: ${{ inputs.verify_camera_clip }}
       EDITOR_HOST_SHA256: ${{ inputs.editor_host_sha256 }}
     steps:
       - uses: actions/checkout@v4
@@ -172,11 +177,11 @@ jobs:
           path: loopback-fixture-source
           persist-credentials: false
       - uses: actions/setup-python@v5
-        if: inputs.verify_edited_timeline
+        if: inputs.verify_edited_timeline || inputs.verify_camera_clip
         with:
           python-version: '3.12'
       - name: Prepare edited timeline writer from the reviewed ModTools source
-        if: inputs.verify_edited_timeline
+        if: inputs.verify_edited_timeline || inputs.verify_camera_clip
         run: |
           set -euo pipefail
           git submodule update --init --depth 1 modtools
@@ -264,6 +269,15 @@ jobs:
               if [[ "$VERIFY_EDITOR" == true ]]; then
                 adb -s "$device" shell "run-as com.tagundo.elichika sh -c 'umask 077; mkdir -p files/files; unzip -q files/mv-lab-stock-cache.zip -d files/files'"
               fi
+              if [[ "$VERIFY_CAMERA_CLIP" == true ]]; then
+                PYTHONPATH="$PWD:$PWD/modtools" python3 -B qa/native-mv/server/prepare_camera_clip_proof.py \
+                  --catalog "$fixture/assets/db/gl/asset_a_en.db" --stock-cache "$work/private-mv-cache.zip" \
+                  --output "$work/private-camera"
+                printf '%s  %s\n' 767a671ec8648f5ec8f6c1158d916dd6df076b63d99a1cf7779e008b70d2a52e \
+                  "$work/private-camera/camera-proof.unity" | sha256sum --check
+                { cat "$work/private-camera/camera-proof.unity"; sleep 1; } | \
+                  adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; cat > files/mv-lab-camera-clip.unity'"
+              fi
             fi
           fi
           adb -s "$device" logcat -b crash -c
@@ -281,7 +295,8 @@ jobs:
             attempts=1
           else
             adb -s "$device" shell am start -W -n com.tagundo.elichika/.mv.NativeMvActivity \
-              --ez verify_unwind true --ez verify_edited_timeline "$VERIFY_EDITED_TIMELINE"
+              --ez verify_unwind true --ez verify_edited_timeline "$VERIFY_EDITED_TIMELINE" \
+              --ez verify_camera_clip "$VERIFY_CAMERA_CLIP"
           fi
           for attempt in $(seq 1 "$attempts"); do
             adb -s "$device" logcat -d -s ElichikaNativeMV:I Unity:W AndroidRuntime:E AudioTrack:E > "$work/private-host.log"
@@ -299,7 +314,8 @@ jobs:
             ' "$work/private-host.log" > "$work/evidence/host.log"
             if grep -qE 'ElichikaNativeMV: (FAILED|original MV stage -1)' "$work/evidence/host.log"; then break; fi
             if grep -qF "$marker" "$work/evidence/host.log" &&
-               { [[ "$VERIFY_EDITED_TIMELINE" != true ]] || grep -qF 'Original replay t=' "$work/evidence/host.log"; }; then break; fi
+               { [[ "$VERIFY_EDITED_TIMELINE" != true ]] || grep -qF 'Original replay t=' "$work/evidence/host.log"; } &&
+               { [[ "$VERIFY_CAMERA_CLIP" != true ]] || grep -qF 'Original temporary camera restored frame=' "$work/evidence/host.log"; }; then break; fi
             adb -s "$device" logcat -d -b crash > "$work/crash.log"
             if grep -qF '>>> com.tagundo.elichika <<<' "$work/crash.log"; then
               grep -E '>>> com.tagundo.elichika <<<|signal [0-9]+ \(SIG[A-Z]+\)|#[0-9]{2} pc ' "$work/crash.log" \
@@ -337,6 +353,10 @@ jobs:
           if [[ "$VERIFY_EDITED_TIMELINE" == true ]]; then
             python3 -B qa/native-mv/server/verify_edited_replay.py \
               "$fixture/edited-replay/edited-replay-receipt.json" "$work/evidence/host.log" "$work/evidence/edited-replay.json"
+          fi
+          if [[ "$VERIFY_CAMERA_CLIP" == true ]]; then
+            python3 -B qa/native-mv/server/verify_camera_clip_proof.py \
+              "$work/private-camera/camera-proof-receipt.json" "$work/evidence/host.log" "$work/evidence/camera-clip-proof.json"
           fi
       - uses: actions/upload-artifact@v4
         if: always()

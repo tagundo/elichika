@@ -18,6 +18,10 @@ observer=()
 if [[ ${MV_EDITED_TIMELINE_OBSERVER:-false} == true ]]; then
     observer=(-DELICHIKA_NATIVE_MV_EDITED_REPLAY_OBSERVER)
 fi
+camera_proof=()
+if [[ ${MV_CAMERA_CLIP_PROOF:-false} == true ]]; then
+    camera_proof=(-DELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF)
+fi
 cd "$(dirname "$0")"
 mkdir -p "$dest"
 work=$(mktemp -d)
@@ -47,12 +51,12 @@ JAVA_HOME="$JAVA_HOME" PATH="$JAVA_HOME/bin:$PATH" "$tools/d8" --min-api 29 --li
 
 clang=("$MV_CLANG" --target=aarch64-linux-android29 --sysroot="$MV_NDK_SYSROOT" -std=c++17
     -isystem "$MV_NDK_SYSROOT/usr/include/c++/v1" -fPIC -O2 -mno-outline-atomics -Wall -Wextra -Werror)
-"${clang[@]}" "${flags[@]}" -c native_host.cc -o "$work/host.o"
+"${clang[@]}" "${flags[@]}" "${camera_proof[@]}" -c native_host.cc -o "$work/host.o"
 target_libs="$MV_NDK_SYSROOT/usr/lib/aarch64-linux-android"
 libraries="$target_libs/29"
 link_extra=()
 if [[ ${#adapter[@]} == 1 ]]; then
-    "${clang[@]}" "${observer[@]}" -c "${adapter[0]}" -o "$work/adapter.o"
+    "${clang[@]}" "${observer[@]}" "${camera_proof[@]}" -c "${adapter[0]}" -o "$work/adapter.o"
     unwind=${MV_NDK_LIBUNWIND:-$MV_NDK_SYSROOT/../lib/clang/18/lib/linux/aarch64/libunwind.a}
     link_extra=("$work/adapter.o" "$target_libs/libc++_shared.so" "$unwind")
     cp "$target_libs/libc++_shared.so" "$dest/"

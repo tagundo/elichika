@@ -5,6 +5,7 @@
 #include <dlfcn.h>
 #include <jni.h>
 #include <unistd.h>
+#include <vector>
 
 #if defined(ELICHIKA_MV_LINK_ADAPTER)
 #include "mv_bootstrap.h"
@@ -101,6 +102,24 @@ Java_com_tagundo_elichika_mv_NativeMvActivity_configureLocalAccount(JNIEnv *env,
     (void) user;
     (void) count;
     (void) key;
+    return JNI_FALSE;
+#endif
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_tagundo_elichika_mv_NativeMvActivity_configureCameraClipProof(JNIEnv *env, jclass, jbyteArray clip) {
+#if defined(ELICHIKA_MV_LINK_ADAPTER) && defined(ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF)
+    if (!clip) return JNI_FALSE;
+    const jsize count = env->GetArrayLength(clip);
+    if (count < 1024 || count > 256 * 1024) return JNI_FALSE;
+    std::vector<jbyte> bytes(count);
+    env->GetByteArrayRegion(clip, 0, count, bytes.data());
+    MvBootstrap *const instance = adapter();
+    return !env->ExceptionCheck() && instance &&
+        mv_bootstrap_set_camera_proof(instance, reinterpret_cast<const uint8_t *>(bytes.data()), bytes.size()) > 0;
+#else
+    (void) env;
+    (void) clip;
     return JNI_FALSE;
 #endif
 }

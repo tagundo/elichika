@@ -38,6 +38,7 @@ public final class NativeMvActivity extends Activity {
     private static volatile Runnable editorTick;
     static native int tickOriginalUnity();
     private static native boolean configureLocalAccount(int id, int authorizationCount, byte[] key);
+    private static native boolean configureCameraClipProof(byte[] clip);
     private static native boolean verifyExceptionRecovery();
 
     private UnityMvHost host;
@@ -103,6 +104,13 @@ public final class NativeMvActivity extends Activity {
                 final Path cacheRoot = StockMvFixtureCache.persistentRoot(getExternalFilesDir(null), getFilesDir());
                 StockMvFixtureCache.installEditedTimeline(getFilesDir().toPath().resolve("mv-lab-edited-pack"), cacheRoot);
                 Log.i(TAG, "Private edited MV timeline pack verified");
+            }
+            if (getIntent().getBooleanExtra("verify_camera_clip", false)) {
+                final Path input = getFilesDir().toPath().resolve("mv-lab-camera-clip.unity");
+                if (!Files.isRegularFile(input, LinkOption.NOFOLLOW_LINKS) || Files.size(input) > 256 * 1024 ||
+                        !configureCameraClipProof(Files.readAllBytes(input))) {
+                    throw new IOException("The temporary camera clip could not be staged");
+                }
             }
         } catch (IOException error) {
             report("The private stock MV cache could not be loaded");
