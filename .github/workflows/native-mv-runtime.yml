@@ -21,6 +21,9 @@ on:
       editor_host_sha256:
         type: string
         default: ''
+      editor_host_run_id:
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -85,6 +88,7 @@ jobs:
       VERIFY_EDITED_TIMELINE: ${{ inputs.verify_edited_timeline }}
       VERIFY_CAMERA_CLIP: ${{ inputs.verify_camera_clip }}
       EDITOR_HOST_SHA256: ${{ inputs.editor_host_sha256 }}
+      EDITOR_HOST_RUN_ID: ${{ inputs.editor_host_run_id }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -95,11 +99,38 @@ jobs:
         with:
           name: elichika-mv-lab-host
           path: ${{ runner.temp }}/mv-host
+      - name: Verify that the previous editor APK used the same app inputs
+        if: inputs.verify_editor && inputs.editor_host_run_id != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EDITOR_HOST_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
+          slug="repos/$GITHUB_REPOSITORY/actions/runs/$EDITOR_HOST_RUN_ID"
+          prior=$(gh api "$slug" | jq -er --arg repo "$GITHUB_REPOSITORY" \
+            'select(.head_repository.full_name == $repo and .path == ".github/workflows/android.yml") | .head_sha')
+          [[ "$prior" =~ ^[0-9a-f]{40}$ ]]
+          gh api "$slug/jobs" | jq -e 'any(.jobs[]; .name == "build" and .conclusion == "success")'
+          git fetch --depth 1 --no-tags origin "$prior"
+          git diff --quiet "$prior" "$GITHUB_SHA" -- . ':(exclude)qa/native-mv/**' ':(exclude).github/workflows/**'
+          python3 -B - "$prior" "$GITHUB_SHA" <<'PY'
+          import subprocess
+          import sys
+
+          def build_steps(revision):
+              path = revision + ":.github/workflows/android.yml"
+              source = subprocess.check_output(["git", "show", path], text=True)
+              return source.split("\n  build:\n", 1)[1].split("\n    steps:\n", 1)[1].split("\n  native-compatibility:\n", 1)[0]
+
+          if build_steps(sys.argv[1]) != build_steps(sys.argv[2]):
+              raise ValueError("Previous APK used different Android build steps")
+          PY
       - uses: actions/download-artifact@v4
         if: inputs.verify_editor
         with:
           name: elichika-debug-apk
           path: ${{ runner.temp }}/mv-editor
+          run-id: ${{ inputs.editor_host_run_id || github.run_id }}
+          github-token: ${{ inputs.editor_host_run_id != '' && github.token || '' }}
       - name: Prepare native ARM64 Android
         shell: bash
         run: |
@@ -129,6 +160,9 @@ jobs:
             candidates=("$RUNNER_TEMP"/mv-editor/*.apk)
             test "${#candidates[@]}" = 1
             host_apk=${candidates[0]}
+            if [[ -n "$EDITOR_HOST_RUN_ID" ]]; then
+              EDITOR_HOST_SHA256=$(sha256sum "$host_apk" | cut -d ' ' -f 1)
+            fi
             [[ "$EDITOR_HOST_SHA256" =~ ^[0-9a-f]{64}$ ]]
             echo "$EDITOR_HOST_SHA256  $host_apk" | sha256sum -c
             host_pin=(--host-sha256 "$EDITOR_HOST_SHA256")

@@ -14,6 +14,10 @@ on:
         description: "Build the editor from this checkout and verify original Unity playback inside it"
         type: boolean
         default: false
+      original_mv_editor_host_run:
+        description: "Optional prior successful editor host build, for an unchanged APK source"
+        type: string
+        default: ''
       original_mv_edited_timeline_qa:
         description: "Verify camera and effect edits in the original Unity engine with a private fixture"
         type: boolean
@@ -76,7 +80,9 @@ jobs:
       verify_camera_clip: ${{ inputs.original_mv_camera_clip_qa }}
 
   original-mv-editor-qa:
-    if: github.event_name == 'workflow_dispatch' && inputs.original_mv_editor_qa && inputs.release_tag == ''
+    if: >-
+      always() && github.event_name == 'workflow_dispatch' && inputs.original_mv_editor_qa && inputs.release_tag == '' &&
+      (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.original_mv_editor_host_run != ''))
     needs: build
     permissions:
       contents: read
@@ -87,9 +93,13 @@ jobs:
       prepare_original_cache: true
       verify_editor: true
       editor_host_sha256: ${{ needs.build.outputs.debug_apk_sha256 }}
+      editor_host_run_id: ${{ inputs.original_mv_editor_host_run }}
 
   build:
-    if: github.event_name != 'workflow_dispatch' || (!inputs.original_mv_runtime_qa && !inputs.original_mv_editor_qa && !inputs.original_mv_edited_timeline_qa && !inputs.original_mv_camera_clip_qa) || (inputs.original_mv_editor_qa && inputs.release_tag == '')
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      (!inputs.original_mv_runtime_qa && !inputs.original_mv_editor_qa && !inputs.original_mv_edited_timeline_qa && !inputs.original_mv_camera_clip_qa) ||
+      (inputs.original_mv_editor_qa && inputs.release_tag == '' && inputs.original_mv_editor_host_run == '')
     runs-on: ubuntu-latest
     outputs:
       debug_apk_sha256: ${{ steps.debug_apk.outputs.sha256 }}
