@@ -995,6 +995,35 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
     return result
 
 
+def verify_original_pack_reuse(editor):
+    # The clean worker installed the raw original packs. Simulate a Web rebuild
+    # from a saved timeline, which does not retain permission to download.
+    started = time.monotonic()
+    editor.evaluate("""(() => {
+        const project = window.MVStudio.getState().project;
+        const {region, platform, liveId, assetId} = project.source;
+        window.__elichikaQaPackReuse = null;
+        fetch('/api/mv-studio/game?lang=en', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({region, platform, liveId, assetId, previewOf: project.token, download: false})
+        }).then(async (response) => {
+            const prepared = await response.json();
+            window.__elichikaQaPackReuse = {
+                ok: response.ok && !prepared.error,
+                stage: !!prepared.stage?.glb,
+                soundtrack: !!prepared.soundtrack?.url,
+                performers: prepared.performers?.filter(actor => !!actor.glb).length ?? 0,
+                nativeTimeline: prepared.nativeTimeline === true,
+            };
+        }).catch(() => { window.__elichikaQaPackReuse = {ok: false}; });
+    })()""")
+    receipt = wait_for("Web preparation using only the app's original packs",
+                       lambda: editor.evaluate("window.__elichikaQaPackReuse", read_only=True), 90)
+    ensure(receipt["ok"] and receipt["stage"] and receipt["soundtrack"] and receipt["performers"] > 0 and
+           receipt["nativeTimeline"], "The editor could not rebuild a Web preview from cached original Android packs")
+    return {**receipt, "downloadRequested": False, "seconds": round(time.monotonic() - started, 3)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adb", default="adb")
@@ -1097,6 +1126,8 @@ def main():
                     result["isolatedRenderer"] = exercise_isolated_editor(
                         editor, device, pid, args.report, args.startup_seconds,
                         private_worker=private_worker, reopen_native=args.reopen_native)
+                if args.verify_original_import and not args.first_open_only:
+                    result["originalPackReuse"] = verify_original_pack_reuse(editor)
                 if args.verify_live_camera and args.verify_live_floor:
                     compositor_failure = result["liveCamera"]["compositor"].get("failure")
                     ensure(not compositor_failure, compositor_failure)
