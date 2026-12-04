@@ -14,6 +14,7 @@ PROFILE = f"{ROOT}/native-mv-profile.bin"
 HANDOFF = f"{ROOT}/native-mv-handoff.bin"
 USER_DATABASES = ("userdata.db", "yumemichi_userdata.db")
 CACHE_ROOTS = {"external": f"/sdcard/Android/data/{APP}/files/files", "internal": "files/files"}
+REDROID_BACKING_ROOT = f"/data/media/0/Android/data/{APP}/files/files"
 SESSION_REFERENCE = Path(__file__).resolve().parents[1] / "inputs/fixtures/1203503-golden-session.json"
 SAMPLE_ROLES = {"choreography", "timeline", "stage", "audioBank", "streamingWaveBank"}
 PREPARATION = re.compile(r"MV_EDITOR native preview packs prepared count=([1-9][0-9]*)\b")
@@ -54,8 +55,9 @@ class PrivateWorkerProof:
         ensure(seen_roles == SAMPLE_ROLES, "The device test lacks an independent stock pack reference")
         return samples
 
-    def app_shell(self, script, *, required=True):
-        return self.device.run("shell", "-T", f"run-as {APP} sh -c {shlex.quote(script)}", required=required)
+    def app_shell(self, script, *, required=True, timeout=30):
+        return self.device.run("shell", "-T", f"run-as {APP} sh -c {shlex.quote(script)}", required=required,
+                               timeout=timeout)
 
     def assert_no_fixture(self):
         ensure(not self.device.run("reverse", "--list").strip(), "The private-worker test has an ADB reverse mapping")
@@ -67,26 +69,54 @@ class PrivateWorkerProof:
         ensure(result.strip() == "absent", "Lab fixture files are present in the private-worker test")
 
     def stock_cache(self):
-        roots = " ".join(shlex.quote(f"{kind}:{root}") for kind, root in CACHE_ROOTS.items())
-        rows = self.app_shell(f"""set -e
-        for location in {roots}; do
-          for pack in {' '.join(self.stock_packs)}; do
-            asset="${{location#*:}}/$pack"
-            if [ -L "$asset" ]; then exit 1; fi
-            if [ -f "$asset" ]; then
-              digest=$(sha256sum "$asset")
-              printf '%s %s %s\\n' "${{location%%:*}}" "$pack" "${{digest%% *}}"
-            elif [ -e "$asset" ]; then exit 1; fi
-          done
-        done""")
-        cache = {kind: {} for kind in CACHE_ROOTS}
-        for line in rows.splitlines():
-            fields = line.split()
-            ensure(len(fields) == 3, "Unexpected original Android pack cache output")
-            kind, path, digest = fields
-            ensure(kind in cache and path in self.stock_packs and path not in cache[kind] and
-                   re.fullmatch(r"[0-9a-f]{64}", digest), "Could not read the original Android pack cache")
-            cache[kind][path] = digest
+        # Redroid's run-as shell can lack the app's emulated-storage mount.
+        # The disposable root ADB shell can inspect its raw external backing directory.
+        rooted = self.device.run("shell", "id", "-u").strip() == "0"
+        roots = dict(CACHE_ROOTS)
+        if rooted:
+            roots["external"] = REDROID_BACKING_ROOT
+        self.report["stockCacheReaders"] = {"external": "redroidRoot" if rooted else "run-as", "internal": "run-as"}
+        self.report["stockCachePaths"] = roots
+        cache = {}
+        for location, root in roots.items():
+            script = f"""set -e
+            root={shlex.quote(root)}
+            if [ -L "$root" ]; then exit 1; fi
+            if [ ! -d "$root" ]; then
+              if [ -e "$root" ]; then exit 1; fi
+              exit 0
+            fi
+            test -r "$root"
+            test -x "$root"
+            for bucket in "$root"/pkg?; do
+              if [ -L "$bucket" ]; then exit 1; fi
+              if [ ! -d "$bucket" ]; then continue; fi
+              test -r "$bucket"
+              test -x "$bucket"
+              for asset in "$bucket"/*; do
+                if [ -L "$asset" ]; then exit 1; fi
+                if [ ! -f "$asset" ]; then continue; fi
+                case "${{asset##*/}}" in
+                  [a-z0-9][a-z0-9][a-z0-9][a-z0-9][a-z0-9][a-z0-9]) ;;
+                  *) continue ;;
+                esac
+                size=$(stat -c '%s' "$asset")
+                digest=$(sha256sum "$asset")
+                printf '%s %s %s\\n' "${{asset#"$root"/}}" "$size" "${{digest%% *}}"
+              done
+            done"""
+            rows = (self.device.run("shell", "-T", "sh -c " + shlex.quote(script), timeout=90)
+                    if rooted and location == "external" else self.app_shell(script, timeout=90))
+            packs = {}
+            for line in rows.splitlines():
+                fields = line.split()
+                ensure(len(fields) == 3, "Unexpected original Android pack cache output")
+                path, size, digest = fields
+                ensure(re.fullmatch(r"pkg([a-z0-9])/\1[a-z0-9]{5}", path) and path not in packs and
+                       re.fullmatch(r"[1-9][0-9]*", size) and re.fullmatch(r"[0-9a-f]{64}", digest),
+                       "Could not read the original Android pack cache")
+                packs[path] = {"bytes": int(size), "sha256": digest}
+            cache[location] = packs
         return cache
 
     def clean_install(self):
@@ -190,7 +220,8 @@ class PrivateWorkerProof:
             row["closedWorkerPid"] = previous_worker
         stock_cache = self.stock_cache()
         row["stockCache"] = stock_cache
-        verified = [kind for kind, packs in stock_cache.items() if packs == self.stock_packs]
+        verified = [kind for kind, packs in stock_cache.items()
+                    if all(packs.get(path, {}).get("sha256") == digest for path, digest in self.stock_packs.items())]
         ensure(verified, "The Unity cache does not contain the verified stock stage, timeline and soundtrack packs")
         if self.first_cache_root is None:
             self.first_cache_root = verified[0]
