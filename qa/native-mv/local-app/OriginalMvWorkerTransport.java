@@ -60,9 +60,10 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     private int qualityMode;
     private int workerPid, frameWidth, frameHeight;
     private int outputGeneration, sentOutputGeneration = -1, attachedOutputGeneration = -1;
+    private int raisedOutputGeneration = -1;
     private int[] previousOutput;
     private boolean resumed, closed, failed, presented, playerResumed;
-    private boolean editorRaised, editorResumed;
+    private boolean editorResumed;
     private boolean preparingPacks, packsReady;
     private Rect sentViewport;
     private OriginalMvEditorSession.Snapshot snapshot;
@@ -110,7 +111,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     }
 
     void editorResumed() {
-        if (editorRaised) editorResumed = true;
+        if (raisedOutputGeneration >= 0) editorResumed = true;
     }
 
     @Override public void place(int x, int y, int width, int height) {
@@ -141,9 +142,10 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     }
 
     @Override public void hide() {
-        viewport.setEmpty();
         output.setVisibility(View.INVISIBLE);
-        if (!workerOwnsStartup()) updateViewport();
+        if (workerOwnsStartup()) return;
+        viewport.setEmpty();
+        updateViewport();
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) { }
@@ -173,32 +175,39 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         if (send(worker, token, OUTPUT_SURFACE, data, null)) sentOutputGeneration = outputGeneration;
     }
 
-    @SuppressWarnings("deprecation")
     private void outputAttached(int generation) {
         if (closed || failed || closeCompletion != null || viewport.isEmpty() ||
                 generation != outputGeneration || generation != sentOutputGeneration) return;
         attachedOutputGeneration = generation;
         previousOutput = null;
-        if (!editorRaised) {
-            editorRaised = true;
-            final Intent intent = new Intent(activity, activity.getClass())
-                    .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_NO_ANIMATION);
-            try {
-                activity.startActivity(intent, ActivityOptions.makeCustomAnimation(activity, 0, 0).toBundle());
-                Log.i(TAG, "MV_EDITOR OWNER_WINDOW_REORDERED hostPid=" + Process.myPid() + " task=" + activity.getTaskId());
-            } catch (IllegalArgumentException | IllegalStateException | SecurityException unavailable) {
-                fail("the existing editor could not return above the Unity bootstrap Activity");
-                return;
-            }
-        }
         main.removeCallbacks(sampleOutput);
         if (!presented) main.post(sampleOutput);
     }
 
+    @SuppressWarnings("deprecation")
+    private void raiseEditor() {
+        if (editorResumed || outputGeneration == raisedOutputGeneration) return;
+        raisedOutputGeneration = outputGeneration;
+        final Intent intent = new Intent(activity, activity.getClass())
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+        try {
+            activity.startActivity(intent, ActivityOptions.makeCustomAnimation(activity, 0, 0).toBundle());
+            Log.i(TAG, "MV_EDITOR OWNER_WINDOW_REORDERED hostPid=" + Process.myPid() + " task=" + activity.getTaskId());
+        } catch (IllegalArgumentException | IllegalStateException | SecurityException unavailable) {
+            fail("the existing editor could not return above the Unity bootstrap Activity");
+        }
+    }
+
     private void sampleOutput() {
         if (closed || failed || presented || closeCompletion != null) return;
-        if (attachedOutputGeneration != outputGeneration || !output.isShown() || !activity.hasWindowFocus() ||
+        if (attachedOutputGeneration != outputGeneration || !output.isShown() || output.getWindowVisibility() != View.VISIBLE ||
                 !output.getHolder().getSurface().isValid()) {
+            main.postDelayed(sampleOutput, 125);
+            return;
+        }
+        raiseEditor();
+        if (failed) return;
+        if (!activity.hasWindowFocus() || !editorResumed) {
             main.postDelayed(sampleOutput, 125);
             return;
         }
