@@ -334,7 +334,7 @@ class Editor:
         self.socket = None
         self.sequence = 0
         self.reconnections = 0
-        self.document_start = None
+        self.document_id = None
         self.on_event = on_event
         self.bind(address, timeout=12)
 
@@ -347,13 +347,11 @@ class Editor:
         self.device.require_pid(self.pid)
         self.socket = connect(address, open_timeout=timeout, close_timeout=1, max_size=1024 * 1024)
         try:
-            observed = self.evaluate("performance.timeOrigin")
-            ensure(isinstance(observed, (int, float)) and observed > 0,
-                   "The trusted Android editor document is not initialized")
-            if self.document_start is None:
-                self.document_start = observed
+            observed = self.current_document(read_only=False)
+            if self.document_id is None:
+                self.document_id = observed
             else:
-                ensure(observed == self.document_start, "The Android editor document was replaced after transport loss")
+                ensure(observed == self.document_id, "The Android editor document was replaced after transport loss")
             self.device.require_pid(self.pid)
         except BaseException:
             self.close()
@@ -407,6 +405,14 @@ class Editor:
                 raise RuntimeError("The Android editor returned a JavaScript exception during QA")
             return result["result"].get("value")
         return self.read(take) if read_only else take()
+
+    def current_document(self, *, read_only=True):
+        return self.evaluate("""(() => {
+            if (!document.__elichikaQaDocumentId) Object.defineProperty(document, '__elichikaQaDocumentId', {
+                value: crypto.randomUUID()
+            });
+            return document.__elichikaQaDocumentId;
+        })()""", read_only=read_only)
 
     def visible(self, selector):
         return self.evaluate(f"""(() => {{
@@ -662,6 +668,8 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
         return editor.visible("#mv-native-open")
 
     wait_for("imported MV's native stage", loaded_stage, startup_seconds)
+    # Anchor lifecycle assertions to the imported, interactive document.
+    editor.document_id = editor.current_document()
     original_import = None
     if verify_original_import:
         original_import = editor.evaluate("""(() => {
@@ -729,7 +737,7 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
         renderer = device.renderer_pid(pid)
         ensure(renderer is not None and device.worker_task(pid, renderer) == opening_home["task"],
                "Android returned the original MV to a different editor task")
-        ensure(editor.evaluate("performance.timeOrigin", read_only=True) == editor.document_start,
+        ensure(editor.current_document() == editor.document_id,
                "Returning during original MV startup replaced the editor document")
         source = editor.evaluate("""(() => {
             const source = window.MVStudio?.getState()?.project?.source;
@@ -810,8 +818,8 @@ def wait_for_web_handoff(editor, device, pid):
     wait_for("the WebGL preview in the original editor document", lambda: editor.evaluate("""(() => {
         const canvas = document.querySelector('#mv-scene canvas');
         return !!canvas?.getClientRects().length && !!window.MVStudio?.getState()?.project?.nativeTimeline &&
-               performance.timeOrigin;
-    })()""", read_only=True), 15, lambda start: start == editor.document_start)
+               document.__elichikaQaDocumentId;
+    })()""", read_only=True), 15, lambda document_id: document_id == editor.document_id)
     editor.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))", read_only=True)
     device.require_pid(pid)
 
@@ -880,7 +888,7 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
         set_field(editor, selector, label)
         wait_for("the editor project to accept the independent lifecycle edit", clip_label, 8,
                  lambda value: value == label)
-    document_start = editor.document_start
+    document_id = editor.document_id
     before = editor.original_status()
     worker = device.renderer_pid(pid)
     ensure(worker is not None, "The private Unity worker is not running")
@@ -899,7 +907,7 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
     device.launch_editor()
     wait_for("the original Unity viewport to return to the editor", lambda: device.worker_viewport(pid), 15)
     device.require_same_apk_uid(pid, worker)
-    ensure(editor.evaluate("performance.timeOrigin", read_only=True) == document_start and clip_label() == label,
+    ensure(editor.current_document() == document_id and clip_label() == label,
            "Returning to the editor task replaced its document or lost its edit")
     ensure(device.worker_task(pid, worker) == task, "Returning to the editor launched another Android task")
     returned = wait_for("the original Unity session to remain ready after returning to the editor",
@@ -979,7 +987,7 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
              lambda value: value == source["label"])
     editor.click("#mv-redo")
     wait_for("Redo to restore the typed clip name after worker loss", clip_label, 8, lambda value: value == label)
-    ensure(editor.evaluate("performance.timeOrigin", read_only=True) == document_start,
+    ensure(editor.current_document() == document_id,
            "Recovering Unity replaced the original editor document")
     if private_worker:
         private_worker.running("recovered-after-owner-loss", pid, replacement)
@@ -1163,6 +1171,8 @@ def main():
         if args.require_page_size is not None:
             evidence["requiredPageSize"] = args.require_page_size
         evidence["failureType"] = type(failure).__name__
+        if isinstance(failure, RuntimeError):
+            evidence["failureMessage"] = str(failure)
         evidence["devtoolsReconnects"] = editor.reconnections if editor is not None else 0
         if editor_diagnostics is not None:
             evidence["editor"] = editor_diagnostics
