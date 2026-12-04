@@ -14,6 +14,7 @@
 // Optional for boot-probe builds. A playback build supplies the credential bridge.
 extern "C" int mv_bootstrap_set_local_account(MvBootstrap *, int32_t, int32_t, const uint8_t *, size_t)
     __attribute__((weak));
+extern "C" int mv_bootstrap_allow_worker_account_reuse(MvBootstrap *) __attribute__((weak));
 #endif
 
 namespace {
@@ -178,15 +179,18 @@ Java_com_tagundo_elichika_mv_NativeMvActivity_tickOriginalUnity(JNIEnv *, jclass
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_tagundo_elichika_mv_NativeMvActivity_configureLocalAccount(JNIEnv *env, jclass, jint user, jint count,
-                                                                  jbyteArray key) {
+                                                                  jbyteArray key, jboolean worker) {
 #if defined(ELICHIKA_MV_LINK_ADAPTER)
-    if (!key || user <= 0 || count < 0 || !mv_bootstrap_set_local_account) return JNI_FALSE;
+    if (!key || user <= 0 || count < 0 || !mv_bootstrap_set_local_account ||
+        (worker == JNI_TRUE && !mv_bootstrap_allow_worker_account_reuse)) return JNI_FALSE;
     const jsize size = env->GetArrayLength(key);
     if (size != 32) return JNI_FALSE;
     jbyte private_key[32]{};
     env->GetByteArrayRegion(key, 0, size, private_key);
-    const bool accepted = !env->ExceptionCheck() && adapter() &&
-        mv_bootstrap_set_local_account(adapter(), user, count, reinterpret_cast<const uint8_t *>(private_key), size) > 0;
+    MvBootstrap *const instance = adapter();
+    const bool accepted = !env->ExceptionCheck() && instance &&
+        mv_bootstrap_set_local_account(instance, user, count, reinterpret_cast<const uint8_t *>(private_key), size) > 0 &&
+        (worker != JNI_TRUE || mv_bootstrap_allow_worker_account_reuse(instance) > 0);
     for (volatile jbyte &item : private_key) item = 0;
     return accepted ? JNI_TRUE : JNI_FALSE;
 #else
@@ -194,20 +198,25 @@ Java_com_tagundo_elichika_mv_NativeMvActivity_configureLocalAccount(JNIEnv *env,
     (void) user;
     (void) count;
     (void) key;
+    (void) worker;
     return JNI_FALSE;
 #endif
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_tagundo_elichika_mv_NativeMvActivity_configurePrivatePreview(JNIEnv *env, jclass, jint port,
-                                                                    jint user, jint count, jbyteArray key) {
+                                                                    jint user, jint count, jbyteArray key,
+                                                                    jboolean worker) {
 #if defined(ELICHIKA_MV_LINK_ADAPTER) && defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE)
-    if (!key || env->GetArrayLength(key) != 32) return JNI_FALSE;
+    if (!key || env->GetArrayLength(key) != 32 ||
+        (worker == JNI_TRUE && !mv_bootstrap_allow_worker_account_reuse)) return JNI_FALSE;
     jbyte private_key[32]{};
     env->GetByteArrayRegion(key, 0, 32, private_key);
-    const bool accepted = !env->ExceptionCheck() &&
-        mv_bootstrap_set_private_profile(adapter(), port, user, count,
-                                         reinterpret_cast<const uint8_t *>(private_key), sizeof(private_key)) > 0;
+    MvBootstrap *const instance = adapter();
+    const bool accepted = !env->ExceptionCheck() && instance &&
+        mv_bootstrap_set_private_profile(instance, port, user, count,
+                                         reinterpret_cast<const uint8_t *>(private_key), sizeof(private_key)) > 0 &&
+        (worker != JNI_TRUE || mv_bootstrap_allow_worker_account_reuse(instance) > 0);
     for (volatile jbyte &item : private_key) item = 0;
     return accepted ? JNI_TRUE : JNI_FALSE;
 #else
@@ -216,6 +225,7 @@ Java_com_tagundo_elichika_mv_NativeMvActivity_configurePrivatePreview(JNIEnv *en
     (void) user;
     (void) count;
     (void) key;
+    (void) worker;
     return JNI_FALSE;
 #endif
 }

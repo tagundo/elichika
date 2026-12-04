@@ -661,11 +661,41 @@ struct Game {
         }
     }
 
-    void prepareLocalStartup() {
+    bool retainedLocalAccount(int32_t userId, bool allowed, const AuthorizationKey &key) {
         requireLocalEndpoint();
-        if (call(state) || call(currentUserId)) {
+        const Ref storedId = call(currentUserId);
+        if (!storedId) return false;
+        if (!allowed || api.object_get_class(storedId) != integer) {
             throw std::runtime_error("Isolated native startup requires a fresh application profile");
         }
+        const void *idValue = api.object_unbox(storedId);
+        int32_t id = 0;
+        if (idValue) std::memcpy(&id, idValue, sizeof(id));
+        if (id != userId) throw std::runtime_error("The stored original account differs from the private preview");
+        const Ref password = call(method(klass("DotUnder", "UserKey"), "GetPW", true, byte, {}, true));
+        if (!password || api.array_length(password) != key.size()) {
+            throw std::runtime_error("The stored original key differs from the private preview");
+        }
+        uint8_t different = 0;
+        for (int32_t i = 0; i < static_cast<int32_t>(key.size()); ++i) {
+            const Ref boxed = arrayItem(password, i);
+            const auto *value = boxed && api.object_get_class(boxed) == byte
+                    ? static_cast<const uint8_t *>(api.object_unbox(boxed)) : nullptr;
+            if (!value) throw std::runtime_error("The stored original key format differs");
+            different |= *value ^ key[i];
+        }
+        if (different) throw std::runtime_error("The stored original key differs from the private preview");
+        return true;
+    }
+
+    void prepareLocalStartup(int32_t userId, bool allowStored, const AuthorizationKey &key) {
+        if (retainedLocalAccount(userId, allowStored, key)) {
+            if (value<uint8_t>(isAutomaticPlatformSignIn)) {
+                throw std::runtime_error("The retained fixture has automatic Play Games sign-in enabled");
+            }
+            return;
+        }
+        if (call(state)) throw std::runtime_error("Isolated native startup requires a fresh application profile");
         if (!value<uint8_t>(isAutomaticPlatformSignIn)) return;
         // Use the original opt-out action for optional Play Games sign-in.
         // Splash will still take its ordinary path to Title and Elichika login.
@@ -688,27 +718,29 @@ struct Game {
         return callback;
     }
 
-    void loginLocal(int32_t userId, int32_t priorCount, AuthorizationKey &key) {
-        requireLocalEndpoint();
-        if (call(currentUserId)) throw std::runtime_error("Isolated native account requires a fresh application profile");
+    bool loginLocal(int32_t userId, int32_t priorCount, AuthorizationKey &key, bool allowStored) {
+        const bool retained = retainedLocalAccount(userId, allowStored, key);
         const Ref callback = makeCompletion();
-        const Ref managedKey = api.array_new(byte, key.size());
-        if (!managedKey) throw std::runtime_error("Original authorization array allocation failed");
-        for (int32_t i = 0; i < static_cast<int32_t>(key.size()); ++i) {
-            const Ref item = api.value_box(byte, &key[i]);
-            if (!item) throw std::runtime_error("Original authorization array element unavailable");
-            void *args[] = {item, &i};
-            call(setArrayItem, managedKey, args);
+        if (!retained) {
+            const Ref managedKey = api.array_new(byte, key.size());
+            if (!managedKey) throw std::runtime_error("Original authorization array allocation failed");
+            for (int32_t i = 0; i < static_cast<int32_t>(key.size()); ++i) {
+                const Ref item = api.value_box(byte, &key[i]);
+                if (!item) throw std::runtime_error("Original authorization array element unavailable");
+                void *args[] = {item, &i};
+                call(setArrayItem, managedKey, args);
+            }
+            void *credentialArgs[] = {&userId, managedKey};
+            call(setIdAndPassword, nullptr, credentialArgs);
+            void *countArgs[] = {&priorCount};
+            call(setAuthCount, nullptr, countArgs);
         }
         erase_key(key);
-        void *credentialArgs[] = {&userId, managedKey};
-        call(setIdAndPassword, nullptr, credentialArgs);
-        void *countArgs[] = {&priorCount};
-        call(setAuthCount, nullptr, countArgs);
         void *loginArgs[] = {callback};
         // AuthDM invokes this original, harmless System.Action after installing
         // the real account response and updating its original asset database.
         call(login, nullptr, loginArgs);
+        return retained;
     }
 
     void chooseLabLanguage(Ref manager) {
@@ -1103,6 +1135,7 @@ struct MvBootstrap {
     uint16_t privatePort = 0;
 #endif
     bool localStartupPrepared = false, languageRequested = false, authRequested = false;
+    bool allowStoredLocalAccount = false;
     AuthorizationKey authKey{};
     std::unique_ptr<Api> api;
     std::unique_ptr<Game> game;
@@ -1396,7 +1429,7 @@ struct MvBootstrap {
             return;
         }
         if (userId && !localStartupPrepared) {
-            game->prepareLocalStartup();
+            game->prepareLocalStartup(userId, allowStoredLocalAccount, authKey);
             localStartupPrepared = true;
             detail = "Confirmed original optional Play Games sign-in is disabled for isolated local startup";
             return;
@@ -1413,7 +1446,15 @@ struct MvBootstrap {
         const int32_t scene = game->value<int32_t>(game->sceneId, manager);
         const bool authenticated = state && game->call(game->user, state) && game->value<uint8_t>(game->auth);
         if (userId && !authRequested) {
-            if (authenticated) throw std::runtime_error("Isolated native account cannot replace an active application session");
+            if (authenticated) {
+                if (!game->retainedLocalAccount(userId, allowStoredLocalAccount, authKey)) {
+                    throw std::runtime_error("Isolated native account cannot replace an active application session");
+                }
+                erase_key(authKey);
+                authRequested = true;
+                detail = "Verified the original authenticated private preview account";
+                return;
+            }
             if (scene == languageScene && !languageRequested) {
                 if (state || game->call(game->currentUserId)) {
                     throw std::runtime_error("Isolated native account language setup requires a fresh application profile");
@@ -1427,10 +1468,17 @@ struct MvBootstrap {
                 detail = "Waiting for the original Title scene and startup services (scene " + std::to_string(scene) + ")";
                 return;
             }
-            if (state) throw std::runtime_error("Isolated native account requires an empty original session");
-            game->loginLocal(userId, priorAuthCount, authKey);
+            if (state) {
+                if (!game->retainedLocalAccount(userId, allowStoredLocalAccount, authKey)) {
+                    throw std::runtime_error("Isolated native account requires an empty original session");
+                }
+                detail = "Waiting for the original saved account login";
+                return;
+            }
+            const bool retained = game->loginLocal(userId, priorAuthCount, authKey, allowStoredLocalAccount);
             authRequested = true;
-            detail = "Waiting for the original loopback login and authenticated user model";
+            detail = retained ? "Requested original login with the saved private preview account"
+                              : "Waiting for the original loopback login and authenticated user model";
             return;
         }
         if (!authenticated) {
@@ -1520,6 +1568,12 @@ extern "C" int mv_bootstrap_set_local_account(MvBootstrap *bootstrap, int32_t us
     std::memcpy(bootstrap->authKey.data(), key, keySize);
     bootstrap->userId = userId;
     bootstrap->priorAuthCount = authorizationCount;
+    return 1;
+}
+
+extern "C" int mv_bootstrap_allow_worker_account_reuse(MvBootstrap *bootstrap) {
+    if (!bootstrap || bootstrap->unityThread != std::thread::id{} || !bootstrap->userId) return 0;
+    bootstrap->allowStoredLocalAccount = true;
     return 1;
 }
 

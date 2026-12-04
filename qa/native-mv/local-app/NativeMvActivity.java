@@ -1,6 +1,7 @@
 package com.tagundo.elichika.mv;
 
 import android.app.Activity;
+import android.app.Application;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.content.res.Resources;
@@ -37,8 +38,9 @@ public final class NativeMvActivity extends Activity {
     private static volatile OriginalDriver activeDriver;
     private static volatile Runnable editorTick;
     static native int tickOriginalUnity();
-    private static native boolean configureLocalAccount(int id, int authorizationCount, byte[] key);
-    private static native boolean configurePrivatePreview(int port, int id, int authorizationCount, byte[] key);
+    private static native boolean configureLocalAccount(int id, int authorizationCount, byte[] key, boolean worker);
+    private static native boolean configurePrivatePreview(int port, int id, int authorizationCount, byte[] key,
+                                                           boolean worker);
     private static native boolean configureCameraClipProof(byte[] clip);
     private static native boolean verifyExceptionRecovery();
 
@@ -140,8 +142,11 @@ public final class NativeMvActivity extends Activity {
             }
             final int user = inputHeader.getInt(), count = inputHeader.getInt();
             key = Arrays.copyOfRange(packed, inputHeader.position(), packed.length);
+            final boolean worker = "com.tagundo.elichika.mv.OriginalMvWorkerActivity".equals(activity.getClass().getName()) &&
+                    (activity.getPackageName() + ":original_mv").equals(Application.getProcessName());
             final boolean accepted = user > 0 && count >= 0 && (port == 0
-                    ? configureLocalAccount(user, count, key) : configurePrivatePreview(port, user, count, key));
+                    ? configureLocalAccount(user, count, key, worker)
+                    : configurePrivatePreview(port, user, count, key, worker));
             if (!accepted) {
                 throw new IOException("Original account input rejected");
             }
