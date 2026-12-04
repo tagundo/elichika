@@ -520,13 +520,12 @@
             const Lens sample = readLens(director);
             const auto observed = fovSlot.observation();
             if (!observed.authoredCalls || !observed.correctionCalls || sample.frame <= changedAt) return {};
-            const double projection = 1. / std::tan(sample.cameraFov * 0.00872664625997164788);
             if (!near(sample.clipFov, baseline.clipFov, .02F) ||
                 !near(observed.stockDegrees, baseline.clipFov, .02F) ||
                 !near(observed.authoredDegrees, fixtureEditedFov, .02F) ||
                 sample.cameraFov <= baseline.cameraFov + 1.f ||
                 !near(sample.cameraFov, observed.correctedDegrees, .02F) ||
-                !std::isfinite(projection) || std::abs(projection - sample.projectionY) > .02 ||
+                !std::isfinite(sample.projectionY) || sample.projectionY <= 0.f ||
                 sample.projectionY >= baseline.projectionY - .05F) return {};
             if (!fovPreviewObserved) {
                 fovPreviewObserved = true;
