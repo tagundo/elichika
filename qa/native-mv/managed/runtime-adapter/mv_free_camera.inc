@@ -15,6 +15,7 @@
             std::optional<MvFreeCameraPose> requested;
             MvFreeCameraPose rendered{};
             int64_t revision = 0, renderedRevision = 0;
+            unsigned framesWithoutPose = 0;
             bool wrotePose = false;
             bool failed = false;
 
@@ -73,12 +74,16 @@
             }
 
             void finishFrame(Ref camera) {
+                if (requested) {
+                    if (wrotePose) framesWithoutPose = 0;
+                    else if (++framesWithoutPose >= 24) failed = true;
+                }
                 if (!authored) return;
                 void *cameraArg[] = {camera};
                 if (game.value<uint8_t>(game.alive, nullptr, cameraArg)) {
                     // Sample the actual render camera after stock LateUpdate. Restore the
                     // authored local pose before Unity evaluates the next animation frame.
-                    if (wrotePose && renderedRevision != revision) {
+                    if (wrotePose && requested && renderedRevision != revision) {
                         try {
                             rendered = read(camera);
                             const auto &wanted = *requested;

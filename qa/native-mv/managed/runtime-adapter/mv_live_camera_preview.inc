@@ -276,6 +276,7 @@
             if (pose && (!currentScene() || !activeCamera() ||
                          (!lease.attached() && !attach(ref(cameraRef))))) return false;
             if (!pose && !count && !lease.clear()) return false;
+            if (!freeCamera->requested) freeCamera->framesWithoutPose = 0;
             freeCamera->requested = pose;
             freeCamera->revision = revision;
             freeCamera->failed = false;
