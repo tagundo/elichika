@@ -1,3 +1,5 @@
+#define ELICHIKA_NATIVE_MV_SIMPLE_LOADING_FIXTURE 1
+
 #include "mv_bootstrap.h"
 #include "mv_flow.h"
 
@@ -65,6 +67,10 @@ struct Api {
     uint32_t (*method_get_flags)(Method, uint32_t *);
     Meta (*field_get_type)(Field);
     void (*field_get_value)(Ref, Field, void *);
+#ifdef ELICHIKA_NATIVE_MV_SIMPLE_LOADING_FIXTURE
+    void (*field_set_value)(Ref, Field, void *);
+    void (*field_set_value_object)(Ref, Field, Ref);
+#endif
     Ref (*type_get_object)(Meta);
     Ref (*method_get_object)(Method, Class);
     uintptr_t (*array_length)(Ref);
@@ -102,6 +108,10 @@ struct Api {
         EXPORT(method_get_flags);
         EXPORT(field_get_type);
         EXPORT(field_get_value);
+#ifdef ELICHIKA_NATIVE_MV_SIMPLE_LOADING_FIXTURE
+        EXPORT(field_set_value);
+        EXPORT(field_set_value_object);
+#endif
         EXPORT(type_get_object);
         EXPORT(method_get_object);
         EXPORT(array_length);
@@ -674,6 +684,125 @@ struct Game {
         call(play, nullptr, args);
     }
 
+#ifdef ELICHIKA_NATIVE_MV_SIMPLE_LOADING_FIXTURE
+    Ref makeSceneCompletion(Ref manager, Ref sceneGroup, Ref data) {
+        const Class groupClass = klass("LLAS", "SceneGroup");
+        const Class dataBase = klass("LLAS", "TransitionDataBase");
+        const Class sceneEnum = klass("LLAS.DM.Dbapi", "SceneId");
+        const Class voidType = klass("System", "Void");
+        const Method getStack = named_method(groupClass, "get_OverlaySceneStack", 0);
+        const Class stackClass = api.class_from_type(api.method_get_return_type(getStack));
+        if (!stackClass || std::strcmp(api.class_get_name(stackClass), "Stack`1") != 0) {
+            throw std::runtime_error("Original scene group stack type differs");
+        }
+        const Ref stack = call(method(groupClass, "get_OverlaySceneStack", false, stackClass), sceneGroup);
+        if (!stack || api.object_get_class(stack) != stackClass) {
+            throw std::runtime_error("Original Title scene stack unavailable");
+        }
+        const Ref snapshot = call(method(stackClass, "ToArray", false, dataBase, {}, true), stack);
+        if (!snapshot || api.array_length(snapshot) != 1) {
+            throw std::runtime_error("Original Title scene stack must contain only its active scene");
+        }
+        const Ref title = arrayItem(snapshot, 0);
+        if (!title || !api.class_is_assignable_from(dataBase, api.object_get_class(title)) ||
+            value<int32_t>(method(api.object_get_class(title), "get_Id", false, sceneEnum), title) != titleScene) {
+            throw std::runtime_error("Original Title scene stack identity differs");
+        }
+
+        // Bind the native TransitionScene success handler to its exact stock captured arguments.
+        const Class closureClass = nested(sceneManager, "<>c__DisplayClass19_0");
+        const Ref closure = api.object_new(closureClass);
+        if (!closure) throw std::runtime_error("Original scene completion storage unavailable");
+        call(method(closureClass, ".ctor", false, voidType), closure);
+        int32_t back = noScene;
+        api.field_set_value_object(closure, field(closureClass, "<>4__this", sceneManager), manager);
+        api.field_set_value_object(closure, field(closureClass, "prevOverlayStack", api.object_get_class(snapshot)), snapshot);
+        api.field_set_value(closure, field(closureClass, "backTo", sceneEnum), &back);
+        api.field_set_value_object(closure, field(closureClass, "nextData", dataBase), data);
+
+        const Method handler = method(closureClass, "<TransitionScene>g__OnSuccess|0", false, voidType);
+        const Ref reflection = api.method_get_object(handler, closureClass);
+        const Ref actionType = api.type_get_object(api.class_get_type(action));
+        if (!reflection || !actionType) throw std::runtime_error("Original scene completion method unavailable");
+        const Class delegate = klass("System", "Delegate");
+        const Method create = method(delegate, "CreateDelegate", true, delegate,
+                                     {klass("System", "Type"), klass("System", "Object"),
+                                      klass("System.Reflection", "MethodInfo")});
+        void *arguments[] = {actionType, closure, reflection};
+        const Ref callback = call(create, nullptr, arguments);
+        if (!callback || api.object_get_class(callback) != action) {
+            throw std::runtime_error("Original scene completion delegate unavailable");
+        }
+        return callback;
+    }
+
+    void openSimpleFixtureScene(Ref manager) {
+        requireLocalEndpoint();
+        const Class boolean = klass("System", "Boolean");
+        const Class sceneEnum = klass("LLAS.DM.Dbapi", "SceneId");
+        const Class controllerClass = klass("LLAS", "SceneGroupController");
+        const Class groupClass = klass("LLAS", "SceneGroup");
+        const Class workerClass = klass("LLAS", "SceneTransitionWorker");
+        if (!value<uint8_t>(auth) || value<int32_t>(sceneId, manager) != titleScene ||
+            value<uint8_t>(sceneTransitioning, manager)) {
+            throw std::runtime_error("Original simple loading requires an authenticated, idle Title scene");
+        }
+        Ref controller = nullptr;
+        api.field_get_value(manager, field(sceneManager, "sceneGroupController", controllerClass), &controller);
+        if (!controller) throw std::runtime_error("Original scene group controller unavailable");
+        Ref worker = nullptr;
+        api.field_get_value(controller, field(controllerClass, "worker", workerClass), &worker);
+        const Method overlaid = method(controllerClass, "get_IsOverlaid", false, boolean);
+        if (worker || value<uint8_t>(overlaid, controller)) {
+            throw std::runtime_error("Original scene already has a transition or overlay");
+        }
+        const Class popupClass = klass("LLAS", "PopupManager");
+        const Ref popup = uniqueObject(popupClass);
+        if (!popup || value<uint8_t>(method(popupClass, "IsOpen", false, boolean), popup)) {
+            throw std::runtime_error("Original Popup service must be available with no open modal");
+        }
+        int32_t target = mvScene;
+        void *targetArg[] = {&target};
+        const Method unlocked = method(klass("LLAS.DM", "SceneUnlockDM"), "HasUnlockedScene", true, boolean, {sceneEnum});
+        const Method tutorial = method(klass("LLAS.DM", "TutorialDM"), "HasForceTransitionPhase", true, boolean, {sceneEnum});
+        if (!value<uint8_t>(unlocked, nullptr, targetArg) || value<uint8_t>(tutorial, nullptr, targetArg)) {
+            throw std::runtime_error("Original MV scene is locked or a tutorial transition is required");
+        }
+
+        Ref sceneGroup = nullptr;
+        api.field_get_value(controller, field(controllerClass, "currentSceneGroup", groupClass), &sceneGroup);
+        if (!sceneGroup) throw std::runtime_error("Original Title scene group unavailable");
+        const Ref data = api.object_new(transitionData);
+        if (!data) throw std::runtime_error("Original MV scene transition data allocation failed");
+        call(transitionCtor, data);
+        if (value<int32_t>(transitionId, data) != mvScene) throw std::runtime_error("Original MV scene destination differs");
+        const Ref callback = makeSceneCompletion(manager, sceneGroup, data);
+
+        // The stock black fade avoids song-information artwork. The stock worker still
+        // handles leaving Title, loading the MV scene, entering it and firing its callback.
+        const Class enumerator = klass("System.Collections", "IEnumerator");
+        const Class dataBase = klass("LLAS", "TransitionDataBase");
+        const Class loadingClass = klass("LLAS", "LoadingType");
+        const Class modeClass = klass("LLAS", "SceneTransitionMode");
+        const Method sequence = method(controllerClass, "StartTransitionSequence", false, enumerator,
+                                       {loadingClass, sceneEnum, dataBase, modeClass, action});
+        const Method flatten = method(klass("LLAS", "CoroutineExtensions"), "Flatten", true, enumerator, {enumerator});
+        const Method start = method(klass("UnityEngine", "MonoBehaviour"), "StartCoroutine", false,
+                                    klass("UnityEngine", "Coroutine"), {enumerator});
+        int32_t loadingType = 7;  // GuardedFullScreenSolidBlack
+        int32_t from = titleScene;
+        int32_t mode = 0;  // SceneTransitionMode.Default
+        void *sequenceArgs[] = {&loadingType, &from, data, &mode, callback};
+        const Ref workerSequence = call(sequence, controller, sequenceArgs);
+        if (!workerSequence) throw std::runtime_error("Original scene worker sequence unavailable");
+        void *flattenArgs[] = {workerSequence};
+        const Ref flattened = call(flatten, nullptr, flattenArgs);
+        if (!flattened) throw std::runtime_error("Original scene worker coroutine unavailable");
+        void *startArgs[] = {flattened};
+        if (!call(start, manager, startArgs)) throw std::runtime_error("Original scene worker coroutine failed to start");
+    }
+#endif
+
     void openScene(Ref manager, Class dataClass, Method constructor, Method sceneAccessor, int32_t expected) {
         const Ref data = api.object_new(dataClass);
         if (!data) throw std::runtime_error("Original scene transition data allocation failed");
@@ -827,7 +956,15 @@ struct MvBootstrap {
                 throw std::runtime_error("Original state resolved to a different MV asset");
             }
             activeNonce = identity.nonce;
+#ifdef ELICHIKA_NATIVE_MV_SIMPLE_LOADING_FIXTURE
+            if (!userId || request.liveMaster != 12035 || request.difficulty != 12035301 ||
+                request.stage != 1000601 || request.deck != 2 || request.asset != 1203503) {
+                throw std::runtime_error("Original simple loading probe requires the fixed isolated MV fixture");
+            }
+            game->openSimpleFixtureScene(manager);
+#else
             game->openScene(manager, game->transitionData, game->transitionCtor, game->transitionId, mvScene);
+#endif
             advance(MV_BOOTSTRAP_TRANSITION_REQUESTED, "Waiting for advancing original Unity MV timeline and audio clocks");
             return;
         }
