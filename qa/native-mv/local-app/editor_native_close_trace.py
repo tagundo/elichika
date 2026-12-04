@@ -17,6 +17,7 @@ FAULT = "ELICHIKA_CLOSE_TRACE_FAULT "
 DETACHED = "ELICHIKA_CLOSE_TRACE_DETACHED"
 MAPPING = re.compile(r"([0-9a-f]+)-([0-9a-f]+)\s+r.x.\s+([0-9a-f]+)\s+\S+\s+\d+\s+(.*)")
 LIBRARY = re.compile(r"[A-Za-z0-9_.+-]{1,100}\.so(?:\.\d+)*")
+THREAD_NAME = re.compile(r"[A-Za-z0-9_. -]{1,32}")
 
 
 def host_pid(container, android_pid):
@@ -34,7 +35,7 @@ def host_pid(container, android_pid):
     raise RuntimeError("The verified Android editor PID is not in the dedicated runner container")
 
 
-def read_frames(gdb, pid):
+def executable_maps(pid):
     maps = []
     for line in Path(f"/proc/{pid}/maps").read_text(encoding="utf-8", errors="replace").splitlines():
         row = MAPPING.fullmatch(line)
@@ -42,15 +43,32 @@ def read_frames(gdb, pid):
             library = Path(row[4]).name.removesuffix(" (deleted)")
             maps.append((int(row[1], 16), int(row[2], 16), int(row[3], 16),
                          library if LIBRARY.fullmatch(library) else None))
+    return maps
+
+
+def code_address(maps, pc):
+    match = next((row for row in maps if row[0] <= pc < row[1]), None)
+    if match and match[3]:
+        return {"library": match[3], "offset": f"0x{pc - match[0] + match[2]:x}"}
+    return {"library": None, "nullProgramCounter": pc == 0}
+
+
+def thread_name(gdb, pid):
+    thread = gdb.selected_thread()
+    if thread is None:
+        return None
+    name = thread.name
+    if not name:
+        name = Path(f"/proc/{pid}/task/{thread.ptid[1]}/comm").read_text(encoding="ascii", errors="replace")
+    name = name.strip()
+    return name if THREAD_NAME.fullmatch(name) else None
+
+
+def read_frames(gdb, maps):
     frames = []
     frame = gdb.newest_frame()
     while frame is not None and len(frames) < 12:
-        pc = frame.pc()
-        match = next((row for row in maps if row[0] <= pc < row[1]), None)
-        if match and match[3]:
-            frames.append({"library": match[3], "offset": f"0x{pc - match[0] + match[2]:x}"})
-        else:
-            frames.append({"library": None, "nullProgramCounter": pc == 0})
+        frames.append(code_address(maps, frame.pc()))
         frame = frame.older()
     return frames
 
@@ -83,12 +101,39 @@ def run_gdb_probe(pid):
         faults += 1
         if faults > 6:
             return
-        record = {"signal": event.stop_signal}
+        record = {"signal": event.stop_signal, "timeEpochMs": time.time_ns() // 1_000_000}
         try:
             record["signalCode"] = int(gdb.parse_and_eval("$_siginfo.si_code"))
-            record["frames"] = read_frames(gdb, pid)
+        except gdb.error:
+            pass
+        try:
+            address = int(gdb.parse_and_eval("$_siginfo._sifields._sigfault.si_addr"))
+            if 0 <= address < 4096:
+                record["nearNullFaultAddress"] = f"0x{address:x}"
+        except gdb.error:
+            pass
+        try:
+            record["thread"] = thread_name(gdb, pid)
         except (OSError, gdb.error):
+            pass
+        try:
+            maps = executable_maps(pid)
+            record["frames"] = read_frames(gdb, maps)
+        except (OSError, gdb.error):
+            maps = []
             record["stackUnavailable"] = True
+        frame = gdb.newest_frame()
+        if maps and frame is not None:
+            try:
+                record["linkRegister"] = code_address(maps, int(frame.read_register("x30")))
+                # x29 points to the saved frame and caller LR if the stopped
+                # ARM64 function has the standard frame-pointer prologue.
+                frame_pointer = int(frame.read_register("x29"))
+                if frame_pointer:
+                    saved_link = bytes(gdb.selected_inferior().read_memory(frame_pointer + 8, 8))
+                    record["framePointerLink"] = code_address(maps, int.from_bytes(saved_link, "little"))
+            except gdb.error:
+                pass
         marker(FAULT + json.dumps(record, separators=(",", ":")))
 
     gdb.execute("set pagination off")
