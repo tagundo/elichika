@@ -55,7 +55,7 @@ jobs:
           MV_FLOOR_RENDER_PROOF: ${{ startsWith(inputs.editor_diagnostics, 'floor-') }}
           MV_FLOOR_PARTICLE_REPLAY: ${{ inputs.editor_diagnostics == 'floor-replay' || inputs.editor_diagnostics == 'floor-high-replay' || inputs.editor_diagnostics == 'floor-quality-replay' }}
           MV_FLOOR_HIGH_QUALITY: ${{ inputs.editor_diagnostics == 'floor-high' || inputs.editor_diagnostics == 'floor-high-replay' }}
-          MV_PREVIEW_QUALITY_OVERRIDE: ${{ inputs.verify_editor && (inputs.editor_diagnostics == 'camera-live' || inputs.editor_diagnostics == 'floor-quality-replay') }}
+          MV_PREVIEW_QUALITY_OVERRIDE: ${{ inputs.verify_editor && (inputs.editor_diagnostics == 'camera-live' || inputs.editor_diagnostics == 'floor-quality-replay' || startsWith(inputs.editor_diagnostics, 'private-worker')) }}
           MV_PAUSED_RENDER_PROOF: ${{ inputs.editor_diagnostics == 'floor-quality-replay' }}
           MV_PRIVATE_PROFILE: ${{ inputs.editor_diagnostics == 'private-profile' || startsWith(inputs.editor_diagnostics, 'private-worker') }}
           MV_DIRECT_ORIGINAL_BOOT: ${{ startsWith(inputs.editor_diagnostics, 'private-worker') }}

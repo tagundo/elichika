@@ -37,6 +37,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private static final long MAX_ID = 9_007_199_254_740_991L;
     private static final int MAX_REQUEST_LENGTH = 4096;
     private static final int MAX_PREVIEW_EDITS = 8;
+    private static final int MAX_3D_QUALITY = 10;
     private static final double ORIGINAL_SPAN_TOLERANCE = 0.02;
     private static final OriginalMvEditorSession.TimelineEdit[] CLEAR_PREVIEW =
             new OriginalMvEditorSession.TimelineEdit[0];
@@ -135,7 +136,8 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
             switch ((String) command) {
                 case "status" -> success(reply, id, status());
                 case "open" -> {
-                    final int mode = request.has("qualityMode") ? (int) integer(request, "qualityMode", 10, 40) : 0;
+                    final int mode = request.has("qualityMode") ? (int) integer(request, "qualityMode", MAX_3D_QUALITY, 40)
+                            : (previewQualityAvailable ? MAX_3D_QUALITY : 0);
                     if (mode != 0 && (!previewQualityAvailable || !OriginalMvWorkerMessages.validQualityMode(mode))) {
                         throw new JSONException("Unsupported original MV preview quality");
                     }
@@ -336,7 +338,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
                     .put("completedRequestId", camera.completedRequestId()).put("commandResult", camera.commandResult()));
         }
         if (previewQualityAvailable && (engine == null || reopenable)) {
-            status.put("qualityModes", new JSONArray().put(10).put(20).put(30).put(40));
+            status.put("qualityModes", new JSONArray().put(MAX_3D_QUALITY).put(20).put(30).put(40));
         }
         if (ready && OriginalMvWorkerMessages.validQualityMode(snapshot.qualityMode())) {
             status.put("qualityMode", snapshot.qualityMode());
