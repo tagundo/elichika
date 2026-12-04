@@ -3,6 +3,7 @@ package com.tagundo.elichika.mv;
 import android.app.Activity;
 import android.app.ActivityOptions;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
@@ -27,7 +28,11 @@ import android.view.SurfaceView;
 import android.view.View;
 import android.widget.FrameLayout;
 
+import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 
 import static com.tagundo.elichika.mv.OriginalMvWorkerMessages.*;
@@ -45,6 +50,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     private final Runnable closeTimeout = () -> completeClose(0);
     private final Runnable startTimeout = () -> fail("worker startup timed out");
     private final Runnable sampleOutput = this::sampleOutput;
+    private final AtomicBoolean preparationCancelled = new AtomicBoolean();
     private final Rect viewport = new Rect();
     private final int[] editorPosition = new int[2];
     private Messenger worker;
@@ -57,6 +63,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     private int[] previousOutput;
     private boolean resumed, closed, failed, presented, playerResumed;
     private boolean editorRaised;
+    private boolean preparingPacks, packsReady;
     private Rect sentViewport;
     private OriginalMvEditorSession.Snapshot snapshot;
     private IntConsumer closeCompletion;
@@ -78,6 +85,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         this.parent = parent;
         this.observer = observer;
         this.unexpectedExit = unexpectedExit;
+        packsReady = NativeMvActivity.hasPrivateFixture(activity);
         output = new SurfaceView(activity) {
             @Override public boolean dispatchTouchEvent(MotionEvent event) { return false; }
         };
@@ -215,7 +223,12 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
 
     @SuppressWarnings("deprecation")
     private void launch() {
-        if (target == null || activity.isFinishing()) return;
+        if (target == null || token != null || closed || failed || !resumed || viewport.isEmpty() ||
+                closeCompletion != null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (!packsReady) {
+            if (!preparingPacks) preparePacks();
+            return;
+        }
         token = UUID.randomUUID().toString();
         final Bundle inputs = new Bundle();
         inputs.putString(SESSION, token);
@@ -234,6 +247,39 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         } catch (IllegalArgumentException | IllegalStateException | SecurityException unavailable) {
             fail("worker launch rejected: " + unavailable.getClass().getSimpleName());
         }
+    }
+
+    private void preparePacks() {
+        preparingPacks = true;
+        final Context context = activity.getApplicationContext();
+        final int live = target[0], stage = target[2], asset = target[3];
+        final BooleanSupplier cancelled = preparationCancelled::get;
+        new Thread(() -> {
+            try {
+                if (cancelled.getAsBoolean()) return;
+                final String cache = NativeMvActivity.originalPackRoot(context).toString();
+                // This QA bridge is compiled separately from the APK that supplies Chaquopy.
+                final Class<?> preparer = Class.forName("com.tagundo.elichika.NativeMvPackPreparation");
+                final Object result = preparer.getMethod("prepare", Context.class, int.class, int.class,
+                                int.class, String.class, BooleanSupplier.class)
+                        .invoke(null, context, live, asset, stage, cache, cancelled);
+                if (!(result instanceof Integer count) || count <= 0) throw new IOException("Empty Unity pack plan");
+                main.post(() -> {
+                    if (closed || cancelled.getAsBoolean()) return;
+                    packsReady = true;
+                    Log.i(TAG, "MV_EDITOR native preview packs prepared count=" + count);
+                    launch();
+                });
+            } catch (ReflectiveOperationException | IOException | RuntimeException | LinkageError failure) {
+                final Throwable cause = failure instanceof InvocationTargetException invocation && invocation.getCause() != null
+                        ? invocation.getCause() : failure;
+                main.post(() -> {
+                    if (closed || cancelled.getAsBoolean()) return;
+                    fail("native preview pack preparation failed (" + cause.getClass().getSimpleName() + ")");
+                    unexpectedExit.run();
+                });
+            }
+        }, "Original MV pack preparation").start();
     }
 
     private void updateWorker() {
@@ -328,6 +374,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
 
     @Override public void suspendForClose(IntConsumer completion) {
         resumed = false;
+        preparationCancelled.set(true);
         closeCompletion = completion;
         if (token == null) { completeClose(1); return; }
         if (worker != null) send(worker, token, SUSPEND, null, null);
@@ -378,6 +425,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     @Override public void close() {
         if (closed) return;
         closed = true;
+        preparationCancelled.set(true);
         main.removeCallbacksAndMessages(null);
         closeCompletion = null;
         output.getHolder().removeCallback(this);

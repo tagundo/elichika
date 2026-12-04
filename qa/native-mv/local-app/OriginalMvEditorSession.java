@@ -1,7 +1,6 @@
 package com.tagundo.elichika.mv;
 
 import android.app.Activity;
-import android.content.pm.ApplicationInfo;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
@@ -21,8 +20,6 @@ import android.widget.FrameLayout;
 import com.klab.lovelive.allstars.fovmod.FovMod;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.util.Arrays;
 import java.util.function.BooleanSupplier;
 
@@ -84,10 +81,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
         this.parent = parent;
         this.activeEditor = activeEditor;
         this.observer = observer;
-        final boolean debug = (activity.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
-        final boolean fixture = debug && Files.isRegularFile(
-                activity.getFilesDir().toPath().resolve("mv-lab-account.bin"), LinkOption.NOFOLLOW_LINKS);
-        ownsPreviewServer = worker && !fixture;
+        ownsPreviewServer = worker && !NativeMvActivity.hasPrivateFixture(activity);
         overlay = new FrameLayout(activity) {
             @Override protected void onAttachedToWindow() {
                 super.onAttachedToWindow();

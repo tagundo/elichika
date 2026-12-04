@@ -1,6 +1,5 @@
 package com.tagundo.elichika.mv;
 
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -56,18 +55,6 @@ final class StockMvFixtureCache {
     }
 
     private StockMvFixtureCache() {}
-
-    static Path persistentRoot(File externalFiles, File internalFiles) throws IOException {
-        Path base = internalFiles.toPath();
-        if (externalFiles != null && Files.isDirectory(externalFiles.toPath()) &&
-                Files.isWritable(externalFiles.toPath())) {
-            base = externalFiles.toPath();
-        }
-        // The original Android PathResolver appends /files to either Context directory.
-        final Path root = base.toRealPath().resolve("files");
-        ensureDirectory(root);
-        return root;
-    }
 
     static synchronized int install(Path archive, Path root) throws IOException {
         if (!Files.isRegularFile(archive, NO_LINKS) || Files.size(archive) > MAX_ZIP_BYTES) {

@@ -2,6 +2,8 @@ package com.tagundo.elichika.mv;
 
 import android.app.Activity;
 import android.app.Application;
+import android.content.Context;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.content.res.Resources;
@@ -106,7 +108,7 @@ public final class NativeMvActivity extends Activity {
         try {
             loadPrivateStockCache(this);
             if (getIntent().getBooleanExtra("verify_edited_timeline", false)) {
-                final Path cacheRoot = StockMvFixtureCache.persistentRoot(getExternalFilesDir(null), getFilesDir());
+                final Path cacheRoot = originalPackRoot(this);
                 StockMvFixtureCache.installEditedTimeline(getFilesDir().toPath().resolve("mv-lab-edited-pack"), cacheRoot);
                 Log.i(TAG, "Private edited MV timeline pack verified");
             }
@@ -138,6 +140,12 @@ public final class NativeMvActivity extends Activity {
         } finally {
             Arrays.fill(packed, (byte) 0);
         }
+    }
+
+    static boolean hasPrivateFixture(Activity activity) {
+        return (activity.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0 &&
+                Files.isRegularFile(activity.getFilesDir().toPath().resolve("mv-lab-account.bin"),
+                        LinkOption.NOFOLLOW_LINKS);
     }
 
     static boolean isPreviewWorker(Activity activity) {
@@ -175,9 +183,22 @@ public final class NativeMvActivity extends Activity {
         if (!Files.isRegularFile(privateFiles.resolve("mv-lab-account.bin"), LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("The stock MV cache requires a private test account");
         }
-        final Path root = StockMvFixtureCache.persistentRoot(activity.getExternalFilesDir(null), activity.getFilesDir());
+        final Path root = originalPackRoot(activity);
         final int installed = StockMvFixtureCache.install(archive, root);
         Log.i(TAG, "Private original MV stock cache verified, installed files=" + installed);
+    }
+
+    static Path originalPackRoot(Context context) throws IOException {
+        Path base = context.getFilesDir().toPath();
+        final File external = context.getExternalFilesDir(null);
+        if (external != null && Files.isDirectory(external.toPath()) && Files.isWritable(external.toPath())) {
+            base = external.toPath();
+        }
+        // The original Android PathResolver appends /files to the selected Context directory.
+        final Path root = base.toRealPath().resolve("files");
+        Files.createDirectories(root);
+        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid original MV cache folder");
+        return root;
     }
 
     private void onHostEvent(UnityMvHost.Event event, String detail) {
