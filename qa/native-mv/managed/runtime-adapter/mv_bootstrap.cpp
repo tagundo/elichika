@@ -754,7 +754,7 @@ struct Game {
                 value<uint8_t>(isMusicPaused, music) != 0};
     }
 
-    bool setPlaybackPaused(bool pause) {
+    bool setPlaybackPaused(bool pause, int32_t &before, int32_t &after) {
         const Class scene = klass("LLAS.Scene.EntryPoint", "LiveMvScene");
         const Ref entry = uniqueObject(scene);
         if (!entry) return false;
@@ -764,11 +764,11 @@ struct Game {
         api.field_get_value(entry, field(scene, "pauseMediator", mediatorClass), &mediator);
         if (!mediator) return false;
         const Field stateField = field(mediatorClass, "currentState", mediatorState);
-        int32_t current = -1;
-        api.field_get_value(mediator, stateField, &current);
+        api.field_get_value(mediator, stateField, &before);
+        after = before;
         const int32_t expected = pause ? 2 : 0;
-        if (current == expected) return true;
-        if (current != 0 && current != 2) return false;
+        if (before == expected) return true;
+        if (before != 0 && before != 2) return false;
 
         const Class bus = klass("LLAS.MBus.Live", pause ? "PauseMBus" : "ResumeMBus");
         Ref channel = nullptr;
@@ -798,8 +798,8 @@ struct Game {
         // pause request opens the stock game menu.
         call(broadcast, channel, pause ? broadcastArgs : nullptr);
         call(dispatch, channel);
-        api.field_get_value(mediator, stateField, &current);
-        return current == expected;
+        api.field_get_value(mediator, stateField, &after);
+        return after == expected;
     }
 
     bool seekPlayback(Ref director, Ref timeline, Ref music, double seconds, const PlaybackReading &before) {
@@ -1165,6 +1165,12 @@ struct MvBootstrap {
                                     result = MV_PLAYBACK_APPLIED;
                                 }
                                 reading = game->readPlayback(timeline, music);
+                                detail = "Original seek token=" + std::to_string(command->id) +
+                                         " target=" + std::to_string(command->seconds) +
+                                         " timeline=" + std::to_string(before.position) + "/" +
+                                         std::to_string(reading->position) + " audioMS=" +
+                                         std::to_string(before.audioTime) + "/" +
+                                         std::to_string(reading->audioTime) + " result=" + std::to_string(result);
                             } else if (command->command == previewEditsCommand) {
                                 if (!floorPreview && command->editCount == 0) {
                                     result = MV_PLAYBACK_APPLIED;
@@ -1181,11 +1187,21 @@ struct MvBootstrap {
                                 }
                             } else {
                                 const bool pause = command->command == MV_PLAYBACK_PAUSE;
-                                const bool handled = game->setPlaybackPaused(pause);
+                                int32_t priorMediator = -1, currentMediator = -1;
+                                const bool handled = game->setPlaybackPaused(pause, priorMediator, currentMediator);
                                 reading = game->readPlayback(timeline, music);
                                 if (handled && reading->timelinePlaying != pause && reading->musicPaused == pause) {
                                     result = MV_PLAYBACK_APPLIED;
                                 }
+                                detail = "Original transport token=" + std::to_string(command->id) +
+                                         " pause=" + std::to_string(pause) + " mediator=" +
+                                         std::to_string(priorMediator) + "/" + std::to_string(currentMediator) +
+                                         " timelinePlaying=" + std::to_string(before.timelinePlaying) + "/" +
+                                         std::to_string(reading->timelinePlaying) + " musicPlaying=" +
+                                         std::to_string(before.musicPlaying) + "/" +
+                                         std::to_string(reading->musicPlaying) + " musicPaused=" +
+                                         std::to_string(before.musicPaused) + "/" +
+                                         std::to_string(reading->musicPaused) + " result=" + std::to_string(result);
                             }
                         }
                     }

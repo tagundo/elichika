@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.Log;
 import android.view.View;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
@@ -30,6 +31,7 @@ import java.util.function.IntConsumer;
 
 /** Hosts the original MV preview only in the app-owned MV Studio document. */
 public final class OriginalMvEditorBridge implements Application.ActivityLifecycleCallbacks, ComponentCallbacks {
+    private static final String TAG = "ElichikaNativeMV";
     private static final String NAME = "ElichikaOriginalMvNative";
     private static final String ORIGIN = "http://127.0.0.1:8770";
     private static final long MAX_ID = 9_007_199_254_740_991L;
@@ -269,10 +271,15 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
 
     private void command(int action, double seconds, long id, JavaScriptReplyProxy reply) throws JSONException {
         final OriginalMvEditorSession.Snapshot snapshot = readySnapshot(reply, id);
-        if (snapshot == null) return;
+        if (snapshot == null) {
+            Log.i(TAG, "MV_EDITOR TRANSPORT action=" + action + " ready=0");
+            return;
+        }
         if (action == 3 && seconds > snapshot.duration()) throw new JSONException("Invalid seek time");
         final long token = ++nextCommand;
-        if (pending != null || !engine.command(action, token, seconds)) {
+        final boolean queued = pending == null && engine.command(action, token, seconds);
+        Log.i(TAG, "MV_EDITOR TRANSPORT action=" + action + " token=" + token + " queued=" + queued);
+        if (!queued) {
             error(reply, id, "An original MV command is already pending.");
             return;
         }
@@ -339,6 +346,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private void awaitReply(long token, long id, JavaScriptReplyProxy reply, boolean clearsPreview) {
         final String owner = generation;
         awaitNative(token, result -> {
+            Log.i(TAG, "MV_EDITOR COMMAND_ACK token=" + token + " result=" + result);
             if (result == 1 && clearsPreview) previewMayBeEdited = false;
             if (!ownsDocument() || !owner.equals(generation)) return;
             finishReply(reply, id, result);
