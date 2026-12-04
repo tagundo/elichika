@@ -3,6 +3,7 @@ package com.tagundo.elichika.mv;
 import android.content.Context;
 import android.os.Process;
 import android.os.SystemClock;
+import android.util.Log;
 
 import org.json.JSONObject;
 
@@ -25,6 +26,7 @@ import java.util.UUID;
 
 /** Owns the stock player's loopback server for one Unity worker process. */
 final class NativeMvPreviewServer {
+    private static final String TAG = "ElichikaNativeMV";
     private static final long START_TIMEOUT_MS = 300_000;
 
     private final Context context;
@@ -103,6 +105,7 @@ final class NativeMvPreviewServer {
 
     private synchronized boolean publishProfile(byte[] profile) {
         if (closed) return false;
+        Log.i(TAG, "MV_EDITOR private preview server handoff ready");
         pendingProfile = profile;
         return true;
     }
