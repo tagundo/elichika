@@ -491,18 +491,7 @@ jobs:
           fi
           for attempt in $(seq 1 "$attempts"); do
             adb -s "$device" logcat -d -s ElichikaNativeMV:I Unity:W AndroidRuntime:E AudioTrack:E > "$work/private-host.log"
-            awk '
-              / ElichikaNativeMV: / { print; next }
-              / (Unity *|AndroidRuntime): / && match($0, /java\.lang\.(ClassNotFoundException|NoSuchMethodError|NoClassDefFoundError): [[:alnum:]_.$]+/) {
-                print substr($0, 1, 33) " " substr($0, RSTART, RLENGTH); next
-              }
-              / (Unity *|AndroidRuntime): / && match($0, /(java\.[[:alnum:]_.$]+Exception|[[:alnum:]_]+Exception)(: [[:alnum:]_.$]+)?/) {
-                print substr($0, 1, 33) " " substr($0, RSTART, RLENGTH); next
-              }
-              / (Unity *|AudioTrack *): / && match($0, /(Unable|Failed|Cannot|Could not) (to )?(open|read|load|start|create|initialize) (the )?([Aa]sset[Bb]undle|[Ss]cene|[Pp]ack|[Aa]udio[Tt]rack|[Aa]sset)/) {
-                print substr($0, 1, 33) " " substr($0, RSTART, RLENGTH)
-              }
-            ' "$work/private-host.log" > "$work/evidence/host.log"
+            awk -f qa/native-mv/local-app/sanitize_native_log.awk "$work/private-host.log" > "$work/evidence/host.log"
             if grep -qE 'ElichikaNativeMV: (FAILED|original MV stage -1)' "$work/evidence/host.log"; then break; fi
             if [[ "$VERIFY_CAMERA_CLIP" == true ]] && grep -qF 'Original temporary camera failed:' "$work/evidence/host.log"; then break; fi
             if grep -qF "$marker" "$work/evidence/host.log" &&
@@ -575,7 +564,20 @@ jobs:
           sha256sum -c "$work/delivery-apk.sha256"
           digest=$(cut -d ' ' -f 1 "$work/delivery-apk.sha256")
 
+          stock_cache=$(jq -er '.checks[] | select(.stage == "first-open") | .verifiedStockCache' \
+            "$work/evidence/editor-transport-private-worker.json")
+          case "$stock_cache" in
+            external) adb -s 127.0.0.1:5555 exec-out cat \
+              "/data/media/0/Android/data/$app/files/files/pkgd/delkx5" > "$work/before-mod-stock.pack" ;;
+            internal) adb -s 127.0.0.1:5555 exec-out run-as "$app" cat files/files/pkgd/delkx5 \
+              > "$work/before-mod-stock.pack" ;;
+            *) exit 1 ;;
+          esac
+          stock_pack_sha=1bea6c502d53805978da9a8823a2b38dab55e8d3a2748c38d96e087eb13a26b4
+          printf '%s  %s\n' "$stock_pack_sha" "$work/before-mod-stock.pack" | sha256sum -c
           docker stop elichika-original-mv-qa >/dev/null
+          git submodule update --init --depth 1 modtools
+          "$work/editor-venv/bin/pip" install --disable-pip-version-check UnityPy==1.25.0 numpy==2.2.6
           mkdir -m 700 "$work/android-before-mod-data"
           docker run --detach --privileged --name elichika-original-mv-before-mod-qa \
             --publish "$device:5555" --volume "$work/android-before-mod-data:/data" "$REDROID_IMAGE" \
@@ -592,9 +594,10 @@ jobs:
           adb -s "$device" install --abi arm64-v8a --no-streaming "$work/local.apk"
           adb -s "$device" shell pm grant "$app" android.permission.POST_NOTIFICATIONS
           adb -s "$device" shell appops set --uid "$app" MANAGE_EXTERNAL_STORAGE allow
-          "$work/editor-venv/bin/python" -B qa/native-mv/local-app/prepare_before_mod_device.py \
+          PYTHONPATH="$PWD/modtools" "$work/editor-venv/bin/python" -B qa/native-mv/local-app/prepare_before_mod_device.py \
             --apk "$work/local.apk" --apk-sha256 "$digest" \
             --fixture-root "$work/disposable-override" --fixture "$work/evidence/before-mod-fixture.json" \
+            --stock-pack "$work/before-mod-stock.pack" \
             > "$work/evidence/before-mod-installed.json"
           adb -s "$device" logcat -b crash -c
           result=0
@@ -603,7 +606,8 @@ jobs:
             --verify-original-import --first-open-only --startup-seconds 300 \
             --verify-before-mod-fixture "$work/evidence/before-mod-fixture.json" \
             --report "$work/evidence/before-mod-transport.json" > "$work/before-mod-transport.log" 2>&1 || result=$?
-          adb -s "$device" logcat -d -s ElichikaNativeMV:I > "$work/evidence/before-mod-host.log"
+          adb -s "$device" logcat -d -s ElichikaNativeMV:I Unity:W AndroidRuntime:E AudioTrack:E | \
+            awk -f qa/native-mv/local-app/sanitize_native_log.awk > "$work/evidence/before-mod-host.log"
           if (( result != 0 )); then
             tail -14 "$work/before-mod-transport.log" >&2
             exit "$result"
@@ -658,10 +662,13 @@ jobs:
               $i.signedPayloadManifestSha256 == $f.signedPayloadManifestSha256 and
               $i.appOwnedCatalogSha256 == $f.canonicalCatalogSha256 and
               ($i.changedCatalogs | index("masterdata.db") != null and index("asset_a_en.db") != null) and
+              $i.managedPack == $f.managedPack and ($f.managedPack.editedFov - $f.managedPack.stockFov == 2) and
+              $f.ordinary.timelineKeyHex != $f.stock.timelineKeyHex and $f.ordinary.stageScene == $f.stock.stageScene and
               $p.ordinaryCatalogSha256 == $f.canonicalCatalogSha256 and
               $p.stage == "ordinary-and-before-mod-unity-content-verified" and
               ($p.profiles | map(.profile) == ["ordinary", "stock", "returned"] and
                 map(.privateSnapshotCount) == [0, 1, 0] and (map(.workerPid) | unique | length) == 3 and
+                map(.managedPackSha256) == [$f.managedPack.sha256, $f.managedPack.sha256, $f.managedPack.sha256] and
                 map([.timelineKeyHex, .stageScene]) ==
                 [[$f.ordinary.timelineKeyHex, $f.ordinary.stageScene], [$f.stock.timelineKeyHex, $f.stock.stageScene],
                  [$f.ordinary.timelineKeyHex, $f.ordinary.stageScene]])' \
