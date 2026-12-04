@@ -33,6 +33,12 @@ public final class UnityDexModule {
     private static final String LABEL_LOOKUP = PLAYER + "->a(Landroid/content/Context;)" + TEXT;
     private static final String LABEL_FALLBACK = HOST + "->unityContentDescription(" + RESOURCES + "I)" + TEXT;
     private static final String FOCUS = "Lcom/klab/lovelive/allstars/fovmod/FovMod;";
+    private static final String BILLING_RECEIVER = "Lcom/android/billingclient/api/zzg;";
+    private static final String CONTEXT = "Landroid/content/Context;";
+    private static final String RECEIVER = "Landroid/content/BroadcastReceiver;";
+    private static final String FILTER = "Landroid/content/IntentFilter;";
+    private static final String INTENT = "Landroid/content/Intent;";
+    private static final String OFFLINE_BILLING = "Ldev/elichika/native_mv/OfflineBilling;";
     private static final Opcodes OPS = Opcodes.forApi(23);
 
     private static void require(boolean okay, String message) {
@@ -227,6 +233,43 @@ public final class UnityDexModule {
         return new RenderSite(owner, target, instructions, 10);
     }
 
+    private static RenderSite billingRegistration(ClassDef owner, boolean patched) {
+        require(owner != null && owner.getType().equals(BILLING_RECEIVER), "Pinned billing receiver is missing");
+        Method target = null;
+        String signature = BILLING_RECEIVER + "->zzb(" + CONTEXT + FILTER + ")V";
+        for (Method method : owner.getMethods()) {
+            if (!sig(method).equals(signature)) continue;
+            require(target == null, "More than one billing receiver registration method");
+            target = method;
+        }
+        require(target != null && target.getAccessFlags() == 0x0011 && target.getImplementation() != null,
+                "Pinned billing receiver registration method changed");
+        var implementation = target.getImplementation();
+        List<Instruction> instructions = new ArrayList<>();
+        implementation.getInstructions().forEach(instructions::add);
+        require(implementation.getRegisterCount() == 4 && implementation.getTryBlocks().isEmpty()
+                        && instructions.size() == 9
+                        && instructions.get(0).getOpcode() == Opcode.IGET_BOOLEAN
+                        && instructions.get(1).getOpcode() == Opcode.IF_NEZ
+                        && instructions.get(2).getOpcode() == Opcode.IGET_OBJECT
+                        && instructions.get(3).getOpcode() == Opcode.INVOKE_STATIC
+                        && instructions.get(4).getOpcode() == Opcode.MOVE_RESULT_OBJECT
+                        && instructions.get(6).getOpcode() == Opcode.CONST_4
+                        && instructions.get(7).getOpcode() == Opcode.IPUT_BOOLEAN
+                        && instructions.get(8).getOpcode() == Opcode.RETURN_VOID,
+                "Original billing receiver control flow changed");
+        Instruction registration = instructions.get(5);
+        String expected = patched ? OFFLINE_BILLING + "->register(" + CONTEXT + RECEIVER + FILTER + ")" + INTENT
+                : CONTEXT + "->registerReceiver(" + RECEIVER + FILTER + ")" + INTENT;
+        require(registration instanceof FiveRegisterInstruction registers && registers.getRegisterCount() == 3
+                        && registers.getRegisterC() == 2 && registers.getRegisterD() == 0
+                        && registers.getRegisterE() == 3
+                        && registration.getOpcode() == (patched ? Opcode.INVOKE_STATIC : Opcode.INVOKE_VIRTUAL)
+                        && call(registration, expected),
+                "Pinned billing receiver method, registers, or descriptor changed");
+        return new RenderSite(owner, target, instructions, 5);
+    }
+
     private static void write(Path file, Map<String, ClassDef> classes) throws Exception {
         DexFileFactory.writeDexFile(file.toString(), new ImmutableDexFile(OPS, classes.values()));
     }
@@ -250,6 +293,12 @@ public final class UnityDexModule {
         var fallback = new ImmutableMethodReference(HOST, "unityContentDescription", List.of(RESOURCES, "I"), TEXT);
         labelBody.replaceInstruction(oldLabel.index(),
                 new BuilderInstruction35c(Opcode.INVOKE_STATIC, 2, 0, 4, 0, 0, 0, fallback));
+        RenderSite oldBilling = billingRegistration(classes.get(BILLING_RECEIVER), false);
+        var billingBody = new MutableMethodImplementation(oldBilling.method().getImplementation());
+        var billingRegister = new ImmutableMethodReference(OFFLINE_BILLING, "register",
+                List.of(CONTEXT, RECEIVER, FILTER), INTENT);
+        billingBody.replaceInstruction(oldBilling.index(),
+                new BuilderInstruction35c(Opcode.INVOKE_STATIC, 3, 2, 0, 3, 0, 0, billingRegister));
 
         Path dir = Files.createTempDirectory(output.getParent(), ".unity-dex-verification-");
         Path unpatched = dir.resolve("stock.dex"), patched = dir.resolve("overlay.dex"), reverted = dir.resolve("reverted.dex");
@@ -257,8 +306,16 @@ public final class UnityDexModule {
             write(unpatched, classes);
             Map<String, ClassDef> edited = new TreeMap<>(classes);
             edited.put(PLAYER, withMethod(oldLabel, labelBody));
+            edited.put(BILLING_RECEIVER, withMethod(oldBilling, billingBody));
             write(patched, edited);
             var decoded = sorted(DexFileFactory.loadDexFile(patched.toFile(), OPS).getClasses());
+            RenderSite emittedBilling = billingRegistration(decoded.get(BILLING_RECEIVER), true);
+            var restoreBilling = new MutableMethodImplementation(emittedBilling.method().getImplementation());
+            var originalBilling = new ImmutableMethodReference(CONTEXT, "registerReceiver",
+                    List.of(RECEIVER, FILTER), INTENT);
+            restoreBilling.replaceInstruction(emittedBilling.index(),
+                    new BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 3, 2, 0, 3, 0, 0, originalBilling));
+            decoded.put(BILLING_RECEIVER, withMethod(emittedBilling, restoreBilling));
             RenderSite emittedLabel = labelLookup(decoded.get(PLAYER), true);
             var restoreLabel = new MutableMethodImplementation(emittedLabel.method().getImplementation());
             var originalLookup = new ImmutableMethodReference(RESOURCES, "getString", List.of("I"), TEXT);
@@ -277,7 +334,7 @@ public final class UnityDexModule {
             decoded.put(emitted.owner().getType(), withMethod(emitted, reverse));
             write(reverted, decoded);
             require(Files.mismatch(unpatched, reverted) == -1,
-                    "Restoring both expected edits did not recover all stock closure bytes");
+                    "Restoring the three expected edits did not recover all stock closure bytes");
             Files.move(patched, output);
         } finally {
             Files.deleteIfExists(reverted);
@@ -285,7 +342,7 @@ public final class UnityDexModule {
             Files.deleteIfExists(unpatched);
             Files.deleteIfExists(dir);
         }
-        System.out.println("PRESERVATION PASS: one tick and one scoped accessibility getString replacement; reverting both restores stock DEX bytes");
+        System.out.println("PRESERVATION PASS: tick, scoped accessibility label, and one billing registration; reverting all three restores stock DEX bytes");
     }
 
     public static void main(String[] args) throws Exception {

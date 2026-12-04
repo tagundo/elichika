@@ -35,6 +35,7 @@ public final class NativeMvActivity extends Activity {
     private static volatile OriginalDriver activeDriver;
     private static native int tickOriginalUnity();
     private static native boolean configureLocalAccount(int id, int authorizationCount, byte[] key);
+    private static native boolean verifyExceptionRecovery();
 
     private UnityMvHost host;
     private TextView cover;
@@ -65,6 +66,14 @@ public final class NativeMvActivity extends Activity {
         setContentView(root);
         try {
             System.loadLibrary("elichika_mv_host");
+            if (getIntent().getBooleanExtra("verify_unwind", false)) {
+                if (!verifyExceptionRecovery()) {
+                    Log.e(TAG, "FAILED Native exception recovery check");
+                    report("Native exception recovery check failed");
+                    return;
+                }
+                Log.i(TAG, "Native exception recovery passed");
+            }
             loadPrivateFixtureAccount();
         } catch (IOException error) {
             report("The local MV test account could not be loaded");

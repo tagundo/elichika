@@ -25,7 +25,7 @@ mkdir -p "$work/stub" "$work/classes"
 "$JAVA_HOME/bin/javac" --release 17 -classpath "$sdk" -d "$work/stub" \
     ../java/tests/com/unity3d/player/UnityPlayer.java
 "$JAVA_HOME/bin/javac" --release 17 -Xlint:all -Werror -classpath "$sdk:$work/stub" -d "$work/classes" \
-    NativeMvActivity.java ../java/src/dev/elichika/native_mv/UnityMvHost.java "$fov_shim"
+    NativeMvActivity.java OfflineBilling.java ../java/src/dev/elichika/native_mv/UnityMvHost.java "$fov_shim"
 "$JAVA_HOME/bin/jar" -cf "$work/classes.jar" -C "$work/classes" .
 JAVA_HOME="$JAVA_HOME" PATH="$JAVA_HOME/bin:$PATH" "$tools/d8" --min-api 29 --lib "$sdk" \
     --classpath "$work/stub" --output "$dest" "$work/classes.jar"
@@ -42,6 +42,6 @@ if [[ ${#adapter[@]} == 1 ]]; then
     link_extra=("$work/adapter.o" "$target_libs/libc++_shared.so" "$unwind")
     cp "$target_libs/libc++_shared.so" "$dest/"
 fi
-"$tools/lld" -flavor gnu -m aarch64linux -shared -z max-page-size=16384 -z noexecstack \
+"$tools/lld" -flavor gnu -m aarch64linux -shared --eh-frame-hdr -z max-page-size=16384 -z noexecstack \
     --no-undefined -soname libelichika_mv_host.so -L"$libraries" "$libraries/crtbegin_so.o" \
     "$work/host.o" "${link_extra[@]}" -lc -ldl -llog "$libraries/crtend_so.o" -o "$dest/libelichika_mv_host.so"

@@ -499,7 +499,10 @@ struct MvBootstrap {
 
     void tick(void *handle) {
         if (Clock::now() - phaseStarted > std::chrono::seconds(status == MV_BOOTSTRAP_WAITING_FOR_SERVICES ? 240 : 120)) {
-            throw std::runtime_error(detail + " (timed out)");
+            erase_key(authKey);
+            status = MV_BOOTSTRAP_FAILED;
+            detail += " (timed out)";
+            return;
         }
         if (!handle) return;
         if (!api) {
@@ -524,7 +527,11 @@ struct MvBootstrap {
         }
         if (game->domain != domain) throw std::runtime_error("Original IL2CPP domain changed during startup");
         const Ref manager = game->uniqueObject(game->sceneManager);
-        if (!manager || !game->value<uint8_t>(game->sceneInitialized, manager)) {
+        if (!manager) {
+            detail = "Waiting for a unique active original Unity SceneManager";
+            return;
+        }
+        if (!game->value<uint8_t>(game->sceneInitialized, manager)) {
             detail = "Waiting for the original Unity SceneManager to finish initialization";
             return;
         }

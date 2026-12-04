@@ -33,6 +33,7 @@ jobs:
           export MV_NDK_SYSROOT=$ndk/sysroot MV_CLANG=$ndk/bin/clang++
           bash local-app/build_host.sh "$RUNNER_TEMP/mv-host" runtime-module/FovMod.java managed/runtime-adapter/mv_bootstrap.cpp
           readelf --dyn-syms --wide "$RUNNER_TEMP/mv-host/libelichika_mv_host.so" | grep -F 'mv_bootstrap_set_local_account'
+          readelf -Wl "$RUNNER_TEMP/mv-host/libelichika_mv_host.so" | grep -F 'GNU_EH_FRAME'
       - uses: actions/upload-artifact@v4
         with:
           name: elichika-mv-lab-host
@@ -170,7 +171,7 @@ jobs:
             test "$(adb -s "$device" shell "run-as com.tagundo.elichika stat -c '%s %a' files/mv-lab-account.bin" | tr -d '\r')" = '40 600'
           fi
           adb -s "$device" logcat -b crash -c
-          adb -s "$device" shell am start -W -n com.tagundo.elichika/.mv.NativeMvActivity
+          adb -s "$device" shell am start -W -n com.tagundo.elichika/.mv.NativeMvActivity --ez verify_unwind true
           marker='original IL2CPP domain and UnityMain thread observed'
           attempts=90
           if [[ "$VERIFY_PLAYBACK" == true ]]; then marker='FIRST_FRAME'; attempts=300; fi
@@ -188,6 +189,7 @@ jobs:
             cp "$fixture/traffic.jsonl" "$work/evidence/loopback-routes.jsonl"
           fi
           cat "$work/evidence/host.log"
+          grep -F 'Native exception recovery passed' "$work/evidence/host.log"
           grep -F 'original IL2CPP domain and UnityMain thread observed' "$work/evidence/host.log"
           grep -F "$marker" "$work/evidence/host.log"
           if [[ "$VERIFY_PLAYBACK" == true ]]; then

@@ -92,3 +92,21 @@ Java_com_tagundo_elichika_mv_NativeMvActivity_configureLocalAccount(JNIEnv *env,
     return JNI_FALSE;
 #endif
 }
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_tagundo_elichika_mv_NativeMvActivity_verifyExceptionRecovery(JNIEnv *, jclass) {
+#if defined(ELICHIKA_MV_LINK_ADAPTER)
+    // A deliberately incompatible library drives the caught resolver exception
+    // through the same ARM64 ELF and C++ unwinder as an actual MV startup.
+    void *const library = dlopen("libc.so", RTLD_NOW | RTLD_NOLOAD);
+    if (!library) return JNI_FALSE;
+    MvBootstrap *const test = mv_bootstrap_create({12035, 12035301, 1000601, 2, 1203503});
+    const bool accepted = test && mv_bootstrap_tick(test, library) == MV_BOOTSTRAP_FAILED &&
+        std::strstr(mv_bootstrap_detail(test), "Original IL2CPP export unavailable");
+    mv_bootstrap_destroy(test);
+    dlclose(library);
+    return accepted ? JNI_TRUE : JNI_FALSE;
+#else
+    return JNI_FALSE;
+#endif
+}
