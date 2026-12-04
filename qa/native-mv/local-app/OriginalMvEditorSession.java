@@ -60,6 +60,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     private final Runnable renderTick = this::tickOnUnityThread;
     private final Runnable startMeasured = this::startMeasured;
     private final ViewTreeObserver.OnWindowFocusChangeListener focusListener = this::forwardWindowFocus;
+    private final Runnable resumeMeasured = this::resumeMeasured;
     private final boolean ownsPreviewServer;
     private NativeMvPreviewServer previewServer;
     private UnityMvHost host;
@@ -194,8 +195,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
                 }
             }, this::onHostEvent, 600_000);
             host.start(selection, false);
-            forwardWindowFocus(activity.hasWindowFocus());
-            host.onResume();
+            resumeMeasured();
         } catch (IOException | RuntimeException | LinkageError failure) {
             Log.e(TAG, "MV_EDITOR FAILED original viewport startup: " + failure.getClass().getSimpleName());
             if (previewServer != null) previewServer.close();
@@ -361,12 +361,25 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
             scheduleMeasuredStartup();
             return;
         }
+        main.removeCallbacks(resumeMeasured);
+        main.post(resumeMeasured);
+    }
+
+    private void resumeMeasured() {
+        if (closed || !resumed || host == null) return;
+        if (!canResumeWithVisiblePreview()) {
+            // Android resumes the Activity before recreating its view surface.
+            // A focusless Unity window can resume only after that surface is visible.
+            if (previewVisible || externalOutput != null) main.postDelayed(resumeMeasured, 50);
+            return;
+        }
         forwardWindowFocus(activity.hasWindowFocus());
         host.onResume();
     }
 
     @Override public void pause() {
         resumed = false;
+        main.removeCallbacks(resumeMeasured);
         if (host != null) {
             host.onWindowFocusChanged(false);
             host.onPause();
