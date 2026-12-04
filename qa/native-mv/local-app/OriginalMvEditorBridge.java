@@ -325,8 +325,13 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
             if (value != 0 || !validSpan(start, duration, snapshot.duration())) {
                 throw new JSONException("Invalid original effect span");
             }
-        } else if (start != 0 || duration != 0 || value != 0) {
-            throw new JSONException("Invalid original effect deletion");
+        } else {
+            // MV Studio echoes the deleted event's own span. Deletion has no
+            // destination, so accept only that span or an omitted destination.
+            final boolean omitted = start == 0 && duration == 0;
+            final boolean sourceSpan = start == sourceStart && duration == sourceDuration;
+            if (value != 0 || (!omitted && !sourceSpan)) throw new JSONException("Invalid original effect deletion");
+            return new OriginalMvEditorSession.TimelineEdit(kind, track, sourceStart, sourceDuration, 0, 0, 0);
         }
         return new OriginalMvEditorSession.TimelineEdit(kind, track, sourceStart, sourceDuration,
                 start, duration, value);
