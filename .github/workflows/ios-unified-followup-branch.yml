@@ -7,6 +7,7 @@ on:
       - codex/original-mv-editor-unified-ios
       - codex/mv-apple-release-candidate
       - codex/mv-apple-viewport-candidate
+      - codex/qa-apple-mv-viewport
 
 permissions:
   contents: read
@@ -14,13 +15,14 @@ permissions:
 
 jobs:
   candidate:
+    if: github.ref_name != 'codex/qa-apple-mv-viewport'
     uses: ./.github/workflows/ios-unified.yml
     with:
       mode: full-candidate
       version: ${{ github.ref_name == 'codex/ios-unified-followup-20261204.1' && '2026.12.04.1' || github.ref_name == 'codex/mv-apple-viewport-candidate' && '2026.12.05.2' || '' }}
       reuse_inline_payload: ${{ github.ref_name == 'codex/original-mv-editor-unified-ios' }}
   inline-viewport:
-    if: github.ref_name == 'codex/mv-apple-viewport-candidate'
+    if: github.ref_name == 'codex/mv-apple-viewport-candidate' || github.ref_name == 'codex/qa-apple-mv-viewport'
     runs-on: macos-26
     timeout-minutes: 16
     steps:
@@ -28,7 +30,13 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify WebKit overlays above the preview surface in Simulator
-        run: python3 -B ios/native/tests/run_inline_mv_viewport_probe.py --out "$RUNNER_TEMP/inline-mv-proof"
+        run: |
+          set -euo pipefail
+          result="$RUNNER_TEMP/inline-mv-proof"
+          if ! python3 -B ios/native/tests/run_inline_mv_viewport_probe.py --out "$result"; then
+            if [ -f "$result/result.json" ]; then cat "$result/result.json"; fi
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
