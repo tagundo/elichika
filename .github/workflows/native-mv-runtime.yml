@@ -52,9 +52,10 @@ jobs:
           MV_EDITED_TIMELINE_OBSERVER: ${{ inputs.verify_edited_timeline }}
           MV_CAMERA_CLIP_PROOF: ${{ inputs.verify_camera_clip }}
           MV_FLOOR_RENDER_PROOF: ${{ startsWith(inputs.editor_diagnostics, 'floor-') }}
-          MV_FLOOR_PARTICLE_REPLAY: ${{ inputs.editor_diagnostics == 'floor-replay' || inputs.editor_diagnostics == 'floor-high-replay' }}
+          MV_FLOOR_PARTICLE_REPLAY: ${{ inputs.editor_diagnostics == 'floor-replay' || inputs.editor_diagnostics == 'floor-high-replay' || inputs.editor_diagnostics == 'floor-quality-replay' }}
           MV_FLOOR_HIGH_QUALITY: ${{ inputs.editor_diagnostics == 'floor-high' || inputs.editor_diagnostics == 'floor-high-replay' }}
-          MV_PREVIEW_QUALITY_OVERRIDE_QA: ${{ inputs.editor_diagnostics == 'floor-quality-read' && inputs.verify_editor }}
+          MV_PREVIEW_QUALITY_OVERRIDE_QA: ${{ startsWith(inputs.editor_diagnostics, 'floor-quality-') && inputs.verify_editor }}
+          MV_PAUSED_RENDER_PROOF: ${{ inputs.editor_diagnostics == 'floor-quality-replay' }}
         run: |
           set -euo pipefail
           export ANDROID_SDK_ROOT=$ANDROID_HOME
@@ -151,7 +152,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y adb apksigner zipalign aapt
           case "$EDITOR_DIAGNOSTICS" in
-            off|floor-render|floor-replay|floor-high|floor-high-replay|floor-quality-read|isolated-editor|page-mv) ;;
+            off|floor-render|floor-replay|floor-high|floor-high-replay|floor-quality-read|floor-quality-replay|isolated-editor|page-mv) ;;
             close-stock|close-edited|web-only) sudo apt-get install -y gdb ;;
             *) echo "Invalid editor diagnostics mode" >&2; exit 1 ;;
           esac
@@ -364,6 +365,10 @@ jobs:
                 editor_packages+=(Pillow==11.3.0)
                 export ELICHIKA_QA_FLOOR_QUALITY_READ=1
                 ;;
+              floor-quality-replay)
+                editor_packages+=(Pillow==11.3.0)
+                export ELICHIKA_QA_FLOOR_RENDER=1 ELICHIKA_QA_FLOOR_QUALITY_READ=1 ELICHIKA_QA_FLOOR_COMPOSITOR_ONLY=1
+                ;;
               close-stock) editor_checks=(--verify-stock-close --trace-close-container elichika-original-mv-qa) ;;
               close-edited) editor_checks+=(--trace-close-container elichika-original-mv-qa) ;;
               web-only) editor_packages+=(Pillow==11.3.0) ;;
@@ -429,9 +434,13 @@ jobs:
           fi
           grep -F 'original IL2CPP domain and UnityMain thread observed' "$work/evidence/host.log"
           grep -F "$marker" "$work/evidence/host.log"
-          if [[ "$EDITOR_DIAGNOSTICS" == floor-quality-read ]]; then
+          if [[ "$EDITOR_DIAGNOSTICS" == floor-quality-* ]]; then
             grep -F 'Original preview quality 10 read bindings restored' "$work/evidence/host.log"
             grep -E 'expected=1 active=1 .* visibleParticles=[1-9][0-9]* quality=10 stage=1 overlay=1 mutedLayers=0' "$work/evidence/host.log"
+          fi
+          if [[ "$EDITOR_DIAGNOSTICS" == floor-quality-replay ]]; then
+            grep -E 'pause=1 .*timelinePlaying=1/0 .*musicPaused=0/1 result=1' "$work/evidence/host.log"
+            grep -E 'root=(18\.957000|9\.140000) .*expected=1 active=1 .*visibleParticles=[1-9][0-9]* .*cameraPaused=0 cameraDraws=1' "$work/evidence/host.log"
           fi
           if [[ "$VERIFY_PLAYBACK" == true ]]; then
             grep -F 'original MV stage 3 ' "$work/evidence/host.log"

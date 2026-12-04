@@ -223,6 +223,7 @@ def exercise_live_floor(editor, device, pid, evidence_path, capture_trace=nullco
     baseline, source, timing = select_stock_floor(editor)
     visual_enabled = os.environ.get("ELICHIKA_QA_FLOOR_RENDER") == "1"
     quality_read_enabled = os.environ.get("ELICHIKA_QA_FLOOR_QUALITY_READ") == "1"
+    compositor_only = os.environ.get("ELICHIKA_QA_FLOOR_COMPOSITOR_ONLY") == "1"
     visual_captures = {}
     visual_errors = []
     visual_result = None
@@ -275,6 +276,14 @@ def exercise_live_floor(editor, device, pid, evidence_path, capture_trace=nullco
         verdict.write_text(json.dumps({"verified": visual_result is not None, "runningStock": running_stock,
                                        "errors": visual_errors,
                                        "result": visual_result}, indent=2) + "\n", encoding="utf-8")
+
+    if compositor_only:
+        ensure(visual_result is not None, "The original Floor compositor check failed: " + ", ".join(visual_errors))
+        ensure(editor.original_status()["session"] == session and device.pid() == pid,
+               "Floor renders did not retain the same editor and Unity session")
+        return {"originalFloorClips": ORIGINAL_COUNT,
+                "retimed": int(retimed["count"]), "retimeUndo": int(retime_undo["count"]),
+                "runningStockFloor": running_stock, "visualRetime": visual_result, "sameAppProcess": True}
 
     editor.seek(TARGET_START)
     wait_for("the original playhead at the empty Floor interval", editor.original_status, 15,
