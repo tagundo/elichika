@@ -1,6 +1,7 @@
 package com.tagundo.elichika.mv;
 
 import android.app.Activity;
+import android.content.pm.ApplicationInfo;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
@@ -18,6 +19,9 @@ import android.widget.FrameLayout;
 import com.klab.lovelive.allstars.fovmod.FovMod;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.util.Arrays;
 import java.util.function.BooleanSupplier;
 
 import dev.elichika.native_mv.UnityMvHost;
@@ -52,6 +56,8 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     private final Runnable renderTick = this::tickOnUnityThread;
     private final Runnable startMeasured = this::startMeasured;
     private final ViewTreeObserver.OnWindowFocusChangeListener focusListener = this::forwardWindowFocus;
+    private final boolean ownsPreviewServer;
+    private NativeMvPreviewServer previewServer;
     private UnityMvHost host;
     private UnityMvHost.Selection selection;
     private volatile UnityMvHost.SceneSignals signals;
@@ -69,6 +75,10 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
         this.parent = parent;
         this.activeEditor = activeEditor;
         this.observer = observer;
+        final boolean debug = (activity.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        final boolean fixture = debug && Files.isRegularFile(
+                activity.getFilesDir().toPath().resolve("mv-lab-account.bin"), LinkOption.NOFOLLOW_LINKS);
+        ownsPreviewServer = NativeMvActivity.isPreviewWorker(activity) && !fixture;
         overlay = new FrameLayout(activity) {
             @Override public void setVisibility(int visibility) {
                 // MainActivity also hides sibling views when selecting another tab.
@@ -111,6 +121,13 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
         final int width = mount.getWidth(), height = mount.getHeight();
         final FrameLayout.LayoutParams shape = (FrameLayout.LayoutParams) overlay.getLayoutParams();
         if (width < 2 || height < 2 || width != shape.width || height != shape.height) return;
+        if (ownsPreviewServer && previewServer == null) {
+            previewServer = new NativeMvPreviewServer(activity.getApplicationContext());
+            previewServer.start(() -> main.post(this::scheduleMeasuredStartup), () -> main.post(this::previewServerStopped));
+            return;
+        }
+        final byte[] previewProfile = ownsPreviewServer ? previewServer.takeProfile() : null;
+        if (ownsPreviewServer && previewProfile == null) return;
         started = true;
         Log.i(TAG, "MV_EDITOR VIEWPORT_READY " + width + "x" + height);
         try {
@@ -118,8 +135,14 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
             if (!selectOriginalTarget(selection.liveId(), difficulty, stage, asset)) {
                 throw new IOException("The original MV target is unavailable");
             }
-            NativeMvActivity.loadPrivateFixtureAccount(activity);
-            NativeMvActivity.loadPrivateStockCache(activity);
+            if (ownsPreviewServer) {
+                if (!previewServer.isAlive()) throw new IOException("Private preview process exited");
+                NativeMvActivity.configurePreviewAccount(previewProfile, true);
+                Log.i(TAG, "MV_EDITOR private preview server ready");
+            } else {
+                NativeMvActivity.loadPrivateFixtureAccount(activity);
+                NativeMvActivity.loadPrivateStockCache(activity);
+            }
             UnityMvHost.preserveEditorWindow(activity);
             FovMod.setInlinePreview(activity, inlineVisible);
             host = new UnityMvHost(activity, mount, new UnityMvHost.SceneDriver() {
@@ -138,8 +161,20 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
             host.onResume();
         } catch (IOException | RuntimeException | LinkageError failure) {
             Log.e(TAG, "MV_EDITOR FAILED original viewport startup: " + failure.getClass().getSimpleName());
+            if (previewServer != null) previewServer.close();
             observer.stateChanged(false, true);
+        } finally {
+            if (previewProfile != null) Arrays.fill(previewProfile, (byte) 0);
         }
+    }
+
+    private void previewServerStopped() {
+        if (closed) return;
+        previewServer.close();
+        started = true;
+        ready = false;
+        Log.e(TAG, "MV_EDITOR FAILED private preview server stopped");
+        observer.stateChanged(false, true);
     }
 
     private boolean canResumeWithVisiblePreview() {
@@ -279,6 +314,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     @Override public void close() {
         if (closed) return;
         closed = true;
+        if (previewServer != null) previewServer.close();
         FovMod.setInlinePreview(activity, null);
         if (host != null) host.close();
         if (overlay.getParent() == parent) {

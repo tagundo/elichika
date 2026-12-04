@@ -52,7 +52,7 @@ dex_classpath=(--classpath "$work/stub")
 if [[ -n "${MV_WEBKIT_JAR:-}" ]]; then
     : "${MV_ANDROIDX_ANNOTATION_JAR:?set AndroidX annotation-jvm jar}"
     : "${MV_KOTLIN_STDLIB_JAR:?set Kotlin stdlib jar}"
-    editor_sources=(OriginalMvEditorBridge.java OriginalMvEditorSession.java OriginalMvEditorTransport.java
+    editor_sources=(NativeMvPreviewServer.java OriginalMvEditorBridge.java OriginalMvEditorSession.java OriginalMvEditorTransport.java
                     OriginalMvWorkerActivity.java OriginalMvWorkerTransport.java OriginalMvWorkerMessages.java)
     editor_classpath=":$MV_WEBKIT_JAR:$MV_ANDROIDX_ANNOTATION_JAR:$MV_KOTLIN_STDLIB_JAR"
     dex_classpath+=(--classpath "$MV_WEBKIT_JAR" --classpath "$MV_ANDROIDX_ANNOTATION_JAR"

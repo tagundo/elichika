@@ -32,6 +32,8 @@ import dev.elichika.native_mv.UnityMvHost;
 /** Local Android test of the original runtime, launched in the Elichika process. */
 public final class NativeMvActivity extends Activity {
     private static final String TAG = "ElichikaNativeMV";
+    static final long PREVIEW_PROFILE_MAGIC = 0x454c4d5630303031L;
+    static final int PREVIEW_PROFILE_SIZE = 52;
     private static final UnityMvHost.Selection SELECTION =
             new UnityMvHost.Selection(UnityMvHost.Region.GL, 12035);
 
@@ -125,25 +127,36 @@ public final class NativeMvActivity extends Activity {
     }
 
     static void loadPrivateFixtureAccount(Activity activity) throws IOException {
-        final File input = new File(activity.getFilesDir(), "mv-lab-account.bin");
-        if (!input.isFile()) return;
-        final long size = input.length();
-        if (size != 40 && size != 52) throw new IOException("Invalid local account input size");
-        final byte[] packed = Files.readAllBytes(input.toPath());
-        byte[] key = null;
+        final Path input = activity.getFilesDir().toPath().resolve("mv-lab-account.bin");
+        if (!Files.isRegularFile(input, LinkOption.NOFOLLOW_LINKS)) return;
+        final long size = Files.size(input);
+        if (size != 40 && size != PREVIEW_PROFILE_SIZE) throw new IOException("Invalid local account input size");
+        final byte[] packed = Files.readAllBytes(input);
         try {
             if (packed.length != size) throw new IOException("Local account input changed");
+            configurePreviewAccount(packed, isPreviewWorker(activity));
+        } finally {
+            Arrays.fill(packed, (byte) 0);
+        }
+    }
+
+    static boolean isPreviewWorker(Activity activity) {
+        return "com.tagundo.elichika.mv.OriginalMvWorkerActivity".equals(activity.getClass().getName()) &&
+                (activity.getPackageName() + ":original_mv").equals(Application.getProcessName());
+    }
+
+    static void configurePreviewAccount(byte[] packed, boolean worker) throws IOException {
+        byte[] key = null;
+        try {
             final ByteBuffer inputHeader = ByteBuffer.wrap(packed);
             int port = 0;
-            if (size == 52) {
-                if (inputHeader.getLong() != 0x454c4d5630303031L) throw new IOException("Unknown preview profile format");
+            if (packed.length == PREVIEW_PROFILE_SIZE) {
+                if (inputHeader.getLong() != PREVIEW_PROFILE_MAGIC) throw new IOException("Unknown preview profile format");
                 port = inputHeader.getInt();
                 if (port < 1024 || port > 65535) throw new IOException("Invalid preview profile port");
-            }
+            } else if (packed.length != 40) throw new IOException("Invalid local account input size");
             final int user = inputHeader.getInt(), count = inputHeader.getInt();
             key = Arrays.copyOfRange(packed, inputHeader.position(), packed.length);
-            final boolean worker = "com.tagundo.elichika.mv.OriginalMvWorkerActivity".equals(activity.getClass().getName()) &&
-                    (activity.getPackageName() + ":original_mv").equals(Application.getProcessName());
             final boolean accepted = user > 0 && count >= 0 && (port == 0
                     ? configureLocalAccount(user, count, key, worker)
                     : configurePrivatePreview(port, user, count, key, worker));
@@ -151,7 +164,6 @@ public final class NativeMvActivity extends Activity {
                 throw new IOException("Original account input rejected");
             }
         } finally {
-            Arrays.fill(packed, (byte) 0);
             if (key != null) Arrays.fill(key, (byte) 0);
         }
     }
