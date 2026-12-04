@@ -83,17 +83,7 @@ def check_original(device, pid, label, action: Callable, count, *, kind=0, chang
     return wait_for(f"the original Unity Floor track to {label}", read, EDIT_TIMEOUT)
 
 
-def exercise_live_floor(editor, device, pid):
-    status = editor.original_status()
-    ensure(status["phase"] == "ready" and status["session"], "Original MV is not ready for live edit QA")
-    ensure("previewEdits" in status["actions"] and {2, 3, 4} <= set(status.get("previewEdits") or ()),
-           "The original engine did not expose live Floor retime, clone, and delete")
-    session = status["session"]
-    if status["playing"]:
-        editor.play_control(True)
-        wait_for("original MV to pause before Floor editing", editor.original_status, 15,
-                 lambda result: result["phase"] == "ready" and not result["playing"])
-
+def select_stock_floor(editor):
     baseline = floor_state(editor)
     ensure(baseline and len(baseline["events"]) == ORIGINAL_COUNT, "The stock Floor clip count differs")
     candidates = [clip for clip in baseline["events"]
@@ -109,6 +99,38 @@ def exercise_live_floor(editor, device, pid):
 
     timing = '#mv-event-fields [data-mv-field="start"]'
     wait_for("editable Floor start field", lambda: editor.visible(timing), 15)
+    return baseline, source, selector, timing
+
+
+def exercise_running_floor_retime(editor, device, pid):
+    status = editor.original_status()
+    ensure(status["phase"] == "ready" and status["playing"] and 2 in status.get("previewEdits", ()),
+           "Original Unity is unavailable for the independent running Floor retime check")
+    _baseline, _source, _selector, timing = select_stock_floor(editor)
+    edited = check_original(device, pid, "retime while the original MV is running",
+                            lambda: set_field(editor, timing, TARGET_START), ORIGINAL_COUNT,
+                            kind=2, changed=(TARGET_START, SOURCE_LENGTH))
+    restored = check_original(device, pid, "restore while the original MV is running",
+                              lambda: editor.click("#mv-undo"), ORIGINAL_COUNT)
+    after = editor.original_status()
+    ensure(after["playing"] and after["session"] == status["session"] and after["time"] > status["time"]
+           and device.pid() == pid, "The original MV did not stay running through Floor edit and Undo")
+    return {"retimed": int(edited["count"]), "restored": int(restored["count"]), "sameAppProcess": True,
+            "newStartSeconds": float(edited["start"]), "timeBefore": status["time"], "timeAfter": after["time"]}
+
+
+def exercise_live_floor(editor, device, pid):
+    status = editor.original_status()
+    ensure(status["phase"] == "ready" and status["session"], "Original MV is not ready for live edit QA")
+    ensure("previewEdits" in status["actions"] and {2, 3, 4} <= set(status.get("previewEdits") or ()),
+           "The original engine did not expose live Floor retime, clone, and delete")
+    session = status["session"]
+    if status["playing"]:
+        editor.play_control(True)
+        wait_for("original MV to pause before Floor editing", editor.original_status, 15,
+                 lambda result: result["phase"] == "ready" and not result["playing"])
+
+    baseline, source, selector, timing = select_stock_floor(editor)
     retimed = check_original(device, pid, "retime the original clip",
                              lambda: set_field(editor, timing, TARGET_START), ORIGINAL_COUNT,
                              kind=2, changed=(TARGET_START, SOURCE_LENGTH))

@@ -488,12 +488,14 @@ def main():
     device.run("shell", "input", "tap", str(x), str(y))
     editor = None
     editor_diagnostics = None
+    transport_passed = False
     try:
         with device.devtools(pid) as port:
             address = wait_for("trusted Android editor WebView or debug socket", lambda: editor_socket(port), 180)
             editor = Editor(device, pid, port, address)
             try:
                 result = exercise(editor, device, pid, args.startup_seconds, args.report)
+                transport_passed = True
                 if args.verify_live_floor:
                     from editor_live_floor_qa import exercise_live_floor
                     result["liveFloor"] = exercise_live_floor(editor, device, pid)
@@ -512,6 +514,12 @@ def main():
                         })()""", read_only=True)
                 except (RuntimeError, ConnectionClosed, InvalidHandshake, OSError, subprocess.TimeoutExpired):
                     pass  # Preserve the original failure if WebView diagnostics also fail.
+                if args.verify_live_floor and not transport_passed and editor_diagnostics:
+                    from editor_live_floor_qa import exercise_running_floor_retime
+                    try:
+                        editor_diagnostics["runningFloorRetime"] = exercise_running_floor_retime(editor, device, pid)
+                    except (RuntimeError, ConnectionClosed, InvalidHandshake, OSError, subprocess.TimeoutExpired) as error:
+                        editor_diagnostics["runningFloorRetimeFailure"] = type(error).__name__
                 raise
             finally:
                 editor.close()
