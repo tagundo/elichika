@@ -73,6 +73,25 @@ def read_frames(gdb, maps):
     return frames
 
 
+def saved_frame_links(gdb, maps, frame_pointer):
+    # The pinned ANGLE translator uses the AArch64 frame record at x29.
+    links = []
+    for _ in range(12):
+        if frame_pointer < 4096 or frame_pointer % 16:
+            break
+        try:
+            record = bytes(gdb.selected_inferior().read_memory(frame_pointer, 16))
+        except gdb.error:
+            break
+        parent = int.from_bytes(record[:8], "little")
+        saved_link = int.from_bytes(record[8:], "little")
+        links.append(code_address(maps, saved_link))
+        if not 16 <= parent - frame_pointer <= (1 << 20):
+            break
+        frame_pointer = parent
+    return links
+
+
 def run_gdb_probe(pid):
     import gdb
 
@@ -126,12 +145,8 @@ def run_gdb_probe(pid):
         if maps and frame is not None:
             try:
                 record["linkRegister"] = code_address(maps, int(frame.read_register("x30")))
-                # x29 points to the saved frame and caller LR if the stopped
-                # ARM64 function has the standard frame-pointer prologue.
-                frame_pointer = int(frame.read_register("x29"))
-                if frame_pointer:
-                    saved_link = bytes(gdb.selected_inferior().read_memory(frame_pointer + 8, 8))
-                    record["framePointerLink"] = code_address(maps, int.from_bytes(saved_link, "little"))
+                record["framePointerLinks"] = saved_frame_links(
+                    gdb, maps, int(frame.read_register("x29")))
             except gdb.error:
                 pass
         marker(FAULT + json.dumps(record, separators=(",", ":")))
