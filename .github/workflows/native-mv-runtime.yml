@@ -385,7 +385,7 @@ jobs:
                 ;;
               floor-quality-replay)
                 editor_packages+=(Pillow==11.3.0)
-                editor_checks=(--verify-live-floor --verify-live-camera --verify-isolated-editor --original-high-quality)
+                editor_checks=(--verify-live-floor --verify-live-camera --verify-isolated-editor --original-high-quality --reopen-native)
                 export ELICHIKA_QA_FLOOR_RENDER=1 ELICHIKA_QA_FLOOR_COMPOSITOR_ONLY=1
                 ;;
               camera-live)
