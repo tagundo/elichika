@@ -395,7 +395,7 @@ jobs:
               close-stock) editor_checks=(--verify-stock-close --trace-close-container elichika-original-mv-qa) ;;
               close-edited) editor_checks+=(--trace-close-container elichika-original-mv-qa) ;;
               web-only) editor_packages+=(Pillow==11.3.0) ;;
-              isolated-editor) editor_checks=(--verify-isolated-editor) ;;
+              isolated-editor) editor_checks=(--verify-isolated-editor --reopen-native) ;;
             esac
             "$work/editor-venv/bin/pip" install --disable-pip-version-check "${editor_packages[@]}"
             if [[ "$EDITOR_DIAGNOSTICS" == web-only ]]; then

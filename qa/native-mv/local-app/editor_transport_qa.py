@@ -636,7 +636,7 @@ def exercise_stock_close(editor, device, pid, evidence_path, capture_trace):
             "clockBeforeClose": [before["time"], advanced["time"]]}
 
 
-def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds):
+def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds, *, reopen_native=False):
     from editor_live_floor_qa import floor_state, select_stock_floor, set_field
 
     _, source, _ = select_stock_floor(editor)
@@ -710,10 +710,11 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
              value["time"] > returned["time"] + 0.3)
     focused_after_home = device.window_focus()
 
-    editor.click("#mv-native-toggle")
-    wait_for_web_handoff(editor, device, pid)
-    ensure(device.renderer_pid(pid) is None and clip_label() == label,
-           "The normal isolation close did not retire the worker and preserve the editor draft")
+    if not reopen_native:
+        editor.click("#mv-native-toggle")
+        wait_for_web_handoff(editor, device, pid)
+        ensure(device.renderer_pid(pid) is None and clip_label() == label,
+               "The normal isolation close did not retire the worker and preserve the editor draft")
 
     def open_again(previous_session):
         pressed = editor.evaluate("document.querySelector('#mv-native-toggle')?.getAttribute('aria-pressed')",
@@ -788,6 +789,7 @@ def main():
     parser.add_argument("--verify-stock-close", action="store_true")
     parser.add_argument("--verify-live-camera", action="store_true")
     parser.add_argument("--verify-isolated-editor", action="store_true")
+    parser.add_argument("--reopen-native", action="store_true")
     parser.add_argument("--original-high-quality", action="store_true")
     parser.add_argument("--trace-close-container", help="Trace the close in this dedicated local Android container")
     args = parser.parse_args()
@@ -834,7 +836,8 @@ def main():
                     playback = args.report.with_name(args.report.stem + "-isolated-playback.json")
                     playback.parent.mkdir(parents=True, exist_ok=True)
                     playback.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-                    result["isolatedRenderer"] = exercise_isolated_editor(editor, device, pid, args.report, args.startup_seconds)
+                    result["isolatedRenderer"] = exercise_isolated_editor(
+                        editor, device, pid, args.report, args.startup_seconds, reopen_native=args.reopen_native)
                 result["devtoolsReconnects"] = editor.reconnections
             except (RuntimeError, ConnectionClosed, InvalidHandshake, OSError, subprocess.TimeoutExpired):
                 try:
