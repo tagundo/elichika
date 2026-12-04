@@ -42,6 +42,7 @@ int64_t sessionState;
 bool editorPaused;
 bool opening;
 NSString *openError;
+SIFASMVEditorVisibility visibility = SIFASMVEditorVisible;
 
 enum class Readiness { Unavailable, Idle, Busy, Ready };
 struct Loaded {
@@ -142,6 +143,7 @@ void clearSession() {
     sessionDirector = 0;
     sessionState = 0;
     editorPaused = false;
+    opening = false;
 }
 bool readyToPlay(const Loaded &loaded) {
     return loaded.managerState == 1 && loaded.mediatorState == 2 && editorPaused;
@@ -156,23 +158,25 @@ NSDictionary *status(Readiness readiness, const Loaded &loaded, bool closed = fa
     NSMutableArray *actions = [NSMutableArray arrayWithObject:@"status"];
     const bool ready = readiness == Readiness::Ready;
     const bool attached = ready && stableSession(loaded);
-    if ((ready || readiness == Readiness::Idle) && !closed && !opening)
+    if ((ready || readiness == Readiness::Idle) && !closed && !opening && visibility == SIFASMVEditorVisible)
         [actions addObject:@"open"];
     if (attached && !opening) {
         if (!editorPaused || readyToPlay(loaded)) [actions addObject:@"close"];
         // Queue reentry alone cannot prove newly published editor assets are
         // in the game's catalog, so do not advertise an edit reload here.
-        if (readyToSeek(loaded)) [actions addObject:@"seek"];
-        if (readyToPause(loaded)) [actions addObject:@"pause"];
-        if (readyToPlay(loaded)) [actions addObject:@"play"];
+        if (visibility == SIFASMVEditorVisible) {
+            if (readyToSeek(loaded)) [actions addObject:@"seek"];
+            if (readyToPause(loaded)) [actions addObject:@"pause"];
+            if (readyToPlay(loaded)) [actions addObject:@"play"];
+        }
     }
-    NSString *phase = closed ? @"closed" : opening ? @"opening" : attached ? @"ready" :
-        (openError || readiness == Readiness::Unavailable) ? @"error" :
-        readiness == Readiness::Busy ? @"opening" : @"idle";
+    const bool waitingForSession = session && (opening || readiness == Readiness::Busy);
+    NSString *phase = closed ? @"closed" : waitingForSession ? @"opening" : attached ? @"ready" :
+        (openError || readiness == Readiness::Unavailable) ? @"error" : @"idle";
     return @{@"available":@(readiness != Readiness::Unavailable), @"phase":phase, @"actions":actions,
         @"platform":@"ios", @"region":regionCode(),
-        @"session":(attached || opening) && session ? session : (id)NSNull.null,
-        @"playing":@(ready && loaded.managerState == 1 && loaded.mediatorState == 0),
+        @"session":(attached || waitingForSession) && !closed ? session : (id)NSNull.null,
+        @"playing":@(attached && loaded.managerState == 1 && loaded.mediatorState == 0),
         @"time":@(ready ? loaded.time : 0), @"duration":@(ready ? loaded.duration : 0),
         @"error":openError ?: @""};
 }

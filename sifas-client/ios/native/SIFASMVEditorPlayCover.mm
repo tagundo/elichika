@@ -51,11 +51,13 @@ UIButton *textButton(NSString *label, id target, SEL action) {
 
 NSString *const bridgeScript =
     @"(() => {"
+     "const documentID = globalThis.crypto?.randomUUID?.() || String(Date.now()) + '-' + Math.random();"
+     "Object.defineProperty(window,'__sifasMVEditorDocument',{value:documentID});"
      "const bridge = Object.seal({"
        "onmessage: null,"
        "postMessage(data) {"
          "if (typeof data === 'string' && data.length <= 4096) "
-           "window.webkit.messageHandlers.elichikaOriginalMv.postMessage(data);"
+           "window.webkit.messageHandlers.elichikaOriginalMv.postMessage({document:documentID,payload:data});"
        "}"
      "});"
      "Object.defineProperty(window, 'ElichikaOriginalMvNative', {value:bridge});"
@@ -85,6 +87,8 @@ NSString *const bridgeScript =
 @property(nonatomic, strong) WKWebView *web;
 @property(nonatomic, assign) uint16_t pairedPort;
 @property(nonatomic, assign) BOOL trustedDocument;
+@property(nonatomic, copy) NSString *documentIdentifier;
+@property(nonatomic, assign) NSUInteger documentGeneration;
 @property(nonatomic, assign) CGRect lastWebFrame;
 - (void)restoreViewport;
 - (void)exitEditor;
@@ -171,15 +175,20 @@ NSString *const bridgeScript =
 - (void)applicationWillResignActive:(NSNotification *)notification {
     (void)notification;
     [self restoreViewport];
+    if (self.window && !self.window.hidden)
+        SIFASMVBindingsEditorSetVisibility(SIFASMVEditorHidden);
 }
 
 - (void)windowDidBecomeHidden:(NSNotification *)notification {
-    if (notification.object == self.window || notification.object == self.gameWindow)
-        [self restoreViewport];
+    if (notification.object != self.window && notification.object != self.gameWindow) return;
+    [self restoreViewport];
+    if (notification.object == self.gameWindow && self.window && !self.window.hidden)
+        SIFASMVBindingsEditorSetVisibility(SIFASMVEditorHidden);
 }
 
 - (void)exitEditor {
     [self restoreViewport];
+    SIFASMVBindingsEditorSetVisibility(SIFASMVEditorDetached);
     [self endEditing:YES];
     self.window.hidden = YES;
     [self.gameWindow makeKeyWindow];
@@ -187,7 +196,10 @@ NSString *const bridgeScript =
 
 - (void)changeConnection {
     [self restoreViewport];
+    SIFASMVBindingsEditorSetVisibility(SIFASMVEditorDetached);
     self.trustedDocument = NO;
+    self.documentIdentifier = nil;
+    self.documentGeneration++;
     self.pairedPort = 0;
     if (self.web) {
         [self.web stopLoading];
@@ -292,8 +304,22 @@ NSString *const bridgeScript =
     (void)navigation;
     if (web == self.web) {
         self.trustedDocument = NO;
+        self.documentIdentifier = nil;
+        self.documentGeneration++;
         [self restoreViewport];
+        SIFASMVBindingsEditorSetVisibility(SIFASMVEditorDetached);
     }
+}
+
+- (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation {
+    (void)navigation;
+    if (web != self.web || !self.trustedDocument || ![self allowsURL:web.URL]) return;
+    const NSUInteger generation = self.documentGeneration;
+    [web evaluateJavaScript:@"window.__sifasMVEditorDocument" completionHandler:^(id value, NSError *error) {
+        if (!error && generation == self.documentGeneration && web == self.web && self.trustedDocument &&
+            [self allowsURL:web.URL] && [value isKindOfClass:NSString.class] && [value length] && [value length] <= 128)
+            self.documentIdentifier = value;
+    }];
 }
 
 - (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
@@ -328,33 +354,50 @@ NSString *const bridgeScript =
         *error = @"Invalid original MV request.";
         return nil;
     }
-    if ([command isEqualToString:@"close"]) [self restoreViewport];
-
-    NSDictionary *nativeRequest = viewportRequest ? @{@"version":@1, @"command":@"status"} : request;
-    NSDictionary *result = SIFASMVBindingsEditorRequest(nativeRequest, error);
     id unityController = UIApplication.sharedApplication.delegate;
     UIWindow *editor = self.window;
-    const BOOL canCompose = attachedToOriginal(result) && !editor.hidden &&
-        UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
+    const BOOL editorVisible = editor && !editor.hidden &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+    const BOOL surfaceAvailable = editorVisible &&
         ![SIFASMVExportStatus()[@"busy"] boolValue] &&
         _viewport.supported(unityController, self.gameWindow, editor);
-    if (_viewport.session() && (!canCompose || ![_viewport.session() isEqual:result[@"session"]]))
-        [self restoreViewport];
-    if (viewportRequest &&
-        (!canCompose || ![result[@"session"] isEqual:request[@"session"]] ||
-         !_viewport.update(unityController, self.gameWindow, editor, self.web,
-                           request[@"session"], request[@"viewport"]))) {
-        [self restoreViewport];
+    if ([command isEqualToString:@"open"] && !surfaceAvailable) {
         *error = @"The original game viewport is unavailable.";
         return nil;
     }
-    if (canCompose) {
-        NSMutableDictionary *extended = [result mutableCopy];
-        extended[@"actions"] = [result[@"actions"] arrayByAddingObject:@"viewport"];
-        extended[@"viewportAttached"] = @(_viewport.attached());
-        result = extended;
+    if (editorVisible) SIFASMVBindingsEditorSetVisibility(SIFASMVEditorVisible);
+    NSDictionary *nativeRequest = viewportRequest ? @{@"version":@1, @"command":@"status"} : request;
+    NSDictionary *result = SIFASMVBindingsEditorRequest(nativeRequest, error);
+    if (!result) return nil;
+    NSString *session = [result[@"session"] isKindOfClass:NSString.class] ? result[@"session"] : nil;
+    const BOOL canCompose = surfaceAvailable && attachedToOriginal(result);
+    if (_viewport.session() && (!canCompose || !_viewport.attached() || ![_viewport.session() isEqual:session]))
+        [self restoreViewport];
+    if (viewportRequest) {
+        if (![session isEqual:request[@"session"]]) {
+            *error = @"The original MV scene changed. Reconnect the preview.";
+            return nil;
+        }
+        id viewport = request[@"viewport"];
+        id visible = [viewport isKindOfClass:NSDictionary.class] ? viewport[@"visible"] : nil;
+        const BOOL releasing = [visible isKindOfClass:NSNumber.class] && [visible isEqual:@NO];
+        if ((!canCompose && !releasing) || !_viewport.update(unityController, self.gameWindow, editor, self.web, session, viewport)) {
+            [self restoreViewport];
+            *error = @"The original game viewport is unavailable.";
+            return nil;
+        }
     }
-    return result;
+    NSMutableDictionary *extended = [result mutableCopy];
+    extended[@"viewportAttached"] = @(_viewport.attached());
+    if (canCompose)
+        extended[@"actions"] = [result[@"actions"] arrayByAddingObject:@"viewport"];
+    if (!surfaceAvailable) {
+        if (!session) extended[@"available"] = @NO;
+        NSMutableArray *actions = [extended[@"actions"] mutableCopy];
+        [actions removeObject:@"open"];
+        extended[@"actions"] = actions;
+    }
+    return extended;
 }
 
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
@@ -366,7 +409,10 @@ NSString *const bridgeScript =
         ![origin.host isEqualToString:@"127.0.0.1"] || origin.port != self.pairedPort ||
         ![self allowsURL:message.frameInfo.request.URL] || ![self allowsURL:web.URL]) return;
 
-    NSString *text = [message.body isKindOfClass:NSString.class] ? message.body : nil;
+    NSDictionary *envelope = [message.body isKindOfClass:NSDictionary.class] ? message.body : nil;
+    NSString *document = [envelope[@"document"] isKindOfClass:NSString.class] ? envelope[@"document"] : nil;
+    if (![self.documentIdentifier isEqual:document]) return;
+    NSString *text = [envelope[@"payload"] isKindOfClass:NSString.class] ? envelope[@"payload"] : nil;
     if (!text.length || text.length > maxRequestBytes) return;
     NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
     if (!data.length || data.length > maxRequestBytes) return;
@@ -376,16 +422,16 @@ NSString *const bridgeScript =
     if (!validID(request[@"id"])) return;
     NSString *error = nil;
     NSDictionary *result = [self dispatchOriginalMV:request error:&error];
-    NSDictionary *response = result ? @{@"version":@1, @"id":request[@"id"], @"ok":@YES, @"result":result}
-        : @{@"version":@1, @"id":request[@"id"], @"ok":@NO, @"error":error ?: @"Invalid original MV request."};
+    NSDictionary *response = result ? @{@"version":@1, @"id":request[@"id"], @"document":document, @"ok":@YES, @"result":result}
+        : @{@"version":@1, @"id":request[@"id"], @"document":document, @"ok":@NO, @"error":error ?: @"Invalid original MV request."};
     NSData *encoded = [NSJSONSerialization dataWithJSONObject:response options:0 error:nullptr];
     if (!encoded.length) return;
     // The only substituted value is base64; no game strings or credentials
     // become JavaScript source. The document handles correlated replies.
     NSString *script = [NSString stringWithFormat:
         @"(() => {const b=window.ElichikaOriginalMvNative;"
-         "if(b&&typeof b.onmessage==='function')b.onmessage({data:new TextDecoder()"
-         ".decode(Uint8Array.from(atob('%@'),c=>c.charCodeAt(0)))});})();",
+         "const data=new TextDecoder().decode(Uint8Array.from(atob('%@'),c=>c.charCodeAt(0)));"
+         "if(b&&typeof b.onmessage==='function'&&window.__sifasMVEditorDocument===JSON.parse(data).document)b.onmessage({data});})();",
          [encoded base64EncodedStringWithOptions:0]];
     [web evaluateJavaScript:script completionHandler:nil];
 }

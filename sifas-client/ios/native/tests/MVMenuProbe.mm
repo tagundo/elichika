@@ -94,6 +94,7 @@ NSDictionary *SIFASMVBindingsEditorRequest(NSDictionary *request, NSString **err
     if (error) *error = @"The menu probe has no original MV runtime.";
     return nil;
 }
+void SIFASMVBindingsEditorSetVisibility(SIFASMVEditorVisibility visibility) { (void)visibility; }
 NSDictionary *SIFASMVBindingsSongSnapshot(void) { return @{}; }
 NSDictionary *SIFASMVBindingsAudioSelection(void) { return @{}; }
 NSDictionary *SIFASMVBindingsQueueSelection(void) { return openedSelection; }
