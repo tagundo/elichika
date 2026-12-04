@@ -89,6 +89,9 @@ struct Api {
     Ref (*value_box)(Class, void *);
     const char16_t *(*string_chars)(Ref);
     int32_t (*string_length)(Ref);
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
+    Ref (*string_new)(const char *);
+#endif
     Ref (*object_new)(Class);
     Class (*object_get_class)(Ref);
     void *(*object_unbox)(Ref);
@@ -134,6 +137,9 @@ struct Api {
         EXPORT(value_box);
         EXPORT(string_chars);
         EXPORT(string_length);
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
+        EXPORT(string_new);
+#endif
         EXPORT(object_new);
         EXPORT(object_get_class);
         EXPORT(object_unbox);
@@ -938,6 +944,9 @@ struct Game {
     }
 
 #include "mv_floor_preview.inc"
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
+#include "mv_floor_render_proof.inc"
+#endif
 #ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
 #include "mv_camera_clip_proof.inc"
 #endif
@@ -1046,6 +1055,12 @@ struct MvBootstrap {
     std::unique_ptr<Game> game;
     std::unique_ptr<Game::FloorPreview> floorPreview;
     bool checkedFloorPreview = false;
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
+    int floorRenderRevision = 0;
+    int floorRenderLastFrame = -1;
+    int floorRenderSamples = 0;
+    bool floorRenderProbeFailed = false;
+#endif
 #ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
     std::vector<uint8_t> cameraProofBytes;
     std::unique_ptr<Game::CameraClipProof> cameraClipProof;
@@ -1134,6 +1149,23 @@ struct MvBootstrap {
                                 detail = std::string("Original Floor preview unavailable: ") + failure.what();
                             }
                         }
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
+                        if (floorPreview && !command && !floorRenderProbeFailed && request.liveMaster == 12035 &&
+                            request.asset == 1203503 && floorRenderSamples < 72 &&
+                            ((before.position >= 8.35 && before.position <= 10.45) ||
+                             (before.position >= 18.35 && before.position <= 19.75))) {
+                            try {
+                                if (const auto sample = game->observeFloorRender(
+                                        director, *floorPreview, before, floorRenderRevision, floorRenderLastFrame)) {
+                                    detail = *sample;
+                                    ++floorRenderSamples;
+                                }
+                            } catch (const std::exception &error) {
+                                floorRenderProbeFailed = true;
+                                detail = std::string("Original Floor render probe unavailable: ") + error.what();
+                            }
+                        }
+#endif
 #ifdef ELICHIKA_NATIVE_MV_EDITED_REPLAY_OBSERVER
                         if (!observedEditedReplay && request.liveMaster == 12035 && request.asset == 1203503 &&
                             before.position >= 0.35 && before.position <= 1.10) {
@@ -1183,6 +1215,10 @@ struct MvBootstrap {
                                     if (edited) {
                                         detail = *edited;
                                         result = MV_PLAYBACK_APPLIED;
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
+                                        ++floorRenderRevision;
+                                        floorRenderSamples = 0;
+#endif
                                     } else {
                                         result = MV_PLAYBACK_REJECTED;
                                     }
