@@ -180,7 +180,7 @@ jobs:
         run: |
           set -euo pipefail
           git submodule update --init --depth 1 modtools
-          python3 -m pip install --disable-pip-version-check UnityPy==1.25.0
+          python3 -m pip install --disable-pip-version-check UnityPy==1.25.0 numpy==2.2.6
       - name: Prepare the pinned loopback account and archive ranges
         if: inputs.verify_playback
         shell: bash
