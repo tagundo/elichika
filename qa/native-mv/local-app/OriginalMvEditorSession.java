@@ -6,6 +6,7 @@ import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -43,6 +44,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Activity activity;
+    private final boolean worker;
     private final FrameLayout parent;
     private final FrameLayout overlay;
     private final FrameLayout mount;
@@ -63,13 +65,26 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     private boolean ready;
     private int lastStage;
     private int[] previous;
+    private long measureDeadline;
+    private String lastMeasurement;
 
     OriginalMvEditorSession(Activity activity, FrameLayout parent, BooleanSupplier activeEditor, Observer observer) {
         this.activity = activity;
+        worker = activity instanceof OriginalMvWorkerActivity;
         this.parent = parent;
         this.activeEditor = activeEditor;
         this.observer = observer;
         overlay = new FrameLayout(activity) {
+            @Override protected void onAttachedToWindow() {
+                super.onAttachedToWindow();
+                if (worker) scheduleMeasuredStartup();
+            }
+
+            @Override protected void onWindowVisibilityChanged(int visibility) {
+                super.onWindowVisibilityChanged(visibility);
+                if (worker && visibility == View.VISIBLE) scheduleMeasuredStartup();
+            }
+
             @Override public void setVisibility(int visibility) {
                 // MainActivity also hides sibling views when selecting another tab.
                 if (started && !closed && visibility != View.VISIBLE) hide();
@@ -106,11 +121,14 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     }
 
     private void startMeasured() {
-        if (started || closed || !resumed || !previewVisible || selection == null || !overlay.isShown() ||
-                !overlay.isAttachedToWindow() || overlay.getParent() != parent) return;
+        if (started || closed || !resumed || !previewVisible || selection == null) return;
         final int width = mount.getWidth(), height = mount.getHeight();
-        final FrameLayout.LayoutParams shape = (FrameLayout.LayoutParams) overlay.getLayoutParams();
-        if (width < 2 || height < 2 || width != shape.width || height != shape.height) return;
+        if (!(overlay.getLayoutParams() instanceof FrameLayout.LayoutParams shape)) return;
+        if (!overlay.isShown() || !overlay.isAttachedToWindow() || overlay.getParent() != parent ||
+                width < 2 || height < 2 || width != shape.width || height != shape.height) {
+            if (worker && activeEditor.getAsBoolean()) waitForWorkerLayout(shape, width, height);
+            return;
+        }
         started = true;
         Log.i(TAG, "MV_EDITOR VIEWPORT_READY " + width + "x" + height);
         try {
@@ -138,6 +156,26 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
             host.onResume();
         } catch (IOException | RuntimeException | LinkageError failure) {
             Log.e(TAG, "MV_EDITOR FAILED original viewport startup: " + failure.getClass().getSimpleName());
+            observer.stateChanged(false, true);
+        }
+    }
+
+    private void waitForWorkerLayout(FrameLayout.LayoutParams shape, int width, int height) {
+        final long now = SystemClock.uptimeMillis();
+        if (measureDeadline == 0) {
+            measureDeadline = now + 12_000;
+            overlay.requestLayout();
+        }
+        final String measurement = "attached=" + overlay.isAttachedToWindow() + " shown=" + overlay.isShown() +
+                " window=" + overlay.getWindowVisibility() + " measured=" + width + "x" + height +
+                " requested=" + shape.width + "x" + shape.height;
+        if (!measurement.equals(lastMeasurement)) {
+            lastMeasurement = measurement;
+            Log.i(TAG, "MV_WORKER MEASURING " + measurement);
+        }
+        if (now < measureDeadline) main.postDelayed(startMeasured, 125);
+        else {
+            Log.e(TAG, "MV_WORKER viewport could not be measured");
             observer.stateChanged(false, true);
         }
     }
@@ -238,6 +276,8 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     @Override public void hide() {
         previewVisible = false;
         previous = null;
+        measureDeadline = 0;
+        lastMeasurement = null;
         if (started) parkOverlay();
         else overlay.setVisibility(View.INVISIBLE);
     }
