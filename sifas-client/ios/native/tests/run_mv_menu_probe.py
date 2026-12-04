@@ -62,10 +62,11 @@ def main() -> int:
         codec=android/'mv_audio_codec/clhca.c'; codec_object=out/'clhca.o'
         run('compile-clhca',[cc,*common,'-c',str(codec),'-o',str(codec_object)],60)
         adapter=native/'SIFASMVStandaloneAdapter.mm'
-        sources=[native/name for name in ('SIFASMVStandaloneMenu.mm','SIFASMVExportSession.mm',
+        sources=[native/name for name in ('SIFASMVStandaloneMenu.mm','SIFASMVEditorPlayCover.mm','SIFASMVExportSession.mm',
                  'ElichikaMVEncoder.mm','tests/MVMenuProbe.mm')]
         closure=sources+[adapter,codec,native/'SIFASMVExportSession.h',native/'SIFASMVExportBindings.h',native/'SIFASMVExportFOV.hpp',
-                 native/'SIFASMVStandaloneAdapter.h',native/'SIFASMVCornerHold.h',native/'ElichikaMVEncoder.h',native/'MVExportClock.hpp',
+                 native/'SIFASMVStandaloneAdapter.h',native/'SIFASMVEditorPlayCover.h',native/'SIFASMVEditorWebPolicy.hpp',
+                 native/'SIFASMVCornerHold.h',native/'ElichikaMVEncoder.h',native/'MVExportClock.hpp',
                  android/'android_mv_audio_provider.cpp',android/'android_mv_audio_provider.h',
                  android/'mv_audio_codec/clhca.h',android/'mv_audio_codec/clhca_data.h']
         receipt['source_sha256']={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in closure}
@@ -78,7 +79,7 @@ def main() -> int:
                                '-DSIFASMVStandaloneShowGame=SIFASMVProbeRealShowGame']
         run('compile-adapter',[*objc,*fake_fov_symbols,*fake_platform_symbols,'-c',str(adapter),'-o',str(adapter_object)],60)
         command=[*objc,*map(str,sources),str(adapter_object),str(codec_object)]
-        for framework in ('Foundation','UIKit','CoreGraphics','CoreFoundation','AVFoundation','CoreMedia','CoreVideo','AudioToolbox','VideoToolbox'):
+        for framework in ('Foundation','UIKit','CoreGraphics','CoreFoundation','AVFoundation','CoreMedia','CoreVideo','AudioToolbox','VideoToolbox','WebKit'):
             command+=['-framework',framework]
         run('compile-menu-probe',command+['-o',str(app/'MVMenuProbe')],120)
         run('adhoc-sign',['codesign','--force','--sign','-','--timestamp=none',str(app)],30)

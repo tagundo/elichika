@@ -1,4 +1,5 @@
 #if !defined(SIFAS_JP_CORNER_ONLY)
+#import "SIFASMVEditorPlayCover.h"
 #import "SIFASMVExportSession.h"
 #endif
 #import "SIFASMVStandaloneAdapter.h"
@@ -41,6 +42,15 @@ UIAlertController *exportMenu(id type, SEL selector, NSString *title, NSString *
             // dismisses itself; a second dismiss call can omit its completion.
             ElichikaPresentMVExportMenu(presenter);
         }]];
+        if (SIFASMVStandaloneRunOnMac()) {
+            NSString *language = NSLocale.preferredLanguages.firstObject;
+            NSString *title = [language hasPrefix:@"ko"] ? @"3D MV 편집기" :
+                              [language hasPrefix:@"ja"] ? @"3D MVエディター" : @"3D MV editor";
+            [menu addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault
+                                                  handler:^(__unused UIAlertAction *action) {
+                SIFASMVPresentPlayCoverEditor(gamePresenter ?: SIFASMVStandalonePresenter());
+            }]];
+        }
 #endif
         if (cornerHold) [menu addAction:[cornerHold cornerHoldActionWithPresenter:^UIViewController *{
             return gamePresenter ?: SIFASMVStandalonePresenter();

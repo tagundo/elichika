@@ -14,6 +14,7 @@ using ActionHandler=void (^)(UIAlertAction *);
 using ActionFactory=UIAlertAction *(*)(id,SEL,NSString *,UIAlertActionStyle,ActionHandler);
 static ActionFactory originalActionFactory;
 static ActionHandler productionHandler;
+static ActionHandler editorHandler;
 static __weak UIAlertController *releasedAlert;
 static NSMutableDictionary *checks;
 static BOOL finished=NO;
@@ -88,6 +89,11 @@ static ELMVMP4Combination *CaptureCombination(id type,SEL selector,NSArray<NSURL
 
 // Link only these test bindings, never SIFASMVExportBindings/Bootstrap.mm.
 NSDictionary *SIFASMVBindingsStatus(void) { return @{@"installed":@(probingGroup),@"liveDirectorObserved":@(probingGroup)}; }
+NSDictionary *SIFASMVBindingsEditorRequest(NSDictionary *request, NSString **error) {
+    (void)request;
+    if (error) *error = @"The menu probe has no original MV runtime.";
+    return nil;
+}
 NSDictionary *SIFASMVBindingsSongSnapshot(void) { return @{}; }
 NSDictionary *SIFASMVBindingsAudioSelection(void) { return @{}; }
 NSDictionary *SIFASMVBindingsQueueSelection(void) { return openedSelection; }
@@ -162,6 +168,8 @@ static void Finish(BOOL passed,NSString *reason) {
 }
 static UIAlertAction *CaptureAction(id type,SEL selector,NSString *title,UIAlertActionStyle style,ActionHandler handler) {
     if ([title isEqualToString:@"MP4 export"]) productionHandler=[handler copy];
+    if ([@[@"3D MV editor", @"3D MV 편집기", @"3D MVエディター"] containsObject:title])
+        editorHandler=[handler copy];
     return originalActionFactory(type,selector,title,style,handler);
 }
 static UIView *FindPanel(UIView *view) {
@@ -285,11 +293,35 @@ static void CaptureRequestedClip(ELMVExportCoordinator *coordinator,SEL selector
         originalActionFactory=reinterpret_cast<ActionFactory>(method_setImplementation(factory,reinterpret_cast<IMP>(&CaptureAction)));
         @autoreleasepool {
             // Calls the actual production UIAlertController factory hook.
-            self.menu=[UIAlertController alertControllerWithTitle:@"Client settings" message:@"Simulator regression fixture. While hidden, hold the upper-right corner in game for 2 seconds to open this menu." preferredStyle:UIAlertControllerStyleAlert];
+            NSString *message=@"Simulator regression fixture. While hidden, hold the upper-right corner in game for 2 seconds to open this menu.";
+            self.menu=[UIAlertController alertControllerWithTitle:@"Client settings" message:message preferredStyle:UIAlertControllerStyleAlert];
             releasedAlert=self.menu;
             checks[@"production_action_captured"]=@(productionHandler!=nil);
+            const BOOL editorHiddenOnPhone=editorHandler==nil;
+            ActionHandler phoneMP4Handler=productionHandler;
+            simulateMac=YES;
+            [UIAlertController alertControllerWithTitle:@"Client settings" message:message preferredStyle:UIAlertControllerStyleAlert];
+            if (editorHandler) editorHandler(nil);
+            UIView *gameView=self.window.rootViewController.view;
+            UIView *editor=nil;
+            for (UIView *child in gameView.subviews) {
+                if ([child.accessibilityIdentifier isEqualToString:@"elichika-original-mv-editor"]) editor=child;
+            }
+            [gameView layoutIfNeeded];
+            const BOOL editorKeepsGameVisible=editor.window==self.window &&
+                editor.bounds.size.width>0 && editor.bounds.size.width<=gameView.bounds.size.width*0.5;
+            editor.hidden=YES;
+            if (editorHandler) editorHandler(nil);
+            const BOOL editorRetained=editor.superview==gameView && !editor.hidden;
+            [editor removeFromSuperview];
+            simulateMac=NO;
+            productionHandler=phoneMP4Handler;
             method_setImplementation(factory,reinterpret_cast<IMP>(originalActionFactory));
             if (!productionHandler) { Finish(NO,@"Production MP4 action was not captured."); return; }
+            if (!editorHiddenOnPhone || !editorKeepsGameVisible || !editorRetained) {
+                Finish(NO,@"PlayCover editor was unavailable or replaced the game window."); return;
+            }
+            checks[@"playcover_editor_retains_game_and_stays_mac_only"]=@YES;
             [self.window.rootViewController presentViewController:self.menu animated:NO completion:^{
                 checks[@"alert_presented"]=@(self.menu.presentingViewController!=nil);
                 [self.window.rootViewController dismissViewControllerAnimated:NO completion:^{

@@ -30,7 +30,7 @@ LIBRARY = 'SIFASMVExport.dylib'
 SOURCES = ('ElichikaMVEncoder.mm', 'SIFASMVExportBindings.mm',
            'SIFASMVExportBootstrap.mm', 'SIFASMVExportSession.mm',
            'SIFASMVStandaloneAdapter.mm', 'SIFASMVStandaloneMenu.mm',
-           'SIFASMVCornerHold.mm')
+           'SIFASMVCornerHold.mm', 'SIFASMVEditorPlayCover.mm')
 
 
 def standalone_info(original, version):
@@ -47,6 +47,10 @@ def standalone_info(original, version):
                 SIFASBuildVersion=versions['canonical'],
                 SIFASMVExportBuildVersion=versions['canonical'],
                 UIFileSharingEnabled=True, LSSupportsOpeningDocumentsInPlace=True)
+    # Permit the operator-paired numeric loopback editor. The native panel
+    # restricts navigation and bridge traffic to that exact desktop origin.
+    transport = info.setdefault('NSAppTransportSecurity', {})
+    transport['NSAllowsLocalNetworking'] = True
     require(not info.get('ElichikaUnifiedHostEnabled'), 'Standalone input contains the unified host')
     info['MinimumOSVersion'] = '13.0'
     return info
@@ -130,7 +134,7 @@ def compile_library(repo, work):
                '-I', repo / 'ios/native', '-dynamiclib',
                '-Wl,-install_name,' + LOAD, '-Wl,-headerpad_max_install_names']
     for framework in ('Foundation', 'CoreFoundation', 'UIKit', 'AVFoundation', 'CoreMedia', 'CoreVideo',
-                      'VideoToolbox', 'AudioToolbox', 'CoreGraphics'):
+                      'VideoToolbox', 'AudioToolbox', 'CoreGraphics', 'WebKit'):
         command += ['-framework', framework]
     command += [*sources, obj, '-o', binary]
     run(command, cwd=repo)
