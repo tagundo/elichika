@@ -1,8 +1,10 @@
 """Observe the app-owned original MV server on a clean Android editor install."""
 
 import json
+from pathlib import Path
 import re
 import shlex
+import subprocess
 
 from editor_transport_qa import APP, ensure, wait_for
 
@@ -10,6 +12,7 @@ from editor_transport_qa import APP, ensure, wait_for
 ROOT = "files/native-mv-preview"
 PROFILE = f"{ROOT}/native-mv-profile.bin"
 HANDOFF = f"{ROOT}/native-mv-handoff.bin"
+HTTP_TRACE = "files/.native-mv-preview-http-trace"
 USER_DATABASES = ("userdata.db", "yumemichi_userdata.db")
 LOGIN_MESSAGES = {
     "Waiting for the original loopback login and authenticated user model": "loopback",
@@ -98,6 +101,7 @@ class PrivateWorkerProof:
         self.report["ordinaryDatabasesBeforePreview"] = {path: digest != "absent" for path, digest in self.user_databases.items()}
         self.report["noFixtureInputs"] = True
         self.report["ordinaryPayloadReady"] = True
+        self.app_shell(f"umask 077; : > {HTTP_TRACE}")
 
     def compare_storage(self):
         ensure(self.ordinary_databases() == self.user_databases, "The private preview modified ordinary user database files")
@@ -136,5 +140,44 @@ class PrivateWorkerProof:
                     "ordinaryDatabasesUnchanged": True})
 
     def save(self):
+        try:
+            self.report["assetStorage"] = self.asset_storage()
+        except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as failure:
+            self.report["assetStorageError"] = type(failure).__name__
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(self.report, indent=2) + "\n", encoding="utf-8")
+
+    def asset_storage(self):
+        # Inspect the exact known successful playback set without staging a
+        # fixture, copying a pack, or reading an account or cache ledger.
+        fixture = Path(__file__).with_name("StockMvFixtureCache.java").read_text(encoding="utf-8")
+        expected = re.findall(r'new Pack\("(pkg[a-z0-9]/[a-z0-9]{6})", ([0-9]+), "[0-9a-f]{64}"\)', fixture)
+        expected = {path: int(size) for path, size in expected if path != "pkgm/mvqa23"}
+        ensure(len(expected) == 25, "Unable to read the pinned playback-pack reference")
+        external = f"/sdcard/Android/data/{APP}/files/files"
+        checks = self.app_shell(f"""set -e
+          for pack in {' '.join(expected)}; do
+            name=${{pack#*/}}
+            for root in {external} files/files; do
+              path="$root/$pack"
+              if [ -f "$path" ] && [ ! -L "$path" ]; then printf '%s %s %s\\n' "$root" "$name" "$(stat -c '%s' "$path")"; fi
+            done
+            for root in {ROOT}/packs files/static /sdcard/Download/sukusta/packs; do
+              for path in "$root/$pack" "$root/$name" "$root/pak${{name%${{name#?}}}}/$name" "$root/pac${{name%${{name#?}}}}/$name"; do
+                if [ -f "$path" ] && [ ! -L "$path" ]; then printf '%s %s %s\\n' "$root" "$name" "$(stat -c '%s' "$path")"; fi
+              done
+            done
+          done""")
+        locations = {external: "unityExternal", "files/files": "unityInternal", f"{ROOT}/packs": "privateServer",
+                     "files/static": "ordinaryStatic", "/sdcard/Download/sukusta/packs": "sharedDownloader"}
+        actual = {location: set() for location in locations.values()}
+        wrong = {location: set() for location in locations.values()}
+        sizes = {path.split("/")[1]: size for path, size in expected.items()}
+        for line in checks.splitlines():
+            root, name, size = line.split()
+            target = actual if int(size) == sizes[name] else wrong
+            target[locations[root]].add(name)
+        output = self.device.run("logcat", "-d", "-b", "main", "-v", "brief", "-s", "ElichikaNativeMV:I")
+        routes = sorted(set(re.findall(r"MV_PREVIEW_HTTP (?:GET|POST) [a-zA-Z0-9_./-]+ [0-9]{3}", output)))
+        return {"expectedPackCount": len(expected), "matchingSizes": {key: sorted(names) for key, names in actual.items()},
+                "differentSizes": {key: sorted(names) for key, names in wrong.items()}, "httpRoutes": routes}
