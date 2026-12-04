@@ -37,7 +37,7 @@ LIBRARIES = {
     "libcri_ware_unity.so": "criAtomExPlayer_Prepare",
     "libjackpot-core.so": "_KJACore_AssetStateLogAvailable",
 }
-SONAME = re.compile(r"[A-Za-z0-9_.+-]+\.so")
+SONAME = re.compile(r"[A-Za-z0-9_.+@-]+\.so")
 
 PROBE_C = r'''
 #define _GNU_SOURCE
