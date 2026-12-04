@@ -162,7 +162,7 @@ Java_com_tagundo_elichika_mv_NativeMvActivity_tickOriginalUnity(JNIEnv *, jclass
 #if defined(ELICHIKA_MV_LINK_ADAPTER)
     MvBootstrap *const instance = adapter();
     static int reported = -2;
-    static char reported_detail[256]{};
+    static char reported_detail[512]{};
     if (!instance) return -1;
     const int state = mv_bootstrap_tick(instance, runtime.library);
     const char *const detail = mv_bootstrap_detail(instance);
