@@ -18,6 +18,9 @@ on:
       verify_camera_clip:
         type: boolean
         default: false
+      camera_stock_script_binding:
+        type: boolean
+        default: false
       editor_host_sha256:
         type: string
         default: ''
@@ -87,6 +90,7 @@ jobs:
       VERIFY_EDITOR: ${{ inputs.verify_editor }}
       VERIFY_EDITED_TIMELINE: ${{ inputs.verify_edited_timeline }}
       VERIFY_CAMERA_CLIP: ${{ inputs.verify_camera_clip }}
+      CAMERA_STOCK_SCRIPT_BINDING: ${{ inputs.camera_stock_script_binding }}
       EDITOR_HOST_SHA256: ${{ inputs.editor_host_sha256 }}
       EDITOR_HOST_RUN_ID: ${{ inputs.editor_host_run_id }}
     steps:
@@ -304,10 +308,16 @@ jobs:
                 adb -s "$device" shell "run-as com.tagundo.elichika sh -c 'umask 077; mkdir -p files/files; unzip -q files/mv-lab-stock-cache.zip -d files/files'"
               fi
               if [[ "$VERIFY_CAMERA_CLIP" == true ]]; then
+                clip_options=()
+                clip_sha=767a671ec8648f5ec8f6c1158d916dd6df076b63d99a1cf7779e008b70d2a52e
+                if [[ "$CAMERA_STOCK_SCRIPT_BINDING" == true ]]; then
+                  clip_options+=(--stock-script-binding)
+                  clip_sha=b746c35860871f974048b606db839d65c960a848f51b06bd280dfa81a120de08
+                fi
                 PYTHONPATH="$PWD:$PWD/modtools" python3 -B qa/native-mv/server/prepare_camera_clip_proof.py \
                   --catalog "$fixture/assets/db/gl/asset_a_en.db" --stock-cache "$work/private-mv-cache.zip" \
-                  --output "$work/private-camera"
-                printf '%s  %s\n' 767a671ec8648f5ec8f6c1158d916dd6df076b63d99a1cf7779e008b70d2a52e \
+                  --output "$work/private-camera" "${clip_options[@]}"
+                printf '%s  %s\n' "$clip_sha" \
                   "$work/private-camera/camera-proof.unity" | sha256sum --check
                 { cat "$work/private-camera/camera-proof.unity"; sleep 1; } | \
                   adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; cat > files/mv-lab-camera-clip.unity'"

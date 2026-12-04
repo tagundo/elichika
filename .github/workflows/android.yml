@@ -24,8 +24,9 @@ on:
         default: false
       original_mv_camera_clip_qa:
         description: "Verify temporary camera clip replacement and restore inside original Unity"
-        type: boolean
-        default: false
+        type: choice
+        options: ['off', 'self-contained', 'stock-linked']
+        default: 'off'
       original_mv_runtime_qa:
         description: "Run only original Unity QA on disposable ARM64 Android"
         type: boolean
@@ -68,16 +69,17 @@ permissions:
 
 jobs:
   original-mv-runtime-qa:
-    if: github.event_name == 'workflow_dispatch' && (inputs.original_mv_runtime_qa || inputs.original_mv_edited_timeline_qa || inputs.original_mv_camera_clip_qa) && !inputs.original_mv_editor_qa
+    if: github.event_name == 'workflow_dispatch' && (inputs.original_mv_runtime_qa || inputs.original_mv_edited_timeline_qa || inputs.original_mv_camera_clip_qa != 'off') && !inputs.original_mv_editor_qa
     permissions:
       contents: read
       actions: read
     uses: ./.github/workflows/native-mv-runtime.yml
     with:
-      verify_playback: ${{ inputs.original_mv_playback_qa || inputs.original_mv_edited_timeline_qa || inputs.original_mv_camera_clip_qa }}
-      prepare_original_cache: ${{ inputs.original_mv_cached_playback_qa || inputs.original_mv_edited_timeline_qa || inputs.original_mv_camera_clip_qa }}
+      verify_playback: ${{ inputs.original_mv_playback_qa || inputs.original_mv_edited_timeline_qa || inputs.original_mv_camera_clip_qa != 'off' }}
+      prepare_original_cache: ${{ inputs.original_mv_cached_playback_qa || inputs.original_mv_edited_timeline_qa || inputs.original_mv_camera_clip_qa != 'off' }}
       verify_edited_timeline: ${{ inputs.original_mv_edited_timeline_qa }}
-      verify_camera_clip: ${{ inputs.original_mv_camera_clip_qa }}
+      verify_camera_clip: ${{ inputs.original_mv_camera_clip_qa != 'off' }}
+      camera_stock_script_binding: ${{ inputs.original_mv_camera_clip_qa == 'stock-linked' }}
 
   original-mv-editor-qa:
     if: >-
@@ -98,7 +100,7 @@ jobs:
   build:
     if: >-
       github.event_name != 'workflow_dispatch' ||
-      (!inputs.original_mv_runtime_qa && !inputs.original_mv_editor_qa && !inputs.original_mv_edited_timeline_qa && !inputs.original_mv_camera_clip_qa) ||
+      (!inputs.original_mv_runtime_qa && !inputs.original_mv_editor_qa && !inputs.original_mv_edited_timeline_qa && inputs.original_mv_camera_clip_qa == 'off') ||
       (inputs.original_mv_editor_qa && inputs.release_tag == '' && inputs.original_mv_editor_host_run == '')
     runs-on: ubuntu-latest
     outputs:
