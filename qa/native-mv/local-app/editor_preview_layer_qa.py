@@ -1,0 +1,101 @@
+"""Check Android compositor pixels where real editor overlays cross Unity."""
+
+import json
+import re
+
+from PIL import Image
+
+from editor_floor_render_qa import center_preview, surface_bounds
+from editor_transport_qa import ensure, wait_for
+
+
+def verify_preview_layer(editor, device, pid, read, evidence_path, evidence):
+    evidence["stage"] = "preparing-paused-compositor"
+    ensure(read().get("viewportComposited") is True, "The Android bridge did not report a composited preview")
+    wait_for("the WebView to expose only the MV stage", lambda: editor.visible("body.mv-composited-preview"), 10)
+    editor.seek(6.1)
+    frame = wait_for("the paused MV frame for the menu check", read, 15,
+                     lambda status: not status["playing"] and abs(status["time"] - 6.1) < 0.1)
+    bounds = center_preview(editor, device, pid)
+
+    def capture(phase):
+        path = evidence_path.with_name(f"{evidence_path.stem}-preview-layer-{phase}.png")
+        ensure(device.capture_preview(path, pid), "Android did not capture the composed MV editor")
+        evidence.setdefault("captures", {})[phase] = path.name
+        current = read()
+        ensure(not current["playing"] and abs(current["time"] - frame["time"]) < 0.05,
+               "The original frame changed during the menu composition check")
+        with Image.open(path) as image:
+            ensure(bounds[0] >= 0 and bounds[1] >= 0 and bounds[2] <= image.width and bounds[3] <= image.height,
+                   "The MV viewport was outside the Android screenshot")
+            return image.crop(bounds).convert("RGB")
+
+    def measure_overlap(selector):
+        return wait_for(f"{selector} to overlap the actual MV stage", lambda: editor.evaluate(f"""(() => {{
+            const panel = document.querySelector({json.dumps(selector)});
+            if (!panel) return null;
+            const stage = document.querySelector('#mv-scene').getBoundingClientRect();
+            const box = panel.getBoundingClientRect();
+            const left = Math.max(stage.left, box.left + 4), right = Math.min(stage.right, box.right - 4);
+            const top = Math.max(stage.top, box.top + 4), bottom = Math.min(stage.bottom, box.bottom - 4);
+            if (right - left < 8 || bottom - top < 8) return null;
+            return {{ left: (left - stage.left) / stage.width, right: (right - stage.left) / stage.width,
+                      top: (top - stage.top) / stage.height, bottom: (bottom - stage.top) / stage.height,
+                      background: getComputedStyle(panel).backgroundColor }};
+        }})()""", read_only=True), 8)
+
+    def foreground_pixels(overlap, source, overlay):
+        color = tuple(map(int, re.findall(r"\d+", overlap["background"])))
+        ensure(len(color) == 3, "The actual editor panel did not provide an opaque RGB background")
+        box = (round(overlap["left"] * source.width), round(overlap["top"] * source.height),
+               round(overlap["right"] * source.width), round(overlap["bottom"] * source.height))
+
+        def matching_fraction(image):
+            area = image.crop(box)
+            return sum(max(abs(a - b) for a, b in zip(pixel, color)) <= 6
+                       for pixel in area.getdata()) / (area.width * area.height)
+
+        return box, matching_fraction(source), matching_fraction(overlay)
+
+    def unchanged_pixels(source, overlay, bounds):
+        first, second = source.crop(bounds), overlay.crop(bounds)
+        return sum(max(abs(a - b) for a, b in zip(before, after)) <= 12
+                   for before, after in zip(first.getdata(), second.getdata())) / (first.width * first.height)
+
+    clipped = capture("stage")
+    editor.click("#mv-panel-menu > summary", physical=True)
+    overlap = measure_overlap("#mv-panel-menu[open] #mv-panel-options")
+    evidence.update({"stage": "measuring-overlaid-menu", "viewport": bounds, "menuOverlap": overlap})
+    ensure(surface_bounds(editor, device, pid) == bounds, "Opening the editor menu changed the original viewport")
+    overlaid = capture("menu")
+    box, before, after = foreground_pixels(overlap, clipped, overlaid)
+    uncovered = (clipped.width // 8, clipped.height // 4,
+                 min(box[0] - 12, clipped.width // 2), clipped.height * 3 // 4)
+    ensure(uncovered[2] - uncovered[0] >= 40, "The menu did not leave enough stage visible for the compositor check")
+    stage = clipped.crop(uncovered)
+    ensure(len(stage.getcolors(stage.width * stage.height)) > 64,
+           "The uncovered compositor region did not contain a detailed Unity frame")
+    unchanged = unchanged_pixels(clipped, overlaid, uncovered)
+    evidence.update({"menuColorShareBefore": round(before, 4), "menuColorShareOpen": round(after, 4),
+                     "unchangedVisibleStageShare": round(unchanged, 4)})
+    ensure(after >= 0.35 and after - before >= 0.25 and unchanged >= 0.7,
+           "The Android compositor did not show the editor menu above the visible Unity frame")
+    editor.click("#mv-panel-menu > summary", physical=True)
+
+    evidence["stage"] = "measuring-overlaid-dialog"
+    editor.click("#mv-import-game", physical=True)
+    overlap = measure_overlap("#mv-game-picker[open]")
+    ensure(editor.visible("body.mv-composited-preview") and surface_bounds(editor, device, pid) == bounds,
+           "The Android MV dialog detached or moved the underlying Unity surface")
+    _, before, after = foreground_pixels(overlap, clipped, capture("dialog"))
+    evidence.update({"dialogOverlap": overlap, "dialogColorShareBefore": round(before, 4),
+                     "dialogColorShareOpen": round(after, 4)})
+    ensure(after >= 0.25 and after - before >= 0.2,
+           "The Android compositor did not show the song picker above Unity")
+    editor.click("#mv-game-close", physical=True)
+    wait_for("the real song picker to close", lambda: not editor.visible("#mv-game-picker"), 5)
+    restored = unchanged_pixels(clipped, capture("restored"), uncovered)
+    evidence["restoredStageShare"] = round(restored, 4)
+    ensure(restored >= 0.7, "Closing the editor dialog did not restore the same visible original MV frame")
+    evidence["stage"] = "editor-overlays-composited-over-unity"
+

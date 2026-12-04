@@ -637,73 +637,6 @@ def verify_paused_preview(device, pid, read, settled, evidence_path, evidence, p
     evidence["stage"] = "stock-pause-popup-absent"
 
 
-def verify_preview_layer(editor, device, pid, read, evidence_path, evidence):
-    from PIL import Image
-    from editor_floor_render_qa import center_preview
-
-    evidence["stage"] = "preparing-paused-compositor"
-    ensure(read().get("viewportComposited") is True, "The Android bridge did not report a composited preview")
-    wait_for("the WebView to expose only the MV stage", lambda: editor.visible("body.mv-composited-preview"), 10)
-    editor.seek(6.1)
-    frame = wait_for("the paused MV frame for the menu check", read, 15,
-                     lambda status: not status["playing"] and abs(status["time"] - 6.1) < 0.1)
-    bounds = center_preview(editor, device, pid)
-
-    def capture(phase):
-        path = evidence_path.with_name(f"{evidence_path.stem}-preview-layer-{phase}.png")
-        ensure(device.capture_preview(path, pid), "Android did not capture the composed MV editor")
-        evidence.setdefault("captures", {})[phase] = path.name
-        current = read()
-        ensure(not current["playing"] and abs(current["time"] - frame["time"]) < 0.05,
-               "The original frame changed during the menu composition check")
-        with Image.open(path) as image:
-            ensure(bounds[0] >= 0 and bounds[1] >= 0 and bounds[2] <= image.width and bounds[3] <= image.height,
-                   "The MV viewport was outside the Android screenshot")
-            return image.crop(bounds).convert("RGB")
-
-    clipped = capture("stage")
-    editor.click("#mv-panel-menu > summary", physical=True)
-    overlap = wait_for("the actual editor menu to overlap the MV stage", lambda: editor.evaluate("""(() => {
-        const menu = document.querySelector('#mv-panel-menu[open] #mv-panel-options');
-        if (!menu) return null;
-        const stage = document.querySelector('#mv-scene').getBoundingClientRect();
-        const box = menu.getBoundingClientRect();
-        const left = Math.max(stage.left, box.left + 4), right = Math.min(stage.right, box.right - 4);
-        const top = Math.max(stage.top, box.top + 4), bottom = Math.min(stage.bottom, box.bottom - 4);
-        if (right - left < 8 || bottom - top < 8) return null;
-        return { left: (left - stage.left) / stage.width, right: (right - stage.left) / stage.width,
-                 top: (top - stage.top) / stage.height, bottom: (bottom - stage.top) / stage.height,
-                 background: getComputedStyle(menu).backgroundColor };
-    })()""", read_only=True), 8)
-    evidence.update({"stage": "measuring-overlaid-menu", "viewport": bounds, "menuOverlap": overlap})
-    ensure(center_preview(editor, device, pid) == bounds, "Opening the editor menu changed the original viewport")
-    overlaid = capture("menu")
-    color = tuple(map(int, re.findall(r"\d+", overlap["background"])))
-    ensure(len(color) == 3, "The real editor menu did not provide an opaque background color")
-    box = (round(overlap["left"] * clipped.width), round(overlap["top"] * clipped.height),
-           round(overlap["right"] * clipped.width), round(overlap["bottom"] * clipped.height))
-
-    def matching_fraction(image):
-        area = image.crop(box)
-        return sum(max(abs(a - b) for a, b in zip(pixel, color)) <= 6 for pixel in area.getdata()) / area.width / area.height
-
-    uncovered = (clipped.width // 8, clipped.height // 4,
-                 min(box[0] - 12, clipped.width // 2), clipped.height * 3 // 4)
-    ensure(uncovered[2] - uncovered[0] >= 40, "The menu did not leave enough stage visible for the compositor check")
-    stage, with_menu = clipped.crop(uncovered), overlaid.crop(uncovered)
-    ensure(len(stage.getcolors(stage.width * stage.height)) > 64,
-           "The uncovered compositor region did not contain a detailed Unity frame")
-    unchanged = sum(max(abs(a - b) for a, b in zip(first, second)) <= 12
-                    for first, second in zip(stage.getdata(), with_menu.getdata())) / stage.width / stage.height
-    before, after = matching_fraction(clipped), matching_fraction(overlaid)
-    evidence.update({"menuColorShareBefore": round(before, 4), "menuColorShareOpen": round(after, 4),
-                     "unchangedVisibleStageShare": round(unchanged, 4)})
-    ensure(after >= 0.35 and after - before >= 0.25 and unchanged >= 0.7,
-           "The Android compositor did not show the editor menu above the visible Unity frame")
-    editor.click("#mv-panel-menu > summary", physical=True)
-    evidence["stage"] = "editor-menu-composited-over-unity"
-
-
 def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_quality=None, private_worker=None,
              opening_home=None, paused_preview=None, preview_layer=None, verify_original_import=False):
     wait_for("shipped Original renderer control", lambda: editor.visible("#mv-native-toggle"), 90)
@@ -863,6 +796,7 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
     if paused_preview is not None:
         verify_paused_preview(device, pid, read, settled, evidence_path, paused_preview, previous_pauses)
     if preview_layer is not None:
+        from editor_preview_layer_qa import verify_preview_layer
         verify_preview_layer(editor, device, pid, read, evidence_path, preview_layer)
 
     editor.seek(SEEK_TIME)
