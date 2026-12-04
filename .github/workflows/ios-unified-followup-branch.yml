@@ -1,0 +1,19 @@
+name: Unified IPA 2026.12.04.1 development build
+
+on:
+  push:
+    branches:
+      - codex/ios-unified-followup-20261204.1
+      - codex/original-mv-editor-unified-ios
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  candidate:
+    uses: ./.github/workflows/ios-unified.yml
+    with:
+      mode: full-candidate
+      version: ${{ github.ref_name == 'codex/ios-unified-followup-20261204.1' && '2026.12.04.1' || '' }}
+      reuse_inline_payload: ${{ github.ref_name == 'codex/original-mv-editor-unified-ios' }}

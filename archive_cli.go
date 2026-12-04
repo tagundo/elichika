@@ -9,12 +9,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"sort"
 	"strconv"
 	"strings"
 
 	"elichika/assetdata"
-	"elichika/clientdb/upgrades"
 	"elichika/config"
 	"elichika/handler/asset"
 )
@@ -50,66 +48,6 @@ func archiveScope(args []string) (assetdata.DownloadSelection, bool, error) {
 	return scope, missing, scope.Validate()
 }
 
-type archiveCompactPack struct {
-	Name         string `json:"name"`
-	Metapack     string `json:"metapack"`
-	Offset       int    `json:"offset"`
-	Size         int    `json:"size"`
-	MetapackSize int    `json:"metapack_size"`
-	SHA256       string `json:"sha256"`
-}
-
-type archiveRequirement struct {
-	Names   []string             `json:"names"`
-	Compact []archiveCompactPack `json:"compact"`
-}
-
-func archiveRequired(scope assetdata.DownloadSelection) (*archiveRequirement, error) {
-	selected, err := asset.SelectedDownloadFiles(scope)
-	if err != nil {
-		return nil, err
-	}
-	removed, err := upgrades.PruneLegacyGLArchiveMetapacks(config.AssetPath, scope, selected,
-		config.CdnPackDirectory(), config.StaticDataPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Archive selection kept legacy GL metapacks: %v\n", err)
-	} else if removed != 0 {
-		fmt.Fprintf(os.Stderr, "Archive selection omitted %d unreferenced legacy GL metapacks.\n", removed)
-	}
-	return planArchiveRequirement(selected), nil
-}
-
-func planArchiveRequirement(selected map[string]struct{}) *archiveRequirement {
-	plan := &archiveRequirement{Names: make([]string, 0, len(selected)), Compact: []archiveCompactPack{}}
-	for name := range selected {
-		if pack, compact := assetdata.FindGLPreviewPack(name); compact {
-			plan.Compact = append(plan.Compact, archiveCompactPack{
-				Name: pack.Name, Metapack: pack.Metapack, Offset: pack.Offset,
-				Size: pack.Size, MetapackSize: pack.MetapackSize, SHA256: pack.SHA256,
-			})
-		} else {
-			plan.Names = append(plan.Names, name)
-		}
-	}
-	sort.Strings(plan.Names)
-	sort.Slice(plan.Compact, func(i, j int) bool { return plan.Compact[i].Name < plan.Compact[j].Name })
-	return plan
-}
-
-func (plan *archiveRequirement) legacyNames() []string {
-	names := append(make([]string, 0, len(plan.Names)+len(plan.Compact)), plan.Names...)
-	seen := make(map[string]bool, len(plan.Compact))
-	for _, pack := range plan.Compact {
-		index := sort.SearchStrings(plan.Names, pack.Metapack)
-		if !seen[pack.Metapack] && (index == len(plan.Names) || plan.Names[index] != pack.Metapack) {
-			names = append(names, pack.Metapack)
-			seen[pack.Metapack] = true
-		}
-	}
-	sort.Strings(names)
-	return names
-}
-
 func writeArchiveRequired(writer io.Writer, args []string) error {
 	if len(args) != 3 {
 		return fmt.Errorf("archive_required expects region, platform, and language")
@@ -118,11 +56,11 @@ func writeArchiveRequired(writer io.Writer, args []string) error {
 	if err != nil || missing {
 		return fmt.Errorf("invalid required Archive scope")
 	}
-	plan, err := archiveRequired(scope)
+	plan, err := asset.ArchiveRequired(scope)
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(plan.legacyNames())
+	body, err := json.Marshal(plan.LegacyNames())
 	if err != nil {
 		return err
 	}
@@ -142,9 +80,9 @@ func runArchiveDownload(args []string) error {
 	if err != nil {
 		return err
 	}
-	var plan *archiveRequirement
+	var plan *asset.ArchiveRequirement
 	if missing {
-		plan, err = archiveRequired(scope)
+		plan, err = asset.ArchiveRequired(scope)
 		if err != nil {
 			return err
 		}
