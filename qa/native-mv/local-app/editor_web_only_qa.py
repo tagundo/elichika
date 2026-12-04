@@ -48,16 +48,7 @@ class WebGlTrace:
             self.tail.append(event)
 
     def save(self, device):
-        provider = None
-        try:
-            rows = device.run("shell", "dumpsys", "webviewupdate", timeout=8, required=False)
-            current = re.search(r"Current WebView package \(name, version\):\s*"
-                                r"\(([A-Za-z0-9_.]+),\s*([A-Za-z0-9_.+-]+)\)", rows)
-            if current:
-                provider = {"package": current[1], "version": current[2]}
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-        self.path.write_text(json.dumps({"provider": provider, "totalEvents": self.total,
+        self.path.write_text(json.dumps({"provider": device.webview_provider(), "totalEvents": self.total,
                                          "events": list(self.tail)}, indent=2) + "\n", encoding="utf-8")
 
 

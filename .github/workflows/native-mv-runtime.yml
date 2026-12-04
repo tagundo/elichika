@@ -36,6 +36,7 @@ permissions:
 
 jobs:
   compile-host:
+    if: inputs.editor_diagnostics != 'webgl-contexts'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -92,6 +93,7 @@ jobs:
   native-startup:
     runs-on: ubuntu-24.04-arm
     needs: compile-host
+    if: ${{ !cancelled() && (needs.compile-host.result == 'success' || inputs.editor_diagnostics == 'webgl-contexts') }}
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
@@ -111,6 +113,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: actions/download-artifact@v4
+        if: inputs.editor_diagnostics != 'webgl-contexts'
         with:
           name: elichika-mv-lab-host
           path: ${{ runner.temp }}/mv-host
@@ -155,7 +158,7 @@ jobs:
           sudo apt-get install -y adb apksigner zipalign aapt
           case "$EDITOR_DIAGNOSTICS" in
             off|floor-render|floor-replay|floor-high|floor-high-replay|floor-quality-replay|camera-live|isolated-editor|private-profile|page-mv) ;;
-            private-worker)
+            private-worker|webgl-contexts)
               [[ "$VERIFY_EDITOR" == true && "$VERIFY_PLAYBACK" == false && "$PREPARE_ORIGINAL_CACHE" == false &&
                  "$VERIFY_EDITED_TIMELINE" == false && "$VERIFY_CAMERA_CLIP" == false ]]
               ;;
@@ -173,6 +176,7 @@ jobs:
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest \
             androidboot.redroid_width=1280 androidboot.redroid_height=720 androidboot.redroid_fps=30 ro.secure=0
       - name: Compose a private local runtime candidate
+        if: inputs.editor_diagnostics != 'webgl-contexts'
         working-directory: qa/native-mv
         shell: bash
         run: |
@@ -309,6 +313,22 @@ jobs:
           mkdir -p "$work/evidence"
           printf '{"abi":"%s","pageSize":%s}\n' "$abi" "$page_size" | tee "$work/evidence/android-platform.json"
           test -z "$(adb -s "$device" shell pm path com.klab.lovelive.allstars.global)"
+          if [[ "$EDITOR_DIAGNOSTICS" == webgl-contexts ]]; then
+            apks=("$RUNNER_TEMP"/mv-editor/*.apk)
+            test "${#apks[@]}" = 1
+            if [[ -z "$EDITOR_HOST_RUN_ID" ]]; then
+              [[ "$EDITOR_HOST_SHA256" =~ ^[0-9a-f]{64}$ ]]
+              echo "$EDITOR_HOST_SHA256  ${apks[0]}" | sha256sum -c
+            fi
+            adb -s "$device" install --abi arm64-v8a --no-streaming "${apks[0]}"
+            adb -s "$device" shell pm grant com.tagundo.elichika android.permission.POST_NOTIFICATIONS
+            adb -s "$device" shell appops set --uid com.tagundo.elichika MANAGE_EXTERNAL_STORAGE allow
+            python3 -m venv "$work/editor-venv"
+            "$work/editor-venv/bin/pip" install --disable-pip-version-check websockets==15.0.1
+            "$work/editor-venv/bin/python" -B qa/native-mv/local-app/editor_webgl_contexts_qa.py \
+              --serial "$device" --report "$work/evidence/editor-webgl-contexts.json"
+            exit
+          fi
           adb -s "$device" install --abi arm64-v8a --no-streaming "$work/local.apk"
           install_stock_cache() {
             local cache_zip=$1 size

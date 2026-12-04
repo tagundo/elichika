@@ -75,6 +75,15 @@ class Device:
     def pid(self):
         return self.process_id(APP)
 
+    def webview_provider(self):
+        try:
+            rows = self.run("shell", "dumpsys", "webviewupdate", timeout=8, required=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        current = re.search(r"Current WebView package \(name, version\):\s*"
+                            r"\(([A-Za-z0-9_.]+),\s*([A-Za-z0-9_.+-]+)\)", rows)
+        return {"package": current[1], "version": current[2]} if current else None
+
     def platform(self):
         abi = self.run("shell", "getprop", "ro.product.cpu.abi", timeout=10, required=False).strip()
         raw_size = self.run("shell", "getconf", "PAGE_SIZE", timeout=10, required=False).strip()
