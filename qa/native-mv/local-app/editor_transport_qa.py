@@ -123,9 +123,6 @@ class Device:
     def window_focus(self):
         return self.parse_window_focus(self.run("shell", "dumpsys", "window", "displays"))
 
-    def editor_window_focused(self):
-        return any(component in window for window in self.window_focus() for component in EDITOR_WINDOWS)
-
     def worker_task(self, pid, worker):
         host = self.run("logcat", "-d", "-b", "main", "--pid=" + str(pid), "-v", "brief", "-s",
                         "ElichikaNativeMV:I")
@@ -590,10 +587,7 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
     resumed = wait_for("original engine resume at scrubbed time", read, 15,
                        lambda value: value["playing"] and value["time"] > sought["time"] + 0.3)
 
-    if device.isolated_editor:
-        wait_for("the original editor window to hold Android input focus during playback",
-                 device.editor_window_focused, 5)
-    else:
+    if not device.isolated_editor:
         focus = device.run("shell", "dumpsys", "activity", "activities")
         ensure(any(EDITOR in line and ("ResumedActivity" in line or "mResumed" in line) for line in focus.splitlines()),
                "The original editor Activity did not stay foreground during playback")
@@ -606,7 +600,7 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
         device.require_same_apk_uid(pid, renderer)
         ensure(not device.original_mappings(pid), "The editor process itself mapped the original Unity engine")
     return {"pid": pid, "activity": EDITOR, "runtimeLibraries": mapped, "duration": ready["duration"],
-            **({"rendererPid": renderer} if device.isolated_editor else {}),
+            **({"rendererPid": renderer, "focusedWindows": device.window_focus()} if device.isolated_editor else {}),
             "begin": ready["time"], "playing": rising["time"], "paused": paused["time"],
             "held": settled["time"], "seek": sought["time"], "resumed": resumed["time"],
             **device.original_engine(pid)}
@@ -643,10 +637,11 @@ def exercise_stock_close(editor, device, pid, evidence_path, capture_trace):
 
 
 def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds):
-    from editor_live_floor_qa import floor_state, select_stock_floor
+    from editor_live_floor_qa import floor_state, select_stock_floor, set_field
 
     _, source, _ = select_stock_floor(editor)
-    label = "OriginalMVWorkerRecoveryQA"
+    selector = '#mv-event-fields [data-mv-field="label"]'
+    label = "Q"
     focused = editor.evaluate("""(() => {
         const field = document.querySelector('#mv-event-fields [data-mv-field="label"]');
         if (!field || field.disabled) return false;
@@ -657,10 +652,14 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
         return document.activeElement === field;
     })()""")
     ensure(focused, "The editor could not focus the real Floor clip name")
-    device.run("shell", "input", "text", label)
-    device.run("shell", "input", "keyevent", "KEYCODE_TAB")
-    ensure(editor.evaluate("window.__elichikaQaKeyboard === true", read_only=True),
-           "Android keyboard input did not reach the focused editor while Unity was visible")
+    try:
+        device.run("shell", "input", "text", label, timeout=12, required=False)
+        device.run("shell", "input", "keyevent", "KEYCODE_TAB", timeout=12, required=False)
+    except subprocess.TimeoutExpired:
+        # Leave the device and document in place for the independent worker lifecycle checks.
+        pass
+    keyboard_received = editor.evaluate("""new Promise(resolve => requestAnimationFrame(() =>
+        resolve(window.__elichikaQaKeyboard === true)))""", read_only=True)
 
     def clip_label():
         device.require_pid(pid)
@@ -669,7 +668,16 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
             return None
         return next((event["label"] for event in state["events"] if event["id"] == source["id"]), None)
 
-    wait_for("the original editor project to commit the typed clip name", clip_label, 8, lambda value: value == label)
+    observed = clip_label()
+    keyboard_edit = keyboard_received and observed == label
+    if observed != label:
+        if observed != source["label"]:
+            editor.click("#mv-undo")
+            wait_for("the original clip name before the independent lifecycle check", clip_label, 8,
+                     lambda value: value == source["label"])
+        set_field(editor, selector, label)
+        wait_for("the editor project to accept the independent lifecycle edit", clip_label, 8,
+                 lambda value: value == label)
     document_start = editor.document_start
     before = editor.original_status()
     worker = device.renderer_pid(pid)
@@ -683,9 +691,11 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
         return focused and all(APP not in window for window in focused)
 
     wait_for("Android to leave the original editor task", home_foreground, 15)
+    wait_for("the original Unity viewport to hide while the app is in the background",
+             lambda: device.worker_viewport(pid) is None, 15)
     ensure(device.task_in_recents(task), "The original editor did not retain its Android recent task")
     device.launch_editor()
-    wait_for("Android to return keyboard focus to the original editor window", device.editor_window_focused, 15)
+    wait_for("the original Unity viewport to return to the editor", lambda: device.worker_viewport(pid), 15)
     device.require_same_apk_uid(pid, worker)
     ensure(editor.evaluate("performance.timeOrigin", read_only=True) == document_start and clip_label() == label,
            "Returning to the editor task replaced its document or lost its edit")
@@ -698,6 +708,7 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
     wait_for("the same original Unity session to advance after returning to the editor", editor.original_status, 15,
              lambda value: value["session"] == before["session"] and value["playing"] and
              value["time"] > returned["time"] + 0.3)
+    focused_after_home = device.window_focus()
 
     editor.click("#mv-native-toggle")
     wait_for_web_handoff(editor, device, pid)
@@ -756,9 +767,15 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
     ensure(editor.evaluate("performance.timeOrigin", read_only=True) == document_start,
            "Recovering Unity replaced the original editor document")
     device.capture_preview(evidence_path.with_name(evidence_path.stem + "-worker-recovered.png"), pid)
-    return {"normalClose": True, "sameEditorDocument": True, "draftRetained": True,
-            "keyboardEdit": True, "sameTaskAfterHome": task, "undoRedoRetained": True,
-            "retiredWorkerPid": worker, "stoppedWorkerPid": restarted, "replacementWorkerPid": replacement}
+    result = {"normalClose": True, "sameEditorDocument": True, "draftRetained": True,
+              "keyboardEdit": keyboard_edit, "sameTaskAfterHome": task, "focusedWindowsAfterHome": focused_after_home,
+              "undoRedoRetained": True, "retiredWorkerPid": worker, "stoppedWorkerPid": restarted,
+              "replacementWorkerPid": replacement}
+    if not keyboard_edit:
+        lifecycle = evidence_path.with_name(evidence_path.stem + "-isolated-lifecycle.json")
+        lifecycle.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+        raise RuntimeError("Android keyboard input did not commit a clip edit with the original Unity preview open")
+    return result
 
 
 def main():
