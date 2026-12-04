@@ -16,3 +16,4 @@ jobs:
     with:
       mode: full-candidate
       version: ${{ github.ref_name == 'codex/ios-unified-followup-20261204.1' && '2026.12.04.1' || '' }}
+      reuse_inline_payload: ${{ github.ref_name == 'codex/original-mv-editor-unified-ios' }}

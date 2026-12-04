@@ -12,6 +12,9 @@ on:
       skip_menu_probe:
         type: boolean
         default: false
+      reuse_inline_payload:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       mode:
@@ -215,9 +218,14 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           BUILD_MODE: ${{ inputs.mode }}
           REQUESTED_VERSION: ${{ inputs.version }}
+          REUSE_INLINE_PAYLOAD: ${{ inputs.reuse_inline_payload }}
         run: |
           set -euo pipefail
           set --
+
+          if [ "$REUSE_INLINE_PAYLOAD" = true ]; then
+            set -- --reuse-inline-payload
+          fi
           if [ "$BUILD_MODE" = experimental-candidate ] || [ "$BUILD_MODE" = experimental-parity ] || [ "$BUILD_MODE" = tools-runtime ]; then
             set -- --reuse-official-payload
           fi

@@ -45,6 +45,8 @@ def main():
                         help='Full producer root containing device/simulator built-lock.json and codecs/')
     parser.add_argument('--reuse-official-payload', action='store_true',
                         help='Use only the exact reviewed retained Source 9 data; platform-only consumer changes required')
+    parser.add_argument('--reuse-inline-payload', action='store_true',
+                        help='Reuse the verified exact original inline editor payload; fresh full-candidate gates still required')
     parser.add_argument('--simulator-proof-root', type=Path,
                         help='Canonical Source 12 proof consumer; only experimental-package can accept this')
     parser.add_argument('--game-input', type=Path)
@@ -80,6 +82,8 @@ def main():
     full_tools = full or tools_probe or experimental
     require(package_only or args.simulator_proof_root is None, 'Only experimental-package may consume prior Simulator proof')
     require(not parity or args.reuse_official_payload, 'Parity builds require the canonical exact official DATA consumer')
+    require(not args.reuse_inline_payload or (full and not args.reuse_official_payload),
+            'Inline payload recovery requires a fresh full-candidate build and an exclusive payload source')
     simulator_consumption = None
     if package_only:
         require(args.simulator_proof_root is not None and args.game_input is not None and args.game_provenance is not None,
@@ -154,7 +158,16 @@ def main():
                    'runtime_executed': False, 'IPA_produced': False, 'toolset_complete': False,
                    'simulated_game_used_in_device_target': False})
         return
-    if args.reuse_official_payload:
+    if args.reuse_inline_payload:
+        from fetch_official_payload import fetch
+        retained = work / 'inline-original-payload'
+        lock = json.loads((repo / 'ios/build/inline-recovery-payload.lock.json').read_text())
+        environment['inline_original_payload_consumption'] = fetch(repo, retained,
+            evidence / 'reused-inline-original-payload.json', lock, event='push',
+            build_step='Compile selected actual Apple targets and execute required gates')
+        payload = retained / 'shared-payload'
+        shutil.copy2(retained / 'original-payload-build.json', evidence / 'original-inline-payload-build.json')
+    elif args.reuse_official_payload:
         require(tools_probe or experimental, 'Retained payload reuse is restricted to the reviewed test/QA modes')
         from fetch_official_payload import fetch
         retained = work / 'original-official-payload'

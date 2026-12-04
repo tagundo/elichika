@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "repository": "tagundo/elichika",
+  "run_id": 47267354387,
+  "job_id": 144821146690,
+  "workflow_id": 439559527,
+  "run_attempt": 1,
+  "producer_source": {
+    "assets_sha": "1b0154db2976ba345fb30f3516018bb04d408ce1",
+    "assets_tree": "0ca03aed0c0deee7d8915ad15b8a9e2c93c9554a",
+    "modtools_sha": "0606166792d8427ee640ddcfd9a43634efe8ce3f",
+    "modtools_tree": "7685a2d04d51a0a301cd289cd7d5e95155a5e154",
+    "source_sha": "a082086184818426c06b3702f3b07ea6ed72b3cc",
+    "source_tree": "0a411cb76eb413453e175c9ad66f49d4d085d9f5"
+  },
+  "artifact": {
+    "id": 15812278195,
+    "name": "elichika-ios-verified-shared-payload-NOT-IPA-a082086184818426c06b3702f3b07ea6ed72b3cc",
+    "bytes": 871386336,
+    "sha256": "84b489ac38c2731447ab4f6b9c372389ca53608cfc91731976920e3923ac3b1c"
+  },
+  "original_proof": {
+    "bytes": 1042277,
+    "sha256": "66177c4e4d42a6212add9940a2ebddabb59049f90dea8bee4381c8c06d714262"
+  },
+  "file_count": 6451,
+  "expanded_payload_bytes": 868004482,
+  "payload_revision": {
+    "bytes": 987782,
+    "sha256": "176e4d64c6b4190e6869fa67223f29d6a28a36c30c80e90e76ba5526720320fa"
+  }
+}

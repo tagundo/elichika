@@ -67,11 +67,11 @@ def verify_consumer_source(repo, lock, *, parity=False):
     return current, paths
 
 
-def verify_producer_metadata(result, job, artifact, lock):
+def verify_producer_metadata(result, job, artifact, lock, *, event="workflow_dispatch", build_step=BUILD_STEP):
     source = lock['producer_source']['source_sha']
     require(result['id'] == lock['run_id'] and result['head_sha'] == source
             and result['workflow_id'] == lock['workflow_id'] and result['run_attempt'] == lock['run_attempt']
-            and result['event'] == 'workflow_dispatch' and result['status'] == 'completed'
+            and result['event'] == event and result['status'] == 'completed'
             and result['conclusion'] == 'failure', 'Pinned official payload producer run identity/outcome differs')
     require(job['id'] == lock['job_id'] and job['run_id'] == lock['run_id']
             and job['head_sha'] == source and job['status'] == 'completed' and job['conclusion'] == 'failure',
@@ -81,7 +81,7 @@ def verify_producer_metadata(result, job, artifact, lock):
         matches = [step for step in steps if step['name'] == name]
         require(len(matches) == 1 and matches[0]['status'] == 'completed' and matches[0]['conclusion'] == 'success',
                 'Official payload producer retention/upload did not complete successfully')
-    require([step['name'] for step in steps if step.get('conclusion') == 'failure'] == [BUILD_STEP],
+    require([step['name'] for step in steps if step.get('conclusion') == 'failure'] == [build_step],
             'Official payload producer failed outside the reviewed later app-runtime step')
     pin = lock['artifact']
     require(artifact['id'] == pin['id'] and artifact['name'] == pin['name']
@@ -172,14 +172,14 @@ def extract(archive_path, output, lock, repo):
     return producer
 
 
-def fetch(repo, output, report, lock, *, parity=False):
+def fetch(repo, output, report, lock, *, parity=False, event="workflow_dispatch", build_step=BUILD_STEP):
     current, changes = verify_consumer_source(repo, lock, parity=parity)
     token = os.environ.get('GITHUB_TOKEN', '')
     base = '/repos/' + lock['repository'] + '/actions/'
     result = api_json(base + 'runs/' + str(lock['run_id']), token)
     job = api_json(base + 'jobs/' + str(lock['job_id']), token)
     artifact = api_json(base + 'artifacts/' + str(lock['artifact']['id']), token)
-    verify_producer_metadata(result, job, artifact, lock)
+    verify_producer_metadata(result, job, artifact, lock, event=event, build_step=build_step)
     output = Path(output)
     temporary = output.with_name(output.name + '.artifact.zip')
     require(not temporary.exists(), 'Official payload temporary download already exists')
