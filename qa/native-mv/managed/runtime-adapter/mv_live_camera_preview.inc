@@ -18,6 +18,8 @@
             uint32_t padding;
         };
 
+#include "mv_free_camera.inc"
+
         Game &game;
         const Class playable, trackClass, clipClass, assetClass, cameraClass, workClass, real, single, boolean;
         const Method getTime, orthographic, physical, isEnabled, setStockFov;
@@ -29,6 +31,7 @@
         std::array<Edit, MV_TIMELINE_EDIT_LIMIT> edits{};
         size_t count = 0;
         mv_live_camera::Lease lease;
+        std::unique_ptr<FreeCamera> freeCamera;
         double sampledTime = -1;
         double observedTime = -1;
         size_t sampledClip = 0;
@@ -88,6 +91,9 @@
         ~CameraPreview() { release(); }
 
         void release() {
+            if (freeCamera && lease.owned()) {
+                try { freeCamera->finishFrame(ref(cameraRef)); } catch (...) {}
+            }
             lease.clear();
             for (const auto handle : retained) if (handle) game.api.gchandle_free(handle);
         }
@@ -234,15 +240,52 @@
 
         bool attach(Ref camera) {
             return lease.attach(camera, this, &CameraPreview::select,
+                &CameraPreview::correct,
                 game.api.resolve_icall("UnityEngine.Camera::set_fieldOfView(System.Single)"));
+        }
+
+        bool activeCamera() {
+            const Ref main = mainCamera(ref(actorRef));
+            const Ref camera = ref(cameraRef), work = ref(workRef);
+            Ref linked = nullptr;
+            game.api.field_get_value(work, cameraComponent, &linked);
+            return main && linked == camera && camera == game.call(getRenderCamera, main) &&
+                work == game.call(getWork, main) && perspective(camera);
+        }
+
+        bool currentScene() {
+            const Ref scene = ref(sceneManagerRef);
+            return game.value<int32_t>(game.sceneId, scene) == mvScene &&
+                !game.value<uint8_t>(game.sceneTransitioning, scene);
+        }
+
+        static void correct(void *context, float &degrees) noexcept {
+            auto &self = *static_cast<CameraPreview *>(context);
+            if (!self.freeCamera || !self.freeCamera->requested) return;
+            try {
+                if (self.currentScene() && self.activeCamera()) {
+                    self.freeCamera->apply(self.ref(cameraRef), degrees);
+                }
+            } catch (...) {
+                self.freeCamera->failed = true;
+            }
+        }
+
+        bool setFreeCamera(Ref actor, const std::optional<MvFreeCameraPose> &pose, int64_t revision) {
+            if (!freeCamera || actor != ref(actorRef)) return false;
+            if (pose && (!currentScene() || !activeCamera() ||
+                         (!lease.attached() && !attach(ref(cameraRef))))) return false;
+            if (!pose && !count && !lease.clear()) return false;
+            freeCamera->requested = pose;
+            freeCamera->revision = revision;
+            freeCamera->failed = false;
+            return true;
         }
 
         static bool select(void *context, float &degrees) noexcept {
             auto &self = *static_cast<CameraPreview *>(context);
             try {
-                const Ref scene = self.ref(sceneManagerRef);
-                if (self.game.value<int32_t>(self.game.sceneId, scene) != mvScene ||
-                    self.game.value<uint8_t>(self.game.sceneTransitioning, scene)) return false;
+                if (!self.currentScene()) return false;
                 // LateUpdate reads the original nested director at the current
                 // frame; the Java render-loop tick precedes clip evaluation.
                 const double time = self.game.value<double>(self.getTime, self.ref(ownerRef));
@@ -253,12 +296,7 @@
                 for (size_t index = 0; index < self.count; ++index) {
                     const auto &edit = self.edits[index];
                     if (!self.clips[edit.clip].span.covers(time)) continue;
-                    const Ref main = self.mainCamera(self.ref(actorRef));
-                    const Ref camera = self.ref(cameraRef), work = self.ref(workRef);
-                    Ref linked = nullptr;
-                    self.game.api.field_get_value(work, self.cameraComponent, &linked);
-                    if (!main || linked != camera || camera != self.game.call(self.getRenderCamera, main) ||
-                        work != self.game.call(self.getWork, main) || !self.perspective(camera)) return false;
+                    if (!self.activeCamera()) return false;
                     self.sampledInside = true;
                     self.sampledClip = edit.clip;
                     self.sampledFov = edit.degrees;
@@ -276,14 +314,14 @@
         }
 
         bool clear(bool restore) {
-            if (!lease.clear()) return false;
+            if ((!freeCamera || !freeCamera->requested) && !lease.clear()) return false;
             count = 0;
             if (restore) {
                 const auto binding = readBinding(ref(actorRef), {ref(ownerRef), ref(trackRef)}, false);
                 if (binding.work != ref(workRef) || binding.camera != ref(cameraRef) || binding.animator != ref(animatorRef)) {
                     return false;
                 }
-                game.call(setStockFov, binding.work);
+                if (!freeCamera || !freeCamera->requested) game.call(setStockFov, binding.work);
                 observationPending = true;
                 stockObservation = "restored";
             }
@@ -321,7 +359,7 @@
             }
             const auto binding = readBinding(actor, {ref(ownerRef), ref(trackRef)});
             if (binding.work != ref(workRef) || binding.camera != ref(cameraRef) || binding.animator != ref(animatorRef) ||
-                (!count && !attach(binding.camera))) return false;
+                (!lease.attached() && !attach(binding.camera))) return false;
             edits = next;
             count = command.editCount;
             revision = command.id;
@@ -332,6 +370,7 @@
         }
 
         std::optional<std::string> readFrame() {
+            if (freeCamera && freeCamera->requested) return {};
             const bool stockSample = observationPending;
             if (!stockSample && (!count || observedSequence == sequence || !lease.corrected() || !hasSample)) return {};
             const bool inside = !stockSample && sampledInside;

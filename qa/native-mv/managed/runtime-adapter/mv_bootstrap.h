@@ -64,6 +64,21 @@ typedef struct MvPlaybackSnapshot {
     int32_t stageControl;
 } MvPlaybackSnapshot;
 
+typedef struct MvFreeCameraPose {
+    /* Unity world units, Unity quaternion xyzw (+Z forward), vertical degrees. */
+    float position[3];
+    float rotation[4];
+    float verticalFov;
+} MvFreeCameraPose;
+
+typedef struct MvFreeCameraSnapshot {
+    MvFreeCameraPose pose;
+    int64_t completedRequestId;
+    int32_t available;
+    int32_t active;
+    int32_t commandResult;
+} MvFreeCameraSnapshot;
+
 MvBootstrap *mv_bootstrap_create(MvBootstrapRequest request);
 /* The inline editor owns the controls and suppresses only the stock MV pause popup. */
 int mv_bootstrap_set_editor_transport(MvBootstrap *bootstrap);
@@ -98,6 +113,11 @@ int mv_bootstrap_enqueue_command(MvBootstrap *bootstrap, int command, int64_t re
  * (kind - 1) in the playback snapshot. */
 int mv_bootstrap_enqueue_edits(MvBootstrap *bootstrap, int64_t requestId, const MvTimelineEdit *edits, size_t count);
 int mv_bootstrap_playback_snapshot(MvBootstrap *bootstrap, MvPlaybackSnapshot *snapshot);
+/* Latest-wins view input, independent of timeline commands. A null pose
+ * returns to the authored camera. Accepted IDs increase within the session.
+ * The snapshot reports an applied pose or the current authored view. */
+int mv_bootstrap_enqueue_free_camera(MvBootstrap *bootstrap, int64_t requestId, const MvFreeCameraPose *pose);
+int mv_bootstrap_free_camera_snapshot(MvBootstrap *bootstrap, MvFreeCameraSnapshot *snapshot);
 /* Copy the diagnostic on the same thread before the next tick. */
 const char *mv_bootstrap_detail(const MvBootstrap *bootstrap);
 /* No callback may access the context after this call. */

@@ -147,15 +147,18 @@ inline bool verifyImage(const Images &images, void *resolveIcall) {
 // another stock code path always reaches the original setter unchanged.
 class Lease {
     using Select = bool (*)(void *, float &) noexcept;
+    using Correct = void (*)(void *, float &) noexcept;
     Setter *slot_ = nullptr;
     Setter stock_ = nullptr;
     void *camera_ = nullptr;
     void *context_ = nullptr;
     Select select_ = nullptr;
+    Correct correct_ = nullptr;
     uintptr_t authorReturn_ = 0;
     uintptr_t correctionReturn_ = 0;
     bool selecting_ = false;
     bool corrected_ = false;
+    bool correctionExpected_ = false;
     inline static std::atomic<Setter> original_{nullptr};
     inline static thread_local Lease *active_ = nullptr;
 
@@ -172,8 +175,12 @@ class Lease {
                 lease->corrected_ = false;
                 lease->select_(lease->context_, degrees);
                 lease->selecting_ = false;
+                lease->correctionExpected_ = true;
             } else if (caller == lease->correctionReturn_) {
                 lease->corrected_ = true;
+                const bool followsAuthor = lease->correctionExpected_;
+                lease->correctionExpected_ = false;
+                if (followsAuthor && lease->correct_) lease->correct_(lease->context_, degrees);
             }
         }
         original(camera, degrees);
@@ -185,9 +192,9 @@ public:
     Lease(const Lease &) = delete;
     Lease &operator=(const Lease &) = delete;
 
-    bool attach(void *camera, void *context, Select select, void *resolved) {
+    bool attach(void *camera, void *context, Select select, Correct correct, void *resolved) {
 #if !defined(__aarch64__)
-        (void) camera; (void) context; (void) select; (void) resolved;
+        (void) camera; (void) context; (void) select; (void) correct; (void) resolved;
         return false;
 #else
         if (slot_ || active_ || !camera || !resolved) return false;
@@ -205,6 +212,7 @@ public:
         camera_ = camera;
         context_ = context;
         select_ = select;
+        correct_ = correct;
         authorReturn_ = images.il2cpp.bias + authorCaller;
         correctionReturn_ = images.il2cpp.bias + correctionCaller;
         active_ = this;
@@ -213,6 +221,8 @@ public:
     }
 
     bool corrected() const { return corrected_; }
+    bool attached() const { return slot_ != nullptr; }
+    bool owned() const { return active_ == this; }
 
     bool clear() {
         if (!slot_) return true;
@@ -223,6 +233,7 @@ public:
             __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
         slot_ = nullptr;
         stock_ = nullptr;
+        correctionExpected_ = false;
         return restored;
     }
 };

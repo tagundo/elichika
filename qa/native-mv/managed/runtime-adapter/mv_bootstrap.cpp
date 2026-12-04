@@ -188,6 +188,26 @@ struct PlaybackCommand {
     size_t editCount = 0;
 };
 
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+struct FreeCameraCommand {
+    int64_t id;
+    std::optional<MvFreeCameraPose> pose;
+};
+
+bool normalize_free_camera_pose(MvFreeCameraPose &pose) {
+    for (float coordinate : pose.position) {
+        if (!std::isfinite(coordinate) || std::abs(coordinate) > 10000) return false;
+    }
+    double lengthSquared = 0;
+    for (float component : pose.rotation) lengthSquared += static_cast<double>(component) * component;
+    if (!std::isfinite(lengthSquared) || std::abs(lengthSquared - 1.0) > 0.01 ||
+        !mv_live_camera::validFov(pose.verticalFov)) return false;
+    const double length = std::sqrt(lengthSquared);
+    for (float &component : pose.rotation) component = static_cast<float>(component / length);
+    return true;
+}
+#endif
+
 struct PlaybackReading {
     double position;
     double duration;
@@ -1335,6 +1355,11 @@ struct MvBootstrap {
     std::unique_ptr<Game::CameraPreview> cameraPreview;
     Clock::time_point nextCameraCheck{};
     unsigned cameraCheckAttempts = 0;
+    MvFreeCameraSnapshot freeCameraSnapshot{};
+    std::optional<FreeCameraCommand> queuedFreeCamera;
+    int64_t latestFreeCameraRequest = 0;
+    int64_t awaitingFreeCameraFrame = 0;
+    Clock::time_point freeCameraDeadline{};
 #endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
     int floorRenderRevision = 0;
@@ -1410,10 +1435,98 @@ struct MvBootstrap {
         nextCameraCheck = now + std::chrono::milliseconds(450);
         try {
             const auto output = game->findEditableOutputs(director, timeline).first;
-            if (output.track) cameraPreview = std::make_unique<Game::CameraPreview>(*game, director, manager, output);
+            if (!output.track) return;
+            cameraPreview = std::make_unique<Game::CameraPreview>(*game, director, manager, output);
         } catch (const std::exception &failure) {
             detail = std::string("Original Camera1 preview unavailable: ") + failure.what();
         }
+        if (editorTransport && cameraPreview) {
+            try {
+                auto &camera = *cameraPreview;
+                camera.freeCamera = std::make_unique<Game::CameraPreview::FreeCamera>(
+                    *game, camera.ref(camera.cameraRef), camera.ref(camera.workRef), camera.cameraClass, camera.workClass);
+            } catch (const std::exception &failure) {
+                detail = std::string("Original free camera unavailable: ") + failure.what();
+            }
+        }
+    }
+
+    void updateFreeCamera(Ref director, Ref timeline, Ref music, const PlaybackReading &before,
+                          const std::optional<FreeCameraCommand> &command, Clock::time_point now) {
+        if (!cameraPreview || !cameraPreview->freeCamera) return;
+        auto &preview = *cameraPreview;
+        auto &camera = *preview.freeCamera;
+        MvFreeCameraSnapshot next{};
+        {
+            const std::lock_guard<std::mutex> lock(playbackMutex);
+            next = freeCameraSnapshot;
+        }
+        if (awaitingFreeCameraFrame && camera.renderedRevision == awaitingFreeCameraFrame) {
+            next.completedRequestId = awaitingFreeCameraFrame;
+            next.commandResult = MV_PLAYBACK_APPLIED;
+            awaitingFreeCameraFrame = 0;
+            if (!next.active) detail = "Original free camera active";
+            next.active = 1;
+        }
+        try {
+            if ((camera.requested || (command && command->pose)) && before.musicPaused && !before.timelinePlaying) {
+                game->resumePausedRender(director);
+                const auto awake = game->readPlayback(timeline, music);
+                if (awake.timelinePlaying || !awake.musicPaused || awake.position != before.position ||
+                    awake.audioTime != before.audioTime) {
+                    throw std::runtime_error("Original free camera wake changed a paused clock");
+                }
+            }
+            if (command) {
+                if (!preview.setFreeCamera(director, command->pose, command->id)) {
+                    awaitingFreeCameraFrame = 0;
+                    next.completedRequestId = command->id;
+                    next.commandResult = MV_PLAYBACK_REJECTED;
+                } else if (command->pose) {
+                    awaitingFreeCameraFrame = command->id;
+                    freeCameraDeadline = now + std::chrono::milliseconds(600);
+                } else {
+                    awaitingFreeCameraFrame = 0;
+                    next.completedRequestId = command->id;
+                    next.commandResult = MV_PLAYBACK_APPLIED;
+                    if (next.active) detail = "Original free camera restored";
+                    next.active = 0;
+                }
+            }
+            if (camera.failed || (awaitingFreeCameraFrame && now >= freeCameraDeadline)) {
+                throw std::runtime_error("Original camera did not render the requested pose");
+            }
+            next.pose = next.active ? camera.rendered : camera.read(preview.ref(preview.cameraRef));
+            next.available = normalize_free_camera_pose(next.pose);
+            if (!next.available) throw std::runtime_error("Original camera pose is unavailable");
+        } catch (const std::exception &failure) {
+            preview.setFreeCamera(director, {}, 0);
+            const int64_t id = command ? command->id : awaitingFreeCameraFrame;
+            if (id) {
+                next.completedRequestId = id;
+                next.commandResult = MV_PLAYBACK_FAILED;
+            }
+            awaitingFreeCameraFrame = 0;
+            next.active = 0;
+            next.available = 0;
+            detail = std::string("Original free camera unavailable: ") + failure.what();
+        }
+        const std::lock_guard<std::mutex> lock(playbackMutex);
+        freeCameraSnapshot = next;
+    }
+
+    void clearFreeCamera(const std::optional<FreeCameraCommand> &command) {
+        const std::lock_guard<std::mutex> lock(playbackMutex);
+        freeCameraSnapshot.available = 0;
+        freeCameraSnapshot.active = 0;
+        const int64_t id = queuedFreeCamera ? queuedFreeCamera->id :
+            command ? command->id : awaitingFreeCameraFrame;
+        if (id) {
+            freeCameraSnapshot.completedRequestId = id;
+            freeCameraSnapshot.commandResult = MV_PLAYBACK_REJECTED;
+        }
+        awaitingFreeCameraFrame = 0;
+        queuedFreeCamera.reset();
     }
 #endif
 
@@ -1497,12 +1610,34 @@ struct MvBootstrap {
 
     void tickPlayback(void *handle) {
         std::optional<PlaybackCommand> command;
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+        std::optional<FreeCameraCommand> freeCommand;
+        const bool originalThread = handle == borrowedHandle && api->thread_current() &&
+            api->domain_get() == game->domain;
+        if (originalThread && cameraPreview && cameraPreview->freeCamera &&
+            cameraPreview->freeCamera->authored) {
+            auto &camera = *cameraPreview->freeCamera;
+            try {
+                camera.finishFrame(cameraPreview->ref(cameraPreview->cameraRef));
+            } catch (...) {
+                camera.failed = true;
+            }
+        }
+#endif
         {
             const std::lock_guard<std::mutex> lock(playbackMutex);
             command = pendingPlaybackCommand;
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+            freeCommand = std::move(queuedFreeCamera);
+            queuedFreeCamera.reset();
+#endif
         }
         const auto now = Clock::now();
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+        if (!freeCommand && !command && now < nextPlaybackSample) return;
+#else
         if (!command && now < nextPlaybackSample) return;
+#endif
         nextPlaybackSample = now + std::chrono::milliseconds(67);
         std::optional<PlaybackReading> reading;
         int result = MV_PLAYBACK_REJECTED;
@@ -1669,6 +1804,9 @@ struct MvBootstrap {
                                          " stockPauseBlurEnded=" + std::to_string(endedStockBlur);
                             }
                         }
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+                        if (reading->musicPlaying) updateFreeCamera(director, timeline, music, *reading, freeCommand, now);
+#endif
                     }
                 }
             }
@@ -1697,7 +1835,8 @@ struct MvBootstrap {
             if (!floorPreview && !cameraClipPreview) checkedClipPreviews = false;
         }
 #ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
-        if (!reading && handle == borrowedHandle && api->thread_current() && api->domain_get() == game->domain) {
+        if ((!reading || !reading->musicPlaying) && originalThread) {
+            clearFreeCamera(freeCommand);
             cameraPreview.reset();
             cameraCheckAttempts = 0;
         }
@@ -2104,6 +2243,38 @@ extern "C" int mv_bootstrap_playback_snapshot(MvBootstrap *bootstrap, MvPlayback
     if (!bootstrap || !snapshot) return 0;
     const std::lock_guard<std::mutex> lock(bootstrap->playbackMutex);
     *snapshot = bootstrap->playbackSnapshot;
+    return 1;
+}
+
+extern "C" int mv_bootstrap_enqueue_free_camera(MvBootstrap *bootstrap, int64_t requestId, const MvFreeCameraPose *pose) {
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+    if (!bootstrap || requestId <= 0) return 0;
+    FreeCameraCommand command{requestId, {}};
+    if (pose) {
+        command.pose = *pose;
+        if (!normalize_free_camera_pose(*command.pose)) return 0;
+    }
+    const std::lock_guard<std::mutex> lock(bootstrap->playbackMutex);
+    if (!bootstrap->freeCameraSnapshot.available || requestId <= bootstrap->latestFreeCameraRequest) return 0;
+    bootstrap->latestFreeCameraRequest = requestId;
+    bootstrap->queuedFreeCamera = command;
+    return 1;
+#else
+    (void) bootstrap;
+    (void) requestId;
+    (void) pose;
+    return 0;
+#endif
+}
+
+extern "C" int mv_bootstrap_free_camera_snapshot(MvBootstrap *bootstrap, MvFreeCameraSnapshot *snapshot) {
+    if (!bootstrap || !snapshot) return 0;
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+    const std::lock_guard<std::mutex> lock(bootstrap->playbackMutex);
+    *snapshot = bootstrap->freeCameraSnapshot;
+#else
+    *snapshot = {};
+#endif
     return 1;
 }
 
