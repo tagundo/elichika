@@ -243,6 +243,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         if ("opening".equals(phase) || "ready".equals(phase)) actions.put("close").put("viewport");
         if (ready) actions.put("play").put("pause").put("seek");
         final JSONObject status = new JSONObject().put("available", true).put("phase", phase).put("actions", actions)
+                .put("platform", "android").put("region", "gl")
                 .put("session", generation == null ? JSONObject.NULL : generation).put("playing", ready && snapshot.playing())
                 .put("time", ready ? snapshot.time() : 0).put("duration", ready ? snapshot.duration() : 0);
         if ("error".equals(phase)) status.put("error", "The original game could not start this MV.");
