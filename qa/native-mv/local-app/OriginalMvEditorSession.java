@@ -146,11 +146,8 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
         if (ownsPreviewServer) {
             previewServer = new NativeMvPreviewServer(activity.getApplicationContext());
             Log.i(TAG, "MV_EDITOR private preview server starting");
-            previewServer.start(() -> main.post(() -> {
-                if (closed) return;
-                Log.i(TAG, "MV_EDITOR private preview server handoff ready");
-                scheduleMeasuredStartup();
-            }), () -> main.post(this::previewServerStopped));
+            previewServer.start(() -> main.post(this::scheduleMeasuredStartup),
+                    () -> main.post(this::previewServerStopped));
         }
     }
 
