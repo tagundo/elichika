@@ -172,6 +172,11 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
                         "embedded=1&lang=ja".equals(query));
     }
 
+    private boolean foregroundEditor() {
+        return !resumeKnown || resumed ||
+                (engine instanceof OriginalMvWorkerTransport worker && worker.keepsEditorVisible());
+    }
+
     private static boolean isOrigin(Uri uri) {
         return "http".equals(uri.getScheme()) && "127.0.0.1".equals(uri.getHost()) &&
                 uri.getPort() == 8770 && uri.getUserInfo() == null;
@@ -375,7 +380,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
 
     private void poll() {
         final Pending wait = pending;
-        if (wait == null || (resumeKnown && !resumed)) return;
+        if (wait == null || !foregroundEditor()) return;
         final OriginalMvEditorSession.Snapshot snapshot = engine.snapshot();
         final boolean completed = snapshot != null && snapshot.completed() == wait.command();
         if (!completed && SystemClock.uptimeMillis() < wait.expires()) {
@@ -422,7 +427,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     }
 
     private void closeWhenIdle() {
-        if (closing == null || suspendingForClose || pending != null || (resumeKnown && !resumed)) return;
+        if (closing == null || suspendingForClose || pending != null || !foregroundEditor()) return;
         main.removeCallbacks(retryClose);
         final OriginalMvEditorSession.Snapshot snapshot = engine.snapshot();
         if (previewMayBeEdited) {
@@ -498,7 +503,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private void layout() {
         if (engine == null) return;
         final Viewport rect = viewport;
-        if (!ownsDocument() || (resumeKnown && !resumed) || ("closed".equals(phase) && closing == null) ||
+        if (!ownsDocument() || !foregroundEditor() || ("closed".equals(phase) && closing == null) ||
                 "error".equals(phase) || rect == null || !rect.visible()) {
             engine.hide();
             return;
@@ -551,7 +556,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         if (owner != activity) return;
         resumeKnown = true;
         resumed = false;
-        if (engine != null) {
+        if (engine != null && !foregroundEditor()) {
             suspend();
             engine.pause();
         }
@@ -576,6 +581,11 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
 
     @Override public void onActivityCreated(Activity owner, Bundle saved) {}
     @Override public void onActivityStarted(Activity owner) {}
-    @Override public void onActivityStopped(Activity owner) {}
+    @Override public void onActivityStopped(Activity owner) {
+        if (owner == activity && engine instanceof OriginalMvWorkerTransport) {
+            engine.hide();
+            engine.pause();
+        }
+    }
     @Override public void onActivitySaveInstanceState(Activity owner, Bundle out) {}
 }

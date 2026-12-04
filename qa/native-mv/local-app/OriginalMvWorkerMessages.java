@@ -11,10 +11,11 @@ final class OriginalMvWorkerMessages {
     static final String SESSION = "session";
     static final String OWNER = "owner";
     static final String DISPLAY = "display";
+    static final String TASK = "task";
     static final String TARGET = "target";
 
-    static final int CONNECTED = 1, SNAPSHOT = 2, FRAME = 3, FAILED = 4, SUSPENDED = 5, FINISHED = 6;
-    static final int RESUME = 11, PAUSE = 12, COMMAND = 13, EDITS = 14, SUSPEND = 15, FINISH = 16;
+    static final int CONNECTED = 1, SNAPSHOT = 2, FRAME = 3, FAILED = 4, SUSPENDED = 5;
+    static final int RESUME = 11, PAUSE = 12, COMMAND = 13, EDITS = 14, SUSPEND = 15, FINISH = 16, VIEWPORT = 17;
     static final int EDIT_LIMIT = 8;
 
     private OriginalMvWorkerMessages() {}

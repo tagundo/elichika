@@ -139,7 +139,7 @@ def annotate_manifest(blob, metadata, isolated_editor=False):
     nodes = activity_node(attributes)
     if isolated_editor:
         nodes += activity_node([
-            android_attribute(0x01010000, "theme", 1, 0x0103022E),
+            android_attribute(0x01010000, "theme", 1, 0x01030010),  # Theme.Translucent.NoTitleBar
             android_attribute(0x01010003, "name", 3, WORKER_ACTIVITY),
             android_attribute(0x01010010, "exported", 0x12, 0),
             android_attribute(0x01010011, "process", 3, ":original_mv"),
@@ -256,7 +256,7 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--cxx-runtime", type=Path)
     parser.add_argument("--repage-original", action="store_true", help="Test the pinned GL native-library layout candidate")
-    parser.add_argument("--isolated-editor", action="store_true", help="Use a private process and display for editor QA")
+    parser.add_argument("--isolated-editor", action="store_true", help="Use a private preview process for editor QA")
     parser.add_argument("--host-sha256", default=HOST_SHA,
                         help="Expected same-build host digest when composing a source-built Elichika APK")
     args = parser.parse_args()
