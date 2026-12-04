@@ -270,7 +270,8 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_tagundo_elichika_mv_OriginalMvEditorSession_selectOriginalTarget(JNIEnv *, jclass, jint live,
                                                                          jint difficulty, jint stage, jint asset) {
 #if defined(ELICHIKA_MV_LINK_ADAPTER)
-    return setAdapter({live, difficulty, stage, 2, asset}, false) ? JNI_TRUE : JNI_FALSE;
+    MvBootstrap *const instance = setAdapter({live, difficulty, stage, 2, asset}, false);
+    return mv_bootstrap_set_editor_transport(instance) ? JNI_TRUE : JNI_FALSE;
 #else
     (void) live;
     (void) difficulty;

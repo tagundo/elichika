@@ -65,6 +65,8 @@ typedef struct MvPlaybackSnapshot {
 } MvPlaybackSnapshot;
 
 MvBootstrap *mv_bootstrap_create(MvBootstrapRequest request);
+/* The inline editor owns the controls and suppresses only the stock MV pause popup. */
+int mv_bootstrap_set_editor_transport(MvBootstrap *bootstrap);
 #ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
 int mv_bootstrap_set_preview_quality(MvBootstrap *bootstrap, int32_t mode);
 #endif

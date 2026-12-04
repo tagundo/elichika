@@ -204,6 +204,8 @@ struct Game {
     Method turnOffAutomaticPlatformSignIn, isAutomaticPlatformSignIn;
     Field tabDeck, stateDeck;
     Method getDuration = nullptr, getMusicLength = nullptr, isMusicPaused = nullptr;
+    Class stockPausePopup = nullptr;
+    Method popupGameObject = nullptr, setPopupActive = nullptr, isPopupActive = nullptr;
 
     Game(Api &a, Ref d) : api(a), domain(d) {
         const Class integer = klass("System", "Int32"), boolean = klass("System", "Boolean");
@@ -405,11 +407,15 @@ struct Game {
         return call(getArrayItem, array, args);
     }
 
-    Ref uniqueObject(Class clazz) {
+    Ref findObjects(Class clazz) {
         const Ref type = api.type_get_object(api.class_get_type(clazz));
         if (!type) throw std::runtime_error("Original Unity type unavailable");
         void *args[] = {type};
-        const Ref array = call(find, nullptr, args);
+        return call(find, nullptr, args);
+    }
+
+    Ref uniqueObject(Class clazz) {
+        const Ref array = findObjects(clazz);
         if (!array) return nullptr;
         const auto count = api.array_length(array);
         if (count > 32) throw std::runtime_error("Original scene object search exceeds scope");
@@ -426,6 +432,43 @@ struct Game {
             selected = item;
         }
         return selected;
+    }
+
+    int suppressStockPausePopups(int &hiddenCount) {
+        if (!stockPausePopup) {
+            const Class component = klass("UnityEngine", "Component");
+            const Class gameObject = klass("UnityEngine", "GameObject");
+            const Class boolean = klass("System", "Boolean");
+            const Class popup = klass("LLAS.Scene.Live.Mv", "LiveMvPausePopup");
+            if (!api.class_is_assignable_from(component, popup)) {
+                throw std::runtime_error("Original MV pause popup is not a Unity component");
+            }
+            popupGameObject = method(component, "get_gameObject", false, gameObject);
+            setPopupActive = method(gameObject, "SetActive", false, klass("System", "Void"), {boolean});
+            isPopupActive = method(gameObject, "get_activeInHierarchy", false, boolean);
+            stockPausePopup = popup;
+        }
+        const Ref popups = findObjects(stockPausePopup);
+        if (!popups) throw std::runtime_error("Original MV pause popup query unavailable");
+        const auto count = api.array_length(popups);
+        if (count > 8) throw std::runtime_error("Too many active original MV pause popups");
+        int visible = 0;
+        uint8_t hidden = 0;
+        void *hideArgs[] = {&hidden};
+        for (int32_t i = 0; i < static_cast<int32_t>(count); ++i) {
+            const Ref popup = arrayItem(popups, i);
+            if (!popup || api.object_get_class(popup) != stockPausePopup) {
+                throw std::runtime_error("Unexpected original MV pause popup type");
+            }
+            const Ref object = call(popupGameObject, popup);
+            if (!object) throw std::runtime_error("Original MV pause popup object is unavailable");
+            if (value<uint8_t>(isPopupActive, object)) {
+                call(setPopupActive, object, hideArgs);
+                if (value<uint8_t>(isPopupActive, object)) ++visible;
+                else ++hiddenCount;
+            }
+        }
+        return visible;
     }
 
     int32_t getDeck(Ref obj, Field field) {
@@ -1178,6 +1221,7 @@ struct MvBootstrap {
 #endif
     bool localStartupPrepared = false, languageRequested = false, authRequested = false;
     bool allowStoredLocalAccount = false;
+    bool editorTransport = false;
     AuthorizationKey authKey{};
     std::unique_ptr<Api> api;
     std::unique_ptr<Game> game;
@@ -1394,6 +1438,13 @@ struct MvBootstrap {
                     if (timeline && music) {
                         const PlaybackReading before = game->readPlayback(timeline, music);
                         reading = before;
+                        // Android background/foreground can open the stock modal independently of the toolbar.
+                        if (editorTransport && !command && (!before.timelinePlaying || before.musicPaused)) {
+                            int hidden = 0;
+                            const int visible = game->suppressStockPausePopups(hidden);
+                            if (hidden) detail = "Original stock MV pause popup hidden=" + std::to_string(hidden) +
+                                " stockPausePopup=" + std::to_string(visible);
+                        }
 #ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
                         if (before.musicPlaying) checkCamera(director, timeline, manager, now);
                         if (cameraPreview && !command) {
@@ -1493,8 +1544,12 @@ struct MvBootstrap {
                                 const bool pause = command->command == MV_PLAYBACK_PAUSE;
                                 int32_t priorMediator = -1, currentMediator = -1;
                                 const bool handled = game->setPlaybackPaused(pause, before, priorMediator, currentMediator);
+                                int hiddenStockPopups = 0;
+                                const int stockPausePopupCount = editorTransport
+                                    ? game->suppressStockPausePopups(hiddenStockPopups) : -1;
                                 reading = game->readPlayback(timeline, music);
-                                if (handled && reading->timelinePlaying != pause && reading->musicPaused == pause) {
+                                if (handled && (!editorTransport || stockPausePopupCount == 0) &&
+                                    reading->timelinePlaying != pause && reading->musicPaused == pause) {
 #if defined(ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV) || defined(ELICHIKA_NATIVE_MV_PAUSED_RENDER_PROOF)
                                     if (pause && request.liveMaster == 12035 && request.asset == 1203503 &&
                                         request.difficulty == 12035301 && request.stage == 1000601 && request.deck == 2) {
@@ -1522,7 +1577,9 @@ struct MvBootstrap {
                                          std::to_string(before.musicPlaying) + "/" +
                                          std::to_string(reading->musicPlaying) + " musicPaused=" +
                                          std::to_string(before.musicPaused) + "/" +
-                                         std::to_string(reading->musicPaused) + " result=" + std::to_string(result);
+                                         std::to_string(reading->musicPaused) + " result=" + std::to_string(result) +
+                                         " stockPausePopup=" + std::to_string(stockPausePopupCount) +
+                                         " stockPausePopupHidden=" + std::to_string(hiddenStockPopups);
                             }
                         }
                     }
@@ -1777,6 +1834,12 @@ extern "C" MvBootstrap *mv_bootstrap_create(MvBootstrapRequest request) {
     if (request.liveMaster <= 0 || request.difficulty <= 0 || request.stage < 0 ||
         (request.deck != 1 && request.deck != 2) || request.asset <= 0) return nullptr;
     try { return new MvBootstrap(request); } catch (...) { return nullptr; }
+}
+
+extern "C" int mv_bootstrap_set_editor_transport(MvBootstrap *bootstrap) {
+    if (!bootstrap || bootstrap->unityThread != std::thread::id{}) return 0;
+    bootstrap->editorTransport = true;
+    return 1;
 }
 
 #ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
