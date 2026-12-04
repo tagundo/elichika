@@ -16,6 +16,7 @@ import android.os.Process;
 import android.os.RemoteException;
 import android.util.Log;
 import android.view.Display;
+import android.view.Surface;
 import android.view.SurfaceView;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -34,6 +35,7 @@ public final class OriginalMvWorkerActivity extends Activity {
     private final int[] windowPosition = new int[2];
     private FrameLayout frame;
     private OriginalMvEditorSession engine;
+    private Surface ownerOutput;
     private Messenger owner;
     private String token;
     private int displayId, taskId;
@@ -102,6 +104,7 @@ public final class OriginalMvWorkerActivity extends Activity {
             }
             case PAUSE -> { pausePlayer(); hideViewport(); }
             case VIEWPORT -> setViewport(data);
+            case OUTPUT_SURFACE -> setOwnerOutput(data);
             case COMMAND, EDITS -> command(message.what, data);
             case SUSPEND -> {
                 Log.i(TAG, "MV_WORKER PLAYER_PAUSE_BEGIN");
@@ -169,7 +172,31 @@ public final class OriginalMvWorkerActivity extends Activity {
         return display != null && displayId == display.getDisplayId() && taskId == getTaskId();
     }
 
-    private boolean visible() { return requested && resumed && !finished && !isFinishing() && ownsWindow(); }
+    private boolean visible() {
+        return requested && (resumed || ownerOutput != null) && !finished && !isFinishing() && ownsWindow();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void setOwnerOutput(Bundle data) {
+        final Surface next = data.getParcelable("surface");
+        if (next != null && !next.isValid()) { next.release(); return; }
+        if (!engine.setExternalOutput(next)) {
+            if (next != null) next.release();
+            send(owner, token, FAILED, null, null);
+            return;
+        }
+        if (ownerOutput != null) ownerOutput.release();
+        ownerOutput = next;
+        if (next == null) return;
+        if (visible()) {
+            place();
+            engine.resume();
+        }
+        final Bundle response = new Bundle();
+        response.putInt("generation", data.getInt("generation"));
+        Log.i(TAG, "MV_WORKER OWNER_SURFACE_ATTACHED pid=" + Process.myPid());
+        send(owner, token, OUTPUT_ATTACHED, response, null);
+    }
 
     private void setViewport(Bundle data) {
         final int[] bounds = data.getIntArray("bounds");
@@ -180,15 +207,19 @@ public final class OriginalMvWorkerActivity extends Activity {
 
     private void place() {
         if (engine == null || !visible()) return;
-        frame.getLocationOnScreen(windowPosition);
-        final int x = windowPosition[0], y = windowPosition[1];
         final Rect clipped = new Rect(requestedBounds);
-        if (!clipped.intersect(x, y, x + frame.getWidth(), y + frame.getHeight()) ||
-                clipped.width() < 2 || clipped.height() < 2) {
+        if (ownerOutput == null) {
+            frame.getLocationOnScreen(windowPosition);
+            final int x = windowPosition[0], y = windowPosition[1];
+            if (!clipped.intersect(x, y, x + frame.getWidth(), y + frame.getHeight())) clipped.setEmpty();
+            if (clipped.width() >= 2 && clipped.height() >= 2) {
+                engine.place(clipped.left - x, clipped.top - y, clipped.width(), clipped.height());
+            }
+        }
+        if (clipped.width() < 2 || clipped.height() < 2) {
             hideViewport();
             return;
         }
-        engine.place(clipped.left - x, clipped.top - y, clipped.width(), clipped.height());
         if (!placedBounds.equals(clipped)) {
             placedBounds.set(clipped);
             Log.i(TAG, "MV_WORKER VIEWPORT pid=" + Process.myPid() + " x=" + clipped.left + " y=" + clipped.top +
@@ -220,7 +251,7 @@ public final class OriginalMvWorkerActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
-        if (engine != null) { engine.pause(); hideViewport(); }
+        if (engine != null && ownerOutput == null) { engine.pause(); hideViewport(); }
         super.onPause();
     }
 
@@ -239,6 +270,7 @@ public final class OriginalMvWorkerActivity extends Activity {
         finished = true;
         main.removeCallbacksAndMessages(null);
         if (engine != null) engine.close();
+        if (ownerOutput != null) ownerOutput.release();
         if (owner != null) {
             if (ownerLinked) owner.getBinder().unlinkToDeath(ownerLost, 0);
         }
