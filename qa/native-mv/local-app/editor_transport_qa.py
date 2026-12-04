@@ -872,6 +872,10 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
     returned = wait_for("the original Unity session to remain ready after returning to the editor",
                         editor.original_status, 15,
                         lambda value: value["phase"] == "ready" and value["session"] == before["session"])
+    if private_worker:
+        wait_for("the editor to clear transport warnings after returning to the task",
+                 lambda: not editor.playback_notice(), 8)
+        device.capture_preview(evidence_path.with_name(evidence_path.stem + "-returned-from-home.png"), pid)
     if not returned["playing"]:
         editor.play_control(False)
     wait_for("the same original Unity session to advance after returning to the editor", editor.original_status, 15,
