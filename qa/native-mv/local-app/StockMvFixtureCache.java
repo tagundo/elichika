@@ -21,7 +21,7 @@ import java.util.zip.ZipFile;
 
 /** Private QA input for the one original GL MV fixture. Unity still owns the cache ledger. */
 final class StockMvFixtureCache {
-    private static final long MAX_ZIP_BYTES = 60_768_286 + 1024 * 1024;
+    private static final long MAX_ZIP_BYTES = 68_762_371 + 1024 * 1024;
     private static final LinkOption NO_LINKS = LinkOption.NOFOLLOW_LINKS;
     private static final List<Pack> PACKS = Arrays.asList(
             new Pack("pkg20/20xv34", 468999, "5974785c6864e1f2249918af6fa934677a555f717ba4a03a42c4e2438b96bd74"),
@@ -38,12 +38,14 @@ final class StockMvFixtureCache {
             new Pack("pkggq/gq8ip4", 1394824, "91e508ae7632cffea2af1b8fdf1887f4e99b6ab673a9086d2508365e517fa35e"),
             new Pack("pkghu/huxh2i", 3525209, "5e133c45599acee2579d37285155481edc7853a9df18be8cf62cdc3c49ad5039"),
             new Pack("pkghw/hwqiex", 170546, "20c00bdbce403b86b163d20bc306de0b0811659d5c1104f9f7b94c5a76cfdeaa"),
+            new Pack("pkgif/if153x", 3735727, "a2b7b5818aba1b2ac40bd61ede32d7fc4f4b5e42f67bc04264b6433f36a15c95"),
             new Pack("pkgj5/j5bpp2", 1109487, "8e65d337da520c076fe67aef3153875a72a156ce7260b8c693f6a4a260e0d27f"),
             new Pack("pkgkg/kgd5wh", 1505596, "e40ce72630489a903212e4ec0c2d2951ef05438c83886e315395942c711c360c"),
             new Pack("pkglh/lhidk6", 770988, "78563a3d9f2771a6dc02f3cf8e551e327b76b245ddb41fce3a8daad45b7c73f6"),
             new Pack("pkgnx/nxdmon", 9151, "0884c112761bda0608cb68821db6f4e5a75bcf2e4664006be4b089d406c2667a"),
             new Pack("pkgpx/pxzhsm", 91210, "a993a6930e1a6df2e38af0f88892985c969966cf368c52c4c43cc6a48d5b452c"),
             new Pack("pkgr3/r3rk7n", 10450355, "51698c12dc362705e8cdf6ac8ef0a7e8b6638bc0a460fe76629968552618ff0d"),
+            new Pack("pkgs2/s2wvq8", 4258358, "db5bcc73ba5b29e80db5e7fe6957e25fd360137f70c74c5ea04fa8d3c5e83818"),
             new Pack("pkgt9/t9h11f", 10426730, "06f829e37782cdab12d41e699dec5def8eeff3432a479454f1d3ca17ce620e4c"),
             new Pack("pkgwr/wr985y", 9010365, "32f795f2d986eafa99afdac607e45a7927fe624130ea5f3f9e1ff24238ee80c6"),
             new Pack("pkgzk/zkqh7p", 2322584, "44ed54c04c95f968582465ead1180f22d34d89df7c5d1b6adbd17d77d588ba65")

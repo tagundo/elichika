@@ -42,6 +42,15 @@ COMMON_CUTIN_PACKS = (
      "cutinSections": [("skill_timeline", "#(", 10045927, 256149), ("skill_effect", "eJ", 10302076, 124654)]},
 )
 COMMON_CUTIN_BYTES = sum(pack["bytes"] for pack in COMMON_CUTIN_PACKS)
+LOADING_CARD_PACKS = (
+    {"name": "if153x", "bytes": 3_735_727,
+     "sha256": "a2b7b5818aba1b2ac40bd61ede32d7fc4f4b5e42f67bc04264b6433f36a15c95",
+     "catalogSections": [("texture", "w{d", 1510329, 80161)]},
+    {"name": "s2wvq8", "bytes": 4_258_358,
+     "sha256": "db5bcc73ba5b29e80db5e7fe6957e25fd360137f70c74c5ea04fa8d3c5e83818",
+     "catalogSections": [("texture", "U^", 2423189, 81790)]},
+)
+LOADING_CARD_BYTES = sum(pack["bytes"] for pack in LOADING_CARD_PACKS)
 
 
 def private_json(path, contents):
@@ -200,6 +209,28 @@ def common_cutin_packs(session, inventory, catalog):
     return COMMON_CUTIN_PACKS
 
 
+def loading_card_packs(session, inventory, catalog):
+    master = catalog.with_name("masterdata.db")
+    check(file_hash(catalog) == session["catalog"]["assetCatalogSha256"]
+          and file_hash(master) == session["catalog"]["masterdataSha256"]
+          and inventory["profile"] == "gl/android/en", "Loading card requires the pinned GL Android English catalogs")
+    with sqlite3.connect(master.as_uri() + "?mode=ro", uri=True) as db:
+        jacket = db.execute("SELECT jacket_asset_path FROM m_live WHERE live_id=12035").fetchone()
+        background = db.execute("SELECT asset_path FROM m_ui_texture WHERE id=45").fetchone()
+        check(jacket == ("w{d",) and background == ("U^",), "Stock loading card texture identities changed")
+    with sqlite3.connect(catalog.as_uri() + "?mode=ro", uri=True) as db:
+        for pack in LOADING_CARD_PACKS:
+            for _, asset, offset, size in pack["catalogSections"]:
+                texture = db.execute("SELECT pack_name,head,size FROM texture WHERE asset_path=?", (asset,)).fetchone()
+                check(texture == (pack["name"], offset, size), "Stock loading card has a different texture section")
+            rows = db.execute("SELECT package_key,file_size,metapack_name,metapack_offset,category "
+                              "FROM m_asset_package_mapping WHERE pack_name=?", (pack["name"],)).fetchall()
+            check(rows == [("main", pack["bytes"], None, 0, 8)], "Stock loading card pack mapping changed")
+            found = [(row["size"], row["sha256"]) for row in inventory["objects"] if row["name"] == pack["name"]]
+            check(found == [(pack["bytes"], pack["sha256"])], "Pinned Archive stock loading card body differs")
+    return LOADING_CARD_PACKS
+
+
 def create_fixture(args):
     os.umask(0o077)
     supplied = args.private_root
@@ -236,6 +267,10 @@ def start(args, home):
         cutins = common_cutin_packs(session, inventory, home / GL / "asset_a_en.db")
         assets_for_session({"packs": cutins}, inventory, pack_dir, byte_limit=COMMON_CUTIN_BYTES)
         private_json(home / "prefetched-common-cutin-packs.json", {"verifiedPhysicalPacks": cutins})
+    if args.prefetch_loading_card:
+        loading = loading_card_packs(session, inventory, home / GL / "asset_a_en.db")
+        assets_for_session({"packs": loading}, inventory, pack_dir, byte_limit=LOADING_CARD_BYTES)
+        private_json(home / "prefetched-loading-card-packs.json", {"verifiedPhysicalPacks": loading})
 
     owner_port = loopback_port()
     origin = f"http://127.0.0.1:{owner_port}"
@@ -309,6 +344,7 @@ def main():
     parser.add_argument("--archive-fallback", action="store_true")
     parser.add_argument("--prefetch-song-packages", action="store_true")
     parser.add_argument("--prefetch-common-cutin", action="store_true")
+    parser.add_argument("--prefetch-loading-card", action="store_true")
     create_fixture(parser.parse_args())
 
 

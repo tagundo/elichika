@@ -504,6 +504,13 @@ struct Game {
         const Method getScale = method(klass("UnityEngine", "Time"), "get_timeScale", true, klass("System", "Single"));
         const auto scale = value<float>(getScale);
         description += " timeScale=" + (std::isfinite(scale) ? std::to_string(scale).substr(0, 7) : "?");
+        const Class loadingClass = klass("LLAS", "LoadingManager");
+        if (const Ref loading = uniqueObject(loadingClass)) {
+            const Class boolean = klass("System", "Boolean");
+            const bool showing = value<uint8_t>(method(loadingClass, "get_IsShowing", false, boolean), loading);
+            const bool busy = value<uint8_t>(method(loadingClass, "get_IsBusy", false, boolean), loading);
+            description += std::string(" loadingShow/Busy=") + (showing ? "1" : "0") + (busy ? "1" : "0");
+        }
     }
 
     std::string describeMvTransition(Ref manager, bool transitioning) {
