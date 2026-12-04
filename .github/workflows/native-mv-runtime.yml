@@ -574,9 +574,6 @@ jobs:
           app=com.tagundo.elichika
           sha256sum -c "$work/delivery-apk.sha256"
           digest=$(cut -d ' ' -f 1 "$work/delivery-apk.sha256")
-          python3 -B qa/native-mv/server/original_before_mod_fixture.py stage \
-            --source-apk "$work/local.apk" --apk-sha256 "$digest" --output "$work/disposable-override" \
-            > "$work/evidence/before-mod-fixture.json"
 
           docker stop elichika-original-mv-qa >/dev/null
           mkdir -m 700 "$work/android-before-mod-data"
@@ -596,6 +593,7 @@ jobs:
           adb -s "$device" shell pm grant "$app" android.permission.POST_NOTIFICATIONS
           adb -s "$device" shell appops set --uid "$app" MANAGE_EXTERNAL_STORAGE allow
           "$work/editor-venv/bin/python" -B qa/native-mv/local-app/prepare_before_mod_device.py \
+            --apk "$work/local.apk" --apk-sha256 "$digest" \
             --fixture-root "$work/disposable-override" --fixture "$work/evidence/before-mod-fixture.json" \
             > "$work/evidence/before-mod-installed.json"
           adb -s "$device" logcat -b crash -c
@@ -651,17 +649,24 @@ jobs:
           jq -e '.noFixtureInputs and .ordinaryPayloadReady and
               ([.checks[] | select(.stage == "first-open" and .originalLogin == "direct" and
                 .ordinaryDatabasesUnchanged)] | length == 1)' "$work/evidence/editor-transport-private-worker.json" >/dev/null
-          jq -e --arg digest "$digest" '.installedFromCandidateApk == $digest and
-              (.changedCatalogs | index("masterdata.db") != null and index("asset_a_en.db") != null)' \
-            "$work/evidence/before-mod-installed.json" >/dev/null
-          jq -es '.[0] as $f | .[1].checks.beforeMod as $p |
+          jq -es --arg digest "$digest" '.[0] as $f | .[1] as $i | .[2].checks.beforeMod as $p |
+              $f.sourceApkSha256 == $digest and $i.installedFromCandidateApk == $digest and
+              $i.officialInputsMatchApk and $i.fixtureUsesInitializedCatalogs and
+              ($i.signedPayloadRevision | test("^payload-v1:[0-9a-f]{64}$")) and
+              ($i.signedPayloadManifestSha256 | test("^[0-9a-f]{64}$")) and
+              $i.signedPayloadRevision == $f.signedPayloadRevision and
+              $i.signedPayloadManifestSha256 == $f.signedPayloadManifestSha256 and
+              $i.appOwnedCatalogSha256 == $f.canonicalCatalogSha256 and
+              ($i.changedCatalogs | index("masterdata.db") != null and index("asset_a_en.db") != null) and
+              $p.ordinaryCatalogSha256 == $f.canonicalCatalogSha256 and
               $p.stage == "ordinary-and-before-mod-unity-content-verified" and
               ($p.profiles | map(.profile) == ["ordinary", "stock", "returned"] and
                 map(.privateSnapshotCount) == [0, 1, 0] and (map(.workerPid) | unique | length) == 3 and
                 map([.timelineKeyHex, .stageScene]) ==
                 [[$f.ordinary.timelineKeyHex, $f.ordinary.stageScene], [$f.stock.timelineKeyHex, $f.stock.stageScene],
                  [$f.ordinary.timelineKeyHex, $f.ordinary.stageScene]])' \
-            "$work/evidence/before-mod-fixture.json" "$work/evidence/before-mod-transport.json" >/dev/null
+            "$work/evidence/before-mod-fixture.json" "$work/evidence/before-mod-installed.json" \
+            "$work/evidence/before-mod-transport.json" >/dev/null
           jq -e '.noFixtureInputs and .ordinaryPayloadReady and
               ([.checks[] | select(.ordinaryDatabasesUnchanged and .originalLogin == "direct")]| length == 3) and
               ([.checks[] | select(.stage == "before-mod-stock" and .stockPackEqualityRequired and .verifiedStockCache)] | length == 1)' \

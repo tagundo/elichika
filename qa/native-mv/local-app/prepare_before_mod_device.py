@@ -2,27 +2,126 @@
 """Install QA override catalog files in the second disposable delivery device."""
 
 import argparse
+import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shlex
+import shutil
 import subprocess
+import sys
 import tarfile
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
 from editor_before_mod_qa import installed_catalog_hashes
 from editor_transport_qa import APP, Device, Editor, editor_socket, ensure, wait_for
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+from original_before_mod_fixture import copied_catalogs, digest, stage_fixture
+import payload_revision
+
 
 SERIAL = "127.0.0.1:5556"
-CATALOGS = "files/assets/db/gl"
+RELATIVE_CATALOGS = "assets/db/gl"
+CATALOGS = "files/" + RELATIVE_CATALOGS
+DESCRIPTOR = "files/.payload-upgrade/current.json"
+JOURNAL = "files/.payload-upgrade/journal.json"
+
+
+def app_command(script):
+    return f"run-as {APP} sh -c {shlex.quote(script)}"
+
+
+def signed_payload(device, apk, expected_sha):
+    ensure(re.fullmatch(r"[0-9a-f]{64}", expected_sha) and digest(apk) == expected_sha,
+           "The local comparison APK does not match the exact signed candidate")
+    paths = device.run("shell", "pm", "path", APP).splitlines()
+    prefix = "package:"
+    ensure(len(paths) == 1 and paths[0].startswith(prefix), "The disposable app must be installed from one exact APK")
+    installed = paths[0][len(prefix):]
+    ensure(re.fullmatch(r"/data/app/[A-Za-z0-9._~+/=-]+/base\.apk", installed) and
+           ".." not in PurePosixPath(installed).parts, "Unexpected disposable Android base APK path")
+    checksum = device.run("shell", f"sha256sum {shlex.quote(installed)}", timeout=90).split()
+    ensure(checksum == [expected_sha, installed], "The physically installed APK differs from the signed candidate")
+
+    with ZipFile(apk) as archive:
+        raw_manifest = archive.read(payload_revision.MANIFEST_ASSET)
+        manifest = payload_revision.parse_manifest(raw_manifest)
+        bundled = {}
+        for path in copied_catalogs(Path(RELATIVE_CATALOGS)):
+            key = path.as_posix()
+            expected = manifest["files"].get(key)
+            entry = archive.getinfo(f"assets/payload/{key}")
+            ensure(expected and entry.file_size == expected["bytes"], f"The signed payload is missing catalog {path.name}")
+            with archive.open(entry) as stream:
+                ensure(hashlib.file_digest(stream, "sha256").hexdigest() == expected["sha256"],
+                       f"The signed APK entry does not match the bundled catalog manifest: {path.name}")
+            bundled[path.name] = expected["sha256"]
+    return manifest, bundled, hashlib.sha256(raw_manifest).hexdigest()
+
+
+def verify_installed_payload(device, manifest):
+    script = f"""set -e
+        test -s {DESCRIPTOR}
+        test ! -L {DESCRIPTOR}
+        test ! -e {JOURNAL}
+        test ! -L {JOURNAL}
+        test ! -L files/installed_version
+        test "$(wc -c < {DESCRIPTOR})" -le {payload_revision.MAX_METADATA_BYTES}
+        cat files/installed_version
+        printf '\\n'
+        cat {DESCRIPTOR}"""
+    version, separator, text = device.run("shell", "-T", app_command(script)).partition("\n")
+    descriptor = json.loads(text)
+    expected = {name: record for name, record in manifest["files"].items() if payload_revision._is_database(name)}
+    ensure(separator and version == manifest["revision"] and descriptor.get("payload_version") == version and
+           descriptor.get("contract_version") == 1 and descriptor.get("baseline_format") == 1 and
+           descriptor.get("baseline_index") == ".payload-upgrade/baseline.sqlite" and
+           descriptor.get("jp_global_algorithm") == manifest["jp_global_algorithm"] and
+           descriptor.get("incoming_databases") == expected,
+           "The completed installed payload receipt does not match the signed APK database inputs")
+    return descriptor
+
+
+def capture_catalogs(device, destination, hashes):
+    files = " ".join(hashes)
+    script = f"""set -eu
+        cd {CATALOGS}
+        for name in {files}; do
+          test -f "$name"
+          test ! -L "$name"
+          for suffix in -wal -shm -journal; do
+            test ! -e "$name$suffix"
+            test ! -L "$name$suffix"
+          done
+        done
+        exec tar -cf - {files}"""
+    destination.mkdir(parents=True)
+    with subprocess.Popen([*device.command, "exec-out", app_command(script)], stdout=subprocess.PIPE) as transfer:
+        captured = set()
+        try:
+            with tarfile.open(fileobj=transfer.stdout, mode="r|") as archive:
+                for member in archive:
+                    ensure(member.isfile() and member.name in hashes and member.name not in captured and
+                           0 < member.size <= payload_revision.MAX_FILE_BYTES, "The stopped app returned an invalid catalog capture")
+                    path = destination / member.name
+                    with archive.extractfile(member) as source, path.open("xb") as output:
+                        shutil.copyfileobj(source, output)
+                    ensure(digest(path) == hashes[member.name], f"The app catalog changed during capture: {member.name}")
+                    captured.add(member.name)
+            ensure(transfer.wait(timeout=120) == 0 and captured == hashes.keys(), "The stopped app did not provide all catalogs")
+        finally:
+            if transfer.poll() is None:
+                transfer.kill()
 
 
 def install_catalog_changes(device, source, names):
     files = " ".join(names)
     command = f"""set -eu
         umask 077
-        test -s files/.payload-upgrade/current.json
-        test ! -e files/.payload-upgrade/journal.json
+        test -s {DESCRIPTOR}
+        test ! -e {JOURNAL}
         test -d {CATALOGS}
         test ! -L {CATALOGS}
         stage=$(mktemp -d files/.before-mod-fixture.XXXXXX)
@@ -40,7 +139,7 @@ def install_catalog_changes(device, source, names):
           chmod 600 "$stage/$name"
           mv -f "$stage/$name" {CATALOGS}/"$name"
         done"""
-    endpoint = [*device.command, "shell", "-T", f"run-as {APP} sh -c {shlex.quote(command)}"]
+    endpoint = [*device.command, "shell", "-T", app_command(command)]
     with subprocess.Popen(endpoint, stdin=subprocess.PIPE) as transfer:
         try:
             with tarfile.open(fileobj=transfer.stdin, mode="w|") as archive:
@@ -55,15 +154,12 @@ def install_catalog_changes(device, source, names):
                 transfer.kill()
 
 
-def prepare(device, source, fixture):
+def prepare(device, apk, expected_sha, fixture_root, receipt_path):
     ensure(device.run("shell", "id", "-u").strip() == "0" and
            device.platform()["abi"] == "arm64-v8a" and not device.run("reverse", "--list").strip(),
            "The disposable ARM64 delivery device has unexpected privileges or connections")
     ensure(not device.pid(), "The disposable app was already running before fixture setup")
-    names = fixture["changedCatalogs"]
-    ensure("masterdata.db" in names and "asset_a_en.db" in names and len(names) == len(set(names)) and
-           all(re.fullmatch(r"(?:masterdata|asset_[ai]_(?:en|ko|zh))\.db", name) for name in names),
-           "The fixture changed files outside the managed Global catalog set")
+    manifest, bundled, manifest_sha = signed_payload(device, apk, expected_sha)
     device.launch_editor()
     try:
         pid = wait_for("the disposable Android app process", device.pid, 60)
@@ -80,26 +176,45 @@ def prepare(device, source, fixture):
         device.run("shell", "am", "force-stop", APP)
     wait_for("the disposable app to stop before catalog replacement", lambda: not device.pid(), 15)
     ensure(device.renderer_pid(pid) is None, "The disposable Unity worker started during fixture setup")
-    expected = fixture["sourceCatalogSha256"]
-    actual = installed_catalog_hashes(device, expected)
-    ensure(all(actual[name] == expected[name] for name in actual),
-           "The unpacked app's ordinary catalogs do not match the exact tested APK payload")
-    install_catalog_changes(device, source, names)
+    official = verify_installed_payload(device, manifest)
+    initialized = installed_catalog_hashes(device, bundled)
+    with TemporaryDirectory(prefix="before-mod-initialized-") as temporary:
+        captured = Path(temporary)
+        capture_catalogs(device, captured / RELATIVE_CATALOGS, initialized)
+        fixture = stage_fixture(captured, fixture_root)
+    names = fixture["changedCatalogs"]
+    ensure(fixture["sourceCatalogSha256"] == initialized and
+           "masterdata.db" in names and "asset_a_en.db" in names and len(names) == len(set(names)) and
+           all(re.fullmatch(r"(?:masterdata|asset_[ai]_(?:en|ko|zh))\.db", name) for name in names),
+           "The fixture did not match the actual initialized Global catalog snapshot")
+    fixture.update({"sourceApkSha256": expected_sha, "signedPayloadRevision": manifest["revision"],
+                    "signedPayloadManifestSha256": manifest_sha, "signedCatalogSha256": bundled,
+                    "initializedCatalogsDifferingFromBundled": [name for name in initialized if initialized[name] != bundled[name]]})
+    with receipt_path.open("x", encoding="utf-8") as receipt:
+        json.dump(fixture, receipt, indent=2, sort_keys=True)
+        receipt.write("\n")
+    ensure(installed_catalog_hashes(device, initialized) == initialized,
+           "The stopped app's initialized catalogs changed before fixture installation")
+    install_catalog_changes(device, fixture_root / RELATIVE_CATALOGS, names)
     expected = fixture["canonicalCatalogSha256"]
     actual = installed_catalog_hashes(device, expected)
-    ensure(all(actual[name] == expected[name] for name in actual),
+    ensure(actual == expected and verify_installed_payload(device, manifest) == official,
            "The disposable managed fixture did not reach the app's canonical catalog paths")
-    return {"installedFromCandidateApk": fixture["sourceApkSha256"], "disposableSerial": SERIAL,
+    return {"installedFromCandidateApk": expected_sha, "disposableSerial": SERIAL,
+            "signedPayloadRevision": manifest["revision"], "signedPayloadManifestSha256": manifest_sha,
+            "officialInputsMatchApk": True, "fixtureUsesInitializedCatalogs": True,
             "changedCatalogs": names, "appOwnedCatalogSha256": actual}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apk", required=True, type=Path)
+    parser.add_argument("--apk-sha256", required=True)
     parser.add_argument("--fixture-root", required=True, type=Path)
     parser.add_argument("--fixture", required=True, type=Path)
     args = parser.parse_args()
-    fixture = json.loads(args.fixture.read_text(encoding="utf-8"))
-    result = prepare(Device("adb", SERIAL, isolated_editor=True), args.fixture_root / "assets/db/gl", fixture)
+    result = prepare(Device("adb", SERIAL, isolated_editor=True), args.apk, args.apk_sha256,
+                     args.fixture_root, args.fixture)
     print(json.dumps(result, indent=2, sort_keys=True))
 
 
