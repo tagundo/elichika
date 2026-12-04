@@ -100,8 +100,35 @@ class InlineMVViewport final {
         return nil;
     }
 
-    static bool transparent(UIView *view) {
-        return !view.opaque && [view.backgroundColor isEqual:UIColor.clearColor];
+    static CGFloat colorAlpha(CGColorRef color) { return color ? CGColorGetAlpha(color) : -1.; }
+    static bool clearColor(UIColor *color) { return colorAlpha(color.CGColor) == 0; }
+
+    static bool clearViewBackground(UIView *view) {
+        UIColor *color = view.backgroundColor;
+        CGColorRef layerColor = view.layer.backgroundColor;
+        return (!color || clearColor(color)) && (!layerColor || CGColorGetAlpha(layerColor) == 0);
+    }
+
+    NSString *attachmentFailure() const {
+        UIView *surface = surface_;
+        UIWindow *editor = editorWindow_;
+        WKWebView *web = web_;
+        if (!backdrop_ || backdrop_.superlayer != editor.layer) return @"backdrop ownership";
+        if (!surface.window) return @"Unity window";
+        if (!CGPointEqualToPoint(surface.center, viewportCenter_)) return @"Unity center";
+        if (!CGAffineTransformEqualToTransform(surface.transform, viewportTransform_)) return @"Unity transform";
+        if (![transparentViews_ isEqualToArray:transparencyChain(editor, web)]) return @"WebKit view hierarchy";
+        for (UIView *view in transparentViews_) {
+            if (view.opaque || !clearViewBackground(view)) {
+                return [NSString stringWithFormat:@"%@ opacity=%d background_alpha=%g layer_alpha=%g",
+                    NSStringFromClass(view.class), view.opaque, colorAlpha(view.backgroundColor.CGColor),
+                    colorAlpha(view.layer.backgroundColor)];
+            }
+        }
+        UIColor *underPage = underPageBackground(web);
+        if (!clearColor(underPage))
+            return [NSString stringWithFormat:@"WebKit under-page background_alpha=%g", colorAlpha(underPage.CGColor)];
+        return nil;
     }
 
     void setBackdrop(CGRect bounds, CGRect opening, NSUInteger start, UIColor *color) {
@@ -129,17 +156,7 @@ public:
     ~InlineMVViewport() { if ([NSThread isMainThread]) restore(); }
 
     NSString *session() const { return session_; }
-    bool attached() const {
-        UIView *surface = surface_;
-        UIWindow *editor = editorWindow_;
-        WKWebView *web = web_;
-        if (!backdrop_ || backdrop_.superlayer != editor.layer || !surface.window ||
-            !CGPointEqualToPoint(surface.center, viewportCenter_) ||
-            !CGAffineTransformEqualToTransform(surface.transform, viewportTransform_) ||
-            ![transparentViews_ isEqualToArray:transparencyChain(editor, web)]) return false;
-        for (UIView *view in transparentViews_) if (!transparent(view)) return false;
-        return [underPageBackground(web) isEqual:UIColor.clearColor];
-    }
+    bool attached() const { return attachmentFailure() == nil; }
 
     bool supported(id controller, UIWindow *game, UIWindow *editor, WKWebView *web) const {
         return [NSThread isMainThread] && transparencyChain(editor, web) && originalSurface(controller, game, editor);
@@ -157,15 +174,18 @@ public:
         }];
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
+        // Capture ownership before restoring WKWebView opacity, which may
+        // update the scroll view's color for the original page.
+        NSMutableArray<NSNumber *> *ownedBackgrounds = [NSMutableArray arrayWithCapacity:transparentViews_.count];
+        for (UIView *view in transparentViews_) [ownedBackgrounds addObject:@(clearViewBackground(view))];
+        if (clearColor(underPageBackground(web))) setUnderPageBackground(web, savedUnderPageBackground_);
         for (NSUInteger index = 0; index < transparentViews_.count; ++index) {
             UIView *view = transparentViews_[index];
             id background = savedBackgrounds_[index];
-            BOOL backgroundOwned = [view.backgroundColor isEqual:UIColor.clearColor];
             if (!view.opaque) view.opaque = savedOpaque_[index].boolValue;
-            if (backgroundOwned)
+            if (ownedBackgrounds[index].boolValue)
                 view.backgroundColor = background == NSNull.null ? nil : background;
         }
-        if ([underPageBackground(web) isEqual:UIColor.clearColor]) setUnderPageBackground(web, savedUnderPageBackground_);
         [backdrop_ removeFromSuperlayer];
         [CATransaction commit];
         surface_ = nil;
@@ -179,52 +199,62 @@ public:
         session_ = nil;
     }
 
-    bool update(id controller, UIWindow *game, UIWindow *editor, WKWebView *web, NSString *session, id viewport) {
+    bool update(id controller, UIWindow *game, UIWindow *editor, WKWebView *web, NSString *session, id viewport,
+                NSString **failure = nullptr) {
+        if (failure) *failure = nil;
+        const auto reject = [failure](NSString *reason) {
+            if (failure) *failure = reason;
+            return false;
+        };
         if (![NSThread isMainThread] || ![session isKindOfClass:NSString.class] || !session.length ||
-            ![viewport isKindOfClass:NSDictionary.class]) return false;
+            ![viewport isKindOfClass:NSDictionary.class]) return reject(@"viewport request");
 
         id visible = viewport[@"visible"];
         if (![visible isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)visible) != CFBooleanGetTypeID())
-            return false;
+            return reject(@"viewport visibility");
         if (![visible boolValue]) {
             if ([session isEqual:session_]) restore();
             return true;
         }
         id composited = viewport[@"composited"];
         if (![composited isKindOfClass:NSNumber.class] ||
-            CFGetTypeID((__bridge CFTypeRef)composited) != CFBooleanGetTypeID() || ![composited boolValue]) return false;
+            CFGetTypeID((__bridge CFTypeRef)composited) != CFBooleanGetTypeID() || ![composited boolValue])
+            return reject(@"compositing handshake");
         if (session_ && ![session isEqual:session_]) restore();
 
         UIView *surface = originalSurface(controller, game, editor);
         NSArray<UIView *> *views = transparencyChain(editor, web);
-        if (!surface || !views) return false;
+        if (!surface) return reject(@"Unity surface");
+        if (!views) return reject(@"WebKit view hierarchy or color selectors");
         PreviewRect css;
         PreviewSize visual;
         if (!number(viewport[@"x"], css.x) || !number(viewport[@"y"], css.y) ||
             !number(viewport[@"width"], css.width) || !number(viewport[@"height"], css.height) ||
             !number(viewport[@"viewportWidth"], visual.width) || !number(viewport[@"viewportHeight"], visual.height))
-            return false;
+            return reject(@"viewport geometry");
         CGRect webBounds = web.bounds;
         const PreviewRect mapped = mapPreviewSlot(css, visual, {webBounds.origin.x, webBounds.origin.y,
             webBounds.size.width, webBounds.size.height});
-        if (!validPreviewRect(mapped)) return false;
+        if (!validPreviewRect(mapped)) return reject(@"viewport mapping");
         CGRect nativeRect = CGRectIntersection(editor.bounds,
             [web convertRect:CGRectMake(mapped.x, mapped.y, mapped.width, mapped.height) toView:editor]);
         for (UIView *view in views) {
             if (view.clipsToBounds) nativeRect = CGRectIntersection(nativeRect, [view convertRect:view.bounds toView:editor]);
         }
-        if (CGRectIsEmpty(nativeRect) || nativeRect.size.width < 8 || nativeRect.size.height < 8) return false;
+        if (CGRectIsEmpty(nativeRect) || nativeRect.size.width < 8 || nativeRect.size.height < 8)
+            return reject(@"clipped viewport bounds");
         const CGRect originalBounds = surface.bounds;
         const PreviewRect fitted = fitPreview({nativeRect.origin.x, nativeRect.origin.y,
             nativeRect.size.width, nativeRect.size.height}, {originalBounds.size.width, originalBounds.size.height});
-        if (!validPreviewRect(fitted)) return false;
+        if (!validPreviewRect(fitted)) return reject(@"Unity fitted bounds");
 
         const CGRect editorRect = CGRectMake(fitted.x, fitted.y, fitted.width, fitted.height);
         const CGRect gameRect = [game convertRect:editorRect fromWindow:editor];
         const CGRect surfaceRect = [game convertRect:gameRect toView:surface.superview];
         const CGFloat scale = surfaceRect.size.width / originalBounds.size.width;
         if (!std::isfinite(scale) || scale <= 0 ||
-            std::abs(scale - surfaceRect.size.height / originalBounds.size.height) > 0.005) return false;
+            std::abs(scale - surfaceRect.size.height / originalBounds.size.height) > 0.005)
+            return reject(@"Unity scale");
 
         if (surface != surface_ || web != web_ || editor != editorWindow_ || ![transparentViews_ isEqualToArray:views]) {
             restore();
@@ -267,15 +297,16 @@ public:
         if (CGColorGetAlpha(chrome.CGColor) < 1) chrome = UIColor.systemBackgroundColor;
         setBackdrop(editor.bounds, nativeRect, 0, chrome);
         setBackdrop(nativeRect, editorRect, 4, UIColor.blackColor);
+        setUnderPageBackground(web, UIColor.clearColor);
         for (UIView *view in views) {
             view.opaque = NO;
             view.backgroundColor = UIColor.clearColor;
         }
-        setUnderPageBackground(web, UIColor.clearColor);
         [CATransaction commit];
-        if (attached()) return true;
+        NSString *reason = attachmentFailure();
+        if (!reason) return true;
         restore();
-        return false;
+        return reject(reason);
     }
 };
 }

@@ -156,7 +156,19 @@ static id ELProbeColor(UIColor *color) { return color ?: (id)NSNull.null; }
     BOOL unchangedBeforeNegotiation=!_viewport.attached() && !_viewport.session() &&
         [self originalBackgrounds] && [self editorUnmasked] &&
         CGPointEqualToPoint(self.unityView.center,_originalCenter) && CGAffineTransformIsIdentity(self.unityView.transform);
-    BOOL updated=_viewport.update(self,self.window,self.editor,self.web,@"simulator-probe",viewport);
+    NSString *updateFailure=nil;
+    BOOL updated=_viewport.update(self,self.window,self.editor,self.web,@"simulator-probe",viewport,&updateFailure);
+    BOOL acceptsClearColor=NO, rejectsOpaqueColor=NO;
+    if (@available(iOS 15.0,*)) {
+        if (updated) {
+            self.web.underPageBackgroundColor=UIColor.magentaColor;
+            rejectsOpaqueColor=!_viewport.attached();
+            UIColor *transparentRGB=[UIColor colorWithRed:0.2 green:0.7 blue:0.4 alpha:0];
+            self.web.underPageBackgroundColor=transparentRGB;
+            self.web.scrollView.backgroundColor=transparentRGB;
+            acceptsClearColor=_viewport.attached();
+        }
+    }
     CGRect renderBox=[self screenRectForCSS:metrics[@"preview"] metrics:metrics];
     CGRect timeline=[self screenRectForCSS:metrics[@"timeline"] metrics:metrics];
     CGRect overlay=[self screenRectForCSS:metrics[@"overlay"] metrics:metrics];
@@ -183,17 +195,18 @@ static id ELProbeColor(UIColor *color) { return color ?: (id)NSNull.null; }
         BOOL attached=self->_viewport.attached();
         [self write:@{@"ok":@(supported&&unnegotiatedRejected&&integerRejected&&missingGetterRejected&&
             missingSetterRejected&&unchangedBeforeNegotiation&&
-            updated&&attached&&unmasked&&ownsWindows&&
+            updated&&attached&&acceptsClearColor&&rejectsOpaqueColor&&unmasked&&ownsWindows&&
             timelineWebHit&&overlayWebHit&&timelineDOMHit&&overlayDOMHit&&overlayInSurface),
             @"checks":@{@"provider_supported":@(supported),@"viewport_update":@(updated),@"attached":@(attached),
                 @"composited_negotiation_required":@(unnegotiatedRejected&&integerRejected),
                 @"requires_webkit_color_getter":@(missingGetterRejected),@"requires_webkit_color_setter":@(missingSetterRejected),
+                @"accepts_transparent_rgb_color":@(acceptsClearColor),@"rejects_opaque_webkit_color":@(rejectsOpaqueColor),
                 @"unchanged_before_negotiation":@(unchangedBeforeNegotiation),@"editor_view_chain_unmasked":@(unmasked),
                 @"native_hit_reaches_webkit":@(timelineWebHit),@"dom_hit_reaches_timeline":@(timelineDOMHit),
                 @"overlapping_overlay_reaches_webkit":@(overlayWebHit),@"dom_hit_reaches_overlay":@(overlayDOMHit),
                 @"overlay_inside_fitted_surface":@(overlayInSurface),
                 @"original_window_order_and_ownership":@(ownsWindows)},
-            @"screen":ELProbeRect(screen),@"renderer_box":ELProbeRect(renderBox),
+            @"viewport_update_failure":updateFailure ?: @"",@"screen":ELProbeRect(screen),@"renderer_box":ELProbeRect(renderBox),
             @"fitted_surface":ELProbeRect(surface),@"timeline":ELProbeRect(timeline),
             @"overlay":ELProbeRect(overlay),@"panel":ELProbeRect(panel)} file:@"attached.json"];
         [NSTimer scheduledTimerWithTimeInterval:0.12 target:self
