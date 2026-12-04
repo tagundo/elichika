@@ -675,7 +675,7 @@ struct Game {
         requireLocalEndpoint();
         const Ref storedId = call(currentUserId);
         if (!storedId) return false;
-        if (!allowed || api.object_get_class(storedId) != integer) {
+        if (!allowed || api.object_get_class(storedId) != klass("System", "Int32")) {
             throw std::runtime_error("Isolated native startup requires a fresh application profile");
         }
         const void *idValue = api.object_unbox(storedId);
