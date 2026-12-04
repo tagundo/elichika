@@ -840,6 +840,135 @@ struct Game {
                std::abs(observed.position * 1000.0 - milliseconds) <= 120.0 &&
                std::abs(static_cast<int64_t>(observed.audioTime) - milliseconds) <= 120;
     }
+
+#ifdef ELICHIKA_NATIVE_MV_EDITED_REPLAY_OBSERVER
+    struct ObservedReplayTrack {
+        uintptr_t clips = 0;
+        double start = -1.0;
+        double duration = 0.0;
+        bool sameEffectAsset = false;
+    };
+
+    ObservedReplayTrack inspectReplayTrack(Ref track, std::u16string_view addedName, bool floor) {
+        const Class trackAsset = klass("UnityEngine.Timeline", "TrackAsset");
+        const Class clipClass = klass("UnityEngine.Timeline", "TimelineClip");
+        const Class string = klass("System", "String");
+        const Class unityObject = klass("UnityEngine", "Object");
+        const Class real = klass("System", "Double");
+        const Ref clips = call(method(trackAsset, "get_clips", false, clipClass, {}, true), track);
+        if (!clips) return {};
+        const uintptr_t count = api.array_length(clips);
+        if (!count || count > 128) return {};
+        const Method getName = method(clipClass, "get_displayName", false, string);
+        const Method getStart = method(clipClass, "get_start", false, real);
+        const Method getDuration = method(clipClass, "get_duration", false, real);
+        const Method getAsset = method(clipClass, "get_asset", false, unityObject);
+        const Class control = floor ? klass("LLAS.Components.Timeline", "CustomControlClip") : nullptr;
+        Ref addedAsset = nullptr, stockAsset = nullptr;
+        ObservedReplayTrack found{};
+        found.clips = count;
+        for (int32_t i = 0; i < static_cast<int32_t>(count); ++i) {
+            const Ref clip = arrayItem(clips, i);
+            if (!clip) continue;
+            const auto name = text(call(getName, clip));
+            if (name == addedName) {
+                if (found.start >= 0.0) throw std::runtime_error("Original replay edit clip is ambiguous");
+                found.start = value<double>(getStart, clip);
+                found.duration = value<double>(getDuration, clip);
+                if (floor) addedAsset = call(getAsset, clip);
+            } else if (floor && name == u"fx_flo_so2035_01" &&
+                       std::abs(value<double>(getStart, clip) - 18.316666666666666) < 0.000001) {
+                if (stockAsset) throw std::runtime_error("Original replay Floor source clip is ambiguous");
+                stockAsset = call(getAsset, clip);
+            }
+        }
+        found.sameEffectAsset = addedAsset && addedAsset == stockAsset && api.object_get_class(addedAsset) == control;
+        return found;
+    }
+
+    std::optional<std::string> observeEditedReplay(Ref director, Ref rootTimeline, double position) {
+        const Class actor = klass("LLAS.Scene.Live", "LiveDirectorBase");
+        const Class refererClass = klass("LLAS.Scene.Live", "PlayableDirectorReferer");
+        const Class playable = klass("UnityEngine.Playables", "PlayableDirector");
+        const Class playableAsset = klass("UnityEngine.Playables", "PlayableAsset");
+        const Class timelineAsset = klass("UnityEngine.Timeline", "TimelineAsset");
+        const Class trackAsset = klass("UnityEngine.Timeline", "TrackAsset");
+        const Class integer = klass("System", "Int32");
+        const Method asset = method(playable, "get_playableAsset", false, playableAsset);
+        const Method trackCount = method(timelineAsset, "get_outputTrackCount", false, integer);
+        const Method getTrack = method(timelineAsset, "GetOutputTrack", false, trackAsset, {integer});
+        const Method parent = method(trackAsset, "get_parent", false, playableAsset);
+        const Method objectName = method(klass("UnityEngine", "Object"), "get_name", false, klass("System", "String"));
+        const Ref referer = call(method(actor, "get_DirectorReferer", false, refererClass), director);
+        std::array<Ref, 4> layers{rootTimeline};
+        if (referer) {
+            layers[1] = call(method(refererClass, "get_Motion", false, playable), referer);
+            layers[2] = call(method(refererClass, "get_Facial", false, playable), referer);
+            layers[3] = call(method(refererClass, "get_Effect", false, playable), referer);
+        }
+        const Class animationTrack = klass("UnityEngine.Timeline", "AnimationTrack");
+        const Class effectTrack = klass("LLAS.Components.Timeline", "CustomControlTrack");
+        std::array<Ref, 4> visited{};
+        size_t visitedCount = 0;
+        Ref cameraTrack = nullptr, floorTrack = nullptr;
+        for (const Ref layer : layers) {
+            const Ref timeline = layer ? call(asset, layer) : nullptr;
+            const auto end = visited.begin() + visitedCount;
+            if (!timeline || std::find(visited.begin(), end, timeline) != end ||
+                !api.class_is_assignable_from(timelineAsset, api.object_get_class(timeline))) continue;
+            visited[visitedCount++] = timeline;
+            const int32_t count = value<int32_t>(trackCount, timeline);
+            if (count < 0 || count > 256) return {};
+            for (int32_t i = 0; i < count; ++i) {
+                void *args[] = {&i};
+                const Ref track = call(getTrack, timeline, args);
+                if (!track) continue;
+                const Class type = api.object_get_class(track);
+                if (type != animationTrack && type != effectTrack) continue;
+                const auto n = text(call(objectName, track));
+                const bool camera = type == animationTrack && n == u"Camera1";
+                const bool floor = type == effectTrack && n == u"Floor";
+                if (!camera && !floor) continue;
+                const Ref p = call(parent, track);
+                if (!p || !api.class_is_assignable_from(trackAsset, api.object_get_class(p))) continue;
+                const auto parentName = text(call(objectName, p));
+                if (camera && parentName == u"CameraMotion") {
+                    if (cameraTrack) throw std::runtime_error("Original replay Camera1 is ambiguous");
+                    cameraTrack = track;
+                } else if (floor && parentName == u"Control") {
+                    const Ref group = call(parent, p);
+                    if (group && text(call(objectName, group)) == u"Expert") {
+                        if (floorTrack) throw std::runtime_error("Original replay Expert Floor is ambiguous");
+                        floorTrack = track;
+                    }
+                }
+            }
+        }
+        if (!cameraTrack || !floorTrack) return {};
+        const auto camera = inspectReplayTrack(cameraTrack, u"Timeline QA", false);
+        const auto floor = inspectReplayTrack(floorTrack, u"Floor QA", true);
+        const Class managerClass = klass("LLAS.Scene.Live.Components", "LiveCoreCameraManager");
+        const Class coreClass = klass("LLAS.Scene.Live.Components", "LiveCoreCamera");
+        const Class workClass = klass("LLAS.Scene.Live.Components", "LiveCoreCameraWork");
+        const Class unityCamera = klass("UnityEngine", "Camera");
+        const Class single = klass("System", "Single");
+        const Ref manager = call(method(actor, "get_CameraManager", false, managerClass), director);
+        const Ref main = manager ? call(method(managerClass, "get_MainCamera", false, coreClass), manager) : nullptr;
+        const Ref work = main ? call(method(coreClass, "get_CameraWork", false, workClass), main) : nullptr;
+        const Ref rendered = main ? call(method(coreClass, "get_Camera", false, unityCamera), main) : nullptr;
+        if (!work || !rendered || !camera.clips || !floor.clips) return {};
+        float authored = 0.0;
+        api.field_get_value(work, field(workClass, "clipFov", single), &authored);
+        const float renderedFov = value<float>(method(unityCamera, "get_fieldOfView", false, single), rendered);
+        if (!std::isfinite(authored) || authored <= 1 || !std::isfinite(renderedFov) || renderedFov <= 1) return {};
+        return "Original replay t=" + std::to_string(position) + " cam=" + std::to_string(camera.clips) +
+               " added=" + std::to_string(camera.start) + "/" + std::to_string(camera.duration) +
+               " clipFov=" + std::to_string(authored) + " cameraFov=" + std::to_string(renderedFov) +
+               " floor=" + std::to_string(floor.clips) +
+               " added=" + std::to_string(floor.start) + "/" + std::to_string(floor.duration) +
+               (floor.sameEffectAsset ? " sameFloorAsset=1" : " sameFloorAsset=0");
+    }
+#endif
 };
 }  // namespace
 
@@ -860,6 +989,9 @@ struct MvBootstrap {
     std::optional<PlaybackCommand> pendingPlaybackCommand;
     int64_t latestPlaybackRequest = 0;
     Clock::time_point nextPlaybackSample{};
+#ifdef ELICHIKA_NATIVE_MV_EDITED_REPLAY_OBSERVER
+    bool observedEditedReplay = false;
+#endif
     int32_t userId = 0, priorAuthCount = 0;
     bool localStartupPrepared = false, languageRequested = false, authRequested = false;
     AuthorizationKey authKey{};
@@ -937,6 +1069,20 @@ struct MvBootstrap {
                     if (timeline && music) {
                         const PlaybackReading before = game->readPlayback(timeline, music);
                         reading = before;
+#ifdef ELICHIKA_NATIVE_MV_EDITED_REPLAY_OBSERVER
+                        if (!observedEditedReplay && request.liveMaster == 12035 && request.asset == 1203503 &&
+                            before.position >= 0.35 && before.position <= 1.10) {
+                            try {
+                                if (const auto observed = game->observeEditedReplay(director, timeline, before.position)) {
+                                    detail = *observed;
+                                    observedEditedReplay = true;
+                                }
+                            } catch (const std::exception &failure) {
+                                detail = std::string("Original replay observation unavailable: ") + failure.what();
+                                observedEditedReplay = true;
+                            }
+                        }
+#endif
                         if (command && before.musicPlaying) {
                             result = MV_PLAYBACK_FAILED;
                             if (command->command == MV_PLAYBACK_SEEK) {
