@@ -125,10 +125,16 @@ def digest(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def needed(path):
+def dynamic_info(path):
     description = subprocess.check_output(["readelf", "-dW", path], text=True, env={**os.environ, "LC_ALL": "C"})
     dependencies = re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", description)
     assert all(SONAME.fullmatch(name) for name in dependencies), (path, dependencies)
+    soname = re.search(r"\(SONAME\)\s+Library soname: \[([^\]]+)\]", description)
+    return dependencies, soname[1] if soname else None
+
+
+def needed(path):
+    dependencies, _ = dynamic_info(path)
     return dependencies
 
 
@@ -205,7 +211,14 @@ def android_libraries(args, root, inputs, report):
     bionic = root / "apex/com.android.runtime/lib64/bionic"
     bionic.mkdir(parents=True)
     report["bionic_linker_sha256"] = digest(linker)
-    report["platform_dependencies"] = {}
+    # Bionic's running linker provides ld-android.so itself. The Android SDK
+    # linker stub with that name is only for linking and must not be staged.
+    linker_dependencies, linker_soname = dynamic_info(linker)
+    assert linker_soname == "ld-android.so", "Unexpected official Bionic linker SONAME"
+    report["platform_dependencies"] = {
+        linker_soname: {"sha256": report["bionic_linker_sha256"], "image_path": str(linker.relative_to(args.work)),
+                        "needed": linker_dependencies, "provided_by_linker": True},
+    }
 
     paths = {}
 
@@ -218,7 +231,8 @@ def android_libraries(args, root, inputs, report):
     if system != runtime:
         index(system)
     paths.update({path.name: path for path in libc.parent.glob("*.so") if path.is_file() and not path.is_symlink()})
-    queue = deque(name for path in inputs for name in needed(path))
+    queue = deque(linker_dependencies)
+    queue.extend(name for path in inputs for name in needed(path))
     installed = report["platform_dependencies"]
     while queue:
         name = queue.popleft()
