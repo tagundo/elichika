@@ -9,6 +9,7 @@ import com.android.tools.smali.dexlib2.iface.ClassDef;
 import com.android.tools.smali.dexlib2.iface.Method;
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction;
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction;
+import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction;
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction;
 import com.android.tools.smali.dexlib2.iface.reference.*;
 import com.android.tools.smali.dexlib2.iface.value.*;
@@ -28,6 +29,10 @@ public final class UnityDexModule {
     private static final String UNITY = "Lcom/unity3d/player/";
     private static final String PLAYER = UNITY + "UnityPlayer;";
     private static final String HOST = "Lcom/tagundo/elichika/mv/NativeMvActivity;";
+    private static final String MV_HOST = "Ldev/elichika/native_mv/UnityMvHost;";
+    private static final String ACTIVITY = "Landroid/app/Activity;";
+    private static final String WINDOW = "Landroid/view/Window;";
+    private static final String VIEW = "Landroid/view/View;";
     private static final String RESOURCES = "Landroid/content/res/Resources;";
     private static final String TEXT = "Ljava/lang/String;";
     private static final String LABEL_LOOKUP = PLAYER + "->a(Landroid/content/Context;)" + TEXT;
@@ -288,6 +293,50 @@ public final class UnityDexModule {
         DexFileFactory.writeDexFile(file.toString(), new ImmutableDexFile(OPS, classes.values()));
     }
 
+    private static ClassDef windowRequests(ClassDef player, boolean patch) {
+        player = replaceWindowRequest(player, patch, PLAYER + "->m()V", 0x0002, 3, 10, 8, 1024, 0, 1, 1,
+                new ImmutableMethodReference(WINDOW, "setFlags", List.of("I", "I"), "V"),
+                new ImmutableMethodReference(MV_HOST, "setUnityWindowFlags", List.of(WINDOW, "I", "I"), "V"));
+        return replaceWindowRequest(player, patch, PLAYER + "->a(" + ACTIVITY + ")V", 0x000a, 4, 19, 17, 7, 3, 0, -1,
+                new ImmutableMethodReference(VIEW, "setSystemUiVisibility", List.of("I"), "V"),
+                new ImmutableMethodReference(MV_HOST, "setUnityDecorVisibility", List.of(VIEW, "I"), "V"));
+    }
+
+    private static ClassDef replaceWindowRequest(ClassDef owner, boolean patch, String method,
+                                                 int flags, int registers, int length, int index, int value,
+                                                 int receiver, int first, int second,
+                                                 ImmutableMethodReference stock, ImmutableMethodReference guarded) {
+        Method original = null;
+        for (Method candidate : owner.getMethods()) {
+            if (!sig(candidate).equals(method)) continue;
+            require(original == null, "Duplicate Unity window request owner");
+            original = candidate;
+        }
+        require(original != null && original.getAccessFlags() == flags && original.getImplementation() != null,
+                "Pinned Unity window request owner differs");
+        var implementation = original.getImplementation();
+        List<Instruction> instructions = new ArrayList<>();
+        implementation.getInstructions().forEach(instructions::add);
+        require(instructions.size() == length && implementation.getRegisterCount() == registers
+                        && implementation.getTryBlocks().isEmpty()
+                        && instructions.get(index-1) instanceof NarrowLiteralInstruction literal
+                        && literal.getNarrowLiteral() == value
+                        && instructions.get(index+1).getOpcode() == Opcode.RETURN_VOID,
+                "Pinned Unity window request control flow differs");
+        final var current = instructions.get(index);
+        final int arguments = second < 0 ? 2 : 3;
+        require(current instanceof FiveRegisterInstruction invocation && invocation.getRegisterCount() == arguments
+                        && invocation.getRegisterC() == receiver && invocation.getRegisterD() == first
+                        && (second < 0 || invocation.getRegisterE() == second)
+                        && current.getOpcode() == (patch ? Opcode.INVOKE_VIRTUAL : Opcode.INVOKE_STATIC)
+                        && call(current, sig(patch ? stock : guarded)),
+                "Pinned Unity window request target or registers differ");
+        var body = new MutableMethodImplementation(implementation);
+        body.replaceInstruction(index, new BuilderInstruction35c(patch ? Opcode.INVOKE_STATIC : Opcode.INVOKE_VIRTUAL,
+                arguments, receiver, first, Math.max(second, 0), 0, 0, patch ? guarded : stock));
+        return withMethod(new RenderSite(owner, original, instructions, index), body);
+    }
+
     private static void patchAndVerify(Path output, Map<String, ClassDef> classes, RenderSite baseline) throws Exception {
         require(!Files.exists(output), "Fresh private DEX output expected");
         var instructions = baseline.instructions();
@@ -319,7 +368,7 @@ public final class UnityDexModule {
         try {
             write(unpatched, classes);
             Map<String, ClassDef> edited = new TreeMap<>(classes);
-            edited.put(PLAYER, withMethod(oldLabel, labelBody));
+            edited.put(PLAYER, windowRequests(withMethod(oldLabel, labelBody), true));
             edited.put(BILLING_RECEIVER, withMethod(oldBilling, billingBody));
             write(patched, edited);
             var decoded = sorted(DexFileFactory.loadDexFile(patched.toFile(), OPS).getClasses());
@@ -335,7 +384,7 @@ public final class UnityDexModule {
             var originalLookup = new ImmutableMethodReference(RESOURCES, "getString", List.of("I"), TEXT);
             restoreLabel.replaceInstruction(emittedLabel.index(),
                     new BuilderInstruction35c(Opcode.INVOKE_VIRTUAL, 2, 0, 4, 0, 0, 0, originalLookup));
-            decoded.put(PLAYER, withMethod(emittedLabel, restoreLabel));
+            decoded.put(PLAYER, windowRequests(withMethod(emittedLabel, restoreLabel), false));
             RenderSite emitted = site(decoded.values());
             require(sig(emitted.method()).equals(sig(baseline.method())) && emitted.index() == 1
                             && emitted.instructions().size() == 4
@@ -348,7 +397,7 @@ public final class UnityDexModule {
             decoded.put(emitted.owner().getType(), withMethod(emitted, reverse));
             write(reverted, decoded);
             require(Files.mismatch(unpatched, reverted) == -1,
-                    "Restoring the three expected edits did not recover all stock closure bytes");
+                    "Restoring the expected edits did not recover all stock closure bytes");
             Files.move(patched, output);
         } finally {
             Files.deleteIfExists(reverted);
@@ -356,7 +405,7 @@ public final class UnityDexModule {
             Files.deleteIfExists(unpatched);
             Files.deleteIfExists(dir);
         }
-        System.out.println("PRESERVATION PASS: tick, scoped accessibility label, and one billing registration; reverting all three restores stock DEX bytes");
+        System.out.println("PRESERVATION PASS: tick, accessibility label, billing registration and two scoped window calls; reverting restores all stock DEX bytes");
     }
 
     public static void main(String[] args) throws Exception {

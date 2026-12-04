@@ -5,11 +5,17 @@ import android.content.res.Configuration;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Surface;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 
 import com.unity3d.player.UnityPlayer;
 
+import java.lang.ref.WeakReference;
+import java.util.Map;
 import java.util.Objects;
+import java.util.WeakHashMap;
 
 /** Owns one native MV view inside an existing Activity. All host calls run on the UI thread. */
 public final class UnityMvHost implements AutoCloseable {
@@ -57,6 +63,37 @@ public final class UnityMvHost implements AutoCloseable {
     }
 
     private static boolean playerClaimed;
+    private static final Map<Window, WeakReference<View>> editorWindows = new WeakHashMap<>();
+
+    public static void preserveEditorWindow(Activity activity) {
+        requireMain();
+        final Window window = activity.getWindow();
+        synchronized (editorWindows) {
+            // Keep guarding this specific window while any queued Unity work
+            // can reach it, including after the inline view is hidden.
+            editorWindows.put(window, new WeakReference<>(window.getDecorView()));
+        }
+    }
+
+    /** Called only by the original UnityPlayer's pinned full-screen request. */
+    @SuppressWarnings("deprecation")
+    public static void setUnityWindowFlags(Window window, int flags, int mask) {
+        synchronized (editorWindows) {
+            if (editorWindows.containsKey(window)) mask &= ~WindowManager.LayoutParams.FLAG_FULLSCREEN;
+        }
+        if (mask != 0) window.setFlags(flags, mask);
+    }
+
+    /** Called only by the original UnityPlayer's pinned decor-view request. */
+    @SuppressWarnings("deprecation")
+    public static void setUnityDecorVisibility(View decor, int visibility) {
+        synchronized (editorWindows) {
+            for (WeakReference<View> editorDecor : editorWindows.values()) {
+                if (editorDecor.get() == decor) return;
+            }
+        }
+        decor.setSystemUiVisibility(visibility);
+    }
 
     private final Activity activity;
     private final FrameLayout container;

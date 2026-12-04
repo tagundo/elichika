@@ -107,6 +107,7 @@ final class OriginalMvEditorSession {
             }
             NativeMvActivity.loadPrivateFixtureAccount(activity);
             NativeMvActivity.loadPrivateStockCache(activity);
+            UnityMvHost.preserveEditorWindow(activity);
             host = new UnityMvHost(activity, mount, new UnityMvHost.SceneDriver() {
                 @Override public void prepare(UnityMvHost.Selection request, UnityMvHost.SceneSignals sink) {
                     signals = sink;
