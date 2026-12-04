@@ -94,6 +94,32 @@ final class StockMvFixtureCache {
         }
     }
 
+    static synchronized void installEditedTimeline(Path input, Path root) throws IOException {
+        final Pack pack = new Pack("pkgm/mvqa23", 486792,
+                "a27164a2ab59f71b8458d141de53cf0ce7b26343da61eb21c65965c00093191b");
+        if (!Files.isRegularFile(input, NO_LINKS) || Files.size(input) != pack.size()) {
+            throw new IOException("Invalid edited MV fixture");
+        }
+        final Path destination = root.resolve(pack.path());
+        ensureDirectory(destination.getParent());
+        if (Files.exists(destination, NO_LINKS)) {
+            if (!Files.isRegularFile(destination, NO_LINKS)) throw new IOException("Conflicting edited MV fixture");
+            try (InputStream source = Files.newInputStream(destination)) {
+                verify(source, null, pack);
+            }
+            return;
+        }
+        final Path staged = Files.createTempFile(destination.getParent(), ".edited-mv-", ".tmp");
+        try {
+            try (InputStream source = Files.newInputStream(input); OutputStream output = Files.newOutputStream(staged)) {
+                verify(source, output, pack);
+            }
+            Files.move(staged, destination, StandardCopyOption.ATOMIC_MOVE);
+        } finally {
+            Files.deleteIfExists(staged);
+        }
+    }
+
     private static void validateArchive(Path archive, Path staged) throws IOException {
         try (ZipFile zip = new ZipFile(archive.toFile())) {
             if (zip.size() != PACKS.size()) throw new IOException("Incomplete stock MV archive");

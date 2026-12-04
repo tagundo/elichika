@@ -12,6 +12,9 @@ on:
       verify_editor:
         type: boolean
         default: false
+      verify_edited_timeline:
+        type: boolean
+        default: false
       editor_host_sha256:
         type: string
         default: ''
@@ -34,6 +37,7 @@ jobs:
         shell: bash
         env:
           VERIFY_EDITOR: ${{ inputs.verify_editor }}
+          MV_EDITED_TIMELINE_OBSERVER: ${{ inputs.verify_edited_timeline }}
         run: |
           set -euo pipefail
           export ANDROID_SDK_ROOT=$ANDROID_HOME
@@ -74,6 +78,7 @@ jobs:
       VERIFY_PLAYBACK: ${{ inputs.verify_playback }}
       PREPARE_ORIGINAL_CACHE: ${{ inputs.prepare_original_cache }}
       VERIFY_EDITOR: ${{ inputs.verify_editor }}
+      VERIFY_EDITED_TIMELINE: ${{ inputs.verify_edited_timeline }}
       EDITOR_HOST_SHA256: ${{ inputs.editor_host_sha256 }}
     steps:
       - uses: actions/checkout@v4
@@ -166,6 +171,16 @@ jobs:
           ref: f67b48f93fe70ee90fa2605d020c84acdb693995
           path: loopback-fixture-source
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: inputs.verify_edited_timeline
+        with:
+          python-version: '3.12'
+      - name: Prepare edited timeline writer from the reviewed ModTools source
+        if: inputs.verify_edited_timeline
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 modtools
+          python3 -m pip install --disable-pip-version-check UnityPy==1.25.0
       - name: Prepare the pinned loopback account and archive ranges
         if: inputs.verify_playback
         shell: bash
@@ -178,6 +193,7 @@ jobs:
           if [[ "$PREPARE_ORIGINAL_CACHE" == true ]]; then
             options+=(--prefetch-song-packages --prefetch-common-cutin --prefetch-loading-card)
           fi
+          if [[ "$VERIFY_EDITED_TIMELINE" == true ]]; then options+=(--edited-replay); fi
           bash qa/native-mv/server/start_runner_fixture.sh "$PWD/loopback-fixture-source" \
             "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" "$work/fixture" "${options[@]}" > "$work/fixture/private-startup.log" 2>&1 &
           server=$!
@@ -217,12 +233,30 @@ jobs:
               adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; mkdir -p files; cat > files/mv-lab-account.bin'"
             test "$(adb -s "$device" shell "run-as com.tagundo.elichika stat -c '%s %a' files/mv-lab-account.bin" | tr -d '\r')" = '40 600'
             if [[ "$PREPARE_ORIGINAL_CACHE" == true ]]; then
-              python3 -B qa/native-mv/server/stage_native_player_packs.py \
-                --session qa/native-mv/inputs/fixtures/1203503-golden-session.json \
-                --inventory "$work/fixture/GL-Android-English.json" \
-                --catalog "$fixture/assets/db/gl/asset_a_en.db" --physical-root "$fixture/packs" \
-                --output "$work/original-packs" --receipt "$work/private-pack-receipt.json" \
-                --zip "$work/private-mv-cache.zip" --include-common-cutin --include-loading-card
+              if [[ "$VERIFY_EDITED_TIMELINE" == true ]]; then
+                python3 -B - "$fixture/edited-replay/mv-lab-edited-cache.zip" "$work/private-mv-cache.zip" <<'PY'
+          import shutil
+          import sys
+          from zipfile import ZipFile
+
+          with ZipFile(sys.argv[1]) as source, ZipFile(sys.argv[2], "x") as stock:
+              for entry in source.infolist():
+                  if entry.filename != "pkgm/mvqa23":
+                      with source.open(entry) as data, stock.open(entry, "w") as output:
+                          shutil.copyfileobj(data, output)
+              if len(stock.namelist()) != 25:
+                  raise ValueError("The stock part of the fixture has an unexpected pack count")
+          PY
+                { cat "$fixture/edited-replay/mvqa23"; sleep 1; } | \
+                  adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; cat > files/mv-lab-edited-pack'"
+              else
+                python3 -B qa/native-mv/server/stage_native_player_packs.py \
+                  --session qa/native-mv/inputs/fixtures/1203503-golden-session.json \
+                  --inventory "$work/fixture/GL-Android-English.json" \
+                  --catalog "$fixture/assets/db/gl/asset_a_en.db" --physical-root "$fixture/packs" \
+                  --output "$work/original-packs" --receipt "$work/private-pack-receipt.json" \
+                  --zip "$work/private-mv-cache.zip" --include-common-cutin --include-loading-card
+              fi
               { cat "$work/private-mv-cache.zip"; sleep 1; } | \
                 adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; cat > files/mv-lab-stock-cache.zip'"
               size=$(wc -c < "$work/private-mv-cache.zip")
@@ -246,7 +280,8 @@ jobs:
               --serial "$device" --report "$work/evidence/editor-transport.json" || transport_result=$?
             attempts=1
           else
-            adb -s "$device" shell am start -W -n com.tagundo.elichika/.mv.NativeMvActivity --ez verify_unwind true
+            adb -s "$device" shell am start -W -n com.tagundo.elichika/.mv.NativeMvActivity \
+              --ez verify_unwind true --ez verify_edited_timeline "$VERIFY_EDITED_TIMELINE"
           fi
           for attempt in $(seq 1 "$attempts"); do
             adb -s "$device" logcat -d -s ElichikaNativeMV:I Unity:W AndroidRuntime:E AudioTrack:E > "$work/private-host.log"
@@ -262,7 +297,9 @@ jobs:
                 print substr($0, 1, 33) " " substr($0, RSTART, RLENGTH)
               }
             ' "$work/private-host.log" > "$work/evidence/host.log"
-            if grep -qF "$marker" "$work/evidence/host.log" || grep -qE 'ElichikaNativeMV: (FAILED|original MV stage -1)' "$work/evidence/host.log"; then break; fi
+            if grep -qE 'ElichikaNativeMV: (FAILED|original MV stage -1)' "$work/evidence/host.log"; then break; fi
+            if grep -qF "$marker" "$work/evidence/host.log" &&
+               { [[ "$VERIFY_EDITED_TIMELINE" != true ]] || grep -qF 'Original replay t=' "$work/evidence/host.log"; }; then break; fi
             adb -s "$device" logcat -d -b crash > "$work/crash.log"
             if grep -qF '>>> com.tagundo.elichika <<<' "$work/crash.log"; then
               grep -E '>>> com.tagundo.elichika <<<|signal [0-9]+ \(SIG[A-Z]+\)|#[0-9]{2} pc ' "$work/crash.log" \
@@ -297,6 +334,10 @@ jobs:
           fi
           grep -E 'r.xp .*libunity\.so$' "$work/evidence/runtime-maps.log"
           grep -E 'r.xp .*libil2cpp\.so$' "$work/evidence/runtime-maps.log"
+          if [[ "$VERIFY_EDITED_TIMELINE" == true ]]; then
+            python3 -B qa/native-mv/server/verify_edited_replay.py \
+              "$fixture/edited-replay/edited-replay-receipt.json" "$work/evidence/host.log" "$work/evidence/edited-replay.json"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -14,6 +14,10 @@ if [[ $# == 3 ]]; then
     adapter=("$(realpath "$3")")
     flags=(-DELICHIKA_MV_LINK_ADAPTER -I../managed/runtime-adapter)
 fi
+observer=()
+if [[ ${MV_EDITED_TIMELINE_OBSERVER:-false} == true ]]; then
+    observer=(-DELICHIKA_NATIVE_MV_EDITED_REPLAY_OBSERVER)
+fi
 cd "$(dirname "$0")"
 mkdir -p "$dest"
 work=$(mktemp -d)
@@ -48,7 +52,7 @@ target_libs="$MV_NDK_SYSROOT/usr/lib/aarch64-linux-android"
 libraries="$target_libs/29"
 link_extra=()
 if [[ ${#adapter[@]} == 1 ]]; then
-    "${clang[@]}" -c "${adapter[0]}" -o "$work/adapter.o"
+    "${clang[@]}" "${observer[@]}" -c "${adapter[0]}" -o "$work/adapter.o"
     unwind=${MV_NDK_LIBUNWIND:-$MV_NDK_SYSROOT/../lib/clang/18/lib/linux/aarch64/libunwind.a}
     link_extra=("$work/adapter.o" "$target_libs/libc++_shared.so" "$unwind")
     cp "$target_libs/libc++_shared.so" "$dest/"
