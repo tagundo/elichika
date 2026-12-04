@@ -1,0 +1,20 @@
+name: Verify recovered Android MV Studio camera editing
+
+on:
+  push:
+    branches: ['codex/native-mv-live-camera-recovery-qa']
+    paths: ['.github/workflows/android-mv-camera-recovery-qa.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  device:
+    uses: ./.github/workflows/native-mv-runtime.yml
+    with:
+      verify_playback: true
+      prepare_original_cache: true
+      verify_editor: true
+      editor_host_run_id: '47289709281'
+      editor_diagnostics: camera-live
