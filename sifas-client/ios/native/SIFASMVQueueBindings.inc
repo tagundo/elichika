@@ -20,6 +20,7 @@ struct QueueNavigation {
     uint32_t sourceScene, transition;
     int32_t sourceDirector;
     bool consumedAssetSelection, qualityApplied, settingApplied, assetFailure;
+    bool usePickerDeck;
 };
 QueueNavigation queueNavigation{};
 QueuedSelection queueLoadedSelection{};
@@ -224,7 +225,7 @@ bool queueReadSetting(void *object, QueuedGraphics &graphics) {
 }
 bool queueApplyingSelection() {
     QueuedSelection current{};
-    return queueNavigation.phase==QueueNavigationPhase::Playing &&
+    return !queueNavigation.usePickerDeck && queueNavigation.phase==QueueNavigationPhase::Playing &&
         queueReadLiveIdentity(current) && queueSameLive(current,queueNavigation.selection);
 }
 int32_t queueReadMemberView(int32_t memberId) {
@@ -453,12 +454,19 @@ bool queueBeginningPicker(void *deckScene) {
     void *stageVO=load<void *>(vo,0x18);
     void *stages=stageVO?load<void *>(stageVO,0x10):nullptr;
     uint32_t countTabs=length(tabs,16),countStages=length(stages,64);
-    if(countTabs==UINT32_MAX||countStages==UINT32_MAX)return false;
+    if(!countTabs||!countStages||countTabs==UINT32_MAX||countStages==UINT32_MAX)return false;
     int32_t tabIndex=-1,stageIndex=-1;
+    void *pickerTab = queueNavigation.usePickerDeck ?
+        native<void *(*)(void *,const void *)>(kQueueGetTab)(tabGroup,nullptr) : nullptr;
     for(uint32_t i=0;i<countTabs;i++) {
         void *tab=element(tabs,i);
-        if(tab&&load<int32_t>(tab,0x10)==queueNavigation.selection.liveMaster&&
-           queueNullableValue(load<uint64_t>(tab,0x14))==queueNavigation.selection.deck)tabIndex=i;
+        if(!tab || load<int32_t>(tab,0x10)!=queueNavigation.selection.liveMaster)continue;
+        int32_t deck=queueNullableValue(load<uint64_t>(tab,0x14));
+        if(queueNavigation.usePickerDeck ? (tab==pickerTab && (deck==1 || deck==2)) :
+            deck==queueNavigation.selection.deck) {
+            tabIndex=i;
+            if(queueNavigation.usePickerDeck)queueNavigation.selection.deck=deck;
+        }
     }
     for(uint32_t i=0;i<countStages;i++) {
         void *stage=element(stages,i);
@@ -504,8 +512,9 @@ void queuePollNavigation(uint64_t generation, unsigned remaining) {
                     }
                 } else if(queueNavigation.assetFailure) {
                     queueCompleteNavigation(@"The registered MV formation could not be restored.");
-                } else if(queueNavigation.consumedAssetSelection && queueNavigation.qualityApplied &&
-                          queueNavigation.settingApplied && cached.ready && director && alive(director)) {
+                } else if((queueNavigation.usePickerDeck || (queueNavigation.consumedAssetSelection &&
+                          queueNavigation.qualityApplied && queueNavigation.settingApplied)) &&
+                          cached.ready && director && alive(director)) {
                     void *scene=queueFindUniqueUnityObject(*f.scene_pre_final.owner,true);
                     QueuedSelection observed{};
                     const auto &expected=queueNavigation.selection;
@@ -513,6 +522,11 @@ void queuePollNavigation(uint64_t generation, unsigned remaining) {
                        queueReadLiveIdentity(observed) &&
                        native<int32_t (*)(void *,const void *)>(kObjectInstanceID)(director,nullptr)!=queueNavigation.sourceDirector &&
                        queueSameLive(observed,expected)) {
+                        if(queueNavigation.usePickerDeck) {
+                            // The normal picker consumed its own formation and graphics.
+                            queueCompleteNavigation(nil);
+                            return;
+                        }
                         queueLoadedSelection=expected;
                         queueLoadedDirector=native<int32_t (*)(void *,const void *)>(kObjectInstanceID)(director,nullptr);
                         // This director now names the overridden load exactly.
