@@ -292,7 +292,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
             layout();
         };
         final OriginalMvEditorTransport opened = workerAvailable
-                ? new OriginalMvWorkerTransport(activity, parent, observer, this::workerExited)
+                ? new OriginalMvWorkerTransport(activity, parent, web, observer, this::workerExited)
                 : new OriginalMvEditorSession(activity, parent, () ->
                         closing == null && ownsDocument() && web.isShown() && (resumeKnown ? resumed : focusedAtOpen), observer);
         target = requested;
@@ -328,7 +328,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
                 .put("platform", "android").put("region", "gl")
                 .put("session", generation == null ? JSONObject.NULL : generation).put("playing", ready && snapshot.playing())
                 .put("time", ready ? snapshot.time() : 0).put("duration", ready ? snapshot.duration() : 0);
-        if (workerAvailable) status.put("preferredRenderer", "original");
+        if (workerAvailable) status.put("preferredRenderer", "original").put("viewportComposited", true);
         final OriginalMvEditorSession.CameraSnapshot camera = ready ? engine.cameraSnapshot() : null;
         if (camera != null) {
             final JSONArray pose = new JSONArray();

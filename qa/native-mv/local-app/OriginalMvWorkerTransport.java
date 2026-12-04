@@ -9,7 +9,9 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
@@ -26,6 +28,7 @@ import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
+import android.webkit.WebView;
 import android.widget.FrameLayout;
 
 import java.io.IOException;
@@ -42,6 +45,8 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     private static final int PROOF_WIDTH = 48, PROOF_HEIGHT = 27;
     private final Activity activity;
     private final FrameLayout parent;
+    private final WebView editor;
+    private final int editorBackground;
     private final SurfaceView output;
     private final OriginalMvEditorSession.Observer observer;
     private final Runnable unexpectedExit;
@@ -81,10 +86,13 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         }
     }
 
-    OriginalMvWorkerTransport(Activity activity, FrameLayout parent, OriginalMvEditorSession.Observer observer,
+    OriginalMvWorkerTransport(Activity activity, FrameLayout parent, WebView editor, OriginalMvEditorSession.Observer observer,
                               Runnable unexpectedExit) {
         this.activity = activity;
         this.parent = parent;
+        this.editor = editor;
+        editorBackground = editor.getBackground() instanceof ColorDrawable color ? color.getColor() : Color.WHITE;
+        editor.setBackgroundColor(Color.TRANSPARENT);
         this.observer = observer;
         this.unexpectedExit = unexpectedExit;
         packsReady = NativeMvActivity.hasPrivateFixture(activity);
@@ -123,7 +131,9 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         if (output.getParent() == null) {
             shape.leftMargin = x;
             shape.topMargin = y;
-            parent.addView(output, shape);
+            // An ordinary SurfaceView composites below the window. Have it
+            // clear its rectangle before the WebView paints the editor over it.
+            parent.addView(output, parent.indexOfChild(editor), shape);
         } else if (shape.width != width || shape.height != height || shape.leftMargin != x || shape.topMargin != y) {
             shape.width = width;
             shape.height = height;
@@ -132,7 +142,6 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
             output.setLayoutParams(shape);
         }
         output.setVisibility(View.VISIBLE);
-        output.bringToFront();
         parent.getLocationOnScreen(editorPosition);
         final int left = editorPosition[0] + x, top = editorPosition[1] + y;
         viewport.set(left, top, left + width, top + height);
@@ -480,6 +489,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         closeCompletion = null;
         output.getHolder().removeCallback(this);
         if (output.getParent() == parent) parent.removeView(output);
+        editor.setBackgroundColor(editorBackground);
         send(worker, token, FINISH, null, null);
     }
 }
