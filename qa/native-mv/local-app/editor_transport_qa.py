@@ -649,6 +649,10 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
         editor.click("#mv-native-toggle")
     ensure(editor.evaluate(original_toggle, read_only=True) == "true",
            "The editor did not select its original renderer")
+    before_inline = evidence_path.with_name(evidence_path.stem + "-before-inline.png")
+    if verify_original_import:
+        # Automatic import may reach the first frame while a screenshot is being collected.
+        device.capture_preview(before_inline, pid)
     editor.click("#mv-import-game")
     editor.select("#mv-game-region", "gl")
     editor.select("#mv-game-platform", "android")
@@ -664,16 +668,22 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
                "The editor did not enable its standard missing-asset download")
         if verify_original_import:
             private_worker.start(pid, before_editor_import=True)
+    opening_session = None
+    if verify_original_import:
+        editor.document_id = editor.current_document()
     import_started = time.monotonic()
     editor.click("#mv-game-load")
+    if verify_original_import and opening_home is not None:
+        opening_session = switch_home_while_opening(editor, device, pid, startup_seconds, evidence_path, opening_home)
 
     def loaded_stage():
         ensure(not editor.visible("#mv-status.mv-error"), "The installed editor rejected the stock MV import")
         return editor.visible("#mv-native-open")
 
     wait_for("imported MV's native stage", loaded_stage, startup_seconds)
-    # Anchor lifecycle assertions to the imported, interactive document.
-    editor.document_id = editor.current_document()
+    if opening_session is None:
+        # Anchor lifecycle assertions to the imported, interactive document.
+        editor.document_id = editor.current_document()
     original_import = None
     if verify_original_import:
         original_import = editor.evaluate("""(() => {
@@ -708,14 +718,14 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
         if not editor.visible("#mv-quality-mode"):
             editor.click("#mv-quality > summary")
         editor.select("#mv-quality-mode", str(original_quality))
-    device.capture_preview(evidence_path.with_name(evidence_path.stem + "-before-inline.png"), pid)
+    if not verify_original_import:
+        device.capture_preview(before_inline, pid)
     if private_worker and not verify_original_import:
         private_worker.start(pid)
     open_started = import_started if verify_original_import else time.monotonic()
     if not verify_original_import:
         editor.click("#mv-native-open")
-    opening_session = None
-    if opening_home is not None:
+    if opening_home is not None and opening_session is None:
         opening_session = switch_home_while_opening(editor, device, pid, startup_seconds, evidence_path, opening_home)
 
     def read_ready():
