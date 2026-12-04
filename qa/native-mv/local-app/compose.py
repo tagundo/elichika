@@ -15,6 +15,7 @@ from zipfile import ZipFile
 
 HOST_SHA = "8908a27b1ffe18c366687863e2605243cc08fd2e69b404eb8fec7cf2c3cca617"
 RUNTIME_SHA = "cbb589db6c0cad6680c7c1b86d4d423ffa12218a625be480bbcced5d832f0924"
+IL2CPP_SHA = "8e27a43fb725dac65879d4e586f056f3d3a8ff02292a13efd321d23b28b767f1"
 HOST_PACKAGE = "com.tagundo.elichika"
 ACTIVITY = HOST_PACKAGE + ".mv.NativeMvActivity"
 WORKER_ACTIVITY = HOST_PACKAGE + ".mv.OriginalMvWorkerActivity"
@@ -41,6 +42,18 @@ def check(condition, message):
 def file_sha(path):
     with path.open("rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def stop_at_original_services(library):
+    check(hashlib.sha256(library).hexdigest() == IL2CPP_SHA, "Original MV launcher input differs")
+    # GL 3.12.0 Launcher.Initialize.MoveNext has finished CommonInitialize and
+    # set isInitialized. Skip only its call to MoveForward, which opens the
+    # first game frontend scene. The adapter now owns the first transition.
+    call = 0x2789214
+    check(struct.unpack_from("<I", library, call - 16)[0] == 0x39002109 and
+          struct.unpack_from("<3I", library, call) == (0x97fffaf8, 0x2a1f03e0, 0x14000010),
+          "Original MV launcher transition no longer matches the reviewed call site")
+    return library[:call] + struct.pack("<I", 0xd503201f) + library[call + 4:]
 
 
 def unique_safe_files(archive):
@@ -187,6 +200,7 @@ def compose(args, metadata):
           "The Elichika host APK does not match its expected SHA-256")
     check(file_sha(args.runtime) == RUNTIME_SHA, "Expected pinned GL 2026.11.27.1 runtime input")
     check(not args.output.exists(), "Output APK already exists")
+    check(not args.direct_original_boot or args.isolated_editor, "Direct MV startup requires the isolated editor")
     host_dex = args.host_dex.read_bytes()
     runtime_dex = args.runtime_dex.read_bytes()
     for dex in (host_dex, runtime_dex):
@@ -230,6 +244,10 @@ def compose(args, metadata):
                 check(PAGE_PLANS.keys() <= RUNTIME_LIBRARIES, "Unexpected original runtime layout candidate")
                 replacements = {NATIVE_PREFIX + name: repage(name, runtime.read(NATIVE_PREFIX + name))
                                 for name in PAGE_PLANS}
+            if args.direct_original_boot:
+                name = NATIVE_PREFIX + "libil2cpp.so"
+                check(name not in replacements, "Original MV launcher unexpectedly needs native layout changes")
+                replacements[name] = stop_at_original_services(runtime.read(name))
             with ZipFile(args.output, "x", allowZip64=False) as output:
                 output_started = True
                 for name, member in host_files.items():
@@ -257,6 +275,7 @@ def main():
     parser.add_argument("--cxx-runtime", type=Path)
     parser.add_argument("--repage-original", action="store_true", help="Test the pinned GL native-library layout candidate")
     parser.add_argument("--isolated-editor", action="store_true", help="Use a private preview process for editor QA")
+    parser.add_argument("--direct-original-boot", action="store_true", help="Start the original services without the game frontend")
     parser.add_argument("--host-sha256", default=HOST_SHA,
                         help="Expected same-build host digest when composing a source-built Elichika APK")
     args = parser.parse_args()

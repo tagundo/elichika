@@ -93,6 +93,9 @@ struct Api {
     void (*field_set_value)(Ref, Field, void *);
 #ifdef ELICHIKA_NATIVE_MV_PRIVATE_PROFILE
     uint32_t (*field_get_flags)(Field);
+#ifdef ELICHIKA_NATIVE_MV_DIRECT_BOOT
+    void (*field_static_get_value)(Field, void *);
+#endif
     void (*field_static_set_value)(Field, void *);
     void (*runtime_class_init)(Class);
 #endif
@@ -149,6 +152,9 @@ struct Api {
         EXPORT(field_set_value);
 #ifdef ELICHIKA_NATIVE_MV_PRIVATE_PROFILE
         EXPORT(field_get_flags);
+#ifdef ELICHIKA_NATIVE_MV_DIRECT_BOOT
+        EXPORT(field_static_get_value);
+#endif
         EXPORT(field_static_set_value);
         EXPORT(runtime_class_init);
 #endif
@@ -756,6 +762,20 @@ struct Game {
     }
 #endif
 
+#ifdef ELICHIKA_NATIVE_MV_DIRECT_BOOT
+    bool launcherReady() {
+        const Class launcher = klass("LLAS", "Launcher");
+        const Field initialized = field(launcher, "isInitialized", klass("System", "Boolean"));
+        if (!(api.field_get_flags(initialized) & 0x10)) {
+            throw std::runtime_error("Original launcher readiness is not static");
+        }
+        api.runtime_class_init(launcher);
+        uint8_t ready = 0;
+        api.field_static_get_value(initialized, &ready);
+        return ready != 0;
+    }
+#endif
+
     void requireLocalEndpoint() {
         const auto configured = text(call(endpoint));
 #ifdef ELICHIKA_NATIVE_MV_PRIVATE_PROFILE
@@ -860,7 +880,7 @@ struct Game {
         return retained;
     }
 
-    void chooseLabLanguage(Ref manager) {
+    void choosePreviewLanguage() {
         requireLocalEndpoint();
         const Ref languages = call(getLanguages);
         if (!languages || api.array_length(languages) > 12) {
@@ -877,6 +897,10 @@ struct Game {
         void *arguments[] = {english};
         call(setLanguage, nullptr, arguments);
         call(savePreferences);
+    }
+
+    void chooseLabLanguage(Ref manager) {
+        choosePreviewLanguage();
         openScene(manager, splashTransitionData, splashCtor, splashId, splashScene);
     }
 
@@ -1276,6 +1300,9 @@ struct MvBootstrap {
     uint16_t privatePort = 0;
 #endif
     bool localStartupPrepared = false, languageRequested = false, authRequested = false;
+#ifdef ELICHIKA_NATIVE_MV_DIRECT_BOOT
+    bool directAccountAuthenticated = false;
+#endif
     bool allowStoredLocalAccount = false;
     bool editorTransport = false;
     AuthorizationKey authKey{};
@@ -1708,6 +1735,11 @@ struct MvBootstrap {
         }
         const Ref domain = api->domain_get();
         if (!domain) return;
+#ifdef ELICHIKA_NATIVE_MV_DIRECT_BOOT
+        const bool direct = editorTransport && privatePort != 0;
+#else
+        constexpr bool direct = false;
+#endif
         if (!game) {
             size_t count = 0;
             if (!api->domain_get_assemblies(domain, &count) || count == 0) {
@@ -1718,6 +1750,10 @@ struct MvBootstrap {
 #ifdef ELICHIKA_NATIVE_MV_PRIVATE_PROFILE
             if (privatePort) game->configurePrivateEndpoint(privatePort);
 #endif
+            if (direct) {
+                detail = "MV_BOOT phase=begin";
+                return;
+            }
         }
         if (game->domain != domain) throw std::runtime_error("Original IL2CPP domain changed during startup");
         const Ref manager = game->uniqueObject(game->sceneManager);
@@ -1743,6 +1779,32 @@ struct MvBootstrap {
         const Ref state = game->call(game->state);
         const int32_t scene = game->value<int32_t>(game->sceneId, manager);
         const bool authenticated = state && game->call(game->user, state) && game->value<uint8_t>(game->auth);
+#ifdef ELICHIKA_NATIVE_MV_DIRECT_BOOT
+        if (direct && status == MV_BOOTSTRAP_WAITING_FOR_SERVICES) {
+            if (!game->launcherReady()) return;
+            if (scene != noScene) throw std::runtime_error("MV_BOOT legacy-scene=" + std::to_string(scene));
+            if (!languageRequested) {
+                game->choosePreviewLanguage();
+                languageRequested = true;
+                detail = "MV_BOOT phase=services-ready scene=1";
+                return;
+            }
+            if (!authRequested) {
+                if (authenticated) throw std::runtime_error("Direct preview unexpectedly found an active account");
+                const bool retained = game->loginLocal(userId, priorAuthCount, authKey, allowStoredLocalAccount);
+                authRequested = true;
+                detail = retained ? "MV_BOOT phase=auth-request Requested original login with the saved private preview account"
+                                  : "MV_BOOT phase=auth-request Waiting for the original loopback login and authenticated user model";
+                return;
+            }
+            if (!authenticated) return;
+            if (!directAccountAuthenticated) {
+                directAccountAuthenticated = true;
+                detail = "MV_BOOT phase=authenticated scene=1";
+                return;
+            }
+        }
+#endif
         if (userId && !authRequested) {
             if (authenticated) {
                 if (!game->retainedLocalAccount(userId, allowStoredLocalAccount, authKey)) {
@@ -1788,7 +1850,8 @@ struct MvBootstrap {
             if (scene == mvScene) throw std::runtime_error("A different original MV scene is already active");
             nonceBefore = identity.nonce;
             game->requestPlay(request);
-            advance(MV_BOOTSTRAP_PLAY_REQUESTED, "Waiting for the original Play RPC and live state");
+            advance(MV_BOOTSTRAP_PLAY_REQUESTED, direct ? "MV_BOOT phase=play-request Waiting for the original Play RPC and live state"
+                                                      : "Waiting for the original Play RPC and live state");
             return;
         }
         if (status == MV_BOOTSTRAP_PLAY_REQUESTED) {

@@ -31,6 +31,10 @@ private_profile=()
 if [[ ${MV_PRIVATE_PROFILE:-false} == true ]]; then
     private_profile=(-DELICHIKA_NATIVE_MV_PRIVATE_PROFILE)
 fi
+if [[ ${MV_DIRECT_ORIGINAL_BOOT:-false} == true ]]; then
+    [[ ${MV_PRIVATE_PROFILE:-false} == true ]] || { printf 'Direct MV startup requires the private preview profile\n' >&2; exit 2; }
+    private_profile+=(-DELICHIKA_NATIVE_MV_DIRECT_BOOT)
+fi
 if [[ ${MV_FLOOR_RENDER_PROOF:-false} == true ]]; then
     floor_proof=(-DELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF)
 fi
