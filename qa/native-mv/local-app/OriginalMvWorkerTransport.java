@@ -143,7 +143,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     @Override public void hide() {
         viewport.setEmpty();
         output.setVisibility(View.INVISIBLE);
-        updateViewport();
+        if (!workerOwnsStartup()) updateViewport();
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) { }
