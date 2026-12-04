@@ -54,7 +54,7 @@ jobs:
             unzip -p "$aar" classes.jar > "$MV_WEBKIT_JAR"
             export MV_ANDROIDX_ANNOTATION_JAR="$RUNNER_TEMP/androidx-annotation.jar"
             curl -fsSLo "$MV_ANDROIDX_ANNOTATION_JAR" https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-jvm/1.6.0/annotation-jvm-1.6.0.jar
-            echo "60b10b5ef5769b79570172e015b8159405c92f034ba88b9391a977589c9deb4e15  $MV_ANDROIDX_ANNOTATION_JAR" | sha256sum -c
+            echo "60b10b5ef5769b79570172e015b8159405c92f034ba88b9391a977589c9deb4e  $MV_ANDROIDX_ANNOTATION_JAR" | sha256sum -c
             export MV_KOTLIN_STDLIB_JAR="$RUNNER_TEMP/kotlin-stdlib.jar"
             curl -fsSLo "$MV_KOTLIN_STDLIB_JAR" https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.24/kotlin-stdlib-1.9.24.jar
             echo "858b902696da9cf585ab9d98ffc1c2712269828354dfe9107e3711b084a36468  $MV_KOTLIN_STDLIB_JAR" | sha256sum -c
