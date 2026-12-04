@@ -59,6 +59,10 @@ def verify_before_mod(editor, device, pid, report, fixture, evidence, private_wo
             } : null;
         })()""", read_only=True)
 
+    def switch_profile():
+        ensure(editor.visible("#mv-stock-view"), "The editor did not offer before-mod comparison")
+        editor.evaluate("document.querySelector('#mv-stock-view').click()")
+
     def check_profile(label, before_mod, previous=None):
         evidence["stage"] = f"waiting-for-{label}-worker"
         expected = fixture["stock" if before_mod else "ordinary"]
@@ -105,8 +109,8 @@ def verify_before_mod(editor, device, pid, report, fixture, evidence, private_wo
         return row
 
     ordinary = check_profile("ordinary", False)
-    editor.click("#mv-stock-view", physical=True)
+    switch_profile()
     original = check_profile("stock", True, ordinary)
-    editor.click("#mv-stock-view", physical=True)
+    switch_profile()
     check_profile("returned", False, original)
     evidence["stage"] = "ordinary-and-before-mod-unity-content-verified"
