@@ -980,6 +980,7 @@ def main():
     parser.add_argument("--verify-live-camera", action="store_true")
     parser.add_argument("--verify-camera-delete", action="store_true", help="Delete and Undo a Camera1 shot in the original preview")
     parser.add_argument("--verify-free-camera", action="store_true", help="Orbit the paused original preview with Android touch")
+    parser.add_argument("--direct-free-camera", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--verify-isolated-editor", action="store_true")
     parser.add_argument("--original-high-quality", action="store_true")
     parser.add_argument("--verify-private-worker", action="store_true", help="Require a fresh app-owned server and profile")
@@ -992,6 +993,8 @@ def main():
                         help="Require the Android system to report this kernel page size in bytes")
     parser.add_argument("--trace-close-container", help="Trace the close in this dedicated local Android container")
     args = parser.parse_args()
+    if args.direct_free_camera and not args.verify_free_camera:
+        parser.error("--direct-free-camera requires --verify-free-camera")
     if args.verify_direct_boot and not args.verify_private_worker:
         parser.error("--verify-direct-boot requires --verify-private-worker")
     if args.first_open_only and not args.verify_direct_boot:
@@ -1052,7 +1055,8 @@ def main():
                     result["cameraDeletion"] = exercise_camera_delete(editor, device, pid, args.report)
                 if args.verify_free_camera:
                     from editor_free_camera_qa import exercise_free_camera
-                    result["freeCamera"] = exercise_free_camera(editor, device, pid, args.report)
+                    result["freeCamera"] = exercise_free_camera(
+                        editor, device, pid, args.report, direct_bridge=args.direct_free_camera)
                 if args.verify_live_camera:
                     from editor_live_camera_qa import exercise_live_camera
                     result["liveCamera"] = exercise_live_camera(editor, device, pid, args.report,

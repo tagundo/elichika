@@ -36,9 +36,10 @@ def read_frames(device, pid):
     return rows
 
 
-def bridge_request(editor, session, edits):
+def bridge_request(editor, session, values, *, command="previewEdits"):
     identifier = 1_700_000_000 + editor.sequence
-    request = json.dumps({"version": 1, "id": identifier, "command": "previewEdits", "session": session, "edits": edits})
+    payload = "pose" if command == "camera" else "edits"
+    request = json.dumps({"version": 1, "id": identifier, "command": command, "session": session, payload: values})
     return editor.evaluate(f"""new Promise((resolve, reject) => {{
         const bridge = window.ElichikaOriginalMvNative;
         const multiple = typeof bridge.addEventListener === 'function';

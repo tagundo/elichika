@@ -6,7 +6,7 @@ import re
 import time
 
 from editor_floor_render_qa import center_preview, changed_pixels, load_viewport
-from editor_live_camera_qa import IN_SHOT, NUMBER, close
+from editor_live_camera_qa import IN_SHOT, NUMBER, bridge_request, close
 from editor_transport_qa import ensure, wait_for
 
 
@@ -62,10 +62,26 @@ def camera_clock_reports(device, worker):
             CAMERA_REPORT.findall(device.native_mv_log(worker))}
 
 
-def exercise_free_camera(editor, device, pid, report):
+def orbit_for_bridge(pose):
+    x, y, z, w = pose[3:7]
+    angle = math.radians(-18) / 2
+    s, c = math.sin(angle), math.cos(angle)
+    orientation = [c * x + s * z, c * y + s * w, c * z - s * x, c * w - s * y]
+
+    def forward(q):
+        x, y, z, w = q
+        return [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)]
+
+    position = [origin + 4 * (before - after) for origin, before, after in
+                zip(pose[:3], forward(pose[3:7]), forward(orientation))]
+    return [*position, *orientation, pose[7]]
+
+
+def exercise_free_camera(editor, device, pid, report, *, direct_bridge=False):
     receipt = report.with_name(report.stem + "-free-camera.json")
     captures = {}
-    proof = {"stage": "waiting-for-capability", "captures": captures}
+    proof = {"stage": "waiting-for-capability", "captures": captures,
+             "driver": "native-bridge" if direct_bridge else "editor-controls"}
     try:
         ready = wait_for("the original free camera capability", editor.original_status, 20,
                          lambda s: s["phase"] == "ready" and "camera" in s["actions"] and s.get("freeCamera"))
@@ -97,7 +113,7 @@ def exercise_free_camera(editor, device, pid, report):
                    before["freeCamera"]["completedRequestId"] == after["freeCamera"]["completedRequestId"],
                    "The original timeline or camera moved during a compositor capture")
 
-        def camera_after(previous, active):
+        def camera_after(previous, active, request=None):
             latest = None
             changed_at = time.monotonic()
 
@@ -109,17 +125,26 @@ def exercise_free_camera(editor, device, pid, report):
                 token = camera["completedRequestId"]
                 if token != latest:
                     latest, changed_at = token, time.monotonic()
-                if (token > previous["completedRequestId"] and camera["active"] is active and
+                if (token > previous["completedRequestId"] and (request is None or token == request) and
+                        camera["active"] is active and
                         camera["commandResult"] == 1 and time.monotonic() - changed_at >= 0.5):
                     return camera
                 return None
 
             return wait_for("a new settled native free camera readback", settled, 15)
 
+        def direct_request(phase, previous, pose):
+            answer = bridge_request(editor, ready["session"], pose, command="camera")
+            token = (answer.get("result") or {}).get("cameraRequestId")
+            proof[f"{phase}Request"] = token
+            ensure(answer.get("ok") and token, f"The original camera bridge rejected {phase}")
+            return camera_after(previous, pose is not None, token)
+
         proof["stage"] = "capturing-game-camera"
-        wait_for("the editor camera mode control", lambda: editor.visible(MODE), 15)
-        ensure(editor.evaluate("document.querySelector('#mv-camera-mode').value", read_only=True) == "live",
-               "The original editor did not start in Game camera mode")
+        if not direct_bridge:
+            wait_for("the editor camera mode control", lambda: editor.visible(MODE), 15)
+            ensure(editor.evaluate("document.querySelector('#mv-camera-mode').value", read_only=True) == "live",
+                   "The original editor did not start in Game camera mode")
         project = project_signature(editor)
         if ready["playing"]:
             editor.play_control(True)
@@ -141,26 +166,35 @@ def exercise_free_camera(editor, device, pid, report):
         ensure(not camera["active"], "The original camera was already overridden at the stock frame")
 
         proof["stage"] = "enabling-free-camera"
-        editor.select(MODE, "orbit")
-        entered = camera_after(camera, True)
+        if direct_bridge:
+            entered = direct_request("enter", camera, camera["pose"])
+        else:
+            editor.select(MODE, "orbit")
+            entered = camera_after(camera, True)
         proof["entered"] = entered
-        wait_for("the scene to activate the free camera gesture",
-                 lambda: editor.visible("#mv-scene.mv-native-free-camera"), 10)
 
         proof["stage"] = "orbiting-free-camera"
-        bounds = center_preview(editor, device, pid)
-        proof["gesture"] = swipe_preview(editor, device, bounds)
-        orbited = camera_after(entered, True)
+        if direct_bridge:
+            orbited = direct_request("orbit", entered, orbit_for_bridge(entered["pose"]))
+        else:
+            wait_for("the scene to activate the free camera gesture",
+                     lambda: editor.visible("#mv-scene.mv-native-free-camera"), 10)
+            bounds = center_preview(editor, device, pid)
+            proof["gesture"] = swipe_preview(editor, device, bounds)
+            orbited = camera_after(entered, True)
         proof["orbited"] = orbited
         capture("orbited")
 
         proof["stage"] = "restoring-game-camera"
-        editor.select(MODE, "live")
-        restored = camera_after(orbited, False)
+        if direct_bridge:
+            restored = direct_request("restore", orbited, None)
+        else:
+            editor.select(MODE, "live")
+            restored = camera_after(orbited, False)
+            ensure(editor.evaluate("document.querySelector('#mv-camera-mode').value", read_only=True) == "live",
+                   "The camera selector did not return to Game camera")
         proof["restored"] = restored
         capture("restored")
-        ensure(editor.evaluate("document.querySelector('#mv-camera-mode').value", read_only=True) == "live",
-               "The camera selector did not return to Game camera")
         proof["projectUnchanged"] = project_signature(editor) == project
         ensure(proof["projectUnchanged"], "Free camera altered the editor project, its history, or its document")
 
@@ -181,7 +215,7 @@ def exercise_free_camera(editor, device, pid, report):
         orientation = min(math.dist(first[3:7], last[3:7]), math.dist(first[3:7], [-value for value in last[3:7]]))
         proof["orbitDelta"] = {"position": movement, "rotation": orientation, "fov": last[7] - first[7]}
         ensure(movement > 0.04 and orientation > 0.01 and close(first[7], last[7]),
-               "The Android gesture did not orbit the original Unity pose while retaining its lens")
+               "The original Unity pose did not orbit while retaining its lens")
         ensure(len({row["bounds"] for row in captures.values()}) == 1,
                "The same Unity viewport could not be compared across the free camera views")
         times = [row[key] for row in captures.values() for key in ("timeBefore", "timeAfter")]
