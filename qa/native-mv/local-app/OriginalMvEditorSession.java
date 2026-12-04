@@ -51,6 +51,7 @@ final class OriginalMvEditorSession {
     private volatile UnityMvHost.SceneSignals signals;
     private int difficulty, stage, asset;
     private boolean resumed;
+    private boolean previewVisible;
     private boolean started;
     private boolean closed;
     private boolean ready;
@@ -62,6 +63,12 @@ final class OriginalMvEditorSession {
         this.parent = parent;
         this.observer = observer;
         overlay = new FrameLayout(activity) {
+            @Override public void setVisibility(int visibility) {
+                // MainActivity also hides sibling views when selecting another tab.
+                if (started && !closed && visibility != View.VISIBLE) hide();
+                else super.setVisibility(visibility);
+            }
+
             @Override public boolean dispatchTouchEvent(MotionEvent event) {
                 return false; // The preview stays under the editor's input controls.
             }
@@ -70,8 +77,10 @@ final class OriginalMvEditorSession {
         overlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         mount = new FrameLayout(activity);
         overlay.addView(mount, new FrameLayout.LayoutParams(-1, -1));
-        overlay.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) ->
-                scheduleMeasuredStartup());
+        overlay.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (started && !previewVisible) parkOverlay();
+            else scheduleMeasuredStartup();
+        });
         focusListener = focused -> {
             if (host != null) host.onWindowFocusChanged(focused);
         };
@@ -93,7 +102,7 @@ final class OriginalMvEditorSession {
     }
 
     private void startMeasured() {
-        if (started || closed || !resumed || selection == null || !overlay.isShown() ||
+        if (started || closed || !resumed || !previewVisible || selection == null || !overlay.isShown() ||
                 !overlay.isAttachedToWindow() || overlay.getParent() != parent) return;
         final int width = mount.getWidth(), height = mount.getHeight();
         final FrameLayout.LayoutParams shape = (FrameLayout.LayoutParams) overlay.getLayoutParams();
@@ -195,12 +204,27 @@ final class OriginalMvEditorSession {
                 overlay.setLayoutParams(shape);
             }
         }
+        previewVisible = true;
+        overlay.setTranslationX(0);
         overlay.setVisibility(View.VISIBLE);
         overlay.bringToFront();
         scheduleMeasuredStartup();
     }
 
-    void hide() { overlay.setVisibility(View.INVISIBLE); }
+    void hide() {
+        previewVisible = false;
+        previous = null;
+        if (started) parkOverlay();
+        else overlay.setVisibility(View.INVISIBLE);
+    }
+
+    private void parkOverlay() {
+        if (overlay.getParent() != parent) return;
+        // Keep Unity's SurfaceView attached and its current buffer size intact.
+        final FrameLayout.LayoutParams shape = (FrameLayout.LayoutParams) overlay.getLayoutParams();
+        final int right = Math.max(overlay.getRight(), shape.leftMargin + shape.width);
+        overlay.setTranslationX(-(right + 1f));
+    }
 
     void resume() {
         resumed = true;
@@ -242,7 +266,7 @@ final class OriginalMvEditorSession {
     private void observeSurface() {
         if (closed || ready || signals == null) return;
         final SurfaceView surface = NativeMvActivity.findSurface(mount);
-        if (surface == null || surface.getWidth() == 0 || surface.getHeight() == 0 ||
+        if (!previewVisible || !overlay.isShown() || surface == null || surface.getWidth() == 0 || surface.getHeight() == 0 ||
                 !surface.getHolder().getSurface().isValid()) {
             main.postDelayed(this::observeSurface, 125);
             return;
@@ -266,6 +290,11 @@ final class OriginalMvEditorSession {
         }
         final UnityMvHost.SceneSignals sink = signals;
         if (closed || ready || sink == null) return;
+        if (!previewVisible || !overlay.isShown()) {
+            previous = null;
+            main.postDelayed(this::observeSurface, 125);
+            return;
+        }
         final int[] before = previous;
         previous = pixels;
         if (result == PixelCopy.SUCCESS && NativeMvActivity.changingFrame(before, pixels)) {
