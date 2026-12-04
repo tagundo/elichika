@@ -512,7 +512,7 @@ class Editor:
         }})()""")
 
 
-def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_quality=None):
+def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_quality=None, private_worker=None):
     wait_for("shipped Original renderer control", lambda: editor.visible("#mv-native-toggle"), 90)
     editor.click("#mv-native-toggle")
     ensure(editor.evaluate("document.querySelector('#mv-native-toggle').getAttribute('aria-pressed')") == "true",
@@ -539,6 +539,8 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
             editor.click("#mv-quality > summary")
         editor.select("#mv-quality-mode", str(original_quality))
     device.capture_preview(evidence_path.with_name(evidence_path.stem + "-before-inline.png"), pid)
+    if private_worker:
+        private_worker.start()
     editor.click("#mv-native-open")
 
     def read_ready():
@@ -558,6 +560,8 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
     if original_quality is not None:
         ensure(ready.get("qualityMode") == original_quality and ready.get("stageControl") is True,
                "The original Unity renderer did not use the editor's selected quality preset")
+    if private_worker:
+        private_worker.running("first-open", device.renderer_pid(pid))
     device.capture_preview(evidence_path.with_name(evidence_path.stem + "-inline.png"), pid)
 
     def read():
@@ -636,7 +640,7 @@ def exercise_stock_close(editor, device, pid, evidence_path, capture_trace):
             "clockBeforeClose": [before["time"], advanced["time"]]}
 
 
-def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds):
+def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds, private_worker=None):
     from editor_live_floor_qa import floor_state, select_stock_floor, set_field
 
     _, source, _ = select_stock_floor(editor)
@@ -710,10 +714,15 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
              value["time"] > returned["time"] + 0.3)
     focused_after_home = device.window_focus()
 
-    editor.click("#mv-native-toggle")
-    wait_for_web_handoff(editor, device, pid)
-    ensure(device.renderer_pid(pid) is None and clip_label() == label,
-           "The normal isolation close did not retire the worker and preserve the editor draft")
+    if private_worker is None:
+        editor.click("#mv-native-toggle")
+        wait_for_web_handoff(editor, device, pid)
+        ensure(device.renderer_pid(pid) is None and clip_label() == label,
+               "The normal isolation close did not retire the worker and preserve the editor draft")
+    else:
+        # The shipped Reopen native preview control acknowledges close before starting the next worker.
+        ensure(editor.evaluate("document.querySelector('#mv-native-toggle')?.getAttribute('aria-pressed')",
+                               read_only=True) == "true", "The original preview was unavailable for a clean restart")
 
     def open_again(previous_session):
         pressed = editor.evaluate("document.querySelector('#mv-native-toggle')?.getAttribute('aria-pressed')",
@@ -737,6 +746,8 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
     ensure(restarted is not None and restarted != worker and clip_label() == label,
            "The editor did not reopen its original MV in a fresh worker with the same draft")
     device.require_same_apk_uid(pid, restarted)
+    if private_worker:
+        private_worker.running("graceful-reopen", restarted)
     # Deliberately kill only the app-owned Unity worker in this disposable QA
     # device. The editor's existing document and draft must survive that loss.
     device.run("shell", "run-as", APP, "kill", "-KILL", str(restarted))
@@ -748,6 +759,8 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
 
     wait_for("the editor to handle loss of its private Unity worker", worker_lost, 20)
     ensure(clip_label() == label, "Unity worker loss erased the editor's real project edit")
+    if private_worker:
+        private_worker.worker_stopped()
     recovered = open_again(reopened["session"])
     replacement = device.renderer_pid(pid)
     ensure(replacement is not None and replacement not in {worker, restarted},
@@ -766,6 +779,8 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
     wait_for("Redo to restore the typed clip name after worker loss", clip_label, 8, lambda value: value == label)
     ensure(editor.evaluate("performance.timeOrigin", read_only=True) == document_start,
            "Recovering Unity replaced the original editor document")
+    if private_worker:
+        private_worker.running("recovered-after-owner-loss", replacement)
     device.capture_preview(evidence_path.with_name(evidence_path.stem + "-worker-recovered.png"), pid)
     result = {"normalClose": True, "sameEditorDocument": True, "draftRetained": True,
               "keyboardEdit": keyboard_edit, "sameTaskAfterHome": task, "focusedWindowsAfterHome": focused_after_home,
@@ -789,13 +804,20 @@ def main():
     parser.add_argument("--verify-live-camera", action="store_true")
     parser.add_argument("--verify-isolated-editor", action="store_true")
     parser.add_argument("--original-high-quality", action="store_true")
+    parser.add_argument("--verify-private-worker", action="store_true", help="Require a fresh app-owned server and profile")
     parser.add_argument("--trace-close-container", help="Trace the close in this dedicated local Android container")
     args = parser.parse_args()
     if args.trace_close_container and not (args.verify_live_floor or args.verify_stock_close):
         parser.error("--trace-close-container requires a close test")
     if args.verify_stock_close and (args.verify_live_camera or args.verify_live_floor or args.verify_isolated_editor):
         parser.error("--verify-stock-close must run by itself with the inline renderer")
+    if args.verify_private_worker and not args.verify_isolated_editor:
+        parser.error("--verify-private-worker requires --verify-isolated-editor")
     device = Device(args.adb, args.serial, isolated_editor=args.verify_isolated_editor)
+    private_worker = None
+    if args.verify_private_worker:
+        from editor_private_worker_qa import PrivateWorkerProof
+        private_worker = PrivateWorkerProof(device, args.report.with_name(args.report.stem + "-private-worker.json"))
     ensure(not device.run("shell", "pm", "path", "com.klab.lovelive.allstars.global", required=False).strip(),
            "The standalone GL app is installed on this dedicated test device")
     device.launch_editor()
@@ -819,7 +841,8 @@ def main():
             editor = Editor(device, pid, port, address)
             try:
                 result = exercise(editor, device, pid, args.startup_seconds, args.report,
-                                  original_quality=10 if args.original_high_quality else None)
+                                  original_quality=10 if args.original_high_quality else None,
+                                  private_worker=private_worker)
                 transport_passed = True
                 if args.verify_live_camera:
                     from editor_live_camera_qa import exercise_live_camera
@@ -834,7 +857,8 @@ def main():
                     playback = args.report.with_name(args.report.stem + "-isolated-playback.json")
                     playback.parent.mkdir(parents=True, exist_ok=True)
                     playback.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-                    result["isolatedRenderer"] = exercise_isolated_editor(editor, device, pid, args.report, args.startup_seconds)
+                    result["isolatedRenderer"] = exercise_isolated_editor(editor, device, pid, args.report,
+                                                                          args.startup_seconds, private_worker)
                 result["devtoolsReconnects"] = editor.reconnections
             except (RuntimeError, ConnectionClosed, InvalidHandshake, OSError, subprocess.TimeoutExpired):
                 try:
@@ -872,6 +896,9 @@ def main():
         diagnostic.write_text(receipt, encoding="utf-8")
         print(receipt, end="")
         raise
+    finally:
+        if private_worker:
+            private_worker.save()
     report = {"schema": "elichika.android-native-editor-transport/1", "region": "gl", "liveId": int(LIVE),
               "assetId": int(ASSET), "pickerStageId": int(STAGE), "checks": result}
     receipt = json.dumps(report, indent=2) + "\n"

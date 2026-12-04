@@ -57,7 +57,7 @@ jobs:
           MV_FLOOR_HIGH_QUALITY: ${{ inputs.editor_diagnostics == 'floor-high' || inputs.editor_diagnostics == 'floor-high-replay' }}
           MV_PREVIEW_QUALITY_OVERRIDE: ${{ inputs.verify_editor && (inputs.editor_diagnostics == 'camera-live' || inputs.editor_diagnostics == 'floor-quality-replay') }}
           MV_PAUSED_RENDER_PROOF: ${{ inputs.editor_diagnostics == 'floor-quality-replay' }}
-          MV_PRIVATE_PROFILE: ${{ inputs.editor_diagnostics == 'private-profile' }}
+          MV_PRIVATE_PROFILE: ${{ inputs.editor_diagnostics == 'private-profile' || inputs.editor_diagnostics == 'private-worker' }}
         run: |
           set -euo pipefail
           export ANDROID_SDK_ROOT=$ANDROID_HOME
@@ -155,6 +155,10 @@ jobs:
           sudo apt-get install -y adb apksigner zipalign aapt
           case "$EDITOR_DIAGNOSTICS" in
             off|floor-render|floor-replay|floor-high|floor-high-replay|floor-quality-replay|camera-live|isolated-editor|private-profile|page-mv) ;;
+            private-worker)
+              [[ "$VERIFY_EDITOR" == true && "$VERIFY_PLAYBACK" == false && "$PREPARE_ORIGINAL_CACHE" == false &&
+                 "$VERIFY_EDITED_TIMELINE" == false && "$VERIFY_CAMERA_CLIP" == false ]]
+              ;;
             close-stock|close-edited|web-only) sudo apt-get install -y gdb ;;
             *) echo "Invalid editor diagnostics mode" >&2; exit 1 ;;
           esac
@@ -212,7 +216,7 @@ jobs:
           layout_options=()
           case "$EDITOR_DIAGNOSTICS" in
             page-mv) layout_options+=(--repage-original) ;;
-            isolated-editor|camera-live|floor-quality-replay) layout_options+=(--isolated-editor --repage-original) ;;
+            isolated-editor|camera-live|floor-quality-replay|private-worker) layout_options+=(--isolated-editor --repage-original) ;;
           esac
           python3 local-app/compose.py --host "$host_apk" "${host_pin[@]}" \
             --runtime "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" --host-dex "$host/classes.dex" \
@@ -371,6 +375,7 @@ jobs:
           marker='original IL2CPP domain and UnityMain thread observed'
           attempts=90
           if [[ "$VERIFY_PLAYBACK" == true ]]; then marker='FIRST_FRAME'; attempts=300; fi
+          if [[ "$EDITOR_DIAGNOSTICS" == private-worker ]]; then marker='FIRST_FRAME'; fi
           transport_result=0
           if [[ "$VERIFY_EDITOR" == true ]]; then
             adb -s "$device" shell pm grant com.tagundo.elichika android.permission.POST_NOTIFICATIONS
@@ -396,6 +401,7 @@ jobs:
               close-edited) editor_checks+=(--trace-close-container elichika-original-mv-qa) ;;
               web-only) editor_packages+=(Pillow==11.3.0) ;;
               isolated-editor) editor_checks=(--verify-isolated-editor) ;;
+              private-worker) editor_checks=(--verify-isolated-editor --verify-private-worker) ;;
             esac
             "$work/editor-venv/bin/pip" install --disable-pip-version-check "${editor_packages[@]}"
             if [[ "$EDITOR_DIAGNOSTICS" == web-only ]]; then
@@ -443,7 +449,7 @@ jobs:
           fi
           process=com.tagundo.elichika
           case "$EDITOR_DIAGNOSTICS" in
-            isolated-editor|camera-live|floor-quality-replay) process+=:original_mv ;;
+            isolated-editor|camera-live|floor-quality-replay|private-worker) process+=:original_mv ;;
           esac
           pid=$(adb -s "$device" shell pidof "$process" | tr -d '\r' || true)
           if [[ -n "$pid" ]]; then

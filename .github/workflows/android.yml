@@ -21,7 +21,7 @@ on:
       original_mv_editor_diagnostics:
         description: "Additional ARM64 evidence for the original editor renderer"
         type: choice
-        options: ['off', 'floor-render', 'floor-replay', 'floor-high', 'floor-high-replay', 'floor-quality-replay', 'camera-live', 'close-stock', 'close-edited', 'web-only', 'isolated-editor', 'private-profile', 'page-mv', 'page-loader']
+        options: ['off', 'floor-render', 'floor-replay', 'floor-high', 'floor-high-replay', 'floor-quality-replay', 'camera-live', 'close-stock', 'close-edited', 'web-only', 'isolated-editor', 'private-worker', 'private-profile', 'page-mv', 'page-loader']
         default: 'off'
       original_mv_edited_timeline_qa:
         description: "Verify camera and effect edits in the original Unity engine with a private fixture"
@@ -82,7 +82,7 @@ jobs:
   original-mv-runtime-qa:
     if: >-
       github.event_name == 'workflow_dispatch' && !inputs.original_mv_editor_qa && inputs.release_tag == '' &&
-      inputs.original_mv_editor_diagnostics != 'page-loader' &&
+      inputs.original_mv_editor_diagnostics != 'page-loader' && inputs.original_mv_editor_diagnostics != 'private-worker' &&
       (inputs.original_mv_runtime_qa || inputs.original_mv_edited_timeline_qa || inputs.original_mv_camera_clip_qa != 'off' || inputs.original_mv_editor_diagnostics == 'page-mv' || inputs.original_mv_editor_diagnostics == 'private-profile')
     permissions:
       contents: read
@@ -107,8 +107,8 @@ jobs:
       actions: read
     uses: ./.github/workflows/native-mv-runtime.yml
     with:
-      verify_playback: true
-      prepare_original_cache: true
+      verify_playback: ${{ inputs.original_mv_editor_diagnostics != 'private-worker' }}
+      prepare_original_cache: ${{ inputs.original_mv_editor_diagnostics != 'private-worker' }}
       verify_editor: true
       editor_diagnostics: ${{ inputs.original_mv_editor_diagnostics }}
       editor_host_sha256: ${{ needs.build.outputs.debug_apk_sha256 }}
@@ -118,7 +118,7 @@ jobs:
     if: >-
       github.event_name != 'workflow_dispatch' ||
       (inputs.original_mv_editor_diagnostics != 'page-loader' &&
-       ((!inputs.original_mv_runtime_qa && !inputs.original_mv_editor_qa && !inputs.original_mv_edited_timeline_qa && inputs.original_mv_camera_clip_qa == 'off' && inputs.original_mv_editor_diagnostics != 'page-mv' && inputs.original_mv_editor_diagnostics != 'private-profile') ||
+       ((!inputs.original_mv_runtime_qa && !inputs.original_mv_editor_qa && !inputs.original_mv_edited_timeline_qa && inputs.original_mv_camera_clip_qa == 'off' && inputs.original_mv_editor_diagnostics != 'page-mv' && inputs.original_mv_editor_diagnostics != 'private-profile' && inputs.original_mv_editor_diagnostics != 'private-worker') ||
         (inputs.original_mv_editor_qa && inputs.release_tag == '' && inputs.original_mv_editor_host_run == '')))
     runs-on: ubuntu-latest
     outputs:
