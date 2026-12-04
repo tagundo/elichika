@@ -45,7 +45,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Activity activity;
     private final WebView web;
-    private OriginalMvEditorSession engine;
+    private OriginalMvEditorTransport engine;
     private Target target;
     private Viewport viewport;
     private String phase = "idle";
@@ -59,6 +59,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private boolean pauseWhenIdle;
     private boolean previewMayBeEdited;
     private Closing closing;
+    private boolean suspendingForClose;
     private final Runnable pollCommand = this::poll;
     private final Runnable retryClose = this::closeWhenIdle;
 
@@ -233,13 +234,16 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         if (!(web.getParent() instanceof FrameLayout parent)) throw new IOException("Original MV preview is unavailable");
         // The WebView can be attached after the Activity's initial onResume.
         final boolean focusedAtOpen = activity.hasWindowFocus();
-        final OriginalMvEditorSession opened = new OriginalMvEditorSession(activity, parent, () ->
-                closing == null && ownsDocument() && (resumeKnown ? resumed : focusedAtOpen), (ready, failed) -> {
+        final OriginalMvEditorSession.Observer observer = (ready, failed) -> {
             if ("closed".equals(phase)) return;
             if (failed) phase = "error";
             else if (ready) phase = "ready";
             layout();
-        });
+        };
+        final OriginalMvEditorTransport opened = OriginalMvWorkerTransport.isConfigured(activity)
+                ? new OriginalMvWorkerTransport(activity, parent, observer, this::workerExited)
+                : new OriginalMvEditorSession(activity, parent, () ->
+                        closing == null && ownsDocument() && (resumeKnown ? resumed : focusedAtOpen), observer);
         target = requested;
         generation = Long.toString(++nextGeneration);
         phase = "opening";
@@ -418,7 +422,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     }
 
     private void closeWhenIdle() {
-        if (closing == null || pending != null || (resumeKnown && !resumed)) return;
+        if (closing == null || suspendingForClose || pending != null || (resumeKnown && !resumed)) return;
         main.removeCallbacks(retryClose);
         final OriginalMvEditorSession.Snapshot snapshot = engine.snapshot();
         if (previewMayBeEdited) {
@@ -445,24 +449,37 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     }
 
     private void finishClose(int result) {
+        suspendingForClose = true;
+        engine.suspendForClose(suspended -> finishHandoff(result <= 0 ? result : suspended));
+    }
+
+    private void finishHandoff(int result) {
         final Closing finished = closing;
         closing = null;
+        suspendingForClose = false;
         generation = null;
         viewport = null;
         if (result <= 0) phase = "error";
         else if (!"error".equals(phase)) phase = "closed";
         // The editor resumes its WebGL preview after receiving this reply.
-        Log.i(TAG, "MV_EDITOR PLAYER_PAUSE_BEGIN");
-        engine.pause();
-        Log.i(TAG, "MV_EDITOR PLAYER_PAUSE_RETURNED");
-        Log.i(TAG, "MV_EDITOR CLOSE_HIDE_BEGIN");
-        engine.hide();
-        Log.i(TAG, "MV_EDITOR CLOSE_HIDE_RETURNED");
         if (finished.reply() != null && ownsDocument()) {
             Log.i(TAG, "MV_EDITOR CLOSE_REPLY_BEGIN");
             finishReply(finished.reply(), finished.id(), result);
             Log.i(TAG, "MV_EDITOR CLOSE_REPLY_SENT");
         }
+    }
+
+    private void workerExited() {
+        previewMayBeEdited = false;
+        pauseWhenIdle = false;
+        pending = null;
+        main.removeCallbacks(pollCommand);
+        main.removeCallbacks(retryClose);
+        if (closing != null) finishHandoff(1);
+        generation = null;
+        phase = "closed";
+        viewport = null;
+        layout();
     }
 
     private void suspend() {

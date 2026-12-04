@@ -23,7 +23,7 @@ import java.util.function.BooleanSupplier;
 import dev.elichika.native_mv.UnityMvHost;
 
 /** A single original Unity view and its render-thread controller. */
-final class OriginalMvEditorSession {
+final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     private static final String TAG = "ElichikaNativeMV";
     private static final int FRAME_WIDTH = 48;
     private static final int FRAME_HEIGHT = 27;
@@ -90,7 +90,7 @@ final class OriginalMvEditorSession {
         });
     }
 
-    void prepare(int live, int difficulty, int stage, int asset, boolean resumed) {
+    @Override public void prepare(int live, int difficulty, int stage, int asset, boolean resumed) {
         selection = new UnityMvHost.Selection(UnityMvHost.Region.GL, live);
         this.difficulty = difficulty;
         this.stage = stage;
@@ -183,15 +183,15 @@ final class OriginalMvEditorSession {
         }
     }
 
-    boolean ready() { return ready; }
+    @Override public boolean ready() { return ready; }
 
-    Snapshot snapshot() { return host == null || closed ? null : readOriginalSnapshot(); }
+    @Override public Snapshot snapshot() { return host == null || closed ? null : readOriginalSnapshot(); }
 
-    boolean command(int command, long id, double seconds) {
+    @Override public boolean command(int command, long id, double seconds) {
         return host != null && !closed && sendOriginalCommand(command, id, seconds);
     }
 
-    boolean previewEdits(long id, TimelineEdit[] edits) {
+    @Override public boolean previewEdits(long id, TimelineEdit[] edits) {
         if (host == null || closed) return false;
         final int[] kindsAndTracks = new int[2 * edits.length];
         final double[] values = new double[5 * edits.length];
@@ -208,7 +208,7 @@ final class OriginalMvEditorSession {
         return sendOriginalEdits(id, kindsAndTracks, values);
     }
 
-    void place(int x, int y, int width, int height) {
+    @Override public void place(int x, int y, int width, int height) {
         if (closed || width < 2 || height < 2) return;
         final boolean wasVisible = previewVisible;
         if (overlay.getParent() == null) {
@@ -235,7 +235,7 @@ final class OriginalMvEditorSession {
         scheduleMeasuredStartup();
     }
 
-    void hide() {
+    @Override public void hide() {
         previewVisible = false;
         previous = null;
         if (started) parkOverlay();
@@ -250,7 +250,7 @@ final class OriginalMvEditorSession {
         overlay.setTranslationX(-(right + 1f));
     }
 
-    void resume() {
+    @Override public void resume() {
         resumed = true;
         if (host == null) {
             scheduleMeasuredStartup();
@@ -260,7 +260,7 @@ final class OriginalMvEditorSession {
         host.onResume();
     }
 
-    void pause() {
+    @Override public void pause() {
         resumed = false;
         if (host != null) {
             host.onWindowFocusChanged(false);
@@ -268,15 +268,15 @@ final class OriginalMvEditorSession {
         }
     }
 
-    void setConfiguration(Configuration configuration) {
+    @Override public void setConfiguration(Configuration configuration) {
         if (host != null) host.onConfigurationChanged(configuration);
     }
 
-    void onLowMemory() {
+    @Override public void onLowMemory() {
         if (host != null) host.onLowMemory();
     }
 
-    void close() {
+    @Override public void close() {
         if (closed) return;
         closed = true;
         FovMod.setInlinePreview(activity, null);

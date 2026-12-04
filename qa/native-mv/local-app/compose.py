@@ -17,6 +17,7 @@ HOST_SHA = "8908a27b1ffe18c366687863e2605243cc08fd2e69b404eb8fec7cf2c3cca617"
 RUNTIME_SHA = "cbb589db6c0cad6680c7c1b86d4d423ffa12218a625be480bbcced5d832f0924"
 HOST_PACKAGE = "com.tagundo.elichika"
 ACTIVITY = HOST_PACKAGE + ".mv.NativeMvActivity"
+WORKER_ACTIVITY = HOST_PACKAGE + ".mv.OriginalMvWorkerActivity"
 ANDROID = "http://schemas.android.com/apk/res/android"
 NONE = 0xFFFFFFFF
 NATIVE_PREFIX = "lib/arm64-v8a/"
@@ -55,7 +56,7 @@ def unique_safe_files(archive):
     return rows
 
 
-def annotate_manifest(blob, metadata):
+def annotate_manifest(blob, metadata, isolated_editor=False):
     # Reuse the repo's tested binary XML chunks, string-pool and attribute reader.
     chunks = metadata.xml_chunks(blob)
     sections = [part[3] for part in chunks]
@@ -75,7 +76,8 @@ def annotate_manifest(blob, metadata):
     def android_attribute(resource_id, name, kind, value):
         if resource_id in resource_map:
             key = resource_map.index(resource_id)
-            check(pool.values[key] == name, f"Unexpected Android attribute {name}")
+            existing = pool.values[key] if key < pool.count else additions[key - pool.count]
+            check(existing == name, f"Unexpected Android attribute {name}")
         else:
             key = string_index(name)
             if key >= len(resource_map):
@@ -108,7 +110,7 @@ def annotate_manifest(blob, metadata):
                 app_start = i
             declared = attrs.get((ANDROID, "name"))
             if name == "activity" and declared is not None and declared[2] == 3:
-                check(pool.values[declared[3]] != ACTIVITY, "Elichika MV probe Activity already exists")
+                check(pool.values[declared[3]] not in {ACTIVITY, WORKER_ACTIVITY}, "Elichika MV Activity already exists")
             stack.append((namespace, key))
         else:
             check(stack and stack.pop() == (namespace, key), "Mismatched XML elements")
@@ -127,13 +129,23 @@ def annotate_manifest(blob, metadata):
     ]
     line = struct.unpack_from("<I", sections[app_start], 8)[0]
     node = string_index("activity")
-    sections[app_end] = (
-        struct.pack("<HHIII", 0x102, 16, 36 + 20 * len(attributes), line, NONE)
-        + struct.pack("<II6H", NONE, node, 20, 20, len(attributes), 0, 0, 0)
-        + b"".join(attributes)
-        + struct.pack("<HH5I", 0x103, 16, 24, line, NONE, NONE, node)
-        + sections[app_end]
-    )
+
+    def activity_node(attrs):
+        return (struct.pack("<HHIII", 0x102, 16, 36 + 20 * len(attrs), line, NONE)
+                + struct.pack("<II6H", NONE, node, 20, 20, len(attrs), 0, 0, 0)
+                + b"".join(attrs)
+                + struct.pack("<HH5I", 0x103, 16, 24, line, NONE, NONE, node))
+
+    nodes = activity_node(attributes)
+    if isolated_editor:
+        nodes += activity_node([
+            android_attribute(0x01010000, "theme", 1, 0x0103022E),
+            android_attribute(0x01010003, "name", 3, WORKER_ACTIVITY),
+            android_attribute(0x01010010, "exported", 0x12, 0),
+            android_attribute(0x01010011, "process", 3, ":original_mv"),
+            android_attribute(0x0101001F, "configChanges", 0x11, 0x4DA0),
+        ])
+    sections[app_end] = nodes + sections[app_end]
     if app_debuggable is None:
         debuggable = android_attribute(0x0101000F, "debuggable", 0x12, NONE)
         app = bytearray(sections[app_start])
@@ -180,6 +192,8 @@ def compose(args, metadata):
     for dex in (host_dex, runtime_dex):
         check(dex.startswith(b"dex\n") and len(dex) >= 112, "Expected a compiled DEX input")
     check(ACTIVITY.replace(".", "/").encode() in host_dex, "Elichika MV Activity is absent from host DEX")
+    if args.isolated_editor:
+        check(WORKER_ACTIVITY.replace(".", "/").encode() in host_dex, "Elichika MV worker is absent from host DEX")
     check(b"Lcom/unity3d/player/UnityPlayer;" in runtime_dex, "UnityPlayer is absent from runtime DEX")
     bridge = args.bridge.read_bytes()
     check(bridge[:7] == b"\x7fELF\x02\x01\x01" and struct.unpack_from("<H", bridge, 18)[0] == 183,
@@ -207,7 +221,7 @@ def compose(args, metadata):
                   "The original MV adapter collides with a host library")
             for required in ("boot.config", "globalgamemanagers", "Managed/Metadata/global-metadata.dat"):
                 check("assets/bin/Data/" + required in runtime_names, f"Required Unity asset is absent: {required}")
-            manifest = annotate_manifest(host.read("AndroidManifest.xml"), metadata)
+            manifest = annotate_manifest(host.read("AndroidManifest.xml"), metadata, args.isolated_editor)
             replacements = {}
             if args.repage_original:
                 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "page-compat"))
@@ -242,6 +256,7 @@ def main():
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--cxx-runtime", type=Path)
     parser.add_argument("--repage-original", action="store_true", help="Test the pinned GL native-library layout candidate")
+    parser.add_argument("--isolated-editor", action="store_true", help="Use a private process and display for editor QA")
     parser.add_argument("--host-sha256", default=HOST_SHA,
                         help="Expected same-build host digest when composing a source-built Elichika APK")
     args = parser.parse_args()

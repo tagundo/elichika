@@ -15,8 +15,10 @@ public final class FovMod {
     private FovMod() {}
 
     public static void setInlinePreview(Activity owner, BooleanSupplier visible) {
-        if (Looper.myLooper() != Looper.getMainLooper() || owner == null ||
-                !"com.tagundo.elichika.MainActivity".equals(owner.getClass().getName())) return;
+        if (Looper.myLooper() != Looper.getMainLooper() || owner == null) return;
+        final String activity = owner.getClass().getName();
+        if (!"com.tagundo.elichika.MainActivity".equals(activity) &&
+                !"com.tagundo.elichika.mv.OriginalMvWorkerActivity".equals(activity)) return;
         if (visible == null && owner != inlineOwner.get()) return;
         inlineOwner = new WeakReference<>(visible == null ? null : owner);
         inlineVisible = new WeakReference<>(visible);

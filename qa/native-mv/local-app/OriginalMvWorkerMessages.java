@@ -1,0 +1,99 @@
+package com.tagundo.elichika.mv;
+
+import android.os.Bundle;
+import android.os.Message;
+import android.os.Messenger;
+import android.os.Process;
+import android.os.RemoteException;
+
+final class OriginalMvWorkerMessages {
+    static final String TAG = "ElichikaNativeMV";
+    static final String SESSION = "session";
+    static final String OWNER = "owner";
+    static final String DISPLAY = "display";
+    static final String TARGET = "target";
+
+    static final int CONNECTED = 1, SNAPSHOT = 2, FRAME = 3, FAILED = 4, SUSPENDED = 5, FINISHED = 6;
+    static final int RESUME = 11, PAUSE = 12, COMMAND = 13, EDITS = 14, SUSPEND = 15, FINISH = 16;
+    static final int EDIT_LIMIT = 8;
+
+    private OriginalMvWorkerMessages() {}
+
+    static boolean isOwner(Message message, String token) {
+        return token != null && message.sendingUid == Process.myUid() &&
+                token.equals(message.getData().getString(SESSION));
+    }
+
+    static boolean send(Messenger destination, String token, int operation, Bundle data, Messenger reply) {
+        if (destination == null || token == null) return false;
+        final Message message = Message.obtain(null, operation);
+        final Bundle payload = data == null ? new Bundle() : data;
+        payload.putString(SESSION, token);
+        message.setData(payload);
+        message.replyTo = reply;
+        try {
+            destination.send(message);
+            return true;
+        } catch (RemoteException disconnected) {
+            return false;
+        }
+    }
+
+    static Bundle snapshot(OriginalMvEditorSession.Snapshot snapshot, long rejected) {
+        final Bundle data = new Bundle();
+        if (snapshot == null) return data;
+        data.putBoolean("ready", snapshot.ready());
+        data.putBoolean("playing", snapshot.playing());
+        data.putDouble("time", snapshot.time());
+        data.putDouble("duration", snapshot.duration());
+        final boolean rejectionIsNewer = rejected > snapshot.completed();
+        data.putLong("request", rejectionIsNewer ? rejected : snapshot.completed());
+        data.putInt("result", rejectionIsNewer ? -1 : snapshot.result());
+        data.putInt("capabilities", snapshot.editCapabilities());
+        return data;
+    }
+
+    static OriginalMvEditorSession.Snapshot readSnapshot(Bundle data) {
+        if (!data.containsKey("request")) return null;
+        final double time = data.getDouble("time"), duration = data.getDouble("duration");
+        if (!Double.isFinite(time) || !Double.isFinite(duration) || time < 0 || duration < 0) return null;
+        return new OriginalMvEditorSession.Snapshot(time, duration, data.getLong("request"),
+                data.getBoolean("ready"), data.getBoolean("playing"), data.getInt("result"),
+                data.getInt("capabilities"));
+    }
+
+    static Bundle edits(long request, OriginalMvEditorSession.TimelineEdit[] edits) {
+        final int[] types = new int[edits.length * 2];
+        final double[] numbers = new double[edits.length * 5];
+        for (int i = 0; i < edits.length; i++) {
+            final OriginalMvEditorSession.TimelineEdit edit = edits[i];
+            types[2 * i] = edit.kind();
+            types[2 * i + 1] = edit.track();
+            numbers[5 * i] = edit.sourceStart();
+            numbers[5 * i + 1] = edit.sourceDuration();
+            numbers[5 * i + 2] = edit.start();
+            numbers[5 * i + 3] = edit.duration();
+            numbers[5 * i + 4] = edit.value();
+        }
+        final Bundle data = new Bundle();
+        data.putLong("request", request);
+        data.putIntArray("types", types);
+        data.putDoubleArray("numbers", numbers);
+        return data;
+    }
+
+    static OriginalMvEditorSession.TimelineEdit[] readEdits(Bundle data) {
+        final int[] types = data.getIntArray("types");
+        final double[] numbers = data.getDoubleArray("numbers");
+        if (types == null || numbers == null || types.length % 2 != 0 || types.length > 2 * EDIT_LIMIT ||
+                numbers.length != (types.length / 2) * 5) return null;
+        for (double value : numbers) if (!Double.isFinite(value)) return null;
+        final OriginalMvEditorSession.TimelineEdit[] edits = new OriginalMvEditorSession.TimelineEdit[types.length / 2];
+        for (int i = 0; i < edits.length; i++) {
+            if (types[2 * i] < 1 || types[2 * i] > 4 || types[2 * i + 1] < 1 || types[2 * i + 1] > 2) return null;
+            edits[i] = new OriginalMvEditorSession.TimelineEdit(types[2 * i], types[2 * i + 1],
+                    numbers[5 * i], numbers[5 * i + 1], numbers[5 * i + 2], numbers[5 * i + 3], numbers[5 * i + 4]);
+        }
+        return edits;
+    }
+}
