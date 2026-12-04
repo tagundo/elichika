@@ -6,6 +6,7 @@ import re
 import shlex
 import subprocess
 
+from editor_direct_boot_qa import direct_boot_trace, verify_direct_boot
 from editor_transport_qa import APP, ASSET, LIVE, STAGE, ensure, wait_for
 
 
@@ -26,10 +27,12 @@ LOGIN_MESSAGES = {
 
 
 class PrivateWorkerProof:
-    def __init__(self, device, path):
+    def __init__(self, device, path, *, verify_boot=False):
         self.device = device
         self.path = path
         self.report = {"schema": "elichika.android-private-mv-worker/1", "checks": []}
+        self.verify_boot = verify_boot
+        self.editor_pid = None
         self.user_databases = None
         self.profile = None
         self.stock_packs = self.stock_pack_reference()
@@ -191,7 +194,8 @@ class PrivateWorkerProof:
             servers[int(fields[0])] = int(fields[1])
         return servers
 
-    def start(self):
+    def start(self, editor_pid):
+        self.editor_pid = editor_pid
         self.assert_no_fixture()
         self.app_shell("test -s files/assets/db/gl/masterdata.db && test -s files/assets/db/gl/asset_a_en.db")
         existing = self.app_shell(f"if [ ! -e {ROOT} ] && [ ! -L {ROOT} ]; then echo absent; fi")
@@ -227,6 +231,8 @@ class PrivateWorkerProof:
     def running(self, label, editor_pid, owner, *, previous_worker=None):
         row = {"stage": label, "ownerPid": owner}
         self.report["checks"].append(row)
+        if self.verify_boot:
+            row["directBoot"] = direct_boot_trace(self.device, owner)
         row["packCountBeforeWorkerLaunch"] = self.prepared_before_launch(editor_pid, owner, previous_worker)
         if previous_worker is not None:
             row["closedWorkerPid"] = previous_worker
@@ -241,16 +247,18 @@ class PrivateWorkerProof:
                                                         self.cache_before_preview[self.first_cache_root].keys())
         ensure(self.first_cache_root in verified, "The original stock pack cache changed across worker reopen")
         row["verifiedStockCache"] = self.first_cache_root
-        output = self.device.run("logcat", "-d", "-b", "main", "--pid=" + str(owner), "-v", "brief", "-s",
-                                 "ElichikaNativeMV:I")
-        ready = output.find("MV_EDITOR private preview server ready")
-        positions = [(output.find(message, max(0, ready)), path) for message, path in LOGIN_MESSAGES.items()]
-        login, login_path = min(((position, path) for position, path in positions if position >= 0), default=(-1, None))
-        played = output.find("Waiting for the original Play RPC and live state", max(0, login))
-        ensure(0 <= ready < login < played, "The worker did not report the private server readiness and original login before playing")
+        if self.verify_boot:
+            verify_direct_boot(row["directBoot"])
+            row["originalLogin"] = "direct"
+        else:
+            output = self.device.native_mv_log(owner)
+            ready = output.find("MV_EDITOR private preview server ready")
+            positions = [(output.find(message, max(0, ready)), path) for message, path in LOGIN_MESSAGES.items()]
+            login, login_path = min(((position, path) for position, path in positions if position >= 0), default=(-1, None))
+            played = output.find("Waiting for the original Play RPC and live state", max(0, login))
+            ensure(0 <= ready < login < played, "The worker did not report the private server readiness and original login before playing")
+            row["originalLogin"] = login_path
         row["readyAndAuthenticated"] = True
-        row["originalLogin"] = login_path
-
         def owned_server():
             servers = self.servers()
             if list(servers.values()) == [owner]:
@@ -275,5 +283,15 @@ class PrivateWorkerProof:
                 self.report["stockCacheAfterFailedOpen"] = self.stock_cache()
             except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired):
                 self.report["stockCacheAfterFailedOpen"] = None
+        if self.verify_boot and self.editor_pid and not self.report["checks"]:
+            try:
+                worker = self.device.renderer_pid(self.editor_pid)
+                if worker is None:
+                    output = self.device.native_mv_log(self.editor_pid)
+                    workers = re.findall(rf"MV_EDITOR WORKER_CONNECTED hostPid={self.editor_pid} workerPid=(\d+)\b", output)
+                    worker = int(workers[-1]) if workers else None
+                self.report["directBootAfterFailedOpen"] = direct_boot_trace(self.device, worker) if worker else None
+            except (RuntimeError, OSError, subprocess.TimeoutExpired):
+                self.report["directBootAfterFailedOpen"] = None
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(self.report, indent=2) + "\n", encoding="utf-8")

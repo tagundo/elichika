@@ -130,8 +130,8 @@ class Device:
     def window_focus(self):
         return self.parse_window_focus(self.run("shell", "dumpsys", "window", "displays"))
 
-    def native_mv_log(self, pid):
-        return self.run("logcat", "-d", "-b", "main", "--pid=" + str(pid), "-v", "brief", "-s",
+    def native_mv_log(self, pid, *, output_format="brief"):
+        return self.run("logcat", "-d", "-b", "main", "--pid=" + str(pid), "-v", output_format, "-s",
                         "ElichikaNativeMV:I")
 
     def worker_task(self, pid, worker):
@@ -666,7 +666,8 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
         editor.select("#mv-quality-mode", str(original_quality))
     device.capture_preview(evidence_path.with_name(evidence_path.stem + "-before-inline.png"), pid)
     if private_worker:
-        private_worker.start()
+        private_worker.start(pid)
+    open_started = time.monotonic()
     editor.click("#mv-native-open")
     opening_session = None
     if opening_home is not None:
@@ -690,6 +691,7 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
         return None
 
     ready = wait_for("rendered original Unity MV in the editor", read_ready, startup_seconds, interval=1)
+    open_to_first_frame = time.monotonic() - open_started
     ensure(ready.get("duration", 0) > SEEK_TIME + 3 and ready.get("session"), "Native clip identity or duration is missing")
     if original_quality is not None:
         ensure(ready.get("qualityMode") == original_quality and ready.get("stageControl") is True,
@@ -726,6 +728,7 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
         ready = wait_for("first native play", read, 15, lambda value: value["playing"])
     rising = wait_for("original music clock to advance", read, 15,
                       lambda value: value["playing"] and value["time"] > ready["time"] + 0.3)
+    open_to_advancing_audio = time.monotonic() - open_started
     previous_pauses = set()
     if paused_preview is not None:
         worker = device.renderer_pid(pid)
@@ -766,6 +769,9 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
             **({"rendererPid": renderer, "focusedWindows": device.window_focus()} if device.isolated_editor else {}),
             **({"openingHome": opening_home} if opening_home is not None else {}),
             **({"pausedPreview": paused_preview} if paused_preview is not None else {}),
+            **({"coldOpenWallSeconds": {"firstFrame": round(open_to_first_frame, 3),
+                                        "advancingAudio": round(open_to_advancing_audio, 3)}}
+               if private_worker and private_worker.verify_boot else {}),
             "begin": ready["time"], "playing": rising["time"], "paused": paused["time"],
             "held": settled["time"], "seek": sought["time"], "resumed": resumed["time"],
             **device.original_engine(pid)}
@@ -975,6 +981,8 @@ def main():
     parser.add_argument("--verify-isolated-editor", action="store_true")
     parser.add_argument("--original-high-quality", action="store_true")
     parser.add_argument("--verify-private-worker", action="store_true", help="Require a fresh app-owned server and profile")
+    parser.add_argument("--verify-direct-boot", action="store_true", help="Verify the original worker's direct startup sequence")
+    parser.add_argument("--first-open-only", action="store_true", help="Stop the private-worker test after opening and playback")
     parser.add_argument("--verify-opening-home", action="store_true", help="Return from the launcher during original MV startup")
     parser.add_argument("--verify-pause-ui", action="store_true", help="Verify the paused editor has no stock game popup")
     parser.add_argument("--reopen-native", action="store_true", help="Use the editor's native reopen control for worker lifecycle tests")
@@ -982,6 +990,10 @@ def main():
                         help="Require the Android system to report this kernel page size in bytes")
     parser.add_argument("--trace-close-container", help="Trace the close in this dedicated local Android container")
     args = parser.parse_args()
+    if args.verify_direct_boot and not args.verify_private_worker:
+        parser.error("--verify-direct-boot requires --verify-private-worker")
+    if args.first_open_only and not args.verify_direct_boot:
+        parser.error("--first-open-only requires --verify-direct-boot")
     if args.trace_close_container and not (args.verify_live_floor or args.verify_stock_close):
         parser.error("--trace-close-container requires a close test")
     if args.verify_stock_close and (args.verify_live_camera or args.verify_live_floor or args.verify_isolated_editor):
@@ -995,7 +1007,8 @@ def main():
     paused_preview = {"stage": "not-started"} if args.verify_pause_ui else None
     if args.verify_private_worker:
         from editor_private_worker_qa import PrivateWorkerProof
-        private_worker = PrivateWorkerProof(device, args.report.with_name(args.report.stem + "-private-worker.json"))
+        private_worker = PrivateWorkerProof(device, args.report.with_name(args.report.stem + "-private-worker.json"),
+                                            verify_boot=args.verify_direct_boot)
     platform = {"abi": None, "pageSize": None}
     pid = None
     editor = None
@@ -1044,7 +1057,8 @@ def main():
                     result["liveFloor"] = exercise_live_floor(editor, device, pid, args.report, capture_trace)
                 elif args.verify_stock_close:
                     result["stockClose"] = exercise_stock_close(editor, device, pid, args.report, capture_trace)
-                if args.verify_isolated_editor and (args.verify_live_floor or not args.verify_live_camera):
+                if (args.verify_isolated_editor and not args.first_open_only and
+                        (args.verify_live_floor or not args.verify_live_camera)):
                     playback = args.report.with_name(args.report.stem + "-isolated-playback.json")
                     playback.parent.mkdir(parents=True, exist_ok=True)
                     playback.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
