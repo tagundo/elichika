@@ -1,16 +1,22 @@
 """Observe the app-owned original MV server on a clean Android editor install."""
 
 import json
+from pathlib import Path
 import re
 import shlex
+import subprocess
 
-from editor_transport_qa import APP, ensure, wait_for
+from editor_transport_qa import APP, ASSET, LIVE, STAGE, ensure, wait_for
 
 
 ROOT = "files/native-mv-preview"
 PROFILE = f"{ROOT}/native-mv-profile.bin"
 HANDOFF = f"{ROOT}/native-mv-handoff.bin"
 USER_DATABASES = ("userdata.db", "yumemichi_userdata.db")
+CACHE_ROOTS = {"external": f"/sdcard/Android/data/{APP}/files/files", "internal": "files/files"}
+SESSION_REFERENCE = Path(__file__).resolve().parents[1] / "inputs/fixtures/1203503-golden-session.json"
+SAMPLE_ROLES = {"choreography", "timeline", "stage", "audioBank", "streamingWaveBank"}
+PREPARATION = re.compile(r"MV_EDITOR native preview packs prepared count=([1-9][0-9]*)\b")
 LOGIN_MESSAGES = {
     "Waiting for the original loopback login and authenticated user model": "loopback",
     "Requested original login with the saved private preview account": "requestedSavedAccount",
@@ -25,6 +31,28 @@ class PrivateWorkerProof:
         self.report = {"schema": "elichika.android-private-mv-worker/1", "checks": []}
         self.user_databases = None
         self.profile = None
+        self.stock_packs = self.stock_pack_reference()
+        self.report["stockPackReference"] = self.stock_packs
+        self.first_cache_root = None
+        self.cache_before_preview = None
+
+    @staticmethod
+    def stock_pack_reference():
+        reference = json.loads(SESSION_REFERENCE.read_text(encoding="utf-8"))
+        ensure((reference["picker"]["liveId"], reference["expected"]["assetId"], reference["picker"]["pickerStageId"])
+               == (int(LIVE), int(ASSET), int(STAGE)), "The device test no longer selects the verified stock MV")
+        seen_roles = set()
+        samples = {}
+        for pack in reference["packs"]:
+            roles = {role["role"] for entry in pack["sections"] for role in entry["roles"]} & SAMPLE_ROLES
+            if roles:
+                name, digest = pack["name"], pack["sha256"]
+                ensure(re.fullmatch(r"[a-z0-9]{6}", name) and re.fullmatch(r"[0-9a-f]{64}", digest),
+                       "The device test has an invalid original pack reference")
+                samples[f"pkg{name[0]}/{name}"] = digest
+                seen_roles.update(roles)
+        ensure(seen_roles == SAMPLE_ROLES, "The device test lacks an independent stock pack reference")
+        return samples
 
     def app_shell(self, script, *, required=True):
         return self.device.run("shell", "-T", f"run-as {APP} sh -c {shlex.quote(script)}", required=required)
@@ -37,6 +65,38 @@ class PrivateWorkerProof:
         done
         echo absent""", required=False)
         ensure(result.strip() == "absent", "Lab fixture files are present in the private-worker test")
+
+    def stock_cache(self):
+        roots = " ".join(shlex.quote(f"{kind}:{root}") for kind, root in CACHE_ROOTS.items())
+        rows = self.app_shell(f"""set -e
+        for location in {roots}; do
+          for pack in {' '.join(self.stock_packs)}; do
+            asset="${{location#*:}}/$pack"
+            if [ -L "$asset" ]; then exit 1; fi
+            if [ -f "$asset" ]; then
+              digest=$(sha256sum "$asset")
+              printf '%s %s %s\\n' "${{location%%:*}}" "$pack" "${{digest%% *}}"
+            elif [ -e "$asset" ]; then exit 1; fi
+          done
+        done""")
+        cache = {kind: {} for kind in CACHE_ROOTS}
+        for line in rows.splitlines():
+            fields = line.split()
+            ensure(len(fields) == 3, "Unexpected original Android pack cache output")
+            kind, path, digest = fields
+            ensure(kind in cache and path in self.stock_packs and path not in cache[kind] and
+                   re.fullmatch(r"[0-9a-f]{64}", digest), "Could not read the original Android pack cache")
+            cache[kind][path] = digest
+        return cache
+
+    def clean_install(self):
+        self.assert_no_fixture()
+        self.report["noFixtureInputs"] = True
+        existing = self.app_shell(f"if [ ! -e {ROOT} ] && [ ! -L {ROOT} ]; then echo absent; fi")
+        ensure(existing.strip() == "absent" and not self.servers(), "The disposable install already had a preview server or profile")
+        self.report["stockCacheAtInstall"] = self.stock_cache()
+        ensure(not any(self.report["stockCacheAtInstall"].values()),
+               "The disposable install already contained original playback packs")
 
     def ordinary_databases(self):
         paths = " ".join(f"files/{name}{suffix}" for name in USER_DATABASES
@@ -94,9 +154,10 @@ class PrivateWorkerProof:
         self.app_shell("test -s files/assets/db/gl/masterdata.db && test -s files/assets/db/gl/asset_a_en.db")
         existing = self.app_shell(f"if [ ! -e {ROOT} ] && [ ! -L {ROOT} ]; then echo absent; fi")
         ensure(existing.strip() == "absent" and not self.servers(), "The disposable install already had a preview server or profile")
+        self.cache_before_preview = self.stock_cache()
+        self.report["stockCacheAfterEditorImport"] = self.cache_before_preview
         self.user_databases = self.ordinary_databases()
         self.report["ordinaryDatabasesBeforePreview"] = {path: digest != "absent" for path, digest in self.user_databases.items()}
-        self.report["noFixtureInputs"] = True
         self.report["ordinaryPayloadReady"] = True
 
     def compare_storage(self):
@@ -104,9 +165,39 @@ class PrivateWorkerProof:
         self.profile_unchanged()
         self.assert_no_fixture()
 
-    def running(self, label, owner):
+    def prepared_before_launch(self, editor_pid, worker_pid, previous_worker):
+        output = self.device.run("logcat", "-d", "-b", "main", "--pid=" + str(editor_pid), "-v", "brief", "-s",
+                                 "ElichikaNativeMV:I")
+        connected = re.search(rf"MV_EDITOR WORKER_CONNECTED hostPid={editor_pid} workerPid={worker_pid}\b", output)
+        ensure(connected, "The app did not report connecting the new private worker")
+        launch_marker = f"MV_EDITOR WORKER_WINDOW_STARTED hostPid={editor_pid} "
+        launched = output.rfind(launch_marker, 0, connected.start())
+        ensure(launched >= 0, "The app did not record launching the original Unity worker")
+        previous_launch = output.rfind(launch_marker, 0, launched)
+        if previous_worker is not None:
+            closed = re.search(rf"MV_EDITOR WORKER_WINDOW_HIDDEN hostPid={editor_pid} workerPid={previous_worker}\b",
+                               output[previous_launch + 1:launched])
+            ensure(closed, "The editor did not acknowledge closing the previous worker before reopening")
+        prepared = list(PREPARATION.finditer(output[previous_launch + 1:launched]))
+        ensure(len(prepared) == 1, "The app did not complete this worker's native pack preparation before its launch")
+        return int(prepared[0][1])
+
+    def running(self, label, editor_pid, owner, *, previous_worker=None):
         row = {"stage": label, "ownerPid": owner}
         self.report["checks"].append(row)
+        row["packCountBeforeWorkerLaunch"] = self.prepared_before_launch(editor_pid, owner, previous_worker)
+        if previous_worker is not None:
+            row["closedWorkerPid"] = previous_worker
+        stock_cache = self.stock_cache()
+        row["stockCache"] = stock_cache
+        verified = [kind for kind, packs in stock_cache.items() if packs == self.stock_packs]
+        ensure(verified, "The Unity cache does not contain the verified stock stage, timeline and soundtrack packs")
+        if self.first_cache_root is None:
+            self.first_cache_root = verified[0]
+            row["packsAddedSinceEditorImport"] = sorted(set(self.stock_packs) -
+                                                        self.cache_before_preview[self.first_cache_root].keys())
+        ensure(self.first_cache_root in verified, "The original stock pack cache changed across worker reopen")
+        row["verifiedStockCache"] = self.first_cache_root
         output = self.device.run("logcat", "-d", "-b", "main", "--pid=" + str(owner), "-v", "brief", "-s",
                                  "ElichikaNativeMV:I")
         ready = output.find("MV_EDITOR private preview server ready")
@@ -136,5 +227,10 @@ class PrivateWorkerProof:
                     "ordinaryDatabasesUnchanged": True})
 
     def save(self):
+        if self.cache_before_preview is not None and not self.report["checks"]:
+            try:
+                self.report["stockCacheAfterFailedOpen"] = self.stock_cache()
+            except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired):
+                self.report["stockCacheAfterFailedOpen"] = None
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(self.report, indent=2) + "\n", encoding="utf-8")

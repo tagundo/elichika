@@ -528,8 +528,10 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
     editor.select("#mv-game-song", LIVE)
     editor.select("#mv-game-variant", ASSET)
     if private_worker:
-        editor.click("#mv-game-download")
-        ensure(editor.evaluate("document.querySelector('#mv-game-download').checked", read_only=True),
+        download_option = "document.querySelector('#mv-game-download')?.checked"
+        if not editor.evaluate(download_option, read_only=True):
+            editor.click("#mv-game-download")
+        ensure(editor.evaluate(download_option, read_only=True),
                "The editor did not enable its standard missing-asset download")
     editor.click("#mv-game-load")
 
@@ -570,7 +572,7 @@ def exercise(editor, device, pid, startup_seconds, evidence_path, *, original_qu
         ensure(ready.get("qualityMode") == original_quality and ready.get("stageControl") is True,
                "The original Unity renderer did not use the editor's selected quality preset")
     if private_worker:
-        private_worker.running("first-open", device.renderer_pid(pid))
+        private_worker.running("first-open", pid, device.renderer_pid(pid))
     device.capture_preview(evidence_path.with_name(evidence_path.stem + "-inline.png"), pid)
 
     def read():
@@ -760,7 +762,7 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
            "The editor did not reopen its original MV in a fresh worker with the same draft")
     device.require_same_apk_uid(pid, restarted)
     if private_worker:
-        private_worker.running("graceful-reopen", restarted)
+        private_worker.running("graceful-reopen", pid, restarted, previous_worker=worker)
     # Deliberately kill only the app-owned Unity worker in this disposable QA
     # device. The editor's existing document and draft must survive that loss.
     device.run("shell", "run-as", APP, "kill", "-KILL", str(restarted))
@@ -793,7 +795,7 @@ def exercise_isolated_editor(editor, device, pid, evidence_path, startup_seconds
     ensure(editor.evaluate("performance.timeOrigin", read_only=True) == document_start,
            "Recovering Unity replaced the original editor document")
     if private_worker:
-        private_worker.running("recovered-after-owner-loss", replacement)
+        private_worker.running("recovered-after-owner-loss", pid, replacement)
     device.capture_preview(evidence_path.with_name(evidence_path.stem + "-worker-recovered.png"), pid)
     result = {"normalClose": True, "sameEditorDocument": True, "draftRetained": True,
               "keyboardEdit": keyboard_edit, "sameTaskAfterHome": task, "focusedWindowsAfterHome": focused_after_home,
@@ -855,6 +857,8 @@ def main():
                    f"Expected {args.require_page_size} byte Android pages, measured {platform['pageSize']} bytes")
         ensure(not device.run("shell", "pm", "path", "com.klab.lovelive.allstars.global", required=False).strip(),
                "The standalone GL app is installed on this dedicated test device")
+        if private_worker:
+            private_worker.clean_install()
         device.launch_editor()
         pid = wait_for("normal Elichika process", device.pid, 60)
         x, y = wait_for("native 3D MV tab", device.tab_position, 90)
