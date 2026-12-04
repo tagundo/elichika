@@ -10,7 +10,8 @@ from editor_live_camera_qa import IN_SHOT, NUMBER, close
 from editor_transport_qa import ensure, wait_for
 
 
-MODE = "#mv-camera-mode"
+GAME_MODE = "#mv-native-camera-game"
+FREE_MODE = "#mv-native-camera-free"
 CAMERA_REPORT = re.compile(
     r"\bOriginal free camera token=(\d+) result=(-?\d+) active=([01]) timelinePlaying=([01]) musicPaused=([01]) "
     rf"time={NUMBER} audioMS=(-?\d+)\b"
@@ -117,8 +118,8 @@ def exercise_free_camera(editor, device, pid, report):
             return wait_for("a new settled native free camera readback", settled, 15)
 
         proof["stage"] = "capturing-game-camera"
-        wait_for("the editor camera mode control", lambda: editor.visible(MODE), 15)
-        ensure(editor.evaluate("document.querySelector('#mv-camera-mode').value", read_only=True) == "live",
+        wait_for("the editor camera mode control", lambda: editor.visible(GAME_MODE), 15)
+        ensure(editor.visible(f'{GAME_MODE}[aria-pressed="true"]'),
                "The original editor did not start in Game camera mode")
         project = project_signature(editor)
         if ready["playing"]:
@@ -141,7 +142,7 @@ def exercise_free_camera(editor, device, pid, report):
         ensure(not camera["active"], "The original camera was already overridden at the stock frame")
 
         proof["stage"] = "enabling-free-camera"
-        editor.select(MODE, "orbit")
+        editor.click(FREE_MODE, touch=True)
         entered = camera_after(camera, True)
         proof["entered"] = entered
         wait_for("the scene to activate the free camera gesture",
@@ -154,21 +155,37 @@ def exercise_free_camera(editor, device, pid, report):
         proof["orbited"] = orbited
         capture("orbited")
 
+        proof["stage"] = "changing-free-camera-lens"
+        editor.evaluate("""(() => {
+            const lens = document.querySelector('#mv-native-camera-fov');
+            lens.value = '120';
+            lens.dispatchEvent(new Event('input', { bubbles: true }));
+        })()""")
+        lens = camera_after(orbited, True)
+        proof["lens"] = lens
+        ensure(close(lens["pose"][7], 120), "The editor lens control did not reach the original Unity camera")
+
+        proof["stage"] = "resetting-free-camera-view"
+        editor.click("#mv-native-camera-reset", touch=True)
+        reset = camera_after(lens, True)
+        proof["reset"] = reset
+        ensure(all(close(value, initial) for value, initial in zip(reset["pose"], entered["pose"])),
+               "Reset View did not restore the initial free camera pose")
+
         proof["stage"] = "restoring-game-camera"
-        editor.select(MODE, "live")
-        restored = camera_after(orbited, False)
+        editor.click(GAME_MODE, touch=True)
+        restored = camera_after(reset, False)
         proof["restored"] = restored
         capture("restored")
-        ensure(editor.evaluate("document.querySelector('#mv-camera-mode').value", read_only=True) == "live",
-               "The camera selector did not return to Game camera")
+        ensure(editor.visible(f'{GAME_MODE}[aria-pressed="true"]'), "The camera controls did not return to Game camera")
         proof["projectUnchanged"] = project_signature(editor) == project
         ensure(proof["projectUnchanged"], "Free camera altered the editor project, its history, or its document")
 
         proof["stage"] = "checking-native-clocks"
-        tokens = [camera["completedRequestId"] for camera in (entered, orbited, restored)]
+        tokens = [camera["completedRequestId"] for camera in (entered, orbited, lens, reset, restored)]
         reports = wait_for("native free camera clock witnesses", lambda: camera_clock_reports(device, worker), 5,
                            lambda rows: all(token in rows for token in tokens))
-        clocks = {phase: reports[token] for phase, token in zip(("entered", "orbited", "restored"), tokens)}
+        clocks = {phase: reports[token] for phase, token in zip(("entered", "orbited", "lens", "reset", "restored"), tokens)}
         proof["clocks"] = clocks
         ensure(all(row["result"] == 1 and row["active"] == (phase != "restored") and not row["timelinePlaying"] and
                    row["musicPaused"] and row["audioMS"] == seek["audioMS"] and close(row["time"], seek["time"], 0.008)
