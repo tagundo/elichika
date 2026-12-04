@@ -1,5 +1,7 @@
 #define ELICHIKA_NATIVE_MV_SIMPLE_LOADING_FIXTURE 1
 
+#define ELICHIKA_NATIVE_MV_SIMPLE_LOADING_FIXTURE 1
+
 #include "mv_bootstrap.h"
 #include "mv_flow.h"
 
@@ -142,6 +144,9 @@ struct Game {
     Method getLanguages, languageCode, setLanguage, savePreferences, splashCtor, splashId;
     Method turnOffAutomaticPlatformSignIn, isAutomaticPlatformSignIn;
     Field tabDeck, stateDeck;
+#ifdef ELICHIKA_NATIVE_MV_SIMPLE_LOADING_FIXTURE
+    bool simpleLoadingPopupCloseRequested = false;
+#endif
 
     Game(Api &a, Ref d) : api(a), domain(d) {
         const Class integer = klass("System", "Int32"), boolean = klass("System", "Boolean");
@@ -481,6 +486,10 @@ struct Game {
         uint8_t paused = 0;
         api.field_get_value(controller, field(controllerClass, "isPause", boolean), &paused);
         description += paused ? " paused=1" : " paused=0";
+        const Class coroutineClass = klass("UnityEngine", "Coroutine");
+        Ref outAnimation = nullptr;
+        api.field_get_value(controller, field(controllerClass, "outAnimationCoroutine", coroutineClass), &outAnimation);
+        description += outAnimation ? " outAnim=1" : " outAnim=0";
 
         Ref worker = nullptr;
         api.field_get_value(controller, field(controllerClass, "worker", workerClass), &worker);
@@ -490,6 +499,12 @@ struct Game {
         }
         const Method isFinished = method(workerClass, "get_IsTransitionFinish", false, boolean);
         description += value<uint8_t>(isFinished, worker) ? " worker=finished" : " worker=running";
+        uint8_t working = 0;
+        int32_t loadingType = -1;
+        api.field_get_value(worker, field(workerClass, "hasWorkSequence", boolean), &working);
+        api.field_get_value(worker, field(workerClass, "loadingType", klass("LLAS", "LoadingType")), &loadingType);
+        description += working ? " work=1" : " work=0";
+        description += " loadType=" + std::to_string(loadingType);
         const Class dataClass = klass("LLAS", "TransitionDataBase");
         Ref data = nullptr;
         api.field_get_value(worker, field(workerClass, "transitionData", dataClass), &data);
@@ -520,7 +535,49 @@ struct Game {
             const bool showing = value<uint8_t>(method(loadingClass, "get_IsShowing", false, boolean), loading);
             const bool busy = value<uint8_t>(method(loadingClass, "get_IsBusy", false, boolean), loading);
             description += std::string(" loadingShow/Busy=") + (showing ? "1" : "0") + (busy ? "1" : "0");
+            const Class elementClass = nested(loadingClass, "LoadingElement");
+            const Method hasElement = method(loadingClass, "HasShowElement", false, boolean, {elementClass});
+            unsigned int activeElements = 0;
+            for (int32_t element : {0, 1, 2, 5, 8}) {
+                void *arguments[] = {&element};
+                if (value<uint8_t>(hasElement, loading, arguments)) activeElements |= 1u << element;
+            }
+            description += " loadElements=" + std::to_string(activeElements);
+            const Class type = klass("System", "Type");
+            const Ref controllerType = api.type_get_object(api.class_get_type(klass("LLAS", "SceneGroupController")));
+            if (controllerType) {
+                const Method owned = method(loadingClass, "IsShowingLoading", false, boolean, {type});
+                void *arguments[] = {controllerType};
+                description += value<uint8_t>(owned, loading, arguments) ? " controllerLoad=1" : " controllerLoad=0";
+            }
         }
+    }
+
+    void appendSceneDmReadback(std::string &description) {
+        const Class stateClass = klass("DotUnder", "StateObject");
+        const Class sceneStateClass = klass("DotUnder", "SceneState");
+        const Ref stateObject = call(state);
+        const Ref sceneState = stateObject ?
+                               call(method(stateClass, "get_SceneState", false, sceneStateClass), stateObject) : nullptr;
+        description += " dmScene=";
+        if (!sceneState) {
+            description += "missing";
+            return;
+        }
+        const Method currentId = method(sceneStateClass, "get_CurrentSceneId", false, klass("LLAS.DM.Dbapi", "SceneId"));
+        description += std::to_string(value<int32_t>(currentId, sceneState));
+    }
+
+    void appendTitleAnimator(std::string &description) {
+        const Class titleClass = klass("LLAS.Scene.EntryPoint", "TitleScene");
+        const Ref title = uniqueObject(titleClass);
+        if (!title) {
+            description += " titleAnim=missing";
+            return;
+        }
+        const Class sceneRootClass = klass("LLAS", "SceneRootBase");
+        const Method enabled = method(sceneRootClass, "get_EnableExecuterAnimation", false, klass("System", "Boolean"));
+        description += value<uint8_t>(enabled, title) ? " titleAnim=on" : " titleAnim=off";
     }
 
     std::string describeMvTransition(Ref manager, bool transitioning) {
@@ -543,6 +600,18 @@ struct Game {
                 appendTransitionServices(description);
             } catch (const std::exception &) {
                 description += " servicesProbe=?";
+            }
+            try {
+                appendSceneDmReadback(description);
+            } catch (const std::exception &) {
+                description += " dmScene=?";
+            }
+            if (currentScene == titleScene) {
+                try {
+                    appendTitleAnimator(description);
+                } catch (const std::exception &) {
+                    description += " titleAnim=?";
+                }
             }
         }
         try {
@@ -736,7 +805,7 @@ struct Game {
         return callback;
     }
 
-    void openSimpleFixtureScene(Ref manager) {
+    bool openSimpleFixtureScene(Ref manager, std::string &detail) {
         requireLocalEndpoint();
         const Class boolean = klass("System", "Boolean");
         const Class sceneEnum = klass("LLAS.DM.Dbapi", "SceneId");
@@ -757,9 +826,20 @@ struct Game {
             throw std::runtime_error("Original scene already has a transition or overlay");
         }
         const Class popupClass = klass("LLAS", "PopupManager");
-        const Ref popup = uniqueObject(popupClass);
-        if (!popup || value<uint8_t>(method(popupClass, "IsOpen", false, boolean), popup)) {
-            throw std::runtime_error("Original Popup service must be available with no open modal");
+        const Ref popup = call(method(popupClass, "get_Instance", true, popupClass));
+        if (!popup) {
+            detail = "Waiting for the original scene popup service";
+            return false;
+        }
+        const bool popupOpen = value<uint8_t>(method(popupClass, "IsOpen", false, boolean), popup);
+        if (popupOpen) {
+            if (!simpleLoadingPopupCloseRequested) {
+                const Method close = method(popupClass, "CloseAll", false, klass("System", "Void"));
+                call(close, popup);
+                simpleLoadingPopupCloseRequested = true;
+            }
+            detail = "Waiting for the original scene popup transitions to finish";
+            return false;
         }
         int32_t target = mvScene;
         void *targetArg[] = {&target};
@@ -800,6 +880,7 @@ struct Game {
         if (!flattened) throw std::runtime_error("Original scene worker coroutine unavailable");
         void *startArgs[] = {flattened};
         if (!call(start, manager, startArgs)) throw std::runtime_error("Original scene worker coroutine failed to start");
+        return true;
     }
 #endif
 
@@ -961,7 +1042,7 @@ struct MvBootstrap {
                 request.stage != 1000601 || request.deck != 2 || request.asset != 1203503) {
                 throw std::runtime_error("Original simple loading probe requires the fixed isolated MV fixture");
             }
-            game->openSimpleFixtureScene(manager);
+            if (!game->openSimpleFixtureScene(manager, detail)) return;
 #else
             game->openScene(manager, game->transitionData, game->transitionCtor, game->transitionId, mvScene);
 #endif
