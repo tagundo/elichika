@@ -379,6 +379,104 @@ struct Game {
         return contents ? std::u16string_view(contents, static_cast<size_t>(length)) : std::u16string_view{};
     }
 
+    std::string shortSceneName(Ref value) {
+        std::string name;
+        for (const char16_t c : text(value)) {
+            const bool simple = (c >= u'a' && c <= u'z') || (c >= u'A' && c <= u'Z') ||
+                                (c >= u'0' && c <= u'9') || c == u'_' || c == u'-';
+            name += simple ? static_cast<char>(c) : '?';
+            if (name.size() == 24) break;
+        }
+        return name.empty() ? "?" : name;
+    }
+
+    void appendEngineScenes(std::string &description) {
+        const Class engineManager = klass("UnityEngine.SceneManagement", "SceneManager");
+        const Class engineScene = klass("UnityEngine.SceneManagement", "Scene");
+        const Class integer = klass("System", "Int32"), boolean = klass("System", "Boolean");
+        const Class string = klass("System", "String");
+        const Method sceneCount = method(engineManager, "get_sceneCount", true, integer);
+        const Method getScene = method(engineManager, "GetSceneAt", true, engineScene, {integer});
+        const Method sceneName = method(engineScene, "get_name", false, string);
+        const Method sceneLoaded = method(engineScene, "get_isLoaded", false, boolean);
+        const auto count = value<int32_t>(sceneCount);
+        description += " scenes=" + std::to_string(count);
+        if (count < 0 || count > 32) return;
+        for (int32_t index = 0; index < count && index < 8; ++index) {
+            void *arguments[] = {&index};
+            const Ref boxed = call(getScene, nullptr, arguments);
+            if (!boxed || api.object_get_class(boxed) != engineScene) continue;
+            const Ref scene = api.object_unbox(boxed);
+            if (!scene) continue;
+            const std::string name = shortSceneName(call(sceneName, scene));
+            if (description.size() + name.size() + 2 > 238) break;
+            description += value<uint8_t>(sceneLoaded, scene) ? "+" : "-";
+            description += name;
+        }
+    }
+
+    std::string describeMvTransition(Ref manager, bool transitioning) {
+        const int32_t currentScene = manager ? value<int32_t>(sceneId, manager) : 0;
+        std::string description = "MV startup scene=";
+        description += manager ? std::to_string(currentScene) : "missing";
+        description += transitioning ? " transition=1" : " transition=0";
+        const Ref director = uniqueObject(liveDirector);
+        const Ref entry = uniqueObject(klass("LLAS.Scene.EntryPoint", "LiveMvScene"));
+        const Ref threeD = uniqueObject(klass("LLAS.Scene.Live", "Live3DScene"));
+        description += std::string(" entry=") + (entry ? "1" : "0") + " 3D=" + (threeD ? "1" : "0");
+        description += director ? " director=1" : " director=0";
+        if (director) {
+            const Class loaderClass = klass("LLAS.Scene.Live", "LiveAssetLoader");
+            const Field loaderField = field(liveDirector, "assetLoader", loaderClass);
+            Ref loader = nullptr;
+            api.field_get_value(director, loaderField, &loader);
+            if (loader) {
+                const Method done = method(loaderClass, "get_Done", false, klass("System", "Boolean"));
+                const Method stageName = method(loaderClass, "get_StageSceneName", false, klass("System", "String"));
+                if (value<uint8_t>(done, loader)) {
+                    description += " loader=done stage=" + shortSceneName(call(stageName, loader));
+                } else {
+                    description += " loader=pending";
+                }
+            } else {
+                description += " loader=missing";
+            }
+            const Ref timeline = call(getTimeline, director);
+            if (timeline) {
+                const auto time = value<double>(getTime, timeline);
+                description += " timeline=" + std::to_string(value<int32_t>(getPlayState, timeline)) + "/";
+                description += std::isfinite(time) ? std::to_string(time).substr(0, 9) : "?";
+            } else {
+                description += " timeline=missing";
+            }
+            const Ref music = call(getMusic, director);
+            if (music) {
+                description += value<uint8_t>(isMusicPlaying, music) ? " music=play/" : " music=wait/";
+                description += std::to_string(value<int32_t>(getMusicTime, music));
+            } else {
+                description += " music=missing";
+            }
+        }
+        if (currentScene == mvScene) {
+            try {
+                const Class quality = klass("LLAS.DM.ValueObject", "LiveQualitySettingVO");
+                const Class boolean = klass("System", "Boolean");
+                const Method selection = method(klass("LLAS.DM", "LiveMvDM"), "GetLiveQualitySettingVO", true, quality);
+                const Ref settings = call(selection);
+                if (settings) {
+                    description += value<uint8_t>(method(quality, "get_IsQuality3D", false, boolean), settings) ?
+                                   " quality3D=1" : " quality3D=0";
+                    description += value<uint8_t>(method(quality, "get_MovieLive", false, boolean), settings) ?
+                                   " movie=1" : " movie=0";
+                }
+            } catch (const std::exception &) {
+                description += " quality=?";
+            }
+        }
+        appendEngineScenes(description);
+        return description;
+    }
+
     void requireLocalEndpoint() {
         const auto configured = text(call(endpoint));
         if (configured != u"http://localhost:8080" && configured != u"http://localhost:8080/" &&
@@ -507,6 +605,7 @@ struct MvBootstrap {
     MvBootstrapRequest request;
     std::thread::id unityThread;
     Clock::time_point phaseStarted{};
+    Clock::time_point nextTransitionDiagnostic{};
     int status = MV_BOOTSTRAP_WAITING_FOR_SERVICES;
     int64_t nonceBefore = 0;
     int64_t activeNonce = 0;
@@ -523,6 +622,18 @@ struct MvBootstrap {
         status = next;
         detail = message;
         phaseStarted = Clock::now();
+    }
+
+    void reportMvTransition(Ref manager, bool transitioning) {
+        if (status != MV_BOOTSTRAP_TRANSITION_REQUESTED) return;
+        const auto now = Clock::now();
+        if (now < nextTransitionDiagnostic) return;
+        nextTransitionDiagnostic = now + std::chrono::seconds(4);
+        try {
+            detail = game->describeMvTransition(manager, transitioning);
+        } catch (const std::exception &error) {
+            detail = std::string("Original MV scene probe unavailable: ") + error.what();
+        }
     }
 
     void tick(void *handle) {
@@ -556,7 +667,8 @@ struct MvBootstrap {
         if (game->domain != domain) throw std::runtime_error("Original IL2CPP domain changed during startup");
         const Ref manager = game->uniqueObject(game->sceneManager);
         if (!manager) {
-            detail = "Waiting for a unique active original Unity SceneManager";
+            if (status == MV_BOOTSTRAP_TRANSITION_REQUESTED) reportMvTransition(nullptr, false);
+            else detail = "Waiting for a unique active original Unity SceneManager";
             return;
         }
         if (userId && !localStartupPrepared) {
@@ -566,10 +678,13 @@ struct MvBootstrap {
             return;
         }
         if (!game->value<uint8_t>(game->sceneInitialized, manager)) {
-            detail = "Waiting for the original Unity SceneManager to finish initialization";
+            if (status == MV_BOOTSTRAP_TRANSITION_REQUESTED) reportMvTransition(manager, false);
+            else detail = "Waiting for the original Unity SceneManager to finish initialization";
             return;
         }
-        if (game->value<uint8_t>(game->sceneTransitioning, manager)) return;
+        const bool transitioning = game->value<uint8_t>(game->sceneTransitioning, manager);
+        reportMvTransition(manager, transitioning);
+        if (transitioning) return;
         const Ref state = game->call(game->state);
         const int32_t scene = game->value<int32_t>(game->sceneId, manager);
         const bool authenticated = state && game->call(game->user, state) && game->value<uint8_t>(game->auth);
