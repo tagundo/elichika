@@ -1,6 +1,7 @@
 #define ELICHIKA_NATIVE_MV_SIMPLE_LOADING_FIXTURE 1
 
 #define ELICHIKA_NATIVE_MV_SIMPLE_LOADING_FIXTURE 1
+#define ELICHIKA_NATIVE_MV_COROUTINE_TRACE_FIXTURE 1
 
 #include "mv_bootstrap.h"
 #include "mv_flow.h"
@@ -54,6 +55,12 @@ struct Api {
     Class (*class_from_name)(Meta, const char *, const char *);
     Class (*class_from_type)(Meta);
     Class (*class_get_nested_types)(Class, void **);
+#ifdef ELICHIKA_NATIVE_MV_COROUTINE_TRACE_FIXTURE
+    Class (*class_get_declaring_type)(Class);
+    uint32_t (*gchandle_new)(Ref, bool);
+    Ref (*gchandle_get_target)(uint32_t);
+    void (*gchandle_free)(uint32_t);
+#endif
     const char *(*class_get_name)(Class);
     Class (*class_get_element_class)(Class);
     int32_t (*class_get_rank)(Class);
@@ -95,6 +102,12 @@ struct Api {
         EXPORT(class_from_name);
         EXPORT(class_from_type);
         EXPORT(class_get_nested_types);
+#ifdef ELICHIKA_NATIVE_MV_COROUTINE_TRACE_FIXTURE
+        EXPORT(class_get_declaring_type);
+        EXPORT(gchandle_new);
+        EXPORT(gchandle_get_target);
+        EXPORT(gchandle_free);
+#endif
         EXPORT(class_get_name);
         EXPORT(class_get_element_class);
         EXPORT(class_get_rank);
@@ -144,6 +157,9 @@ struct Game {
     Method getLanguages, languageCode, setLanguage, savePreferences, splashCtor, splashId;
     Method turnOffAutomaticPlatformSignIn, isAutomaticPlatformSignIn;
     Field tabDeck, stateDeck;
+#ifdef ELICHIKA_NATIVE_MV_COROUTINE_TRACE_FIXTURE
+    uint32_t transitionTraceHandle = 0;
+#endif
 #ifdef ELICHIKA_NATIVE_MV_SIMPLE_LOADING_FIXTURE
     bool simpleLoadingPopupCloseRequested = false;
 #endif
@@ -580,6 +596,163 @@ struct Game {
         description += value<uint8_t>(enabled, title) ? " titleAnim=on" : " titleAnim=off";
     }
 
+#ifdef ELICHIKA_NATIVE_MV_COROUTINE_TRACE_FIXTURE
+    static constexpr size_t coroutineTraceLimit = 240;
+
+    std::string_view fixedCoroutineName(Class clazz) {
+        const char *metadataName = api.class_get_name(clazz);
+        if (!metadataName) return "?";
+        const std::string_view name = metadataName;
+        const Class declaring = api.class_get_declaring_type(clazz);
+        const char *metadataOwner = declaring ? api.class_get_name(declaring) : nullptr;
+        const std::string_view owner = metadataOwner ? metadataOwner : "";
+        if (owner == "CoroutineExtensions" && name == "<Flatten>d__0") return "Flatten";
+        if (owner == "SceneGroupController") {
+            if (name == "<StartTransitionSequence>d__20") return "Sequence";
+            if (name == "<Out>d__22") return "Controller.Out";
+            if (name == "<In>d__21") return "Controller.In";
+            if (name == "<StartDMProcess>d__23") return "StartDMProcess";
+            if (name == "<ChangeScene>d__25") return "ChangeScene";
+        }
+        if (owner == "SceneTransitionWorker") {
+            if (name == "<Work>d__18") return "Work";
+            if (name == "<StartTransition>d__17") return "Worker";
+        }
+        if (owner == "SceneGroup") {
+            if (name == "<Out>d__22") return "SceneGroup.Out";
+            if (name == "<SaveDM>d__25") return "SceneGroup.SaveDM";
+        }
+        if (owner == "SceneBase" && (name == "<SaveDM>d__17" || name == "<SaveDM>d__18")) return "SceneBase.SaveDM";
+        if (owner == "SceneRootBase" && name == "<Out>d__14") return "SceneRoot.Out";
+        if (owner == "SceneTransitionAnimatorExecuter" && name == "<OutCoroutine>d__14") return "Animator.Out";
+        if (owner == "LoadingManager") {
+            if (name == "<ShowAsCoroutine>d__16`1" || name == "<ShowAsCoroutine>d__23") return "LoadingManager.Show";
+            if (name == "<ShowElement>d__28") return "LoadingManager.ShowElement";
+            if (name == "<HideAsCoroutine>d__24") return "LoadingManager.Hide";
+        }
+        if (owner == "LoadingScene" && name == "<Show>d__25") return "LoadingScene.Show";
+        if (owner == "FlattenCoroutine" && name == "<WaitYieldInstruction>d__7") return "WaitYieldInstruction";
+        if (owner == "LiveMvScene" && name == "<OnEnter>d__16") return "LiveMv.OnEnter";
+        if (name == "ParallelCoroutine" || name == "Coroutine" || name == "AsyncOperation" ||
+            name == "WaitWhile" || name == "WaitUntil" || name == "WaitForSeconds" || name == "WaitForEndOfFrame") {
+            return name;
+        }
+        return "?";
+    }
+
+    Ref readCoroutineReference(Ref instance, Class owner, const char *name, Class expected) {
+        Ref result = nullptr;
+        api.field_get_value(instance, field(owner, name, expected), &result);
+        if (result && !api.class_is_assignable_from(expected, api.object_get_class(result))) {
+            throw std::runtime_error("Original coroutine child differs from its declared type");
+        }
+        return result;
+    }
+
+    void appendCoroutineBranch(std::string &trace, Ref node, unsigned int depth) {
+        if (!node || depth >= 7 || trace.size() >= coroutineTraceLimit) return;
+        const Class clazz = api.object_get_class(node);
+        if (!clazz) return;
+        const std::string_view name = fixedCoroutineName(clazz);
+        trace += name;
+        if (name == "?") return;
+        const Class integer = klass("System", "Int32");
+        const Class enumerator = klass("System.Collections", "IEnumerator");
+        const Field stateField = api.class_get_field_from_name(clazz, "<>1__state");
+        if (stateField && api.class_from_type(api.field_get_type(stateField)) == integer) {
+            int32_t stateValue = 0;
+            api.field_get_value(node, stateField, &stateValue);
+            trace += ":" + std::to_string(stateValue);
+        }
+        if (name == "Flatten") {
+            const Field field = api.class_get_field_from_name(clazz, "<stack>5__2");
+            if (!field) return;
+            const Class stackClass = api.class_from_type(api.field_get_type(field));
+            if (!stackClass || std::strcmp(api.class_get_name(stackClass), "Stack`1")) return;
+            const Ref stack = readCoroutineReference(node, clazz, "<stack>5__2", stackClass);
+            if (!stack) return;
+            const auto count = value<int32_t>(method(stackClass, "get_Count", false, integer), stack);
+            if (count < 1 || count > 24) return;
+            const Field storageField = api.class_get_field_from_name(stackClass, "_array");
+            if (!storageField) return;
+            const Class storageClass = api.class_from_type(api.field_get_type(storageField));
+            if (!storageClass || api.class_get_rank(storageClass) != 1 ||
+                api.class_get_element_class(storageClass) != enumerator) return;
+            const Ref storage = readCoroutineReference(stack, stackClass, "_array", storageClass);
+            if (!storage || api.array_length(storage) < static_cast<uintptr_t>(count)) return;
+            trace += "[";
+            for (int32_t i = 0; i < count && i < 5 && trace.size() < coroutineTraceLimit; ++i) {
+                if (i) trace += ">";
+                appendCoroutineBranch(trace, arrayItem(storage, count - i - 1), depth + 1);
+            }
+            trace += count > 5 ? "+]" : "]";
+            return;
+        }
+        if (name == "ParallelCoroutine" && clazz == klass("LLAS", "ParallelCoroutine")) {
+            const Field field = api.class_get_field_from_name(clazz, "coroutines");
+            if (!field) return;
+            const Class listClass = api.class_from_type(api.field_get_type(field));
+            if (!listClass || std::strcmp(api.class_get_name(listClass), "List`1")) return;
+            const Ref list = readCoroutineReference(node, clazz, "coroutines", listClass);
+            if (!list) return;
+            const auto count = value<int32_t>(method(listClass, "get_Count", false, integer), list);
+            if (count < 1 || count > 8) return;
+            const Class wrapperClass = klass("LLAS", "FlattenCoroutine");
+            const Method get = method(listClass, "get_Item", false, wrapperClass, {integer});
+            trace += "{";
+            for (int32_t i = 0; i < count && i < 4 && trace.size() < coroutineTraceLimit; ++i) {
+                if (i) trace += ",";
+                void *arguments[] = {&i};
+                const Ref wrapper = call(get, list, arguments);
+                if (!wrapper || api.object_get_class(wrapper) != wrapperClass) continue;
+                const Ref pending = readCoroutineReference(wrapper, wrapperClass, "yieldInstructionCoroutine", enumerator);
+                if (pending) {
+                    trace += "pending:";
+                    appendCoroutineBranch(trace, pending, depth + 1);
+                    trace += "/";
+                }
+                appendCoroutineBranch(trace, readCoroutineReference(wrapper, wrapperClass, "main", enumerator), depth + 1);
+            }
+            trace += count > 4 ? "+}" : "}";
+            return;
+        }
+        if (name == "WaitYieldInstruction") {
+            const Ref yield = readCoroutineReference(node, clazz, "yieldInstruction", klass("UnityEngine", "YieldInstruction"));
+            if (yield) {
+                trace += "/";
+                appendCoroutineBranch(trace, yield, depth + 1);
+            }
+            return;
+        }
+        if (stateField && name != "Sequence" && name != "Worker" && name != "Work") {
+            const Ref current = readCoroutineReference(node, clazz, "<>2__current", klass("System", "Object"));
+            if (current) {
+                trace += "/";
+                appendCoroutineBranch(trace, current, depth + 1);
+            }
+        }
+    }
+
+    void appendCoroutineTrace(std::string &description) {
+        if (!transitionTraceHandle) return;
+        const Ref rooted = api.gchandle_get_target(transitionTraceHandle);
+        if (!rooted) return;
+        std::string trace;
+        try {
+            appendCoroutineBranch(trace, rooted, 0);
+        } catch (const std::exception &) {
+            trace += "?";
+        }
+        description += " coTrace=" + trace.substr(0, coroutineTraceLimit);
+    }
+
+    void releaseCoroutineTrace() {
+        if (!transitionTraceHandle) return;
+        api.gchandle_free(transitionTraceHandle);
+        transitionTraceHandle = 0;
+    }
+#endif
+
     std::string describeMvTransition(Ref manager, bool transitioning) {
         int32_t currentScene = 0;
         std::string description = "MV startup scene=";
@@ -640,6 +813,13 @@ struct Game {
         } catch (const std::exception &) {
             description += " scenes=?";
         }
+#ifdef ELICHIKA_NATIVE_MV_COROUTINE_TRACE_FIXTURE
+        try {
+            appendCoroutineTrace(description);
+        } catch (const std::exception &) {
+            description += " coTrace=?";
+        }
+#endif
         return description;
     }
 
@@ -879,6 +1059,9 @@ struct Game {
         const Ref flattened = call(flatten, nullptr, flattenArgs);
         if (!flattened) throw std::runtime_error("Original scene worker coroutine unavailable");
         void *startArgs[] = {flattened};
+#ifdef ELICHIKA_NATIVE_MV_COROUTINE_TRACE_FIXTURE
+        transitionTraceHandle = api.gchandle_new(flattened, false);
+#endif
         if (!call(start, manager, startArgs)) throw std::runtime_error("Original scene worker coroutine failed to start");
         return true;
     }
@@ -1100,6 +1283,12 @@ extern "C" int mv_bootstrap_tick(MvBootstrap *bootstrap, void *il2cppHandle) {
         erase_key(bootstrap->authKey);
         bootstrap->advance(MV_BOOTSTRAP_FAILED, "Original MV bootstrap ended unexpectedly");
     }
+#ifdef ELICHIKA_NATIVE_MV_COROUTINE_TRACE_FIXTURE
+    if ((bootstrap->status == MV_BOOTSTRAP_FAILED || bootstrap->status == MV_BOOTSTRAP_TIMELINE_ADVANCED) &&
+        bootstrap->game) {
+        bootstrap->game->releaseCoroutineTrace();
+    }
+#endif
     return bootstrap->status;
 }
 

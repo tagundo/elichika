@@ -199,6 +199,15 @@ jobs:
             adb -s "$device" logcat -d -s ElichikaNativeMV:I Unity:W AndroidRuntime:E AudioTrack:E > "$work/private-host.log"
             awk '
               / ElichikaNativeMV: / { print; next }
+              / Unity *: OSTException: AssetLoader/ {
+                line = $0
+                gsub(/https?:\/\/[^[:space:]]+/, "[URL]", line)
+                gsub(/[[:xdigit:]]{24,}/, "[digest]", line)
+                print substr(line, 1, 340); next
+              }
+              / Unity *: / && match($0, /(LLAS|DotUnder|UnityEngine|CriWare)\.[[:alnum:]_.$+^<>`]+[:.][[:alnum:]_.$+<>`]+/) {
+                print substr($0, 1, 33) " " substr($0, RSTART, RLENGTH); next
+              }
               / (Unity *|AndroidRuntime): / && match($0, /java\.lang\.(ClassNotFoundException|NoSuchMethodError|NoClassDefFoundError): [[:alnum:]_.$]+/) {
                 print substr($0, 1, 33) " " substr($0, RSTART, RLENGTH); next
               }
