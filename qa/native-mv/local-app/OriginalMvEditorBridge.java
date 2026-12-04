@@ -278,6 +278,8 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
             actions.put("close").put("viewport");
         }
         if (ready) {
+            // The editor reopens an isolated worker by closing it before opening the next session.
+            if (engine instanceof OriginalMvWorkerTransport) actions.put("open");
             actions.put("play").put("pause").put("seek");
             for (int kind = 1; kind <= 4; ++kind) {
                 if ((snapshot.editCapabilities() & (1 << (kind - 1))) != 0) editKinds.put(kind);
