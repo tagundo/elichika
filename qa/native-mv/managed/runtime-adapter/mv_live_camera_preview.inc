@@ -105,11 +105,12 @@
 
         template<typename Call> Call internal(const char *name) {
             void *address = game.api.resolve_icall(name);
+            if (!address) return nullptr;
             Dl_info info{};
-            const char *path = address && dladdr(address, &info) ? info.dli_fname : nullptr;
+            const char *path = dladdr(address, &info) ? info.dli_fname : nullptr;
             const char *slash = path ? std::strrchr(path, '/') : nullptr;
             if (!path || std::strcmp(slash ? slash + 1 : path, "libunity.so")) {
-                throw std::runtime_error("Original Camera1 graph call is unavailable");
+                throw std::runtime_error("Original Camera1 graph call resolved outside libunity");
             }
             return reinterpret_cast<Call>(address);
         }
@@ -130,12 +131,17 @@
             if (!game.value<uint8_t>(game.method(graph, "IsValid_Injected", true, boolean, {graph}), nullptr, graphArgs)) {
                 throw std::runtime_error("Original Camera1 output graph is invalid");
             }
-            const auto count = internal<int32_t (*)(OutputHandle *)>(
-                "UnityEngine.Playables.PlayableGraph::GetOutputCount_Injected")(&graphHandle);
+            const auto getCount = internal<int32_t (*)(OutputHandle *)>(
+                "UnityEngine.Playables.PlayableGraph::GetOutputCount_Injected");
             const auto item = internal<bool (*)(OutputHandle *, int32_t, OutputHandle *)>(
                 "UnityEngine.Playables.PlayableGraph::GetOutputInternal_Injected");
             const auto reference = internal<Ref (*)(OutputHandle *)>(
                 "UnityEngine.Playables.PlayableOutputHandle::GetReferenceObject_Injected");
+            // The stock runtime may omit these optional icalls. The exact
+            // slot, director binding, Animator ancestry and active camera
+            // identity remain mandatory before Camera1 is made available.
+            if (!getCount || !item || !reference) return;
+            const int32_t count = getCount(&graphHandle);
             const auto getType = game.method(handle, "GetPlayableOutputType_Injected", true, type, {handle});
             const auto getTarget = game.method(animationOutput, "InternalGetTarget", true, animatorClass, {handle});
             if (count <= 0 || count > 512) throw std::runtime_error("Original Camera1 output count is unsupported");
