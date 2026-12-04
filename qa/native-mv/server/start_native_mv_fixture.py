@@ -17,6 +17,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from threading import Lock, Thread
 import time
+import traceback
 import urllib.request
 from zipfile import ZipFile, ZipInfo
 
@@ -270,7 +271,11 @@ def create_fixture(args):
     except Exception as error:
         # Profile data and keys go only in the private tree; console may be forwarded.
         private_json(supplied / "failure.json", {"type": type(error).__name__, "message": str(error)[:150]})
-        raise SystemExit("Native MV fixture did not start. Inspect the private diagnostic file.")
+        stack = traceback.extract_tb(error.__traceback__, limit=-4)
+        origin = " > ".join(f"{Path(frame.filename).name}:{frame.lineno}:{frame.name}" for frame in stack)
+        missing = error.name if isinstance(error, ModuleNotFoundError) else None
+        detail = f" ({missing})" if missing and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]{0,100}", missing) else ""
+        raise SystemExit(f"Native MV fixture failed with {type(error).__name__}{detail} at {origin}")
 
 
 def start(args, home):
