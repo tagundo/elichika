@@ -954,6 +954,7 @@ def main():
     parser.add_argument("--verify-live-floor", action="store_true")
     parser.add_argument("--verify-stock-close", action="store_true")
     parser.add_argument("--verify-live-camera", action="store_true")
+    parser.add_argument("--verify-camera-delete", action="store_true", help="Delete and Undo a Camera1 shot in the original preview")
     parser.add_argument("--verify-isolated-editor", action="store_true")
     parser.add_argument("--original-high-quality", action="store_true")
     parser.add_argument("--verify-private-worker", action="store_true", help="Require a fresh app-owned server and profile")
@@ -968,8 +969,9 @@ def main():
         parser.error("--trace-close-container requires a close test")
     if args.verify_stock_close and (args.verify_live_camera or args.verify_live_floor or args.verify_isolated_editor):
         parser.error("--verify-stock-close must run by itself with the inline renderer")
-    if (args.verify_private_worker or args.reopen_native or args.verify_opening_home or args.verify_pause_ui) and not args.verify_isolated_editor:
-        parser.error("Private worker, native reopen, opening HOME and pause UI checks require --verify-isolated-editor")
+    if (args.verify_private_worker or args.reopen_native or args.verify_opening_home or args.verify_pause_ui or
+            args.verify_camera_delete) and not args.verify_isolated_editor:
+        parser.error("Private worker, native reopen, opening HOME, pause UI and camera deletion checks require --verify-isolated-editor")
     device = Device(args.adb, args.serial, isolated_editor=args.verify_isolated_editor)
     private_worker = None
     opening_home = {"stage": "not-started"} if args.verify_opening_home else None
@@ -1013,6 +1015,9 @@ def main():
                                   private_worker=private_worker, opening_home=opening_home,
                                   paused_preview=paused_preview)
                 transport_passed = True
+                if args.verify_camera_delete:
+                    from editor_live_camera_qa import exercise_camera_delete
+                    result["cameraDeletion"] = exercise_camera_delete(editor, device, pid, args.report)
                 if args.verify_live_camera:
                     from editor_live_camera_qa import exercise_live_camera
                     result["liveCamera"] = exercise_live_camera(editor, device, pid, args.report,

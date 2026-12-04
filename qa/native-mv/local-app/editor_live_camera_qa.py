@@ -18,6 +18,11 @@ FRAME = re.compile(
     r"Original Camera1 (stock|preview|outside|restored) request=(\d+) frame=(\d+) "
     rf"time={NUMBER} span={NUMBER}/{NUMBER} stock={NUMBER} requested={NUMBER} fov={NUMBER} projectionY={NUMBER}"
 )
+CLIP_EDIT = re.compile(
+    r"Original Camera1 clip preview edits=(\d+) clipCount=(\d+)"
+    rf"(?: kind=(\d+) source={NUMBER}/{NUMBER})?[ \t]*$",
+    re.MULTILINE,
+)
 
 
 def read_frames(device, pid):
@@ -70,7 +75,7 @@ def events(editor):
             id: e.id, label: e.label, start: e.start, duration: e.duration,
             fovs: (e.values?.keyframes || []).map(k => k.fov)
         }})), floor: floor.events[0]}};
-    }})()""")
+    }})()""", read_only=True)
 
 
 def edit_event(event, kind, value=0):
@@ -82,6 +87,144 @@ def close(value, target, tolerance=0.02):
     return math.isclose(value, target, abs_tol=tolerance)
 
 
+def select_camera_shot(editor):
+    from editor_live_floor_qa import clip_selector
+
+    original = events(editor)
+    ensure(original, "The installed editor did not import the original Camera1 and Floor lanes")
+    matches = [item for item in original["shots"] if item["label"] == CAMERA_CLIP
+               and item["start"] < IN_SHOT < item["start"] + item["duration"]]
+    ensure(len(matches) == 1, "The exact original Camera1 test shot was not found")
+    selected = matches[0]
+    editor.click("#mv-tab-camera")
+    selector = clip_selector(original["id"], selected["id"])
+    wait_for("the stock Camera1 shot in the camera lane", lambda: editor.visible(selector), 15)
+
+    def select_shot():
+        selection = editor.evaluate("window.MVStudio.getState().selection", read_only=True)
+        if selection == {"track": original["id"], "event": selected["id"]}:
+            return True
+        editor.click(selector, touch=True)
+        return False
+
+    wait_for("the original timeline shot selection", select_shot, 10)
+    return original, selected
+
+
+def camera_clip_edits(device, renderer):
+    rows = []
+    for edits, count, kind, start, duration in CLIP_EDIT.findall(device.native_mv_log(renderer)):
+        row = {"edits": int(edits), "clipCount": int(count)}
+        if kind:
+            row.update({"kind": int(kind), "sourceStart": float(start), "sourceDuration": float(duration)})
+        rows.append(row)
+    return rows
+
+
+def exercise_camera_delete(editor, device, pid, report):
+    receipt = report.with_name(report.stem + "-camera-delete.json")
+    captures = {}
+    proof = {"stage": "waiting-for-capability", "captures": captures}
+    try:
+        ready = wait_for("original Camera1 clip deletion", editor.original_status, 20,
+                         lambda s: s["phase"] == "ready" and 5 in s.get("previewEdits", []))
+        renderer = device.renderer_pid(pid)
+        ensure(renderer is not None, "The original Camera1 renderer is missing")
+        proof["rendererPid"] = renderer
+
+        def native_state():
+            state = editor.original_status()
+            ensure(state["phase"] == "ready" and state["session"] == ready["session"] and
+                   device.renderer_pid(pid) == renderer, "The original Camera1 session changed during clip deletion")
+            notice = editor.playback_notice()
+            ensure(not notice, f"The original Camera1 editor reported: {notice}")
+            return state
+
+        def held_at_shot(state):
+            return not state["playing"] and close(state["time"], IN_SHOT, 0.08)
+
+        def capture(name):
+            bounds = center_preview(editor, device, pid)
+            before = native_state()
+            ensure(held_at_shot(before), "The original Camera1 timeline moved before a compositor capture")
+            path = report.with_name(report.stem + f"-camera-delete-{name}.png")
+            ensure(device.capture_preview(path, pid), "The original Camera1 compositor PNG was not captured")
+            shot = {"bounds": bounds, "image": path.name, "timeBefore": before["time"]}
+            captures[name] = shot
+            after = native_state()
+            shot["timeAfter"] = after["time"]
+            ensure(held_at_shot(after) and close(before["time"], after["time"], 0.008),
+                   "The original Camera1 timeline moved during a compositor capture")
+
+        def shot_ids():
+            current = events(editor)
+            return [shot["id"] for shot in current["shots"]] if current else None
+
+        def latest_edit(after, predicate):
+            native_state()
+            return next((row for row in camera_clip_edits(device, renderer)[after:] if predicate(row)), None)
+
+        proof["stage"] = "sampling-stock"
+        if ready["playing"]:
+            editor.play_control(True)
+            wait_for("original Camera1 playback to pause", native_state, 15, lambda s: not s["playing"])
+        original, selected = select_camera_shot(editor)
+        proof["clip"] = {key: selected[key] for key in ("id", "label", "start", "duration")}
+        stock_ids = [shot["id"] for shot in original["shots"]]
+        edited_ids = [identifier for identifier in stock_ids if identifier != selected["id"]]
+        editor.seek(IN_SHOT)
+        wait_for("the paused original Camera1 test shot", native_state, 15, held_at_shot)
+        capture("stock")
+
+        proof["stage"] = "deleting-clip"
+        previous = len(camera_clip_edits(device, renderer))
+        editor.click("#mv-delete-clip")
+        wait_for("Delete clip to remove the selected shot from the editor", shot_ids, 15,
+                 lambda ids: ids == edited_ids)
+        deleted = wait_for("Unity to remove the pinned Camera1 clip", lambda: latest_edit(
+            previous, lambda row: row.get("kind") == 5 and row["edits"] == 1 and
+            close(row["sourceStart"], selected["start"], 0.002) and
+            close(row["sourceDuration"], selected["duration"], 0.002)), 15)
+        proof["deleted"] = deleted
+        capture("deleted")
+
+        proof["stage"] = "restoring-clip"
+        previous = len(camera_clip_edits(device, renderer))
+        editor.click("#mv-undo")
+        wait_for("Undo to restore the original editor Camera1 lane", shot_ids, 15, lambda ids: ids == stock_ids)
+        proof["restored"] = wait_for("Unity to restore the original Camera1 clip count", lambda: latest_edit(
+            previous, lambda row: row["edits"] == 0 and row["clipCount"] == deleted["clipCount"] + 1), 15)
+        capture("restored")
+
+        proof["stage"] = "comparing-viewport"
+        ensure(len({row["bounds"] for row in captures.values()}) == 1,
+               "The original Camera1 viewport resized across deletion and Undo")
+        times = [row[key] for row in captures.values() for key in ("timeBefore", "timeAfter")]
+        ensure(max(times) - min(times) <= 0.02, "The original Camera1 scene time differed across captures")
+        stock, edited, restored = [load_viewport(report.parent, row) for row in captures.values()]
+        stock_to_delete = changed_pixels(stock, edited)
+        delete_to_undo = changed_pixels(edited, restored)
+        stock_to_undo = changed_pixels(stock, restored)
+        threshold = max(128, math.ceil(stock.width * stock.height * 0.005), 4 * stock_to_undo + 1)
+        proof["pixels"] = {"stockToDelete": stock_to_delete, "deleteToUndo": delete_to_undo,
+                           "stockToUndo": stock_to_undo, "required": threshold}
+        ensure(min(stock_to_delete, delete_to_undo) >= threshold,
+               "The original Camera1 viewport did not change on deletion and return near stock on Undo")
+
+        proof["stage"] = "resuming-playback"
+        editor.play_control(False)
+        wait_for("the original Camera1 timeline to resume after Undo", native_state, 15,
+                 lambda s: s["playing"] and s["time"] > IN_SHOT + 0.3)
+        proof["stage"] = "verified"
+        return proof
+    except (RuntimeError, OSError) as failure:
+        proof["failure"] = str(failure)
+        raise
+    finally:
+        receipt.parent.mkdir(parents=True, exist_ok=True)
+        receipt.write_text(json.dumps(proof, indent=2) + "\n", encoding="utf-8")
+
+
 def exercise_live_camera(editor, device, pid, report, *, leave_open=False):
     ready = wait_for("original Camera1 live FoV capability", editor.original_status, 20,
                      lambda s: s["phase"] == "ready" and {1, 4} <= set(s.get("previewEdits", [])))
@@ -90,12 +233,7 @@ def exercise_live_camera(editor, device, pid, report, *, leave_open=False):
     ensure(renderer is not None, "The original Camera1 renderer is missing")
     if ready["playing"]:
         editor.play_control(True)
-    original = events(editor)
-    ensure(original, "The installed editor did not import the original Camera1 and Floor lanes")
-    matches = [item for item in original["shots"] if item["label"] == CAMERA_CLIP
-               and item["start"] < IN_SHOT < item["start"] + item["duration"]]
-    ensure(len(matches) == 1, "The exact original Camera1 test shot was not found")
-    selected = matches[0]
+    original, selected = select_camera_shot(editor)
 
     def seek(seconds):
         editor.seek(seconds)
@@ -140,19 +278,6 @@ def exercise_live_camera(editor, device, pid, report, *, leave_open=False):
 
     ensure(selected["fovs"] and all(isinstance(fov, (int, float)) and close(fov, STOCK_FOV, 0.00001) for fov in selected["fovs"]),
            "This stock shot needs a constant FoV to use the original offset control")
-    from editor_live_floor_qa import clip_selector
-    editor.click("#mv-tab-camera")
-    selector = clip_selector(original["id"], selected["id"])
-    wait_for("the stock Camera1 shot in the camera lane", lambda: editor.visible(selector), 15)
-
-    def select_shot():
-        selection = editor.evaluate("window.MVStudio.getState().selection", read_only=True)
-        if selection == {"track": original["id"], "event": selected["id"]}:
-            return True
-        editor.click(selector, touch=True)
-        return False
-
-    wait_for("the original timeline shot selection", select_shot, 10)
     editor.select("#mv-cam-shot-mode", "offset")
 
     def change_ui_fov():
