@@ -47,6 +47,7 @@ static NSString *ELProbeJavaScriptFailure(NSString *context,NSError *error) {
 static NSTimer *ELPollTimer;
 static UIWindow *ELPanelWindow;
 static UIButton *ELMenuButton;
+static BOOL ELShowingOriginalMV;
 static __weak UIWindow *ELGameWindow;
 static __weak UILongPressGestureRecognizer *ELMenuRestoreHold;
 static NSString *const ELCornerHoldPointsKey=@"SIFASCornerHoldPoints";
@@ -1429,11 +1430,17 @@ BOOL ElichikaHostShowGame(void) {
         });
     } else completion(nil);
 }
-- (void)reply:(NSString *)identifier inWebView:(WKWebView *)web document:(NSString *)document result:(id)result error:(NSString *)error {
+- (void)reply:(NSString *)identifier inWebView:(WKWebView *)web document:(NSString *)document result:(id)result error:(NSString *)error delivered:(dispatch_block_t)delivered {
     if (!web || ![_sectionWebViews.allValues containsObject:web]) return;
     NSDictionary *value=@{@"id":identifier,@"document":document,@"result":result ?: NSNull.null,@"error":error ?: @""};
-    NSString *javascript=[NSString stringWithFormat:@"(()=>{const v=%@;if(window.__elichikaNativeDocument===v.document)window.dispatchEvent(new CustomEvent('elichika-native-result',{detail:v}));})();",ELJSON(value)];
-    [web evaluateJavaScript:javascript completionHandler:nil];
+    NSString *javascript=[NSString stringWithFormat:@"(()=>{const v=%@;if(window.__elichikaNativeDocument!==v.document)return false;window.dispatchEvent(new CustomEvent('elichika-native-result',{detail:v}));return true})();",ELJSON(value)];
+    if (!delivered) { [web evaluateJavaScript:javascript completionHandler:nil]; return; }
+    [web evaluateJavaScript:javascript completionHandler:^(id received,NSError *deliveryError) {
+        if (delivered && !deliveryError && [received isEqual:@YES]) delivered();
+    }];
+}
+- (void)reply:(NSString *)identifier inWebView:(WKWebView *)web document:(NSString *)document result:(id)result error:(NSString *)error {
+    [self reply:identifier inWebView:web document:document result:result error:error delivered:nil];
 }
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
     (void)controller;
@@ -1468,8 +1475,35 @@ BOOL ElichikaHostShowGame(void) {
             [self reply:identifier inWebView:source document:document result:nil error:@"The original MV bridge is available only in Elichika's local editor."];
             return;
         }
-        NSString *controlError = nil;
-        NSDictionary *result = SIFASMVBindingsEditorRequest(request[@"request"], &controlError);
+        NSDictionary *control=request[@"request"];
+        if (![control isKindOfClass:NSDictionary.class]) {
+            [self reply:identifier inWebView:source document:document result:nil error:@"Invalid original MV request."];
+            return;
+        }
+        const BOOL showOriginal=[control[@"command"] isEqual:@"show"];
+        NSDictionary *nativeRequest=showOriginal ? @{@"version":control[@"version"] ?: @0,@"command":@"status"} : control;
+        NSString *controlError=nil;
+        NSDictionary *result=SIFASMVBindingsEditorRequest(nativeRequest,&controlError);
+        BOOL mayShow=[result[@"phase"] isEqual:@"ready"] && [result[@"session"] isKindOfClass:NSString.class] &&
+            ELCore().started() && ELFindGameWindow() && ![SIFASMVExportStatus()[@"busy"] boolValue];
+        if (mayShow) {
+            NSMutableDictionary *extended=[result mutableCopy];
+            extended[@"actions"]=[result[@"actions"] arrayByAddingObject:@"show"];
+            result=extended;
+        }
+        if (showOriginal) {
+            if (!mayShow || _web!=source || ELPanelWindow.hidden ||
+                ![result[@"session"] isEqual:control[@"session"]]) {
+                [self reply:identifier inWebView:source document:document result:nil error:@"Reconnect the original MV before showing its game window."];
+                return;
+            }
+            [self reply:identifier inWebView:source document:document result:result error:nil delivered:^{
+                if (self.web!=source || !ELIsOriginalMVEditorURL(source.URL) || ELPanelWindow.hidden) return;
+                ELShowingOriginalMV=YES;
+                if (!ElichikaHostShowGame()) ELShowingOriginalMV=NO;
+            }];
+            return;
+        }
         [self reply:identifier inWebView:source document:document result:result error:controlError];
         return;
     }
@@ -1572,6 +1606,10 @@ void ElichikaHostShowManagement(void) {
         ELPanel=[ELPanelController new];
         ELPanelWindow.rootViewController=[[UINavigationController alloc] initWithRootViewController:ELPanel];
     }
+    if (ELShowingOriginalMV) {
+        ELShowingOriginalMV=NO;
+        [ELPanel selectDestination:(NSInteger)elichika::Destination::mv];
+    }
     [ELPanel refresh]; [ELPanelWindow makeKeyAndVisible];
 }
 static void ELRefreshMenu(void) {
@@ -1598,8 +1636,13 @@ static void ELRefreshMenu(void) {
         [ELMenuButton addTarget:ELMenuTarget() action:@selector(show) forControlEvents:UIControlEventTouchUpInside];
     }
     if (ELMenuButton.superview!=window) [window addSubview:ELMenuButton];
-    ELMenuButton.hidden=!ELButtonPolicy().visible();
-    ELMenuButton.frame=CGRectMake(MAX(8,window.bounds.size.width-window.safeAreaInsets.right-90),window.safeAreaInsets.top+8,82,34);
+    NSString *returnTitle=ELButtonText(@"Back to 3D MV editor",@"3D MV 편집으로 돌아가기",@"3D MV編集に戻る");
+    [ELMenuButton setTitle:ELShowingOriginalMV ? returnTitle : @"Elichika" forState:UIControlStateNormal];
+    ELMenuButton.accessibilityLabel=ELShowingOriginalMV ? returnTitle :
+        ELButtonText(@"Server and game settings",@"서버·게임 설정",@"サーバー・ゲーム設定");
+    ELMenuButton.hidden=!ELShowingOriginalMV && !ELButtonPolicy().visible();
+    CGFloat width=ELShowingOriginalMV ? 184 : 82;
+    ELMenuButton.frame=CGRectMake(MAX(8,window.bounds.size.width-window.safeAreaInsets.right-width-8),window.safeAreaInsets.top+8,width,34);
     [window bringSubviewToFront:ELMenuButton];
 }
 
