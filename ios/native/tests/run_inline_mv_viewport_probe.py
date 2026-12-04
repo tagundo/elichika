@@ -11,6 +11,7 @@ import plistlib
 import re
 import struct
 import subprocess
+import sys
 import time
 import uuid
 import zlib
@@ -40,20 +41,63 @@ def wait_json(path, timeout=35):
     raise RuntimeError(f"Simulator app produced no {path.name}")
 
 
-def available_simulator():
-    runtimes = json.loads(run("xcrun", "simctl", "list", "runtimes", "--json"))["runtimes"]
-    ios = [row for row in runtimes if row["isAvailable"] and ".iOS-" in row["identifier"]]
-    if not ios:
-        raise RuntimeError("No available iOS Simulator runtime")
-    runtime = max(ios, key=lambda row: tuple(map(int, row["version"].split("."))))
-    parts = list(map(int, runtime["version"].split("."))) + [0, 0]
-    version = (parts[0] << 16) | (parts[1] << 8) | parts[2]
-    types = json.loads(run("xcrun", "simctl", "list", "devicetypes", "--json"))["devicetypes"]
-    compatible = [row for row in types if row["name"].startswith("iPhone") and
-                  row.get("minRuntimeVersion", 0) <= version <= row.get("maxRuntimeVersion", 0xFFFFFFFF)]
-    if not compatible:
-        raise RuntimeError("No compatible iPhone simulator device type")
-    return runtime["identifier"], compatible[-1]["identifier"]
+def prepare_owned_simulator(report, out, bundle):
+    # Use the official runner's compatible-device selection (including its
+    # cold 120 s inventories), GUI request, and environment-only boot budgets.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "ci"))
+    from run_simulator import choose_runtime_and_types, request_simulator_gui
+
+    runtime, devices = choose_runtime_and_types(selection_path=out / "runtime-selection.json")
+    model = devices[0]
+    device = str(uuid.UUID(run("xcrun", "simctl", "create", f"ElichikaInlineMV-{bundle[-8:]}",
+                               model["identifier"], runtime["identifier"], timeout=15))).upper()
+    # Publish our own device identity before boot so failures still clean it up.
+    report.update(device=device, model=model["name"], runtime=runtime["version"])
+
+    run("xcrun", "simctl", "boot", device, timeout=15)
+    run("xcrun", "simctl", "bootstatus", device, "-b", timeout=300)
+    gui = request_simulator_gui(device, out / "optional-gui-request.json")
+    report["gui_request_accepted"] = gui["gui_request_accepted"]
+    return device
+
+
+def install_probe(device, bundle, app, attempts):
+    # The full-candidate installer is controlled by its job deadline. This
+    # optional probe gives MobileInstallation a separate budget inside its
+    # shorter CI job and retries only failures likely to clear on the same OS.
+    attempt_timeouts = (180, 120)
+    for number, timeout in enumerate(attempt_timeouts, start=1):
+        began = time.monotonic()
+        entry = {"attempt": number, "timeout_seconds": timeout}
+        attempts.append(entry)
+        try:
+            run("xcrun", "simctl", "install", device, app, timeout=timeout)
+            entry["outcome"] = "installed"
+            return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            stderr = safe_diagnostic(error.stderr)
+            entry.update(outcome="failed", error=safe_diagnostic(str(error)), stderr=stderr[-8000:])
+            recoverable = isinstance(error, subprocess.TimeoutExpired) or any(
+                reason in stderr.lower() for reason in (
+                    "timed out", "timeout", "connection interrupted", "connection invalid",
+                    "temporarily unavailable", "device is busy", "operation in progress",
+                )
+            )
+            if number == len(attempt_timeouts) or not recoverable:
+                raise
+            # Killing simctl on a timeout may leave the OS install in progress.
+            # Use only our private bundle ID and verify its app bundle finished.
+            try:
+                installed = Path(run("xcrun", "simctl", "get_app_container", device, bundle, "app", timeout=20))
+                if ((installed / "Info.plist").read_bytes() == (app / "Info.plist").read_bytes() and
+                        (installed / "ELInlineMVProbe").read_bytes() == (app / "ELInlineMVProbe").read_bytes()):
+                    entry["outcome"] = "installed_after_interrupted_command"
+                    return
+            except (OSError, subprocess.SubprocessError):
+                pass
+            print(f"Retrying the probe install on the same Simulator after attempt {number}")
+        finally:
+            entry["elapsed_seconds"] = round(time.monotonic() - began, 3)
 
 
 def use_existing_simulator(device):
@@ -209,7 +253,7 @@ def main():
     report = {"schema": 1, "scope": "UIKit/WebKit viewport and hit-test fixture", "actual_game_rendering": False,
               "actual_playcover": False, "ok": False}
     device = None
-    installed = False
+    install_attempted = False
     owned = args.device is None
     bundle = f"app.elichika.inline-mv-probe.{uuid.uuid4().hex}"
     try:
@@ -217,16 +261,12 @@ def main():
             raise RuntimeError("This probe requires macOS with Xcode and iOS Simulator")
         app = build_app(out, bundle)
         if owned:
-            runtime, device_type = available_simulator()
-            device = str(uuid.UUID(run("xcrun", "simctl", "create", f"ElichikaInlineMV-{bundle[-8:]}",
-                                       device_type, runtime))).upper()
-            run("xcrun", "simctl", "boot", device)
-            run("xcrun", "simctl", "bootstatus", device, "-b", timeout=110)
+            device = prepare_owned_simulator(report, out, bundle)
         else:
             device = use_existing_simulator(args.device)
-        report.update(device=device, disposable_device=owned, bundle=bundle)
-        run("xcrun", "simctl", "install", device, app)
-        installed = True
+        report.update(device=device, disposable_device=owned, bundle=bundle, install_attempts=[])
+        install_attempted = True
+        install_probe(device, bundle, app, report["install_attempts"])
         report["launch"] = run("xcrun", "simctl", "launch", device, bundle)
         documents = Path(run("xcrun", "simctl", "get_app_container", device, bundle, "data")) / "Documents"
         attached = wait_json(documents / "attached.json")
@@ -252,7 +292,8 @@ def main():
         if isinstance(error, (subprocess.CalledProcessError, subprocess.TimeoutExpired)):
             report["process_stderr"] = safe_diagnostic(error.stderr)[-8000:]
     finally:
-        if device and installed:
+        device = device or report.get("device")
+        if device and install_attempted:
             for command in ("terminate", "uninstall"):
                 try:
                     run("xcrun", "simctl", command, device, bundle, timeout=15, check=False)
