@@ -148,7 +148,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y adb apksigner zipalign aapt
           case "$EDITOR_DIAGNOSTICS" in
-            off|floor-render) ;;
+            off|floor-render|page-mv) ;;
             close-stock|close-edited) sudo apt-get install -y gdb ;;
             *) echo "Invalid editor diagnostics mode" >&2; exit 1 ;;
           esac
@@ -203,10 +203,16 @@ jobs:
           javac --release 17 -cp "$work/deps/*" -d "$work/tool" runtime-module/UnityDexModule.java
           java -cp "$work/tool:$work/deps/*" UnityDexModule "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" \
             "$host_apk" "$work/unity.dex"
+          layout_options=()
+          if [[ "$EDITOR_DIAGNOSTICS" == page-mv ]]; then layout_options+=(--repage-original); fi
           python3 local-app/compose.py --host "$host_apk" "${host_pin[@]}" \
             --runtime "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" --host-dex "$host/classes.dex" \
             --runtime-dex "$work/unity.dex" --bridge "$host/libelichika_mv_host.so" \
-            --cxx-runtime "$host/libc++_shared.so" --metadata-tools metadata --output "$work/unsigned.apk"
+            --cxx-runtime "$host/libc++_shared.so" --metadata-tools metadata "${layout_options[@]}" --output "$work/unsigned.apk"
+          if [[ "$EDITOR_DIAGNOSTICS" == page-mv ]]; then
+            mkdir -p "$work/evidence"
+            python3 ../../android/ci/audit_native.py "$work/unsigned.apk" --report "$work/evidence/relaid-apk-layout.json"
+          fi
           zipalign -f 4 "$work/unsigned.apk" "$work/aligned.apk"
           keytool -genkeypair -keystore "$work/qa.jks" -storepass android -keypass android \
             -alias qa -dname CN=Elichika-MV-Local-QA -keyalg RSA -validity 1 -noprompt
