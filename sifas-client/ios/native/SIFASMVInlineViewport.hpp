@@ -11,15 +11,17 @@
 namespace elichika {
 class InlineMVViewport final {
     __weak UIView *surface_ = nil;
-    __weak UIView *editorRoot_ = nil;
     __weak UIWindow *editorWindow_ = nil;
-    CAShapeLayer *mask_ = nil;
-    UIColor *windowBackground_ = nil;
+    __weak WKWebView *web_ = nil;
+    NSArray<UIView *> *transparentViews_ = nil;
+    NSMutableArray *savedBackgrounds_ = nil;
+    NSMutableArray<NSNumber *> *savedOpaque_ = nil;
+    UIColor *savedUnderPageBackground_ = nil;
+    CALayer *backdrop_ = nil;
     NSString *session_ = nil;
     CGPoint originalCenter_{};
     CGPoint viewportCenter_{};
     CGAffineTransform viewportTransform_{};
-    BOOL windowOpaque_ = YES;
 
     UIView *originalSurface(id controller, UIWindow *game, UIWindow *editor) const {
         if (!controller || !game || !editor || game == editor || game.hidden || editor.hidden ||
@@ -58,9 +60,46 @@ class InlineMVViewport final {
         return std::isfinite(result) && std::abs(result) <= 32768;
     }
 
-    UIView *clippableEditorRoot(UIWindow *editor) const {
-        UIView *view = editor.rootViewController.viewIfLoaded;
-        return view.window == editor && (!view.layer.mask || view.layer.mask == mask_) ? view : nil;
+    static NSArray<UIView *> *transparencyChain(UIWindow *editor, WKWebView *web) {
+        UIView *root = editor.rootViewController.viewIfLoaded;
+        if (!root || web.window != editor || ![web isDescendantOfView:root]) return nil;
+        if (@available(iOS 15.0, *)) {
+            UIScrollView *scroll = web.scrollView;
+            if (!scroll || scroll.hidden || scroll.alpha != 1 || scroll.layer.mask) return nil;
+            NSMutableArray<UIView *> *views = [NSMutableArray array];
+            for (UIView *view = web; view; view = view.superview) {
+                if (view.hidden || view.alpha != 1 || view.layer.mask) return nil;
+                [views addObject:view];
+                if (view == editor) {
+                    // WKWebView can change its scroll view's appearance when its own opacity changes.
+                    [views addObject:scroll];
+                    return views;
+                }
+            }
+        }
+        return nil;
+    }
+
+    static bool transparent(UIView *view) {
+        return !view.opaque && [view.backgroundColor isEqual:UIColor.clearColor];
+    }
+
+    void setBackdrop(CGRect bounds, CGRect opening, NSUInteger start, UIColor *color) {
+        CGRect bands[] = {
+            CGRectMake(CGRectGetMinX(bounds), CGRectGetMinY(bounds), bounds.size.width,
+                CGRectGetMinY(opening) - CGRectGetMinY(bounds)),
+            CGRectMake(CGRectGetMinX(bounds), CGRectGetMaxY(opening), bounds.size.width,
+                CGRectGetMaxY(bounds) - CGRectGetMaxY(opening)),
+            CGRectMake(CGRectGetMinX(bounds), CGRectGetMinY(opening),
+                CGRectGetMinX(opening) - CGRectGetMinX(bounds), opening.size.height),
+            CGRectMake(CGRectGetMaxX(opening), CGRectGetMinY(opening),
+                CGRectGetMaxX(bounds) - CGRectGetMaxX(opening), opening.size.height),
+        };
+        for (NSUInteger index = 0; index < 4; ++index) {
+            CALayer *band = backdrop_.sublayers[start + index];
+            band.frame = CGRectIsEmpty(bands[index]) ? CGRectZero : bands[index];
+            band.backgroundColor = color.CGColor;
+        }
     }
 
 public:
@@ -72,21 +111,25 @@ public:
     NSString *session() const { return session_; }
     bool attached() const {
         UIView *surface = surface_;
-        return mask_ && editorRoot_.layer.mask == mask_ && surface.window &&
-            CGPointEqualToPoint(surface.center, viewportCenter_) &&
-            CGAffineTransformEqualToTransform(surface.transform, viewportTransform_);
+        UIWindow *editor = editorWindow_;
+        WKWebView *web = web_;
+        if (!backdrop_ || backdrop_.superlayer != editor.layer || !surface.window ||
+            !CGPointEqualToPoint(surface.center, viewportCenter_) ||
+            !CGAffineTransformEqualToTransform(surface.transform, viewportTransform_) ||
+            ![transparentViews_ isEqualToArray:transparencyChain(editor, web)]) return false;
+        for (UIView *view in transparentViews_) if (!transparent(view)) return false;
+        if (@available(iOS 15.0, *)) return [web.underPageBackgroundColor isEqual:UIColor.clearColor];
+        return false;
     }
 
-
-    bool supported(id controller, UIWindow *game, UIWindow *editor) const {
-        return [NSThread isMainThread] && clippableEditorRoot(editor) && originalSurface(controller, game, editor);
+    bool supported(id controller, UIWindow *game, UIWindow *editor, WKWebView *web) const {
+        return [NSThread isMainThread] && transparencyChain(editor, web) && originalSurface(controller, game, editor);
     }
 
     void restore() {
-        if (!mask_) return;
+        if (!backdrop_) return;
         UIView *surface = surface_;
-        UIView *root = editorRoot_;
-        UIWindow *editor = editorWindow_;
+        WKWebView *web = web_;
         [UIView performWithoutAnimation:^{
             if (surface && CGAffineTransformEqualToTransform(surface.transform, viewportTransform_))
                 surface.transform = CGAffineTransformIdentity;
@@ -95,17 +138,28 @@ public:
         }];
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
-        if (root.layer.mask == mask_) root.layer.mask = nil;
-        if (editor) {
-            editor.backgroundColor = windowBackground_;
-            editor.opaque = windowOpaque_;
+        for (NSUInteger index = 0; index < transparentViews_.count; ++index) {
+            UIView *view = transparentViews_[index];
+            id background = savedBackgrounds_[index];
+            BOOL backgroundOwned = [view.backgroundColor isEqual:UIColor.clearColor];
+            if (!view.opaque) view.opaque = savedOpaque_[index].boolValue;
+            if (backgroundOwned)
+                view.backgroundColor = background == NSNull.null ? nil : background;
         }
+        if (@available(iOS 15.0, *)) {
+            if ([web.underPageBackgroundColor isEqual:UIColor.clearColor])
+                web.underPageBackgroundColor = savedUnderPageBackground_;
+        }
+        [backdrop_ removeFromSuperlayer];
         [CATransaction commit];
         surface_ = nil;
-        editorRoot_ = nil;
         editorWindow_ = nil;
-        mask_ = nil;
-        windowBackground_ = nil;
+        web_ = nil;
+        transparentViews_ = nil;
+        savedBackgrounds_ = nil;
+        savedOpaque_ = nil;
+        savedUnderPageBackground_ = nil;
+        backdrop_ = nil;
         session_ = nil;
     }
 
@@ -120,11 +174,14 @@ public:
             if ([session isEqual:session_]) restore();
             return true;
         }
+        id composited = viewport[@"composited"];
+        if (![composited isKindOfClass:NSNumber.class] ||
+            CFGetTypeID((__bridge CFTypeRef)composited) != CFBooleanGetTypeID() || ![composited boolValue]) return false;
         if (session_ && ![session isEqual:session_]) restore();
 
         UIView *surface = originalSurface(controller, game, editor);
-        UIView *root = clippableEditorRoot(editor);
-        if (!surface || !root || web.window != editor || web.hidden || ![web isDescendantOfView:root]) return false;
+        NSArray<UIView *> *views = transparencyChain(editor, web);
+        if (!surface || !views) return false;
         PreviewRect css;
         PreviewSize visual;
         if (!number(viewport[@"x"], css.x) || !number(viewport[@"y"], css.y) ||
@@ -135,57 +192,74 @@ public:
         const PreviewRect mapped = mapPreviewSlot(css, visual, {webBounds.origin.x, webBounds.origin.y,
             webBounds.size.width, webBounds.size.height});
         if (!validPreviewRect(mapped)) return false;
-        const CGRect nativeRect = CGRectIntersection(root.bounds,
-            [web convertRect:CGRectMake(mapped.x, mapped.y, mapped.width, mapped.height) toView:root]);
+        CGRect nativeRect = CGRectIntersection(editor.bounds,
+            [web convertRect:CGRectMake(mapped.x, mapped.y, mapped.width, mapped.height) toView:editor]);
+        for (UIView *view in views) {
+            if (view.clipsToBounds) nativeRect = CGRectIntersection(nativeRect, [view convertRect:view.bounds toView:editor]);
+        }
         if (CGRectIsEmpty(nativeRect) || nativeRect.size.width < 8 || nativeRect.size.height < 8) return false;
         const CGRect originalBounds = surface.bounds;
         const PreviewRect fitted = fitPreview({nativeRect.origin.x, nativeRect.origin.y,
             nativeRect.size.width, nativeRect.size.height}, {originalBounds.size.width, originalBounds.size.height});
         if (!validPreviewRect(fitted)) return false;
 
-        const CGRect hole = CGRectMake(fitted.x, fitted.y, fitted.width, fitted.height);
-        const CGRect editorRect = [root convertRect:hole toView:editor];
+        const CGRect editorRect = CGRectMake(fitted.x, fitted.y, fitted.width, fitted.height);
         const CGRect gameRect = [game convertRect:editorRect fromWindow:editor];
         const CGRect surfaceRect = [game convertRect:gameRect toView:surface.superview];
         const CGFloat scale = surfaceRect.size.width / originalBounds.size.width;
         if (!std::isfinite(scale) || scale <= 0 ||
             std::abs(scale - surfaceRect.size.height / originalBounds.size.height) > 0.005) return false;
 
-        if (surface != surface_ || root != editorRoot_ || editor != editorWindow_) {
+        if (surface != surface_ || web != web_ || editor != editorWindow_ || ![transparentViews_ isEqualToArray:views]) {
             restore();
             surface_ = surface;
-            editorRoot_ = root;
             editorWindow_ = editor;
+            web_ = web;
             session_ = [session copy];
             originalCenter_ = surface.center;
-            windowBackground_ = editor.backgroundColor;
-            windowOpaque_ = editor.opaque;
-            mask_ = [CAShapeLayer layer];
-            mask_.fillColor = UIColor.blackColor.CGColor;
-            mask_.fillRule = kCAFillRuleEvenOdd;
+            transparentViews_ = views;
+            savedBackgrounds_ = [NSMutableArray arrayWithCapacity:views.count];
+            savedOpaque_ = [NSMutableArray arrayWithCapacity:views.count];
+            for (UIView *view in views) {
+                [savedBackgrounds_ addObject:view.backgroundColor ?: (id)NSNull.null];
+                [savedOpaque_ addObject:@(view.opaque)];
+            }
+            if (@available(iOS 15.0, *)) savedUnderPageBackground_ = web.underPageBackgroundColor;
+            backdrop_ = [CALayer layer];
+            for (NSUInteger index = 0; index < 8; ++index) [backdrop_ addSublayer:[CALayer layer]];
         }
         viewportCenter_ = CGPointMake(CGRectGetMidX(surfaceRect), CGRectGetMidY(surfaceRect));
         viewportTransform_ = CGAffineTransformMakeScale(scale, scale);
 
-        // The two real windows keep their original order and ownership. This
-        // changes the presentation transform without resizing Unity's drawable,
-        // camera targets. The editor gets no new view that could capture touches.
+        // Keep the Unity drawable and WebKit hit targets in their own windows.
         [UIView performWithoutAnimation:^{
             surface.transform = viewportTransform_;
             surface.center = viewportCenter_;
         }];
-        const CGRect rootBounds = root.bounds;
-        UIBezierPath *path = [UIBezierPath bezierPathWithRect:CGRectMake(0, 0, rootBounds.size.width, rootBounds.size.height)];
-        [path appendPath:[UIBezierPath bezierPathWithRect:CGRectOffset(hole, -rootBounds.origin.x, -rootBounds.origin.y)]];
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
-        editor.opaque = NO;
-        editor.backgroundColor = UIColor.clearColor;
-        mask_.frame = rootBounds;
-        mask_.path = path.CGPath;
-        root.layer.mask = mask_;
+        if (backdrop_.superlayer != editor.layer) [editor.layer insertSublayer:backdrop_ atIndex:0];
+        backdrop_.frame = editor.bounds;
+        backdrop_.bounds = editor.bounds;
+        // These matte layers sit below WebKit. They cover the host chrome and
+        // letterbox, while DOM controls and dialogs can paint over Unity.
+        UIView *root = editor.rootViewController.viewIfLoaded;
+        NSUInteger rootIndex = [views indexOfObjectIdenticalTo:root];
+        id background = rootIndex != NSNotFound ? savedBackgrounds_[rootIndex] : NSNull.null;
+        UIColor *chrome = background == NSNull.null ? UIColor.systemBackgroundColor : background;
+        chrome = [chrome resolvedColorWithTraitCollection:editor.traitCollection];
+        if (CGColorGetAlpha(chrome.CGColor) < 1) chrome = UIColor.systemBackgroundColor;
+        setBackdrop(editor.bounds, nativeRect, 0, chrome);
+        setBackdrop(nativeRect, editorRect, 4, UIColor.blackColor);
+        for (UIView *view in views) {
+            view.opaque = NO;
+            view.backgroundColor = UIColor.clearColor;
+        }
+        if (@available(iOS 15.0, *)) web.underPageBackgroundColor = UIColor.clearColor;
         [CATransaction commit];
-        return true;
+        if (attached()) return true;
+        restore();
+        return false;
     }
 };
 }

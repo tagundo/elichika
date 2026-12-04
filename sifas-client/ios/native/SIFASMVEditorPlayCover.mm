@@ -360,7 +360,7 @@ NSString *const bridgeScript =
         UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
     const BOOL surfaceAvailable = editorVisible &&
         ![SIFASMVExportStatus()[@"busy"] boolValue] &&
-        _viewport.supported(unityController, self.gameWindow, editor);
+        _viewport.supported(unityController, self.gameWindow, editor, self.web);
     if ([command isEqualToString:@"open"] && !surfaceAvailable) {
         *error = @"The original game viewport is unavailable.";
         return nil;
@@ -388,6 +388,7 @@ NSString *const bridgeScript =
         }
     }
     NSMutableDictionary *extended = [result mutableCopy];
+    extended[@"viewportComposited"] = @(surfaceAvailable && [result[@"available"] boolValue]);
     extended[@"viewportAttached"] = @(_viewport.attached());
     if (canCompose)
         extended[@"actions"] = [result[@"actions"] arrayByAddingObject:@"viewport"];
