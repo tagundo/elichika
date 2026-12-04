@@ -222,16 +222,19 @@ def exercise_live_floor(editor, device, pid, evidence_path, capture_trace=nullco
 
     baseline, source, timing = select_stock_floor(editor)
     visual_enabled = os.environ.get("ELICHIKA_QA_FLOOR_RENDER") == "1"
+    quality_read_enabled = os.environ.get("ELICHIKA_QA_FLOOR_QUALITY_READ") == "1"
     visual_captures = {}
     visual_errors = []
     visual_result = None
     running_stock = None
-    if visual_enabled:
+    if visual_enabled or quality_read_enabled:
         from editor_floor_render_qa import running_stock_witness
         try:
             running_stock = running_stock_witness(editor, device, pid, session)
         except RuntimeError as failure:
             running_stock = {"error": str(failure)}
+    if quality_read_enabled:
+        ensure(running_stock.get("visibleEffect") is True, "The original quality read did not produce running Floor particles")
 
     def capture_phase(phase):
         if not visual_enabled:
@@ -318,5 +321,6 @@ def exercise_live_floor(editor, device, pid, evidence_path, capture_trace=nullco
             "frameTimes": {"stock": stock_frame, "retimed": retimed_frame, "restored": restored_frame},
             "rendererTransitions": transition,
             **({"visualRetime": visual_result} if visual_result else {}),
+            **({"runningStockFloor": running_stock} if quality_read_enabled else {}),
             "sameAppProcess": True,
             "projectEditRetained": True}

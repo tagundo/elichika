@@ -90,6 +90,7 @@
         const Method getQuality;
         uintptr_t base = 0;
         bool installedContains = false, installedRead = false;
+        bool sawContains = false, sawRead = false;
 
         PreviewQuality(Game &g, int32_t requested) : game(g),
             settings(g.klass("LLAS.DM.ValueObject", "LiveQualitySettingVO")), mode(requested),
@@ -105,13 +106,19 @@
 
         static bool hasKey(Ref value) {
             const uintptr_t caller = reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
-            if (active && active->matchesCall(value, caller, containsCaller)) return true;
+            if (active && active->matchesCall(value, caller, containsCaller)) {
+                active->sawContains = true;
+                return true;
+            }
             return reinterpret_cast<HasKey>(__atomic_load_n(&fallbackContains, __ATOMIC_ACQUIRE))(value);
         }
 
         static int32_t getInt(Ref value, int32_t defaultValue) {
             const uintptr_t caller = reinterpret_cast<uintptr_t>(__builtin_extract_return_addr(__builtin_return_address(0)));
-            if (active && active->matchesCall(value, caller, readCaller)) return active->mode;
+            if (active && active->matchesCall(value, caller, readCaller)) {
+                active->sawRead = true;
+                return active->mode;
+            }
             return reinterpret_cast<GetInt>(__atomic_load_n(&fallbackRead, __ATOMIC_ACQUIRE))(value, defaultValue);
         }
 
@@ -163,7 +170,8 @@
         }
 
         bool matches(Ref quality) const {
-            return game.api.object_get_class(quality) == settings && game.value<int32_t>(getQuality, quality) == mode;
+            return sawContains && sawRead && game.api.object_get_class(quality) == settings &&
+                game.value<int32_t>(getQuality, quality) == mode;
         }
 
         bool restore() {

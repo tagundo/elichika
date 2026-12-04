@@ -102,6 +102,14 @@ MvBootstrap *setAdapter(MvBootstrapRequest request, bool useExisting) {
     if (previous) return useExisting ? previous : nullptr;
     MvBootstrap *const candidate = mv_bootstrap_create(request);
     if (!candidate) return nullptr;
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY_QA
+    const bool fixture = request.liveMaster == 12035 && request.difficulty == 12035301 &&
+        request.stage == 1000601 && request.deck == 2 && request.asset == 1203503;
+    if (!fixture || !mv_bootstrap_set_preview_quality(candidate, 10)) {
+        mv_bootstrap_destroy(candidate);
+        return nullptr;
+    }
+#endif
     if (configured.compare_exchange_strong(previous, candidate)) return candidate;
     mv_bootstrap_destroy(candidate);
     return useExisting ? previous : nullptr;

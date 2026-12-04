@@ -1447,6 +1447,11 @@ struct MvBootstrap {
             activeNonce = identity.nonce;
 #ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
             if (requestedQuality) {
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY_QA
+                if (!localStartupPrepared || !userId || !authRequested) {
+                    throw std::runtime_error("Original quality read proof requires an isolated MV account");
+                }
+#endif
                 previewQuality.emplace(*game, requestedQuality);
                 previewQuality->install();
             }
@@ -1500,6 +1505,9 @@ struct MvBootstrap {
                     "Original PlayableDirector and LiveMusicMachine advanced while playing (High Quality, prior preference restored)");
 #else
             advance(MV_BOOTSTRAP_TIMELINE_ADVANCED, "Original PlayableDirector and LiveMusicMachine advanced while playing");
+#endif
+#ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
+            if (requestedQuality) detail += ". Original preview quality " + std::to_string(requestedQuality) + " read bindings restored";
 #endif
         }
     }

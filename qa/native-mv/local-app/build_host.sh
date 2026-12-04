@@ -33,8 +33,11 @@ if [[ ${MV_FLOOR_HIGH_QUALITY:-false} == true ]]; then
     floor_proof+=(-DELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY)
 fi
 preview_quality=()
-if [[ ${MV_PREVIEW_QUALITY_OVERRIDE:-false} == true ]]; then
+if [[ ${MV_PREVIEW_QUALITY_OVERRIDE:-false} == true || ${MV_PREVIEW_QUALITY_OVERRIDE_QA:-false} == true ]]; then
     preview_quality=(-DELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
+fi
+if [[ ${MV_PREVIEW_QUALITY_OVERRIDE_QA:-false} == true ]]; then
+    preview_quality+=(-DELICHIKA_NATIVE_MV_PREVIEW_QUALITY_QA)
 fi
 cd "$(dirname "$0")"
 mkdir -p "$dest"
