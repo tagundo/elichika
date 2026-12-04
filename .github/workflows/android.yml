@@ -22,6 +22,10 @@ on:
         description: "Compose a nondebuggable Original MV APK, sign it with the official update key, and test a clean install"
         type: boolean
         default: false
+      original_mv_release_host:
+        description: "Optional pinned release host JSON: run_id, artifact_id, source_sha, and apk_sha256"
+        type: string
+        default: ''
       original_mv_editor_diagnostics:
         description: "Additional ARM64 evidence for the original editor renderer"
         type: choice
@@ -140,9 +144,10 @@ jobs:
 
   original-mv-release-candidate:
     if: >-
-      github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      !cancelled() && github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
       github.ref != 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.6' &&
-      inputs.original_mv_release_candidate && inputs.release_tag == ''
+      inputs.original_mv_release_candidate && inputs.release_tag == '' &&
+      (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.original_mv_release_host != ''))
     needs: build
     permissions:
       actions: read
@@ -153,7 +158,8 @@ jobs:
       editor_diagnostics: private-worker
       editor_host_sha256: ${{ needs.build.outputs.apk_sha256 }}
       release_signed_candidate: true
-      release_version_name: ${{ needs.build.outputs.version_name }}
+      release_host_receipt: ${{ inputs.original_mv_release_host }}
+      release_version_name: ${{ needs.build.outputs.version_name || inputs.build_version }}
       release_version_code: ${{ needs.build.outputs.version_code }}
     secrets:
       RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -165,6 +171,7 @@ jobs:
     if: >-
       github.event_name != 'workflow_dispatch' ||
       (github.ref != 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.6' && inputs.original_mv_editor_diagnostics != 'page-loader' &&
+       !(inputs.original_mv_release_candidate && inputs.original_mv_release_host != '') &&
        ((!inputs.original_mv_runtime_qa && !inputs.original_mv_editor_qa && !inputs.original_mv_edited_timeline_qa && inputs.original_mv_camera_clip_qa == 'off' && inputs.original_mv_editor_diagnostics != 'page-mv' && inputs.original_mv_editor_diagnostics != 'private-profile' && !startsWith(inputs.original_mv_editor_diagnostics, 'private-worker')) ||
         (inputs.original_mv_editor_qa && inputs.release_tag == '' && inputs.original_mv_editor_host_run == '')))
     runs-on: ubuntu-latest

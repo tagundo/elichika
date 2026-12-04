@@ -39,6 +39,9 @@ on:
       release_signed_candidate:
         type: boolean
         default: false
+      release_host_receipt:
+        type: string
+        default: ''
       release_version_name:
         type: string
         default: ''
@@ -132,6 +135,7 @@ jobs:
       DELIVER_VERIFIED_APK: ${{ inputs.deliver_verified_apk }}
       DRAFT_PREDECESSOR_SHA256: ${{ inputs.draft_predecessor_sha256 }}
       RELEASE_SIGNED_CANDIDATE: ${{ inputs.release_signed_candidate }}
+      RELEASE_HOST_RECEIPT: ${{ inputs.release_host_receipt }}
       RELEASE_VERSION_NAME: ${{ inputs.release_version_name }}
       RELEASE_VERSION_CODE: ${{ inputs.release_version_code }}
       RELEASE_CERTIFICATE_SHA256: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
@@ -182,13 +186,72 @@ jobs:
           if build_steps(sys.argv[1]) != build_steps(sys.argv[2]):
               raise ValueError("Previous APK used different Android build steps")
           PY
+      - name: Verify the pinned release host job, artifact and unchanged application source
+        if: inputs.release_signed_candidate && inputs.release_host_receipt != ''
+        id: release_host
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          jq -e 'type == "object" and keys == ["apk_sha256", "artifact_id", "run_id", "source_sha"] and
+            (.run_id | tostring | test("^[1-9][0-9]{0,15}$")) and
+            (.artifact_id | tostring | test("^[1-9][0-9]{0,15}$")) and
+            (.source_sha | test("^[a-f0-9]{40}$")) and (.apk_sha256 | test("^[a-f0-9]{64}$"))' \
+            <<< "$RELEASE_HOST_RECEIPT" >/dev/null
+          run_id=$(jq -r .run_id <<< "$RELEASE_HOST_RECEIPT")
+          artifact_id=$(jq -r .artifact_id <<< "$RELEASE_HOST_RECEIPT")
+          source_sha=$(jq -r .source_sha <<< "$RELEASE_HOST_RECEIPT")
+          apk_sha256=$(jq -r .apk_sha256 <<< "$RELEASE_HOST_RECEIPT")
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$run_id"
+          repo_id=$(gh api "$run" | jq -er --arg repo "$GITHUB_REPOSITORY" --arg sha "$source_sha" \
+            'select(.repository.full_name == $repo and .head_repository.full_name == $repo and
+              .head_sha == $sha and .path == ".github/workflows/android.yml" and .event == "workflow_dispatch") | .repository.id')
+          gh api --paginate "$run/jobs" | jq -es \
+            '[.[] | .jobs[] | select(.name == "build" and .status == "completed" and .conclusion == "success")] | length == 1' \
+            >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id" | jq -e \
+            --argjson artifact "$artifact_id" --argjson run "$run_id" --argjson repo "$repo_id" --arg sha "$source_sha" \
+            '.id == $artifact and .name == "elichika-release-apk" and .expired == false and
+              .workflow_run.id == $run and .workflow_run.head_repository_id == $repo and
+              .workflow_run.repository_id == $repo and .workflow_run.head_sha == $sha' >/dev/null
+          git fetch --depth 1 --no-tags origin "$source_sha"
+          git diff --quiet "$source_sha" "$GITHUB_SHA" -- . \
+            ':(exclude).github/workflows/android.yml' ':(exclude).github/workflows/native-mv-runtime.yml'
+          python3 -B - "$source_sha" "$GITHUB_SHA" <<'PY'
+          import subprocess
+          import sys
+
+          def build_steps(revision):
+              source = subprocess.check_output(['git', 'show', revision + ':.github/workflows/android.yml'], text=True)
+              return source.split('\n  build:\n', 1)[1].split('\n    steps:\n', 1)[1].split('\n  native-compatibility:\n', 1)[0]
+
+          if build_steps(sys.argv[1]) != build_steps(sys.argv[2]):
+              raise SystemExit('Pinned release host used different Android build steps')
+          PY
+          [[ -n "$RELEASE_VERSION_NAME" ]]
+          version_output=$(mktemp)
+          python3 -B android/ci/app_version.py --build-version "$RELEASE_VERSION_NAME" --ref "$GITHUB_REF" --github-output "$version_output"
+          release_code=$(sed -n 's/^code=//p' "$version_output")
+          test "$release_code" -gt 2026120306
+          printf 'EDITOR_HOST_SHA256=%s\nRELEASE_VERSION_CODE=%s\nRELEASE_HOST_SOURCE=%s\nRELEASE_HOST_RUN=%s\nRELEASE_HOST_ARTIFACT=%s\n' \
+            "$apk_sha256" "$release_code" "$source_sha" "$run_id" "$artifact_id" >> "$GITHUB_ENV"
+          printf 'run_id=%s\nartifact_id=%s\n' "$run_id" "$artifact_id" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
-        if: inputs.verify_editor
+        if: inputs.verify_editor && !(inputs.release_signed_candidate && inputs.release_host_receipt != '')
         with:
           name: ${{ inputs.release_signed_candidate && 'elichika-release-apk' || 'elichika-debug-apk' }}
           path: ${{ runner.temp }}/mv-editor
           run-id: ${{ inputs.editor_host_run_id || github.run_id }}
           github-token: ${{ inputs.editor_host_run_id != '' && github.token || '' }}
+      - uses: actions/download-artifact@v4
+        if: inputs.release_signed_candidate && inputs.release_host_receipt != ''
+        with:
+          artifact-ids: ${{ steps.release_host.outputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/mv-editor
+          run-id: ${{ steps.release_host.outputs.run_id }}
+          github-token: ${{ github.token }}
       - name: Prepare native ARM64 Android
         shell: bash
         run: |
@@ -410,6 +473,9 @@ jobs:
 
           report = {'scope': 'exact nondebuggable APK clean install, normal launcher and embedded MV editor',
                     'source': os.environ['GITHUB_SHA'], 'apkSha256': digest, 'certificateSha256': signer,
+                    'hostSource': os.environ.get('RELEASE_HOST_SOURCE', os.environ['GITHUB_SHA']),
+                    'hostRun': os.environ.get('RELEASE_HOST_RUN', os.environ['GITHUB_RUN_ID']),
+                    'hostArtifact': os.environ.get('RELEASE_HOST_ARTIFACT'), 'hostApkSha256': os.environ['EDITOR_HOST_SHA256'],
                     'installedBytesMatch': True, 'nondebuggableManifest': True, 'privateWorkerOnly': True,
                     'editorAssetsServed': True, 'devicePlatform': platform}
           Path(report_path).write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
