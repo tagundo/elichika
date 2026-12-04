@@ -742,6 +742,14 @@ struct Game {
             }
             void *credentialArgs[] = {&userId, managedKey};
             call(setIdAndPassword, nullptr, credentialArgs);
+        }
+        bool useServerCount = !retained;
+#ifdef ELICHIKA_NATIVE_MV_PRIVATE_PROFILE
+        // The private child publishes the committed count for this exact account.
+        // Unity may have been interrupted before saving the last successful login.
+        useServerCount = useServerCount || !privateEndpoint.empty();
+#endif
+        if (useServerCount) {
             void *countArgs[] = {&priorCount};
             call(setAuthCount, nullptr, countArgs);
         }
