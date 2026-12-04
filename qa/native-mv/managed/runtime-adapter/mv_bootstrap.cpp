@@ -123,7 +123,7 @@ struct Game {
     Ref domain;
     Class sceneManager, liveDirector, transitionData, splashTransitionData, action, byte;
     Method find, getArrayItem, alive, auth, state, sceneInitialized, sceneTransitioning, sceneId;
-    Method user, live, liveMv, assetState, commonState, liveState, liveStage, difficulty;
+    Method user, live, liveMv, assetState, commonState, liveStage, difficulty;
     Method nonce, liveMaster, stage, vo, assetId;
     Method deckSource, getTabs, getStages, deckTabLive, stageId, stageLocked, is2d, isMovie, play;
     Method transitionCtor, transitionId, transition, getTimeline, getTime, getPlayState;
@@ -196,7 +196,6 @@ struct Game {
         liveMv = method(stateObject, "get_LiveMv", false, mvRecord);
         assetState = method(stateObject, "get_LiveAssetState", false, klass("DotUnder", "LiveAssetState"));
         commonState = method(stateObject, "get_LiveCommonState", false, klass("DotUnder", "LiveCommonState"));
-        liveState = method(stateObject, "get_LiveState", false, klass("DotUnder.LiveState", "LiveState"));
         liveStage = method(liveRecord, "get_LiveStage", false, stageRecord);
         difficulty = method(stageRecord, "get_LiveDifficultyId", false, integer);
         nonce = method(mvRecord, "get_UniqId", false, wide);
@@ -607,10 +606,20 @@ struct MvBootstrap {
             advance(MV_BOOTSTRAP_PLAY_REQUESTED, "Waiting for the original Play RPC and live state");
             return;
         }
-        if (!matching_new_state(request, identity, nonceBefore)) return;
         if (status == MV_BOOTSTRAP_PLAY_REQUESTED) {
-            if (!game->call(game->assetState, state) || !game->call(game->commonState, state) ||
-                !game->call(game->liveState, state)) return;
+            const bool assetReady = game->call(game->assetState, state) != nullptr;
+            const bool commonReady = game->call(game->commonState, state) != nullptr;
+            // Stock MV Play clears the rhythm-game LiveState before setting the MV asset state.
+            if (!matching_new_state(request, identity, nonceBefore) || !assetReady || !commonReady) {
+                detail = std::string("Waiting for original MV state: fresh=") +
+                         (identity.nonce > 0 && identity.nonce != nonceBefore ? "yes" : "no") +
+                         " song=" + std::to_string(identity.liveMaster) +
+                         " difficulty=" + std::to_string(identity.difficulty) +
+                         " stage=" + std::to_string(identity.stage) +
+                         " deck=" + std::to_string(identity.deck) +
+                         " asset/common=" + (assetReady ? "1" : "0") + (commonReady ? "1" : "0");
+                return;
+            }
             const Ref liveVo = game->call(game->vo);
             if (!liveVo || game->value<int32_t>(game->assetId, liveVo) != request.asset) {
                 throw std::runtime_error("Original state resolved to a different MV asset");
@@ -620,6 +629,7 @@ struct MvBootstrap {
             advance(MV_BOOTSTRAP_TRANSITION_REQUESTED, "Waiting for advancing original Unity MV timeline and audio clocks");
             return;
         }
+        if (!matching_new_state(request, identity, nonceBefore)) return;
         if (identity.nonce != activeNonce) throw std::runtime_error("Original MV nonce changed during the scene transition");
         if (scene != mvScene) return;
         const Ref director = game->uniqueObject(game->liveDirector);
