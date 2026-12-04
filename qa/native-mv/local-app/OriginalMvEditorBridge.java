@@ -271,15 +271,15 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private JSONObject status() throws JSONException {
         final OriginalMvEditorSession.Snapshot snapshot = engine == null ? null : engine.snapshot();
         final boolean ready = closing == null && "ready".equals(phase) && snapshot != null && snapshot.ready();
+        final boolean reopenable = ready && engine instanceof OriginalMvWorkerTransport;
         final JSONArray actions = new JSONArray();
         final JSONArray editKinds = new JSONArray();
-        if (engine == null || ("closed".equals(phase) && closing == null)) actions.put("open");
+        // The editor reopens an isolated worker by closing it before opening the next session.
+        if (reopenable || engine == null || ("closed".equals(phase) && closing == null)) actions.put("open");
         if (closing == null && ("opening".equals(phase) || "ready".equals(phase))) {
             actions.put("close").put("viewport");
         }
         if (ready) {
-            // The editor reopens an isolated worker by closing it before opening the next session.
-            if (engine instanceof OriginalMvWorkerTransport) actions.put("open");
             actions.put("play").put("pause").put("seek");
             for (int kind = 1; kind <= 4; ++kind) {
                 if ((snapshot.editCapabilities() & (1 << (kind - 1))) != 0) editKinds.put(kind);
@@ -291,7 +291,9 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
                 .put("platform", "android").put("region", "gl")
                 .put("session", generation == null ? JSONObject.NULL : generation).put("playing", ready && snapshot.playing())
                 .put("time", ready ? snapshot.time() : 0).put("duration", ready ? snapshot.duration() : 0);
-        if (previewQualityAvailable && engine == null) status.put("qualityModes", new JSONArray().put(10).put(20).put(30).put(40));
+        if (previewQualityAvailable && (engine == null || reopenable)) {
+            status.put("qualityModes", new JSONArray().put(10).put(20).put(30).put(40));
+        }
         if (ready && OriginalMvWorkerMessages.validQualityMode(snapshot.qualityMode())) {
             status.put("qualityMode", snapshot.qualityMode());
             if (snapshot.stageControl() >= 0) status.put("stageControl", snapshot.stageControl() != 0);
