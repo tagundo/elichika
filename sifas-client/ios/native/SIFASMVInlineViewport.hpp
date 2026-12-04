@@ -3,6 +3,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
@@ -60,21 +61,40 @@ class InlineMVViewport final {
         return std::isfinite(result) && std::abs(result) <= 32768;
     }
 
+    // Gate the public WebKit property by its selectors on both Apple SDK builds
+    // and the iOS 13 standalone cross-link, which has no availability runtime.
+    static bool supportsUnderPageBackground(WKWebView *web) {
+        return [web respondsToSelector:sel_registerName("underPageBackgroundColor")] &&
+            [web respondsToSelector:sel_registerName("setUnderPageBackgroundColor:")];
+    }
+
+    static UIColor *underPageBackground(WKWebView *web) {
+        SEL getter = sel_registerName("underPageBackgroundColor");
+        if (![web respondsToSelector:getter]) return nil;
+        using GetColor = UIColor *(*)(WKWebView *, SEL);
+        return reinterpret_cast<GetColor>(objc_msgSend)(web, getter);
+    }
+
+    static void setUnderPageBackground(WKWebView *web, UIColor *color) {
+        SEL setter = sel_registerName("setUnderPageBackgroundColor:");
+        if (![web respondsToSelector:setter]) return;
+        using SetColor = void (*)(WKWebView *, SEL, UIColor *);
+        reinterpret_cast<SetColor>(objc_msgSend)(web, setter, color);
+    }
+
     static NSArray<UIView *> *transparencyChain(UIWindow *editor, WKWebView *web) {
         UIView *root = editor.rootViewController.viewIfLoaded;
-        if (!root || web.window != editor || ![web isDescendantOfView:root]) return nil;
-        if (@available(iOS 15.0, *)) {
-            UIScrollView *scroll = web.scrollView;
-            if (!scroll || scroll.hidden || scroll.alpha != 1 || scroll.layer.mask) return nil;
-            NSMutableArray<UIView *> *views = [NSMutableArray array];
-            for (UIView *view = web; view; view = view.superview) {
-                if (view.hidden || view.alpha != 1 || view.layer.mask) return nil;
-                [views addObject:view];
-                if (view == editor) {
-                    // WKWebView can change its scroll view's appearance when its own opacity changes.
-                    [views addObject:scroll];
-                    return views;
-                }
+        if (!root || web.window != editor || ![web isDescendantOfView:root] || !supportsUnderPageBackground(web)) return nil;
+        UIScrollView *scroll = web.scrollView;
+        if (!scroll || scroll.hidden || scroll.alpha != 1 || scroll.layer.mask) return nil;
+        NSMutableArray<UIView *> *views = [NSMutableArray array];
+        for (UIView *view = web; view; view = view.superview) {
+            if (view.hidden || view.alpha != 1 || view.layer.mask) return nil;
+            [views addObject:view];
+            if (view == editor) {
+                // WKWebView can change its scroll view's appearance when its own opacity changes.
+                [views addObject:scroll];
+                return views;
             }
         }
         return nil;
@@ -118,8 +138,7 @@ public:
             !CGAffineTransformEqualToTransform(surface.transform, viewportTransform_) ||
             ![transparentViews_ isEqualToArray:transparencyChain(editor, web)]) return false;
         for (UIView *view in transparentViews_) if (!transparent(view)) return false;
-        if (@available(iOS 15.0, *)) return [web.underPageBackgroundColor isEqual:UIColor.clearColor];
-        return false;
+        return [underPageBackground(web) isEqual:UIColor.clearColor];
     }
 
     bool supported(id controller, UIWindow *game, UIWindow *editor, WKWebView *web) const {
@@ -146,10 +165,7 @@ public:
             if (backgroundOwned)
                 view.backgroundColor = background == NSNull.null ? nil : background;
         }
-        if (@available(iOS 15.0, *)) {
-            if ([web.underPageBackgroundColor isEqual:UIColor.clearColor])
-                web.underPageBackgroundColor = savedUnderPageBackground_;
-        }
+        if ([underPageBackground(web) isEqual:UIColor.clearColor]) setUnderPageBackground(web, savedUnderPageBackground_);
         [backdrop_ removeFromSuperlayer];
         [CATransaction commit];
         surface_ = nil;
@@ -224,7 +240,7 @@ public:
                 [savedBackgrounds_ addObject:view.backgroundColor ?: (id)NSNull.null];
                 [savedOpaque_ addObject:@(view.opaque)];
             }
-            if (@available(iOS 15.0, *)) savedUnderPageBackground_ = web.underPageBackgroundColor;
+            savedUnderPageBackground_ = underPageBackground(web);
             backdrop_ = [CALayer layer];
             for (NSUInteger index = 0; index < 8; ++index) [backdrop_ addSublayer:[CALayer layer]];
         }
@@ -255,7 +271,7 @@ public:
             view.opaque = NO;
             view.backgroundColor = UIColor.clearColor;
         }
-        if (@available(iOS 15.0, *)) web.underPageBackgroundColor = UIColor.clearColor;
+        setUnderPageBackground(web, UIColor.clearColor);
         [CATransaction commit];
         if (attached()) return true;
         restore();
