@@ -114,7 +114,7 @@
         const Class boolean = klass("System", "Boolean");
         const Class qualityClass = klass("LLAS.DM.ValueObject", "LiveQualitySettingVO");
         const Class qualityMode = klass("LLAS.DM.Dbapi", "LiveQualityMode");
-        const Ref quality = call(method(klass("LLAS.DM", "LiveMvDM"), "GetLiveQualitySettingVO", true, qualityClass));
+        const Ref quality = loadedMvQuality(actor, qualityClass);
         const int selectedQuality = quality ? value<int32_t>(method(qualityClass, "get_Quality", false, qualityMode), quality) : -1;
         const int stageControl = quality ? value<uint8_t>(method(qualityClass, "get_StageControl", false, boolean), quality) : -1;
         const int stageOverlay = quality ? value<uint8_t>(method(qualityClass, "get_StageOverlayEffect", false, boolean), quality) : -1;

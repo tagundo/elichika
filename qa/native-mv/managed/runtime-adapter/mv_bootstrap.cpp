@@ -947,6 +947,16 @@ struct Game {
 #include "mv_floor_scene.inc"
 #endif
 #include "mv_floor_preview.inc"
+#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY)
+    Ref loadedMvQuality(Ref director, Class quality) {
+        Ref settings = nullptr;
+        api.field_get_value(director, field(liveDirector, "qualitySetting", quality), &settings);
+        return settings;
+    }
+#endif
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
+#include "mv_floor_quality_proof.inc"
+#endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
 #include "mv_floor_render_proof.inc"
 #endif
@@ -1058,6 +1068,15 @@ struct MvBootstrap {
     std::unique_ptr<Game> game;
     std::unique_ptr<Game::FloorPreview> floorPreview;
     bool checkedFloorPreview = false;
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
+    std::optional<Game::FloorQualityProof> floorQuality;
+
+    void restoreFloorQuality() {
+        if (!floorQuality) return;
+        floorQuality->restore();
+        floorQuality.reset();
+    }
+#endif
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
     int floorRenderRevision = 0;
     int floorRenderLastFrame = -1;
@@ -1298,6 +1317,9 @@ struct MvBootstrap {
         }
         if (Clock::now() - phaseStarted > std::chrono::seconds(status == MV_BOOTSTRAP_WAITING_FOR_SERVICES ? 240 : 120)) {
             erase_key(authKey);
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
+            restoreFloorQuality();
+#endif
             status = MV_BOOTSTRAP_FAILED;
             detail += " (timed out)";
             return;
@@ -1399,6 +1421,14 @@ struct MvBootstrap {
                 throw std::runtime_error("Original state resolved to a different MV asset");
             }
             activeNonce = identity.nonce;
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
+            if (request.liveMaster != 12035 || request.difficulty != 12035301 || request.stage != 1000601 ||
+                request.asset != 1203503 || request.deck != 2 || !localStartupPrepared || !userId || !authRequested) {
+                throw std::runtime_error("Floor quality proof requires the isolated original MV fixture");
+            }
+            floorQuality.emplace(*game);
+            floorQuality->select();
+#endif
             game->openScene(manager, game->transitionData, game->transitionCtor, game->transitionId, mvScene);
             advance(MV_BOOTSTRAP_TRANSITION_REQUESTED, "Waiting for advancing original Unity MV timeline and audio clocks");
             return;
@@ -1408,6 +1438,14 @@ struct MvBootstrap {
         if (scene != mvScene) return;
         const Ref director = game->uniqueObject(game->liveDirector);
         if (!director) return;
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
+        if (floorQuality) {
+            const Ref quality = game->loadedMvQuality(director, floorQuality->settings);
+            if (!quality) return;
+            floorQuality->verify(quality);
+            restoreFloorQuality();
+        }
+#endif
         const Ref playable = game->call(game->getTimeline, director);
         const Ref music = game->call(game->getMusic, director);
         if (!playable || !music) return;
@@ -1415,7 +1453,12 @@ struct MvBootstrap {
                              game->value<double>(game->getTime, playable),
                              game->value<uint8_t>(game->isMusicPlaying, music),
                              game->value<int32_t>(game->getMusicTime, music))) {
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
+            advance(MV_BOOTSTRAP_TIMELINE_ADVANCED,
+                    "Original PlayableDirector and LiveMusicMachine advanced while playing (High Quality, prior preference restored)");
+#else
             advance(MV_BOOTSTRAP_TIMELINE_ADVANCED, "Original PlayableDirector and LiveMusicMachine advanced while playing");
+#endif
         }
     }
 };
@@ -1454,6 +1497,15 @@ extern "C" int mv_bootstrap_tick(MvBootstrap *bootstrap, void *il2cppHandle) {
         erase_key(bootstrap->authKey);
         bootstrap->advance(MV_BOOTSTRAP_FAILED, "Original MV bootstrap ended unexpectedly");
     }
+#ifdef ELICHIKA_NATIVE_MV_FLOOR_HIGH_QUALITY
+    if (bootstrap->status == MV_BOOTSTRAP_FAILED) {
+        try {
+            bootstrap->restoreFloorQuality();
+        } catch (...) {
+            bootstrap->detail += " (isolated original quality preference restoration failed)";
+        }
+    }
+#endif
     return bootstrap->status;
 }
 
