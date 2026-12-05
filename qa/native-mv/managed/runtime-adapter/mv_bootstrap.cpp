@@ -682,6 +682,7 @@ struct Game {
 
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
 #include "mv_member_prop_proof.inc"
+#include "mv_stage_geometry_proof.inc"
 
     std::string loadedComparisonIdentity(Ref director, int32_t asset) {
         const Class boolean = klass("System", "Boolean"), string = klass("System", "String");
@@ -1472,8 +1473,10 @@ struct MvBootstrap {
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
     Clock::time_point nextRegisteredClockProof{};
     Clock::time_point nextMemberPropProof{};
+    Clock::time_point nextStageGeometryProof{};
     std::optional<PlaybackReading> priorRegisteredClock;
     unsigned memberPropProofChecks = 0;
+    unsigned stageGeometryProofChecks = 0;
 
     bool registeredReplayProof() const {
         return editorTransport && request.liveMaster >= 93000 &&
@@ -2007,6 +2010,22 @@ struct MvBootstrap {
                             } catch (const std::exception &) {
                                 memberPropProofChecks = maxPropProofChecks;
                                 detail = "Original member prop observation unavailable";
+                            }
+                        }
+                        constexpr unsigned maxStageGeometryProofChecks = 3;
+                        if (!command && registeredReplayProof() && stageClip &&
+                            stageGeometryProofChecks < maxStageGeometryProofChecks && now >= nextStageGeometryProof &&
+                            reading->position >= .2 && reading->timelinePlaying && reading->musicPlaying &&
+                            !reading->musicPaused && detail.size() < 240 &&
+                            detail.find("Original stage geometry ") == std::string::npos) {
+                            nextStageGeometryProof = now + std::chrono::seconds(1);
+                            ++stageGeometryProofChecks;
+                            try {
+                                detail += ". " + game->observeStageGeometry(
+                                    director, stageClip->object(stageClip->root), reading->position);
+                            } catch (const std::exception &) {
+                                stageGeometryProofChecks = maxStageGeometryProofChecks;
+                                detail += ". Original stage geometry observation unavailable";
                             }
                         }
 #endif
