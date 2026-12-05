@@ -24,6 +24,10 @@ class StartupMetricsTest(unittest.TestCase):
                 "genuine_requests": {"/login/login": 1, "/private?token=abcdef": 99},
                 "observed_download_settings": True, "observer_attached": "false",
                 "actions": [{"kind": "title-start", "caption": "private-content"}, {"kind": "private-action"}],
+                "mv_export": {"registered_deck": {"rootMatches": True, "originalTabs": 0, "undecodedTabs": 2,
+                                                   "customTabs": "/private/token.py", "originalSelected": False,
+                                                   "originalControlHittable": False, "waitSeconds": 75,
+                                                   "unverifiedPath": "/private/token.py"}},
             }, log, 1)
             self.assertEqual(result["primaryFailure"], {"exceptionClass": "NativeRunDeadline", "elapsedSeconds": 223.021,
                                                         "frames": [{"file": "native_download_driver.py", "line": 348}]})
@@ -32,6 +36,8 @@ class StartupMetricsTest(unittest.TestCase):
             self.assertEqual(result["requests"], {"login": 1})
             self.assertEqual(result["actions"], ["title-start"])
             self.assertFalse(result["observerAttached"])
+            self.assertEqual(result["registeredDeckEvidence"], {"rootMatches": True, "originalTabs": 0,
+                "undecodedTabs": 2, "originalSelected": False, "originalControlHittable": False, "waitSeconds": 75})
             for secret in ("private-content", "abcdef", "/private/token.py", "private.png"):
                 self.assertNotIn(secret, json.dumps(result))
 

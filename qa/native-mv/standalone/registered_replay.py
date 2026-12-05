@@ -86,6 +86,9 @@ def target_from_fixture(fixture):
             "stageTransform": stage_transform, "shaftActivationBindings": shafts, "crackerClock": cracker}
 
 
+DECK_WAIT_SECONDS = 75
+
+
 def original_tab(mv, live):
     tabs = [tab for group in mv.get("deckTabGroups", ()) for tab in group.get("tabs", ())
             if tab.get("deckType") == 1 and tab.get("liveMasterId") == live]
@@ -99,6 +102,18 @@ def original_tab(mv, live):
     if point.get("visible") is True and (point.get("hit") or {}).get("hittable") is True:
         return False, point.get("path")
     return None, None
+
+
+def deck_evidence(mv, live, selected, waiting):
+    tabs = [tab for group in mv.get("deckTabGroups", ()) for tab in group.get("tabs", ())
+            if tab.get("liveMasterId") == live]
+    types = [tab.get("deckType") for tab in tabs]
+    original = [tab.get("target") or {} for tab in tabs if tab.get("deckType") == 1]
+    hittable = len(original) == 1 and original[0].get("visible") is True and (original[0].get("hit") or {}).get("hittable") is True
+    return {"rootMatches": mv.get("liveMasterId") == live, "originalTabs": types.count(1),
+            "customTabs": types.count(2), "undecodedTabs": types.count(None),
+            "originalSelected": selected is True, "originalControlHittable": hittable,
+            "waitSeconds": round(waiting, 3)}
 
 
 class StageTransformWitness:

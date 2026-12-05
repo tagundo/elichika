@@ -1,10 +1,13 @@
 import re
+import shutil
+import subprocess
 from textwrap import dedent, indent
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from prepare_toolkit import DECK_GATE, DECK_PLAY_WAIT, HOME_READY, HOME_STOP, REPO, registered_focus
+from prepare_toolkit import (DECK_GATE, DECK_HELPER_ANCHOR, DECK_PLAY_WAIT, DECK_TYPE_ANCHOR, DECK_TYPE_HELPER,
+                             HOME_READY, HOME_STOP, REPO, registered_focus, standalone_observer)
 
 
 class RegisteredToolkitHandoffTest(unittest.TestCase):
@@ -17,14 +20,16 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
         selector = indent(dedent(patched[begin:end]), " " * 8)
         cls.attempt = "def attempt():\n    for _ in (0,):\n" + selector
 
-    def run_deck(self, *, selected_live, original):
+    def run_deck(self, *, selected_live, original, now=1, entered=None, deck_type=1):
         target = 93000
         choose, sleep = Mock(return_value=True), Mock()
         result = {"mv_selection": {}}
-        tab = {"deckType": 1, "liveMasterId": target, "toggle": {"isOn": original},
+        tab = {"deckType": deck_type, "liveMasterId": target, "toggle": {"isOn": original},
                "target": {"path": "Original", "visible": True, "hit": {"hittable": True}}}
-        scope = {"TARGET": target, "deck_live": selected_live, "mv": {"deckTabGroups": [{"tabs": [tab]}]},
-                 "tree": {}, "deck": {}, "re": re, "time": SimpleNamespace(sleep=sleep, monotonic=lambda: 1),
+        scope = {"TARGET": target, "deck_live": selected_live,
+                 "mv": {"liveMasterId": selected_live, "deckTabGroups": [{"tabs": [tab]}]},
+                 "state": {} if entered is None else {"registered_deck_entered": entered},
+                 "tree": {}, "deck": {}, "re": re, "time": SimpleNamespace(sleep=sleep, monotonic=lambda: now),
                  "started": 0, "choose": choose, "result": result, "mv_clock": {}, "write_json": Mock(),
                  "rpc": Mock(), "release_observers": Mock(), "lifetime_check": Mock(),
                  "identity": {}, "save": Mock(), "sh": Mock(), "package": "com.klab.lovelive.allstars.global"}
@@ -54,6 +59,45 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
     def test_ordinary_export_wait_and_stock_home_probe_are_preserved(self):
         self.assertIn(DECK_PLAY_WAIT, self.ordinary)
         self.assertIn(HOME_READY + HOME_STOP, registered_focus(self.ordinary, stop_at_home=True))
+
+    def test_unreadable_deck_type_has_a_bounded_safe_failure(self):
+        returned, choose, sleep, run, _, _ = self.run_deck(selected_live=93000, original=True, deck_type=None,
+                                                        now=76, entered=1)
+        self.assertEqual(returned["status"], "BLOCKED_BEFORE_MV")
+        self.assertEqual(returned["registered_deck"], {"rootMatches": True, "originalTabs": 0, "customTabs": 0,
+                                                       "undecodedTabs": 1, "originalSelected": False,
+                                                       "originalControlHittable": False, "waitSeconds": 75})
+        choose.assert_not_called()
+        sleep.assert_not_called()
+        run.assert_not_called()
+
+    @unittest.skipUnless(shutil.which("node"), "Node is needed to run the observer helper")
+    def test_observer_reads_nullable_enum_backing(self):
+        source = (DECK_HELPER_ANCHOR + "\nreturn " + DECK_TYPE_ANCHOR + ";\n}\n").encode()
+        patched = standalone_observer(source).decode()
+        self.assertIn(DECK_TYPE_HELPER, patched)
+        self.assertNotIn(DECK_TYPE_ANCHOR, patched)
+        mock_fields = """
+const assert = require('node:assert/strict');
+function wrapper(values) { return {field: name => ({value: values[name]})}; }
+function mvReadField(object, name) { return object ? object.field(name).value : null; }
+function mvBacking(object, name) { return mvReadField(object, '<' + name + '>k__BackingField'); }
+function numericField(object, name) {
+  const value = mvReadField(object, name);
+  return typeof value === 'number' ? value : mvReadField(value, 'value__');
+}
+function tab(has_value, value) {
+  return wrapper({'<LiveMvDeckType>k__BackingField': wrapper({has_value, value})});
+}
+"""
+        script = mock_fields + patched + """
+assert.equal(standaloneDeckType(tab(true, wrapper({value__: 1}))), 1);
+assert.equal(standaloneDeckType(tab(true, wrapper({value__: 2}))), 2);
+assert.equal(standaloneDeckType(tab(false, wrapper({value__: 1}))), null);
+assert.equal(standaloneDeckType(tab(true, 1)), 1);
+assert.equal(standaloneDeckType(tab(true, null)), null);
+"""
+        subprocess.run(["node"], input=script, text=True, check=True, capture_output=True)
 
 
 if __name__ == "__main__":

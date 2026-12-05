@@ -17,13 +17,30 @@ from build_mvdump_agent import build
 
 
 OBSERVER_ANCHOR = "  globalThis.QA_MVDUMP_EXT = Object.freeze("
+DECK_TYPE_ANCHOR = 'mvNumber(mvBacking(vo,"LiveMvDeckType"))'
+DECK_HELPER_ANCHOR = "function observeExistingMusicRowsAndMvTabs(screen,raycaster) {"
+DECK_TYPE_HELPER = """function standaloneDeckType(vo) {
+  var nullable = mvBacking(vo,"LiveMvDeckType");
+  if (mvReadField(nullable,"has_value") !== true) return null;
+  var type = numericField(nullable,"value");
+  return Number.isInteger(type) ? type : null;
+}
+"""
 DECK_ANCHOR = "            if choose(tree, [r'^PlayButton$'], 'start-mv'):\n"
 DECK_PROOF = "                result['mv_selection']['deck'] = dict(deck, verified=deck_live == TARGET, t=round(time.monotonic() - started))\n"
-DECK_GATE = """            from registered_replay import original_tab
+DECK_GATE = """            from registered_replay import DECK_WAIT_SECONDS, deck_evidence, original_tab
             original, path = original_tab(mv, TARGET)
+            now = time.monotonic()
+            waiting = now - state.setdefault('registered_deck_entered', now)
+            result['registered_deck'] = deck_evidence(mv, TARGET, original, waiting)
+            if waiting >= DECK_WAIT_SECONDS:
+                result.update(status='BLOCKED_BEFORE_MV', blocked_reason='Native Original deck or Play control did not resolve')
+                save()
+                return result
             if deck_live != TARGET or original is not True:
                 if deck_live == TARGET and path:
                     choose(tree, ['^' + re.escape(path) + '$'], 'select-original-deck')
+                save()
                 time.sleep(2)
                 continue
 """
@@ -79,6 +96,12 @@ def standalone_download_driver(driver):
     return driver
 
 
+def standalone_observer(bundle):
+    source, _ = replace_once(bundle.decode("utf-8"), DECK_TYPE_ANCHOR, "standaloneDeckType(vo)", "Nullable deck type")
+    source, _ = replace_once(source, DECK_HELPER_ANCHOR, DECK_TYPE_HELPER + DECK_HELPER_ANCHOR, "Deck type reader")
+    return source.encode("utf-8")
+
+
 def prepare(toolkit, *, stop_at_home=False):
     head = subprocess.check_output(["git", "-C", toolkit, "rev-parse", "HEAD"], text=True).strip()
     if head != R8:
@@ -110,7 +133,7 @@ def prepare(toolkit, *, stop_at_home=False):
         if (qa / name).exists():
             raise ValueError("Use a fresh disposable toolkit checkout.")
     (qa / "mv_export_focus.py").write_text(focus, encoding="utf-8")
-    (qa / "unity_ui.registered.bundle.js").write_bytes(bundle)
+    (qa / "unity_ui.registered.bundle.js").write_bytes(standalone_observer(bundle))
     shutil.copyfile(HERE / "registered_replay.py", qa / "registered_replay.py")
     shutil.copyfile(HERE / "standalone_settings.py", qa / "standalone_settings.py")
     download_driver.write_text(download, encoding="utf-8")
