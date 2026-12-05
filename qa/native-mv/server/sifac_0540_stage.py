@@ -27,16 +27,20 @@ def _template(path, type_, name=None):
     return objects[0]
 
 
-def write_standalone_stage(output, stock, stage, materials, source_receipt, options):
+def write_standalone_stage(output, stock, stage, materials, source_receipt, options, *, shafts=None):
     from stage_timeline_materials import GEOMETRY_COUNTS, MATERIAL_TARGETS_SCHEMA, split_material_renderers
 
     hierarchy, targets = split_material_renderers(stage["hierarchy"], {row["material"] for row in materials})
-    data, receipt = replace_sifac_stage(stock, {**stage, "hierarchy": hierarchy}, **options)
+    data, receipt = replace_sifac_stage(stock, {**stage, "hierarchy": hierarchy}, shafts=shafts, **options)
     geometry = {key: receipt[key] for key in GEOMETRY_COUNTS}
     require(geometry == {key: source_receipt[key] for key in GEOMETRY_COUNTS},
             "Splitting the standalone material renderers changed the source geometry inventory.")
     descriptor = {"schema": MATERIAL_TARGETS_SCHEMA, "stageSha256": sha256(data).hexdigest(),
                   "geometry": geometry, "targets": targets}
+    if shafts is not None:
+        from stage_timeline_shafts import shaft_targets
+
+        descriptor["shaftWindows"] = shaft_targets(shafts)
     output.mkdir(mode=0o700)
     (output / "stage.unity3d").write_bytes(data)
     (output / "material-targets.json").write_text(json.dumps(descriptor, separators=(",", ":")), encoding="utf-8")
@@ -61,7 +65,9 @@ def _registered_shafts(stage, tracks):
 
 
 def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shader, *, standalone_output=None,
-                  include_spotlight_shafts=False):
+                  include_spotlight_shafts=False, standalone_spotlight_shafts=False):
+    require(not standalone_spotlight_shafts or standalone_output is not None,
+            "Standalone shafts need a separate standalone stage output.")
     pac = source_dir / "stage/st001.pac"
     stage = sifac_stage_source.load_native(pac)
     stage_timeline = (source_dir / "scene_stage_0540_00.btlb").read_bytes()
@@ -89,18 +95,25 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     options = {"source_lighting": True, "emission_shader": _template(stage_shader, "Shader", "AS/Stage"),
                "cube_template": _template(stock_cube, "Cubemap"),
                "laser_shader": _template(laser_shader, "Shader", "AS/General/Transparent")}
-    editor_stage, shafts = _registered_shafts(stage, tracks) if include_spotlight_shafts else (stage, None)
+    shaft_stage, shaft_inputs = (_registered_shafts(stage, tracks)
+                                 if include_spotlight_shafts or standalone_spotlight_shafts else (stage, None))
+    editor_stage, shafts = (shaft_stage, shaft_inputs) if include_spotlight_shafts else (stage, None)
     data, receipt = replace_sifac_stage(stock, editor_stage, shafts=shafts, **options)
     if standalone_output is not None:
+        standalone_stage, standalone_shafts = (shaft_stage, shaft_inputs) if standalone_spotlight_shafts else (stage, None)
         standalone_geometry = receipt
-        if shafts is not None:
-            count = len(shafts["emitters"])
-            standalone_geometry = {"draws": receipt["draws"] - count, "vertices": receipt["vertices"] - 4 * count,
-                                   "triangles": receipt["triangles"] - 2 * count}
-        write_standalone_stage(standalone_output, stock, stage, materials, standalone_geometry, options)
-        if shafts is not None:
+        if include_spotlight_shafts != standalone_spotlight_shafts:
+            count = len(shaft_inputs["emitters"]) * (1 if standalone_spotlight_shafts else -1)
+            standalone_geometry = {"draws": receipt["draws"] + count, "vertices": receipt["vertices"] + 4 * count,
+                                   "triangles": receipt["triangles"] + 2 * count}
+        write_standalone_stage(standalone_output, stock, standalone_stage, materials, standalone_geometry, options,
+                               shafts=standalone_shafts)
+        if shaft_inputs is not None:
+            standalone_transforms = transforms if include_spotlight_shafts == standalone_spotlight_shafts else (
+                sifac_native_stage.build_motion_curves(stage if standalone_spotlight_shafts else ordinary_stage,
+                                                      tracks, DURATION))
             standalone_motion = {"duration": DURATION, "laserMotion": lasers, "materialCurves": materials,
-                                 "curves": sifac_native_stage.build_motion_curves(ordinary_stage, tracks, DURATION)}
+                                 "curves": standalone_transforms}
             (standalone_output / "motion.json").write_text(json.dumps(standalone_motion, separators=(",", ":")),
                                                           encoding="utf-8")
     motion = {"duration": DURATION, "curves": transforms, "materialCurves": materials, "laserMotion": lasers}
@@ -121,12 +134,15 @@ def main():
                         help="Write a separately split stage and material renderer targets.")
     parser.add_argument("--include-spotlight-shafts", action="store_true",
                         help="Include the original rear spotlight shafts in the original-engine editor stage.")
+    parser.add_argument("--standalone-spotlight-shafts", action="store_true",
+                        help="Also include the original rear shaft geometry and activation in the standalone stage.")
     args = parser.parse_args()
     require(args.standalone_output is None or args.standalone_output.resolve() != args.output.resolve(),
             "The editor and standalone stage outputs need separate folders.")
     data, motion, coverage = prepare_stage(args.source, args.stock_stage, args.stage_shader, args.stock_cube,
                                           args.laser_shader, standalone_output=args.standalone_output,
-                                          include_spotlight_shafts=args.include_spotlight_shafts)
+                                          include_spotlight_shafts=args.include_spotlight_shafts,
+                                          standalone_spotlight_shafts=args.standalone_spotlight_shafts)
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
     (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")

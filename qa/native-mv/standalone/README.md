@@ -84,6 +84,13 @@ Stage transforms, material parameters and laser motion need native Timeline
 assets or equivalent standalone support. This check measures identity,
 clocks and natural completion. Stage visual parity needs its own witness.
 
+The standalone stage preparer accepts `--standalone-spotlight-shafts` alongside
+`--standalone-output`. Register that output's stage, motion and material-target
+descriptor together. Its stock stage Animator applies the source spotlight
+rotations and shaft windows alongside the laser and material bindings. The
+shaft shader uses camera depth from the stock render pass. The candidate's
+shaft pixels and occlusion still need device verification.
+
 ## Standalone native transform candidate
 
 For a separate standalone fixture, supply the normal 0540 registration

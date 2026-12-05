@@ -258,7 +258,7 @@ def install(stage, timeline, animator, document, *, generated_curves=(), activat
     env = UnityPy.load(stage)
     scene_identity = parsed_scene_identity(env)
     rig, game, transforms, target_path = transform_tree(env)
-    material_receipt, laser_receipt = {}, {}
+    material_receipt, laser_receipt, shaft_receipt = {}, {}, {}
     channels, targets = (), {}
     if material_targets is not None:
         from stage_timeline_materials import material_channels, material_target_geometry
@@ -267,16 +267,23 @@ def install(stage, timeline, animator, document, *, generated_curves=(), activat
         channels = material_channels(rig.assets_file, transforms, targets, document)
         material_receipt = {"materialBindings": len(channels), "materialDraws": sum(map(len, targets.values())),
                             "stageGeometry": geometry}
+    protected = {path for paths in targets.values() for path in paths}
     if laser_skin_template is not None:
         from stage_timeline_laser import prepare_rig, verify_rig
 
-        protected = {path for paths in targets.values() for path in paths}
         generated_curves, activation, receipts, checks = prepare_rig(
             rig, transforms, laser_skin_template, document, protected_paths=protected)
         path_hashes = Counter(crc32(path.encode("utf-8")) for path in transforms)
         require(all(path_hashes[binding["path"]] == 1 for binding, _ in channels),
                 "A material path changed or shares a Unity path hash with a new laser joint.")
         laser_receipt = {"laserEmitters": receipts}
+    if material_targets is not None and "shaftWindows" in material_targets:
+        from stage_timeline_shafts import prepare_activation, verify_activation
+
+        shaft_activation, shaft_draws = prepare_activation(rig.assets_file, transforms, material_targets["shaftWindows"],
+                                                          document["duration"], protected | set(activation or {}))
+        activation = {**(activation or {}), **shaft_activation}
+        shaft_receipt = {"shaftActivationBindings": len(shaft_draws)}
     motion = stream_motion(document, transforms, channels, generated_curves=generated_curves, activation=activation)
     animator_id = add_animator(rig, game, animator)
     stage_output = env.file.save(packer="lz4")
@@ -288,12 +295,14 @@ def install(stage, timeline, animator, document, *, generated_curves=(), activat
             and read_back[0].read_typetree()["m_GameObject"] == pptr(rig.path_id), "The stage Animator did not round-trip.")
     if laser_skin_template is not None:
         verify_rig(read_back[0].assets_file, checks)
+    if shaft_receipt:
+        verify_activation(read_back[0].assets_file, shaft_draws)
     timeline_output, clip = write_timeline(timeline, motion, target_path)
     activation_count = len(activation or {})
     return stage_output, timeline_output, {"target": target_path, "clipPathId": clip,
                                            "transformBindings": len(motion[1]) - activation_count - len(channels),
                                            "activationBindings": activation_count, "scalarChannels": len(motion[2]),
-                                           **material_receipt, **laser_receipt}
+                                           **material_receipt, **laser_receipt, **shaft_receipt}
 
 
 def main():
