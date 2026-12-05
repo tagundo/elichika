@@ -6,7 +6,7 @@ from zlib import crc32
 
 import numpy as np
 
-from member_prop_motion import append_prop_rotations
+from member_prop_motion import append_prop_rotations, dense_endpoint_values
 
 
 PROP_ROOT = "Reference/Move/Wrist/Prop"
@@ -45,6 +45,8 @@ class MemberPropMotionTests(unittest.TestCase):
         np.testing.assert_array_equal(rows[:, :3], expected_member)
         np.testing.assert_allclose(rows[:, 3:7], [[0., 0., 0., 1.], [0., turn, 0., turn], [0., 1., 0., 0.]])
         np.testing.assert_allclose(rows[:, 7:11], second)
+        self.assertEqual(muscle["m_ValueArrayDelta"], dense_endpoint_values(rows))
+        self.assertEqual(muscle["m_ValueArrayDelta"][6], {"m_Start": 1., "m_Stop": 0.})
         added = tree["m_ClipBindingConstant"]["genericBindings"][1:]
         self.assertEqual([(b["typeID"], b["attribute"], b["path"]) for b in added],
                          [(4, 2, crc32(f"{PROP_ROOT}/{joint}".encode())) for joint in ("Joint", "Joint/Tip")])

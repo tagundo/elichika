@@ -77,6 +77,29 @@ def native_socket(clip, avatar, path):
     return world
 
 
+def solve_ribbon(clip, avatar, prop, preroll, source_prop, dynamics, socket):
+    """Solve prop-local poses from its actual mounted Animator trajectory."""
+    from webtools.core import sifac_prop_dynamics as physics
+
+    grip = prefab._tree(prop)
+    mount = _local(_values(grip["m_LocalPosition"], "xyz"), _values(grip["m_LocalRotation"], "xyzw"),
+                   _values(grip["m_LocalScale"], "xyz"))
+    require(np.allclose(mount[:3, :3].T @ mount[:3, :3], np.eye(3), atol=1e-5),
+            "The mounted prop must keep its original scale for the ribbon bake.")
+    target = native_socket(clip, avatar, socket)
+    mounted = _REFLECT @ (target @ mount) @ _REFLECT
+    require(np.isfinite(mounted).all(), "The mounted prop driver has non-finite samples.")
+    # Continue from the original performance's preroll, registered so its
+    # final socket aligns with the fitted SIFAS mount at edit frame zero.
+    require(preroll.shape == (_FIRST_SOURCE_FRAME + 1, 4, 4), "The original ribbon preroll has a different grid.")
+    driver = np.concatenate((mounted[0] @ np.linalg.inv(preroll[-1]) @ preroll[:-1], mounted))
+    baked = physics.bake_ribbon_motion(source_prop, dynamics, driver, first_frame=_FIRST_SOURCE_FRAME)
+    rotations = baked.pop("rotationTracks")
+    for path in rotations:
+        _resolve(prop, path)
+    return rotations, baked
+
+
 def bake(body, avatar, mounted_prop, source_model, source_clip, source_prop, dynamics, profile):
     import UnityPy
     from webtools.core import sifac_prop_dynamics as physics
@@ -84,26 +107,12 @@ def bake(body, avatar, mounted_prop, source_model, source_clip, source_prop, dyn
     asset = verified_asset(body, BODY_CAB)
     native_clip = asset.objects[BODY_CLIP]
     clip = native_clip.read_typetree(check_read=True)
+    socket = profile["socket"]
+    root_path = socket + "/ElichikaHandProp"
     _, _, _, _, prop_model = prefab._prefab(UnityPy.load(mounted_prop), profile["member"])
-    root_path = profile["socket"] + "/ElichikaHandProp"
     prop = _resolve(prop_model, root_path)
-    grip = prefab._tree(prop)
-    mount = _local(_values(grip["m_LocalPosition"], "xyz"), _values(grip["m_LocalRotation"], "xyzw"),
-                   _values(grip["m_LocalScale"], "xyz"))
-    require(np.allclose(mount[:3, :3].T @ mount[:3, :3], np.eye(3), atol=1e-5),
-            "The mounted prop must keep its original scale for the ribbon bake.")
-    target = native_socket(clip, avatar, profile["socket"])
-    mounted = _REFLECT @ (target @ mount) @ _REFLECT
-    require(np.isfinite(mounted).all(), "The mounted prop driver has non-finite samples.")
-    # Continue from the original performance's preroll, registered so its
-    # final socket aligns with the fitted SIFAS mount at edit frame zero.
-    preroll = physics.sample_socket(source_model, source_clip, profile["socket"].rsplit("/", 1)[-1],
-                                    _FIRST_SOURCE_FRAME + 1)
-    driver = np.concatenate((mounted[0] @ np.linalg.inv(preroll[-1]) @ preroll[:-1], mounted))
-    baked = physics.bake_ribbon_motion(source_prop, dynamics, driver, first_frame=_FIRST_SOURCE_FRAME)
-    rotations = baked.pop("rotationTracks")
-    for path in rotations:
-        _resolve(prop, path)
+    preroll = physics.sample_socket(source_model, source_clip, socket.rsplit("/", 1)[-1], _FIRST_SOURCE_FRAME + 1)
+    rotations, baked = solve_ribbon(clip, avatar, prop, preroll, source_prop, dynamics, socket)
     counts = append_prop_rotations(clip, root_path, rotations, sample_rate=physics.SAMPLE_RATE)
     native_clip.save_typetree(clip)
     saved = asset.parent.save(packer="lz4")
