@@ -9,13 +9,18 @@ standalone_only=${VERIFY_SIFAC_STANDALONE_ONLY:-false}
 if [[ "$standalone_only" == true ]]; then
   [[ $# == 5 ]]
 fi
+standalone_metrics=${5:-}
 root=$(pwd)
 private=$(mktemp -d "$RUNNER_TEMP/sifac-0540.XXXXXXXX")
 phase=tooling
 cleanup() {
   code=$?
   rm -rf -- "$private"
-  if [[ "$code" != 0 && ! -e "$metrics" ]]; then
+  if [[ "$code" != 0 && -n "$standalone_metrics" && ! -e "$standalone_metrics" ]]; then
+    printf '{"schema":"elichika.registered-standalone-mv/1","status":"failed","phase":"%s"}\n' \
+      "$phase" > "$standalone_metrics"
+  fi
+  if [[ "$code" != 0 && "$standalone_only" != true && ! -e "$metrics" ]]; then
     printf '{"schema":"elichika.registered-mv-metrics/1","status":"failed","phase":"%s","firstFrame":false}\n' \
       "$phase" > "$metrics"
   fi
