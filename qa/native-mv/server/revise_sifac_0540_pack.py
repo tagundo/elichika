@@ -1,6 +1,7 @@
 """Build a private 0540 revision from separately verified Unity asset payloads."""
 
 import argparse
+from copy import deepcopy
 from hashlib import sha256
 import json
 import os
@@ -42,7 +43,20 @@ def _new_pack(profile, previous, data):
     return f"mvstudio_{digest[:16]}_{suffix}"
 
 
-def _rewrite_catalog(snapshot, profile, timeline, body):
+def _include_android_prop(catalogs, android, old_pack):
+    for name, tables in catalogs.items():
+        if not name.startswith("asset_a_") or "live_prop_skeleton" in tables:
+            continue
+        for table in ("live_prop_skeleton", "live_prop_skeleton_dependency"):
+            tables[table] = deepcopy(android[table])
+        for table in ("m_asset_pack", "m_asset_package_mapping"):
+            entry = android[table]
+            column = entry["columns"].index("pack_name")
+            matches = [pair for pair in entry["rows"] if pair[0] is None and pair[1][column] == old_pack]
+            tables[table]["rows"].extend(deepcopy(matches))
+
+
+def _rewrite_catalog(snapshot, profile, timeline, body, prop):
     catalogs = snapshot["catalogs"]
     master = catalogs["masterdata.db"]
     asset, = _rows(master, "m_live_3d_asset")
@@ -50,10 +64,13 @@ def _rewrite_catalog(snapshot, profile, timeline, body):
     rows = {row["asset_path"]: row for row in _rows(android, "live_timeline")}
     old_timeline = rows.pop(asset["timeline"])
     old_body, = rows.values()
+    old_prop, = _rows(android, "live_prop_skeleton")
+    if prop is not None:
+        _include_android_prop(catalogs, android, old_prop["pack_name"])
     replacements = {}
-    for old, data in ((old_timeline, timeline), (old_body, body)):
+    for old, data in ((old_timeline, timeline), (old_body, body), (old_prop, prop)):
         if (old["head"], old["key1"], old["key2"]) != (0, 0, 0):
-            raise ValueError("The 0540 timeline and body must use whole-file managed packs.")
+            raise ValueError("The 0540 timeline, body, and prop must use whole-file managed packs.")
         if data is not None:
             previous = old["pack_name"]
             replacements[previous] = (_new_pack(profile, previous, data), data)
@@ -69,13 +86,19 @@ def _rewrite_catalog(snapshot, profile, timeline, body):
         if not name.startswith("asset_a_"):
             continue
         _replace_rows(tables, "live_timeline", lambda row: rebind(row, "size"))
+        if "live_prop_skeleton" in tables:
+            _replace_rows(tables, "live_prop_skeleton", lambda row: rebind(row, "size"))
         _replace_rows(tables, "m_asset_package_mapping", lambda row: rebind(row, "file_size"))
         _replace_rows(tables, "m_asset_pack", rebind)
         by_package = {}
         for row in _rows(tables, "m_asset_package_mapping"):
             by_package.setdefault(row["package_key"], []).append(row)
-        _replace_rows(tables, "m_asset_package", lambda row: row.update(
-            version=_package_version(by_package[row["package_key"]])))
+
+        def package_header(row):
+            mappings = by_package[row["package_key"]]
+            row.update(version=_package_version(mappings), pack_num=len(mappings))
+
+        _replace_rows(tables, "m_asset_package", package_header)
 
     def revision(row):
         owned = json.loads(row["owned"])
@@ -104,10 +127,10 @@ def _entry(name):
     return entry
 
 
-def _write_package(archive, output, timelines, body):
-    if body is not None and not body.startswith(b"UnityFS\x00"):
-        raise ValueError("Expected a verified plaintext Unity body clip bundle.")
-    encrypted_body = encrypt_bytes(body) if body is not None else None
+def _write_package(archive, output, timelines, body, prop):
+    if any(data is not None and not data.startswith(b"UnityFS\x00") for data in (body, prop)):
+        raise ValueError("Expected verified plaintext Unity body and prop bundles.")
+    encrypted_body, encrypted_prop = (encrypt_bytes(data) if data is not None else None for data in (body, prop))
     with ZipFile(archive) as base, ZipFile(output, "x") as updated:
         manifest = json.loads(base.read("manifest.json"))
         if (manifest["liveId"], manifest["assetId"]) != (93000, 9300001):
@@ -120,7 +143,7 @@ def _write_package(archive, output, timelines, body):
             if _descriptor(previous) != profile["catalog"]:
                 raise ValueError("The old catalog differs from its manifest.")
             snapshot = json.loads(previous)
-            replacements = _rewrite_catalog(snapshot, target, timelines.get(target), encrypted_body)
+            replacements = _rewrite_catalog(snapshot, target, timelines.get(target), encrypted_body, encrypted_prop)
             profile["replaces"] = profile["catalog"]
             for old, (new, data) in replacements.items():
                 del profile["files"]["static/" + old]
@@ -145,10 +168,10 @@ def _write_package(archive, output, timelines, body):
         updated.writestr(_entry("manifest.json"), _json(manifest))
 
 
-def build(archive, output, timelines, body):
+def build(archive, output, timelines, body, prop=None):
     with TemporaryDirectory(prefix=".sifac-0540-revision-", dir=output.parent) as temporary:
         package = Path(temporary) / output.name
-        _write_package(archive, package, timelines, body)
+        _write_package(archive, package, timelines, body, prop)
         package.chmod(0o600)
         os.link(package, output)
 
@@ -160,12 +183,14 @@ def main():
     parser.add_argument("--editor-timeline", type=Path)
     parser.add_argument("--standalone-timeline", type=Path)
     parser.add_argument("--body", type=Path)
+    parser.add_argument("--prop", type=Path)
     args = parser.parse_args()
     timelines = {name: path.read_bytes() for name, path in (("editor", args.editor_timeline),
                  ("standalone", args.standalone_timeline)) if path is not None}
-    if not timelines and args.body is None:
+    if not timelines and args.body is None and args.prop is None:
         parser.error("Supply the verified revised pack payloads.")
-    build(args.archive, args.output, timelines, args.body.read_bytes() if args.body else None)
+    build(args.archive, args.output, timelines, args.body.read_bytes() if args.body else None,
+          args.prop.read_bytes() if args.prop else None)
 
 
 if __name__ == "__main__":
