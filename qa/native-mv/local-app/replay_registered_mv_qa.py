@@ -4,6 +4,7 @@
 import argparse
 from contextlib import contextmanager
 import hashlib
+from itertools import groupby
 import json
 import math
 from pathlib import Path
@@ -342,11 +343,12 @@ def session_playback(editor, device, pid, receipt, declared, proof, timeout, ful
         editor.play_control(False)
 
         def playback_rows():
-            rows = [(float(director), int(audio) / 1000) for director, audio in read()[prior:]]
+            rows = [(float(director), int(audio) / 1000) for (director, audio), _ in groupby(read()[prior:])]
             if rows:
                 furthest = rows[-1][0]
                 proof["continuousPlaythroughSeconds"] = furthest
                 if furthest >= duration - 1.25:
+                    proof["continuousClockSamples"] = len(rows)
                     return rows
             ensure(device.renderer_pid(pid) == worker, "The original worker stopped mid-song")
             return None
@@ -361,7 +363,7 @@ def session_playback(editor, device, pid, receipt, declared, proof, timeout, ful
         director, audio = terminal[-1]
         ensure(float(director) >= duration - .35 and int(audio) >= (duration - .35) * 1000,
                "The original worker did not finish the registered MV")
-        proof.update(continuousClockSamples=len(rows), continuousPlaythroughVerified=True,
+        proof.update(continuousPlaythroughVerified=True,
                      maxAudioDirectorOffsetMs=round(maximum_offset * 1000), playbackFinished=True,
                      finalDirectorSeconds=float(director), finalAudioMilliseconds=int(audio))
         return worker
