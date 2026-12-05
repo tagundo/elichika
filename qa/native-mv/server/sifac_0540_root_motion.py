@@ -6,6 +6,7 @@ from stage_scene_fixture import require
 
 
 ROOT_PATH = "Reference/Move/Hips_Position"
+HIPS_PATH = ROOT_PATH + "/Hips"
 _PARENTS = ("", "Reference", "Reference/Move")
 _BATCH = 256
 
@@ -44,16 +45,15 @@ def source_pelvis_positions(model, clip, first_frame, frames):
     return positions
 
 
-def _identity(pose):
-    return (tuple(pose["t"][axis] for axis in "xyz") == (0., 0., 0.)
-            and tuple(pose["q"][axis] for axis in "xyz") == (0., 0., 0.)
+def _neutral_axes(pose):
+    return (tuple(pose["q"][axis] for axis in "xyz") == (0., 0., 0.)
             and abs(pose["q"]["w"]) == 1.
             and tuple(pose["s"][axis] for axis in "xyz") == (1., 1., 1.))
 
 
 def _root_lanes(bindings, paths, curves):
     by_hash = {key & 0xFFFFFFFF: path for key, path in paths}
-    offset, root = 0, None
+    offset, root, hips = 0, None, None
     for binding in bindings:
         attribute = binding["attribute"]
         require(binding["typeID"] == 4 and attribute in (1, 2),
@@ -61,20 +61,25 @@ def _root_lanes(bindings, paths, curves):
         path = by_hash.get(binding["path"] & 0xFFFFFFFF)
         require(path is not None and path not in _PARENTS,
                 "The registered 0540 body animates its stage-relative parent basis.")
-        if path == ROOT_PATH and attribute == 1:
-            require(root is None, "The registered 0540 body repeats its root position binding.")
+        if path == ROOT_PATH:
+            require(root is None and attribute == 1,
+                    "The registered 0540 body needs an unrotated root position binding.")
             root = offset
+        if path == HIPS_PATH:
+            require(hips is None and attribute == 2,
+                    "The registered 0540 body needs a centered hips rotation binding.")
+            hips = offset
         offset += 3 if attribute == 1 else 4
-    require(root is not None and offset == curves,
-            "The registered 0540 body is missing its typed pelvis translation.")
-    return root
+    require(root is not None and hips is not None and offset == curves,
+            "The registered 0540 body is missing a typed pelvis translation or rotation.")
+    return root, hips
 
 
-def apply_horizontal_travel(tree, avatar, source_pelvis):
-    """Write source stage displacement into the verified dense translation lane.
+def apply_source_stage_alignment(tree, avatar, source_pelvis):
+    """Align travel and facing through separate verified pelvis bindings.
 
-    Retain the costume's first-frame placement, vertical pelvis motion and all
-    joint rotations. Horizontal travel follows the stage map at unit scale.
+    Retain the costume's first-frame placement, vertical motion and local joint
+    articulation. The hips turn in the same stage basis as horizontal travel.
     """
     from webtools.core.sifac_native_stage import _TO_UNITY
 
@@ -83,8 +88,12 @@ def apply_horizontal_travel(tree, avatar, source_pelvis):
     indices = rig["m_AvatarSkeleton"]["data"]["m_ID"]
     poses = rig["m_AvatarSkeletonPose"]["data"]["m_X"]
     rest = {paths[index]: pose for index, pose in zip(indices, poses, strict=True)}
-    require(ROOT_PATH in rest and all(path in rest and _identity(rest[path]) for path in _PARENTS),
+    require(ROOT_PATH in rest and HIPS_PATH in rest and _neutral_axes(rest[ROOT_PATH])
+            and all(path in rest and _neutral_axes(rest[path])
+                    and tuple(rest[path]["t"][axis] for axis in "xyz") == (0., 0., 0.) for path in _PARENTS),
             "The stock Nico pelvis needs a neutral stage-relative parent chain.")
+    require(np.allclose([rest[HIPS_PATH]["t"][axis] for axis in "xz"], 0., atol=1e-6, rtol=0),
+            "The stock Nico hips need a centered stage-space yaw pivot.")
     packed = tree["m_MuscleClip"]["m_Clip"]["data"]
     dense = packed["m_DenseClip"]
     frames, curves = dense["m_FrameCount"], dense["m_CurveCount"]
@@ -93,14 +102,20 @@ def apply_horizontal_travel(tree, avatar, source_pelvis):
             and source_pelvis.shape == (frames, 3) and np.isfinite(source_pelvis).all()
             and len(dense["m_SampleArray"]) == frames * curves,
             "The registered 0540 body does not have exact dense source samples.")
-    offset = _root_lanes(tree["m_ClipBindingConstant"]["genericBindings"], avatar["m_TOS"], curves)
+    position, rotation = _root_lanes(tree["m_ClipBindingConstant"]["genericBindings"], avatar["m_TOS"], curves)
     source_stage_delta = (source_pelvis - source_pelvis[0]) @ _TO_UNITY[:3, :3].T
     samples = dense["m_SampleArray"]
-    base = samples[offset], samples[offset + 2]
+    base = samples[position], samples[position + 2]
     require(np.allclose(base, [rest[ROOT_PATH]["t"][axis] for axis in "xz"], atol=1e-6, rtol=0),
             "The 0540 clip's first frame does not match the installed Nico pelvis.")
     for frame, (x, _, z) in enumerate(source_stage_delta):
-        index = frame * curves + offset
-        samples[index] = float(np.float32(base[0] + x))
-        samples[index + 2] = float(np.float32(base[1] + z))
-    return {"binding": ROOT_PATH, "sourceBasis": [1, 1, -1], "horizontalScale": 1., "samples": frames}
+        start = frame * curves
+        samples[start + position] = float(np.float32(base[0] + x))
+        samples[start + position + 2] = float(np.float32(base[1] + z))
+        turn = start + rotation
+        qx, qy, qz, qw = samples[turn:turn + 4]
+        # The retargeter's X reflection and the stage's Z reflection differ
+        # by a 180° rotation around the neutral parent's Y.
+        samples[turn:turn + 4] = [qz, qw, -qx, -qy]
+    return {"binding": ROOT_PATH, "facingBinding": HIPS_PATH, "yawDegrees": 180,
+            "sourceBasis": [1, 1, -1], "horizontalScale": 1., "samples": frames}
