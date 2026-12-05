@@ -81,5 +81,8 @@ def make_cracker_shader(template, *, culling=0):
         raise ValueError("The source cracker passes have culling disabled.")
     state = {**SOURCE_PASS, "destBlend": 10, "culling": culling}
     properties = {name: (4, (0., 0., 0., 0.)) for name in (ATLAS_PROPERTY, TRAJECTORY_PROPERTY)}
-    return make_transparent_stage_shader(template, assemble_transparent_program(template, VERTEX, FRAGMENT),
+    tree = make_transparent_stage_shader(template, assemble_transparent_program(template, VERTEX, FRAGMENT),
                                          CRACKER_SHADER, state, properties)
+    subshader, = tree["m_ParsedForm"]["m_SubShaders"]
+    subshader["m_Tags"]["tags"].append(("DisableBatching", "True"))
+    return tree
