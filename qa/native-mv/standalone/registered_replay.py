@@ -30,6 +30,7 @@ SIFAC_STAGE_WINDOWS = (
     ("beforeSecondHold", 45.7, 47.87, 4.237485885620117),
     ("afterSecondHold", 48.16, 50.35, 0.0),
 )
+DONOR_EFFECT_OUTPUTS = ("donorPostOutputs", "donorParticleOutputs", "donorDisplayPatternOutputs", "donorFlashOutputs")
 
 
 def require(condition, message):
@@ -634,7 +635,7 @@ class Playback:
         if len(rows) >= 6:
             return
         row = {"seconds": round(seconds, 6), "frame": post["frame"]}
-        for key in ("outputTracks", "donorPostOutputs"):
+        for key in ("outputTracks", *DONOR_EFFECT_OUTPUTS):
             if type(data.get(key)) is int and 0 <= data[key] <= 512:
                 row[key] = data[key]
         for key in ("postComponentEnabled", "depthOfFieldEnabled", "bloomEnabled", "useCameraFov"):
@@ -771,8 +772,8 @@ class Playback:
         if self.target.get("verifyDetachedDonorPost"):
             all_rows = [row for window in self.optical_readback.values() for row in window]
             checked = self.optical_readback.keys() == {"opening", "around58", "around83"} and all(
-                row.get("outputTracks", 0) > 0 and row.get("donorPostOutputs") == 0 for row in all_rows)
-            result["nativeCameraOptics"] = {"verifiedDetachedDonorPost": checked,
+                row.get("outputTracks", 0) > 0 and all(row.get(key) == 0 for key in DONOR_EFFECT_OUTPUTS) for row in all_rows)
+            result["nativeCameraOptics"] = {"verifiedDetachedDonorEffects": checked,
                                              "captureSource": "original-main-camera-post-render", "windows": self.optical_readback}
         if self.ribbon:
             result["nativeMemberRibbon"] = self.ribbon.metrics()
@@ -889,8 +890,8 @@ def run_registered(context):
             require(proof["nativeStageCracker"]["verified"], "The native particle clock or source textures did not match both cues.")
         if target.get("verifyDetachedDonorPost"):
             proof["phase"] = "camera-optics"
-            require(proof["nativeCameraOptics"]["verifiedDetachedDonorPost"],
-                    "The actual native Timeline did not prove removal of the inherited donor post outputs.")
+            require(proof["nativeCameraOptics"]["verifiedDetachedDonorEffects"],
+                    "The actual native Timeline did not prove removal of the inherited donor effect outputs.")
         proof.update(status="verified", phase="finished")
         result["status"] = VERIFIED
     except (AssertionError, RuntimeError, ValueError, OSError, KeyError) as error:

@@ -47,17 +47,18 @@ class RegisteredReplayTest(unittest.TestCase):
     def test_native_optics_need_removed_donor_outputs_across_actual_render_windows(self):
         played = Playback({**TARGET, "verifyDetachedDonorPost": True})
         settings = {"outputTracks": 42, "donorPostOutputs": 0, "bloomEnabled": False, "depthOfFieldEnabled": False,
+                    "donorParticleOutputs": 0, "donorDisplayPatternOutputs": 0, "donorFlashOutputs": 0,
                     "focusDistance": 4.25, "privateSource": "must not leave runner"}
         for second in (1., 58., 83.33):
             post = sample(second, phase="main-camera-post-render", optics=settings)
             played.observe(sample(second + .1, stagePostRender=post), second + .1)
         receipt = played.snapshot()["nativeCameraOptics"]
-        self.assertTrue(receipt["verifiedDetachedDonorPost"])
+        self.assertTrue(receipt["verifiedDetachedDonorEffects"])
         self.assertEqual(receipt["windows"]["around83"][0]["focusDistance"], 4.25)
         self.assertNotIn("privateSource", receipt["windows"]["around83"][0])
-        post = sample(84., phase="main-camera-post-render", optics=dict(settings, donorPostOutputs=1))
+        post = sample(84., phase="main-camera-post-render", optics=dict(settings, donorParticleOutputs=1))
         played.observe(sample(84.1, stagePostRender=post), 84.1)
-        self.assertFalse(played.snapshot()["nativeCameraOptics"]["verifiedDetachedDonorPost"])
+        self.assertFalse(played.snapshot()["nativeCameraOptics"]["verifiedDetachedDonorEffects"])
 
     def test_exact_main_camera_post_render_frames_can_prove_a_stage_that_pre_eval_reads_miss(self):
         played = Playback({**TARGET, "stageTransform": True})

@@ -111,17 +111,25 @@
     if (!registeredOpticalTracks) {
       var outputs = H.call(playableAsset, "get_outputTrackCount");
       if (Number.isInteger(outputs) && outputs > 0 && outputs <= 512) {
-        var donorOutputs = 0;
+        var trackClass = H.findClass("UnityEngine.Timeline.TrackAsset", true);
+        var census = {outputTracks: outputs, donorPostOutputs: 0, donorParticleOutputs: 0,
+          donorDisplayPatternOutputs: 0, donorFlashOutputs: 0};
         for (var index = 0; index < outputs; index++) {
           var track = H.call(playableAsset, "GetOutputTrack", [index]);
-          var post = H.call(track, "get_parent");
-          if (!alive(post) || nameOf(ctx, post) !== "Post") continue;
-          var expert = H.call(post, "get_parent");
-          if (!alive(expert) || nameOf(ctx, expert) !== "Expert") continue;
-          var effect = H.call(expert, "get_parent");
-          if (alive(effect) && nameOf(ctx, effect) === "StageEffect") donorOutputs++;
+          var names = [];
+          for (var depth = 0; depth < 9 && alive(track) && isA(track, trackClass); depth++) {
+            names.unshift(nameOf(ctx, track));
+            track = H.call(track, "get_parent");
+          }
+          var stageIndex = names.indexOf("StageEffect");
+          if (stageIndex < 0 || names[stageIndex + 1] !== "Expert") continue;
+          var section = names[stageIndex + 2], child = names[stageIndex + 3];
+          if (section === "Post") census.donorPostOutputs++;
+          if (section === "Control" && child === "Particle") census.donorParticleOutputs++;
+          if (section === "Display" && child === "dis_pattern_01") census.donorDisplayPatternOutputs++;
+          if (section === "Flash Light") census.donorFlashOutputs++;
         }
-        registeredOpticalTracks = {outputTracks: outputs, donorPostOutputs: donorOutputs};
+        registeredOpticalTracks = census;
       }
     }
     if (registeredOpticalTracks) Object.assign(result, registeredOpticalTracks);
