@@ -18,4 +18,4 @@ jobs:
       - name: Verify Go formatting and test chartless start and skip
         run: |
           test -z "$(gofmt -l handler/live/start.go handler/live/chart_availability_test.go)"
-          go test -count=1 -v ./handler/live
+          go test -tags elichika_inprocess -count=1 -v ./handler/live
