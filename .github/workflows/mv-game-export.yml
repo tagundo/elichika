@@ -1,4 +1,4 @@
-name: Standalone GL private 0540 Original deck control
+name: Standalone GL private 0540 Original playback
 
 on:
   workflow_dispatch:
@@ -55,19 +55,19 @@ jobs:
           gh api -H 'Accept: application/octet-stream' \
             "repos/$GITHUB_REPOSITORY/releases/assets/836093090" > "$package"
           printf '1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5  %s\n' "$package" | sha256sum --check --status
-      - name: Verify the ordinary switch to Original in the private 0540 native MV deck
+      - name: Verify private 0540 native playback from ordinary Original deck input
         shell: bash
         run: |
           set -euo pipefail
           package="$RUNNER_TEMP/standalone-stock/SIFAC-0540.sifasmv"
           trap 'unlink "$package" 2>/dev/null || true' EXIT
-          bash qa/native-mv/standalone/run_registered_standalone.sh --draft-deck "$package" \
+          bash qa/native-mv/standalone/run_registered_standalone.sh --draft-playback "$package" \
             "$RUNNER_TEMP/standalone-stock/LLAS_GL_FOVMOD_2026.11.27.1.apk" \
-            "$RUNNER_TEMP/sifas-private-0540-deck-metrics.json" python3
+            "$RUNNER_TEMP/sifas-private-0540-playback-metrics.json" python3
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: sifas-private-0540-deck-metrics
-          path: ${{ runner.temp }}/sifas-private-0540-deck-metrics.json
+          name: sifas-private-0540-playback-metrics
+          path: ${{ runner.temp }}/sifas-private-0540-playback-metrics.json
           if-no-files-found: ignore
           retention-days: 1

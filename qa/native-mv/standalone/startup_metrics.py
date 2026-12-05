@@ -207,7 +207,9 @@ def main():
     parser.add_argument("--log", required=True, type=Path)
     parser.add_argument("--metrics", required=True, type=Path)
     parser.add_argument("--exit-code", type=int, choices=range(256), required=True)
-    parser.add_argument("--probe", choices=("download", "home", "deck"))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--probe", choices=("download", "home", "deck"))
+    mode.add_argument("--record-playback", action="store_true")
     args = parser.parse_args()
     report = read_object(args.evidence / "native-only-control-report.json")
     startup = summarize(report, args.log, args.exit_code)
@@ -231,9 +233,16 @@ def main():
         result = read_object(args.metrics)
         if result.get("schema") != SCHEMA:
             result = {"schema": SCHEMA, "phase": "playback"}
-        if result.get("status") == "verified":
+        verified = (args.record_playback and args.exit_code == 0 and result.get("status") == "verified"
+                    and all(result.get(key) is True for key in ("naturalFinish", "standaloneProcessVerified",
+                                                               "stageSceneVerified", "loadedCostumeVerified"))
+                    and startup["reportStatus"] == "REGISTERED_STANDALONE_VERIFIED"
+                    and startup["requests"].get("mvStart", 0) > 0
+                    and all(startup[key] for key in ("recentAuthentication", "songVerified", "originalDeckVerified",
+                                                     "gameStopProved", "clientBytesUnchanged")))
+        if result.get("status") == "verified" and not verified:
             result["phase"] = "playback-finalization"
-        result.update(status="failed", startup=startup)
+        result.update(status="verified" if verified else "failed", startup=startup)
     write_result(args.metrics, result)
 
 

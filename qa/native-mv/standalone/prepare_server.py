@@ -4,19 +4,27 @@ import argparse
 from pathlib import Path
 import shutil
 import sys
+from zipfile import ZipFile
 
 from registered_replay import target_from_fixture
 
 DRAFT_PACKAGE_SHA = "1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5"
 
 
-def install_draft_deck(package, destination):
+def install_draft_package(package, destination, *, playback=False):
     from mv_song_pack import install_package
 
     installed = install_package(destination, package, target="standalone", expected_sha256=DRAFT_PACKAGE_SHA)
     if (installed["target"], installed["region"], installed["liveId"], installed["assetId"], installed["pickerStageId"]) != (
             "standalone", "gl", 93000, 9300001, 1000601):
         raise ValueError("The owned package does not register the expected standalone deck.")
+    if playback:
+        with ZipFile(package) as archive:
+            receipt = archive.read("receipts/standalone-catalog.json")
+        with (destination / "registration.json").open("xb") as output:
+            output.write(receipt)
+        if target_from_fixture(destination)["live"] != installed["liveId"]:
+            raise ValueError("The installed standalone package does not match its native playback receipt.")
     return installed["liveId"]
 
 
@@ -43,13 +51,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--fixture", type=Path)
-    source.add_argument("--draft-deck", type=Path)
+    source.add_argument("--draft-package", type=Path)
+    parser.add_argument("--playback", action="store_true")
     parser.add_argument("--destination", required=True, type=Path)
     args = parser.parse_args()
     destination = args.destination.resolve(strict=True)
-    if args.draft_deck:
-        print(install_draft_deck(args.draft_deck.resolve(strict=True), destination))
+    if args.draft_package:
+        print(install_draft_package(args.draft_package.resolve(strict=True), destination, playback=args.playback))
     else:
+        if args.playback:
+            parser.error("--playback requires --draft-package")
         print(install(args.fixture.resolve(strict=True), destination))
 
 

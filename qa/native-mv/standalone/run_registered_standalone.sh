@@ -4,12 +4,14 @@ umask 077
 
 probe=()
 toolkit_options=()
-draft_deck=
+draft_package=
+draft_playback=()
 case "$1" in
   --stock-download) probe=(--probe download) ;;
   --stock-home) probe=(--probe home); toolkit_options=(--stop-at-home) ;;
   --stock-deck) probe=(--probe deck); toolkit_options=(--stop-at-deck) ;;
-  --draft-deck) probe=(--probe deck); toolkit_options=(--stop-at-deck); draft_deck=$(realpath -- "$2"); shift ;;
+  --draft-deck) probe=(--probe deck); toolkit_options=(--stop-at-deck); draft_package=$(realpath -- "$2"); shift ;;
+  --draft-playback) draft_playback=(--playback); draft_package=$(realpath -- "$2"); shift ;;
   *) fixture=$(realpath -- "$1") ;;
 esac
 client=$(realpath -- "$2")
@@ -99,22 +101,23 @@ source_created=true
 git -C "$server" submodule update --init --recursive --depth 1 assets modtools
 "$qa_python" -B "$toolkit/qa/build_host_go_fixture.py" --source-root "$server" \
   --source-sha "$source_sha" --output "$scratch/host"
-if [[ ${#probe[@]} == 0 ]]; then
+if [[ -n "$draft_package" ]]; then
+  live=$(PYTHONPATH="$root/qa/native-mv/server:$root/modtools:$root" "$python" -B \
+    "$root/qa/native-mv/standalone/prepare_server.py" --draft-package "$draft_package" --destination "$server" "${draft_playback[@]}")
+  [[ "$live" == 93000 ]]
+  fixture=$server
+elif [[ ${#probe[@]} == 0 ]]; then
   live=$(PYTHONPATH="$root/qa/native-mv/server:$root/modtools:$root" "$python" -B \
     "$root/qa/native-mv/standalone/prepare_server.py" --fixture "$fixture" --destination "$server")
   [[ "$live" =~ ^[1-9][0-9]*$ ]]
+fi
+if [[ ${#probe[@]} == 0 ]]; then
   export REGISTERED_STANDALONE_FIXTURE="$fixture" REGISTERED_STANDALONE_METRICS="$metrics" MV_EXPORT_LIVE="$live"
   export REGISTERED_STANDALONE_OBSERVE_DEPTH=1
   export MV_PRESEED_QUALITY=10
 fi
 if [[ ${probe[1]:-} == deck ]]; then
-  live=12035
-  if [[ -n "$draft_deck" ]]; then
-    live=$(PYTHONPATH="$root/qa/native-mv/server:$root/modtools:$root" "$python" -B \
-      "$root/qa/native-mv/standalone/prepare_server.py" --draft-deck "$draft_deck" --destination "$server")
-    [[ "$live" == 93000 ]]
-  fi
-  export MV_EXPORT_LIVE="$live" MV_PRESEED_QUALITY=10
+  export MV_EXPORT_LIVE="${live:-12035}" MV_PRESEED_QUALITY=10
 fi
 
 progress android
@@ -156,6 +159,10 @@ exit_code=0
 ) > "$startup_log" 2>&1 || exit_code=$?
 if [[ ${#probe[@]} == 0 ]]; then
   [[ "$exit_code" == 0 ]] || exit "$exit_code"
+  if (( ${#draft_playback[@]} != 0 )); then
+    "$python" -B "$root/qa/native-mv/standalone/startup_metrics.py" --evidence "$evidence" \
+      --log "$startup_log" --metrics "$metrics" --exit-code 0 --record-playback
+  fi
   jq -e '.status == "verified" and .naturalFinish == true' "$metrics" >/dev/null
 else
   write_startup_metrics "$exit_code"
