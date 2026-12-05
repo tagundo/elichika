@@ -1,7 +1,7 @@
-name: Diagnose signed Android 0540 playback
+name: Verify 0540 in the signed Elichika Android Stage
 on:
   push:
-    branches: [codex/0540-signed-7-render-repro]
+    branches: [codex/0540-signed-8-stage-proof]
 
 permissions:
   contents: write # GitHub requires access to both owner draft assets.
@@ -13,8 +13,8 @@ jobs:
     timeout-minutes: 28
     env:
       GH_TOKEN: ${{ github.token }}
-      APK_SHA: 3848913d335127e12336186ab7142359ecc3ebef330b5b63e4db0cdbc3fb1cf0
-      PACK_SHA: 1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5
+      APK_SHA: f95d16f67a2f18f60a7fc3859ea355a747ddcc4d1e1470a8ec82ba44bc14ea7d
+      PACK_SHA: 461d7e8be84de9abddd529492059c1156251c6ef7935fe2859b99a862f4ec67a
       SIGNER_SHA: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
@@ -42,15 +42,15 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/releases/470192077" |
             jq -e --arg apk "$APK_SHA" --arg mv "$PACK_SHA" '
               .draft == true
-              and any(.assets[]; .id == 836410453 and .name == "elichika-2026.12.05.7.apk" and
-                .state == "uploaded" and .size == 381465099 and .digest == ("sha256:" + $apk))
-              and any(.assets[]; .id == 836093090 and .name == "SIFAC-0540.sifasmv" and
-                .state == "uploaded" and .size == 42659778 and .digest == ("sha256:" + $mv))
+              and any(.assets[]; .id == 836668149 and .name == "elichika-2026.12.05.8.apk" and
+                .state == "uploaded" and .size == 381469195 and .digest == ("sha256:" + $apk))
+              and any(.assets[]; .id == 836696521 and .name == "SIFAC-0540-Revision-2-Model-Fix.sifasmv" and
+                .state == "uploaded" and .size == 42638057 and .digest == ("sha256:" + $mv))
             ' >/dev/null
-          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/836410453" > "$work/signed.apk"
-          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/836093090" > "$work/SIFAC-0540.sifasmv"
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/836668149" > "$work/signed.apk"
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/836696521" > "$work/SIFAC-0540.sifasmv"
           printf '%s  %s\n' "$APK_SHA" "$work/signed.apk" "$PACK_SHA" "$work/SIFAC-0540.sifasmv" | sha256sum -c
-      - name: Reproduce through the signed app's 3D MV picker
+      - name: Verify the actual Original viewport in the signed app
         shell: bash
         run: |
           set -euo pipefail
@@ -60,12 +60,13 @@ jobs:
             awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}')
           test "$signer" = "$SIGNER_SHA"
           badging=$(aapt dump badging "$work/signed.apk")
-          [[ "$badging" == "package: name='com.tagundo.elichika' versionCode="*"' versionName='2026.12.05.7'"* ]]
+          [[ "$badging" == "package: name='com.tagundo.elichika' versionCode="*"' versionName='2026.12.05.8'"* ]]
           if grep -q '^application-debuggable' <<< "$badging"; then exit 1; fi
           python3 -m venv "$work/venv"
-          "$work/venv/bin/pip" install --disable-pip-version-check websockets==15.0.1
-          "$work/venv/bin/python" -B qa/native-mv/local-app/repro_signed_mv_0540.py \
-            --serial "$device" --apk "$work/signed.apk" --apk-sha256 "$APK_SHA" --pack "$work/SIFAC-0540.sifasmv"
+          "$work/venv/bin/pip" install --disable-pip-version-check websockets==15.0.1 Pillow==11.3.0
+          "$work/venv/bin/python" -B qa/native-mv/local-app/probe_signed_stage_viewport.py \
+            --serial "$device" --apk "$work/signed.apk" --apk-sha256 "$APK_SHA" \
+            --pack "$work/SIFAC-0540.sifasmv" --pack-sha256 "$PACK_SHA" --frames "$work/private-frames"
       - name: Stop the disposable device
         if: always()
         run: docker rm -f elichika-signed-mv-repro >/dev/null 2>&1 || true
