@@ -113,6 +113,20 @@ def download_document(device, filename):
         return observe(device, "the exact Android internal-storage document row", **document)
 
 
+def visible_controls(device):
+    nodes = tree(device)
+    app, documents = (APP,), DOCUMENTS
+    return {"stageOpen": select(nodes, label=OPEN, identity="mv-open", packages=app) is not None,
+            "browseDeviceFiles": select(nodes, label=BROWSE, identity="picker-device-files", packages=app) is not None,
+            "stageReview": select(nodes, label=REVIEW, identity="mv-song-pack-title", packages=app) is not None,
+            "installerButton": select(nodes, label=INSTALL, packages=app) is not None,
+            "documentsUi": any(node.get("package") in documents for node in nodes),
+            "documentRoots": select(nodes, label=ROOTS, packages=documents) is not None,
+            "downloadRoot": select(nodes, label=DOWNLOADS, packages=documents) is not None,
+            "testFiles": sum(select(nodes, label=(name,), packages=documents) is not None
+                             for name in ("stage-r1.sifasmv", "stage-r3.sifasmv"))}
+
+
 def install_through_picker(device, editor, root, capture, filename, before, report, prior_jobs):
     report["phase"] = "stage-open"
     tap(device, observe(device, "the real Stage Open toolbar action", label=OPEN, identity="mv-open", enabled=True))
@@ -158,6 +172,7 @@ def main():
     args = parser.parse_args()
     report = {"status": "IN_PROGRESS", "phase": "identify", "apkSha256": args.apk_sha256,
               "packageSha256": args.pack_sha256, "trials": {}}
+    device = None
     try:
         before_pack = pack_identity(args.previous, args.previous_sha256)
         next_pack = pack_identity(args.pack, args.pack_sha256)
@@ -221,6 +236,11 @@ def main():
         report.update(status="PASS_SIGNED_ANDROID_STAGE_SAF_INSTALL", phase="finished")
     except Exception as error:
         report.update(status="FAIL_SIGNED_ANDROID_STAGE_SAF_INSTALL", failureType=type(error).__name__)
+        if device and report["phase"] in report["trials"]:
+            try:
+                report["visibleControls"] = visible_controls(device)
+            except (RuntimeError, subprocess.SubprocessError):
+                report["visibleControls"] = None
         raise
     finally:
         args.report.write_text(json.dumps(report, allow_nan=False) + "\n", encoding="utf-8")
