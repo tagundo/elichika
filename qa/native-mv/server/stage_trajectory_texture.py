@@ -4,6 +4,7 @@ import numpy as np
 from UnityPy.enums import TextureFormat
 
 from stage_scene_mesh import _append_object, require
+from stage_shader_emission import _current_tree
 
 
 MAX_EDGE = 16_384
@@ -33,7 +34,7 @@ def append_trajectory_texture(template, samples, *, name):
             "Choose a valid trajectory texture name.")
     require(template.type.name == "Texture2D" and template.assets_file.header.endian == "<",
             "Choose a little-endian stock Unity Texture2D template.")
-    data = template.read_typetree()
+    data = _current_tree(template)
     require(data.get("m_TextureDimension") == 2 and data.get("m_ImageCount") == 1
             and "image data" in data and isinstance(data.get("m_TextureSettings"), dict),
             "The template does not have the stock single-image Texture2D layout.")

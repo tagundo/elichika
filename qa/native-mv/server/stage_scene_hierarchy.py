@@ -139,7 +139,7 @@ def _component_paths(env, root_id, expected, shaft_paths=None):
 
 def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emission_shader=None, emission_colors=None,
                       cube_template=None, cube_bindings=None, lights=None, specular=None, specular_textures=None,
-                      laser_shader=None, shafts=None):
+                      laser_shader=None, shafts=None, cracker=None):
     """Return UnityFS with joint-local rigid geometry and a stable stage scene identity."""
     images, names, tints = _palette(document, textures)
     nodes, paths = _joints(document, len(images))
@@ -188,6 +188,13 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
         require(shaft_paths and shaft_paths.keys() <= set(paths) and laser_shader is not None,
                 "Source shafts need registered rig paths and the Android transparent shader template.")
         shaft_id = bind_shaft_shader(mesh.assets_file, laser_shader, material_ids, shafts["materialGates"])
+    cracker_shader_id = None
+    if cracker is not None:
+        from stage_cracker_scene import bind_cracker_shader
+
+        require(cracker["path"] in paths and laser_shader is not None,
+                "Source particles need a stage carrier and the Android transparent shader template.")
+        cracker_shader_id = bind_cracker_shader(mesh.assets_file, laser_shader, material_ids, cracker)
     lightmap = add_neutral_dldr(scene) if neutral_lightmap else None
     baked = renderer_binding(lightmap) if lightmap is not None else {"m_LightmapIndex": 65535}
     mesh_file_id = filter_tree["m_Mesh"]["m_FileID"]
@@ -224,6 +231,8 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
             new_mesh = _append_object(mesh, mesh_id)
             readable = node.get("readable", False)
             bounds = serialized_bounds(shaft_paths[path]) if path in shaft_paths else None
+            if cracker is not None and path == cracker["path"]:
+                bounds = cracker["bounds"]
             counts = _write_geometry(new_mesh, geometry, len(parts), name=node["name"], readable=readable,
                                      local_bounds=bounds)
             vertices += counts[0]
@@ -263,7 +272,7 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
         if lights is not None:
             receipt["sourceStageLights"] = sum(bool(row.get("light", {}).get("groupMask", 0) & 1) for row in lights)
             receipt["specularMaterials"] = len(specular or {})
-    if cubes or shaft_id is not None:
+    if cubes or shaft_id is not None or cracker_shader_id is not None:
         assets_file = next(file for file in reopened.assets if file.name == mesh.assets_file.name)
     if cubes:
         for path_id, side, rgba in cubes.values():
@@ -272,11 +281,22 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
     if shaft_id is not None:
         verify_shaft_shader(assets_file, shaft_id, material_ids, shafts["materialGates"])
         receipt.update(shaftMeshes=len(shaft_paths), shaftMaterials=len(shafts["materialGates"]))
+    if cracker_shader_id is not None:
+        from stage_cracker_clock import cracker_clock_curve
+        from stage_cracker_scene import verify_cracker_binding
+        from stage_timeline_transforms import transform_tree
+
+        verify_cracker_binding(assets_file, material_ids, cracker_shader_id, cracker)
+        rig, _, transforms, _ = transform_tree(reopened)
+        receipt["crackerClock"] = cracker_clock_curve(
+            rig.assets_file, transforms, cracker["existingCurves"], cracker["anchors"], cracker["windows"],
+            cracker["duration"], table_rows=len(cracker["trajectories"]))
+        receipt["crackerCueSeconds"] = [window["start"] for window in cracker["windows"]]
     return written, receipt
 
 
 def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=False, cube_template=None,
-                        source_lighting=False, laser_shader=None, shafts=None):
+                        source_lighting=False, laser_shader=None, shafts=None, cracker=None):
     """Use a stage imported by the workbench directly in a Unity scene."""
     document = stage["hierarchy"]
     colors, cube_bindings, specular = {}, {}, {}
@@ -310,7 +330,7 @@ def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=
                                  emission_shader=emission_shader, emission_colors=colors,
                                  cube_template=cube_template, cube_bindings=cube_bindings,
                                  lights=lights, specular=specular, specular_textures=stage.get("specularTextures"),
-                                 laser_shader=laser_shader, shafts=shafts)
+                                 laser_shader=laser_shader, shafts=shafts, cracker=cracker)
 
 
 def main():

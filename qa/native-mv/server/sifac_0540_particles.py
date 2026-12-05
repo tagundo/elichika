@@ -92,4 +92,5 @@ def prepare_cracker_stage(stage, cue_lanes, efx, atlas_btx, duration):
     require(atlas.name == "ef_00_kamihubuki01_alp" and atlas.width == atlas.height == 256,
             "The cracker atlas is different from its original stage input.")
     expanded, payload = add_cracker_geometry(stage, np.concatenate(tables), atlas.rgba, tints)
-    return expanded, {**payload, "anchors": [path for path, _ in anchors], "windows": windows}
+    # The retail BTX uploader sets numeric type UNORM for this source BC7 atlas.
+    return expanded, {**payload, "anchors": [path for path, _ in anchors], "windows": windows, "atlasColorSpace": 0}

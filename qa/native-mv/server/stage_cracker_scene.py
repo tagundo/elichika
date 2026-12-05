@@ -76,22 +76,19 @@ def add_cracker_geometry(stage, trajectories, atlas_rgba, tint_by_slot):
 def bind_cracker_shader(file, stock_shader, material_ids, payload):
     """Attach the verified source atlas and linear trajectory table to the carrier."""
     from stage_cracker_program import ATLAS_PROPERTY, TRAJECTORY_PROPERTY, make_cracker_shader
+    from stage_particle_atlas import bind_particle_atlas
     from stage_shader_emission import _append, _current_tree
     from stage_trajectory_texture import append_trajectory_texture
 
     material = file.objects[material_ids[payload["materialIndex"]]]
+    require(_current_tree(material)["m_Name"] == CRACKER_MATERIAL, "The particle carrier has a different material.")
+    atlas = bind_particle_atlas(material, filter_mode=1, wrap_u=0, wrap_v=0, color_space=payload["atlasColorSpace"])
+    atlas_data = _current_tree(atlas)
+    require(atlas_data["m_Width"] == atlas_data["m_Height"] == _ATLAS_EDGE,
+            "The source cracker atlas changed during stage serialization.")
     tree = _current_tree(material)
-    require(tree["m_Name"] == CRACKER_MATERIAL, "The particle carrier has a different material.")
     saved = tree["m_SavedProperties"]
     atlas_link = dict(saved["m_TexEnvs"])[ATLAS_PROPERTY]
-    atlas_pointer = atlas_link["m_Texture"]
-    require(atlas_pointer["m_FileID"] == 0, "The source cracker atlas must be local.")
-    atlas = file.objects[atlas_pointer["m_PathID"]]
-    atlas_data = _current_tree(atlas)
-    require(atlas.type.name == "Texture2D" and atlas_data["m_Width"] == atlas_data["m_Height"] == _ATLAS_EDGE
-            and atlas_data["m_MipCount"] == 1, "The source cracker atlas changed during stage serialization.")
-    atlas_data["m_TextureSettings"].update(m_FilterMode=1, m_Aniso=1, m_MipBias=0., m_WrapU=0, m_WrapV=0, m_WrapW=0)
-    atlas.save_typetree(atlas_data)
 
     trajectory = append_trajectory_texture(atlas, payload["trajectories"], name="SIFAC0540CrackerTrajectories")
     trajectory_link = {"m_Texture": {"m_FileID": 0, "m_PathID": trajectory.path_id},
@@ -127,6 +124,7 @@ def verify_cracker_binding(file, material_ids, shader_id, payload):
             "The source trajectory texture did not retain its exact float rows.")
     atlas = textures[ATLAS_PROPERTY].read_typetree(check_read=True)
     settings = atlas["m_TextureSettings"]
-    require(atlas["m_MipCount"] == 1 and settings["m_FilterMode"] == 1
+    require(atlas["m_MipCount"] == 1 and atlas["m_ColorSpace"] == payload["atlasColorSpace"]
+            and settings["m_FilterMode"] == 1
             and settings["m_WrapU"] == settings["m_WrapV"] == 0,
             "The native source atlas lost its original base-mip sampler.")

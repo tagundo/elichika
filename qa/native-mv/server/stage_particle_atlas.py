@@ -3,6 +3,7 @@
 from UnityPy.enums import TextureFormat
 
 from stage_scene_mesh import _append_object, require
+from stage_shader_emission import _current_tree
 
 
 def bind_particle_atlas(material, *, filter_mode, wrap_u, wrap_v, color_space):
@@ -16,7 +17,7 @@ def bind_particle_atlas(material, *, filter_mode, wrap_u, wrap_v, color_space):
             and type(color_space) is int and color_space in (0, 1),
             "Choose explicit base-level particle atlas sampling.")
     require(material.type.name == "Material", "Choose a native particle Material.")
-    tree = material.read_typetree()
+    tree = _current_tree(material)
     textures = tree["m_SavedProperties"]["m_TexEnvs"]
     slots = [value for name, value in textures if name == "_MainTex"]
     require(len(slots) == 1, "The particle material needs one original _MainTex slot.")
@@ -26,7 +27,7 @@ def bind_particle_atlas(material, *, filter_mode, wrap_u, wrap_v, color_space):
     donor = file.objects.get(reference["m_PathID"])
     require(reference["m_FileID"] == 0 and donor is not None and donor.type.name == "Texture2D",
             "The particle material needs a local Texture2D atlas.")
-    data = donor.read_typetree()
+    data = _current_tree(donor)
     width, height = data["m_Width"], data["m_Height"]
     require(data["m_TextureFormat"] == int(TextureFormat.RGBA32)
             and data["m_ImageCount"] == data["m_MipCount"] == 1 and data["m_TextureDimension"] == 2

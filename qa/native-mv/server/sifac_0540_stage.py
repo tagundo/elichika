@@ -44,6 +44,7 @@ def write_standalone_stage(output, stock, stage, materials, source_receipt, opti
     output.mkdir(mode=0o700)
     (output / "stage.unity3d").write_bytes(data)
     (output / "material-targets.json").write_text(json.dumps(descriptor, separators=(",", ":")), encoding="utf-8")
+    return receipt.get("crackerClock")
 
 
 def _registered_shafts(stage, tracks):
@@ -65,7 +66,7 @@ def _registered_shafts(stage, tracks):
 
 
 def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shader, *, standalone_output=None,
-                  include_spotlight_shafts=False, standalone_spotlight_shafts=False):
+                  include_spotlight_shafts=False, standalone_spotlight_shafts=False, include_cracker_particles=False):
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
     pac = source_dir / "stage/st001.pac"
@@ -95,10 +96,19 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     options = {"source_lighting": True, "emission_shader": _template(stage_shader, "Shader", "AS/Stage"),
                "cube_template": _template(stock_cube, "Cubemap"),
                "laser_shader": _template(laser_shader, "Shader", "AS/General/Transparent")}
+    if include_cracker_particles:
+        from sifac_0540_particles import prepare_cracker_stage
+
+        effect = source_dir / "effect"
+        stage, cracker = prepare_cracker_stage(
+            stage, tracks, (effect / "ef_005_cracker.efx").read_bytes(),
+            (effect / "ef_00_kamihubuki01_alp.btx").read_bytes(), DURATION)
+        options["cracker"] = {**cracker, "existingCurves": transforms, "duration": DURATION}
     shaft_stage, shaft_inputs = (_registered_shafts(stage, tracks)
                                  if include_spotlight_shafts or standalone_spotlight_shafts else (stage, None))
     editor_stage, shafts = (shaft_stage, shaft_inputs) if include_spotlight_shafts else (stage, None)
     data, receipt = replace_sifac_stage(stock, editor_stage, shafts=shafts, **options)
+    cracker_clock = receipt.pop("crackerClock", None)
     if standalone_output is not None:
         standalone_stage, standalone_shafts = (shaft_stage, shaft_inputs) if standalone_spotlight_shafts else (stage, None)
         standalone_geometry = receipt
@@ -106,16 +116,21 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
             count = len(shaft_inputs["emitters"]) * (1 if standalone_spotlight_shafts else -1)
             standalone_geometry = {"draws": receipt["draws"] + count, "vertices": receipt["vertices"] + 4 * count,
                                    "triangles": receipt["triangles"] + 2 * count}
-        write_standalone_stage(standalone_output, stock, standalone_stage, materials, standalone_geometry, options,
-                               shafts=standalone_shafts)
-        if shaft_inputs is not None:
+        standalone_clock = write_standalone_stage(standalone_output, stock, standalone_stage, materials,
+                                                  standalone_geometry, options, shafts=standalone_shafts)
+        require(standalone_clock == cracker_clock, "The editor and standalone particle clocks diverged.")
+        if shaft_inputs is not None or standalone_clock is not None:
             standalone_transforms = transforms if include_spotlight_shafts == standalone_spotlight_shafts else (
                 sifac_native_stage.build_motion_curves(stage if standalone_spotlight_shafts else ordinary_stage,
                                                       tracks, DURATION))
+            if standalone_clock is not None:
+                standalone_transforms = [*standalone_transforms, standalone_clock]
             standalone_motion = {"duration": DURATION, "laserMotion": lasers, "materialCurves": materials,
                                  "curves": standalone_transforms}
             (standalone_output / "motion.json").write_text(json.dumps(standalone_motion, separators=(",", ":")),
                                                           encoding="utf-8")
+    if cracker_clock is not None:
+        transforms = [*transforms, cracker_clock]
     motion = {"duration": DURATION, "curves": transforms, "materialCurves": materials, "laserMotion": lasers}
     if shafts is not None:
         motion["requiresCameraDepth"] = True
@@ -136,13 +151,16 @@ def main():
                         help="Include the original rear spotlight shafts in the original-engine editor stage.")
     parser.add_argument("--standalone-spotlight-shafts", action="store_true",
                         help="Also include the original rear shaft geometry and activation in the standalone stage.")
+    parser.add_argument("--include-cracker-particles", action="store_true",
+                        help="Import the source 0540 cracker trajectories and atlas into both native targets.")
     args = parser.parse_args()
     require(args.standalone_output is None or args.standalone_output.resolve() != args.output.resolve(),
             "The editor and standalone stage outputs need separate folders.")
     data, motion, coverage = prepare_stage(args.source, args.stock_stage, args.stage_shader, args.stock_cube,
                                           args.laser_shader, standalone_output=args.standalone_output,
                                           include_spotlight_shafts=args.include_spotlight_shafts,
-                                          standalone_spotlight_shafts=args.standalone_spotlight_shafts)
+                                          standalone_spotlight_shafts=args.standalone_spotlight_shafts,
+                                          include_cracker_particles=args.include_cracker_particles)
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
     (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")
