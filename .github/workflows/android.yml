@@ -22,6 +22,10 @@ on:
         description: "With SIFAC QA enabled, also replay the registration in the standalone GL client"
         type: boolean
         default: false
+      original_mv_sifac_standalone_only:
+        description: "Verify 0540 with source spotlights in the standalone client using existing editor evidence"
+        type: boolean
+        default: false
       original_mv_editor_host_run:
         description: "Optional prior successful editor host build, for an unchanged APK source"
         type: string
@@ -143,7 +147,8 @@ jobs:
       editor_host_sha256: ${{ needs.build.outputs.debug_apk_sha256 }}
       editor_host_run_id: ${{ inputs.original_mv_editor_host_run }}
       verify_sifac: true
-      verify_sifac_standalone: ${{ inputs.original_mv_sifac_standalone_qa }}
+      verify_sifac_standalone: ${{ inputs.original_mv_sifac_standalone_qa || inputs.original_mv_sifac_standalone_only }}
+      verify_sifac_standalone_only: ${{ inputs.original_mv_sifac_standalone_only }}
 
   original-mv-draft-delivery:
     if: >-

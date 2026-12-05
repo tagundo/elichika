@@ -18,6 +18,9 @@ on:
       verify_sifac_standalone:
         type: boolean
         default: false
+      verify_sifac_standalone_only:
+        type: boolean
+        default: false
       editor_diagnostics:
         type: string
         default: 'off'
@@ -722,6 +725,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERIFY_SIFAC_STANDALONE: ${{ inputs.verify_sifac_standalone }}
+          VERIFY_SIFAC_STANDALONE_ONLY: ${{ inputs.verify_sifac_standalone_only }}
         run: |
           set -euo pipefail
           standalone_args=()
@@ -731,7 +735,7 @@ jobs:
           bash qa/native-mv/local-app/run_registered_sifac_verify.sh \
             "$RUNNER_TEMP/mv/local.apk" 127.0.0.1:5555 "$RUNNER_TEMP/sifac-0540-metrics.json" "${standalone_args[@]}"
       - uses: actions/upload-artifact@v4
-        if: always() && inputs.verify_sifac
+        if: always() && inputs.verify_sifac && !inputs.verify_sifac_standalone_only
         with:
           name: sifac-0540-original-engine-metrics
           path: ${{ runner.temp }}/sifac-0540-metrics.json

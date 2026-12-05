@@ -5,6 +5,10 @@ umask 077
 apk=$1
 device=$2
 metrics=$3
+standalone_only=${VERIFY_SIFAC_STANDALONE_ONLY:-false}
+if [[ "$standalone_only" == true ]]; then
+  [[ $# == 5 ]]
+fi
 root=$(pwd)
 private=$(mktemp -d "$RUNNER_TEMP/sifac-0540.XXXXXXXX")
 phase=tooling
@@ -89,6 +93,9 @@ stage_options=(--include-spotlight-shafts)
 if [[ $# == 5 ]]; then
   stage_options+=(--standalone-output "$private/standalone-stage")
 fi
+if [[ "$standalone_only" == true ]]; then
+  stage_options+=(--standalone-spotlight-shafts)
+fi
 PYTHONPATH="$stage_tools:$PYTHONPATH" "$python" -B "$server/sifac_0540_stage.py" --source "$source_root" --stock-stage "$private/stock/stage.unity3d" \
   --stage-shader "$private/stock/stage-shader.unity3d" --stock-cube "$private/stock/stage-cube.unity3d" \
   --laser-shader "$private/stock/laser-shader.unity3d" --output "$private/stage" \
@@ -108,7 +115,6 @@ register_fixture() {
     --character-face-pac "$source_root/Nico/c09.pac" --stage-motion "$stage_motion" "$@" \
     > "$output-registration.log"
 }
-register_fixture "$private/fixture" "$private/stage/stage.unity3d" "$private/stage/motion.json"
 
 profile=qa/native-mv/inputs/fixtures/sifac-0540-prop-input.json
 accessory="$source_root/Nico/accessory/acc_003"
@@ -121,14 +127,18 @@ register_prop() {
   "$python" -B "$server/register_android_member_prop.py" --root "$1" --prepared "$private/prop" \
     --profile "$profile" --stock-prop-asset-id 1202803 --stock-member-key zd > "$1-prop-registration.log"
 }
-register_prop "$private/fixture"
-jq -e '{camera:true,stageGeometry:{vertices,draws},stageShaft:{draws:.shaftMeshes,start:.shaftStart}}' \
-  "$private/stage-receipt.json" > "$private/witnesses.json"
-phase=playback
 editor_status=0
-"$python" -B "$local_app/replay_registered_mv_qa.py" verify --serial "$device" --apk "$apk" \
-  --apk-sha256 "$apk_sha" --fixture "$private/fixture" --metrics "$metrics" \
-  --witnesses "$private/witnesses.json" --full-playthrough || editor_status=$?
+if [[ "$standalone_only" != true ]]; then
+  phase=registration
+  register_fixture "$private/fixture" "$private/stage/stage.unity3d" "$private/stage/motion.json"
+  register_prop "$private/fixture"
+  jq -e '{camera:true,stageGeometry:{vertices,draws},stageShaft:{draws:.shaftMeshes,start:.shaftStart}}' \
+    "$private/stage-receipt.json" > "$private/witnesses.json"
+  phase=playback
+  "$python" -B "$local_app/replay_registered_mv_qa.py" verify --serial "$device" --apk "$apk" \
+    --apk-sha256 "$apk_sha" --fixture "$private/fixture" --metrics "$metrics" \
+    --witnesses "$private/witnesses.json" --full-playthrough || editor_status=$?
+fi
 standalone_status=0
 if [[ $# == 5 ]]; then
   phase=standalone-registration
