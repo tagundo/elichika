@@ -68,14 +68,19 @@ phase=stage-conversion
   --stage-shader "$private/stock/stage-shader.unity3d" --stock-cube "$private/stock/stage-cube.unity3d" \
   --laser-shader "$private/stock/laser-shader.unity3d" --output "$private/stage" > "$private/stage-receipt.json"
 phase=registration
-"$python" -B "$server/sifac_0540_fixture.py" --source "$private/initialized" --output "$private/fixture" \
-  --timeline "$private/body-audio/stock-timeline.unity3d" --stock-timeline "$private/body-audio/stock-timeline.unity3d" \
-  --bscam "$source_root/camera_anim_0540_00_main.bscam" --body "$private/body-audio/body.unity3d" \
-  --stage "$private/stage/stage.unity3d" --stock-stage "$private/stock/stage.unity3d" --audio "$private/body-audio/audio" \
-  --lyrics "$source_root/score_0540_lyrics_mahoutukaihazime.btlb" --score "$source_root/score.pac" \
-  --character-timeline "$source_root/scene_chara_0540_00.btlb" --common-face-pac "$source_root/common/common.pac" \
-  --character-face-pac "$source_root/Nico/c09.pac" \
-  --stage-motion "$private/stage/motion.json" > "$private/registration.log"
+register_fixture() {
+  local output=$1
+  shift
+  "$python" -B "$server/sifac_0540_fixture.py" --source "$private/initialized" --output "$output" \
+    --timeline "$private/body-audio/stock-timeline.unity3d" --stock-timeline "$private/body-audio/stock-timeline.unity3d" \
+    --bscam "$source_root/camera_anim_0540_00_main.bscam" --body "$private/body-audio/body.unity3d" \
+    --stage "$private/stage/stage.unity3d" --stock-stage "$private/stock/stage.unity3d" --audio "$private/body-audio/audio" \
+    --lyrics "$source_root/score_0540_lyrics_mahoutukaihazime.btlb" --score "$source_root/score.pac" \
+    --character-timeline "$source_root/scene_chara_0540_00.btlb" --common-face-pac "$source_root/common/common.pac" \
+    --character-face-pac "$source_root/Nico/c09.pac" --stage-motion "$private/stage/motion.json" "$@" \
+    > "$output-registration.log"
+}
+register_fixture "$private/fixture"
 
 profile=qa/native-mv/inputs/fixtures/sifac-0540-prop-input.json
 accessory="$source_root/Nico/accessory/acc_003"
@@ -84,8 +89,11 @@ phase=prop-registration
   --stock-prop "$private/stock/member-prop.unity3d" --stock-member "$private/body-audio/nico-model.unity3d" \
   --source-root "$source_root" --source "$accessory/acc_09_nico_003_mic.bmarc" \
   --dynamics "$accessory/dynamics_data_c09_nico_a003" --output-dir "$private/prop"
-"$python" -B "$server/register_android_member_prop.py" --root "$private/fixture" --prepared "$private/prop" \
-  --profile "$profile" --stock-prop-asset-id 1202803 --stock-member-key zd > "$private/prop-registration.log"
+register_prop() {
+  "$python" -B "$server/register_android_member_prop.py" --root "$1" --prepared "$private/prop" \
+    --profile "$profile" --stock-prop-asset-id 1202803 --stock-member-key zd > "$1-prop-registration.log"
+}
+register_prop "$private/fixture"
 jq -e '{camera:true,stageGeometry:{vertices,draws}}' "$private/stage-receipt.json" > "$private/witnesses.json"
 phase=playback
 editor_status=0
@@ -94,8 +102,11 @@ editor_status=0
   --witnesses "$private/witnesses.json" --full-playthrough || editor_status=$?
 standalone_status=0
 if [[ $# == 5 ]]; then
+  phase=standalone-registration
+  register_fixture "$private/standalone-fixture" --standalone-transform-animator "$private/body-audio/nico-model.unity3d"
+  register_prop "$private/standalone-fixture"
   bash qa/native-mv/standalone/run_registered_standalone.sh \
-    "$private/fixture" "$4" "$5" "$python" || standalone_status=$?
+    "$private/standalone-fixture" "$4" "$5" "$python" || standalone_status=$?
 fi
 if [[ "$editor_status" != 0 ]]; then
   exit "$editor_status"
