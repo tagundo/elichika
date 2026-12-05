@@ -143,3 +143,67 @@
             " visible=" + std::to_string(visible) + " alphaOff=" + std::to_string(alphaOff) +
             " alphaOn=" + std::to_string(alphaOn);
     }
+
+    static constexpr char crackerClockNode[] = "ElichikaCrackerClock";
+
+    static int stageCrackerRow(float scale) {
+        constexpr float rowScale = 8192.f;
+        const float encoded = (scale - 1.f) * rowScale;
+        if (!std::isfinite(encoded) || encoded < 0.f || encoded >= rowScale || encoded != std::floor(encoded)) {
+            throw std::runtime_error("Invalid original cracker clock scale");
+        }
+        return static_cast<int>(encoded) - 1;
+    }
+
+    std::string observeStageCracker(Ref root, double seconds, int expectedRow) {
+        const Class boolean = klass("System", "Boolean"), integer = klass("System", "Int32");
+        const Class string = klass("System", "String"), type = klass("System", "Type");
+        const Class gameObject = klass("UnityEngine", "GameObject"), transform = klass("UnityEngine", "Transform");
+        const Class component = klass("UnityEngine", "Component"), vector = klass("UnityEngine", "Vector3");
+        const Class renderer = klass("UnityEngine", "Renderer"), meshRenderer = klass("UnityEngine", "MeshRenderer");
+        const Class material = klass("UnityEngine", "Material"), shader = klass("UnityEngine", "Shader");
+        const Class texture = klass("UnityEngine", "Texture"), texture2D = klass("UnityEngine", "Texture2D");
+        const Class meshFilter = klass("UnityEngine", "MeshFilter"), mesh = klass("UnityEngine", "Mesh");
+        const Method getName = method(klass("UnityEngine", "Object"), "get_name", false, string);
+        const Method getComponent = method(component, "GetComponent", false, component, {type});
+        const Ref rootTransform = root ? call(method(gameObject, "get_transform", false, transform), root) : nullptr;
+        void *findArgs[] = {api.string_new(crackerClockNode)};
+        const Ref clock = rootTransform ? call(method(transform, "Find", false, transform, {string}),
+                                               rootTransform, findArgs) : nullptr;
+        if (!clock) throw std::runtime_error("The registered original cracker clock was not loaded");
+        const auto scale = value<std::array<float, 3>>(method(transform, "get_localScale", false, vector), clock);
+        const auto actualRow = stageCrackerRow(scale[0]);
+        void *rendererArgs[] = {api.type_get_object(api.class_get_type(meshRenderer))};
+        void *filterArgs[] = {api.type_get_object(api.class_get_type(meshFilter))};
+        const Ref draw = call(getComponent, clock, rendererArgs);
+        const Ref filter = call(getComponent, clock, filterArgs);
+        const Ref sharedMesh = filter ? call(method(meshFilter, "get_sharedMesh", false, mesh), filter) : nullptr;
+        const Ref surfaces = draw ? call(method(renderer, "get_sharedMaterials", false, material, {}, true), draw) : nullptr;
+        const Ref surface = surfaces && api.array_length(surfaces) == 1 ? arrayItem(surfaces, 0) : nullptr;
+        const Ref boundShader = surface ? call(method(material, "get_shader", false, shader), surface) : nullptr;
+        if (!sharedMesh || !boundShader || text(call(getName, boundShader)) != u"Elichika/StageCracker") {
+            throw std::runtime_error("The original cracker mesh or shader is missing");
+        }
+        const Method getTexture = method(material, "GetTexture", false, texture, {string});
+        const Method width = method(texture, "get_width", false, integer);
+        const Method height = method(texture, "get_height", false, integer);
+        void *atlasArgs[] = {api.string_new("_MainTex")}, *trajectoryArgs[] = {api.string_new("_CrackerTrajectory")};
+        const Ref atlas = call(getTexture, surface, atlasArgs), trajectory = call(getTexture, surface, trajectoryArgs);
+        if (!atlas || !trajectory || atlas == trajectory || api.object_get_class(atlas) != texture2D ||
+            api.object_get_class(trajectory) != texture2D) {
+            throw std::runtime_error("The original cracker shader did not bind both source textures");
+        }
+        const Ref owner = call(method(component, "get_gameObject", false, gameObject), draw);
+        const bool enabled = owner && value<uint8_t>(method(gameObject, "get_activeInHierarchy", false, boolean), owner) &&
+            value<uint8_t>(method(renderer, "get_enabled", false, boolean), draw);
+        const bool visible = value<uint8_t>(method(renderer, "get_isVisible", false, boolean), draw);
+        const bool supported = value<uint8_t>(method(shader, "get_isSupported", false, boolean), boundShader);
+        const auto vertices = value<int32_t>(method(mesh, "get_vertexCount", false, integer), sharedMesh);
+        return "Original stage cracker time=" + std::to_string(seconds) + " row=" + std::to_string(actualRow) +
+            " expected=" + std::to_string(expectedRow) + " atlas=" + std::to_string(value<int32_t>(width, atlas)) +
+            "x" + std::to_string(value<int32_t>(height, atlas)) +
+            " trajectory=" + std::to_string(value<int32_t>(width, trajectory)) +
+            "x" + std::to_string(value<int32_t>(height, trajectory)) + " vertices=" + std::to_string(vertices) +
+            " supported=" + std::to_string(supported) + " enabled=" + std::to_string(enabled) +
+            " visible=" + std::to_string(visible);
+    }

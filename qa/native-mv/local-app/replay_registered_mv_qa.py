@@ -44,6 +44,9 @@ STAGE_GEOMETRY = re.compile(r"\bOriginal stage geometry frame=(\d+) time=(\d+\.\
                             r"cameraLayerDraws=(\d+) visibleCameraLayerDraws=(\d+)\b")
 STAGE_SHAFTS = re.compile(r"\bOriginal stage shafts time=(\d+\.\d+) depth=([01]) draws=(\d+) enabled=(\d+) "
                          r"visible=(\d+) alphaOff=(\d+) alphaOn=(\d+)\b")
+STAGE_CRACKER = re.compile(r"\bOriginal stage cracker time=(\d+\.\d+) row=(-?\d+) expected=(-?\d+) "
+                           r"atlas=(\d+)x(\d+) trajectory=(\d+)x(\d+) vertices=(\d+) "
+                           r"supported=([01]) enabled=([01]) visible=([01])\b")
 
 
 def local_file(root, relative):
@@ -287,6 +290,37 @@ def verify_stage_shafts(log, expected):
     return {"verified": True, "sourceStartSeconds": expected["start"], **samples}
 
 
+def verify_stage_cracker(log, expected):
+    ensure(isinstance(expected, dict) and set(expected) == {"starts"} and expected["starts"] == [48., 79.2],
+           "Invalid registered cracker cue receipt")
+    starts = expected["starts"]
+    samples = {}
+    table_rows = None
+    for stamp, *values in STAGE_CRACKER.findall(log):
+        seconds = float(stamp)
+        matches = [(cue, seconds - start) for cue, start in enumerate(starts)
+                   if .099999 <= abs(seconds - start) <= 2.000001]
+        if not matches:
+            continue
+        cue, offset = matches[0]
+        row, expected_row, atlas_w, atlas_h, trajectory_w, rows, vertices, supported, enabled, visible = map(int, values)
+        before = offset < 0
+        ensure((atlas_w, atlas_h, trajectory_w, vertices) == (256, 256, 160, 320) and
+               900 <= rows <= 1100 and supported == enabled == 1 and row == expected_row and
+               (table_rows is None or rows == table_rows), "The original engine did not bind the source cracker renderer")
+        first_row, last_row = ((0, 120), (450, min(rows - 1, 670)))[cue]
+        ensure((before and row == -1) or (not before and first_row <= row <= last_row),
+               "The original cracker row did not match its source cue")
+        table_rows = rows
+        samples[(cue, before)] = {"seconds": seconds, "row": row, "shaderSupported": True,
+                                  "rendererEnabled": True, "unityRendererVisible": bool(visible)}
+    ensure(all((cue, before) in samples for cue in range(len(starts)) for before in (True, False)),
+           "The original engine did not report both sides of both cracker cues")
+    return {"verified": True, "trajectoryRows": table_rows, "carrierVertices": 320,
+            "cues": [{"sourceStartSeconds": start, "before": samples[(cue, True)], "on": samples[(cue, False)]}
+                     for cue, start in enumerate(starts)]}
+
+
 def session_playback(editor, device, pid, receipt, declared, proof, timeout, full_playthrough=False):
     private = PrivateWorkerProof(device, None, verify_boot=True)
     wait_for("Original renderer preference", lambda: editor.visible('#mv-native-toggle[aria-pressed="true"]'), 45)
@@ -489,6 +523,9 @@ def verify(device, apk, expected, root, proof, declared, timeout, full_playthrou
             if "stageShaft" in declared:
                 proof["phase"] = "stage-shaft-witness"
                 proof["stageShaft"] = verify_stage_shafts(device.native_mv_log(worker), declared["stageShaft"])
+            if "stageCracker" in declared:
+                proof["phase"] = "stage-cracker-witness"
+                proof["stageCracker"] = verify_stage_cracker(device.native_mv_log(worker), declared["stageCracker"])
             if proof["propPackDeclared"]:
                 proof["phase"] = "prop-witness"
                 prop_receipt = read_json(local_file(root, PROP_RECEIPT))
@@ -549,7 +586,7 @@ def main():
     with args.metrics.open("x", encoding="utf-8") as metrics:
         try:
             declared = read_json(args.witnesses) if args.witnesses is not None else {}
-            ensure(not (declared.keys() - {"meshVertices", "materialTextureWidths", "stageGeometry", "stageShaft", "camera"}) and
+            ensure(not (declared.keys() - {"meshVertices", "materialTextureWidths", "stageGeometry", "stageShaft", "stageCracker", "camera"}) and
                    type(declared.get("camera", False)) is bool, "Invalid optional witness request")
             verify(device, args.apk, args.apk_sha256, args.fixture.resolve(strict=True), proof, declared,
                    args.startup_seconds, args.full_playthrough)

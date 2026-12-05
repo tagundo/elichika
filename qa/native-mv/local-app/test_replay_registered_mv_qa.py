@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from replay_registered_mv_qa import (
     PROP_RECEIPT, PROP_SCHEMA, SEEK_REPORT, main, planned_files, seek_witness, verify_stage_geometry,
-    verify_stage_shafts, witness_geometry,
+    verify_stage_cracker, verify_stage_shafts, witness_geometry,
 )
 
 
@@ -41,6 +41,25 @@ class RegisteredFixtureTest(unittest.TestCase):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         return hashlib.sha256(data).hexdigest()
+
+    def test_stage_cracker_witness_uses_both_native_cues_and_their_live_rows(self):
+        def observation(time, row, expected_row, atlas="256x256", supported=1):
+            return (f"Original stage cracker time={time:.6f} row={row} expected={expected_row} atlas={atlas} "
+                    f"trajectory=160x1100 vertices=320 supported={supported} enabled=1 visible=1")
+
+        samples = [observation(47.2, -1, -1), observation(48.25, 15, 15),
+                   observation(78.8, -1, -1), observation(79.45, 565, 565)]
+        expected = {"starts": [48., 79.2]}
+        result = verify_stage_cracker("\n".join(samples), expected)
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["trajectoryRows"], 1100)
+        self.assertEqual([row["on"]["row"] for row in result["cues"]], [15, 565])
+        with self.assertRaisesRegex(RuntimeError, "both sides of both"):
+            verify_stage_cracker("\n".join(samples[:-1]), expected)
+        for invalid in (observation(79.45, 565, 564), observation(79.45, 565, 565, atlas="128x128"),
+                        observation(79.45, 565, 565, supported=0), observation(79.45, 15, 15)):
+            with self.assertRaises(RuntimeError):
+                verify_stage_cracker("\n".join([*samples[:-1], invalid]), expected)
 
     def test_stage_shaft_witness_requires_live_depth_and_both_source_gate_windows(self):
         before = "Original stage shafts time=46.100000 depth=1 draws=9 enabled=9 visible=2 alphaOff=9 alphaOn=0"

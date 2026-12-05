@@ -1483,6 +1483,8 @@ struct MvBootstrap {
     unsigned stageGeometryProofChecks = 0;
     std::optional<float> stageShaftStart;
     bool stageShaftBefore = false, stageShaftAfter = false;
+    std::vector<mv_stage_motion::Key> stageCrackerKeys;
+    std::array<bool, 4> reportedCracker{};
 
     bool registeredReplayProof() const {
         return editorTransport && request.liveMaster >= 93000 &&
@@ -1551,6 +1553,13 @@ struct MvBootstrap {
         stageClip = std::make_unique<Game::StageAnimationClip>(*game, director, root, playable, *stageMotion);
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
         if (registeredReplayProof()) {
+            stageCrackerKeys.clear();
+            reportedCracker.fill(false);
+            for (const auto &curve : stageMotion->curves) {
+                if (curve.path == Game::crackerClockNode && curve.property == 7) {
+                    stageCrackerKeys = curve.keys; // localScale.x encodes the held stage row.
+                }
+            }
             for (const auto &curve : stageMotion->materialCurves) {
                 if (curve.property != mv_stage_motion::shaftAlphaLane) continue;
                 const auto active = std::find_if(curve.keys.begin(), curve.keys.end(),
@@ -1563,6 +1572,34 @@ struct MvBootstrap {
 #endif
         stageMotion.reset();
     }
+
+#ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
+    void observeStageCrackerClock() {
+        if (!stageClip || stageCrackerKeys.empty()) return;
+        constexpr std::array<double, 2> cues{48., 79.2};
+        const double seconds = stageClip->lastTime;
+        for (size_t cue = 0; cue < cues.size(); ++cue) {
+            const double offset = seconds - cues[cue];
+            if (offset < -2. || offset > 2. || std::abs(offset) < .1) continue;
+            const size_t slot = cue * 2 + (offset > 0);
+            if (reportedCracker[slot]) continue;
+            reportedCracker[slot] = true;
+            try {
+                const auto next = std::upper_bound(stageCrackerKeys.begin(), stageCrackerKeys.end(),
+                    static_cast<float>(seconds), [](float time, const auto &key) { return time < key.time; });
+                if (next == stageCrackerKeys.begin() || !(next - 1)->hold) {
+                    throw std::runtime_error("Cracker clock row is not a held sample");
+                }
+                const int row = Game::stageCrackerRow((next - 1)->value);
+                const auto report = game->observeStageCracker(stageClip->object(stageClip->root), seconds, row);
+                if (detail.size() + report.size() + 2 < 511) detail += ". " + report;
+                else detail = report;
+            } catch (const std::exception &error) {
+                detail = std::string("Original stage cracker observation unavailable (") + error.what() + ")";
+            }
+        }
+    }
+#endif
 
     void tickStageMotion(void *handle) {
         if (!stageClip || handle != borrowedHandle || !api->thread_current() || api->domain_get() != game->domain) return;
@@ -2083,6 +2120,9 @@ struct MvBootstrap {
                                 stageGeometryProofChecks = maxStageGeometryProofChecks;
                                 detail += ". Original stage geometry observation unavailable";
                             }
+                        }
+                        if (!command && reading->timelinePlaying && reading->musicPlaying && !reading->musicPaused) {
+                            observeStageCrackerClock();
                         }
                         if (!command && stageClip && stageShaftStart && reading->timelinePlaying &&
                             reading->musicPlaying && !reading->musicPaused) {
