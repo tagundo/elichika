@@ -489,10 +489,10 @@ jobs:
           fi
           "$work/release-smoke-venv/bin/python" -B qa/native-mv/local-app/install_mv_song_pack_qa.py \
             --serial "$device" --pack "$pack" --apk-sha256 "$digest" "${options[@]}" \
-            --report "$work/evidence/production-mv-song-install.json"
+            --entry-point stage-open --report "$work/evidence/production-mv-song-install.json"
           jq -e --arg apk "$digest" '
             .status == "PASS_EXACT_ANDROID_MV_SONG_PACK" and .apkSha256 == $apk
-            and .retryNativeCatalogIdentical == true and (.installs | length) == 2
+            and .entryPoint == "stage-open" and .retryNativeCatalogIdentical == true and (.installs | length) == 2
           ' "$work/evidence/production-mv-song-install.json" >/dev/null
       - name: Retain only the tested exact Android production candidate
         if: inputs.release_signed_candidate

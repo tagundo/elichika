@@ -25,6 +25,7 @@ SHA256 = re.compile(r'[a-f0-9]{64}')
 MAX_REPLY = 1024 * 1024
 CATALOG_QUERY = '/api/mv-studio/catalog?' + urlencode(dict(region='gl', platform='android', native=1, search=LIVE))
 SUCCESS = 'MV installed. Open 3D MV and choose Load MV from game.'
+EDITOR_HEADERS = {'Host': '127.0.0.1:8770', 'Origin': 'http://127.0.0.1:8770'}
 
 
 @contextmanager
@@ -51,7 +52,7 @@ def request(port, path, *, data=None, headers=None, timeout=8):
 def json_request(port, path, body=None, *, data=None, headers=None, timeout=8):
     if body is not None:
         data = json.dumps(body).encode()
-        headers = {'Content-Type': 'application/json'}
+        headers = {'Content-Type': 'application/json', **(headers or {})}
     with request(port, path, data=data, headers=headers, timeout=timeout) as reply:
         raw = reply.read(MAX_REPLY + 1)
         ensure(len(raw) <= MAX_REPLY, f'Android response is oversized: {path}')
@@ -119,13 +120,49 @@ def upload(admin_port, path, package):
     return selected
 
 
-def install(admin_port, selected, *, seconds, receipt):
-    response = json_request(admin_port, f'/api/run/{TOOL}?lang=en', {'addon': [selected]})
-    job_id = response['job_id']
+def upload_for_stage(editor_port, path, package):
+    query = urlencode({'name': package['name']})
+    with path.open('rb') as stream:
+        reply = json_request(editor_port, '/api/fs/import-file?' + query, data=stream, timeout=60, headers={
+            **EDITOR_HEADERS, 'Content-Type': 'application/octet-stream', 'Content-Length': str(package['bytes']),
+        })
+        ensure(stream.tell() == package['bytes'], 'The full MV pack was not sent through the editor file importer')
+    selected = reply['path']
+    ensure(isinstance(selected, str) and selected.startswith('/') and Path(selected).name == package['name'],
+           'The editor did not return the imported file path')
+    return selected
+
+
+def stage_review(editor_port, selected):
+    reviewed = json_request(editor_port, '/api/mv-studio/open?lang=en', {'path': selected}, headers=EDITOR_HEADERS)
+    identity = reviewed['songPack']
+    ensure(identity['liveId'] == LIVE and identity['assetId'] == ASSET and identity['region'] == 'gl'
+           and identity['platform'] == 'android', 'The Stage file-open review did not identify the 0540 package')
+    token = reviewed['reviewToken']
+    ensure(isinstance(token, str) and token, 'Missing Stage file-open review token')
+    return token
+
+
+def start_install(admin_port, editor_port, selected, *, stage_open, receipt):
+    if stage_open:
+        token = stage_review(editor_port, selected)
+        ensure(not catalog(editor_port) if not receipt.get('retry') else bool(catalog(editor_port)),
+               'Review changed the actual native MV catalog before confirmation')
+        response = json_request(editor_port, '/api/mv-studio/open?lang=en',
+                                {'path': selected, 'installSongPack': True, 'reviewToken': token},
+                                headers=EDITOR_HEADERS)
+        finish_install(editor_port, response['job_id'], stage_open=True, receipt=receipt)
+    else:
+        response = json_request(admin_port, f'/api/run/{TOOL}?lang=en', {'addon': [selected]})
+        finish_install(admin_port, response['job_id'], stage_open=False, receipt=receipt)
+
+
+def finish_install(port, job_id, *, stage_open, receipt):
     ensure(re.fullmatch(r'[a-f0-9]{12}', job_id), 'Malformed Android installation job ID')
     receipt.update(job=job_id, progress=[], logs=[])
-    deadline = time.monotonic() + seconds
-    with request(admin_port, f'/api/jobs/{job_id}/events', timeout=12) as stream:
+    deadline = time.monotonic() + 180
+    with request(port, f'/api/jobs/{job_id}/events', timeout=12,
+                 headers=EDITOR_HEADERS if stage_open else None) as stream:
         ensure(stream.status == 200 and stream.getheader('Content-Type', '').startswith('text/event-stream'),
                'No status stream from the Android installer')
         while time.monotonic() < deadline:
@@ -138,11 +175,22 @@ def install(admin_port, selected, *, seconds, receipt):
                 receipt['progress'].append([payload['done'], payload['total']])
             elif payload.get('type') == 'log':
                 receipt['logs'] = (receipt['logs'] + [str(payload.get('line', ''))[:1000]])[-16:]
+            elif payload.get('type') == 'installed-mv':
+                ensure(stage_open and 'installedMv' not in receipt, 'Unexpected Android file-open result')
+                receipt['installedMv'] = payload['installedMv']
             elif payload.get('type') == 'done':
                 receipt['status'] = payload['status']
                 receipt['summary'] = payload['summary']
-                ensure(payload['status'] == 'done' and SUCCESS in payload['summary'],
+                ensure(payload['status'] == 'done',
                        f'The actual Android original-editor install failed: {payload["summary"]}')
+                if stage_open:
+                    expected = {'region': 'gl', 'platform': 'android', 'liveId': LIVE, 'assetId': ASSET,
+                                'pickerStageId': STAGE, 'target': 'editor'}
+                    result = receipt.get('installedMv') or {}
+                    ensure(all(result.get(key) == value for key, value in expected.items()),
+                           'Stage file-open did not return the exact original-engine selection')
+                else:
+                    ensure(SUCCESS in payload['summary'], 'Android chose a different MV install target')
                 ensure(receipt['progress'][-1:] == [[1, 1]], 'The Android job reported no completed installation progress')
                 return
     raise RuntimeError('Timed out waiting for the Android installation job')
@@ -189,13 +237,16 @@ def main():
     parser.add_argument('--pack-sha256', default=PACKAGE_SHA)
     parser.add_argument('--apk-sha256', required=True)
     parser.add_argument('--runtime-root', help='Optional readable app-private runtime root on a disposable rooted Android')
+    parser.add_argument('--entry-point', choices=('admin', 'stage-open'), default='admin')
     parser.add_argument('--report', type=Path, required=True)
     args = parser.parse_args()
     ensure(all(SHA256.fullmatch(hash_value) for hash_value in (args.apk_sha256, args.pack_sha256)), 'Use complete SHA-256 pins')
     if args.runtime_root:
         ensure(re.fullmatch(r'/data/(?:user/[0-9]+|data)/com\.tagundo\.elichika/files', args.runtime_root),
                'The optional Android evidence root must be Elichika’s private files directory')
+    stage_open = args.entry_point == 'stage-open'
     report = {'status': 'IN_PROGRESS', 'scope': 'actual Android upload API, install, and native catalog; no SAF interaction or playback',
+              'entryPoint': args.entry_point,
               'apkSha256': args.apk_sha256, 'stage': 'identify', 'installs': []}
     args.report.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -220,20 +271,21 @@ def main():
             report['before'] = catalog(editor_port)
             ensure(not report['before'], 'Use a clean Android runtime without the 0540 MV')
             report['stage'] = 'upload'
-            choice = upload(admin_port, args.pack, package)
-            report['uploadedSelection'] = choice
+            choice = (upload_for_stage(editor_port, args.pack, package) if stage_open
+                      else upload(admin_port, args.pack, package))
+            report['uploadedSelection'] = Path(choice).name
             ensure(not catalog(editor_port), 'Selecting a file unexpectedly installed the MV before Run')
             report['stage'] = 'install'
             receipt = {}
             report['installs'].append(receipt)
-            install(admin_port, choice, seconds=180, receipt=receipt)
+            start_install(admin_port, editor_port, choice, stage_open=stage_open, receipt=receipt)
             device.require_pid(device_pid)
             report['installed'] = verify_catalog(catalog(editor_port))
             initial_files = device_hashes(device, args.runtime_root, package) if args.runtime_root else None
             report['stage'] = 'retry'
-            retry = {}
+            retry = {'retry': True}
             report['installs'].append(retry)
-            install(admin_port, choice, seconds=180, receipt=retry)
+            start_install(admin_port, editor_port, choice, stage_open=stage_open, receipt=retry)
             device.require_pid(device_pid)
             ensure(retry['job'] != receipt['job'], 'Retry did not create a distinct Android job')
             report['retried'] = verify_catalog(catalog(editor_port))
