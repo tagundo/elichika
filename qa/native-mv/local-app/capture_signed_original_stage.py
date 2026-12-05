@@ -19,9 +19,9 @@ PLAY = ("Play", "재생", "再生")
 PAUSE = ("Pause", "일시 정지", "一時停止")
 SIDE_PANEL = ("Side panel", "사이드 패널", "サイドパネル")
 TIMELINE_GRIP = ("Timeline height", "타임라인 높이", "タイムラインの高さ")
-PNG_NAMES = {55.0: "0540-R6-Android-Original-Stage-55s.png",
-             79.2: "0540-R6-Android-Original-Stage-79s.png"}
-VIDEO_NAME = "0540-R6-Android-Original-Stage-79s.mp4"
+PNG_NAMES = {55.0: "0540-R7-Android-Original-Stage-55s.png",
+             79.2: "0540-R7-Android-Original-Stage-79s.png"}
+VIDEO_NAME = "0540-R7-Android-Original-Stage-79s.mp4"
 
 
 def live_clock(nodes):

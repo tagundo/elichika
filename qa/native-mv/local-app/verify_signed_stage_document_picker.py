@@ -182,12 +182,16 @@ def main():
     parser.add_argument("--private-original-frames", type=Path)
     parser.add_argument("--post-observer-server", type=Path)
     parser.add_argument("--post-observer-toolkit", type=Path)
+    parser.add_argument("--expected-editor-predecessors", type=int, default=2)
     args = parser.parse_args()
-    capture_only = args.private_original_frames is not None
+    capture_requested = args.private_original_frames is not None
+    upgrade_requested = args.previous is not None and args.previous_sha256 is not None
+    if (args.previous is None) != (args.previous_sha256 is None):
+        parser.error("the predecessor package and its SHA-256 must both be supplied")
     if (args.post_observer_server or args.post_observer_toolkit) and not (
-            capture_only and args.post_observer_server and args.post_observer_toolkit):
+            capture_requested and args.post_observer_server and args.post_observer_toolkit):
         parser.error("the optional post observer requires a capture and both pinned observer files")
-    if not capture_only and not (args.previous and args.previous_sha256):
+    if not capture_requested and not upgrade_requested:
         parser.error("the upgrade gate requires --previous and --previous-sha256")
     report = {"status": "IN_PROGRESS", "phase": "identify", "apkSha256": args.apk_sha256,
               "packageSha256": args.pack_sha256, "trials": {}}
@@ -195,19 +199,19 @@ def main():
     try:
         next_pack = pack_identity(args.pack, args.pack_sha256)
         after, predecessors = declared_profile(args.pack)
-        if capture_only:
-            operations = [("capture", UPDATE_FILE, None, after, next_pack)]
-        else:
+        if upgrade_requested:
             before_pack = pack_identity(args.previous, args.previous_sha256)
             before, _ = declared_profile(args.previous)
-            ensure(isinstance(predecessors, list) and len(predecessors) == 2 and after != before
+            ensure(isinstance(predecessors, list) and len(predecessors) == args.expected_editor_predecessors and after != before
                    and before in {entry["sha256"] for entry in predecessors},
-                   "The exact revision does not declare both predecessors and include the Android update baseline")
-            report["editorPredecessors"] = 2
+                   "The exact revision lacks the expected predecessor count or Android update baseline")
+            report["editorPredecessors"] = len(predecessors)
             operations = [("initial", PREVIOUS_FILE, None, before, before_pack),
                           ("upgrade", UPDATE_FILE, before, after, next_pack),
                           ("retry", UPDATE_FILE, after, after, next_pack)]
-        device = Device("adb", args.serial, isolated_editor=capture_only)
+        else:
+            operations = [("capture", UPDATE_FILE, None, after, next_pack)]
+        device = Device("adb", args.serial, isolated_editor=capture_requested)
 
         def booted():
             device.run("connect", args.serial, required=False)
@@ -217,7 +221,7 @@ def main():
         ensure(device.platform()["abi"] == "arm64-v8a" and device.run("shell", "id", "-u").strip() == "0"
                and not device.run("shell", "pm", "path", APP, required=False).strip() and not device.run("reverse", "--list").strip(),
                "A clean disposable rooted ARM64 Android guest is required")
-        if capture_only:
+        if capture_requested:
             device.run("shell", "wm", "size", "1600x1200")
             device.run("shell", "wm", "density", "160")
         user = device.run("shell", "cmd", "activity", "get-current-user").strip()
@@ -226,7 +230,7 @@ def main():
         report["phase"] = "install-apk"
         device.run("install", "--abi", "arm64-v8a", "--no-streaming", str(args.apk), timeout=180)
         installed_apk(device, args.apk_sha256)
-        if not capture_only:
+        if upgrade_requested:
             seed_document(device, args.previous, PREVIOUS_FILE, args.previous_sha256)
         seed_document(device, args.pack, UPDATE_FILE, args.pack_sha256)
         device.run("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
@@ -245,6 +249,7 @@ def main():
             jobs, hashes = set(), None
             for label, filename, installed, expected, package in operations:
                 report["phase"] = label
+                print(json.dumps({"stageDocumentPhase": label}), flush=True)
                 job = install_through_picker(device, editor, root, args.capture, filename, installed, trials[label], jobs)
                 ensure(job not in jobs, "Stage reused the previous installation job ID")
                 jobs.add(job)
@@ -264,7 +269,7 @@ def main():
                 observe(device, "the Stage toolbar in its default Original mode", seconds=210,
                         label=WEB_PREVIEW, enabled=True)
                 report["originalDefaultVisible"] = True
-            if capture_only:
+            if capture_requested:
                 from capture_signed_original_stage import capture_original
 
                 report["phase"] = "original-frame-capture"
@@ -272,7 +277,7 @@ def main():
                                    if args.post_observer_server else None)
                 report["nativeOriginal"] = capture_original(device, pid, args.private_original_frames, tree, select, tap,
                                                            post_observer=observer_config)
-        report.update(status="PASS_SIGNED_ANDROID_STAGE_ORIGINAL_CAPTURE" if capture_only
+        report.update(status="PASS_SIGNED_ANDROID_STAGE_ORIGINAL_CAPTURE" if capture_requested
                       else "PASS_SIGNED_ANDROID_STAGE_SAF_INSTALL", phase="finished")
     except Exception as error:
         report.update(status="FAIL_SIGNED_ANDROID_STAGE_SAF_INSTALL", failureType=type(error).__name__)
