@@ -1,12 +1,12 @@
-name: Capture 0540 R7 in the signed Android Original Stage
+name: Verify 0540 body retarget in the signed Android Original Stage
 
 on:
   push:
-    branches: [codex/capture-0540-r7-signed-original]
+    branches: [codex/capture-0540-body-signed-original]
 
 permissions:
   actions: read
-  contents: write # Read and attach the verified short captures to the owner-only draft.
+  contents: write # Fetch and attach media to the existing owner-only draft.
 
 jobs:
   stage-picker:
@@ -20,12 +20,15 @@ jobs:
       APP_CODE: '2026120602'
       PRODUCTION_APK_SHA: f494611b0e027e159822217d84365421ec911c6cb591219439da28efad4c849c
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      PREVIOUS_ASSET: '837587325'
-      PREVIOUS_SHA: 731327152bc20ad3fbae7ea71131bfbe604ddbc3eed85d2eb6453e32cf4e75a0
-      PREVIOUS_EDITOR_CATALOG: 05e7126bc0dddec39b8d1c75f25941b433190ffb959368e886afff38f695611b
-      REVISION_ASSET: '837629999'
-      REVISION_SHA: a9495308aa6f559c119226feaf7bb7a3193c81ab238cead369a40fc0936fac4a
-      REVISION_EDITOR_CATALOG: 415741349acfe306106591dc7b515a76349cc7845ad0746372af5552add46d75
+      PREVIOUS_ASSET: '837629999'
+      PREVIOUS_SHA: a9495308aa6f559c119226feaf7bb7a3193c81ab238cead369a40fc0936fac4a
+      PREVIOUS_EDITOR_CATALOG: 415741349acfe306106591dc7b515a76349cc7845ad0746372af5552add46d75
+      REVISION_ASSET: '838345795'
+      REVISION_SHA: 8e7b7d1a56d8d893c70bec66b0a20ef62f4112647448db959fa5da532e761d21
+      REVISION_EDITOR_CATALOG: 6b031f9b9795a939c736d681a097fcc4865fa6c7c8cd9df98e85402c52bb9120
+      REVISION_BYTES: '43465930'
+      REVISION_FILENAME: SIFAC-0540-Mahoutsukai-Retarget.sifasmv
+      REVISION_EDITOR_PREDECESSORS: '4'
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -76,11 +79,12 @@ jobs:
           unlink "$work/receipt.zip"
           gh api "repos/$GITHUB_REPOSITORY/releases/470192077" | jq -e \
             --arg previous "sha256:$PREVIOUS_SHA" --argjson previousId "$PREVIOUS_ASSET" \
-            --arg revision "sha256:$REVISION_SHA" --argjson id "$REVISION_ASSET" '
+            --arg revision "sha256:$REVISION_SHA" --argjson id "$REVISION_ASSET" \
+            --argjson bytes "$REVISION_BYTES" --arg filename "$REVISION_FILENAME" '
               .draft==true and .tag_name=="untagged-e8fa5bc80a317c0d060a"
-              and any(.assets[]; .id==$previousId and .state=="uploaded" and .size==43409554 and .digest==$previous)
-              and any(.assets[]; .id==$id and .state=="uploaded" and .size==43413509 and .digest==$revision
-                and .name=="SIFAC-0540-Mahoutsukai-Final.sifasmv")' >/dev/null
+              and any(.assets[]; .id==$previousId and .state=="uploaded" and .size==43413509 and .digest==$previous)
+              and any(.assets[]; .id==$id and .state=="uploaded" and .size==$bytes and .digest==$revision
+                and .name==$filename)' >/dev/null
           gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$PREVIOUS_ASSET" > "$work/old.sifasmv"
           printf '%s  %s\n' "$PREVIOUS_SHA" "$work/old.sifasmv" | sha256sum --check --status
           gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$REVISION_ASSET" > "$work/new.sifasmv"
@@ -109,14 +113,32 @@ jobs:
             --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 \
             androidboot.redroid_height=1200 androidboot.redroid_fps=30 ro.secure=0
-      - name: Open R7 through Android Stage and capture the rendered Original viewport
+      - name: Fetch pinned temporary native observer inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/signed-stage-picker"
+          toolkit=c04501f6ad25184dd63deadd9e976e835756ad2c
+          gh api "repos/$GITHUB_REPOSITORY/contents/qa/unity_main_tid.py?ref=$toolkit" --jq .content |
+            base64 --decode > "$work/unity_main_tid.py"
+          printf '%s  %s\n' 81b9238cbd4c214e1f39d5d8f9c9296a816a64c9e8574acbc58e7526c9e7432f "$work/unity_main_tid.py" |
+            sha256sum --check --status
+          curl -q --location --fail --silent --show-error --max-time 35 \
+            'https://github.com/frida/frida/releases/download/16.6.6/frida-server-16.6.6-android-arm64.xz' -o "$work/frida.xz"
+          printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" |
+            sha256sum --check --status
+          xz -dc -- "$work/frida.xz" > "$work/frida"
+      - name: Compare 0540 motion before and after the signed Android Stage install
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           work="$RUNNER_TEMP/signed-stage-picker"
           python3 -m venv "$work/venv"
-          "$work/venv/bin/pip" install --disable-pip-version-check websockets==15.0.1 Pillow==11.0.0
+          "$work/venv/bin/pip" install --disable-pip-version-check websockets==15.0.1 Pillow==11.0.0 frida==16.6.6 UnityPy==1.25.0
           guest=$(docker inspect --format '{{.State.Pid}}' elichika-signed-stage-picker)
           # Passively retain bounded headers of loopback GET requests only. The
           # actual browser touches install and sends the EventSource job request.
@@ -134,22 +156,40 @@ jobs:
             --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$(cat "$work/apk.sha")" \
             --previous "$work/old.sifasmv" --previous-sha256 "$PREVIOUS_SHA" --pack "$work/new.sifasmv" \
             --pack-sha256 "$REVISION_SHA" --capture "$work/headers.log" --report "$work/result.json" \
-            --expected-editor-predecessors 4 --require-original-mode --private-original-frames "$work/private-frames"; then
-            jq -c '{phase,failureType,originalDefaultVisible,visibleControls,trials}' "$work/result.json" || true
+            --expected-editor-predecessors "$REVISION_EDITOR_PREDECESSORS" --require-original-mode \
+            --private-original-frames "$work/private-frames" --compare-native-body \
+            --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py"; then
+            jq -c '{phase,failureType,originalDefaultVisible,visibleControls,trials:(.trials|map_values(del(.nativeBody)))}' "$work/result.json" || true
             exit 1
           fi
-          jq -e --arg previous "$PREVIOUS_EDITOR_CATALOG" --arg editor "$REVISION_EDITOR_CATALOG" --arg apk "$PRODUCTION_APK_SHA" --arg pack "$REVISION_SHA" '
+          jq -e --arg previous "$PREVIOUS_EDITOR_CATALOG" --arg editor "$REVISION_EDITOR_CATALOG" --arg apk "$PRODUCTION_APK_SHA" --arg pack "$REVISION_SHA" \
+            --argjson predecessors "$REVISION_EDITOR_PREDECESSORS" '
             .status=="PASS_SIGNED_ANDROID_STAGE_ORIGINAL_CAPTURE"
             and .originalDefaultVisible==true and .apkSha256==$apk and .packageSha256==$pack
-            and .editorPredecessors==4 and .androidFilesUnchangedOnRetry
+            and .editorPredecessors==$predecessors and .androidFilesUnchangedOnRetry
             and .trials.initial.catalogSha256==$previous and .trials.upgrade.catalogSha256==$editor and .trials.retry.catalogSha256==$editor
+            and all([.trials.initial, .trials.retry][];
+              ([.nativeBody[].requestedSeconds] == [55,79.35,80,80.45])
+              and all(.nativeBody[]; .memberId == 9 and .jointCount >= 30
+                and .nativeFramesInWindow >= 2 and ((.observedSeconds - .requestedSeconds) | fabs) <= 0.10))
             and all(.trials[]; .returnedRoute.target=="editor" and .androidDocumentsVisible and .confirmedInStage and .installComplete)
             and .nativeOriginal.scene==93000 and .nativeOriginal.nativeWorker==true
-            and ([.nativeOriginal.frames[].name] | sort)==["0540-R7-Android-Original-Stage-55s.png","0540-R7-Android-Original-Stage-79s.png"]
+            and [.nativeOriginal.frames[].requestedSeconds] == [55,79.35,80,80.45]
+            and [.nativeOriginal.frames[].name] ==
+              ["0540-Body-Android-Original-Stage-55s.png","0540-Body-Android-Original-Stage-79p35s.png",
+               "0540-Body-Android-Original-Stage-80s.png","0540-Body-Android-Original-Stage-80p45s.png"]
             and all(.nativeOriginal.frames[]; (.snapshotSeconds - .requestedSeconds | fabs) <= 0.75)
-            and (.nativeOriginal.video==null or .nativeOriginal.video.name=="0540-R7-Android-Original-Stage-79s.mp4")
+            and (.nativeOriginal.video==null or .nativeOriginal.video.name=="0540-Body-Android-Original-Stage-79s.mp4")
           ' "$work/result.json" >/dev/null
-          jq -c '{apkSha256,packageSha256,editorPredecessors,androidFilesUnchangedOnRetry,trials,nativeOriginal}' "$work/result.json"
+          jq -c '{apkSha256,packageSha256,editorPredecessors,androidFilesUnchangedOnRetry,
+            nativeMotion:(.trials | with_entries(select(.key=="initial" or .key=="retry"))
+              | map_values({catalogSha256,observations:[.nativeBody[] |
+                {requestedSeconds,observedSeconds,nativeFrame,nativeFramesInWindow,memberId,jointCount,
+                 leftKneeBend:.geometry.left.kneeBendDegrees,rightKneeBend:.geometry.right.kneeBendDegrees,
+                 leftElbowBend:.geometry.left.elbowBendDegrees,rightElbowBend:.geometry.right.elbowBendDegrees}]})),
+            nativeOriginal:{scene:.nativeOriginal.scene,nativeWorker:.nativeOriginal.nativeWorker}}' "$work/result.json"
+          PYTHONPATH="$GITHUB_WORKSPACE" "$work/venv/bin/python" -B qa/native-mv/local-app/signed_stage_body_clip_readback.py \
+            "$work/result.json" "$work/old.sifasmv" "$PREVIOUS_SHA" "$work/new.sifasmv" "$REVISION_SHA" --max-degrees 4
       - name: Attach verified media only to the owner draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -166,8 +206,8 @@ jobs:
             want=$(jq -er '.sha256 | select(test("^[a-f0-9]{64}$"))' <<< "$media")
             bytes=$(jq -er '.bytes | select(type=="number" and 0<. and .<=12582912)' <<< "$media")
             case "$name" in
-              0540-R7-Android-Original-Stage-55s.png|0540-R7-Android-Original-Stage-79s.png) mime=image/png ;;
-              0540-R7-Android-Original-Stage-79s.mp4) mime=video/mp4 ;;
+              0540-Body-Android-Original-Stage-55s.png|0540-Body-Android-Original-Stage-79p35s.png|0540-Body-Android-Original-Stage-80s.png|0540-Body-Android-Original-Stage-80p45s.png) mime=image/png ;;
+              0540-Body-Android-Original-Stage-79s.mp4) mime=video/mp4 ;;
               *) exit 1 ;;
             esac
             file="$work/private-frames/$name"
@@ -205,7 +245,7 @@ jobs:
         run: |
           docker rm -f elichika-signed-stage-picker >/dev/null 2>&1 || true
           work="$RUNNER_TEMP/signed-stage-picker"
-          for file in apk.zip receipt.zip release.apk old.sifasmv new.sifasmv headers.log observer.log readback; do
+          for file in apk.zip receipt.zip release.apk old.sifasmv new.sifasmv headers.log observer.log readback result.json frida frida.xz unity_main_tid.py unchanged-assets.json media.json current.json; do
             if [[ -f "$work/$file" ]]; then unlink "$work/$file"; fi
           done
           rm -rf -- "$work/private-frames"

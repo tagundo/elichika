@@ -182,6 +182,7 @@ def main():
     parser.add_argument("--private-original-frames", type=Path)
     parser.add_argument("--post-observer-server", type=Path)
     parser.add_argument("--post-observer-toolkit", type=Path)
+    parser.add_argument("--compare-native-body", action="store_true")
     parser.add_argument("--expected-editor-predecessors", type=int, default=2)
     args = parser.parse_args()
     capture_requested = args.private_original_frames is not None
@@ -191,12 +192,16 @@ def main():
     if (args.post_observer_server or args.post_observer_toolkit) and not (
             capture_requested and args.post_observer_server and args.post_observer_toolkit):
         parser.error("the optional post observer requires a capture and both pinned observer files")
+    if args.compare_native_body and not (upgrade_requested and args.require_original_mode and args.post_observer_server):
+        parser.error("native body comparison requires an exact predecessor, Original mode and the pinned observer")
     if not capture_requested and not upgrade_requested:
         parser.error("the upgrade gate requires --previous and --previous-sha256")
     report = {"status": "IN_PROGRESS", "phase": "identify", "apkSha256": args.apk_sha256,
               "packageSha256": args.pack_sha256, "trials": {}}
     device = None
     try:
+        observer_config = ((args.apk, args.post_observer_toolkit, args.post_observer_server)
+                           if args.post_observer_server else None)
         next_pack = pack_identity(args.pack, args.pack_sha256)
         after, predecessors = declared_profile(args.pack)
         if upgrade_requested:
@@ -262,6 +267,13 @@ def main():
                     report["androidFilesUnchangedOnRetry"] = True
                 hashes = current
                 trials[label].update(catalogSha256=expected, payloadFiles=len(package["files"]))
+                if args.compare_native_body and label in ("initial", "retry"):
+                    from capture_signed_original_stage import measure_native_body
+
+                    report["phase"] = f"{label}-original-body"
+                    observe(device, "the Stage toolbar in its default Original mode", seconds=210,
+                            label=WEB_PREVIEW, enabled=True)
+                    trials[label]["nativeBody"] = measure_native_body(device, pid, observer_config, tree, select, tap)
             if args.require_original_mode:
                 report["phase"] = "original-mode"
                 # In Original mode the toolbar's action offers to switch to Web.
@@ -273,10 +285,8 @@ def main():
                 from capture_signed_original_stage import capture_original
 
                 report["phase"] = "original-frame-capture"
-                observer_config = ((args.apk, args.post_observer_toolkit, args.post_observer_server)
-                                   if args.post_observer_server else None)
                 report["nativeOriginal"] = capture_original(device, pid, args.private_original_frames, tree, select, tap,
-                                                           post_observer=observer_config)
+                                                           post_observer=None if args.compare_native_body else observer_config)
         report.update(status="PASS_SIGNED_ANDROID_STAGE_ORIGINAL_CAPTURE" if capture_requested
                       else "PASS_SIGNED_ANDROID_STAGE_SAF_INSTALL", phase="finished")
     except Exception as error:

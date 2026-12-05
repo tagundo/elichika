@@ -96,7 +96,7 @@ def numeric_tree(value):
 
 
 @contextmanager
-def observe(device, worker, apk, toolkit, executable):
+def observe(device, worker, apk, toolkit, executable, *, body=False):
     import frida
 
     proof = main_thread_proof(device, worker, apk, toolkit)
@@ -106,12 +106,27 @@ def observe(device, worker, apk, toolkit, executable):
     anchor = b"  globalThis.QA_MVDUMP_EXT ="
     ensure(sha256(raw).hexdigest() == manifest["sha256"] and raw.count(anchor) == 1,
            "The pinned read-only runtime observer changed")
-    source = b"globalThis.QA_CACHED_BOOTSTRAP_ONLY=true;\n" + raw.replace(anchor, AGENT.encode() + anchor)
+    extension = AGENT.encode()
+    if body:
+        path = Path(__file__)
+        extension = path.with_name("signed_stage_body_observer.js").read_bytes()
+        marker = b"__STAGE_BODY_PATHS__"
+        ensure(extension.count(marker) == 1, "BODY_JOINT_CONFIG_ANCHOR_CHANGED")
+        joint_paths = json.loads(path.with_name("signed_stage_body_paths.json").read_bytes())
+        extension = extension.replace(marker, json.dumps(joint_paths, separators=(",", ":")).encode())
+    source = b"globalThis.QA_CACHED_BOOTSTRAP_ONLY=true;\n" + raw.replace(anchor, extension + b"\n" + anchor)
     command = "/data/local/tmp/elichika-original-readback"
-    device.run("push", str(executable), command, timeout=20)
-    device.run("shell", "chmod", "755", command)
-    device.run("shell", "sh", "-c", f"'nohup {command} -l 127.0.0.1:27042 >/dev/null 2>&1 </dev/null &'", timeout=8)
-    time.sleep(.6)
+    pid_file = command + ".pid"
+    running = device.run("shell", "sh", "-c",
+                         f"'if test -s {pid_file} && kill -0 $(cat {pid_file}) 2>/dev/null; then echo running; fi'",
+                         timeout=8).strip()
+    if running != "running":
+        device.run("push", str(executable), command, timeout=20)
+        device.run("shell", "chmod", "755", command)
+        device.run("shell", "sh", "-c",
+                   f"'nohup {command} -l 127.0.0.1:27042 >/dev/null 2>&1 </dev/null & echo $! > {pid_file}'",
+                   timeout=8)
+        time.sleep(.6)
     with forwarded(device, 27042) as port:
         manager = frida.get_device_manager()
         remote = bounded(lambda: manager.add_remote_device(f"127.0.0.1:{port}"))
@@ -121,13 +136,28 @@ def observe(device, worker, apk, toolkit, executable):
             bounded(observer.load)
             observed = bounded(lambda: observer.exports_sync.enablecached(proof), timeout=16)
             ensure(observed.get("mainIdentityProof") == proof, "Unity did not confirm the independently observed thread")
-            yield lambda: numeric_tree(bounded(observer.exports_sync.signedstagepost))
+            if body:
+                methods = {"arm": observer.exports_sync.signedstagearmbody,
+                           "progress": observer.exports_sync.signedstagebodyprogress,
+                           "finish": observer.exports_sync.signedstagebodyfinish}
+
+                def read_body(operation, *args):
+                    return numeric_tree(bounded(lambda: methods[operation](*args)))
+
+                yield read_body
+            else:
+                yield lambda: numeric_tree(bounded(observer.exports_sync.signedstagepost))
         finally:
             try:
+                if body:
+                    bounded(observer.exports_sync.signedstagebodyfinish, timeout=5)
                 disposal = bounded(observer.exports_sync.dispose, timeout=5)
                 if disposal.get("redirected") is True:
                     bounded(observer.unload, timeout=5)
                     bounded(session.detach, timeout=5)
             except Exception:
-                # The disposable guest is removed next. An unresolved posted delegate must not be unloaded.
-                pass
+                # An unresolved posted delegate must remain loaded until the disposable guest exits.
+                if body:
+                    raise
+            if body:
+                ensure(disposal.get("redirected") is True, "BODY_OBSERVER_WORKER_RESTART_REQUIRED")

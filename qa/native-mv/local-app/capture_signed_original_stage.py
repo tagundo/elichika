@@ -19,9 +19,14 @@ PLAY = ("Play", "재생", "再生")
 PAUSE = ("Pause", "일시 정지", "一時停止")
 SIDE_PANEL = ("Side panel", "사이드 패널", "サイドパネル")
 TIMELINE_GRIP = ("Timeline height", "타임라인 높이", "タイムラインの高さ")
-PNG_NAMES = {55.0: "0540-R7-Android-Original-Stage-55s.png",
-             79.2: "0540-R7-Android-Original-Stage-79s.png"}
-VIDEO_NAME = "0540-R7-Android-Original-Stage-79s.mp4"
+PNG_NAMES = {
+    55.0: "0540-Body-Android-Original-Stage-55s.png",
+    79.35: "0540-Body-Android-Original-Stage-79p35s.png",
+    80.0: "0540-Body-Android-Original-Stage-80s.png",
+    80.45: "0540-Body-Android-Original-Stage-80p45s.png",
+}
+VIDEO_NAME = "0540-Body-Android-Original-Stage-79s.mp4"
+VIDEO_START_SECONDS = 78.8
 
 
 def live_clock(nodes):
@@ -244,6 +249,48 @@ def measure_post(device, worker, configuration, tree, select, tap):
         return {"samples": samples, "failureType": type(error).__name__, "failureCode": code}
 
 
+def measure_native_body(device, pid, configuration, tree, select, tap):
+    from signed_original_post_observer import observe
+    from signed_stage_body_metrics import pose_report
+
+    worker, _ = wait_for("the signed Original 0540 worker before body observation",
+                         lambda: worker_ready(device, pid), 185, interval=1)
+    device.require_same_apk_uid(pid, worker)
+    ensure(set(device.original_mappings(worker)) == {"libunity.so", "libil2cpp.so"},
+           "BODY_ANDROID_ENGINE_UNAVAILABLE")
+    groups = []
+    with observe(device, worker, *configuration, body=True) as body:
+        for points in ([55.0], [79.35, 80.0, 80.45]):
+            seek(device, points[0] - 1.15, tree, select, tap)
+            setup = body("arm", points)
+            ensure(setup.get("mainThread") is True and setup.get("memberId") == 9
+                   and setup.get("jointCount") >= 30
+                   and type(setup.get("directorTime")) in (int, float)
+                   and points[0] - 2.0 <= setup["directorTime"] <= points[0] - .35,
+                   "BODY_STAGE_PLAYHEAD_UNAVAILABLE")
+            play = select(tree(device), label=PLAY, enabled=True)
+            ensure(play is not None, "BODY_STAGE_PLAY_UNAVAILABLE")
+            tap(device, play)
+
+            def finished():
+                progress = body("progress") or {}
+                latest = progress.get("latestSeconds")
+                return type(latest) in (int, float) and latest >= points[-1] + .23
+
+            wait_for("Original Stage playback to cross the actual joint scan windows", finished, 23, interval=.3)
+            outcome = body("finish")
+            ensure(outcome and outcome.get("samples") and device.renderer_pid(pid) == worker,
+                   "BODY_STAGE_POST_RENDER_UNAVAILABLE")
+            groups.append((points, setup, outcome))
+        pause = select(tree(device), label=PAUSE, enabled=True)
+        if pause is not None:
+            tap(device, pause)
+        wait_for("the signed Original Stage paused after body observation",
+                 lambda: select(tree(device), label=PLAY, enabled=True), 20,
+                 lambda value: value is not None)
+    return pose_report(groups)
+
+
 def capture_original(device, pid, directory, tree, select, tap, *, post_observer=None):
     directory.mkdir(mode=0o700)
     worker, viewport = wait_for("the original Unity frame of exact GL live 93000",
@@ -260,8 +307,10 @@ def capture_original(device, pid, directory, tree, select, tap, *, post_observer
             picture.save(output, format="PNG", optimize=True)
         frames.append({"name": name, "sha256": sha256(target.read_bytes()).hexdigest(), "bytes": target.stat().st_size,
                        **motion})
-    seek(device, 79.2, tree, select, tap)
+    video_start = seek(device, VIDEO_START_SECONDS, tree, select, tap)
     video = try_record(device, pid, worker, viewport, directory, tree, select, tap)
+    if video is not None:
+        video["playheadBeforeRecordSeconds"] = video_start
     return {"scene": 93000, "viewport": list(viewport), "layout": layout, "nativeWorker": True,
             "frames": frames, "video": video,
             "postObservation": measure_post(device, worker, post_observer, tree, select, tap) if post_observer else None}
