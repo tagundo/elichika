@@ -63,7 +63,7 @@ def find(nodes, element, labels=(), check=None):
 
 
 def click(device, name, finder: Callable, seconds=45):
-    node = wait_for(name, lambda: finder(ui_tree(device)), seconds)
+    node = wait_for(name, lambda: finder(ui_tree(device)), seconds, lambda target: target is not None)
     device.run("shell", "input", "tap", *map(str, position(node)))
     return node
 
@@ -81,7 +81,8 @@ def configure_picker(device, use_original, result):
         device.run("shell", "input", "keyevent", "KEYCODE_BACK")
     song = lambda node: re.search(r"\(93000\)", label(node)) is not None
     wait_for("only the requested song in the real 3D MV picker",
-             lambda: next((node for node in ui_tree(device) if song(node)), None), 90)
+             lambda: next((node for node in ui_tree(device) if song(node)), None), 90,
+             lambda target: target is not None)
     if use_original:
         result["step"] = "selectOriginalDeck"
         click(device, "the native catalog costume deck selector",
