@@ -64,6 +64,14 @@ class StartupMetricsTest(unittest.TestCase):
             self.assertTrue(result["naturalFinish"])
             self.assertEqual(result["startup"]["exitCode"], 1)
 
+    def test_reports_the_completed_download_from_full_native_navigation(self):
+        report = {"mv_focus": {"status": "BLOCKED_BEFORE_MV",
+                               "native_download": {"completion_and_close_observed": True}}}
+        with TemporaryDirectory() as directory:
+            result = summarize(report, Path(directory) / "no-log", 1)
+        self.assertTrue(result["completionAndCloseObserved"])
+        self.assertEqual(result["mvStatus"], "BLOCKED_BEFORE_MV")
+
     def test_stock_probe_requires_login_and_requested_native_milestone(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

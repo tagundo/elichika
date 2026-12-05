@@ -114,6 +114,7 @@ def summarize(report, log, exit_code):
     download = object_value(report.get("native_download_progress"))
     navigation = object_value(report.get("mv_focus")) or object_value(report.get("mv_export"))
     selection = object_value(navigation.get("mv_selection"))
+    completed_download = object_value(navigation.get("native_download"))
     history = navigation.get("scenes")
     action_names = []
     actions = report.get("actions")
@@ -130,7 +131,8 @@ def summarize(report, log, exit_code):
         "observedDownloadSettings": report.get("observed_download_settings") is True,
         "lightDownloadConfirmed": bool(object_value(report.get("native_light_download_confirmed"))),
         "downloadStartObserved": bool(object_value(report.get("regular_light_download_start"))),
-        "completionAndCloseObserved": navigation.get("completion_and_close_observed") is True,
+        "completionAndCloseObserved": (navigation.get("completion_and_close_observed") is True
+                                       or completed_download.get("completion_and_close_observed") is True),
         "recentAuthentication": type(authentication) is int and 0 < authentication <= 10_000,
         "downloadPhase": allowed(download.get("phase"), {"settings", "download_wait", "home_wait"}),
         "downloadState": allowed(download.get("state"), DOWNLOAD_STATES),
