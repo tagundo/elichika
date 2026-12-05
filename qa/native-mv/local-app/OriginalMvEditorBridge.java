@@ -84,6 +84,10 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         stockCatalogAvailable = workerAvailable && OriginalMvWorkerTransport.supportsStockCatalog(activity);
     }
 
+    public static int stageMotionFormatVersion() {
+        return 4;
+    }
+
     public static void attach(WebView view) {
         if (ATTACHED.containsKey(view) || !(view.getContext() instanceof Activity activity) ||
                 !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||

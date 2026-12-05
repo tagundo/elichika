@@ -1,0 +1,346 @@
+"""Install a single data-only MV package into the local Elichika catalog."""
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import stat
+from tempfile import TemporaryDirectory
+import zipfile
+from zlib import error as ZlibError
+
+from database_maintenance import guard
+from mv_song_catalog_delta import apply_delta, validate_delta
+
+
+SCHEMA = "elichika.mv-song-pack/1"
+SIFAC_0540_SCHEMA = "elichika.sifac-0540-mod/1"
+TARGETS = ("editor", "standalone")
+MAX_ARCHIVE = 512 << 20
+MAX_JSON = 2 << 20
+MAX_ASSET = 128 << 20
+MAX_MOTION = 5 << 20
+CHUNK = 128 << 10
+PACK_PATH = re.compile(r"static/mvstudio_[0-9a-f]{16}_[0-9a-f]{12}")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+STAGE_MOTION_HEADER = re.compile(rb"MVSTG0[1-4]\0")
+EXTRA_FILES = {
+    "README.ko.md", "README.md", "receipts/stage.json",
+    "receipts/editor-catalog.json", "receipts/editor-prop.json",
+    "receipts/standalone-catalog.json", "receipts/standalone-prop.json",
+}
+LEGACY_FILES = {"install.py", "database_maintenance.py", "stage_0540_catalog_delta.py", "LICENSE-Elichika.txt"}
+
+
+class PackError(ValueError):
+    """The MV archive could not be installed safely."""
+
+
+@dataclass(frozen=True)
+class Content:
+    bytes: int
+    sha256: str
+
+
+@dataclass(frozen=True)
+class Profile:
+    catalog: Content
+    files: dict
+
+
+@dataclass(frozen=True)
+class Package:
+    name: str
+    live_id: int
+    asset_id: int
+    stage_id: int
+    region: str
+    profiles: dict
+
+
+def _require(condition, message):
+    if not condition:
+        raise PackError(message)
+
+
+def _json(raw):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            _require(key not in result, "The MV archive repeats a JSON property.")
+            result[key] = value
+        return result
+
+    def invalid_number(value):
+        raise PackError("The MV archive has a non-finite JSON number.")
+
+    try:
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=invalid_number)
+    except (UnicodeError, ValueError, RecursionError) as error:
+        if isinstance(error, PackError):
+            raise
+        raise PackError("The MV archive contains invalid JSON.") from error
+
+
+def _entry(archive, name, limit):
+    try:
+        info = archive.getinfo(name)
+    except KeyError:
+        raise PackError(f"The MV archive is missing {name}.") from None
+    mode = stat.S_IFMT(info.external_attr >> 16)
+    _require(mode in (0, stat.S_IFREG) and not info.is_dir() and not (info.flag_bits & 1)
+             and 0 < info.file_size <= limit, f"Invalid MV archive entry: {name}.")
+    return info
+
+
+def _manifest(archive):
+    info = _entry(archive, "manifest.json", MAX_JSON)
+    with archive.open(info) as data:
+        return _json(data.read(MAX_JSON + 1))
+
+
+@contextmanager
+def _archive(path):
+    try:
+        with Path(path).open("rb") as source:
+            info = os.fstat(source.fileno())
+            _require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= MAX_ARCHIVE,
+                     "Choose a regular MV ZIP under 512 MiB.")
+            directory = zipfile._EndRecData(source)
+            _require(directory and 0 < directory[zipfile._ECD_ENTRIES_TOTAL] <= 128
+                     and 0 < directory[zipfile._ECD_SIZE] <= MAX_JSON, "The MV ZIP directory is invalid.")
+            source.seek(0)
+            with zipfile.ZipFile(source) as archive:
+                _require(0 < len(archive.infolist()) <= 128, "The MV archive has too many entries.")
+                seen = set()
+                for entry in archive.infolist():
+                    name = entry.filename.casefold()
+                    _require(name not in seen, "The MV archive repeats a ZIP entry.")
+                    seen.add(name)
+                yield archive
+    except (zipfile.BadZipFile, NotImplementedError, EOFError, ZlibError) as error:
+        raise PackError("The MV ZIP is damaged or uses an unsupported compression method.") from error
+
+
+def is_song_pack(path):
+    """Recognize the manifest without reading any payload data."""
+    try:
+        with _archive(path) as archive:
+            manifest = _manifest(archive)
+            return isinstance(manifest, dict) and manifest.get("schema") in (SCHEMA, SIFAC_0540_SCHEMA)
+    except (OSError, PackError):
+        return False
+
+
+def _content(value, limit):
+    _require(isinstance(value, dict) and set(value) == {"bytes", "sha256"}
+             and type(value["bytes"]) is int and 0 < value["bytes"] <= limit
+             and isinstance(value["sha256"], str) and SHA256.fullmatch(value["sha256"]),
+             "The MV archive has an invalid file descriptor.")
+    return Content(value["bytes"], value["sha256"])
+
+
+def _read_package(archive):
+    raw = _manifest(archive)
+    _require(isinstance(raw, dict) and raw.get("schema") in (SCHEMA, SIFAC_0540_SCHEMA),
+             "Choose a full MV installation ZIP.")
+    name, live_id, asset_id = (raw.get(key) for key in ("name", "liveId", "assetId"))
+    _require(isinstance(name, str) and 0 < len(name.strip()) <= 160 and name.isprintable(),
+             "The MV title is invalid.")
+    _require(type(live_id) is int and 93_000 <= live_id <= 200_000
+             and type(asset_id) is int and asset_id == live_id * 100 + 1
+             and raw.get("nativeAssetPlatform") == "android" and raw.get("region") == "gl",
+             "The MV package needs an allocated GL Android song slot.")
+    legacy = raw["schema"] == SIFAC_0540_SCHEMA
+    _require(not legacy or (live_id, asset_id) == (93000, 9300001), "Invalid SIFAC 0540 song slot.")
+    stage_id = live_id * 1000 + 301
+    chart = f"assets/stages/{stage_id}.json"
+    motion = f"native-stage-motion/{asset_id}.bin"
+    targets = raw.get("targets")
+    _require(isinstance(targets, dict) and targets and set(targets) <= set(TARGETS),
+             "The MV archive has no compatible playback target.")
+
+    profiles = {}
+    members = {"manifest.json"}
+    expanded = {}
+    for target, profile in targets.items():
+        _require(isinstance(profile, dict) and set(profile) == {"catalog", "files"},
+                 "The MV target is incomplete.")
+        catalog = _content(profile["catalog"], MAX_JSON)
+        catalog_path = f"catalog/{target}.json"
+        _require(_entry(archive, catalog_path, MAX_JSON).file_size == catalog.bytes, "The MV catalog size differs.")
+        members.add(catalog_path)
+        expanded[catalog_path] = catalog.bytes
+        rows = profile["files"]
+        _require(isinstance(rows, dict) and 4 <= len(rows) <= 48 and chart in rows
+                 and ((motion in rows) == (target == "editor")),
+                 "The MV target is missing its stage or required editor motion.")
+        files = {}
+        for relative, value in rows.items():
+            _require(relative in {chart, motion} or PACK_PATH.fullmatch(relative), "Invalid MV asset destination.")
+            limit = MAX_JSON if relative == chart else MAX_MOTION if relative == motion else MAX_ASSET
+            item = _content(value, limit)
+            source = f"payload/{item.sha256}"
+            _require(_entry(archive, source, limit).file_size == item.bytes, "The MV asset size differs.")
+            members.add(source)
+            expanded[source] = item.bytes
+            files[relative] = item
+        profiles[target] = Profile(catalog, files)
+
+    expected = members | EXTRA_FILES | (LEGACY_FILES if legacy else set())
+    _require(set(archive.namelist()) <= expected and sum(expanded.values()) <= MAX_ARCHIVE,
+             "Unexpected files or excessive payload size in the MV archive.")
+    return Package(name.strip(), live_id, asset_id, stage_id, "gl", profiles)
+
+
+def describe(path):
+    with _archive(path) as archive:
+        package = _read_package(archive)
+    return {"name": package.name, "liveId": package.live_id, "assetId": package.asset_id,
+            "region": package.region, "platform": "android", "targets": tuple(package.profiles)}
+
+
+def _editor_version():
+    try:
+        from java import jclass
+    except ImportError:
+        return 0
+    try:
+        bridge = jclass("com.tagundo.elichika.mv.OriginalMvEditorBridge")
+        return int(bridge.stageMotionFormatVersion())
+    except Exception:  # An ordinary server build has no original Android worker.
+        return 0
+
+
+def _destination(root, relative):
+    path = root / relative
+    _require(path.is_relative_to(root) and path.resolve() == path and not path.is_symlink(),
+             f"Invalid MV install destination: {relative}.")
+    return path
+
+
+def _copy_verified(archive, name, content, write):
+    digest = sha256()
+    remaining = content.bytes
+    with archive.open(name) as reader:
+        while remaining:
+            data = reader.read(min(CHUNK, remaining))
+            _require(data, f"An MV archive entry is truncated: {name}.")
+            digest.update(data)
+            write(data)
+            remaining -= len(data)
+        _require(not reader.read(1), f"An MV archive entry exceeded its declared size: {name}.")
+    _require(digest.hexdigest() == content.sha256, f"An MV archive entry failed its hash check: {name}.")
+
+
+def _catalog(archive, package, target, profile):
+    data = bytearray()
+    _copy_verified(archive, f"catalog/{target}.json", profile.catalog, data.extend)
+    delta = _json(data)
+    packs = {Path(name).name for name in profile.files if PACK_PATH.fullmatch(name)}
+    scope = {"live_id": package.live_id, "asset_id": package.asset_id, "pack_names": packs}
+    validate_delta(delta, **scope)
+    return delta, scope
+
+
+def _motion_version(archive, package, profile):
+    item = profile.files[f"native-stage-motion/{package.asset_id}.bin"]
+    with archive.open(f"payload/{item.sha256}") as source:
+        header = source.read(12)
+    _require(len(header) == 12 and STAGE_MOTION_HEADER.fullmatch(header[:8])
+             and int.from_bytes(header[8:12], "little") == package.asset_id,
+             "The native editor motion does not belong to this MV.")
+    return header[6] - 48
+
+
+def _selected_target(root, archive, package, requested):
+    available = package.profiles
+    _require(requested is None or (isinstance(requested, str) and requested in available),
+             "The MV archive has no such playback target.")
+    if requested is None:
+        installed = [name for name, profile in available.items()
+                     if all(_destination(root, relative).is_file() for relative in profile.files)]
+        if len(installed) == 1:
+            return installed[0]
+        if "editor" in available and _editor_version() >= _motion_version(archive, package, available["editor"]):
+            return "editor"
+        if "standalone" in available:
+            return "standalone"
+        raise PackError("This MV needs an Android original-engine build with native stage motion support.")
+    if requested == "editor":
+        _require(_editor_version() >= _motion_version(archive, package, available["editor"]),
+                 "This MV needs an Android original-engine build with native stage motion support.")
+    return requested
+
+
+def _installed(path, item):
+    if not path.exists():
+        return False
+    _require(path.is_file() and path.stat().st_size == item.bytes, f"An installed MV file differs: {path.name}.")
+    digest = sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(CHUNK), b""):
+            digest.update(block)
+    _require(digest.hexdigest() == item.sha256, f"An installed MV file differs: {path.name}.")
+    return True
+
+
+def _stage_payload(root, archive, package, profile, workspace):
+    staged = []
+    for relative, item in sorted(profile.files.items()):
+        dest = _destination(root, relative)
+        payload = "payload/" + item.sha256
+        if relative == f"assets/stages/{package.stage_id}.json":
+            chart = bytearray()
+            _copy_verified(archive, payload, item, chart.extend)
+            document = _json(chart)
+            _require(isinstance(document, dict) and document.get("live_difficulty_id") == package.stage_id,
+                     "The chart does not belong to this MV.")
+        if _installed(dest, item):
+            _copy_verified(archive, payload, item, lambda _: None)
+            continue
+        stage = workspace / str(len(staged))
+        with stage.open("xb") as output:
+            _copy_verified(archive, payload, item, output.write)
+            output.flush()
+            os.fsync(output.fileno())
+        staged.append((stage, dest))
+    return staged
+
+
+def _publish(root, staged):
+    folders = set()
+    for stage, dest in staged:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        os.link(stage, dest)
+        folders.update(parent for parent in dest.parents if parent.is_relative_to(root))
+    if os.name != "nt":
+        for path in sorted(folders, key=lambda folder: len(folder.parts), reverse=True):
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+
+def install_package(root, path, *, target=None):
+    """Install the selected archive while the calling application holds the server stopped."""
+    root = Path(root).resolve(strict=True)
+    with _archive(path) as archive, guard(root):
+        package = _read_package(archive)
+        target = _selected_target(root, archive, package, target)
+        profile = package.profiles[target]
+        delta, scope = _catalog(archive, package, target, profile)
+        with TemporaryDirectory(prefix=".mv-song-install-", dir=root) as directory:
+            staged = _stage_payload(root, archive, package, profile, Path(directory))
+            apply_delta(root, delta, dry_run=True, **scope)
+            # Commit catalog references only after every asset is in place.
+            # A retry reuses already-published assets after an interrupted install.
+            _publish(root, staged)
+            changes = apply_delta(root, delta, **scope)
+    return {"name": package.name, "liveId": package.live_id, "assetId": package.asset_id,
+            "region": package.region, "platform": "android", "target": target, "filesAdded": len(staged),
+            "catalog": changes}

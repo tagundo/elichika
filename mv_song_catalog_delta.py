@@ -1,0 +1,472 @@
+"""Export and apply a scoped GL MV registration as atomic SQLite row changes."""
+
+from base64 import b64decode, b64encode
+from contextlib import closing
+from hashlib import file_digest
+import json
+from math import isfinite
+from pathlib import Path
+import re
+import sqlite3
+
+import mv_studio_manage
+
+
+SCHEMA = "elichika.gl-mv-catalog-row-delta/1"
+_MASTER = "masterdata.db"
+_SONGS = "_elichika_mv_studio_song"
+_NEW_TABLE = (
+    f"CREATE TABLE main.{_SONGS} (live_id INTEGER PRIMARY KEY, source_live_id INTEGER NOT NULL, "
+    "asset_3d_id INTEGER NOT NULL, title TEXT NOT NULL, schema_version INTEGER, template_asset_id INTEGER, "
+    "credit TEXT, revision INTEGER, updated_at INTEGER, owned TEXT, fingerprints TEXT)"
+)
+_MASTER_TABLES = frozenset({
+    _SONGS, "m_live", "m_live_3d_asset", "m_live_stage", "m_live_mv", "m_live_member_mapping",
+    "m_live_difficulty", "m_live_difficulty_const", "m_live_difficulty_gimmick", "m_live_difficulty_mission",
+    "m_live_difficulty_note_gimmick", "m_live_note_wave_gimmick_group", "m_live_evaluation_drop",
+    "m_live_difficulty_illust", "m_live_difficulty_override_member_mapping", "m_live_playable_setting",
+})
+_ASSET_TABLES = frozenset({
+    "live_timeline", "live_timeline_dependency", "live_prop_skeleton", "live_prop_skeleton_dependency",
+    "m_asset_pack", "m_asset_package", "m_asset_package_mapping", "m_asset_sound", "stage", "stage_dependency",
+})
+_SUPPORTED = {_MASTER: _MASTER_TABLES}
+for _language in ("en", "ko", "zh"):
+    _SUPPORTED[f"dictionary_{_language}_k.db"] = frozenset({"m_dictionary"})
+    for _platform in ("a", "i"):
+        _SUPPORTED[f"asset_{_platform}_{_language}.db"] = _ASSET_TABLES
+_ROLLBACK_JOURNALS = {"delete", "truncate", "persist"}
+_MAX_ROWS = 512
+_PACK_NAME = re.compile(r"mvstudio_[0-9a-f]{16}_[0-9a-f]{12}\Z")
+_STOCK_NAME = re.compile(r"[0-9a-z]{6}\Z")
+_PACKAGE_VERSION = re.compile(r"[0-9a-f]{40}\Z")
+_MAIN_COLUMNS = ["package_key", "version", "pack_num"]
+_PACK_FIELDS = ("pack_name", "acb_pack_name", "awb_pack_name", "metapack_name")
+_PACK_TABLES = ("live_timeline", "stage", "live_prop_skeleton", "m_asset_sound", "m_asset_package_mapping")
+
+
+def _require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def _quote(identifier):
+    _require(isinstance(identifier, str) and re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", identifier),
+             "Invalid SQLite catalog identifier.")
+    return '"' + identifier + '"'
+
+
+def _catalog(root, filename):
+    path = Path(root).resolve(strict=True) / "assets/db/gl" / filename
+    _require(path.is_file() and path.resolve() == path,
+             f"Missing or linked GL catalog: {filename}")
+    return path
+
+
+def _digest(path):
+    with path.open("rb") as stream:
+        return file_digest(stream, "sha256").hexdigest()
+
+
+def _connect(path, mode):
+    return sqlite3.connect(path.as_uri() + f"?mode={mode}", uri=True, isolation_level=None, timeout=15)
+
+
+def _table_definitions(connection, schema):
+    query = (f"SELECT name,sql FROM {_quote(schema)}.sqlite_schema "
+             "WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+    return dict(connection.execute(query))
+
+
+def _columns(connection, schema, table):
+    pragma = f"PRAGMA {_quote(schema)}.table_info({_quote(table)})"
+    info = list(connection.execute(pragma))
+    names = [row[1] for row in info]
+    key = [row[1] for row in sorted((row for row in info if row[5]), key=lambda row: row[5])]
+    _require(names and key, f"The GL table has no explicit primary key: {table}")
+    return names, key
+
+
+def _encoded(row):
+    if row is None:
+        return None
+    return [{"blob": b64encode(value).decode("ascii")} if isinstance(value, bytes) else value for value in row]
+
+
+def _decoded(row, width):
+    if row is None:
+        return None
+    _require(isinstance(row, list) and len(row) == width, "Invalid row delta width.")
+    result = []
+    for value in row:
+        if isinstance(value, dict) and set(value) == {"blob"} and isinstance(value["blob"], str):
+            value = b64decode(value["blob"], validate=True)
+        _require(value is None or type(value) in (int, float, str, bytes)
+                 and (type(value) is not float or isfinite(value))
+                 and (type(value) is not int or -2**63 <= value < 2**63), "Invalid SQLite value in a row delta.")
+        result.append(value)
+    return tuple(result)
+
+
+def _key(row, indexes):
+    key = tuple(row[index] for index in indexes)
+    _require(None not in key, "A row delta has a NULL primary key.")
+    return key
+
+
+def _by_key(result, indexes, table):
+    keyed = {}
+    for row in result:
+        key = _key(row, indexes)
+        _require(key not in keyed, f"Ambiguous change for one primary key in {table}.")
+        keyed[key] = row
+        _require(len(keyed) <= _MAX_ROWS, f"The {table} changes exceed the scoped MV size.")
+    return keyed
+
+
+def _read_changes(connection, filename):
+    before = _table_definitions(connection, "main")
+    after = _table_definitions(connection, "changed")
+    new_tables = after.keys() - before.keys()
+    _require(not (before.keys() - after.keys()) and
+             (not new_tables or filename == _MASTER and new_tables == {_SONGS}),
+             f"Unexpected schema changes in {filename}.")
+    tables = {}
+    for table, definition in sorted(after.items()):
+        created = table in new_tables
+        target = f"changed.{_quote(table)}"
+        if created:
+            removed = []
+            added = list(connection.execute(f"SELECT * FROM {target} LIMIT ?", (_MAX_ROWS + 1,)))
+        else:
+            _require(definition == before[table], f"Unexpected schema change in {filename}/{table}.")
+            source = f"main.{_quote(table)}"
+            removed = list(connection.execute(
+                f"SELECT * FROM {source} EXCEPT SELECT * FROM {target} LIMIT ?", (_MAX_ROWS + 1,)))
+            added = list(connection.execute(
+                f"SELECT * FROM {target} EXCEPT SELECT * FROM {source} LIMIT ?", (_MAX_ROWS + 1,)))
+        if not (removed or added):
+            continue
+        _require(table in _SUPPORTED[filename], f"Unrelated changed table in {filename}: {table}")
+        names, pk = _columns(connection, "changed", table)
+        if not created:
+            _require((names, pk) == _columns(connection, "main", table),
+                     f"Changed GL column or primary key layout: {filename}/{table}")
+        indexes = [names.index(column) for column in pk]
+        old, new = (_by_key(rows, indexes, table) for rows in (removed, added))
+        rows = [[_encoded(old.get(key)), _encoded(new.get(key))] for key in sorted(old.keys() | new.keys(), key=repr)]
+        tables[table] = {"columns": names, "primaryKey": pk, "rows": rows}
+    return tables
+
+
+def export_delta(base: Path, modified: Path) -> dict:
+    """Read a pinned baseline and a prepared MV fixture without changing either."""
+    base, modified = Path(base), Path(modified)
+    receipt = modified / "registration.json"
+    hashes = json.loads(receipt.read_text())["sourceCatalogSha256"] if receipt.is_file() else None
+    catalogs = {}
+    for filename in _SUPPORTED:
+        old, new = _catalog(base, filename), _catalog(modified, filename)
+        fingerprint = _digest(old)
+        _require(hashes is None or hashes.get(filename) == fingerprint, f"Baseline does not match {filename}.")
+        if fingerprint == _digest(new):
+            continue
+        with closing(_connect(old, "ro")) as connection:
+            connection.execute("ATTACH DATABASE ? AS changed", (new.as_uri() + "?mode=ro",))
+            tables = _read_changes(connection, filename)
+        if tables:
+            catalogs[filename] = tables
+    _require(_MASTER in catalogs, "The fixture has no GL song registration delta.")
+    result = {"format": SCHEMA, "catalogs": catalogs}
+    validate_delta(result)
+    return result
+
+
+def _structure(delta):
+    _require(isinstance(delta, dict) and set(delta) == {"format", "catalogs"} and delta["format"] == SCHEMA
+             and isinstance(delta["catalogs"], dict), "Invalid GL MV catalog delta.")
+    catalogs = delta["catalogs"]
+    _require(_MASTER in catalogs and not catalogs.keys() - _SUPPORTED.keys(), "Unexpected GL catalog in MV delta.")
+    count = 0
+    for filename, tables in catalogs.items():
+        _require(isinstance(tables, dict) and tables and not tables.keys() - _SUPPORTED[filename],
+                 f"Unexpected GL table in {filename}.")
+        for table, entry in tables.items():
+            _require(isinstance(entry, dict) and set(entry) == {"columns", "primaryKey", "rows"},
+                     f"Invalid row delta for {filename}/{table}.")
+            columns, pk, rows = (entry[key] for key in ("columns", "primaryKey", "rows"))
+            _require(isinstance(columns, list) and columns and isinstance(pk, list) and pk
+                     and isinstance(rows, list) and rows and len(rows) <= _MAX_ROWS,
+                     f"Invalid schema or row count for {filename}/{table}.")
+            for column in (*columns, *pk):
+                _quote(column)
+            _require(len(set(columns)) == len(columns) and len(set(pk)) == len(pk)
+                     and not (set(pk) - set(columns)), f"Invalid primary key layout for {filename}/{table}.")
+            count += len(rows)
+    _require(count <= _MAX_ROWS, "The MV catalog delta exceeds its row limit.")
+    return catalogs
+
+
+def _fresh_rows(catalogs):
+    """Reject edits to existing game rows except the derived main summary."""
+    files, main_headers = {}, {}
+    for filename, tables in catalogs.items():
+        records = {}
+        for table, entry in tables.items():
+            columns = entry["columns"]
+            indexes = [columns.index(column) for column in entry["primaryKey"]]
+            rows, seen = [], set()
+            for pair in entry["rows"]:
+                _require(isinstance(pair, list) and len(pair) == 2, f"Invalid old/new row in {filename}/{table}.")
+                old, new = (_decoded(row, len(columns)) for row in pair)
+                _require(new is not None, f"Fresh MV packages cannot delete a row from {filename}/{table}.")
+                key = _key(new, indexes)
+                _require(key not in seen, f"Duplicate row identity in {filename}/{table}.")
+                seen.add(key)
+                if old is not None:
+                    _require(filename.startswith("asset_") and table == "m_asset_package"
+                             and columns == _MAIN_COLUMNS and old[0] == new[0] == "main"
+                             and all(isinstance(row[1], str) and _PACKAGE_VERSION.fullmatch(row[1])
+                                     and type(row[2]) is int and row[2] >= 0 for row in (old, new)),
+                             f"Fresh MV packages cannot update an existing row in {filename}/{table}.")
+                    main_headers[filename] = new[2] - old[2]
+                else:
+                    rows.append(dict(zip(columns, new)))
+            records[table] = rows
+        files[filename] = records
+    return files, main_headers
+
+
+def _one(tables, table):
+    values = tables.get(table, ())
+    _require(len(values) == 1, f"The catalog delta needs exactly one registered {table} row.")
+    return values[0]
+
+
+def _positive(value):
+    return type(value) is int and 0 < value < 2**31
+
+
+def _managed(value):
+    return isinstance(value, str) and _PACK_NAME.fullmatch(value) is not None
+
+
+def _stock(value):
+    return isinstance(value, str) and _STOCK_NAME.fullmatch(value) is not None
+
+
+def _pack_references(tables):
+    for table in _PACK_TABLES:
+        for row in tables.get(table, ()):
+            for field in _PACK_FIELDS:
+                if row.get(field) not in (None, "", "0"):
+                    yield table, row[field]
+
+
+def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
+    catalogs = _structure(delta)
+    files, main_headers = _fresh_rows(catalogs)
+    master = files[_MASTER]
+    registered = _one(master, _SONGS)
+    live = _one(master, "m_live")
+    asset = _one(master, "m_live_3d_asset")
+    song_id, asset_key, music = (live.get("live_id"), asset.get("id"), live.get("music_id"))
+    _require(all(_positive(value) for value in (song_id, asset_key, music)) and asset_key == song_id * 100 + 1
+             and registered.get("live_id") == live.get("live_member_mapping_id") == song_id
+             and registered.get("asset_3d_id") == asset_key and isinstance(asset.get("timeline"), str)
+             and (live_id is None or live_id == song_id) and (asset_id is None or asset_id == asset_key),
+             "The row delta does not describe the requested new MV song.")
+
+    stage_id = asset.get("live_stage_master_id")
+    stage_rows = master.get("m_live_stage", ())
+    _require(_positive(stage_id) and len(stage_rows) <= 1
+             and all(row.get("id") == stage_id and isinstance(row.get("stage_model_asset_path"), str)
+                     for row in stage_rows), "The registered stage does not match its new asset.")
+    stage_keys = {row["stage_model_asset_path"] for row in stage_rows}
+    prop_key = asset.get("live_prop_skeleton_asset_path")
+    difficulties = master.get("m_live_difficulty", ())
+    _require(difficulties and all(row.get("live_id") == song_id and row.get("live_3d_asset_master_id") == asset_key
+                                  and _positive(row.get("live_difficulty_id")) and row["live_difficulty_id"] // 1000 == song_id
+                                  for row in difficulties), "A difficulty belongs to another song.")
+    difficulty_ids = {row["live_difficulty_id"] for row in difficulties}
+    difficulty_fields = {table: "live_difficulty_id" for table in (
+        "m_live_difficulty_note_gimmick", "m_live_note_wave_gimmick_group", "m_live_playable_setting")}
+    difficulty_fields.update({table: "live_difficulty_master_id" for table in (
+        "m_live_difficulty_gimmick", "m_live_difficulty_mission", "m_live_evaluation_drop")})
+    difficulty_fields.update({"m_live_difficulty_const": "id", "m_live_difficulty_illust": "live_difficulty_m_id",
+                              "m_live_difficulty_override_member_mapping": "difficulty_id"})
+    for table, column in difficulty_fields.items():
+        _require(all(row.get(column) in difficulty_ids for row in master.get(table, ())),
+                 f"An unrelated difficulty row is present in {table}.")
+    _require(all(row.get("mapping_id") == song_id for row in master.get("m_live_member_mapping", ()))
+             and master.get("m_live_mv") and all(
+                 row.get("live_id") == song_id and row.get("live_3d_asset_master_id") == asset_key
+                 for row in master["m_live_mv"]), "An MV picker or member mapping belongs to another song.")
+
+    sheets = {live.get("bgm_path"), live.get("chorus_bgm_path")}
+    owned, packages = set(), {f"live:{asset_key}", f"music:{song_id}", *(f"live:{row['id']}" for row in stage_rows)}
+    used_managed = set()
+    for filename, tables in files.items():
+        if filename == _MASTER:
+            continue
+        if filename.startswith("dictionary_"):
+            name = f"elichika_mv_studio_{song_id}"
+            _require(live.get("name") == f"k.{name}" and all(row.get("id") == name for row in tables["m_dictionary"]),
+                     f"Unrelated dictionary rows in {filename}.")
+            continue
+        pack_rows = tables.get("m_asset_pack", ())
+        local_packs = {row.get("pack_name") for row in pack_rows}
+        _require(all(_managed(name) for name in local_packs), f"Unmanaged payload added in {filename}.")
+        owned.update(local_packs)
+        package_rows = tables.get("m_asset_package", ())
+        _require(all(row.get("package_key") in packages for row in package_rows),
+                 f"Unrelated package headers in {filename}.")
+        local_packages = {row["package_key"] for row in package_rows}
+        mappings = tables.get("m_asset_package_mapping", ())
+        main_rows = [row for row in mappings if row.get("package_key") == "main"]
+        _require(all(row.get("package_key") in local_packages or row.get("package_key") == "main"
+                     for row in mappings) and len(main_rows) == main_headers.get(filename, 0)
+                 and all(row.get("pack_name") in local_packs and row.get("category") in (6, 8) for row in main_rows),
+                 f"Unrelated or unaccounted package mappings in {filename}.")
+        _require(all(_positive(row.get("file_size")) and
+                     (_managed(row.get("pack_name")) or _stock(row.get("pack_name"))) for row in mappings),
+                 f"Invalid asset package mapping in {filename}.")
+        for header in package_rows:
+            rows = [row for row in mappings if row["package_key"] == header["package_key"]]
+            _require(rows and header.get("pack_num") == len(rows)
+                     and header.get("version") == mv_studio_manage._package_version(rows),
+                     f"The package header disagrees with its declared mappings in {filename}.")
+        timelines = {row.get("asset_path") for row in tables.get("live_timeline", ())}
+        dependencies = tables.get("live_timeline_dependency", ())
+        _require(asset["timeline"] in timelines and all(row.get("asset_path") in timelines for row in dependencies)
+                 and timelines <= {asset["timeline"], *(row.get("dependency") for row in dependencies
+                                                        if row.get("asset_path") == asset["timeline"])},
+                 f"Timeline rows are outside the registered asset in {filename}.")
+        for table, keys in (("stage", stage_keys), ("live_prop_skeleton", {prop_key})):
+            _require(all(row.get("asset_path") in keys and row.get("asset_path") is not None
+                         for suffix in ("", "_dependency") for row in tables.get(table + suffix, ())),
+                     f"Unrelated {table} rows in {filename}.")
+        _require(all(row.get("sheet_name") in sheets and row.get("sheet_name")
+                     for row in tables.get("m_asset_sound", ())), f"Unrelated audio rows in {filename}.")
+        for table, name in _pack_references(tables):
+            _require(_stock(name) or _managed(name) and name in local_packs,
+                     f"Undeclared payload reference in {filename}/{table}.")
+            if _managed(name):
+                used_managed.add(name)
+    _require(owned and owned == used_managed and (pack_names is None or set(pack_names) == owned),
+             "The catalog does not bind exactly the managed files in the package.")
+    identity = {"liveId": song_id, "assetId": asset_key, "musicId": music, "difficultyIds": sorted(difficulty_ids),
+                "packNames": sorted(owned), "catalogs": len(catalogs)}
+    return identity, files, main_headers
+
+
+def validate_delta(delta, *, live_id=None, asset_id=None, pack_names=None):
+    """Check wire shape, row ownership, and the manifest's exact payload identities."""
+    identity, _, _ = _validated(delta, live_id=live_id, asset_id=asset_id, pack_names=pack_names)
+    return identity
+
+
+def _same(left, right):
+    if left is None or right is None:
+        return left is right
+    return len(left) == len(right) and all(type(a) is type(b) and a == b for a, b in zip(left, right))
+
+
+def _apply_table(connection, schema, filename, table, entry, proof):
+    definitions = _table_definitions(connection, schema)
+    if filename == _MASTER and table == _SONGS and table not in definitions:
+        connection.execute(_NEW_TABLE)
+        definitions = _table_definitions(connection, schema)
+    columns, pk = entry["columns"], entry["primaryKey"]
+    _require(table in definitions and _columns(connection, schema, table) == (columns, pk),
+             f"Installed SQLite schema differs at {filename}/{table}.")
+    trigger = connection.execute(f"SELECT 1 FROM {_quote(schema)}.sqlite_schema "
+                                 "WHERE type='trigger' AND tbl_name=? LIMIT 1", (table,)).fetchone()
+    _require(trigger is None, f"Installed SQLite triggers would affect {filename}/{table}.")
+    target = f"{_quote(schema)}.{_quote(table)}"
+    fields = ",".join(map(_quote, columns))
+    where = " AND ".join(f"{_quote(column)} IS ?" for column in pk)
+    marks = ",".join("?" for column in columns)
+    indexes = [columns.index(column) for column in pk]
+    for before, after in entry["rows"]:
+        # The only allowed prior row is main's summary. Rebuild it after adding the mappings.
+        if before is not None:
+            continue
+        new = _decoded(after, len(columns))
+        key = _key(new, indexes)
+        actual = connection.execute(f"SELECT {fields} FROM {target} WHERE {where} LIMIT 2", key).fetchall()
+        _require(len(actual) <= 1, f"Ambiguous installed primary key in {filename}/{table}.")
+        current = actual[0] if actual else None
+        if _same(current, new):
+            proof["alreadyPresent"] += 1
+            continue
+        _require(current is None, f"Conflicting installed row in {filename}/{table} at {key!r}.")
+        connection.execute(f"INSERT INTO {target} ({fields}) VALUES ({marks})", new)
+        proof["inserted"] += 1
+        actual = connection.execute(f"SELECT {fields} FROM {target} WHERE {where} LIMIT 2", key).fetchall()
+        _require(len(actual) == 1 and _same(actual[0], new),
+                 f"SQLite did not retain the exact MV row in {table}.")
+
+
+def _refresh_main(connection, schema, proof):
+    query = f"SELECT version, pack_num FROM {schema}.m_asset_package WHERE package_key='main'"
+    before = connection.execute(query).fetchone()
+    _require(before is not None, "The installed asset catalog is missing its main package.")
+    connection.row_factory = sqlite3.Row
+    try:
+        mv_studio_manage._recount_main(connection, schema)
+    finally:
+        connection.row_factory = None
+    after = connection.execute(query).fetchone()
+    proof["alreadyPresent" if before == after else "updated"] += 1
+
+
+def _installed_stock(connection, schema, filename, tables):
+    stock = {name for _, name in _pack_references(tables) if _stock(name)}
+    for name in sorted(stock):
+        row = connection.execute(f"SELECT 1 FROM {_quote(schema)}.m_asset_pack WHERE pack_name=?",
+                                 (name,)).fetchone()
+        _require(row is not None, f"A required stock pack is missing from {filename}: {name}")
+
+
+def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_id=None, pack_names=None) -> dict:
+    """Check and apply touched rows under the caller's stopped-server maintenance lock."""
+    _require(type(dry_run) is bool, "Choose a boolean SQLite dry-run mode.")
+    identity, records, main_headers = _validated(delta, live_id=live_id, asset_id=asset_id, pack_names=pack_names)
+    mv_studio_manage._require_guard(root)
+    catalogs = delta["catalogs"]
+    paths = {file: _catalog(root, file) for file in catalogs}
+    _require(all(path.stat().st_nlink == 1 for path in paths.values()), "A writable GL catalog is hard-linked.")
+    proof = {"catalogs": len(catalogs), "inserted": 0, "updated": 0, "deleted": 0,
+             "alreadyPresent": 0, "dryRun": dry_run}
+    with closing(_connect(paths[_MASTER], "rw")) as connection:
+        schemas = {_MASTER: "main"}
+        for index, (filename, path) in enumerate(paths.items()):
+            if filename != _MASTER:
+                schemas[filename] = f"catalog_{index}"
+                connection.execute(f"ATTACH DATABASE ? AS {schemas[filename]}", (path.as_uri() + "?mode=rw",))
+            schema = schemas[filename]
+            mode, = connection.execute(f"PRAGMA {schema}.journal_mode").fetchone()
+            _require(mode in _ROLLBACK_JOURNALS, f"Rollback journal required for {filename}; close the server first.")
+            connection.execute(f"PRAGMA {schema}.synchronous=FULL")
+        connection.execute("PRAGMA trusted_schema=OFF")
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            song, music = identity["liveId"], identity["musicId"]
+            current = connection.execute("SELECT 1 FROM m_live WHERE music_id=? AND live_id<>?", (music, song)).fetchone()
+            _require(current is None, "The imported MV soundtrack ID is already used by another song.")
+            for filename, tables in catalogs.items():
+                if filename.startswith("asset_"):
+                    _installed_stock(connection, schemas[filename], filename, records[filename])
+                for table, entry in tables.items():
+                    _apply_table(connection, schemas[filename], filename, table, entry, proof)
+                if filename in main_headers:
+                    _refresh_main(connection, schemas[filename], proof)
+            if dry_run:
+                connection.rollback()
+            else:
+                connection.commit()
+        except BaseException:
+            connection.rollback()
+            raise
+    return proof
