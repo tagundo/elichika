@@ -298,6 +298,9 @@ def session_playback(editor, device, pid, receipt, declared, proof, timeout, ful
     private.running("registered", pid, worker, require_stock_packs=False)
     startup = private.report["checks"][-1]
     proof.update(directBootVerified=True, packPreparationCount=startup["packCountBeforeUnityStart"],
+                 packPreparationMs=round(startup["packPreparationSeconds"] * 1000),
+                 previewServerPreparationMs=round(startup["previewServerPreparationSeconds"] * 1000),
+                 preparationOverlapMs=round(startup["preparationOverlapSeconds"] * 1000),
                  preparationToFirstFrameMs=round(startup["secondsFromPreparationToFirstFrame"] * 1000))
 
     def state():
