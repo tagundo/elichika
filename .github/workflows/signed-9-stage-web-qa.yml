@@ -1,0 +1,95 @@
+name: Signed Android 0540 Stage Web preview QA (.9)
+on:
+  push:
+    branches:
+      - codex/0540-signed-9-stage-web-qa
+permissions:
+  actions: read
+  contents: write  # Read the owner-only draft package. No release calls write.
+env:
+  SOURCE_RUN: '47523874070'
+  SOURCE_HEAD: '18de3f243402ae8fdc54624ed373b5bb6853fd21'
+  SOURCE_REF: codex/mv-stage-web-app
+  EXPECTED_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
+  PACK_SHA: 461d7e8be84de9abddd529492059c1156251c6ef7935fe2859b99a862f4ec67a
+jobs:
+  stage-web:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 65acb6445aff9ca16e95859ff578694719c437b8
+          path: physical-source
+          sparse-checkout: qa/native-mv/local-app
+          persist-credentials: false
+      - name: Retrieve the same approved ARM64 production APK and private MV
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/signed-9-stage-web-qa"
+          mkdir -m 700 "$work"
+          gh api "repos/tagundo/elichika/actions/runs/$SOURCE_RUN" | jq -e \
+            --arg head "$SOURCE_HEAD" --arg ref "$SOURCE_REF" --arg run "$SOURCE_RUN" \
+            '(.id|tostring)==$run and .head_sha==$head and .head_branch==$ref and .path==".github/workflows/android.yml" and .event=="workflow_dispatch" and .status=="completed" and .conclusion=="success"' >/dev/null
+          gh run download "$SOURCE_RUN" --repo tagundo/elichika -n elichika-original-mv-release-apk -D "$work/apk" 2>"$work/fetch.log"
+          gh run download "$SOURCE_RUN" --repo tagundo/elichika -n native-arm64-original-mv-evidence -D "$work/arm" 2>>"$work/fetch.log"
+          test "$(find "$work/apk" -type f | wc -l)" -eq 1
+          apk="$work/apk/elichika-2026.12.05.9.apk"
+          test -f "$apk"
+          read -r digest _ < <(sha256sum "$apk")
+          jq -e --arg source "$SOURCE_HEAD" --arg apk "$digest" --arg signer "$EXPECTED_SIGNER" \
+            '.source==$source and .apkSha256==$apk and .certificateSha256==$signer and .installedBytesMatch and .nondebuggableManifest and .privateWorkerOnly and .editorAssetsServed and .singleFileMVInstallerServed and .devicePlatform.abi=="arm64-v8a"' \
+            "$work/arm/production-release-smoke.json" >/dev/null
+          gh api repos/tagundo/elichika/releases/470192077 | jq -e '.draft and any(.assets[]; .id == 836696521 and .name == "SIFAC-0540-Revision-2-Model-Fix.sifasmv" and .size == 42638057)' >/dev/null
+          gh api -H 'Accept: application/octet-stream' repos/tagundo/elichika/releases/assets/836696521 >"$work/0540-revision-2.sifasmv" 2>>"$work/fetch.log"
+          printf '%s  %s\n' "$PACK_SHA" "$work/0540-revision-2.sifasmv" | sha256sum --check --status
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq adb apksigner aapt python3-pil python3-venv
+          signer=$(/usr/bin/apksigner verify --print-certs "$apk" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' | sort -u)
+          test "$signer" = "$EXPECTED_SIGNER"
+          /usr/bin/aapt dump badging "$apk" > "$work/badging"
+          grep -q "versionCode='2026120509' versionName='2026.12.05.9'" "$work/badging"
+          if grep -q '^application-debuggable' "$work/badging"; then exit 1; fi
+          printf 'SIGNED_APK_SHA=%s\n' "$digest" >> "$GITHUB_ENV"
+          echo 'Verified exact ARM64-smoke-approved nondebuggable 2026.12.05.9 APK'
+      - name: Boot isolated real ARM64 Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/signed-9-stage-web-qa"
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          mkdir "$work/android-data"
+          docker run --detach --privileged --name signed-9-stage-web-qa \
+            --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" \
+            redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa \
+            androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1920 \
+            androidboot.redroid_height=1080 androidboot.redroid_fps=30 ro.secure=0
+          /usr/bin/python3 -m venv --system-site-packages "$work/venv"
+          "$work/venv/bin/python" -m pip install --quiet websockets==15.0.1
+      - name: Install the revised MV and exercise signed Stage Web preview
+        env:
+          PYTHONPATH: physical-source/qa/native-mv/local-app
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/signed-9-stage-web-qa"
+          "$work/venv/bin/python" signed_stage_web_qa.py --apk "$work/apk/elichika-2026.12.05.9.apk" \
+            --apk-sha256 "$SIGNED_APK_SHA" --pack "$work/0540-revision-2.sifasmv"
+      - name: Remove private test inputs and exit isolated Android
+        if: always()
+        shell: bash
+        run: |
+          docker rm -f signed-9-stage-web-qa >/dev/null 2>&1 || true
+          work="$RUNNER_TEMP/signed-9-stage-web-qa"
+          for file in "$work/apk/elichika-2026.12.05.9.apk" "$work/0540-revision-2.sifasmv" "$work/fetch.log"; do
+            if test -f "$file"; then unlink "$file"; fi
+          done
