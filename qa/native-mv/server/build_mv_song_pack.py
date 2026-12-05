@@ -1,0 +1,170 @@
+"""Assemble a new GL Android .sifasmv from already prepared song fixtures."""
+
+import argparse
+from hashlib import file_digest, sha256
+import json
+import os
+from pathlib import Path
+from shutil import copyfileobj
+import sys
+from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+
+import mv_song_pack as pack
+from adminui.addon_files import _rename_no_replace
+from mv_song_catalog_delta import export_delta, validate_delta
+
+
+def _encode(document):
+    return json.dumps(document, ensure_ascii=False, allow_nan=False, separators=(",", ":"),
+                      sort_keys=True).encode("utf-8")
+
+
+def _entry(name):
+    item = ZipInfo(name)
+    item.compress_type = ZIP_DEFLATED
+    item.external_attr = 0o600 << 16
+    return item
+
+
+def _catalog_pack_sizes(delta):
+    sizes = {}
+    for tables in delta["catalogs"].values():
+        for table in ("m_asset_package_mapping", "live_timeline", "stage", "live_prop_skeleton"):
+            entry = tables.get(table)
+            if entry is not None:
+                size_column = "file_size" if table == "m_asset_package_mapping" else "size"
+                if size_column not in entry["columns"]:
+                    continue
+                name, size = (entry["columns"].index(column) for column in ("pack_name", size_column))
+                for _, row in entry["rows"]:
+                    sizes.setdefault(row[name], set()).add(row[size])
+    return sizes
+
+
+def _profile(stock, fixture, target, live_id):
+    delta = export_delta(stock, fixture)
+    identity = validate_delta(delta, live_id=live_id)
+    song = delta["catalogs"]["masterdata.db"]["_elichika_mv_studio_song"]
+    title = song["rows"][0][1][song["columns"].index("title")]
+    asset_id = identity["assetId"]
+    chart = f"assets/stages/{live_id * 1000 + 301}.json"
+    motion = f"native-stage-motion/{asset_id}.bin"
+    sources = {f"static/{name}": pack.MAX_ASSET for name in identity["packNames"]}
+    sources[chart] = pack.MAX_JSON
+    if target == "editor":
+        sources[motion] = pack.MAX_MOTION
+    elif (fixture / motion).exists():
+        raise ValueError("The standalone fixture must carry its stage motion in Unity assets.")
+
+    sizes = _catalog_pack_sizes(delta)
+    files, payloads = {}, {}
+    for relative, limit in sorted(sources.items()):
+        path = pack._destination(fixture, relative)
+        if not path.is_file() or not 0 < (size := path.stat().st_size) <= limit:
+            raise ValueError(f"Missing, empty or oversized {target} payload: {relative}")
+        with path.open("rb") as source:
+            digest = file_digest(source, "sha256").hexdigest()
+        if relative.startswith("static/"):
+            if not path.name.startswith(f"mvstudio_{digest[:16]}_"):
+                raise ValueError(f"Payload bytes do not match the catalog pack name: {relative}")
+            if sizes.get(path.name) != {size}:
+                raise ValueError(f"Payload bytes do not match the catalog pack size: {relative}")
+        files[relative] = {"bytes": size, "sha256": digest}
+        payloads[digest] = path
+    catalog = _encode(delta)
+    profile = {"catalog": {"bytes": len(catalog), "sha256": sha256(catalog).hexdigest()}, "files": files}
+    return (title, asset_id, identity["musicId"]), catalog, profile, payloads
+
+
+def _verify_written(path):
+    with pack._archive(path) as archive:
+        package = pack._read_package(archive)
+        checked = set()
+        for target, profile in package.profiles.items():
+            pack._catalog(archive, package, target, profile)
+            if target == "editor":
+                pack._motion_version(archive, package, profile)
+                motion = profile.files[f"native-stage-motion/{package.asset_id}.bin"]
+                if motion.bytes <= 24:
+                    raise ValueError("The editor needs a complete prepared stage-motion packet.")
+            for relative, content in profile.files.items():
+                if content.sha256 in checked:
+                    continue
+                member = "payload/" + content.sha256
+                if relative == f"assets/stages/{package.stage_id}.json":
+                    chart = bytearray()
+                    pack._copy_verified(archive, member, content, chart.extend)
+                    document = pack._json(chart)
+                    if not isinstance(document, dict) or document.get("live_difficulty_id") != package.stage_id:
+                        raise ValueError("The chart does not belong to the registered song.")
+                else:
+                    pack._copy_verified(archive, member, content, lambda _: None)
+                checked.add(content.sha256)
+
+
+def build_package(stock, fixtures, live_id, output):
+    """Verify and atomically publish one new archive without editing its input roots."""
+    if not fixtures or set(fixtures) - set(pack.TARGETS):
+        raise ValueError("Choose an editor fixture, a standalone fixture, or both.")
+    output = Path(output)
+    output = output.parent.resolve(strict=True) / output.name
+    if output.exists() or output.is_symlink():
+        raise FileExistsError(output)
+    stock = Path(stock).resolve(strict=True)
+    manifest = {"schema": pack.SCHEMA, "liveId": live_id, "region": "gl",
+                "nativeAssetPlatform": "android", "targets": {}}
+    identity = None
+    catalogs, payloads = {}, {}
+    for target, root in sorted(fixtures.items()):
+        candidate, catalog, profile, sources = _profile(stock, Path(root).resolve(strict=True), target, live_id)
+        if identity is not None and candidate != identity:
+            raise ValueError("The editor and standalone fixtures describe different songs.")
+        identity = candidate
+        manifest["targets"][target] = profile
+        catalogs[target] = catalog
+        payloads.update(sources)
+    title, asset_id, _ = identity
+    manifest.update(name=title, assetId=asset_id)
+    with TemporaryDirectory(prefix=".mv-song-pack-", dir=output.parent) as workspace:
+        staged = Path(workspace) / "song.sifasmv"
+        with ZipFile(staged, "x") as archive:
+            archive.writestr(_entry("manifest.json"), _encode(manifest))
+            for target, catalog in catalogs.items():
+                archive.writestr(_entry(f"catalog/{target}.json"), catalog)
+            for digest, path in sorted(payloads.items()):
+                with path.open("rb") as source, archive.open(_entry("payload/" + digest), "w") as destination:
+                    copyfileobj(source, destination, pack.CHUNK)
+        _verify_written(staged)
+        staged.chmod(0o600)
+        if os.name == "nt":
+            os.rename(staged, output)
+        else:
+            folder = os.open(output.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                _rename_no_replace(folder, staged.relative_to(output.parent), output.name)
+            finally:
+                os.close(folder)
+    return pack.describe(output, include_sha256=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stock", required=True, type=Path, help="unchanged GL catalog data root")
+    parser.add_argument("--editor", type=Path, help="prepared 3D Stage data root with its stage-motion packet")
+    parser.add_argument("--standalone", type=Path, help="prepared standalone SIFAS data root")
+    parser.add_argument("--live-id", required=True, type=int)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+    fixtures = {target: getattr(args, target) for target in pack.TARGETS if getattr(args, target) is not None}
+    try:
+        result = build_package(args.stock, fixtures, args.live_id, args.output)
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"{error}\n")
+    print(json.dumps(result, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

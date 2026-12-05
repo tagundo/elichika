@@ -1,0 +1,68 @@
+# SIFAC 신곡을 SIFAS MV로 제작하는 흐름
+
+새 곡 제작은 원본 자료 확인, 네이티브 자산 변환, 새 곡 등록, `.sifasmv` 조립으로 진행합니다.
+같은 캐릭터의 바인드 모델과 같은 무대의 기본 자산은 곡 사이에서 재사용할 수 있습니다.
+모션 시작 프레임, 카메라, 무대 큐와 음원은 각 곡의 원본에 맞춥니다.
+
+## 원본과 캐릭터 프로필
+
+Noesis의 `sifas_avatar_rig.py`로 SIFAS 캐릭터 번들의 실제 Animator에 연결된 Avatar를
+리타깃용 JSON으로 내보냅니다. 캐릭터 프로필에는 이 JSON과 호환 Unity 모션 템플릿을
+지정합니다. 원본 모델 폴더는 곡 사이에서 공유합니다.
+
+```sh
+python tools/sifac_anim_retarget.py --batch "$motions" --models-dir "$original_models" \
+  --profiles "$cast_profiles" --song-clocks "$song_clocks" --format unity \
+  --outdir "$native_motions" --plan-only
+```
+
+계획에서 모션과 원본 모델의 캐릭터 번호·이름, 본 목록, 중복 모델과 출력 경로를 확인합니다.
+`song_clocks`는 SIFAC 곡 번호별 원본 프레임을 지정합니다. 예를 들어 0550의 시험 범위는
+`{"0550":{"start":600,"end":7526}}`입니다. 이 시작점은 원본 AWB와 아케이드 녹화의
+음원 및 카메라 컷을 비교해 구했습니다. 스코어 리드 3664ms는 무대 큐와 입 모양을
+계산하는 데 사용합니다. 계획을 검토한 뒤 Blender에서 `--plan-only`를 떼고 변환합니다.
+
+## 음원, 카메라와 무대
+
+- `prepare_sifac_song_audio.py`는 원본 AWB와 채널 1 SCD 또는 스코어 PAC를 읽어
+  새 SIFAS ACB/AWB를 만듭니다. 출력 영수증의 실제 음원 길이와 템포를 사용합니다.
+- `prepare_sifac_solo_timeline.py`는 호환 GL Android 솔로 Timeline에 원본 BSCAM,
+  입 모양, 안무 길이를 연결합니다. 기존 검증에 사용한 12035 솔로 템플릿 계열을 받습니다.
+- `sifac_0540_stage.py`에는 호환 무대용 `--stage-pac`, `--stage-timeline`, `--score`,
+  `--duration`이 있습니다. 원본 무대 모델과 각 곡의 큐를 별도로 지정합니다.
+
+무대 효과는 원본 타임라인의 그룹 번호를 stage PAC의 GMK 정의와 맞춰 연결합니다.
+애니메이션·재질, 레이저, 스포트라이트 등 이미 지원하는 종류에 이 경로를 사용합니다.
+새로운 효과와 무대 트랙은 사전 계획에서 따로 확인합니다.
+
+```sh
+PYTHONPATH="$modtools" SIFAC_TOOLS_DIR="$noesis/tools" \
+  python qa/native-mv/server/plan_sifac_stage_effects.py \
+  --stage-pac "$stage_pac" --stage-timeline "$stage_btlb" \
+  --score "$score" --duration "$duration"
+```
+
+계획은 그룹과 정의의 연결 상태를 확인합니다. 실제 빌드는 본·재질·이펙트 에셋까지
+해결해야 합니다. 0550에서는 일반 그룹 명령 16개가 원본 정의에 연결됐고,
+`fireFlowerF` 두 곳과 별도 제어 트랙이 추가 확인 대상으로 남았습니다.
+
+## 새 곡 패키지
+
+새 곡 ID, 정확한 캐스트, 네이티브 타임라인과 무대 의존성을 등록한 각 GL Android
+데이터 루트를 준비합니다. 일반 3D 무대용 fixture에는 그 곡의 stage-motion 패킷이,
+독립 클라이언트용 fixture에는 Unity Timeline에서 재생할 무대 모션이 필요합니다.
+
+```sh
+python qa/native-mv/server/build_mv_song_pack.py \
+  --stock "$stock_root" --editor "$editor_fixture" --standalone "$standalone_fixture" \
+  --live-id "$allocated_live_id" --output "$destination.sifasmv"
+```
+
+이 명령은 새 곡의 카탈로그 변경과 해당 파일만 묶습니다. 원래 SIFAS의 2D 곡은
+별도 곡으로 유지할 수 있습니다. 최종 후보를 3D 무대의 원본 엔진에서 열어 확인하고,
+독립 SIFAS 대상은 같은 패키지로 시작부터 곡 선택 복귀까지 검증합니다.
+
+0550에서는 호노카의 실제 SIFAS Avatar에 6,927프레임 모션을 변환하고, 115.41984초
+음원과 카메라 57컷 및 입 모양 210개를 네이티브 자산으로 준비했습니다. 신곡 패키지
+조립과 설치는 별도 새 슬롯 fixture에서 검증했습니다. 0550의 완성 무대는 효과 연결과
+원본 엔진 재생 확인을 거쳐야 합니다.

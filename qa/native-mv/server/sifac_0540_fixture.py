@@ -34,16 +34,17 @@ BODY_CAB = "CAB-a1600f34dce5a67c3abab6068c0996fe"
 STAGE_ID = 1900000001
 
 
-def _source_camera(raw, bscam):
+def _source_camera(raw, bscam, *, source_start_frame=749, duration=5_313_601 / 48_000, expected_shots=50):
     _, bmarc, _, _ = sifac_stage_source.decoder_modules()
     parsed = parse_timeline(raw, "0540")
     source = mv_studio_sifac_camera.build_track(
         bscam, parse_bscam=bmarc.parse_bscam, track_id="source-camera", name="SIFAC BSCAM",
         timeline_start=0, source_axes="right-handed-y-up-reflect-z", source_forward="negative-z",
-        meters_per_unit=1., source_fov="vertical-degrees", source_start_frame=749,
-        playback_duration=5_313_601 / 48_000)
+        meters_per_unit=1., source_fov="vertical-degrees", source_start_frame=source_start_frame,
+        playback_duration=duration)
     camera = mv_studio_sifac_camera.bind_native_track(bscam, parsed["tracks"], source)
-    require(len(camera["events"]) == 50, "The verified 0540 source camera needs all 50 shots.")
+    require(expected_shots is None or len(camera["events"]) == expected_shots,
+            "The source camera does not have the expected shot count.")
     tracks = [camera if track["id"] == camera["id"] else track for track in parsed["tracks"]]
     return export_timeline(raw, "0540", tracks)
 
