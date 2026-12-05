@@ -354,17 +354,20 @@ def session_playback(editor, device, pid, receipt, declared, proof, timeout, ful
             return None
 
         rows = wait_for("continuous original native playback", playback_rows, duration + 60, interval=1)
+        proof["phase"] = "clock-continuity"
+        maximum_offset = max(abs(director - audio) for director, audio in rows)
+        proof.update(firstContinuousDirectorSeconds=rows[0][0], firstContinuousAudioMs=round(rows[0][1] * 1000),
+                     maxAudioDirectorOffsetMs=round(maximum_offset * 1000))
         ensure(rows[0][0] <= 1.5 and len(rows) >= duration / 3 and
                all(0 < after[0] - before[0] <= 3 and 0 < after[1] - before[1] <= 3
                    for before, after in zip(rows, rows[1:])), "The original playback clocks were discontinuous")
-        maximum_offset = max(abs(director - audio) for director, audio in rows)
         ensure(maximum_offset <= .30, "The original director and audio clocks diverged during playback")
+        proof.update(continuousPlaythroughVerified=True, phase="natural-finish")
         terminal = wait_for("the original director and audio to finish", lambda: read_end()[prior_end:], 15)
         director, audio = terminal[-1]
         ensure(float(director) >= duration - .35 and int(audio) >= (duration - .35) * 1000,
                "The original worker did not finish the registered MV")
-        proof.update(continuousPlaythroughVerified=True,
-                     maxAudioDirectorOffsetMs=round(maximum_offset * 1000), playbackFinished=True,
+        proof.update(playbackFinished=True,
                      finalDirectorSeconds=float(director), finalAudioMilliseconds=int(audio))
         return worker
     proof["phase"] = "end-clock"
