@@ -148,6 +148,7 @@ def prove(device, apk, pack, apk_sha256, mode):
     def ready():
         device.require_pid(pid)
         ns = ui_tree(device)
+        observe_import(ns)
         if all(n.get("class") != "android.webkit.WebView" for n in ns):
             focus = device.window_focus()
             ensure(not focus or any(APP in line for line in focus),
@@ -182,16 +183,83 @@ def prove(device, apk, pack, apk_sha256, mode):
     RESULT["status"] = "PASS_SIGNED_ANDROID_0540_STAGE_WEB_RENDER"
 
 
+def observe_import(nodes):
+    phrases = {
+        "Reading game data": "resolve",
+        "Reading the live timeline": "timeline",
+        "Converting the stage": "stage",
+        "Converting stage effects": "effects",
+        "Converting stage props": "props",
+        "Converting member ": "member",
+        "Decoding the soundtrack": "audio",
+        "Finishing the MV project": "finish",
+        "Opening the timeline bundle": "bundle",
+        "Reading timeline tracks": "tracks",
+        "Reading choreography": "choreography",
+        "Textures ": "textures",
+        "Building dance motion": "animation",
+        "Loading 3D model": "webgl",
+    }
+    observed = RESULT.setdefault("visibleImportPhases", [])
+    for node in nodes:
+        for prefix, phase in phrases.items():
+            if label(node).startswith(prefix) and phase not in observed:
+                observed.append(phase)
+
+
+def parse_crash_log(log, owner_pid):
+    header = re.compile(r"(?m)^.*?\bpid:\s*(\d+),\s*tid:\s*\d+,.*?>>>\s*([A-Za-z0-9_.:$-]+)\s*<<<")
+    frames = re.compile(r"#(\d{2})\s+pc\s+[a-fA-F0-9]+\s+(\S+)")
+    signal = re.compile(r"\bsignal\s+(\d+)\s+\((SIG[A-Z0-9]+)\)(?:,\s+code\s+[^()]+\(([A-Z0-9_]+)\))?")
+    identities = list(header.finditer(log))
+    witnesses = []
+    for index, match in enumerate(identities):
+        pid = int(match[1])
+        process = match[2]
+        if pid != owner_pid and not process.startswith(APP + ":") and process != APP:
+            continue
+        text = log[match.end():identities[index+1].start() if index+1 < len(identities) else None]
+        event = signal.search(text)
+        def module(path):
+            basename = path.rsplit("/", 1)[-1]
+            return basename if re.fullmatch(r"[A-Za-z0-9_.+-]{1,120}", basename) else "unresolved"
+
+        witnesses.append({
+            "pid": pid,
+            "owner": pid == owner_pid,
+            "worker": process == APP + ":original_mv",
+            "signal": int(event[1]) if event else None,
+            "signalName": event[2] if event else None,
+            "signalCode": event[3] if event else None,
+            "firstModules": [module(frame[2]) for frame in frames.finditer(text)][:12],
+            "appNativeModules": [module(frame[2]) for frame in frames.finditer(text)
+                                 if "/data/app/" in frame[2] or "/data/user/" in frame[2]][:10],
+        })
+    return witnesses[-4:]
+
+
+def parse_owner_exit(exits, owner_pid):
+    for entry in re.split(r"ApplicationExitInfo\s+#\d+:", exits):
+        if not re.search(r"\bpid=" + str(owner_pid) + r"\b", entry):
+            continue
+        reason = re.search(r"\breason=(\d+)\s+\(([A-Z0-9_ -]{1,45})\)", entry)
+        status = re.search(r"\bstatus=(-?\d+)", entry)
+        return {"reason": reason[2] if reason else None, "status": int(status[1]) if status else None}
+    return None
+
+
 def android_diagnostics(device):
     focus = device.window_focus()
     events = device.run("logcat", "-d", "-b", "main", "-b", "system", "-t", "3200",
                         required=False, timeout=10)
     exits = device.run("shell", "dumpsys", "activity", "exit-info", APP, required=False, timeout=8)
-    log = device.run("logcat", "-d", "-b", "crash", "-t", "150", required=False, timeout=8)
+    log = device.run("logcat", "-d", "-b", "crash", "-t", "800", required=False, timeout=8)
     return {
         "ownerPidNow": device.pid(),
         "ownerHasFocus": any(APP in line for line in focus),
         "anyWindowFocused": bool(focus),
+        "ownerExit": parse_owner_exit(exits, RESULT.get("initialOwnerPid")),
+        "fatalNativeTrace": parse_crash_log(log, RESULT.get("initialOwnerPid")),
         "exitReasons": re.findall(r"(?:reason|subreason)=\d+\s*\(([A-Z0-9_ -]{1,44})\)", exits, flags=re.I)[-12:],
         "appInCrashBuffer": APP in log,
         "nativeFatalSignalInCrashBuffer": bool(re.search(r"Fatal signal|signal \d+ \(SIG", log)),
@@ -224,6 +292,7 @@ def main():
             # Any in-app error detail may contain filesystem paths; results log only test expectations.
             RESULT["failure"] = re.sub(r"(?:(?<=\s)|^)/[A-Za-z0-9._/ -]+", "[app path]", str(error))[:360]
         try:
+            time.sleep(1.0)  # Allow Android debuggerd to flush its native stack.
             RESULT["androidDiagnostics"] = android_diagnostics(device)
             nodes = ui_tree(device)
             keep = WEB + ORIGINAL + PLAY + SEEK + STAGE + ("Cancel import", "Load MV", "Load MV from game", "This MV has no visual assets available for preview.", "Loading 3D model…")
