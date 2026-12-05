@@ -8,7 +8,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from prepare_toolkit import (DECK_GATE, DECK_HELPER_ANCHOR, DECK_PLAY_WAIT, DECK_TARGET_ANCHOR, DECK_TYPE_ANCHOR,
-                             DECK_TYPE_HELPER, HOME_READY, HOME_STOP, REPO, registered_focus, standalone_observer)
+                             DECK_TYPE_HELPER, HOME_READY, HOME_STOP, RAYCAST_ID_ANCHOR, REPO,
+                             STOCK_DECK_STOP, registered_focus, standalone_observer)
 
 
 class RegisteredToolkitHandoffTest(unittest.TestCase):
@@ -91,6 +92,12 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
         self.assertIn(DECK_PLAY_WAIT, self.ordinary)
         self.assertIn(HOME_READY + HOME_STOP, registered_focus(self.ordinary, stop_at_home=True))
 
+    def test_stock_deck_probe_checks_the_exact_selected_original_and_has_no_play_action(self):
+        focus = registered_focus(self.ordinary, stop_at_stock_deck=True)
+        self.assertIn(STOCK_DECK_STOP, focus)
+        self.assertNotIn("'start-mv'", focus)
+        self.assertNotIn("return run_registered", focus)
+
     def test_unreadable_deck_type_has_a_bounded_safe_failure(self):
         returned, choose, sleep, run, _, _ = self.run_deck(selected_live=93000, original=True, deck_type=None,
                                                         now=76, entered=1)
@@ -161,7 +168,8 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node is needed to run the observer helper")
     def test_observer_reads_nullable_enum_backing(self):
         source = (DECK_HELPER_ANCHOR + "\nif (false) { var entry = {}" + DECK_TARGET_ANCHOR
-                  + "\nreturn " + DECK_TYPE_ANCHOR + ";\n}\n").encode()
+                  + "\nreturn " + DECK_TYPE_ANCHOR + ";\n}\n"
+                  + "function mockTest() { return {" + RAYCAST_ID_ANCHOR + "}\n").encode()
         patched = standalone_observer(source).decode()
         self.assertIn(DECK_TYPE_HELPER, patched)
         self.assertNotIn(DECK_TYPE_ANCHOR, patched)
@@ -211,7 +219,13 @@ const target = {nativeClickable: true, nativeSubmitHeld: false};
 const hit = {inspect: point => ({hit: point.x === 50 && point.y === 85 ? area : null, proof: {}})};
 assert.deepEqual(standaloneDeckArea(button, target, {}, hit, '').point, {x: 50, y: 85});
 assert.equal(standaloneDeckArea(button, {...target, nativeSubmitHeld: true}, {}, hit, '').point, null);
-assert.equal(standaloneDeckArea(button, target, {}, {inspect: () => ({hit: {}, proof: {firstPath: 'EntryPoint/InputBlocker'}})}, '').firstHit, 'scene-blocker');
+const blocked = standaloneDeckArea(button, target, {}, {inspect: () => ({hit: {id: 99},
+  proof: {firstPath: 'EntryPoint/PopupView/InputBlocker Transition'}})}, 'Tabs');
+assert.equal(blocked.firstHit, 'popup');
+assert.equal(blocked.blockerOwner, 'transition');
+assert.equal(blocked.blockerScope, 'popup');
+assert.equal(blocked.blockedSamples, 9);
+assert.equal(blocked.areaSamples, 9);
 area.receiver = {id: 'other'};
 assert.equal(standaloneDeckArea(button, target, {}, hit, '').point, null);
 """

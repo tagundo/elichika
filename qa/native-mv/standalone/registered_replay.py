@@ -181,7 +181,15 @@ def display_evidence(screen, read_native, device, surface_bounds):
         pass
     return result
 
-def deck_evidence(mv, live, selected, waiting):
+def same_center_hit(blocker, targets):
+    ids = [(target.get("hit") or {}).get("firstId") for target in targets if target.get("visible") is True]
+    if not isinstance(blocker, str) or not ids or any(not isinstance(identity, str) for identity in ids):
+        return None
+    hits = set(ids)
+    return blocker in hits if len(hits) == 1 else None
+
+
+def deck_evidence(mv, live, selected, waiting, nodes=()):
     tabs = [(group, tab) for group in mv.get("deckTabGroups", ()) for tab in group.get("tabs", ())
             if tab.get("liveMasterId") == live]
     types = [tab.get("deckType") for _, tab in tabs]
@@ -190,6 +198,9 @@ def deck_evidence(mv, live, selected, waiting):
     target = tab.get("target") or {}
     hit = target.get("hit") or {}
     area = tab.get("nativeArea") or {}
+    blocker = area.get("blockerId")
+    custom = [(item.get("target") or {}) for _, item in tabs if item.get("deckType") == 2]
+    play = [node for node in nodes if node.get("name") == "PlayButton"]
     return {"rootMatches": mv.get("liveMasterId") == live, "originalTabs": types.count(1),
             "customTabs": types.count(2), "undecodedTabs": types.count(None),
             "originalSelected": selected is True, "originalControlPresent": bool(target),
@@ -207,6 +218,9 @@ def deck_evidence(mv, live, selected, waiting):
             "originalRaycastGraphicTarget": area.get("graphicTarget"),
             "originalRaycastReceiverProved": area.get("firstHit") == "original-receiver",
             "originalFirstHit": area.get("firstHit"),
+            "blockerOwner": area.get("blockerOwner"), "blockerScope": area.get("blockerScope"),
+            "originalAreaSamples": area.get("areaSamples"), "originalBlockedSamples": area.get("blockedSamples"),
+            "blockerOverCustom": same_center_hit(blocker, custom), "blockerOverPlay": same_center_hit(blocker, play),
             "originalHitPopup": _popup_path(hit.get("firstPath")), "selectedIndex": group.get("selectedDeckIndex"),
             "originalIndex": tab.get("index"),
             "waitSeconds": round(waiting, 3)}

@@ -20,6 +20,7 @@ OBSERVER_ANCHOR = "  globalThis.QA_MVDUMP_EXT = Object.freeze("
 DECK_TYPE_ANCHOR = 'mvNumber(mvBacking(vo,"LiveMvDeckType"))'
 DECK_HELPER_ANCHOR = "function observeExistingMusicRowsAndMvTabs(screen,raycaster) {"
 DECK_TARGET_ANCHOR = ";entry.target=mvUiTarget(button,screen,raycaster);}"
+RAYCAST_ID_ANCHOR = 'firstName: text(maybe(hit, "get_name", null)), firstPath: hierarchy(transform(hit)) };'
 DECK_TARGET_READ = """;entry.target=mvUiTarget(button,screen,raycaster);
           entry.target.interactable=interactable(button);
           Object.assign(entry.target, standaloneDeckControl(button));
@@ -59,9 +60,12 @@ function standaloneDeckArea(button,target,screen,raycaster,tabGroupPath) {
     var box=areaTarget.visibleBounds, width=box.right-box.left, height=box.bottom-box.top;
     if (width<4 || height<4) return result;
     var fractions=[0.5,0.25,0.75];
+    result.areaSamples=0;
+    result.blockedSamples=0;
     for (var y=0;y<fractions.length;y++) for (var x=0;x<fractions.length;x++) {
       var point={x:Math.round(box.left+width*fractions[x]),y:Math.round(box.top+height*fractions[y])};
       if (!(point.x>box.left && point.x<box.right && point.y>box.top && point.y<box.bottom)) continue;
+      result.areaSamples++;
       var query=raycaster.inspect(point), firstPath=String(query.proof.firstPath || "");
       var kind="empty";
       if (exists(query.hit)) {
@@ -80,7 +84,20 @@ function standaloneDeckArea(button,target,screen,raycaster,tabGroupPath) {
         else if (tabGroupPath && firstPath.indexOf(tabGroupPath+"/")===0) kind="other-deck-control";
         else kind="other-surface";
       }
-      if (x===0 && y===0) result.firstHit=kind;
+      if (x===0 && y===0) {
+        result.firstHit=kind;
+        if (kind==="scene-blocker" || kind==="popup") {
+          result.blockerId=String(instanceId(query.hit));
+          var path=firstPath.toLowerCase().split("/"), name=path[path.length-1];
+          result.blockerOwner={"inputblocker back":"back", "inputblocker transition":"transition",
+            "inputblocker":"input", "screenblocker":"screen", "fade":"fade", "loading":"loading"}[name] || "other";
+          result.blockerScope=tabGroupPath && firstPath.indexOf(tabGroupPath+"/")===0 ? "tab-group" :
+            path.some(function(part){return /(?:popup|popupview|dialog|dialogview)$/.test(part);}) ? "popup" :
+            path.some(function(part){return part.indexOf("livemvdeckselect")>=0;}) ? "deck" : "outside-deck";
+        }
+      }
+      if (result.blockerId && exists(query.hit) && String(instanceId(query.hit))===result.blockerId)
+        result.blockedSamples++;
     }
   } catch (_) { result.firstHit="unavailable"; result.point=null; }
   return result;
@@ -100,12 +117,14 @@ DECK_GATE = """            from registered_replay import (
             original, _ = original_tab(mv, TARGET)
             now = time.monotonic()
             waiting = now - state.setdefault('registered_deck_entered', now)
-            deck_observation = deck_evidence(mv, TARGET, original, waiting)
+            deck_observation = deck_evidence(mv, TARGET, original, waiting, tree['nodes'])
             result['registered_deck'] = deck_observation
             popup = deck_popup_controls(tree)
             deck_observation['popupVisible'] = any(node.get('visible') is True for node in popup['nodes'])
             deck_observation['popupConfirms'] = state.get('registered_deck_popup_confirms', 0)
             deck_observation['pointerTaps'] = state.get('registered_deck_pointer_taps', 0)
+            deck_observation['initialOriginalSelected'] = state.setdefault('registered_deck_initial_original', original is True)
+            deck_observation['pointerReceiverVerified'] = deck_observation['pointerTaps'] == 1
             if waiting >= DECK_WAIT_SECONDS:
                 result.update(status='BLOCKED_BEFORE_MV', blocked_reason='Native Original deck or Play control did not resolve')
                 save()
@@ -136,6 +155,7 @@ DECK_GATE = """            from registered_replay import (
                             tap(*point, 'select-original-deck-pointer')
                             state['registered_deck_pointer_taps'] = 1
                             deck_observation['pointerTaps'] = 1
+                            deck_observation['pointerReceiverVerified'] = True
                             save()
                             time.sleep(2)
                             continue
@@ -153,6 +173,13 @@ PLAYBACK_GATE = dedent("""\
 HOME_READY = "    result['native_download'] = reach_settled_home(context)\n"
 HOME_STOP = "    return result['native_download']\n"
 HOME_STATUS = "'NATIVE_HOME_CANDIDATE_FOR_READ_ONLY_SCENE_VERIFICATION',"
+STOCK_DECK_STATUS = "'STOCK_ORIGINAL_DECK_VERIFIED',"
+STOCK_DECK_STOP = """            if deck_live == TARGET and original is True:
+                result['mv_selection']['deck'] = dict(deck, verified=True, originalDeck=True)
+                result['status'] = 'STOCK_ORIGINAL_DECK_VERIFIED'
+                save()
+                return result
+"""
 DOWNLOAD_ANALYSIS = (
     "                    observed['observations']['settings_caption_ocr_transforms']="
     "metadata.get('settings_caption_ocr_transforms',[])\n"
@@ -168,17 +195,21 @@ DOWNLOAD_SETTINGS_START = "    settings_progress=SettingsProgress(began)\n"
 DOWNLOAD_SCROLL_INPUT = "            scrolls+=1\n"
 
 
-def registered_focus(focus, *, stop_at_home=False):
+def registered_focus(focus, *, stop_at_home=False, stop_at_stock_deck=False):
     focus, _ = replace_once(focus, TEXT_CONTROL_ANCHOR, CONFIRM_HELPER + TEXT_CONTROL_ANCHOR, "Native popup controls")
     focus, _ = replace_once(focus, CONFIRM_ANCHOR, "        if scene != 'LiveMvDeckSelect' and confirm_popup(scoped):\n",
                             "Normal popup controls outside the registered deck")
-    focus, _ = replace_once(focus, DECK_ANCHOR, DECK_GATE + DECK_PLAY, "Original deck gate")
-    focus, _ = replace_once(focus, DECK_PROOF, DECK_PROOF + "                result['mv_selection']['deck']['originalDeck'] = True\n",
-                            "Original deck receipt")
-    focus, _ = replace_once(focus, DECK_PLAY_WAIT, DECK_PLAY_RECEIPT + indent(PLAYBACK_GATE, " " * 16),
-                            "Immediate registered playback gate")
-    focus, _ = replace_once(focus, FOCUS_ANCHOR, indent(PLAYBACK_GATE, " " * 4) + FOCUS_ANCHOR,
-                            "Standalone playback gate for an already active scene")
+    if stop_at_stock_deck:
+        ordinary_play = DECK_ANCHOR + "                mv_clock['play_tap'] = time.monotonic()\n" + DECK_PROOF + DECK_PLAY_WAIT
+        focus, _ = replace_once(focus, ordinary_play, DECK_GATE + STOCK_DECK_STOP, "Stock Original deck gate")
+    else:
+        focus, _ = replace_once(focus, DECK_ANCHOR, DECK_GATE + DECK_PLAY, "Original deck gate")
+        focus, _ = replace_once(focus, DECK_PROOF, DECK_PROOF + "                result['mv_selection']['deck']['originalDeck'] = True\n",
+                                "Original deck receipt")
+        focus, _ = replace_once(focus, DECK_PLAY_WAIT, DECK_PLAY_RECEIPT + indent(PLAYBACK_GATE, " " * 16),
+                                "Immediate registered playback gate")
+        focus, _ = replace_once(focus, FOCUS_ANCHOR, indent(PLAYBACK_GATE, " " * 4) + FOCUS_ANCHOR,
+                                "Standalone playback gate for an already active scene")
     if stop_at_home:
         focus, _ = replace_once(focus, HOME_READY, HOME_READY + HOME_STOP, "Stock Home candidate gate")
     compile(focus, "mv_export_focus.py", "exec")
@@ -202,22 +233,25 @@ def standalone_observer(bundle):
     source, _ = replace_once(source, DECK_TARGET_ANCHOR, DECK_TARGET_READ, "Current Original tab hit targets")
     source, _ = replace_once(source, DECK_HELPER_ANCHOR, DECK_TYPE_HELPER + DECK_INTERIOR_HELPER + DECK_HELPER_ANCHOR,
                              "Deck type and hit readers")
+    source, _ = replace_once(source, RAYCAST_ID_ANCHOR, 'firstId: String(instanceId(hit)), '+RAYCAST_ID_ANCHOR,
+                             "Private raycast object identity")
     return source.encode("utf-8")
 
 
-def prepare(toolkit, *, stop_at_home=False):
+def prepare(toolkit, *, stop_at_home=False, stop_at_stock_deck=False):
     head = subprocess.check_output(["git", "-C", toolkit, "rev-parse", "HEAD"], text=True).strip()
     if head != R8:
         raise ValueError("Use the pinned standalone GL toolkit checkout.")
     qa = toolkit / "qa"
     focus = registered_focus((REPO / "qa-mv/mv_export_focus.py").read_text(encoding="utf-8"),
-                             stop_at_home=stop_at_home)
+                             stop_at_home=stop_at_home, stop_at_stock_deck=stop_at_stock_deck)
     download_driver = qa / "native_download_driver.py"
     download = standalone_download_driver(download_driver.read_text(encoding="utf-8"))
 
     ocr_input = qa / "native_ocr_control.py"
     ocr, _ = hook_ocr(ocr_input.read_text(encoding="utf-8"))
-    statuses = (HOME_STATUS if stop_at_home else "") + "'REGISTERED_STANDALONE_VERIFIED',"
+    statuses = (HOME_STATUS if stop_at_home else STOCK_DECK_STATUS if stop_at_stock_deck else "")
+    statuses += "'REGISTERED_STANDALONE_VERIFIED',"
     ocr, _ = replace_once(ocr, "'RUNTIME_DUMPED',", statuses, "Standalone success status")
     account = "        if report['status'] in ('PARTIAL_NATIVE_STARTUP_PROGRESS',"
     proof = "        if report['status'] in (" + statuses + "'PARTIAL_NATIVE_STARTUP_PROGRESS',"
@@ -248,8 +282,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--toolkit", type=Path, required=True)
     parser.add_argument("--stop-at-home", action="store_true")
+    parser.add_argument("--stop-at-stock-deck", action="store_true")
     args = parser.parse_args()
-    prepare(args.toolkit.resolve(strict=True), stop_at_home=args.stop_at_home)
+    prepare(args.toolkit.resolve(strict=True), stop_at_home=args.stop_at_home, stop_at_stock_deck=args.stop_at_stock_deck)
 
 
 if __name__ == "__main__":

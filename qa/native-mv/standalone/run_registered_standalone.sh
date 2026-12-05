@@ -3,10 +3,11 @@ set -euo pipefail
 umask 077
 
 probe=()
-home_hook=()
+toolkit_options=()
 case "$1" in
   --stock-download) probe=(--probe download) ;;
-  --stock-home) probe=(--probe home); home_hook=(--stop-at-home) ;;
+  --stock-home) probe=(--probe home); toolkit_options=(--stop-at-home) ;;
+  --stock-deck) probe=(--probe deck); toolkit_options=(--stop-at-stock-deck) ;;
   *) fixture=$(realpath -- "$1") ;;
 esac
 client=$(realpath -- "$2")
@@ -68,7 +69,7 @@ toolkit_ref=c04501f6ad25184dd63deadd9e976e835756ad2c
 git init -q "$toolkit"
 git -C "$toolkit" fetch -q --depth 1 https://github.com/tagundo/elichika.git "$toolkit_ref"
 git -C "$toolkit" checkout -q --detach "$toolkit_ref"
-"$qa_python" -B "$root/qa/native-mv/standalone/prepare_toolkit.py" --toolkit "$toolkit" "${home_hook[@]}"
+"$qa_python" -B "$root/qa/native-mv/standalone/prepare_toolkit.py" --toolkit "$toolkit" "${toolkit_options[@]}"
 "$qa_python" -B "$toolkit/qa/prepare_ocr_languages.py" --destination "$scratch/tessdata" --evidence "$evidence"
 
 progress package
@@ -104,6 +105,7 @@ if [[ ${#probe[@]} == 0 ]]; then
   export REGISTERED_STANDALONE_OBSERVE_DEPTH=1
   export MV_PRESEED_QUALITY=10
 fi
+if [[ ${probe[1]:-} == deck ]]; then export MV_EXPORT_LIVE=12035 MV_PRESEED_QUALITY=10; fi
 
 progress android
 docker run --detach --privileged --name "$container" --publish "$serial:5555" --volume /data "$REDROID_IMAGE" \
