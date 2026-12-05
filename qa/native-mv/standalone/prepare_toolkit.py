@@ -21,6 +21,8 @@ DECK_TYPE_ANCHOR = 'mvNumber(mvBacking(vo,"LiveMvDeckType"))'
 DECK_HELPER_ANCHOR = "function observeExistingMusicRowsAndMvTabs(screen,raycaster) {"
 DECK_TARGET_ANCHOR = ";entry.target=mvUiTarget(button,screen,raycaster);}"
 RAYCAST_ID_ANCHOR = 'firstName: text(maybe(hit, "get_name", null)), firstPath: hierarchy(transform(hit)) };'
+CLIPPING_ANCHOR = 'function rectAndClipping(tr, screen) {\n    var canvas = canvasFor(tr), original = rawRect(tr, canvas, screen);'
+UI_TARGET_ANCHOR = 'function mvUiTarget(object,screen,raycaster) {\n  var geometry = rectAndClipping(transform(object),screen), activity = active(object);'
 DECK_TARGET_READ = """;entry.target=mvUiTarget(button,screen,raycaster);
           entry.target.interactable=interactable(button);
           Object.assign(entry.target, standaloneDeckControl(button));
@@ -48,7 +50,15 @@ function standaloneDeckArea(button,target,screen,raycaster,tabGroupPath) {
   try {
     var receiverId=String(instanceId(gameObject(button)));
     result.graphicTarget=maybe(area,"get_raycastTarget",null);
-    result.target=mvUiTarget(area,screen,raycaster);
+    var conventional=mvUiTarget(area,screen,raycaster);
+    var projection=standaloneAreaProjection(area);
+    result.eventCameraKnown=projection!==null;
+    result.target=projection ? mvUiTarget(area,screen,raycaster,projection) : conventional;
+    if (projection) {
+      result.eventCameraIsNull=!exists(projection.camera);
+      var expected=conventional.center, actual=result.target.center;
+      result.eventCameraCenterMatches=Math.abs(expected.x-actual.x)<=1 && Math.abs(expected.y-actual.y)<=1;
+    }
     var areaTarget=result.target;
     if (!areaTarget.active || !areaTarget.enabled || !areaTarget.visible || !areaTarget.groupsInteractable ||
         !areaTarget.blocksRaycasts || result.graphicTarget!==true || typeof raycaster.inspect!=="function") return result;
@@ -101,6 +111,16 @@ function standaloneDeckArea(button,target,screen,raycaster,tabGroupPath) {
     }
   } catch (_) { result.firstHit="unavailable"; result.point=null; }
   return result;
+}
+function standaloneAreaProjection(area) {
+  try {
+    var canvas=call(area,"get_canvas"), type=findClass("UnityEngine.UI.GraphicRaycaster",true);
+    if (!exists(canvas) || !type) return null;
+    var graphicRaycaster=component(gameObject(canvas),type);
+    if (!exists(graphicRaycaster) || call(graphicRaycaster,"get_isActiveAndEnabled")!==true) return null;
+    var camera=call(graphicRaycaster,"get_eventCamera");
+    return {camera:exists(camera)?camera:nullObject()};
+  } catch (_) { return null; }
 }
 """
 DECK_ANCHOR = "            if choose(tree, [r'^PlayButton$'], 'start-mv'):\n"
@@ -235,6 +255,14 @@ def standalone_observer(bundle):
                              "Deck type and hit readers")
     source, _ = replace_once(source, RAYCAST_ID_ANCHOR, 'firstId: String(instanceId(hit)), '+RAYCAST_ID_ANCHOR,
                              "Private raycast object identity")
+    source, _ = replace_once(source, CLIPPING_ANCHOR,
+                             CLIPPING_ANCHOR.replace('tr, screen)', 'tr, screen, projection)', 1)
+                             .replace('= canvasFor(tr)', '= projection || canvasFor(tr)', 1),
+                             "Optional native GraphicRaycaster projection")
+    source, _ = replace_once(source, UI_TARGET_ANCHOR,
+                             UI_TARGET_ANCHOR.replace('screen,raycaster)', 'screen,raycaster,projection)', 1)
+                             .replace('transform(object),screen)', 'transform(object),screen,projection)', 1),
+                             "Pass the native GraphicRaycaster projection")
     return source.encode("utf-8")
 
 
