@@ -1,8 +1,8 @@
-name: Verify production Android 2026.12.06.2 Stage file picker
+name: Verify signed Android Stage R5 to R6 file picker upgrade
 
 on:
   push:
-    branches: [codex/verify-signed0602-composed-stage-picker]
+    branches: [codex/verify-signed0602-stage-r6-upgrade]
 
 permissions:
   actions: read
@@ -20,10 +20,11 @@ jobs:
       APP_CODE: '2026120602'
       PRODUCTION_APK_SHA: f494611b0e027e159822217d84365421ec911c6cb591219439da28efad4c849c
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      PREVIOUS_SHA: 1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5
-      REVISION_ASSET: '837365699'
-      REVISION_SHA: e0b30ec724c86826ee81c12285990f48fb41aff90020cbf5266d828e0d3ccc29
-      REVISION_EDITOR_CATALOG: f3bf234cddce46c34d765fd18827648468fd705540a441fa0c0230702c3ef423
+      PREVIOUS_SHA: e0b30ec724c86826ee81c12285990f48fb41aff90020cbf5266d828e0d3ccc29
+      PREVIOUS_EDITOR_CATALOG: f3bf234cddce46c34d765fd18827648468fd705540a441fa0c0230702c3ef423
+      REVISION_ASSET: '837587325'
+      REVISION_SHA: 731327152bc20ad3fbae7ea71131bfbe604ddbc3eed85d2eb6453e32cf4e75a0
+      REVISION_EDITOR_CATALOG: 05e7126bc0dddec39b8d1c75f25941b433190ffb959368e886afff38f695611b
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -74,10 +75,10 @@ jobs:
           unlink "$work/receipt.zip"
           gh api "repos/$GITHUB_REPOSITORY/releases/470192077" | jq -e \
             --arg prev "sha256:$PREVIOUS_SHA" --arg revision "sha256:$REVISION_SHA" --argjson id "$REVISION_ASSET" '
-              .draft==true and any(.assets[]; .id==836093090 and .digest==$prev)
-              and any(.assets[]; .id==$id and .state=="uploaded" and .size==43405516 and .digest==$revision
-                and .name=="SIFAC-0540-Standalone-R5-Stage-Binding-QA.sifasmv")' >/dev/null
-          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/836093090" > "$work/old.sifasmv"
+              .draft==true and any(.assets[]; .id==837365699 and .state=="uploaded" and .size==43405516 and .digest==$prev)
+              and any(.assets[]; .id==$id and .state=="uploaded" and .size==43409554 and .digest==$revision
+                and .name=="SIFAC-0540-Mahoutsukai.sifasmv")' >/dev/null
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/837365699" > "$work/old.sifasmv"
           gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$REVISION_ASSET" > "$work/new.sifasmv"
           printf '%s  %s\n' "$PREVIOUS_SHA" "$work/old.sifasmv" "$REVISION_SHA" "$work/new.sifasmv" | sha256sum --check --status
       - name: Run the signed build on disposable ARM64 Android
@@ -129,10 +130,11 @@ jobs:
             --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$(cat "$work/apk.sha")" \
             --previous "$work/old.sifasmv" --previous-sha256 "$PREVIOUS_SHA" --pack "$work/new.sifasmv" \
             --pack-sha256 "$REVISION_SHA" --capture "$work/headers.log" --report "$work/result.json" \
-            --require-original-mode
-          jq -e --arg editor "$REVISION_EDITOR_CATALOG" --arg apk "$PRODUCTION_APK_SHA" --arg pack "$REVISION_SHA" '
+            --require-original-mode --expected-editor-predecessors 3
+          jq -e --arg previous "$PREVIOUS_EDITOR_CATALOG" --arg editor "$REVISION_EDITOR_CATALOG" --arg apk "$PRODUCTION_APK_SHA" --arg pack "$REVISION_SHA" '
             .status=="PASS_SIGNED_ANDROID_STAGE_SAF_INSTALL" and .androidFilesUnchangedOnRetry==true
             and .originalDefaultVisible==true and .apkSha256==$apk and .packageSha256==$pack
+            and .editorPredecessors==3 and .trials.initial.catalogSha256==$previous
             and .trials.upgrade.catalogSha256==$editor and .trials.retry.catalogSha256==$editor
             and all(.trials[]; .androidDocumentsVisible and .confirmedInStage and .installComplete)' "$work/result.json" >/dev/null
       - name: Retain only bounded verification metadata

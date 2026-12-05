@@ -179,6 +179,7 @@ def main():
     parser.add_argument("--capture", required=True, type=Path)
     parser.add_argument("--report", required=True, type=Path)
     parser.add_argument("--require-original-mode", action="store_true")
+    parser.add_argument("--expected-editor-predecessors", type=int, default=2)
     args = parser.parse_args()
     report = {"status": "IN_PROGRESS", "phase": "identify", "apkSha256": args.apk_sha256,
               "packageSha256": args.pack_sha256, "trials": {}}
@@ -188,10 +189,10 @@ def main():
         next_pack = pack_identity(args.pack, args.pack_sha256)
         before, _ = declared_profile(args.previous)
         after, predecessors = declared_profile(args.pack)
-        ensure(isinstance(predecessors, list) and len(predecessors) == 2 and after != before
+        ensure(isinstance(predecessors, list) and len(predecessors) == args.expected_editor_predecessors and after != before
                and before in {entry["sha256"] for entry in predecessors},
-               "The exact revision does not declare both predecessors and include the Android update baseline")
-        report["editorPredecessors"] = 2
+               "The exact revision lacks the expected predecessor count or Android update baseline")
+        report["editorPredecessors"] = len(predecessors)
         device = Device("adb", args.serial)
 
         def booted():
