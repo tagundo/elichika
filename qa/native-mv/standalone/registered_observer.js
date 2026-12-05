@@ -1,5 +1,8 @@
   // Inserted only in the private standalone QA observer copy.
   var registeredMachine = null, registeredNonce = null, registeredGeneration = 0;
+  ALLOW["UnityEngine.Shader"].push("GetGlobalTexture");
+  SIG["UnityEngine.Shader::GetGlobalTexture"] = INT;
+  ALLOW["UnityEngine.RenderTexture"].push("get_depth", "IsCreated");
 
   function registeredClock(ctx, result, playable, machine) {
     var state = H.call(H.findClass("DotUnder.State"), "get_Inst");
@@ -39,7 +42,45 @@
     return position ? {instanceId: iid(floor), z: position[2]} : null;
   }
 
-  rpc.exports.registeredmv = function (withStageTransform) {
+  function registeredDepthTexture(ctx, texture) {
+    if (!alive(texture)) return null;
+    var render = isA(texture, H.findClass("UnityEngine.RenderTexture", true));
+    return { id: iid(texture), width: g(ctx, "UnityEngine.Texture", "get_width", texture),
+      height: g(ctx, "UnityEngine.Texture", "get_height", texture), renderTexture: render,
+      format: render ? g(ctx, "UnityEngine.RenderTexture", "get_format", texture, enumInt) : null,
+      depthBits: render ? g(ctx, "UnityEngine.RenderTexture", "get_depth", texture) : null,
+      created: render ? g(ctx, "UnityEngine.RenderTexture", "IsCreated", texture, bool) : null };
+  }
+
+  function registeredCameraDepth(ctx, director) {
+    var manager = H.call(director, "get_CameraManager");
+    var main = alive(manager) ? H.call(manager, "get_MainCamera") : null;
+    var camera = alive(main) ? H.call(main, "get_Camera") : null;
+    if (!alive(camera)) return null;
+    var unityCamera = "UnityEngine.Camera", shader = "UnityEngine.Shader";
+    var mode = g(ctx, unityCamera, "get_depthTextureMode", camera, enumInt);
+    var quality = fv(manager, "liveQualitySetting");
+    var result = { cameraId: iid(camera), active: g(ctx, "UnityEngine.Behaviour", "get_isActiveAndEnabled", camera, bool),
+      width: g(ctx, unityCamera, "get_pixelWidth", camera), height: g(ctx, unityCamera, "get_pixelHeight", camera),
+      mode: mode, depthFlag: mode === null ? null : (mode & 1) !== 0,
+      quality: { mode: numberField(quality, ["<Quality>k__BackingField"]),
+        renderingResolution: numberField(quality, ["<RenderingResolution>k__BackingField"]),
+        postEffect: numberField(quality, ["<PostEffect>k__BackingField"]),
+        memberSpotLightShaft: numberField(quality, ["<MemberSpotLightShaft>k__BackingField"]),
+        unityMsaa: g(ctx, "UnityEngine.QualitySettings", "get_antiAliasing", null) },
+      managerDepth: registeredDepthTexture(ctx, fv(manager, "depthBuffer")),
+      globalQuerySucceeded: false, globalDepth: null, globalMatchesManager: null };
+    try {
+      var depthProperty = inv(ctx, shader, "PropertyToID", null, [Il2Cpp.string("_CameraDepthTexture")]);
+      var globalDepth = inv(ctx, shader, "GetGlobalTexture", null, [depthProperty]);
+      result.globalDepth = registeredDepthTexture(ctx, globalDepth);
+      result.globalQuerySucceeded = true;
+      if (result.globalDepth && result.managerDepth) result.globalMatchesManager = result.globalDepth.id === result.managerDepth.id;
+    } catch (_) {}
+    return result;
+  }
+
+  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe) {
     requireReady();
     return H.onMain(function () {
       var ctx = new Ctx("frame", {}), result = {scene: H.metadata().scene};
@@ -82,6 +123,12 @@
           (result.seconds <= 5 || result.seconds >= 45.7 && result.seconds <= 50.35)) {
         try { result.stageFloor = registeredStageFloor(ctx, stage); }
         catch (_) { result.stageFloor = null; }
+      }
+      if (withDepthProbe === true && result.stageLoaded && result.musicPlaying && !result.musicPaused &&
+          (result.seconds <= 5 || result.seconds >= 45.7 && result.seconds <= 47 ||
+            result.seconds >= 48 && result.seconds <= 50.35)) {
+        try { result.cameraDepth = registeredCameraDepth(ctx, director); }
+        catch (_) { result.cameraDepth = null; }
       }
       return result;
     });

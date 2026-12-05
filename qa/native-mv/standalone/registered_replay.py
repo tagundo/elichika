@@ -249,6 +249,9 @@ def run_registered(context):
     result = context["result"]
     out = Path(os.environ["REGISTERED_STANDALONE_METRICS"])
     proof = {"schema": "elichika.registered-standalone-mv/1", "status": "failed", "phase": "catalog"}
+    observe_depth = os.getenv("REGISTERED_STANDALONE_OBSERVE_DEPTH") == "1"
+    if observe_depth:
+        proof["cameraDepthProbe"] = {"sampling": "unity-main-thread-rpc", "early": [], "around46s": [], "around48s": []}
     playback = None
     try:
         target = target_from_fixture(Path(os.environ["REGISTERED_STANDALONE_FIXTURE"]))
@@ -268,8 +271,16 @@ def run_registered(context):
         context["lifetime"]("registered-start")
         while not playback.finished and time.monotonic() < deadline:
             proof["phase"] = playback.phase
-            sample = context["rpc"](lambda: context["agent"]().exports_sync.registeredmv(target["stageTransform"]), timeout=8)
+            sample = context["rpc"](lambda: context["agent"]().exports_sync.registeredmv(
+                target["stageTransform"], observe_depth), timeout=8)
             playback.observe(sample, time.monotonic())
+            if observe_depth and "cameraDepth" in sample:
+                seconds = sample["seconds"]
+                window = "early" if seconds <= 5 else "around46s" if seconds < 48 else "around48s"
+                rows = proof["cameraDepthProbe"][window]
+                if len(rows) < 6 and (not rows or rows[-1]["frame"] != sample["frame"]):
+                    rows.append({"seconds": round(seconds, 4), "frame": sample["frame"],
+                                 "cameraDepth": sample["cameraDepth"]})
             if not playback.finished:
                 time.sleep(.12 if playback.phase in {"native-end", "native-return"} else .4)
         proof["phase"] = playback.phase

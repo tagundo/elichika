@@ -45,6 +45,14 @@ registered song and Original deck.
 3. Reuse the r8 Redroid initialization marker, OCR models and pinned
    Frida 16.6.6 observer. Prepare the check in the disposable copy.
 
+Set `REGISTERED_STANDALONE_OBSERVE_DEPTH=1` to add a bounded camera-depth receipt
+without changing playback or quality. The receipts identify the actual main MV
+camera, its depth mode, the effective LiveQuality mode and both the manager's
+depth attachment and `_CameraDepthTexture` lookup. The GL quality modes are 10
+for 3D Maximum, 20 for 3D High and 30 for the middle 3D mode. The Unity-thread
+RPC reads metadata between frames. An absent global texture in this sample
+does not establish what was bound during the transparent render pass.
+
 ~~~sh
 python3 -B qa/native-mv/standalone/prepare_toolkit.py --toolkit "$toolkit"
 export REGISTERED_STANDALONE_FIXTURE="$private/fixture"
