@@ -44,6 +44,21 @@ def cracker(row, **changes):
 
 
 class RegisteredReplayTest(unittest.TestCase):
+    def test_exact_main_camera_post_render_frames_can_prove_a_stage_that_pre_eval_reads_miss(self):
+        played = Playback({**TARGET, "stageTransform": True})
+        for second, z in ((.9, 0.), (3., 4.237485885620117), (46.8, 4.237485885620117), (49., 0.)):
+            post = sample(second, phase="main-camera-post-render", stageFloor={"instanceId": 72, "z": z})
+            current = sample(second + .1, stagePostRender=post, stagePostRenderArmed=True,
+                             stageFloor={"instanceId": 72, "z": 0.})
+            played.observe(current, second + .1)
+        proof = played.snapshot()
+        self.assertTrue(proof["nativeStageTransform"]["verified"])
+        self.assertFalse(proof["nativeStagePreRenderEffects"]["nativeStageTransform"]["verified"])
+        self.assertTrue(proof["nativeStageTimingProbe"]["verified"])
+        foreign = sample(49.2, phase="main-camera-post-render", director=999)
+        played.observe(sample(49.3, stagePostRender=foreign), 49.3)
+        self.assertEqual(played.snapshot()["nativeStageTransform"]["samples"], 4)
+
     def test_native_stage_rig_receipt_distinguishes_the_authored_scene_from_a_stock_namesake(self):
         markers = {"serializedAnimator": True, "floorPresent": True, "crackerPresent": True}
         stock = {"rootCount": 2, "authoredRoots": 1, "directRigs": 0}

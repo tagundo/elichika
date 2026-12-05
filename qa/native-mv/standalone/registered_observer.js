@@ -2,6 +2,8 @@
   var registeredMachine = null, registeredNonce = null, registeredGeneration = 0;
   var registeredRibbonWeighted = false, registeredRibbonWeightReads = 0;
   var registeredStageProbe = null, registeredStageReads = 0, registeredAssetIdentity = null;
+  var registeredStageClipPath = null, registeredGraphSearches = 0;
+  var registeredRenderListener = null, registeredPendingRender = null, registeredLastRender = null;
   ALLOW["UnityEngine.Shader"].push("GetGlobalTexture");
   SIG["UnityEngine.Shader::GetGlobalTexture"] = INT;
   ALLOW["UnityEngine.RenderTexture"].push("get_depth", "IsCreated");
@@ -32,6 +34,9 @@
       registeredStageProbe = null;
       registeredStageReads = 0;
       registeredAssetIdentity = null;
+      registeredStageClipPath = null;
+      registeredGraphSearches = 0;
+      registeredLastRender = null;
     }
     result.live = H.call(selected, "get_LiveMasterId");
     result.musicGeneration = registeredGeneration;
@@ -43,6 +48,95 @@
     result.musicPaused = H.call(machine, "get_IsPausedMusic") === true;
     result.seconds = inv(ctx, "UnityEngine.Playables.PlayableDirector", "get_time", playable);
     result.frame = inv(ctx, "UnityEngine.Time", "get_frameCount", null);
+    return true;
+  }
+
+  function registeredGraphClocks(ctx, director) {
+    var graph = H.call(director, "get_playableGraph");
+    var count = H.call(graph, "GetRootPlayableCount");
+    if (!Number.isInteger(count) || count < 1 || count > 8) return null;
+    var playback = H.call(H.call(graph, "GetRootPlayable", [0]), "GetHandle");
+    var proof = {rootCount: count, rootSeconds: H.call(playback, "GetTime"),
+      rootPreviousSeconds: H.call(playback, "GetPreviousTime")};
+
+    function handleAt(path) {
+      var handle = H.call(H.call(graph, "GetRootPlayable", [path[0]]), "GetHandle");
+      for (var index = 1; index < path.length; index++) {
+        handle = H.call(H.call(handle, "GetInput", [path[index]]), "GetHandle");
+      }
+      return handle;
+    }
+
+    if (!registeredStageClipPath && registeredGraphSearches < 3) {
+      registeredGraphSearches++;
+      var started = Date.now(), visited = 0;
+      try {
+        var clipType = H.findClass("UnityEngine.Animations.AnimationClipPlayable");
+        var queue = Array.from({length: count}, function (_, index) { return [index]; });
+        while (queue.length && visited++ < 640 && Date.now() - started < 650) {
+          var path = queue.pop(), handle = handleAt(path);
+          if (!handle || H.call(handle, "IsValid") !== true) continue;
+          var type = H.call(handle, "GetPlayableType"), full = H.call(type, "get_FullName");
+          if (full && full.content === "UnityEngine.Animations.AnimationClipPlayable" &&
+              clipType.valueTypeSize === handle.type.class.valueTypeSize) {
+            var clip = H.call(new Il2Cpp.ValueType(handle.handle, clipType.type), "GetAnimationClip");
+            if (alive(clip) && nameOf(ctx, clip) === "ElichikaStageTransforms") {
+              registeredStageClipPath = path;
+              break;
+            }
+          }
+          if (path.length >= 16) continue;
+          var children = H.call(handle, "GetInputCount");
+          if (Number.isInteger(children) && 0 < children && children <= 256) {
+            for (var child = children - 1; child >= 0; child--) queue.push(path.concat(child));
+          }
+        }
+      } catch (_) {}
+      proof.searchVisited = visited;
+    }
+    if (registeredStageClipPath) {
+      var stageClip = handleAt(registeredStageClipPath);
+      if (stageClip && H.call(stageClip, "IsValid") === true) {
+        proof.stageClipSeconds = H.call(stageClip, "GetTime");
+        proof.stageClipPreviousSeconds = H.call(stageClip, "GetPreviousTime");
+      }
+    }
+    return proof;
+  }
+
+  function registeredPostRender(director, playable, machine, rig) {
+    var manager = H.call(director, "get_CameraManager");
+    var camera = H.call(H.call(manager, "get_MainCamera"), "get_Camera");
+    if (!alive(camera) || !alive(rig)) return false;
+    if (!registeredRenderListener) {
+      var callback = H.findClass("UnityEngine.Camera", true).method("FireOnPostRender", 1);
+      if (!callback.isStatic || callback.parameters[0].type.name !== "UnityEngine.Camera" || callback.virtualAddress.isNull()) return false;
+      registeredRenderListener = Interceptor.attach(callback.virtualAddress, {
+        onEnter: function (args) {
+          var pending = registeredPendingRender;
+          this.capture = pending && this.threadId === pending.tid && args[0].equals(pending.camera) ? pending : null;
+        },
+        onLeave: function () {
+          var request = this.capture;
+          if (!request || request !== registeredPendingRender || request.generation !== registeredGeneration) return;
+          registeredPendingRender = null;
+          try {
+            var render = {phase: "main-camera-post-render"};
+            if (!registeredClock(request.ctx, render, request.playable, request.machine)) return;
+            if (render.musicPlaying !== true || render.musicPaused || render.musicFinished) return;
+            try { render.graph = registeredGraphClocks(request.ctx, request.playable); } catch (_) {}
+            try { render.stageFloor = registeredStageFloor(request.ctx, request.rig); } catch (_) {}
+            if (45 <= render.seconds && render.seconds <= 52)
+              try { render.stageShafts = registeredStageShafts(request.ctx, request.rig); } catch (_) {}
+            if ([48, 79.2].some(function (cue) { return Math.abs(render.seconds - cue) <= 3; }))
+              try { render.stageCracker = registeredCracker(request.ctx, request.rig); } catch (_) {}
+            registeredLastRender = render;
+          } catch (_) {}
+        }
+      });
+    }
+    registeredPendingRender = {ctx: new Ctx("frame", {}), tid: Process.getCurrentThreadId(), camera: camera.handle,
+      generation: registeredGeneration, playable: playable, machine: machine, rig: rig};
     return true;
   }
 
@@ -225,7 +319,7 @@
     var encoded = (scale[0] - 1) * 8192;
     return { clockId: iid(clock), rendererId: iid(draw[0]), shaderId: iid(shader),
       row: scale[0] !== null && scale[1] === 1 && scale[2] === 1 && Number.isInteger(encoded) &&
-        encoded >= 0 && encoded < 8192 ? encoded - 1 : null,
+        encoded >= 0 && encoded < 8192 ? encoded - 1 : null, clockScaleX: scale[0],
       carrierVertices: g(ctx, "UnityEngine.Mesh", "get_vertexCount", mesh),
       sourceShader: nameOf(ctx, shader) === "Elichika/StageCracker",
       shaderSupported: g(ctx, "UnityEngine.Shader", "get_isSupported", shader, bool),
@@ -525,6 +619,10 @@
       var playable = H.call(director, "get_TimelineDirector");
       var machine = H.call(director, "get_MusicMachine");
       if (!alive(playable) || !isObj(machine) || !registeredClock(ctx, result, playable, machine)) return result;
+      if (registeredLastRender) {
+        result.stagePostRender = registeredLastRender;
+        registeredLastRender = null;
+      }
       // Native FinishMusic pins the clock to MusicLength and sets this flag.
       // Read the terminal sample before the scene has to retain its performers.
       if (result.musicFinished) return result;
@@ -591,7 +689,9 @@
           var offset = Math.abs(result.seconds - cue);
           return offset >= .099999 && offset <= 2.000001;
         });
-        if (floorWindow || shaftWindow || crackerWindow) {
+        var stageReadbackWindow = result.seconds <= 5 || result.seconds >= 45 && result.seconds <= 52 ||
+          result.seconds >= 76 && result.seconds <= 83;
+        if (floorWindow || shaftWindow || crackerWindow || withStageIdentity === true && stageReadbackWindow) {
           var rig = null;
           try {
             var observation = registeredStageRig(ctx, stage, director, playable, playableAsset);
@@ -600,6 +700,10 @@
               result.stageRig = observation.proof;
             }
           } catch (_) {}
+          if (withStageIdentity === true && stageReadbackWindow && alive(rig)) {
+            try { result.stagePreGraph = registeredGraphClocks(ctx, playable); } catch (_) {}
+            try { result.stagePostRenderArmed = registeredPostRender(director, playable, machine, rig); } catch (_) {}
+          }
           if (floorWindow) {
             try { result.stageFloor = registeredStageFloor(ctx, rig); } catch (_) { result.stageFloor = null; }
           }
@@ -619,4 +723,10 @@
       }
       return result;
     });
+  };
+  rpc.exports.registeredstoprender = function () {
+    registeredPendingRender = null;
+    registeredLastRender = null;
+    if (registeredRenderListener) registeredRenderListener.detach();
+    registeredRenderListener = null;
   };

@@ -543,6 +543,12 @@ class Playback:
         self.stage_shafts = StageShaftWitness(shafts) if shafts else None
         cracker = target.get("crackerClock")
         self.stage_cracker = StageCrackerWitness(cracker) if cracker else None
+        self.post_transform = StageTransformWitness() if self.stage_transform else None
+        self.post_shafts = StageShaftWitness(shafts) if shafts else None
+        self.post_cracker = StageCrackerWitness(cracker) if cracker else None
+        self.stage_readback = {"beforeRender": {}, "afterRender": {}}
+        self.render_hook_armed = False
+        self.last_post_frame = None
 
     def identity(self, sample):
         director, music = sample.get("director"), sample.get("musicGeneration")
@@ -565,6 +571,52 @@ class Playback:
         seconds = sample.get("seconds")
         if type(seconds) in (int, float) and math.isfinite(seconds) and seconds >= self.last["seconds"] - .001:
             self.terminal["directorSeconds"] = round(seconds, 3)
+
+    def observe_stage_readback(self, sample):
+        def readback(source, timing, graph):
+            seconds, frame = source.get("seconds"), source.get("frame")
+            if type(seconds) not in (int, float) or not math.isfinite(seconds) or type(frame) is not int:
+                return
+            window = next((name for name, start, end in (("opening", .2, 5), ("around48", 45, 52), ("around79", 76, 83))
+                           if start <= seconds <= end), None)
+            if window is None:
+                return
+            samples = self.stage_readback[timing].setdefault(window, [])
+            if len(samples) >= 18 or samples and samples[-1]["frame"] == frame:
+                return
+            row = {"seconds": round(seconds, 6), "frame": frame, "audioMs": source["musicMs"]}
+            fields = {"floorZ": (source.get("stageFloor") or {}).get("z"),
+                      "crackerScaleX": (source.get("stageCracker") or {}).get("clockScaleX"),
+                      "crackerRow": (source.get("stageCracker") or {}).get("row")}
+            fields.update({key: graph.get(key) for key in ("rootSeconds", "rootPreviousSeconds", "stageClipSeconds",
+                                                           "stageClipPreviousSeconds", "rootCount", "searchVisited")})
+            row.update({key: round(value, 7) for key, value in fields.items()
+                        if type(value) in (int, float) and math.isfinite(value)})
+            draws = (source.get("stageShafts") or {}).get("draws")
+            if isinstance(draws, list) and len(draws) <= 32:
+                row["shaftActive"] = sum(draw.get("active") is True for draw in draws if isinstance(draw, dict))
+                row["shaftVisible"] = sum(draw.get("visible") is True for draw in draws if isinstance(draw, dict))
+            samples.append(row)
+
+        self.render_hook_armed |= sample.get("stagePostRenderArmed") is True
+        readback(sample, "beforeRender", sample.get("stagePreGraph") or {})
+        post = sample.get("stagePostRender")
+        if (not isinstance(post, dict) or post.get("phase") != "main-camera-post-render"
+                or any(post.get(key) != sample.get(key) for key in ("live", "director", "musicGeneration"))
+                or type(post.get("seconds")) not in (int, float) or not math.isfinite(post["seconds"])
+                or type(post.get("musicMs")) is not int or type(post.get("frame")) is not int
+                or abs(post["seconds"] - post["musicMs"] / 1000) > .25
+                or not 0 <= post["frame"] <= sample["frame"]
+                or self.last_post_frame is not None and post["frame"] <= self.last_post_frame):
+            return
+        self.last_post_frame = post["frame"]
+        readback(post, "afterRender", post.get("graph") or {})
+        if self.post_transform:
+            self.post_transform.observe(post)
+        if self.post_shafts:
+            self.post_shafts.observe(post)
+        if self.post_cracker:
+            self.post_cracker.observe(post)
 
     def observe(self, sample, wall):
         scene = sample.get("scene")
@@ -627,6 +679,7 @@ class Playback:
                     "The standalone director, frame sequence or music clock restarted.")
             if (sample["seconds"], sample["musicMs"]) == (self.last["seconds"], self.last["musicMs"]):
                 self.duplicate_samples += 1
+                self.observe_stage_readback(sample)
                 return
             require(0 <= wall - self.last_wall and sample["seconds"] - self.last["seconds"]
                     <= (wall - self.last_wall) * 1.6 + .7, "The standalone director jumped instead of playing.")
@@ -634,6 +687,7 @@ class Playback:
         self.last_wall = wall
         self.last = sample
         self.samples += 1
+        self.observe_stage_readback(sample)
         if sample["seconds"] >= self.target["duration"] - 1.25:
             self.phase = "native-end"
         if self.stage_transform:
@@ -668,6 +722,19 @@ class Playback:
             result["nativeStageShafts"] = self.stage_shafts.metrics()
         if self.stage_cracker:
             result["nativeStageCracker"] = self.stage_cracker.metrics()
+        if self.render_hook_armed:
+            post = {"captureSource": "original-main-camera-post-render", "readback": self.stage_readback}
+            after = {}
+            for name, witness in (("nativeStageTransform", self.post_transform), ("nativeStageShafts", self.post_shafts),
+                                  ("nativeStageCracker", self.post_cracker)):
+                if witness:
+                    after[name] = witness.metrics()
+            post["effects"] = after
+            post["verified"] = bool(after) and all(witness["verified"] for witness in after.values())
+            result["nativeStageTimingProbe"] = post
+            if post["verified"]:
+                result["nativeStagePreRenderEffects"] = {key: result[key] for key in after}
+                result.update(after)
         if self.target.get("verifyCorrectedProp"):
             result["nativeMemberProp"] = self.member_prop or {"verified": False}
         if self.target.get("verifyNativeStageIdentity"):
@@ -813,6 +880,11 @@ def run_registered(context):
             except Exception:
                 proof["nativeEntryExceptionTrace"] = {}
         try:
+            if playback and playback.render_hook_armed:
+                try:
+                    context["rpc"](lambda: context["agent"]().exports_sync.registeredstoprender(), timeout=6)
+                except Exception:
+                    pass
             context["release_observers"]()
         finally:
             with out.open("x", encoding="utf-8") as stream:
