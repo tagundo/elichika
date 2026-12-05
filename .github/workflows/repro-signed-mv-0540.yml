@@ -1,0 +1,71 @@
+name: Diagnose signed Android 0540 playback
+on:
+  push:
+    branches: [codex/0540-signed-7-render-repro]
+
+permissions:
+  contents: write # GitHub requires access to both owner draft assets.
+
+jobs:
+  signed-native-mv:
+    if: github.repository == 'tagundo/elichika'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 28
+    env:
+      GH_TOKEN: ${{ github.token }}
+      APK_SHA: 3848913d335127e12336186ab7142359ecc3ebef330b5b63e4db0cdbc3fb1cf0
+      PACK_SHA: 1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5
+      SIGNER_SHA: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
+      REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare clean Android and obtain pinned draft bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/production-mv"
+          mkdir -p "$work/android-data"
+          test "$(uname -m)" = aarch64
+          sudo apt-get update -qq
+          sudo apt-get install -y adb apksigner aapt
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          docker run --detach --privileged --name elichika-signed-mv-repro \
+            --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
+            androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest \
+            androidboot.redroid_width=1920 androidboot.redroid_height=1080 androidboot.redroid_fps=30 ro.secure=0
+          gh api "repos/$GITHUB_REPOSITORY/releases/470192077" |
+            jq -e --arg apk "$APK_SHA" --arg mv "$PACK_SHA" '
+              .draft == true
+              and any(.assets[]; .id == 836410453 and .name == "elichika-2026.12.05.7.apk" and
+                .state == "uploaded" and .size == 381465099 and .digest == ("sha256:" + $apk))
+              and any(.assets[]; .id == 836093090 and .name == "SIFAC-0540.sifasmv" and
+                .state == "uploaded" and .size == 42659778 and .digest == ("sha256:" + $mv))
+            ' >/dev/null
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/836410453" > "$work/signed.apk"
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/836093090" > "$work/SIFAC-0540.sifasmv"
+          printf '%s  %s\n' "$APK_SHA" "$work/signed.apk" "$PACK_SHA" "$work/SIFAC-0540.sifasmv" | sha256sum -c
+      - name: Reproduce through the signed app's 3D MV picker
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/production-mv"
+          device=127.0.0.1:5555
+          signer=$(apksigner verify --print-certs "$work/signed.apk" |
+            awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}')
+          test "$signer" = "$SIGNER_SHA"
+          badging=$(aapt dump badging "$work/signed.apk")
+          [[ "$badging" == "package: name='com.tagundo.elichika' versionCode="*"' versionName='2026.12.05.7'"* ]]
+          if grep -q '^application-debuggable' <<< "$badging"; then exit 1; fi
+          python3 -m venv "$work/venv"
+          "$work/venv/bin/pip" install --disable-pip-version-check websockets==15.0.1
+          "$work/venv/bin/python" -B qa/native-mv/local-app/repro_signed_mv_0540.py \
+            --serial "$device" --apk "$work/signed.apk" --apk-sha256 "$APK_SHA" --pack "$work/SIFAC-0540.sifasmv"
+      - name: Stop the disposable device
+        if: always()
+        run: docker rm -f elichika-signed-mv-repro >/dev/null 2>&1 || true
