@@ -152,7 +152,7 @@ def stage_fixture(source, output, stock_pack, bundle=None):
 
 def verify_playback(receipt, device, screenshot=None):
     sys.path.insert(0, str(ROOT / "qa/native-mv/local-app"))
-    from editor_before_mod_qa import APP, EXTERNAL_CACHE, installed_catalog_hashes, verify_installed_managed_pack
+    from editor_before_mod_qa import APP, CONTENT, EXTERNAL_CACHE, installed_catalog_hashes, verify_installed_managed_pack
 
     require(receipt.get("schema") == SCHEMA, "The stage fixture receipt is unrecognized.")
     pid = device.pid()
@@ -169,8 +169,8 @@ def verify_playback(receipt, device, screenshot=None):
         for args in (("run-as", APP, "test", "!", "-e", "files/files/pkgd/d09zd7"),
                      ("test", "!", "-e", f"{EXTERNAL_CACHE}/pkgd/d09zd7")):
             device.run("shell", *args)
-    scene = f"Original MV loaded content asset={TARGET_ASSET} timelineKeyHex={receipt['timelineKeyHex']} stageScene={receipt['scene']}"
-    require(re.search(re.escape(scene) + r"(?=\s|$)", device.native_mv_log(worker)),
+    witness = set(CONTENT.findall(device.native_mv_log(worker)))
+    require(witness == {(str(TARGET_ASSET), receipt["timelineKeyHex"], receipt["scene"])},
             "The original Unity player did not confirm the loaded scene and advancing playback.")
     if screenshot is not None:
         require(device.capture_preview(screenshot, pid), "Android did not capture the staged original scene.")
