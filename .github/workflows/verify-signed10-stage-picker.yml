@@ -16,6 +16,7 @@ jobs:
     env:
       BUILD_RUN: '47527860959'
       BUILD_HEAD: 0532ad8da047bf37f867fc44b7a988ee2750621a
+      PRODUCTION_APK_SHA: c192a6032a49fef20e13edfa11030e114f9c7f431666f5e1a09bdfd73ec78048
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
       PREVIOUS_SHA: 1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5
       REVISION_ASSET: '836927097'
@@ -64,6 +65,7 @@ jobs:
             select(.source==$head and .certificateSha256==$signer and .installedBytesMatch==true
               and .nondebuggableManifest==true and .privateWorkerOnly==true) | .apkSha256
             | select(test("^[a-f0-9]{64}$"))' > "$work/apk.sha"
+          [[ "$(cat "$work/apk.sha")" == "$PRODUCTION_APK_SHA" ]]
           printf '%s  %s\n' "$(cat "$work/apk.sha")" "$work/release.apk" | sha256sum --check --status
           unlink "$work/apk.zip"
           unlink "$work/receipt.zip"
