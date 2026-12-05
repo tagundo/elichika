@@ -29,8 +29,6 @@ STAGE_VO_READ = """    info.selectedStageId=mvNumber(mvBacking(mvReadField(objec
     if (options && typeof options.length==="number" && options.length<=8) {
       info.stageOptions=[];
       for (var i=0;i<options.length;i++) info.stageOptions.push(mvNumber(mvBacking(options.get(i),"StageId")));
-      if (info.liveMasterId===93000 && info.selectedStageId!==1000601)
-        info.pickerTarget=standaloneStageTarget(object,info,options,screen,raycaster);
     }
 """
 DECK_TARGET_READ = """;entry.target=mvUiTarget(button,screen,raycaster);
@@ -132,24 +130,6 @@ function standaloneAreaProjection(area) {
     return {camera:exists(camera)?camera:nullObject()};
   } catch (_) { return null; }
 }
-function standaloneStageTarget(root,info,options,screen,raycaster) {
-  var index=info.stageOptions.indexOf(1000601);
-  if (options.length!==3 || index<0 || info.stageOptions.lastIndexOf(1000601)!==index) return {status:"options"};
-  var locked=mvBacking(options.get(index),"IsLocked");
-  if (locked!==false) return {status:locked===true?"locked":"unknown-lock"};
-  var stages=mvReadField(root,"stageInformation"), settings=mvReadField(stages,"consumedSettings");
-  if (!settings || settings.length!==options.length) return {status:"settings"};
-  var toggle=mvReadField(settings.get(index),"button"), button=mvReadField(toggle,"button");
-  if (!exists(toggle) || !exists(button)) return {status:"button"};
-  var group=mvReadField(stages,"toggleGroup"), toggles=mvReadField(group,"toggles"), grouped=mvReadField(toggles,"_items");
-  var groupedToggle=grouped && grouped.length>index ? grouped.get(index) : null;
-  if (!exists(groupedToggle) || mvReadField(toggles,"_size")!==settings.length ||
-      String(instanceId(groupedToggle))!==String(instanceId(toggle))) return {status:"toggle-group"};
-  var target=mvUiTarget(button,screen,raycaster);
-  Object.assign(target,standaloneDeckControl(button));
-  return {status:"observed", index:index, toggle:{isOn:mvReadField(toggle,"isOn")}, target:target,
-          nativeArea:standaloneDeckArea(button,target,screen,raycaster,info.path)};
-}
 """
 DECK_ANCHOR = "            if choose(tree, [r'^PlayButton$'], 'start-mv'):\n"
 DECK_PLAY = """            native_picker_ready = (os.getenv('REGISTERED_EXPECT_NATIVE_PICKER') != '1'
@@ -163,7 +143,7 @@ CONFIRM_HELPER = "    def confirm_popup(tree):\n        return choose(tree, " + 
 TEXT_CONTROL_ANCHOR = "    def text_control(tree, path, text):\n"
 DECK_GATE = """            from registered_replay import (
                 DECK_WAIT_SECONDS, deck_evidence, deck_popup_controls, display_evidence, original_tab,
-                original_tab_point, stable_tab_point, stage_tab_point,
+                original_tab_point, stable_tab_point,
             )
             original, _ = original_tab(mv, TARGET)
             now = time.monotonic()
@@ -176,8 +156,6 @@ DECK_GATE = """            from registered_replay import (
             deck_observation['pointerTaps'] = state.get('registered_deck_pointer_taps', 0)
             deck_observation['initialOriginalSelected'] = state.setdefault('registered_deck_initial_original', original is True)
             deck_observation['pointerReceiverVerified'] = deck_observation['pointerTaps'] == 1
-            deck_observation['stagePointerTaps'] = state.get('registered_stage_pointer_taps', 0)
-            deck_observation['stagePointerReceiverVerified'] = deck_observation['stagePointerTaps'] == 1
             if waiting >= DECK_WAIT_SECONDS:
                 result.update(status='BLOCKED_BEFORE_MV', blocked_reason='Native Original deck or Play control did not resolve')
                 save()
@@ -188,12 +166,9 @@ DECK_GATE = """            from registered_replay import (
                 save()
                 time.sleep(4)
                 continue
-            select_original = original is not True and deck_observation['pointerTaps'] == 0
-            select_stage = (original is True and os.getenv('REGISTERED_EXPECT_NATIVE_PICKER') == '1'
-                            and not deck_observation['nativePickerVerified'] and deck_observation['stagePointerTaps'] == 0)
-            if deck_live == TARGET and not deck_observation['popupVisible'] and (select_original or select_stage):
-                resolve_point = stage_tab_point if select_stage else original_tab_point
-                first = resolve_point(tree, TARGET)
+            if (deck_live == TARGET and original is not True and not deck_observation['popupVisible']
+                    and deck_observation['pointerTaps'] == 0):
+                first = original_tab_point(tree, TARGET)
                 geometry = state.get('registered_deck_geometry')
                 if first or geometry is None:
                     deck_screen = tree.get('screen') or {}
@@ -203,19 +178,15 @@ DECK_GATE = """            from registered_replay import (
                 if first and geometry['nativeSurfaceMatches'] and geometry['screenshotMatches']:
                     save()
                     second = rpc(lambda: agent.exports_sync.snapshot({'maxNodes': 1500, 'featureRegion': 'GL'}), timeout=8)
-                    point = stable_tab_point(first, resolve_point(second, TARGET))
+                    point = stable_tab_point(first, original_tab_point(second, TARGET))
                     captured = time.monotonic()
                     if point is not None and captured - now < 20:
-                        lifetime_check(identity, 'verify-native-stage-receiver' if select_stage else 'verify-original-tab-raycast-receiver')
+                        lifetime_check(identity, 'verify-original-tab-raycast-receiver')
                         if time.monotonic() - captured < 5:
-                            if select_stage:
-                                tap(*point, 'select-original-stage-pointer')
-                                state['registered_stage_pointer_taps'] = 1
-                                deck_observation.update(stagePointerTaps=1, stagePointerReceiverVerified=True)
-                            else:
-                                tap(*point, 'select-original-deck-pointer')
-                                state['registered_deck_pointer_taps'] = 1
-                                deck_observation.update(pointerTaps=1, pointerReceiverVerified=True)
+                            tap(*point, 'select-original-deck-pointer')
+                            state['registered_deck_pointer_taps'] = 1
+                            deck_observation['pointerTaps'] = 1
+                            deck_observation['pointerReceiverVerified'] = True
                             save()
                             time.sleep(2)
                             continue
