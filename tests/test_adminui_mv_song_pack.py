@@ -1,4 +1,5 @@
 """The MV ZIP uses the normal add-on picker and one managed AdminUI job."""
+import io
 import json
 import os
 from pathlib import Path
@@ -11,10 +12,10 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from adminui import serverctl
+from adminui import addon_files, serverctl
 from adminui.jobs import JobManager
 from adminui.server import Handler, ThreadingHTTPServer
-from adminui.tools import mv_timeline
+from adminui.tools import installers, mv_timeline
 
 TOOL = "install_mv_song_pack"
 NAME = "0540.sifasmv"
@@ -55,6 +56,25 @@ class Controller:
 
 
 class MVSongPackRouteTests(unittest.TestCase):
+    def test_android_upload_uses_the_private_runtime_and_finds_previous_downloads(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary) / "runtime"
+            root.mkdir()
+            library = Path(temporary) / "library"
+            old = library / "addons" / "previous.sifasmv"
+            old.parent.mkdir(parents=True)
+            old.write_bytes(b"Previously selected")
+            manager = JobManager(root)
+            with (patch.dict(os.environ, {"SUKUSTA_DIR": str(library)}),
+                  patch("adminui.jobs.MANAGER", manager),
+                  patch.object(installers.sys, "getandroidapilevel", lambda: 34, create=True)):
+                receipt = addon_files.store_upload("mvsong", NAME, io.BytesIO(ZIP_BYTES), len(ZIP_BYTES))
+                installed = root / "assets/package/mvsong" / NAME
+                self.assertEqual(receipt["file"]["value"], NAME)
+                self.assertEqual(installed.read_bytes(), ZIP_BYTES)
+                self.assertFalse((old.parent / NAME).exists())
+                self.assertEqual(installers._locate("mvsong", old.name), str(old))
+
     def test_uploaded_zip_runs_one_managed_install_on_the_active_data_root(self):
         with TemporaryDirectory() as temp:
             root = Path(temp) / "runtime"

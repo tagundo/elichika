@@ -70,7 +70,18 @@ def _candidate_dirs(key):
     # launcher selected it. DROP_DIR remains the legacy, patchable fallback.
     drop = (library_path("addons") if configured_root() is not None
             else os.path.abspath(os.path.expanduser(DROP_DIR)))
-    return [drop] + _dirs(INSTALLERS[key])
+    folders = [drop] + _dirs(INSTALLERS[key])
+    if key == "mvsong" and (sys.platform == "android" or hasattr(sys, "getandroidapilevel")):
+        from adminui.jobs import MANAGER
+
+        # Keep uploads on the app's internal filesystem. Android's shared
+        # Downloads filesystem cannot always publish with an exclusive rename.
+        runtime = os.path.realpath(MANAGER._runtime_root)
+        internal = os.path.join(runtime, "assets", "package", "mvsong")
+        if os.path.realpath(internal) != internal:
+            raise ValueError("The private MV upload folder cannot be a symbolic link.")
+        folders = [internal] + [path for path in folders if os.path.abspath(path) != internal]
+    return folders
 
 
 def _locate(key, name):
