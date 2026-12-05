@@ -44,9 +44,13 @@ DOWNLOAD_ANALYSIS = (
 )
 DOWNLOAD_CAPTION_FALLBACK = """                if phase=='settings' and observed['state'] in (
                         'blocked-settings-caption-context','blocked-settings-regular-light-identity'):
-                    from standalone_settings import recover_settings_captions
+                    from standalone_settings import recover_scroll, recover_settings_captions
                     observed=recover_settings_captions(image,metadata,observed,ocr_words,analyze)
+                    if scrolls==1 and first_scroll is not None and 'choose-light' not in seen:
+                        observed=recover_scroll(observed,first_scroll)
 """
+DOWNLOAD_SETTINGS_START = "    settings_progress=SettingsProgress(began)\n"
+DOWNLOAD_SCROLL_INPUT = "            scrolls+=1\n"
 
 
 def registered_focus(focus, *, stop_at_home=False):
@@ -66,6 +70,11 @@ def registered_focus(focus, *, stop_at_home=False):
 def standalone_download_driver(driver):
     driver, _ = replace_once(driver, DOWNLOAD_ANALYSIS, DOWNLOAD_ANALYSIS + DOWNLOAD_CAPTION_FALLBACK,
                              "Standalone settings caption fallback")
+    driver, _ = replace_once(driver, DOWNLOAD_SETTINGS_START, DOWNLOAD_SETTINGS_START + "    first_scroll=None\n",
+                             "Standalone settings scroll history")
+    driver, _ = replace_once(driver, DOWNLOAD_SCROLL_INPUT,
+                             "            if scrolls==0:first_scroll=second\n" + DOWNLOAD_SCROLL_INPUT,
+                             "Remember the first verified settings scroll")
     compile(driver, "native_download_driver.py", "exec")
     return driver
 
