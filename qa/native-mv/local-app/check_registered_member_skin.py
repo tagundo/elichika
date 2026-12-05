@@ -166,6 +166,9 @@ def main():
             rows = samples(log)
             try:
                 evidence["prop"] = verify_live_member_prop(log, prop)
+                ensure(evidence["prop"].get("allRenderersUnityVisibleSamples", 0) or
+                       evidence["prop"].get("allMaterialSubmeshesUnityVisibleSamples", 0),
+                       "The native hand prop did not report visibility on the original camera")
             except RuntimeError as failure:
                 evidence.setdefault("witnessFailures", {})["prop"] = str(failure)
                 evidence["propDiagnostics"] = {

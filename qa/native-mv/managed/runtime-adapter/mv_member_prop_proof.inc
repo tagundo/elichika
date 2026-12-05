@@ -149,7 +149,6 @@
         constexpr std::array<std::u16string_view, 2> names{u"nicomic_fur_mt", u"nicomic_mt"};
         constexpr std::array<const char *, 2> keys{"nicomic_fur_mt", "nicomic_mt"};
         std::array<std::string, 2> observed{};
-        bool duplicated = false;
         for (int32_t i = 0; i < static_cast<int32_t>(count); ++i) {
             const Ref draw = arrayItem(draws, i);
             const Ref owner = draw ? call(getGame, draw) : nullptr;
@@ -185,9 +184,9 @@
                     }
                 }
                 if (!propBones) continue;
-                duplicated |= !observed[index].empty();
+                if (!observed[index].empty()) observed[index] += ',';
                 void *indexArgs[] = {&slot};
-                observed[index] = std::string(keys[index]) + ":" +
+                observed[index] += std::string(keys[index]) + ":" +
                     std::to_string(value<uint32_t>(indices, geometry, indexArgs)) + ":" +
                     std::to_string(value<int32_t>(vertices, geometry)) + ":" + std::to_string(propBones) + ":" +
                     std::to_string(value<uint8_t>(getVisible, draw) != 0) + ":" +
@@ -195,7 +194,7 @@
                     std::to_string(value<int32_t>(getHeight, bitmap));
             }
         }
-        if (duplicated || observed[0].empty() || observed[1].empty()) return {};
+        if (observed[0].empty() || observed[1].empty()) return {};
         return observed[0] + "," + observed[1];
     }
 
