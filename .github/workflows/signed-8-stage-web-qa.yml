@@ -1,0 +1,78 @@
+name: Signed Android 0540 Stage Web preview QA
+on:
+  push:
+    branches:
+      - codex/0540-signed-8-stage-web-qa
+permissions:
+  contents: write
+jobs:
+  model:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 65acb6445aff9ca16e95859ff578694719c437b8
+          path: physical-source
+          sparse-checkout: qa/native-mv/local-app
+          persist-credentials: false
+      - name: Load exact unchanged signed APK privately and check publisher identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/signed-8-stage-web-qa"
+          mkdir -m 700 "$work"
+          gh api repos/tagundo/elichika/releases/470192077 | jq -e '.draft and any(.assets[]; .id == 836668149 and .name == "elichika-2026.12.05.8.apk" and .size == 381469195)' >/dev/null
+          gh api -H 'Accept: application/octet-stream' repos/tagundo/elichika/releases/assets/836668149 >"$work/signed.apk" 2>"$work/fetch.log" || { echo 'Private APK fetch failed'; exit 1; }
+          printf '%s  %s\n' f95d16f67a2f18f60a7fc3859ea355a747ddcc4d1e1470a8ec82ba44bc14ea7d "$work/signed.apk" | sha256sum --check --status
+          gh api repos/tagundo/elichika/releases/470192077 | jq -e '.draft and any(.assets[]; .id == 836696521 and .name == "SIFAC-0540-Revision-2-Model-Fix.sifasmv" and .size == 42638057)' >/dev/null
+          gh api -H 'Accept: application/octet-stream' repos/tagundo/elichika/releases/assets/836696521 >"$work/0540-revision-2.sifasmv" 2>>"$work/fetch.log" || { echo 'Private revised pack fetch failed'; exit 1; }
+          printf '%s  %s\n' 461d7e8be84de9abddd529492059c1156251c6ef7935fe2859b99a862f4ec67a "$work/0540-revision-2.sifasmv" | sha256sum --check --status
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq adb apksigner aapt python3-pil python3-venv
+          actual=$(/usr/bin/apksigner verify --print-certs "$work/signed.apk" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' | sort -u)
+          test "$actual" = fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
+          /usr/bin/aapt dump badging "$work/signed.apk" > "$work/badging"
+          grep -q "versionCode='2026120508' versionName='2026.12.05.8'" "$work/badging"
+          if grep -q '^application-debuggable' "$work/badging"; then exit 1; fi
+          echo 'Verified official signing identity and nondebuggable 2026.12.05.8 payload'
+      - name: Boot isolated ARM64 Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/signed-8-stage-web-qa"
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          mkdir "$work/android-data"
+          docker run --detach --privileged --name signed-8-stage-web-qa \
+            --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" \
+            redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa \
+            androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1920 \
+            androidboot.redroid_height=1080 androidboot.redroid_fps=30 ro.secure=0
+          /usr/bin/python3 -m venv --system-site-packages "$work/venv"
+          "$work/venv/bin/python" -m pip install --quiet websockets==15.0.1
+      - name: Install the corrected MV and check the actual Stage Web preview pixels
+        env:
+          PYTHONPATH: physical-source/qa/native-mv/local-app
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/signed-8-stage-web-qa"
+          "$work/venv/bin/python" signed_stage_web_qa.py --apk "$work/signed.apk" --pack "$work/0540-revision-2.sifasmv"
+      - name: Remove disposable app test inputs and Android process
+        if: always()
+        shell: bash
+        run: |
+          docker rm -f signed-8-stage-web-qa >/dev/null 2>&1 || true
+          for private_file in signed.apk 0540-revision-2.sifasmv fetch.log; do
+            if test -f "$RUNNER_TEMP/signed-8-stage-web-qa/$private_file"; then
+              unlink "$RUNNER_TEMP/signed-8-stage-web-qa/$private_file"
+            fi
+          done
