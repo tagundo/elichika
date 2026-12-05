@@ -44,6 +44,11 @@ git submodule update --init --depth 1 modtools
 git init -q "$private/noesis"
 git -C "$private/noesis" fetch -q --depth 1 https://github.com/tagundo/noesis-llsifac.git cf61a39c0d194742e1a52fb0ac608b84c0828921
 git -C "$private/noesis" checkout -q --detach FETCH_HEAD
+stage_tools="$private/stage-tools"
+stage_tools_ref=6702ed2bc05ed2b58ebf49335ca03fef0eabb2c5
+git init -q "$stage_tools"
+git -C "$stage_tools" fetch -q --depth 1 https://github.com/tagundo/SIFAS-MODDING-HELPING-TOOLS.git "$stage_tools_ref"
+git -C "$stage_tools" checkout -q --detach "$stage_tools_ref"
 
 orbis_image="$private/orbis.AppImage"
 curl -fsSL --retry 3 -o "$orbis_image" \
@@ -80,11 +85,11 @@ phase=body-audio
   --awb "$source_root/MUSIC_0540.awb" --score "$source_root/score.pac" \
   --noesis-tools "$SIFAC_TOOLS_DIR" --modtools "$root/modtools" --blender "$private/blender" --output "$private/body-audio"
 phase=stage-conversion
-stage_options=()
+stage_options=(--include-spotlight-shafts)
 if [[ $# == 5 ]]; then
   stage_options+=(--standalone-output "$private/standalone-stage")
 fi
-"$python" -B "$server/sifac_0540_stage.py" --source "$source_root" --stock-stage "$private/stock/stage.unity3d" \
+PYTHONPATH="$stage_tools:$PYTHONPATH" "$python" -B "$server/sifac_0540_stage.py" --source "$source_root" --stock-stage "$private/stock/stage.unity3d" \
   --stage-shader "$private/stock/stage-shader.unity3d" --stock-cube "$private/stock/stage-cube.unity3d" \
   --laser-shader "$private/stock/laser-shader.unity3d" --output "$private/stage" \
   "${stage_options[@]}" > "$private/stage-receipt.json"
@@ -92,17 +97,18 @@ phase=registration
 register_fixture() {
   local output=$1
   local stage=$2
-  shift 2
+  local stage_motion=$3
+  shift 3
   "$python" -B "$server/sifac_0540_fixture.py" --source "$private/initialized" --output "$output" \
     --timeline "$private/body-audio/stock-timeline.unity3d" --stock-timeline "$private/body-audio/stock-timeline.unity3d" \
     --bscam "$source_root/camera_anim_0540_00_main.bscam" --body "$private/body-audio/body.unity3d" \
     --stage "$stage" --stock-stage "$private/stock/stage.unity3d" --audio "$private/body-audio/audio" \
     --lyrics "$source_root/score_0540_lyrics_mahoutukaihazime.btlb" --score "$source_root/score.pac" \
     --character-timeline "$source_root/scene_chara_0540_00.btlb" --common-face-pac "$source_root/common/common.pac" \
-    --character-face-pac "$source_root/Nico/c09.pac" --stage-motion "$private/stage/motion.json" "$@" \
+    --character-face-pac "$source_root/Nico/c09.pac" --stage-motion "$stage_motion" "$@" \
     > "$output-registration.log"
 }
-register_fixture "$private/fixture" "$private/stage/stage.unity3d"
+register_fixture "$private/fixture" "$private/stage/stage.unity3d" "$private/stage/motion.json"
 
 profile=qa/native-mv/inputs/fixtures/sifac-0540-prop-input.json
 accessory="$source_root/Nico/accessory/acc_003"
@@ -125,7 +131,7 @@ editor_status=0
 standalone_status=0
 if [[ $# == 5 ]]; then
   phase=standalone-registration
-  register_fixture "$private/standalone-fixture" "$private/standalone-stage/stage.unity3d" \
+  register_fixture "$private/standalone-fixture" "$private/standalone-stage/stage.unity3d"     "$private/standalone-stage/motion.json" \
     --standalone-transform-animator "$private/body-audio/body.unity3d" \
     --standalone-material-targets "$private/standalone-stage/material-targets.json" \
     --standalone-laser-skin-template "$private/body-audio/nico-model.unity3d"
