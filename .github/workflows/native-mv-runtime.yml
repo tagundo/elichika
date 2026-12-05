@@ -18,6 +18,18 @@ on:
       verify_existing_0540_skin:
         type: boolean
         default: false
+      verify_private_0540_ribbon:
+        type: boolean
+        default: false
+      ribbon_0540_binding_only:
+        type: boolean
+        default: false
+      ribbon_0540_bytes:
+        type: string
+        default: ''
+      ribbon_0540_sha256:
+        type: string
+        default: ''
       verify_sifac_standalone:
         type: boolean
         default: false
@@ -97,6 +109,7 @@ jobs:
           MV_PAUSED_RENDER_PROOF: ${{ inputs.editor_diagnostics == 'floor-quality-replay' }}
           MV_PRIVATE_PROFILE: ${{ inputs.editor_diagnostics == 'private-profile' || startsWith(inputs.editor_diagnostics, 'private-worker') }}
           MV_DIRECT_ORIGINAL_BOOT: ${{ startsWith(inputs.editor_diagnostics, 'private-worker') }}
+          MV_MEMBER_RIBBON_PROOF: ${{ inputs.verify_private_0540_ribbon }}
           MV_BEFORE_MOD_PROOF: ${{ inputs.deliver_verified_apk || inputs.verify_sifac }}
         run: |
           set -euo pipefail
@@ -838,8 +851,34 @@ jobs:
             | {id, name, digest, size}
           ' "$work/owner-asset.json"
           gh api "$draft" | jq -e '.draft == true' >/dev/null
+      - name: Verify private 0540 recording in the actual native merged member
+        if: success() && inputs.verify_sifac && inputs.verify_private_0540_ribbon
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RIBBON_BINDING_ONLY: ${{ inputs.ribbon_0540_binding_only }}
+          RIBBON_BYTES: ${{ inputs.ribbon_0540_bytes }}
+          RIBBON_SHA256: ${{ inputs.ribbon_0540_sha256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_REPOSITORY" == tagundo/elichika &&
+             "$GITHUB_REF" == refs/heads/codex/0540-ribbon-original-gate ]]
+          work="$RUNNER_TEMP/mv"
+          pack="$work/native-ribbon-private.sifasmv"
+          trap 'if test -f "$pack"; then unlink "$pack"; fi' EXIT
+          python3 -m venv "$work/ribbon-venv"
+          python="$work/ribbon-venv/bin/python"
+          "$python" -m pip install --disable-pip-version-check websockets==15.0.1 cryptography==50.0.0
+          "$python" -B qa/native-mv/local-app/sifac_ribbon_qa_relay.py receive \
+            --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --commit "$GITHUB_SHA" --output "$pack" --bytes "$RIBBON_BYTES" --sha256 "$RIBBON_SHA256"
+          options=()
+          if [[ "$RIBBON_BINDING_ONLY" == true ]]; then options+=(--binding-only); fi
+          "$python" -B qa/native-mv/local-app/check_registered_ribbon.py \
+            --serial 127.0.0.1:5555 --pack "$pack" --pack-sha256 "$RIBBON_SHA256" "${options[@]}"
       - name: Verify the privately registered 0540 MV in original Unity
-        if: success() && inputs.verify_sifac && !inputs.verify_existing_0540_skin
+        if: success() && inputs.verify_sifac && !inputs.verify_existing_0540_skin && !inputs.verify_private_0540_ribbon
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -854,7 +893,7 @@ jobs:
           bash qa/native-mv/local-app/run_registered_sifac_verify.sh \
             "$RUNNER_TEMP/mv/local.apk" 127.0.0.1:5555 "$RUNNER_TEMP/sifac-0540-metrics.json" "${standalone_args[@]}"
       - uses: actions/upload-artifact@v4
-        if: always() && inputs.verify_sifac && !inputs.verify_sifac_standalone_only && !inputs.verify_existing_0540_skin
+        if: always() && inputs.verify_sifac && !inputs.verify_sifac_standalone_only && !inputs.verify_existing_0540_skin && !inputs.verify_private_0540_ribbon
         with:
           name: sifac-0540-original-engine-metrics
           path: ${{ runner.temp }}/sifac-0540-metrics.json

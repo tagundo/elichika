@@ -1,0 +1,21 @@
+name: Verify native 0540 ribbon binding
+on:
+  push:
+    branches: [codex/0540-ribbon-original-gate]
+
+jobs:
+  original-ribbon:
+    if: github.repository == 'tagundo/elichika'
+    permissions:
+      actions: read
+      contents: write
+    uses: ./.github/workflows/native-mv-runtime.yml
+    with:
+      verify_editor: true
+      editor_diagnostics: private-worker-boot
+      editor_host_run_id: '47512330018'
+      verify_sifac: true
+      verify_private_0540_ribbon: true
+      ribbon_0540_binding_only: false
+      ribbon_0540_bytes: '43387068'
+      ribbon_0540_sha256: 4bf536973d9524526218a1c7254083e672e9c97252e00dab2dbc8b3bd85a54aa

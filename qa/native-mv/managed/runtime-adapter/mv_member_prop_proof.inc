@@ -1,6 +1,10 @@
     // Observe the instance merged by LiveCoreMember.Initialize into the
     // actual member, never the separately loaded ske_ prefab.
-    std::optional<std::string> observeMemberProp(Ref director, int32_t assetId, double seconds) {
+    std::optional<std::string> observeMemberProp(Ref director, int32_t assetId, double seconds
+#ifdef ELICHIKA_NATIVE_MV_MEMBER_RIBBON_PROOF
+                                                  , unsigned *weightProbeCount = nullptr, bool *weighted = nullptr
+#endif
+    ) {
         const Class boolean = klass("System", "Boolean"), integer = klass("System", "Int32");
         const Class string = klass("System", "String"), type = klass("System", "Type");
         const Class uobject = klass("UnityEngine", "Object"), component = klass("UnityEngine", "Component");
@@ -80,6 +84,14 @@
                     if (!handMm.empty()) handMm += ',';
                     handMm += std::to_string(std::lround(lane * 1000.));
                 }
+#ifdef ELICHIKA_NATIVE_MV_MEMBER_RIBBON_PROOF
+                if (weightProbeCount && weighted) {
+                    auto ribbon = observeMemberRibbon(socket, propRoot, call(getGame, boundAnimator), assetId,
+                                                      memberId, propertyKeyHex, seconds, *weightProbeCount, *weighted);
+                    if (ribbon.empty()) return {};
+                    return ribbon;
+                }
+#endif
                 const Ref rootObject = call(getGame, propRoot);
                 if (!rootObject) throw std::runtime_error("Original member prop root lacks a GameObject");
                 const std::string identity = "asset=" + std::to_string(assetId) + " member=" + std::to_string(memberId) +

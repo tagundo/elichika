@@ -684,6 +684,9 @@ struct Game {
 
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
 #include "mv_member_prop_proof.inc"
+#ifdef ELICHIKA_NATIVE_MV_MEMBER_RIBBON_PROOF
+#include "mv_member_ribbon_proof.inc"
+#endif
 #include "mv_stage_geometry_proof.inc"
 
     std::string loadedComparisonIdentity(Ref director, int32_t asset) {
@@ -1484,6 +1487,11 @@ struct MvBootstrap {
     bool registeredEndReported = false;
     bool registeredMusicFlagUnavailable = false;
     unsigned memberPropProofChecks = 0;
+#ifdef ELICHIKA_NATIVE_MV_MEMBER_RIBBON_PROOF
+    Clock::time_point nextMemberRibbonProof{};
+    unsigned memberRibbonWeightsChecks = 0;
+    bool memberRibbonWeighted = false;
+#endif
     unsigned stageGeometryProofChecks = 0;
     std::optional<float> stageShaftStart;
     bool stageShaftBefore = false, stageShaftAfter = false;
@@ -2109,6 +2117,22 @@ struct MvBootstrap {
                                 detail = "Original member prop observation unavailable";
                             }
                         }
+#ifdef ELICHIKA_NATIVE_MV_MEMBER_RIBBON_PROOF
+                        if (!command && registeredReplayProof() && request.asset == 9300001 &&
+                            reading->position >= .35 && reading->timelinePlaying && reading->musicPlaying &&
+                            !reading->musicPaused && now >= nextMemberRibbonProof) {
+                            nextMemberRibbonProof = now + std::chrono::milliseconds(2100);
+                            try {
+                                if (const auto ribbon = game->observeMemberProp(director, request.asset,
+                                        reading->position, &memberRibbonWeightsChecks, &memberRibbonWeighted)) {
+                                    if (detail.empty()) detail = *ribbon;
+                                    else if (detail.size() + ribbon->size() + 2 < 511) detail += ". " + *ribbon;
+                                }
+                            } catch (const std::exception &) {
+                                if (detail.size() < 430) detail += ". Original member ribbon observation unavailable";
+                            }
+                        }
+#endif
                         constexpr unsigned maxStageGeometryProofChecks = 3;
                         if (!command && registeredReplayProof() && stageClip &&
                             stageGeometryProofChecks < maxStageGeometryProofChecks && now >= nextStageGeometryProof &&
