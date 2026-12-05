@@ -42,7 +42,7 @@ _CHARACTERS = character_choices()
 _EXTRACT_CHARACTERS = extract_characters()
 
 
-def _addon(folder, multi=False, *, max_files=128):
+def _addon(folder, multi=False, *, max_files=128, extensions=None):
     """Per-installer file picker. `folder` is the original per-type drop folder
     (suit / live / ...); the dropdown lists that folder plus the shared addons/.
     The help text is kept as a {folder} template so it can be translated before
@@ -50,7 +50,7 @@ def _addon(folder, multi=False, *, max_files=128):
     picker becomes a multi-select so several files can be installed in one run."""
     f = {"name": "addon", "label": "File to install", "type": "dynamic_select",
          "source": "addon", "required": True,
-         "file_add": {"extensions": ["sql" if folder == "sql" else "zip"],
+         "file_add": {"extensions": extensions or ["sql" if folder == "sql" else "zip"],
                       "max_files": max_files, "max_bytes": 512 * 1024 * 1024,
                       "max_total_bytes": (512 if max_files == 1 else 8192) * 1024 * 1024},
          "help": "Files in sukusta/{folder} and …/addons appear here.",
@@ -288,12 +288,12 @@ TOOLS = [
     },
     {
         "id": "install_mv_song_pack",
-        "label": "Install MV (ZIP)",
-        "description": "Choose an MV song ZIP to install the song, stage, and timeline together.",
+        "label": "Install MV",
+        "description": "Choose an MV package to install the song, stage, and timeline together.",
         "run_label": "Install",
         "run": run_install_song,
         "options": song_pack_options,
-        "fields": [_addon("mvsong", max_files=1)],
+        "fields": [_addon("mvsong", max_files=1, extensions=["sifasmv", "zip"])],
     },
     {
         "id": "install_mv_timeline_pack",

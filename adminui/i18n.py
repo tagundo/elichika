@@ -518,13 +518,16 @@ for _source, _values in _ADDON_FILE_STRINGS.items():
 # MV timeline pack ("MV 타임라인 팩") install and restore (adminui.tools.mv_timeline, mv_timeline_pack,
 # mv_studio_stock refusals the jobs translate).
 _MV_TIMELINE_PACK_STRINGS = {
-    "Install MV (ZIP)": ["MV 설치 (ZIP)", "MVをインストール (ZIP)"],
+    "Install MV": ["MV 설치", "MVをインストール"],
     "Install": ["설치", "インストール"],
-    "Choose an MV song ZIP to install the song, stage, and timeline together.": [
-        "MV 곡 ZIP을 선택해 곡, 무대, 타임라인을 함께 설치합니다.", "MV楽曲ZIPを選んで、楽曲・ステージ・タイムラインをまとめてインストールします。"],
-    "Choose one MV ZIP file.": ["MV ZIP 파일 하나를 선택하세요.", "MVのZIPファイルを1つ選んでください。"],
-    "The selected MV ZIP file is no longer available.": [
-        "선택한 MV ZIP 파일이 더 이상 없습니다.", "選択したMVのZIPファイルが見つかりません。"],
+    "Choose an MV package to install the song, stage, and timeline together.": [
+        "MV 팩을 선택해 곡, 무대, 타임라인을 함께 설치합니다.", "MVパックを選んで、楽曲・ステージ・タイムラインをまとめてインストールします。"],
+    "Choose one MV package (.sifasmv or .zip).": [
+        "MV 팩(.sifasmv 또는 .zip) 하나를 선택하세요.", "MVパック（.sifasmvまたは.zip）を1つ選んでください。"],
+    "The selected MV package is no longer available.": [
+        "선택한 MV 팩이 더 이상 없습니다.", "選択したMVパックが見つかりません。"],
+    "Use Install MV for a full MV song package.": [
+        "곡과 타임라인이 함께 든 팩은 ‘MV 설치’에서 설치하세요.", "楽曲とタイムラインが入ったパックには「MVをインストール」を使ってください。"],
     "MV installation cancelled.": ["MV 설치를 취소했습니다.", "MVのインストールをキャンセルしました。"],
     "MV installed. Open 3D MV and choose Load MV from game.": [
         "MV를 설치했습니다. 3D MV에서 ‘게임에서 MV 불러오기’를 선택하세요.", "MVをインストールしました。3D MVで「ゲームからMVを読み込む」を選んでください。"],
@@ -597,6 +600,18 @@ _MV_TIMELINE_PACK_STRINGS = {
     "The MV timeline pack contains a file name it may not use.": ["MV 타임라인 팩에 사용할 수 없는 파일 이름이 있습니다.", "MVタイムラインパックに使用できないファイル名があります。"],
     "A timeline in the MV timeline pack is damaged or is not a UnityFS bundle.": ["MV 타임라인 팩의 타임라인이 손상되었거나 UnityFS 번들이 아닙니다.", "MVタイムラインパックのタイムラインが破損しているか、UnityFSバンドルではありません。"],
     "The MV timeline pack has no timeline.": ["MV 타임라인 팩에 타임라인이 없습니다.", "MVタイムラインパックにタイムラインがありません。"],
+    "Choose a new app-owned preview catalog directory.": [
+        "앱에서 관리할 새 미리보기 카탈로그 폴더를 선택하세요.", "アプリが管理する新しいプレビュー用カタログフォルダーを選んでください。"],
+    "Preparing the before-mod catalog took too long.": [
+        "편집 전 카탈로그를 준비하는 데 시간이 너무 오래 걸렸습니다.", "編集前のカタログの準備に時間がかかりすぎました。"],
+    "Preparing the before-mod catalog was cancelled.": [
+        "편집 전 카탈로그 준비를 취소했습니다.", "編集前のカタログの準備をキャンセルしました。"],
+    "The installed Global Android catalogs are incomplete.": [
+        "설치된 글로벌 Android 카탈로그가 완전하지 않습니다.", "インストール済みのグローバル版Androidカタログが不完全です。"],
+    "The installed Global Android catalogs changed during preview preparation.": [
+        "미리보기를 준비하는 동안 글로벌 Android 카탈로그가 변경되었습니다.", "プレビューの準備中にグローバル版Androidカタログが変更されました。"],
+    "The selected MV has no verified before-mod catalog.": [
+        "선택한 MV에는 확인된 편집 전 카탈로그가 없습니다.", "選択したMVには検証済みの編集前カタログがありません。"],
     "This MV timeline pack needs a newer Elichika.": ["이 MV 타임라인 팩을 설치하려면 더 새로운 Elichika가 필요합니다.", "このMVタイムラインパックにはより新しいElichikaが必要です。"],
     "The live timeline zip has no readable livetimeline.txt or timeline file.": ["라이브 타임라인 zip에 읽을 수 있는 livetimeline.txt나 타임라인 파일이 없습니다.", "ライブタイムラインzipに読み取れるlivetimeline.txtまたはタイムラインファイルがありません。"],
     "The pack's source MV is not in this region's game data.": ["팩의 원본 MV가 이 지역의 게임 데이터에 없습니다.", "パックの元MVがこの地域のゲームデータにありません。"],

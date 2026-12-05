@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import threading
 from types import SimpleNamespace
 import unittest
+import zipfile
 from unittest.mock import patch
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -16,7 +17,7 @@ from adminui.server import Handler, ThreadingHTTPServer
 from adminui.tools import mv_timeline
 
 TOOL = "install_mv_song_pack"
-NAME = "0540.zip"
+NAME = "0540.sifasmv"
 ZIP_BYTES = b"picked MV ZIP fixture"
 
 
@@ -99,16 +100,26 @@ class MVSongPackRouteTests(unittest.TestCase):
                     thread.start()
                     tools = json.loads(request("/api/tools?lang=ko"))["tools"]
                     tool = next(row for row in tools if row["id"] == TOOL)
-                    self.assertEqual((tool["label"], tool["run_label"]), ("MV 설치 (ZIP)", "설치"))
+                    self.assertEqual((tool["label"], tool["run_label"]), ("MV 설치", "설치"))
                     self.assertEqual([field["name"] for field in tool["fields"]], ["addon"])
                     self.assertEqual(tool["fields"][0]["file_add"]["max_files"], 1)
+                    self.assertEqual(tool["fields"][0]["file_add"]["extensions"], ["sifasmv", "zip"])
                     self.assertTrue(any(row["id"] == "install_mv_timeline_pack" for row in tools))
                     batch = json.loads(request(f"/api/addon-files/{TOOL}/batch",
                                                {"files": [{"name": NAME, "size": len(ZIP_BYTES)}]}))
                     query = urlencode({"name": NAME, "batch": batch["token"], "index": 0})
                     uploaded = json.loads(request(f"/api/addon-files/{TOOL}?{query}", ZIP_BYTES, "application/octet-stream"))
+                    (expected.parent / "0540.zip").write_bytes(ZIP_BYTES)
+                    (expected.parent / "older.sifasmv").write_bytes(b"an older or damaged timeline-only suffix")
+                    with zipfile.ZipFile(expected.parent / "camera.zip", "w") as legacy:
+                        legacy.writestr("target.txt", "1012001")
+                        legacy.writestr("timeline.unity", b"old timeline bundle")
                     choices = json.loads(request(f"/api/options/{TOOL}"))["options"]
-                    self.assertEqual(choices, [{"value": NAME, "label": NAME}])
+                    self.assertEqual({choice["value"] for choice in choices}, {NAME, "0540.zip"})
+                    old_choices = json.loads(request("/api/options/install_mv_timeline_pack"))["options"]
+                    self.assertEqual({choice["value"] for choice in old_choices}, {"older.sifasmv", "camera.zip"})
+                    legacy_options = json.loads(request(f"/api/options/install_mv_timeline_pack?addon={NAME}"))
+                    self.assertEqual(legacy_options["error"], "Use Install MV for a full MV song package.")
                     self.assertEqual(operations, [])  # Uploading and listing never runs installation.
                     run = json.loads(request(f"/api/run/{TOOL}?lang=ko", {"addon": [uploaded["file"]["value"]]}))
                     stream = request(f"/api/jobs/{run['job_id']}/events").decode()

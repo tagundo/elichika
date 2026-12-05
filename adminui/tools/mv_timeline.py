@@ -19,7 +19,7 @@ import zipfile
 from adminui import i18n, serverctl
 from adminui.serverctl import installation_server
 from adminui.tools.common import ensure_repo_on_path, repo_root
-from adminui.tools.installers import _candidate_dirs, _checked_addon_name, _list_candidates, _locate
+from adminui.tools.installers import _candidate_dirs, _checked_addon_name, _locate
 
 KEY = "mvpack"
 SONG_KEY = "mvsong"
@@ -109,6 +109,8 @@ def _modtools():
 def _is_pack(path):
     """A .sifasmv, or a zip that looks like an old livetimeline zip. A damaged or crafted zip (whatever
     zipfile raises for it: mv_timeline_pack.ZIP_ERRORS) is not a pack; it never breaks the list."""
+    if _song_pack_module().is_song_pack(path):
+        return False
     if path.lower().endswith(".sifasmv"):
         return True
     pack_module, _ = _modules()
@@ -121,17 +123,22 @@ def _is_pack(path):
             and len(names) <= 16)
 
 
-def _list_packs():
+def _list_packs(key, accepts):
     seen, out = set(), []
-    for folder in _candidate_dirs(KEY):
+    for folder in _candidate_dirs(key):
         if not os.path.isdir(folder):
             continue
         for name in sorted(os.listdir(folder)):
             path = os.path.join(folder, name)
-            if name in seen or not name.lower().endswith(EXTENSIONS) or not os.path.isfile(path) or not _is_pack(path):
+            if name in seen or not name.lower().endswith(EXTENSIONS) or not os.path.isfile(path):
                 continue
             seen.add(name)
-            out.append({"value": name, "label": name})
+            try:
+                _checked_addon_name(name)
+            except ValueError:
+                continue  # Ignore files the install form cannot accept.
+            if accepts(path):
+                out.append({"value": name, "label": name})
     return out
 
 
@@ -141,6 +148,8 @@ def _pack_file(name):
     path = _locate(KEY, _checked_addon_name(name))
     if not path:
         raise FileNotFoundError(f"{name}: not found in the drop folders")
+    if _song_pack_module().is_song_pack(path):
+        raise ValueError("Use Install MV for a full MV song package.")
     data = pack_module._bytes(path)
     return data, hashlib.sha256(data).hexdigest()
 
@@ -169,7 +178,7 @@ def pack_options(params):
     lang = params.get("lang")
     name = params.get("addon")
     if not name:
-        return _list_packs()
+        return _list_packs(KEY, _is_pack)
     pack = _read(name)
     manifest = pack["manifest"]
     target = manifest["target"]["assetId"]
@@ -354,19 +363,7 @@ def _song_pack_module():
 
 
 def song_pack_options(_params):
-    package = _song_pack_module()
-    options = []
-    for item in _list_candidates(SONG_KEY):
-        name = item["value"]
-        if not name.lower().endswith(".zip"):
-            continue
-        try:
-            path = _locate(SONG_KEY, name)
-        except ValueError:
-            continue  # A manually dropped filename may be invalid for the install form.
-        if path and package.is_song_pack(path):
-            options.append(item)
-    return options
+    return _list_packs(SONG_KEY, _song_pack_module().is_song_pack)
 
 
 @_translated
@@ -376,11 +373,11 @@ def run_install_song(job, params):
     name = params.get("addon")
     if isinstance(name, list):
         name = name[0] if len(name) == 1 else None
-    if not name or not _checked_addon_name(name).lower().endswith(".zip"):
-        raise ValueError("Choose one MV ZIP file.")
+    if not name or not _checked_addon_name(name).lower().endswith(EXTENSIONS):
+        raise ValueError("Choose one MV package (.sifasmv or .zip).")
     path = _locate(SONG_KEY, name)
     if path is None:
-        raise ValueError("The selected MV ZIP file is no longer available.")
+        raise ValueError("The selected MV package is no longer available.")
     package = _song_pack_module()
     metadata = package.describe(path)
     job.log(f"{metadata['name']} · {metadata['region'].upper()} · MV {metadata['liveId']}")

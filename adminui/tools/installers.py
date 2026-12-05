@@ -50,7 +50,7 @@ INSTALLERS = {
     "db":      {"module": "elichika_db_importer", "folder": "sql",
                 "scans": ["~/storage/downloads/sukusta/sql", "assets/package/sql"], "ext": ".sql"},
     "mvsong":  {"module": None, "folder": "mvsong",
-                "scans": ["~/storage/downloads/sukusta/mvsong", "assets/package/mvsong"], "ext": ".zip"},
+                "scans": ["~/storage/downloads/sukusta/mvsong", "assets/package/mvsong"], "ext": (".sifasmv", ".zip")},
     # MV timeline packs (.sifasmv) and old livetimeline zips: adminui.tools.mv_timeline, no legacy module.
     "mvpack":  {"module": None, "folder": "mvtimeline",
                 "scans": ["~/storage/downloads/sukusta/mvtimeline", "assets/package/mvtimeline",
