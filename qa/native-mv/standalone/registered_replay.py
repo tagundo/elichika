@@ -107,20 +107,61 @@ class StageTransformWitness:
 class Playback:
     def __init__(self, target):
         self.target = target
-        self.director = self.first = self.last = None
+        self.director = self.music_generation = self.first = self.last = None
         self.last_wall = None
         self.samples = 0
+        self.duplicate_samples = 0
         self.max_clock_delta = 0.0
+        self.phase = "native-entry"
+        self.content_verified = False
+        self.terminal = None
+        self.returned = False
         self.finished = False
         self.stage_transform = StageTransformWitness() if target.get("stageTransform") else None
+
+    def identity(self, sample):
+        director, music = sample.get("director"), sample.get("musicGeneration")
+        require(sample.get("live") == self.target["live"] and type(director) is int and director != 0
+                and type(music) is int and music > 0, "Missing native standalone live identity.")
+        if self.director is not None:
+            require(director == self.director and music == self.music_generation,
+                    "The standalone director or music machine restarted.")
+
+    def observe_finish(self, sample):
+        self.phase = "native-end"
+        self.identity(sample)
+        require(self.last is not None and self.last["seconds"] >= self.target["duration"] - 1.25,
+                "The native end preceded the observed standalone soundtrack.")
+        audio, length = sample.get("musicMs"), sample.get("musicLengthMs")
+        require(type(audio) is int and type(length) is int and audio == length
+                and abs(length / 1000 - self.target["duration"]) <= .25,
+                "The completed native audio clock did not report the registered length.")
+        self.terminal = {"audioMs": audio}
+        seconds = sample.get("seconds")
+        if type(seconds) in (int, float) and math.isfinite(seconds) and seconds >= self.last["seconds"] - .001:
+            self.terminal["directorSeconds"] = round(seconds, 3)
 
     def observe(self, sample, wall):
         scene = sample.get("scene")
         if scene in RETURN_SCENES and self.last is not None:
-            self.finished = self.last["seconds"] >= self.target["duration"] - 1.0
-            require(self.finished, "The client returned from the MV before the end of the original soundtrack.")
+            self.returned = True
+            self.phase = "native-end"
+            require(self.terminal is not None, "The client returned without the original audio finish signal.")
+            self.finished = True
+            self.phase = "native-return"
             return
-        if scene not in LIVE_SCENES or sample.get("timeline") is None:
+        if scene not in LIVE_SCENES:
+            return
+        if sample.get("musicFinished") is True:
+            if self.terminal is None:
+                self.observe_finish(sample)
+            return
+        if self.terminal is not None:
+            self.phase = "native-return"
+            return
+        if self.phase == "native-entry":
+            self.phase = "native-content"
+        if sample.get("timeline") is None:
             return
         require(all(sample.get(key) == self.target[key] for key in ("timeline", "stage", "stageModel")),
                 "The standalone engine loaded a different native timeline or stage.")
@@ -129,8 +170,12 @@ class Playback:
         for key in ("members", "boundMembers"):
             require({(item["memberId"], item["suitId"]) for item in sample.get(key, ())} == {actor},
                     "The standalone engine did not load the registered performer and costume.")
-        if not sample.get("musicPlaying"):
+        self.content_verified = True
+        if not sample.get("musicPlaying") or sample.get("musicPaused"):
             return
+        if self.phase != "native-end":
+            self.phase = "playback"
+        self.identity(sample)
         for key in ("seconds", "duration", "musicMs", "frame", "director"):
             val = sample.get(key)
             require(type(val) in (int, float) and math.isfinite(val), "Missing native standalone playback values.")
@@ -138,31 +183,51 @@ class Playback:
                 "The registered native director has a different duration.")
         delta = abs(sample["seconds"] - sample["musicMs"] / 1000)
         require(delta <= .25, "The actual standalone music clock diverged from its Unity director.")
-        self.max_clock_delta = max(self.max_clock_delta, delta)
         if self.first is None:
             require(0 <= sample["seconds"] <= 10, "The standalone probe missed the beginning of playback.")
             self.first = sample
             self.director = sample["director"]
+            self.music_generation = sample["musicGeneration"]
         if self.last is not None:
             require(sample["director"] == self.director and sample["frame"] >= self.last["frame"]
                     and sample["seconds"] >= self.last["seconds"] - .001
                     and sample["musicMs"] >= self.last["musicMs"],
                     "The standalone director, frame sequence or music clock restarted.")
+            if (sample["seconds"], sample["musicMs"]) == (self.last["seconds"], self.last["musicMs"]):
+                self.duplicate_samples += 1
+                return
             require(0 <= wall - self.last_wall and sample["seconds"] - self.last["seconds"]
                     <= (wall - self.last_wall) * 1.6 + .7, "The standalone director jumped instead of playing.")
+        self.max_clock_delta = max(self.max_clock_delta, delta)
         self.last_wall = wall
         self.last = sample
         self.samples += 1
+        if sample["seconds"] >= self.target["duration"] - 1.25:
+            self.phase = "native-end"
         if self.stage_transform:
             self.stage_transform.observe(sample)
+
+    def snapshot(self):
+        result = {"samples": self.samples, "duplicateClockSamples": self.duplicate_samples,
+                  "stageSceneVerified": self.content_verified, "loadedCostumeVerified": self.content_verified,
+                  "nativeMusicFinished": self.terminal is not None, "returnedToPicker": self.returned,
+                  "naturalFinish": self.finished}
+        if self.samples:
+            result.update(firstSeconds=round(self.first["seconds"], 3), lastSeconds=round(self.last["seconds"], 3),
+                          lastAudioMs=self.last["musicMs"], maxAudioDirectorDeltaMs=round(self.max_clock_delta * 1000))
+        if self.terminal is not None:
+            result["nativeTerminalAudioMs"] = self.terminal["audioMs"]
+            if "directorSeconds" in self.terminal:
+                result["nativeTerminalDirectorSeconds"] = self.terminal["directorSeconds"]
+        if self.stage_transform:
+            result["nativeStageTransform"] = self.stage_transform.metrics()
+        return result
 
     def metrics(self):
         require(self.finished and self.samples >= 30 and self.first["frame"] < self.last["frame"]
                 and self.last["musicMs"] > self.first["musicMs"],
                 "The standalone process did not complete measured playback.")
-        return {"firstSeconds": round(self.first["seconds"], 3), "lastSeconds": round(self.last["seconds"], 3),
-                "lastAudioMs": self.last["musicMs"], "maxAudioDirectorDeltaMs": round(self.max_clock_delta * 1000),
-                "samples": self.samples, "naturalFinish": True}
+        return self.snapshot()
 
 
 def require_standalone(context):
@@ -186,6 +251,7 @@ def run_registered(context):
     result = context["result"]
     out = Path(os.environ["REGISTERED_STANDALONE_METRICS"])
     proof = {"schema": "elichika.registered-standalone-mv/1", "status": "failed", "phase": "catalog"}
+    playback = None
     try:
         target = target_from_fixture(Path(os.environ["REGISTERED_STANDALONE_FIXTURE"]))
         require(result.get("target_live") == target["live"] and not result.get("fallback_from"),
@@ -197,30 +263,34 @@ def run_registered(context):
                 "The native song, deck and Original tab were not independently verified.")
         proof["phase"] = "process"
         require_standalone(context)
-        proof["phase"] = "playback"
+        proof.update(package=PACKAGE, liveId=target["live"], assetId=target["asset"], originalDeckVerified=True,
+                     standaloneProcessVerified=True)
         playback = Playback(target)
         deadline = time.monotonic() + target["duration"] + 75
         context["lifetime"]("registered-start")
         while not playback.finished and time.monotonic() < deadline:
+            proof["phase"] = playback.phase
             sample = context["rpc"](lambda: context["agent"]().exports_sync.registeredmv(target["stageTransform"]), timeout=8)
             playback.observe(sample, time.monotonic())
             if not playback.finished:
-                time.sleep(.4)
+                time.sleep(.12 if playback.phase in {"native-end", "native-return"} else .4)
+        proof["phase"] = playback.phase
         context["lifetime"]("registered-finish")
         require_standalone(context)
-        prove = playback.metrics()
-        proof.update(prove, package=PACKAGE, liveId=target["live"], assetId=target["asset"],
-                     stageSceneVerified=True, originalDeckVerified=True, standaloneProcessVerified=True)
+        proof.update(playback.metrics())
         if playback.stage_transform:
-            transform = playback.stage_transform.metrics()
-            proof.update(phase="stage-transform", nativeStageTransform=transform)
-            require(transform["verified"], "The native stage transform did not follow both source holds.")
+            proof["phase"] = "stage-transform"
+            require(proof["nativeStageTransform"]["verified"], "The native stage transform did not follow both source holds.")
         proof.update(status="verified", phase="finished")
         result["status"] = VERIFIED
     except (AssertionError, RuntimeError, ValueError, OSError, KeyError) as error:
+        if playback is not None and proof["phase"] != "stage-transform":
+            proof["phase"] = playback.phase
         proof.update(failureType=type(error).__name__)
         result["status"] = "REGISTERED_STANDALONE_FAILED"
     finally:
+        if playback is not None:
+            proof.update(playback.snapshot())
         try:
             context["release_observers"]()
         finally:

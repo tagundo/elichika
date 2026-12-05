@@ -1,17 +1,28 @@
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import Mock, patch
 
-from registered_replay import Playback, StageTransformWitness, original_tab
+from registered_replay import Playback, StageTransformWitness, original_tab, run_registered
 
 
-TARGET = {"timeline": "test-timeline", "stage": "test-stage", "stageModel": "test-model",
+TARGET = {"live": 93000, "asset": 9300001, "timeline": "test-timeline", "stage": "test-stage", "stageModel": "test-model",
           "member": 9, "suit": 400092002, "duration": 110.7}
 
 
 def sample(second, **changes):
     member = {"memberId": TARGET["member"], "suitId": TARGET["suit"]}
     return {**TARGET, "scene": "LiveMvCore", "stageLoaded": True, "members": [member], "boundMembers": [member],
-            "musicPlaying": True, "seconds": second, "musicMs": round(second * 1000), "frame": round(second * 30),
-            "director": 456, **changes}
+            "musicPlaying": True, "musicPaused": False, "seconds": second, "musicMs": round(second * 1000),
+            "frame": round(second * 30), "director": 456, "musicGeneration": 1, **changes}
+
+
+def terminal(**changes):
+    return {"scene": "LiveMvCore", "live": TARGET["live"], "director": 456, "musicGeneration": 1,
+            "musicPlaying": False, "musicFinished": True, "musicMs": 110700, "musicLengthMs": 110700,
+            "seconds": 110.7, **changes}
 
 
 class RegisteredReplayTest(unittest.TestCase):
@@ -19,8 +30,11 @@ class RegisteredReplayTest(unittest.TestCase):
         playback = Playback(TARGET)
         for second in range(111):
             playback.observe(sample(second), second)
+        playback.observe(terminal(), 110.7)
+        self.assertFalse(playback.finished)
         playback.observe({"scene": "LiveMvDeckSelect"}, 111)
         self.assertEqual(playback.metrics()["lastAudioMs"], 110000)
+        self.assertEqual(playback.metrics()["nativeTerminalAudioMs"], 110700)
         self.assertIsNone(playback.stage_transform)
 
     def test_samples_the_same_stage_transform_at_both_source_holds(self):
@@ -28,6 +42,7 @@ class RegisteredReplayTest(unittest.TestCase):
         for second in range(111):
             floor = {"instanceId": -20, "z": 4.237485885620117 if 3 <= second < 48 else 0.0}
             playback.observe(sample(second, stageFloor=floor), second)
+        playback.observe(terminal(), 110.7)
         playback.observe({"scene": "LiveMvDeckSelect"}, 111)
         self.assertTrue(playback.metrics()["naturalFinish"])
         witness = playback.stage_transform.metrics()
@@ -59,8 +74,52 @@ class RegisteredReplayTest(unittest.TestCase):
         playback.observe(sample(1), 1)
         with self.assertRaisesRegex(ValueError, "jumped"):
             playback.observe(sample(95), 2)
-        with self.assertRaisesRegex(ValueError, "before the end"):
+        with self.assertRaisesRegex(ValueError, "without the original audio finish signal"):
             playback.observe({"scene": "LiveMvDeckSelect"}, 3)
+
+    def test_rejects_end_from_another_music_machine_or_different_track_length(self):
+        for variant in ({"musicGeneration": 2}, {"live": 93001}, {"director": 457},
+                        {"musicMs": 110699}, {"musicMs": 112000, "musicLengthMs": 112000}):
+            playback = Playback(TARGET)
+            for second in range(111):
+                playback.observe(sample(second), second)
+            with self.subTest(variant=variant), self.assertRaises(ValueError):
+                playback.observe(terminal(**variant), 110.7)
+            self.assertFalse(playback.snapshot()["nativeMusicFinished"])
+
+    def test_deduplicates_clock_pairs_and_rejects_near_end_picker_return_without_native_finish(self):
+        playback = Playback(TARGET)
+        for second in range(111):
+            playback.observe(sample(second), second)
+            playback.observe(sample(second, frame=second * 30 + 1), second + .02)
+        self.assertEqual(playback.snapshot()["samples"], 111)
+        self.assertEqual(playback.snapshot()["duplicateClockSamples"], 111)
+        with self.assertRaisesRegex(ValueError, "without the original audio finish signal"):
+            playback.observe({"scene": "LiveMusicSelect"}, 110.9)
+        self.assertTrue(playback.snapshot()["returnedToPicker"])
+        self.assertFalse(playback.snapshot()["naturalFinish"])
+
+    def test_probe_failure_keeps_partial_clock_and_stage_metrics(self):
+        target = {**TARGET, "stageTransform": True}
+        context = {"result": {"target_live": TARGET["live"], "mv_selection": {
+            "music": {"verified": True}, "deck": {"verified": True, "originalDeck": True}}},
+            "lifetime": Mock(), "release_observers": Mock(), "save": Mock(),
+            "rpc": Mock(side_effect=[sample(1, stageFloor={"instanceId": 20, "z": 0}),
+                                     RuntimeError("private observer error")])}
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "proof.json"
+            with patch.dict(os.environ, {"REGISTERED_STANDALONE_FIXTURE": temporary,
+                                         "REGISTERED_STANDALONE_METRICS": str(path)}), (
+                    patch("registered_replay.target_from_fixture", return_value=target)), (
+                    patch("registered_replay.require_standalone")), patch("registered_replay.time.sleep"):
+                run_registered(context)
+            proof = json.loads(path.read_bytes())
+        self.assertEqual((proof["status"], proof["phase"], proof["failureType"]), ("failed", "playback", "RuntimeError"))
+        self.assertEqual((proof["samples"], proof["firstSeconds"], proof["lastAudioMs"]), (1, 1, 1000))
+        self.assertEqual(proof["nativeStageTransform"]["samples"], 1)
+        self.assertFalse(proof["nativeStageTransform"]["verified"])
+        self.assertNotIn("private observer error", json.dumps(proof))
+        context["release_observers"].assert_called_once()
 
     def test_selects_only_the_live_original_tab(self):
         original = {"deckType": 1, "liveMasterId": 93000, "toggle": {"isOn": False},

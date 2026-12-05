@@ -1,4 +1,30 @@
   // Inserted only in the private standalone QA observer copy.
+  var registeredMachine = null, registeredNonce = null, registeredGeneration = 0;
+
+  function registeredClock(ctx, result, playable, machine) {
+    var state = H.call(H.findClass("DotUnder.State"), "get_Inst");
+    var selected = H.call(state, "get_LiveMv");
+    if (!isObj(selected)) return false;
+    var nonce = String(H.call(selected, "get_UniqId"));
+    if (!/^-?[1-9][0-9]*$/.test(nonce)) return false;
+    if (registeredNonce !== nonce || !registeredMachine || !registeredMachine.equals(machine.handle)) {
+      registeredNonce = nonce;
+      registeredMachine = machine.handle;
+      registeredGeneration += 1;
+    }
+    result.live = H.call(selected, "get_LiveMasterId");
+    result.musicGeneration = registeredGeneration;
+    result.director = iid(playable);
+    result.musicFinished = H.call(machine, "get_IsFinishedMusic") === true;
+    result.musicLengthMs = H.call(machine, "get_MusicLength");
+    result.musicMs = H.call(machine, "get_MusicPlayingTime");
+    result.musicPlaying = H.call(machine, "get_IsPlayingMusic") === true;
+    result.musicPaused = H.call(machine, "get_IsPausedMusic") === true;
+    result.seconds = inv(ctx, "UnityEngine.Playables.PlayableDirector", "get_time", playable);
+    result.frame = inv(ctx, "UnityEngine.Time", "get_frameCount", null);
+    return true;
+  }
+
   function registeredStageFloor(ctx, stage) {
     // Resolve the actual additive scene's root, which the Timeline binder addresses
     // below /EntryPoint/Live/Stages/MainStage rather than in the actor hierarchy.
@@ -19,13 +45,19 @@
       var ctx = new Ctx("frame", {}), result = {scene: H.metadata().scene};
       if (result.scene !== "LiveMv" && result.scene !== "LiveMvCore") return result;
       var directors = liveDirectors(ctx);
-      var sceneObjects = instances(ctx, H.findClass("LLAS.Scene.Live.Live3DScene", true), 8)
-        .filter(function (item) { return activeGo(ctx, item); });
-      if (directors.length !== 1 || sceneObjects.length !== 1) return result;
-      var director = directors[0], selection = fv(director, "asset");
+      if (directors.length !== 1) return result;
+      var director = directors[0];
       var playable = H.call(director, "get_TimelineDirector");
       var machine = H.call(director, "get_MusicMachine");
-      if (!isObj(selection) || !alive(playable) || !isObj(machine)) return result;
+      if (!alive(playable) || !isObj(machine) || !registeredClock(ctx, result, playable, machine)) return result;
+      // Native FinishMusic pins the clock to MusicLength and sets this flag.
+      // Read the terminal sample before the scene has to retain its performers.
+      if (result.musicFinished) return result;
+      var sceneObjects = instances(ctx, H.findClass("LLAS.Scene.Live.Live3DScene", true), 8)
+        .filter(function (item) { return activeGo(ctx, item); });
+      if (sceneObjects.length !== 1) return result;
+      var selection = fv(director, "asset");
+      if (!isObj(selection)) return result;
       var playableAsset = inv(ctx, "UnityEngine.Playables.PlayableDirector", "get_playableAsset", playable);
       if (!alive(playableAsset)) return result;
       var timeline = H.call(selection, "get_Timeline");
@@ -45,12 +77,7 @@
       result.boundMembers = memberList(ctx).map(function (member) {
         return {memberId: member.memberId, suitId: member.suitId};
       });
-      result.seconds = inv(ctx, "UnityEngine.Playables.PlayableDirector", "get_time", playable);
       result.duration = inv(ctx, "UnityEngine.Playables.PlayableDirector", "get_duration", playable);
-      result.director = iid(playable);
-      result.musicMs = H.call(machine, "get_MusicPlayingTime");
-      result.musicPlaying = H.call(machine, "get_IsPlayingMusic") === true;
-      result.frame = inv(ctx, "UnityEngine.Time", "get_frameCount", null);
       if (withStageTransform === true && result.stageLoaded && result.stage === "bg0006_01_s1" && result.musicPlaying &&
           (result.seconds <= 5 || result.seconds >= 45.7 && result.seconds <= 50.35)) {
         try { result.stageFloor = registeredStageFloor(ctx, stage); }
