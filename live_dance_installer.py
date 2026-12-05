@@ -146,6 +146,7 @@ def build_plan_from_args(args, db_root: str) -> core.InstallPlan:
         target_difficulty_types=want_types,
         mode=args.mode,
         assets=assets,
+        retain_donor_dependencies=getattr(args, "retain_donor_dependency", None),
         live_stage_master_id=args.stage,
         stage_effect_asset_path=args.effect,
         quality_setting_set_id=args.quality,
@@ -555,6 +556,8 @@ def main(argv=None) -> int:
     ap.add_argument("--timeline", help="the LiveTimelineData asset to install")
     ap.add_argument("--motion", action="append", help="dance motion bundle (repeatable)")
     ap.add_argument("--facial", action="append", help="facial bundle (repeatable)")
+    ap.add_argument("--retain-donor-dependency", action="append", metavar="ASSET_PATH",
+                    help="reuse this existing donor dependency in add mode (repeatable)")
     ap.add_argument("--stage", type=int, help="live_stage_master_id")
     ap.add_argument("--effect", help="stage_effect_asset_path")
     ap.add_argument("--quality", type=int, help="quality_setitng_set_id")

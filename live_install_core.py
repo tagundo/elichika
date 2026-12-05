@@ -475,6 +475,16 @@ def add_dependency(cur: sqlite3.Cursor, timeline_path: str, dependency_path: str
     )
 
 
+def _timeline_dependencies(cur: sqlite3.Cursor, timeline_path: Optional[str]) -> List[str]:
+    if not timeline_path or not table_exists(cur, "live_timeline_dependency"):
+        return []
+    cur.execute(
+        "SELECT dependency FROM main.live_timeline_dependency WHERE asset_path = ?;",
+        (timeline_path,),
+    )
+    return [row[0] for row in cur.fetchall()]
+
+
 def copy_existing_dependencies(cur: sqlite3.Cursor, src_timeline_path: str,
                                new_timeline_path: str) -> int:
     """Copy a donor timeline's dependency list onto the new timeline.
@@ -483,13 +493,7 @@ def copy_existing_dependencies(cur: sqlite3.Cursor, src_timeline_path: str,
     timeline still needs the same character models / props, so we carry the old
     dependency rows over (this mirrors camera_live_timeline_replacer.py).
     """
-    if not src_timeline_path or not table_exists(cur, "live_timeline_dependency"):
-        return 0
-    cur.execute(
-        "SELECT dependency FROM main.live_timeline_dependency WHERE asset_path = ?;",
-        (src_timeline_path,),
-    )
-    deps = [r[0] for r in cur.fetchall()]
+    deps = _timeline_dependencies(cur, src_timeline_path)
     for dep in deps:
         add_dependency(cur, new_timeline_path, dep)
     return len(deps)
@@ -648,6 +652,9 @@ class InstallPlan:
     shader_variant_asset_path: Optional[str] = None
     extra_columns: Dict[str, object] = field(default_factory=dict)
     copy_old_dependencies: bool = True
+    # For an add sourced from an explicit donor, reuse only these catalog
+    # dependency asset paths when supplying a replacement bundle.
+    retain_donor_dependencies: Optional[List[str]] = None
     # flip m_live.is_2d_live -> 0 for the target song so the game actually
     # renders the dance (without this, a former 2D-PV song still shows as 2D).
     make_3d: bool = True
@@ -803,6 +810,24 @@ def _bundle_provided_names(paths) -> set:
     return out
 
 
+def _donor_dependencies(asset_dbs: Sequence[str], donor_id: int,
+                        retained: Optional[Sequence[str]]) -> Dict[str, List[str]]:
+    result = {}
+    for path in asset_dbs:
+        timeline = _current_timeline_path([str(Path(path).with_name("masterdata.db"))], donor_id)
+        con = sqlite3.connect(path)
+        try:
+            available = _timeline_dependencies(con.cursor(), timeline)
+        finally:
+            con.close()
+        if retained is not None:
+            missing = sorted(set(retained).difference(available))
+            if missing:
+                raise ValueError(f"Donor {donor_id} has no dependencies {missing!r} in {path}.")
+        result[path] = list(dict.fromkeys(available if retained is None else retained))
+    return result
+
+
 def install_dance_live(plan: InstallPlan, db_root: str, *,
                        static_dir: str = "static",
                        backup: bool = True,
@@ -826,6 +851,27 @@ def install_dance_live(plan: InstallPlan, db_root: str, *,
     if tl is None:
         raise ValueError("the plan has no timeline asset (mark one AssetInput "
                          "with is_timeline=True or role='timeline')")
+
+    song_has_dance = not _needs_clone(master_dbs, plan.target_3d_asset_id)
+    mode = plan.mode if plan.mode in INSTALL_MODES else MODE_AUTO
+    if mode == MODE_AUTO:
+        mode = MODE_REPLACE if song_has_dance else MODE_ADD
+    if mode == MODE_REPLACE and not song_has_dance:
+        raise ValueError(
+            "mode='replace' but this song has no 3D dance to replace "
+            "(live_3d_asset_master_id is NULL). Use mode='add'.")
+    do_clone = mode == MODE_ADD
+    dependency_assets = [a for a in plan.assets if a is not tl and a.is_dependency]
+    donor_id = plan.donor_3d_asset_id if do_clone and plan.copy_old_dependencies else None
+    retained = plan.retain_donor_dependencies
+    if retained is not None:
+        if not isinstance(retained, (list, tuple)) or any(not isinstance(key, str) or not key for key in retained):
+            raise ValueError("Retained donor dependencies must be a list of asset paths.")
+        if donor_id is None:
+            raise ValueError("Retaining donor dependencies requires add mode with an explicit donor.")
+    donor_dependencies = None
+    if donor_id is not None and (retained is not None or not dependency_assets):
+        donor_dependencies = _donor_dependencies(asset_dbs, donor_id, retained)
 
     if backup and not dry_run:
         backup_databases(db_root, log=log)
@@ -886,11 +932,11 @@ def install_dance_live(plan: InstallPlan, db_root: str, *,
     # fully cover the timeline's bundle deps (e.g. a camera-only swap on a native
     # song that still needs its original model/motion), or when the bundle can't
     # be inspected.
-    carry_old_deps = plan.copy_old_dependencies and plan.target_3d_asset_id is not None
+    carry_old_deps = (donor_dependencies is None and plan.copy_old_dependencies
+                      and plan.target_3d_asset_id is not None)
     if carry_old_deps:
         needed = _bundle_dependency_names(tl.path)
-        provided = _bundle_provided_names(
-            [a.path for a in plan.assets if a.is_dependency])
+        provided = _bundle_provided_names(a.path for a in dependency_assets)
         if needed is not None and needed <= provided:
             carry_old_deps = False
             _log(log, "[deps] plan supplies all %d bundle dependency(ies) the "
@@ -909,15 +955,17 @@ def install_dance_live(plan: InstallPlan, db_root: str, *,
                 register_cdn_package(cur, package_key + ":" + a.pack_name,
                                      a.pack_name, a.size)
             # carry over the donor timeline's dependencies onto the new timeline
-            if carry_old_deps:
+            if donor_dependencies is not None:
+                for dep in donor_dependencies[dbp]:
+                    add_dependency(cur, tl.asset_path, dep)
+                deps_copied = len(donor_dependencies[dbp])
+            elif carry_old_deps:
                 # the donor timeline path == current m_live_3d_asset.timeline
                 old_tl = _current_timeline_path(master_dbs, plan.target_3d_asset_id)
                 if old_tl:
                     deps_copied = copy_existing_dependencies(cur, old_tl, tl.asset_path)
             # attach our own dependency assets to the new timeline
-            for a in plan.assets:
-                if a is tl or not a.is_dependency:
-                    continue
+            for a in dependency_assets:
                 add_dependency(cur, tl.asset_path, a.asset_path)
             if dry_run:
                 con.rollback()
@@ -938,15 +986,6 @@ def install_dance_live(plan: InstallPlan, db_root: str, *,
     live_mv_added = 0
 
     # Resolve the install mode (replace existing dance vs add a new one).
-    song_has_dance = not _needs_clone(master_dbs, plan.target_3d_asset_id)
-    mode = plan.mode if plan.mode in INSTALL_MODES else MODE_AUTO
-    if mode == MODE_AUTO:
-        mode = MODE_REPLACE if song_has_dance else MODE_ADD
-    if mode == MODE_REPLACE and not song_has_dance:
-        raise ValueError(
-            "mode='replace' but this song has no 3D dance to replace "
-            "(live_3d_asset_master_id is NULL). Use mode='add'.")
-    do_clone = (mode == MODE_ADD)
     sel_diffs = plan.effective_difficulty_ids()
     if master_dbs:
         _log(log, "[mode] %s%s -> %d difficulty target(s)%s"
@@ -1319,7 +1358,8 @@ _PACK_SCALARS = (
     "quality_setitng_set_id", "shader_variant_asset_path",
     "target_live_id", "donor_3d_asset_id", "install_mode",
 )
-_PACK_CONTAINERS = ("dependency_files", "dependency_tables", "target_difficulty_types")
+_PACK_CONTAINERS = ("dependency_files", "dependency_tables", "target_difficulty_types",
+                    "retain_donor_dependencies")
 
 # asset table -> the role label load uses (purely cosmetic; the table is what matters)
 _TABLE_ROLE = {
@@ -1389,6 +1429,8 @@ def generate_modinstall_txt(plan: "InstallPlan") -> str:
     L.append("target_difficulty_types = %s      # [] = all; e.g. [10,20,30] = Easy/Normal/Hard" % lit(plan.target_difficulty_types or []))
     L.append("dependency_files = %s" % lit(dep_files))
     L.append("dependency_tables = %s" % lit(dep_tables))
+    if plan.retain_donor_dependencies is not None:
+        L.append("retain_donor_dependencies = %s" % lit(plan.retain_donor_dependencies))
     L.append("")
     return "\n".join(L)
 
@@ -1469,6 +1511,7 @@ def load_plan_from_pack(zip_path: str, extract_dir: str,
         target_difficulty_types=(list(want_types) or None),
         mode=(cfg.get("install_mode") or MODE_AUTO),
         assets=assets,
+        retain_donor_dependencies=cfg.get("retain_donor_dependencies"),
         live_stage_master_id=cfg.get("live_stage_master_id"),
         stage_effect_asset_path=(cfg.get("stage_effect_asset_path") or None),
         quality_setting_set_id=cfg.get("quality_setitng_set_id"),

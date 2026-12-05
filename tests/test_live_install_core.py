@@ -279,7 +279,50 @@ def test_install_song_without_dance_clones_and_repoints():
         assert all(r[2] == new_id for r in mv), "MV positions point at the new 3D asset"
         assert summary["live_mv_positions_added"] == 3
         con.close()
+
+        with sqlite3.connect(core.primary_asset_db(assets)) as asset_db:
+            deps = asset_db.execute("SELECT dependency FROM live_timeline_dependency WHERE asset_path=?",
+                                    (timeline,)).fetchall()
+        assert deps == [("model_dep_1",)]
         print("[ok] install (no dance -> 3D ready: clone+repoint+is_2d_live+suit+m_live_mv)")
+
+
+def test_add_dance_keeps_selected_donor_dependencies():
+    with tempfile.TemporaryDirectory() as root:
+        assets = build_tree(root)
+        static = Path(root) / "static"
+        for rel in core.ASSET_DB_RELPATHS:
+            with sqlite3.connect(Path(assets) / rel) as db:
+                db.execute("INSERT INTO live_timeline VALUES ('old_motion','stock_motion','0',50,'0','0')")
+                db.execute("INSERT INTO live_timeline_dependency VALUES ('deadbeef','old_motion')")
+
+        timeline = _make_source_asset(root, "timeline.bytes")
+        motion = _make_source_asset(root, "replacement_motion.bundle")
+        plan = core.InstallPlan(
+            target_live_id=1002, donor_3d_asset_id=9001, difficulty_ids=[10021],
+            assets=[core.AssetInput(timeline, role="timeline", is_timeline=True, is_dependency=False),
+                    core.AssetInput(motion, role="motion")],
+            retain_donor_dependencies=["missing"],
+        )
+        try:
+            core.install_dance_live(plan, assets, static_dir=static, backup=False)
+        except ValueError as error:
+            assert "has no dependencies ['missing']" in str(error)
+        else:
+            raise AssertionError("Expected the unknown donor dependency to be rejected")
+        assert not static.exists()
+
+        plan.retain_donor_dependencies = ["model_dep_1"]
+        pack = core.build_pack(plan, str(Path(root) / "dance.zip"))
+        summary = core.install_from_pack(pack, assets, static_dir=static, backup=False)
+        timeline_key = summary["timeline_asset_path"]
+        motion_key = next(key for name, key, _ in summary["assets"] if name == "replacement_motion")
+        for rel in core.ASSET_DB_RELPATHS:
+            with sqlite3.connect(Path(assets) / rel) as db:
+                deps = {row[0] for row in db.execute(
+                    "SELECT dependency FROM live_timeline_dependency WHERE asset_path=?", (timeline_key,))}
+            assert deps == {"model_dep_1", motion_key}
+        assert summary["dependencies_copied"] == 1
 
 
 def test_modinstall_pack_roundtrip_and_install():
@@ -606,6 +649,7 @@ ALL_TESTS = [
     test_existing_3d_value_suggestions,
     test_install_replace_existing_dance,
     test_install_song_without_dance_clones_and_repoints,
+    test_add_dance_keeps_selected_donor_dependencies,
     test_modinstall_pack_roundtrip_and_install,
     test_list_songs_exposes_difficulties,
     test_replace_mode_on_no_dance_song_errors,
