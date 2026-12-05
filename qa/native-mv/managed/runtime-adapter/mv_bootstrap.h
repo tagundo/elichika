@@ -45,7 +45,7 @@ enum MvTimelineTrack {
     MV_EDIT_EXPERT_FLOOR = 2,
 };
 
-enum { MV_TIMELINE_EDIT_LIMIT = 8 };
+enum { MV_TIMELINE_EDIT_LIMIT = 8, MV_STAGE_MOTION_MAX_BYTES = 5 * 1024 * 1024 };
 
 typedef struct MvTimelineEdit {
     int32_t kind, track;
@@ -82,6 +82,8 @@ typedef struct MvFreeCameraSnapshot {
 MvBootstrap *mv_bootstrap_create(MvBootstrapRequest request);
 /* The inline editor owns the controls and suppresses only the stock MV pause popup. */
 int mv_bootstrap_set_editor_transport(MvBootstrap *bootstrap);
+/* Supply the installed stage motion before UnityMain starts. */
+int mv_bootstrap_set_stage_motion(MvBootstrap *bootstrap, const uint8_t *data, size_t size);
 #ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
 int mv_bootstrap_set_preview_quality(MvBootstrap *bootstrap, int32_t mode);
 #endif

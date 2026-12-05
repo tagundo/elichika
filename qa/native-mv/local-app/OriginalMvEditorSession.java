@@ -20,7 +20,12 @@ import android.widget.FrameLayout;
 
 import com.klab.lovelive.allstars.fovmod.FovMod;
 
+import java.io.DataInputStream;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.function.BooleanSupplier;
 
@@ -31,6 +36,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     private static final String TAG = "ElichikaNativeMV";
     private static final int FRAME_WIDTH = 48;
     private static final int FRAME_HEIGHT = 27;
+    private static final int MAX_STAGE_MOTION_BYTES = 5 * 1024 * 1024;
 
     record Snapshot(double time, double duration, long completed, boolean ready, boolean playing, int result,
                     int editCapabilities, int qualityMode, int stageControl) {}
@@ -45,6 +51,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     private static native boolean selectOriginalTarget(int live, int difficulty, int stage, int asset, int deckType);
     private static native boolean nativePreviewQualityAvailable();
     private static native boolean configureOriginalQuality(int qualityMode);
+    private static native boolean configureOriginalStageMotion(byte[] payload);
     private static native boolean sendOriginalCommand(int action, long id, double seconds);
     private static native boolean sendOriginalEdits(long id, int[] kindsAndTracks, double[] values);
     private static native Snapshot readOriginalSnapshot();
@@ -72,6 +79,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     private UnityMvHost.Selection selection;
     private volatile UnityMvHost.SceneSignals signals;
     private int difficulty, stage, asset, deckType, qualityMode;
+    private boolean stockStage;
     private boolean resumed;
     private boolean previewVisible;
     private boolean started;
@@ -151,6 +159,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
         this.asset = asset;
         this.deckType = deckType;
         this.qualityMode = qualityMode;
+        stockStage = stockCatalogToken != null;
         this.resumed = resumed;
         if (ownsPreviewServer) {
             previewServer = new NativeMvPreviewServer(activity.getApplicationContext(), stockCatalogToken);
@@ -194,6 +203,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
             if (qualityMode != 0 && !configureOriginalQuality(qualityMode)) {
                 throw new IOException("The original MV preview quality is unavailable");
             }
+            if (!stockStage) configureInstalledStageMotion();
             if (ownsPreviewServer) {
                 if (!previewServer.isAlive()) throw new IOException("Private preview process exited");
                 NativeMvActivity.configurePreviewAccount(previewProfile, true);
@@ -223,6 +233,25 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
             observer.stateChanged(false, true);
         } finally {
             if (previewProfile != null) Arrays.fill(previewProfile, (byte) 0);
+        }
+    }
+
+    private void configureInstalledStageMotion() throws IOException {
+        final Path folder = activity.getFilesDir().toPath().resolve("native-stage-motion");
+        if (Files.notExists(folder, LinkOption.NOFOLLOW_LINKS)) return;
+        if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid installed stage motion folder");
+        final Path input = folder.resolve(asset + ".bin");
+        if (Files.notExists(input, LinkOption.NOFOLLOW_LINKS)) return;
+        if (!Files.isRegularFile(input, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid installed stage motion file");
+        final long bytes = Files.size(input);
+        if (bytes <= 0 || bytes > MAX_STAGE_MOTION_BYTES) throw new IOException("Invalid installed stage motion size");
+        final byte[] payload = new byte[(int) bytes];
+        try (var stream = new DataInputStream(Files.newInputStream(input, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
+            stream.readFully(payload);
+            if (stream.read() != -1) throw new IOException("Installed stage motion changed while reading");
+        }
+        if (!configureOriginalStageMotion(payload)) {
+            throw new IOException("Installed stage motion is incompatible with the selected MV");
         }
     }
 

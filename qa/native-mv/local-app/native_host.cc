@@ -15,6 +15,7 @@
 extern "C" int mv_bootstrap_set_local_account(MvBootstrap *, int32_t, int32_t, const uint8_t *, size_t)
     __attribute__((weak));
 extern "C" int mv_bootstrap_allow_worker_account_reuse(MvBootstrap *) __attribute__((weak));
+extern "C" int mv_bootstrap_set_stage_motion(MvBootstrap *, const uint8_t *, size_t) __attribute__((weak));
 #endif
 
 namespace {
@@ -299,6 +300,28 @@ Java_com_tagundo_elichika_mv_OriginalMvEditorSession_configureOriginalQuality(JN
     return instance && mv_bootstrap_set_preview_quality(instance, mode) ? JNI_TRUE : JNI_FALSE;
 #else
     (void) mode;
+    return JNI_FALSE;
+#endif
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_tagundo_elichika_mv_OriginalMvEditorSession_configureOriginalStageMotion(JNIEnv *env, jclass, jbyteArray payload) {
+#if defined(ELICHIKA_MV_LINK_ADAPTER)
+    MvBootstrap *const instance = configured.load();
+    if (!instance || !payload || !mv_bootstrap_set_stage_motion) return JNI_FALSE;
+    const auto count = env->GetArrayLength(payload);
+    if (count <= 0 || count > MV_STAGE_MOTION_MAX_BYTES) return JNI_FALSE;
+    try {
+        std::vector<uint8_t> bytes(static_cast<size_t>(count));
+        env->GetByteArrayRegion(payload, 0, count, reinterpret_cast<jbyte *>(bytes.data()));
+        if (env->ExceptionCheck()) return JNI_FALSE;
+        return mv_bootstrap_set_stage_motion(instance, bytes.data(), bytes.size()) ? JNI_TRUE : JNI_FALSE;
+    } catch (...) {
+        return JNI_FALSE;
+    }
+#else
+    (void) env;
+    (void) payload;
     return JNI_FALSE;
 #endif
 }
