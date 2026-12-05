@@ -89,7 +89,9 @@ The standalone stage preparer accepts `--standalone-spotlight-shafts` alongside
 descriptor together. Its stock stage Animator applies the source spotlight
 rotations and shaft windows alongside the laser and material bindings. The
 shaft shader uses camera depth from the stock render pass. The candidate's
-shaft pixels and occlusion still need device verification.
+standalone playback check observes the same nine source renderers inactive
+before the cue and active afterward, with at least one reporting visible.
+Shaft pixels and occlusion still need separate device verification.
 
 ## Standalone native transform candidate
 

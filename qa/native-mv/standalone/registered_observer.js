@@ -28,18 +28,45 @@
     return true;
   }
 
-  function registeredStageFloor(ctx, stage) {
+  function registeredStageRig(ctx, stage) {
     // Resolve the actual additive scene's root, which the Timeline binder addresses
     // below /EntryPoint/Live/Stages/MainStage rather than in the actor hierarchy.
     var roots = items(H.call(stage, "GetRootGameObjects"), 32).filter(function (root) {
       return alive(root) && nameOf(ctx, root) === "bg0006_01_mdl";
     });
     if (roots.length !== 1) return null;
-    var floor = refValue(inv(ctx, "UnityEngine.Transform", "Find", trOf(ctx, roots[0]),
-      [Il2Cpp.string("ElichikaStageRig/bml_axisNode/LiveStage_root/Glow_Floor_A")]));
+    return refValue(inv(ctx, "UnityEngine.Transform", "Find", trOf(ctx, roots[0]), [Il2Cpp.string("ElichikaStageRig")]));
+  }
+
+  function registeredStageFloor(ctx, rig) {
+    var floor = refValue(inv(ctx, "UnityEngine.Transform", "Find", rig,
+      [Il2Cpp.string("bml_axisNode/LiveStage_root/Glow_Floor_A")]));
     if (!floor || !activeGo(ctx, floor)) return null;
     var position = raw(ctx, inv(ctx, "UnityEngine.Transform", "get_localPosition", floor), 3, "stageFloor", 9);
     return position ? {instanceId: iid(floor), z: position[2]} : null;
+  }
+
+  function registeredStageShafts(ctx, rig) {
+    if (!alive(rig)) return null;
+    var renderer = "UnityEngine.Renderer", gameObject = "UnityEngine.GameObject";
+    var candidates = componentsInChildren(ctx, rig, H.findClass("UnityEngine.MeshRenderer", true), 256);
+    if (candidates.total > 256) return null;
+    var result = {rigId: iid(rig), wrongShader: 0, draws: []};
+    candidates.forEach(function (draw) {
+      if (!alive(draw)) return;
+      var go = refValue(inv(ctx, "UnityEngine.Component", "get_gameObject", draw));
+      if (!alive(go) || nameOf(ctx, go) !== "ShaftMesh") return;
+      var materials = items(inv(ctx, renderer, "get_sharedMaterials", draw), 1);
+      var shader = materials.total === 1 && alive(materials[0]) && inv(ctx, "UnityEngine.Material", "get_shader", materials[0]);
+      if (!alive(shader) || nameOf(ctx, shader) !== "Elichika/StageShaft") {
+        result.wrongShader++;
+        return;
+      }
+      result.draws.push({id: iid(draw), selfActive: g(ctx, gameObject, "get_activeSelf", go, bool),
+        active: g(ctx, gameObject, "get_activeInHierarchy", go, bool),
+        enabled: g(ctx, renderer, "get_enabled", draw, bool), visible: g(ctx, renderer, "get_isVisible", draw, bool)});
+    });
+    return result;
   }
 
   function registeredDepthTexture(ctx, texture) {
@@ -80,7 +107,7 @@
     return result;
   }
 
-  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe) {
+  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts) {
     requireReady();
     return H.onMain(function () {
       var ctx = new Ctx("frame", {}), result = {scene: H.metadata().scene};
@@ -119,10 +146,20 @@
         return {memberId: member.memberId, suitId: member.suitId};
       });
       result.duration = inv(ctx, "UnityEngine.Playables.PlayableDirector", "get_duration", playable);
-      if (withStageTransform === true && result.stageLoaded && result.stage === "bg0006_01_s1" && result.musicPlaying &&
-          (result.seconds <= 5 || result.seconds >= 45.7 && result.seconds <= 50.35)) {
-        try { result.stageFloor = registeredStageFloor(ctx, stage); }
-        catch (_) { result.stageFloor = null; }
+      if (result.stageLoaded && result.stage === "bg0006_01_s1" && result.musicPlaying) {
+        var floorWindow = withStageTransform === true && (result.seconds <= 5 || result.seconds >= 45.7 && result.seconds <= 50.35);
+        var shaftWindow = withStageShafts === true && !result.musicPaused &&
+          (result.seconds >= 45.7 && result.seconds <= 47 || result.seconds >= 48.16 && result.seconds <= 50.35);
+        if (floorWindow || shaftWindow) {
+          var rig = null;
+          try { rig = registeredStageRig(ctx, stage); } catch (_) {}
+          if (floorWindow) {
+            try { result.stageFloor = registeredStageFloor(ctx, rig); } catch (_) { result.stageFloor = null; }
+          }
+          if (shaftWindow) {
+            try { result.stageShafts = registeredStageShafts(ctx, rig); } catch (_) { result.stageShafts = null; }
+          }
+        }
       }
       if (withDepthProbe === true && result.stageLoaded && result.musicPlaying && !result.musicPaused &&
           (result.seconds <= 5 || result.seconds >= 45.7 && result.seconds <= 47 ||

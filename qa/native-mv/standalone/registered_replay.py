@@ -14,6 +14,9 @@ LIVE_SCENES = {"LiveMv", "LiveMvCore"}
 RETURN_SCENES = {"LiveMvDeckSelect", "LiveMusicSelect"}
 VERIFIED = "REGISTERED_STANDALONE_VERIFIED"
 SIFAC_STAGE_BINDING = "/EntryPoint/Live/Stages/MainStage/bg0006_01_mdl/ElichikaStageRig"
+SIFAC_SHAFT_COUNT = 9
+SIFAC_SHAFT_CUE = 48.0
+SIFAC_SHAFT_WINDOWS = (("before", 45.7, 47.0), ("after", 48.16, 50.35))
 SIFAC_STAGE_WINDOWS = (
     ("beforeFirstHold", 0.25, 2.31, 0.0),
     ("afterFirstHold", 2.56, 5.0, 4.237485885620117),
@@ -49,9 +52,14 @@ def target_from_fixture(fixture):
     stage_transform = (isinstance(stage_timeline, dict) and stage_timeline.get("target") == SIFAC_STAGE_BINDING
                        and manifest.get("musicId") == 90540 and scene[0] == "bg0006_01_s1"
                        and abs(manifest["durationSeconds"] - 110.7) < .002)
+    shafts = 0
+    if isinstance(stage_timeline, dict) and "shaftActivationBindings" in stage_timeline:
+        shafts = stage_timeline["shaftActivationBindings"]
+        require(stage_transform and type(shafts) is int and shafts == SIFAC_SHAFT_COUNT,
+                "Invalid standalone source shaft activation receipt.")
     return {"live": live, "asset": asset, "timeline": timeline[0][1], "stage": scene[0], "stageModel": scene[1],
             "member": manifest["memberId"], "suit": manifest["suitId"], "duration": manifest["durationSeconds"],
-            "stageTransform": stage_transform}
+            "stageTransform": stage_transform, "shaftActivationBindings": shafts}
 
 
 def original_tab(mv, live):
@@ -104,6 +112,53 @@ class StageTransformWitness:
                 "maximumLocalZError": round(self.maximum_error, 6) if self.samples else None}
 
 
+class StageShaftWitness:
+    def __init__(self, expected):
+        self.expected = expected
+        self.instances = None
+        self.stable_instances = True
+        self.inspections = 0
+        self.invalid = 0
+        self.windows = {}
+
+    def observe(self, sample):
+        seconds, state = sample["seconds"], sample.get("stageShafts")
+        window = next((label for label, start, stop in SIFAC_SHAFT_WINDOWS if start <= seconds <= stop), None)
+        if window is None or not isinstance(state, dict):
+            return
+        self.inspections += 1
+        rig, draws = state.get("rigId"), state.get("draws")
+        fields = ("selfActive", "active", "enabled", "visible")
+        if (type(rig) is not int or not rig or state.get("wrongShader") != 0 or not isinstance(draws, list)
+                or len(draws) != self.expected or not all(isinstance(draw, dict)
+                    and type(draw.get("id")) is int and draw["id"]
+                    and all(type(draw.get(field)) is bool for field in fields) for draw in draws)):
+            self.invalid += 1
+            return
+        ids = frozenset(draw["id"] for draw in draws)
+        if len(ids) != self.expected:
+            self.invalid += 1
+            return
+        if self.instances is None:
+            self.instances = (rig, ids)
+        self.stable_instances &= self.instances == (rig, ids)
+        counts = {field: sum(draw[field] for draw in draws) for field in fields}
+        expected_active = 0 if window == "before" else self.expected
+        if (counts["selfActive"] != expected_active or counts["active"] != expected_active
+                or counts["enabled"] != self.expected or window == "before" and counts["visible"]):
+            self.invalid += 1
+        if window not in self.windows or counts["visible"] > self.windows[window]["visible"]:
+            self.windows[window] = {"seconds": round(seconds, 3), **counts}
+
+    def metrics(self):
+        stable = self.instances is not None and self.stable_instances
+        visible = self.windows.get("after", {}).get("visible", 0)
+        verified = stable and not self.invalid and self.windows.keys() == {"before", "after"} and visible > 0
+        return {"verified": verified, "sourceCueSeconds": SIFAC_SHAFT_CUE, "expectedDraws": self.expected,
+                "inspections": self.inspections, "invalidInspections": self.invalid,
+                "stableInstances": stable, "windows": dict(self.windows)}
+
+
 class Playback:
     def __init__(self, target):
         self.target = target
@@ -118,6 +173,8 @@ class Playback:
         self.returned = False
         self.finished = False
         self.stage_transform = StageTransformWitness() if target.get("stageTransform") else None
+        shafts = target.get("shaftActivationBindings", 0)
+        self.stage_shafts = StageShaftWitness(shafts) if shafts else None
 
     def identity(self, sample):
         director, music = sample.get("director"), sample.get("musicGeneration")
@@ -204,6 +261,8 @@ class Playback:
             self.phase = "native-end"
         if self.stage_transform:
             self.stage_transform.observe(sample)
+        if self.stage_shafts:
+            self.stage_shafts.observe(sample)
 
     def snapshot(self):
         result = {"samples": self.samples, "duplicateClockSamples": self.duplicate_samples,
@@ -219,6 +278,8 @@ class Playback:
                 result["nativeTerminalDirectorSeconds"] = self.terminal["directorSeconds"]
         if self.stage_transform:
             result["nativeStageTransform"] = self.stage_transform.metrics()
+        if self.stage_shafts:
+            result["nativeStageShafts"] = self.stage_shafts.metrics()
         return result
 
     def metrics(self):
@@ -272,7 +333,7 @@ def run_registered(context):
         while not playback.finished and time.monotonic() < deadline:
             proof["phase"] = playback.phase
             sample = context["rpc"](lambda: context["agent"]().exports_sync.registeredmv(
-                target["stageTransform"], observe_depth), timeout=8)
+                target["stageTransform"], observe_depth, playback.stage_shafts is not None), timeout=8)
             playback.observe(sample, time.monotonic())
             if observe_depth and "cameraDepth" in sample:
                 seconds = sample["seconds"]
@@ -290,10 +351,13 @@ def run_registered(context):
         if playback.stage_transform:
             proof["phase"] = "stage-transform"
             require(proof["nativeStageTransform"]["verified"], "The native stage transform did not follow both source holds.")
+        if playback.stage_shafts:
+            proof["phase"] = "stage-shafts"
+            require(proof["nativeStageShafts"]["verified"], "The native source shaft renderers did not follow their registered cue.")
         proof.update(status="verified", phase="finished")
         result["status"] = VERIFIED
     except (AssertionError, RuntimeError, ValueError, OSError, KeyError) as error:
-        if playback is not None and proof["phase"] != "stage-transform":
+        if playback is not None and proof["phase"] not in {"stage-transform", "stage-shafts"}:
             proof["phase"] = playback.phase
         proof.update(failureType=type(error).__name__)
         result["status"] = "REGISTERED_STANDALONE_FAILED"

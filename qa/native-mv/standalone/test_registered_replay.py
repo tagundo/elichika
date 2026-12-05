@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from registered_replay import Playback, StageTransformWitness, original_tab, run_registered
+from registered_replay import Playback, StageShaftWitness, StageTransformWitness, original_tab, run_registered
 
 
 TARGET = {"live": 93000, "asset": 9300001, "timeline": "test-timeline", "stage": "test-stage", "stageModel": "test-model",
@@ -23,6 +23,12 @@ def terminal(**changes):
     return {"scene": "LiveMvCore", "live": TARGET["live"], "director": 456, "musicGeneration": 1,
             "musicPlaying": False, "musicFinished": True, "musicMs": 110700, "musicLengthMs": 110700,
             "seconds": 110.7, **changes}
+
+
+def shafts(active, *, visible=0, count=9, rig=100, replace=False, wrong_shader=0):
+    return {"rigId": rig, "wrongShader": wrong_shader, "draws": [
+        {"id": index + (200 if replace else 1), "selfActive": active, "active": active, "enabled": True,
+         "visible": index < visible} for index in range(count)]}
 
 
 class RegisteredReplayTest(unittest.TestCase):
@@ -61,6 +67,35 @@ class RegisteredReplayTest(unittest.TestCase):
                     position = 0 if variant == "static" else expected
                     instance = index + 1 if variant == "replaced" else 1
                     witness.observe({"seconds": seconds, "stageFloor": {"instanceId": instance, "z": position}})
+                self.assertFalse(witness.metrics()["verified"])
+
+    def test_shaft_fixture_witnesses_the_same_nine_renderers_alongside_the_floor(self):
+        playback = Playback({**TARGET, "stageTransform": True, "shaftActivationBindings": 9})
+        for second in range(111):
+            floor = {"instanceId": -20, "z": 4.237485885620117 if 3 <= second < 48 else 0.0}
+            playback.observe(sample(second, stageFloor=floor,
+                                    stageShafts=shafts(second >= 48, visible=3 if second == 49 else 0)), second)
+        playback.observe(terminal(), 110.7)
+        playback.observe({"scene": "LiveMvDeckSelect"}, 111)
+        evidence = playback.metrics()
+        self.assertTrue(evidence["nativeStageTransform"]["verified"])
+        witness = evidence["nativeStageShafts"]
+        self.assertTrue(witness["verified"])
+        self.assertEqual(witness["windows"], {
+            "before": {"seconds": 46, "selfActive": 0, "active": 0, "enabled": 9, "visible": 0},
+            "after": {"seconds": 49, "selfActive": 9, "active": 9, "enabled": 9, "visible": 3}})
+
+    def test_rejects_wrong_shader_missing_or_replaced_renderer_and_incorrect_gating(self):
+        for before, after in ((shafts(True), shafts(True, visible=3)), (shafts(False), shafts(False)),
+                              (shafts(False), shafts(True)), (shafts(False), None),
+                              (shafts(False), shafts(True, visible=3, count=8)),
+                              (shafts(False), shafts(True, visible=3, wrong_shader=1)),
+                              (shafts(False), shafts(True, visible=3, replace=True)),
+                              (shafts(False), shafts(True, visible=3, rig=101))):
+            with self.subTest(before=before, after=after):
+                witness = StageShaftWitness(9)
+                witness.observe(sample(46, stageShafts=before))
+                witness.observe(sample(49, stageShafts=after))
                 self.assertFalse(witness.metrics()["verified"])
 
     def test_waits_for_playback_when_the_stage_is_still_loading(self):
