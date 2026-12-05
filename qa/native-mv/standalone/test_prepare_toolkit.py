@@ -93,10 +93,10 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
         self.assertIn(DECK_PLAY_WAIT, self.ordinary)
         self.assertIn(HOME_READY + HOME_STOP, registered_focus(self.ordinary, stop_at_home=True))
 
-    def test_standalone_play_accepts_the_observed_default_slot_of_the_same_registered_asset(self):
+    def test_same_scene_standalone_play_requires_the_actual_special_stage_slot(self):
         tab = {"deckType": 1, "liveMasterId": 93000, "toggle": {"isOn": True}}
         root = {"liveMasterId": 93000, "stageOptions": [1000601, 1000702, 1000801]}
-        for stage, expected_calls in ((1000801, 1), (1234567, 0)):
+        for stage, expected_calls in ((1000601, 1), (1000801, 0), (1234567, 0)):
             with self.subTest(stage=stage), patch.dict(os.environ, {"REGISTERED_EXPECT_NATIVE_PICKER": "1"}):
                 mv = {"liveMasterId": 93000, "deckTabGroups": [{"tabs": [tab]}],
                       "deckRoots": [dict(root, selectedStageId=stage)]}
@@ -285,8 +285,8 @@ assert.deepEqual(projected.point, {x:50,y:85});
 function nativeArray(items) { return {length:items.length, get: index => items[index]}; }
 button.geometry = geometry;
 const stageToggle = {...wrapper({button, isOn: false}), id: 'special'};
-const otherToggle = {...wrapper({}), id: 'other'};
-const stageSettings = nativeArray([wrapper({button:stageToggle}), wrapper({button:otherToggle}),wrapper({})]);
+const otherToggle = {...wrapper({button: {...button,id:'other-button'}}), id: 'other'};
+const stageSettings = nativeArray([wrapper({button}), wrapper({button:otherToggle}),wrapper({})]);
 const stageOptions = nativeArray([wrapper({'<IsLocked>k__BackingField':false}),wrapper({}),wrapper({})]);
 const stageInfo = {stageOptions:[1000601,1000702,1000801], path:'Stages'};
 function rootWithGroup(group) {
@@ -297,7 +297,7 @@ const wrongStageGroup = wrapper({_items:nativeArray([otherToggle,stageToggle,oth
 const pickedStage = standaloneStageTarget(rootWithGroup(validStageGroup),stageInfo,stageOptions,{},hit);
 assert.equal(pickedStage.index, 0);
 assert.equal(pickedStage.nativeArea.firstHit, 'original-receiver');
-assert.equal(standaloneStageTarget(rootWithGroup(wrongStageGroup),stageInfo,stageOptions,{},hit).status, 'toggle-group');
+assert.equal(standaloneStageTarget(rootWithGroup(wrongStageGroup),stageInfo,stageOptions,{},hit).status, 'different-button');
 area.receiver = {id: 'other'};
 assert.equal(standaloneDeckArea(button, target, {}, hit, '').point, null);
 """

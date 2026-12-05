@@ -188,8 +188,8 @@ def summarize(report, log, exit_code):
             evidence["nativeSelectedStage"] = deck["nativeSelectedStage"]
         for key, choices in (("blockerOwner", {"back", "transition", "input", "screen", "fade", "loading", "other"}),
                              ("blockerScope", {"tab-group", "popup", "deck", "outside-deck"}),
-                             ("stageTargetStatus", {"options", "locked", "unknown-lock", "settings", "button",
-                                                    "toggle-group", "observed"})):
+                             ("stageTargetStatus", {"options", "locked", "unknown-lock", "settings", "setting-button",
+                                                    "toggle-group", "group-button", "different-button", "observed"})):
             if allowed(deck.get(key), choices):
                 evidence[key] = deck[key]
         evidence["waitSeconds"] = seconds(deck.get("waitSeconds"))

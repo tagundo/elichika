@@ -139,12 +139,15 @@ function standaloneStageTarget(root,info,options,screen,raycaster) {
   if (locked!==false) return {status:locked===true?"locked":"unknown-lock"};
   var stages=mvReadField(root,"stageInformation"), settings=mvReadField(stages,"consumedSettings");
   if (!settings || settings.length!==options.length) return {status:"settings"};
-  var toggle=mvReadField(settings.get(index),"button"), button=mvReadField(toggle,"button");
-  if (!exists(toggle) || !exists(button)) return {status:"button"};
+  var settingButton=mvReadField(settings.get(index),"button");
+  if (!exists(settingButton)) return {status:"setting-button"};
   var group=mvReadField(stages,"toggleGroup"), toggles=mvReadField(group,"toggles"), grouped=mvReadField(toggles,"_items");
-  var groupedToggle=grouped && grouped.length>index ? grouped.get(index) : null;
-  if (!exists(groupedToggle) || mvReadField(toggles,"_size")!==settings.length ||
-      String(instanceId(groupedToggle))!==String(instanceId(toggle))) return {status:"toggle-group"};
+  var toggle=grouped && grouped.length>index ? grouped.get(index) : null;
+  if (!exists(toggle) || mvReadField(toggles,"_size")!==settings.length) return {status:"toggle-group"};
+  var button=mvReadField(toggle,"button");
+  if (!exists(button)) return {status:"group-button"};
+  var settingId=String(instanceId(settingButton));
+  if (settingId!==String(instanceId(toggle)) && settingId!==String(instanceId(button))) return {status:"different-button"};
   var target=mvUiTarget(button,screen,raycaster);
   Object.assign(target,standaloneDeckControl(button));
   return {status:"observed", index:index, toggle:{isOn:mvReadField(toggle,"isOn")}, target:target,
