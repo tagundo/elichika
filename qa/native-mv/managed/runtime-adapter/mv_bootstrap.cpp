@@ -106,7 +106,7 @@ struct Api {
     Ref (*value_box)(Class, void *);
     const char16_t *(*string_chars)(Ref);
     int32_t (*string_length)(Ref);
-#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY) || defined(ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF)
+#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
     Ref (*string_new)(const char *);
 #endif
     Ref (*object_new)(Class);
@@ -165,7 +165,7 @@ struct Api {
         EXPORT(value_box);
         EXPORT(string_chars);
         EXPORT(string_length);
-#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY) || defined(ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF)
+#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
         EXPORT(string_new);
 #endif
         EXPORT(object_new);
@@ -653,20 +653,33 @@ struct Game {
     }
 
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
-    int32_t loadedStageMeshVertexCount() {
-        const Class string = klass("System", "String"), type = klass("System", "Type");
-        const Class gameObject = klass("UnityEngine", "GameObject");
+    int32_t loadedStageMeshVertexCount(Ref stageName) {
+        const Class string = klass("System", "String");
+        const Class object = klass("UnityEngine", "Object"), gameObject = klass("UnityEngine", "GameObject");
         const Class component = klass("UnityEngine", "Component");
         const Class filter = klass("UnityEngine", "MeshFilter"), mesh = klass("UnityEngine", "Mesh");
-        const Ref path = api.string_new("bg0006_01_mdl/ground");
-        void *nameArgs[] = {path};
-        const Ref ground = call(method(gameObject, "Find", true, gameObject, {string}), nullptr, nameArgs);
-        if (!ground) return 0;
-        const Ref filterType = api.type_get_object(api.class_get_type(filter));
-        void *typeArgs[] = {filterType};
-        const Ref target = call(method(gameObject, "GetComponent", false, component, {type}), ground, typeArgs);
-        const Ref shared = target ? call(method(filter, "get_sharedMesh", false, mesh), target) : nullptr;
-        return shared ? value<int32_t>(method(mesh, "get_vertexCount", false, klass("System", "Int32")), shared) : 0;
+        const Class sceneClass = klass("UnityEngine.SceneManagement", "Scene");
+        const auto owner = method(component, "get_gameObject", false, gameObject);
+        const auto sceneOf = method(gameObject, "get_scene", false, sceneClass);
+        const auto sceneName = method(sceneClass, "get_name", false, string);
+        const auto sharedMesh = method(filter, "get_sharedMesh", false, mesh);
+        const auto meshName = method(object, "get_name", false, string);
+        const Ref filters = findObjects(filter);
+        const auto count = filters ? api.array_length(filters) : 0;
+        if (count > 512) throw std::runtime_error("Stage MeshFilter enumeration exceeded its scope");
+        Ref ground = nullptr;
+        for (int32_t index = 0; index < static_cast<int32_t>(count); ++index) {
+            const Ref item = arrayItem(filters, index);
+            const Ref node = item ? call(owner, item) : nullptr;
+            const Ref boxed = node ? call(sceneOf, node) : nullptr;
+            const Ref scene = boxed ? api.object_unbox(boxed) : nullptr;
+            if (!scene || text(call(sceneName, scene)) != text(stageName)) continue;
+            const Ref shared = call(sharedMesh, item);
+            if (!shared || text(call(meshName, shared)) != u"ground") continue;
+            if (ground) throw std::runtime_error("Loaded stage has an ambiguous ground mesh");
+            ground = shared;
+        }
+        return ground ? value<int32_t>(method(mesh, "get_vertexCount", false, klass("System", "Int32")), ground) : 0;
     }
 
     std::string loadedComparisonIdentity(Ref director, int32_t asset) {
@@ -712,7 +725,7 @@ struct Game {
             " timelineKeyHex=" + keyHex + " stageScene=" + sceneName;
         if (sceneName == "bg0006_01_s1") {
             try {
-                identity += " stageMeshVertices=" + std::to_string(loadedStageMeshVertexCount());
+                identity += " stageMeshVertices=" + std::to_string(loadedStageMeshVertexCount(name));
             } catch (const std::exception &) {
                 identity += " stageMeshVertices=unavailable";
             }
