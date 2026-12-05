@@ -1,0 +1,95 @@
+"""Check registered-fixture validation and the actual native seek log format."""
+
+import hashlib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from replay_registered_mv_qa import SEEK_REPORT, main, planned_files, seek_witness, witness_geometry
+
+
+class RegisteredFixtureTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.receipt = {"liveId": 93000, "assetId": 9300001, "pickerStageId": 1000601,
+                        "durationSeconds": 110.7, "timelineKey": "qa_alias", "scene": "bg0006_01_s1",
+                        "preflight": {"deckType": 1, "nativeDifficultyId": 93000301}, "packs": {}}
+        self.baseline = {}
+        for name in ("asset_a_en.db", "masterdata.db", "dictionary_ko_k.db", "dictionary_en_v.db"):
+            relative = "assets/db/gl/" + name
+            self.baseline[name] = self.write(relative, b"stock")
+            if name != "dictionary_en_v.db":
+                self.write(relative, b"local registration")
+        self.receipt["sourceCatalogSha256"] = dict(self.baseline)
+        for index, name in enumerate(("bodyPack", "stagePack", "audioPack")):
+            pack = "mvstudio_" + "0" * 16 + "_" + str(index) * 12
+            self.receipt[name] = pack
+            self.receipt["packs"][pack] = self.write("static/" + pack, bytes([index]))
+        self.write("assets/stages/93000301.json", b"{}")
+        relative = "native-stage-motion/9300001.bin"
+        self.receipt["stageMotion"] = {"file": relative, "sha256": self.write(relative, b"source motion")}
+
+    def write(self, name, data):
+        target = self.root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        return hashlib.sha256(data).hexdigest()
+
+    def test_plans_only_declared_outputs_and_changed_databases(self):
+        files, canonical, packs = planned_files(self.root, self.receipt, self.baseline)
+        self.assertEqual((len(files), len(canonical), len(packs)), (8, 4, 3))
+        self.assertNotIn("assets/db/gl/dictionary_en_v.db", files)
+        self.assertIn("assets/db/gl/dictionary_ko_k.db", files)
+        self.assertIn("assets/stages/93000301.json", files)
+        self.assertIn("native-stage-motion/9300001.bin", files)
+
+    def test_rejects_stale_baseline_and_unsafe_files(self):
+        with self.assertRaisesRegex(RuntimeError, "stale registration"):
+            planned_files(self.root, self.receipt, {**self.baseline, "masterdata.db": "0" * 64})
+        self.write("assets/db/gl/dictionary_en_v.db", b"unrelated mutation")
+        with self.assertRaisesRegex(RuntimeError, "Unexpected registered catalog changes"):
+            planned_files(self.root, self.receipt, self.baseline)
+        self.write("assets/db/gl/dictionary_en_v.db", b"stock")
+        path = self.root / "static" / self.receipt["stagePack"]
+        path.unlink()
+        path.symlink_to(self.root / "static" / self.receipt["bodyPack"])
+        with self.assertRaisesRegex(RuntimeError, "Invalid staged fixture file"):
+            planned_files(self.root, self.receipt, self.baseline)
+
+    def test_reads_post_seek_clocks_and_keeps_previous_clock_values(self):
+        rows = SEEK_REPORT.findall("Original seek token=4 target=105.700000 "
+                                   "timeline=106.350000/105.700000 audioMS=106347/105700 result=1")
+        self.assertEqual(seek_witness(rows, 105.7, set()),
+                         {"director": 105.7, "audio": 105700, "previousDirector": 106.35, "previousAudio": 106347})
+        self.assertIsNone(seek_witness(rows, 105.7, {4}))
+        self.assertIsNone(seek_witness(rows, 106.35, set()))
+
+    def test_requires_only_declared_geometry_witnesses(self):
+        self.assertEqual(witness_geometry("", {}),
+                         {"meshIdentityVerified": False, "materialTexturesVerified": False})
+        self.assertEqual(witness_geometry("stageMeshVertices=170 stageMaterialTextureWidths=1024,512,0",
+                                          {"meshVertices": 170, "materialTextureWidths": [1024, 512, 0]}),
+                         {"meshIdentityVerified": True, "materialTexturesVerified": True})
+        with self.assertRaisesRegex(RuntimeError, "Unexpected native stage textures"):
+            witness_geometry("stageMaterialTextureWidths=256", {"materialTextureWidths": [512]})
+
+    def test_public_failure_metrics_do_not_include_private_diagnostic_text(self):
+        metrics = self.root / "public.json"
+        args = ["verify", "--serial", "dummy", "--apk", "proof.apk", "--apk-sha256", "0" * 64,
+                "--fixture", str(self.root), "--metrics", str(metrics)]
+        with patch("sys.argv", ["qa", *args]), patch("replay_registered_mv_qa.verify",
+                                                    side_effect=RuntimeError("a private source link or path")):
+            with self.assertRaises(SystemExit) as failed:
+                main()
+        self.assertEqual(failed.exception.code, 1)
+        receipt = json.loads(metrics.read_text())
+        self.assertEqual((receipt["status"], receipt["failureType"]), ("failed", "RuntimeError"))
+        self.assertNotIn("a private", metrics.read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

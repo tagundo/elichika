@@ -1,0 +1,415 @@
+#!/usr/bin/env python3
+"""Verify a locally staged GL Android registration on disposable ARM64 Android."""
+
+import argparse
+from contextlib import contextmanager
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import tarfile
+import time
+from zipfile import ZipFile
+
+from editor_before_mod_qa import CONTENT, installed_catalog_hashes, managed_pack_name, verify_installed_managed_pack
+from editor_free_camera_qa import SEEK_REPORT
+from editor_private_worker_qa import PrivateWorkerProof
+from editor_transport_qa import APP, Device, Editor, editor_socket, ensure, wait_for
+from prepare_before_mod_device import (
+    RELATIVE_CATALOGS, app_command, capture_catalogs, digest, signed_payload, verify_installed_payload,
+)
+from stage_scene_motion import MAX_BYTES as MAX_MOTION_BYTES
+
+
+STOCK_PRESET = "assets/stages/12035301.json"
+CAMERA = "/EntryPoint/Live/Cameras/MainCamera"
+SCHEMA = "elichika.registered-mv-metrics/1"
+HEX = re.compile(r"[0-9a-f]{64}")
+SMALL_JSON = 1024 * 1024
+COSTUME = re.compile(r"\bOriginal MV costumes deck=1 members=(\d+):(\d+)\b")
+FRAME = re.compile(r"\bMV_WORKER ORIGINAL_FIRST_FRAME pid=\d+ width=([1-9]\d*) height=([1-9]\d*)\b")
+
+
+def local_file(root, relative):
+    path = root / relative
+    ensure(path.is_relative_to(root) and path.resolve(strict=True) == path and path.is_file(),
+           "Invalid staged fixture file")
+    return path
+
+
+def read_json(path):
+    with path.open("rb") as source:
+        data = source.read(SMALL_JSON + 1)
+    ensure(0 < len(data) <= SMALL_JSON, "Invalid fixture metadata length")
+    value = json.loads(data)
+    ensure(isinstance(value, dict), "Invalid fixture metadata")
+    return value
+
+
+def checked_device(device, apk, expected):
+    platform = device.platform()
+    ensure(platform["abi"] == "arm64-v8a" and platform["pageSize"] in (4096, 16384) and
+           device.run("shell", "id", "-u").strip() == "0" and not device.run("reverse", "--list").strip() and
+           not device.pid() and not device.run("shell", "pm", "path", "com.klab.lovelive.allstars.global",
+                                               required=False).strip(), "A fresh disposable ARM64 app is required")
+    return platform, signed_payload(device, apk, expected)
+
+
+@contextmanager
+def opened_editor(device):
+    device.launch_editor()
+    try:
+        pid = wait_for("normal app", device.pid, 60)
+        x, y = wait_for("Android MV tab", device.tab_position, 90)
+        device.run("shell", "input", "tap", str(x), str(y))
+        with device.devtools(pid) as port:
+            address = wait_for("app-owned MV editor", lambda: editor_socket(port), 250)
+            editor = Editor(device, pid, port, address)
+            try:
+                wait_for("MV picker control", lambda: editor.visible("#mv-import-game"), 45)
+                yield editor, pid
+            finally:
+                editor.close()
+    finally:
+        device.run("shell", "am", "force-stop", APP)
+        wait_for("stopped disposable app", lambda: not device.pid(), 15)
+
+
+def capture(device, apk, expected, destination):
+    _, (manifest, bundled, _) = checked_device(device, apk, expected)
+    destination.mkdir(mode=0o700)
+    PrivateWorkerProof(device, None).clean_install()
+    with opened_editor(device) as (_, pid):
+        ensure(device.renderer_pid(pid) is None, "The original worker opened during initialization")
+    verify_installed_payload(device, manifest)
+    capture_catalogs(device, destination / RELATIVE_CATALOGS, installed_catalog_hashes(device, bundled))
+    preset = manifest["files"][STOCK_PRESET]
+    with ZipFile(apk) as archive:
+        item = archive.getinfo("assets/payload/" + STOCK_PRESET)
+        ensure(item.file_size == preset["bytes"] <= SMALL_JSON, "Invalid signed donor preset size")
+        data = archive.read(item)
+    ensure(hashlib.sha256(data).hexdigest() == preset["sha256"], "The donor preset differs from the signed payload")
+    path = destination / STOCK_PRESET
+    path.parent.mkdir()
+    with path.open("xb") as output:
+        output.write(data)
+
+
+def planned_files(root, receipt, baseline):
+    live, asset, stage = (receipt[key] for key in ("liveId", "assetId", "pickerStageId"))
+    expected_duration = receipt["durationSeconds"]
+    ensure(type(live) is int and 1 <= live <= 200000 and asset == live * 100 + 1 and
+           type(stage) is int and 0 < stage < 2**31 and
+           type(expected_duration) in (float, int) and 8 <= expected_duration <= 1800 and
+           receipt["preflight"]["deckType"] == 1 and receipt["sourceCatalogSha256"] == baseline and
+           re.fullmatch(r"[!-~]{1,64}", receipt["timelineKey"]) and
+           re.fullmatch(r"[A-Za-z0-9_-]{1,24}", receipt["scene"]), "Invalid or stale registration receipt")
+    difficulty = receipt["preflight"]["nativeDifficultyId"]
+    ensure(type(difficulty) is int and difficulty // 1000 == live, "Invalid registered difficulty")
+    files = {}
+    canonical = {name: digest(local_file(root, f"{RELATIVE_CATALOGS}/{name}")) for name in baseline}
+    changed = {name for name in baseline if baseline[name] != canonical[name]}
+    ensure({"asset_a_en.db", "masterdata.db"} <= changed and
+           all(re.fullmatch(r"(?:masterdata|asset_[ai]_(?:en|ko|zh)|dictionary_(?:en|ko|zh)_k)\.db", name)
+               for name in changed),
+           "Unexpected registered catalog changes")
+    for name in changed:
+        files[f"{RELATIVE_CATALOGS}/{name}"] = canonical[name]
+    preset_name = f"assets/stages/{difficulty}.json"
+    preset = local_file(root, preset_name)
+    read_json(preset)
+    files[preset_name] = digest(preset)
+
+    expected_packs = receipt["packs"]
+    ensure(isinstance(expected_packs, dict) and 3 <= len(expected_packs) <= 32 and
+           {receipt["bodyPack"], receipt["stagePack"]} <= expected_packs.keys(), "Invalid registered pack inventory")
+    packs = []
+    for name, fingerprint in expected_packs.items():
+        ensure(re.fullmatch(r"mvstudio_[0-9a-f]{16}_[0-9a-f]{12}", name) and HEX.fullmatch(fingerprint),
+               "Invalid managed pack identity")
+        relative = "static/" + name
+        path = local_file(root, relative)
+        pack = {"name": name, "sha256": fingerprint, "bytes": path.stat().st_size}
+        managed_pack_name(pack)
+        ensure(digest(path) == fingerprint, "The generated pack differs from its receipt")
+        files[relative] = fingerprint
+        packs.append(pack)
+
+    motion = receipt.get("stageMotion")
+    if motion is not None:
+        relative = f"native-stage-motion/{asset}.bin"
+        ensure(motion["file"] == relative and HEX.fullmatch(motion["sha256"]), "Invalid stage motion descriptor")
+        path = local_file(root, relative)
+        ensure(0 < path.stat().st_size <= MAX_MOTION_BYTES and digest(path) == motion["sha256"],
+               "The stage motion differs from its receipt")
+        files[relative] = motion["sha256"]
+    return files, canonical, packs
+
+
+def install_files(device, root, files):
+    commands = ["set -eu", "umask 077", "stage=$(mktemp -d files/.registered-mv-qa.XXXXXX)",
+                "trap 'rm -rf -- \"$stage\"' EXIT", "tar -xf - -C \"$stage\""]
+    for folder in sorted({str(Path(relative).parent) for relative in files}):
+        for parent in reversed(Path(folder).parents):
+            if parent != Path("."):
+                commands.append(f"test ! -L files/{parent}")
+        commands.extend([f"test ! -L files/{folder}", f"mkdir -p files/{folder}"])
+    for path, expected in sorted(files.items()):
+        commands.extend([f"test -f \"$stage/{path}\"", f"test ! -L \"$stage/{path}\"",
+                         f"test \"$(sha256sum \"$stage/{path}\" | cut -d ' ' -f 1)\" = {expected}",
+                         f"test ! -L files/{path}"])
+        if path.startswith(RELATIVE_CATALOGS + "/"):
+            commands.extend([f"test -f files/{path}", f"test ! -e files/{path}-wal",
+                             f"test ! -e files/{path}-journal", f"test ! -e files/{path}-shm"])
+        else:
+            commands.append(f"test ! -e files/{path}")
+    commands.extend(f"mv -f \"$stage/{path}\" files/{path}" for path in sorted(files))
+    with subprocess.Popen([*device.command, "shell", "-T", app_command("\n".join(commands))],
+                          stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as transfer:
+        try:
+            with tarfile.open(fileobj=transfer.stdin, mode="w|") as archive:
+                for relative in sorted(files):
+                    archive.add(local_file(root, relative), arcname=relative, recursive=False)
+            transfer.stdin.close()
+            ensure(transfer.wait(timeout=120) == 0, "The staged registration was not installed")
+        finally:
+            if transfer.poll() is None:
+                transfer.kill()
+
+
+def seek_witness(rows, target, prior):
+    for token, requested, before, after, old_audio, audio, result in reversed(rows):
+        if (int(token) not in prior and result == "1" and abs(float(requested) - target) < .002 and
+                abs(float(after) - target) < .035 and abs(int(audio) / 1000 - target) < .055):
+            return {"director": float(after), "audio": int(audio), "previousDirector": float(before),
+                    "previousAudio": int(old_audio)}
+
+
+def verify_motion(device, receipt, log):
+    motion = receipt.get("stageMotion")
+    if motion is None:
+        return False
+    path = f"files/native-stage-motion/{receipt['assetId']}.bin"
+    ensure(device.run("shell", "run-as", APP, "sha256sum", path).split() == [motion["sha256"], path] and
+           "Original stage motion bound" in log, "The original stage motion was not bound")
+    return True
+
+
+def witness_geometry(log, declared):
+    expected = declared.get("meshVertices")
+    if expected is not None:
+        ensure(type(expected) is int and expected > 0 and
+               set(re.findall(r"\bstageMeshVertices=(\d+)\b", log)) == {str(expected)}, "Unexpected native stage geometry")
+    widths = declared.get("materialTextureWidths")
+    if widths is not None:
+        ensure(isinstance(widths, list) and 0 < len(widths) <= 256 and
+               all(type(width) is int and 0 <= width <= 8192 for width in widths) and
+               set(re.findall(r"\bstageMaterialTextureWidths=(\d+(?:,\d+)*)\b", log)) ==
+               {",".join(map(str, widths))}, "Unexpected native stage textures")
+    return {"meshIdentityVerified": expected is not None, "materialTexturesVerified": widths is not None}
+
+
+def session_playback(editor, device, pid, receipt, declared, proof, timeout):
+    private = PrivateWorkerProof(device, None, verify_boot=True)
+    wait_for("Original renderer preference", lambda: editor.visible('#mv-native-toggle[aria-pressed="true"]'), 45)
+    editor.click("#mv-import-game")
+    for selector, value in (("#mv-game-region", "gl"), ("#mv-game-platform", "android"),
+                            ("#mv-game-song", str(receipt["liveId"])), ("#mv-game-variant", str(receipt["assetId"])),
+                            ("#mv-game-deck", "1")):
+        editor.select(selector, value)
+    if not editor.evaluate("document.querySelector('#mv-game-download').checked", read_only=True):
+        editor.click("#mv-game-download")
+    private.start(pid, before_editor_import=True)
+    started = time.monotonic()
+    editor.click("#mv-game-load")
+
+    def frame_ready():
+        ensure(not editor.visible("#mv-status.mv-error"), "The registered MV import failed")
+        state = editor.original_status()
+        ensure(state["phase"] not in {"error"}, "The registered Unity worker stopped opening")
+        return state if state["phase"] == "ready" and all(device.original_engine(pid).values()) else None
+
+    ready = wait_for("a registered original Unity frame", frame_ready, timeout, interval=.7)
+    proof.update(firstFrame=True, firstFrameMs=round((time.monotonic() - started) * 1000),
+                 firstObservedSeconds=ready["time"], phase="native-content")
+    worker = device.renderer_pid(pid)
+    device.require_same_apk_uid(pid, worker)
+    log = device.native_mv_log(worker)
+    actual = receipt["timelineKey"].encode("ascii").hex()
+    ensure(set(CONTENT.findall(log)) == {(str(receipt["assetId"]), actual, receipt["scene"])},
+           "Unity did not report the registered timeline and scene")
+    ensure(set(COSTUME.findall(log)) == {(str(receipt["memberId"]), str(receipt["suitId"]))},
+           "Unity did not report the registered costume")
+    frames = FRAME.findall(log)
+    ensure(frames, "The app-owned surface did not present an original frame")
+    proof.update(framePixels=[int(n) for n in frames[0]], stageIdentityVerified=True, loadedCostumeVerified=True,
+                 stageMotionBound=verify_motion(device, receipt, log), **witness_geometry(log, declared))
+    private.running("registered", pid, worker, require_stock_packs=False)
+    startup = private.report["checks"][-1]
+    proof.update(directBootVerified=True, packPreparationCount=startup["packCountBeforeUnityStart"],
+                 preparationToFirstFrameMs=round(startup["secondsFromPreparationToFirstFrame"] * 1000))
+
+    def state():
+        value = editor.original_status()
+        ensure(value["phase"] == "ready" and value["session"] == ready["session"] and
+               device.renderer_pid(pid) == worker, "The registered original session changed")
+        return value
+
+    def paused():
+        if state()["playing"]:
+            editor.play_control(True)
+        wait_for("a paused original director", state, 15, lambda value: not value["playing"])
+
+    def seek(target):
+        read = lambda: SEEK_REPORT.findall(device.native_mv_log(worker))
+        prior = {int(row[0]) for row in read()}
+        editor.seek(target)
+        return wait_for("matching native timeline and audio seek", lambda: seek_witness(read(), target, prior), 15)
+
+    proof["phase"] = "clock"
+    duration = ready["duration"]
+    ensure(abs(duration - receipt["durationSeconds"]) <= .25, "The registered original duration differs")
+    proof["durationSeconds"] = duration
+    paused()
+    first = seek(1.0)
+    proof["earlyClock"] = {"directorSeconds": first["director"], "audioMilliseconds": first["audio"]}
+    if declared.get("camera"):
+        proof["phase"] = "camera"
+        proof["camera"] = verify_camera(editor, state, seek)
+    proof["phase"] = "end-clock"
+    target = round(duration - min(5, max(2.5, duration * .10)), 3)
+    late = seek(target)
+    editor.play_control(False)
+    resumed = wait_for("playing original director near the end", state, 10,
+                       lambda value: value["playing"] and value["time"] > target + .50)
+    paused()
+    stopped = seek(target)
+    ensure(stopped["previousDirector"] >= resumed["time"] - .04 and stopped["previousAudio"] >= late["audio"] + 350 and
+           abs(stopped["previousAudio"] / 1000 - stopped["previousDirector"]) < .15,
+           "The actual native audio did not advance with the near-end director")
+    proof["lateClock"] = {"seekSeconds": late["director"], "seekAudioMilliseconds": late["audio"],
+                         "advancedSeconds": stopped["previousDirector"], "advancedAudioMilliseconds": stopped["previousAudio"]}
+
+
+def verify_camera(editor, status, seek):
+    frames = editor.evaluate(f"""(() => {{
+      const project = window.MVStudio.getState().project;
+      const camera = project.tracks.filter(track => track.kind === 'camera' && track.binding === {json.dumps(CAMERA)});
+      if (!project.nativeTimeline || camera.length !== 1) return [];
+      return camera[0].events.slice(0, 4).flatMap(shot => {{
+        const points = shot.values?.keyframes || [];
+        const point = points.find(row => row.time >= .08 && row.time <= shot.duration - .04 &&
+                             Math.abs((shot.start + row.time)*1000 - Math.round((shot.start+row.time)*1000)) < 1e-6);
+        return point ? [{{ time: shot.start + point.time, pose: point }}] : [];
+      }});
+    }})()""", read_only=True)
+    ensure(len(frames) >= 2, "The registered camera lacks two sampleable keyframed shots")
+    errors = []
+    for frame in frames[:2]:
+        target, pose = round(frame["time"], 3), frame["pose"]
+        seek(target)
+        x, y, z, w = pose["rotation"]
+        target_quat = (-z, w, x, -y)
+
+        def matched():
+            current = status()
+            camera = current.get("freeCamera")
+            if (not camera or camera["active"] or current["playing"] or abs(current["time"] - target) > .035):
+                return None
+            actual = camera["pose"]
+            dot = abs(sum(a * b for a, b in zip(actual[3:7], target_quat)))
+            angle = math.degrees(2 * math.acos(min(1., dot / math.hypot(*actual[3:7]))))
+            position = math.dist(actual[:3], pose["position"])
+            lens = abs(actual[7] - pose["fov"])
+            if position < .08 and angle < 1.0 and lens < .5:
+                return {"seconds": target, "positionError": position, "rotationErrorDegrees": angle, "fovErrorDegrees": lens}
+
+        errors.append(wait_for("the actual registered camera pose", matched, 12))
+    return {"samples": errors, "overrideInactive": True}
+
+
+def verify(device, apk, expected, root, proof, declared, timeout):
+    proof["phase"] = "device"
+    platform, (manifest, bundled, _) = checked_device(device, apk, expected)
+    proof.update(platform=platform, signedApkVerified=True)
+    proof["phase"] = "baseline"
+    official = verify_installed_payload(device, manifest)
+    baseline = installed_catalog_hashes(device, bundled)
+    receipt = read_json(local_file(root, "registration.json"))
+    files, canonical, packs = planned_files(root, receipt, baseline)
+    proof["phase"] = "install"
+    install_files(device, root, files)
+    ensure(installed_catalog_hashes(device, canonical) == canonical and verify_installed_payload(device, manifest) == official,
+           "The device differs from the expected registered catalogs")
+    proof.update(stagedCatalogCount=len(canonical), stagedManagedPackCount=len(packs), phase="playback")
+    with opened_editor(device) as (editor, pid):
+        try:
+            session_playback(editor, device, pid, receipt, declared, proof, timeout)
+            proof["phase"] = "pack-witness"
+            for pack in packs:
+                verify_installed_managed_pack(device, pack, require_cached=True)
+            ensure(installed_catalog_hashes(device, canonical) == canonical, "Playback changed the registered catalogs")
+            proof.update(managedPackCacheVerified=True, catalogUnchanged=True, phase="verified")
+        except Exception:
+            try:
+                worker = device.renderer_pid(pid)
+                log = device.native_mv_log(worker) if worker else ""
+                proof["nativeDiagnostics"] = {
+                    "workerPresent": worker is not None,
+                    "engineDomainObserved": "original IL2CPP domain and UnityMain thread observed" in log,
+                    "sceneStageReached": "original MV stage 3 " in log,
+                    "renderFrameObserved": bool(FRAME.search(log)),
+                    "nativeFailureReported": "MV_EDITOR FAILED" in log or "original MV stage -1" in log,
+                }
+            except (RuntimeError, OSError, subprocess.TimeoutExpired):
+                pass
+            raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    capture_args = commands.add_parser("capture")
+    verify_args = commands.add_parser("verify")
+    for command in (capture_args, verify_args):
+        command.add_argument("--adb", default="adb")
+        command.add_argument("--serial", required=True)
+        command.add_argument("--apk", required=True, type=Path)
+        command.add_argument("--apk-sha256", required=True)
+    capture_args.add_argument("--output", required=True, type=Path)
+    verify_args.add_argument("--fixture", required=True, type=Path)
+    verify_args.add_argument("--metrics", required=True, type=Path)
+    verify_args.add_argument("--witnesses", type=Path)
+    verify_args.add_argument("--startup-seconds", type=int, default=420)
+    args = parser.parse_args()
+    device = Device(args.adb, args.serial, isolated_editor=True)
+    if args.command == "capture":
+        try:
+            capture(device, args.apk, args.apk_sha256, args.output)
+        except Exception as error:
+            parser.exit(1, f"Registration capture failed ({type(error).__name__}).\n")
+        return
+    proof = {"schema": SCHEMA, "status": "failed", "phase": "inputs", "firstFrame": False}
+    args.metrics.parent.mkdir(parents=True, exist_ok=True)
+    with args.metrics.open("x", encoding="utf-8") as metrics:
+        try:
+            declared = read_json(args.witnesses) if args.witnesses is not None else {}
+            ensure(not (declared.keys() - {"meshVertices", "materialTextureWidths", "camera"}) and
+                   type(declared.get("camera", False)) is bool, "Invalid optional witness request")
+            verify(device, args.apk, args.apk_sha256, args.fixture.resolve(strict=True), proof, declared, args.startup_seconds)
+        except Exception as error:
+            proof["failureType"] = type(error).__name__
+            return_code = 1
+        else:
+            proof["status"] = "verified"
+            return_code = 0
+        json.dump(proof, metrics, indent=2, allow_nan=False)
+        metrics.write("\n")
+    raise SystemExit(return_code)
+
+
+if __name__ == "__main__":
+    main()
