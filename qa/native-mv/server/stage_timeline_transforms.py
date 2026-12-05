@@ -112,10 +112,11 @@ def scalar_segments(keys):
                      (3 * delta - (2 * outgoing + incoming) * span) / span**2, outgoing, value)
 
 
-def stream_motion(document, transforms):
+def stream_motion(document, transforms, material_channels=()):
     duration = _number(document["duration"], .000001, 900)
     source = document["curves"]
-    require(isinstance(source, list) and 0 < len(source) <= len(transforms) * len(PROPERTIES),
+    require(isinstance(source, list) and (source or material_channels)
+            and len(source) <= len(transforms) * len(PROPERTIES),
             "Choose the typed source transform curves.")
     _encode_curves(bytearray(), source, "path", PROPERTIES, duration, 0)
     by_path = defaultdict(dict)
@@ -124,6 +125,19 @@ def stream_motion(document, transforms):
         by_path[curve["path"]][curve["property"]] = curve["keys"]
     frames = defaultdict(list)
     bindings, endpoints, hashes = [], [], set()
+
+    def add_scalar(keys):
+        channel = len(endpoints)
+        first, final = f32(keys[0][1]), f32(keys[-1][1])
+        endpoints.append({"m_Start": first, "m_Stop": final})
+        frames[SENTINEL].append((channel, 0, 0, 0, first))
+        if keys[0][0] > 0:
+            frames[0].append((channel, 0, 0, 0, first))
+        for stamp, coefficients in scalar_segments(keys):
+            frames[stamp].append((channel, *coefficients))
+        if f32(keys[-1][0]) < f32(duration):
+            frames[f32(duration)].append((channel, 0, 0, 0, final))
+
     for path, columns in sorted(by_path.items()):
         path_hash = crc32(path.encode("utf-8"))
         require(path_hash not in hashes, "Two stage joints share a Unity path hash.")
@@ -135,16 +149,10 @@ def stream_motion(document, transforms):
                              "customType": 0, "isPPtrCurve": 0})
             for axis in axes:
                 keys = columns.get(f"{kind}.{axis}", [[0, transforms[path][field][axis], 0, 0, True]])
-                channel = len(endpoints)
-                first, final = f32(keys[0][1]), f32(keys[-1][1])
-                endpoints.append({"m_Start": first, "m_Stop": final})
-                frames[SENTINEL].append((channel, 0, 0, 0, first))
-                if keys[0][0] > 0:
-                    frames[0].append((channel, 0, 0, 0, first))
-                for stamp, coefficients in scalar_segments(keys):
-                    frames[stamp].append((channel, *coefficients))
-                if f32(keys[-1][0]) < f32(duration):
-                    frames[f32(duration)].append((channel, 0, 0, 0, final))
+                add_scalar(keys)
+    for binding, keys in material_channels:
+        bindings.append(binding)
+        add_scalar(keys)
     raw = bytearray()
     for time, frame in sorted(frames.items()):
         raw.extend(pack("<fI", time, len(frame)))
