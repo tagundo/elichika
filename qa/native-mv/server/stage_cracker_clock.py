@@ -8,6 +8,7 @@ CLOCK_NODE = "ElichikaCrackerClock"
 ROW_SCALE = 8192
 MAX_ROWS = ROW_SCALE - 1
 RATE = 60
+REGISTERED_CUES = (48., 79.2)
 
 _ZERO = {"x": 0., "y": 0., "z": 0.}
 _UNIT = {"x": 1., "y": 1., "z": 1.}
@@ -86,3 +87,33 @@ def cracker_clock_curve(scene, transforms, existing_curves, anchors, windows, du
         last_end = end
     keys = [[stamp, value, 0., 0., True] for stamp, value in sorted(events.items())]
     return {"path": CLOCK_NODE, "property": "localScale.x", "keys": keys}
+
+
+def registered_cracker_clock_receipt(document):
+    """Describe only the exact held rows that the registered stock clip writes."""
+    from stage_timeline_laser import next_stamp
+
+    clocks = [row for row in document["curves"] if row["path"] == CLOCK_NODE]
+    if not clocks:
+        return None
+    require(len(clocks) == 1 and clocks[0]["property"] == "localScale.x",
+            "The registered cracker clock needs a single localScale.x lane.")
+    keys = clocks[0]["keys"]
+    require(keys and keys[0] == [0., 1., 0., 0., True], "The registered cracker clock must start at rest.")
+    cursor, rows, cues = 1, 0, []
+    for start in REGISTERED_CUES:
+        first = rows
+        while cursor < len(keys) and keys[cursor][1] != 1.:
+            stamp = next_stamp(start + (rows - first) / RATE)
+            expected = [stamp, 1. + (rows + 1) / ROW_SCALE, 0., 0., True]
+            require(keys[cursor] == expected, "The registered cracker clock must advance one exact row per source tick.")
+            cursor += 1
+            rows += 1
+        count = rows - first
+        stop = next_stamp(start + count / RATE)
+        require(count > 0 and cursor < len(keys) and keys[cursor] == [stop, 1., 0., 0., True],
+                "The registered cracker clock must return to rest at the end of each source cue.")
+        cues.append({"startSeconds": start, "firstRow": first, "rowCount": count})
+        cursor += 1
+    require(cursor == len(keys) and rows <= MAX_ROWS, "The registered cracker clock has unexpected trajectory rows.")
+    return {"rowRate": RATE, "rowScale": ROW_SCALE, "trajectoryRows": rows, "cues": cues}

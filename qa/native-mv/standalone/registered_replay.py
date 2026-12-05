@@ -1,11 +1,13 @@
 """Prove that a registered MV plays through inside the standalone GL client."""
 
+from bisect import bisect_right
 from contextlib import closing
 import json
 import math
 import os
 from pathlib import Path
 import sqlite3
+from struct import pack, unpack
 import time
 
 
@@ -17,6 +19,7 @@ SIFAC_STAGE_BINDING = "/EntryPoint/Live/Stages/MainStage/bg0006_01_mdl/ElichikaS
 SIFAC_SHAFT_COUNT = 9
 SIFAC_SHAFT_CUE = 48.0
 SIFAC_SHAFT_WINDOWS = (("before", 45.7, 47.0), ("after", 48.16, 50.35))
+SIFAC_CRACKER_CUES = (48., 79.2)
 SIFAC_STAGE_WINDOWS = (
     ("beforeFirstHold", 0.25, 2.31, 0.0),
     ("afterFirstHold", 2.56, 5.0, 4.237485885620117),
@@ -28,6 +31,23 @@ SIFAC_STAGE_WINDOWS = (
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def cracker_receipt(receipt):
+    require(isinstance(receipt, dict) and receipt.get("rowScale") == 8192 and receipt.get("rowRate") == 60
+            and isinstance(receipt.get("cues"), list) and len(receipt["cues"]) == len(SIFAC_CRACKER_CUES),
+            "Invalid standalone source cracker clock receipt.")
+    rows, previous_end = 0, 0.
+    for cue, seconds in zip(receipt["cues"], SIFAC_CRACKER_CUES):
+        require(isinstance(cue, dict) and previous_end < seconds and cue.get("startSeconds") == seconds
+                and type(cue.get("firstRow")) is int
+                and cue["firstRow"] == rows and type(cue.get("rowCount")) is int and cue["rowCount"] > 0,
+                "Invalid standalone source cracker cue or trajectory rows.")
+        previous_end = seconds + cue["rowCount"] / receipt["rowRate"]
+        rows += cue["rowCount"]
+    require(previous_end <= 110.7 and type(receipt.get("trajectoryRows")) is int and receipt["trajectoryRows"] == rows < 8192,
+            "The standalone cracker clock rows do not match its trajectory texture.")
+    return receipt
 
 
 def target_from_fixture(fixture):
@@ -57,9 +77,13 @@ def target_from_fixture(fixture):
         shafts = stage_timeline["shaftActivationBindings"]
         require(stage_transform and type(shafts) is int and shafts == SIFAC_SHAFT_COUNT,
                 "Invalid standalone source shaft activation receipt.")
+    cracker = None
+    if isinstance(stage_timeline, dict) and "crackerClock" in stage_timeline:
+        require(stage_transform, "The standalone cracker clock needs the original 0540 stage rig.")
+        cracker = cracker_receipt(stage_timeline["crackerClock"])
     return {"live": live, "asset": asset, "timeline": timeline[0][1], "stage": scene[0], "stageModel": scene[1],
             "member": manifest["memberId"], "suit": manifest["suitId"], "duration": manifest["durationSeconds"],
-            "stageTransform": stage_transform, "shaftActivationBindings": shafts}
+            "stageTransform": stage_transform, "shaftActivationBindings": shafts, "crackerClock": cracker}
 
 
 def original_tab(mv, live):
@@ -159,6 +183,70 @@ class StageShaftWitness:
                 "stableInstances": stable, "windows": dict(self.windows)}
 
 
+def unity_stamp(seconds, *, ceiling=False):
+    stored = pack("<f", seconds)
+    value, = unpack("<f", stored)
+    if ceiling and value < seconds:
+        value, = unpack("<f", pack("<I", unpack("<I", stored)[0] + 1))
+    return value
+
+
+class StageCrackerWitness:
+    def __init__(self, clock):
+        self.table_rows = clock["trajectoryRows"]
+        self.cues = [{**cue} for cue in clock["cues"]]
+        times, rows = [0.], [-1]
+        for cue in self.cues:
+            start, count = cue["startSeconds"], cue["rowCount"]
+            times.extend(unity_stamp(start + tick / clock["rowRate"], ceiling=True) for tick in range(count + 1))
+            rows.extend(range(cue["firstRow"], cue["firstRow"] + count))
+            rows.append(-1)
+        self.times, self.rows = times, rows
+        self.instances = None
+        self.inspections = 0
+        self.invalid = 0
+        self.first_invalid = None
+
+    def observe(self, sample):
+        seconds = sample["seconds"]
+        cue = next((cue for cue in self.cues if .099999 <= abs(seconds - cue["startSeconds"]) <= 2.000001), None)
+        if cue is None:
+            return
+        phase = "before" if seconds < cue["startSeconds"] else "after"
+        expected = self.rows[bisect_right(self.times, unity_stamp(seconds)) - 1]
+        state = sample.get("stageCracker") or {}
+        atlas, trajectory = state.get("atlas") or {}, state.get("trajectory") or {}
+        ids = (state.get("clockId"), state.get("rendererId"), state.get("shaderId"),
+               atlas.get("id"), trajectory.get("id"))
+        stable = all(type(instance) is int and instance for instance in ids) and len(set(ids)) == len(ids)
+        if stable and self.instances is None:
+            self.instances = ids
+        row = state.get("row")
+        visible = state.get("rendererVisible")
+        values = {"seconds": round(seconds, 6), "row": row, "expectedRow": expected,
+                  "sourceShader": state.get("sourceShader"), "shaderSupported": state.get("shaderSupported"),
+                  "rendererEnabled": state.get("rendererEnabled"), "rendererVisible": visible,
+                  "carrierVertices": state.get("carrierVertices"),
+                  "atlasSize": [atlas.get("width"), atlas.get("height")],
+                  "trajectorySize": [trajectory.get("width"), trajectory.get("height")]}
+        self.inspections += 1
+        if (not stable or self.instances != ids or type(row) is not int or row != expected
+                or (expected < 0) != (phase == "before") or type(visible) is not bool
+                or not all(values[key] is True for key in ("sourceShader", "shaderSupported", "rendererEnabled"))
+                or values["carrierVertices"] != 320 or values["atlasSize"] != [256, 256]
+                or values["trajectorySize"] != [160, self.table_rows]):
+            self.invalid += 1
+            if self.first_invalid is None:
+                self.first_invalid = values
+            return
+        cue.setdefault(phase, values)
+
+    def metrics(self):
+        return {"verified": not self.invalid and all("before" in cue and "after" in cue for cue in self.cues),
+                "inspections": self.inspections, "invalidInspections": self.invalid,
+                "trajectoryRows": self.table_rows, "cues": self.cues, "firstInvalid": self.first_invalid}
+
+
 class Playback:
     def __init__(self, target):
         self.target = target
@@ -175,6 +263,8 @@ class Playback:
         self.stage_transform = StageTransformWitness() if target.get("stageTransform") else None
         shafts = target.get("shaftActivationBindings", 0)
         self.stage_shafts = StageShaftWitness(shafts) if shafts else None
+        cracker = target.get("crackerClock")
+        self.stage_cracker = StageCrackerWitness(cracker) if cracker else None
 
     def identity(self, sample):
         director, music = sample.get("director"), sample.get("musicGeneration")
@@ -263,6 +353,8 @@ class Playback:
             self.stage_transform.observe(sample)
         if self.stage_shafts:
             self.stage_shafts.observe(sample)
+        if self.stage_cracker:
+            self.stage_cracker.observe(sample)
 
     def snapshot(self):
         result = {"samples": self.samples, "duplicateClockSamples": self.duplicate_samples,
@@ -280,6 +372,8 @@ class Playback:
             result["nativeStageTransform"] = self.stage_transform.metrics()
         if self.stage_shafts:
             result["nativeStageShafts"] = self.stage_shafts.metrics()
+        if self.stage_cracker:
+            result["nativeStageCracker"] = self.stage_cracker.metrics()
         return result
 
     def metrics(self):
@@ -333,7 +427,8 @@ def run_registered(context):
         while not playback.finished and time.monotonic() < deadline:
             proof["phase"] = playback.phase
             sample = context["rpc"](lambda: context["agent"]().exports_sync.registeredmv(
-                target["stageTransform"], observe_depth, playback.stage_shafts is not None), timeout=8)
+                target["stageTransform"], observe_depth, playback.stage_shafts is not None,
+                playback.stage_cracker is not None), timeout=8)
             playback.observe(sample, time.monotonic())
             if observe_depth and "cameraDepth" in sample:
                 seconds = sample["seconds"]
@@ -354,10 +449,13 @@ def run_registered(context):
         if playback.stage_shafts:
             proof["phase"] = "stage-shafts"
             require(proof["nativeStageShafts"]["verified"], "The native source shaft renderers did not follow their registered cue.")
+        if playback.stage_cracker:
+            proof["phase"] = "stage-cracker"
+            require(proof["nativeStageCracker"]["verified"], "The native particle clock or source textures did not match both cues.")
         proof.update(status="verified", phase="finished")
         result["status"] = VERIFIED
     except (AssertionError, RuntimeError, ValueError, OSError, KeyError) as error:
-        if playback is not None and proof["phase"] not in {"stage-transform", "stage-shafts"}:
+        if playback is not None and proof["phase"] not in {"stage-transform", "stage-shafts", "stage-cracker"}:
             proof["phase"] = playback.phase
         proof.update(failureType=type(error).__name__)
         result["status"] = "REGISTERED_STANDALONE_FAILED"

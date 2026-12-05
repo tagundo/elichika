@@ -11,7 +11,8 @@ import unittest
 import numpy as np
 import UnityPy
 
-from stage_cracker_clock import CLOCK_NODE, MAX_ROWS, ROW_SCALE, cracker_clock_curve, validate_cracker_basis
+from stage_cracker_clock import CLOCK_NODE, MAX_ROWS, ROW_SCALE, cracker_clock_curve
+from stage_cracker_clock import registered_cracker_clock_receipt, validate_cracker_basis
 from stage_scene_motion import encode_motion
 from stage_timeline_laser import next_stamp
 from stage_timeline_transforms import stream_motion, transform_tree
@@ -87,6 +88,18 @@ class CrackerClockTest(unittest.TestCase):
         self.windows[-1]["rowCount"] = 2
         with self.assertRaisesRegex(ValueError, "cover their exact"):
             self.clock(rows=MAX_ROWS)
+
+    def test_standalone_receipt_requires_both_exact_source_cues_and_contiguous_rows(self):
+        windows = [{"start": start, "end": start + count / 60, "firstRow": first, "rowCount": count}
+                   for start, first, count in ((48., 0, 320), (79.2, 320, 412))]
+        curve = cracker_clock_curve(self.scene, self.paths, (), self.anchors, windows, 110.7, table_rows=732)
+        document = {"duration": 110.7, "curves": [curve]}
+        receipt = registered_cracker_clock_receipt(document)
+        self.assertEqual(receipt["trajectoryRows"], 732)
+        self.assertEqual(receipt["cues"][1], {"startSeconds": 79.2, "firstRow": 320, "rowCount": 412})
+        curve["keys"][2][1] += 1 / ROW_SCALE
+        with self.assertRaisesRegex(ValueError, "exact row"):
+            registered_cracker_clock_receipt(document)
 
     @unittest.skipUnless(os.getenv("ELICHIKA_TEST_CRACKER_STAGE"), "Original 0540 stage fixture unavailable")
     def test_supplied_0540_stage_and_fireflower_anchors_are_static(self):

@@ -93,6 +93,11 @@ standalone playback check observes the same nine source renderers inactive
 before the cue and active afterward, with at least one reporting visible.
 Shaft pixels and occlusion still need separate device verification.
 
+A stage imported with `--include-cracker-particles` includes a receipt for its
+held 60 Hz trajectory rows. The read-only standalone check reports the bound
+cracker shader, carrier and textures and compares the clock row on both sides
+of the 48.0 s and 79.2 s source cues.
+
 ## Standalone native transform candidate
 
 For a separate standalone fixture, supply the normal 0540 registration

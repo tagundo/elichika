@@ -3,6 +3,10 @@
   ALLOW["UnityEngine.Shader"].push("GetGlobalTexture");
   SIG["UnityEngine.Shader::GetGlobalTexture"] = INT;
   ALLOW["UnityEngine.RenderTexture"].push("get_depth", "IsCreated");
+  ALLOW["UnityEngine.Mesh"].push("get_vertexCount");
+  ALLOW["UnityEngine.Shader"].forEach(function (name) { STATIC_METHODS["UnityEngine.Shader::" + name] = 1; });
+  delete STATIC_CLASSES["UnityEngine.Shader"];
+  ALLOW["UnityEngine.Shader"].push("get_isSupported");
 
   function registeredClock(ctx, result, playable, machine) {
     var state = H.call(H.findClass("DotUnder.State"), "get_Inst");
@@ -69,6 +73,40 @@
     return result;
   }
 
+  function registeredCracker(ctx, rig) {
+    var transform = "UnityEngine.Transform", renderer = "UnityEngine.Renderer", materialType = "UnityEngine.Material";
+    var clock = refValue(inv(ctx, transform, "Find", rig, [Il2Cpp.string("ElichikaCrackerClock")]));
+    if (!alive(clock)) return null;
+    var scale = raw(ctx, inv(ctx, transform, "get_localScale", clock), 3, "crackerClock", 17);
+    var draw = componentsOf(ctx, clock, H.findClass("UnityEngine.MeshRenderer", true), 1);
+    var filters = componentsOf(ctx, clock, H.findClass("UnityEngine.MeshFilter", true), 1);
+    if (!scale || draw.total !== 1 || filters.total !== 1 || !alive(draw[0]) || !alive(filters[0])) return null;
+    var mesh = g(ctx, "UnityEngine.MeshFilter", "get_sharedMesh", filters[0]);
+    var materials = items(inv(ctx, renderer, "get_sharedMaterials", draw[0]), 1);
+    var material = materials.total === 1 ? materials[0] : null;
+    var shader = g(ctx, materialType, "get_shader", material);
+    if (!alive(mesh) || !alive(shader)) return null;
+
+    function texture(property) {
+      var id = inv(ctx, "UnityEngine.Shader", "PropertyToID", null, [Il2Cpp.string(property)]);
+      var value = inv(ctx, materialType, "GetTexture", material, [id]);
+      if (!alive(value) || !isA(value, H.findClass("UnityEngine.Texture2D", true))) return null;
+      return { id: iid(value), width: g(ctx, "UnityEngine.Texture", "get_width", value),
+        height: g(ctx, "UnityEngine.Texture", "get_height", value) };
+    }
+
+    var encoded = (scale[0] - 1) * 8192;
+    return { clockId: iid(clock), rendererId: iid(draw[0]), shaderId: iid(shader),
+      row: scale[0] !== null && scale[1] === 1 && scale[2] === 1 && Number.isInteger(encoded) &&
+        encoded >= 0 && encoded < 8192 ? encoded - 1 : null,
+      carrierVertices: g(ctx, "UnityEngine.Mesh", "get_vertexCount", mesh),
+      sourceShader: nameOf(ctx, shader) === "Elichika/StageCracker",
+      shaderSupported: g(ctx, "UnityEngine.Shader", "get_isSupported", shader, bool),
+      rendererEnabled: activeGo(ctx, draw[0]) && g(ctx, renderer, "get_enabled", draw[0], bool),
+      rendererVisible: g(ctx, renderer, "get_isVisible", draw[0], bool),
+      atlas: texture("_MainTex"), trajectory: texture("_CrackerTrajectory") };
+  }
+
   function registeredDepthTexture(ctx, texture) {
     if (!alive(texture)) return null;
     var render = isA(texture, H.findClass("UnityEngine.RenderTexture", true));
@@ -107,7 +145,7 @@
     return result;
   }
 
-  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts) {
+  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker) {
     requireReady();
     return H.onMain(function () {
       var ctx = new Ctx("frame", {}), result = {scene: H.metadata().scene};
@@ -150,7 +188,11 @@
         var floorWindow = withStageTransform === true && (result.seconds <= 5 || result.seconds >= 45.7 && result.seconds <= 50.35);
         var shaftWindow = withStageShafts === true && !result.musicPaused &&
           (result.seconds >= 45.7 && result.seconds <= 47 || result.seconds >= 48.16 && result.seconds <= 50.35);
-        if (floorWindow || shaftWindow) {
+        var crackerWindow = withCracker === true && !result.musicPaused && [48, 79.2].some(function (cue) {
+          var offset = Math.abs(result.seconds - cue);
+          return offset >= .099999 && offset <= 2.000001;
+        });
+        if (floorWindow || shaftWindow || crackerWindow) {
           var rig = null;
           try { rig = registeredStageRig(ctx, stage); } catch (_) {}
           if (floorWindow) {
@@ -158,6 +200,9 @@
           }
           if (shaftWindow) {
             try { result.stageShafts = registeredStageShafts(ctx, rig); } catch (_) { result.stageShafts = null; }
+          }
+          if (crackerWindow) {
+            try { result.stageCracker = registeredCracker(ctx, rig); } catch (_) { result.stageCracker = null; }
           }
         }
       }

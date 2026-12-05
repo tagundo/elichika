@@ -5,11 +5,15 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from registered_replay import Playback, StageShaftWitness, StageTransformWitness, original_tab, run_registered
+from registered_replay import Playback, StageCrackerWitness, StageShaftWitness, StageTransformWitness
+from registered_replay import cracker_receipt, original_tab, run_registered
 
 
 TARGET = {"live": 93000, "asset": 9300001, "timeline": "test-timeline", "stage": "test-stage", "stageModel": "test-model",
           "member": 9, "suit": 400092002, "duration": 110.7}
+CRACKER_CLOCK = {"trajectoryRows": 1100, "rowScale": 8192, "rowRate": 60, "cues": [
+    {"startSeconds": 48., "firstRow": 0, "rowCount": 550},
+    {"startSeconds": 79.2, "firstRow": 550, "rowCount": 550}]}
 
 
 def sample(second, **changes):
@@ -29,6 +33,13 @@ def shafts(active, *, visible=0, count=9, rig=100, replace=False, wrong_shader=0
     return {"rigId": rig, "wrongShader": wrong_shader, "draws": [
         {"id": index + (200 if replace else 1), "selfActive": active, "active": active, "enabled": True,
          "visible": index < visible} for index in range(count)]}
+
+
+def cracker(row, **changes):
+    return {"row": row, "clockId": 10, "rendererId": 11, "shaderId": 12, "sourceShader": True,
+            "shaderSupported": True, "rendererEnabled": True, "rendererVisible": True, "carrierVertices": 320,
+            "atlas": {"id": 13, "width": 256, "height": 256},
+            "trajectory": {"id": 14, "width": 160, "height": 1100}, **changes}
 
 
 class RegisteredReplayTest(unittest.TestCase):
@@ -97,6 +108,25 @@ class RegisteredReplayTest(unittest.TestCase):
                 witness.observe(sample(46, stageShafts=before))
                 witness.observe(sample(49, stageShafts=after))
                 self.assertFalse(witness.metrics()["verified"])
+
+    def test_cracker_gate_uses_the_exact_rows_and_bound_shader_and_textures(self):
+        clock = cracker_receipt(CRACKER_CLOCK)
+        good = [(47.5, cracker(-1)), (48.26, cracker(15)), (78.8, cracker(-1)), (79.46, cracker(565))]
+        witness = StageCrackerWitness(clock)
+        for offset, state in good:
+            witness.observe(sample(offset, stageCracker=state))
+        metrics = witness.metrics()
+        self.assertTrue(metrics["verified"])
+        self.assertEqual([cue["after"]["row"] for cue in metrics["cues"]], [15, 565])
+        for invalid in (None, cracker(564), cracker(565, shaderSupported=False),
+                        cracker(565, trajectory={"id": 14, "width": 160, "height": 1110}),
+                        cracker(565, rendererId=99)):
+            with self.subTest(invalid=invalid):
+                witness = StageCrackerWitness(clock)
+                for offset, state in [*good[:-1], (good[-1][0], invalid)]:
+                    witness.observe(sample(offset, stageCracker=state))
+                self.assertFalse(witness.metrics()["verified"])
+                self.assertEqual(witness.metrics()["firstInvalid"]["expectedRow"], 565)
 
     def test_waits_for_playback_when_the_stage_is_still_loading(self):
         playback = Playback(TARGET)

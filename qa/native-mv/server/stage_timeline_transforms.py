@@ -15,6 +15,7 @@ from UnityPy.files.ObjectReader import ObjectReader
 from UnityPy.helpers.TypeTreeHelper import write_typetree
 from UnityPy.streams import EndianBinaryWriter
 
+from stage_cracker_clock import registered_cracker_clock_receipt
 from stage_scene_fixture import parsed_scene_identity, require
 from stage_scene_hierarchy import RIG_ROOT
 from stage_scene_motion import MAX_BYTES, PROPERTIES, _encode_curves, _number
@@ -285,6 +286,7 @@ def install(stage, timeline, animator, document, *, generated_curves=(), activat
         activation = {**(activation or {}), **shaft_activation}
         shaft_receipt = {"shaftActivationBindings": len(shaft_draws)}
     motion = stream_motion(document, transforms, channels, generated_curves=generated_curves, activation=activation)
+    cracker_clock = registered_cracker_clock_receipt(document)
     animator_id = add_animator(rig, game, animator)
     stage_output = env.file.save(packer="lz4")
     reopened = UnityPy.load(stage_output)
@@ -299,10 +301,11 @@ def install(stage, timeline, animator, document, *, generated_curves=(), activat
         verify_activation(read_back[0].assets_file, shaft_draws)
     timeline_output, clip = write_timeline(timeline, motion, target_path)
     activation_count = len(activation or {})
+    cracker_receipt = {"crackerClock": cracker_clock} if cracker_clock is not None else {}
     return stage_output, timeline_output, {"target": target_path, "clipPathId": clip,
                                            "transformBindings": len(motion[1]) - activation_count - len(channels),
                                            "activationBindings": activation_count, "scalarChannels": len(motion[2]),
-                                           **material_receipt, **laser_receipt, **shaft_receipt}
+                                           **material_receipt, **laser_receipt, **shaft_receipt, **cracker_receipt}
 
 
 def main():
