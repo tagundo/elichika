@@ -6,6 +6,14 @@ and standalone playback each have their own metrics artifact. The
 standalone check runs with the same private registration on a second
 Redroid device and does not upload the client, source media, or tool logs.
 
+The separate **Standalone GL native startup probe** workflow uses the same
+public client and disposable Redroid with stock server data. It verifies
+native login and the regular Light download. With `settle_home` enabled it
+waits for the native Home candidate after the download closes, then exits
+before observer attachment or MV navigation. The metrics record startup
+milestones and, on failure, the allowed exception class and source frame
+line numbers. Screenshots and raw reports stay on the runner.
+
 ## Runner setup
 
 Run after the app-owned editor proof in the same private ARM64 job while the

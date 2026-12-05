@@ -31,9 +31,12 @@ PLAYBACK_GATE = """    from registered_replay import run_registered
         lifetime=lambda where: lifetime_check(identity, where), identity=identity, result=result,
         save=save, sh=sh, package=package))
 """
+HOME_READY = "    result['native_download'] = reach_settled_home(context)\n"
+HOME_STOP = "    return result['native_download']\n"
+HOME_STATUS = "'NATIVE_HOME_CANDIDATE_FOR_READ_ONLY_SCENE_VERIFICATION',"
 
 
-def prepare(toolkit):
+def prepare(toolkit, *, stop_at_home=False):
     head = subprocess.check_output(["git", "-C", toolkit, "rev-parse", "HEAD"], text=True).strip()
     if head != R8:
         raise ValueError("Use the pinned standalone GL toolkit checkout.")
@@ -44,13 +47,16 @@ def prepare(toolkit):
                             "Original deck receipt")
     # The existing hook begins after the ordinary Play button and before export.
     focus, _ = replace_once(focus, FOCUS_ANCHOR, PLAYBACK_GATE + FOCUS_ANCHOR, "Standalone playback gate")
+    if stop_at_home:
+        focus, _ = replace_once(focus, HOME_READY, HOME_READY + HOME_STOP, "Stock Home candidate gate")
     compile(focus, "mv_export_focus.py", "exec")
 
     ocr_input = qa / "native_ocr_control.py"
     ocr, _ = hook_ocr(ocr_input.read_text(encoding="utf-8"))
-    ocr, _ = replace_once(ocr, "'RUNTIME_DUMPED',", "'REGISTERED_STANDALONE_VERIFIED',", "Standalone success status")
+    statuses = (HOME_STATUS if stop_at_home else "") + "'REGISTERED_STANDALONE_VERIFIED',"
+    ocr, _ = replace_once(ocr, "'RUNTIME_DUMPED',", statuses, "Standalone success status")
     account = "        if report['status'] in ('PARTIAL_NATIVE_STARTUP_PROGRESS',"
-    proof = "        if report['status'] in ('REGISTERED_STANDALONE_VERIFIED','PARTIAL_NATIVE_STARTUP_PROGRESS',"
+    proof = "        if report['status'] in (" + statuses + "'PARTIAL_NATIVE_STARTUP_PROGRESS',"
     ocr, _ = replace_once(ocr, account, proof, "Standalone authentication proof")
     compile(ocr, "native_ocr_control.py", "exec")
 
@@ -74,8 +80,9 @@ def prepare(toolkit):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--toolkit", type=Path, required=True)
+    parser.add_argument("--stop-at-home", action="store_true")
     args = parser.parse_args()
-    prepare(args.toolkit.resolve(strict=True))
+    prepare(args.toolkit.resolve(strict=True), stop_at_home=args.stop_at_home)
 
 
 if __name__ == "__main__":
