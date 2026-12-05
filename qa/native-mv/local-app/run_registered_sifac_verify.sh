@@ -122,7 +122,8 @@ register_prop() {
     --profile "$profile" --stock-prop-asset-id 1202803 --stock-member-key zd > "$1-prop-registration.log"
 }
 register_prop "$private/fixture"
-jq -e '{camera:true,stageGeometry:{vertices,draws},stageShaft:{draws:.shaftMeshes,start:.shaftStart}}'   "$private/stage-receipt.json" > "$private/witnesses.json"
+jq -e '{camera:true,stageGeometry:{vertices,draws},stageShaft:{draws:.shaftMeshes,start:.shaftStart}}' \
+  "$private/stage-receipt.json" > "$private/witnesses.json"
 phase=playback
 editor_status=0
 "$python" -B "$local_app/replay_registered_mv_qa.py" verify --serial "$device" --apk "$apk" \
@@ -133,7 +134,8 @@ if [[ $# == 5 ]]; then
   phase=standalone-registration
   docker stop elichika-original-mv-qa >/dev/null
   adb disconnect "$device" >/dev/null
-  register_fixture "$private/standalone-fixture" "$private/standalone-stage/stage.unity3d"     "$private/standalone-stage/motion.json" \
+  register_fixture "$private/standalone-fixture" "$private/standalone-stage/stage.unity3d" \
+    "$private/standalone-stage/motion.json" \
     --standalone-transform-animator "$private/body-audio/body.unity3d" \
     --standalone-material-targets "$private/standalone-stage/material-targets.json" \
     --standalone-laser-skin-template "$private/body-audio/nico-model.unity3d"
