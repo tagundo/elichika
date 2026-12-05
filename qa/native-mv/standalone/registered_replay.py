@@ -84,7 +84,8 @@ def target_from_fixture(fixture):
         cracker = cracker_receipt(stage_timeline["crackerClock"])
     return {"live": live, "asset": asset, "timeline": timeline[0][1], "stage": scene[0], "stageModel": scene[1],
             "member": manifest["memberId"], "suit": manifest["suitId"], "duration": manifest["durationSeconds"],
-            "stageTransform": stage_transform, "shaftActivationBindings": shafts, "crackerClock": cracker}
+            "stageTransform": stage_transform, "shaftActivationBindings": shafts, "crackerClock": cracker,
+            "verifyCorrectedProp": manifest.get("verifyCorrectedProp") is True}
 
 
 DECK_WAIT_SECONDS = 75
@@ -179,6 +180,18 @@ def display_evidence(screen, read_native, device, surface_bounds):
                           screenshotMatches=(frame_width, frame_height) == (width, height))
     except (OSError, subprocess.SubprocessError):
         pass
+    return result
+
+
+def corrected_prop_witness(value):
+    if not isinstance(value, dict) or value.get("handBound") is not True:
+        return None
+    maximums = {"furParts": 16, "micParts": 16, "micIndices": 300_000, "visibleParts": 32}
+    if any(type(value.get(key)) is not int or not 0 <= value[key] <= maximum for key, maximum in maximums.items()):
+        return None
+    result = {key: value[key] for key in maximums}
+    result["handBound"] = True
+    result["verified"] = (result["furParts"], result["micParts"], result["micIndices"], result["visibleParts"]) == (1, 2, 5658, 3)
     return result
 
 def same_center_hit(blocker, targets):
@@ -387,6 +400,7 @@ class Playback:
         self.terminal = None
         self.returned = False
         self.finished = False
+        self.member_prop = None
         self.stage_transform = StageTransformWitness() if target.get("stageTransform") else None
         shafts = target.get("shaftActivationBindings", 0)
         self.stage_shafts = StageShaftWitness(shafts) if shafts else None
@@ -482,6 +496,11 @@ class Playback:
             self.stage_shafts.observe(sample)
         if self.stage_cracker:
             self.stage_cracker.observe(sample)
+        if self.target.get("verifyCorrectedProp"):
+            prop = corrected_prop_witness(sample.get("memberProp"))
+            if prop is not None and (self.member_prop is None or
+                    (prop["verified"], prop["visibleParts"]) > (self.member_prop["verified"], self.member_prop["visibleParts"])):
+                self.member_prop = prop
 
     def snapshot(self):
         result = {"samples": self.samples, "duplicateClockSamples": self.duplicate_samples,
@@ -501,6 +520,8 @@ class Playback:
             result["nativeStageShafts"] = self.stage_shafts.metrics()
         if self.stage_cracker:
             result["nativeStageCracker"] = self.stage_cracker.metrics()
+        if self.target.get("verifyCorrectedProp"):
+            result["nativeMemberProp"] = self.member_prop or {"verified": False}
         return result
 
     def metrics(self):
@@ -555,7 +576,7 @@ def run_registered(context):
             proof["phase"] = playback.phase
             sample = context["rpc"](lambda: context["agent"]().exports_sync.registeredmv(
                 target["stageTransform"], observe_depth, playback.stage_shafts is not None,
-                playback.stage_cracker is not None), timeout=8)
+                playback.stage_cracker is not None, target.get("verifyCorrectedProp") is True), timeout=8)
             playback.observe(sample, time.monotonic())
             if observe_depth and "cameraDepth" in sample:
                 seconds = sample["seconds"]

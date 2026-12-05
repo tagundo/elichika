@@ -50,11 +50,11 @@ jobs:
           umask 077
           package="$RUNNER_TEMP/standalone-stock/SIFAC-0540.sifasmv"
           gh api "repos/$GITHUB_REPOSITORY/releases/470192077" | \
-            jq -e '.draft == true and any(.assets[]; .id == 836093090 and .name == "SIFAC-0540.sifasmv"
-              and .state == "uploaded" and .size == 42659778)' >/dev/null
+            jq -e '.draft == true and any(.assets[]; .id == 836696521 and .name == "SIFAC-0540-Revision-2-Model-Fix.sifasmv"
+              and .state == "uploaded" and .size == 42638057)' >/dev/null
           gh api -H 'Accept: application/octet-stream' \
-            "repos/$GITHUB_REPOSITORY/releases/assets/836093090" > "$package"
-          printf '1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5  %s\n' "$package" | sha256sum --check --status
+            "repos/$GITHUB_REPOSITORY/releases/assets/836696521" > "$package"
+          printf '461d7e8be84de9abddd529492059c1156251c6ef7935fe2859b99a862f4ec67a  %s\n' "$package" | sha256sum --check --status
       - name: Verify private 0540 native playback from ordinary Original deck input
         shell: bash
         run: |

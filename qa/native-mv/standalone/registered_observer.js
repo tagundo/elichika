@@ -4,6 +4,9 @@
   SIG["UnityEngine.Shader::GetGlobalTexture"] = INT;
   ALLOW["UnityEngine.RenderTexture"].push("get_depth", "IsCreated");
   ALLOW["UnityEngine.Mesh"].push("get_vertexCount");
+  ALLOW["UnityEngine.Mesh"].push("get_subMeshCount", "GetIndexCount");
+  ALLOW["UnityEngine.SkinnedMeshRenderer"].push("get_bones");
+  SIG["UnityEngine.Mesh::GetIndexCount"] = INT;
   ALLOW["UnityEngine.Shader"].forEach(function (name) { STATIC_METHODS["UnityEngine.Shader::" + name] = 1; });
   delete STATIC_CLASSES["UnityEngine.Shader"];
   ALLOW["UnityEngine.Shader"].push("get_isSupported");
@@ -145,7 +148,55 @@
     return result;
   }
 
-  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker) {
+  function registeredMemberProp(ctx, director, member) {
+    var transform = "UnityEngine.Transform", skinned = "UnityEngine.SkinnedMeshRenderer";
+    var renderer = "UnityEngine.Renderer", meshType = "UnityEngine.Mesh";
+    var body = H.call(member.object, "get_BodyParts");
+    var hand = trOf(ctx, H.call(body, "get_LeftHand"));
+    if (!hand) return null;
+    var prop = refValue(inv(ctx, transform, "Find", hand, [Il2Cpp.string("ElichikaHandProp")]));
+    if (!alive(prop) || iid(inv(ctx, transform, "get_parent", prop)) !== iid(hand) || !activeGo(ctx, prop)) return null;
+    var actor = H.call(body, "get_Animator"), propId = iid(prop);
+    var candidates = componentsInChildren(ctx, actor, H.findClass(skinned, true), 128);
+    if (candidates.total > 128) return null;
+    var camera = H.call(H.call(H.call(director, "get_CameraManager"), "get_MainCamera"), "get_Camera");
+    var mask = g(ctx, "UnityEngine.Camera", "get_cullingMask", camera);
+    var result = {handBound: true, furParts: 0, micParts: 0, micIndices: 0, visibleParts: 0};
+    function propBone(bone) {
+      for (var depth = 0; alive(bone) && depth < 18; depth++) {
+        if (iid(bone) === propId) return true;
+        bone = refValue(inv(ctx, transform, "get_parent", bone));
+      }
+      return false;
+    }
+    candidates.forEach(function (draw) {
+      if (!alive(draw) || !activeGo(ctx, draw) || g(ctx, renderer, "get_enabled", draw, bool) !== true) return;
+      var materials = items(inv(ctx, renderer, "get_sharedMaterials", draw), 32);
+      var mesh = g(ctx, skinned, "get_sharedMesh", draw);
+      var submeshes = g(ctx, meshType, "get_subMeshCount", mesh);
+      if (materials.total > 32 || submeshes !== materials.total) return;
+      var matching = materials.map(function (material, slot) {
+        var name = alive(material) ? String(nameOf(ctx, material) || "").replace(/ \(Instance\)$/, "") : "";
+        return {slot: slot, name: name};
+      }).filter(function (entry) { return entry.name === "nicomic_fur_mt" || entry.name === "nicomic_mt"; });
+      if (!matching.length) return;
+      var skin = items(inv(ctx, skinned, "get_bones", draw), 512);
+      if (skin.total > 512 || !skin.some(propBone)) return;
+      var owner = refValue(inv(ctx, "UnityEngine.Component", "get_gameObject", draw));
+      var layer = g(ctx, "UnityEngine.GameObject", "get_layer", owner), visible = g(ctx, renderer, "get_isVisible", draw, bool);
+      var inCamera = Number.isInteger(mask) && Number.isInteger(layer) && (mask & (1 << layer)) !== 0;
+      matching.forEach(function (entry) {
+        var indices = g(ctx, meshType, "GetIndexCount", mesh, null, [entry.slot]);
+        if (!Number.isInteger(indices) || indices < 3) return;
+        if (entry.name === "nicomic_fur_mt") result.furParts++;
+        else { result.micParts++; result.micIndices += indices; }
+        if (visible === true && inCamera) result.visibleParts++;
+      });
+    });
+    return result;
+  }
+
+  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker, withProp) {
     requireReady();
     return H.onMain(function () {
       var ctx = new Ctx("frame", {}), result = {scene: H.metadata().scene};
@@ -180,10 +231,16 @@
       result.stageModel = stageModel && stageModel.content;
       result.stageLoaded = H.call(stage, "get_isLoaded") === true;
       result.members = directorAssetMembers(ctx);
-      result.boundMembers = memberList(ctx).map(function (member) {
+      var members = memberList(ctx);
+      result.boundMembers = members.map(function (member) {
         return {memberId: member.memberId, suitId: member.suitId};
       });
       result.duration = inv(ctx, "UnityEngine.Playables.PlayableDirector", "get_duration", playable);
+      if (withProp === true && members.length === 1 && members[0].memberId === 9 && result.musicPlaying &&
+          !result.musicPaused && result.seconds >= .5 && result.seconds <= 9) {
+        try { result.memberProp = registeredMemberProp(ctx, director, members[0]); }
+        catch (_) { result.memberProp = null; }
+      }
       if (result.stageLoaded && result.stage === "bg0006_01_s1" && result.musicPlaying) {
         var floorWindow = withStageTransform === true && (result.seconds <= 5 || result.seconds >= 45.7 && result.seconds <= 50.35);
         var shaftWindow = withStageShafts === true && !result.musicPaused &&

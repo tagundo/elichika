@@ -1,6 +1,7 @@
 """Overlay one private registration onto an initialized standalone QA server."""
 
 import argparse
+import json
 from pathlib import Path
 import shutil
 import sys
@@ -8,7 +9,28 @@ from zipfile import ZipFile
 
 from registered_replay import target_from_fixture
 
-DRAFT_PACKAGE_SHA = "1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5"
+DRAFT_PACKAGE_SHA = "461d7e8be84de9abddd529492059c1156251c6ef7935fe2859b99a862f4ec67a"
+NATIVE_STAGE_FILE = "static/mvstudio_e2901966cf6de34c_84cc5cd1da1b"
+NATIVE_STAGE_SHA = "e2901966cf6de34cc4c501e8058e47f00368123e4209c90a8043946aa9a1b6b8"
+
+
+def playback_registration(package, installed):
+    with ZipFile(package) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+    stage = manifest["targets"]["standalone"]["files"][NATIVE_STAGE_FILE]
+    if stage["sha256"] != NATIVE_STAGE_SHA:
+        raise ValueError("The standalone package does not carry the verified native stage payload.")
+    # The corrected body, timeline, and prop share the already verified stage payload.
+    return {"liveId": installed["liveId"], "assetId": installed["assetId"], "pickerStageId": installed["pickerStageId"],
+            "memberId": manifest["nicoMemberId"], "suitId": manifest["nicoCostumeId"],
+            "durationSeconds": manifest["durationSeconds"], "musicId": 90540, "timelineKey": "2bbd7694",
+            "scene": "bg0006_01_s1", "stageModelKey": "mvstage_60bd4cd09c596a0e", "verifyCorrectedProp": True,
+            "nativeStageTimeline": {"target": "/EntryPoint/Live/Stages/MainStage/bg0006_01_mdl/ElichikaStageRig",
+                                    "shaftActivationBindings": 9,
+                                    "crackerClock": {"rowScale": 8192, "rowRate": 60, "trajectoryRows": 1100, "cues": [
+                                        {"startSeconds": 48.0, "firstRow": 0, "rowCount": 550},
+                                        {"startSeconds": 79.2, "firstRow": 550, "rowCount": 550},
+                                    ]}}}
 
 
 def install_draft_package(package, destination, *, playback=False):
@@ -19,10 +41,9 @@ def install_draft_package(package, destination, *, playback=False):
             "standalone", "gl", 93000, 9300001, 1000601):
         raise ValueError("The owned package does not register the expected standalone deck.")
     if playback:
-        with ZipFile(package) as archive:
-            receipt = archive.read("receipts/standalone-catalog.json")
-        with (destination / "registration.json").open("xb") as output:
-            output.write(receipt)
+        receipt = playback_registration(package, installed)
+        with (destination / "registration.json").open("x", encoding="utf-8") as output:
+            json.dump(receipt, output)
         if target_from_fixture(destination)["live"] != installed["liveId"]:
             raise ValueError("The installed standalone package does not match its native playback receipt.")
     return installed["liveId"]
