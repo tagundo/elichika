@@ -1475,7 +1475,10 @@ struct MvBootstrap {
     Clock::time_point nextMemberPropProof{};
     Clock::time_point nextStageGeometryProof{};
     std::optional<PlaybackReading> priorRegisteredClock;
+    Method registeredMusicFinished = nullptr;
+    std::string registeredEndEvidence;
     bool registeredEndReported = false;
+    bool registeredMusicFlagUnavailable = false;
     unsigned memberPropProofChecks = 0;
     unsigned stageGeometryProofChecks = 0;
 
@@ -1491,11 +1494,27 @@ struct MvBootstrap {
 
     void finishRegisteredClock(const char *signal, int32_t finishedAudioMs = -1) {
         if (!registeredClockNearEnd()) return;
-        detail = "Original registered end lastTimeline=" + std::to_string(priorRegisteredClock->position) +
+        registeredEndEvidence = "Original registered end lastTimeline=" + std::to_string(priorRegisteredClock->position) +
                  " lastAudioMS=" + std::to_string(std::max(finishedAudioMs, priorRegisteredClock->audioTime)) +
                  " signal=" + signal;
         priorRegisteredClock.reset();
         registeredEndReported = true;
+    }
+
+    void observeRegisteredMusicFinish(Ref music) {
+        if (registeredMusicFlagUnavailable) return;
+        try {
+            if (!registeredMusicFinished) {
+                const Class musicClass = game->klass("LLAS.Scene.Live.Components", "LiveMusicMachine");
+                registeredMusicFinished = game->method(musicClass, "get_IsFinishedMusic", false,
+                                                       game->klass("System", "Boolean"));
+            }
+            if (game->value<uint8_t>(registeredMusicFinished, music)) {
+                finishRegisteredClock("music-finished", game->value<int32_t>(game->getMusicLength, music));
+            }
+        } catch (const std::exception &) {
+            registeredMusicFlagUnavailable = true;
+        }
     }
 
     void observeRegisteredClock(const PlaybackReading &reading, Clock::time_point now) {
@@ -1845,13 +1864,7 @@ struct MvBootstrap {
                     const Ref music = director ? game->call(game->getMusic, director) : nullptr;
                     if (timeline && music) {
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
-                        if (!command && samplingRegisteredEnd) {
-                            const auto finished = game->method(game->api.object_get_class(music),
-                                "get_IsFinishedMusic", false, game->klass("System", "Boolean"));
-                            if (game->value<uint8_t>(finished, music)) {
-                                finishRegisteredClock("music-finished", game->value<int32_t>(game->getMusicLength, music));
-                            }
-                        }
+                        if (!command && samplingRegisteredEnd) observeRegisteredMusicFinish(music);
 #endif
                         const PlaybackReading before = game->readPlayback(timeline, music);
                         reading = before;
@@ -2096,6 +2109,12 @@ struct MvBootstrap {
             clearFreeCamera(freeCommand);
             cameraPreview.reset();
             cameraCheckAttempts = 0;
+        }
+#endif
+#ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
+        if (!registeredEndEvidence.empty()) {
+            detail.swap(registeredEndEvidence);
+            registeredEndEvidence.clear();
         }
 #endif
         publishPlayback(reading, command, result);
