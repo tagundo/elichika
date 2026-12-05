@@ -35,6 +35,20 @@ class StartupMetricsTest(unittest.TestCase):
             for secret in ("private-content", "abcdef", "/private/token.py", "private.png"):
                 self.assertNotIn(secret, json.dumps(result))
 
+    def test_recovers_which_settings_captions_were_read_after_each_scroll(self):
+        with TemporaryDirectory() as directory:
+            report = {"actions": [{"kind": "scroll-download", "caption": "private"}] * 2,
+                      "native_download_progress": {
+                          "phase": "settings", "state": "blocked-settings-caption-context",
+                          "observations": {"light_caption": {"text": "private"}, "ok_caption": {"text": "OK"}},
+                          "sequence": [{"state": "settings-radio-clipped"}, {"state": "/private/image.png"},
+                                       {"state": "blocked-settings-caption-context"}]}}
+            result = summarize(report, Path(directory) / "no-log", 1)["downloadSettingsEvidence"]
+        self.assertEqual(result, {"captionsSeen": {"full": False, "light": True, "ok": True, "cancel": False},
+                                  "scrolls": 2, "recentStates": ["settings-radio-clipped",
+                                                               "blocked-settings-caption-context"]})
+        self.assertNotIn("private", json.dumps(result))
+
     def test_wrapper_failure_preserves_actual_playthrough_and_marks_finalization_failed(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

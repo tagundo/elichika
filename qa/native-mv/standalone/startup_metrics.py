@@ -141,6 +141,19 @@ def summarize(report, log, exit_code):
         "gameStopProved": report.get("owned_diagnostic_game_stop_proved") is True,
         "clientBytesUnchanged": report.get("client_bytes_unchanged") is True,
     }
+    if result["downloadPhase"] == "settings":
+        observations = object_value(download.get("observations"))
+        captions = {"full": "full_caption", "light": "light_caption", "ok": "ok_caption", "cancel": "cancel_caption"}
+        settings = {"captionsSeen": {name: bool(object_value(observations.get(field)))
+                                     for name, field in captions.items()}}
+        if isinstance(actions, list):
+            settings["scrolls"] = sum(object_value(action).get("kind") == "scroll-download"
+                                      for action in actions[-256:])
+        sequence = download.get("sequence")
+        if isinstance(sequence, list):
+            states = (allowed(object_value(row).get("state"), DOWNLOAD_STATES) for row in sequence[-12:])
+            settings["recentStates"] = [state for state in states if state is not None]
+        result["downloadSettingsEvidence"] = settings
     if isinstance(history, list):
         known = (allowed(row.get("scene"), SCENES) for row in map(object_value, reversed(history[-64:])))
         result["lastKnownScene"] = next((scene for scene in known if scene is not None), None)
