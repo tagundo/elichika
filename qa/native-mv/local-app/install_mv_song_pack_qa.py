@@ -238,6 +238,7 @@ def main():
     parser.add_argument('--apk-sha256', required=True)
     parser.add_argument('--runtime-root', help='Optional readable app-private runtime root on a disposable rooted Android')
     parser.add_argument('--entry-point', choices=('admin', 'stage-open'), default='admin')
+    parser.add_argument('--also-admin', action='store_true', help='Verify Install MV uploads after installing through Stage')
     parser.add_argument('--report', type=Path, required=True)
     args = parser.parse_args()
     ensure(all(SHA256.fullmatch(hash_value) for hash_value in (args.apk_sha256, args.pack_sha256)), 'Use complete SHA-256 pins')
@@ -245,6 +246,7 @@ def main():
         ensure(re.fullmatch(r'/data/(?:user/[0-9]+|data)/com\.tagundo\.elichika/files', args.runtime_root),
                'The optional Android evidence root must be Elichika’s private files directory')
     stage_open = args.entry_point == 'stage-open'
+    ensure(not args.also_admin or stage_open, 'The additional Install MV check follows Stage file open')
     report = {'status': 'IN_PROGRESS', 'scope': 'actual Android upload API, install, and native catalog; no SAF interaction or playback',
               'entryPoint': args.entry_point,
               'apkSha256': args.apk_sha256, 'stage': 'identify', 'installs': []}
@@ -294,6 +296,23 @@ def main():
                 report['androidFileSha256'] = device_hashes(device, args.runtime_root, package)
                 ensure(report['androidFileSha256'] == initial_files, 'Retry changed the writable Android catalogs or payload bytes')
                 report['androidFilesUnchangedOnRetry'] = True
+            if args.also_admin:
+                report['stage'] = 'admin-upload'
+                choice = upload(admin_port, args.pack, package)
+                if args.runtime_root:
+                    saved = f'{args.runtime_root}/assets/package/mvsong/{choice}'
+                    ensure(device.run('shell', 'sha256sum', saved, timeout=45).split() == [package['sha256'], saved],
+                           'The Android installer did not preserve the uploaded file in private storage')
+                    report['androidPrivateUploadSha256'] = package['sha256']
+                admin = {}
+                report['adminInstall'] = admin
+                start_install(admin_port, editor_port, choice, stage_open=False, receipt=admin)
+                device.require_pid(device_pid)
+                ensure(verify_catalog(catalog(editor_port)) == report['installed'],
+                       'Install MV after a private upload changed the native catalog entry')
+                if args.runtime_root:
+                    ensure(device_hashes(device, args.runtime_root, package) == initial_files,
+                           'Install MV after a private upload changed the catalog or payload bytes')
             report.update(status='PASS_EXACT_ANDROID_MV_SONG_PACK', stage='finished', retryNativeCatalogIdentical=True)
     except Exception as error:
         report.update(status='FAIL_EXACT_ANDROID_MV_SONG_PACK', error=str(error))
