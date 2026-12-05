@@ -1621,9 +1621,17 @@ struct MvBootstrap {
         motion.sample(1.0 / 60.0);
         const auto tickOne = positions();
         const auto moved = center(tickOne);
-        const bool fixed = tickZero.substr(0, 9 * sizeof(float)) == tickOne.substr(0, 9 * sizeof(float)) &&
-            initial[2] == moved[2] && initialIndices == snapshot(triangles, sizeof(int32_t)) &&
-            initialUV == snapshot(uv, 2 * sizeof(float)) && initialColor == snapshot(colors, 4);
+        constexpr size_t nearBytes = 9 * sizeof(float), secondGrid = 27 * sizeof(float);
+        const bool near = tickZero.substr(0, nearBytes) == tickOne.substr(0, nearBytes) &&
+                          tickZero.substr(secondGrid, nearBytes) == tickOne.substr(secondGrid, nearBytes);
+        bool depth = true;
+        for (size_t i = 2 * sizeof(float); i < tickZero.size(); i += 3 * sizeof(float)) {
+            depth &= tickZero.compare(i, sizeof(float), tickOne, i, sizeof(float)) == 0;
+        }
+        const bool indexStable = initialIndices == snapshot(triangles, sizeof(int32_t));
+        const bool uvStable = initialUV == snapshot(uv, 2 * sizeof(float));
+        const bool colorStable = initialColor == snapshot(colors, 4);
+        const bool fixed = near && depth && indexStable && uvStable && colorStable;
         motion.sample(2.001 / 60.0);
         const bool stopped = game->value<uint8_t>(getVisible, renderObject) == 0;
         motion.close();
@@ -1634,7 +1642,9 @@ struct MvBootstrap {
         return " stageBeam tick0X=" + std::to_string(initial[0]) + " tick0Y=" + std::to_string(initial[1]) +
                " tick1X=" + std::to_string(moved[0]) + " tick1Y=" + std::to_string(moved[1]) +
                " live=" + std::to_string(live) + " stop=" + std::to_string(stopped) +
-               " fixed=" + std::to_string(fixed) + " restored=" + std::to_string(restored);
+               " fixed=" + std::to_string(fixed) + " restored=" + std::to_string(restored) +
+               " near=" + std::to_string(near) + " depth=" + std::to_string(depth) +
+               " index=" + std::to_string(indexStable) + " uv=" + std::to_string(uvStable) + " color=" + std::to_string(colorStable);
     }
 
     std::string observeStageMaterialProof(Ref rig, double time) {
