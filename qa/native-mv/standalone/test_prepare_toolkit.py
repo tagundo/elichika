@@ -9,8 +9,9 @@ import unittest
 from unittest.mock import Mock, patch
 
 from prepare_toolkit import (CLIPPING_ANCHOR, DECK_GATE, DECK_HELPER_ANCHOR, DECK_PLAY_WAIT, DECK_TARGET_ANCHOR, DECK_TYPE_ANCHOR,
-                             DECK_TYPE_HELPER, HOME_READY, HOME_STOP, RAYCAST_ID_ANCHOR, REPO,
+                             DECK_TYPE_HELPER, HOME_MAIN_RETRY, HOME_READY, HOME_STOP, RAYCAST_ID_ANCHOR, REPO,
                              DECK_STOP, STAGE_VO_ANCHOR, UI_TARGET_ANCHOR, registered_focus, standalone_observer)
+from unity_main_tid import TidProofError
 
 
 class RegisteredToolkitHandoffTest(unittest.TestCase):
@@ -25,7 +26,7 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
 
     def run_deck(self, *, selected_live, original, now=1, entered=None, deck_type=1, nodes=(), confirm_popup=None,
                  first=None, second=None, tap=None, clickable=True, display_size=(720, 1280), surface_matches=True,
-                 repeat=False):
+                 repeat=False, stage_entered=None):
         target = 93000
         choose, sleep = Mock(return_value=True), Mock()
         result = {"mv_selection": {}}
@@ -45,6 +46,8 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
         surface_bounds = Mock(side_effect=None if surface_matches else ValueError("Different native Surface bounds"))
         scope.update(context={"native": Mock(return_value=[])}, device=SimpleNamespace(adb=Mock(return_value=screenshot)),
                      semantics=SimpleNamespace(unity_surface_bounds=surface_bounds))
+        if stage_entered is not None:
+            scope["state"]["same_scene_picker_started"] = stage_entered
         attempt = self.attempt
         if repeat:
             scope["capture_screen"] = Mock()
@@ -93,7 +96,21 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
         self.assertIn(DECK_PLAY_WAIT, self.ordinary)
         self.assertIn(HOME_READY + HOME_STOP, registered_focus(self.ordinary, stop_at_home=True))
 
-    def test_same_scene_standalone_play_requires_the_actual_special_stage_slot(self):
+    def test_main_thread_proof_retries_only_the_same_typed_proof_failure(self):
+        statement = "def qualify():\n" + HOME_MAIN_RETRY + "    return home_proof, home_build\n"
+        proof = Mock(side_effect=[TidProofError('strict snapshot miss'), TidProofError('second miss'), ('proof', 'build')])
+        report = {}
+        environment = {"native_main_proof": proof, "result": report, "time": SimpleNamespace(sleep=Mock())}
+        exec(statement, environment)
+        self.assertEqual(environment["qualify"](), ('proof', 'build'))
+        self.assertEqual([call.args for call in proof.call_args_list], [('home',)] * 3)
+        self.assertEqual(report["native_main_proof_attempts"], 3)
+        proof.side_effect = TidProofError('strict repeated miss')
+        with self.assertRaises(TidProofError):
+            environment["qualify"]()
+        self.assertEqual(report["native_main_proof_attempts"], 4)
+
+    def test_same_scene_standalone_play_prefers_special_and_bounds_the_default_fallback(self):
         tab = {"deckType": 1, "liveMasterId": 93000, "toggle": {"isOn": True}}
         root = {"liveMasterId": 93000, "stageOptions": [1000601, 1000702, 1000801]}
         for stage, expected_calls in ((1000601, 1), (1000801, 0), (1234567, 0)):
@@ -104,7 +121,16 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
                 _, choose, _, run, result, _ = self.run_deck(selected_live=93000, original=True, first=tree)
                 self.assertEqual(choose.call_count, expected_calls)
                 self.assertEqual(run.call_count, expected_calls)
-                self.assertIs(result["registered_deck"]["nativePickerVerified"], bool(expected_calls))
+                self.assertIs(result["registered_deck"]["nativePickerVerified"], stage in root["stageOptions"])
+        mv = {"liveMasterId": 93000, "deckTabGroups": [{"tabs": [tab]}],
+              "deckRoots": [dict(root, selectedStageId=1000801)]}
+        tree = {"features": {"mv": mv}, "nodes": []}
+        with patch.dict(os.environ, {"REGISTERED_EXPECT_NATIVE_PICKER": "1"}):
+            _, choose, _, run, result, _ = self.run_deck(selected_live=93000, original=True, first=tree,
+                                                       now=18, entered=1, stage_entered=1)
+        choose.assert_called_once()
+        run.assert_called_once()
+        self.assertTrue(result["registered_deck"]["sameScenePickerFallback"])
 
     def test_stock_deck_probe_checks_the_exact_selected_original_and_has_no_play_action(self):
         focus = registered_focus(self.ordinary, stop_at_deck=True)

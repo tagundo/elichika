@@ -42,6 +42,7 @@ EXCEPTIONS = {
     "AssertionError", "RuntimeError", "ValueError", "KeyError", "ImportError", "ModuleNotFoundError", "OSError",
     "FileNotFoundError", "PermissionError", "CalledProcessError", "TimeoutExpired", "NativeRunDeadline",
     "NativeDownloadError", "FixtureError", "RPCException", "ProcessNotFoundError", "TransportError",
+    "TidProofError",
 }
 REQUESTS = {"startup": "/login/startup", "login": "/login/login", "bootstrap": "/bootstrap/fetchBootstrap",
             "mvStart": "/liveMv/start"}
@@ -160,6 +161,9 @@ def summarize(report, log, exit_code):
     if isinstance(history, list):
         known = (allowed(row.get("scene"), SCENES) for row in map(object_value, reversed(history[-64:])))
         result["lastKnownScene"] = next((scene for scene in known if scene is not None), None)
+    attempts = navigation.get("native_main_proof_attempts")
+    if type(attempts) is int and 1 <= attempts <= 4:
+        result["nativeMainProofAttempts"] = attempts
     deck = object_value(navigation.get("registered_deck"))
     if deck:
         flags = ("rootMatches", "originalSelected", "originalControlPresent", "originalControlActive",
@@ -171,7 +175,7 @@ def summarize(report, log, exit_code):
                  "screenshotMatches", "popupVisible", "blockerOverCustom", "blockerOverPlay",
                  "initialOriginalSelected", "pointerReceiverVerified", "eventCameraKnown", "eventCameraIsNull",
                  "eventCameraCenterMatches", "nativePickerVerified", "stageTargetPresent",
-                 "stageTargetReceiverProved", "stagePointerReceiverVerified", "stageTargetClickable")
+                 "stageTargetReceiverProved", "stagePointerReceiverVerified", "stageTargetClickable", "sameScenePickerFallback")
         evidence = {name: deck[name] for name in flags if type(deck.get(name)) is bool}
         evidence.update({name: deck[name] for name in ("originalTabs", "customTabs", "undecodedTabs", "selectedIndex",
                                                        "originalIndex", "popupConfirms", "pointerTaps",
@@ -193,6 +197,8 @@ def summarize(report, log, exit_code):
             if allowed(deck.get(key), choices):
                 evidence[key] = deck[key]
         evidence["waitSeconds"] = seconds(deck.get("waitSeconds"))
+        if "sameScenePickerWaitSeconds" in deck:
+            evidence["sameScenePickerWaitSeconds"] = seconds(deck.get("sameScenePickerWaitSeconds"))
         result["registeredDeckEvidence"] = evidence
     event = primary_failure(log)
     if event is not None:

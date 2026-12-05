@@ -156,7 +156,8 @@ function standaloneStageTarget(root,info,options,screen,raycaster) {
 """
 DECK_ANCHOR = "            if choose(tree, [r'^PlayButton$'], 'start-mv'):\n"
 DECK_PLAY = """            native_picker_ready = (os.getenv('REGISTERED_EXPECT_NATIVE_PICKER') != '1'
-                                   or deck_observation['nativePickerVerified'] is True)
+                                   or (deck_observation['nativePickerVerified'] is True
+                                       and (same_scene_selected or deck_observation['sameScenePickerFallback'])))
             native_play_ready = deck_live == TARGET and original is True and native_picker_ready
             if native_play_ready:
                 from entry_diagnostics import read_entry_marker
@@ -169,7 +170,7 @@ CONFIRM_ANCHOR = "        if choose(scoped, " + CONFIRM_CONTROLS + ",\n         
 CONFIRM_HELPER = "    def confirm_popup(tree):\n        return choose(tree, " + CONFIRM_CONTROLS + ", 'generic-confirm', cooldown=12)\n\n"
 TEXT_CONTROL_ANCHOR = "    def text_control(tree, path, text):\n"
 DECK_GATE = """            from registered_replay import (
-                DECK_WAIT_SECONDS, deck_evidence, deck_popup_controls, display_evidence, original_tab,
+                DECK_WAIT_SECONDS, SAME_SCENE_PICKER_WAIT_SECONDS, deck_evidence, deck_popup_controls, display_evidence, original_tab,
                 original_tab_point, stable_tab_point, stage_tab_point,
             )
             original, _ = original_tab(mv, TARGET)
@@ -185,6 +186,12 @@ DECK_GATE = """            from registered_replay import (
             deck_observation['pointerReceiverVerified'] = deck_observation['pointerTaps'] == 1
             deck_observation['stagePointerTaps'] = state.get('registered_stage_pointer_taps', 0)
             deck_observation['stagePointerReceiverVerified'] = deck_observation['stagePointerTaps'] == 1
+            same_scene_selected = deck_observation['nativeSelectedStage'] == 1000601
+            same_scene_needed = (original is True and deck_observation['nativePickerVerified'] is True
+                                 and os.getenv('REGISTERED_EXPECT_NATIVE_PICKER') == '1' and not same_scene_selected)
+            stage_wait = now - state.setdefault('same_scene_picker_started', now) if same_scene_needed else 0
+            deck_observation['sameScenePickerWaitSeconds'] = stage_wait
+            deck_observation['sameScenePickerFallback'] = same_scene_needed and stage_wait >= SAME_SCENE_PICKER_WAIT_SECONDS
             if waiting >= DECK_WAIT_SECONDS:
                 result.update(status='BLOCKED_BEFORE_MV', blocked_reason='Native Original deck or Play control did not resolve')
                 save()
@@ -196,8 +203,8 @@ DECK_GATE = """            from registered_replay import (
                 time.sleep(4)
                 continue
             select_original = original is not True and deck_observation['pointerTaps'] == 0
-            select_stage = (original is True and os.getenv('REGISTERED_EXPECT_NATIVE_PICKER') == '1'
-                            and not deck_observation['nativePickerVerified'] and deck_observation['stagePointerTaps'] == 0)
+            select_stage = (same_scene_needed and not deck_observation['sameScenePickerFallback']
+                            and deck_observation['stagePointerTaps'] == 0)
             if deck_live == TARGET and not deck_observation['popupVisible'] and (select_original or select_stage):
                 resolve_point = stage_tab_point if select_stage else original_tab_point
                 first = resolve_point(tree, TARGET)
@@ -240,6 +247,18 @@ PLAYBACK_GATE = dedent("""\
 HOME_READY = "    result['native_download'] = reach_settled_home(context)\n"
 HOME_STOP = "    return result['native_download']\n"
 HOME_STATUS = "'NATIVE_HOME_CANDIDATE_FOR_READ_ONLY_SCENE_VERIFICATION',"
+HOME_MAIN_ANCHOR = "    home_proof, home_build = native_main_proof('home')\n"
+HOME_MAIN_RETRY = """    from unity_main_tid import TidProofError
+    for attempt in range(1, 5):
+        result['native_main_proof_attempts'] = attempt
+        try:
+            home_proof, home_build = native_main_proof('home')
+            break
+        except TidProofError:
+            if attempt == 4:
+                raise
+            time.sleep(.8)
+"""
 DECK_STATUS = "'NATIVE_ORIGINAL_DECK_VERIFIED',"
 DECK_STOP = """            if deck_live == TARGET and original is True:
                 result['mv_selection']['deck'] = dict(deck, verified=True, originalDeck=True)
@@ -279,6 +298,7 @@ def registered_focus(focus, *, stop_at_home=False, stop_at_deck=False):
                                 "Standalone playback gate for an already active scene")
     if stop_at_home:
         focus, _ = replace_once(focus, HOME_READY, HOME_READY + HOME_STOP, "Stock Home candidate gate")
+    focus, _ = replace_once(focus, HOME_MAIN_ANCHOR, HOME_MAIN_RETRY, "Retry the same strict UnityMain proof")
     compile(focus, "mv_export_focus.py", "exec")
     return focus
 

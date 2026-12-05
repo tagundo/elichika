@@ -100,6 +100,7 @@ def target_from_fixture(fixture):
 
 DECK_WAIT_SECONDS = 75
 ENTRY_WAIT_SECONDS = 95
+SAME_SCENE_PICKER_WAIT_SECONDS = 16
 
 
 def _original_tab(mv, live):
@@ -248,7 +249,7 @@ def deck_evidence(mv, live, selected, waiting, nodes=()):
     root = roots[0] if len(roots) == 1 else {}
     stage_options = root.get("stageOptions") or []
     native_stage = root.get("selectedStageId")
-    native_picker_verified = (len(stage_options) == 3 and native_stage == 1000601
+    native_picker_verified = (len(stage_options) == 3 and native_stage in stage_options
                               and all(stage in stage_options for stage in (1000601, 1000702, 1000801)))
     stage_target = root.get("pickerTarget") or {}
     return {"rootMatches": mv.get("liveMasterId") == live, "originalTabs": types.count(1),
