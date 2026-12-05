@@ -17,6 +17,9 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#ifdef ELICHIKA_NATIVE_MV_STAGE_RIG_PROOF
+#include <set>
+#endif
 #ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
 #include <exception>
 #include <queue>
@@ -106,7 +109,7 @@ struct Api {
     Ref (*value_box)(Class, void *);
     const char16_t *(*string_chars)(Ref);
     int32_t (*string_length)(Ref);
-#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
+#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY) || defined(ELICHIKA_NATIVE_MV_STAGE_RIG_PROOF)
     Ref (*string_new)(const char *);
 #endif
     Ref (*object_new)(Class);
@@ -165,7 +168,7 @@ struct Api {
         EXPORT(value_box);
         EXPORT(string_chars);
         EXPORT(string_length);
-#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
+#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY) || defined(ELICHIKA_NATIVE_MV_STAGE_RIG_PROOF)
         EXPORT(string_new);
 #endif
         EXPORT(object_new);
@@ -651,6 +654,10 @@ struct Game {
             }
         }
     }
+
+#ifdef ELICHIKA_NATIVE_MV_STAGE_RIG_PROOF
+#include "mv_stage_clip.inc"
+#endif
 
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
     std::string loadedStageMesh(Ref stageName) {
@@ -1512,6 +1519,58 @@ struct MvBootstrap {
     std::unique_ptr<Game::CameraClipProof> cameraClipProof;
     bool cameraClipProofFailed = false;
 #endif
+#ifdef ELICHIKA_NATIVE_MV_STAGE_RIG_PROOF
+    std::unique_ptr<Game::StageAnimationClip> stageClip;
+    unsigned stageRigSamples = 0;
+
+    void startStageRigProof(Ref playable) {
+        const Class gameObject = game->klass("UnityEngine", "GameObject");
+        const Class string = game->klass("System", "String");
+        void *args[] = {game->api.string_new("ElichikaStageRig")};
+        const Ref root = game->call(game->method(gameObject, "Find", true, gameObject, {string}), nullptr, args);
+        if (!root || !editorTransport || request.asset != 1203503) {
+            throw std::runtime_error("The disposable stage rig was unavailable");
+        }
+        const std::vector<Game::StageCurve> curves{{"Pivot/Arm", "localPosition.x",
+            {{0, 0, 2, 2}, {0.5F, 1, 2, 0, true}, {1, 3, 0, 0}, {2, 3, 0, 0}}}};
+        stageClip = std::make_unique<Game::StageAnimationClip>(*game, root, playable, curves);
+    }
+
+    void tickStageRigProof(void *handle) {
+        if (!stageClip || handle != borrowedHandle || !api->thread_current() || api->domain_get() != game->domain) return;
+        try {
+            if (!stageClip->sample()) {
+                stageClip->close();
+                stageClip.reset();
+                return;
+            }
+            const double time = stageClip->lastTime;
+            constexpr double landmarks[]{0.25, 0.65, 1.15};
+            if (stageRigSamples >= std::size(landmarks) || time < landmarks[stageRigSamples]) return;
+            const Class gameObject = game->klass("UnityEngine", "GameObject"), transform = game->klass("UnityEngine", "Transform");
+            const Class vector = game->klass("UnityEngine", "Vector3"), string = game->klass("System", "String");
+            const Ref rig = game->call(game->method(gameObject, "get_transform", false, transform), stageClip->object(stageClip->root));
+            void *args[] = {game->api.string_new("Pivot/Arm")};
+            const Ref arm = game->call(game->method(transform, "Find", false, transform, {string}), rig, args);
+            if (!arm) throw std::runtime_error("The authored stage arm did not bind");
+            const auto position = game->value<std::array<float, 3>>(game->method(transform, "get_localPosition", false, vector), arm);
+            const Class component = game->klass("UnityEngine", "Component"), type = game->klass("System", "Type");
+            const Class meshFilter = game->klass("UnityEngine", "MeshFilter"), mesh = game->klass("UnityEngine", "Mesh");
+            void *filterArgs[] = {game->api.type_get_object(game->api.class_get_type(meshFilter))};
+            const Ref filter = game->call(game->method(component, "GetComponent", false, component, {type}), arm, filterArgs);
+            const Ref geometry = filter ? game->call(game->method(meshFilter, "get_sharedMesh", false, mesh), filter) : nullptr;
+            const int32_t vertices = geometry ? game->value<int32_t>(game->method(mesh, "get_vertexCount", false,
+                                                                              game->klass("System", "Int32")), geometry) : 0;
+            detail = "Original stage rig motion sample time=" + std::to_string(time) + " x=" + std::to_string(position[0]) +
+                     " vertices=" + std::to_string(vertices);
+            ++stageRigSamples;
+        } catch (const std::exception &failure) {
+            detail = std::string("Original stage rig motion failed: ") + failure.what();
+            stageClip->close();
+            stageClip.reset();
+        }
+    }
+#endif
     void *borrowedHandle = nullptr;
 
     void advance(int next, const char *message) {
@@ -1761,6 +1820,9 @@ struct MvBootstrap {
     }
 
     void tickPlayback(void *handle) {
+#ifdef ELICHIKA_NATIVE_MV_STAGE_RIG_PROOF
+        tickStageRigProof(handle);
+#endif
         std::optional<PlaybackCommand> command;
 #ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
         std::optional<FreeCameraCommand> freeCommand;
@@ -2247,6 +2309,14 @@ struct MvBootstrap {
             }
 #endif
             if (editorTransport) {
+#ifdef ELICHIKA_NATIVE_MV_STAGE_RIG_PROOF
+                try {
+                    startStageRigProof(playable);
+                } catch (const std::exception &failure) {
+                    detail += ". Original stage rig animation unavailable: ";
+                    detail += failure.what();
+                }
+#endif
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
                 try {
                     detail += ". " + game->loadedComparisonIdentity(director, request.asset);

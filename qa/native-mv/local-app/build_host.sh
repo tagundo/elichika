@@ -31,6 +31,9 @@ comparison_proof=()
 if [[ ${MV_BEFORE_MOD_PROOF:-false} == true ]]; then
     comparison_proof=(-DELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF)
 fi
+if [[ ${MV_STAGE_RIG_PROOF:-false} == true ]]; then
+    comparison_proof+=(-DELICHIKA_NATIVE_MV_STAGE_RIG_PROOF)
+fi
 private_profile=()
 if [[ ${MV_PRIVATE_PROFILE:-false} == true ]]; then
     private_profile=(-DELICHIKA_NATIVE_MV_PRIVATE_PROFILE)

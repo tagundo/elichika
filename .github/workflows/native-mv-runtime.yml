@@ -83,6 +83,7 @@ jobs:
           MV_PRIVATE_PROFILE: ${{ inputs.editor_diagnostics == 'private-profile' || startsWith(inputs.editor_diagnostics, 'private-worker') }}
           MV_DIRECT_ORIGINAL_BOOT: ${{ startsWith(inputs.editor_diagnostics, 'private-worker') }}
           MV_BEFORE_MOD_PROOF: ${{ inputs.deliver_verified_apk || inputs.editor_diagnostics == 'private-worker-stage' }}
+          MV_STAGE_RIG_PROOF: ${{ inputs.editor_diagnostics == 'private-worker-stage' && github.ref == 'refs/heads/codex/native-stage-rig-qa' }}
         run: |
           set -euo pipefail
           export ANDROID_SDK_ROOT=$ANDROID_HOME
@@ -204,7 +205,8 @@ jobs:
               if [[ "$EDITOR_DIAGNOSTICS" == private-worker-stage ]]; then
                 [[ "$GITHUB_REPOSITORY" == tagundo/elichika && "$GITHUB_EVENT_NAME" == workflow_dispatch &&
                    ( "$GITHUB_REF" == refs/heads/codex/native-stage-admission-qa ||
-                     "$GITHUB_REF" == refs/heads/codex/native-stage-mesh-qa ) &&
+                     "$GITHUB_REF" == refs/heads/codex/native-stage-mesh-qa ||
+                     "$GITHUB_REF" == refs/heads/codex/native-stage-rig-qa ) &&
                    "$DELIVER_VERIFIED_APK" == false && "$RELEASE_SIGNED_CANDIDATE" == false ]]
               fi
               ;;
@@ -656,6 +658,8 @@ jobs:
               stage_input=()
               if [[ "$GITHUB_REF" == refs/heads/codex/native-stage-mesh-qa ]]; then
                 stage_input+=(--synthetic-stage-mesh)
+              elif [[ "$GITHUB_REF" == refs/heads/codex/native-stage-rig-qa ]]; then
+                stage_input+=(--synthetic-stage-rig)
               fi
               PYTHONPATH="$PWD/modtools" "$work/editor-venv/bin/python" -B qa/native-mv/local-app/prepare_before_mod_device.py \
                 --stage-scene --serial "$device" --apk "$work/local.apk" --apk-sha256 "$(sha256sum "$work/local.apk" | cut -d ' ' -f 1)" \

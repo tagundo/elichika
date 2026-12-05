@@ -110,7 +110,7 @@ def _install_scene(root, gl, original, raw, scene_name):
     }
 
 
-def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=False):
+def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=False, synthetic_rig=False):
     source, output = source.resolve(strict=True), output.resolve()
     require(not output.exists() and not output.is_relative_to(source),
             "Use a new disposable output directory outside the installed source.")
@@ -119,13 +119,25 @@ def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=Fal
     require(identity(original) == STOCK and original["pickerStages"] == [PICKER_STAGE],
             "The source does not contain the pinned stock MV selection.")
     stock = read_stock_stage(stock_pack, gl / "asset_a_en.db")
-    require(not (bundle is not None and synthetic_mesh), "Use a provided bundle or the synthetic mesh.")
-    mesh = None
+    require(sum((bundle is not None, synthetic_mesh, synthetic_rig)) <= 1, "Choose one provided or synthetic stage.")
+    mesh = rig = None
     if synthetic_mesh:
         from stage_scene_mesh import replace_mesh, synthetic_geometry, synthetic_textures
 
         textures = synthetic_textures()
         raw, mesh = replace_mesh(stock, synthetic_geometry(len(textures)), textures=textures)
+    elif synthetic_rig:
+        from stage_scene_hierarchy import replace_hierarchy
+        from stage_scene_mesh import synthetic_geometry, synthetic_textures
+
+        parts = synthetic_geometry()["submeshes"]
+        document = {"nodes": [
+            {"name": "Pivot", "translation": [0, 1, 0]},
+            {"name": "Arm", "parent": 0, "submeshes": [{**parts[0], "material": 0}]},
+            {"name": "Tip", "parent": 1, "translation": [0, 0.5, 0], "submeshes": [{**parts[1], "material": 1}]},
+            {"name": "Pedestal", "submeshes": [{**parts[2], "material": 2}]},
+        ]}
+        raw, rig = replace_hierarchy(stock, document, synthetic_textures()[:3])
     else:
         raw = stock if bundle is None else native._read(bundle, bundle.suffix.lower(), 32 * 1024 * 1024)
     base_name, internal, version, dependencies, externals = scene_identity(stock)
@@ -150,9 +162,11 @@ def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=Fal
                 "An installed catalog changed during stage fixture preparation.")
         fixture.rename(output)
     return {
-        "schema": SCHEMA, "input": "synthetic-mesh" if synthetic_mesh else "stock" if bundle is None else "provided",
+        "schema": SCHEMA, "input": "synthetic-rig" if synthetic_rig else "synthetic-mesh" if synthetic_mesh
+        else "stock" if bundle is None else "provided",
         "selection": {"region": "gl", "liveId": LIVE, "assetId": TARGET_ASSET, "pickerStageId": PICKER_STAGE},
         **({"mesh": mesh} if mesh is not None else {}),
+        **({"rig": rig} if rig is not None else {}),
         **staged, "bundleSha256": hashlib.sha256(raw).hexdigest(),
         "canonicalCatalogSha256": canon, "sourceCatalogSha256": source_hashes,
         "changedCatalogs": sorted(name for name, value in canon.items() if value != source_hashes[name]),
@@ -162,6 +176,7 @@ def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=Fal
 def verify_playback(receipt, device, screenshot=None):
     sys.path.insert(0, str(ROOT / "qa/native-mv/local-app"))
     from editor_before_mod_qa import APP, CONTENT, EXTERNAL_CACHE, installed_catalog_hashes, verify_installed_managed_pack
+    from editor_transport_qa import wait_for
 
     require(receipt.get("schema") == SCHEMA, "The stage fixture receipt is unrecognized.")
     pid = device.pid()
@@ -173,7 +188,7 @@ def verify_playback(receipt, device, screenshot=None):
     require(installed_catalog_hashes(device, expected) == expected, "The installed app does not serve the staged catalogs.")
     pack = receipt["managedPack"]
     verify_installed_managed_pack(device, pack, require_cached=True)
-    if receipt["input"] in {"stock", "synthetic-mesh"}:
+    if receipt["input"] in {"stock", "synthetic-mesh", "synthetic-rig"}:
         require(device.run("shell", "id", "-u").strip() == "0", "Stock repack proof needs the disposable device.")
         for args in (("run-as", APP, "test", "!", "-e", "files/files/pkgd/d09zd7"),
                      ("test", "!", "-e", f"{EXTERNAL_CACHE}/pkgd/d09zd7")):
@@ -194,6 +209,16 @@ def verify_playback(receipt, device, screenshot=None):
                      for list_ in re.findall(r"\bstageMaterialTextureWidths=(\d+(?:,\d+)*)\b", log)}
             require(bound == {tuple(widths)}, "Unity did not bind the expected stage renderer material textures.")
             geometry.update(loadedStageMaterialSlots=len(widths), loadedStageMaterialTextureWidths=widths)
+    if "rig" in receipt:
+        pattern = re.compile(r"\bOriginal stage rig motion sample time=([\d.]+) x=(-?[\d.]+) vertices=(\d+)\b")
+        matched = wait_for("three original Unity stage rig clip samples", lambda: pattern.findall(device.native_mv_log(worker)),
+                           12, lambda rows: len(set(rows)) >= 3)
+        samples = sorted({(float(t), float(x), int(vertices)) for t, x, vertices in matched})
+        require(len(samples) == 3 and all(lower <= t < upper and abs(x - expected(t)) < 0.025 and vertices == 4
+                    for (t, x, vertices), (lower, upper, expected) in zip(samples, (
+                        (0.25, 0.5, lambda t: 2 * t), (0.65, 1, lambda _: 1), (1.15, 2, lambda _: 3)))),
+                "Unity did not sample the stage joint and bound mesh in the expected motion and hold spans.")
+        geometry.update(loadedStageRigClipSamples=[{"time": t, "x": x, "vertices": n} for t, x, n in samples])
     if screenshot is not None:
         require(device.capture_preview(screenshot, pid), "Android did not capture the staged original scene.")
     device.require_same_apk_uid(pid, worker)
@@ -210,6 +235,7 @@ def main():
     source = stage.add_mutually_exclusive_group()
     source.add_argument("--bundle", type=Path, help="Compatible Android scene bundle; omit to exercise the pinned stock scene.")
     source.add_argument("--synthetic-mesh", action="store_true", help="Replace the pinned stage mesh with authored QA geometry.")
+    source.add_argument("--synthetic-rig", action="store_true", help="Add a disposable stage rig and authored draw hierarchy.")
     verify = commands.add_parser("verify")
     verify.add_argument("--receipt", type=Path, required=True)
     verify.add_argument("--serial", required=True)
@@ -217,7 +243,8 @@ def main():
     verify.add_argument("--screenshot", type=Path)
     args = parser.parse_args()
     if args.command == "stage":
-        result = stage_fixture(args.source, args.output, args.stock_pack, args.bundle, synthetic_mesh=args.synthetic_mesh)
+        result = stage_fixture(args.source, args.output, args.stock_pack, args.bundle,
+                               synthetic_mesh=args.synthetic_mesh, synthetic_rig=args.synthetic_rig)
     else:
         sys.path.insert(0, str(ROOT / "qa/native-mv/local-app"))
         from editor_transport_qa import Device

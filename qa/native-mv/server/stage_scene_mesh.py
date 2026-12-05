@@ -83,6 +83,9 @@ def _write_geometry(obj, geometry, material_count=None, *, name=None):
     parts, vertices, triangles = _submeshes(geometry, slots)
     mesh = obj.read()
     channels = mesh.m_VertexData.m_Channels
+    active = {name for name, channel in zip(CHANNELS, channels) if channel.dimension & 15}
+    require(all(attributes.keys() <= active for attributes, _ in parts),
+            "The scene template does not store every supplied vertex attribute.")
     streams = MeshHandler(mesh).get_streams(channels, vertices)
     buffer_size = (max(stream.offset + stream.stride * vertices for stream in streams) + 15) & ~15
     data = bytearray(buffer_size)
