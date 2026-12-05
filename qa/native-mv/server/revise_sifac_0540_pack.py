@@ -1,0 +1,155 @@
+"""Build a private 0540 revision from separately verified Unity asset payloads."""
+
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+from shutil import copyfileobj
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from live_install_core import encrypt_bytes
+from mv_song_catalog_delta import validate_delta
+from mv_studio_manage import _package_version
+
+
+def _json(value):
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False, sort_keys=True).encode()
+
+
+def _descriptor(data):
+    return {"sha256": sha256(data).hexdigest(), "bytes": len(data)}
+
+
+def _rows(tables, table):
+    entry = tables[table]
+    return [dict(zip(entry["columns"], after)) for before, after in entry["rows"] if before is None]
+
+
+def _replace_rows(tables, table, update):
+    entry = tables[table]
+    for pair in entry["rows"]:
+        if pair[0] is None:
+            row = dict(zip(entry["columns"], pair[1]))
+            update(row)
+            pair[1] = [row[column] for column in entry["columns"]]
+
+
+def _new_pack(profile, previous, data):
+    digest = sha256(data).hexdigest()
+    suffix = sha256(f"{profile}:{previous}:{digest}".encode()).hexdigest()[:12]
+    return f"mvstudio_{digest[:16]}_{suffix}"
+
+
+def _rewrite_catalog(snapshot, profile, timeline, body):
+    catalogs = snapshot["catalogs"]
+    master = catalogs["masterdata.db"]
+    asset, = _rows(master, "m_live_3d_asset")
+    android = catalogs["asset_a_en.db"]
+    rows = {row["asset_path"]: row for row in _rows(android, "live_timeline")}
+    old_timeline = rows.pop(asset["timeline"])
+    old_body, = rows.values()
+    replacements = {}
+    for old, data in ((old_timeline, timeline), (old_body, body)):
+        if (old["head"], old["key1"], old["key2"]) != (0, 0, 0):
+            raise ValueError("The 0540 timeline and body must use whole-file managed packs.")
+        if data is not None:
+            previous = old["pack_name"]
+            replacements[previous] = (_new_pack(profile, previous, data), data)
+
+    def rebind(row, size_column=None):
+        replacement = replacements.get(row["pack_name"])
+        if replacement is not None:
+            row["pack_name"], data = replacement
+            if size_column is not None:
+                row[size_column] = len(data)
+
+    for name, tables in catalogs.items():
+        if not name.startswith("asset_a_"):
+            continue
+        _replace_rows(tables, "live_timeline", lambda row: rebind(row, "size"))
+        _replace_rows(tables, "m_asset_package_mapping", lambda row: rebind(row, "file_size"))
+        _replace_rows(tables, "m_asset_pack", rebind)
+        by_package = {}
+        for row in _rows(tables, "m_asset_package_mapping"):
+            by_package.setdefault(row["package_key"], []).append(row)
+        _replace_rows(tables, "m_asset_package", lambda row: row.update(
+            version=_package_version(by_package[row["package_key"]])))
+
+    def revision(row):
+        owned = json.loads(row["owned"])
+        for old, (new, data) in replacements.items():
+            owned["packs"].pop(old, None)
+            owned["packs"][new] = len(data)
+        if timeline is not None:
+            decoded = encrypt_bytes(timeline)
+            if not decoded.startswith(b"UnityFS\x00"):
+                raise ValueError("Expected a verified encrypted Unity timeline pack.")
+            owned.setdefault("content", {})["android"] = sha256(decoded).hexdigest()
+        row["owned"] = _json(owned).decode()
+        fingerprints = json.loads(row["fingerprints"] or "{}")
+        fingerprints.pop("android", None)
+        row["fingerprints"] = _json(fingerprints).decode()
+        row["revision"] += 1
+
+    _replace_rows(master, "_elichika_mv_studio_song", revision)
+    return replacements
+
+
+def build(archive, output, timelines, body):
+    if body is not None and not body.startswith(b"UnityFS\x00"):
+        raise ValueError("Expected a verified plaintext Unity body clip bundle.")
+    encrypted_body = encrypt_bytes(body) if body is not None else None
+    with ZipFile(archive) as base, ZipFile(output, "x", compression=ZIP_DEFLATED, compresslevel=1) as updated:
+        manifest = json.loads(base.read("manifest.json"))
+        if (manifest["liveId"], manifest["assetId"]) != (93000, 9300001):
+            raise ValueError("Expected the 0540 full MV pack.")
+        manifest.pop("registeredEditorWitness", None)
+        included = set()
+        for target, profile in manifest["targets"].items():
+            name = f"catalog/{target}.json"
+            previous = base.read(name)
+            if _descriptor(previous) != profile["catalog"]:
+                raise ValueError("The old catalog differs from its manifest.")
+            snapshot = json.loads(previous)
+            replacements = _rewrite_catalog(snapshot, target, timelines.get(target), encrypted_body)
+            profile["replaces"] = profile["catalog"]
+            for old, (new, data) in replacements.items():
+                del profile["files"]["static/" + old]
+                descriptor = _descriptor(data)
+                profile["files"]["static/" + new] = descriptor
+                member = "payload/" + descriptor["sha256"]
+                if member not in included:
+                    updated.writestr(member, data)
+                    included.add(member)
+            validate_delta(snapshot, live_id=93000, asset_id=9300001,
+                           pack_names={Path(path).name for path in profile["files"] if path.startswith("static/")})
+            catalog = _json(snapshot)
+            profile["catalog"] = _descriptor(catalog)
+            updated.writestr(name, catalog)
+            updated.writestr(f"catalog/{target}.previous.json", previous)
+            for item in profile["files"].values():
+                member = "payload/" + item["sha256"]
+                if member not in included:
+                    with base.open(member) as source, updated.open(member, "w") as dest:
+                        copyfileobj(source, dest)
+                    included.add(member)
+        updated.writestr("manifest.json", _json(manifest))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--archive", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--editor-timeline", type=Path)
+    parser.add_argument("--standalone-timeline", type=Path)
+    parser.add_argument("--body", type=Path)
+    args = parser.parse_args()
+    timelines = {name: path.read_bytes() for name, path in (("editor", args.editor_timeline),
+                 ("standalone", args.standalone_timeline)) if path is not None}
+    if not timelines and args.body is None:
+        parser.error("Supply the verified revised pack payloads.")
+    build(args.archive, args.output, timelines, args.body.read_bytes() if args.body else None)
+
+
+if __name__ == "__main__":
+    main()
