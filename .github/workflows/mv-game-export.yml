@@ -1,4 +1,4 @@
-name: Standalone GL private 0540 Original playback
+name: Standalone GL final 0540 Original playback
 
 on:
   workflow_dispatch:
@@ -50,11 +50,11 @@ jobs:
           umask 077
           package="$RUNNER_TEMP/standalone-stock/SIFAC-0540.sifasmv"
           gh api "repos/$GITHUB_REPOSITORY/releases/470192077" | \
-            jq -e '.draft == true and any(.assets[]; .id == 836696521 and .name == "SIFAC-0540-Revision-2-Model-Fix.sifasmv"
-              and .state == "uploaded" and .size == 42638057)' >/dev/null
+            jq -e '.draft == true and any(.assets[]; .id == 836927097 and .name == "SIFAC-0540-Hands-and-Ribbon.sifasmv"
+              and .state == "uploaded" and .size == 43397335)' >/dev/null
           gh api -H 'Accept: application/octet-stream' \
-            "repos/$GITHUB_REPOSITORY/releases/assets/836696521" > "$package"
-          printf '461d7e8be84de9abddd529492059c1156251c6ef7935fe2859b99a862f4ec67a  %s\n' "$package" | sha256sum --check --status
+            "repos/$GITHUB_REPOSITORY/releases/assets/836927097" > "$package"
+          printf '5cfbf0b818fe860fefa80421298f6ce7d90e10c874fb0220208f5c6947c5d41a  %s\n' "$package" | sha256sum --check --status
       - name: Verify private 0540 native playback from ordinary Original deck input
         shell: bash
         run: |

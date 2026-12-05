@@ -11,32 +11,21 @@ from zipfile import ZipFile
 
 from registered_replay import target_from_fixture
 
-DRAFT_PACKAGE_SHA = "461d7e8be84de9abddd529492059c1156251c6ef7935fe2859b99a862f4ec67a"
+DRAFT_PACKAGE_SHA = "5cfbf0b818fe860fefa80421298f6ce7d90e10c874fb0220208f5c6947c5d41a"
 NATIVE_STAGE_FILE = "static/mvstudio_e2901966cf6de34c_84cc5cd1da1b"
 NATIVE_STAGE_SHA = "e2901966cf6de34cc4c501e8058e47f00368123e4209c90a8043946aa9a1b6b8"
 
 
-def match_native_picker_layout(destination, installed):
-    """Populate the three stage slots serialized in the stock standalone deck scene."""
+def verify_native_picker_layout(destination, installed):
+    """Verify that the installed standalone profile supplies all three native stage slots."""
     catalog = destination / "assets/db/gl/masterdata.db"
     live, asset, picker = (installed[key] for key in ("liveId", "assetId", "pickerStageId"))
-    with closing(sqlite3.connect(catalog.as_uri() + "?mode=rw", uri=True)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    with closing(sqlite3.connect(catalog.as_uri() + "?mode=ro", uri=True)) as db:
         statement = ("SELECT live_stage_master_id,position,live_3d_asset_master_id FROM m_live_mv "
                      "WHERE live_id=? ORDER BY position")
-        stock = db.execute(statement, (12035,)).fetchall()
-        if [(stage, position) for stage, position, _ in stock] != [(1000702, 1), (1000801, 2), (picker, 3)]:
-            raise ValueError("The standalone catalog does not have the expected three stock stage slots.")
-        intended = [(picker, 1, asset), (stock[0][0], 2, asset), (stock[1][0], 3, asset)]
-        current = db.execute(statement, (live,)).fetchall()
-        if current == intended:
-            return
-        if current != [(picker, 1, asset)]:
-            raise ValueError("The standalone package must have the exact previous single stage registration.")
-        db.executemany("INSERT INTO m_live_mv (live_id,live_stage_master_id,position,live_3d_asset_master_id) "
-                       "VALUES (?,?,?,?)", [(live, *slot) for slot in intended[1:]])
+        intended = [(picker, 1, asset), (1000702, 2, asset), (1000801, 3, asset)]
         if db.execute(statement, (live,)).fetchall() != intended:
-            raise ValueError("The standalone stage slots no longer resolve to the same registered MV asset.")
+            raise ValueError("The package must install three native picker slots for the same 0540 asset.")
 
 
 def playback_registration(package, installed):
@@ -67,7 +56,7 @@ def install_draft_package(package, destination, *, playback=False):
             "standalone", "gl", 93000, 9300001, 1000601):
         raise ValueError("The owned package does not register the expected standalone deck.")
     if playback:
-        match_native_picker_layout(destination, installed)
+        verify_native_picker_layout(destination, installed)
         receipt = playback_registration(package, installed)
         with (destination / "registration.json").open("x", encoding="utf-8") as output:
             json.dump(receipt, output)
