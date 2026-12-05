@@ -14,6 +14,7 @@ from original_before_mod_fixture import (
     LIVE, PICKER_STAGE, ROOT, STOCK, TARGET_ASSET, copied_catalogs, digest, identity, observe, readonly, require,
 )
 from prepare_edited_timeline_fixture import crypt_timeline
+from stage_scene_motion import encode_motion
 
 import mv_studio_manage as manage
 import mv_studio_native_assets as native
@@ -110,7 +111,7 @@ def _install_scene(root, gl, original, raw, scene_name):
     }
 
 
-def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=False, synthetic_rig=False):
+def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=False, synthetic_rig=False, motion=None):
     source, output = source.resolve(strict=True), output.resolve()
     require(not output.exists() and not output.is_relative_to(source),
             "Use a new disposable output directory outside the installed source.")
@@ -120,6 +121,7 @@ def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=Fal
             "The source does not contain the pinned stock MV selection.")
     stock = read_stock_stage(stock_pack, gl / "asset_a_en.db")
     require(sum((bundle is not None, synthetic_mesh, synthetic_rig)) <= 1, "Choose one provided or synthetic stage.")
+    require(motion is None or bundle is not None, "A custom stage motion needs a provided rig scene.")
     mesh = rig = None
     if synthetic_mesh:
         from stage_scene_mesh import replace_mesh, synthetic_geometry, synthetic_textures
@@ -138,6 +140,9 @@ def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=Fal
             {"name": "Pedestal", "submeshes": [{**parts[2], "material": 2}]},
         ]}
         raw, rig = replace_hierarchy(stock, document, synthetic_textures()[:3])
+        motion = {"duration": 2, "curves": [{"path": "Pivot/Arm", "property": "localPosition.x",
+                                             "keys": [[0, 0, 2, 2], [0.5, 1, 2, 0, True],
+                                                      [1, 3, 0, 0], [2, 3, 0, 0]]}]}
     else:
         raw = stock if bundle is None else native._read(bundle, bundle.suffix.lower(), 32 * 1024 * 1024)
     base_name, internal, version, dependencies, externals = scene_identity(stock)
@@ -147,6 +152,7 @@ def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=Fal
             "The stage bundle identity or external references differ from the supported donor.")
     files = copied_catalogs(gl)
     source_hashes = {path.name: digest(path) for path in files}
+    motion_receipt = {}
     with TemporaryDirectory(prefix=".stage-scene-fixture-", dir=output.parent) as work:
         temp = Path(work)
         fixture = temp / "fixture"
@@ -157,6 +163,13 @@ def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=Fal
         require({path.name: digest(staged_gl / path.name) for path in files} == source_hashes,
                 "The source catalogs changed while copying the disposable fixture.")
         staged = _install_scene(fixture, staged_gl, original, raw, candidate_name)
+        if motion is not None:
+            data = encode_motion(motion, TARGET_ASSET, candidate_name, staged["modelKey"])
+            path = fixture / "native-stage-motion" / f"{TARGET_ASSET}.bin"
+            path.parent.mkdir(mode=0o700)
+            with path.open("xb") as out:
+                out.write(data)
+            motion_receipt = {"stageMotion": {"assetId": TARGET_ASSET, "bytes": len(data), "sha256": digest(path)}}
         canon = {path.name: digest(staged_gl / path.name) for path in files}
         require({path.name: digest(path) for path in files} == source_hashes,
                 "An installed catalog changed during stage fixture preparation.")
@@ -167,6 +180,7 @@ def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=Fal
         "selection": {"region": "gl", "liveId": LIVE, "assetId": TARGET_ASSET, "pickerStageId": PICKER_STAGE},
         **({"mesh": mesh} if mesh is not None else {}),
         **({"rig": rig} if rig is not None else {}),
+        **motion_receipt,
         **staged, "bundleSha256": hashlib.sha256(raw).hexdigest(),
         "canonicalCatalogSha256": canon, "sourceCatalogSha256": source_hashes,
         "changedCatalogs": sorted(name for name, value in canon.items() if value != source_hashes[name]),
@@ -219,6 +233,13 @@ def verify_playback(receipt, device, screenshot=None):
                         (0.25, 0.5, lambda t: 2 * t), (0.65, 1, lambda _: 1), (1.15, 2, lambda _: 3)))),
                 "Unity did not sample the stage joint and bound mesh in the expected motion and hold spans.")
         geometry.update(loadedStageRigClipSamples=[{"time": t, "x": x, "vertices": n} for t, x, n in samples])
+    if "stageMotion" in receipt:
+        motion = receipt["stageMotion"]
+        path = f"files/native-stage-motion/{motion['assetId']}.bin"
+        require(motion["assetId"] == TARGET_ASSET and device.run("shell", "run-as", APP, "sha256sum", path).split() ==
+                [motion["sha256"], path], "The loaded stage motion did not match the installed sidecar.")
+        require("Original stage motion bound" in log, "The original Unity player did not bind the installed stage motion.")
+        geometry.update(stageMotionSha256=motion["sha256"])
     if screenshot is not None:
         require(device.capture_preview(screenshot, pid), "Android did not capture the staged original scene.")
     device.require_same_apk_uid(pid, worker)
@@ -236,6 +257,7 @@ def main():
     source.add_argument("--bundle", type=Path, help="Compatible Android scene bundle; omit to exercise the pinned stock scene.")
     source.add_argument("--synthetic-mesh", action="store_true", help="Replace the pinned stage mesh with authored QA geometry.")
     source.add_argument("--synthetic-rig", action="store_true", help="Add a disposable stage rig and authored draw hierarchy.")
+    stage.add_argument("--motion", type=Path, help="Authored stage motion JSON for a provided rig scene.")
     verify = commands.add_parser("verify")
     verify.add_argument("--receipt", type=Path, required=True)
     verify.add_argument("--serial", required=True)
@@ -243,8 +265,9 @@ def main():
     verify.add_argument("--screenshot", type=Path)
     args = parser.parse_args()
     if args.command == "stage":
+        motion = None if args.motion is None else json.loads(native._read(args.motion, ".json", 32 << 20))
         result = stage_fixture(args.source, args.output, args.stock_pack, args.bundle,
-                               synthetic_mesh=args.synthetic_mesh, synthetic_rig=args.synthetic_rig)
+                               synthetic_mesh=args.synthetic_mesh, synthetic_rig=args.synthetic_rig, motion=motion)
     else:
         sys.path.insert(0, str(ROOT / "qa/native-mv/local-app"))
         from editor_transport_qa import Device

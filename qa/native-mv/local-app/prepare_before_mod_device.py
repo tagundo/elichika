@@ -117,9 +117,27 @@ def capture_catalogs(device, destination, hashes):
                 transfer.kill()
 
 
-def install_catalog_changes(device, source, names, pack):
+def install_catalog_changes(device, source, names, pack, motion=None):
     files = " ".join(names)
     pack_name = managed_pack_name(pack)
+    motion_path = None
+    validate_motion = publish_motion = ""
+    if motion is not None:
+        asset = motion["assetId"]
+        ensure(type(asset) is int and 0 < asset <= 0x7fffffff, "Invalid stage motion asset identity")
+        motion_name = f"{asset}.bin"
+        motion_folder = "files/native-stage-motion"
+        motion_path = source / "native-stage-motion" / motion_name
+        ensure(motion_path.is_file() and not motion_path.is_symlink() and motion_path.stat().st_size == motion["bytes"]
+               and digest(motion_path) == motion["sha256"], "The stage motion sidecar is missing or changed")
+        validate_motion = f"""test -f "$stage/{motion_name}"
+        test ! -L "$stage/{motion_name}"
+        mkdir -p {motion_folder}
+        test ! -L {motion_folder}
+        test ! -e {motion_folder}/{motion_name}
+        test ! -L {motion_folder}/{motion_name}"""
+        publish_motion = f"""chmod 600 "$stage/{motion_name}"
+        mv "$stage/{motion_name}" {motion_folder}/{motion_name}"""
     command = f"""set -eu
         umask 077
         test -s {DESCRIPTOR}
@@ -135,6 +153,7 @@ def install_catalog_changes(device, source, names, pack):
         tar -xf - -C "$stage"
         test -f "$stage/{pack_name}"
         test ! -L "$stage/{pack_name}"
+        {validate_motion}
         for name in {files}; do
           test -f "$stage/$name"
           test ! -L "$stage/$name"
@@ -148,7 +167,8 @@ def install_catalog_changes(device, source, names, pack):
         for name in {files}; do
           chmod 600 "$stage/$name"
           mv -f "$stage/$name" {CATALOGS}/"$name"
-        done"""
+        done
+        {publish_motion}"""
     endpoint = [*device.command, "shell", "-T", app_command(command)]
     with subprocess.Popen(endpoint, stdin=subprocess.PIPE) as transfer:
         try:
@@ -161,6 +181,8 @@ def install_catalog_changes(device, source, names, pack):
                 ensure(generated.is_file() and not generated.is_symlink() and generated.stat().st_size == pack["bytes"] and
                        digest(generated) == pack["sha256"], "The fixture's managed edited pack is missing or changed")
                 archive.add(generated, arcname=pack_name, recursive=False)
+                if motion_path is not None:
+                    archive.add(motion_path, arcname=motion_path.name, recursive=False)
             transfer.stdin.close()
             ensure(transfer.wait(timeout=120) == 0, "The disposable app rejected the managed fixture catalogs")
         finally:
@@ -210,7 +232,7 @@ def prepare(device, apk, expected_sha, fixture_root, receipt_path, stock_pack, *
     ensure(installed_catalog_hashes(device, initialized) == initialized,
            "The stopped app's initialized catalogs changed before fixture installation")
     pack = fixture["managedPack"]
-    install_catalog_changes(device, fixture_root, names, pack)
+    install_catalog_changes(device, fixture_root, names, pack, fixture.get("stageMotion"))
     verify_installed_managed_pack(device, pack)
     expected = fixture["canonicalCatalogSha256"]
     actual = installed_catalog_hashes(device, expected)
