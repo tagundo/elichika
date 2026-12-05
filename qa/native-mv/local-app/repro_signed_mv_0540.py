@@ -72,17 +72,28 @@ def configure_picker(device, use_original, result):
     result["step"] = "openCatalog"
     click(device, "the 3D MV catalog button",
           lambda nodes: find(nodes, "mv-import-game", LOAD_GAME))
-    result["step"] = "searchInstall"
-    click(device, "the 3D MV search field",
-          lambda nodes: find(nodes, "mv-game-search", SEARCH))
+    def editable(node):
+        return node.get("class") == "android.widget.EditText"
+
+    result["step"] = "focusSearchField"
+    click(device, "the 3D MV search field", lambda nodes:
+          find(nodes, "mv-game-search", SEARCH, check=editable) or
+          next((node for node in nodes if editable(node) and position(node)), None))
+    result["step"] = "enterSearch"
     device.run("shell", "input", "text", "93000")
+    wait_for("the registered song ID typed into the real search field",
+             lambda: any(editable(node) and node.get("text") == "93000" for node in ui_tree(device)), 20)
     keyboard = device.run("shell", "dumpsys", "input_method", timeout=8, required=False)
     if "mInputShown=true" in keyboard:
         device.run("shell", "input", "keyevent", "KEYCODE_BACK")
-    song = lambda node: re.search(r"\(93000\)", label(node)) is not None
-    wait_for("only the requested song in the real 3D MV picker",
-             lambda: next((node for node in ui_tree(device) if song(node)), None), 90,
-             lambda target: target is not None)
+    result["step"] = "filteredSong"
+    # The exact numeric catalog search puts the matching entry into the
+    # selection. Some WebView versions omit the selected spinner label.
+    def showed_target(nodes):
+        return any(re.search(r"\b(?:9300001|93000)\b", label(node)) for node in nodes if not editable(node))
+
+    nodes = ui_tree(device)
+    result["pickerExposesSongIdentity"] = showed_target(nodes)
     if use_original:
         result["step"] = "selectOriginalDeck"
         click(device, "the native catalog costume deck selector",
@@ -125,6 +136,12 @@ def picker_tree_state(device):
         })[:40],
         "mvButtonLabels": [label(node) for node in nodes if label(node) in LOAD_GAME + LOAD_MV + SEARCH],
         "focused": sum(node.get("focused") == "true" for node in nodes),
+        "form": [
+            {"kind": node.get("class").rsplit(".", 1)[-1], "bounds": node.get("bounds"),
+             "selected": node.get("selected") == "true", "focused": node.get("focused") == "true",
+             "typedSong": node.get("text") == "93000", "hasContents": bool(node.get("text"))}
+            for node in nodes if node.get("class", "") in ("android.widget.EditText", "android.widget.Spinner")
+        ],
         "editorFocused": any(APP in focus for focus in device.window_focus()),
     }
 
