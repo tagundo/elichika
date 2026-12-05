@@ -32,14 +32,20 @@ internal class ToolFileChooser {
             }
             callback = result; owner = view; inFlight = true
             multiple = params.mode == FileChooserParams.MODE_OPEN_MULTIPLE
-            val types = params.acceptTypes.orEmpty().mapNotNull { raw ->
-                val value = raw.trim().lowercase()
-                when {
-                    Regex("[a-z0-9.+_-]+/[a-z0-9.+_*-]+").matches(value) -> value
-                    value.startsWith(".") -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(value.drop(1))
-                    else -> null
-                }
-            }.distinct().toTypedArray().takeIf { it.isNotEmpty() } ?: arrayOf("*/*")
+            val accepted = params.acceptTypes.orEmpty().flatMap { it.split(",") }.map { it.trim().lowercase() }
+            val types = if (".sifasmv" in accepted) {
+                // Document providers can assign different MIME types to a custom extension.
+                // The installer validates the selected filename and archive.
+                arrayOf("*/*")
+            } else {
+                accepted.mapNotNull { value ->
+                    when {
+                        Regex("[a-z0-9.+_-]+/[a-z0-9.+_*-]+").matches(value) -> value
+                        value.startsWith(".") -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(value.drop(1))
+                        else -> null
+                    }
+                }.distinct().toTypedArray().takeIf { it.isNotEmpty() } ?: arrayOf("*/*")
+            }
             try { launch(types, multiple) } catch (_: RuntimeException) { inFlight = false; cancel() }
             return true
         }
