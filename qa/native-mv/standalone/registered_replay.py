@@ -19,7 +19,7 @@ PACKAGE = "com.klab.lovelive.allstars.global"
 LIVE_SCENES = {"LiveMv", "LiveMvCore"}
 RETURN_SCENES = {"LiveMvDeckSelect", "LiveMusicSelect"}
 VERIFIED = "REGISTERED_STANDALONE_VERIFIED"
-SIFAC_STAGE_BINDING = "/EntryPoint/Live/Stages/MainStage/bg0006_01_mdl/ElichikaStageRig"
+SIFAC_STAGE_BINDING = "/EntryPoint/Live/Stages/MainStage/Model/ElichikaStageRig"
 SIFAC_SHAFT_COUNT = 9
 SIFAC_SHAFT_CUE = 48.0
 SIFAC_SHAFT_WINDOWS = (("before", 45.7, 47.0), ("after", 48.16, 50.35))
@@ -509,7 +509,7 @@ def stage_rig_receipt(observed):
         receipt["rootSignatures"] = [{key: item[key] for key in keys if type(item.get(key)) is int and 0 <= item[key] <= 4096}
                                      for item in signatures if isinstance(item, dict)]
     known_paths = {"bg0006_01_mdl/ElichikaStageRig", "Model/ElichikaStageRig", "ElichikaStageRig",
-                   SIFAC_STAGE_BINDING.lstrip("/"), "EntryPoint/Live/Stages/MainStage/Model/ElichikaStageRig"}
+                   SIFAC_STAGE_BINDING.lstrip("/")}
     path = observed.get("relativePath")
     if isinstance(path, str) and path in known_paths:
         receipt["relativePath"] = path

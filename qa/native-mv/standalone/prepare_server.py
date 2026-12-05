@@ -9,9 +9,9 @@ import sqlite3
 import sys
 from zipfile import ZipFile
 
-from registered_replay import target_from_fixture
+from registered_replay import SIFAC_STAGE_BINDING, target_from_fixture
 
-DRAFT_PACKAGE_SHA = "0d59c5c2b2e5e4e347b039bebf76fab92c2b19449e68d77cfe7d40b057c41de3"
+DRAFT_PACKAGE_SHA = "e0b30ec724c86826ee81c12285990f48fb41aff90020cbf5266d828e0d3ccc29"
 NATIVE_STAGE_FILE = "static/mvstudio_e2901966cf6de34c_84cc5cd1da1b"
 NATIVE_STAGE_SHA = "e2901966cf6de34cc4c501e8058e47f00368123e4209c90a8043946aa9a1b6b8"
 STANDALONE_NORMAL_DIFFICULTIES = ((93000101, 10), (93000201, 20))
@@ -71,7 +71,7 @@ def playback_registration(package, installed):
             "scene": "bg0006_01_s1", "stageModelKey": "mvstage_60bd4cd09c596a0e", "verifyCorrectedProp": True,
             "observeAnimatedRibbon": True, "verifyNativeStageIdentity": True,
             "verifyStandalonePickerSlots": True,
-            "nativeStageTimeline": {"target": "/EntryPoint/Live/Stages/MainStage/bg0006_01_mdl/ElichikaStageRig",
+            "nativeStageTimeline": {"target": SIFAC_STAGE_BINDING,
                                     "shaftActivationBindings": 9,
                                     "crackerClock": {"rowScale": 8192, "rowRate": 60, "trajectoryRows": 1100, "cues": [
                                         {"startSeconds": 48.0, "firstRow": 0, "rowCount": 550},
