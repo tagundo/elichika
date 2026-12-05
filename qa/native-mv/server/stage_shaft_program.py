@@ -1,5 +1,6 @@
 """Opt-in GLES3 source shaft program with explicit view and camera inputs."""
 
+from math import cos, radians
 from struct import Struct
 
 from UnityPy.enums import ShaderGpuProgramType
@@ -16,6 +17,11 @@ SOURCE_PASS = {
     "blendOp": 0, "blendOpAlpha": 0, "zTest": 4, "zWrite": 0, "culling": 0,
     "stencilEnabled": False,
 }
+SHAFT_SHADER = "Elichika/StageShaft"
+SHAFT_FLOATS = {"_ShaftLength": 10., "_ShaftAngularPower": 1., "_ShaftLightIntensity": 1.,
+                "_ShaftAlphaMultiplier": 1., "_ShaftDepthFadeDistance": 1.}
+SHAFT_VECTORS = {"_ShaftConeCos": (1., cos(radians(7.5)), 0., 0.),
+                 "_ShaftLightColor": (1., 1., 1., 1.)}
 _WORD = Struct("<I")
 _ENTRY = Struct("<II")
 _KEYWORDS = ["_VERTEX_COLOR_ON"]
@@ -41,67 +47,132 @@ void main() {
 }
 """
 
-FRAGMENT = b"""#version 300 es
+_FRAGMENT_INPUTS = b"""#version 300 es
 precision highp float;
 in highp vec3 v_ShaftViewPosition;
 in highp vec4 v_ShaftClipPosition;
 in mediump vec4 v_ShaftVertexColor;
 uniform highp sampler2D _CameraDepthTexture;
+uniform highp float _ShaftLength;
+uniform highp vec4 _ShaftConeCos;
+uniform highp float _ShaftAngularPower;
+uniform highp vec4 _ShaftLightColor;
+uniform highp float _ShaftLightIntensity;
+uniform highp float _ShaftAlphaMultiplier;
+uniform highp float _ShaftDepthFadeDistance;
+layout(location = 0) out highp vec4 SV_Target0;
+"""
+
+_SHAFT_COLOR = b"""
+float saturate(float value) {
+    return clamp(value, 0.0, 1.0);
+}
+
+vec4 shadeShaft(vec3 originView, vec3 directionView, float coneApexOffset, float sceneZ) {
+    vec3 view = v_ShaftViewPosition;
+    vec3 ray = view - originView;
+    float distanceToOrigin = length(ray);
+    float radial = saturate(_ShaftLength + 1.0 - max(0.0001, distanceToOrigin));
+    float angular = 1.0;
+    float coneRange = _ShaftConeCos.x - _ShaftConeCos.y;
+    vec3 coneRay = ray + coneApexOffset * directionView;
+    float coneDistance = length(coneRay);
+    if (coneDistance > 0.0 && coneRange > 0.0) {
+        float cone = (dot(directionView, coneRay) / coneDistance - _ShaftConeCos.y) / coneRange;
+        angular = pow(saturate(cone), _ShaftAngularPower);
+    }
+    float viewLength = length(view);
+    float facing = viewLength > 0.0
+        ? saturate(4.0 - 4.0 * abs(dot(directionView, view) / viewLength))
+        : 0.0;
+    float z = view.z;
+    float alpha = v_ShaftVertexColor.a * _ShaftAlphaMultiplier
+        * saturate(-z / _ShaftDepthFadeDistance)
+        * saturate((z - sceneZ) / _ShaftDepthFadeDistance);
+    vec3 rgb = v_ShaftVertexColor.rgb * _ShaftLightColor.rgb
+        * (_ShaftLightIntensity * radial * angular * facing);
+    return vec4(rgb, alpha);
+}
+"""
+
+FRAGMENT = _FRAGMENT_INPUTS + b"""
 uniform highp mat4 _ShaftInverseProjection;
 uniform highp vec4 _ShaftDepthUvTransform;
 uniform highp vec2 _ShaftDepthToNdc;
 uniform highp vec3 _ShaftOriginView;
 uniform highp vec3 _ShaftDirectionView;
-uniform highp float _ShaftLength;
 uniform highp float _ShaftConeApexOffset;
-uniform highp vec2 _ShaftConeCos;
-uniform highp float _ShaftAngularPower;
-uniform highp vec3 _ShaftLightColor;
-uniform highp float _ShaftLightIntensity;
-uniform highp float _ShaftAlphaMultiplier;
-uniform highp float _ShaftDepthFadeDistance;
-layout(location = 0) out highp vec4 SV_Target0;
-
-float saturate(float value) {
-    return clamp(value, 0.0, 1.0);
-}
+""" + _SHAFT_COLOR + b"""
 
 void main() {
-    vec3 view = v_ShaftViewPosition;
-    vec3 ray = view - _ShaftOriginView;
-    float distanceToOrigin = length(ray);
-    float radial = saturate(_ShaftLength + 1.0 - max(0.0001, distanceToOrigin));
-    float angular = 1.0;
-    float coneRange = _ShaftConeCos.x - _ShaftConeCos.y;
-    vec3 coneRay = ray + _ShaftConeApexOffset * _ShaftDirectionView;
-    float coneDistance = length(coneRay);
-    if (coneDistance > 0.0 && coneRange > 0.0) {
-        float cone = (dot(_ShaftDirectionView, coneRay) / coneDistance - _ShaftConeCos.y) / coneRange;
-        angular = pow(saturate(cone), _ShaftAngularPower);
-    }
-    float viewLength = length(view);
-    float facing = viewLength > 0.0
-        ? saturate(4.0 - 4.0 * abs(dot(_ShaftDirectionView, view) / viewLength))
-        : 0.0;
-
     vec2 ndc = v_ShaftClipPosition.xy / v_ShaftClipPosition.w;
     vec2 sampleUv = ndc * _ShaftDepthUvTransform.xy + _ShaftDepthUvTransform.zw;
     float deviceDepth = texture(_CameraDepthTexture, sampleUv).r;
     float ndcDepth = deviceDepth * _ShaftDepthToNdc.x + _ShaftDepthToNdc.y;
     vec4 sceneView = _ShaftInverseProjection * vec4(ndc, ndcDepth, 1.0);
-    float sceneZ = sceneView.z / sceneView.w;
-    float z = view.z;
-    float alpha = v_ShaftVertexColor.a * _ShaftAlphaMultiplier
-        * saturate(-z / _ShaftDepthFadeDistance)
-        * saturate((z - sceneZ) / _ShaftDepthFadeDistance);
-    vec3 rgb = v_ShaftVertexColor.rgb * _ShaftLightColor
-        * (_ShaftLightIntensity * radial * angular * facing);
-    SV_Target0 = vec4(rgb, alpha);
+    SV_Target0 = shadeShaft(_ShaftOriginView, _ShaftDirectionView, _ShaftConeApexOffset, sceneView.z / sceneView.w);
+}
+"""
+
+# The authored quad stores opposite signed half-widths in XY and axial
+# positions 0 and -length in Z. GPU width is extruded in the view XY plane.
+# The mesh bounds must include that width also along the local shaft axis.
+WORLD_VERTEX = b"""#version 300 es
+precision highp float;
+in highp vec4 in_POSITION0;
+in mediump vec4 in_COLOR0;
+uniform highp vec4 hlslcc_mtx4x4unity_ObjectToWorld[4];
+uniform highp vec4 hlslcc_mtx4x4unity_MatrixV[4];
+uniform highp vec4 hlslcc_mtx4x4unity_MatrixVP[4];
+uniform highp vec4 _ProjectionParams;
+uniform highp float _ShaftLength;
+out highp vec3 v_ShaftViewPosition;
+out highp vec4 v_ShaftClipPosition;
+out mediump vec4 v_ShaftVertexColor;
+flat out highp vec3 v_ShaftOriginView;
+flat out highp vec3 v_ShaftDirectionView;
+
+void main() {
+    mat4 view = mat4(hlslcc_mtx4x4unity_MatrixV[0], hlslcc_mtx4x4unity_MatrixV[1],
+                     hlslcc_mtx4x4unity_MatrixV[2], hlslcc_mtx4x4unity_MatrixV[3]);
+    mat4 viewProjection = mat4(hlslcc_mtx4x4unity_MatrixVP[0], hlslcc_mtx4x4unity_MatrixVP[1],
+                               hlslcc_mtx4x4unity_MatrixVP[2], hlslcc_mtx4x4unity_MatrixVP[3]);
+    vec3 origin = hlslcc_mtx4x4unity_ObjectToWorld[3].xyz;
+    vec3 axis = normalize(-hlslcc_mtx4x4unity_ObjectToWorld[2].xyz);
+    vec3 originView = (view * vec4(origin, 1.0)).xyz;
+    vec3 farView = (view * vec4(origin + axis * _ShaftLength, 1.0)).xyz;
+    vec2 span = farView.xy - originView.xy;
+    float projectedLength = length(span);
+    vec2 lateral = projectedLength > 0.0 ? in_POSITION0.yx * span.yx / projectedLength : vec2(0.0);
+    vec3 world = origin - axis * in_POSITION0.z + inverse(mat3(view)) * vec3(lateral, 0.0);
+    v_ShaftViewPosition = (view * vec4(world, 1.0)).xyz;
+    v_ShaftOriginView = originView;
+    v_ShaftDirectionView = normalize(mat3(view) * axis);
+    v_ShaftVertexColor = in_COLOR0;
+    gl_Position = viewProjection * vec4(world, 1.0);
+    v_ShaftClipPosition = gl_Position;
+    v_ShaftClipPosition.y *= _ProjectionParams.x;
+}
+"""
+
+# The stock GL depth pass samples this projected UV and reconstructs positive
+# linear eye depth from _ZBufferParams.zw. The source uses negative view Z.
+WORLD_FRAGMENT = _FRAGMENT_INPUTS + b"""
+flat in highp vec3 v_ShaftOriginView;
+flat in highp vec3 v_ShaftDirectionView;
+uniform highp vec4 _ZBufferParams;
+""" + _SHAFT_COLOR + b"""
+
+void main() {
+    vec2 sampleUv = v_ShaftClipPosition.xy / v_ShaftClipPosition.w * 0.5 + 0.5;
+    float deviceDepth = texture(_CameraDepthTexture, sampleUv).r;
+    float sceneZ = -1.0 / (_ZBufferParams.z * deviceDepth + _ZBufferParams.w);
+    SV_Target0 = shadeShaft(v_ShaftOriginView, v_ShaftDirectionView, 0.0, sceneZ);
 }
 """
 
 
-def assemble_shaft_program(template):
+def assemble_shaft_program(template, *, world_mesh=False):
     """Return the preserved index and framed program for a tested Unity donor."""
     tree = template.read_typetree(check_read=True)
     parsed = tree["m_ParsedForm"]
@@ -129,8 +200,71 @@ def assemble_shaft_program(template):
                 or code.count(b"#ifdef VERTEX") != 1 or code.count(b"#ifdef FRAGMENT") != 1
                 or b"in_POSITION0;" not in code or b"in_COLOR0;" not in code):
             raise ValueError("The stock transparent vertex-color program has an unexpected GLES3 ABI.")
-        rebuilt = b"#ifdef VERTEX\n" + VERTEX + b"#endif\n#ifdef FRAGMENT\n" + FRAGMENT + b"#endif\n"
+        vertex, fragment = (WORLD_VERTEX, WORLD_FRAGMENT) if world_mesh else (VERTEX, FRAGMENT)
+        rebuilt = b"#ifdef VERTEX\n" + vertex + b"#endif\n#ifdef FRAGMENT\n" + fragment + b"#endif\n"
         matches.append((index, _replace_program_code(raw, reader, program, rebuilt)))
     if len(matches) != 1:
         raise ValueError("Choose a unique stock GLES3 vertex-color program.")
     return matches[0]
+
+
+def make_shaft_shader(template):
+    """Return a local UnityFS shader tree for the verified rear shaft profile."""
+    index, program = assemble_shaft_program(template, world_mesh=True)
+    tree = template.read_typetree(check_read=True)
+    parsed = tree["m_ParsedForm"]
+    subshader, = parsed["m_SubShaders"]
+    pass_, = subshader["m_Passes"]
+    vertex, = [row for row in pass_["progVertex"]["m_SubPrograms"] if row["m_KeywordIndices"] == [3]]
+    fragment, = [row for row in pass_["progFragment"]["m_SubPrograms"] if row["m_KeywordIndices"] == [3]]
+    if (index != 8 or vertex["m_BlobIndex"] != index or fragment["m_BlobIndex"] != 24
+            or ("_VERTEX_COLOR_ON", 3) not in pass_["m_NameIndices"]
+            or vertex["m_Channels"] != {"m_Channels": [], "m_SourceMap": 25}):
+        raise ValueError("The stock Shader pass does not bind the verified vertex-color GLES3 program.")
+    pass_["progVertex"]["m_SubPrograms"] = [vertex]
+    pass_["progFragment"]["m_SubPrograms"] = [fragment]
+    pass_.update(m_HasInstancingVariant=False, m_HasProceduralInstancingVariant=False)
+
+    def constant(value):
+        return {"val": float(value), "name": "<noninit>"}
+
+    state = pass_["m_State"]
+    for name in ("srcBlend", "destBlend", "srcBlendAlpha", "destBlendAlpha", "blendOp", "blendOpAlpha"):
+        state["rtBlend0"][name] = constant(SOURCE_PASS[name])
+    for name in ("zTest", "zWrite", "culling"):
+        state[name] = constant(SOURCE_PASS[name])
+    for name in ("stencilOp", "stencilOpFront", "stencilOpBack"):
+        state[name] = {field: constant(value) for field, value in (("pass", 0), ("fail", 0), ("zFail", 0), ("comp", 8))}
+    for name in ("stencilReadMask", "stencilWriteMask", "stencilRef"):
+        state[name] = constant(0)
+
+    properties = parsed["m_PropInfo"]["m_Props"]
+    shape, = [prop for prop in properties if prop["m_Name"] == "_TintColor" and prop["m_Type"] == 0]
+    authored = []
+    for name in (*SHAFT_FLOATS, *SHAFT_VECTORS):
+        lanes = SHAFT_VECTORS.get(name, (SHAFT_FLOATS.get(name, 0.), 0., 0., 0.))
+        kind = 0 if name == "_ShaftLightColor" else 1 if name in SHAFT_VECTORS else 2
+        prop = {**shape, "m_Name": name, "m_Description": name, "m_Flags": 0, "m_Type": kind}
+        prop.update({f"m_DefValue[{lane}]": value for lane, value in enumerate(lanes)})
+        authored.append(prop)
+    parsed["m_PropInfo"]["m_Props"] = authored
+
+    blob = CompressionHelper.decompress_lz4(bytes(tree["compressedBlob"]), tree["decompressedLengths"][0])
+    count, = _WORD.unpack_from(blob)
+    directory_end = _WORD.size + count * _ENTRY.size
+    entries = list(_ENTRY.iter_unpack(blob[_WORD.size:directory_end]))
+    updated, cursor = bytearray(blob[:directory_end]), directory_end
+    for i, (offset, size) in sorted(enumerate(entries), key=lambda row: row[1][0]):
+        if offset < cursor:
+            raise ValueError("The stock Shader program directory overlaps.")
+        updated.extend(blob[cursor:offset])
+        raw = program if i == index else blob[offset:offset + size]
+        _ENTRY.pack_into(updated, _WORD.size + i * _ENTRY.size, len(updated), len(raw))
+        updated.extend(raw)
+        cursor = offset + size
+    updated.extend(blob[cursor:])
+    packed = CompressionHelper.compress_lz4(bytes(updated))
+    tree.update(m_Name=SHAFT_SHADER, m_Dependencies=[], compressedBlob=packed,
+                compressedLengths=[len(packed)], decompressedLengths=[len(updated)])
+    parsed.update(m_Name=SHAFT_SHADER, m_Dependencies=[], m_FallbackName="")
+    return tree
