@@ -17,8 +17,11 @@ TIME = re.compile(r"(?<!\d)(\d+):(\d{2}(?:\.\d+)?)\s*/\s*(\d+):(\d{2}(?:\.\d+)?)
 BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 PLAY = ("Play", "재생", "再生")
 PAUSE = ("Pause", "일시 정지", "一時停止")
-PNG_NAMES = {55.0: "0540-Android-Original-Stage-55s.png", 79.2: "0540-Android-Original-Stage-79s.png"}
-VIDEO_NAME = "0540-Android-Original-Stage-79s.mp4"
+SIDE_PANEL = ("Side panel", "사이드 패널", "サイドパネル")
+TIMELINE_GRIP = ("Timeline height", "타임라인 높이", "タイムラインの高さ")
+PNG_NAMES = {55.0: "0540-Android-Original-Stage-Expanded-55s.png",
+             79.2: "0540-Android-Original-Stage-Expanded-79s.png"}
+VIDEO_NAME = "0540-Android-Original-Stage-Expanded-79s.mp4"
 
 
 def live_clock(nodes):
@@ -98,6 +101,40 @@ def visible_picture(device, pid, worker, viewport, directory):
 def picture_change(first, next_picture):
     mask = ImageChops.difference(first, next_picture).convert("L").point(lambda value: 255 if value >= 12 else 0)
     return mask.histogram()[255] / (mask.width * mask.height)
+
+
+def expand_preview(device, pid, initial, tree, select, tap):
+    opened_panel = select(tree(device), identity="mv-inspector-toggle", label=SIDE_PANEL, enabled=True)
+    if opened_panel is not None:
+        tap(device, opened_panel)
+        time.sleep(.8)
+    after_panel = device.worker_viewport(pid) or initial
+    nodes = tree(device)
+    grip = select(nodes, identity="mv-timeline-resizer", label=TIMELINE_GRIP)
+    drag = position(grip) if grip is not None else None
+    if drag is None:
+        # The separator is sometimes missing from the native accessibility tree.
+        # Its marked strip lies between the measured preview and transport row.
+        play = select(nodes, identity="mv-play", label=PLAY + PAUSE)
+        bounds = BOUNDS.fullmatch(play.get("bounds", "")) if play is not None else None
+        bottom = after_panel[1] + after_panel[3]
+        if bounds:
+            toolbar_top = int(bounds[2])
+            if 12 <= toolbar_top - bottom <= 64:
+                drag = after_panel[0] + after_panel[2] // 2, (bottom + toolbar_top) // 2
+    if drag is not None:
+        x, y = drag
+        target = min(1175, y + 300)
+        if target >= y + 30:
+            device.run("shell", "input", "swipe", str(x), str(y), str(x), str(target), "450")
+            time.sleep(.8)
+    final = device.worker_viewport(pid) or after_panel
+    observed = {"initial": list(initial), "sidePanel": list(after_panel), "final": list(final),
+                "sidePanelTouched": opened_panel is not None, "timelineGripFound": drag is not None}
+    print(json.dumps({"nativeViewportLayout": observed}), flush=True)
+    ensure(final[2] >= 1000 and final[3] >= 350 and final[2] / final[3] <= 2.9,
+           "The ordinary Stage controls did not expose a substantially larger Original viewport")
+    return final, observed
 
 
 def playing_picture(device, pid, worker, viewport, directory, timestamp, tree, select, tap):
@@ -182,6 +219,7 @@ def capture_original(device, pid, directory, tree, select, tap):
     device.require_same_apk_uid(pid, worker)
     ensure(set(device.original_mappings(worker)) == {"libunity.so", "libil2cpp.so"},
            "The Android worker did not map the actual Original Unity runtime")
+    viewport, layout = expand_preview(device, pid, viewport, tree, select, tap)
     frames = []
     for timestamp, name in PNG_NAMES.items():
         picture, motion = playing_picture(device, pid, worker, viewport, directory, timestamp, tree, select, tap)
@@ -191,4 +229,5 @@ def capture_original(device, pid, directory, tree, select, tap):
         frames.append({"name": name, "sha256": sha256(target.read_bytes()).hexdigest(), "bytes": target.stat().st_size,
                        **motion})
     video = try_record(device, pid, worker, viewport, directory, tree, select, tap)
-    return {"scene": 93000, "viewport": list(viewport), "nativeWorker": True, "frames": frames, "video": video}
+    return {"scene": 93000, "viewport": list(viewport), "layout": layout, "nativeWorker": True,
+            "frames": frames, "video": video}

@@ -1,4 +1,4 @@
-name: Capture exact Android Original 0540 Stage privately
+name: Capture exact Android Original 0540 Stage with the expanded viewport
 
 on:
   push:
@@ -100,8 +100,8 @@ jobs:
           mkdir "$work/android-data"
           docker run --detach --privileged --name elichika-signed-stage-picker \
             --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
-            androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1280 \
-            androidboot.redroid_height=1024 androidboot.redroid_fps=30 ro.secure=0
+            androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 \
+            androidboot.redroid_height=1200 androidboot.redroid_fps=30 ro.secure=0
       - name: Open R5 through Android Stage and capture the rendered Original viewport
         shell: bash
         run: |
@@ -137,8 +137,8 @@ jobs:
             and .trials.capture.catalogSha256==$editor and .trials.capture.returnedRoute.target=="editor"
             and .trials.capture.androidDocumentsVisible and .trials.capture.confirmedInStage and .trials.capture.installComplete
             and .nativeOriginal.scene==93000 and .nativeOriginal.nativeWorker==true
-            and ([.nativeOriginal.frames[].name] | sort)==["0540-Android-Original-Stage-55s.png","0540-Android-Original-Stage-79s.png"]
-            and (.nativeOriginal.video==null or .nativeOriginal.video.name=="0540-Android-Original-Stage-79s.mp4")
+            and ([.nativeOriginal.frames[].name] | sort)==["0540-Android-Original-Stage-Expanded-55s.png","0540-Android-Original-Stage-Expanded-79s.png"]
+            and (.nativeOriginal.video==null or .nativeOriginal.video.name=="0540-Android-Original-Stage-Expanded-79s.mp4")
           ' "$work/result.json" >/dev/null
           jq -c '{apkSha256,packageSha256,nativeOriginal}' "$work/result.json"
       - name: Attach verified media only to the owner draft
@@ -157,8 +157,8 @@ jobs:
             want=$(jq -er '.sha256 | select(test("^[a-f0-9]{64}$"))' <<< "$media")
             bytes=$(jq -er '.bytes | select(type=="number" and 0<. and .<=12582912)' <<< "$media")
             case "$name" in
-              0540-Android-Original-Stage-55s.png|0540-Android-Original-Stage-79s.png) mime=image/png ;;
-              0540-Android-Original-Stage-79s.mp4) mime=video/mp4 ;;
+              0540-Android-Original-Stage-Expanded-55s.png|0540-Android-Original-Stage-Expanded-79s.png) mime=image/png ;;
+              0540-Android-Original-Stage-Expanded-79s.mp4) mime=video/mp4 ;;
               *) exit 1 ;;
             esac
             file="$work/private-frames/$name"

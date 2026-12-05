@@ -212,6 +212,9 @@ def main():
         ensure(device.platform()["abi"] == "arm64-v8a" and device.run("shell", "id", "-u").strip() == "0"
                and not device.run("shell", "pm", "path", APP, required=False).strip() and not device.run("reverse", "--list").strip(),
                "A clean disposable rooted ARM64 Android guest is required")
+        if capture_only:
+            device.run("shell", "wm", "size", "1600x1200")
+            device.run("shell", "wm", "density", "160")
         user = device.run("shell", "cmd", "activity", "get-current-user").strip()
         ensure(user.isdecimal(), "Android did not identify the active local user")
         root = f"/data/user/{user}/{APP}/files"
