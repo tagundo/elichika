@@ -138,12 +138,17 @@ def install_diagnostic_runtime(device, pid):
     device.run("shell", "unlink", remote, required=False)
     with forwarded(device, 8770) as editor:
         ensure(digest(editor_js(editor)) == revised_hash, "The runtime test did not alter only the selected editor script")
-    device.run("shell", "am", "force-stop", APP)
+    # Recreate the Activity/WebView while keeping the Python/Chaquopy process.
+    # Force-stop would restore bundled resources on the subsequent Python start.
+    launched = device.run("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
+                          "-c", "android.intent.category.LAUNCHER", "-f", "0x10008000",
+                          "-n", f"{APP}/.MainActivity", timeout=60)
+    ensure("Status: ok" in launched, "The disposable WebView Activity did not relaunch")
     new_pid = restore_editor(device)
-    ensure(new_pid != pid, "The disposable WebView did not restart")
+    ensure(new_pid == pid, "Activity recreation unexpectedly stopped the app-owned Python process")
     with forwarded(device, 8770) as editor:
         wait_for("the restarted local editor JS", lambda: try_served_hash(editor), 70)
-        ensure(digest(editor_js(editor)) == revised_hash, "App startup restored the original script before the test")
+        ensure(digest(editor_js(editor)) == revised_hash, "Activity recreation restored the original script before the test")
     RESULT.update({"runtimeVariant": "diagnosticStartupGridHelperOmitted", "signedApkUnchanged": True,
                    "runtimeSceneSourceOriginalSha256": original_hash, "runtimeSceneSourceDiagnosticSha256": revised_hash})
     return new_pid
