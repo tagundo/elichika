@@ -20,12 +20,12 @@ PAUSE = ("Pause", "일시 정지", "一時停止")
 SIDE_PANEL = ("Side panel", "사이드 패널", "サイドパネル")
 TIMELINE_GRIP = ("Timeline height", "타임라인 높이", "タイムラインの高さ")
 PNG_NAMES = {
-    55.0: "0540-Body-Android-Original-Stage-55s.png",
-    79.35: "0540-Body-Android-Original-Stage-79p35s.png",
-    80.0: "0540-Body-Android-Original-Stage-80s.png",
-    80.45: "0540-Body-Android-Original-Stage-80p45s.png",
+    55.0: "0540-Body-Visual-Android-Original-Stage-55s.png",
+    79.35: "0540-Body-Visual-Android-Original-Stage-79p35s.png",
+    80.0: "0540-Body-Visual-Android-Original-Stage-80s.png",
+    80.45: "0540-Body-Visual-Android-Original-Stage-80p45s.png",
 }
-VIDEO_NAME = "0540-Body-Android-Original-Stage-79s.mp4"
+VIDEO_NAME = "0540-Body-Visual-Android-Original-Stage-79s.mp4"
 VIDEO_START_SECONDS = 78.8
 
 
@@ -309,6 +309,9 @@ def capture_original(device, pid, directory, tree, select, tap, *, post_observer
                        **motion})
     video_start = seek(device, VIDEO_START_SECONDS, tree, select, tap)
     video = try_record(device, pid, worker, viewport, directory, tree, select, tap)
+    if video is None:
+        video_start = seek(device, VIDEO_START_SECONDS, tree, select, tap)
+        video = try_record(device, pid, worker, viewport, directory, tree, select, tap)
     if video is not None:
         video["playheadBeforeRecordSeconds"] = video_start
     return {"scene": 93000, "viewport": list(viewport), "layout": layout, "nativeWorker": True,

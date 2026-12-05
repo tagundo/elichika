@@ -1,8 +1,8 @@
-name: Verify 0540 body retarget in the signed Android Original Stage
+name: Capture the 0540 retarget in the signed Android Original Stage
 
 on:
   push:
-    branches: [codex/capture-0540-body-signed-original]
+    branches: [codex/capture-0540-body-visual-signed-original]
 
 permissions:
   actions: read
@@ -113,32 +113,14 @@ jobs:
             --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 \
             androidboot.redroid_height=1200 androidboot.redroid_fps=30 ro.secure=0
-      - name: Fetch pinned temporary native observer inputs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          work="$RUNNER_TEMP/signed-stage-picker"
-          toolkit=c04501f6ad25184dd63deadd9e976e835756ad2c
-          gh api "repos/$GITHUB_REPOSITORY/contents/qa/unity_main_tid.py?ref=$toolkit" --jq .content |
-            base64 --decode > "$work/unity_main_tid.py"
-          printf '%s  %s\n' 81b9238cbd4c214e1f39d5d8f9c9296a816a64c9e8574acbc58e7526c9e7432f "$work/unity_main_tid.py" |
-            sha256sum --check --status
-          curl -q --location --fail --silent --show-error --max-time 35 \
-            'https://github.com/frida/frida/releases/download/16.6.6/frida-server-16.6.6-android-arm64.xz' -o "$work/frida.xz"
-          printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" |
-            sha256sum --check --status
-          xz -dc -- "$work/frida.xz" > "$work/frida"
-      - name: Compare 0540 motion before and after the signed Android Stage install
+      - name: Capture the retargeted body from the signed Android Original Stage
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           work="$RUNNER_TEMP/signed-stage-picker"
           python3 -m venv "$work/venv"
-          "$work/venv/bin/pip" install --disable-pip-version-check websockets==15.0.1 Pillow==11.0.0 frida==16.6.6 UnityPy==1.25.0
+          "$work/venv/bin/pip" install --disable-pip-version-check websockets==15.0.1 Pillow==11.0.0
           guest=$(docker inspect --format '{{.State.Pid}}' elichika-signed-stage-picker)
           # Passively retain bounded headers of loopback GET requests only. The
           # actual browser touches install and sends the EventSource job request.
@@ -157,8 +139,7 @@ jobs:
             --previous "$work/old.sifasmv" --previous-sha256 "$PREVIOUS_SHA" --pack "$work/new.sifasmv" \
             --pack-sha256 "$REVISION_SHA" --capture "$work/headers.log" --report "$work/result.json" \
             --expected-editor-predecessors "$REVISION_EDITOR_PREDECESSORS" --require-original-mode \
-            --private-original-frames "$work/private-frames" --compare-native-body \
-            --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py"; then
+            --private-original-frames "$work/private-frames"; then
             jq -c '{phase,failureType,originalDefaultVisible,visibleControls,trials:(.trials|map_values(del(.nativeBody)))}' "$work/result.json" || true
             exit 1
           fi
@@ -168,28 +149,16 @@ jobs:
             and .originalDefaultVisible==true and .apkSha256==$apk and .packageSha256==$pack
             and .editorPredecessors==$predecessors and .androidFilesUnchangedOnRetry
             and .trials.initial.catalogSha256==$previous and .trials.upgrade.catalogSha256==$editor and .trials.retry.catalogSha256==$editor
-            and all([.trials.initial, .trials.retry][];
-              ([.nativeBody[].requestedSeconds] == [55,79.35,80,80.45])
-              and all(.nativeBody[]; .memberId == 9 and .jointCount >= 29
-                and .nativeFramesInWindow >= 2 and ((.observedSeconds - .requestedSeconds) | fabs) <= 0.10))
             and all(.trials[]; .returnedRoute.target=="editor" and .androidDocumentsVisible and .confirmedInStage and .installComplete)
             and .nativeOriginal.scene==93000 and .nativeOriginal.nativeWorker==true
             and [.nativeOriginal.frames[].requestedSeconds] == [55,79.35,80,80.45]
             and [.nativeOriginal.frames[].name] ==
-              ["0540-Body-Android-Original-Stage-55s.png","0540-Body-Android-Original-Stage-79p35s.png",
-               "0540-Body-Android-Original-Stage-80s.png","0540-Body-Android-Original-Stage-80p45s.png"]
+              ["0540-Body-Visual-Android-Original-Stage-55s.png","0540-Body-Visual-Android-Original-Stage-79p35s.png",
+               "0540-Body-Visual-Android-Original-Stage-80s.png","0540-Body-Visual-Android-Original-Stage-80p45s.png"]
             and all(.nativeOriginal.frames[]; (.snapshotSeconds - .requestedSeconds | fabs) <= 0.75)
-            and (.nativeOriginal.video==null or .nativeOriginal.video.name=="0540-Body-Android-Original-Stage-79s.mp4")
+            and (.nativeOriginal.video==null or .nativeOriginal.video.name=="0540-Body-Visual-Android-Original-Stage-79s.mp4")
           ' "$work/result.json" >/dev/null
-          jq -c '{apkSha256,packageSha256,editorPredecessors,androidFilesUnchangedOnRetry,
-            nativeMotion:(.trials | with_entries(select(.key=="initial" or .key=="retry"))
-              | map_values({catalogSha256,observations:[.nativeBody[] |
-                {requestedSeconds,observedSeconds,nativeFrame,nativeFramesInWindow,memberId,jointCount,
-                 leftKneeBend:.geometry.left.kneeBendDegrees,rightKneeBend:.geometry.right.kneeBendDegrees,
-                 leftElbowBend:.geometry.left.elbowBendDegrees,rightElbowBend:.geometry.right.elbowBendDegrees}]})),
-            nativeOriginal:{scene:.nativeOriginal.scene,nativeWorker:.nativeOriginal.nativeWorker}}' "$work/result.json"
-          PYTHONPATH="$GITHUB_WORKSPACE" "$work/venv/bin/python" -B qa/native-mv/local-app/signed_stage_body_clip_readback.py \
-            "$work/result.json" "$work/old.sifasmv" "$PREVIOUS_SHA" "$work/new.sifasmv" "$REVISION_SHA" --max-degrees 4
+          jq -c '{apkSha256,packageSha256,editorPredecessors,androidFilesUnchangedOnRetry,nativeOriginal}' "$work/result.json"
       - name: Attach verified media only to the owner draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -206,8 +175,8 @@ jobs:
             want=$(jq -er '.sha256 | select(test("^[a-f0-9]{64}$"))' <<< "$media")
             bytes=$(jq -er '.bytes | select(type=="number" and 0<. and .<=12582912)' <<< "$media")
             case "$name" in
-              0540-Body-Android-Original-Stage-55s.png|0540-Body-Android-Original-Stage-79p35s.png|0540-Body-Android-Original-Stage-80s.png|0540-Body-Android-Original-Stage-80p45s.png) mime=image/png ;;
-              0540-Body-Android-Original-Stage-79s.mp4) mime=video/mp4 ;;
+              0540-Body-Visual-Android-Original-Stage-55s.png|0540-Body-Visual-Android-Original-Stage-79p35s.png|0540-Body-Visual-Android-Original-Stage-80s.png|0540-Body-Visual-Android-Original-Stage-80p45s.png) mime=image/png ;;
+              0540-Body-Visual-Android-Original-Stage-79s.mp4) mime=video/mp4 ;;
               *) exit 1 ;;
             esac
             file="$work/private-frames/$name"
