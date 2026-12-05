@@ -127,7 +127,7 @@ jobs:
     if: >-
       always() && github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
       inputs.original_mv_sifac_qa && inputs.release_tag == '' && !inputs.original_mv_release_candidate &&
-      needs.build.result == 'success'
+      (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.original_mv_editor_host_run != ''))
     needs: build
     permissions:
       contents: write
@@ -137,6 +137,7 @@ jobs:
       verify_editor: true
       editor_diagnostics: private-worker-boot
       editor_host_sha256: ${{ needs.build.outputs.debug_apk_sha256 }}
+      editor_host_run_id: ${{ inputs.original_mv_editor_host_run }}
       verify_sifac: true
 
   original-mv-draft-delivery:
@@ -185,7 +186,7 @@ jobs:
     if: >-
       github.event_name != 'workflow_dispatch' ||
       (github.ref != 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.6' && inputs.original_mv_editor_diagnostics != 'page-loader' &&
-       ((!inputs.original_mv_runtime_qa && !inputs.original_mv_editor_qa && !inputs.original_mv_edited_timeline_qa && inputs.original_mv_camera_clip_qa == 'off' && inputs.original_mv_editor_diagnostics != 'page-mv' && inputs.original_mv_editor_diagnostics != 'private-profile' && !startsWith(inputs.original_mv_editor_diagnostics, 'private-worker')) ||
+       ((!inputs.original_mv_runtime_qa && !inputs.original_mv_editor_qa && !inputs.original_mv_sifac_qa && !inputs.original_mv_edited_timeline_qa && inputs.original_mv_camera_clip_qa == 'off' && inputs.original_mv_editor_diagnostics != 'page-mv' && inputs.original_mv_editor_diagnostics != 'private-profile' && !startsWith(inputs.original_mv_editor_diagnostics, 'private-worker')) ||
         ((inputs.original_mv_editor_qa || inputs.original_mv_sifac_qa) && inputs.release_tag == '' && inputs.original_mv_editor_host_run == '')))
     runs-on: ubuntu-latest
     outputs:

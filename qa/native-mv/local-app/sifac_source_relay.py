@@ -5,6 +5,7 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from urllib.parse import urlsplit
@@ -13,6 +14,8 @@ from urllib.parse import urlsplit
 _OAEP = ("-pkeyopt", "rsa_padding_mode:oaep", "-pkeyopt", "rsa_oaep_md:sha256")
 _MAX_TICKET = 256
 _MAX_SOURCE = 190
+_SOURCE_PROGRESS = re.compile(rb"(?:Original base package [0-9]{1,5} MiB processed\."
+                              rb"|Verified [0-9]{1,3} original source components for song 0540\.)\n")
 
 
 def _source(raw):
@@ -71,9 +74,14 @@ def run_once(private, ticket, command):
     environment = {key: value for key, value in os.environ.items()
                    if key not in {"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"}}
     environment.update(SIFAC_ORIGINAL_URL=url, SIFAC_ORIGINAL_PASSWORD=password)
-    result = subprocess.run(command, env=environment, stdin=subprocess.DEVNULL, capture_output=True, check=False)
-    if result.returncode:
-        raise ValueError(f"The private original-source extraction failed with status {result.returncode}.")
+    with subprocess.Popen(command, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT) as extraction:
+        for line in extraction.stdout:
+            if _SOURCE_PROGRESS.fullmatch(line):
+                print(line.decode("ascii").rstrip(), flush=True)
+        code = extraction.wait()
+    if code:
+        raise ValueError(f"The private original-source extraction failed with status {code}.")
 
 
 def main():

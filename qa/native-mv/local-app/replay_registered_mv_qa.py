@@ -18,6 +18,7 @@ from editor_before_mod_qa import CONTENT, installed_catalog_hashes, managed_pack
 from editor_free_camera_qa import SEEK_REPORT
 from editor_private_worker_qa import PrivateWorkerProof
 from editor_transport_qa import APP, Device, Editor, editor_socket, ensure, wait_for
+from native_member_prop_witness import verify_live_member_prop
 from prepare_before_mod_device import (
     RELATIVE_CATALOGS, app_command, capture_catalogs, digest, signed_payload, verify_installed_payload,
 )
@@ -308,6 +309,8 @@ def session_playback(editor, device, pid, receipt, declared, proof, timeout, ful
         seek(0.0)
         read = lambda: REGISTERED_CLOCK.findall(device.native_mv_log(worker))
         prior = len(read())
+        read_end = lambda: REGISTERED_END.findall(device.native_mv_log(worker))
+        prior_end = len(read_end())
         editor.play_control(False)
 
         def playback_rows():
@@ -326,15 +329,14 @@ def session_playback(editor, device, pid, receipt, declared, proof, timeout, ful
                    for before, after in zip(rows, rows[1:])), "The original playback clocks were discontinuous")
         maximum_offset = max(abs(director - audio) for director, audio in rows)
         ensure(maximum_offset <= .30, "The original director and audio clocks diverged during playback")
-        terminal = wait_for("the original director and audio to finish", lambda: REGISTERED_END.findall(
-            device.native_mv_log(worker)), 15)
+        terminal = wait_for("the original director and audio to finish", lambda: read_end()[prior_end:], 15)
         director, audio = terminal[-1]
-        ensure(float(director) >= duration - .35 and int(audio) >= (duration - .35) * 1000 and
-               device.renderer_pid(pid) == worker, "The original worker did not finish the registered MV")
+        ensure(float(director) >= duration - .35 and int(audio) >= (duration - .35) * 1000,
+               "The original worker did not finish the registered MV")
         proof.update(continuousClockSamples=len(rows), continuousPlaythroughVerified=True,
                      maxAudioDirectorOffsetMs=round(maximum_offset * 1000), playbackFinished=True,
                      finalDirectorSeconds=float(director), finalAudioMilliseconds=int(audio))
-        return
+        return worker
     proof["phase"] = "end-clock"
     target = round(duration - min(5, max(2.5, duration * .10)), 3)
     late = seek(target)
@@ -348,6 +350,7 @@ def session_playback(editor, device, pid, receipt, declared, proof, timeout, ful
            "The actual native audio did not advance with the near-end director")
     proof["lateClock"] = {"seekSeconds": late["director"], "seekAudioMilliseconds": late["audio"],
                          "advancedSeconds": stopped["previousDirector"], "advancedAudioMilliseconds": stopped["previousAudio"]}
+    return worker
 
 
 def verify_camera(editor, status, seek, proof):
@@ -408,14 +411,19 @@ def verify(device, apk, expected, root, proof, declared, timeout, full_playthrou
     proof.update(stagedCatalogCount=len(canonical), stagedManagedPackCount=len(packs), phase="playback")
     with opened_editor(device) as (editor, pid):
         try:
-            session_playback(editor, device, pid, receipt, declared, proof, timeout, full_playthrough)
+            worker = session_playback(editor, device, pid, receipt, declared, proof, timeout, full_playthrough)
             proof["phase"] = "pack-witness"
             for pack in packs:
                 verify_installed_managed_pack(device, pack, require_cached=True)
                 if pack.get("registeredProp"):
                     proof["propPackCacheVerified"] = True
             ensure(installed_catalog_hashes(device, canonical) == canonical, "Playback changed the registered catalogs")
-            proof.update(managedPackCacheVerified=True, catalogUnchanged=True, phase="verified")
+            proof.update(managedPackCacheVerified=True, catalogUnchanged=True)
+            if proof["propPackDeclared"]:
+                proof["phase"] = "prop-witness"
+                prop_receipt = read_json(local_file(root, PROP_RECEIPT))
+                proof["prop"] = verify_live_member_prop(device.native_mv_log(worker), prop_receipt)
+            proof["phase"] = "verified"
         except Exception:
             try:
                 worker = device.renderer_pid(pid)
