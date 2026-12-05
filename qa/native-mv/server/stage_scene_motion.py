@@ -12,6 +12,9 @@ import struct
 MAGIC = b"MVSTG01\0"
 MATERIAL_MAGIC = b"MVSTG02\0"
 LASER_MAGIC = b"MVSTG03\0"
+CAMERA_DEPTH_MAGIC = b"MVSTG04\0"
+CAMERA_DEPTH_FLAG = 1
+LASER_FLAG = 2
 MAX_BYTES = 5 << 20
 MAX_CURVES = 5120
 MAX_KEYS = 100_000
@@ -38,18 +41,26 @@ def encode_motion(document, asset, scene, model_key):
              and isinstance(model_key, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,63}", model_key),
              "The stage motion needs a valid installed asset, scene and model key.")
     _require(isinstance(document, dict) and {"duration", "curves"} <= document.keys()
-             and not document.keys() - {"duration", "curves", "materialCurves", "laserMotion"}, "Invalid stage motion document.")
+             and not document.keys() - {"duration", "curves", "materialCurves", "laserMotion", "requiresCameraDepth"},
+             "Invalid stage motion document.")
     duration = _number(document["duration"], 0.000001, 900)
     curves = document["curves"]
     materials = document.get("materialCurves", [])
     laser = document.get("laserMotion")
+    camera_depth = document.get("requiresCameraDepth", False)
+    _require(type(camera_depth) is bool, "Invalid stage camera depth requirement.")
     _require(isinstance(curves, list) and isinstance(materials, list) and len(curves) + len(materials) <= MAX_CURVES
              and (curves or materials or laser is not None),
              "Invalid stage animation curve count.")
-    magic = LASER_MAGIC if laser is not None else MATERIAL_MAGIC if materials else MAGIC
+    if camera_depth:
+        magic = CAMERA_DEPTH_MAGIC
+    else:
+        magic = LASER_MAGIC if laser is not None else MATERIAL_MAGIC if materials else MAGIC
     output = bytearray(struct.pack("<8sIfIHH", magic, asset, duration, len(curves), len(scene), len(model_key)))
-    if materials or laser is not None:
+    if camera_depth or materials or laser is not None:
         output.extend(struct.pack("<I", len(materials)))
+    if camera_depth:
+        output.append(CAMERA_DEPTH_FLAG | (LASER_FLAG if laser is not None else 0))
     output.extend((scene + model_key).encode("ascii"))
     key_count = _encode_curves(output, curves, "path", PROPERTIES, duration, 0)
     _encode_curves(output, materials, "material", MATERIAL_PROPERTIES, duration, key_count)

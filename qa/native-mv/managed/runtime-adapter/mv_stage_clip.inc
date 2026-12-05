@@ -6,15 +6,19 @@
         };
         Game &game;
         uint32_t root = 0, timeline = 0, clip = 0;
+        uint32_t cameraDirector = 0, depthCamera = 0;
+        bool addedDepth = false;
         Method sampleAnimation = nullptr, destroy = nullptr;
         Method setPosition = nullptr, setScale = nullptr, setRotation = nullptr;
+        Method getCameraManager = nullptr, getMainCamera = nullptr, getRenderCamera = nullptr;
+        Method getDepthMode = nullptr, setDepthMode = nullptr;
         std::vector<RestPose> rest;
         std::unique_ptr<StageMaterialMotion> materials;
         std::unique_ptr<StageBeamMotion> beams;
         float duration = 0;
         double lastTime = -1;
 
-        StageAnimationClip(Game &g, Ref stageRoot, Ref playable, const mv_stage_motion::Motion &motion)
+        StageAnimationClip(Game &g, Ref director, Ref stageRoot, Ref playable, const mv_stage_motion::Motion &motion)
             : game(g), duration(motion.duration) {
             const Class object = g.klass("UnityEngine", "Object"), gameObject = g.klass("UnityEngine", "GameObject");
             const Class transform = g.klass("UnityEngine", "Transform"), clipClass = g.klass("UnityEngine", "AnimationClip");
@@ -43,6 +47,7 @@
             try {
                 timeline = hold(playable);
                 root = hold(stageRoot);
+                if (motion.requiresCameraDepth) bindCameraDepth(director);
                 if (!motion.materialCurves.empty()) {
                     materials = std::make_unique<StageMaterialMotion>(g, stageRoot, motion.materialCurves, builder);
                 }
@@ -89,6 +94,10 @@
         bool sample() {
             const auto playable = object(timeline), stageRoot = object(root);
             if (!isAlive(playable) || !isAlive(stageRoot)) return false;
+            if (cameraDirector) {
+                if (!isAlive(object(cameraDirector))) return false;
+                updateCameraDepth();
+            }
             const double time = game.value<double>(game.getTime, playable);
             if (!std::isfinite(time)) throw std::runtime_error("The original Unity stage clock is invalid");
             if (time == lastTime) return true;
@@ -104,6 +113,7 @@
         }
 
         void close() noexcept {
+            restoreCameraDepth();
             if (beams) beams->close();
             beams.reset();
             if (materials) materials->restore();
@@ -134,6 +144,68 @@
         Ref object(uint32_t handle) const { return handle ? game.api.gchandle_get_target(handle) : nullptr; }
 
     private:
+        static constexpr int32_t depthFlag = 1; // UnityEngine.DepthTextureMode.Depth
+
+        void bindCameraDepth(Ref director) {
+            const Class base = game.klass("LLAS.Scene.Live", "LiveDirectorBase");
+            const Class manager = game.klass("LLAS.Scene.Live.Components", "LiveCoreCameraManager");
+            const Class coreCamera = game.klass("LLAS.Scene.Live.Components", "LiveCoreCamera");
+            const Class camera = game.klass("UnityEngine", "Camera");
+            const Class mode = game.klass("UnityEngine", "DepthTextureMode");
+            getCameraManager = game.method(base, "get_CameraManager", false, manager);
+            getMainCamera = game.method(manager, "get_MainCamera", false, coreCamera);
+            getRenderCamera = game.method(coreCamera, "get_Camera", false, camera);
+            getDepthMode = game.method(camera, "get_depthTextureMode", false, mode);
+            setDepthMode = game.method(camera, "set_depthTextureMode", false, game.klass("System", "Void"), {mode});
+            cameraDirector = hold(director);
+            updateCameraDepth();
+            if (!depthCamera) throw std::runtime_error("Original stage motion requires a live MV depth camera");
+        }
+
+        void updateCameraDepth() {
+            const Ref manager = game.call(getCameraManager, object(cameraDirector));
+            const Ref main = manager ? game.call(getMainCamera, manager) : nullptr;
+            const Ref camera = main ? game.call(getRenderCamera, main) : nullptr;
+            if (!isAlive(camera)) {
+                restoreCameraDepth();
+                return;
+            }
+            if (camera != object(depthCamera)) restoreCameraDepth();
+            const auto mode = game.value<int32_t>(getDepthMode, camera);
+            if (!depthCamera) {
+                depthCamera = hold(camera);
+                addedDepth = !(mode & depthFlag);
+            }
+            if (!(mode & depthFlag)) {
+                int32_t withDepth = mode | depthFlag;
+                void *args[] = {&withDepth};
+                game.call(setDepthMode, camera, args);
+                if (!(game.value<int32_t>(getDepthMode, camera) & depthFlag)) {
+                    throw std::runtime_error("Original MV camera did not enable the stage depth texture");
+                }
+            }
+        }
+
+        void restoreCameraDepth() noexcept {
+            if (!depthCamera) return;
+            try {
+                const Ref camera = object(depthCamera);
+                if (addedDepth && isAlive(camera)) {
+                    const auto mode = game.value<int32_t>(getDepthMode, camera);
+                    if (mode & depthFlag) {
+                        int32_t withoutDepth = mode & ~depthFlag;
+                        void *args[] = {&withoutDepth};
+                        game.call(setDepthMode, camera, args);
+                    }
+                }
+            } catch (...) {
+                // The camera may already be unloading with the native scene.
+            }
+            game.api.gchandle_free(depthCamera);
+            depthCamera = 0;
+            addedDepth = false;
+        }
+
         bool isAlive(Ref object) {
             void *args[] = {object};
             return object && game.value<uint8_t>(game.alive, nullptr, args);
@@ -150,7 +222,7 @@
                 if (pose.handle) game.api.gchandle_free(pose.handle);
             }
             rest.clear();
-            for (auto *handle : {&clip, &root, &timeline}) {
+            for (auto *handle : {&clip, &root, &timeline, &cameraDirector, &depthCamera}) {
                 if (*handle) game.api.gchandle_free(*handle);
                 *handle = 0;
             }

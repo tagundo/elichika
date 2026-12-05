@@ -1546,7 +1546,7 @@ struct MvBootstrap {
     void bindStageMotion(Ref director, Ref playable) {
         if (!stageMotion) return;
         const Ref root = game->stageRootForMotion(director, *stageMotion);
-        stageClip = std::make_unique<Game::StageAnimationClip>(*game, root, playable, *stageMotion);
+        stageClip = std::make_unique<Game::StageAnimationClip>(*game, director, root, playable, *stageMotion);
         stageMotion.reset();
     }
 
@@ -2360,7 +2360,10 @@ struct MvBootstrap {
 #else
             advance(MV_BOOTSTRAP_TIMELINE_ADVANCED, "Original PlayableDirector and LiveMusicMachine advanced while playing");
 #endif
-            if (stageClip) detail += ". Original stage motion bound";
+            if (stageClip) {
+                detail += ". Original stage motion bound";
+                if (stageClip->cameraDirector) detail += " with camera depth";
+            }
 #ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
             if (requestedQuality) {
                 detail += ". Original preview quality " + std::to_string(requestedQuality) + " read bindings restored";
@@ -2459,6 +2462,10 @@ extern "C" int mv_bootstrap_tick(MvBootstrap *bootstrap, void *il2cppHandle) {
     } catch (...) {
         erase_key(bootstrap->authKey);
         bootstrap->advance(MV_BOOTSTRAP_FAILED, "Original MV bootstrap ended unexpectedly");
+    }
+    if (bootstrap->status == MV_BOOTSTRAP_FAILED && bootstrap->stageClip) {
+        bootstrap->stageClip->close();
+        bootstrap->stageClip.reset();
     }
 #ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
     if (bootstrap->status == MV_BOOTSTRAP_FAILED) {
