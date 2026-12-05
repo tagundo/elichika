@@ -36,7 +36,8 @@ SMALL_JSON = 1024 * 1024
 COSTUME = re.compile(r"\bOriginal MV costumes deck=1 members=(\d+):(\d+)\b")
 FRAME = re.compile(r"\bMV_WORKER ORIGINAL_FIRST_FRAME pid=\d+ width=([1-9]\d*) height=([1-9]\d*)\b")
 REGISTERED_CLOCK = re.compile(r"\bOriginal registered clock timeline=(\d+\.\d+) audioMS=(\d+)\b")
-REGISTERED_END = re.compile(r"\bOriginal registered end lastTimeline=(\d+\.\d+) lastAudioMS=(\d+)\b")
+REGISTERED_END = re.compile(r"\bOriginal registered end lastTimeline=(\d+\.\d+) lastAudioMS=(\d+)"
+                            r" signal=([a-z-]+)\b")
 STAGE_GEOMETRY = re.compile(r"\bOriginal stage geometry frame=(\d+) time=(\d+\.\d+) "
                             r"uniqueMeshes=(\d+) uniqueVertices=(\d+) meshInstances=(\d+) vertices=(\d+) "
                             r"draws=(\d+) boundDraws=(\d+) enabledDraws=(\d+) visibleDraws=(\d+) "
@@ -364,10 +365,10 @@ def session_playback(editor, device, pid, receipt, declared, proof, timeout, ful
         ensure(maximum_offset <= .30, "The original director and audio clocks diverged during playback")
         proof.update(continuousPlaythroughVerified=True, phase="natural-finish")
         terminal = wait_for("the original director and audio to finish", lambda: read_end()[prior_end:], 15)
-        director, audio = terminal[-1]
+        director, audio, signal = terminal[-1]
         ensure(float(director) >= duration - .35 and int(audio) >= (duration - .35) * 1000,
                "The original worker did not finish the registered MV")
-        proof.update(playbackFinished=True,
+        proof.update(playbackFinished=True, nativeEndSignal=signal,
                      finalDirectorSeconds=float(director), finalAudioMilliseconds=int(audio))
         return worker
     proof["phase"] = "end-clock"
