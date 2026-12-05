@@ -74,7 +74,7 @@ jobs:
           VERIFY_EDITOR: ${{ inputs.verify_editor }}
           MV_EDITED_TIMELINE_OBSERVER: ${{ inputs.verify_edited_timeline }}
           MV_CAMERA_CLIP_PROOF: ${{ inputs.verify_camera_clip }}
-          MV_LIVE_CAMERA_FOV: ${{ inputs.verify_editor && (inputs.editor_diagnostics == 'camera-live' || inputs.editor_diagnostics == 'floor-quality-replay' || inputs.editor_diagnostics == 'private-worker') }}
+          MV_LIVE_CAMERA_FOV: ${{ inputs.verify_editor && (inputs.editor_diagnostics == 'camera-live' || inputs.editor_diagnostics == 'floor-quality-replay' || inputs.editor_diagnostics == 'private-worker' || inputs.editor_diagnostics == 'private-worker-bscam') }}
           MV_FLOOR_RENDER_PROOF: ${{ startsWith(inputs.editor_diagnostics, 'floor-') }}
           MV_FLOOR_PARTICLE_REPLAY: ${{ inputs.editor_diagnostics == 'floor-replay' || inputs.editor_diagnostics == 'floor-high-replay' || inputs.editor_diagnostics == 'floor-quality-replay' }}
           MV_FLOOR_HIGH_QUALITY: ${{ inputs.editor_diagnostics == 'floor-high' || inputs.editor_diagnostics == 'floor-high-replay' }}
@@ -82,7 +82,7 @@ jobs:
           MV_PAUSED_RENDER_PROOF: ${{ inputs.editor_diagnostics == 'floor-quality-replay' }}
           MV_PRIVATE_PROFILE: ${{ inputs.editor_diagnostics == 'private-profile' || startsWith(inputs.editor_diagnostics, 'private-worker') }}
           MV_DIRECT_ORIGINAL_BOOT: ${{ startsWith(inputs.editor_diagnostics, 'private-worker') }}
-          MV_BEFORE_MOD_PROOF: ${{ inputs.deliver_verified_apk || inputs.editor_diagnostics == 'private-worker-stage' }}
+          MV_BEFORE_MOD_PROOF: ${{ inputs.deliver_verified_apk || inputs.editor_diagnostics == 'private-worker-stage' || inputs.editor_diagnostics == 'private-worker-bscam' }}
         run: |
           set -euo pipefail
           export ANDROID_SDK_ROOT=$ANDROID_HOME
@@ -198,13 +198,18 @@ jobs:
           sudo apt-get install -y adb apksigner zipalign aapt
           case "$EDITOR_DIAGNOSTICS" in
             off|floor-render|floor-replay|floor-high|floor-high-replay|floor-quality-replay|camera-live|isolated-editor|private-profile|page-mv) ;;
-            private-worker|private-worker-boot|private-worker-stage)
+            private-worker|private-worker-boot|private-worker-stage|private-worker-bscam)
               [[ "$VERIFY_EDITOR" == true && "$VERIFY_PLAYBACK" == false && "$PREPARE_ORIGINAL_CACHE" == false &&
                  "$VERIFY_EDITED_TIMELINE" == false && "$VERIFY_CAMERA_CLIP" == false ]]
               if [[ "$EDITOR_DIAGNOSTICS" == private-worker-stage ]]; then
                 [[ "$GITHUB_REPOSITORY" == tagundo/elichika && "$GITHUB_EVENT_NAME" == workflow_dispatch &&
                    ( "$GITHUB_REF" == refs/heads/codex/native-stage-admission-qa ||
                      "$GITHUB_REF" == refs/heads/codex/native-stage-mesh-qa ) &&
+                   "$DELIVER_VERIFIED_APK" == false && "$RELEASE_SIGNED_CANDIDATE" == false ]]
+              fi
+              if [[ "$EDITOR_DIAGNOSTICS" == private-worker-bscam ]]; then
+                [[ "$GITHUB_REPOSITORY" == tagundo/elichika && "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+                   "$GITHUB_REF" == refs/heads/codex/native-sifac-camera-qa &&
                    "$DELIVER_VERIFIED_APK" == false && "$RELEASE_SIGNED_CANDIDATE" == false ]]
               fi
               ;;
@@ -301,7 +306,7 @@ jobs:
           case "$EDITOR_DIAGNOSTICS" in
             page-mv) layout_options+=(--repage-original) ;;
             isolated-editor|camera-live|floor-quality-replay) layout_options+=(--isolated-editor --repage-original) ;;
-            private-worker|private-worker-boot|private-worker-stage) layout_options+=(--isolated-editor --repage-original --direct-original-boot) ;;
+            private-worker|private-worker-boot|private-worker-stage|private-worker-bscam) layout_options+=(--isolated-editor --repage-original --direct-original-boot) ;;
           esac
           if [[ "$RELEASE_SIGNED_CANDIDATE" == true ]]; then layout_options+=(--production); fi
           python3 local-app/compose.py --host "$host_apk" "${host_pin[@]}" \
@@ -446,9 +451,23 @@ jobs:
           path: loopback-fixture-source
           persist-credentials: false
       - uses: actions/setup-python@v5
-        if: inputs.verify_edited_timeline || inputs.verify_camera_clip || inputs.editor_diagnostics == 'private-worker-stage'
+        if: inputs.verify_edited_timeline || inputs.verify_camera_clip || inputs.editor_diagnostics == 'private-worker-stage' || inputs.editor_diagnostics == 'private-worker-bscam'
         with:
           python-version: '3.12'
+      - uses: actions/checkout@v4
+        if: inputs.editor_diagnostics == 'private-worker-bscam'
+        with:
+          repository: tagundo/SIFAS-MODDING-HELPING-TOOLS
+          ref: d4a69e3f98a5f145bef91b5b489ec75756bb226c
+          path: bscam-modtools
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: inputs.editor_diagnostics == 'private-worker-bscam'
+        with:
+          repository: tagundo/noesis-llsifac
+          ref: 2a26ecacfea9082a6e17dad010c953101ced6a58
+          path: bscam-decoder
+          persist-credentials: false
       - name: Prepare edited timeline writer from the reviewed ModTools source
         if: inputs.verify_edited_timeline || inputs.verify_camera_clip
         run: |
@@ -488,8 +507,8 @@ jobs:
           mkdir -p "$work/web-only"
           bash qa/native-mv/server/start_runner_fixture.sh "$PWD" \
             "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" "$work/web-only" --stock-packs-only
-      - name: Prepare pinned stock packs for private stage admission
-        if: inputs.editor_diagnostics == 'private-worker-stage'
+      - name: Prepare pinned stock packs for private native fixtures
+        if: inputs.editor_diagnostics == 'private-worker-stage' || inputs.editor_diagnostics == 'private-worker-bscam'
         run: |
           set -euo pipefail
           work=$RUNNER_TEMP/mv
@@ -650,6 +669,11 @@ jobs:
                 editor_checks=(--verify-isolated-editor --verify-private-worker --verify-direct-boot --verify-original-import
                                --first-open-only --verify-stage-scene-fixture "$work/stage-scene-receipt.json")
                 ;;
+              private-worker-bscam)
+                editor_packages+=(UnityPy==1.25.0 numpy==2.2.6)
+                editor_checks=(--verify-isolated-editor --verify-private-worker --verify-direct-boot --verify-original-import
+                               --first-open-only --verify-sifac-camera-fixture "$work/evidence/sifac-camera-fixture.json")
+                ;;
             esac
             "$work/editor-venv/bin/pip" install --disable-pip-version-check "${editor_packages[@]}"
             if [[ "$EDITOR_DIAGNOSTICS" == private-worker-stage ]]; then
@@ -661,6 +685,13 @@ jobs:
                 --stage-scene --serial "$device" --apk "$work/local.apk" --apk-sha256 "$(sha256sum "$work/local.apk" | cut -d ' ' -f 1)" \
                 --fixture-root "$work/stage-scene" --fixture "$work/stage-scene-receipt.json" \
                 --stock-pack "$work/stage-stock/original-packs/pkgd/d09zd7" "${stage_input[@]}" > "$work/stage-install.json"
+            fi
+            if [[ "$EDITOR_DIAGNOSTICS" == private-worker-bscam ]]; then
+              PYTHONPATH="$PWD/bscam-modtools:$PWD/bscam-decoder/tools" "$work/editor-venv/bin/python" -B \
+                qa/native-mv/local-app/prepare_before_mod_device.py --sifac-camera \
+                --serial "$device" --apk "$work/local.apk" --apk-sha256 "$(sha256sum "$work/local.apk" | cut -d ' ' -f 1)" \
+                --fixture-root "$work/bscam-camera" --fixture "$work/evidence/sifac-camera-fixture.json" \
+                --stock-pack "$work/stage-stock/original-packs/pkgd/delkx5" > "$work/evidence/sifac-camera-install.json"
             fi
             if [[ "$EDITOR_DIAGNOSTICS" == web-only ]]; then
               "$work/editor-venv/bin/python" -B qa/native-mv/local-app/editor_web_only_qa.py \
@@ -696,7 +727,7 @@ jobs:
           fi
           process=com.tagundo.elichika
           case "$EDITOR_DIAGNOSTICS" in
-            isolated-editor|camera-live|floor-quality-replay|private-worker|private-worker-boot|private-worker-stage) process+=:original_mv ;;
+            isolated-editor|camera-live|floor-quality-replay|private-worker|private-worker-boot|private-worker-stage|private-worker-bscam) process+=:original_mv ;;
           esac
           pid=$(adb -s "$device" shell pidof "$process" | tr -d '\r' || true)
           if [[ -n "$pid" ]]; then
@@ -709,6 +740,10 @@ jobs:
             test "$transport_result" = 0
             if [[ "$EDITOR_DIAGNOSTICS" == private-worker-stage ]]; then
               jq -e '.checks.stageScene | select(.nativePlaybackVerified == true)' "$work/evidence/editor-transport.json"
+            fi
+            if [[ "$EDITOR_DIAGNOSTICS" == private-worker-bscam ]]; then
+              jq -e '.checks.sifacCamera | select(.stage == "verified" and .cameraOverrideInactive and .catalogUnchanged and (.samples | length == 3))' \
+                "$work/evidence/editor-transport.json"
             fi
           else
             grep -F 'Native exception recovery passed' "$work/evidence/host.log"

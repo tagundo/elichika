@@ -80,7 +80,7 @@ def copied_catalogs(gl):
                    *(gl / f"dictionary_en_{group}.db" for group in ENGLISH_DICTIONARIES)})
 
 
-def stage_fixture(source, output, stock_pack):
+def stage_fixture(source, output, stock_pack, *, build_edit=None):
     from webtools.core.mv_studio_timeline import export_timeline, parse_timeline
 
     source = source.resolve(strict=True)
@@ -93,14 +93,19 @@ def stage_fixture(source, output, stock_pack):
     raw = stock_pack.read_bytes()
     stock_timeline = read_stock_pack_timeline(raw, gl / "asset_a_en.db")
     stock_project = parse_timeline(stock_timeline, "managed-fixture-stock")
-    edited_timeline = add_camera_edit(stock_timeline, stock_project, export_timeline)
+    if build_edit is None:
+        edited_timeline = add_camera_edit(stock_timeline, stock_project, export_timeline)
+        details = {}
+    else:
+        edited_timeline, details = build_edit(stock_timeline, stock_project)
     edited_project = parse_timeline(edited_timeline, "managed-fixture-edited")
     before = track(stock_project, CAMERA_TRACK)["events"]
     after = track(edited_project, CAMERA_TRACK)["events"]
     stock_fov = before[0]["values"]["keyframes"][0]["fov"]
     edited_fov = after[0]["values"]["keyframes"][0]["fov"]
-    require(len(after) == len(before) + 1 and abs(edited_fov - stock_fov - 2) < 1e-6,
-            "The managed timeline fixture does not contain the reviewed camera edit")
+    if build_edit is None:
+        require(len(after) == len(before) + 1 and abs(edited_fov - stock_fov - 2) < 1e-6,
+                "The managed timeline fixture does not contain the reviewed camera edit")
     source_hashes = {path.name: digest(path) for path in copied_catalogs(gl)}
     output.mkdir(mode=0o700)
     disposable = output / "assets/db/gl"
@@ -126,7 +131,7 @@ def stage_fixture(source, output, stock_pack):
     require({name: digest(gl / name) for name in source_hashes} == source_hashes,
             "An installed input catalog changed while making the disposable fixture")
     edited_hashes = {name: digest(disposable / name) for name in source_hashes}
-    return {"selection": {"region": "gl", "liveId": LIVE, "assetId": TARGET_ASSET, "pickerStageId": PICKER_STAGE},
+    return {**details, "selection": {"region": "gl", "liveId": LIVE, "assetId": TARGET_ASSET, "pickerStageId": PICKER_STAGE},
             "stock": original, "ordinary": current, "managedRevision": override["revision"],
             "stockPackSha256": hashlib.sha256(raw).hexdigest(),
             "managedPack": {"name": pack, "sha256": digest(packed), "bytes": len(edited_timeline),

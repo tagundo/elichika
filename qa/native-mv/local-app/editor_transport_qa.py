@@ -1185,6 +1185,8 @@ def main():
                         help="Check a prepared disposable managed-slot fixture in ordinary and before-mod Unity")
     parser.add_argument("--verify-stage-scene-fixture", type=Path,
                         help="Check the staged scene pack and loaded scene in original Unity.")
+    parser.add_argument("--verify-sifac-camera-fixture", type=Path,
+                        help="Check Camera1 readback across the authored replacement lane in original Unity.")
     parser.add_argument("--reopen-native", action="store_true", help="Use the editor's native reopen control for worker lifecycle tests")
     parser.add_argument("--require-page-size", type=int, choices=(4096, 16384),
                         help="Require the Android system to report this kernel page size in bytes")
@@ -1198,6 +1200,8 @@ def main():
         parser.error("--verify-before-mod-fixture requires --first-open-only and --verify-original-import")
     if args.verify_stage_scene_fixture and not (args.first_open_only and args.verify_original_import):
         parser.error("--verify-stage-scene-fixture requires --first-open-only and --verify-original-import")
+    if args.verify_sifac_camera_fixture and not (args.first_open_only and args.verify_original_import):
+        parser.error("--verify-sifac-camera-fixture requires --first-open-only and --verify-original-import")
     if args.trace_close_container and not (args.verify_live_floor or args.verify_stock_close):
         parser.error("--trace-close-container requires a close test")
     if args.verify_stock_close and (args.verify_live_camera or args.verify_live_floor or args.verify_isolated_editor):
@@ -1251,7 +1255,8 @@ def main():
                                   private_worker=private_worker, opening_home=opening_home,
                                   paused_preview=paused_preview, preview_layer=preview_layer,
                                   verify_original_import=args.verify_original_import,
-                                  verify_managed_override=before_mod is not None or args.verify_stage_scene_fixture is not None,
+                                  verify_managed_override=bool(before_mod is not None or args.verify_stage_scene_fixture or
+                                                               args.verify_sifac_camera_fixture),
                                   verify_picker_controls=args.verify_picker_controls)
                 if preview_layer is not None:
                     result["previewLayer"] = preview_layer
@@ -1265,6 +1270,10 @@ def main():
                     from stage_scene_fixture import verify_playback
                     fixture = json.loads(args.verify_stage_scene_fixture.read_text(encoding="utf-8"))
                     result["stageScene"] = verify_playback(fixture, device)
+                if args.verify_sifac_camera_fixture:
+                    from editor_sifac_camera_qa import verify_playback
+                    fixture = json.loads(args.verify_sifac_camera_fixture.read_text(encoding="utf-8"))
+                    result["sifacCamera"] = verify_playback(editor, device, pid, args.report, fixture)
                 transport_passed = True
                 if args.verify_camera_delete:
                     from editor_live_camera_qa import exercise_camera_delete
