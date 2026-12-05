@@ -17,6 +17,7 @@ from mv_studio_manage import _package_version
 
 
 LEGACY_ARCHIVE_SHA256 = "1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5"
+STANDALONE_STAGE_SLOTS = ((1000601, 1), (1000702, 2), (1000801, 3))
 
 
 def _json(value):
@@ -39,6 +40,20 @@ def _replace_rows(tables, table, update):
             row = dict(zip(entry["columns"], pair[1]))
             update(row)
             pair[1] = [row[column] for column in entry["columns"]]
+
+
+def _standalone_stock_deck(master):
+    # GL's deck scene has three serialized stage settings. Keep 0540's Special
+    # first and fill the remaining settings using the stock 12035 stage IDs.
+    entry = master["m_live_mv"]
+    intended = [{"live_id": 93000, "live_stage_master_id": stage, "position": position,
+                 "live_3d_asset_master_id": 9300001} for stage, position in STANDALONE_STAGE_SLOTS]
+    current = sorted(_rows(master, "m_live_mv"), key=lambda row: row["position"])
+    if current == intended and len(entry["rows"]) == len(intended):
+        return
+    if current != intended[:1] or len(entry["rows"]) != 1:
+        raise ValueError("The standalone 0540 catalog does not have its expected Special stage slot.")
+    entry["rows"].extend([None, [row[column] for column in entry["columns"]]] for row in intended[1:])
 
 
 def _new_pack(profile, previous, data):
@@ -154,7 +169,20 @@ def _write_previous(updated, target, profile, previous, legacy):
         updated.writestr(_entry(f"catalog/{target}.previous.{descriptor['sha256']}.json"), raw)
 
 
-def _write_package(archive, output, timelines, body, prop, legacy_catalogs):
+def _copy_previous(base, updated, target, profile):
+    previous = profile.get("replaces")
+    if previous is None:
+        return
+    descriptors = [(f".{row['sha256']}", row) for row in previous] if isinstance(previous, list) else [("", previous)]
+    for suffix, descriptor in descriptors:
+        name = f"catalog/{target}.previous{suffix}.json"
+        snapshot = base.read(name)
+        if _descriptor(snapshot) != descriptor:
+            raise ValueError("The previous catalog differs from its manifest.")
+        updated.writestr(_entry(name), snapshot)
+
+
+def _write_package(archive, output, timelines, body, prop, legacy_catalogs, *, standalone_stock_deck=False):
     if any(data is not None and not data.startswith(b"UnityFS\x00") for data in (body, prop)):
         raise ValueError("Expected verified plaintext Unity body and prop bundles.")
     encrypted_body, encrypted_prop = (encrypt_bytes(data) if data is not None else None for data in (body, prop))
@@ -169,8 +197,17 @@ def _write_package(archive, output, timelines, body, prop, legacy_catalogs):
             previous = base.read(name)
             if _descriptor(previous) != profile["catalog"]:
                 raise ValueError("The old catalog differs from its manifest.")
+            payload_changed = timelines.get(target) is not None or encrypted_body is not None or encrypted_prop is not None
+            keep_editor = standalone_stock_deck and target == "editor" and not payload_changed
             snapshot = json.loads(previous)
-            replacements = _rewrite_catalog(snapshot, target, timelines.get(target), encrypted_body, encrypted_prop)
+            replacements = {}
+            if not standalone_stock_deck or payload_changed:
+                replacements = _rewrite_catalog(snapshot, target, timelines.get(target), encrypted_body, encrypted_prop)
+            if standalone_stock_deck and target == "standalone":
+                master = snapshot["catalogs"]["masterdata.db"]
+                _standalone_stock_deck(master)
+                if not payload_changed:
+                    _replace_rows(master, "_elichika_mv_studio_song", lambda row: row.update(revision=row["revision"] + 1))
             for old, (new, data) in replacements.items():
                 del profile["files"]["static/" + old]
                 descriptor = _descriptor(data)
@@ -181,9 +218,12 @@ def _write_package(archive, output, timelines, body, prop, legacy_catalogs):
                     included.add(member)
             validate_delta(snapshot, live_id=93000, asset_id=9300001,
                            pack_names={Path(path).name for path in profile["files"] if path.startswith("static/")})
-            catalog = _json(snapshot)
+            catalog = previous if keep_editor else _json(snapshot)
             updated.writestr(_entry(name), catalog)
-            _write_previous(updated, target, profile, previous, legacy_catalogs.get(target))
+            if keep_editor:
+                _copy_previous(base, updated, target, profile)
+            else:
+                _write_previous(updated, target, profile, previous, legacy_catalogs.get(target))
             profile["catalog"] = _descriptor(catalog)
             for item in profile["files"].values():
                 member = "payload/" + item["sha256"]
@@ -194,11 +234,12 @@ def _write_package(archive, output, timelines, body, prop, legacy_catalogs):
         updated.writestr(_entry("manifest.json"), _json(manifest))
 
 
-def build(archive, output, timelines, body, prop=None, *, legacy_archive=None):
+def build(archive, output, timelines, body, prop=None, *, legacy_archive=None, standalone_stock_deck=False):
     legacy_catalogs = _legacy_catalogs(legacy_archive)
     with TemporaryDirectory(prefix=".sifac-0540-revision-", dir=output.parent) as temporary:
         package = Path(temporary) / output.name
-        _write_package(archive, package, timelines, body, prop, legacy_catalogs)
+        _write_package(archive, package, timelines, body, prop, legacy_catalogs,
+                       standalone_stock_deck=standalone_stock_deck)
         package.chmod(0o600)
         os.link(package, output)
 
@@ -212,13 +253,16 @@ def main():
     parser.add_argument("--body", type=Path)
     parser.add_argument("--prop", type=Path)
     parser.add_argument("--legacy-archive", type=Path, help="The exact released r1 SIFAC-0540-Install.zip")
+    parser.add_argument("--standalone-stock-deck", action="store_true",
+                        help="Complete the stock Unity stage selector in the standalone profile only.")
     args = parser.parse_args()
     timelines = {name: path.read_bytes() for name, path in (("editor", args.editor_timeline),
                  ("standalone", args.standalone_timeline)) if path is not None}
-    if not timelines and args.body is None and args.prop is None:
-        parser.error("Supply the verified revised pack payloads.")
+    if not timelines and args.body is None and args.prop is None and not args.standalone_stock_deck:
+        parser.error("Supply the verified revised pack payloads or select --standalone-stock-deck.")
     build(args.archive, args.output, timelines, args.body.read_bytes() if args.body else None,
-          args.prop.read_bytes() if args.prop else None, legacy_archive=args.legacy_archive)
+          args.prop.read_bytes() if args.prop else None, legacy_archive=args.legacy_archive,
+          standalone_stock_deck=args.standalone_stock_deck)
 
 
 if __name__ == "__main__":
