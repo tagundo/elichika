@@ -76,6 +76,14 @@ def target_from_fixture(fixture):
                                       "WHERE live_id=? ORDER BY position", (live,)).fetchall()
             require(picker_slots == [(manifest["pickerStageId"], 1, asset), (1000702, 2, asset), (1000801, 3, asset)],
                     "The registered standalone scene does not have the three native stage slots.")
+        normal_difficulty_ids = manifest.get("chartlessNormalDifficultyIds")
+        if normal_difficulty_ids is not None:
+            difficulty_rows = db.execute(
+                "SELECT live_difficulty_id,live_difficulty_type,live_3d_asset_master_id "
+                "FROM m_live_difficulty WHERE live_id=? ORDER BY live_difficulty_type", (live,)).fetchall()
+            require(normal_difficulty_ids == [93000101, 93000201] and difficulty_rows == [
+                (93000101, 10, asset), (93000201, 20, asset), (93000301, 30, asset)],
+                "The disposable standalone catalog is missing the native normal difficulty metadata.")
         suits = db.execute("SELECT member_m_id FROM m_suit WHERE id=?", (manifest["suitId"],)).fetchall()
         require(suits == [(manifest["memberId"],)], "The registered costume does not belong to its performer.")
     stage_timeline = manifest.get("nativeStageTimeline", {})
@@ -95,7 +103,7 @@ def target_from_fixture(fixture):
             "member": manifest["memberId"], "suit": manifest["suitId"], "duration": manifest["durationSeconds"],
             "stageTransform": stage_transform, "shaftActivationBindings": shafts, "crackerClock": cracker,
             "verifyCorrectedProp": manifest.get("verifyCorrectedProp") is True, "pickerSlots": picker_slots,
-            "stageMaster": timeline[0][2]}
+            "stageMaster": timeline[0][2], "chartlessNormalDifficultyIds": normal_difficulty_ids}
 
 
 DECK_WAIT_SECONDS = 75
@@ -614,6 +622,8 @@ def run_registered(context):
         require_standalone(context)
         proof.update(package=PACKAGE, liveId=target["live"], assetId=target["asset"], originalDeckVerified=True,
                      standaloneProcessVerified=True)
+        if target.get("chartlessNormalDifficultyIds"):
+            proof["nativeChartlessNormalDifficultyIds"] = target["chartlessNormalDifficultyIds"]
         if target.get("pickerSlots") is not None:
             deck_picker = result.get("registered_deck") or {}
             selected = deck_picker.get("nativeSelectedStage")

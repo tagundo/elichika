@@ -14,6 +14,7 @@ from registered_replay import target_from_fixture
 DRAFT_PACKAGE_SHA = "5cfbf0b818fe860fefa80421298f6ce7d90e10c874fb0220208f5c6947c5d41a"
 NATIVE_STAGE_FILE = "static/mvstudio_e2901966cf6de34c_84cc5cd1da1b"
 NATIVE_STAGE_SHA = "e2901966cf6de34cc4c501e8058e47f00368123e4209c90a8043946aa9a1b6b8"
+QA_NORMAL_DIFFICULTIES = ((93000101, 10), (93000201, 20))
 
 
 def verify_native_picker_layout(destination, installed):
@@ -26,6 +27,38 @@ def verify_native_picker_layout(destination, installed):
         intended = [(picker, 1, asset), (1000702, 2, asset), (1000801, 3, asset)]
         if db.execute(statement, (live,)).fetchall() != intended:
             raise ValueError("The package must install three native picker slots for the same 0540 asset.")
+
+
+def add_chartless_normal_difficulties(destination, installed):
+    """Supply the native song picker metadata in the disposable QA server."""
+    live, asset = (installed[key] for key in ("liveId", "assetId"))
+    if (live, asset) != (93000, 9300001):
+        raise ValueError("The QA difficulty metadata requires the exact 0540 live and asset.")
+    if any((destination / f"assets/stages/{difficulty_id}.json").exists()
+           for difficulty_id, _ in QA_NORMAL_DIFFICULTIES):
+        raise ValueError("The QA difficulty aliases must have no rhythm chart.")
+    catalog = destination / "assets/db/gl/masterdata.db"
+    with closing(sqlite3.connect(catalog.as_uri() + "?mode=rw", uri=True)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN IMMEDIATE")
+        read = "SELECT * FROM m_live_difficulty WHERE live_id=? OR live_difficulty_id IN (?,?,?)"
+        rows = {row["live_difficulty_id"]: dict(row) for row in db.execute(read, (live, 93000301, 93000101, 93000201))}
+        template = rows.get(93000301)
+        if (template is None or (template["live_id"], template["live_3d_asset_master_id"],
+                                 template["live_difficulty_type"], template["difficulty_const_master_id"])
+                != (live, asset, 30, 93000301)):
+            raise ValueError("The QA difficulty metadata needs the existing 0540 Advanced row and constant.")
+        aliases = {difficulty_id: dict(template, live_difficulty_id=difficulty_id, live_difficulty_type=kind,
+                                       skip_master_id=None, autoplay_requirement_id=None, is_count_target=0)
+                   for difficulty_id, kind in QA_NORMAL_DIFFICULTIES}
+        if rows not in ({93000301: template}, {93000301: template, **aliases}):
+            raise ValueError("The installed 0540 difficulty metadata does not match the QA layout.")
+        if len(rows) == 1:
+            columns = ",".join('"' + column.replace('"', '""') + '"' for column in template)
+            values = ",".join("?" for _ in template)
+            db.executemany(f"INSERT INTO m_live_difficulty ({columns}) VALUES ({values})",
+                           (tuple(row[column] for column in template) for row in aliases.values()))
+    return [difficulty_id for difficulty_id, _ in QA_NORMAL_DIFFICULTIES]
 
 
 def playback_registration(package, installed):
@@ -74,6 +107,7 @@ def install_draft_package(package, destination, *, playback=False):
     if playback:
         verify_native_picker_layout(destination, installed)
         receipt = playback_registration(package, installed)
+        receipt["chartlessNormalDifficultyIds"] = add_chartless_normal_difficulties(destination, installed)
         receipt["nativeCatalogProbe"] = native_catalog_expectation(destination, receipt)
         with (destination / "registration.json").open("x", encoding="utf-8") as output:
             json.dump(receipt, output)
