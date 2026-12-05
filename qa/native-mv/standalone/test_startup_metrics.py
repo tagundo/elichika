@@ -57,14 +57,23 @@ class StartupMetricsTest(unittest.TestCase):
 
     def test_keeps_native_clickability_and_does_not_report_unknown_generic_control_false(self):
         report = {"mv_focus": {"registered_deck": {"originalControlInteractable": None,
-                                                   "originalNativeClickable": True, "originalNativeSubmitEnabled": False,
+                                                   "originalNativeClickable": True, "originalNativeSubmitHeld": False,
                                                    "pointerTaps": 1}}}
         with TemporaryDirectory() as directory:
             witness = summarize(report, Path(directory) / "absent", 1)["registeredDeckEvidence"]
         self.assertTrue(witness["originalNativeClickable"])
-        self.assertFalse(witness["originalNativeSubmitEnabled"])
+        self.assertFalse(witness["originalNativeSubmitHeld"])
         self.assertEqual(witness["pointerTaps"], 1)
         self.assertNotIn("originalControlInteractable", witness)
+
+    def test_blocker_evidence_retains_only_safe_owner_coverage_and_counts(self):
+        report = {"mv_focus": {"registered_deck": {"blockerId": "private-object", "blockerOwner": "transition",
+            "blockerScope": "/private/runtime/path", "originalAreaSamples": 9, "originalBlockedSamples": 8,
+            "blockerOverCustom": False, "blockerOverPlay": True}}}
+        with TemporaryDirectory() as directory:
+            witness = summarize(report, Path(directory) / "absent", 1)["registeredDeckEvidence"]
+        self.assertEqual(witness, {"blockerOwner": "transition", "originalAreaSamples": 9, "originalBlockedSamples": 8,
+                                  "blockerOverCustom": False, "blockerOverPlay": True, "waitSeconds": None})
 
     def test_wrapper_failure_preserves_actual_playthrough_and_marks_finalization_failed(self):
         with TemporaryDirectory() as directory:

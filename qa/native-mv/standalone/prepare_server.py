@@ -7,12 +7,23 @@ import sys
 
 from registered_replay import target_from_fixture
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "local-app"))
-from replay_registered_mv_qa import planned_files, read_json
+DRAFT_PACKAGE_SHA = "1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5"
+
+
+def install_draft_deck(package, destination):
+    from mv_song_pack import install_package
+
+    installed = install_package(destination, package, target="standalone", expected_sha256=DRAFT_PACKAGE_SHA)
+    if (installed["target"], installed["region"], installed["liveId"], installed["assetId"], installed["pickerStageId"]) != (
+            "standalone", "gl", 93000, 9300001, 1000601):
+        raise ValueError("The owned package does not register the expected standalone deck.")
+    return installed["liveId"]
 
 
 def install(fixture, destination):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "local-app"))
+    from replay_registered_mv_qa import planned_files, read_json
+
     target = target_from_fixture(fixture)
     registration = read_json(fixture / "registration.json")
     files, _, _ = planned_files(fixture, registration, registration["sourceCatalogSha256"])
@@ -30,10 +41,16 @@ def install(fixture, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fixture", required=True, type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--fixture", type=Path)
+    source.add_argument("--draft-deck", type=Path)
     parser.add_argument("--destination", required=True, type=Path)
     args = parser.parse_args()
-    print(install(args.fixture.resolve(strict=True), args.destination.resolve(strict=True)))
+    destination = args.destination.resolve(strict=True)
+    if args.draft_deck:
+        print(install_draft_deck(args.draft_deck.resolve(strict=True), destination))
+    else:
+        print(install(args.fixture.resolve(strict=True), destination))
 
 
 if __name__ == "__main__":
