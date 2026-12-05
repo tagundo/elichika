@@ -28,6 +28,8 @@ DOWNLOADS = ("Downloads", "Download", "다운로드", "ダウンロード")
 INTERNAL = ("Internal storage", "Internal shared storage", "내부 저장소", "内部ストレージ")
 DOCUMENTS = {"com.android.documentsui", "com.google.android.documentsui"}
 EVENT_REQUEST = re.compile(rb"GET /api/jobs/([0-9a-f]{12})/events HTTP/1\.[01]")
+PREVIOUS_FILE = "stage-r1.sifasmv"
+UPDATE_FILE = "stage-r5.sifasmv"
 
 
 def tree(device):
@@ -125,7 +127,7 @@ def visible_controls(device):
             "documentRoots": select(nodes, label=ROOTS, packages=documents) is not None,
             "downloadRoot": select(nodes, label=DOWNLOADS, packages=documents) is not None,
             "testFiles": sum(select(nodes, label=(name,), packages=documents) is not None
-                             for name in ("stage-r1.sifasmv", "stage-r3.sifasmv"))}
+                             for name in (PREVIOUS_FILE, UPDATE_FILE))}
 
 
 def install_through_picker(device, editor, root, capture, filename, before, report, prior_jobs):
@@ -206,8 +208,8 @@ def main():
         report["phase"] = "install-apk"
         device.run("install", "--abi", "arm64-v8a", "--no-streaming", str(args.apk), timeout=180)
         installed_apk(device, args.apk_sha256)
-        seed_document(device, args.previous, "stage-r1.sifasmv", args.previous_sha256)
-        seed_document(device, args.pack, "stage-r3.sifasmv", args.pack_sha256)
+        seed_document(device, args.previous, PREVIOUS_FILE, args.previous_sha256)
+        seed_document(device, args.pack, UPDATE_FILE, args.pack_sha256)
         device.run("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
         device.run("shell", "appops", "set", "--uid", APP, "MANAGE_EXTERNAL_STORAGE", "allow")
         device.run("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
@@ -224,9 +226,9 @@ def main():
             report["trials"] = trials
             jobs, hashes = set(), None
             for label, filename, installed, expected, package in (
-                ("initial", "stage-r1.sifasmv", None, before, before_pack),
-                ("upgrade", "stage-r3.sifasmv", before, after, next_pack),
-                ("retry", "stage-r3.sifasmv", after, after, next_pack),
+                ("initial", PREVIOUS_FILE, None, before, before_pack),
+                ("upgrade", UPDATE_FILE, before, after, next_pack),
+                ("retry", UPDATE_FILE, after, after, next_pack),
             ):
                 report["phase"] = label
                 job = install_through_picker(device, editor, root, args.capture, filename, installed, trials[label], jobs)

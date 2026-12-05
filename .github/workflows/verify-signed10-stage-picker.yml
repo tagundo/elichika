@@ -1,8 +1,8 @@
-name: Verify production Android Stage file picker install and retry
+name: Verify production Android 2026.12.06.2 Stage file picker
 
 on:
   push:
-    branches: [codex/verify-signed10-composed-stage-picker]
+    branches: [codex/verify-signed0602-composed-stage-picker]
 
 permissions:
   actions: read
@@ -14,13 +14,16 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 25
     env:
-      BUILD_RUN: '47527860959'
-      BUILD_HEAD: 0532ad8da047bf37f867fc44b7a988ee2750621a
-      PRODUCTION_APK_SHA: c192a6032a49fef20e13edfa11030e114f9c7f431666f5e1a09bdfd73ec78048
+      BUILD_RUN: '47539806519'
+      BUILD_HEAD: 637eac61eb27843b2e3cd877e1001c990a7f2edc
+      APP_VERSION: '2026.12.06.2'
+      APP_CODE: '2026120602'
+      PRODUCTION_APK_SHA: ''
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
       PREVIOUS_SHA: 1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5
-      REVISION_ASSET: '836927097'
-      REVISION_SHA: 5cfbf0b818fe860fefa80421298f6ce7d90e10c874fb0220208f5c6947c5d41a
+      REVISION_ASSET: '837365699'
+      REVISION_SHA: e0b30ec724c86826ee81c12285990f48fb41aff90020cbf5266d828e0d3ccc29
+      REVISION_EDITOR_CATALOG: f3bf234cddce46c34d765fd18827648468fd705540a441fa0c0230702c3ef423
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -33,13 +36,13 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          [[ "$REVISION_ASSET" =~ ^[0-9]+$ && "$REVISION_SHA" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$PRODUCTION_APK_SHA" =~ ^[a-f0-9]{64}$ && "$REVISION_SHA" =~ ^[a-f0-9]{64}$ ]]
           work="$RUNNER_TEMP/signed-stage-picker"
           mkdir "$work"
           run="repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN"
           gh api "$run" | jq -e --arg head "$BUILD_HEAD" '
             .path==".github/workflows/android.yml" and .head_sha==$head and .event=="workflow_dispatch"
-            and .head_branch=="codex/mv-installed-ribbon-app"' >/dev/null
+            and .head_branch=="codex/mv-0540-standalone"' >/dev/null
           gh api "$run/jobs?per_page=100" | jq -e 'any(.jobs[]; .name=="original-mv-release-candidate / native-startup"
             and .conclusion=="success" and any(.steps[];
             .name=="Retain only the tested exact Android production candidate" and .conclusion=="success"))' >/dev/null
@@ -57,8 +60,8 @@ jobs:
           }
           fetch_artifact elichika-original-mv-release-apk "$work/apk.zip"
           fetch_artifact native-arm64-original-mv-evidence "$work/receipt.zip"
-          [[ "$(unzip -Z1 "$work/apk.zip")" == elichika-2026.12.05.10.apk ]]
-          unzip -p "$work/apk.zip" elichika-2026.12.05.10.apk > "$work/release.apk"
+          [[ "$(unzip -Z1 "$work/apk.zip")" == "elichika-$APP_VERSION.apk" ]]
+          unzip -p "$work/apk.zip" "elichika-$APP_VERSION.apk" > "$work/release.apk"
           receipt=$(unzip -Z1 "$work/receipt.zip" | grep -E '(^|/)production-release-smoke\.json$')
           [[ "$receipt" =~ ^([a-zA-Z0-9_.-]+/)*production-release-smoke\.json$ ]]
           unzip -p "$work/receipt.zip" "$receipt" | jq -er --arg head "$BUILD_HEAD" --arg signer "$OFFICIAL_SIGNER" '
@@ -72,8 +75,8 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/releases/470192077" | jq -e \
             --arg prev "sha256:$PREVIOUS_SHA" --arg revision "sha256:$REVISION_SHA" --argjson id "$REVISION_ASSET" '
               .draft==true and any(.assets[]; .id==836093090 and .digest==$prev)
-              and any(.assets[]; .id==$id and .state=="uploaded" and .size>0 and .digest==$revision
-                and .name=="SIFAC-0540-Hands-and-Ribbon.sifasmv")' >/dev/null
+              and any(.assets[]; .id==$id and .state=="uploaded" and .size==43405516 and .digest==$revision
+                and .name=="SIFAC-0540-Standalone-R5-Stage-Binding-QA.sifasmv")' >/dev/null
           gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/836093090" > "$work/old.sifasmv"
           gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$REVISION_ASSET" > "$work/new.sifasmv"
           printf '%s  %s\n' "$PREVIOUS_SHA" "$work/old.sifasmv" "$REVISION_SHA" "$work/new.sifasmv" | sha256sum --check --status
@@ -90,7 +93,7 @@ jobs:
             awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' | sort -u)
           [[ "$signer" == "$OFFICIAL_SIGNER" ]]
           package=$(aapt dump badging "$work/release.apk")
-          [[ "$package" == "package: name='com.tagundo.elichika' versionCode='2026120510' versionName='2026.12.05.10'"* ]]
+          [[ "$package" == "package: name='com.tagundo.elichika' versionCode='$APP_CODE' versionName='$APP_VERSION'"* ]]
           if grep -q '^application-debuggable' <<< "$package"; then exit 1; fi
           if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
             sudo apt-get install -y "linux-modules-extra-$(uname -r)"
@@ -127,8 +130,10 @@ jobs:
             --previous "$work/old.sifasmv" --previous-sha256 "$PREVIOUS_SHA" --pack "$work/new.sifasmv" \
             --pack-sha256 "$REVISION_SHA" --capture "$work/headers.log" --report "$work/result.json" \
             --require-original-mode
-          jq -e '.status=="PASS_SIGNED_ANDROID_STAGE_SAF_INSTALL" and .androidFilesUnchangedOnRetry==true
-            and .originalDefaultVisible==true
+          jq -e --arg editor "$REVISION_EDITOR_CATALOG" --arg apk "$PRODUCTION_APK_SHA" --arg pack "$REVISION_SHA" '
+            .status=="PASS_SIGNED_ANDROID_STAGE_SAF_INSTALL" and .androidFilesUnchangedOnRetry==true
+            and .originalDefaultVisible==true and .apkSha256==$apk and .packageSha256==$pack
+            and .trials.upgrade.catalogSha256==$editor and .trials.retry.catalogSha256==$editor
             and all(.trials[]; .androidDocumentsVisible and .confirmedInStage and .installComplete)' "$work/result.json" >/dev/null
       - name: Retain only bounded verification metadata
         if: always()
