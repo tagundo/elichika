@@ -82,7 +82,7 @@ jobs:
           MV_PAUSED_RENDER_PROOF: ${{ inputs.editor_diagnostics == 'floor-quality-replay' }}
           MV_PRIVATE_PROFILE: ${{ inputs.editor_diagnostics == 'private-profile' || startsWith(inputs.editor_diagnostics, 'private-worker') }}
           MV_DIRECT_ORIGINAL_BOOT: ${{ startsWith(inputs.editor_diagnostics, 'private-worker') }}
-          MV_BEFORE_MOD_PROOF: ${{ inputs.deliver_verified_apk }}
+          MV_BEFORE_MOD_PROOF: ${{ inputs.deliver_verified_apk || inputs.editor_diagnostics == 'private-worker-stage' }}
         run: |
           set -euo pipefail
           export ANDROID_SDK_ROOT=$ANDROID_HOME
@@ -198,9 +198,14 @@ jobs:
           sudo apt-get install -y adb apksigner zipalign aapt
           case "$EDITOR_DIAGNOSTICS" in
             off|floor-render|floor-replay|floor-high|floor-high-replay|floor-quality-replay|camera-live|isolated-editor|private-profile|page-mv) ;;
-            private-worker|private-worker-boot)
+            private-worker|private-worker-boot|private-worker-stage)
               [[ "$VERIFY_EDITOR" == true && "$VERIFY_PLAYBACK" == false && "$PREPARE_ORIGINAL_CACHE" == false &&
                  "$VERIFY_EDITED_TIMELINE" == false && "$VERIFY_CAMERA_CLIP" == false ]]
+              if [[ "$EDITOR_DIAGNOSTICS" == private-worker-stage ]]; then
+                [[ "$GITHUB_REPOSITORY" == tagundo/elichika && "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+                   "$GITHUB_REF" == refs/heads/codex/native-stage-admission-qa &&
+                   "$DELIVER_VERIFIED_APK" == false && "$RELEASE_SIGNED_CANDIDATE" == false ]]
+              fi
               ;;
             close-stock|close-edited|web-only) sudo apt-get install -y gdb ;;
             *) echo "Invalid editor diagnostics mode" >&2; exit 1 ;;
@@ -295,7 +300,7 @@ jobs:
           case "$EDITOR_DIAGNOSTICS" in
             page-mv) layout_options+=(--repage-original) ;;
             isolated-editor|camera-live|floor-quality-replay) layout_options+=(--isolated-editor --repage-original) ;;
-            private-worker|private-worker-boot) layout_options+=(--isolated-editor --repage-original --direct-original-boot) ;;
+            private-worker|private-worker-boot|private-worker-stage) layout_options+=(--isolated-editor --repage-original --direct-original-boot) ;;
           esac
           if [[ "$RELEASE_SIGNED_CANDIDATE" == true ]]; then layout_options+=(--production); fi
           python3 local-app/compose.py --host "$host_apk" "${host_pin[@]}" \
@@ -440,7 +445,7 @@ jobs:
           path: loopback-fixture-source
           persist-credentials: false
       - uses: actions/setup-python@v5
-        if: inputs.verify_edited_timeline || inputs.verify_camera_clip
+        if: inputs.verify_edited_timeline || inputs.verify_camera_clip || inputs.editor_diagnostics == 'private-worker-stage'
         with:
           python-version: '3.12'
       - name: Prepare edited timeline writer from the reviewed ModTools source
@@ -482,6 +487,15 @@ jobs:
           mkdir -p "$work/web-only"
           bash qa/native-mv/server/start_runner_fixture.sh "$PWD" \
             "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" "$work/web-only" --stock-packs-only
+      - name: Prepare pinned stock packs for private stage admission
+        if: inputs.editor_diagnostics == 'private-worker-stage'
+        run: |
+          set -euo pipefail
+          work=$RUNNER_TEMP/mv
+          git submodule update --init --depth 1 assets modtools
+          mkdir -p "$work/stage-stock"
+          bash qa/native-mv/server/start_runner_fixture.sh "$PWD" \
+            "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" "$work/stage-stock" --stock-packs-only
       - name: Run original Unity in the Elichika Activity
         if: '!inputs.release_signed_candidate'
         shell: bash
@@ -630,8 +644,21 @@ jobs:
               private-worker-boot)
                 editor_checks=(--verify-isolated-editor --verify-private-worker --verify-direct-boot --verify-pause-ui --first-open-only)
                 ;;
+              private-worker-stage)
+                editor_packages+=(UnityPy==1.25.0 numpy==2.2.6)
+                editor_checks=(--verify-isolated-editor --verify-private-worker --verify-direct-boot --verify-original-import
+                               --first-open-only --verify-stage-scene-fixture "$work/stage-scene-receipt.json")
+                ;;
             esac
             "$work/editor-venv/bin/pip" install --disable-pip-version-check "${editor_packages[@]}"
+            if [[ "$EDITOR_DIAGNOSTICS" == private-worker-stage ]]; then
+              PYTHONPATH="$PWD/modtools" "$work/editor-venv/bin/python" -B qa/native-mv/local-app/prepare_before_mod_device.py \
+                --stage-scene --serial "$device" --apk "$work/local.apk" --apk-sha256 "$(sha256sum "$work/local.apk" | cut -d ' ' -f 1)" \
+                --fixture-root "$work/stage-scene" --fixture "$work/stage-scene-receipt.json" \
+                --stock-pack "$work/stage-stock/original-packs/pkgd/d09zd7" > "$work/stage-install.json"
+              install_stock_cache "$work/stage-stock/private-mv-cache.zip"
+              adb -s "$device" shell run-as com.tagundo.elichika rm -f files/mv-lab-stock-cache.zip files/files/pkgd/d09zd7
+            fi
             if [[ "$EDITOR_DIAGNOSTICS" == web-only ]]; then
               "$work/editor-venv/bin/python" -B qa/native-mv/local-app/editor_web_only_qa.py \
                 --serial "$device" --trace-container elichika-original-mv-qa --report "$work/evidence/editor-web-only.json" || transport_result=$?
@@ -666,7 +693,7 @@ jobs:
           fi
           process=com.tagundo.elichika
           case "$EDITOR_DIAGNOSTICS" in
-            isolated-editor|camera-live|floor-quality-replay|private-worker|private-worker-boot) process+=:original_mv ;;
+            isolated-editor|camera-live|floor-quality-replay|private-worker|private-worker-boot|private-worker-stage) process+=:original_mv ;;
           esac
           pid=$(adb -s "$device" shell pidof "$process" | tr -d '\r' || true)
           if [[ -n "$pid" ]]; then
@@ -677,6 +704,9 @@ jobs:
           if [[ "$EDITOR_DIAGNOSTICS" == web-only ]]; then exit "$transport_result"; fi
           if [[ "$VERIFY_EDITOR" == true ]]; then
             test "$transport_result" = 0
+            if [[ "$EDITOR_DIAGNOSTICS" == private-worker-stage ]]; then
+              jq -e '.stageScene | select(.nativePlaybackVerified == true)' "$work/evidence/editor-transport.json"
+            fi
           else
             grep -F 'Native exception recovery passed' "$work/evidence/host.log"
           fi
@@ -856,7 +886,7 @@ jobs:
                   ([.assets[] | select(.name == $new and .digest == $hash and .state == "uploaded")] | length == 1)) |
               {draft, html_url, assets: [.assets[] | {name, size, state, digest}]}' | tee "$work/evidence/draft-delivery.json"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && inputs.editor_diagnostics != 'private-worker-stage'
         with:
           name: native-arm64-original-mv-evidence
           path: ${{ runner.temp }}/mv/evidence

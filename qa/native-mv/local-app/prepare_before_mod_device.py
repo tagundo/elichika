@@ -167,7 +167,7 @@ def install_catalog_changes(device, source, names, pack):
                 transfer.kill()
 
 
-def prepare(device, apk, expected_sha, fixture_root, receipt_path, stock_pack):
+def prepare(device, apk, expected_sha, fixture_root, receipt_path, stock_pack, *, build_fixture=stage_fixture):
     ensure(device.run("shell", "id", "-u").strip() == "0" and
            device.platform()["abi"] == "arm64-v8a" and not device.run("reverse", "--list").strip(),
            "The disposable ARM64 delivery device has unexpected privileges or connections")
@@ -194,7 +194,7 @@ def prepare(device, apk, expected_sha, fixture_root, receipt_path, stock_pack):
     with TemporaryDirectory(prefix="before-mod-initialized-") as temporary:
         captured = Path(temporary)
         capture_catalogs(device, captured / RELATIVE_CATALOGS, initialized)
-        fixture = stage_fixture(captured, fixture_root, stock_pack)
+        fixture = build_fixture(captured, fixture_root, stock_pack)
     names = fixture["changedCatalogs"]
     ensure(fixture["sourceCatalogSha256"] == initialized and
            "masterdata.db" in names and "asset_a_en.db" in names and len(names) == len(set(names)) and
@@ -215,7 +215,7 @@ def prepare(device, apk, expected_sha, fixture_root, receipt_path, stock_pack):
     actual = installed_catalog_hashes(device, expected)
     ensure(actual == expected and verify_installed_payload(device, manifest) == official,
            "The disposable managed fixture did not reach the app's canonical catalog paths")
-    return {"installedFromCandidateApk": expected_sha, "disposableSerial": SERIAL,
+    return {"installedFromCandidateApk": expected_sha, "disposableSerial": device.command[-1],
             "signedPayloadRevision": manifest["revision"], "signedPayloadManifestSha256": manifest_sha,
             "officialInputsMatchApk": True, "fixtureUsesInitializedCatalogs": True,
             "changedCatalogs": names, "appOwnedCatalogSha256": actual, "managedPack": pack}
@@ -228,9 +228,15 @@ def main():
     parser.add_argument("--fixture-root", required=True, type=Path)
     parser.add_argument("--fixture", required=True, type=Path)
     parser.add_argument("--stock-pack", required=True, type=Path)
+    parser.add_argument("--serial", default=SERIAL)
+    parser.add_argument("--stage-scene", action="store_true",
+                        help="Use only the pinned stock scene admission fixture.")
     args = parser.parse_args()
-    result = prepare(Device("adb", SERIAL, isolated_editor=True), args.apk, args.apk_sha256,
-                     args.fixture_root, args.fixture, args.stock_pack)
+    build_fixture = stage_fixture
+    if args.stage_scene:
+        from stage_scene_fixture import stage_fixture as build_fixture
+    result = prepare(Device("adb", args.serial, isolated_editor=True), args.apk, args.apk_sha256,
+                     args.fixture_root, args.fixture, args.stock_pack, build_fixture=build_fixture)
     print(json.dumps(result, indent=2, sort_keys=True))
 
 
