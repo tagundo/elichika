@@ -135,6 +135,7 @@ def prepare(toolkit, *, stop_at_home=False):
     (qa / "mv_export_focus.py").write_text(focus, encoding="utf-8")
     (qa / "unity_ui.registered.bundle.js").write_bytes(standalone_observer(bundle))
     shutil.copyfile(HERE / "registered_replay.py", qa / "registered_replay.py")
+    shutil.copyfile(REPO / "qa-mvdump/mvdump_prefs.py", qa / "mvdump_prefs.py")
     shutil.copyfile(HERE / "standalone_settings.py", qa / "standalone_settings.py")
     download_driver.write_text(download, encoding="utf-8")
     ocr_input.write_text(ocr, encoding="utf-8")
