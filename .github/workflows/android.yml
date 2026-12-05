@@ -171,9 +171,10 @@ jobs:
 
   original-mv-release-candidate:
     if: >-
-      github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      always() && github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
       github.ref != 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.6' &&
-      inputs.original_mv_release_candidate && inputs.release_tag == ''
+      inputs.original_mv_release_candidate && inputs.release_tag == '' &&
+      (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.original_mv_editor_host_run != ''))
     needs: build
     permissions:
       actions: read
@@ -183,8 +184,9 @@ jobs:
       verify_editor: true
       editor_diagnostics: private-worker
       editor_host_sha256: ${{ needs.build.outputs.apk_sha256 }}
+      editor_host_run_id: ${{ inputs.original_mv_editor_host_run }}
       release_signed_candidate: true
-      release_version_name: ${{ needs.build.outputs.version_name }}
+      release_version_name: ${{ needs.build.outputs.version_name || inputs.build_version }}
       release_version_code: ${{ needs.build.outputs.version_code }}
     secrets:
       RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -196,6 +198,7 @@ jobs:
     if: >-
       github.event_name != 'workflow_dispatch' ||
       (github.ref != 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.6' && inputs.original_mv_editor_diagnostics != 'page-loader' &&
+       !(inputs.original_mv_release_candidate && inputs.original_mv_editor_host_run != '') &&
        ((!inputs.original_mv_runtime_qa && !inputs.original_mv_editor_qa && !inputs.original_mv_sifac_qa && !inputs.original_mv_edited_timeline_qa && inputs.original_mv_camera_clip_qa == 'off' && inputs.original_mv_editor_diagnostics != 'page-mv' && inputs.original_mv_editor_diagnostics != 'private-profile' && !startsWith(inputs.original_mv_editor_diagnostics, 'private-worker')) ||
         ((inputs.original_mv_editor_qa || inputs.original_mv_sifac_qa) && inputs.release_tag == '' && inputs.original_mv_editor_host_run == '')))
     runs-on: ubuntu-latest
