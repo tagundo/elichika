@@ -121,8 +121,8 @@ DECK_GATE = """            from registered_replay import (
                 first = original_tab_point(tree, TARGET)
                 geometry = state.get('registered_deck_geometry')
                 if first or geometry is None:
-                    screen = tree.get('screen') or {}
-                    geometry = display_evidence(screen, context['native'], device, semantics.unity_surface_bounds)
+                    deck_screen = tree.get('screen') or {}
+                    geometry = display_evidence(deck_screen, context['native'], device, semantics.unity_surface_bounds)
                     state['registered_deck_geometry'] = geometry
                 deck_observation.update(geometry)
                 if first and geometry['nativeSurfaceMatches'] and geometry['screenshotMatches']:

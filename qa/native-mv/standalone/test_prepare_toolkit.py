@@ -22,7 +22,8 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
         cls.attempt = "def attempt():\n    for _ in (0,):\n" + selector
 
     def run_deck(self, *, selected_live, original, now=1, entered=None, deck_type=1, nodes=(), confirm_popup=None,
-                 first=None, second=None, tap=None, clickable=True, display_size=(720, 1280), surface_matches=True):
+                 first=None, second=None, tap=None, clickable=True, display_size=(720, 1280), surface_matches=True,
+                 repeat=False):
         target = 93000
         choose, sleep = Mock(return_value=True), Mock()
         result = {"mv_selection": {}}
@@ -42,9 +43,16 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
         surface_bounds = Mock(side_effect=None if surface_matches else ValueError("Different native Surface bounds"))
         scope.update(context={"native": Mock(return_value=[])}, device=SimpleNamespace(adb=Mock(return_value=screenshot)),
                      semantics=SimpleNamespace(unity_surface_bounds=surface_bounds))
-        exec(self.attempt, scope)
+        attempt = self.attempt
+        if repeat:
+            scope["capture_screen"] = Mock()
+            attempt = attempt.replace("    for _ in (0,):\n",
+                                      "    screen = capture_screen\n    for _ in (0, 1):\n        screen('deck')\n", 1)
+        exec(attempt, scope)
         with patch("registered_replay.run_registered", return_value="registered") as run:
             returned = scope["attempt"]()
+            if repeat:
+                self.assertEqual(scope["capture_screen"].call_count, 2)
             return returned, choose, sleep, run, result, scope["rpc"]
 
     def test_exact_original_tap_hands_off_without_waiting_or_seeking(self):
@@ -72,6 +80,12 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
                 choose.assert_not_called()
                 run.assert_not_called()
                 self.assertIs(result["registered_deck"]["originalNativeClickable"], clickable)
+
+    def test_deck_display_probe_preserves_the_screenshot_callback_for_the_next_iteration(self):
+        _, choose, _, run, result, _ = self.run_deck(selected_live=93000, original=False, repeat=True)
+        choose.assert_not_called()
+        run.assert_not_called()
+        self.assertTrue(result["registered_deck"]["nativeSurfaceMatches"])
 
     def test_ordinary_export_wait_and_stock_home_probe_are_preserved(self):
         self.assertIn(DECK_PLAY_WAIT, self.ordinary)
