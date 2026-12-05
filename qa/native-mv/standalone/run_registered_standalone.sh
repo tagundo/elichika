@@ -116,6 +116,7 @@ if [[ ${#probe[@]} == 0 ]]; then
   export REGISTERED_STANDALONE_OBSERVE_DEPTH=1
   export MV_PRESEED_QUALITY=10
 fi
+if (( ${#draft_playback[@]} != 0 )); then export REGISTERED_EXPECT_NATIVE_PICKER=1; fi
 if [[ ${probe[1]:-} == deck ]]; then
   export MV_EXPORT_LIVE="${live:-12035}" MV_PRESEED_QUALITY=10
 fi

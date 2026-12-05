@@ -105,7 +105,8 @@ class StartupMetricsTest(unittest.TestCase):
             metrics = root / "metrics.json"
             native = {"status": "REGISTERED_STANDALONE_VERIFIED", "owned_diagnostic_game_stop_proved": True,
                       "client_bytes_unchanged": True, "actual_client_authentication": {"successful_recent_accounts": 1},
-                      "mv_focus": {"mv_selection": {"music": {"verified": True}, "deck": {"originalDeck": True}}}}
+                      "mv_focus": {"mv_selection": {"music": {"verified": True}, "deck": {"originalDeck": True}},
+                                   "registered_deck": {"nativePickerVerified": True}}}
             witness = {"schema": SCHEMA, "status": "verified", "phase": "finished", "naturalFinish": True,
                        "standaloneProcessVerified": True, "stageSceneVerified": True, "loadedCostumeVerified": True}
             command = ["startup_metrics", "--evidence", str(root), "--log", str(root / "absent"),

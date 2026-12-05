@@ -23,6 +23,14 @@ DECK_TARGET_ANCHOR = ";entry.target=mvUiTarget(button,screen,raycaster);}"
 RAYCAST_ID_ANCHOR = 'firstName: text(maybe(hit, "get_name", null)), firstPath: hierarchy(transform(hit)) };'
 CLIPPING_ANCHOR = 'function rectAndClipping(tr, screen) {\n    var canvas = canvasFor(tr), original = rawRect(tr, canvas, screen);'
 UI_TARGET_ANCHOR = 'function mvUiTarget(object,screen,raycaster) {\n  var geometry = rectAndClipping(transform(object),screen), activity = active(object);'
+STAGE_VO_ANCHOR = '    result.deckRoots.push(info);'
+STAGE_VO_READ = """    info.selectedStageId=mvNumber(mvBacking(mvReadField(object,"selectedStage"),"StageId"));
+    var options=mvBacking(mvBacking(vo,"StageVO"),"SelectableStageVOs");
+    if (options && typeof options.length==="number" && options.length<=8) {
+      info.stageOptions=[];
+      for (var i=0;i<options.length;i++) info.stageOptions.push(mvNumber(mvBacking(options.get(i),"StageId")));
+    }
+"""
 DECK_TARGET_READ = """;entry.target=mvUiTarget(button,screen,raycaster);
           entry.target.interactable=interactable(button);
           Object.assign(entry.target, standaloneDeckControl(button));
@@ -124,7 +132,10 @@ function standaloneAreaProjection(area) {
 }
 """
 DECK_ANCHOR = "            if choose(tree, [r'^PlayButton$'], 'start-mv'):\n"
-DECK_PLAY = "            if deck_live == TARGET and original is True and choose(tree, [r'^PlayButton$'], 'start-mv'):\n"
+DECK_PLAY = """            native_picker_ready = (os.getenv('REGISTERED_EXPECT_NATIVE_PICKER') != '1'
+                                   or deck_observation['nativePickerVerified'] is True)
+            if deck_live == TARGET and original is True and native_picker_ready and choose(tree, [r'^PlayButton$'], 'start-mv'):
+"""
 DECK_PROOF = "                result['mv_selection']['deck'] = dict(deck, verified=deck_live == TARGET, t=round(time.monotonic() - started))\n"
 CONFIRM_CONTROLS = "[r'^ButtonPositive[MLS]?$', r'^(?:OK|Ok|Yes|Close|Confirm|Download|Start|Skip|Next)$', r'^CloseButton$', r'^ButtonClose$']"
 CONFIRM_ANCHOR = "        if choose(scoped, " + CONFIRM_CONTROLS + ",\n                  'generic-confirm', cooldown=12):\n"
@@ -255,6 +266,7 @@ def standalone_observer(bundle):
                              "Deck type and hit readers")
     source, _ = replace_once(source, RAYCAST_ID_ANCHOR, 'firstId: String(instanceId(hit)), '+RAYCAST_ID_ANCHOR,
                              "Private raycast object identity")
+    source, _ = replace_once(source, STAGE_VO_ANCHOR, STAGE_VO_READ + STAGE_VO_ANCHOR, "Native selected stage and slots")
     source, _ = replace_once(source, CLIPPING_ANCHOR,
                              CLIPPING_ANCHOR.replace('tr, screen)', 'tr, screen, projection)', 1)
                              .replace('= canvasFor(tr)', '= projection || canvasFor(tr)', 1),
