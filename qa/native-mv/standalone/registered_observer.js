@@ -5,6 +5,7 @@
   var registeredStageClipPath = null, registeredGraphSearches = 0;
   var registeredRenderListener = null, registeredPendingRender = null, registeredLastRender = null;
   var registeredOpticalTracks = null;
+  var registeredLegs = null, registeredLegSearches = 0;
   ALLOW["UnityEngine.Shader"].push("GetGlobalTexture");
   SIG["UnityEngine.Shader::GetGlobalTexture"] = INT;
   ALLOW["UnityEngine.RenderTexture"].push("get_depth", "IsCreated");
@@ -39,6 +40,8 @@
       registeredGraphSearches = 0;
       registeredLastRender = null;
       registeredOpticalTracks = null;
+      registeredLegs = null;
+      registeredLegSearches = 0;
     }
     result.live = H.call(selected, "get_LiveMasterId");
     result.musicGeneration = registeredGeneration;
@@ -157,7 +160,41 @@
     return result;
   }
 
-  function registeredPostRender(director, playable, playableAsset, machine, rig, verifyOptics) {
+  function registeredKnees(ctx, member) {
+    var transform = "UnityEngine.Transform";
+    if (!registeredLegs) {
+      if (registeredLegSearches++ >= 3) return null;
+      var body = H.call(member.object, "get_BodyParts");
+      var hips = trOf(ctx, H.call(body, "get_LeftHand"));
+      for (var depth = 0; depth < 18 && alive(hips) && nameOf(ctx, hips) !== "Hips"; depth++) {
+        hips = refValue(inv(ctx, transform, "get_parent", hips));
+      }
+      if (!alive(hips) || nameOf(ctx, hips) !== "Hips") return null;
+      var legs = ["Left", "Right"].map(function (side) {
+        var thigh = side + "UpLeg", calf = thigh + "/" + side + "Leg";
+        return [thigh, calf, calf + "/" + side + "Foot"].map(function (path) {
+          return refValue(inv(ctx, transform, "Find", hips, [Il2Cpp.string(path)]));
+        });
+      });
+      if (!legs.every(function (leg) { return leg.every(alive); })) return null;
+      registeredLegs = legs;
+    }
+    var angles = registeredLegs.map(function (leg) {
+      var points = leg.map(function (joint) {
+        return raw(ctx, inv(ctx, transform, "get_position", joint), 3, "kneeProbe", 9);
+      });
+      if (!points.every(function (point) { return point && point.every(Number.isFinite); })) return null;
+      var thigh = points[1].map(function (value, axis) { return value - points[0][axis]; });
+      var calf = points[2].map(function (value, axis) { return value - points[1][axis]; });
+      var length = Math.hypot.apply(null, thigh) * Math.hypot.apply(null, calf);
+      if (!(length > .01)) return null;
+      var cosine = thigh.reduce(function (sum, value, axis) { return sum + value * calf[axis]; }, 0) / length;
+      return Math.acos(Math.max(-1, Math.min(1, cosine))) * 180 / Math.PI;
+    });
+    return angles.every(Number.isFinite) ? {leftDegrees: angles[0], rightDegrees: angles[1]} : null;
+  }
+
+  function registeredPostRender(director, playable, playableAsset, machine, rig, verifyOptics, member) {
     var manager = H.call(director, "get_CameraManager");
     var main = H.call(manager, "get_MainCamera"), camera = H.call(main, "get_Camera");
     if (!alive(camera) || !alive(rig)) return false;
@@ -187,6 +224,9 @@
                 render.seconds >= 80 && render.seconds <= 85)) {
               try { render.optics = registeredCameraOptics(request.ctx, request.main, request.playableAsset); } catch (_) {}
             }
+            if (request.member) {
+              try { render.knees = registeredKnees(request.ctx, request.member); } catch (_) {}
+            }
             registeredLastRender = render;
           } catch (_) {}
         }
@@ -194,7 +234,7 @@
     }
     registeredPendingRender = {ctx: new Ctx("frame", {}), tid: Process.getCurrentThreadId(), camera: camera.handle,
       generation: registeredGeneration, playable: playable, playableAsset: playableAsset, machine: machine, rig: rig,
-      main: main, verifyOptics: verifyOptics};
+      main: main, verifyOptics: verifyOptics, member: member};
     return true;
   }
 
@@ -762,7 +802,11 @@
           } catch (_) {}
           if (withStageIdentity === true && (stageReadbackWindow || opticsReadbackWindow) && alive(rig)) {
             if (stageReadbackWindow) try { result.stagePreGraph = registeredGraphClocks(ctx, playable); } catch (_) {}
-            try { result.stagePostRenderArmed = registeredPostRender(director, playable, playableAsset, machine, rig, verifyOptics === true); } catch (_) {}
+            var kneeWindow = verifyOptics === true && (result.seconds >= 55 && result.seconds <= 57 ||
+              result.seconds >= 78.6 && result.seconds <= 81);
+            var kneeMember = kneeWindow && members.length === 1 && members[0].memberId === 9 ? members[0] : null;
+            try { result.stagePostRenderArmed = registeredPostRender(director, playable, playableAsset, machine, rig,
+              verifyOptics === true, kneeMember); } catch (_) {}
           }
           if (floorWindow) {
             try { result.stageFloor = registeredStageFloor(ctx, rig); } catch (_) { result.stageFloor = null; }

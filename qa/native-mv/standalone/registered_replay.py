@@ -550,6 +550,7 @@ class Playback:
         self.post_cracker = StageCrackerWitness(cracker) if cracker else None
         self.stage_readback = {"beforeRender": {}, "afterRender": {}}
         self.optical_readback = {}
+        self.knee_readback = []
         self.render_hook_armed = False
         self.last_post_frame = None
 
@@ -614,6 +615,12 @@ class Playback:
             return
         self.last_post_frame = post["frame"]
         readback(post, "afterRender", post.get("graph") or {})
+        angles = post.get("knees")
+        if isinstance(angles, dict) and len(self.knee_readback) < 24:
+            left, right = angles.get("leftDegrees"), angles.get("rightDegrees")
+            if all(type(angle) in (int, float) and 0 <= angle <= 180 for angle in (left, right)):
+                self.knee_readback.append({"seconds": round(post["seconds"], 6), "frame": post["frame"],
+                                           "leftDegrees": round(left, 4), "rightDegrees": round(right, 4)})
         if self.target.get("verifyDetachedDonorPost"):
             self.observe_optics(post)
         if self.post_transform:
@@ -777,6 +784,9 @@ class Playback:
                                              "captureSource": "original-main-camera-post-render", "windows": self.optical_readback}
         if self.ribbon:
             result["nativeMemberRibbon"] = self.ribbon.metrics()
+        if self.knee_readback:
+            result["nativeKneeSamples"] = {"captureSource": "original-main-camera-post-render",
+                                           "samples": self.knee_readback}
         return result
 
     def metrics(self):
