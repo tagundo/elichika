@@ -2147,14 +2147,20 @@ struct MvBootstrap {
                             }
                         }
 #endif
-                        if (!command && editorTransport && request.liveMaster >= 93000 &&
-                            request.asset == static_cast<int64_t>(request.liveMaster) * 100 + 1 &&
+                        const bool registeredMember = request.liveMaster >= 93000 &&
+                            request.asset == static_cast<int64_t>(request.liveMaster) * 100 + 1;
+#ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
+                        const bool stockNicoMember = request.liveMaster == 10001 && request.asset == 1000101 && request.deck == 1;
+#else
+                        constexpr bool stockNicoMember = false;
+#endif
+                        if (!command && editorTransport && (registeredMember || stockNicoMember) &&
                             memberSkinObservations < 3 && now >= nextMemberSkinObservation &&
                             (memberSkinObservations < 2 || (reading->position >= 22 && reading->position < 24))) {
                             nextMemberSkinObservation = now + std::chrono::milliseconds(900);
                             ++memberSkinObservations;
                             try {
-                                detail = game->observeMemberSkins(director, request.deck, reading->position);
+                                detail = game->observeMemberSkins(director, request.deck, reading->position, stockNicoMember ? 9 : 0);
                             } catch (const std::exception &) {
                                 memberSkinObservations = 3;
                                 detail = "Original member skin observation unavailable";

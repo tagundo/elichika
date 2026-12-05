@@ -17,6 +17,7 @@ ROW = re.compile(
     r"animated=(\d+) skins=(\d+) cameraVisible=(\d+) firstMember=(\d+) "
     r"body=([\d/]+) hair=([\d/]+) face=([\d/]+)"
     r"(?: bodyFlags=([\d/]+) bodyLayer=(-?\d+) cameraMask=(\d+))?"
+    r"(?: activeCameraMask=(\d+) activeCameras=(\d+) focusedInitialized=(\d+))?"
     r"(?: rootMM=([\d,-]+) rootQ1e4=([\d,-]+) rootScale1e3=([\d,-]+))?"
     r"(?: (?:parentMM=([\d,-]+) parentQ1e4=([\d,-]+)|parent=none))?"
     r"(?: hipsLocalMM=([\d,-]+) hipsWorldMM=([\d,-]+))?"
@@ -41,7 +42,10 @@ def samples(log):
             ensure(len(values) == 4, "Unexpected original member visibility flags")
             metadata["body"].update(dict(zip(("active", "enabled", "unityVisible", "cameraLayer"), values)))
             metadata["body"].update(layer=int(layer), cameraMask=int(mask))
-        for name, value in zip(VECTORS, lanes[14:]):
+        union, cameras, initialized = lanes[14:17]
+        if union is not None:
+            metadata.update(activeCameraMask=int(union), activeCameras=int(cameras), memberInitialized=bool(int(initialized)))
+        for name, value in zip(VECTORS, lanes[17:]):
             if value is not None:
                 metadata[name] = [int(part) for part in value.split(",")]
         unique[metadata["timeMS"]] = metadata

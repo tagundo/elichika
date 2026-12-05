@@ -47,7 +47,7 @@
 
     // Inspect the instantiated member and meshes during ordinary Android MV playback.
     // Renderer visibility and the MV camera layer mask are supporting draw evidence.
-    std::string observeMemberSkins(Ref director, int32_t deck, double seconds) {
+    std::string observeMemberSkins(Ref director, int32_t deck, double seconds, int32_t focusMember) {
         const Class integer = klass("System", "Int32"), unsignedInt = klass("System", "UInt32");
         const Class boolean = klass("System", "Boolean"), string = klass("System", "String");
         const Class type = klass("System", "Type"), object = klass("UnityEngine", "Object");
@@ -72,8 +72,16 @@
         const Ref cameras = call(method(directorBase, "get_CameraManager", false, cameraManager), director);
         const Ref main = cameras ? call(method(cameraManager, "get_MainCamera", false, coreCamera), cameras) : nullptr;
         const Ref nativeCamera = main ? call(method(coreCamera, "get_Camera", false, camera), main) : nullptr;
-        const auto mask = nativeCamera ? static_cast<uint32_t>(
-            value<int32_t>(method(camera, "get_cullingMask", false, integer), nativeCamera)) : 0;
+        const Method cullingMask = method(camera, "get_cullingMask", false, integer);
+        const auto mask = nativeCamera ? static_cast<uint32_t>(value<int32_t>(cullingMask, nativeCamera)) : 0;
+        const Ref activeCameras = call(method(camera, "get_allCameras", true, camera, {}, true), nullptr);
+        const auto cameraCount = activeCameras ? api.array_length(activeCameras) : 0;
+        if (cameraCount > 24) throw std::runtime_error("Unexpected original camera count");
+        uint32_t activeCameraMask = 0;
+        for (int32_t i = 0; i < static_cast<int32_t>(cameraCount); ++i) {
+            const Ref frameCamera = arrayItem(activeCameras, i);
+            if (frameCamera) activeCameraMask |= static_cast<uint32_t>(value<int32_t>(cullingMask, frameCamera));
+        }
 
         const Method getInfo = method(member, "get_MemberInfo", false, memberInfo);
         const Method getId = method(memberInfo, "get_MasterId", false, integer);
@@ -100,6 +108,7 @@
 
         unsigned initialized = 0, animated = 0, loadedSkins = 0, visibleSkins = 0;
         int32_t firstMember = 0;
+        bool observedInitialized = false;
         Ref firstRig = nullptr;
         int32_t firstBodyLayer = -1;
         struct SkinSummary {
@@ -110,16 +119,22 @@
         for (int32_t index = 0; index < static_cast<int32_t>(count); ++index) {
             const Ref actor = arrayItem(members, index);
             if (!actor || api.object_get_class(actor) != member) continue;
-            initialized += value<uint8_t>(getInitialized, actor) != 0;
+            const bool actorInitialized = value<uint8_t>(getInitialized, actor) != 0;
+            initialized += actorInitialized;
             const Ref info = call(getInfo, actor);
-            if (!index && info) firstMember = value<int32_t>(getId, info);
+            const int32_t actorId = info ? value<int32_t>(getId, info) : 0;
+            const bool observed = focusMember ? actorId == focusMember : !index;
+            if (observed) {
+                firstMember = actorId;
+                observedInitialized = actorInitialized;
+            }
             const Ref parts = call(getParts, actor);
             const Ref rig = parts ? call(getAnimator, parts) : nullptr;
             const Ref rigTransform = rig ? call(getTransform, rig) : nullptr;
             const Ref rigObject = rig ? call(getGame, rig) : nullptr;
             if (!rigObject || !rigTransform) continue;
             ++animated;
-            if (!index) firstRig = rigTransform;
+            if (observed) firstRig = rigTransform;
             const Ref draws = call(getDraws, rigObject, query);
             const auto drawCount = draws ? api.array_length(draws) : 0;
             if (drawCount > 128) throw std::runtime_error("Too many original member skin renderers");
@@ -151,7 +166,7 @@
                 const bool unityVisible = value<uint8_t>(getVisible, draw);
                 const bool visible = active && enabled && unityVisible && cameraLayer;
                 visibleSkins += visible;
-                if (index) continue;
+                if (!observed) continue;
                 const auto name = text(call(getName, shared));
                 const int kind = name == u"Body" ? 0 : name == u"Hair" ? 1 : name == u"Face" ? 2 : -1;
                 if (kind < 0) continue;
@@ -191,6 +206,9 @@
         result += " bodyFlags=" + std::to_string(body.active) + "/" + std::to_string(body.enabled) +
             "/" + std::to_string(body.unityVisible) + "/" + std::to_string(body.cameraLayer) +
             " bodyLayer=" + std::to_string(firstBodyLayer) + " cameraMask=" + std::to_string(mask);
+        result += " activeCameraMask=" + std::to_string(activeCameraMask) +
+            " activeCameras=" + std::to_string(cameraCount) + " focusedInitialized=" +
+            std::to_string(observedInitialized);
         if (firstRig) {
             try {
                 result += observeMemberOrigin(firstRig, transform, getParent);

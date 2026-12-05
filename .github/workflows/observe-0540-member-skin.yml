@@ -1,7 +1,7 @@
-name: Verify 0540 original Unity member geometry
+name: Compare stock and registered Nico initialization
 on:
   push:
-    branches: [codex/native-mv-member-skin-observation]
+    branches: [codex/0540-stock-init-comparison]
 
 jobs:
   original-member-skin:

@@ -797,14 +797,14 @@ jobs:
           set -euo pipefail
           umask 077
           [[ "$GITHUB_REPOSITORY" == tagundo/elichika &&
-             "$GITHUB_REF" == refs/heads/codex/native-mv-member-skin-observation ]]
+             "$GITHUB_REF" == refs/heads/codex/0540-stock-init-comparison ]]
           work="$RUNNER_TEMP/mv"
           pack="$work/SIFAC-0540.sifasmv"
           trap 'unlink "$pack" 2>/dev/null || true' EXIT
           gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/836093090" > "$pack"
           python3 -m venv "$work/member-skin-venv"
           "$work/member-skin-venv/bin/pip" install --disable-pip-version-check websockets==15.0.1 Pillow==11.3.0
-          PYTHONPATH="$PWD/qa/native-mv/server" "$work/member-skin-venv/bin/python" -B qa/native-mv/local-app/check_registered_member_skin.py \
+          PYTHONPATH="$PWD/qa/native-mv/server" "$work/member-skin-venv/bin/python" -B qa/native-mv/local-app/compare_registered_member_init.py \
             --serial 127.0.0.1:5555 --pack "$pack"
       - name: Verify the privately registered 0540 MV in original Unity
         if: success() && inputs.verify_sifac && !inputs.verify_existing_0540_skin
