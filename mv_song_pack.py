@@ -14,7 +14,7 @@ from zlib import error as ZlibError
 
 from adminui.addon_files import _rename_no_replace
 from database_maintenance import guard
-from mv_song_catalog_delta import apply_delta, validate_delta
+from mv_song_catalog_delta import MAX_PREDECESSORS, apply_delta, installed_catalog_digest, validate_delta
 
 
 SCHEMA = "elichika.mv-song-pack/1"
@@ -50,7 +50,7 @@ class Content:
 class Profile:
     catalog: Content
     files: dict
-    replaces: Content | None = None
+    replaces: Content | tuple[Content, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -150,6 +150,12 @@ def _content(value, limit):
     return Content(value["bytes"], value["sha256"])
 
 
+def _previous_entries(target, replaces):
+    if isinstance(replaces, Content):
+        return [(f"catalog/{target}.previous.json", replaces)]
+    return [(f"catalog/{target}.previous.{item.sha256}.json", item) for item in replaces or ()]
+
+
 def _read_package(archive):
     raw = _manifest(archive)
     _require(isinstance(raw, dict) and raw.get("schema") in (SCHEMA, SIFAC_0540_SCHEMA),
@@ -183,12 +189,18 @@ def _read_package(archive):
         expanded[catalog_path] = catalog.bytes
         replaces = None
         if "replaces" in profile:
-            replaces = _content(profile["replaces"], MAX_JSON)
-            prior_path = f"catalog/{target}.previous.json"
-            _require(_entry(archive, prior_path, MAX_JSON).file_size == replaces.bytes,
-                     "The previous MV catalog size differs.")
-            members.add(prior_path)
-            expanded[prior_path] = replaces.bytes
+            previous = profile["replaces"]
+            if isinstance(previous, list):
+                _require(2 <= len(previous) <= MAX_PREDECESSORS, "Invalid number of previous MV catalogs.")
+                replaces = tuple(_content(item, MAX_JSON) for item in previous)
+                _require(len({item.sha256 for item in replaces}) == len(replaces), "The MV repeats a previous catalog.")
+            else:
+                replaces = _content(previous, MAX_JSON)
+            for prior_path, descriptor in _previous_entries(target, replaces):
+                _require(descriptor.sha256 != catalog.sha256 and _entry(archive, prior_path, MAX_JSON).file_size == descriptor.bytes,
+                         "The previous MV catalog is unchanged or its size differs.")
+                members.add(prior_path)
+                expanded[prior_path] = descriptor.bytes
         rows = profile["files"]
         _require(isinstance(rows, dict) and 4 <= len(rows) <= 48 and chart in rows
                  and ((motion in rows) == (target == "editor")),
@@ -267,9 +279,13 @@ def _catalog(archive, package, target, profile):
     scope = {"live_id": package.live_id, "asset_id": package.asset_id, "pack_names": packs}
     identity = validate_delta(delta, **scope)
     _require(package.stage_id in identity["difficultyIds"], "The MV catalog lacks its installed chart.")
-    if profile.replaces is not None:
-        scope["previous"] = _read_catalog(archive, f"catalog/{target}.previous.json", profile.replaces)
-        scope["previous_sha256"] = profile.replaces.sha256
+    previous = {descriptor.sha256: _read_catalog(archive, name, descriptor)
+                for name, descriptor in _previous_entries(target, profile.replaces)}
+    if len(previous) == 1:
+        (digest, snapshot), = previous.items()
+        scope.update(previous_sha256=digest, previous=snapshot)
+    elif previous:
+        scope["predecessors"] = previous
     scope["catalog_sha256"] = profile.catalog.sha256
     return delta, scope, identity["pickerStageId"]
 
@@ -289,17 +305,22 @@ def _selected_target(root, archive, package, requested):
     _require(requested is None or (isinstance(requested, str) and requested in available),
              "The MV archive has no such playback target.")
     if requested is None:
+        receipt = installed_catalog_digest(root, package.live_id)
+        known = [name for name, profile in available.items() if receipt == profile.catalog.sha256 or any(
+            receipt == descriptor.sha256 for _, descriptor in _previous_entries(name, profile.replaces))]
+        if len(known) == 1:
+            return known[0]
         installed = [name for name, profile in available.items()
                      if all(_destination(root, relative).is_file() for relative in profile.files)]
         if len(installed) == 1:
             return installed[0]
         for target, profile in available.items():
-            if profile.replaces is None:
-                continue
-            snapshot = _read_catalog(archive, f"catalog/{target}.previous.json", profile.replaces)
-            base = validate_delta(snapshot, live_id=package.live_id, asset_id=package.asset_id)
-            if all(_destination(root, f"static/{name}").is_file() for name in base["packNames"]):
-                installed.append(target)
+            for name, descriptor in _previous_entries(target, profile.replaces):
+                snapshot = _read_catalog(archive, name, descriptor)
+                base = validate_delta(snapshot, live_id=package.live_id, asset_id=package.asset_id)
+                if all(_destination(root, f"static/{name}").is_file() for name in base["packNames"]):
+                    installed.append(target)
+                    break
         if len(set(installed)) == 1:
             return installed[0]
         if "editor" in available and _editor_version() >= _motion_version(archive, package, available["editor"]):

@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import os
+import sqlite3
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -27,7 +28,7 @@ def descriptor(data):
     return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
-def create_pack(path, *, targets=("editor", "standalone"), extra=None, corrupt=False):
+def create_pack(path, *, targets=("editor", "standalone"), extra=None, corrupt=False, predecessors=None):
     chart = encode({"live_difficulty_id": DIFFICULTY})
     motion = b"MVSTG04\0" + ASSET.to_bytes(4, "little")
     catalog = encode({"mock": True})
@@ -43,6 +44,13 @@ def create_pack(path, *, targets=("editor", "standalone"), extra=None, corrupt=F
         profiles[target] = {"files": files, "catalog": descriptor(catalog)}
         members[f"catalog/{target}.json"] = catalog
         members.update({"payload/" + files[key]["sha256"]: value for key, value in assets.items()})
+        previous = (predecessors or {}).get(target, ())
+        if len(previous) == 1:
+            profiles[target]["replaces"] = descriptor(previous[0])
+            members[f"catalog/{target}.previous.json"] = previous[0]
+        elif previous:
+            profiles[target]["replaces"] = [descriptor(value) for value in previous]
+            members.update({f"catalog/{target}.previous.{descriptor(value)['sha256']}.json": value for value in previous})
     members["manifest.json"] = encode({"schema": packs.SCHEMA, "name": "Nico", "liveId": LIVE,
                                        "assetId": ASSET, "region": "gl", "nativeAssetPlatform": "android",
                                        "targets": profiles})
@@ -74,6 +82,37 @@ class SongPackTest(unittest.TestCase):
                 create_pack(self.path, extra=entry)
                 with self.assertRaises(packs.PackError):
                     packs.describe(self.path)
+
+    @patch("mv_song_pack.validate_delta", return_value=IDENTITY)
+    def test_reads_single_and_alternate_predecessor_archive_members(self, _):
+        first, second = (encode({"revision": version}) for version in (1, 2))
+        for previous in ((first,), (first, second)):
+            with self.subTest(count=len(previous)):
+                create_pack(self.path, predecessors={"standalone": previous})
+                with packs._archive(self.path) as archive:
+                    package = packs._read_package(archive)
+                    _, scope, _ = packs._catalog(archive, package, "standalone", package.profiles["standalone"])
+                    if len(previous) == 1:
+                        self.assertEqual(scope["previous"], json.loads(first))
+                        self.assertEqual(scope["previous_sha256"], descriptor(first)["sha256"])
+                    else:
+                        self.assertEqual(scope["predecessors"],
+                                         {descriptor(body)["sha256"]: json.loads(body) for body in previous})
+        create_pack(self.path, predecessors={"standalone": (first, first)})
+        with self.assertRaisesRegex(packs.PackError, "repeats a previous catalog"):
+            packs.describe(self.path)
+
+    def test_profile_selection_keeps_the_receipted_standalone_install(self):
+        first, second, other = (encode({"base": name}) for name in ("r1", "r2", "editor"))
+        create_pack(self.path, predecessors={"editor": (other,), "standalone": (first, second)})
+        master = self.root / "assets/db/gl/masterdata.db"
+        master.parent.mkdir(parents=True)
+        with sqlite3.connect(master) as connection:
+            connection.execute("CREATE TABLE _elichika_mv_song_pack_receipt (live_id INTEGER PRIMARY KEY, digest TEXT NOT NULL)")
+            connection.execute("INSERT INTO _elichika_mv_song_pack_receipt VALUES (?,?)", (LIVE, descriptor(second)["sha256"]))
+        with packs._archive(self.path) as archive, patch.object(packs, "_editor_version", return_value=4):
+            package = packs._read_package(archive)
+            self.assertEqual(packs._selected_target(self.root, archive, package, None), "standalone")
 
     @patch("mv_song_pack.apply_delta")
     def test_reviewed_pack_must_match_the_actual_archive(self, mutate):

@@ -12,7 +12,11 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from live_install_core import encrypt_bytes
 from mv_song_catalog_delta import validate_delta
+from mv_song_pack import _archive, _read_package
 from mv_studio_manage import _package_version
+
+
+LEGACY_ARCHIVE_SHA256 = "1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5"
 
 
 def _json(value):
@@ -127,7 +131,30 @@ def _entry(name):
     return entry
 
 
-def _write_package(archive, output, timelines, body, prop):
+def _legacy_catalogs(path):
+    if path is None:
+        return {}
+    with _archive(path, expected_sha256=LEGACY_ARCHIVE_SHA256) as archive:
+        package = _read_package(archive)
+        catalogs = {target: archive.read(f"catalog/{target}.json") for target in package.profiles}
+    for raw in catalogs.values():
+        validate_delta(json.loads(raw), live_id=93000, asset_id=9300001)
+    return catalogs
+
+
+def _write_previous(updated, target, profile, previous, legacy):
+    primary = profile["catalog"]
+    alternate = _descriptor(legacy) if legacy is not None else None
+    if alternate is None or alternate == primary:
+        profile["replaces"] = primary
+        updated.writestr(_entry(f"catalog/{target}.previous.json"), previous)
+        return
+    profile["replaces"] = [primary, alternate]
+    for descriptor, raw in ((primary, previous), (alternate, legacy)):
+        updated.writestr(_entry(f"catalog/{target}.previous.{descriptor['sha256']}.json"), raw)
+
+
+def _write_package(archive, output, timelines, body, prop, legacy_catalogs):
     if any(data is not None and not data.startswith(b"UnityFS\x00") for data in (body, prop)):
         raise ValueError("Expected verified plaintext Unity body and prop bundles.")
     encrypted_body, encrypted_prop = (encrypt_bytes(data) if data is not None else None for data in (body, prop))
@@ -144,7 +171,6 @@ def _write_package(archive, output, timelines, body, prop):
                 raise ValueError("The old catalog differs from its manifest.")
             snapshot = json.loads(previous)
             replacements = _rewrite_catalog(snapshot, target, timelines.get(target), encrypted_body, encrypted_prop)
-            profile["replaces"] = profile["catalog"]
             for old, (new, data) in replacements.items():
                 del profile["files"]["static/" + old]
                 descriptor = _descriptor(data)
@@ -156,9 +182,9 @@ def _write_package(archive, output, timelines, body, prop):
             validate_delta(snapshot, live_id=93000, asset_id=9300001,
                            pack_names={Path(path).name for path in profile["files"] if path.startswith("static/")})
             catalog = _json(snapshot)
-            profile["catalog"] = _descriptor(catalog)
             updated.writestr(_entry(name), catalog)
-            updated.writestr(_entry(f"catalog/{target}.previous.json"), previous)
+            _write_previous(updated, target, profile, previous, legacy_catalogs.get(target))
+            profile["catalog"] = _descriptor(catalog)
             for item in profile["files"].values():
                 member = "payload/" + item["sha256"]
                 if member not in included:
@@ -168,10 +194,11 @@ def _write_package(archive, output, timelines, body, prop):
         updated.writestr(_entry("manifest.json"), _json(manifest))
 
 
-def build(archive, output, timelines, body, prop=None):
+def build(archive, output, timelines, body, prop=None, *, legacy_archive=None):
+    legacy_catalogs = _legacy_catalogs(legacy_archive)
     with TemporaryDirectory(prefix=".sifac-0540-revision-", dir=output.parent) as temporary:
         package = Path(temporary) / output.name
-        _write_package(archive, package, timelines, body, prop)
+        _write_package(archive, package, timelines, body, prop, legacy_catalogs)
         package.chmod(0o600)
         os.link(package, output)
 
@@ -184,13 +211,14 @@ def main():
     parser.add_argument("--standalone-timeline", type=Path)
     parser.add_argument("--body", type=Path)
     parser.add_argument("--prop", type=Path)
+    parser.add_argument("--legacy-archive", type=Path, help="The exact released r1 SIFAC-0540-Install.zip")
     args = parser.parse_args()
     timelines = {name: path.read_bytes() for name, path in (("editor", args.editor_timeline),
                  ("standalone", args.standalone_timeline)) if path is not None}
     if not timelines and args.body is None and args.prop is None:
         parser.error("Supply the verified revised pack payloads.")
     build(args.archive, args.output, timelines, args.body.read_bytes() if args.body else None,
-          args.prop.read_bytes() if args.prop else None)
+          args.prop.read_bytes() if args.prop else None, legacy_archive=args.legacy_archive)
 
 
 if __name__ == "__main__":
