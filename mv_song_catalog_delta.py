@@ -50,6 +50,9 @@ _LEGACY_RECEIPTS = {93000: {
 _MAIN_COLUMNS = ["package_key", "version", "pack_num"]
 _PACK_FIELDS = ("pack_name", "acb_pack_name", "awb_pack_name", "metapack_name")
 _PACK_TABLES = ("live_timeline", "stage", "live_prop_skeleton", "m_asset_sound", "m_asset_package_mapping")
+_CHARTLESS_MV = (93000, 9300001)
+_CHARTLESS_ADVANCED = 93000301
+_CHARTLESS_TYPES = {93000101: 10, 93000201: 20}
 
 
 def _require(condition, message):
@@ -270,6 +273,34 @@ def _pack_references(tables):
                     yield table, row[field]
 
 
+def standalone_difficulty_aliases(advanced):
+    """Clone the Advanced row for the two stock 0540 MV selector slots."""
+    expected = {"live_id": _CHARTLESS_MV[0], "live_3d_asset_master_id": _CHARTLESS_MV[1],
+                "live_difficulty_id": _CHARTLESS_ADVANCED, "live_difficulty_type": 30,
+                "difficulty_const_master_id": _CHARTLESS_ADVANCED}
+    _require(all(advanced.get(key) == value for key, value in expected.items()) and
+             {"skip_master_id", "autoplay_requirement_id", "is_count_target"} <= advanced.keys(),
+             "The standalone 0540 difficulty aliases require the original Advanced chart.")
+    return {identifier: {**advanced, "live_difficulty_id": identifier, "live_difficulty_type": difficulty,
+                         "skip_master_id": None, "autoplay_requirement_id": None, "is_count_target": 0}
+            for identifier, difficulty in _CHARTLESS_TYPES.items()}
+
+
+def _chartless_difficulties(song_id, asset_id, difficulties):
+    if (song_id, asset_id) != _CHARTLESS_MV:
+        return set()
+    rows = {row["live_difficulty_id"]: row for row in difficulties}
+    aliases = rows.keys() & _CHARTLESS_TYPES.keys()
+    if not aliases:
+        return aliases
+    _require(len(difficulties) == 3 and rows.keys() == {_CHARTLESS_ADVANCED, *_CHARTLESS_TYPES},
+             "The standalone 0540 catalog must include the exact two difficulty aliases and original chart.")
+    expected = standalone_difficulty_aliases(rows[_CHARTLESS_ADVANCED])
+    _require(all(_same(tuple(rows[key].values()), tuple(expected[key].values())) for key in aliases),
+             "A standalone 0540 difficulty alias differs from its original Advanced chart.")
+    return aliases
+
+
 def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
     catalogs = _structure(delta)
     files, main_headers = _fresh_rows(catalogs)
@@ -296,6 +327,10 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
                                   and _positive(row.get("live_difficulty_id")) and row["live_difficulty_id"] // 1000 == song_id
                                   for row in difficulties), "A difficulty belongs to another song.")
     difficulty_ids = {row["live_difficulty_id"] for row in difficulties}
+    chartless = _chartless_difficulties(song_id, asset_key, difficulties)
+    if chartless:
+        _require(any(row.get("id") == _CHARTLESS_ADVANCED for row in master.get("m_live_difficulty_const", ())),
+                 "The standalone 0540 difficulty aliases require the original chart constant.")
     difficulty_fields = {table: "live_difficulty_id" for table in (
         "m_live_difficulty_note_gimmick", "m_live_note_wave_gimmick_group", "m_live_playable_setting")}
     difficulty_fields.update({table: "live_difficulty_master_id" for table in (
@@ -303,7 +338,8 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
     difficulty_fields.update({"m_live_difficulty_const": "id", "m_live_difficulty_illust": "live_difficulty_m_id",
                               "m_live_difficulty_override_member_mapping": "difficulty_id"})
     for table, column in difficulty_fields.items():
-        _require(all(row.get(column) in difficulty_ids for row in master.get(table, ())),
+        _require(all(row.get(column) in difficulty_ids and row.get(column) not in chartless
+                     for row in master.get(table, ())),
                  f"An unrelated difficulty row is present in {table}.")
     picker_rows = master.get("m_live_mv", ())
     _require(all(row.get("mapping_id") == song_id for row in master.get("m_live_member_mapping", ()))
@@ -368,6 +404,8 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
              "The catalog does not bind exactly the managed files in the package.")
     identity = {"liveId": song_id, "assetId": asset_key, "musicId": music, "difficultyIds": sorted(difficulty_ids),
                 "pickerStageId": picker_stage, "packNames": sorted(owned), "catalogs": len(catalogs)}
+    if chartless:
+        identity["chartlessDifficultyIds"] = sorted(chartless)
     return identity, files, main_headers
 
 
@@ -496,11 +534,16 @@ def _replacement(connection, identity, catalogs, records, candidates, installed_
              "The installed MV song has changed since this update's base version.")
 
     # Stable member and chart identities preserve the player's saved MV decks and results.
-    for table in ("m_live_difficulty", "m_live_difficulty_const"):
-        column = "live_difficulty_id" if table == "m_live_difficulty" else "id"
-        _require({row[column] for row in previous_records[_MASTER].get(table, ())} ==
-                 {row[column] for row in records[_MASTER].get(table, ())},
-                 "An MV update must preserve existing chart IDs.")
+    old_master, new_master = previous_records[_MASTER], records[_MASTER]
+    old_difficulties = {row["live_difficulty_id"]: row for row in old_master["m_live_difficulty"]}
+    new_difficulties = {row["live_difficulty_id"]: row for row in new_master["m_live_difficulty"]}
+    added = new_difficulties.keys() - old_difficulties.keys()
+    _require(old_difficulties.keys() <= new_difficulties.keys() and
+             (not added or added == set(identity.get("chartlessDifficultyIds", ())) and
+              old_difficulties == {key: new_difficulties[key] for key in old_difficulties}) and
+             {row["id"] for row in old_master.get("m_live_difficulty_const", ())} ==
+             {row["id"] for row in new_master.get("m_live_difficulty_const", ())},
+             "An MV update must preserve existing chart IDs and only add exact chartless aliases.")
     for table in ("m_live_mv", "m_live_difficulty"):
         _require(connection.execute(f"SELECT 1 FROM {table} WHERE live_3d_asset_master_id=? AND live_id<>?",
                                     (asset, song)).fetchone() is None,
@@ -550,6 +593,11 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
                  "The previous MV registration schema differs.")
         candidates[digest] = old_catalogs, old_records, old_headers
     mv_studio_manage._require_guard(root)
+    aliases = identity.get("chartlessDifficultyIds", ())
+    for identifier in aliases:
+        chart = Path(root) / "assets/stages" / f"{identifier}.json"
+        _require(not chart.exists() and not chart.is_symlink(),
+                 f"A chart already exists for standalone MV difficulty {identifier}.")
     paths = {file: _catalog(root, file) for file in catalogs}
     _require(all(path.stat().st_nlink == 1 for path in paths.values()), "A writable GL catalog is hard-linked.")
     proof = {"catalogs": len(catalogs), "inserted": 0, "updated": 0, "deleted": 0,
@@ -567,6 +615,9 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
         connection.execute("PRAGMA trusted_schema=OFF")
         connection.execute("BEGIN IMMEDIATE")
         try:
+            if aliases and "m_live_difficulty_const" in _table_definitions(connection, "main"):
+                existing = connection.execute("SELECT 1 FROM m_live_difficulty_const WHERE id IN (?, ?)", aliases)
+                _require(existing.fetchone() is None, "A chart constant already exists for a standalone MV difficulty.")
             song, music = identity["liveId"], identity["musicId"]
             current = connection.execute("SELECT 1 FROM m_live WHERE music_id=? AND live_id<>?", (music, song)).fetchone()
             _require(current is None, "The imported MV soundtrack ID is already used by another song.")

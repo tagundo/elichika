@@ -278,7 +278,10 @@ def _catalog(archive, package, target, profile):
     packs = {Path(name).name for name in profile.files if PACK_PATH.fullmatch(name)}
     scope = {"live_id": package.live_id, "asset_id": package.asset_id, "pack_names": packs}
     identity = validate_delta(delta, **scope)
-    _require(package.stage_id in identity["difficultyIds"], "The MV catalog lacks its installed chart.")
+    chartless = identity.get("chartlessDifficultyIds", ())
+    _require(not chartless or target == "standalone", "Chartless MV difficulty aliases require the standalone target.")
+    _require(package.stage_id in identity["difficultyIds"] and package.stage_id not in chartless,
+             "The MV catalog lacks its installed chart.")
     previous = {descriptor.sha256: _read_catalog(archive, name, descriptor)
                 for name, descriptor in _previous_entries(target, profile.replaces)}
     if len(previous) == 1:
