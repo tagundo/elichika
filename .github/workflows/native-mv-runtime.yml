@@ -15,6 +15,9 @@ on:
       verify_sifac:
         type: boolean
         default: false
+      verify_sifac_standalone:
+        type: boolean
+        default: false
       editor_diagnostics:
         type: string
         default: 'off'
@@ -120,7 +123,7 @@ jobs:
   native-startup:
     runs-on: ubuntu-24.04-arm
     needs: compile-host
-    timeout-minutes: ${{ inputs.verify_sifac && 105 || inputs.deliver_verified_apk && 45 || 30 }}
+    timeout-minutes: ${{ inputs.verify_sifac && (inputs.verify_sifac_standalone && 165 || 105) || inputs.deliver_verified_apk && 45 || 30 }}
     # Normal callers grant read access. The dedicated draft caller grants write access.
     env:
       VERIFY_PLAYBACK: ${{ inputs.verify_playback }}
@@ -432,7 +435,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
       - uses: actions/setup-go@v5
-        if: inputs.verify_playback
+        if: inputs.verify_playback || (inputs.verify_sifac && inputs.verify_sifac_standalone)
         with:
           go-version: '1.22.12'
           cache: false
@@ -718,15 +721,27 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          VERIFY_SIFAC_STANDALONE: ${{ inputs.verify_sifac_standalone }}
         run: |
           set -euo pipefail
+          standalone_args=()
+          if [[ "$VERIFY_SIFAC_STANDALONE" == true ]]; then
+            standalone_args=("$RUNNER_TEMP/mv/LLAS_GL_FOVMOD_2026.11.27.1.apk" "$RUNNER_TEMP/sifac-0540-standalone-metrics.json")
+          fi
           bash qa/native-mv/local-app/run_registered_sifac_verify.sh \
-            "$RUNNER_TEMP/mv/local.apk" 127.0.0.1:5555 "$RUNNER_TEMP/sifac-0540-metrics.json"
+            "$RUNNER_TEMP/mv/local.apk" 127.0.0.1:5555 "$RUNNER_TEMP/sifac-0540-metrics.json" "${standalone_args[@]}"
       - uses: actions/upload-artifact@v4
         if: always() && inputs.verify_sifac
         with:
           name: sifac-0540-original-engine-metrics
           path: ${{ runner.temp }}/sifac-0540-metrics.json
+          retention-days: 1
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.verify_sifac && inputs.verify_sifac_standalone
+        with:
+          name: sifac-0540-standalone-metrics
+          path: ${{ runner.temp }}/sifac-0540-standalone-metrics.json
           retention-days: 1
           if-no-files-found: ignore
       - name: Verify before-mod playback in a second disposable Android install

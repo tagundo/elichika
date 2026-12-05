@@ -88,6 +88,16 @@ phase=prop-registration
   --profile "$profile" --stock-prop-asset-id 1202803 --stock-member-key zd > "$private/prop-registration.log"
 jq -e '{camera:true,stageGeometry:{vertices,draws}}' "$private/stage-receipt.json" > "$private/witnesses.json"
 phase=playback
+editor_status=0
 "$python" -B "$local_app/replay_registered_mv_qa.py" verify --serial "$device" --apk "$apk" \
   --apk-sha256 "$apk_sha" --fixture "$private/fixture" --metrics "$metrics" \
-  --witnesses "$private/witnesses.json" --full-playthrough
+  --witnesses "$private/witnesses.json" --full-playthrough || editor_status=$?
+standalone_status=0
+if [[ $# == 5 ]]; then
+  bash qa/native-mv/standalone/run_registered_standalone.sh \
+    "$private/fixture" "$4" "$5" "$python" || standalone_status=$?
+fi
+if [[ "$editor_status" != 0 ]]; then
+  exit "$editor_status"
+fi
+exit "$standalone_status"

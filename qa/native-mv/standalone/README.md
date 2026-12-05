@@ -1,5 +1,13 @@
 # Standalone GL Android registered MV verification
 
+Enable `original_mv_sifac_qa` and `original_mv_sifac_standalone_qa` on the
+Android Actions dispatch to run both checks. The original-engine editor
+and standalone playback each have their own metrics artifact. The
+standalone check runs with the same private registration on a second
+Redroid device and does not upload the client, source media, or tool logs.
+
+## Runner setup
+
 Run after the app-owned editor proof in the same private ARM64 job while the
 registration tree still exists. Use a second, empty Redroid data volume and
 publish its ADB endpoint only on host loopback, for example 127.0.0.1:5556.
@@ -19,13 +27,13 @@ selects another song as a fallback.
    separate complete checkout of the exact Elichika source including the
    assets and ModTools submodules. Update the job-local toolkit fixture
    manifest's server source SHA and GL APK fields to the exact values.
-2. Before starting that server, overlay the registered GL databases and
-   chart on its assets/db/gl and assets/stages. Put the managed packs into
-   the normal runtime's static/ root. Retain JP and the other server
-   resources. Normal startup publishes the registered client manifest
-   and serves packs through standard endpoints. The r8 host fixture uses
-   port 8080 and installs ADB reverse for the second device. Keep its
-   credential, server runtime, packs and logs private.
+2. After initializing the server and its synthetic account, use
+   `prepare_server.py` to overlay receipt-verified changed GL databases,
+   chart and managed packs before starting it. Normal startup publishes
+   the registered client manifest and serves packs through standard
+   endpoints. The r8 host fixture uses port 8080 and installs ADB reverse
+   for the second device. Keep its credential, server runtime, packs and
+   logs private.
 3. Reuse the r8 Redroid initialization marker, OCR models and pinned
    Frida 16.6.6 observer. Prepare the check in the disposable copy.
 
