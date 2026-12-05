@@ -187,8 +187,8 @@
                         const float dy = static_cast<float>((next[1] - base[1]) * weight);
                         for (int lane = 0; lane < 3; ++lane, ++index) {
                             auto position = emitter.baseline[index];
-                            position[0] += dx;
-                            position[1] += dy;
+                            if (dx != 0) position[0] += dx;
+                            if (dy != 0) position[1] += dy;
                             std::memcpy(raw, position.data(), sizeof(position));
                             game.call(game.setArrayItem, array, itemArgs);
                         }
