@@ -38,6 +38,15 @@ PLAYBACK_GATE = dedent("""\
 HOME_READY = "    result['native_download'] = reach_settled_home(context)\n"
 HOME_STOP = "    return result['native_download']\n"
 HOME_STATUS = "'NATIVE_HOME_CANDIDATE_FOR_READ_ONLY_SCENE_VERIFICATION',"
+DOWNLOAD_ANALYSIS = (
+    "                    observed['observations']['settings_caption_ocr_transforms']="
+    "metadata.get('settings_caption_ocr_transforms',[])\n"
+)
+DOWNLOAD_CAPTION_FALLBACK = """                if phase=='settings' and observed['state'] in (
+                        'blocked-settings-caption-context','blocked-settings-regular-light-identity'):
+                    from standalone_settings import recover_settings_captions
+                    observed=recover_settings_captions(image,metadata,observed,ocr_words,analyze)
+"""
 
 
 def registered_focus(focus, *, stop_at_home=False):
@@ -54,6 +63,13 @@ def registered_focus(focus, *, stop_at_home=False):
     return focus
 
 
+def standalone_download_driver(driver):
+    driver, _ = replace_once(driver, DOWNLOAD_ANALYSIS, DOWNLOAD_ANALYSIS + DOWNLOAD_CAPTION_FALLBACK,
+                             "Standalone settings caption fallback")
+    compile(driver, "native_download_driver.py", "exec")
+    return driver
+
+
 def prepare(toolkit, *, stop_at_home=False):
     head = subprocess.check_output(["git", "-C", toolkit, "rev-parse", "HEAD"], text=True).strip()
     if head != R8:
@@ -61,6 +77,8 @@ def prepare(toolkit, *, stop_at_home=False):
     qa = toolkit / "qa"
     focus = registered_focus((REPO / "qa-mv/mv_export_focus.py").read_text(encoding="utf-8"),
                              stop_at_home=stop_at_home)
+    download_driver = qa / "native_download_driver.py"
+    download = standalone_download_driver(download_driver.read_text(encoding="utf-8"))
 
     ocr_input = qa / "native_ocr_control.py"
     ocr, _ = hook_ocr(ocr_input.read_text(encoding="utf-8"))
@@ -79,12 +97,14 @@ def prepare(toolkit, *, stop_at_home=False):
         temporary.write(extension)
     bundle, _ = build(qa, local_extension)
     local_extension.unlink()
-    for name in ("mv_export_focus.py", "registered_replay.py", "unity_ui.registered.bundle.js"):
+    for name in ("mv_export_focus.py", "registered_replay.py", "standalone_settings.py", "unity_ui.registered.bundle.js"):
         if (qa / name).exists():
             raise ValueError("Use a fresh disposable toolkit checkout.")
     (qa / "mv_export_focus.py").write_text(focus, encoding="utf-8")
     (qa / "unity_ui.registered.bundle.js").write_bytes(bundle)
     shutil.copyfile(HERE / "registered_replay.py", qa / "registered_replay.py")
+    shutil.copyfile(HERE / "standalone_settings.py", qa / "standalone_settings.py")
+    download_driver.write_text(download, encoding="utf-8")
     ocr_input.write_text(ocr, encoding="utf-8")
 
 
