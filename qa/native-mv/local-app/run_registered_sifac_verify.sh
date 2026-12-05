@@ -131,6 +131,8 @@ editor_status=0
 standalone_status=0
 if [[ $# == 5 ]]; then
   phase=standalone-registration
+  docker stop elichika-original-mv-qa >/dev/null
+  adb disconnect "$device" >/dev/null
   register_fixture "$private/standalone-fixture" "$private/standalone-stage/stage.unity3d"     "$private/standalone-stage/motion.json" \
     --standalone-transform-animator "$private/body-audio/body.unity3d" \
     --standalone-material-targets "$private/standalone-stage/material-targets.json" \
