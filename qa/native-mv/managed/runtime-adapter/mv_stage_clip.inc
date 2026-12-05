@@ -9,6 +9,7 @@
         Method sampleAnimation = nullptr, destroy = nullptr;
         Method setPosition = nullptr, setScale = nullptr, setRotation = nullptr;
         std::vector<RestPose> rest;
+        std::unique_ptr<StageMaterialMotion> materials;
         float duration = 0;
         double lastTime = -1;
 
@@ -16,16 +17,13 @@
             : game(g), duration(motion.duration) {
             const Class object = g.klass("UnityEngine", "Object"), gameObject = g.klass("UnityEngine", "GameObject");
             const Class transform = g.klass("UnityEngine", "Transform"), clipClass = g.klass("UnityEngine", "AnimationClip");
-            const Class keyframe = g.klass("UnityEngine", "Keyframe"), curveClass = g.klass("UnityEngine", "AnimationCurve");
+            StageCurveBuilder builder(g);
             const Class voidType = g.klass("System", "Void"), single = g.klass("System", "Single");
-            const Class integer = g.klass("System", "Int32"), string = g.klass("System", "String");
+            const Class string = g.klass("System", "String");
             const auto clipCtor = g.method(clipClass, ".ctor", false, voidType);
-            const auto curveCtor = g.method(curveClass, ".ctor", false, voidType);
-            const auto keyCtor = g.method(keyframe, ".ctor", false, voidType, {single, single, single, single});
             const auto legacy = g.method(clipClass, "set_legacy", false, voidType, {g.klass("System", "Boolean")});
             const auto setCurve = g.method(clipClass, "SetCurve", false, voidType,
-                                           {string, g.klass("System", "Type"), string, curveClass});
-            const auto addKey = g.method(curveClass, "AddKey", false, integer, {keyframe});
+                                           {string, g.klass("System", "Type"), string, builder.curveClass});
             const auto findChild = g.method(transform, "Find", false, transform, {string});
             const auto childrenRoot = g.call(g.method(gameObject, "get_transform", false, transform), stageRoot);
             const auto transformType = g.api.type_get_object(g.api.class_get_type(transform));
@@ -38,12 +36,16 @@
             setPosition = g.method(transform, "set_localPosition", false, voidType, {vector});
             setScale = g.method(transform, "set_localScale", false, voidType, {vector});
             setRotation = g.method(transform, "set_localRotation", false, voidType, {quaternion});
-            if (!childrenRoot || !transformType || motion.curves.empty()) {
+            if (!childrenRoot || !transformType || (motion.curves.empty() && motion.materialCurves.empty())) {
                 throw std::runtime_error("Stage animation has no compatible hierarchy or channels");
             }
             try {
                 timeline = hold(playable);
                 root = hold(stageRoot);
+                if (!motion.materialCurves.empty()) {
+                    materials = std::make_unique<StageMaterialMotion>(g, stageRoot, motion.materialCurves, builder);
+                }
+                if (motion.curves.empty()) return;
                 const auto asset = g.api.object_new(clipClass);
                 clip = hold(asset);
                 g.call(clipCtor, asset);
@@ -66,20 +68,7 @@
                         rest.push_back({0, position, scale, rotation});
                         rest.back().handle = hold(child);
                     }
-                    const auto curve = g.api.object_new(curveClass);
-                    const auto key = g.api.object_new(keyframe);
-                    const auto keyData = key ? g.api.object_unbox(key) : nullptr;
-                    if (!curve || !keyData) throw std::runtime_error("Unity could not allocate a stage curve");
-                    g.call(curveCtor, curve);
-                    for (auto value : channel.keys) {
-                        if (value.hold) value.outgoing = std::numeric_limits<float>::infinity();
-                        void *keyArgs[] = {&value.time, &value.value, &value.incoming, &value.outgoing};
-                        g.call(keyCtor, keyData, keyArgs);
-                        void *addArgs[] = {keyData};
-                        if (g.value<int32_t>(addKey, curve, addArgs) < 0) {
-                            throw std::runtime_error("Unity rejected an authored stage keyframe");
-                        }
-                    }
+                    const auto curve = builder.build(channel.keys);
                     void *curveArgs[] = {path, transformType, property, curve};
                     g.call(setCurve, asset, curveArgs);
                 }
@@ -102,13 +91,18 @@
             if (!std::isfinite(time)) throw std::runtime_error("The original Unity stage clock is invalid");
             if (time == lastTime) return true;
             float position = static_cast<float>(std::clamp(time, 0.0, static_cast<double>(duration)));
-            void *sampleArgs[] = {stageRoot, &position};
-            game.call(sampleAnimation, object(clip), sampleArgs);
+            if (clip) {
+                void *sampleArgs[] = {stageRoot, &position};
+                game.call(sampleAnimation, object(clip), sampleArgs);
+            }
+            if (materials) materials->sample(position);
             lastTime = time;
             return true;
         }
 
         void close() noexcept {
+            if (materials) materials->restore();
+            materials.reset();
             for (auto &pose : rest) {
                 try {
                     const Ref joint = object(pose.handle);
