@@ -15,6 +15,10 @@ env:
 jobs:
   stage-web:
     runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [handoff, coldWeb]
     timeout-minutes: 17
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -77,13 +81,14 @@ jobs:
           "$work/venv/bin/python" -m pip install --quiet websockets==15.0.1
       - name: Install the revised MV and exercise signed Stage Web preview
         env:
+          TEST_MODE: ${{ matrix.mode }}
           PYTHONPATH: physical-source/qa/native-mv/local-app
         shell: bash
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/signed-9-stage-web-qa"
           "$work/venv/bin/python" signed_stage_web_qa.py --apk "$work/apk/elichika-2026.12.05.9.apk" \
-            --apk-sha256 "$SIGNED_APK_SHA" --pack "$work/0540-revision-2.sifasmv"
+            --apk-sha256 "$SIGNED_APK_SHA" --pack "$work/0540-revision-2.sifasmv" --mode "$TEST_MODE"
       - name: Remove private test inputs and exit isolated Android
         if: always()
         shell: bash

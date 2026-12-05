@@ -95,7 +95,7 @@ def scrub(device, fraction):
     return actual, total
 
 
-def prove(device, apk, pack, apk_sha256):
+def prove(device, apk, pack, apk_sha256, mode):
     def booted():
         device.run("connect", "127.0.0.1:5555", required=False)
         return device.run("shell", "getprop", "sys.boot_completed", required=False).strip() == "1"
@@ -128,12 +128,23 @@ def prove(device, apk, pack, apk_sha256):
         RESULT.update({"installedLiveId": song["id"], "installedRevision2": True,
                        "preferredDeckType": song.get("preferredDeckType", song["variants"][0].get("preferredDeckType")),
                        "nativeAssetId": song["variants"][0]["id"]})
-    step("normalStageLoadMvFromGame")
     reenter_mv_tab(device)
+    def switch_to_web():
+        click(device, "the actual 3D Stage Web preview switch",
+              lambda ns: find(ns, "mv-native-toggle", WEB, check=lambda n: label(n) in WEB and n.get("enabled") == "true"),
+              150)
+        RESULT["selectedWebPhysically"] = True
+
+    if mode == "coldWeb":
+        step("selectStageWebBeforeOpeningAnyMv")
+        switch_to_web()
+        wait_for("the Stage Web-mode control before loading", lambda: find(ui_tree(device), "mv-native-toggle", ORIGINAL,
+                 check=lambda n: label(n) in ORIGINAL), 35, lambda n: n is not None)
+    step("normalStageLoadMvFromGame")
     configure_picker(device, False, RESULT)
-    step("switchActualStageToWebPreview")
-    click(device, "the actual 3D Stage Web preview switch",
-          lambda ns: find(ns, "mv-native-toggle", WEB, check=lambda n: label(n) in WEB and n.get("enabled") == "true"), 180)
+    if mode == "handoff":
+        step("switchLoadedStageToWebPreview")
+        switch_to_web()
     def ready():
         device.require_pid(pid)
         ns = ui_tree(device)
@@ -173,6 +184,8 @@ def prove(device, apk, pack, apk_sha256):
 
 def android_diagnostics(device):
     focus = device.window_focus()
+    events = device.run("logcat", "-d", "-b", "main", "-b", "system", "-t", "3200",
+                        required=False, timeout=10)
     exits = device.run("shell", "dumpsys", "activity", "exit-info", APP, required=False, timeout=8)
     log = device.run("logcat", "-d", "-b", "crash", "-t", "150", required=False, timeout=8)
     return {
@@ -183,6 +196,11 @@ def android_diagnostics(device):
         "appInCrashBuffer": APP in log,
         "nativeFatalSignalInCrashBuffer": bool(re.search(r"Fatal signal|signal \\d+ \\(SIG", log)),
         "pythonExceptionInCrashBuffer": "com.chaquo" in log,
+        "webViewRendererLost": bool(re.search(
+            r"onRenderProcessGone|Renderer process[^\\n]{0,120}(?:crash|kill|terminat|died)|AwBrowserTerminator",
+            events, re.I)),
+        "appLowMemoryKillInSystemLog": any(re.search(r"lmkd|low.memory", line, re.I) and APP in line
+                                           for line in events.splitlines()),
         "memoryPressureInExitInfo": bool(re.search(r"LOW_MEMORY|low memory|lmkd", exits, re.I)),
     }
 
@@ -192,11 +210,13 @@ def main():
     parser.add_argument("--apk", required=True)
     parser.add_argument("--pack", type=Path, required=True)
     parser.add_argument("--apk-sha256", required=True)
+    parser.add_argument("--mode", choices=("handoff", "coldWeb"), required=True)
     device = Device("adb", "127.0.0.1:5555")
     try:
         args = parser.parse_args()
         ensure(re.fullmatch(r"[0-9a-f]{64}", args.apk_sha256), "Malformed approved APK SHA")
-        prove(device, args.apk, args.pack, args.apk_sha256)
+        RESULT["mode"] = args.mode
+        prove(device, args.apk, args.pack, args.apk_sha256, args.mode)
     except Exception as error:
         RESULT["status"] = "FAIL"
         RESULT["failureType"] = type(error).__name__
