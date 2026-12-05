@@ -247,11 +247,18 @@ jobs:
           fi
           if [[ "$RELEASE_SIGNED_CANDIDATE" == true ]]; then
             [[ "$GITHUB_REPOSITORY" == tagundo/elichika && "$GITHUB_EVENT_NAME" == workflow_dispatch &&
-               "$DELIVER_VERIFIED_APK" == false && -z "$EDITOR_HOST_RUN_ID" && "$VERIFY_EDITOR" == true &&
+               "$DELIVER_VERIFIED_APK" == false && "$VERIFY_EDITOR" == true &&
                "$EDITOR_DIAGNOSTICS" == private-worker && "$VERIFY_PLAYBACK" == false &&
                "$PREPARE_ORIGINAL_CACHE" == false && "$VERIFY_EDITED_TIMELINE" == false && "$VERIFY_CAMERA_CLIP" == false &&
-               "$RELEASE_VERSION_NAME" =~ ^20[0-9]{2}\.[0-9]{2}\.[0-9]{2}(\.[1-9][0-9]*)?$ &&
-               "$RELEASE_VERSION_CODE" =~ ^[1-9][0-9]*$ ]]
+               "$RELEASE_VERSION_NAME" =~ ^20[0-9]{2}\.[0-9]{2}\.[0-9]{2}(\.[1-9][0-9]*)?$ ]]
+            if [[ -n "$EDITOR_HOST_RUN_ID" ]]; then
+              version_info=$(mktemp "$RUNNER_TEMP/mv-release-version.XXXXXX")
+              python3 ../../android/ci/app_version.py --build-version "$RELEASE_VERSION_NAME" \
+                --ref "$GITHUB_REF" --github-output "$version_info"
+              RELEASE_VERSION_CODE=$(sed -n 's/^code=//p' "$version_info")
+              printf 'RELEASE_VERSION_CODE=%s\n' "$RELEASE_VERSION_CODE" >> "$GITHUB_ENV"
+            fi
+            [[ "$RELEASE_VERSION_CODE" =~ ^[1-9][0-9]*$ && "$RELEASE_VERSION_CODE" -gt 2026120306 ]]
             if [[ -z "$RELEASE_KEYSTORE_BASE64" || -z "$RELEASE_STORE_PASSWORD" ||
                   -z "$RELEASE_KEY_ALIAS" || -z "$RELEASE_KEY_PASSWORD" ]]; then
               echo 'The Original MV release candidate requires all four official Android signing secrets.' >&2
@@ -403,6 +410,8 @@ jobs:
           device.run('shell', 'input', 'tap', *map(str, position))
           port = device.run('forward', 'tcp:0', 'tcp:8770').strip()
           ensure(port.isdecimal() and 0 < int(port) < 65536, 'Invalid editor loopback port')
+          admin_port = device.run('forward', 'tcp:0', 'tcp:8772').strip()
+          ensure(admin_port.isdecimal() and 0 < int(admin_port) < 65536, 'Invalid tools loopback port')
           opener = build_opener(ProxyHandler({}))
 
           def editor_ready():
@@ -410,19 +419,35 @@ jobs:
               try:
                   with opener.open(f'http://127.0.0.1:{port}/static/mv-studio-native.js', timeout=2) as response:
                       return response.status == 200 and b'MVStudioNative' in response.read(512 * 1024)
-              except (URLError, TimeoutError):
+              except (URLError, TimeoutError, ConnectionError):
                   return False
+
+          def installer_ready():
+              device.require_pid(pid)
+              try:
+                  with opener.open(f'http://127.0.0.1:{admin_port}/api/tools?lang=ko', timeout=2) as response:
+                      tools = json.loads(response.read(512 * 1024))['tools']
+                  for tool in tools:
+                      if tool['id'] == 'install_mv_song_pack':
+                          field, = tool['fields']
+                          picker = field['file_add']
+                          return field['name'] == 'addon' and picker['max_files'] == 1 and 'sifasmv' in picker['extensions']
+              except (URLError, TimeoutError, ConnectionError, ValueError):
+                  return False
+              return False
 
           try:
               wait_for('the installed MV editor assets after payload initialization', editor_ready, 300)
+              wait_for('the released one-file MV installation tool', installer_ready, 60)
               ensure(any(APP in window for window in device.window_focus()), 'The released editor lost activity focus')
           finally:
-              device.run('forward', '--remove', f'tcp:{port}', required=False)
+              for installed_port in (port, admin_port):
+                  device.run('forward', '--remove', f'tcp:{installed_port}', required=False)
 
           report = {'scope': 'exact nondebuggable APK clean install, normal launcher and embedded MV editor',
                     'source': os.environ['GITHUB_SHA'], 'apkSha256': digest, 'certificateSha256': signer,
                     'installedBytesMatch': True, 'nondebuggableManifest': True, 'privateWorkerOnly': True,
-                    'editorAssetsServed': True, 'devicePlatform': platform}
+                    'editorAssetsServed': True, 'singleFileMVInstallerServed': True, 'devicePlatform': platform}
           Path(report_path).write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
           PY
           sha256sum -c "$work/production-apk.sha256"
