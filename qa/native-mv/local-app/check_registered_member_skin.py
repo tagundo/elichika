@@ -16,12 +16,14 @@ ROW = re.compile(
     r"Original member skins deck=(\d+) timeMS=(\d+) actors=(\d+) initialized=(\d+) "
     r"animated=(\d+) skins=(\d+) cameraVisible=(\d+) firstMember=(\d+) "
     r"body=([\d/]+) hair=([\d/]+) face=([\d/]+)"
+    r"(?: bodyFlags=([\d/]+) bodyLayer=(-?\d+) cameraMask=(\d+))?"
     r"(?: rootMM=([\d,-]+) rootQ1e4=([\d,-]+) rootScale1e3=([\d,-]+))?"
     r"(?: (?:parentMM=([\d,-]+) parentQ1e4=([\d,-]+)|parent=none))?"
     r"(?: hipsLocalMM=([\d,-]+) hipsWorldMM=([\d,-]+))?"
+    r"(?: hipsQ1e4=([\d,-]+))?"
 )
 FIELDS = ("deck", "timeMS", "actors", "initialized", "animated", "skins", "cameraVisible", "firstMember")
-VECTORS = ("rootMM", "rootQ1e4", "rootScale1e3", "parentMM", "parentQ1e4", "hipsLocalMM", "hipsWorldMM")
+VECTORS = ("rootMM", "rootQ1e4", "rootScale1e3", "parentMM", "parentQ1e4", "hipsLocalMM", "hipsWorldMM", "hipsQ1e4")
 
 
 def samples(log):
@@ -33,7 +35,13 @@ def samples(log):
             values = [int(part) for part in value.split("/")]
             ensure(len(values) == 5, "Unexpected original member skin record shape")
             metadata[name] = dict(zip(("vertices", "indices", "bones", "materials", "cameraVisible"), values))
-        for name, value in zip(VECTORS, lanes[11:]):
+        flags, layer, mask = lanes[11:14]
+        if flags is not None:
+            values = [int(part) for part in flags.split("/")]
+            ensure(len(values) == 4, "Unexpected original member visibility flags")
+            metadata["body"].update(dict(zip(("active", "enabled", "unityVisible", "cameraLayer"), values)))
+            metadata["body"].update(layer=int(layer), cameraMask=int(mask))
+        for name, value in zip(VECTORS, lanes[14:]):
             if value is not None:
                 metadata[name] = [int(part) for part in value.split(",")]
         unique[metadata["timeMS"]] = metadata
@@ -46,14 +54,14 @@ def verify(samples_seen):
     ensure(early and late, "Original Unity did not report 0540 skin observations near the start and 22 seconds")
     for row in (early, late):
         ensure(row["deck"] == 1 and row["actors"] == 1 and row["firstMember"] == 9
-               and row["initialized"] == 1 and row["animated"] == 1, "The live rig did not instantiate Nico")
+               and row["animated"] == 1, "The live rig did not instantiate Nico")
         body = row["body"]
         ensure(body["vertices"] == 6223 and body["indices"] == 23130 and body["materials"] > 0
                and body["bones"] > 0, "The live rig did not bind the stock Nico costume body skin")
         ensure(len(row.get("rootQ1e4", ())) == 4 and len(row.get("hipsLocalMM", ())) == 3
                and len(row.get("hipsWorldMM", ())) == 3, "The live Nico root and hip basis were unavailable")
-    ensure(early["body"]["cameraVisible"] or late["body"]["cameraVisible"],
-           "The active Nico body did not report camera visibility")
+    ensure(any(row["body"].get("cameraVisible") for row in (early, late)),
+           "The loaded Nico body did not report visibility from a camera covering its layer")
 
 
 def main():

@@ -11,6 +11,7 @@
         const Method getRotation = method(transform, "get_rotation", false, quaternion);
         const Method getScale = method(transform, "get_lossyScale", false, vector);
         const Method getLocal = method(transform, "get_localPosition", false, vector);
+        const Method getLocalRotation = method(transform, "get_localRotation", false, quaternion);
         const Method find = method(transform, "Find", false, transform, {string});
         void *args[] = {api.string_new("Reference/Move/Hips_Position")};
         const Ref hips = call(find, rig, args), parent = call(getParent, rig);
@@ -36,7 +37,8 @@
         }
         if (hips) {
             result += " hipsLocalMM=" + units(value<Vector>(getLocal, hips), 1000.) +
-                " hipsWorldMM=" + units(value<Vector>(getPosition, hips), 1000.);
+                " hipsWorldMM=" + units(value<Vector>(getPosition, hips), 1000.) +
+                " hipsQ1e4=" + units(value<Quaternion>(getLocalRotation, hips), 10000.);
         } else {
             result += " hips=missing";
         }
@@ -99,9 +101,10 @@
         unsigned initialized = 0, animated = 0, loadedSkins = 0, visibleSkins = 0;
         int32_t firstMember = 0;
         Ref firstRig = nullptr;
+        int32_t firstBodyLayer = -1;
         struct SkinSummary {
             uint64_t vertices = 0, indices = 0, bones = 0;
-            unsigned materials = 0, visible = 0;
+            unsigned materials = 0, visible = 0, active = 0, enabled = 0, unityVisible = 0, cameraLayer = 0;
         };
         std::array<SkinSummary, 3> first{};
         for (int32_t index = 0; index < static_cast<int32_t>(count); ++index) {
@@ -142,9 +145,11 @@
                 if (vertices < 1 || vertices > 1000000 || submeshes < 1 || submeshes > 64) continue;
                 ++loadedSkins;
                 const auto layer = value<int32_t>(getLayer, owner);
-                const bool visible = layer >= 0 && layer < 32 && (mask & (uint32_t{1} << layer)) &&
-                    value<uint8_t>(getActive, owner) && value<uint8_t>(getEnabled, draw) &&
-                    value<uint8_t>(getVisible, draw);
+                const bool cameraLayer = layer >= 0 && layer < 32 && (mask & (uint32_t{1} << layer));
+                const bool active = value<uint8_t>(getActive, owner);
+                const bool enabled = value<uint8_t>(getEnabled, draw);
+                const bool unityVisible = value<uint8_t>(getVisible, draw);
+                const bool visible = active && enabled && unityVisible && cameraLayer;
                 visibleSkins += visible;
                 if (index) continue;
                 const auto name = text(call(getName, shared));
@@ -163,6 +168,11 @@
                     }
                 }
                 summary.visible += visible;
+                summary.active += active;
+                summary.enabled += enabled;
+                summary.unityVisible += unityVisible;
+                summary.cameraLayer += cameraLayer;
+                if (!kind) firstBodyLayer = layer;
             }
         }
         std::string result = "Original member skins deck=" + std::to_string(deck) +
@@ -177,6 +187,10 @@
                 "/" + std::to_string(skinSummary.bones) + "/" + std::to_string(skinSummary.materials) +
                 "/" + std::to_string(skinSummary.visible);
         }
+        const auto &body = first[0];
+        result += " bodyFlags=" + std::to_string(body.active) + "/" + std::to_string(body.enabled) +
+            "/" + std::to_string(body.unityVisible) + "/" + std::to_string(body.cameraLayer) +
+            " bodyLayer=" + std::to_string(firstBodyLayer) + " cameraMask=" + std::to_string(mask);
         if (firstRig) {
             try {
                 result += observeMemberOrigin(firstRig, transform, getParent);
