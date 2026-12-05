@@ -189,6 +189,7 @@ def main():
     parser.add_argument('--pack-sha256', default=PACKAGE_SHA)
     parser.add_argument('--apk-sha256', required=True)
     parser.add_argument('--runtime-root', help='Optional readable app-private runtime root on a disposable rooted Android')
+    parser.add_argument('--selected-addon', help='An exact package already present in the Android add-on folder')
     parser.add_argument('--report', type=Path, required=True)
     args = parser.parse_args()
     ensure(all(SHA256.fullmatch(hash_value) for hash_value in (args.apk_sha256, args.pack_sha256)), 'Use complete SHA-256 pins')
@@ -220,7 +221,15 @@ def main():
             report['before'] = catalog(editor_port)
             ensure(not report['before'], 'Use a clean Android runtime without the 0540 MV')
             report['stage'] = 'upload'
-            choice = upload(admin_port, args.pack, package)
+            if args.selected_addon:
+                choice = args.selected_addon
+                ensure(choice == package['name'], 'The prepared Android selection does not match the pinned archive')
+                choices = json_request(admin_port, f'/api/options/{TOOL}?lang=en')['options']
+                ensure(any(item['value'] == choice for item in choices), 'The prepared archive was not listed by Install MV')
+                report['inputMode'] = 'preparedSelection'
+            else:
+                choice = upload(admin_port, args.pack, package)
+                report['inputMode'] = 'fileUpload'
             report['uploadedSelection'] = choice
             ensure(not catalog(editor_port), 'Selecting a file unexpectedly installed the MV before Run')
             report['stage'] = 'install'

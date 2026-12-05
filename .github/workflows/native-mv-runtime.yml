@@ -487,9 +487,16 @@ jobs:
             adb -s "$device" shell test -r "$runtime/assets/db/gl/masterdata.db"; then
             options+=(--runtime-root "$runtime")
           fi
+          # The reported regression starts with an existing selected add-on.
+          # Prepare only that input in the normal Android Downloads library.
+          drop="/storage/emulated/$user/Download/sukusta/addons"
+          adb -s "$device" shell mkdir -p "$drop"
+          adb -s "$device" push "$pack" "$drop/SIFAC-0540.sifasmv"
+          [[ "$(adb -s "$device" shell sha256sum "$drop/SIFAC-0540.sifasmv" | tr -d '\r' | cut -d ' ' -f 1)" == \
+             1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5 ]]
           "$work/release-smoke-venv/bin/python" -B qa/native-mv/local-app/install_mv_song_pack_qa.py \
             --serial "$device" --pack "$pack" --apk-sha256 "$digest" "${options[@]}" \
-            --report "$work/evidence/production-mv-song-install.json"
+            --selected-addon SIFAC-0540.sifasmv --report "$work/evidence/production-mv-song-install.json"
           jq -e --arg apk "$digest" '
             .status == "PASS_EXACT_ANDROID_MV_SONG_PACK" and .apkSha256 == $apk
             and .retryNativeCatalogIdentical == true and (.installs | length) == 2
