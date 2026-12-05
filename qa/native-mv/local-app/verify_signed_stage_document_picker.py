@@ -22,6 +22,7 @@ OPEN = ("Open mod or project", "모드 또는 프로젝트 열기", "Modまた�
 BROWSE = ("Browse device files", "기기에서 파일 열기", "端末からファイルを開く")
 REVIEW = ("Install MV?", "MV를 설치할까요?", "MVをインストールしますか？")
 INSTALL = ("Install MV", "MV 설치", "MVをインストール")
+WEB_PREVIEW = ("Web preview", "웹 미리보기", "Webプレビュー")
 ROOTS = ("Show roots", "Open navigation drawer", "루트 표시", "ナビゲーション ドロワーを開く")
 DOWNLOADS = ("Downloads", "Download", "다운로드", "ダウンロード")
 INTERNAL = ("Internal storage", "Internal shared storage", "내부 저장소", "内部ストレージ")
@@ -152,9 +153,15 @@ def install_through_picker(device, editor, root, capture, filename, before, repo
     # read-only replay of that same SSE job supplies the actual install receipt.
     job = wait_for("the real Stage WebView installation event request", browser_job, 120)
     receipt = {}
-    finish_install(editor, job, stage_open=True, receipt=receipt)
-    report.update(phase="verified", installComplete=True, browserJob=job,
-                  confirmedInStage=True, liveId=receipt["installedMv"]["liveId"])
+    report.update(confirmedInStage=True, browserJob=job)
+    try:
+        finish_install(editor, job, stage_open=True, receipt=receipt)
+    finally:
+        selection = receipt.get("installedMv") or {}
+        report["returnedRoute"] = {key: selection.get(key) for key in (
+            "target", "region", "platform", "liveId", "assetId", "pickerStageId", "nativeDifficultyId")}
+        report["returnedStatus"] = receipt.get("status")
+    report.update(phase="verified", installComplete=True, liveId=receipt["installedMv"]["liveId"])
     return job
 
 
@@ -169,6 +176,7 @@ def main():
     parser.add_argument("--pack-sha256", required=True)
     parser.add_argument("--capture", required=True, type=Path)
     parser.add_argument("--report", required=True, type=Path)
+    parser.add_argument("--require-original-mode", action="store_true")
     args = parser.parse_args()
     report = {"status": "IN_PROGRESS", "phase": "identify", "apkSha256": args.apk_sha256,
               "packageSha256": args.pack_sha256, "trials": {}}
@@ -233,10 +241,17 @@ def main():
                     report["androidFilesUnchangedOnRetry"] = True
                 hashes = current
                 trials[label].update(catalogSha256=expected, payloadFiles=len(package["files"]))
+            if args.require_original_mode:
+                report["phase"] = "original-mode"
+                # In Original mode the toolbar's action offers to switch to Web.
+                # This checks the default mode that the file-open flow selects.
+                observe(device, "the Stage toolbar in its default Original mode", seconds=210,
+                        label=WEB_PREVIEW, enabled=True)
+                report["originalDefaultVisible"] = True
         report.update(status="PASS_SIGNED_ANDROID_STAGE_SAF_INSTALL", phase="finished")
     except Exception as error:
         report.update(status="FAIL_SIGNED_ANDROID_STAGE_SAF_INSTALL", failureType=type(error).__name__)
-        if device and report["phase"] in report["trials"]:
+        if device and (report["phase"] in report["trials"] or report["phase"] == "original-mode"):
             try:
                 report["visibleControls"] = visible_controls(device)
             except (RuntimeError, subprocess.SubprocessError):

@@ -1,8 +1,8 @@
-name: Verify signed Android Stage file picker install and retry
+name: Verify production Android Stage file picker install and retry
 
 on:
   push:
-    branches: [codex/verify-signed10-stage-picker]
+    branches: [codex/verify-signed10-composed-stage-picker]
 
 permissions:
   actions: read
@@ -39,21 +39,34 @@ jobs:
           gh api "$run" | jq -e --arg head "$BUILD_HEAD" '
             .path==".github/workflows/android.yml" and .head_sha==$head and .event=="workflow_dispatch"
             and .head_branch=="codex/mv-installed-ribbon-app"' >/dev/null
-          gh api "$run/jobs?per_page=100" | jq -e 'any(.jobs[]; .name=="build" and
-            any(.steps[]; .name=="Reject incompatible native files in the actual APK" and .conclusion=="success") and
-            any(.steps[]; .name=="Upload release APK" and .conclusion=="success"))' >/dev/null
-          artifact=$(gh api "$run/artifacts?per_page=100" | jq -er --arg head "$BUILD_HEAD" --argjson run "$BUILD_RUN" '
-            [.artifacts[] | select(.name=="elichika-release-apk" and .expired==false and .workflow_run.id==$run
-              and .workflow_run.head_sha==$head and (.digest | test("^sha256:[a-f0-9]{64}$")))]
-            | select(length==1) | .[0]')
-          id=$(jq -er .id <<< "$artifact")
-          digest=$(jq -er '.digest | sub("^sha256:"; "")' <<< "$artifact")
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$work/apk.zip"
-          printf '%s  %s\n' "$digest" "$work/apk.zip" | sha256sum --check --status
+          gh api "$run/jobs?per_page=100" | jq -e 'any(.jobs[]; .name=="original-mv-release-candidate / native-startup"
+            and .conclusion=="success" and any(.steps[];
+            .name=="Retain only the tested exact Android production candidate" and .conclusion=="success"))' >/dev/null
+          artifacts=$(gh api "$run/artifacts?per_page=100")
+          fetch_artifact() {
+            local name=$1 output=$2 artifact id digest
+            artifact=$(jq -er --arg name "$name" --arg head "$BUILD_HEAD" --argjson run "$BUILD_RUN" '
+              [.artifacts[] | select(.name==$name and .expired==false and .workflow_run.id==$run
+                and .workflow_run.head_sha==$head and (.digest | test("^sha256:[a-f0-9]{64}$")))]
+              | select(length==1) | .[0]' <<< "$artifacts")
+            id=$(jq -er .id <<< "$artifact")
+            digest=$(jq -er '.digest | sub("^sha256:"; "")' <<< "$artifact")
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$output"
+            printf '%s  %s\n' "$digest" "$output" | sha256sum --check --status
+          }
+          fetch_artifact elichika-original-mv-release-apk "$work/apk.zip"
+          fetch_artifact native-arm64-original-mv-evidence "$work/receipt.zip"
           [[ "$(unzip -Z1 "$work/apk.zip")" == elichika-2026.12.05.10.apk ]]
           unzip -p "$work/apk.zip" elichika-2026.12.05.10.apk > "$work/release.apk"
+          receipt=$(unzip -Z1 "$work/receipt.zip" | grep -E '(^|/)production-release-smoke\.json$')
+          [[ "$receipt" =~ ^([a-zA-Z0-9_.-]+/)*production-release-smoke\.json$ ]]
+          unzip -p "$work/receipt.zip" "$receipt" | jq -er --arg head "$BUILD_HEAD" --arg signer "$OFFICIAL_SIGNER" '
+            select(.source==$head and .certificateSha256==$signer and .installedBytesMatch==true
+              and .nondebuggableManifest==true and .privateWorkerOnly==true) | .apkSha256
+            | select(test("^[a-f0-9]{64}$"))' > "$work/apk.sha"
+          printf '%s  %s\n' "$(cat "$work/apk.sha")" "$work/release.apk" | sha256sum --check --status
           unlink "$work/apk.zip"
-          sha256sum "$work/release.apk" | cut -d ' ' -f 1 > "$work/apk.sha"
+          unlink "$work/receipt.zip"
           gh api "repos/$GITHUB_REPOSITORY/releases/470192077" | jq -e \
             --arg prev "sha256:$PREVIOUS_SHA" --arg revision "sha256:$REVISION_SHA" --argjson id "$REVISION_ASSET" '
               .draft==true and any(.assets[]; .id==836093090 and .digest==$prev)
@@ -110,8 +123,10 @@ jobs:
           "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_stage_document_picker.py \
             --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$(cat "$work/apk.sha")" \
             --previous "$work/old.sifasmv" --previous-sha256 "$PREVIOUS_SHA" --pack "$work/new.sifasmv" \
-            --pack-sha256 "$REVISION_SHA" --capture "$work/headers.log" --report "$work/result.json"
+            --pack-sha256 "$REVISION_SHA" --capture "$work/headers.log" --report "$work/result.json" \
+            --require-original-mode
           jq -e '.status=="PASS_SIGNED_ANDROID_STAGE_SAF_INSTALL" and .androidFilesUnchangedOnRetry==true
+            and .originalDefaultVisible==true
             and all(.trials[]; .androidDocumentsVisible and .confirmedInStage and .installComplete)' "$work/result.json" >/dev/null
       - name: Retain only bounded verification metadata
         if: always()
@@ -127,6 +142,6 @@ jobs:
         run: |
           docker rm -f elichika-signed-stage-picker >/dev/null 2>&1 || true
           work="$RUNNER_TEMP/signed-stage-picker"
-          for file in apk.zip release.apk old.sifasmv new.sifasmv headers.log observer.log; do
+          for file in apk.zip receipt.zip release.apk old.sifasmv new.sifasmv headers.log observer.log; do
             if [[ -f "$work/$file" ]]; then unlink "$work/$file"; fi
           done
