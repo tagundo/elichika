@@ -1,0 +1,255 @@
+name: Attach verified Android build to owner draft
+on:
+  push:
+    branches: [codex/0540-attach-verified-apk-20261205-8]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  delivery:
+    if: github.repository == 'tagundo/elichika'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE_RUN: '47518174312'
+      CANDIDATE_REF: codex/verify-android-same-song-revision-central
+      CANDIDATE_HEAD: eef87406b5e497b10ff99be19e43431a40cb4291
+      CANDIDATE_WORKFLOW: '304034635'
+      OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
+      DRAFT: '470192077'
+      PACKAGE_DIGEST: sha256:1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5
+    steps:
+      - name: Verify the signed candidate and attach its exact bytes
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          stage='initializing the verifier'
+          trap 'printf "Failed while %s (line %s).\n" "$stage" "$LINENO" >&2' ERR
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/verified-apk-draft.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN"
+          release="repos/$GITHUB_REPOSITORY/releases/$DRAFT"
+
+          stage='checking the exact successful run'
+          gh api "$run" > "$work/run.json"
+          jq -e \
+            --arg repo "$GITHUB_REPOSITORY" --arg branch "$CANDIDATE_REF" --arg head "$CANDIDATE_HEAD" \
+            --argjson run "$CANDIDATE_RUN" --argjson workflow "$CANDIDATE_WORKFLOW" '
+              .event=="workflow_dispatch"
+              and .id==$run and .workflow_id==$workflow and .path==".github/workflows/android.yml"
+              and .repository.full_name==$repo and .head_repository.full_name==$repo
+              and .head_branch==$branch and .head_sha==$head' "$work/run.json" >/dev/null
+
+          gh api "$run/jobs?per_page=100" | jq -e '
+            any(.jobs[]; .name=="build" and .conclusion=="success")
+            and any(.jobs[]; .name=="apk-audit / audit" and .conclusion=="success")
+            and any(.jobs[]; .name=="original-mv-release-candidate / native-startup" and .conclusion=="success")
+          ' >/dev/null
+          stage='checking successful signed .7 to .8 device upgrade'
+          upgrade="repos/$GITHUB_REPOSITORY/actions/runs/47521206493"
+          gh api "$upgrade" | jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .id==47521206493 and .workflow_id==441990919 and .event=="push"
+            and .path==".github/workflows/android-mv-song-upgrade-qa.yml"
+            and .head_branch=="codex/verify-android-mv-7-to-8-upgrade"
+            and .head_sha=="ef62e48bbd1dfbaf76b68a38c46679ae88ae02e4"
+            and .head_repository.full_name==$repo and .status=="completed" and .conclusion=="success"
+          ' >/dev/null
+          gh api "$upgrade/jobs?per_page=100" | jq -e '
+            any(.jobs[]; .id==145677759379 and .name=="upgrade" and .conclusion=="success"
+              and any(.steps[]; .name=="Keep the installed MV across the APK update and apply its new revision"
+                and .conclusion=="success"))
+          ' >/dev/null
+          stage='checking the exact signed archives'
+          gh api "$run/artifacts?per_page=100" > "$work/artifacts.json"
+          jq -e '
+            any(.artifacts[]; .id==15933276305 and .name=="elichika-original-mv-release-apk"
+                and .digest=="sha256:6cf8a7583e276775ae023672c50e9e8278316e0fa813bed21dbc4ca1c54bc5bd")
+            and any(.artifacts[]; .id==15933570720 and .name=="native-arm64-original-mv-evidence"
+                and .digest=="sha256:34d6d59195fd610201a722db77878cb94330bbf08ba64b466ccf00ae784ffecb")
+          ' "$work/artifacts.json" >/dev/null
+          read_artifact() {
+            local name=$1 destination=$2 limit=$3 id size sha
+            stage="checking and downloading artifact $name"
+            IFS=$'\t' read -r id size sha < <(
+              jq -er --arg name "$name" --arg branch "$CANDIDATE_REF" --arg head "$CANDIDATE_HEAD" \
+                --argjson run "$CANDIDATE_RUN" --argjson limit "$limit" '
+                  [.artifacts[] | select(.name==$name and .expired==false
+                    and .workflow_run.id==$run and .workflow_run.head_branch==$branch
+                    and .workflow_run.head_sha==$head and .size_in_bytes>0 and .size_in_bytes<=$limit
+                    and (.digest | strings | test("^sha256:[0-9a-f]{64}$")))]
+                  | select(length==1) | .[0] | [.id,.size_in_bytes,(.digest|sub("^sha256:";""))] | @tsv
+                ' "$work/artifacts.json"
+            )
+            if ! gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" \
+                > "$destination" 2> "$work/artifact-download.err"; then
+              printf 'Could not download verified artifact %s\n' "$name" >&2
+              return 1
+            fi
+            [[ "$(stat -c %s "$destination")" == "$size" ]]
+            printf '%s  %s\n' "$sha" "$destination" | sha256sum --check --status
+            printf 'Verified artifact %s (%s bytes)\n' "$name" "$size"
+          }
+          read_artifact elichika-original-mv-release-apk "$work/apk.zip" 1073741824
+          read_artifact native-arm64-original-mv-evidence "$work/evidence.zip" 134217728
+
+          stage='checking the ARM64 receipt and APK archive inventory'
+          python3 - "$work" "$CANDIDATE_HEAD" "$OFFICIAL_SIGNER" <<'PY'
+          import json
+          from pathlib import Path
+          import re
+          import shutil
+          import sys
+          import zipfile
+
+          work, expected_source, signer = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+          def load_receipt(archive, filename):
+              entries = [entry for entry in archive.infolist() if entry.filename == filename]
+              if len(entries) != 1 or not 0 < entries[0].file_size <= 128 * 1024:
+                  raise SystemExit(f'Invalid or missing Android receipt: {filename}')
+              result = json.loads(archive.read(entries[0]))
+              if not isinstance(result, dict):
+                  raise SystemExit(f'The Android receipt must be an object: {filename}')
+              return result
+
+          with zipfile.ZipFile(work / 'evidence.zip') as archive:
+              receipt = load_receipt(archive, 'production-release-smoke.json')
+              install_receipt = load_receipt(archive, 'production-mv-song-install.json')
+          if not (receipt['source'] == expected_source and receipt['certificateSha256'] == signer
+                  and re.fullmatch(r'[0-9a-f]{64}', receipt['apkSha256'])
+                  and receipt['devicePlatform']['abi'] == 'arm64-v8a'
+                  and all(receipt[field] is True for field in (
+                      'installedBytesMatch', 'nondebuggableManifest', 'privateWorkerOnly', 'editorAssetsServed',
+                      'singleFileMVInstallerServed'))):
+              raise SystemExit('The Android production smoke receipt does not match the candidate.')
+          installs = install_receipt.get('installs')
+          if not (install_receipt.get('status') == 'PASS_EXACT_ANDROID_MV_SONG_PACK'
+                  and install_receipt.get('stage') == 'finished'
+                  and install_receipt.get('entryPoint') == 'stage-open'
+                  and install_receipt.get('apkSha256') == receipt['apkSha256']
+                  and install_receipt.get('retryNativeCatalogIdentical') is True
+                  and isinstance(installs, list) and len(installs) == 2
+                  and all(isinstance(install, dict) and install.get('status') == 'done'
+                          and re.fullmatch(r'[0-9a-f]{12}', install.get('job', '')) for install in installs)
+                  and installs[0]['job'] != installs[1]['job']
+                  and install_receipt.get('package') == {
+                      'name': 'SIFAC-0540.sifasmv', 'bytes': 42659778,
+                      'sha256': '1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5',
+                  }):
+              raise SystemExit('The same Android APK must install and retry the exact 0540 file successfully.')
+          revision = install_receipt['revision']
+          initial_slot = install_receipt['installed']
+          revised_slot = revision['installed']
+          revision_jobs = revision['installs']
+          if not (install_receipt['adminInstall']['status'] == 'done'
+                  and revision['retryNativeCatalogIdentical'] is True
+                  and revision['androidFilesUnchangedOnRetry'] is True
+                  and revision['package']['baseRevision'] == 1 and revision['package']['revision'] == 2
+                  and len(revision_jobs) == 2 and all(job['status'] == 'done' for job in revision_jobs)
+                  and revision_jobs[0]['job'] != revision_jobs[1]['job']
+                  and initial_slot['preferredDeckType'] == revised_slot['preferredDeckType'] == 1
+                  and initial_slot['id'] == revised_slot['id'] == 93000
+                  and revised_slot['variants'] == initial_slot['variants']
+                  and [row['id'] for row in revised_slot['variants']] == [9300001]):
+              raise SystemExit('The signed Android candidate did not retain the 0540 identities through revision.')
+          with zipfile.ZipFile(work / 'apk.zip') as archive:
+              entries = archive.infolist()
+              if len(entries) != 1 or not 0 < entries[0].file_size <= 1024 ** 3:
+                  raise SystemExit('The Android release candidate must contain exactly one bounded APK.')
+              apk_name = entries[0].filename
+              version = re.fullmatch(r'elichika-(20[0-9]{2}\.[0-9]{2}\.[0-9]{2}(?:\.[1-9][0-9]*)?)\.apk', apk_name)
+              if not version:
+                  raise SystemExit('The candidate has an unexpected APK path or version.')
+              with archive.open(entries[0]) as source, (work / apk_name).open('xb') as destination:
+                  shutil.copyfileobj(source, destination)
+          (work / 'candidate.json').write_text(json.dumps({
+              'name': apk_name, 'version': version[1], 'sha256': receipt['apkSha256'],
+          }))
+          PY
+
+          stage='checking the candidate filename, version, and SHA-256'
+          name=$(jq -er .name "$work/candidate.json")
+          version=$(jq -er .version "$work/candidate.json")
+          [[ "$version" == 2026.12.05.8 ]]
+          sha=$(jq -er .sha256 "$work/candidate.json")
+          apk="$work/$name"
+          size=$(stat -c %s "$apk")
+          [[ "$sha" == f95d16f67a2f18f60a7fc3859ea355a747ddcc4d1e1470a8ec82ba44bc14ea7d ]]
+          printf '%s  %s\n' "$sha" "$apk" | sha256sum --check --status
+
+          stage='loading the production QA Android signing and package tools'
+          if [[ ! -x /usr/bin/apksigner || ! -x /usr/bin/aapt ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y apksigner aapt
+          fi
+          stage='verifying the official Android signature'
+          /usr/bin/apksigner verify --print-certs "$apk" > "$work/signature.txt"
+          signer=$(awk '
+            /^Signer #[0-9]+ certificate SHA-256 digest:/ && $NF ~ /^[0-9A-Fa-f]+$/ && length($NF)==64 {
+              print tolower($NF)
+            }' "$work/signature.txt" | sort -u)
+          if [[ "$signer" != "$OFFICIAL_SIGNER" ]]; then
+            printf 'Unexpected certificate fingerprints from Android signature verification: %s\n' "$signer" >&2
+            exit 1
+          fi
+          echo 'Verified official Android signature.'
+          stage='checking first-party Android package identity'
+          /usr/bin/aapt dump badging "$apk" > "$work/badging.txt"
+          package=$(grep '^package: ' "$work/badging.txt")
+          [[ "$package" == "package: name='com.tagundo.elichika' versionCode='2026120508'"* ]]
+          [[ "$package" == *" versionName='$version'"* ]]
+          if grep -q '^application-debuggable' "$work/badging.txt"; then
+            echo 'The checked candidate unexpectedly enables Android debugging.' >&2
+            exit 1
+          fi
+
+          confirm_draft() {
+            jq -e --arg hash "$PACKAGE_DIGEST" '
+              .id==470192077 and .draft==true
+              and ([.assets[] | select(.id==836091983 and .name=="SIFAC-0540-Install.zip"
+                    and .digest==$hash and .size==42659778 and .state=="uploaded")] | length==1)
+              and ([.assets[] | select(.id==836093090 and .name=="SIFAC-0540.sifasmv"
+                    and .digest==$hash and .size==42659778 and .state=="uploaded")] | length==1)
+              and ([.assets[] | select(.id==836208591 and .name=="elichika-2026.12.05.4.apk"
+                    and .digest=="sha256:dee0ae1841b0ee128b3e88d7bc2c23a90810a9a566f1d4bc49fe6841b6d4489f"
+                    and .size==381456907 and .state=="uploaded")] | length==1)
+              and ([.assets[] | select(.id==836347308 and .name=="elichika-2026.12.05.5.apk"
+                    and .digest=="sha256:2217df76e70e1b88a542e42c35d94efe55bb904f02d496afdd73c7bbea298bb6" and .size==381456907 and .state=="uploaded")] | length==1)
+              and ([.assets[] | select(.id==836391857 and .name=="elichika-2026.12.05.6.apk"
+                    and .digest=="sha256:233c2641809d28f86b32bd985b21eeb057d1844f940b66af2cf43547443a381f" and .size==381465099 and .state=="uploaded")] | length==1)
+              and ([.assets[] | select(.id==836410453 and .name=="elichika-2026.12.05.7.apk"
+                    and .digest=="sha256:3848913d335127e12336186ab7142359ecc3ebef330b5b63e4db0cdbc3fb1cf0" and .size==381465099 and .state=="uploaded")] | length==1)
+            ' "$1" >/dev/null
+          }
+          stage='checking the private draft and existing files'
+          gh api "$release" > "$work/before.json"
+          confirm_draft "$work/before.json"
+          existing=$(jq --arg name "$name" '[.assets[] | select(.name==$name)] | length' "$work/before.json")
+          stage='attaching the verified APK to the draft'
+          if [[ "$existing" == 0 ]]; then
+            curl --fail-with-body --silent --show-error --max-time 480 \
+              -H "Authorization: Bearer $GH_TOKEN" -H 'Content-Type: application/vnd.android.package-archive' \
+              --data-binary "@$apk" "https://uploads.github.com/$release/assets?name=$name" > "$work/asset.json"
+            jq -e --arg name "$name" --arg digest "sha256:$sha" --argjson size "$size" '
+              .state=="uploaded" and .name==$name and .digest==$digest and .size==$size
+            ' "$work/asset.json" >/dev/null
+          fi
+          stage='checking the attached APK and existing files'
+          gh api "$release" > "$work/after.json"
+          confirm_draft "$work/after.json"
+          jq -e --arg name "$name" --arg digest "sha256:$sha" --argjson size "$size" '
+            [.assets[] | select(.name==$name and .digest==$digest and .size==$size and .state=="uploaded")]
+            | select(length==1) | .[0] | {id,name,size,digest,browser_download_url}
+          ' "$work/after.json" > "$work/verified-asset.json"
+          id=$(jq -er '.id | numbers' "$work/verified-asset.json")
+          stage='downloading the draft APK for readback'
+          if ! readback=$(gh api -H 'Accept: application/octet-stream' \
+              "repos/$GITHUB_REPOSITORY/releases/assets/$id" 2> "$work/asset-download.err" | sha256sum); then
+            echo 'Could not download the attached draft APK for readback.' >&2
+            exit 1
+          fi
+          [[ "$readback" == "$sha  -" ]]
+          jq --arg readback "$sha" '. + {verifiedDownloadSha256:$readback}' "$work/verified-asset.json"
