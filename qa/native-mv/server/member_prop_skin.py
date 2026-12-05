@@ -18,6 +18,42 @@ _MATRIX_KEYS = tuple(f"e{row}{column}" for row in range(4) for column in range(4
 _DIMENSIONS = (3, 3, 4, 4, 2, 2, 2)
 
 
+def normalize_bind_poses(rows):
+    """Keep rigid affine binds within the stock member validator's float tolerance."""
+    def dot(left, right):
+        return math.fsum(a * b for a, b in zip(left, right))
+
+    def unit(values):
+        length = math.sqrt(dot(values, values))
+        return [component / length for component in values]
+
+    result = []
+    for bind in rows:
+        axes = [[bind[f"e{row}{column}"] for row in range(3)] for column in range(3)]
+        # Leave comfortably valid source binds byte-for-byte intact. Unity tests
+        # the float32 magnitude of each of the first three matrix columns.
+        if all(abs(math.sqrt(dot(axis, axis)) - 1) <= 5e-7 for axis in axes):
+            result.append(bind)
+            continue
+        require(all(abs(dot(left, right) - (i == j)) <= 2e-5
+                    for i, left in enumerate(axes) for j, right in enumerate(axes)),
+                "Member prop skin binds must be rigid. Bake scale or shear before exporting the prop.")
+        first = unit(axes[0])
+        parallel = dot(first, axes[1])
+        second = unit([value - parallel * base for value, base in zip(axes[1], first)])
+        third = [first[1] * second[2] - first[2] * second[1],
+                 first[2] * second[0] - first[0] * second[2],
+                 first[0] * second[1] - first[1] * second[0]]
+        if dot(third, axes[2]) < 0:
+            third = [-value for value in third]
+        packed = np.asarray((first, second, third), dtype="<f4")
+        require(np.max(np.abs(np.linalg.norm(packed, axis=1) - 1)) <= 5e-7,
+                "The member prop's normalized bind did not survive float32 precision.")
+        result.append({**bind, **{f"e{row}{column}": float(packed[column, row])
+                                 for row in range(3) for column in range(3)}})
+    return result
+
+
 def validate_skins(document, nodes):
     spec = document.get("skins", [])
     require(isinstance(spec, list) and len(spec) <= len(nodes), "The member prop skin list is invalid.")
@@ -47,7 +83,7 @@ def validate_skins(document, nodes):
                 and np.isfinite(weights).all() and (weights >= 0).all()
                 and np.allclose(weights.sum(axis=1), 1, atol=1e-6, rtol=0),
                 "A member prop skin needs four valid weight lanes for each vertex.")
-        skins[node] = (bones, binds, joints, weights)
+        skins[node] = (bones, normalize_bind_poses(binds), joints, weights)
     return skins
 
 

@@ -11,6 +11,7 @@ from install_mv_song_pack_qa import (
     PACKAGE_SHA, catalog, forwarded, pack_identity, ready_tool, start_install, upload_for_stage, verify_catalog,
 )
 from replay_registered_mv_qa import COSTUME, opened_editor
+from native_member_prop_witness import verify_live_member_prop
 
 ROW = re.compile(
     r"Original member skins deck=(\d+) timeMS=(\d+) actors=(\d+) initialized=(\d+) "
@@ -68,13 +69,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
     parser.add_argument("--pack", type=Path, required=True)
+    parser.add_argument("--pack-sha256", default=PACKAGE_SHA)
+    parser.add_argument("--prop-receipt", type=Path, required=True)
     args = parser.parse_args()
-    package = pack_identity(args.pack, PACKAGE_SHA)
+    package = pack_identity(args.pack, args.pack_sha256)
+    prop = json.loads(args.prop_receipt.read_text())
     device = Device("adb", args.serial, isolated_editor=True)
     device.run("shell", "pm", "grant", "com.tagundo.elichika", "android.permission.POST_NOTIFICATIONS")
     device.run("shell", "appops", "set", "--uid", "com.tagundo.elichika", "MANAGE_EXTERNAL_STORAGE", "allow")
     stage = "editor"
     worker = None
+    evidence = {"packSha256": package["sha256"]}
     with opened_editor(device) as (editor, pid):
         try:
             stage = "install"
@@ -109,12 +114,18 @@ def main():
                      lambda: any(22000 <= row["timeMS"] < 24000 for row in samples(device.native_mv_log(worker))), 55,
                      interval=1)
             stage = "verify"
-            verify(samples(device.native_mv_log(worker)))
+            log = device.native_mv_log(worker)
+            rows = samples(log)
+            verify(rows)
+            ensure(any(row["initialized"] == 1 and row["body"]["layer"] == 16 and
+                       row["body"]["unityVisible"] and row["body"]["cameraLayer"] for row in rows),
+                   "The repaired model did not complete setup and become visible on the Character layer")
+            evidence["prop"] = verify_live_member_prop(log, prop)
         finally:
             if worker is None:
                 worker = device.renderer_pid(pid)
-            print(json.dumps({"phase": stage, "samples": samples(device.native_mv_log(worker)) if worker else []},
-                             sort_keys=True), flush=True)
+            print(json.dumps({"phase": stage, "samples": samples(device.native_mv_log(worker)) if worker else [],
+                              **evidence}, sort_keys=True), flush=True)
 
 
 if __name__ == "__main__":
