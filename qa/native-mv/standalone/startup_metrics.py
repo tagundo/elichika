@@ -14,6 +14,7 @@ STATUSES = {
     "INCOMPLETE", "FAIL", "RUNNING", "RUNNING_MV_FOCUS", "RUNNING_REGULAR_LIGHT_DIAGNOSTIC",
     "PARTIAL_NATIVE_STARTUP_PROGRESS", "PARTIAL_REGULAR_LIGHT_DOWNLOAD_STARTED",
     "NATIVE_HOME_CANDIDATE_FOR_READ_ONLY_SCENE_VERIFICATION", "BLOCKED_BEFORE_MV", "WRONG_SONG",
+    "NATIVE_ORIGINAL_DECK_VERIFIED",
     "OBSERVER_FAILED", "OBSERVER_POISONED", "REGISTERED_STANDALONE_FAILED", "REGISTERED_STANDALONE_VERIFIED",
 }
 ACTIONS = {
@@ -163,14 +164,27 @@ def summarize(report, log, exit_code):
     if deck:
         flags = ("rootMatches", "originalSelected", "originalControlPresent", "originalControlActive",
                  "originalControlVisible", "originalControlEnabled", "originalControlInteractable",
-                 "originalNativeClickable", "originalNativeSubmitEnabled",
+                 "originalNativeClickable", "originalNativeSubmitHeld",
                  "originalGroupsInteractable", "originalBlocksRaycasts",
-                 "originalHitAvailable", "originalControlHittable", "originalHitPopup", "originalInteriorHittable",
-                 "popupVisible")
+                 "originalHitAvailable", "originalControlHittable", "originalHitPopup", "originalRaycastAreaPresent",
+                 "originalRaycastGraphicTarget", "originalRaycastReceiverProved", "nativeSurfaceMatches",
+                 "screenshotMatches", "popupVisible", "blockerOverCustom", "blockerOverPlay",
+                 "initialOriginalSelected", "pointerReceiverVerified")
         evidence = {name: deck[name] for name in flags if type(deck.get(name)) is bool}
         evidence.update({name: deck[name] for name in ("originalTabs", "customTabs", "undecodedTabs", "selectedIndex",
-                                                       "originalIndex", "popupConfirms", "pointerTaps")
+                                                       "originalIndex", "popupConfirms", "pointerTaps",
+                                                       "originalAreaSamples", "originalBlockedSamples")
                          if type(deck.get(name)) is int and 0 <= deck[name] <= 32})
+        evidence.update({name: deck[name] for name in ("unityWidth", "unityHeight", "screenshotWidth", "screenshotHeight")
+                         if type(deck.get(name)) is int and 0 < deck[name] <= 8192})
+        hit = allowed(deck.get("originalFirstHit"), {"unavailable", "empty", "original-receiver",
+                      "area-without-button-receiver", "popup", "scene-blocker", "other-deck-control", "other-surface"})
+        if hit:
+            evidence["originalFirstHit"] = hit
+        for key, choices in (("blockerOwner", {"back", "transition", "input", "screen", "fade", "loading", "other"}),
+                             ("blockerScope", {"tab-group", "popup", "deck", "outside-deck"})):
+            if allowed(deck.get(key), choices):
+                evidence[key] = deck[key]
         evidence["waitSeconds"] = seconds(deck.get("waitSeconds"))
         result["registeredDeckEvidence"] = evidence
     event = primary_failure(log)
@@ -192,20 +206,25 @@ def main():
     parser.add_argument("--log", required=True, type=Path)
     parser.add_argument("--metrics", required=True, type=Path)
     parser.add_argument("--exit-code", type=int, choices=range(256), required=True)
-    parser.add_argument("--probe", choices=("download", "home"))
+    parser.add_argument("--probe", choices=("download", "home", "deck"))
     args = parser.parse_args()
     report = read_object(args.evidence / "native-only-control-report.json")
     startup = summarize(report, args.log, args.exit_code)
     if args.probe:
         if args.probe == "home":
             expected, evidence = ("NATIVE_HOME_CANDIDATE_FOR_READ_ONLY_SCENE_VERIFICATION", "completionAndCloseObserved")
+        elif args.probe == "deck":
+            expected, evidence = "NATIVE_ORIGINAL_DECK_VERIFIED", "originalDeckVerified"
         else:
             expected, evidence = "PARTIAL_REGULAR_LIGHT_DOWNLOAD_STARTED", "downloadStartObserved"
         verified = (args.exit_code == 0 and startup["reportStatus"] == expected
                     and all(startup[key] for key in ("recentAuthentication", "observedDownloadSettings",
                             "lightDownloadConfirmed", evidence, "gameStopProved", "clientBytesUnchanged"))
                     and startup["requests"].get("login", 0) > 0)
-        result = {"schema": PROBE_SCHEMA, "status": "verified" if verified else "failed", "phase": "startup",
+        if args.probe == "deck":
+            verified = verified and startup["songVerified"] and startup["requests"].get("mvStart") == 0
+        phase = "deck" if args.probe == "deck" else "startup"
+        result = {"schema": PROBE_SCHEMA, "status": "verified" if verified else "failed", "phase": phase,
                   "targetMilestone": args.probe, "startup": startup}
     else:
         result = read_object(args.metrics)

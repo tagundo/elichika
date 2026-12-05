@@ -3,10 +3,13 @@ set -euo pipefail
 umask 077
 
 probe=()
-home_hook=()
+toolkit_options=()
+draft_deck=
 case "$1" in
   --stock-download) probe=(--probe download) ;;
-  --stock-home) probe=(--probe home); home_hook=(--stop-at-home) ;;
+  --stock-home) probe=(--probe home); toolkit_options=(--stop-at-home) ;;
+  --stock-deck) probe=(--probe deck); toolkit_options=(--stop-at-deck) ;;
+  --draft-deck) probe=(--probe deck); toolkit_options=(--stop-at-deck); draft_deck=$(realpath -- "$2"); shift ;;
   *) fixture=$(realpath -- "$1") ;;
 esac
 client=$(realpath -- "$2")
@@ -68,7 +71,7 @@ toolkit_ref=c04501f6ad25184dd63deadd9e976e835756ad2c
 git init -q "$toolkit"
 git -C "$toolkit" fetch -q --depth 1 https://github.com/tagundo/elichika.git "$toolkit_ref"
 git -C "$toolkit" checkout -q --detach "$toolkit_ref"
-"$qa_python" -B "$root/qa/native-mv/standalone/prepare_toolkit.py" --toolkit "$toolkit" "${home_hook[@]}"
+"$qa_python" -B "$root/qa/native-mv/standalone/prepare_toolkit.py" --toolkit "$toolkit" "${toolkit_options[@]}"
 "$qa_python" -B "$toolkit/qa/prepare_ocr_languages.py" --destination "$scratch/tessdata" --evidence "$evidence"
 
 progress package
@@ -103,6 +106,15 @@ if [[ ${#probe[@]} == 0 ]]; then
   export REGISTERED_STANDALONE_FIXTURE="$fixture" REGISTERED_STANDALONE_METRICS="$metrics" MV_EXPORT_LIVE="$live"
   export REGISTERED_STANDALONE_OBSERVE_DEPTH=1
   export MV_PRESEED_QUALITY=10
+fi
+if [[ ${probe[1]:-} == deck ]]; then
+  live=12035
+  if [[ -n "$draft_deck" ]]; then
+    live=$(PYTHONPATH="$root/qa/native-mv/server:$root/modtools:$root" "$python" -B \
+      "$root/qa/native-mv/standalone/prepare_server.py" --draft-deck "$draft_deck" --destination "$server")
+    [[ "$live" == 93000 ]]
+  fi
+  export MV_EXPORT_LIVE="$live" MV_PRESEED_QUALITY=10
 fi
 
 progress android
