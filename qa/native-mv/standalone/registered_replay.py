@@ -126,13 +126,32 @@ def deck_popup_controls(tree):
     return {"nodes": [node for node in tree.get("nodes", ()) if _popup_path(node.get("path"))]}
 
 
-def original_tab_point(tree, live):
-    """Resolve an ordinary tap for the exact, clickable native Original tab."""
+def _deck_tree(tree, live):
     screen = tree.get("screen") or {}
     mv = (tree.get("features") or {}).get("mv") or {}
     if tree.get("truncated") is True or screen.get("scene") != "LiveMvDeckSelect" or mv.get("liveMasterId") != live:
         return None
-    tab = _original_tab(mv, live)
+    return mv
+
+
+def original_tab_point(tree, live):
+    """Resolve an ordinary tap for the exact, clickable native Original tab."""
+    mv = _deck_tree(tree, live)
+    return _native_toggle_point(tree, _original_tab(mv, live)) if mv else None
+
+
+def stage_tab_point(tree, live):
+    mv = _deck_tree(tree, live)
+    if not mv or live != 93000 or original_tab(mv, live)[0] is not True:
+        return None
+    roots = [root for root in mv.get("deckRoots", ()) if root.get("liveMasterId") == live]
+    if len(roots) != 1 or roots[0].get("selectedStageId") not in (1000702, 1000801):
+        return None
+    return _native_toggle_point(tree, roots[0].get("pickerTarget"))
+
+
+def _native_toggle_point(tree, tab):
+    screen = tree.get("screen") or {}
     if tab is None or (tab.get("toggle") or {}).get("isOn") is not False:
         return None
     target = tab.get("target") or {}
@@ -226,6 +245,7 @@ def deck_evidence(mv, live, selected, waiting, nodes=()):
     native_stage = root.get("selectedStageId")
     native_picker_verified = (len(stage_options) == 3 and native_stage == 1000601
                               and all(stage in stage_options for stage in (1000601, 1000702, 1000801)))
+    stage_target = root.get("pickerTarget") or {}
     return {"rootMatches": mv.get("liveMasterId") == live, "originalTabs": types.count(1),
             "customTabs": types.count(2), "undecodedTabs": types.count(None),
             "originalSelected": selected is True, "originalControlPresent": bool(target),
@@ -250,6 +270,9 @@ def deck_evidence(mv, live, selected, waiting, nodes=()):
             "blockerOverCustom": same_center_hit(blocker, custom), "blockerOverPlay": same_center_hit(blocker, play),
             "nativeStageOptionCount": len(stage_options), "nativeSelectedStage": native_stage,
             "nativePickerVerified": native_picker_verified,
+            "stageTargetPresent": bool(stage_target.get("target")), "stageTargetStatus": stage_target.get("status"),
+            "stageTargetClickable": (stage_target.get("target") or {}).get("nativeClickable"),
+            "stageTargetReceiverProved": (stage_target.get("nativeArea") or {}).get("firstHit") == "original-receiver",
             "originalHitPopup": _popup_path(hit.get("firstPath")), "selectedIndex": group.get("selectedDeckIndex"),
             "originalIndex": tab.get("index"),
             "waitSeconds": round(waiting, 3)}
