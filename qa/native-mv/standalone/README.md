@@ -1,0 +1,61 @@
+# Standalone GL Android registered MV verification
+
+Run after the app-owned editor proof in the same private ARM64 job while the
+registration tree still exists. Use a second, empty Redroid data volume and
+publish its ADB endpoint only on host loopback, for example 127.0.0.1:5556.
+The standalone package is com.klab.lovelive.allstars.global. Use the GL APK
+already pinned and verified in the editor job from release
+sifas-client-v2026.12.03.2 (LLAS_GL_FOVMOD_2026.11.27.1.apk). Keep the exact
+release digest, signer and installed APK checks. Install only that APK.
+
+Reuse the ARM setup and initial native login from the workflow
+.github/workflows/mv-game-export.yml. The registered mode uses its existing
+qa/native_ocr_control.py and the real Home → Live → MV picker. It never
+selects another song as a fallback.
+
+1. Check out tagundo/elichika at c04501f6ad25184dd63deadd9e976e835756ad2c into
+   a disposable toolkit path. Build the normal host Go server and its
+   synthetic account with toolkit/qa/build_host_go_fixture.py, from a
+   separate complete checkout of the exact Elichika source including the
+   assets and ModTools submodules. Update the job-local toolkit fixture
+   manifest's server source SHA and GL APK fields to the exact values.
+2. Before starting that server, overlay the registered GL databases and
+   chart on its assets/db/gl and assets/stages. Put the managed packs into
+   the normal runtime's static/ root. Retain JP and the other server
+   resources. Normal startup publishes the registered client manifest
+   and serves packs through standard endpoints. The r8 host fixture uses
+   port 8080 and installs ADB reverse for the second device. Keep its
+   credential, server runtime, packs and logs private.
+3. Reuse the r8 Redroid initialization marker, OCR models and pinned
+   Frida 16.6.6 observer. Prepare the check in the disposable copy.
+
+~~~sh
+python3 -B qa/native-mv/standalone/prepare_toolkit.py --toolkit "$toolkit"
+export REGISTERED_STANDALONE_FIXTURE="$private/fixture"
+export REGISTERED_STANDALONE_METRICS="$metrics"
+export MV_EXPORT_FALLBACK_LIVE=
+export MV_EXPORT_LIVE="$(jq -er '.liveId' "$private/fixture/registration.json")"
+
+"$qa_python" -B "$toolkit/qa/native_ocr_control.py" \
+  --serial 127.0.0.1:5556 --fixtures "$toolkit/qa/frozen-fixtures.json" \
+  --host-server-root "$server_source" --host-server-receipt "$server_receipt" \
+  --server-source "$server_source" --client-apk "$verified_gl_apk" \
+  --evidence "$private/standalone-evidence" --mv-focus \
+  --unity-agent "$toolkit/qa/unity_ui.registered.bundle.js" \
+  --frida-server "$pinned_frida_server" --max-seconds 2400 \
+  --one-native-download-retry > "$private/standalone-session.log" 2>&1
+jq -e '.status == "verified" and .naturalFinish == true' "$metrics"
+~~~
+
+The gate uses ordinary UI input up to the native Play button. It verifies
+the Original deck and exact live selected by the game, then checks that the
+loaded timeline key identifies the registered asset in the server catalog.
+It reads the actual Unity stage and model, performer and costume, Unity and
+CRI clocks, and return to the native picker. It checks that Unity and IL2CPP
+belong to the standalone PID on the dedicated device. Upload only the metrics
+JSON. The toolkit's local evidence can contain game images.
+
+The Android editor's native-stage-motion/*.bin is a bridge-specific input.
+Stage transforms, material parameters and laser motion need native Timeline
+assets or equivalent standalone support. This check measures identity,
+clocks and natural completion. Stage visual parity needs its own witness.

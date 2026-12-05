@@ -1,0 +1,177 @@
+"""Prove that a registered MV plays through inside the standalone GL client."""
+
+from contextlib import closing
+import json
+import math
+import os
+from pathlib import Path
+import sqlite3
+import time
+
+
+PACKAGE = "com.klab.lovelive.allstars.global"
+LIVE_SCENES = {"LiveMv", "LiveMvCore"}
+RETURN_SCENES = {"LiveMvDeckSelect", "LiveMusicSelect"}
+VERIFIED = "REGISTERED_STANDALONE_VERIFIED"
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def target_from_fixture(fixture):
+    manifest = json.loads((fixture / "registration.json").read_text(encoding="utf-8"))
+    live, asset = manifest["liveId"], manifest["assetId"]
+    require(type(live) is int and live > 0 and asset == live * 100 + 1, "Invalid registered live or asset ID.")
+    catalog = (fixture / "assets/db/gl/masterdata.db").resolve(strict=True)
+    with closing(sqlite3.connect(catalog.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        timeline = db.execute("SELECT id,timeline,live_stage_master_id FROM m_live_3d_asset WHERE timeline=?",
+                              (manifest["timelineKey"],)).fetchall()
+        require(len(timeline) == 1 and timeline[0][0] == asset, "The loaded timeline cannot identify one registered asset.")
+        scene = db.execute("SELECT scene_name,stage_model_asset_path FROM m_live_stage WHERE id=?",
+                           (timeline[0][2],)).fetchone()
+        require(scene == (manifest["scene"], manifest["stageModelKey"]), "The registered stage differs from the catalog.")
+        selection = db.execute("SELECT live_stage_master_id FROM m_live_mv "
+                               "WHERE live_id=? AND live_3d_asset_master_id=?",
+                               (live, asset)).fetchall()
+        require((manifest["pickerStageId"],) in selection, "The registered live is absent from the native MV picker.")
+        suits = db.execute("SELECT member_m_id FROM m_suit WHERE id=?", (manifest["suitId"],)).fetchall()
+        require(suits == [(manifest["memberId"],)], "The registered costume does not belong to its performer.")
+    return {"live": live, "asset": asset, "timeline": timeline[0][1], "stage": scene[0], "stageModel": scene[1],
+            "member": manifest["memberId"], "suit": manifest["suitId"], "duration": manifest["durationSeconds"]}
+
+
+def original_tab(mv, live):
+    tabs = [tab for group in mv.get("deckTabGroups", ()) for tab in group.get("tabs", ())
+            if tab.get("deckType") == 1 and tab.get("liveMasterId") == live]
+    if len(tabs) != 1:
+        return None, None
+    tab = tabs[0]
+    toggle = tab.get("toggle") or {}
+    if toggle.get("isOn") is True:
+        return True, None
+    point = tab.get("target") or {}
+    if point.get("visible") is True and (point.get("hit") or {}).get("hittable") is True:
+        return False, point.get("path")
+    return None, None
+
+
+class Playback:
+    def __init__(self, target):
+        self.target = target
+        self.director = self.first = self.last = None
+        self.last_wall = None
+        self.samples = 0
+        self.max_clock_delta = 0.0
+        self.finished = False
+
+    def observe(self, sample, wall):
+        scene = sample.get("scene")
+        if scene in RETURN_SCENES and self.last is not None:
+            self.finished = self.last["seconds"] >= self.target["duration"] - 1.0
+            require(self.finished, "The client returned from the MV before the end of the original soundtrack.")
+            return
+        if scene not in LIVE_SCENES or sample.get("timeline") is None:
+            return
+        require(all(sample.get(key) == self.target[key] for key in ("timeline", "stage", "stageModel")),
+                "The standalone engine loaded a different native timeline or stage.")
+        require(sample.get("stageLoaded") is True, "The selected Unity stage scene is not loaded.")
+        actor = (self.target["member"], self.target["suit"])
+        for key in ("members", "boundMembers"):
+            require({(item["memberId"], item["suitId"]) for item in sample.get(key, ())} == {actor},
+                    "The standalone engine did not load the registered performer and costume.")
+        if not sample.get("musicPlaying"):
+            return
+        for key in ("seconds", "duration", "musicMs", "frame", "director"):
+            val = sample.get(key)
+            require(type(val) in (int, float) and math.isfinite(val), "Missing native standalone playback values.")
+        require(abs(sample["duration"] - self.target["duration"]) <= .25 and sample["director"] != 0,
+                "The registered native director has a different duration.")
+        delta = abs(sample["seconds"] - sample["musicMs"] / 1000)
+        require(delta <= .25, "The actual standalone music clock diverged from its Unity director.")
+        self.max_clock_delta = max(self.max_clock_delta, delta)
+        if self.first is None:
+            require(0 <= sample["seconds"] <= 10, "The standalone probe missed the beginning of playback.")
+            self.first = sample
+            self.director = sample["director"]
+        if self.last is not None:
+            require(sample["director"] == self.director and sample["frame"] >= self.last["frame"]
+                    and sample["seconds"] >= self.last["seconds"] - .001
+                    and sample["musicMs"] >= self.last["musicMs"],
+                    "The standalone director, frame sequence or music clock restarted.")
+            require(0 <= wall - self.last_wall and sample["seconds"] - self.last["seconds"]
+                    <= (wall - self.last_wall) * 1.6 + .7, "The standalone director jumped instead of playing.")
+        self.last_wall = wall
+        self.last = sample
+        self.samples += 1
+
+    def metrics(self):
+        require(self.finished and self.samples >= 30 and self.first["frame"] < self.last["frame"]
+                and self.last["musicMs"] > self.first["musicMs"],
+                "The standalone process did not complete measured playback.")
+        return {"firstSeconds": round(self.first["seconds"], 3), "lastSeconds": round(self.last["seconds"], 3),
+                "lastAudioMs": self.last["musicMs"], "maxAudioDirectorDeltaMs": round(self.max_clock_delta * 1000),
+                "samples": self.samples, "naturalFinish": True}
+
+
+def require_standalone(context):
+    require(context["package"] == PACKAGE, "The QA process is not the standalone Global SIFAS package.")
+    pid = context["identity"]["pid"]
+    require(type(pid) is int and pid > 0, "No standalone process was witnessed.")
+    sh = context["sh"]
+    require(sh("pm path " + PACKAGE).startswith("package:") and
+            "package:" not in sh("pm path com.tagundo.elichika 2>/dev/null || true") and
+            not sh("pidof com.tagundo.elichika com.tagundo.elichika:mv_preview 2>/dev/null || true").strip(),
+            "The dedicated standalone Android device contains an Elichika app or worker.")
+    command = sh(f"tr '\\000' '\\n' < /proc/{pid}/cmdline").splitlines()
+    require(command and command[0] == PACKAGE,
+            "Unity belongs to the wrong Android process.")
+    maps = sh(f"grep -E 'r.xp .*lib(unity|il2cpp)\\.so$' /proc/{pid}/maps")
+    require("libunity.so" in maps and "libil2cpp.so" in maps and "com.tagundo.elichika" not in maps,
+            "The standalone Android PID did not load the original Unity and IL2CPP libraries.")
+
+
+def run_registered(context):
+    result = context["result"]
+    out = Path(os.environ["REGISTERED_STANDALONE_METRICS"])
+    proof = {"schema": "elichika.registered-standalone-mv/1", "status": "failed", "phase": "catalog"}
+    try:
+        target = target_from_fixture(Path(os.environ["REGISTERED_STANDALONE_FIXTURE"]))
+        require(result.get("target_live") == target["live"] and not result.get("fallback_from"),
+                "Standalone navigation did not target the registered live.")
+        selection = result.get("mv_selection", {})
+        require(selection.get("music", {}).get("verified") is True
+                and selection.get("deck", {}).get("verified") is True
+                and selection.get("deck", {}).get("originalDeck") is True,
+                "The native song, deck and Original tab were not independently verified.")
+        proof["phase"] = "process"
+        require_standalone(context)
+        proof["phase"] = "playback"
+        playback = Playback(target)
+        deadline = time.monotonic() + target["duration"] + 75
+        context["lifetime"]("registered-start")
+        while not playback.finished and time.monotonic() < deadline:
+            sample = context["rpc"](lambda: context["agent"]().exports_sync.registeredmv(), timeout=8)
+            playback.observe(sample, time.monotonic())
+            if not playback.finished:
+                time.sleep(.4)
+        context["lifetime"]("registered-finish")
+        require_standalone(context)
+        prove = playback.metrics()
+        proof.update(prove, package=PACKAGE, liveId=target["live"], assetId=target["asset"],
+                     stageSceneVerified=True, originalDeckVerified=True, standaloneProcessVerified=True,
+                     status="verified", phase="finished")
+        result["status"] = VERIFIED
+    except (AssertionError, RuntimeError, ValueError, OSError, KeyError) as error:
+        proof.update(failureType=type(error).__name__)
+        result["status"] = "REGISTERED_STANDALONE_FAILED"
+    finally:
+        try:
+            context["release_observers"]()
+        finally:
+            with out.open("x", encoding="utf-8") as stream:
+                json.dump(proof, stream, indent=2, allow_nan=False)
+                stream.write("\n")
+            context["save"]()
+    return result

@@ -1,0 +1,82 @@
+"""Install a registered standalone playback gate into a disposable r8 checkout."""
+
+import argparse
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+R8 = "c04501f6ad25184dd63deadd9e976e835756ad2c"
+sys.path.insert(0, str(REPO / "qa-mvdump"))
+from apply_hooks import FOCUS_ANCHOR, hook_ocr, replace_once
+from build_mvdump_agent import build
+
+
+OBSERVER_ANCHOR = "  globalThis.QA_MVDUMP_EXT = Object.freeze("
+DECK_ANCHOR = "            if choose(tree, [r'^PlayButton$'], 'start-mv'):\n"
+DECK_PROOF = "                result['mv_selection']['deck'] = dict(deck, verified=deck_live == TARGET, t=round(time.monotonic() - started))\n"
+DECK_GATE = """            from registered_replay import original_tab
+            original, path = original_tab(mv, TARGET)
+            if deck_live != TARGET or original is not True:
+                if deck_live == TARGET and path:
+                    choose(tree, ['^' + re.escape(path) + '$'], 'select-original-deck')
+                time.sleep(2)
+                continue
+"""
+PLAYBACK_GATE = """    from registered_replay import run_registered
+    return run_registered(dict(agent=lambda: agent, rpc=rpc, release_observers=release_observers,
+        lifetime=lambda where: lifetime_check(identity, where), identity=identity, result=result,
+        save=save, sh=sh, package=package))
+"""
+
+
+def prepare(toolkit):
+    head = subprocess.check_output(["git", "-C", toolkit, "rev-parse", "HEAD"], text=True).strip()
+    if head != R8:
+        raise ValueError("Use the pinned standalone GL toolkit checkout.")
+    qa = toolkit / "qa"
+    focus = (REPO / "qa-mv/mv_export_focus.py").read_text(encoding="utf-8")
+    focus, _ = replace_once(focus, DECK_ANCHOR, DECK_GATE + DECK_ANCHOR, "Original deck gate")
+    focus, _ = replace_once(focus, DECK_PROOF, DECK_PROOF + "                result['mv_selection']['deck']['originalDeck'] = True\n",
+                            "Original deck receipt")
+    # The existing hook begins after the ordinary Play button and before export.
+    focus, _ = replace_once(focus, FOCUS_ANCHOR, PLAYBACK_GATE + FOCUS_ANCHOR, "Standalone playback gate")
+    compile(focus, "mv_export_focus.py", "exec")
+
+    ocr_input = qa / "native_ocr_control.py"
+    ocr, _ = hook_ocr(ocr_input.read_text(encoding="utf-8"))
+    ocr, _ = replace_once(ocr, "'RUNTIME_DUMPED',", "'REGISTERED_STANDALONE_VERIFIED',", "Standalone success status")
+    account = "        if report['status'] in ('PARTIAL_NATIVE_STARTUP_PROGRESS',"
+    proof = "        if report['status'] in ('REGISTERED_STANDALONE_VERIFIED','PARTIAL_NATIVE_STARTUP_PROGRESS',"
+    ocr, _ = replace_once(ocr, account, proof, "Standalone authentication proof")
+    compile(ocr, "native_ocr_control.py", "exec")
+
+    base = (REPO / "qa-mvdump/mv_runtime_dump.js").read_text(encoding="utf-8")
+    observer = (HERE / "registered_observer.js").read_text(encoding="utf-8")
+    extension, _ = replace_once(base, OBSERVER_ANCHOR, observer + "\n" + OBSERVER_ANCHOR, "Standalone observer extension")
+    local_extension = qa / "private-registered-extension.js"
+    with local_extension.open("x", encoding="utf-8") as temporary:
+        temporary.write(extension)
+    bundle, _ = build(qa, local_extension)
+    local_extension.unlink()
+    for name in ("mv_export_focus.py", "registered_replay.py", "unity_ui.registered.bundle.js"):
+        if (qa / name).exists():
+            raise ValueError("Use a fresh disposable toolkit checkout.")
+    (qa / "mv_export_focus.py").write_text(focus, encoding="utf-8")
+    (qa / "unity_ui.registered.bundle.js").write_bytes(bundle)
+    shutil.copyfile(HERE / "registered_replay.py", qa / "registered_replay.py")
+    ocr_input.write_text(ocr, encoding="utf-8")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--toolkit", type=Path, required=True)
+    args = parser.parse_args()
+    prepare(args.toolkit.resolve(strict=True))
+
+
+if __name__ == "__main__":
+    main()
