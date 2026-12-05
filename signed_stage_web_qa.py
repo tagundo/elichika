@@ -208,14 +208,14 @@ def observe_import(nodes):
 
 
 def parse_crash_log(log, owner_pid):
-    header = re.compile(r"(?m)^.*?\bpid:\s*(\d+),\s*tid:\s*\d+,.*?>>>\s*([A-Za-z0-9_.:$-]+)\s*<<<")
+    header = re.compile(r"(?m)^.*?\bpid:\s*(\d+),\s*tid:\s*\d+,\s*name:\s*([A-Za-z0-9_.:-]+)\s*>>>\s*([A-Za-z0-9_.:$-]+)\s*<<<")
     frames = re.compile(r"#(\d{2})\s+pc\s+[a-fA-F0-9]+\s+(\S+)")
     signal = re.compile(r"\bsignal\s+(\d+)\s+\((SIG[A-Z0-9]+)\)(?:,\s+code\s+[^()]+\(([A-Z0-9_]+)\))?")
     identities = list(header.finditer(log))
     witnesses = []
     for index, match in enumerate(identities):
         pid = int(match[1])
-        process = match[2]
+        thread, process = match[2], match[3]
         if pid != owner_pid and not process.startswith(APP + ":") and process != APP:
             continue
         text = log[match.end():identities[index+1].start() if index+1 < len(identities) else None]
@@ -226,6 +226,7 @@ def parse_crash_log(log, owner_pid):
 
         witnesses.append({
             "pid": pid,
+            "thread": thread,
             "owner": pid == owner_pid,
             "worker": process == APP + ":original_mv",
             "signal": int(event[1]) if event else None,
@@ -254,12 +255,22 @@ def android_diagnostics(device):
                         required=False, timeout=10)
     exits = device.run("shell", "dumpsys", "activity", "exit-info", APP, required=False, timeout=8)
     log = device.run("logcat", "-d", "-b", "crash", "-t", "800", required=False, timeout=8)
+    installed = device.run("shell", "dumpsys", "webviewupdate", required=False, timeout=8)
+    provider = re.search(r"Current WebView package \(name, version\):\s*\(([A-Za-z0-9_.]+),\s*([0-9.]+)\)", installed)
+    owner = RESULT.get("initialOwnerPid")
+    traces = parse_crash_log(log, owner)
+    if not any(trace["owner"] and trace["firstModules"] for trace in traces):
+        fallback = device.run("shell", "dumpsys", "dropbox", "--print", "SYSTEM_TOMBSTONE", required=False, timeout=14)
+        backup = parse_crash_log(fallback, owner)
+        if any(trace["owner"] for trace in backup):
+            traces = backup
     return {
+        "webViewPackage": {"name": provider[1], "version": provider[2]} if provider else None,
         "ownerPidNow": device.pid(),
         "ownerHasFocus": any(APP in line for line in focus),
         "anyWindowFocused": bool(focus),
-        "ownerExit": parse_owner_exit(exits, RESULT.get("initialOwnerPid")),
-        "fatalNativeTrace": parse_crash_log(log, RESULT.get("initialOwnerPid")),
+        "ownerExit": parse_owner_exit(exits, owner),
+        "fatalNativeTrace": traces,
         "exitReasons": re.findall(r"(?:reason|subreason)=\d+\s*\(([A-Z0-9_ -]{1,44})\)", exits, flags=re.I)[-12:],
         "appInCrashBuffer": APP in log,
         "nativeFatalSignalInCrashBuffer": bool(re.search(r"Fatal signal|signal \d+ \(SIG", log)),
