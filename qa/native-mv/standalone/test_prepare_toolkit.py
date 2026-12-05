@@ -93,6 +93,19 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
         self.assertIn(DECK_PLAY_WAIT, self.ordinary)
         self.assertIn(HOME_READY + HOME_STOP, registered_focus(self.ordinary, stop_at_home=True))
 
+    def test_standalone_play_accepts_the_observed_default_slot_of_the_same_registered_asset(self):
+        tab = {"deckType": 1, "liveMasterId": 93000, "toggle": {"isOn": True}}
+        root = {"liveMasterId": 93000, "stageOptions": [1000601, 1000702, 1000801]}
+        for stage, expected_calls in ((1000801, 1), (1234567, 0)):
+            with self.subTest(stage=stage), patch.dict(os.environ, {"REGISTERED_EXPECT_NATIVE_PICKER": "1"}):
+                mv = {"liveMasterId": 93000, "deckTabGroups": [{"tabs": [tab]}],
+                      "deckRoots": [dict(root, selectedStageId=stage)]}
+                tree = {"features": {"mv": mv}, "nodes": []}
+                _, choose, _, run, result, _ = self.run_deck(selected_live=93000, original=True, first=tree)
+                self.assertEqual(choose.call_count, expected_calls)
+                self.assertEqual(run.call_count, expected_calls)
+                self.assertIs(result["registered_deck"]["nativePickerVerified"], bool(expected_calls))
+
     def test_stock_deck_probe_checks_the_exact_selected_original_and_has_no_play_action(self):
         focus = registered_focus(self.ordinary, stop_at_deck=True)
         self.assertIn(DECK_STOP, focus)
