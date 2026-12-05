@@ -324,8 +324,14 @@ def session_playback(editor, device, pid, receipt, declared, proof, timeout, ful
     proof["earlyClock"] = {"directorSeconds": first["director"], "audioMilliseconds": first["audio"]}
     if declared.get("camera"):
         proof["phase"] = "camera"
-        proof["camera"] = {"samples": []}
-        verify_camera(editor, state, seek, proof["camera"])
+        camera = {"samples": [], "verified": False}
+        proof["camera"] = camera
+        try:
+            verify_camera(editor, state, seek, camera)
+        except RuntimeError:
+            paused()
+        else:
+            camera["verified"] = True
     if full_playthrough:
         proof["phase"] = "full-playthrough"
         seek(0.0)
@@ -448,6 +454,9 @@ def verify(device, apk, expected, root, proof, declared, timeout, full_playthrou
                 proof["phase"] = "prop-witness"
                 prop_receipt = read_json(local_file(root, PROP_RECEIPT))
                 proof["prop"] = verify_live_member_prop(device.native_mv_log(worker), prop_receipt)
+            if declared.get("camera") and not proof["camera"]["verified"]:
+                proof["phase"] = "camera"
+                raise RuntimeError("The registered camera pose did not match its source samples")
             proof["phase"] = "verified"
         except Exception:
             try:
