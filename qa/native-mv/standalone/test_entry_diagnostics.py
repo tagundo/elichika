@@ -2,7 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from entry_diagnostics import EntryObservation, http_receipt, native_error_receipt
+from entry_diagnostics import EntryObservation, hook_exception_receipt, http_receipt, native_catalog_receipt, native_error_receipt
 
 
 class StandaloneEntryDiagnosticsTest(unittest.TestCase):
@@ -25,7 +25,29 @@ class StandaloneEntryDiagnosticsTest(unittest.TestCase):
                "101.200 130 142 E Unity: at LLAS.Scene.EntryPoint.LiveMvScene+<OnEnter>d__16.MoveNext\n"
                "101.300 130 142 I Unity: NullReferenceException benign reference\n")
         self.assertEqual(native_error_receipt(log, 101), {"types": {"NullReferenceException": 1},
-                                                          "sites": {"assetLoad": 1, "liveEnter": 1}})
+                                                          "sites": {"assetLoad": 1, "liveEnter": 1},
+                                                          "firstKeyNotFoundFrames": []})
+
+    def test_first_owned_exception_retains_only_its_canonical_symbols(self):
+        log = ("101.000 130 142 E Unity: KeyNotFoundException private URL\n"
+               "  at LLAS.AssetLoader.PackageManager.GetPackageVersion (private-argument) in /private/path\n"
+               "101.020 130 142 I Unity: LLAS.SceneManager.TransitionSceneCoroutine (other private argument)\n"
+               "101.700 130 142 E AndroidRuntime: KeyNotFoundException unrelated second record\n"
+               "  at DotUnder.AssetMasterData.Get (private-argument)\n")
+        observed = native_error_receipt(log, 100)
+        self.assertEqual(observed["firstKeyNotFoundFrames"], ["LLAS.AssetLoader.PackageManager.GetPackageVersion",
+                                                              "LLAS.SceneManager.TransitionSceneCoroutine"])
+        self.assertEqual(observed["types"], {"KeyNotFoundException": 2})
+
+    def test_catalog_and_backup_stack_retain_only_the_safe_receipts(self):
+        catalog = {"stageRowPresent": True, "musicPackagePresent": False, "timelinePackMatches": "secret",
+                   "unreviewedRuntimePath": "/private"}
+        self.assertEqual(native_catalog_receipt(catalog), {"stageRowPresent": True, "musicPackagePresent": False})
+        stack = {"constructorHooks": 3, "constructorSeen": True, "nativeFrames": ["<StartLiveMv>d__25.MoveNext", "/private/path"],
+                 "formattedFrames": ["LLAS.AssetLoader.PackageManager.GetMusicPackageDownloader", "https://private.invalid"]}
+        self.assertEqual(hook_exception_receipt(stack), {"constructorHooks": 3, "constructorSeen": True,
+            "nativeFrames": ["<StartLiveMv>d__25.MoveNext"],
+            "formattedFrames": ["LLAS.AssetLoader.PackageManager.GetMusicPackageDownloader"]})
 
     def test_scene_and_flags_discard_unlisted_values(self):
         entry = EntryObservation()

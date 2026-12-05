@@ -48,6 +48,22 @@ def playback_registration(package, installed):
                                     ]}}}
 
 
+def native_catalog_expectation(destination, receipt):
+    gl = destination / "assets/db/gl"
+    with closing(sqlite3.connect((gl / "masterdata.db").as_uri() + "?mode=ro", uri=True)) as master:
+        prop, = master.execute("SELECT live_prop_skeleton_asset_path FROM m_live_3d_asset WHERE id=?",
+                               (receipt["assetId"],)).fetchone()
+    tables = {"timeline": ("live_timeline", receipt["timelineKey"]), "stage": ("stage", receipt["stageModelKey"]),
+              "prop": ("live_prop_skeleton", prop)}
+    packages = {"live": "live:9300001", "stage": "live:1900000001", "music": "music:93000"}
+    with closing(sqlite3.connect((gl / "asset_a_en.db").as_uri() + "?mode=ro", uri=True)) as catalog:
+        rows = {role: {"key": key, "pack": catalog.execute(f"SELECT pack_name FROM {table} WHERE asset_path=?",
+                                                         (key,)).fetchone()[0]} for role, (table, key) in tables.items()}
+        versions = {role: catalog.execute("SELECT version FROM m_asset_package WHERE package_key=?", (key,)).fetchone()[0]
+                    for role, key in packages.items()}
+    return {"rows": rows, "versions": versions}
+
+
 def install_draft_package(package, destination, *, playback=False):
     from mv_song_pack import install_package
 
@@ -58,6 +74,7 @@ def install_draft_package(package, destination, *, playback=False):
     if playback:
         verify_native_picker_layout(destination, installed)
         receipt = playback_registration(package, installed)
+        receipt["nativeCatalogProbe"] = native_catalog_expectation(destination, receipt)
         with (destination / "registration.json").open("x", encoding="utf-8") as output:
             json.dump(receipt, output)
         if target_from_fixture(destination)["live"] != installed["liveId"]:

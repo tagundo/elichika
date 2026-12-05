@@ -12,7 +12,7 @@ from struct import pack, unpack
 import time
 from traceback import extract_tb
 
-from entry_diagnostics import EntryObservation, http_receipt, owned_native_errors
+from entry_diagnostics import EntryObservation, hook_exception_receipt, http_receipt, owned_native_errors
 
 
 PACKAGE = "com.klab.lovelive.allstars.global"
@@ -683,6 +683,14 @@ def run_registered(context):
             proof["nativeEntryObservation"] = entry.receipt()
             proof["nativeEntryHTTP"] = http_receipt(marker.get("path"), marker.get("offset"))
             proof["nativeEntryErrors"] = owned_native_errors(context["sh"], context["identity"].get("pid"), marker.get("deviceEpoch"))
+        if "native_asset_catalog" in result:
+            proof["nativeAssetCatalog"] = result["native_asset_catalog"]
+        if context.get("exception_watch_attempted"):
+            try:
+                observed = context["rpc"](lambda: context["agent"]().exports_sync.registeredexceptiontrace(), timeout=6)
+                proof["nativeEntryExceptionTrace"] = hook_exception_receipt(observed)
+            except Exception:
+                proof["nativeEntryExceptionTrace"] = {}
         try:
             context["release_observers"]()
         finally:

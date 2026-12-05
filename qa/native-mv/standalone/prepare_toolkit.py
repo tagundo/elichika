@@ -160,7 +160,20 @@ DECK_PLAY = """            native_picker_ready = (os.getenv('REGISTERED_EXPECT_N
                                        and (same_scene_selected or deck_observation['sameScenePickerFallback'])))
             native_play_ready = deck_live == TARGET and original is True and native_picker_ready
             if native_play_ready:
-                from entry_diagnostics import read_entry_marker
+                from entry_diagnostics import native_catalog_receipt, read_catalog_probe, read_entry_marker
+                if context.get('host') is not None and not state.get('exception_watch_attempted'):
+                    state['exception_watch_attempted'] = True
+                    expectation = read_catalog_probe(os.getenv('REGISTERED_STANDALONE_FIXTURE'))
+                    if expectation:
+                        try:
+                            observed = rpc(lambda: agent.exports_sync.registeredassetcatalog(expectation), timeout=8)
+                            result['native_asset_catalog'] = native_catalog_receipt(observed)
+                        except Exception:
+                            result['native_asset_catalog'] = {}
+                    try:
+                        rpc(lambda: agent.exports_sync.registeredarmexception(), timeout=6)
+                    except Exception:
+                        pass
                 state['native_play_marker'] = read_entry_marker(context.get('host'), sh)
             if native_play_ready and choose(tree, [r'^PlayButton$'], 'start-mv'):
 """
@@ -242,7 +255,8 @@ PLAYBACK_GATE = dedent("""\
     from registered_replay import run_registered
     return run_registered(dict(agent=lambda: agent, rpc=rpc, release_observers=release_observers,
         lifetime=lambda where: lifetime_check(identity, where), identity=identity, result=result,
-        save=save, sh=sh, package=package, entry_marker=state.get('native_play_marker', {})))
+        save=save, sh=sh, package=package, entry_marker=state.get('native_play_marker', {}),
+        exception_watch_attempted=state.get('exception_watch_attempted') is True))
 """)
 HOME_READY = "    result['native_download'] = reach_settled_home(context)\n"
 HOME_STOP = "    return result['native_download']\n"

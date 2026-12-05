@@ -236,6 +236,119 @@
     return proof;
   }
 
+  // The runnable original GL client is pinned by SHA before this probe is used.
+  // The range labels below are the known managed methods in that exact binary.
+  var exceptionRanges = [
+    [0x2146a9c,0x2147108,"<StartLiveLoadScenePreprocess>d__16.MoveNext"],
+    [0x2147184,0x21478b4,"<StartLoadScenePreprocess>d__15.MoveNext"],
+    [0x2146220,0x2146294,"<>c__DisplayClass15_0.<StartLoadScenePreprocess>b__2"],
+    [0x2146294,0x2146310,"<>c__DisplayClass15_0.<StartLoadScenePreprocess>b__3"],
+    [0x223f2dc,0x223fc1c,"<OnEnter>d__16.MoveNext"],
+    [0x25d2998,0x25d2b64,"<StartLiveMv>d__25.MoveNext"],
+    [0x25f4c8c,0x25f4ff8,"<>c__DisplayClass22_0.<Play>b__0"],
+    [0x27050c8,0x2705448,"<TransitionSceneCoroutine>d__27.MoveNext"],
+    [0x2920d10,0x2920d84,"LLAS.Scene.Live.LiveAssetLoader.LoadAsync"],
+    [0x2b90f88,0x2b90ff4,"LLAS.AssetLoader.PackageManager.GetMusicPackageDownloader"],
+    [0x2b91378,0x2b9156c,"LLAS.AssetLoader.PackageManager.GetLiveMemberModelPackageDownloader"],
+    [0x2e83074,0x2e83180,"DotUnder.AssetMasterData.GetPackUrl"]
+  ];
+  var entryExceptionWatch = null, exceptionListeners = [];
+
+  rpc.exports.registeredassetcatalog = function (expected) {
+    requireReady();
+    return H.onMain(function () {
+      var result = {}, asset = H.findClass("DotUnder.AssetMasterData", true);
+      if (!asset || !expected || !expected.rows || !expected.versions) return result;
+      var tables = {timeline:"live_timeline",stage:"stage",prop:"live_prop_skeleton"};
+      var packages = {live:"live:9300001",stage:"live:1900000001",music:"music:93000"};
+      Object.keys(tables).forEach(function (role) {
+        var row = expected.rows[role];
+        if (!row || typeof row.key !== "string" || typeof row.pack !== "string") return;
+        try {
+          var data = H.call(asset,"Get",[Il2Cpp.string(tables[role]), Il2Cpp.string(row.key)]);
+          result[role+"RowPresent"] = isObj(data);
+          result[role+"PackMatches"] = isObj(data) && str(fv(data,"<PackName>k__BackingField")) === row.pack;
+        } catch (_) {}
+      });
+      Object.keys(packages).forEach(function (role) {
+        if (typeof expected.versions[role] !== "string") return;
+        try {
+          var version = str(H.call(asset,"GetPackageVersion",[Il2Cpp.string(packages[role])]));
+          result[role+"PackagePresent"] = typeof version === "string" && version.length > 0;
+          result[role+"PackageVersionMatches"] = version === expected.versions[role];
+        } catch (_) {}
+      });
+      return result;
+    });
+  };
+
+  function registeredExceptionSymbols(stack) {
+    var result = [], pattern = /^\s*(?:at\s+)?((?:LLAS|DotUnder|Jigbox|UnityEngine|System)\.[A-Za-z_0-9.<>+`/:]+)\s*\(/;
+    stack.split("\n").slice(0,40).forEach(function (line) {
+      var match = pattern.exec(line);
+      if (match && match[1].length <= 140 && result.length < 12 && result.indexOf(match[1]) < 0) result.push(match[1]);
+    });
+    return result;
+  }
+
+  rpc.exports.registeredarmexception = function () {
+    requireReady();
+    if (entryExceptionWatch) return {armed:exceptionListeners.length > 0};
+    entryExceptionWatch = {constructorHooks:0, formatterHook:false, constructorSeen:false, formatterSeen:false,
+                           nativeFrames:[], formattedFrames:[]};
+    var binary = Process.findModuleByName("libil2cpp.so");
+    var klass = H.findClass("System.Collections.Generic.KeyNotFoundException", true);
+    if (!binary || !klass) return {armed:false};
+    function captureNative(context) {
+      if (entryExceptionWatch.constructorSeen) return;
+      entryExceptionWatch.constructorSeen = true;
+      Thread.backtrace(context, Backtracer.ACCURATE).forEach(function (pc) {
+        if (pc.compare(binary.base) < 0 || pc.compare(binary.base.add(binary.size)) >= 0) return;
+        var offset = pc.sub(binary.base).toUInt32();
+        var symbol = exceptionRanges.find(function (row) { return offset >= row[0] && offset < row[1]; });
+        if (symbol && entryExceptionWatch.nativeFrames.indexOf(symbol[2]) < 0) entryExceptionWatch.nativeFrames.push(symbol[2]);
+      });
+    }
+    klass.methods.filter(function (method) { return method.name === ".ctor" && !method.virtualAddress.isNull(); })
+      .slice(0,4).forEach(function (method) {
+        try {
+          exceptionListeners.push(Interceptor.attach(method.virtualAddress, {onEnter:function () {
+            try { captureNative(this.context); } catch (_) {}
+          }}));
+          entryExceptionWatch.constructorHooks++;
+        } catch (_) {}
+      });
+    var formatter = Module.findExportByName("libil2cpp.so", "il2cpp_format_stack_trace");
+    if (formatter) try {
+      exceptionListeners.push(Interceptor.attach(formatter, {
+        onEnter:function (args) {
+          if (args[0].isNull() || entryExceptionWatch.formatterSeen) return;
+          try {
+            if (new Il2Cpp.Object(args[0]).class.handle.equals(klass.handle)) {
+              this.stackBuffer=args[1]; this.stackLimit=Math.min(args[2].toInt32(),4096);
+            }
+          } catch (_) {}
+        },
+        onLeave:function () {
+          if (!this.stackBuffer || this.stackBuffer.isNull() || this.stackLimit<=0) return;
+          try {
+            entryExceptionWatch.formatterSeen = true;
+            var rendered = this.stackBuffer.readUtf8String(this.stackLimit) || "";
+            entryExceptionWatch.formattedFrames = registeredExceptionSymbols(rendered.split("\0",1)[0]);
+          } catch (_) {}
+        }
+      }));
+      entryExceptionWatch.formatterHook = true;
+    } catch (_) {}
+    return {armed:exceptionListeners.length > 0};
+  };
+
+  rpc.exports.registeredexceptiontrace = function () {
+    exceptionListeners.forEach(function (listener) { try { listener.detach(); } catch (_) {} });
+    exceptionListeners = [];
+    return entryExceptionWatch;
+  };
+
   rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker, withProp, withEntry, expectedPicker) {
     requireReady();
     return H.onMain(function () {
