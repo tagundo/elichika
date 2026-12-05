@@ -47,7 +47,9 @@ jobs:
           gh api "$run" | jq -e --arg head "$BUILD_HEAD" '
             .path==".github/workflows/android.yml" and .head_sha==$head and .event=="workflow_dispatch"
             and .head_branch=="codex/mv-installed-ribbon-app"' >/dev/null
-          gh api "$run/jobs?per_page=100" | jq -e 'any(.jobs[]; .name=="build" and .conclusion=="success")' >/dev/null
+          gh api "$run/jobs?per_page=100" | jq -e 'any(.jobs[]; .name=="build" and
+            any(.steps[]; .name=="Reject incompatible native files in the actual APK" and .conclusion=="success") and
+            any(.steps[]; .name=="Upload release APK" and .conclusion=="success"))' >/dev/null
           artifact=$(gh api "$run/artifacts?per_page=100" | jq -er --arg head "$BUILD_HEAD" --argjson run "$BUILD_RUN" '
             [.artifacts[] | select(.name=="elichika-release-apk" and .expired==false and .workflow_run.id==$run
               and .workflow_run.head_sha==$head and (.digest | test("^sha256:[a-f0-9]{64}$")))]
