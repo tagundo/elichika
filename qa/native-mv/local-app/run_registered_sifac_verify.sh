@@ -54,7 +54,7 @@ git init -q "$private/noesis"
 git -C "$private/noesis" fetch -q --depth 1 https://github.com/tagundo/noesis-llsifac.git cf61a39c0d194742e1a52fb0ac608b84c0828921
 git -C "$private/noesis" checkout -q --detach FETCH_HEAD
 stage_tools="$private/stage-tools"
-stage_tools_ref=6702ed2bc05ed2b58ebf49335ca03fef0eabb2c5
+stage_tools_ref=f7e665ded64b56b35f8282be912c3f5659de44eb
 git init -q "$stage_tools"
 git -C "$stage_tools" fetch -q --depth 1 https://github.com/tagundo/SIFAS-MODDING-HELPING-TOOLS.git "$stage_tools_ref"
 git -C "$stage_tools" checkout -q --detach "$stage_tools_ref"
@@ -78,7 +78,7 @@ server=qa/native-mv/server
 phase=source
 "$python" -B "$local_app/sifac_source_control.py" receive --repo "$GITHUB_REPOSITORY" \
   --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --commit "$GITHUB_SHA" -- \
-  "$python" -B modtools/tests/sifac_qa_source_job.py "$source_root" --tools-dir "$SIFAC_TOOLS_DIR" --orbis "$private/orbis-cli"
+  "$python" -B "$stage_tools/tests/sifac_qa_source_job.py" "$source_root" --tools-dir "$SIFAC_TOOLS_DIR" --orbis "$private/orbis-cli" --include-stage-particles
 
 apk_sha=$(sha256sum "$apk" | cut -d ' ' -f 1)
 phase=catalog-initialization
@@ -94,7 +94,7 @@ phase=body-audio
   --awb "$source_root/MUSIC_0540.awb" --score "$source_root/score.pac" \
   --noesis-tools "$SIFAC_TOOLS_DIR" --modtools "$root/modtools" --blender "$private/blender" --output "$private/body-audio"
 phase=stage-conversion
-stage_options=(--include-spotlight-shafts)
+stage_options=(--include-spotlight-shafts --include-cracker-particles)
 if [[ $# == 5 ]]; then
   stage_options+=(--standalone-output "$private/standalone-stage")
 fi
