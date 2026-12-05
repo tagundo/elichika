@@ -16,6 +16,7 @@ ASSET = 9300001
 DIFFICULTY = 93000301
 CHART = f"assets/stages/{DIFFICULTY}.json"
 MOTION = f"native-stage-motion/{ASSET}.bin"
+IDENTITY = {"difficultyIds": [DIFFICULTY], "pickerStageId": 1000601}
 
 
 def encode(value):
@@ -74,6 +75,16 @@ class SongPackTest(unittest.TestCase):
                 with self.assertRaises(packs.PackError):
                     packs.describe(self.path)
 
+    @patch("mv_song_pack.apply_delta")
+    def test_reviewed_pack_must_match_the_actual_archive(self, mutate):
+        create_pack(self.path)
+        reviewed = packs.describe(self.path, include_sha256=True)
+        self.assertEqual(reviewed["sha256"], hashlib.sha256(self.path.read_bytes()).hexdigest())
+        create_pack(self.path, targets=("standalone",))
+        with self.assertRaisesRegex(packs.PackError, "has changed"):
+            packs.install_package(self.root, self.path, expected_sha256=reviewed["sha256"])
+        mutate.assert_not_called()
+
     def test_install_uses_editor_only_when_bridge_supports_the_package(self):
         create_pack(self.path)
         with packs._archive(self.path) as archive:
@@ -86,7 +97,7 @@ class SongPackTest(unittest.TestCase):
             packs.install_package(self.root, self.path)
 
     @patch("mv_song_pack._editor_version", return_value=4)
-    @patch("mv_song_pack.validate_delta")
+    @patch("mv_song_pack.validate_delta", return_value=IDENTITY)
     @patch("mv_song_pack.apply_delta", return_value={"inserted": 1})
     def test_installs_and_reuses_the_same_assets(self, mutate, validate, _):
         create_pack(self.path)
@@ -98,7 +109,7 @@ class SongPackTest(unittest.TestCase):
         self.assertEqual(validate.call_args.kwargs["live_id"], LIVE)
 
     @unittest.skipUnless(os.name == "posix", "The denial targets POSIX hard links.")
-    @patch("mv_song_pack.validate_delta")
+    @patch("mv_song_pack.validate_delta", return_value=IDENTITY)
     @patch("mv_song_pack.apply_delta", return_value={"inserted": 1})
     def test_install_publishes_files_when_hard_links_are_forbidden(self, _, __):
         create_pack(self.path)
@@ -110,7 +121,7 @@ class SongPackTest(unittest.TestCase):
         self.assertEqual(len(list((self.root / "static").iterdir())), 3)
         link.assert_not_called()
 
-    @patch("mv_song_pack.validate_delta")
+    @patch("mv_song_pack.validate_delta", return_value=IDENTITY)
     @patch("mv_song_pack.apply_delta")
     def test_publish_never_replaces_an_asset_created_after_preflight(self, mutate, _):
         create_pack(self.path)
@@ -129,7 +140,7 @@ class SongPackTest(unittest.TestCase):
         mutate.assert_called_once()
 
     @unittest.skipUnless(os.name == "posix", "This test interrupts the exclusive rename.")
-    @patch("mv_song_pack.validate_delta")
+    @patch("mv_song_pack.validate_delta", return_value=IDENTITY)
     @patch("mv_song_pack.apply_delta", return_value={"inserted": 1})
     def test_retry_uses_the_verified_file_left_by_interrupted_publish(self, mutate, _):
         create_pack(self.path)
@@ -150,7 +161,7 @@ class SongPackTest(unittest.TestCase):
         self.assertEqual(result["filesAdded"], 3)
         self.assertFalse(mutate.call_args.kwargs.get("dry_run", False))
 
-    @patch("mv_song_pack.validate_delta")
+    @patch("mv_song_pack.validate_delta", return_value=IDENTITY)
     @patch("mv_song_pack.apply_delta")
     def test_payload_hash_failure_does_not_publish_files_or_catalogs(self, mutate, _):
         create_pack(self.path, corrupt=True)

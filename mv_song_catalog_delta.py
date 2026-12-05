@@ -298,10 +298,14 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
     for table, column in difficulty_fields.items():
         _require(all(row.get(column) in difficulty_ids for row in master.get(table, ())),
                  f"An unrelated difficulty row is present in {table}.")
+    picker_rows = master.get("m_live_mv", ())
     _require(all(row.get("mapping_id") == song_id for row in master.get("m_live_member_mapping", ()))
-             and master.get("m_live_mv") and all(
+             and picker_rows and all(
                  row.get("live_id") == song_id and row.get("live_3d_asset_master_id") == asset_key
-                 for row in master["m_live_mv"]), "An MV picker or member mapping belongs to another song.")
+                 and type(row.get("position")) is int and 0 <= row["position"] <= 2 ** 31 - 1
+                 and type(row.get("live_stage_master_id")) is int and 0 <= row["live_stage_master_id"] <= 2 ** 31 - 1
+                 for row in picker_rows), "An MV picker or member mapping belongs to another song.")
+    picker_stage = min(picker_rows, key=lambda row: (row["position"], row["live_stage_master_id"]))["live_stage_master_id"]
 
     sheets = {live.get("bgm_path"), live.get("chorus_bgm_path")}
     owned, packages = set(), {f"live:{asset_key}", f"music:{song_id}", *(f"live:{row['id']}" for row in stage_rows)}
@@ -356,7 +360,7 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
     _require(owned and owned == used_managed and (pack_names is None or set(pack_names) == owned),
              "The catalog does not bind exactly the managed files in the package.")
     identity = {"liveId": song_id, "assetId": asset_key, "musicId": music, "difficultyIds": sorted(difficulty_ids),
-                "packNames": sorted(owned), "catalogs": len(catalogs)}
+                "pickerStageId": picker_stage, "packNames": sorted(owned), "catalogs": len(catalogs)}
     return identity, files, main_headers
 
 

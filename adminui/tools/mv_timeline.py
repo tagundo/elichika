@@ -366,10 +366,30 @@ def song_pack_options(_params):
     return _list_packs(SONG_KEY, _song_pack_module().is_song_pack)
 
 
-@_translated
-def run_install_song(job, params):
+def install_song_path(job, path, *, lang=None, root=None, expected_sha256=None):
+    """Install a picker-approved full MV through the normal server lifecycle."""
     from adminui.jobs import MANAGER
 
+    package = _song_pack_module()
+    options = {"expected_sha256": expected_sha256} if expected_sha256 is not None else {}
+    metadata = package.describe(path, include_sha256=True) if options else package.describe(path)
+    if options and metadata["sha256"] != expected_sha256:
+        raise ValueError("The selected MV package has changed. Open it again to review it.")
+    job.log(f"{metadata['name']} · {metadata['region'].upper()} · MV {metadata['liveId']}")
+    job.progress(0, 1)
+    if job.should_stop():
+        return None
+    managed = serverctl._controller is not None
+    with installation_server(job.log, stop=True, restart=managed):
+        if job.should_stop():
+            return None
+        result = package.install_package(Path(root if root is not None else MANAGER._runtime_root), path, **options)
+    job.progress(1, 1)
+    return result
+
+
+@_translated
+def run_install_song(job, params):
     name = params.get("addon")
     if isinstance(name, list):
         name = name[0] if len(name) == 1 else None
@@ -378,21 +398,13 @@ def run_install_song(job, params):
     path = _locate(SONG_KEY, name)
     if path is None:
         raise ValueError("The selected MV package is no longer available.")
-    package = _song_pack_module()
-    metadata = package.describe(path)
-    job.log(f"{metadata['name']} · {metadata['region'].upper()} · MV {metadata['liveId']}")
-    job.progress(0, 1)
-    if job.should_stop():
-        return i18n.tr("MV installation cancelled.", params.get("lang"))
-    managed = serverctl._controller is not None
-    with installation_server(job.log, stop=True, restart=managed):
-        if job.should_stop():
-            return i18n.tr("MV installation cancelled.", params.get("lang"))
-        result = package.install_package(Path(MANAGER._runtime_root), path)
-    job.progress(1, 1)
+    lang = params.get("lang")
+    result = install_song_path(job, path, lang=lang)
+    if result is None:
+        return i18n.tr("MV installation cancelled.", lang)
     if result["target"] == "editor":
-        return i18n.tr("MV installed. Open 3D MV and choose Load MV from game.", params.get("lang"))
-    return i18n.tr("MV installed. With the server running, reconnect the GL Android game and check the MV list.", params.get("lang"))
+        return i18n.tr("MV installed. Open 3D MV and choose Load MV from game.", lang)
+    return i18n.tr("MV installed. With the server running, reconnect the GL Android game and check the MV list.", lang)
 
 
 def override_options(params):

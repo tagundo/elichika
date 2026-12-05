@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 from dataclasses import dataclass
-from hashlib import sha256
+from hashlib import file_digest, sha256
 import json
 import os
 from pathlib import Path
@@ -104,12 +104,17 @@ def _manifest(archive):
 
 
 @contextmanager
-def _archive(path):
+def _archive(path, expected_sha256=None):
     try:
         with Path(path).open("rb") as source:
             info = os.fstat(source.fileno())
             _require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= MAX_ARCHIVE,
                      "Choose a regular MV ZIP under 512 MiB.")
+            if expected_sha256 is not None:
+                _require(isinstance(expected_sha256, str) and SHA256.fullmatch(expected_sha256)
+                         and file_digest(source, "sha256").hexdigest() == expected_sha256,
+                         "The selected MV package has changed. Open it again to review it.")
+                source.seek(0)
             directory = zipfile._EndRecData(source)
             _require(directory and 0 < directory[zipfile._ECD_ENTRIES_TOTAL] <= 128
                      and 0 < directory[zipfile._ECD_SIZE] <= MAX_JSON, "The MV ZIP directory is invalid.")
@@ -197,11 +202,15 @@ def _read_package(archive):
     return Package(name.strip(), live_id, asset_id, stage_id, "gl", profiles)
 
 
-def describe(path):
+def describe(path, *, include_sha256=False):
     with _archive(path) as archive:
         package = _read_package(archive)
-    return {"name": package.name, "liveId": package.live_id, "assetId": package.asset_id,
-            "region": package.region, "platform": "android", "targets": tuple(package.profiles)}
+        result = {"name": package.name, "liveId": package.live_id, "assetId": package.asset_id,
+                  "region": package.region, "platform": "android", "targets": tuple(package.profiles)}
+        if include_sha256:
+            archive.fp.seek(0)
+            result["sha256"] = file_digest(archive.fp, "sha256").hexdigest()
+    return result
 
 
 def _editor_version():
@@ -243,8 +252,9 @@ def _catalog(archive, package, target, profile):
     delta = _json(data)
     packs = {Path(name).name for name in profile.files if PACK_PATH.fullmatch(name)}
     scope = {"live_id": package.live_id, "asset_id": package.asset_id, "pack_names": packs}
-    validate_delta(delta, **scope)
-    return delta, scope
+    identity = validate_delta(delta, **scope)
+    _require(package.stage_id in identity["difficultyIds"], "The MV catalog lacks its installed chart.")
+    return delta, scope, identity["pickerStageId"]
 
 
 def _motion_version(archive, package, profile):
@@ -340,21 +350,28 @@ def _publish(root, staged, files):
         os.close(root_fd)
 
 
-def install_package(root, path, *, target=None):
+def install_package(root, path, *, target=None, expected_sha256=None):
     """Install the selected archive while the calling application holds the server stopped."""
     root = Path(root).resolve(strict=True)
-    with _archive(path) as archive, guard(root):
+    with _archive(path, expected_sha256) as archive, guard(root):
+        reviewed_stat = os.fstat(archive.fp.fileno()) if expected_sha256 is not None else None
         package = _read_package(archive)
         target = _selected_target(root, archive, package, target)
         profile = package.profiles[target]
-        delta, scope = _catalog(archive, package, target, profile)
+        delta, scope, picker_stage = _catalog(archive, package, target, profile)
         with TemporaryDirectory(prefix=".mv-song-install-", dir=root) as directory:
             staged = _stage_payload(root, archive, package, profile, Path(directory))
             apply_delta(root, delta, dry_run=True, **scope)
+            if reviewed_stat is not None:
+                current = os.fstat(archive.fp.fileno())
+                _require((current.st_size, current.st_mtime_ns, current.st_ctime_ns) ==
+                         (reviewed_stat.st_size, reviewed_stat.st_mtime_ns, reviewed_stat.st_ctime_ns),
+                         "The selected MV package has changed. Open it again to review it.")
             # Commit catalog references only after every asset is in place.
             # A retry reuses already-published assets after an interrupted install.
             _publish(root, staged, profile.files)
             changes = apply_delta(root, delta, **scope)
     return {"name": package.name, "liveId": package.live_id, "assetId": package.asset_id,
-            "region": package.region, "platform": "android", "target": target, "filesAdded": len(staged),
+            "region": package.region, "platform": "android", "target": target,
+            "pickerStageId": picker_stage, "nativeDifficultyId": package.stage_id, "filesAdded": len(staged),
             "catalog": changes}
