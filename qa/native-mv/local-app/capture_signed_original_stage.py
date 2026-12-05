@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 from io import BytesIO
+import json
 import re
 import shutil
 import subprocess
@@ -74,7 +75,7 @@ def seek(device, seconds, tree, select, tap):
     return actual[0]
 
 
-def snap(device, pid, worker, viewport, directory, name):
+def visible_picture(device, pid, worker, viewport, directory):
     ensure(device.renderer_pid(pid) == worker and device.worker_viewport(pid) == viewport
            and any(APP in window for window in device.window_focus()),
            "The original worker or its visible Stage rectangle changed before capture")
@@ -89,12 +90,36 @@ def snap(device, pid, worker, viewport, directory, name):
             result = image.convert("RGB").crop((x, y, x + width, y + height))
         colors = result.resize((96, 54), Image.Resampling.BOX).quantize(colors=64).getcolors(maxcolors=64)
         ensure(len(colors or ()) >= 18, "The Android Original preview is blank or unrendered")
-        target = directory / name
-        with target.open("xb") as output:
-            result.save(output, format="PNG", optimize=True)
-        return result, {"name": name, "sha256": sha256(target.read_bytes()).hexdigest(), "bytes": target.stat().st_size}
+        return result
     finally:
         raw.unlink(missing_ok=True)
+
+
+def picture_change(first, next_picture):
+    mask = ImageChops.difference(first, next_picture).convert("L").point(lambda value: 255 if value >= 12 else 0)
+    return mask.histogram()[255] / (mask.width * mask.height)
+
+
+def playing_picture(device, pid, worker, viewport, directory, timestamp, tree, select, tap):
+    paused = seek(device, timestamp - 1.4, tree, select, tap)
+    rest = visible_picture(device, pid, worker, viewport, directory)
+    play = select(tree(device), label=PLAY, enabled=True)
+    ensure(play is not None, "Stage Play was unavailable after seeking")
+    tap(device, play)
+    clock = wait_for("the original Stage clock to advance after Play", lambda: live_clock(tree(device)), 30,
+                     lambda value: value is not None and value[0] > paused + .20)
+    first = visible_picture(device, pid, worker, viewport, directory)
+    time.sleep(.8)
+    second = visible_picture(device, pid, worker, viewport, directory)
+    latest = live_clock(tree(device))
+    change = picture_change(first, second)
+    motion = {"requestedSeconds": timestamp, "pausedSeconds": paused, "stageSeconds": clock[0],
+              "clockAfterCapture": latest[0] if latest else None, "pausedToPlayingPixels": round(picture_change(rest, first), 6),
+              "playingPixelChange": round(change, 6)}
+    print(json.dumps({"nativeViewCapture": motion}), flush=True)
+    ensure(latest and latest[0] > clock[0] and abs(clock[0] - timestamp) <= 4.5 and change >= .002,
+           "The rendered Original viewport did not visibly advance in the requested playback window")
+    return first, motion
 
 
 def try_record(device, pid, worker, viewport, directory, tree, select, tap):
@@ -106,9 +131,10 @@ def try_record(device, pid, worker, viewport, directory, tree, select, tap):
     keep = False
     try:
         play = select(tree(device), label=PLAY, enabled=True)
-        if play is None:
+        if play is not None:
+            tap(device, play)
+        elif select(tree(device), label=PAUSE, enabled=True) is None:
             return None
-        tap(device, play)
         device.run("shell", "screenrecord", "--time-limit", "5", "--bit-rate", "8000000", remote, timeout=17)
         with raw.open("xb") as enclosed:
             subprocess.run([*device.command, "exec-out", "cat", remote], stdout=enclosed,
@@ -156,13 +182,13 @@ def capture_original(device, pid, directory, tree, select, tap):
     device.require_same_apk_uid(pid, worker)
     ensure(set(device.original_mappings(worker)) == {"libunity.so", "libil2cpp.so"},
            "The Android worker did not map the actual Original Unity runtime")
-    pictures, frames = [], []
+    frames = []
     for timestamp, name in PNG_NAMES.items():
-        seconds = seek(device, timestamp, tree, select, tap)
-        picture, metadata = snap(device, pid, worker, viewport, directory, name)
-        pictures.append(picture)
-        frames.append({**metadata, "requestedSeconds": timestamp, "stageSeconds": seconds})
-    ensure(ImageChops.difference(*pictures).convert("L").point(lambda value: 255 if value >= 12 else 0).histogram()[255]
-           >= .002 * viewport[2] * viewport[3], "The two Original Stage frames are visually identical")
+        picture, motion = playing_picture(device, pid, worker, viewport, directory, timestamp, tree, select, tap)
+        target = directory / name
+        with target.open("xb") as output:
+            picture.save(output, format="PNG", optimize=True)
+        frames.append({"name": name, "sha256": sha256(target.read_bytes()).hexdigest(), "bytes": target.stat().st_size,
+                       **motion})
     video = try_record(device, pid, worker, viewport, directory, tree, select, tap)
     return {"scene": 93000, "viewport": list(viewport), "nativeWorker": True, "frames": frames, "video": video}
