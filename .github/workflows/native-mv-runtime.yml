@@ -457,7 +457,7 @@ jobs:
           mkdir -p "$work/release-candidate"
           install -m 0644 "$apk" "$work/release-candidate/elichika-$RELEASE_VERSION_NAME.apk"
           printf '%s  %s\n' "$digest" "$work/release-candidate/elichika-$RELEASE_VERSION_NAME.apk" | sha256sum -c
-      - name: Install the exact private 0540 file in the signed Android app
+      - name: Install and revise the private 0540 song in the signed Android app
         if: inputs.verify_mv_song_install
         shell: bash
         env:
@@ -489,11 +489,14 @@ jobs:
           fi
           "$work/release-smoke-venv/bin/python" -B qa/native-mv/local-app/install_mv_song_pack_qa.py \
             --serial "$device" --pack "$pack" --apk-sha256 "$digest" "${options[@]}" \
-            --entry-point stage-open --also-admin --report "$work/evidence/production-mv-song-install.json"
+            --entry-point stage-open --also-admin --verify-revision \
+            --report "$work/evidence/production-mv-song-install.json"
           jq -e --arg apk "$digest" '
             .status == "PASS_EXACT_ANDROID_MV_SONG_PACK" and .apkSha256 == $apk
             and .entryPoint == "stage-open" and .retryNativeCatalogIdentical == true and (.installs | length) == 2
             and .adminInstall.status == "done"
+            and .revision.retryNativeCatalogIdentical == true and (.revision.installs | length) == 2
+            and all(.revision.installs[]; .status == "done")
           ' "$work/evidence/production-mv-song-install.json" >/dev/null
       - name: Retain only the tested exact Android production candidate
         if: inputs.release_signed_candidate

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install and retry the released 0540 song package through the real Android app.
+"""Install, retry, and optionally update the 0540 package through the real Android app.
 
 Run on a clean disposable device after launching the production APK. This
 exercises the HTTP requests the app makes after a native file choice. It does
@@ -12,6 +12,8 @@ from http.client import HTTPConnection, HTTPException
 import json
 from pathlib import Path
 import re
+import shutil
+from tempfile import TemporaryDirectory
 import time
 from urllib.parse import urlencode
 import zipfile
@@ -26,6 +28,7 @@ MAX_REPLY = 1024 * 1024
 CATALOG_QUERY = '/api/mv-studio/catalog?' + urlencode(dict(region='gl', platform='android', native=1, search=LIVE))
 SUCCESS = 'MV installed. Open 3D MV and choose Load MV from game.'
 EDITOR_HEADERS = {'Host': '127.0.0.1:8770', 'Origin': 'http://127.0.0.1:8770'}
+REVISION_TITLE = '0540 installation revision QA'
 
 
 @contextmanager
@@ -81,6 +84,58 @@ def pack_identity(path, expected):
             'catalogs': tuple(sorted(catalogs)), 'files': profile['files']}
 
 
+def write_title_revision(path, expected, destination):
+    """Build an editor-only catalog revision without editing or extracting the payload files."""
+    original = pack_identity(path, expected)
+    with zipfile.ZipFile(path) as source:
+        manifest = json.loads(source.read('manifest.json'))
+        profile = manifest['targets']['editor']
+        ensure('replaces' not in profile and profile['files'] == original['files'],
+               'The QA revision requires the original released editor profile')
+        previous = source.read('catalog/editor.json')
+        previous_digest = hashlib.sha256(previous).hexdigest()
+        ensure(profile['catalog'] == {'bytes': len(previous), 'sha256': previous_digest},
+               'The original editor catalog differs from its manifest')
+        catalog = json.loads(previous)
+        tables = catalog['catalogs']
+        registry = tables['masterdata.db']['_elichika_mv_studio_song']
+        (_, registry_row), = registry['rows']
+        revision_index = registry['columns'].index('revision')
+        old_revision = registry_row[revision_index]
+        ensure(type(old_revision) is int and old_revision >= 1, 'Invalid released registry revision')
+        registry_row[revision_index] = old_revision + 1
+        registry_row[registry['columns'].index('title')] = REVISION_TITLE
+        dictionaries = [name for name in tables if name.startswith('dictionary_')]
+        ensure(dictionaries, 'The release catalog has no MV title dictionary')
+        for name in dictionaries:
+            entry = tables[name]['m_dictionary']
+            (_, row), = entry['rows']
+            ensure(row[entry['columns'].index('id')] == f'elichika_mv_studio_{LIVE}',
+                   'The title dictionary does not belong to the released MV')
+            row[entry['columns'].index('message')] = REVISION_TITLE
+
+        changed = json.dumps(catalog, ensure_ascii=False, separators=(',', ':')).encode()
+        catalog_digest = hashlib.sha256(changed).hexdigest()
+        manifest['name'] = REVISION_TITLE
+        manifest['targets'] = {'editor': profile}
+        profile['replaces'] = profile['catalog']
+        profile['catalog'] = {'bytes': len(changed), 'sha256': catalog_digest}
+        with zipfile.ZipFile(destination, 'x') as output:
+            output.writestr('manifest.json', json.dumps(manifest, ensure_ascii=False, separators=(',', ':')))
+            output.writestr('catalog/editor.previous.json', previous)
+            output.writestr('catalog/editor.json', changed)
+            for digest in sorted({item['sha256'] for item in profile['files'].values()}):
+                name = f'payload/{digest}'
+                with source.open(name) as reader, output.open(name, 'w') as writer:
+                    shutil.copyfileobj(reader, writer, length=256 * 1024)
+    with destination.open('rb') as stream:
+        package_digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    return {'name': destination.name, 'bytes': destination.stat().st_size, 'sha256': package_digest,
+            'previousCatalogSha256': previous_digest, 'catalogSha256': catalog_digest,
+            'baseRevision': old_revision, 'revision': old_revision + 1,
+            'changedCatalogs': sorted(('masterdata.db', *dictionaries))}
+
+
 def installed_apk(device, expected_sha):
     raw = device.run('shell', 'pm', 'path', APP).strip()
     ensure(re.fullmatch(r'package:/data/app/[A-Za-z0-9+=_.~/-]+/base\.apk', raw), 'Expected a single installed Elichika base APK')
@@ -133,20 +188,22 @@ def upload_for_stage(editor_port, path, package):
     return selected
 
 
-def stage_review(editor_port, selected):
+def stage_review(editor_port, selected, expected_title):
     reviewed = json_request(editor_port, '/api/mv-studio/open?lang=en', {'path': selected}, headers=EDITOR_HEADERS)
     identity = reviewed['songPack']
     ensure(identity['liveId'] == LIVE and identity['assetId'] == ASSET and identity['region'] == 'gl'
            and identity['platform'] == 'android', 'The Stage file-open review did not identify the 0540 package')
+    if expected_title is not None:
+        ensure(identity['name'] == expected_title, 'The Stage file-open review did not show the revised MV title')
     token = reviewed['reviewToken']
     ensure(isinstance(token, str) and token, 'Missing Stage file-open review token')
     return token
 
 
-def start_install(admin_port, editor_port, selected, *, stage_open, receipt):
+def start_install(admin_port, editor_port, selected, *, stage_open, receipt, previous=None, expected_title=None):
     if stage_open:
-        token = stage_review(editor_port, selected)
-        ensure(not catalog(editor_port) if not receipt.get('retry') else bool(catalog(editor_port)),
+        token = stage_review(editor_port, selected, expected_title)
+        ensure(catalog(editor_port) == ([] if previous is None else [previous]),
                'Review changed the actual native MV catalog before confirmation')
         response = json_request(editor_port, '/api/mv-studio/open?lang=en',
                                 {'path': selected, 'installSongPack': True, 'reviewToken': token},
@@ -229,6 +286,43 @@ def device_hashes(device, root, package):
     return result
 
 
+def verify_revision(device, pid, admin_port, editor_port, args, package, installed, initial_files, report):
+    with TemporaryDirectory(prefix='android-mv-revision-qa-') as directory:
+        replacement = Path(directory) / '0540-revision-qa.sifasmv'
+        revision = write_title_revision(args.pack, args.pack_sha256, replacement)
+        report['revision'] = proof = {'package': revision, 'installs': []}
+        report['stage'] = 'revision-open'
+        selected = upload_for_stage(editor_port, replacement, revision)
+        applied = {}
+        proof['installs'].append(applied)
+        start_install(admin_port, editor_port, selected, stage_open=True, receipt=applied,
+                      previous=installed, expected_title=REVISION_TITLE)
+        device.require_pid(pid)
+        deployed = verify_catalog(catalog(editor_port))
+        ensure(deployed == {**installed, 'title': REVISION_TITLE},
+               'The Android update did not preserve the existing native MV slot with its revised title')
+        proof['installed'] = deployed
+        if initial_files is not None:
+            changed = device_hashes(device, args.runtime_root, package)
+            paths = [path for path in sorted(changed) if changed[path] != initial_files[path]]
+            ensure(paths == [f'assets/db/gl/{name}' for name in revision['changedCatalogs']],
+                   'The Android update changed files beyond its managed song registry and title dictionaries')
+            proof['changedFiles'] = paths
+        report['stage'] = 'revision-retry'
+        retried = {'retry': True}
+        proof['installs'].append(retried)
+        start_install(admin_port, editor_port, selected, stage_open=True, receipt=retried,
+                      previous=deployed, expected_title=REVISION_TITLE)
+        device.require_pid(pid)
+        ensure(retried['job'] != applied['job'], 'The revised MV retry did not create a second Android job')
+        ensure(verify_catalog(catalog(editor_port)) == deployed, 'The revised MV retry changed the deployed native slot')
+        if initial_files is not None:
+            ensure(device_hashes(device, args.runtime_root, package) == changed,
+                   'Reinstalling the revision changed its Android catalog or files')
+            proof['androidFilesUnchangedOnRetry'] = True
+        proof['retryNativeCatalogIdentical'] = True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--adb', default='adb')
@@ -239,6 +333,7 @@ def main():
     parser.add_argument('--runtime-root', help='Optional readable app-private runtime root on a disposable rooted Android')
     parser.add_argument('--entry-point', choices=('admin', 'stage-open'), default='admin')
     parser.add_argument('--also-admin', action='store_true', help='Verify Install MV uploads after installing through Stage')
+    parser.add_argument('--verify-revision', action='store_true', help='Apply and retry a title-only revision through Stage')
     parser.add_argument('--report', type=Path, required=True)
     args = parser.parse_args()
     ensure(all(SHA256.fullmatch(hash_value) for hash_value in (args.apk_sha256, args.pack_sha256)), 'Use complete SHA-256 pins')
@@ -247,6 +342,7 @@ def main():
                'The optional Android evidence root must be Elichika’s private files directory')
     stage_open = args.entry_point == 'stage-open'
     ensure(not args.also_admin or stage_open, 'The additional Install MV check follows Stage file open')
+    ensure(not args.verify_revision or stage_open, 'The MV revision check follows Stage file open')
     report = {'status': 'IN_PROGRESS', 'scope': 'actual Android upload API, install, and native catalog; no SAF interaction or playback',
               'entryPoint': args.entry_point,
               'apkSha256': args.apk_sha256, 'stage': 'identify', 'installs': []}
@@ -287,7 +383,7 @@ def main():
             report['stage'] = 'retry'
             retry = {'retry': True}
             report['installs'].append(retry)
-            start_install(admin_port, editor_port, choice, stage_open=stage_open, receipt=retry)
+            start_install(admin_port, editor_port, choice, stage_open=stage_open, receipt=retry, previous=report['installed'])
             device.require_pid(device_pid)
             ensure(retry['job'] != receipt['job'], 'Retry did not create a distinct Android job')
             report['retried'] = verify_catalog(catalog(editor_port))
@@ -313,6 +409,9 @@ def main():
                 if args.runtime_root:
                     ensure(device_hashes(device, args.runtime_root, package) == initial_files,
                            'Install MV after a private upload changed the catalog or payload bytes')
+            if args.verify_revision:
+                verify_revision(device, device_pid, admin_port, editor_port, args, package,
+                                report['installed'], initial_files, report)
             report.update(status='PASS_EXACT_ANDROID_MV_SONG_PACK', stage='finished', retryNativeCatalogIdentical=True)
     except Exception as error:
         report.update(status='FAIL_EXACT_ANDROID_MV_SONG_PACK', error=str(error))
