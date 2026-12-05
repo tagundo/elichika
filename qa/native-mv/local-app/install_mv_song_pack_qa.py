@@ -259,11 +259,11 @@ def catalog(port):
     return [song for song in result['songs'] if song['id'] == LIVE]
 
 
-def verify_catalog(rows):
+def verify_catalog(rows, *, require_original=True):
     ensure(len(rows) == 1 and rows[0]['inMvList'] is True, 'The installed custom song is missing from the native-only MV list')
     song, = rows
     preferred_deck = song.get('preferredDeckType')
-    ensure(type(preferred_deck) is int and preferred_deck == 1,
+    ensure(not require_original or (type(preferred_deck) is int and preferred_deck == 1),
            'The registered 0540 MV does not prefer the Original deck in the Android picker')
     ensure(len(song['variants']) == 1, 'The custom song has an unexpected number of native variants')
     variant, = song['variants']

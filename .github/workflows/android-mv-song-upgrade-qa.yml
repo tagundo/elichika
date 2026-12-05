@@ -1,0 +1,132 @@
+name: Verify installed Android MV through a signed APK update
+
+on:
+  push:
+    branches: [codex/verify-android-mv-7-to-8-upgrade]
+
+permissions:
+  actions: read
+  contents: write  # Read the exact APK and package in the unpublished owner draft.
+
+jobs:
+  upgrade:
+    if: github.repository == 'tagundo/elichika'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 22
+    env:
+      CANDIDATE_RUN: '47518174312'
+      CANDIDATE_HEAD: eef87406b5e497b10ff99be19e43431a40cb4291
+      OLD_APK_SHA: 3848913d335127e12336186ab7142359ecc3ebef330b5b63e4db0cdbc3fb1cf0
+      APK_SHA: f95d16f67a2f18f60a7fc3859ea355a747ddcc4d1e1470a8ec82ba44bc14ea7d
+      PACK_SHA: 1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5
+      OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
+      REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Download the exact old and new APKs and private test input
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$APK_SHA" =~ ^[a-f0-9]{64}$ ]]
+          work="$RUNNER_TEMP/mv-apk-upgrade"
+          mkdir "$work"
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN"
+          gh api "$run" | jq -e --arg head "$CANDIDATE_HEAD" '
+            .id==47518174312 and .path==".github/workflows/android.yml" and .event=="workflow_dispatch"
+            and .head_branch=="codex/verify-android-same-song-revision-central" and .head_sha==$head' >/dev/null
+          gh api "$run/jobs?per_page=100" | jq -e '
+            any(.jobs[]; .name=="build" and .conclusion=="success")
+            and any(.jobs[]; .name=="original-mv-release-candidate / native-startup" and .conclusion=="success")
+          ' >/dev/null
+          artifact=$(gh api "$run/artifacts?per_page=100" | jq -er --arg head "$CANDIDATE_HEAD" '
+            [.artifacts[] | select(.name=="elichika-original-mv-release-apk" and .expired==false
+              and .workflow_run.id==47518174312 and .workflow_run.head_sha==$head
+              and (.digest | test("^sha256:[a-f0-9]{64}$")))] | select(length==1) | .[0]
+          ')
+          id=$(jq -er .id <<< "$artifact")
+          sha=$(jq -er '.digest | sub("^sha256:"; "")' <<< "$artifact")
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$work/apk.zip" 2> "$work/download.err"; then
+            echo 'Could not download the exact signed Android 2026.12.05.8 artifact.' >&2
+            exit 1
+          fi
+          printf '%s  %s\n' "$sha" "$work/apk.zip" | sha256sum --check --status
+          [[ "$(unzip -Z1 "$work/apk.zip")" == elichika-2026.12.05.8.apk ]]
+          unzip -p "$work/apk.zip" elichika-2026.12.05.8.apk > "$work/new.apk"
+          unlink "$work/apk.zip"
+          gh api "repos/$GITHUB_REPOSITORY/releases/470192077" | jq -e \
+            --arg old "sha256:$OLD_APK_SHA" --arg pack "sha256:$PACK_SHA" '
+            .draft==true and any(.assets[]; .id==836410453 and .name=="elichika-2026.12.05.7.apk" and .digest==$old)
+            and any(.assets[]; .id==836093090 and .name=="SIFAC-0540.sifasmv" and .digest==$pack)
+          ' >/dev/null
+          read_draft_asset() {
+            if ! gh api -H 'Accept: application/octet-stream' \
+                "repos/$GITHUB_REPOSITORY/releases/assets/$1" > "$2" 2> "$work/download.err"; then
+              echo 'Could not read an expected private draft input.' >&2
+              return 1
+            fi
+          }
+          read_draft_asset 836410453 "$work/old.apk"
+          read_draft_asset 836093090 "$work/SIFAC-0540.sifasmv"
+          printf '%s  %s\n' "$OLD_APK_SHA" "$work/old.apk" "$APK_SHA" "$work/new.apk" \
+            "$PACK_SHA" "$work/SIFAC-0540.sifasmv" | sha256sum --check --status
+      - name: Prepare the disposable ARM64 Android guest and verify APK signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(uname -m)" = aarch64
+          work="$RUNNER_TEMP/mv-apk-upgrade"
+          sudo apt-get update -qq
+          sudo apt-get install -y adb apksigner aapt
+          verify_apk() {
+            local apk=$1 version=$2 code=$3 signer package
+            signer=$(/usr/bin/apksigner verify --print-certs "$apk" | \
+              awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' | sort -u)
+            [[ "$signer" == "$OFFICIAL_SIGNER" ]]
+            package=$(/usr/bin/aapt dump badging "$apk")
+            [[ "$package" == "package: name='com.tagundo.elichika' versionCode='$code' versionName='$version'"* ]]
+            if grep -q '^application-debuggable' <<< "$package"; then exit 1; fi
+          }
+          verify_apk "$work/old.apk" 2026.12.05.7 2026120507
+          verify_apk "$work/new.apk" 2026.12.05.8 2026120508
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          mkdir "$work/android-data"
+          docker run --detach --privileged --name elichika-mv-apk-upgrade-qa \
+            --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
+            androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest \
+            androidboot.redroid_width=1280 androidboot.redroid_height=720 androidboot.redroid_fps=30 ro.secure=0
+      - name: Keep the installed MV across the APK update and apply its new revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/mv-apk-upgrade"
+          python3 -m venv "$work/venv"
+          "$work/venv/bin/pip" install --disable-pip-version-check websockets==15.0.1
+          "$work/venv/bin/python" -B qa/native-mv/local-app/upgrade_mv_song_pack_qa.py \
+            --serial 127.0.0.1:5555 --old-apk "$work/old.apk" --old-apk-sha256 "$OLD_APK_SHA" \
+            --apk "$work/new.apk" --apk-sha256 "$APK_SHA" --pack "$work/SIFAC-0540.sifasmv" \
+            --pack-sha256 "$PACK_SHA" --report "$work/upgrade-report.json"
+          jq -e 'select(.status=="PASS_EXACT_ANDROID_MV_SONG_PACK_UPGRADE"
+            and .dataRetainedOnApkUpdate==true and .legacyRegistry.catalogSha256==null
+            and .revision.retryNativeCatalogIdentical==true and .revision.androidFilesUnchangedOnRetry==true)
+            | {status, dataRetainedOnApkUpdate, legacyRevision:.legacyRegistry.revision,
+               updatedRevision:.updatedRegistry.revision, retryVerified:.revision.retryNativeCatalogIdentical}' \
+            "$work/upgrade-report.json"
+      - name: Remove the disposable Android guest and private input
+        if: always()
+        shell: bash
+        run: |
+          docker rm -f elichika-mv-apk-upgrade-qa >/dev/null 2>&1 || true
+          work="$RUNNER_TEMP/mv-apk-upgrade"
+          for file in old.apk new.apk apk.zip SIFAC-0540.sifasmv; do
+            if [[ -f "$work/$file" ]]; then unlink "$work/$file"; fi
+          done
