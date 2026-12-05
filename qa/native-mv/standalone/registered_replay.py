@@ -219,6 +219,8 @@ def deck_evidence(mv, live, selected, waiting, nodes=()):
             "originalRaycastReceiverProved": area.get("firstHit") == "original-receiver",
             "originalFirstHit": area.get("firstHit"),
             "blockerOwner": area.get("blockerOwner"), "blockerScope": area.get("blockerScope"),
+            "eventCameraKnown": area.get("eventCameraKnown"), "eventCameraIsNull": area.get("eventCameraIsNull"),
+            "eventCameraCenterMatches": area.get("eventCameraCenterMatches"),
             "originalAreaSamples": area.get("areaSamples"), "originalBlockedSamples": area.get("blockedSamples"),
             "blockerOverCustom": same_center_hit(blocker, custom), "blockerOverPlay": same_center_hit(blocker, play),
             "originalHitPopup": _popup_path(hit.get("firstPath")), "selectedIndex": group.get("selectedDeckIndex"),

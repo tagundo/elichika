@@ -169,7 +169,8 @@ def summarize(report, log, exit_code):
                  "originalHitAvailable", "originalControlHittable", "originalHitPopup", "originalRaycastAreaPresent",
                  "originalRaycastGraphicTarget", "originalRaycastReceiverProved", "nativeSurfaceMatches",
                  "screenshotMatches", "popupVisible", "blockerOverCustom", "blockerOverPlay",
-                 "initialOriginalSelected", "pointerReceiverVerified")
+                 "initialOriginalSelected", "pointerReceiverVerified", "eventCameraKnown", "eventCameraIsNull",
+                 "eventCameraCenterMatches")
         evidence = {name: deck[name] for name in flags if type(deck.get(name)) is bool}
         evidence.update({name: deck[name] for name in ("originalTabs", "customTabs", "undecodedTabs", "selectedIndex",
                                                        "originalIndex", "popupConfirms", "pointerTaps",
