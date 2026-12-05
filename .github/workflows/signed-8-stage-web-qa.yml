@@ -8,6 +8,10 @@ permissions:
 jobs:
   model:
     runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [handoff, coldWeb]
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -60,12 +64,15 @@ jobs:
           "$work/venv/bin/python" -m pip install --quiet websockets==15.0.1
       - name: Install the corrected MV and check the actual Stage Web preview pixels
         env:
+          TEST_MODE: ${{ matrix.mode }}
           PYTHONPATH: physical-source/qa/native-mv/local-app
         shell: bash
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/signed-8-stage-web-qa"
-          "$work/venv/bin/python" signed_stage_web_qa.py --apk "$work/signed.apk" --pack "$work/0540-revision-2.sifasmv"
+          "$work/venv/bin/python" signed_stage_web_qa.py --apk "$work/signed.apk" \
+            --apk-sha256 f95d16f67a2f18f60a7fc3859ea355a747ddcc4d1e1470a8ec82ba44bc14ea7d \
+            --pack "$work/0540-revision-2.sifasmv" --mode "$TEST_MODE"
       - name: Remove disposable app test inputs and Android process
         if: always()
         shell: bash

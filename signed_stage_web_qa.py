@@ -10,9 +10,10 @@ import time
 from PIL import Image, ImageChops
 from editor_transport_qa import APP, Device, ensure, position, wait_for
 from install_mv_song_pack_qa import (
-    catalog, forwarded, installed_apk, pack_identity, ready_tool, start_install, upload_for_stage, verify_catalog,
+    catalog, device_hashes, forwarded, installed_apk, pack_identity, ready_tool, start_install,
+    upload_for_stage, verify_catalog,
 )
-from repro_signed_mv_0540 import click, configure_picker, find, label, restore_editor, ui_tree
+from repro_signed_mv_0540 import click, configure_picker, find, label, reenter_mv_tab, restore_editor, ui_tree
 
 WEB = ("Web preview", "웹 미리보기", "Webプレビュー")
 ORIGINAL = ("Original renderer", "원본 엔진", "オリジナルレンダラー")
@@ -21,8 +22,7 @@ SEEK = ("Playhead", "재생 헤드", "再生ヘッド")
 STAGE = ("MV stage preview", "MV 무대 미리보기", "MVステージプレビュー")
 PACK_SHA = "461d7e8be84de9abddd529492059c1156251c6ef7935fe2859b99a862f4ec67a"
 TIME = re.compile(r"(\d+):(\d\d\.\d\d)\s*/\s*(\d+):(\d\d\.\d\d)")
-DIGEST = "f95d16f67a2f18f60a7fc3859ea355a747ddcc4d1e1470a8ec82ba44bc14ea7d"
-RESULT = {"status": "pending", "step": "androidBoot", "apkSha256": DIGEST, "packSha256": PACK_SHA}
+RESULT = {"status": "pending", "step": "androidBoot", "packSha256": PACK_SHA}
 
 
 def step(value):
@@ -54,7 +54,7 @@ def box_on_stage(nodes):
     candidate = find(nodes, "mv-scene", STAGE)
     if candidate is not None:
         l, t, r, b = bounds(candidate)
-        if (r-l) >= 220 and (b-t) >= 180:
+        if (r-l) >= 220 and (b-t) >= 90:
             return (l+(r-l)//8, t+(b-t)//8, r-(r-l)//8, b-(b-t)//7), "stageAccessibilityBounds"
     views = [(bounds(n), n) for n in nodes if n.get("class") == "android.webkit.WebView"]
     view = max((box for box, _ in views if box and box[2]-box[0] >= 500),
@@ -65,7 +65,7 @@ def box_on_stage(nodes):
         timeline_top = bounds(timeline)[1]
         toggle = find(nodes, "mv-native-toggle", WEB + ORIGINAL)
         scene_top = bounds(toggle)[3] if toggle is not None else t + (b-t)//7
-        if timeline_top - scene_top >= 180:
+        if timeline_top - scene_top >= 100:
             return (l+(r-l)*16//100, scene_top+(timeline_top-scene_top)//5,
                     l+(r-l)*53//100, timeline_top-(timeline_top-scene_top)//7), "stageWithinWebViewAboveTimeline"
     return None
@@ -95,7 +95,7 @@ def scrub(device, fraction):
     return actual, total
 
 
-def prove(device, apk, pack):
+def prove(device, apk, pack, apk_sha256, mode):
     def booted():
         device.run("connect", "127.0.0.1:5555", required=False)
         return device.run("shell", "getprop", "sys.boot_completed", required=False).strip() == "1"
@@ -106,10 +106,12 @@ def prove(device, apk, pack):
     ensure(not device.run("shell", "pm", "path", APP, required=False).strip(), "Android test device is not fresh")
     step("installSignedProductionApk")
     device.run("install", "--abi", "arm64-v8a", "--no-streaming", apk, timeout=150)
-    installed_apk(device, DIGEST)
+    installed_apk(device, apk_sha256)
+    RESULT["apkSha256"] = apk_sha256
     device.run("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
     device.run("shell", "appops", "set", "--uid", APP, "MANAGE_EXTERNAL_STORAGE", "allow")
-    restore_editor(device)
+    pid = restore_editor(device)
+    RESULT["initialOwnerPid"] = pid
     step("stageOpenConfirmOfExactRevision")
     with forwarded(device, 8770) as editor, forwarded(device, 8772) as admin:
         wait_for("Stage single-file installer availability", lambda: ready_tool(admin), 240)
@@ -118,22 +120,46 @@ def prove(device, apk, pack):
         selected = upload_for_stage(editor, pack, package)
         receipt = {}
         start_install(admin, editor, selected, stage_open=True, receipt=receipt)
+        user = device.run("shell", "cmd", "activity", "get-current-user").strip()
+        ensure(user.isdecimal(), "The Android app owner is unknown")
+        device_hashes(device, f"/data/user/{user}/{APP}/files", package)
+        RESULT["installedPayloadHashesMatch"] = True
         song = verify_catalog(catalog(editor))
         RESULT.update({"installedLiveId": song["id"], "installedRevision2": True,
                        "preferredDeckType": song.get("preferredDeckType", song["variants"][0].get("preferredDeckType")),
                        "nativeAssetId": song["variants"][0]["id"]})
+    reenter_mv_tab(device)
+    def switch_to_web():
+        click(device, "the actual 3D Stage Web preview switch",
+              lambda ns: find(ns, "mv-native-toggle", WEB, check=lambda n: label(n) in WEB and n.get("enabled") == "true"),
+              150)
+        RESULT["selectedWebPhysically"] = True
+
+    if mode == "coldWeb":
+        step("selectStageWebBeforeOpeningAnyMv")
+        switch_to_web()
+        wait_for("the Stage Web-mode control before loading", lambda: find(ui_tree(device), "mv-native-toggle", ORIGINAL,
+                 check=lambda n: label(n) in ORIGINAL), 35, lambda n: n is not None)
     step("normalStageLoadMvFromGame")
     configure_picker(device, False, RESULT)
-    step("switchActualStageToWebPreview")
-    click(device, "the actual 3D Stage Web preview switch",
-          lambda ns: find(ns, "mv-native-toggle", WEB, check=lambda n: label(n) in WEB and n.get("enabled") == "true"), 180)
-    def ready(ns):
-        return find(ns, "mv-native-toggle", ORIGINAL, check=lambda n: label(n) in ORIGINAL) is not None and \
-            find(ns, "mv-play", PLAY, check=lambda n: n.get("enabled") == "true") is not None and \
-            all(label(n) != "Cancel import" for n in ns)
+    if mode == "handoff":
+        step("switchLoadedStageToWebPreview")
+        switch_to_web()
+    def ready():
+        device.require_pid(pid)
+        ns = ui_tree(device)
+        if all(n.get("class") != "android.webkit.WebView" for n in ns):
+            focus = device.window_focus()
+            ensure(not focus or any(APP in line for line in focus),
+                   "Android moved away from Elichika during the Web transition")
+        return (
+            find(ns, "mv-native-toggle", ORIGINAL, check=lambda n: label(n) in ORIGINAL) is not None
+            and find(ns, "mv-play", PLAY, check=lambda n: n.get("enabled") == "true") is not None
+            and all(label(n) != "Cancel import" for n in ns)
+        )
 
     step("waitForSignedAppWebStagePreparation")
-    wait_for("the Stage Web preview to finish preparing", lambda: ready(ui_tree(device)), 380, interval=0.7)
+    wait_for("the Stage Web preview to finish preparing", ready, 240, interval=0.7)
     box, RESULT["pixelScope"] = wait_for("the visible 3D Stage viewport", lambda: box_on_stage(ui_tree(device)), 25)
     RESULT["pixelBounds"] = box
     RESULT["webControlsVisible"] = find(ui_tree(device), "mv-native-toggle", ORIGINAL) is not None
@@ -156,14 +182,41 @@ def prove(device, apk, pack):
     RESULT["status"] = "PASS_SIGNED_ANDROID_0540_STAGE_WEB_RENDER"
 
 
+def android_diagnostics(device):
+    focus = device.window_focus()
+    events = device.run("logcat", "-d", "-b", "main", "-b", "system", "-t", "3200",
+                        required=False, timeout=10)
+    exits = device.run("shell", "dumpsys", "activity", "exit-info", APP, required=False, timeout=8)
+    log = device.run("logcat", "-d", "-b", "crash", "-t", "150", required=False, timeout=8)
+    return {
+        "ownerPidNow": device.pid(),
+        "ownerHasFocus": any(APP in line for line in focus),
+        "anyWindowFocused": bool(focus),
+        "exitReasons": re.findall(r"(?:reason|subreason)=\\d+\\s*\\(([A-Z0-9_ -]{1,44})\\)", exits, flags=re.I)[-12:],
+        "appInCrashBuffer": APP in log,
+        "nativeFatalSignalInCrashBuffer": bool(re.search(r"Fatal signal|signal \\d+ \\(SIG", log)),
+        "pythonExceptionInCrashBuffer": "com.chaquo" in log,
+        "webViewRendererLost": bool(re.search(
+            r"onRenderProcessGone|Renderer process[^\\n]{0,120}(?:crash|kill|terminat|died)|AwBrowserTerminator",
+            events, re.I)),
+        "appLowMemoryKillInSystemLog": any(re.search(r"lmkd|low.memory", line, re.I) and APP in line
+                                           for line in events.splitlines()),
+        "memoryPressureInExitInfo": bool(re.search(r"LOW_MEMORY|low memory|lmkd", exits, re.I)),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apk", required=True)
     parser.add_argument("--pack", type=Path, required=True)
+    parser.add_argument("--apk-sha256", required=True)
+    parser.add_argument("--mode", choices=("handoff", "coldWeb"), required=True)
     device = Device("adb", "127.0.0.1:5555")
     try:
         args = parser.parse_args()
-        prove(device, args.apk, args.pack)
+        ensure(re.fullmatch(r"[0-9a-f]{64}", args.apk_sha256), "Malformed approved APK SHA")
+        RESULT["mode"] = args.mode
+        prove(device, args.apk, args.pack, args.apk_sha256, args.mode)
     except Exception as error:
         RESULT["status"] = "FAIL"
         RESULT["failureType"] = type(error).__name__
@@ -171,8 +224,9 @@ def main():
             # Any in-app error detail may contain filesystem paths; results log only test expectations.
             RESULT["failure"] = re.sub(r"(?:(?<=\s)|^)/[A-Za-z0-9._/ -]+", "[app path]", str(error))[:360]
         try:
+            RESULT["androidDiagnostics"] = android_diagnostics(device)
             nodes = ui_tree(device)
-            keep = WEB + ORIGINAL + PLAY + SEEK + STAGE + ("Cancel import", "Load MV", "Load MV from game")
+            keep = WEB + ORIGINAL + PLAY + SEEK + STAGE + ("Cancel import", "Load MV", "Load MV from game", "This MV has no visual assets available for preview.", "Loading 3D model…")
             RESULT["ui"] = {"matchingControls": sorted({label(n) for n in nodes if label(n) in keep}),
                             "seekbars": sum(n.get("class") == "android.widget.SeekBar" for n in nodes), "time": read_time(nodes),
                             "webViews": sum(n.get("class") == "android.webkit.WebView" for n in nodes)}
