@@ -198,7 +198,9 @@ def _previous_catalogs(base, target, profile, current):
 
 
 def _write_package(archive, output, timelines, body, prop, legacy_catalogs, *, standalone_stock_deck=False,
-                   standalone_difficulty_aliases=False):
+                   standalone_difficulty_aliases=False, retired_predecessors=()):
+    retired_predecessors = set(retired_predecessors)
+    retired = set()
     if any(data is not None and not data.startswith(b"UnityFS\x00") for data in (body, prop)):
         raise ValueError("Expected verified plaintext Unity body and prop bundles.")
     encrypted_body, encrypted_prop = (encrypt_bytes(data) if data is not None else None for data in (body, prop))
@@ -220,7 +222,13 @@ def _write_package(archive, output, timelines, body, prop, legacy_catalogs, *, s
             payload_changed = timelines.get(target) is not None or encrypted_body is not None or encrypted_prop is not None
             keep_editor = standalone_metadata and target == "editor" and not payload_changed
             snapshot = _archive_json(previous)
-            inherited = _previous_catalogs(base, target, package.profiles[target], snapshot)
+            inherited = []
+            for candidate in _previous_catalogs(base, target, package.profiles[target], snapshot):
+                digest = sha256(candidate).hexdigest()
+                if digest in retired_predecessors:
+                    retired.add(digest)
+                    continue
+                inherited.append(candidate)
             replacements = {}
             if not standalone_metadata or payload_changed:
                 replacements = _rewrite_catalog(snapshot, target, timelines.get(target), encrypted_body, encrypted_prop)
@@ -256,17 +264,20 @@ def _write_package(archive, output, timelines, body, prop, legacy_catalogs, *, s
                     with base.open(member) as source, updated.open(_entry(member), "w") as dest:
                         copyfileobj(source, dest)
                     included.add(member)
+        if retired != retired_predecessors:
+            raise ValueError("A retired predecessor does not match an older catalog in the source archive.")
         updated.writestr(_entry("manifest.json"), _json(manifest))
 
 
 def build(archive, output, timelines, body, prop=None, *, legacy_archive=None, standalone_stock_deck=False,
-          standalone_difficulty_aliases=False):
+          standalone_difficulty_aliases=False, retired_predecessors=()):
     legacy_catalogs = _legacy_catalogs(legacy_archive)
     with TemporaryDirectory(prefix=".sifac-0540-revision-", dir=output.parent) as temporary:
         package = Path(temporary) / output.name
         _write_package(archive, package, timelines, body, prop, legacy_catalogs,
                        standalone_stock_deck=standalone_stock_deck,
-                       standalone_difficulty_aliases=standalone_difficulty_aliases)
+                       standalone_difficulty_aliases=standalone_difficulty_aliases,
+                       retired_predecessors=retired_predecessors)
         package.chmod(0o600)
         os.link(package, output)
 
@@ -284,6 +295,8 @@ def main():
                         help="Complete the stock Unity stage selector in the standalone profile only.")
     parser.add_argument("--standalone-difficulty-aliases", action="store_true",
                         help="Add the two chartless Unity MV selector difficulty aliases to the standalone profile.")
+    parser.add_argument("--retire-predecessor", action="append", default=[], metavar="SHA256",
+                        help="Exclude an exact older QA catalog from the supported predecessor list.")
     args = parser.parse_args()
     timelines = {name: path.read_bytes() for name, path in (("editor", args.editor_timeline),
                  ("standalone", args.standalone_timeline)) if path is not None}
@@ -292,7 +305,8 @@ def main():
         parser.error("Supply the verified revised payloads or select a standalone metadata update.")
     build(args.archive, args.output, timelines, args.body.read_bytes() if args.body else None,
           args.prop.read_bytes() if args.prop else None, legacy_archive=args.legacy_archive,
-          standalone_stock_deck=args.standalone_stock_deck, standalone_difficulty_aliases=args.standalone_difficulty_aliases)
+          standalone_stock_deck=args.standalone_stock_deck, standalone_difficulty_aliases=args.standalone_difficulty_aliases,
+          retired_predecessors=args.retire_predecessor)
 
 
 if __name__ == "__main__":
