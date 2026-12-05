@@ -2,7 +2,7 @@
 """Verify a locally staged GL Android registration on disposable ARM64 Android."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import hashlib
 from itertools import groupby
 import json
@@ -478,6 +478,13 @@ def verify(device, apk, expected, root, proof, declared, timeout, full_playthrou
                     "renderFrameObserved": bool(FRAME.search(log)),
                     "nativeFailureReported": "MV_EDITOR FAILED" in log or "original MV stage -1" in log,
                 }
+                if "stageGeometry" in declared and "stageGeometry" not in proof:
+                    with suppress(RuntimeError, ValueError):
+                        proof["stageGeometry"] = verify_stage_geometry(log, declared["stageGeometry"])
+                if proof["propPackDeclared"] and "prop" not in proof:
+                    with suppress(RuntimeError, OSError, KeyError, ValueError):
+                        prop_receipt = read_json(local_file(root, PROP_RECEIPT))
+                        proof["prop"] = verify_live_member_prop(log, prop_receipt)
             except (RuntimeError, OSError, subprocess.TimeoutExpired):
                 pass
             raise
