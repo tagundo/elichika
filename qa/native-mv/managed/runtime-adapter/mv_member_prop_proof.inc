@@ -14,7 +14,7 @@
         const Ref prop = active ? call(method(asset, "get_LivePropSkeleton", false, propAsset), active) : nullptr;
         const Ref source = prop ? call(method(propAsset, "get_Asset", false, propPath), prop) : nullptr;
         const auto key = source ? text(call(method(propPath, "get_Pavement", false, string), source)) : std::u16string_view{};
-        if (key.empty()) return {};
+        if (key.empty()) return assetId == 9300001 ? std::optional<std::string>("Original prop inventory assetPath=0") : std::nullopt;
         std::string propertyKeyHex;
         constexpr char hex[] = "0123456789abcdef";
         for (const char16_t character : key) {
@@ -87,16 +87,24 @@
                     " handMM=" + handMm + " socket=" + path;
                 if (assetId == 9300001) {
                     const Ref actorObject = call(getGame, boundAnimator);
-                    const auto merged = actorObject ? memberPropMergedDraws(actorObject, propRoot, gameObject, component,
-                                                                            transform, type, boolean, integer) : "";
-                    if (!merged.empty()) return "Original merged member prop " + identity + " materials=" + merged;
+                    if (actorObject) return memberPropInventory(actorObject, rootObject, propRoot);
                 }
                 const auto drawRecords = memberPropDraws(rootObject, propRoot, gameObject, transform, component, type, integer, boolean);
                 if (drawRecords.empty()) return {};
                 return "Original member prop " + identity + " draws=" + drawRecords;
             }
+            if (assetId == 9300001 && memberIdForPropInfo(member, getMember, getMemberId) == 9) {
+                const Ref actorObject = call(getGame, boundAnimator);
+                if (actorObject) return memberPropInventory(actorObject, nullptr, nullptr);
+            }
         }
+        if (assetId == 9300001) return "Original prop inventory actor=0";
         return {};
+    }
+
+    int32_t memberIdForPropInfo(Ref member, Method getMember, Method getMemberId) {
+        const Ref info = call(getMember, member);
+        return info ? value<int32_t>(getMemberId, info) : 0;
     }
 
     std::string memberPropPath(Ref node, Ref owner, Method parent, Method name) {
@@ -118,85 +126,91 @@
         return {};
     }
 
-    std::string memberPropMergedDraws(Ref actor, Ref propRoot, Class gameObject, Class component,
-                                      Class transform, Class type, Class boolean, Class integer) {
-        // QA witnesses for the two known material slots of the registered 0540 prop.
-        const Class skinned = klass("UnityEngine", "SkinnedMeshRenderer"), renderer = klass("UnityEngine", "Renderer");
-        const Class mesh = klass("UnityEngine", "Mesh"), material = klass("UnityEngine", "Material");
-        const Class texture = klass("UnityEngine", "Texture"), indexType = klass("System", "UInt32");
-        const Class string = klass("System", "String"), object = klass("UnityEngine", "Object");
-        const Method getDraws = method(gameObject, "GetComponentsInChildren", false, component, {type, boolean}, true);
+    std::string memberPropInventory(Ref actor, Ref attachObject, Ref attachTransform) {
+        const Class integer = klass("System", "Int32"), unsignedInt = klass("System", "UInt32");
+        const Class boolean = klass("System", "Boolean"), string = klass("System", "String");
+        const Class type = klass("System", "Type"), object = klass("UnityEngine", "Object");
+        const Class gameObject = klass("UnityEngine", "GameObject"), component = klass("UnityEngine", "Component");
+        const Class transform = klass("UnityEngine", "Transform"), renderer = klass("UnityEngine", "Renderer");
+        const Class skin = klass("UnityEngine", "SkinnedMeshRenderer"), mesh = klass("UnityEngine", "Mesh");
+        const Class material = klass("UnityEngine", "Material"), texture = klass("UnityEngine", "Texture");
+        const Method draws = method(gameObject, "GetComponentsInChildren", false, component, {type, boolean}, true);
+        const Method getName = method(object, "get_name", false, string);
         const Method getGame = method(component, "get_gameObject", false, gameObject);
+        const Method getTransform = method(component, "get_transform", false, transform);
+        const Method getParent = method(transform, "get_parent", false, transform);
         const Method getActive = method(gameObject, "get_activeInHierarchy", false, boolean);
         const Method getEnabled = method(renderer, "get_enabled", false, boolean);
         const Method getVisible = method(renderer, "get_isVisible", false, boolean);
-        const Method getMaterials = method(renderer, "get_sharedMaterials", false, material, {}, true);
-        const Method mainTexture = method(material, "get_mainTexture", false, texture);
-        const Method getWidth = method(texture, "get_width", false, integer);
-        const Method getHeight = method(texture, "get_height", false, integer);
-        const Method getName = method(object, "get_name", false, string);
-        const Method getParent = method(transform, "get_parent", false, transform);
-        const Method getBones = method(skinned, "get_bones", false, transform, {}, true);
-        const Method getMesh = method(skinned, "get_sharedMesh", false, mesh);
-        const Method vertices = method(mesh, "get_vertexCount", false, integer);
-        const Method submeshes = method(mesh, "get_subMeshCount", false, integer);
-        const Method indices = method(mesh, "GetIndexCount", false, indexType, {integer});
-        uint8_t includeInactive = 1;
-        void *args[] = {api.type_get_object(api.class_get_type(skinned)), &includeInactive};
-        const Ref draws = call(getDraws, actor, args);
-        const auto count = draws ? api.array_length(draws) : 0;
-        if (!count || count > 128) return {};
-        constexpr std::array<std::u16string_view, 2> names{u"nicomic_fur_mt", u"nicomic_mt"};
-        constexpr std::array<const char *, 2> keys{"nicomic_fur_mt", "nicomic_mt"};
-        std::array<std::string, 2> observed{};
-        bool duplicated = false;
-        for (int32_t i = 0; i < static_cast<int32_t>(count); ++i) {
-            const Ref draw = arrayItem(draws, i);
-            const Ref owner = draw ? call(getGame, draw) : nullptr;
-            if (!owner || !value<uint8_t>(getActive, owner) || !value<uint8_t>(getEnabled, draw)) continue;
-            const Ref surfaces = call(getMaterials, draw), geometry = call(getMesh, draw);
-            if (!surfaces || !geometry) continue;
-            const auto surfaceCount = api.array_length(surfaces);
-            const auto parts = value<int32_t>(submeshes, geometry);
-            if (surfaceCount > 64 || parts < 1 || parts > 64) continue;
-            for (int32_t slot = 0; slot < parts && static_cast<uintptr_t>(slot) < surfaceCount; ++slot) {
+        const Method getLayer = method(gameObject, "get_layer", false, integer);
+        const Method materials = method(renderer, "get_sharedMaterials", false, material, {}, true);
+        const Method getTexture = method(material, "get_mainTexture", false, texture);
+        const Method getSkin = method(skin, "get_sharedMesh", false, mesh);
+        const Method getBones = method(skin, "get_bones", false, transform, {}, true);
+        const Method getVertices = method(mesh, "get_vertexCount", false, integer);
+        const Method getSubmeshes = method(mesh, "get_subMeshCount", false, integer);
+        const Method getIndices = method(mesh, "GetIndexCount", false, unsignedInt, {integer});
+        uint8_t inactive = 1;
+        void *args[] = {api.type_get_object(api.class_get_type(renderer)), &inactive};
+        const Ref objects = call(draws, actor, args);
+        const auto count = objects ? api.array_length(objects) : 0;
+        if (count > 128) throw std::runtime_error("Unexpected live member renderer inventory.");
+        unsigned handDraws = 0, candidateSlots = 0;
+        std::string slots;
+        const auto attached = [&](Ref node) {
+            for (unsigned depth = 0; attachTransform && node && depth < 32; ++depth) {
+                if (node == attachTransform) return true;
+                node = call(getParent, node);
+            }
+            return false;
+        };
+        for (int32_t index = 0; index < static_cast<int32_t>(count); ++index) {
+            const Ref draw = arrayItem(objects, index);
+            if (!draw) continue;
+            const Ref owner = call(getGame, draw);
+            if (!owner) continue;
+            const bool hand = attached(call(getTransform, draw));
+            handDraws += hand;
+            const bool isSkin = api.object_get_class(draw) == skin;
+            const Ref shared = isSkin ? call(getSkin, draw) : nullptr;
+            const Ref surfaces = call(materials, draw);
+            const auto count = surfaces ? api.array_length(surfaces) : 0;
+            const int32_t parts = shared ? value<int32_t>(getSubmeshes, shared) : 0;
+            if (count > 64 || parts > 64) continue;
+            for (int32_t slot = 0; slot < static_cast<int32_t>(count); ++slot) {
                 const Ref surface = arrayItem(surfaces, slot);
                 if (!surface) continue;
-                auto name = text(call(getName, surface));
-                constexpr std::u16string_view suffix = u" (Instance)";
-                if (name.size() > suffix.size() && name.substr(name.size() - suffix.size()) == suffix) {
-                    name.remove_suffix(suffix.size());
+                const auto name = text(call(getName, surface));
+                int material = name.find(u"nicomic_fur_mt") == 0 ? 1 : name.find(u"nicomic_mt") == 0 ? 2 : 0;
+                const Ref image = call(getTexture, surface);
+                if (!material && image) {
+                    const auto textureName = text(call(getName, image));
+                    material = textureName == u"StageTexture0" ? 3 : textureName == u"StageTexture1" ? 4 : 0;
                 }
-                const auto match = std::find(names.begin(), names.end(), name);
-                if (match == names.end()) continue;
-                const size_t index = static_cast<size_t>(match - names.begin());
-                const Ref bitmap = call(mainTexture, surface), joints = call(getBones, draw);
+                if (!material && !hand) continue;
+                ++candidateSlots;
+                if (slots.size() > 235) continue;
+                unsigned bones = 0;
+                const Ref joints = isSkin ? call(getBones, draw) : nullptr;
                 const auto jointCount = joints ? api.array_length(joints) : 0;
-                if (!bitmap || !jointCount || jointCount > 512) continue;
-                unsigned propBones = 0;
-                for (int32_t bone = 0; bone < static_cast<int32_t>(jointCount); ++bone) {
-                    Ref at = arrayItem(joints, bone);
-                    for (unsigned depth = 0; at && depth < 32; ++depth) {
-                        if (at == propRoot) {
-                            ++propBones;
-                            break;
-                        }
-                        at = call(getParent, at);
-                    }
+                for (int32_t bone = 0; jointCount <= 512 && bone < static_cast<int32_t>(jointCount); ++bone) {
+                    bones += attached(arrayItem(joints, bone));
                 }
-                if (!propBones) continue;
-                duplicated |= !observed[index].empty();
                 void *indexArgs[] = {&slot};
-                observed[index] = std::string(keys[index]) + ":" +
-                    std::to_string(value<uint32_t>(indices, geometry, indexArgs)) + ":" +
-                    std::to_string(value<int32_t>(vertices, geometry)) + ":" + std::to_string(propBones) + ":" +
+                const auto indices = shared && slot < parts ? value<uint32_t>(getIndices, shared, indexArgs) : 0;
+                if (!slots.empty()) slots += ',';
+                slots += std::to_string(material) + ":" + std::to_string(hand) + ":" + std::to_string(isSkin) +
+                    ":" + std::to_string(value<uint8_t>(getActive, owner) != 0) + ":" +
+                    std::to_string(value<uint8_t>(getEnabled, draw) != 0) + ":" +
                     std::to_string(value<uint8_t>(getVisible, draw) != 0) + ":" +
-                    std::to_string(value<int32_t>(getWidth, bitmap)) + "x" +
-                    std::to_string(value<int32_t>(getHeight, bitmap));
+                    std::to_string(value<int32_t>(getLayer, owner)) + ":" + std::to_string(bones) + ":" +
+                    std::to_string(shared ? value<int32_t>(getVertices, shared) : 0) + ":" + std::to_string(indices);
             }
         }
-        if (duplicated || observed[0].empty() || observed[1].empty()) return {};
-        return observed[0] + "," + observed[1];
+        return "Original prop inventory attached=" + std::to_string(attachObject != nullptr) +
+            " rootActive=" + std::to_string(attachObject && value<uint8_t>(getActive, attachObject)) +
+            " handDraws=" + std::to_string(handDraws) + " matchingSlots=" + std::to_string(candidateSlots) +
+            " slots=" + slots;
     }
 
     std::string memberPropDraws(Ref root, Ref propRoot, Class gameObject, Class transform, Class component, Class type,

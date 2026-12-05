@@ -123,8 +123,9 @@ def main():
         finally:
             if worker is None:
                 worker = device.renderer_pid(pid)
-            print(json.dumps({"phase": stage, "samples": samples(device.native_mv_log(worker)) if worker else [],
-                              **evidence}, sort_keys=True), flush=True)
+            log = device.native_mv_log(worker) if worker else ""
+            evidence["propInventory"] = sorted(set(re.findall(r"Original prop inventory ([0-9A-Za-z=:/ ,]+)", log)))
+            print(json.dumps({"phase": stage, "samples": samples(log), **evidence}, sort_keys=True), flush=True)
 
 
 if __name__ == "__main__":
