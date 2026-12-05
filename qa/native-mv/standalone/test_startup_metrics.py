@@ -98,6 +98,29 @@ class StartupMetricsTest(unittest.TestCase):
         self.assertTrue(result["completionAndCloseObserved"])
         self.assertEqual(result["mvStatus"], "BLOCKED_BEFORE_MV")
 
+    def test_draft_playback_requires_the_actual_native_mv_start_route(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = root / "native-only-control-report.json"
+            metrics = root / "metrics.json"
+            native = {"status": "REGISTERED_STANDALONE_VERIFIED", "owned_diagnostic_game_stop_proved": True,
+                      "client_bytes_unchanged": True, "actual_client_authentication": {"successful_recent_accounts": 1},
+                      "mv_focus": {"mv_selection": {"music": {"verified": True}, "deck": {"originalDeck": True}}}}
+            witness = {"schema": SCHEMA, "status": "verified", "phase": "finished", "naturalFinish": True,
+                       "standaloneProcessVerified": True, "stageSceneVerified": True, "loadedCostumeVerified": True}
+            command = ["startup_metrics", "--evidence", str(root), "--log", str(root / "absent"),
+                       "--metrics", str(metrics), "--exit-code", "0", "--record-playback"]
+            for count, expected in ((0, "failed"), (1, "verified")):
+                with self.subTest(mvStart=count):
+                    native["genuine_requests"] = {"/liveMv/start": count}
+                    report.write_text(json.dumps(native))
+                    metrics.write_text(json.dumps(witness))
+                    with patch.object(sys, "argv", command):
+                        main()
+                    result = json.loads(metrics.read_text())
+                    self.assertEqual(result["status"], expected)
+                    self.assertEqual(result["startup"]["requests"]["mvStart"], count)
+
     def test_stock_probe_requires_login_and_requested_native_milestone(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
