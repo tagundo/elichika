@@ -262,6 +262,9 @@ def catalog(port):
 def verify_catalog(rows):
     ensure(len(rows) == 1 and rows[0]['inMvList'] is True, 'The installed custom song is missing from the native-only MV list')
     song, = rows
+    preferred_deck = song.get('preferredDeckType')
+    ensure(type(preferred_deck) is int and preferred_deck == 1,
+           'The registered 0540 MV does not prefer the Original deck in the Android picker')
     ensure(len(song['variants']) == 1, 'The custom song has an unexpected number of native variants')
     variant, = song['variants']
     identity = {'id': ASSET, 'pickerStageId': STAGE, 'nativeDifficultyId': DIFFICULTY, 'source': 'mv'}
