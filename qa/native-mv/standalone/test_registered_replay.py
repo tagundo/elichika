@@ -1,11 +1,12 @@
 import json
+import math
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from registered_replay import Playback, StageCrackerWitness, StageShaftWitness, StageTransformWitness
+from registered_replay import Playback, RibbonWitness, StageCrackerWitness, StageShaftWitness, StageTransformWitness
 from registered_replay import cracker_receipt, original_tab, run_registered
 
 
@@ -43,6 +44,26 @@ def cracker(row, **changes):
 
 
 class RegisteredReplayTest(unittest.TestCase):
+    def test_ribbon_needs_motion_in_the_same_visible_weighted_native_joint(self):
+        def witness_for(*, weighted=True, instance=5, moved=True, late_time=103.):
+            witness = RibbonWitness()
+            origin = [0., 0., 0., 1.]
+            tilt = [0., 0., math.sin(.08), math.cos(.08)] if moved else [0., 0., 0., -1.]
+            for seconds, rotation, hand, joint in (
+                    (2., origin, [0., 0., 0.], 5), (54., tilt, [.002, 0., 0.], 5),
+                    (79., tilt, [.003, 0., 0.], 5), (late_time, tilt, [.003, 0., 0.], instance)):
+                witness.observe({"seconds": seconds, "memberRibbon": {"instanceId": joint, "rotation": rotation,
+                    "handRelative": hand, "weightedVisible": weighted, "privatePath": "must not leave runner"}})
+            return witness.metrics()
+
+        receipt = witness_for()
+        self.assertTrue(receipt["verified"])
+        self.assertNotIn("privatePath", receipt)
+        self.assertFalse(witness_for(instance=6)["verified"])
+        self.assertFalse(witness_for(weighted=False)["verified"])
+        self.assertFalse(witness_for(moved=False)["verified"])
+        self.assertFalse(witness_for(late_time=100.)["verified"])
+
     def test_right_topology_only_verifies_when_all_left_hand_prop_parts_are_visible(self):
         replay = Playback(dict(TARGET, verifyCorrectedProp=True))
         draw = {"handBound": True, "furParts": 1, "micParts": 2, "micIndices": 5658, "visibleParts": 2,

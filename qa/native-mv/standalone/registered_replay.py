@@ -103,7 +103,8 @@ def target_from_fixture(fixture):
             "member": manifest["memberId"], "suit": manifest["suitId"], "duration": manifest["durationSeconds"],
             "stageTransform": stage_transform, "shaftActivationBindings": shafts, "crackerClock": cracker,
             "verifyCorrectedProp": manifest.get("verifyCorrectedProp") is True, "pickerSlots": picker_slots,
-            "stageMaster": timeline[0][2], "chartlessNormalDifficultyIds": normal_difficulty_ids}
+            "stageMaster": timeline[0][2], "chartlessNormalDifficultyIds": normal_difficulty_ids,
+            "observeAnimatedRibbon": manifest.get("observeAnimatedRibbon") is True}
 
 
 DECK_WAIT_SECONDS = 75
@@ -438,6 +439,57 @@ class StageCrackerWitness:
                 "trajectoryRows": self.table_rows, "cues": self.cues, "firstInvalid": self.first_invalid}
 
 
+class RibbonWitness:
+    def __init__(self):
+        self.origin = None
+        self.instance = None
+        self.stable = True
+        self.max_angle = self.max_distance = 0.
+        self.angle_windows = {}
+        self.weighted_visible = False
+        self.first = self.last = None
+        self.samples = 0
+
+    def observe(self, sample):
+        ribbon = sample.get("memberRibbon")
+        if not isinstance(ribbon, dict) or type(ribbon.get("instanceId")) is not int or not ribbon["instanceId"]:
+            return
+        rotation, hand = ribbon.get("rotation"), ribbon.get("handRelative")
+        if not (isinstance(rotation, list) and len(rotation) == 4 and isinstance(hand, list) and len(hand) == 3
+                and all(type(value) in (int, float) and math.isfinite(value) for value in [*rotation, *hand])):
+            return
+        norm = math.sqrt(sum(value * value for value in rotation))
+        if not .999 <= norm <= 1.001:
+            return
+        rotation = [value / norm for value in rotation]
+        if self.origin is None:
+            self.origin = rotation, hand
+            self.instance = ribbon["instanceId"]
+            self.first = sample["seconds"]
+        self.last = sample["seconds"]
+        self.stable &= ribbon["instanceId"] == self.instance
+        self.weighted_visible |= ribbon.get("weightedVisible") is True
+        self.samples += 1
+        dot = abs(sum(a * b for a, b in zip(rotation, self.origin[0])))
+        angle = math.degrees(2 * math.acos(min(1, dot)))
+        self.max_angle = max(self.max_angle, angle)
+        for key, start, stop in (("around55", 53, 57), ("around79", 77, 82), ("late", 101.25, 104.9)):
+            if start <= self.last <= stop:
+                self.angle_windows[key] = max(self.angle_windows.get(key, 0.), angle)
+                break
+        self.max_distance = max(self.max_distance, math.dist(hand, self.origin[1]) * 1000)
+
+    def metrics(self):
+        # The exact installed clip stays more than six degrees from every opening
+        # sample throughout the late interval. Earlier cues can move past the rest pose.
+        verified = (self.samples >= 4 and .5 <= self.first <= 5 and self.stable and self.weighted_visible
+                    and self.angle_windows.get("late", 0.) >= 6. and self.max_distance >= 1.)
+        return {"verified": verified, "samples": self.samples, "firstSeconds": self.first, "lastSeconds": self.last,
+                "stableJoint": self.instance is not None and self.stable, "weightedVisibleNativeMesh": self.weighted_visible,
+                "localRotationDegrees": round(self.max_angle, 3), "handRelativeTravelMm": round(self.max_distance, 3),
+                "localRotationByWindowDegrees": {key: round(value, 3) for key, value in self.angle_windows.items()}}
+
+
 class Playback:
     def __init__(self, target):
         self.target = target
@@ -452,6 +504,7 @@ class Playback:
         self.returned = False
         self.finished = False
         self.member_prop = None
+        self.ribbon = RibbonWitness() if target.get("observeAnimatedRibbon") else None
         self.stage_transform = StageTransformWitness() if target.get("stageTransform") else None
         shafts = target.get("shaftActivationBindings", 0)
         self.stage_shafts = StageShaftWitness(shafts) if shafts else None
@@ -547,6 +600,8 @@ class Playback:
             self.stage_shafts.observe(sample)
         if self.stage_cracker:
             self.stage_cracker.observe(sample)
+        if self.ribbon:
+            self.ribbon.observe(sample)
         if self.target.get("verifyCorrectedProp"):
             prop = corrected_prop_witness(sample.get("memberProp"))
             if prop is not None and (self.member_prop is None or
@@ -573,6 +628,8 @@ class Playback:
             result["nativeStageCracker"] = self.stage_cracker.metrics()
         if self.target.get("verifyCorrectedProp"):
             result["nativeMemberProp"] = self.member_prop or {"verified": False}
+        if self.ribbon:
+            result["nativeMemberRibbon"] = self.ribbon.metrics()
         return result
 
     def metrics(self):
@@ -648,7 +705,7 @@ def run_registered(context):
             sample = context["rpc"](lambda: context["agent"]().exports_sync.registeredmv(
                 target["stageTransform"], observe_depth, playback.stage_shafts is not None,
                 playback.stage_cracker is not None, target.get("verifyCorrectedProp") is True,
-                observing_entry, proof.get("nativeSelectedPickerStage")), timeout=8)
+                observing_entry, proof.get("nativeSelectedPickerStage"), playback.ribbon is not None), timeout=8)
             if observing_entry:
                 entry.observe(sample.get("scene"), sample.get("entry"))
             playback.observe(sample, time.monotonic())

@@ -1,12 +1,15 @@
   // Inserted only in the private standalone QA observer copy.
   var registeredMachine = null, registeredNonce = null, registeredGeneration = 0;
+  var registeredRibbonWeighted = false, registeredRibbonWeightReads = 0;
   ALLOW["UnityEngine.Shader"].push("GetGlobalTexture");
   SIG["UnityEngine.Shader::GetGlobalTexture"] = INT;
   ALLOW["UnityEngine.RenderTexture"].push("get_depth", "IsCreated");
   ALLOW["UnityEngine.Mesh"].push("get_vertexCount");
-  ALLOW["UnityEngine.Mesh"].push("get_subMeshCount", "GetIndexCount");
+  ALLOW["UnityEngine.Mesh"].push("get_subMeshCount", "GetIndexCount", "get_boneWeights");
   ALLOW["UnityEngine.SkinnedMeshRenderer"].push("get_bones");
   SIG["UnityEngine.Mesh::GetIndexCount"] = INT;
+  ALLOW["UnityEngine.Transform"].push("InverseTransformPoint");
+  SIG["UnityEngine.Transform::InverseTransformPoint"] = ["UnityEngine.Vector3"];
   ALLOW["UnityEngine.Shader"].forEach(function (name) { STATIC_METHODS["UnityEngine.Shader::" + name] = 1; });
   delete STATIC_CLASSES["UnityEngine.Shader"];
   ALLOW["UnityEngine.Shader"].push("get_isSupported");
@@ -21,6 +24,8 @@
       registeredNonce = nonce;
       registeredMachine = machine.handle;
       registeredGeneration += 1;
+      registeredRibbonWeighted = false;
+      registeredRibbonWeightReads = 0;
     }
     result.live = H.call(selected, "get_LiveMasterId");
     result.musicGeneration = registeredGeneration;
@@ -148,16 +153,37 @@
     return result;
   }
 
-  function registeredMemberProp(ctx, director, member) {
-    var transform = "UnityEngine.Transform", skinned = "UnityEngine.SkinnedMeshRenderer";
-    var renderer = "UnityEngine.Renderer", meshType = "UnityEngine.Mesh";
+  function registeredHandProp(ctx, member) {
+    var transform = "UnityEngine.Transform";
     var body = H.call(member.object, "get_BodyParts");
     var hand = trOf(ctx, H.call(body, "get_LeftHand"));
     if (!hand) return null;
     var prop = refValue(inv(ctx, transform, "Find", hand, [Il2Cpp.string("ElichikaHandProp")]));
     if (!alive(prop) || iid(inv(ctx, transform, "get_parent", prop)) !== iid(hand) || !activeGo(ctx, prop)) return null;
-    var actor = H.call(body, "get_Animator"), propId = iid(prop);
-    var candidates = componentsInChildren(ctx, actor, H.findClass(skinned, true), 128);
+    return {hand: hand, prop: prop, actor: H.call(body, "get_Animator")};
+  }
+
+  function registeredWeightedRibbon(ctx, mesh, index) {
+    var count = g(ctx, "UnityEngine.Mesh", "get_vertexCount", mesh);
+    if (!Number.isInteger(count) || count < 1 || count > 20000) return false;
+    var weights = inv(ctx, "UnityEngine.Mesh", "get_boneWeights", mesh);
+    if (!weights || Number(weights.length) !== count || weights.elementType.name !== "UnityEngine.BoneWeight") return false;
+    for (var vertex = 0; vertex < count; vertex++) {
+      var record = weights.get(vertex);
+      for (var lane = 0; lane < 4; lane++) {
+        if (record.field("m_BoneIndex" + lane).value !== index) continue;
+        var weight = record.field("m_Weight" + lane).value;
+        if (Number.isFinite(weight) && weight > .000001 && weight <= 1.00001) return true;
+      }
+    }
+    return false;
+  }
+
+  function registeredMemberProp(ctx, director, socket, ribbonJoint) {
+    var transform = "UnityEngine.Transform", skinned = "UnityEngine.SkinnedMeshRenderer";
+    var renderer = "UnityEngine.Renderer", meshType = "UnityEngine.Mesh";
+    var propId = iid(socket.prop);
+    var candidates = componentsInChildren(ctx, socket.actor, H.findClass(skinned, true), 128);
     if (candidates.total > 128) return null;
     var camera = H.call(H.call(H.call(director, "get_CameraManager"), "get_MainCamera"), "get_Camera");
     var mask = g(ctx, "UnityEngine.Camera", "get_cullingMask", camera);
@@ -185,6 +211,13 @@
       var owner = refValue(inv(ctx, "UnityEngine.Component", "get_gameObject", draw));
       var layer = g(ctx, "UnityEngine.GameObject", "get_layer", owner), visible = g(ctx, renderer, "get_isVisible", draw, bool);
       var inCamera = Number.isInteger(mask) && Number.isInteger(layer) && (mask & (1 << layer)) !== 0;
+      if (ribbonJoint && visible === true && inCamera && !registeredRibbonWeighted && registeredRibbonWeightReads < 6) {
+        var boneIndex = skin.findIndex(function (bone) { return alive(bone) && iid(bone) === ribbonJoint; });
+        if (boneIndex >= 0) {
+          registeredRibbonWeightReads++;
+          try { registeredRibbonWeighted = registeredWeightedRibbon(ctx, mesh, boneIndex); } catch (_) {}
+        }
+      }
       matching.forEach(function (entry) {
         var indices = g(ctx, meshType, "GetIndexCount", mesh, null, [entry.slot]);
         if (!Number.isInteger(indices) || indices < 3) return;
@@ -194,6 +227,18 @@
       });
     });
     return result;
+  }
+
+  function registeredRibbonPose(ctx, socket) {
+    var transform = "UnityEngine.Transform";
+    var path = "kakuseiki_ctrl/kakuseiki_move/kaku_bon/kaku_bon_DM_00_00_start/" +
+      "kaku_bon_DM_03_00_start/kaku_bon_DM_03_01/kaku_bon_DM_03_02";
+    var knot = refValue(inv(ctx, transform, "Find", socket.prop, [Il2Cpp.string(path)]));
+    if (!alive(knot) || !activeGo(ctx, knot)) return null;
+    var point = inv(ctx, transform, "get_position", knot);
+    return {instanceId: iid(knot),
+      rotation: raw(ctx, inv(ctx, transform, "get_localRotation", knot), 4, "ribbonRotation", 9),
+      handRelative: raw(ctx, inv(ctx, transform, "InverseTransformPoint", socket.hand, [point]), 3, "ribbonInHand", 9)};
   }
 
   function registeredEntry(ctx, expectedPicker) {
@@ -349,7 +394,7 @@
     return entryExceptionWatch;
   };
 
-  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker, withProp, withEntry, expectedPicker) {
+  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker, withProp, withEntry, expectedPicker, withRibbon) {
     requireReady();
     return H.onMain(function () {
       var ctx = new Ctx("frame", {}), result = {scene: H.metadata().scene};
@@ -390,10 +435,31 @@
         return {memberId: member.memberId, suitId: member.suitId};
       });
       result.duration = inv(ctx, "UnityEngine.Playables.PlayableDirector", "get_duration", playable);
-      if (withProp === true && members.length === 1 && members[0].memberId === 9 && result.musicPlaying &&
-          !result.musicPaused && result.seconds >= .5 && result.seconds <= 9) {
-        try { result.memberProp = registeredMemberProp(ctx, director, members[0]); }
-        catch (_) { result.memberProp = null; }
+      var openingWindow = result.seconds >= .5 && result.seconds <= 9;
+      var propWindow = withProp === true && openingWindow;
+      var ribbonWindow = withRibbon === true && (openingWindow || result.seconds >= 53 && result.seconds <= 57 ||
+        result.seconds >= 77 && result.seconds <= 82 || result.seconds >= 99 && result.seconds <= 109);
+      if ((propWindow || ribbonWindow) && members.length === 1 && members[0].memberId === 9 &&
+          result.musicPlaying && !result.musicPaused) {
+        try {
+          var socket = registeredHandProp(ctx, members[0]);
+          if (socket) {
+            var ribbon = null;
+            if (ribbonWindow) {
+              try { ribbon = registeredRibbonPose(ctx, socket); } catch (_) {}
+            }
+            if (propWindow || ribbon && !registeredRibbonWeighted && registeredRibbonWeightReads < 6) {
+              try {
+                var prop = registeredMemberProp(ctx, director, socket, ribbon && ribbon.instanceId);
+                if (propWindow) result.memberProp = prop;
+              } catch (_) {}
+            }
+            if (ribbon) {
+              ribbon.weightedVisible = registeredRibbonWeighted;
+              result.memberRibbon = ribbon;
+            }
+          }
+        } catch (_) {}
       }
       if (result.stageLoaded && result.stage === "bg0006_01_s1" && result.musicPlaying) {
         var floorWindow = withStageTransform === true && (result.seconds <= 5 || result.seconds >= 45.7 && result.seconds <= 50.35);
