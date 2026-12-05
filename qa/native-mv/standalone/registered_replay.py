@@ -13,6 +13,13 @@ PACKAGE = "com.klab.lovelive.allstars.global"
 LIVE_SCENES = {"LiveMv", "LiveMvCore"}
 RETURN_SCENES = {"LiveMvDeckSelect", "LiveMusicSelect"}
 VERIFIED = "REGISTERED_STANDALONE_VERIFIED"
+SIFAC_STAGE_BINDING = "/EntryPoint/Live/Stages/MainStage/bg0006_01_mdl/ElichikaStageRig"
+SIFAC_STAGE_WINDOWS = (
+    ("beforeFirstHold", 0.25, 2.31, 0.0),
+    ("afterFirstHold", 2.56, 5.0, 4.237485885620117),
+    ("beforeSecondHold", 45.7, 47.87, 4.237485885620117),
+    ("afterSecondHold", 48.16, 50.35, 0.0),
+)
 
 
 def require(condition, message):
@@ -38,8 +45,13 @@ def target_from_fixture(fixture):
         require((manifest["pickerStageId"],) in selection, "The registered live is absent from the native MV picker.")
         suits = db.execute("SELECT member_m_id FROM m_suit WHERE id=?", (manifest["suitId"],)).fetchall()
         require(suits == [(manifest["memberId"],)], "The registered costume does not belong to its performer.")
+    stage_timeline = manifest.get("nativeStageTimeline", {})
+    stage_transform = (isinstance(stage_timeline, dict) and stage_timeline.get("target") == SIFAC_STAGE_BINDING
+                       and manifest.get("musicId") == 90540 and scene[0] == "bg0006_01_s1"
+                       and abs(manifest["durationSeconds"] - 110.7) < .002)
     return {"live": live, "asset": asset, "timeline": timeline[0][1], "stage": scene[0], "stageModel": scene[1],
-            "member": manifest["memberId"], "suit": manifest["suitId"], "duration": manifest["durationSeconds"]}
+            "member": manifest["memberId"], "suit": manifest["suitId"], "duration": manifest["durationSeconds"],
+            "stageTransform": stage_transform}
 
 
 def original_tab(mv, live):
@@ -57,6 +69,41 @@ def original_tab(mv, live):
     return None, None
 
 
+class StageTransformWitness:
+    def __init__(self):
+        self.instance = None
+        self.samples = 0
+        self.maximum_error = 0.0
+        self.stable_instance = True
+        self.boundaries = {}
+
+    def observe(self, sample):
+        seconds, floor = sample["seconds"], sample.get("stageFloor")
+        if not isinstance(floor, dict) or type(floor.get("instanceId")) is not int or not floor["instanceId"]:
+            return
+        z = floor.get("z")
+        if type(z) not in (int, float) or not math.isfinite(z):
+            return
+        for label, start, end, expected in SIFAC_STAGE_WINDOWS:
+            if not start <= seconds <= end:
+                continue
+            if self.instance is None:
+                self.instance = floor["instanceId"]
+            self.stable_instance &= self.instance == floor["instanceId"]
+            self.samples += 1
+            self.maximum_error = max(self.maximum_error, abs(z - expected))
+            if label.startswith("before") or label not in self.boundaries:
+                self.boundaries[label] = round(seconds, 3)
+            break
+
+    def metrics(self):
+        verified = (len(self.boundaries) == len(SIFAC_STAGE_WINDOWS) and self.stable_instance
+                    and self.maximum_error <= .025)
+        return {"verified": verified, "samples": self.samples, "boundarySeconds": self.boundaries,
+                "stableInstance": self.samples > 0 and self.stable_instance,
+                "maximumLocalZError": round(self.maximum_error, 6) if self.samples else None}
+
+
 class Playback:
     def __init__(self, target):
         self.target = target
@@ -65,6 +112,7 @@ class Playback:
         self.samples = 0
         self.max_clock_delta = 0.0
         self.finished = False
+        self.stage_transform = StageTransformWitness() if target.get("stageTransform") else None
 
     def observe(self, sample, wall):
         scene = sample.get("scene")
@@ -105,6 +153,8 @@ class Playback:
         self.last_wall = wall
         self.last = sample
         self.samples += 1
+        if self.stage_transform:
+            self.stage_transform.observe(sample)
 
     def metrics(self):
         require(self.finished and self.samples >= 30 and self.first["frame"] < self.last["frame"]
@@ -152,7 +202,7 @@ def run_registered(context):
         deadline = time.monotonic() + target["duration"] + 75
         context["lifetime"]("registered-start")
         while not playback.finished and time.monotonic() < deadline:
-            sample = context["rpc"](lambda: context["agent"]().exports_sync.registeredmv(), timeout=8)
+            sample = context["rpc"](lambda: context["agent"]().exports_sync.registeredmv(target["stageTransform"]), timeout=8)
             playback.observe(sample, time.monotonic())
             if not playback.finished:
                 time.sleep(.4)
@@ -160,8 +210,12 @@ def run_registered(context):
         require_standalone(context)
         prove = playback.metrics()
         proof.update(prove, package=PACKAGE, liveId=target["live"], assetId=target["asset"],
-                     stageSceneVerified=True, originalDeckVerified=True, standaloneProcessVerified=True,
-                     status="verified", phase="finished")
+                     stageSceneVerified=True, originalDeckVerified=True, standaloneProcessVerified=True)
+        if playback.stage_transform:
+            transform = playback.stage_transform.metrics()
+            proof.update(phase="stage-transform", nativeStageTransform=transform)
+            require(transform["verified"], "The native stage transform did not follow both source holds.")
+        proof.update(status="verified", phase="finished")
         result["status"] = VERIFIED
     except (AssertionError, RuntimeError, ValueError, OSError, KeyError) as error:
         proof.update(failureType=type(error).__name__)

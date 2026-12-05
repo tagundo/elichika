@@ -83,3 +83,9 @@ The standalone candidate includes transforms only from the motion document.
 Material and beam schedule playback remains separate. Keep the ordinary
 editor fixture as a separate registration so it can use its full sidecar.
 Static serialization checks do not establish a live standalone binding.
+
+For the 0540 fixture with a native stage Timeline receipt, the check also
+samples `Glow_Floor_A` in the loaded additive scene. It compares its local
+position on both sides of the authored changes near 2.433 and 48 seconds.
+The separate `nativeStageTransform` metric reports the sampled times and
+maximum error. Other replay fixtures keep the original playback check.

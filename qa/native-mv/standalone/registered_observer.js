@@ -1,5 +1,19 @@
   // Inserted only in the private standalone QA observer copy.
-  rpc.exports.registeredmv = function () {
+  function registeredStageFloor(ctx, stage) {
+    // Resolve the actual additive scene's root, which the Timeline binder addresses
+    // below /EntryPoint/Live/Stages/MainStage rather than in the actor hierarchy.
+    var roots = items(H.call(stage, "GetRootGameObjects"), 32).filter(function (root) {
+      return alive(root) && nameOf(ctx, root) === "bg0006_01_mdl";
+    });
+    if (roots.length !== 1) return null;
+    var floor = refValue(inv(ctx, "UnityEngine.Transform", "Find", trOf(ctx, roots[0]),
+      [Il2Cpp.string("ElichikaStageRig/bml_axisNode/LiveStage_root/Glow_Floor_A")]));
+    if (!floor || !activeGo(ctx, floor)) return null;
+    var position = raw(ctx, inv(ctx, "UnityEngine.Transform", "get_localPosition", floor), 3, "stageFloor", 9);
+    return position ? {instanceId: iid(floor), z: position[2]} : null;
+  }
+
+  rpc.exports.registeredmv = function (withStageTransform) {
     requireReady();
     return H.onMain(function () {
       var ctx = new Ctx("frame", {}), result = {scene: H.metadata().scene};
@@ -37,6 +51,11 @@
       result.musicMs = H.call(machine, "get_MusicPlayingTime");
       result.musicPlaying = H.call(machine, "get_IsPlayingMusic") === true;
       result.frame = inv(ctx, "UnityEngine.Time", "get_frameCount", null);
+      if (withStageTransform === true && result.stageLoaded && result.stage === "bg0006_01_s1" && result.musicPlaying &&
+          (result.seconds <= 5 || result.seconds >= 45.7 && result.seconds <= 50.35)) {
+        try { result.stageFloor = registeredStageFloor(ctx, stage); }
+        catch (_) { result.stageFloor = null; }
+      }
       return result;
     });
   };
