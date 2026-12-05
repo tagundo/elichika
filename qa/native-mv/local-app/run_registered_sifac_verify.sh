@@ -80,23 +80,29 @@ phase=body-audio
   --awb "$source_root/MUSIC_0540.awb" --score "$source_root/score.pac" \
   --noesis-tools "$SIFAC_TOOLS_DIR" --modtools "$root/modtools" --blender "$private/blender" --output "$private/body-audio"
 phase=stage-conversion
+stage_options=()
+if [[ $# == 5 ]]; then
+  stage_options+=(--standalone-output "$private/standalone-stage")
+fi
 "$python" -B "$server/sifac_0540_stage.py" --source "$source_root" --stock-stage "$private/stock/stage.unity3d" \
   --stage-shader "$private/stock/stage-shader.unity3d" --stock-cube "$private/stock/stage-cube.unity3d" \
-  --laser-shader "$private/stock/laser-shader.unity3d" --output "$private/stage" > "$private/stage-receipt.json"
+  --laser-shader "$private/stock/laser-shader.unity3d" --output "$private/stage" \
+  "${stage_options[@]}" > "$private/stage-receipt.json"
 phase=registration
 register_fixture() {
   local output=$1
-  shift
+  local stage=$2
+  shift 2
   "$python" -B "$server/sifac_0540_fixture.py" --source "$private/initialized" --output "$output" \
     --timeline "$private/body-audio/stock-timeline.unity3d" --stock-timeline "$private/body-audio/stock-timeline.unity3d" \
     --bscam "$source_root/camera_anim_0540_00_main.bscam" --body "$private/body-audio/body.unity3d" \
-    --stage "$private/stage/stage.unity3d" --stock-stage "$private/stock/stage.unity3d" --audio "$private/body-audio/audio" \
+    --stage "$stage" --stock-stage "$private/stock/stage.unity3d" --audio "$private/body-audio/audio" \
     --lyrics "$source_root/score_0540_lyrics_mahoutukaihazime.btlb" --score "$source_root/score.pac" \
     --character-timeline "$source_root/scene_chara_0540_00.btlb" --common-face-pac "$source_root/common/common.pac" \
     --character-face-pac "$source_root/Nico/c09.pac" --stage-motion "$private/stage/motion.json" "$@" \
     > "$output-registration.log"
 }
-register_fixture "$private/fixture"
+register_fixture "$private/fixture" "$private/stage/stage.unity3d"
 
 profile=qa/native-mv/inputs/fixtures/sifac-0540-prop-input.json
 accessory="$source_root/Nico/accessory/acc_003"
@@ -119,7 +125,9 @@ editor_status=0
 standalone_status=0
 if [[ $# == 5 ]]; then
   phase=standalone-registration
-  register_fixture "$private/standalone-fixture" --standalone-transform-animator "$private/body-audio/body.unity3d"
+  register_fixture "$private/standalone-fixture" "$private/standalone-stage/stage.unity3d" \
+    --standalone-transform-animator "$private/body-audio/body.unity3d" \
+    --standalone-material-targets "$private/standalone-stage/material-targets.json"
   register_prop "$private/standalone-fixture"
   bash qa/native-mv/standalone/run_registered_standalone.sh \
     "$private/standalone-fixture" "$4" "$5" "$python" || standalone_status=$?

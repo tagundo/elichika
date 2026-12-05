@@ -1,12 +1,17 @@
 """Prepare one-slot stage renderers and scalar Unity material bindings."""
 
 from collections import Counter, defaultdict
+from hashlib import sha256
 from zlib import crc32
 
 from stage_scene_fixture import require
 from stage_scene_hierarchy import _joints
 from stage_scene_motion import MATERIAL_PROPERTIES, _encode_curves, _number
 from stage_timeline_transforms import pptr
+
+
+MATERIAL_TARGETS_SCHEMA = "elichika.native-stage-material-targets/1"
+GEOMETRY_COUNTS = ("draws", "vertices", "triangles")
 
 
 def split_material_renderers(document, animated_names):
@@ -55,6 +60,38 @@ def _material_at(scene, transform):
     require(draw is not None and mesh is not None and len(mesh.m_Mesh.read().m_SubMeshes) == 1
             and len(draw.m_Materials) == 1, "A stage material channel needs a one-slot MeshRenderer.")
     return draw.m_Materials[0].deref()
+
+
+def material_target_geometry(stage, scene, transforms, descriptor):
+    require(isinstance(descriptor, dict) and descriptor.get("schema") == MATERIAL_TARGETS_SCHEMA
+            and descriptor.get("stageSha256") == sha256(stage).hexdigest(),
+            "The standalone material targets belong to a different stage.")
+    targets = descriptor.get("targets")
+    require(isinstance(targets, dict) and targets and all(
+        isinstance(paths, list) and paths and all(isinstance(path, str) and path for path in paths)
+        for paths in targets.values()), "Invalid standalone material renderer paths.")
+    claimed = [path for paths in targets.values() for path in paths]
+    require(len(set(claimed)) == len(claimed) <= 256, "Standalone material renderer paths must be unique.")
+    counts = dict.fromkeys(GEOMETRY_COUNTS, 0)
+    for transform in transforms.values():
+        owner = transform["m_GameObject"]
+        require(owner["m_FileID"] == 0, "The stage renderer owner is external.")
+        node = scene.objects[owner["m_PathID"]].read()
+        parts = {part.component.type.name: part.component for part in node.m_Component}
+        if "MeshFilter" not in parts:
+            continue
+        require("MeshRenderer" in parts, "The stage mesh lacks its renderer.")
+        mesh = parts["MeshFilter"].read().m_Mesh.read()
+        draws = mesh.m_SubMeshes
+        count = sum(draw.indexCount for draw in draws)
+        require(len(draws) == len(parts["MeshRenderer"].read().m_Materials)
+                and all(draw.topology == 0 and draw.indexCount % 3 == 0 for draw in draws),
+                "The standalone stage has an invalid draw binding.")
+        counts["draws"] += len(draws)
+        counts["vertices"] += mesh.m_VertexData.m_VertexCount
+        counts["triangles"] += count // 3
+    require(counts == descriptor.get("geometry"), "The standalone stage geometry differs from the source inventory.")
+    return targets, counts
 
 
 def _baseline(material, property_name):

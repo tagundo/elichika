@@ -1,6 +1,7 @@
 """Check material slot subdivision and the stock scalar AnimationClip layout."""
 
 import os
+from hashlib import sha256
 from pathlib import Path
 import unittest
 from zlib import crc32
@@ -10,7 +11,8 @@ import UnityPy
 from UnityPy.helpers.MeshHelper import MeshHandler
 
 from stage_scene_hierarchy import replace_hierarchy
-from stage_timeline_materials import material_binding, split_material_renderers
+from stage_timeline_materials import MATERIAL_TARGETS_SCHEMA, material_binding, material_target_geometry
+from stage_timeline_materials import split_material_renderers
 from stage_timeline_transforms import stream_motion, transform_tree
 from webtools.core.model_animation import _evaluate, _streamed
 
@@ -68,7 +70,7 @@ class NativeStageMaterialTimelineTest(unittest.TestCase):
     def test_serialized_draws_keep_vertex_channels_indexes_materials_and_parent_transform(self):
         raw = Path(os.environ["ELICHIKA_TEST_NEUTRAL_LIGHTMAP_STAGE"]).read_bytes()
         original = stage_document()
-        split, _ = split_material_renderers(original, ["Animated"])
+        split, targets = split_material_renderers(original, ["Animated"])
         images = [Image.new("RGBA", (1, 1), (40, 100, 170, 255))]
         old, old_receipt = replace_hierarchy(raw, original, images, neutral_lightmap=True)
         new, new_receipt = replace_hierarchy(raw, split, images, neutral_lightmap=True)
@@ -85,6 +87,16 @@ class NativeStageMaterialTimelineTest(unittest.TestCase):
             self.assertEqual(after[name], [draw])
             self.assertEqual([list(new_paths[name][key].values()) for key in channels],
                              [[0., 0., 0.], [0., 0., 0., 1.], [1., 1., 1.]])
+        env = UnityPy.load(new)
+        rig, _, paths, _ = transform_tree(env)
+        geometry = {key: new_receipt[key] for key in ("draws", "vertices", "triangles")}
+        descriptor = {"schema": MATERIAL_TARGETS_SCHEMA, "stageSha256": sha256(new).hexdigest(),
+                      "geometry": geometry, "targets": targets}
+        self.assertEqual(material_target_geometry(new, rig.assets_file, paths, descriptor), (targets, geometry))
+        with self.assertRaisesRegex(ValueError, "different stage"):
+            material_target_geometry(old, rig.assets_file, paths, descriptor)
+        with self.assertRaisesRegex(ValueError, "source inventory"):
+            material_target_geometry(new, rig.assets_file, paths, {**descriptor, "geometry": {"draws": 1}})
 
     def test_packed_scalar_tracks_include_uv_offset_axis_and_hold(self):
         path = "Moving/ElichikaMaterialSlot_01"

@@ -224,10 +224,19 @@ def write_timeline(raw, motion, target_path):
     return result, clip.path_id
 
 
-def install(stage, timeline, animator, document):
+def install(stage, timeline, animator, document, *, material_targets=None):
     env = UnityPy.load(stage)
     rig, game, transforms, target_path = transform_tree(env)
-    motion = stream_motion(document, transforms)
+    material_receipt = {}
+    channels = ()
+    if material_targets is not None:
+        from stage_timeline_materials import material_channels, material_target_geometry
+
+        targets, geometry = material_target_geometry(stage, rig.assets_file, transforms, material_targets)
+        channels = material_channels(rig.assets_file, transforms, targets, document)
+        material_receipt = {"materialBindings": len(channels), "materialDraws": sum(map(len, targets.values())),
+                            "stageGeometry": geometry}
+    motion = stream_motion(document, transforms, channels)
     animator_id = add_animator(rig, game, animator)
     stage_output = env.file.save(packer="lz4")
     require(scene_identity(stage_output) == scene_identity(stage), "The supplied stage identity or dependencies changed.")
@@ -237,7 +246,8 @@ def install(stage, timeline, animator, document):
             and read_back[0].read_typetree()["m_GameObject"] == pptr(rig.path_id), "The stage Animator did not round-trip.")
     timeline_output, clip = write_timeline(timeline, motion, target_path)
     return stage_output, timeline_output, {"target": target_path, "clipPathId": clip,
-                                           "transformBindings": len(motion[1]), "scalarChannels": len(motion[2])}
+                                           "transformBindings": len(motion[1]) - len(channels),
+                                           "scalarChannels": len(motion[2]), **material_receipt}
 
 
 def main():
