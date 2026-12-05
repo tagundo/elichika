@@ -1475,6 +1475,7 @@ struct MvBootstrap {
     Clock::time_point nextMemberPropProof{};
     Clock::time_point nextStageGeometryProof{};
     std::optional<PlaybackReading> priorRegisteredClock;
+    bool registeredEndReported = false;
     unsigned memberPropProofChecks = 0;
     unsigned stageGeometryProofChecks = 0;
 
@@ -1483,8 +1484,22 @@ struct MvBootstrap {
                request.asset == static_cast<int64_t>(request.liveMaster) * 100 + 1;
     }
 
+    bool registeredClockNearEnd() const {
+        return priorRegisteredClock && priorRegisteredClock->position >= priorRegisteredClock->duration - 0.35 &&
+               priorRegisteredClock->audioTime / 1000.0 >= priorRegisteredClock->duration - 0.35;
+    }
+
+    void finishRegisteredClock(const char *signal, int32_t finishedAudioMs = -1) {
+        if (!registeredClockNearEnd()) return;
+        detail = "Original registered end lastTimeline=" + std::to_string(priorRegisteredClock->position) +
+                 " lastAudioMS=" + std::to_string(std::max(finishedAudioMs, priorRegisteredClock->audioTime)) +
+                 " signal=" + signal;
+        priorRegisteredClock.reset();
+        registeredEndReported = true;
+    }
+
     void observeRegisteredClock(const PlaybackReading &reading, Clock::time_point now) {
-        if (!registeredReplayProof()) return;
+        if (!registeredReplayProof() || registeredEndReported) return;
         const bool active = reading.timelinePlaying && reading.musicPlaying && !reading.musicPaused && reading.audioTime >= 0;
         if (active && now >= nextRegisteredClockProof) {
             nextRegisteredClockProof = now + std::chrono::milliseconds(700);
@@ -1494,13 +1509,10 @@ struct MvBootstrap {
         if (active) {
             priorRegisteredClock = reading;
         } else if (priorRegisteredClock) {
-            const auto prior = *priorRegisteredClock;
-            priorRegisteredClock.reset();
-            if (!reading.musicPaused && prior.position >= prior.duration - 0.35 &&
-                prior.audioTime / 1000.0 >= prior.duration - 0.35) {
-                detail = "Original registered end lastTimeline=" + std::to_string(prior.position) +
-                         " lastAudioMS=" + std::to_string(prior.audioTime);
+            if (!reading.musicPaused && !reading.timelinePlaying && !reading.musicPlaying) {
+                finishRegisteredClock("clocks-stopped");
             }
+            if (!registeredClockNearEnd()) priorRegisteredClock.reset();
         }
     }
 #endif
@@ -1806,10 +1818,15 @@ struct MvBootstrap {
 #endif
         }
         const auto now = Clock::now();
-#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
-        if (!freeCommand && !command && now < nextPlaybackSample) return;
+#ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
+        const bool samplingRegisteredEnd = registeredClockNearEnd();
 #else
-        if (!command && now < nextPlaybackSample) return;
+        const bool samplingRegisteredEnd = false;
+#endif
+#ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
+        if (!freeCommand && !command && !samplingRegisteredEnd && now < nextPlaybackSample) return;
+#else
+        if (!command && !samplingRegisteredEnd && now < nextPlaybackSample) return;
 #endif
         nextPlaybackSample = now + std::chrono::milliseconds(67);
         std::optional<PlaybackReading> reading;
@@ -1827,6 +1844,15 @@ struct MvBootstrap {
                     const Ref timeline = director ? game->call(game->getTimeline, director) : nullptr;
                     const Ref music = director ? game->call(game->getMusic, director) : nullptr;
                     if (timeline && music) {
+#ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
+                        if (!command && samplingRegisteredEnd) {
+                            const auto finished = game->method(game->api.object_get_class(music),
+                                "get_IsFinishedMusic", false, game->klass("System", "Boolean"));
+                            if (game->value<uint8_t>(finished, music)) {
+                                finishRegisteredClock("music-finished", game->value<int32_t>(game->getMusicLength, music));
+                            }
+                        }
+#endif
                         const PlaybackReading before = game->readPlayback(timeline, music);
                         reading = before;
                         // Android background/foreground can open the stock modal independently of the toolbar.
@@ -1993,7 +2019,10 @@ struct MvBootstrap {
 #endif
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
                         if (!command) observeRegisteredClock(*reading, now);
-                        else priorRegisteredClock.reset();
+                        else {
+                            priorRegisteredClock.reset();
+                            registeredEndReported = false;
+                        }
                         constexpr unsigned maxPropProofChecks = 6;
                         if (!command && registeredReplayProof() && memberPropProofChecks < maxPropProofChecks &&
                             reading->position >= .2 && reading->timelinePlaying && reading->musicPlaying && !reading->musicPaused &&
