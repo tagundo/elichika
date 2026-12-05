@@ -19,8 +19,24 @@ cleanup() {
 trap cleanup EXIT
 
 sudo apt-get update -qq
-sudo apt-get install -y --no-install-recommends blender ffmpeg g++ libarchive13t64 \
+sudo apt-get install -y --no-install-recommends ffmpeg g++ libarchive13t64 \
   python3-dev python3-venv qemu-user-static squashfs-tools
+docker build --platform linux/arm64 --tag elichika-sifac-blender:4.3.2 - <<'DOCKERFILE'
+FROM debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+RUN apt-get update -qq && apt-get install -y --no-install-recommends blender python3-numpy \
+    && rm -rf /var/lib/apt/lists/*
+DOCKERFILE
+cat > "$private/blender" <<'SH'
+#!/usr/bin/env bash
+working=$(dirname "$0")
+exec docker run --rm --network none --user "$(id -u):$(id -g)" \
+  --volume "$working:$working" --workdir "$working" --env "BLENDER_USER_RESOURCES=$working/blender-data" \
+  --entrypoint /usr/bin/blender elichika-sifac-blender:4.3.2 "$@"
+SH
+chmod 700 "$private/blender"
+"$private/blender" --background --factory-startup --python-exit-code 1 --python-expr \
+  'import bpy, numpy; assert bpy.app.version == (4, 3, 2); bpy.ops.export_scene.fbx(filepath="blender-smoke.fbx")'
+test -s "$private/blender-smoke.fbx"
 python3 -m venv "$private/venv"
 python="$private/venv/bin/python"
 "$python" -m pip install --disable-pip-version-check -q UnityPy==1.25.0 numpy==2.2.6 websockets==15.0.1
@@ -62,7 +78,7 @@ phase=body-audio
 "$python" -B "$server/prepare_sifac_0540_body_audio.py" --source "$private/initialized" \
   --motion "$source_root/mot_09_nico_0540_MTH.bmarc" --rest "$source_root/mod_09_nico.bmarc" \
   --awb "$source_root/MUSIC_0540.awb" --score "$source_root/score.pac" \
-  --noesis-tools "$SIFAC_TOOLS_DIR" --modtools "$root/modtools" --output "$private/body-audio"
+  --noesis-tools "$SIFAC_TOOLS_DIR" --modtools "$root/modtools" --blender "$private/blender" --output "$private/body-audio"
 phase=stage-conversion
 "$python" -B "$server/sifac_0540_stage.py" --source "$source_root" --stock-stage "$private/stock/stage.unity3d" \
   --stage-shader "$private/stock/stage-shader.unity3d" --stock-cube "$private/stock/stage-cube.unity3d" \
