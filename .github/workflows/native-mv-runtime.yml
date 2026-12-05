@@ -703,7 +703,7 @@ jobs:
           if [[ "$VERIFY_EDITOR" == true ]]; then
             test "$transport_result" = 0
             if [[ "$EDITOR_DIAGNOSTICS" == private-worker-stage ]]; then
-              jq -e '.stageScene | select(.nativePlaybackVerified == true)' "$work/evidence/editor-transport.json"
+              jq -e '.checks.stageScene | select(.nativePlaybackVerified == true)' "$work/evidence/editor-transport.json"
             fi
           else
             grep -F 'Native exception recovery passed' "$work/evidence/host.log"
