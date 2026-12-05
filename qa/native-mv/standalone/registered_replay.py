@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 from struct import pack, unpack
 import time
 
@@ -133,24 +134,17 @@ def original_tab_point(tree, live):
             or target.get("nativeSubmitHeld") is not False
             or any(node.get("visible") is True for node in deck_popup_controls(tree)["nodes"])):
         return None
-    point = tab.get("interiorHit")
-    mode = "interior" if point else "center"
-    if mode == "center":
-        hit = target.get("hit") or {}
-        first_path = str(hit.get("firstPath") or "")
-        if (hit.get("available") is not True or _popup_path(first_path)
-                or "playbutton" in first_path.casefold().split("/")):
-            return None
-        point = target.get("center") or {}
+    area = tab.get("nativeArea") or {}
+    area_target = area.get("target") or {}
+    if (area.get("firstHit") != "original-receiver" or area.get("graphicTarget") is not True
+            or not isinstance(area_target.get("id"), str) or not area_target["id"]):
+        return None
+    point = area.get("point") or {}
     x, y = point.get("x"), point.get("y")
-    if mode == "center":
-        if any(type(value) not in (int, float) or not math.isfinite(value) for value in (x, y)):
-            return None
-        x, y = round(x), round(y)
     width, height, frame = (screen.get(key) for key in ("width", "height", "frame"))
     if any(type(value) is not int for value in (x, y, width, height, frame, tab.get("index"))):
         return None
-    bounds = target.get("visibleBounds") or {}
+    bounds = area_target.get("visibleBounds") or {}
     edges = tuple(bounds.get(key) for key in ("left", "top", "right", "bottom"))
     if any(type(edge) not in (int, float) or not math.isfinite(edge) for edge in edges):
         return None
@@ -158,9 +152,7 @@ def original_tab_point(tree, live):
     if (not 0 <= left < x < right <= width or not 0 <= top < y < bottom <= height or frame < 0
             or not isinstance(target.get("id"), str) or not target["id"]):
         return None
-    if mode == "center" and (abs(x - (left + right) / 2) > 1 or abs(y - (top + bottom) / 2) > 1):
-        return None
-    return frame, (target["id"], tab["index"], width, height, screen.get("orientation"), mode, (x, y)), edges
+    return frame, (target["id"], area_target["id"], tab["index"], width, height, screen.get("orientation"), (x, y)), edges
 
 
 def stable_tab_point(first, second):
@@ -170,6 +162,25 @@ def stable_tab_point(first, second):
     return None
 
 
+
+def display_evidence(screen, read_native, device, surface_bounds):
+    width, height = screen.get("width"), screen.get("height")
+    result = {"unityWidth": width, "unityHeight": height, "nativeSurfaceMatches": False, "screenshotMatches": False}
+    try:
+        surface_bounds(read_native("registered-original-tab"), screen)
+        result["nativeSurfaceMatches"] = True
+    except (ValueError, OSError, subprocess.SubprocessError):
+        pass
+    try:
+        screenshot = device.adb("exec-out", "screencap", "-p", raw=True, timeout=6)
+        if screenshot.startswith(b"\x89PNG\r\n\x1a\n") and screenshot[12:16] == b"IHDR" and len(screenshot) >= 24:
+            frame_width, frame_height = unpack(">II", screenshot[16:24])
+            result.update(screenshotWidth=frame_width, screenshotHeight=frame_height,
+                          screenshotMatches=(frame_width, frame_height) == (width, height))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return result
+
 def deck_evidence(mv, live, selected, waiting):
     tabs = [(group, tab) for group in mv.get("deckTabGroups", ()) for tab in group.get("tabs", ())
             if tab.get("liveMasterId") == live]
@@ -178,6 +189,7 @@ def deck_evidence(mv, live, selected, waiting):
     group, tab = original[0] if len(original) == 1 else ({}, {})
     target = tab.get("target") or {}
     hit = target.get("hit") or {}
+    area = tab.get("nativeArea") or {}
     return {"rootMatches": mv.get("liveMasterId") == live, "originalTabs": types.count(1),
             "customTabs": types.count(2), "undecodedTabs": types.count(None),
             "originalSelected": selected is True, "originalControlPresent": bool(target),
@@ -191,7 +203,10 @@ def deck_evidence(mv, live, selected, waiting):
             "originalBlocksRaycasts": target.get("blocksRaycasts") is True,
             "originalHitAvailable": hit.get("available") is True,
             "originalControlHittable": target.get("visible") is True and hit.get("hittable") is True,
-            "originalInteriorHittable": bool(tab.get("interiorHit")),
+            "originalRaycastAreaPresent": area.get("present") is True,
+            "originalRaycastGraphicTarget": area.get("graphicTarget"),
+            "originalRaycastReceiverProved": area.get("firstHit") == "original-receiver",
+            "originalFirstHit": area.get("firstHit"),
             "originalHitPopup": _popup_path(hit.get("firstPath")), "selectedIndex": group.get("selectedDeckIndex"),
             "originalIndex": tab.get("index"),
             "waitSeconds": round(waiting, 3)}

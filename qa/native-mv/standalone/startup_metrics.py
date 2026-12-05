@@ -165,12 +165,19 @@ def summarize(report, log, exit_code):
                  "originalControlVisible", "originalControlEnabled", "originalControlInteractable",
                  "originalNativeClickable", "originalNativeSubmitHeld",
                  "originalGroupsInteractable", "originalBlocksRaycasts",
-                 "originalHitAvailable", "originalControlHittable", "originalHitPopup", "originalInteriorHittable",
-                 "popupVisible")
+                 "originalHitAvailable", "originalControlHittable", "originalHitPopup", "originalRaycastAreaPresent",
+                 "originalRaycastGraphicTarget", "originalRaycastReceiverProved", "nativeSurfaceMatches",
+                 "screenshotMatches", "popupVisible")
         evidence = {name: deck[name] for name in flags if type(deck.get(name)) is bool}
         evidence.update({name: deck[name] for name in ("originalTabs", "customTabs", "undecodedTabs", "selectedIndex",
                                                        "originalIndex", "popupConfirms", "pointerTaps")
                          if type(deck.get(name)) is int and 0 <= deck[name] <= 32})
+        evidence.update({name: deck[name] for name in ("unityWidth", "unityHeight", "screenshotWidth", "screenshotHeight")
+                         if type(deck.get(name)) is int and 0 < deck[name] <= 8192})
+        hit = allowed(deck.get("originalFirstHit"), {"unavailable", "empty", "original-receiver",
+                      "area-without-button-receiver", "popup", "scene-blocker", "other-deck-control", "other-surface"})
+        if hit:
+            evidence["originalFirstHit"] = hit
         evidence["waitSeconds"] = seconds(deck.get("waitSeconds"))
         result["registeredDeckEvidence"] = evidence
     event = primary_failure(log)

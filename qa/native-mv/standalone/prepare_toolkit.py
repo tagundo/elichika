@@ -24,7 +24,7 @@ DECK_TARGET_READ = """;entry.target=mvUiTarget(button,screen,raycaster);
           entry.target.interactable=interactable(button);
           Object.assign(entry.target, standaloneDeckControl(button));
           if (entry.deckType===1 && entry.toggle && entry.toggle.isOn===false)
-            entry.interiorHit=standaloneDeckInterior(button,entry.target,raycaster);
+            entry.nativeArea=standaloneDeckArea(button,entry.target,screen,raycaster,info.path);
         }
 """
 DECK_TYPE_HELPER = """function standaloneDeckType(vo) {
@@ -40,22 +40,50 @@ DECK_INTERIOR_HELPER = """function standaloneDeckControl(button) {
   return {nativeClickable:maybe(button,"get_Clickable",null),
           nativeSubmitHeld:exists(colleague)?maybe(colleague,"get_IsEnable",null):null};
 }
-function standaloneDeckInterior(button,target,raycaster) {
-  if (!target.active || !target.enabled || !target.visible || !target.groupsInteractable || !target.blocksRaycasts ||
-      target.nativeClickable !== true || target.nativeSubmitHeld !== false || !raycaster.available ||
-      !target.hit || target.hit.hittable !== false) return null;
-  var box=target.visibleBounds, width=box.right-box.left, height=box.bottom-box.top;
-  if (width<4 || height<4) return null;
-  var fractions=[0.5,0.25,0.75];
-  for (var y=0;y<fractions.length;y++) for (var x=0;x<fractions.length;x++) {
-    if (x===0 && y===0) continue;
-    var point={x:Math.round(box.left+width*fractions[x]),y:Math.round(box.top+height*fractions[y])};
-    try {
-      var hit=raycaster.test(point,button);
-      if (hit.available===true && hit.hittable===true) return point;
-    } catch (_) { return null; }
-  }
-  return null;
+function standaloneDeckArea(button,target,screen,raycaster,tabGroupPath) {
+  var area=mvReadField(button,"raycastArea");
+  var result={present:exists(area),point:null,firstHit:"unavailable"};
+  if (!result.present) return result;
+  try {
+    var receiverId=String(instanceId(gameObject(button)));
+    result.graphicTarget=maybe(area,"get_raycastTarget",null);
+    result.target=mvUiTarget(area,screen,raycaster);
+    var areaTarget=result.target;
+    if (!areaTarget.active || !areaTarget.enabled || !areaTarget.visible || !areaTarget.groupsInteractable ||
+        !areaTarget.blocksRaycasts || result.graphicTarget!==true || typeof raycaster.inspect!=="function") return result;
+    var execute=findClass("UnityEngine.EventSystems.ExecuteEvents",true);
+    var down=findClass("UnityEngine.EventSystems.IPointerDownHandler",true);
+    var click=findClass("UnityEngine.EventSystems.IPointerClickHandler",true);
+    if (!execute || !down || !click) return result;
+    var getHandler=execute.method("GetEventHandler",1);
+    var box=areaTarget.visibleBounds, width=box.right-box.left, height=box.bottom-box.top;
+    if (width<4 || height<4) return result;
+    var fractions=[0.5,0.25,0.75];
+    for (var y=0;y<fractions.length;y++) for (var x=0;x<fractions.length;x++) {
+      var point={x:Math.round(box.left+width*fractions[x]),y:Math.round(box.top+height*fractions[y])};
+      if (!(point.x>box.left && point.x<box.right && point.y>box.top && point.y<box.bottom)) continue;
+      var query=raycaster.inspect(point), firstPath=String(query.proof.firstPath || "");
+      var kind="empty";
+      if (exists(query.hit)) {
+        if (descendsFrom(query.hit,area)) {
+          var downOwner=getHandler.inflate(down).invoke(query.hit);
+          var clickOwner=getHandler.inflate(click).invoke(query.hit);
+          if (exists(downOwner) && exists(clickOwner) && String(instanceId(downOwner))===receiverId &&
+              String(instanceId(clickOwner))===receiverId) {
+            result.firstHit="original-receiver";
+            if (target.nativeClickable===true && target.nativeSubmitHeld===false) result.point=point;
+            return result;
+          }
+          kind="area-without-button-receiver";
+        } else if (/(popup|dialog)/i.test(firstPath)) kind="popup";
+        else if (/(blocker|blocking|fade|loading)/i.test(firstPath)) kind="scene-blocker";
+        else if (tabGroupPath && firstPath.indexOf(tabGroupPath+"/")===0) kind="other-deck-control";
+        else kind="other-surface";
+      }
+      if (x===0 && y===0) result.firstHit=kind;
+    }
+  } catch (_) { result.firstHit="unavailable"; result.point=null; }
+  return result;
 }
 """
 DECK_ANCHOR = "            if choose(tree, [r'^PlayButton$'], 'start-mv'):\n"
@@ -66,9 +94,10 @@ CONFIRM_ANCHOR = "        if choose(scoped, " + CONFIRM_CONTROLS + ",\n         
 CONFIRM_HELPER = "    def confirm_popup(tree):\n        return choose(tree, " + CONFIRM_CONTROLS + ", 'generic-confirm', cooldown=12)\n\n"
 TEXT_CONTROL_ANCHOR = "    def text_control(tree, path, text):\n"
 DECK_GATE = """            from registered_replay import (
-                DECK_WAIT_SECONDS, deck_evidence, deck_popup_controls, original_tab, original_tab_point, stable_tab_point,
+                DECK_WAIT_SECONDS, deck_evidence, deck_popup_controls, display_evidence, original_tab,
+                original_tab_point, stable_tab_point,
             )
-            original, path = original_tab(mv, TARGET)
+            original, _ = original_tab(mv, TARGET)
             now = time.monotonic()
             waiting = now - state.setdefault('registered_deck_entered', now)
             deck_observation = deck_evidence(mv, TARGET, original, waiting)
@@ -87,30 +116,31 @@ DECK_GATE = """            from registered_replay import (
                 save()
                 time.sleep(4)
                 continue
-            if (deck_live == TARGET and original is False and path and not deck_observation['popupVisible']
-                    and deck_observation['originalNativeClickable'] is True
-                    and deck_observation['originalNativeSubmitHeld'] is False
-                    and choose(tree, ['^' + re.escape(path) + '$'], 'select-original-deck')):
-                save()
-                time.sleep(2)
-                continue
             if (deck_live == TARGET and original is not True and not deck_observation['popupVisible']
                     and deck_observation['pointerTaps'] == 0):
                 first = original_tab_point(tree, TARGET)
-                if first:
+                geometry = state.get('registered_deck_geometry')
+                if first or geometry is None:
+                    screen = tree.get('screen') or {}
+                    geometry = display_evidence(screen, context['native'], device, semantics.unity_surface_bounds)
+                    state['registered_deck_geometry'] = geometry
+                deck_observation.update(geometry)
+                if first and geometry['nativeSurfaceMatches'] and geometry['screenshotMatches']:
                     save()
-                    time.sleep(.15)
                     second = rpc(lambda: agent.exports_sync.snapshot({'maxNodes': 1500, 'featureRegion': 'GL'}), timeout=8)
                     point = stable_tab_point(first, original_tab_point(second, TARGET))
-                    if point is not None:
-                        lifetime_check(identity, 'verify-exact-original-tab-hit')
-                        if time.monotonic() - now < 8:
+                    captured = time.monotonic()
+                    if point is not None and captured - now < 20:
+                        lifetime_check(identity, 'verify-original-tab-raycast-receiver')
+                        if time.monotonic() - captured < 5:
                             tap(*point, 'select-original-deck-pointer')
-                            state['registered_deck_pointer_taps'] = deck_observation['pointerTaps'] + 1
-                            deck_observation['pointerTaps'] = state['registered_deck_pointer_taps']
+                            state['registered_deck_pointer_taps'] = 1
+                            deck_observation['pointerTaps'] = 1
                             save()
                             time.sleep(2)
                             continue
+            elif 'registered_deck_geometry' in state:
+                deck_observation.update(state['registered_deck_geometry'])
 """
 DECK_PLAY_RECEIPT = "                write_json('mv-deck-select-play.json', tree)\n"
 DECK_PLAY_WAIT = DECK_PLAY_RECEIPT + "                time.sleep(8)\n                continue\n"
