@@ -203,7 +203,8 @@ jobs:
                  "$VERIFY_EDITED_TIMELINE" == false && "$VERIFY_CAMERA_CLIP" == false ]]
               if [[ "$EDITOR_DIAGNOSTICS" == private-worker-stage ]]; then
                 [[ "$GITHUB_REPOSITORY" == tagundo/elichika && "$GITHUB_EVENT_NAME" == workflow_dispatch &&
-                   "$GITHUB_REF" == refs/heads/codex/native-stage-admission-qa &&
+                   ( "$GITHUB_REF" == refs/heads/codex/native-stage-admission-qa ||
+                     "$GITHUB_REF" == refs/heads/codex/native-stage-mesh-qa ) &&
                    "$DELIVER_VERIFIED_APK" == false && "$RELEASE_SIGNED_CANDIDATE" == false ]]
               fi
               ;;
@@ -652,10 +653,14 @@ jobs:
             esac
             "$work/editor-venv/bin/pip" install --disable-pip-version-check "${editor_packages[@]}"
             if [[ "$EDITOR_DIAGNOSTICS" == private-worker-stage ]]; then
+              stage_input=()
+              if [[ "$GITHUB_REF" == refs/heads/codex/native-stage-mesh-qa ]]; then
+                stage_input+=(--synthetic-stage-mesh)
+              fi
               PYTHONPATH="$PWD/modtools" "$work/editor-venv/bin/python" -B qa/native-mv/local-app/prepare_before_mod_device.py \
                 --stage-scene --serial "$device" --apk "$work/local.apk" --apk-sha256 "$(sha256sum "$work/local.apk" | cut -d ' ' -f 1)" \
                 --fixture-root "$work/stage-scene" --fixture "$work/stage-scene-receipt.json" \
-                --stock-pack "$work/stage-stock/original-packs/pkgd/d09zd7" > "$work/stage-install.json"
+                --stock-pack "$work/stage-stock/original-packs/pkgd/d09zd7" "${stage_input[@]}" > "$work/stage-install.json"
             fi
             if [[ "$EDITOR_DIAGNOSTICS" == web-only ]]; then
               "$work/editor-venv/bin/python" -B qa/native-mv/local-app/editor_web_only_qa.py \

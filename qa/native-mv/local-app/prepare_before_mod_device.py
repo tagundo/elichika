@@ -2,6 +2,7 @@
 """Install QA override catalog files in the second disposable delivery device."""
 
 import argparse
+from functools import partial
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -231,10 +232,16 @@ def main():
     parser.add_argument("--serial", default=SERIAL)
     parser.add_argument("--stage-scene", action="store_true",
                         help="Use only the pinned stock scene admission fixture.")
+    parser.add_argument("--synthetic-stage-mesh", action="store_true",
+                        help="Use authored QA geometry inside the pinned stage scene.")
     args = parser.parse_args()
     build_fixture = stage_fixture
     if args.stage_scene:
         from stage_scene_fixture import stage_fixture as build_fixture
+        if args.synthetic_stage_mesh:
+            build_fixture = partial(build_fixture, synthetic_mesh=True)
+    elif args.synthetic_stage_mesh:
+        parser.error("--synthetic-stage-mesh requires --stage-scene")
     result = prepare(Device("adb", args.serial, isolated_editor=True), args.apk, args.apk_sha256,
                      args.fixture_root, args.fixture, args.stock_pack, build_fixture=build_fixture)
     print(json.dumps(result, indent=2, sort_keys=True))

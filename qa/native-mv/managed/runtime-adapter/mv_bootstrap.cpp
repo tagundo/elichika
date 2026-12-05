@@ -106,7 +106,7 @@ struct Api {
     Ref (*value_box)(Class, void *);
     const char16_t *(*string_chars)(Ref);
     int32_t (*string_length)(Ref);
-#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
+#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY) || defined(ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF)
     Ref (*string_new)(const char *);
 #endif
     Ref (*object_new)(Class);
@@ -165,7 +165,7 @@ struct Api {
         EXPORT(value_box);
         EXPORT(string_chars);
         EXPORT(string_length);
-#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY)
+#if defined(ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF) || defined(ELICHIKA_NATIVE_MV_PRIVATE_PROFILE) || defined(ELICHIKA_NATIVE_MV_PREVIEW_QUALITY) || defined(ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF)
         EXPORT(string_new);
 #endif
         EXPORT(object_new);
@@ -653,6 +653,22 @@ struct Game {
     }
 
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
+    int32_t loadedStageMeshVertexCount() {
+        const Class string = klass("System", "String"), type = klass("System", "Type");
+        const Class gameObject = klass("UnityEngine", "GameObject");
+        const Class component = klass("UnityEngine", "Component");
+        const Class filter = klass("UnityEngine", "MeshFilter"), mesh = klass("UnityEngine", "Mesh");
+        const Ref path = api.string_new("bg0006_01_mdl/ground");
+        void *nameArgs[] = {path};
+        const Ref ground = call(method(gameObject, "Find", true, gameObject, {string}), nullptr, nameArgs);
+        if (!ground) return 0;
+        const Ref filterType = api.type_get_object(api.class_get_type(filter));
+        void *typeArgs[] = {filterType};
+        const Ref target = call(method(gameObject, "GetComponent", false, component, {type}), ground, typeArgs);
+        const Ref shared = target ? call(method(filter, "get_sharedMesh", false, mesh), target) : nullptr;
+        return shared ? value<int32_t>(method(mesh, "get_vertexCount", false, klass("System", "Int32")), shared) : 0;
+    }
+
     std::string loadedComparisonIdentity(Ref director, int32_t asset) {
         const Class boolean = klass("System", "Boolean"), string = klass("System", "String");
         const Class assetClass = klass("LLAS.DM.ValueObject", "Live3DAssetVO");
@@ -691,8 +707,17 @@ struct Game {
         if (!scene || !value<uint8_t>(method(engineScene, "get_isLoaded", false, boolean), scene)) {
             throw std::runtime_error("Original MV stage scene was not loaded during comparison proof");
         }
-        return "Original MV loaded content asset=" + std::to_string(asset) + " timelineKeyHex=" + keyHex +
-            " stageScene=" + shortSceneName(name);
+        const std::string sceneName = shortSceneName(name);
+        std::string identity = "Original MV loaded content asset=" + std::to_string(asset) +
+            " timelineKeyHex=" + keyHex + " stageScene=" + sceneName;
+        if (sceneName == "bg0006_01_s1") {
+            try {
+                identity += " stageMeshVertices=" + std::to_string(loadedStageMeshVertexCount());
+            } catch (const std::exception &) {
+                identity += " stageMeshVertices=unavailable";
+            }
+        }
+        return identity;
     }
 #endif
 

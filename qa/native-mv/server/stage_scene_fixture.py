@@ -110,7 +110,7 @@ def _install_scene(root, gl, original, raw, scene_name):
     }
 
 
-def stage_fixture(source, output, stock_pack, bundle=None):
+def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=False):
     source, output = source.resolve(strict=True), output.resolve()
     require(not output.exists() and not output.is_relative_to(source),
             "Use a new disposable output directory outside the installed source.")
@@ -119,7 +119,14 @@ def stage_fixture(source, output, stock_pack, bundle=None):
     require(identity(original) == STOCK and original["pickerStages"] == [PICKER_STAGE],
             "The source does not contain the pinned stock MV selection.")
     stock = read_stock_stage(stock_pack, gl / "asset_a_en.db")
-    raw = stock if bundle is None else native._read(bundle, bundle.suffix.lower(), 32 * 1024 * 1024)
+    require(not (bundle is not None and synthetic_mesh), "Use a provided bundle or the synthetic mesh.")
+    mesh = None
+    if synthetic_mesh:
+        from stage_scene_mesh import replace_mesh, synthetic_geometry
+
+        raw, mesh = replace_mesh(stock, synthetic_geometry())
+    else:
+        raw = stock if bundle is None else native._read(bundle, bundle.suffix.lower(), 32 * 1024 * 1024)
     base_name, internal, version, dependencies, externals = scene_identity(stock)
     candidate_name, other, candidate_version, candidate_deps, candidate_externals = scene_identity(raw)
     require(base_name == original["stageScene"] and other == internal and candidate_version == version
@@ -142,8 +149,9 @@ def stage_fixture(source, output, stock_pack, bundle=None):
                 "An installed catalog changed during stage fixture preparation.")
         fixture.rename(output)
     return {
-        "schema": SCHEMA, "input": "stock" if bundle is None else "provided",
+        "schema": SCHEMA, "input": "synthetic-mesh" if synthetic_mesh else "stock" if bundle is None else "provided",
         "selection": {"region": "gl", "liveId": LIVE, "assetId": TARGET_ASSET, "pickerStageId": PICKER_STAGE},
+        **({"mesh": mesh} if mesh is not None else {}),
         **staged, "bundleSha256": hashlib.sha256(raw).hexdigest(),
         "canonicalCatalogSha256": canon, "sourceCatalogSha256": source_hashes,
         "changedCatalogs": sorted(name for name, value in canon.items() if value != source_hashes[name]),
@@ -164,18 +172,26 @@ def verify_playback(receipt, device, screenshot=None):
     require(installed_catalog_hashes(device, expected) == expected, "The installed app does not serve the staged catalogs.")
     pack = receipt["managedPack"]
     verify_installed_managed_pack(device, pack, require_cached=True)
-    if receipt["input"] == "stock":
+    if receipt["input"] in {"stock", "synthetic-mesh"}:
         require(device.run("shell", "id", "-u").strip() == "0", "Stock repack proof needs the disposable device.")
         for args in (("run-as", APP, "test", "!", "-e", "files/files/pkgd/d09zd7"),
                      ("test", "!", "-e", f"{EXTERNAL_CACHE}/pkgd/d09zd7")):
             device.run("shell", *args)
-    witness = set(CONTENT.findall(device.native_mv_log(worker)))
+    log = device.native_mv_log(worker)
+    witness = set(CONTENT.findall(log))
     require(witness == {(str(TARGET_ASSET), receipt["timelineKeyHex"], receipt["scene"])},
             "The original Unity player did not confirm the loaded scene and advancing playback.")
+    geometry = {}
+    if "mesh" in receipt:
+        vertices = receipt["mesh"]["vertices"]
+        witnessed = {int(number) for number in re.findall(r"\bstageMeshVertices=(\d+)\b", log)}
+        require(witnessed == {vertices}, "Unity did not bind the expected replacement geometry to the stage MeshFilter.")
+        geometry = {"loadedStageMeshVertices": vertices}
     if screenshot is not None:
         require(device.capture_preview(screenshot, pid), "Android did not capture the staged original scene.")
     device.require_same_apk_uid(pid, worker)
-    return {"loadedScene": receipt["scene"], "stagePackSha256": pack["sha256"], "nativePlaybackVerified": True}
+    return {"loadedScene": receipt["scene"], "stagePackSha256": pack["sha256"], "nativePlaybackVerified": True,
+            **geometry}
 
 
 def main():
@@ -184,7 +200,9 @@ def main():
     stage = commands.add_parser("stage")
     for name in ("source", "stock-pack", "output"):
         stage.add_argument("--" + name, type=Path, required=True)
-    stage.add_argument("--bundle", type=Path, help="Compatible Android scene bundle; omit to exercise the pinned stock scene.")
+    source = stage.add_mutually_exclusive_group()
+    source.add_argument("--bundle", type=Path, help="Compatible Android scene bundle; omit to exercise the pinned stock scene.")
+    source.add_argument("--synthetic-mesh", action="store_true", help="Replace the pinned stage mesh with authored QA geometry.")
     verify = commands.add_parser("verify")
     verify.add_argument("--receipt", type=Path, required=True)
     verify.add_argument("--serial", required=True)
@@ -192,7 +210,7 @@ def main():
     verify.add_argument("--screenshot", type=Path)
     args = parser.parse_args()
     if args.command == "stage":
-        result = stage_fixture(args.source, args.output, args.stock_pack, args.bundle)
+        result = stage_fixture(args.source, args.output, args.stock_pack, args.bundle, synthetic_mesh=args.synthetic_mesh)
     else:
         sys.path.insert(0, str(ROOT / "qa/native-mv/local-app"))
         from editor_transport_qa import Device
