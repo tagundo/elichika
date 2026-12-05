@@ -137,7 +137,8 @@ if [[ "$standalone_only" != true ]]; then
   phase=registration
   register_fixture "$private/fixture" "$private/stage/stage.unity3d" "$private/stage/motion.json"
   register_prop "$private/fixture"
-  jq -e '{camera:true,stageGeometry:{vertices,draws},stageShaft:{draws:.shaftMeshes,start:.shaftStart}}' \
+  jq -e '{camera:true,stageGeometry:{vertices,draws},stageShaft:{draws:.shaftMeshes,start:.shaftStart},
+    stageCracker:{starts:.crackerCueSeconds}}' \
     "$private/stage-receipt.json" > "$private/witnesses.json"
   phase=playback
   "$python" -B "$local_app/replay_registered_mv_qa.py" verify --serial "$device" --apk "$apk" \
