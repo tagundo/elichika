@@ -174,6 +174,12 @@ void main() {
 
 def assemble_shaft_program(template, *, world_mesh=False):
     """Return the preserved index and framed program for a tested Unity donor."""
+    vertex, fragment = (WORLD_VERTEX, WORLD_FRAGMENT) if world_mesh else (VERTEX, FRAGMENT)
+    return assemble_transparent_program(template, vertex, fragment)
+
+
+def assemble_transparent_program(template, vertex, fragment):
+    """Frame authored GLSL in the stock Android vertex-color program."""
     tree = template.read_typetree(check_read=True)
     parsed = tree["m_ParsedForm"]
     if (parsed["m_Name"] != "AS/General/Transparent" or int(template.assets_file.target_platform) != 13
@@ -200,7 +206,6 @@ def assemble_shaft_program(template, *, world_mesh=False):
                 or code.count(b"#ifdef VERTEX") != 1 or code.count(b"#ifdef FRAGMENT") != 1
                 or b"in_POSITION0;" not in code or b"in_COLOR0;" not in code):
             raise ValueError("The stock transparent vertex-color program has an unexpected GLES3 ABI.")
-        vertex, fragment = (WORLD_VERTEX, WORLD_FRAGMENT) if world_mesh else (VERTEX, FRAGMENT)
         rebuilt = b"#ifdef VERTEX\n" + vertex + b"#endif\n#ifdef FRAGMENT\n" + fragment + b"#endif\n"
         matches.append((index, _replace_program_code(raw, reader, program, rebuilt)))
     if len(matches) != 1:
@@ -210,7 +215,15 @@ def assemble_shaft_program(template, *, world_mesh=False):
 
 def make_shaft_shader(template):
     """Return a local UnityFS shader tree for the verified rear shaft profile."""
-    index, program = assemble_shaft_program(template, world_mesh=True)
+    properties = {name: (2, (value, 0., 0., 0.)) for name, value in SHAFT_FLOATS.items()}
+    properties["_ShaftConeCos"] = (1, SHAFT_VECTORS["_ShaftConeCos"])
+    properties["_ShaftLightColor"] = (0, SHAFT_VECTORS["_ShaftLightColor"])
+    return make_transparent_stage_shader(template, assemble_shaft_program(template, world_mesh=True),
+                                         SHAFT_SHADER, SOURCE_PASS, properties)
+
+
+def make_transparent_stage_shader(template, assembled, shader_name, pass_state, properties):
+    index, program = assembled
     tree = template.read_typetree(check_read=True)
     parsed = tree["m_ParsedForm"]
     subshader, = parsed["m_SubShaders"]
@@ -230,21 +243,20 @@ def make_shaft_shader(template):
 
     state = pass_["m_State"]
     for name in ("srcBlend", "destBlend", "srcBlendAlpha", "destBlendAlpha", "blendOp", "blendOpAlpha"):
-        state["rtBlend0"][name] = constant(SOURCE_PASS[name])
+        state["rtBlend0"][name] = constant(pass_state[name])
     for name in ("zTest", "zWrite", "culling"):
-        state[name] = constant(SOURCE_PASS[name])
+        state[name] = constant(pass_state[name])
     for name in ("stencilOp", "stencilOpFront", "stencilOpBack"):
         state[name] = {field: constant(value) for field, value in (("pass", 0), ("fail", 0), ("zFail", 0), ("comp", 8))}
     for name in ("stencilReadMask", "stencilWriteMask", "stencilRef"):
         state[name] = constant(0)
 
-    properties = parsed["m_PropInfo"]["m_Props"]
-    shape, = [prop for prop in properties if prop["m_Name"] == "_TintColor" and prop["m_Type"] == 0]
+    stock_properties = {row["m_Name"]: row for row in parsed["m_PropInfo"]["m_Props"]}
     authored = []
-    for name in (*SHAFT_FLOATS, *SHAFT_VECTORS):
-        lanes = SHAFT_VECTORS.get(name, (SHAFT_FLOATS.get(name, 0.), 0., 0., 0.))
-        kind = 0 if name == "_ShaftLightColor" else 1 if name in SHAFT_VECTORS else 2
-        prop = {**shape, "m_Name": name, "m_Description": name, "m_Flags": 0, "m_Type": kind}
+    for name, (kind, lanes) in properties.items():
+        shape = stock_properties["_MainTex" if kind == 4 else "_TintColor"]
+        prop = {**shape, "m_Name": name, "m_Description": name, "m_Flags": 0, "m_Type": kind,
+                "m_Attributes": []}
         prop.update({f"m_DefValue[{lane}]": value for lane, value in enumerate(lanes)})
         authored.append(prop)
     parsed["m_PropInfo"]["m_Props"] = authored
@@ -264,7 +276,7 @@ def make_shaft_shader(template):
         cursor = offset + size
     updated.extend(blob[cursor:])
     packed = CompressionHelper.compress_lz4(bytes(updated))
-    tree.update(m_Name=SHAFT_SHADER, m_Dependencies=[], compressedBlob=packed,
+    tree.update(m_Name=shader_name, m_Dependencies=[], compressedBlob=packed,
                 compressedLengths=[len(packed)], decompressedLengths=[len(updated)])
-    parsed.update(m_Name=SHAFT_SHADER, m_Dependencies=[], m_FallbackName="")
+    parsed.update(m_Name=shader_name, m_Dependencies=[], m_FallbackName="")
     return tree
