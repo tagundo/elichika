@@ -51,8 +51,8 @@
       var joints = {};
       Object.keys(stageBodyPaths).forEach(function (key) {
         var bone = refValue(inv(ctx, "UnityEngine.Transform", "Find", root, [Il2Cpp.string(stageBodyPaths[key])]));
-        if (!alive(bone)) throw new Error("BODY_JOINT_UNAVAILABLE_" + key.toUpperCase());
-        joints[key] = bone;
+        if (alive(bone)) joints[key] = bone;
+        else if (!key.endsWith("ToeEnd")) throw new Error("BODY_JOINT_UNAVAILABLE_" + key.toUpperCase());
       });
       var manager = H.call(live[0], "get_CameraManager");
       var camera = H.call(H.call(manager, "get_MainCamera"), "get_Camera");

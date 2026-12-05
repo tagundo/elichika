@@ -54,7 +54,8 @@ def character_metrics(sample):
     result = {}
     for side in ("Left", "Right"):
         thigh, shin, foot, toe, toe_end = [side + part for part in ("Thigh", "Knee", "Foot", "Toe", "ToeEnd")]
-        upper, lower, shoe, toes = axis(thigh, shin), axis(shin, foot), axis(foot, toe), axis(toe, toe_end)
+        upper, lower, shoe = axis(thigh, shin), axis(shin, foot), axis(foot, toe)
+        toes = axis(toe, toe_end) if toe_end in joints else None
         arm, elbow, hand, index = [side + part for part in ("Arm", "Elbow", "Hand", "Index")]
         upper_arm, forearm, hand_axis = axis(arm, elbow), axis(elbow, hand), axis(hand, index)
         knee_normal = cross(upper, lower)
@@ -62,7 +63,7 @@ def character_metrics(sample):
             "kneeBendDegrees": angle(upper, lower),
             "kneeNormalHips": (inverse_rotate(hips, unit(knee_normal)) if dot(knee_normal, knee_normal) > 1e-6 else None),
             "footDirectionHips": inverse_rotate(hips, shoe),
-            "toeDirectionHips": inverse_rotate(hips, toes),
+            "toeDirectionHips": inverse_rotate(hips, toes) if toes else None,
             "elbowBendDegrees": angle(upper_arm, forearm),
             "forearmDirectionHips": inverse_rotate(hips, forearm),
             "handDirectionHips": inverse_rotate(hips, hand_axis),

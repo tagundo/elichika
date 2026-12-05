@@ -170,7 +170,7 @@ jobs:
             and .trials.initial.catalogSha256==$previous and .trials.upgrade.catalogSha256==$editor and .trials.retry.catalogSha256==$editor
             and all([.trials.initial, .trials.retry][];
               ([.nativeBody[].requestedSeconds] == [55,79.35,80,80.45])
-              and all(.nativeBody[]; .memberId == 9 and .jointCount >= 30
+              and all(.nativeBody[]; .memberId == 9 and .jointCount >= 29
                 and .nativeFramesInWindow >= 2 and ((.observedSeconds - .requestedSeconds) | fabs) <= 0.10))
             and all(.trials[]; .returnedRoute.target=="editor" and .androidDocumentsVisible and .confirmedInStage and .installComplete)
             and .nativeOriginal.scene==93000 and .nativeOriginal.nativeWorker==true

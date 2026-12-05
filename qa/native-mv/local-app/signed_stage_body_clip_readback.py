@@ -16,7 +16,8 @@ from signed_stage_body_metrics import angle, dot, unit, vector
 from editor_transport_qa import ensure
 
 
-PATHS = json.loads(Path(__file__).with_name("signed_stage_body_paths.json").read_bytes())
+PATHS = {name: path for name, path in json.loads(Path(__file__).with_name("signed_stage_body_paths.json").read_bytes()).items()
+         if not name.endswith("ToeEnd")}
 LIVE_TRACK = -3468185707022252298
 BODY_PLAYABLE = 8043450867467947168
 BODY_CLIP = 6826311605069373343

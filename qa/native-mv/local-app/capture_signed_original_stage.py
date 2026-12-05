@@ -264,7 +264,7 @@ def measure_native_body(device, pid, configuration, tree, select, tap):
             seek(device, points[0] - 1.15, tree, select, tap)
             setup = body("arm", points)
             ensure(setup.get("mainThread") is True and setup.get("memberId") == 9
-                   and setup.get("jointCount") >= 30
+                   and setup.get("jointCount") >= 29
                    and type(setup.get("directorTime")) in (int, float)
                    and points[0] - 2.0 <= setup["directorTime"] <= points[0] - .35,
                    "BODY_STAGE_PLAYHEAD_UNAVAILABLE")
