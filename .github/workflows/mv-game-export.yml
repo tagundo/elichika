@@ -8,6 +8,15 @@ on:
     branches: [ccr-110b9f74-r8cj0y]
     paths: [.github/workflows/mv-game-export.yml, qa-mv/**]
   workflow_dispatch:
+    inputs:
+      stock_startup:
+        description: "Run only the stock native startup probe on private Android"
+        type: boolean
+        default: false
+      settle_home:
+        description: "Wait for the native Home candidate after the ordinary Light download"
+        type: boolean
+        default: true
 
 permissions:
   # Required to read this repository's unpublished draft release assets.
@@ -16,12 +25,20 @@ permissions:
   actions: read
 
 concurrency:
-  group: mv-game-export
-  cancel-in-progress: true
+  group: ${{ inputs.stock_startup && format('sifas-stock-startup-{0}', github.run_id) || 'mv-game-export' }}
+  cancel-in-progress: ${{ !inputs.stock_startup }}
 
 jobs:
+  stock-startup:
+    if: github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' && inputs.stock_startup
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native-standalone-startup.yml
+    with:
+      settle_home: ${{ inputs.settle_home }}
+
   export:
-    if: github.repository == 'tagundo/elichika'
+    if: github.repository == 'tagundo/elichika' && !inputs.stock_startup
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 300
     env:

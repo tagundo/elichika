@@ -1,6 +1,11 @@
 name: Standalone GL native startup probe
 
 on:
+  workflow_call:
+    inputs:
+      settle_home:
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       settle_home:
