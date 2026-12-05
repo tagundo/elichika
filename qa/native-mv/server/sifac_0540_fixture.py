@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import UnityPy
 
 from original_before_mod_fixture import PICKER_STAGE, copied_catalogs, digest, require
-from patch_sifac_0540_post import remove_donor_post_tracks
+from patch_sifac_0540_post import remove_donor_post_tracks, remove_donor_stage_tracks
 from stage_scene_fixture import scene_identity
 from stage_scene_motion import MAX_BYTES as MOTION_BYTES, encode_motion
 
@@ -113,6 +113,7 @@ def _ready_timeline(raw, duration, lips=None, *, face=None):
         obj.save_typetree(tree)
     require(body == {"m_FileID": 2, "m_PathID": BODY_OBJECT}, "The timeline does not bind the selected Android body clip.")
     remove_donor_post_tracks(objects)
+    remove_donor_stage_tracks(objects)
     return environment.file.save(packer="lz4")
 
 

@@ -1,4 +1,4 @@
-"""Disconnect the stock song's camera post-effects from the 0540 Timeline."""
+"""Disconnect known stock song effects from the 0540 Timeline."""
 
 import argparse
 from pathlib import Path
@@ -17,6 +17,14 @@ _DONOR_TRACKS = (
     (35837264732077957, "Flare1", "LiveFlareTrack", 39),
     (5223286242263805332, "Flare2", "LiveFlareTrack", 18),
     (373673290789368242, "Flare3", "LiveFlareTrack", 13),
+)
+_STAGE_DONORS = (
+    (-7610355299994275708, "Control", 9004818896601932074, "Particle", "CustomControlTrack", 6,
+     5523585763415600478),
+    (1372934164785700522, "Display", -2949950957942678842, "dis_pattern_01", "CustomControlTrack", 3,
+     -370567539457236771),
+    (2545793468448213203, "Flash Light", 416652096012520246, "Live Flash Light Track", "LiveFlashLightTrack", 19,
+     -4678759087284428348),
 )
 
 
@@ -60,22 +68,45 @@ def remove_donor_post_tracks(objects):
     return True
 
 
-def patch_encrypted_timeline(encrypted):
+def remove_donor_stage_tracks(objects):
+    """Disconnect the stock sparks, display clouds, and flash light cues only."""
+    _, expert = _track(objects, _EXPERT_GROUP, "Expert", "GroupTrack")
+    groups = []
+    for group_id, category, track_id, name, native_class, clips, effect_clip in _STAGE_DONORS:
+        group, state = _track(objects, group_id, category, "GroupTrack")
+        _, track = _track(objects, track_id, name, native_class)
+        effect = _pointer(track_id)
+        children = state["m_Children"]
+        if (state["m_Parent"] != _pointer(_EXPERT_GROUP) or _pointer(group_id) not in expert["m_Children"]
+                or track["m_Parent"] != _pointer(group_id) or track["m_Children"] or children.count(effect) > 1
+                or len(track["m_Clips"]) != clips
+                or not any(clip["m_Asset"] == _pointer(effect_clip) for clip in track["m_Clips"])):
+            raise ValueError(f"The 0540 donor Timeline has an unexpected StageEffect/Expert/{category}/{name} layout.")
+        if effect in children:
+            groups.append((group, {**state, "m_Children": [child for child in children if child != effect]}))
+    for group, revised in groups:
+        group.save_typetree(revised)
+    return bool(groups)
+
+
+def patch_encrypted_timeline(encrypted, *, stage_effects=False):
     raw = encrypt_bytes(encrypted)
     if not raw.startswith(b"UnityFS\x00"):
         raise ValueError("Expected an encrypted 0540 Unity timeline bundle.")
     scene = UnityPy.load(raw)
-    if not remove_donor_post_tracks({obj.path_id: obj for obj in scene.objects}):
-        return encrypted
-    return encrypt_bytes(scene.file.save(packer="lz4"))
+    objects = {obj.path_id: obj for obj in scene.objects}
+    post_changed = remove_donor_post_tracks(objects)
+    stage_changed = stage_effects and remove_donor_stage_tracks(objects)
+    return encrypt_bytes(scene.file.save(packer="lz4")) if post_changed or stage_changed else encrypted
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("timeline", type=Path, help="Encrypted 0540 timeline from the editor or standalone profile")
     parser.add_argument("output", type=Path, help="New encrypted timeline")
+    parser.add_argument("--stage-effects", action="store_true", help="Also detach the stock song's stage effects.")
     args = parser.parse_args()
-    revised = patch_encrypted_timeline(args.timeline.read_bytes())
+    revised = patch_encrypted_timeline(args.timeline.read_bytes(), stage_effects=args.stage_effects)
     with args.output.open("xb") as stream:
         stream.write(revised)
 
