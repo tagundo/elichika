@@ -126,6 +126,7 @@ jobs:
       VERIFY_PLAYBACK: ${{ inputs.verify_playback }}
       PREPARE_ORIGINAL_CACHE: ${{ inputs.prepare_original_cache }}
       VERIFY_EDITOR: ${{ inputs.verify_editor }}
+      VERIFY_SIFAC: ${{ inputs.verify_sifac }}
       EDITOR_DIAGNOSTICS: ${{ inputs.editor_diagnostics }}
       VERIFY_EDITED_TIMELINE: ${{ inputs.verify_edited_timeline }}
       VERIFY_CAMERA_CLIP: ${{ inputs.verify_camera_clip }}
@@ -511,6 +512,7 @@ jobs:
           test -z "$(adb -s "$device" shell pm path com.klab.lovelive.allstars.global)"
           if [[ "$DELIVER_VERIFIED_APK" == true ]]; then sha256sum -c "$work/delivery-apk.sha256"; fi
           adb -s "$device" install --abi arm64-v8a --no-streaming "$work/local.apk"
+          if [[ "$VERIFY_SIFAC" == true ]]; then exit 0; fi
           install_stock_cache() {
             local cache_zip=$1 size
             { cat "$cache_zip"; sleep 1; } | \

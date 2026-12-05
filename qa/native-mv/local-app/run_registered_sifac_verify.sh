@@ -53,6 +53,8 @@ phase=source
 apk_sha=$(sha256sum "$apk" | cut -d ' ' -f 1)
 phase=catalog-initialization
 adb -s "$device" shell pm clear com.tagundo.elichika | grep -Fx Success
+adb -s "$device" shell pm grant com.tagundo.elichika android.permission.POST_NOTIFICATIONS
+adb -s "$device" shell appops set --uid com.tagundo.elichika MANAGE_EXTERNAL_STORAGE allow
 "$python" -B "$local_app/replay_registered_mv_qa.py" capture --serial "$device" \
   --apk "$apk" --apk-sha256 "$apk_sha" --output "$private/initialized"
 "$python" -B "$server/sifac_0540_stock.py" --source "$private/initialized" --output "$private/stock"
