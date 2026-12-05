@@ -1567,6 +1567,76 @@ struct MvBootstrap {
 #ifdef ELICHIKA_NATIVE_MV_STAGE_RIG_PROOF
     unsigned stageRigSamples = 0;
 
+    std::string observeStageBeamProof(double time) {
+        auto &motion = *stageClip->beams;
+        if (motion.emitters.size() != 1) throw std::runtime_error("Unexpected authored beam fixture shape");
+        const auto &emitter = motion.emitters.front();
+        const auto meshObject = api->gchandle_get_target(emitter.mesh);
+        const auto renderObject = api->gchandle_get_target(emitter.renderer);
+        const auto filterObject = api->gchandle_get_target(emitter.filter);
+        const auto original = api->gchandle_get_target(emitter.original);
+        const Class mesh = game->klass("UnityEngine", "Mesh"), integer = game->klass("System", "Int32");
+        const Class object = game->klass("UnityEngine", "Object"), renderer = game->klass("UnityEngine", "Renderer");
+        const Class vector = game->klass("UnityEngine", "Vector3");
+        const auto readVertices = game->method(mesh, "get_vertices", false, vector, {}, true);
+        const auto getVisible = game->method(renderer, "get_enabled", false, game->klass("System", "Boolean"));
+        const auto id = game->method(object, "GetInstanceID", false, integer);
+        const auto shared = game->method(game->klass("UnityEngine", "MeshFilter"), "get_sharedMesh", false, mesh);
+        const int32_t originalId = game->value<int32_t>(id, original);
+        const auto snapshot = [&](Method method, size_t bytes) {
+            const Ref array = game->call(method, meshObject);
+            const auto size = array ? api->array_length(array) : 0;
+            if (!size || size > 252) throw std::runtime_error("Unexpected native authored beam vertex channel");
+            std::string buffer;
+            for (int32_t i = 0; i < static_cast<int32_t>(size); ++i) {
+                const Ref value = game->arrayItem(array, i);
+                const void *raw = value ? api->object_unbox(value) : nullptr;
+                if (!raw) throw std::runtime_error("Native beam vertex channel has no value");
+                buffer.append(static_cast<const char *>(raw), bytes);
+            }
+            return buffer;
+        };
+        const auto triangles = game->method(mesh, "get_triangles", false, integer, {}, true);
+        const auto uv = game->method(mesh, "get_uv", false, game->klass("UnityEngine", "Vector2"), {}, true);
+        const auto colors = game->method(mesh, "get_colors32", false, game->klass("UnityEngine", "Color32"), {}, true);
+        const auto positions = [&]() { return snapshot(readVertices,sizeof(float) * 3); };
+        const auto center = [](const std::string &geometry) {
+            std::array<float, 3> value{};
+            std::memcpy(value.data(), geometry.data() + sizeof(value) * 6, sizeof(value));
+            return value;
+        };
+        const auto tick = static_cast<int32_t>(std::floor(time * 60.0 + 1e-8));
+        const bool lit = tick % 4 < 2;
+        bool live = (game->value<uint8_t>(getVisible, renderObject) != 0) == lit;
+        if (lit) {
+            const double angle = (135.0 + tick * 45.0) * 0.017453292519943295;
+            const auto value = center(positions());
+            live = live && std::abs(value[0] - 2 * std::cos(angle)) < 0.001 && std::abs(value[1] - 2 * std::sin(angle)) < 0.001;
+        }
+        motion.sample(0);
+        const auto tickZero = positions();
+        const auto initial = center(tickZero);
+        const auto initialIndices = snapshot(triangles, sizeof(int32_t)), initialUV = snapshot(uv, 2 * sizeof(float));
+        const auto initialColor = snapshot(colors, 4);
+        motion.sample(1.0 / 60.0);
+        const auto tickOne = positions();
+        const auto moved = center(tickOne);
+        const bool fixed = tickZero.substr(0, 9 * sizeof(float)) == tickOne.substr(0, 9 * sizeof(float)) &&
+            initial[2] == moved[2] && initialIndices == snapshot(triangles, sizeof(int32_t)) &&
+            initialUV == snapshot(uv, 2 * sizeof(float)) && initialColor == snapshot(colors, 4);
+        motion.sample(2.001 / 60.0);
+        const bool stopped = game->value<uint8_t>(getVisible, renderObject) == 0;
+        motion.close();
+        stageClip->beams.reset();
+        const Ref restoredMesh = game->call(shared, filterObject);
+        const bool restored = restoredMesh && game->value<int32_t>(id, restoredMesh) == originalId &&
+            game->value<uint8_t>(getVisible, renderObject);
+        return " stageBeam tick0X=" + std::to_string(initial[0]) + " tick0Y=" + std::to_string(initial[1]) +
+               " tick1X=" + std::to_string(moved[0]) + " tick1Y=" + std::to_string(moved[1]) +
+               " live=" + std::to_string(live) + " stop=" + std::to_string(stopped) +
+               " fixed=" + std::to_string(fixed) + " restored=" + std::to_string(restored);
+    }
+
     std::string observeStageMaterialProof(Ref rig, double time) {
         const Class component = game->klass("UnityEngine", "Component"), type = game->klass("System", "Type");
         const Class renderer = game->klass("UnityEngine", "Renderer"), meshRenderer = game->klass("UnityEngine", "MeshRenderer");
@@ -1646,6 +1716,7 @@ struct MvBootstrap {
             detail = "Original stage rig motion sample time=" + std::to_string(time) + " x=" + std::to_string(position[0]) +
                      " vertices=" + std::to_string(vertices);
             if (stageClip->materials) detail += observeStageMaterialProof(rig, time);
+            if (stageClip->beams && stageRigSamples == 0) detail += observeStageBeamProof(time);
             ++stageRigSamples;
         } catch (const std::exception &failure) {
             detail = std::string("Original stage rig motion failed: ") + failure.what();

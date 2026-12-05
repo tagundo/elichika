@@ -4,6 +4,7 @@ import argparse
 from contextlib import closing
 import hashlib
 import json
+import math
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -111,8 +112,30 @@ def _install_scene(root, gl, original, raw, scene_name):
     }
 
 
+def _add_beam_fixture(nodes, motion):
+    endpoint = [-math.sqrt(2), math.sqrt(2), 2 * math.sqrt(3)]
+    positions, uv, colors, triangles = [], [], [], []
+    for axis in (1, 0):
+        base = len(positions)
+        for fraction in (0, 0.5, 1):
+            for u, side in ((0.5, 0), (0, 1), (1, -1)):
+                point = [fraction * value for value in endpoint]
+                point[axis] += side * (0.3 - 0.2 * fraction)
+                positions.append(point)
+                colors.append([0.25 + 0.5 * fraction, 0.5, 0.75, 1 - 0.75 * fraction])
+                uv.append([u, fraction])
+        triangles.extend([[base, base + 1, base + 3], [base + 3, base + 4, base + 6]])
+    nodes.append({"name": "BeamMesh", "parent": 0, "readable": True, "submeshes": [{
+        "positions": positions, "colors": colors, "uv0": uv, "triangles": triangles, "material": 1,
+    }]})
+    motion["laserMotion"] = {"fps": 60,
+        "presets": {0: {"rayCount": 1, "visibleInterval": 2, "tilt": 30, "length": 4, "midpoint": 0.5,
+                       "nearWidth": 0.3, "farWidth": 0.1, "rotation": 45, "spread": 0}},
+        "emitters": [{"path": "Pivot/BeamMesh", "preset": 0, "spans": [{"start": 0, "end": 2, "phase": 0}]}]}
+
+
 def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=False, synthetic_rig=False,
-                  synthetic_material=False, motion=None):
+                  synthetic_material=False, synthetic_laser=False, motion=None):
     source, output = source.resolve(strict=True), output.resolve()
     require(not output.exists() and not output.is_relative_to(source),
             "Use a new disposable output directory outside the installed source.")
@@ -121,7 +144,7 @@ def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=Fal
     require(identity(original) == STOCK and original["pickerStages"] == [PICKER_STAGE],
             "The source does not contain the pinned stock MV selection.")
     stock = read_stock_stage(stock_pack, gl / "asset_a_en.db")
-    require(sum((bundle is not None, synthetic_mesh, synthetic_rig, synthetic_material)) <= 1,
+    require(sum((bundle is not None, synthetic_mesh, synthetic_rig, synthetic_material, synthetic_laser)) <= 1,
             "Choose one provided or synthetic stage.")
     require(motion is None or bundle is not None, "A custom stage motion needs a provided rig scene.")
     mesh = rig = None
@@ -130,7 +153,7 @@ def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=Fal
 
         textures = synthetic_textures()
         raw, mesh = replace_mesh(stock, synthetic_geometry(len(textures)), textures=textures)
-    elif synthetic_rig or synthetic_material:
+    elif synthetic_rig or synthetic_material or synthetic_laser:
         from stage_scene_hierarchy import replace_hierarchy
         from stage_scene_mesh import synthetic_geometry, synthetic_textures
 
@@ -143,7 +166,6 @@ def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=Fal
         ]}
         if synthetic_material:
             document["nodes"][2]["submeshes"].append({**parts[2], "material": 2})
-        raw, rig = replace_hierarchy(stock, document, synthetic_textures()[:3])
         motion = {"duration": 2, "curves": [{"path": "Pivot/Arm", "property": "localPosition.x",
                                              "keys": [[0, 0, 2, 2], [0.5, 1, 2, 0, True],
                                                       [1, 3, 0, 0], [2, 3, 0, 0]]}]}
@@ -155,6 +177,9 @@ def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=Fal
                 {"material": "StageMaterial2", "property": "_MainTex.offset.x",
                  "keys": [[0, 0.125, 0, 0, True], [1, 0.5, 0, 0]]},
             ]
+        if synthetic_laser:
+            _add_beam_fixture(document["nodes"], motion)
+        raw, rig = replace_hierarchy(stock, document, synthetic_textures()[:3])
     else:
         raw = stock if bundle is None else native._read(bundle, bundle.suffix.lower(), 32 * 1024 * 1024)
     base_name, internal, version, dependencies, externals = scene_identity(stock)
@@ -187,7 +212,8 @@ def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=Fal
                 "An installed catalog changed during stage fixture preparation.")
         fixture.rename(output)
     return {
-        "schema": SCHEMA, "input": "synthetic-material" if synthetic_material else "synthetic-rig" if synthetic_rig
+        "schema": SCHEMA, "input": "synthetic-laser" if synthetic_laser else "synthetic-material" if synthetic_material
+        else "synthetic-rig" if synthetic_rig
         else "synthetic-mesh" if synthetic_mesh
         else "stock" if bundle is None else "provided",
         "selection": {"region": "gl", "liveId": LIVE, "assetId": TARGET_ASSET, "pickerStageId": PICKER_STAGE},
@@ -215,7 +241,7 @@ def verify_playback(receipt, device, screenshot=None):
     require(installed_catalog_hashes(device, expected) == expected, "The installed app does not serve the staged catalogs.")
     pack = receipt["managedPack"]
     verify_installed_managed_pack(device, pack, require_cached=True)
-    if receipt["input"] in {"stock", "synthetic-mesh", "synthetic-rig", "synthetic-material"}:
+    if receipt["input"] in {"stock", "synthetic-mesh", "synthetic-rig", "synthetic-material", "synthetic-laser"}:
         require(device.run("shell", "id", "-u").strip() == "0", "Stock repack proof needs the disposable device.")
         for args in (("run-as", APP, "test", "!", "-e", "files/files/pkgd/d09zd7"),
                      ("test", "!", "-e", f"{EXTERNAL_CACHE}/pkgd/d09zd7")):
@@ -259,6 +285,17 @@ def verify_playback(receipt, device, screenshot=None):
                 "Unity did not animate and restore the expected shared material independently of the adjacent slot.")
         geometry.update(loadedStageMaterialSamples=[{"time": t, "emissiveR": r, "tintB": b, "offsetX": x}
                                                      for t, r, b, x, *_ in materials], stageMaterialRestored=True)
+    if receipt["input"] == "synthetic-laser":
+        pattern = re.compile(r"\bstageBeam tick0X=(-?[\d.]+) tick0Y=(-?[\d.]+) tick1X=(-?[\d.]+) tick1Y=(-?[\d.]+) "
+                             r"live=(\d) stop=(\d) fixed=(\d) restored=(\d)\b")
+        matched = wait_for("original Unity beam mesh proof", lambda: pattern.findall(device.native_mv_log(worker)), 12)
+        require(len(set(matched)) == 1, "Unity did not report one beam fixture result.")
+        x0, y0, x1, y1, live, stop, fixed, restored = map(float, matched[0])
+        require(abs(x0 + math.sqrt(2)) < 0.001 and abs(y0 - math.sqrt(2)) < 0.001 and abs(x1 + 2) < 0.001
+                and abs(y1) < 0.001 and live == stop == fixed == restored == 1,
+                "Unity did not update only the expected source-style beam center vertices and restore the probe.")
+        geometry.update(loadedStageBeamTicks=[[x0, y0], [x1, y1]], stageBeamLiveClockVerified=True,
+                        stageBeamFixedChannelsVerified=True, stageBeamRestoreVerified=True)
     if "stageMotion" in receipt:
         motion = receipt["stageMotion"]
         path = f"files/native-stage-motion/{motion['assetId']}.bin"
