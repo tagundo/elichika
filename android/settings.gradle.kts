@@ -9,7 +9,11 @@
 pluginManagement {
     repositories {
         google()
-        mavenCentral()
+        val central = mavenCentral()
+        exclusiveContent {
+            forRepositories(central)
+            filter { includeGroup("com.chaquo.python") }
+        }
         gradlePluginPortal()
     }
 }
