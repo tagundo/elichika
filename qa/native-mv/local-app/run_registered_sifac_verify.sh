@@ -71,6 +71,8 @@ phase=registration
   --bscam "$source_root/camera_anim_0540_00_main.bscam" --body "$private/body-audio/body.unity3d" \
   --stage "$private/stage/stage.unity3d" --stock-stage "$private/stock/stage.unity3d" --audio "$private/body-audio/audio" \
   --lyrics "$source_root/score_0540_lyrics_mahoutukaihazime.btlb" --score "$source_root/score.pac" \
+  --character-timeline "$source_root/scene_chara_0540_00.btlb" --common-face-pac "$source_root/common/common.pac" \
+  --character-face-pac "$source_root/Nico/c09.pac" \
   --stage-motion "$private/stage/motion.json" > "$private/registration.log"
 
 profile=qa/native-mv/inputs/fixtures/sifac-0540-prop-input.json
