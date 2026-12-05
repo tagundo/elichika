@@ -9,6 +9,11 @@ _OBSERVATION = re.compile(
     rf"\bOriginal member prop asset=([1-9]\d*) member=([1-9]\d*) keyHex=([0-9a-f]{{2,126}}) "
     rf"timeMS=(\d+) handMM=(-?\d+,-?\d+,-?\d+) socket=({_PATH}) draws=([^\s]+)"
 )
+_MERGED = re.compile(
+    rf"\bOriginal merged member prop asset=([1-9]\d*) member=([1-9]\d*) keyHex=([0-9a-f]{{2,126}}) "
+    rf"timeMS=(\d+) handMM=(-?\d+,-?\d+,-?\d+) socket=({_PATH}) materials=([^\s]+)"
+)
+_SUBMESH = re.compile(r"([A-Za-z0-9_]+):([1-9]\d*):([1-9]\d*):([1-9]\d*):([01]):(\d+)x(\d+)")
 _DRAW = re.compile(rf"({_PATH}):([1-9]\d*):([1-9]\d*):(\d+):([01]):([01]):(\d+x\d+(?:\+\d+x\d+)*)")
 
 
@@ -49,7 +54,40 @@ def verify_live_member_prop(log, receipt):
         samples.add(frame)
         all_visible += all(draw["anyCameraVisible"] for draw in draws.values())
     if not samples:
-        raise RuntimeError("The native member prop did not resolve its enabled drawers on the calibrated live hand")
+        return _verify_merged(log, receipt, identity, socket)
     return {"nativeRendererCount": len(expected), "nativeHandAttachmentVerified": True,
             "nativeHandTransformSamples": len(samples), "nativeHandMoved": len({position for _, position in samples}) > 1,
             "allRenderersUnityVisibleSamples": all_visible}
+
+
+
+def _verify_merged(log, receipt, identity, socket):
+    expected = {row["materials"][0]["name"]: (row["triangles"] * 3, row["vertices"], len(row["skinBones"]),
+                tuple(row["materials"][0]["size"])) for row in receipt["draws"] if len(row["materials"]) == 1}
+    samples, all_visible = set(), 0
+    for asset, member, key, time, hand, path, material_records in _MERGED.findall(log):
+        if (asset, member, key) != identity or path != socket or len(expected) != len(receipt["draws"]):
+            continue
+        submeshes = {}
+        for record in material_records.split(","):
+            match = _SUBMESH.fullmatch(record)
+            if match is None or match[1] in submeshes:
+                break
+            name, indices, vertices, bones, visible, width, height = match.groups()
+            submeshes[name] = (int(indices), int(vertices), int(bones), visible == "1", (int(width), int(height)))
+        else:
+            if submeshes.keys() == expected.keys() and all(
+                indices == expected[name][0] and vertices >= expected[name][1]
+                and bones >= expected[name][2] and size == expected[name][3]
+                for name, (indices, vertices, bones, _, size) in submeshes.items()
+            ):
+                frame = (int(time), tuple(map(int, hand.split(","))))
+                if frame in samples:
+                    continue
+                samples.add(frame)
+                all_visible += all(values[3] for values in submeshes.values())
+    if not samples:
+        raise RuntimeError("The native member prop did not resolve its material slots and skin joints on the calibrated hand")
+    return {"nativeMaterialSubmeshCount": len(expected), "nativeHandAttachmentVerified": True,
+            "nativeHandTransformSamples": len(samples), "nativeHandMoved": len({position for _, position in samples}) > 1,
+            "allMaterialSubmeshesUnityVisibleSamples": all_visible}

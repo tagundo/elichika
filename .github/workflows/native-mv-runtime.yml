@@ -797,7 +797,7 @@ jobs:
           set -euo pipefail
           umask 077
           [[ "$GITHUB_REPOSITORY" == tagundo/elichika &&
-             "$GITHUB_REF" == refs/heads/codex/0540-prop-only-native-proof ]]
+             "$GITHUB_REF" == refs/heads/codex/0540-merged-prop-native-proof ]]
           work="$RUNNER_TEMP/mv"
           pack="$work/SIFAC-0540.sifasmv"
           trap 'unlink "$pack" 2>/dev/null || true' EXIT
