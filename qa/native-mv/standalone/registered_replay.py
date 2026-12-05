@@ -105,7 +105,8 @@ def target_from_fixture(fixture):
             "verifyCorrectedProp": manifest.get("verifyCorrectedProp") is True, "pickerSlots": picker_slots,
             "stageMaster": timeline[0][2], "chartlessNormalDifficultyIds": normal_difficulty_ids,
             "observeAnimatedRibbon": manifest.get("observeAnimatedRibbon") is True,
-            "verifyNativeStageIdentity": manifest.get("verifyNativeStageIdentity") is True}
+            "verifyNativeStageIdentity": manifest.get("verifyNativeStageIdentity") is True,
+            "verifyDetachedDonorPost": manifest.get("verifyDetachedDonorPost") is True}
 
 
 DECK_WAIT_SECONDS = 75
@@ -547,6 +548,7 @@ class Playback:
         self.post_shafts = StageShaftWitness(shafts) if shafts else None
         self.post_cracker = StageCrackerWitness(cracker) if cracker else None
         self.stage_readback = {"beforeRender": {}, "afterRender": {}}
+        self.optical_readback = {}
         self.render_hook_armed = False
         self.last_post_frame = None
 
@@ -611,12 +613,38 @@ class Playback:
             return
         self.last_post_frame = post["frame"]
         readback(post, "afterRender", post.get("graph") or {})
+        if self.target.get("verifyDetachedDonorPost"):
+            self.observe_optics(post)
         if self.post_transform:
             self.post_transform.observe(post)
         if self.post_shafts:
             self.post_shafts.observe(post)
         if self.post_cracker:
             self.post_cracker.observe(post)
+
+    def observe_optics(self, post):
+        data, seconds = post.get("optics"), post["seconds"]
+        if not isinstance(data, dict):
+            return
+        window = next((name for name, lower, upper in (("opening", .25, 4), ("around58", 55, 59), ("around83", 80, 85))
+                       if lower <= seconds <= upper), None)
+        if window is None:
+            return
+        rows = self.optical_readback.setdefault(window, [])
+        if len(rows) >= 6:
+            return
+        row = {"seconds": round(seconds, 6), "frame": post["frame"]}
+        for key in ("outputTracks", "donorPostOutputs"):
+            if type(data.get(key)) is int and 0 <= data[key] <= 512:
+                row[key] = data[key]
+        for key in ("postComponentEnabled", "depthOfFieldEnabled", "bloomEnabled", "useCameraFov"):
+            if type(data.get(key)) is bool:
+                row[key] = data[key]
+        for key in ("focusDistance", "aperture", "focalLength", "bloomIntensity", "bloomThreshold"):
+            value = data.get(key)
+            if type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 100000:
+                row[key] = round(value, 6)
+        rows.append(row)
 
     def observe(self, sample, wall):
         scene = sample.get("scene")
@@ -740,6 +768,12 @@ class Playback:
         if self.target.get("verifyNativeStageIdentity"):
             result["nativeSelectedAssetIdentity"] = self.native_asset or {"verified": False}
             result["nativeStageRig"] = self.stage_rig or {"verified": False}
+        if self.target.get("verifyDetachedDonorPost"):
+            all_rows = [row for window in self.optical_readback.values() for row in window]
+            checked = self.optical_readback.keys() == {"opening", "around58", "around83"} and all(
+                row.get("outputTracks", 0) > 0 and row.get("donorPostOutputs") == 0 for row in all_rows)
+            result["nativeCameraOptics"] = {"verifiedDetachedDonorPost": checked,
+                                             "captureSource": "original-main-camera-post-render", "windows": self.optical_readback}
         if self.ribbon:
             result["nativeMemberRibbon"] = self.ribbon.metrics()
         return result
@@ -819,7 +853,7 @@ def run_registered(context):
                 target["stageTransform"], observe_depth, playback.stage_shafts is not None,
                 playback.stage_cracker is not None, target.get("verifyCorrectedProp") is True,
                 observing_entry, proof.get("nativeSelectedPickerStage"), playback.ribbon is not None,
-                target.get("verifyNativeStageIdentity") is True), timeout=8)
+                target.get("verifyNativeStageIdentity") is True, target.get("verifyDetachedDonorPost") is True), timeout=8)
             if observing_entry:
                 entry.observe(sample.get("scene"), sample.get("entry"))
             playback.observe(sample, time.monotonic())
@@ -853,10 +887,14 @@ def run_registered(context):
         if playback.stage_cracker:
             proof["phase"] = "stage-cracker"
             require(proof["nativeStageCracker"]["verified"], "The native particle clock or source textures did not match both cues.")
+        if target.get("verifyDetachedDonorPost"):
+            proof["phase"] = "camera-optics"
+            require(proof["nativeCameraOptics"]["verifiedDetachedDonorPost"],
+                    "The actual native Timeline did not prove removal of the inherited donor post outputs.")
         proof.update(status="verified", phase="finished")
         result["status"] = VERIFIED
     except (AssertionError, RuntimeError, ValueError, OSError, KeyError) as error:
-        if playback is not None and proof["phase"] not in {"stage-identity", "member-prop", "stage-transform", "stage-shafts", "stage-cracker"}:
+        if playback is not None and proof["phase"] not in {"stage-identity", "member-prop", "stage-transform", "stage-shafts", "stage-cracker", "camera-optics"}:
             proof["phase"] = playback.phase
         proof.update(failureType=type(error).__name__)
         sites = {"run_registered", "metrics", "observe", "observe_finish", "identity", "require_standalone"}

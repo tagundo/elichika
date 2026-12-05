@@ -1,10 +1,10 @@
-name: Standalone GL authored 0540 stage binding
+name: Standalone GL native 0540 stage and optics
 
 on:
   workflow_dispatch:
     inputs:
       draft_asset_id:
-        description: Owner-only asset ID for the exact R5 stage binding package
+        description: Owner-only asset ID for the exact 0540 optics package
         type: string
         required: true
 
@@ -58,10 +58,10 @@ jobs:
           [[ "$DRAFT_ASSET_ID" =~ ^[1-9][0-9]{0,11}$ ]]
           gh api "repos/$GITHUB_REPOSITORY/releases/470192077" | \
             jq -e --argjson id "$DRAFT_ASSET_ID" '.draft == true and any(.assets[]; .id == $id
-              and (.name | endswith(".sifasmv")) and .state == "uploaded" and .size == 43405516)' >/dev/null
+              and (.name | endswith(".sifasmv")) and .state == "uploaded" and .size == 43409554)' >/dev/null
           gh api -H 'Accept: application/octet-stream' \
             "repos/$GITHUB_REPOSITORY/releases/assets/$DRAFT_ASSET_ID" > "$package"
-          printf 'e0b30ec724c86826ee81c12285990f48fb41aff90020cbf5266d828e0d3ccc29  %s\n' "$package" | sha256sum --check --status
+          printf '731327152bc20ad3fbae7ea71131bfbe604ddbc3eed85d2eb6453e32cf4e75a0  %s\n' "$package" | sha256sum --check --status
       - name: Verify native rhythm endpoints reject both chartless metadata aliases
         run: go test -tags elichika_inprocess ./handler/live -run '^TestChartlessMVNeverStartsOrSkipsRhythmGameplay$' -count=1
       - name: Verify private 0540 native playback from ordinary Original deck input

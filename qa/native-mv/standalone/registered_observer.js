@@ -4,6 +4,7 @@
   var registeredStageProbe = null, registeredStageReads = 0, registeredAssetIdentity = null;
   var registeredStageClipPath = null, registeredGraphSearches = 0;
   var registeredRenderListener = null, registeredPendingRender = null, registeredLastRender = null;
+  var registeredOpticalTracks = null;
   ALLOW["UnityEngine.Shader"].push("GetGlobalTexture");
   SIG["UnityEngine.Shader::GetGlobalTexture"] = INT;
   ALLOW["UnityEngine.RenderTexture"].push("get_depth", "IsCreated");
@@ -37,6 +38,7 @@
       registeredStageClipPath = null;
       registeredGraphSearches = 0;
       registeredLastRender = null;
+      registeredOpticalTracks = null;
     }
     result.live = H.call(selected, "get_LiveMasterId");
     result.musicGeneration = registeredGeneration;
@@ -104,9 +106,52 @@
     return proof;
   }
 
-  function registeredPostRender(director, playable, machine, rig) {
+  function registeredCameraOptics(ctx, main, playableAsset) {
+    var result = {};
+    if (!registeredOpticalTracks) {
+      var outputs = H.call(playableAsset, "get_outputTrackCount");
+      if (Number.isInteger(outputs) && outputs > 0 && outputs <= 512) {
+        var donorOutputs = 0;
+        for (var index = 0; index < outputs; index++) {
+          var track = H.call(playableAsset, "GetOutputTrack", [index]);
+          var post = H.call(track, "get_parent");
+          if (!alive(post) || nameOf(ctx, post) !== "Post") continue;
+          var expert = H.call(post, "get_parent");
+          if (!alive(expert) || nameOf(ctx, expert) !== "Expert") continue;
+          var effect = H.call(expert, "get_parent");
+          if (alive(effect) && nameOf(ctx, effect) === "StageEffect") donorOutputs++;
+        }
+        registeredOpticalTracks = {outputTracks: outputs, donorPostOutputs: donorOutputs};
+      }
+    }
+    if (registeredOpticalTracks) Object.assign(result, registeredOpticalTracks);
+    try {
+      var cameraPost = H.call(main, "get_PostProcess"), profile = fv(cameraPost, "profile");
+      var dof = fv(profile, "depthOfField"), bloom = fv(profile, "bloom");
+      if (alive(cameraPost) && isObj(profile)) {
+        result.postComponentEnabled = fv(cameraPost, "enablePostEffect") === true;
+        result.depthOfFieldEnabled = H.call(dof, "get_enabled") === true;
+        result.bloomEnabled = H.call(bloom, "get_enabled") === true;
+      }
+      try {
+        var lens = H.call(dof, "get_settings");
+        result.focusDistance = lens.field("focusDistance").value;
+        result.aperture = lens.field("aperture").value;
+        result.focalLength = lens.field("focalLength").value;
+        result.useCameraFov = lens.field("useCameraFov").value;
+      } catch (_) {}
+      try {
+        var highlight = H.call(bloom, "get_settings").field("bloom").value;
+        result.bloomIntensity = highlight.field("intensity").value;
+        result.bloomThreshold = highlight.field("threshold").value;
+      } catch (_) {}
+    } catch (_) {}
+    return result;
+  }
+
+  function registeredPostRender(director, playable, playableAsset, machine, rig, verifyOptics) {
     var manager = H.call(director, "get_CameraManager");
-    var camera = H.call(H.call(manager, "get_MainCamera"), "get_Camera");
+    var main = H.call(manager, "get_MainCamera"), camera = H.call(main, "get_Camera");
     if (!alive(camera) || !alive(rig)) return false;
     if (!registeredRenderListener) {
       var callback = H.findClass("UnityEngine.Camera", true).method("FireOnPostRender", 1);
@@ -130,13 +175,18 @@
               try { render.stageShafts = registeredStageShafts(request.ctx, request.rig); } catch (_) {}
             if ([48, 79.2].some(function (cue) { return Math.abs(render.seconds - cue) <= 3; }))
               try { render.stageCracker = registeredCracker(request.ctx, request.rig); } catch (_) {}
+            if (request.verifyOptics && (render.seconds <= 4 || render.seconds >= 55 && render.seconds <= 59 ||
+                render.seconds >= 80 && render.seconds <= 85)) {
+              try { render.optics = registeredCameraOptics(request.ctx, request.main, request.playableAsset); } catch (_) {}
+            }
             registeredLastRender = render;
           } catch (_) {}
         }
       });
     }
     registeredPendingRender = {ctx: new Ctx("frame", {}), tid: Process.getCurrentThreadId(), camera: camera.handle,
-      generation: registeredGeneration, playable: playable, machine: machine, rig: rig};
+      generation: registeredGeneration, playable: playable, playableAsset: playableAsset, machine: machine, rig: rig,
+      main: main, verifyOptics: verifyOptics};
     return true;
   }
 
@@ -607,7 +657,7 @@
     return entryExceptionWatch;
   };
 
-  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker, withProp, withEntry, expectedPicker, withRibbon, withStageIdentity) {
+  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker, withProp, withEntry, expectedPicker, withRibbon, withStageIdentity, verifyOptics) {
     requireReady();
     return H.onMain(function () {
       var ctx = new Ctx("frame", {}), result = {scene: H.metadata().scene};
@@ -691,7 +741,9 @@
         });
         var stageReadbackWindow = result.seconds <= 5 || result.seconds >= 45 && result.seconds <= 52 ||
           result.seconds >= 76 && result.seconds <= 83;
-        if (floorWindow || shaftWindow || crackerWindow || withStageIdentity === true && stageReadbackWindow) {
+        var opticsReadbackWindow = verifyOptics === true && (result.seconds >= 55 && result.seconds <= 59 ||
+          result.seconds >= 83 && result.seconds <= 85);
+        if (floorWindow || shaftWindow || crackerWindow || withStageIdentity === true && (stageReadbackWindow || opticsReadbackWindow)) {
           var rig = null;
           try {
             var observation = registeredStageRig(ctx, stage, director, playable, playableAsset);
@@ -700,9 +752,9 @@
               result.stageRig = observation.proof;
             }
           } catch (_) {}
-          if (withStageIdentity === true && stageReadbackWindow && alive(rig)) {
-            try { result.stagePreGraph = registeredGraphClocks(ctx, playable); } catch (_) {}
-            try { result.stagePostRenderArmed = registeredPostRender(director, playable, machine, rig); } catch (_) {}
+          if (withStageIdentity === true && (stageReadbackWindow || opticsReadbackWindow) && alive(rig)) {
+            if (stageReadbackWindow) try { result.stagePreGraph = registeredGraphClocks(ctx, playable); } catch (_) {}
+            try { result.stagePostRenderArmed = registeredPostRender(director, playable, playableAsset, machine, rig, verifyOptics === true); } catch (_) {}
           }
           if (floorWindow) {
             try { result.stageFloor = registeredStageFloor(ctx, rig); } catch (_) { result.stageFloor = null; }
