@@ -68,8 +68,8 @@ class NativeWrapperTests(unittest.TestCase):
         handler.rfile = BoundedReader(length)
         return handler
 
-    def test_exact_six_raw_routes_pass_above_one_mib_without_body_buffering(self):
-        for tool in ("costume", "live", "card", "tower", "camera", "db"):
+    def test_exact_addon_routes_stream_above_one_mib_without_body_buffering(self):
+        for tool in ("costume", "live", "card", "tower", "camera", "db", "mv_timeline_pack", "mv_song_pack"):
             handler = self.handler("/api/addon-files/install_" + tool)
             handler.do_POST()
             self.assertEqual(handler.streamed, 2 * 1024 * 1024)
