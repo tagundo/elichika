@@ -32,7 +32,8 @@ def _skin_fixture():
                              {"name": "Indicator", "parent": 1, "translation": [.12, 0, 0]}])
     part = fixture["nodes"][0]["submeshes"][0]
     part.update(normals=[[0, 0, 1]] * 3, tangents=[[1, 0, 0, -1]] * 3,
-                colors=[[.1, .2, .3, .4], [1, 1, 1, 1], [0, 0, 0, 0]], uv1=[[1, 0], [1, 1], [0, 0]])
+                colors=[[.1, .2, .3, .4], [1, 1, 1, 1], [0, 0, 0, 0]], uv1=[[1, 0], [1, 1], [0, 0]],
+                uv2=[[0, 0], [.75, 0], [1, 0]])
     unity = np.eye(4)
     inverse = unity.copy()
     inverse[0, 3] = -.12
@@ -128,4 +129,5 @@ class NativeMemberPropTests(unittest.TestCase):
         np.testing.assert_allclose(mesh.m_Colors, part["colors"])
         np.testing.assert_allclose(mesh.m_UV0, part["uv0"])
         np.testing.assert_allclose(mesh.m_UV1, part["uv1"])
+        np.testing.assert_allclose(mesh.m_UV2, part["uv2"])
         np.testing.assert_allclose(mesh.m_BoneWeights, fixture["skins"][0]["weights"])
