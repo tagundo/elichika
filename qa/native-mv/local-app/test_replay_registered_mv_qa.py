@@ -8,7 +8,8 @@ import unittest
 from unittest.mock import patch
 
 from replay_registered_mv_qa import (
-    PROP_RECEIPT, PROP_SCHEMA, SEEK_REPORT, main, planned_files, seek_witness, verify_stage_geometry, witness_geometry,
+    PROP_RECEIPT, PROP_SCHEMA, SEEK_REPORT, main, planned_files, seek_witness, verify_stage_geometry,
+    verify_stage_shafts, witness_geometry,
 )
 
 
@@ -40,6 +41,20 @@ class RegisteredFixtureTest(unittest.TestCase):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         return hashlib.sha256(data).hexdigest()
+
+    def test_stage_shaft_witness_requires_live_depth_and_both_source_gate_windows(self):
+        before = "Original stage shafts time=46.100000 depth=1 draws=9 enabled=9 visible=2 alphaOff=9 alphaOn=0"
+        after = "Original stage shafts time=48.200000 depth=1 draws=9 enabled=9 visible=4 alphaOff=0 alphaOn=9"
+        expected = {"draws": 9, "start": 48.}
+        result = verify_stage_shafts(before + "\n" + after, expected)
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["after"]["alphaOnDraws"], 9)
+        with self.assertRaisesRegex(RuntimeError, "both shaft gate windows"):
+            verify_stage_shafts(after, expected)
+        with self.assertRaisesRegex(RuntimeError, "source shaft render gate"):
+            verify_stage_shafts(before + "\n" + after.replace("depth=1", "depth=0"), expected)
+        with self.assertRaisesRegex(RuntimeError, "source shaft render gate"):
+            verify_stage_shafts(before + "\n" + after.replace("enabled=9", "enabled=8"), expected)
 
     def test_plans_only_declared_outputs_and_changed_databases(self):
         files, canonical, packs = planned_files(self.root, self.receipt, self.baseline)

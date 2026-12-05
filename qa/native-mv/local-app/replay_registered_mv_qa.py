@@ -42,6 +42,8 @@ STAGE_GEOMETRY = re.compile(r"\bOriginal stage geometry frame=(\d+) time=(\d+\.\
                             r"uniqueMeshes=(\d+) uniqueVertices=(\d+) meshInstances=(\d+) vertices=(\d+) "
                             r"draws=(\d+) boundDraws=(\d+) enabledDraws=(\d+) visibleDraws=(\d+) "
                             r"cameraLayerDraws=(\d+) visibleCameraLayerDraws=(\d+)\b")
+STAGE_SHAFTS = re.compile(r"\bOriginal stage shafts time=(\d+\.\d+) depth=([01]) draws=(\d+) enabled=(\d+) "
+                         r"visible=(\d+) alphaOff=(\d+) alphaOn=(\d+)\b")
 
 
 def local_file(root, relative):
@@ -260,6 +262,31 @@ def verify_stage_geometry(log, expected):
             "materialBoundDraws": expected["draws"], "maxUnityVisibleCameraLayerDraws": visible}
 
 
+def verify_stage_shafts(log, expected):
+    ensure(isinstance(expected, dict) and set(expected) == {"draws", "start"} and
+           type(expected["draws"]) is int and 0 < expected["draws"] <= 64 and
+           type(expected["start"]) in (float, int) and 0 < expected["start"] < 900,
+           "Invalid stage shaft receipt")
+    samples = {}
+    for stamp, *values in STAGE_SHAFTS.findall(log):
+        seconds = float(stamp)
+        offset = seconds - expected["start"]
+        if -3.000001 <= offset <= -.099999:
+            phase = "before"
+        elif .099999 <= offset <= 4.000001:
+            phase = "after"
+        else:
+            continue
+        depth, draws, enabled, visible, off, on = map(int, values)
+        ensure(depth == 1 and 0 <= visible <= enabled == draws == expected["draws"] and
+               (off, on) == ((draws, 0) if phase == "before" else (0, draws)),
+               "The original engine did not match the source shaft render gate")
+        samples[phase] = {"seconds": seconds, "cameraDepthEnabled": True, "enabledDraws": enabled,
+                          "unityVisibleDraws": visible, "alphaOffDraws": off, "alphaOnDraws": on}
+    ensure(samples.keys() == {"before", "after"}, "The original engine did not report both shaft gate windows")
+    return {"verified": True, "sourceStartSeconds": expected["start"], **samples}
+
+
 def session_playback(editor, device, pid, receipt, declared, proof, timeout, full_playthrough=False):
     private = PrivateWorkerProof(device, None, verify_boot=True)
     wait_for("Original renderer preference", lambda: editor.visible('#mv-native-toggle[aria-pressed="true"]'), 45)
@@ -459,6 +486,9 @@ def verify(device, apk, expected, root, proof, declared, timeout, full_playthrou
             if "stageGeometry" in declared:
                 proof["phase"] = "stage-witness"
                 proof["stageGeometry"] = verify_stage_geometry(device.native_mv_log(worker), declared["stageGeometry"])
+            if "stageShaft" in declared:
+                proof["phase"] = "stage-shaft-witness"
+                proof["stageShaft"] = verify_stage_shafts(device.native_mv_log(worker), declared["stageShaft"])
             if proof["propPackDeclared"]:
                 proof["phase"] = "prop-witness"
                 prop_receipt = read_json(local_file(root, PROP_RECEIPT))
@@ -519,7 +549,7 @@ def main():
     with args.metrics.open("x", encoding="utf-8") as metrics:
         try:
             declared = read_json(args.witnesses) if args.witnesses is not None else {}
-            ensure(not (declared.keys() - {"meshVertices", "materialTextureWidths", "stageGeometry", "camera"}) and
+            ensure(not (declared.keys() - {"meshVertices", "materialTextureWidths", "stageGeometry", "stageShaft", "camera"}) and
                    type(declared.get("camera", False)) is bool, "Invalid optional witness request")
             verify(device, args.apk, args.apk_sha256, args.fixture.resolve(strict=True), proof, declared,
                    args.startup_seconds, args.full_playthrough)

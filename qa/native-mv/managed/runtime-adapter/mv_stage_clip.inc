@@ -143,6 +143,13 @@
 
         Ref object(uint32_t handle) const { return handle ? game.api.gchandle_get_target(handle) : nullptr; }
 
+#ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
+        bool cameraHasDepth() {
+            const Ref camera = object(depthCamera);
+            return isAlive(camera) && (game.value<int32_t>(getDepthMode, camera) & depthFlag);
+        }
+#endif
+
     private:
         static constexpr int32_t depthFlag = 1; // UnityEngine.DepthTextureMode.Depth
 

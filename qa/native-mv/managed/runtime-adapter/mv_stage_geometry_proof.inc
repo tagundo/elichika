@@ -94,3 +94,52 @@
             " cameraLayerDraws=" + std::to_string(cameraLayerDraws) +
             " visibleCameraLayerDraws=" + std::to_string(visibleCameraLayerDraws);
     }
+
+    std::string observeStageShafts(Ref root, double seconds, bool depthEnabled) {
+        const Class boolean = klass("System", "Boolean"), type = klass("System", "Type");
+        const Class component = klass("UnityEngine", "Component"), renderer = klass("UnityEngine", "Renderer");
+        const Class material = klass("UnityEngine", "Material"), shader = klass("UnityEngine", "Shader");
+        const Class gameObject = klass("UnityEngine", "GameObject"), string = klass("System", "String");
+        const Class integer = klass("System", "Int32");
+        const Method getChildren = method(gameObject, "GetComponentsInChildren", false, component, {type, boolean}, true);
+        const Method getGameObject = method(component, "get_gameObject", false, gameObject);
+        const Method getActive = method(gameObject, "get_activeInHierarchy", false, boolean);
+        const Method getMaterials = method(renderer, "get_sharedMaterials", false, material, {}, true);
+        const Method getShader = method(material, "get_shader", false, shader);
+        const Method getName = method(klass("UnityEngine", "Object"), "get_name", false, string);
+        const Method getEnabled = method(renderer, "get_enabled", false, boolean);
+        const Method getVisible = method(renderer, "get_isVisible", false, boolean);
+        const Method getAlpha = method(material, "GetFloat", false, klass("System", "Single"), {integer});
+        const Method propertyToId = method(shader, "PropertyToID", true, integer, {string});
+        uint8_t includeInactive = 1;
+        void *rendererArgs[] = {api.type_get_object(api.class_get_type(renderer)), &includeInactive};
+        void *nameArgs[] = {api.string_new(mv_stage_motion::materialProperties[mv_stage_motion::shaftAlphaGroup])};
+        auto alphaId = value<int32_t>(propertyToId, nullptr, nameArgs);
+        void *alphaArgs[] = {&alphaId};
+        const Ref renderers = call(getChildren, root, rendererArgs);
+        const auto count = renderers ? api.array_length(renderers) : 0;
+        if (!count || count > 512) throw std::runtime_error("Unexpected original stage renderer count");
+        unsigned draws = 0, enabled = 0, visible = 0, alphaOff = 0, alphaOn = 0;
+        for (int32_t i = 0; i < static_cast<int32_t>(count); ++i) {
+            const Ref draw = arrayItem(renderers, i);
+            const Ref slots = draw ? call(getMaterials, draw) : nullptr;
+            const auto size = slots ? api.array_length(slots) : 0;
+            if (size > 64) throw std::runtime_error("Unexpected original stage material slot count");
+            for (int32_t slot = 0; slot < static_cast<int32_t>(size); ++slot) {
+                const Ref surface = arrayItem(slots, slot);
+                const Ref bound = surface ? call(getShader, surface) : nullptr;
+                if (!bound || text(call(getName, bound)) != u"Elichika/StageShaft") continue;
+                ++draws;
+                const Ref owner = call(getGameObject, draw);
+                enabled += owner && value<uint8_t>(getActive, owner) && value<uint8_t>(getEnabled, draw);
+                visible += value<uint8_t>(getVisible, draw) != 0;
+                const auto alpha = value<float>(getAlpha, surface, alphaArgs);
+                alphaOff += alpha == 0.f;
+                alphaOn += alpha == 1.f;
+            }
+        }
+        return "Original stage shafts time=" + std::to_string(seconds) + " depth=" + std::to_string(depthEnabled) +
+            " draws=" + std::to_string(draws) + " enabled=" + std::to_string(enabled) +
+            " visible=" + std::to_string(visible) + " alphaOff=" + std::to_string(alphaOff) +
+            " alphaOn=" + std::to_string(alphaOn);
+    }

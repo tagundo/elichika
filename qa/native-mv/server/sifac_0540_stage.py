@@ -106,7 +106,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     motion = {"duration": DURATION, "curves": transforms, "materialCurves": materials, "laserMotion": lasers}
     if shafts is not None:
         motion["requiresCameraDepth"] = True
-        motion["materialCurves"] = materials + shaft_alpha_curves(shafts["materialGates"], DURATION)
+        alpha_curves = shaft_alpha_curves(shafts["materialGates"], DURATION)
+        motion["materialCurves"] = materials + alpha_curves
+        receipt["shaftStart"] = min(key[0] for curve in alpha_curves for key in curve["keys"] if key[1] == 1.)
     return data, motion, {**receipt, "laserEmitters": len(lasers["emitters"]), "laserTextureSha256": texture["sourceSha256"],
                           "materialCurves": len(motion["materialCurves"]), "transformCurves": len(transforms)}
 

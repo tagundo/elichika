@@ -1481,6 +1481,8 @@ struct MvBootstrap {
     bool registeredMusicFlagUnavailable = false;
     unsigned memberPropProofChecks = 0;
     unsigned stageGeometryProofChecks = 0;
+    std::optional<float> stageShaftStart;
+    bool stageShaftBefore = false, stageShaftAfter = false;
 
     bool registeredReplayProof() const {
         return editorTransport && request.liveMaster >= 93000 &&
@@ -1547,6 +1549,18 @@ struct MvBootstrap {
         if (!stageMotion) return;
         const Ref root = game->stageRootForMotion(director, *stageMotion);
         stageClip = std::make_unique<Game::StageAnimationClip>(*game, director, root, playable, *stageMotion);
+#ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
+        if (registeredReplayProof()) {
+            for (const auto &curve : stageMotion->materialCurves) {
+                if (curve.property != mv_stage_motion::shaftAlphaLane) continue;
+                const auto active = std::find_if(curve.keys.begin(), curve.keys.end(),
+                                                 [](const auto &key) { return key.value == 1.f; });
+                if (active != curve.keys.end() && (!stageShaftStart || active->time < *stageShaftStart)) {
+                    stageShaftStart = active->time;
+                }
+            }
+        }
+#endif
         stageMotion.reset();
     }
 
@@ -2068,6 +2082,24 @@ struct MvBootstrap {
                             } catch (const std::exception &) {
                                 stageGeometryProofChecks = maxStageGeometryProofChecks;
                                 detail += ". Original stage geometry observation unavailable";
+                            }
+                        }
+                        if (!command && stageClip && stageShaftStart && reading->timelinePlaying &&
+                            reading->musicPlaying && !reading->musicPaused) {
+                            const double relative = reading->position - *stageShaftStart;
+                            const bool before = !stageShaftBefore && relative >= -3 && relative <= -.1;
+                            const bool after = !stageShaftAfter && relative >= .1 && relative <= 4;
+                            if (before || after) {
+                                stageShaftBefore |= before;
+                                stageShaftAfter |= after;
+                                try {
+                                    const auto observe = game->observeStageShafts(stageClip->object(stageClip->root),
+                                        reading->position, stageClip->cameraHasDepth());
+                                    if (detail.size() + observe.size() + 2 < 511) detail += ". " + observe;
+                                    else detail = observe;
+                                } catch (const std::exception &) {
+                                    detail += ". Original stage shaft observation unavailable";
+                                }
                             }
                         }
 #endif
