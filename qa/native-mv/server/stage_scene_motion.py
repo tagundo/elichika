@@ -11,6 +11,7 @@ import struct
 
 MAGIC = b"MVSTG01\0"
 MATERIAL_MAGIC = b"MVSTG02\0"
+LASER_MAGIC = b"MVSTG03\0"
 MAX_BYTES = 5 << 20
 MAX_CURVES = 5120
 MAX_KEYS = 100_000
@@ -37,19 +38,23 @@ def encode_motion(document, asset, scene, model_key):
              and isinstance(model_key, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,63}", model_key),
              "The stage motion needs a valid installed asset, scene and model key.")
     _require(isinstance(document, dict) and {"duration", "curves"} <= document.keys()
-             and not document.keys() - {"duration", "curves", "materialCurves"}, "Invalid stage motion document.")
+             and not document.keys() - {"duration", "curves", "materialCurves", "laserMotion"}, "Invalid stage motion document.")
     duration = _number(document["duration"], 0.000001, 900)
     curves = document["curves"]
     materials = document.get("materialCurves", [])
-    _require(isinstance(curves, list) and isinstance(materials, list) and 0 < len(curves) + len(materials) <= MAX_CURVES,
+    laser = document.get("laserMotion")
+    _require(isinstance(curves, list) and isinstance(materials, list) and len(curves) + len(materials) <= MAX_CURVES
+             and (curves or materials or laser is not None),
              "Invalid stage animation curve count.")
-    magic = MATERIAL_MAGIC if materials else MAGIC
+    magic = LASER_MAGIC if laser is not None else MATERIAL_MAGIC if materials else MAGIC
     output = bytearray(struct.pack("<8sIfIHH", magic, asset, duration, len(curves), len(scene), len(model_key)))
-    if materials:
+    if materials or laser is not None:
         output.extend(struct.pack("<I", len(materials)))
     output.extend((scene + model_key).encode("ascii"))
     key_count = _encode_curves(output, curves, "path", PROPERTIES, duration, 0)
     _encode_curves(output, materials, "material", MATERIAL_PROPERTIES, duration, key_count)
+    if laser is not None:
+        _encode_laser(output, laser, duration)
     _require(len(output) <= MAX_BYTES, "The stage motion exceeds the supported size.")
     return bytes(output)
 
@@ -86,6 +91,48 @@ def _encode_curves(output, curves, target_field, properties, duration, key_count
                                       _number(incoming, -1e8, 1e8), _number(outgoing, -1e8, 1e8),
                                       len(key) == 5 and key[4]))
     return key_count
+
+
+def _encode_laser(output, laser, duration):
+    _require(isinstance(laser, dict) and laser.get("fps") == 60 and isinstance(laser.get("presets"), dict)
+             and isinstance(laser.get("emitters"), list) and 0 < len(laser["emitters"]) <= 8,
+             "Invalid stage laser emitters or tick rate.")
+    output.extend(struct.pack("<H", len(laser["emitters"])))
+    seen = set()
+    presets = {str(key): value for key, value in laser["presets"].items()}
+    for emitter in laser["emitters"]:
+        _require(isinstance(emitter, dict), "Invalid stage laser emitter.")
+        path, spans = emitter.get("path"), emitter.get("spans")
+        _require(isinstance(path, str) and path.isprintable() and "\\" not in path and path not in seen
+                 and all(part and part not in {".", ".."} for part in path.split("/"))
+                 and path.rsplit("/", 1)[-1] == "BeamMesh" and len(path.encode("utf-8")) <= 512
+                 and isinstance(spans, list) and 0 < len(spans) <= 256, "Invalid stage laser path or schedule.")
+        seen.add(path)
+        preset = presets.get(str(emitter.get("preset")))
+        _require(isinstance(preset, dict), "Stage laser preset was not found.")
+        rays, interval = preset.get("rayCount"), preset.get("visibleInterval")
+        _require(type(rays) is int and 1 <= rays <= 14 and type(interval) is int and 0 <= interval <= 65535,
+                 "Stage laser ray or blink count is out of range.")
+        tilt = math.radians(_number(preset.get("tilt"), -89.99, 89.99))
+        length = _number(preset.get("length"), 0.00001, 10000)
+        midpoint = _number(preset.get("midpoint"), 0.00001, 0.99999)
+        near = _number(preset.get("nearWidth"), 0, 10000)
+        far = _number(preset.get("farWidth"), 0, 10000)
+        rotation = _number(preset.get("rotation"), -720, 720)
+        spread = _number(preset.get("spread"), -720, 720)
+        target = path.encode("utf-8")
+        output.extend(struct.pack("<HBHH7f", len(target), rays, interval, len(spans), math.sin(tilt) * length,
+                                  math.cos(tilt) * length, midpoint, near, far, rotation, spread))
+        output.extend(target)
+        previous = 0
+        for span in spans:
+            _require(isinstance(span, dict), "Invalid stage laser span fields.")
+            start = _number(span.get("start"), 0, duration)
+            end = _number(span.get("end"), 0, duration)
+            phase = _number(span.get("phase"), 0, 900)
+            _require(previous <= start < end and end - start + phase <= 900, "Invalid or overlapping stage laser span.")
+            previous = end
+            output.extend(struct.pack("<ddd", start, end, phase))
 
 
 def main():

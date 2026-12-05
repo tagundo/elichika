@@ -652,6 +652,7 @@ struct Game {
     }
 
 #include "mv_stage_material_motion.inc"
+#include "mv_stage_beam_motion.inc"
 #include "mv_stage_clip.inc"
 
     Ref stageRootForMotion(Ref director, const mv_stage_motion::Motion &motion) {

@@ -39,7 +39,7 @@ def _joints(document, count):
     require(isinstance(nodes, list) and 0 < len(nodes) <= MAX_JOINTS, "The stage needs a bounded list of joints.")
     known, paths, draws = set(), [], 0
     for index, node in enumerate(nodes):
-        require(isinstance(node, dict) and not node.keys() - {"name", "parent", "translation", "rotation", "scale", "submeshes"},
+        require(isinstance(node, dict) and not node.keys() - {"name", "parent", "translation", "rotation", "scale", "submeshes", "readable"},
                 "A stage joint has unsupported attributes.")
         name, parent = node.get("name"), node.get("parent")
         require(isinstance(name, str) and 0 < len(name) <= 64 and name.isprintable()
@@ -53,6 +53,9 @@ def _joints(document, count):
         require(isinstance(parts, list) and len(parts) <= MAX_MATERIALS
                 and all(isinstance(part, dict) and type(part.get("material")) is int and 0 <= part["material"] < count
                         for part in parts), "Each rigid draw needs a valid stage material slot.")
+        readable = node.get("readable", False)
+        require(type(readable) is bool and (not readable or name == "BeamMesh" and len(parts) == 1),
+                "Only a dedicated single-draw BeamMesh can request readable geometry.")
         draws += len(parts)
     require(0 < draws <= MAX_DRAWS, "The stage must have a bounded number of rigid draws.")
     return nodes, paths
@@ -179,7 +182,7 @@ def replace_hierarchy(raw, document, textures):
             indexes = [part["material"] for part in parts]
             geometry = {"submeshes": [{key: value for key, value in part.items() if key != "material"} for part in parts]}
             new_mesh = _append_object(mesh, mesh_id)
-            counts = _write_geometry(new_mesh, geometry, len(parts), name=node["name"])
+            counts = _write_geometry(new_mesh, geometry, len(parts), name=node["name"], readable=node.get("readable", False))
             vertices += counts[0]
             triangles += counts[1]
             draws += len(parts)

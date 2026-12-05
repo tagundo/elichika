@@ -70,7 +70,7 @@ def _submeshes(geometry, slots):
     return output, vertices, triangles
 
 
-def _write_geometry(obj, geometry, material_count=None, *, name=None):
+def _write_geometry(obj, geometry, material_count=None, *, name=None, readable=False):
     tree = obj.read_typetree()
     slots = tree["m_SubMeshes"]
     require(slots and all(slot["topology"] == 0 for slot in slots) and not tree["m_BindPose"]
@@ -100,11 +100,11 @@ def _write_geometry(obj, geometry, material_count=None, *, name=None):
             if not dimension:
                 continue
             require(channel_idx < len(CHANNELS) and channel.format in FORMATS, "Unsupported scene vertex format.")
-            name, dtype = CHANNELS[channel_idx], FORMATS[channel.format]
-            value = attributes.get(name)
+            attribute, dtype = CHANNELS[channel_idx], FORMATS[channel.format]
+            value = attributes.get(attribute)
             if value is None:
-                value = np.broadcast_to(DEFAULTS[name], (count, len(DEFAULTS[name])))
-            if name == "normals" and value.shape[1] == 3 and dimension == 4:
+                value = np.broadcast_to(DEFAULTS[attribute], (count, len(DEFAULTS[attribute])))
+            if attribute == "normals" and value.shape[1] == 3 and dimension == 4:
                 value = np.pad(value, ((0, 0), (0, 1)))
             require(value.shape[1] >= dimension, "A vertex channel needs more components.")
             stream = streams[channel.stream]
@@ -123,6 +123,8 @@ def _write_geometry(obj, geometry, material_count=None, *, name=None):
                 m_LocalAABB=_bounds(np.concatenate([part["positions"] for part, _ in parts])))
     if name is not None:
         tree["m_Name"] = name
+    if readable:
+        tree.update(m_IsReadable=True, m_KeepVertices=True, m_KeepIndices=True)
     obj.save_typetree(tree)
     return vertices, triangles
 
