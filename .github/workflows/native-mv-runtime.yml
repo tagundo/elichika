@@ -48,6 +48,9 @@ on:
       release_signed_candidate:
         type: boolean
         default: false
+      verify_mv_song_install:
+        type: boolean
+        default: false
       release_version_name:
         type: string
         default: ''
@@ -454,6 +457,43 @@ jobs:
           mkdir -p "$work/release-candidate"
           install -m 0644 "$apk" "$work/release-candidate/elichika-$RELEASE_VERSION_NAME.apk"
           printf '%s  %s\n' "$digest" "$work/release-candidate/elichika-$RELEASE_VERSION_NAME.apk" | sha256sum -c
+      - name: Install the exact private 0540 file in the signed Android app
+        if: inputs.verify_mv_song_install
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_REPOSITORY" == tagundo/elichika && "$RELEASE_SIGNED_CANDIDATE" == true ]]
+          work=$RUNNER_TEMP/mv
+          device=127.0.0.1:5555
+          digest=$(cut -d ' ' -f 1 "$work/production-apk.sha256")
+          pack="$work/SIFAC-0540.sifasmv"
+          trap 'unlink "$pack" 2>/dev/null || true' EXIT
+
+          gh api "repos/$GITHUB_REPOSITORY/releases/470192077" | \
+            jq -e '.draft == true and any(.assets[]; .id == 836093090 and .name == "SIFAC-0540.sifasmv"
+              and .state == "uploaded" and .size == 42659778)' >/dev/null
+          gh api -H 'Accept: application/octet-stream' \
+            "repos/$GITHUB_REPOSITORY/releases/assets/836093090" > "$pack"
+          printf '1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5  %s\n' "$pack" | sha256sum -c
+
+          options=()
+          user=$(adb -s "$device" shell cmd activity get-current-user | tr -d '\r')
+          [[ "$user" =~ ^[0-9]+$ ]]
+          runtime="/data/user/$user/com.tagundo.elichika/files"
+          if [[ "$(adb -s "$device" shell id -u | tr -d '\r')" == 0 ]] &&
+            adb -s "$device" shell test -r "$runtime/assets/db/gl/masterdata.db"; then
+            options+=(--runtime-root "$runtime")
+          fi
+          "$work/release-smoke-venv/bin/python" -B qa/native-mv/local-app/install_mv_song_pack_qa.py \
+            --serial "$device" --pack "$pack" --apk-sha256 "$digest" "${options[@]}" \
+            --report "$work/evidence/production-mv-song-install.json"
+          jq -e --arg apk "$digest" '
+            .status == "PASS_EXACT_ANDROID_MV_SONG_PACK" and .apkSha256 == $apk
+            and .retryNativeCatalogIdentical == true and (.installs | length) == 2
+          ' "$work/evidence/production-mv-song-install.json" >/dev/null
       - name: Retain only the tested exact Android production candidate
         if: inputs.release_signed_candidate
         uses: actions/upload-artifact@v4
