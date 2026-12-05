@@ -216,6 +216,8 @@ def main():
                         help="Bind the stage transforms through native Timeline instead of the editor bridge.")
     parser.add_argument("--standalone-material-targets", type=Path,
                         help="Bind material curves using the separately split standalone stage.")
+    parser.add_argument("--standalone-laser-skin-template", type=Path,
+                        help="Also bind the source laser skins using the stock Android member model.")
     parser.add_argument("--bscam", type=Path)
     parser.add_argument("--character-timeline", type=Path)
     parser.add_argument("--common-face-pac", type=Path)
@@ -225,6 +227,8 @@ def main():
     require(not output.exists() and not output.is_relative_to(source), "Choose a fresh output outside source data.")
     require(args.standalone_material_targets is None or args.standalone_transform_animator is not None,
             "Standalone material targets need the standalone stage Animator.")
+    require(args.standalone_laser_skin_template is None or args.standalone_material_targets is not None,
+            "Standalone lasers need the separately prepared material stage.")
     duration = 110.7
     require((args.lyrics is None) == (args.score is None), "Choose both the SIFAC lyrics and its original song score.")
     face_sources = (args.character_timeline, args.common_face_pac, args.character_face_pac)
@@ -254,9 +258,11 @@ def main():
         require(stage_document is not None, "Standalone transforms need the typed source stage motion document.")
         material_targets = (json.loads(native._read(args.standalone_material_targets, ".json", 256 << 10))
                             if args.standalone_material_targets is not None else None)
+        laser_skin_template = (args.standalone_laser_skin_template.read_bytes()
+                               if args.standalone_laser_skin_template is not None else None)
         stage, timeline, standalone_transforms = install(
             stage, timeline, args.standalone_transform_animator.read_bytes(), stage_document,
-            material_targets=material_targets)
+            material_targets=material_targets, laser_skin_template=laser_skin_template)
     source_catalogs = copied_catalogs(source / "assets/db/gl")
     original_hashes = {path.name: digest(path) for path in source_catalogs}
     with TemporaryDirectory(prefix="sifac-0540-register-", dir=output.parent) as temporary:

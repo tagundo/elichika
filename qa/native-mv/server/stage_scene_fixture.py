@@ -28,7 +28,10 @@ def scene_identity(raw):
     import UnityPy
 
     require(raw.startswith(b"UnityFS\0"), "The stage is not a plaintext UnityFS bundle.")
-    environment = UnityPy.load(raw)
+    return parsed_scene_identity(UnityPy.load(raw))
+
+
+def parsed_scene_identity(environment):
     objects = [obj for obj in environment.objects if obj.type.name == "AssetBundle"]
     require(len(objects) == 1, "The stage must contain one AssetBundle.")
     obj = objects[0]

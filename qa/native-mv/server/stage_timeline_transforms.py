@@ -1,8 +1,11 @@
 """Bind authored stage transforms through a stock standalone Unity Timeline track."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
+from heapq import merge
+from itertools import groupby
 import json
+from operator import itemgetter
 from pathlib import Path
 from struct import iter_unpack, pack, unpack
 from zlib import crc32
@@ -12,7 +15,7 @@ from UnityPy.files.ObjectReader import ObjectReader
 from UnityPy.helpers.TypeTreeHelper import write_typetree
 from UnityPy.streams import EndianBinaryWriter
 
-from stage_scene_fixture import require, scene_identity
+from stage_scene_fixture import parsed_scene_identity, require
 from stage_scene_hierarchy import RIG_ROOT
 from stage_scene_motion import MAX_BYTES, PROPERTIES, _encode_curves, _number
 
@@ -99,44 +102,54 @@ def add_animator(rig, game, raw_template):
 
 
 def scalar_segments(keys):
-    rounded = [(*map(f32, row[:4]), bool(len(row) == 5 and row[4])) for row in keys]
-    for pos, (time, value, _, outgoing, hold) in enumerate(rounded):
-        if hold or pos + 1 == len(rounded):
+    rounded = ((*map(f32, row[:4]), bool(len(row) == 5 and row[4])) for row in keys)
+    time, value, _, outgoing, hold = next(rounded)
+    for stop, other, incoming, next_outgoing, next_hold in rounded:
+        if hold:
             yield time, (0, 0, 0, value)
-            continue
-        stop, other, incoming, _, _ = rounded[pos + 1]
-        span = stop - time
-        require(span > 0, "Two source key times share one Unity float timestamp.")
-        delta = other - value
-        yield time, ((-2 * delta + (outgoing + incoming) * span) / span**3,
-                     (3 * delta - (2 * outgoing + incoming) * span) / span**2, outgoing, value)
+        else:
+            span = stop - time
+            require(span > 0, "Two source key times share one Unity float timestamp.")
+            delta = other - value
+            yield time, ((-2 * delta + (outgoing + incoming) * span) / span**3,
+                         (3 * delta - (2 * outgoing + incoming) * span) / span**2, outgoing, value)
+        time, value, outgoing, hold = stop, other, next_outgoing, next_hold
+    yield time, (0, 0, 0, value)
 
 
-def stream_motion(document, transforms, material_channels=()):
+def stream_motion(document, transforms, material_channels=(), *, generated_curves=(), activation=None):
     duration = _number(document["duration"], .000001, 900)
-    source = document["curves"]
-    require(isinstance(source, list) and (source or material_channels)
-            and len(source) <= len(transforms) * len(PROPERTIES),
-            "Choose the typed source transform curves.")
-    _encode_curves(bytearray(), source, "path", PROPERTIES, duration, 0)
+    groups = (document["curves"], *generated_curves)
+    require(len(groups) <= 9 and all(isinstance(group, list) for group in groups)
+            and (any(groups) or activation or material_channels)
+            and sum(map(len, groups)) <= len(transforms) * len(PROPERTIES),
+            "Choose the typed source and generated transform curves.")
     by_path = defaultdict(dict)
-    for curve in source:
-        require(curve["path"] in transforms, "A source transform path does not exist in the additive stage.")
-        by_path[curve["path"]][curve["property"]] = curve["keys"]
-    frames = defaultdict(list)
-    bindings, endpoints, hashes = [], [], set()
+    key_count = 0
+    for group in groups:
+        key_count += _encode_curves(bytearray(), group, "path", PROPERTIES, duration, 0)
+        require(key_count * 20 <= MAX_BYTES * 2, "The native transform keys exceed the packed clip size limit.")
+        for curve in group:
+            path, prop = curve["path"], curve["property"]
+            require(path in transforms, "A source transform path does not exist in the additive stage.")
+            require(prop not in by_path[path], "Source and generated transforms cannot drive the same curve.")
+            by_path[path][prop] = curve["keys"]
+    bindings, endpoints, channels, hashes = [], [], [], set()
 
-    def add_scalar(keys):
+    def channel_frames(channel, keys, first, final):
+        yield SENTINEL, (channel, 0, 0, 0, first)
+        if f32(keys[0][0]) > 0:
+            yield 0., (channel, 0, 0, 0, first)
+        for stamp, coefficients in scalar_segments(keys):
+            yield stamp, (channel, *coefficients)
+        if f32(keys[-1][0]) < f32(duration):
+            yield f32(duration), (channel, 0, 0, 0, final)
+
+    def add_channel(keys):
         channel = len(endpoints)
         first, final = f32(keys[0][1]), f32(keys[-1][1])
         endpoints.append({"m_Start": first, "m_Stop": final})
-        frames[SENTINEL].append((channel, 0, 0, 0, first))
-        if keys[0][0] > 0:
-            frames[0].append((channel, 0, 0, 0, first))
-        for stamp, coefficients in scalar_segments(keys):
-            frames[stamp].append((channel, *coefficients))
-        if f32(keys[-1][0]) < f32(duration):
-            frames[f32(duration)].append((channel, 0, 0, 0, final))
+        channels.append(channel_frames(channel, keys, first, final))
 
     for path, columns in sorted(by_path.items()):
         path_hash = crc32(path.encode("utf-8"))
@@ -149,15 +162,28 @@ def stream_motion(document, transforms, material_channels=()):
                              "customType": 0, "isPPtrCurve": 0})
             for axis in axes:
                 keys = columns.get(f"{kind}.{axis}", [[0, transforms[path][field][axis], 0, 0, True]])
-                add_scalar(keys)
+                add_channel(keys)
+    for path, keys in sorted((activation or {}).items()):
+        path_hash = crc32(path.encode("utf-8"))
+        require(path in transforms and path_hash not in hashes and keys and keys[0][0] == 0
+                and all(type(value) is int and value in (0, 1) and 0 <= stamp <= f32(duration)
+                        and (index == 0 or stamp > keys[index - 1][0])
+                        for index, (stamp, value) in enumerate(keys)), "Invalid held GameObject activation curve.")
+        hashes.add(path_hash)
+        bindings.append({"path": path_hash, "attribute": crc32(b"m_IsActive"), "script": pptr(), "typeID": 1,
+                         "customType": 0, "isPPtrCurve": 0})
+        add_channel([[stamp, value, 0, 0, True] for stamp, value in keys])
     for binding, keys in material_channels:
         bindings.append(binding)
-        add_scalar(keys)
+        add_channel(keys)
     raw = bytearray()
-    for time, frame in sorted(frames.items()):
+    timestamp = itemgetter(0)
+    for time, rows in groupby(merge(*channels, key=timestamp), key=timestamp):
+        frame = list(rows)
         raw.extend(pack("<fI", time, len(frame)))
-        for row in frame:
+        for _, row in frame:
             raw.extend(pack("<Iffff", *row))
+        require(len(raw) <= MAX_BYTES * 2, "The packed native transform clip exceeds its size limit.")
     raw.extend(pack("<fI", float("inf"), 0))
     require(len(raw) <= MAX_BYTES * 2, "The packed native transform clip exceeds its size limit.")
     data = [item[0] for item in iter_unpack("<I", raw)]
@@ -224,11 +250,16 @@ def write_timeline(raw, motion, target_path):
     return result, clip.path_id
 
 
-def install(stage, timeline, animator, document, *, material_targets=None):
+def install(stage, timeline, animator, document, *, generated_curves=(), activation=None,
+            material_targets=None, laser_skin_template=None):
+    require(laser_skin_template is None or material_targets is not None and not (generated_curves or activation),
+            "The combined stage needs standalone material targets and a single laser source.")
+    require(stage.startswith(b"UnityFS\0"), "The stage is not a plaintext UnityFS bundle.")
     env = UnityPy.load(stage)
+    scene_identity = parsed_scene_identity(env)
     rig, game, transforms, target_path = transform_tree(env)
-    material_receipt = {}
-    channels = ()
+    material_receipt, laser_receipt = {}, {}
+    channels, targets = (), {}
     if material_targets is not None:
         from stage_timeline_materials import material_channels, material_target_geometry
 
@@ -236,18 +267,33 @@ def install(stage, timeline, animator, document, *, material_targets=None):
         channels = material_channels(rig.assets_file, transforms, targets, document)
         material_receipt = {"materialBindings": len(channels), "materialDraws": sum(map(len, targets.values())),
                             "stageGeometry": geometry}
-    motion = stream_motion(document, transforms, channels)
+    if laser_skin_template is not None:
+        from stage_timeline_laser import prepare_rig, verify_rig
+
+        protected = {path for paths in targets.values() for path in paths}
+        generated_curves, activation, receipts, checks = prepare_rig(
+            rig, transforms, laser_skin_template, document, protected_paths=protected)
+        path_hashes = Counter(crc32(path.encode("utf-8")) for path in transforms)
+        require(all(path_hashes[binding["path"]] == 1 for binding, _ in channels),
+                "A material path changed or shares a Unity path hash with a new laser joint.")
+        laser_receipt = {"laserEmitters": receipts}
+    motion = stream_motion(document, transforms, channels, generated_curves=generated_curves, activation=activation)
     animator_id = add_animator(rig, game, animator)
     stage_output = env.file.save(packer="lz4")
-    require(scene_identity(stage_output) == scene_identity(stage), "The supplied stage identity or dependencies changed.")
-    read_back = [asset.objects[animator_id] for asset in UnityPy.load(stage_output).assets
+    reopened = UnityPy.load(stage_output)
+    require(parsed_scene_identity(reopened) == scene_identity, "The supplied stage identity or dependencies changed.")
+    read_back = [asset.objects[animator_id] for asset in reopened.assets
                  if asset.name == rig.assets_file.name and animator_id in asset.objects]
     require(len(read_back) == 1 and read_back[0].type.name == "Animator"
             and read_back[0].read_typetree()["m_GameObject"] == pptr(rig.path_id), "The stage Animator did not round-trip.")
+    if laser_skin_template is not None:
+        verify_rig(read_back[0].assets_file, checks)
     timeline_output, clip = write_timeline(timeline, motion, target_path)
+    activation_count = len(activation or {})
     return stage_output, timeline_output, {"target": target_path, "clipPathId": clip,
-                                           "transformBindings": len(motion[1]) - len(channels),
-                                           "scalarChannels": len(motion[2]), **material_receipt}
+                                           "transformBindings": len(motion[1]) - activation_count - len(channels),
+                                           "activationBindings": activation_count, "scalarChannels": len(motion[2]),
+                                           **material_receipt, **laser_receipt}
 
 
 def main():
