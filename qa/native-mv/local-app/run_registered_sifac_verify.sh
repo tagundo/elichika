@@ -127,7 +127,8 @@ if [[ $# == 5 ]]; then
   phase=standalone-registration
   register_fixture "$private/standalone-fixture" "$private/standalone-stage/stage.unity3d" \
     --standalone-transform-animator "$private/body-audio/body.unity3d" \
-    --standalone-material-targets "$private/standalone-stage/material-targets.json"
+    --standalone-material-targets "$private/standalone-stage/material-targets.json" \
+    --standalone-laser-skin-template "$private/body-audio/nico-model.unity3d"
   register_prop "$private/standalone-fixture"
   bash qa/native-mv/standalone/run_registered_standalone.sh \
     "$private/standalone-fixture" "$4" "$5" "$python" || standalone_status=$?
