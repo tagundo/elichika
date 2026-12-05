@@ -656,8 +656,6 @@ jobs:
                 --stage-scene --serial "$device" --apk "$work/local.apk" --apk-sha256 "$(sha256sum "$work/local.apk" | cut -d ' ' -f 1)" \
                 --fixture-root "$work/stage-scene" --fixture "$work/stage-scene-receipt.json" \
                 --stock-pack "$work/stage-stock/original-packs/pkgd/d09zd7" > "$work/stage-install.json"
-              install_stock_cache "$work/stage-stock/private-mv-cache.zip"
-              adb -s "$device" shell run-as com.tagundo.elichika rm -f files/mv-lab-stock-cache.zip files/files/pkgd/d09zd7
             fi
             if [[ "$EDITOR_DIAGNOSTICS" == web-only ]]; then
               "$work/editor-venv/bin/python" -B qa/native-mv/local-app/editor_web_only_qa.py \
