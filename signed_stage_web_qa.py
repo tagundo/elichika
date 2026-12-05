@@ -192,12 +192,12 @@ def android_diagnostics(device):
         "ownerPidNow": device.pid(),
         "ownerHasFocus": any(APP in line for line in focus),
         "anyWindowFocused": bool(focus),
-        "exitReasons": re.findall(r"(?:reason|subreason)=\\d+\\s*\\(([A-Z0-9_ -]{1,44})\\)", exits, flags=re.I)[-12:],
+        "exitReasons": re.findall(r"(?:reason|subreason)=\d+\s*\(([A-Z0-9_ -]{1,44})\)", exits, flags=re.I)[-12:],
         "appInCrashBuffer": APP in log,
-        "nativeFatalSignalInCrashBuffer": bool(re.search(r"Fatal signal|signal \\d+ \\(SIG", log)),
+        "nativeFatalSignalInCrashBuffer": bool(re.search(r"Fatal signal|signal \d+ \(SIG", log)),
         "pythonExceptionInCrashBuffer": "com.chaquo" in log,
         "webViewRendererLost": bool(re.search(
-            r"onRenderProcessGone|Renderer process[^\\n]{0,120}(?:crash|kill|terminat|died)|AwBrowserTerminator",
+            r"onRenderProcessGone|Renderer process[^\n]{0,120}(?:crash|kill|terminat|died)|AwBrowserTerminator",
             events, re.I)),
         "appLowMemoryKillInSystemLog": any(re.search(r"lmkd|low.memory", line, re.I) and APP in line
                                            for line in events.splitlines()),
