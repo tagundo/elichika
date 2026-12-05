@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Install and re-open actual MV files by touching the signed Android Stage UI."""
+
+import argparse
+from contextlib import closing
+import hashlib
+import json
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+from tempfile import TemporaryDirectory
+from xml.etree import ElementTree
+from zipfile import ZipFile
+
+from editor_transport_qa import APP, Device, ensure, position, wait_for
+from install_mv_song_pack_qa import (LIVE, catalog, device_hashes, finish_install, forwarded,
+                                     installed_apk, pack_identity, ready_tool, verify_catalog)
+
+
+OPEN = ("Open mod or project", "모드 또는 프로젝트 열기", "Modまたはプロジェクトを開く")
+BROWSE = ("Browse device files", "기기에서 파일 열기", "端末からファイルを開く")
+REVIEW = ("Install MV?", "MV를 설치할까요?", "MVをインストールしますか？")
+INSTALL = ("Install MV", "MV 설치", "MVをインストール")
+ROOTS = ("Show roots", "Open navigation drawer", "루트 표시", "ナビゲーション ドロワーを開く")
+DOWNLOADS = ("Downloads", "Download", "다운로드", "ダウンロード")
+DOCUMENTS = {"com.android.documentsui", "com.google.android.documentsui"}
+EVENT_REQUEST = re.compile(rb"GET /api/jobs/([0-9a-f]{12})/events HTTP/1\.[01]")
+
+
+def tree(device):
+    path = "/data/local/tmp/elichika-signed-stage-chooser.xml"
+    device.run("shell", "uiautomator", "dump", path, timeout=13, required=False)
+    xml = device.run("shell", "cat", path, required=False)
+    device.run("shell", "rm", "-f", path, required=False)
+    try:
+        return tuple(ElementTree.fromstring(xml).iter("node"))
+    except ElementTree.ParseError:
+        return ()
+
+
+def select(nodes, *, label=(), identity="", packages=(APP,), enabled=False):
+    for node in nodes:
+        if node.get("package") not in packages or not position(node) or (enabled and node.get("enabled") != "true"):
+            continue
+        if (identity and node.get("resource-id", "").rsplit("/", 1)[-1] == identity
+                or node.get("text") in label or node.get("content-desc") in label):
+            return node
+    return None
+
+
+def observe(device, description, **options):
+    return wait_for(description, lambda: select(tree(device), **options), 65, lambda value: value is not None)
+
+
+def tap(device, node):
+    device.run("shell", "input", "tap", *map(str, position(node)))
+
+
+def registry(device, root):
+    with TemporaryDirectory(prefix="stage-chooser-registry-") as folder:
+        snapshot = Path(folder) / "masterdata.db"
+        with snapshot.open("xb") as output:
+            subprocess.run([*device.command, "exec-out", "cat", f"{root}/assets/db/gl/masterdata.db"],
+                           stdout=output, stderr=subprocess.PIPE, timeout=35, check=True)
+        with closing(sqlite3.connect(snapshot.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+            db.execute("PRAGMA trusted_schema=OFF")
+            table = db.execute("SELECT 1 FROM sqlite_schema WHERE name='_elichika_mv_song_pack_receipt'").fetchone()
+            row = db.execute("SELECT digest FROM _elichika_mv_song_pack_receipt WHERE live_id=?", (LIVE,)).fetchone() if table else None
+            return row[0] if row else None
+
+
+def declared_profile(path):
+    with ZipFile(path) as archive:
+        profile = json.loads(archive.read("manifest.json"))["targets"]["editor"]
+        raw = archive.read("catalog/editor.json")
+    identity = hashlib.sha256(raw).hexdigest()
+    ensure(identity == profile["catalog"]["sha256"], "Editor catalog digest differs from its package header")
+    return identity, profile.get("replaces")
+
+
+def seed_document(device, path, name, sha):
+    destination = f"/sdcard/Download/{name}"
+    device.run("shell", "mkdir", "-p", "/sdcard/Download")
+    device.run("push", str(path), destination, timeout=90)
+    ensure(device.run("shell", "sha256sum", destination, timeout=35).split() == [sha, destination],
+           "The bytes available to Android DocumentsUI differ from the selected package")
+    device.run("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d",
+               f"file://{destination}", required=False)
+
+
+def install_through_picker(device, editor, root, capture, filename, before, report, prior_jobs):
+    report["phase"] = "stage-open"
+    tap(device, observe(device, "the real Stage Open toolbar action", label=OPEN, identity="mv-open", enabled=True))
+    tap(device, observe(device, "the Stage device-file button", label=BROWSE, identity="picker-device-files", enabled=True))
+    report["phase"] = "android-documents"
+    wait_for("Android's system document picker", lambda: any(n.get("package") in DOCUMENTS for n in tree(device)), 40)
+    report["androidDocumentsVisible"] = True
+    document = select(tree(device), label=(filename,), packages=DOCUMENTS, enabled=True)
+    if document is None:
+        tap(device, observe(device, "the Android document root menu", label=ROOTS, packages=DOCUMENTS, enabled=True))
+        tap(device, observe(device, "the Android Downloads document root", label=DOWNLOADS, packages=DOCUMENTS, enabled=True))
+        document = observe(device, "the exact stock Android document row", label=(filename,), packages=DOCUMENTS, enabled=True)
+    tap(device, document)
+    report["phase"] = "stage-confirm"
+    observe(device, "the real Stage MV install review", label=REVIEW, identity="mv-song-pack-title")
+    ensure(registry(device, root) == before, "Stage review changed the catalog before Android UI confirmation")
+    baseline = capture.stat().st_size
+    tap(device, observe(device, "the real Stage Install MV button", label=INSTALL, enabled=True))
+    report["phase"] = "stage-job"
+
+    def browser_job():
+        with capture.open("rb") as stream:
+            stream.seek(baseline)
+            jobs = EVENT_REQUEST.findall(stream.read(1024 * 1024))
+        return next((job.decode("ascii") for job in jobs if job.decode("ascii") not in prior_jobs), "")
+
+    # Observe the job ID from the real WebView's EventSource connection. A
+    # read-only replay of that same SSE job supplies the actual install receipt.
+    job = wait_for("the real Stage WebView installation event request", browser_job, 120)
+    receipt = {}
+    finish_install(editor, job, stage_open=True, receipt=receipt)
+    report.update(phase="verified", installComplete=True, browserJob=job,
+                  confirmedInStage=True, liveId=receipt["installedMv"]["liveId"])
+    return job
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--serial", required=True)
+    parser.add_argument("--apk", required=True, type=Path)
+    parser.add_argument("--apk-sha256", required=True)
+    parser.add_argument("--previous", required=True, type=Path)
+    parser.add_argument("--previous-sha256", required=True)
+    parser.add_argument("--pack", required=True, type=Path)
+    parser.add_argument("--pack-sha256", required=True)
+    parser.add_argument("--capture", required=True, type=Path)
+    parser.add_argument("--report", required=True, type=Path)
+    args = parser.parse_args()
+    report = {"status": "IN_PROGRESS", "phase": "identify", "apkSha256": args.apk_sha256,
+              "packageSha256": args.pack_sha256, "trials": {}}
+    try:
+        before_pack = pack_identity(args.previous, args.previous_sha256)
+        next_pack = pack_identity(args.pack, args.pack_sha256)
+        before, _ = declared_profile(args.previous)
+        after, predecessors = declared_profile(args.pack)
+        ensure(isinstance(predecessors, list) and len(predecessors) == 2 and after != before
+               and before in {entry["sha256"] for entry in predecessors},
+               "The exact revision does not declare both predecessors and include the Android update baseline")
+        report["editorPredecessors"] = 2
+        device = Device("adb", args.serial)
+
+        def booted():
+            device.run("connect", args.serial, required=False)
+            return device.run("shell", "getprop", "sys.boot_completed", required=False).strip() == "1"
+
+        wait_for("the clean Android guest", booted, 150)
+        ensure(device.platform()["abi"] == "arm64-v8a" and device.run("shell", "id", "-u").strip() == "0"
+               and not device.run("shell", "pm", "path", APP, required=False).strip() and not device.run("reverse", "--list").strip(),
+               "A clean disposable rooted ARM64 Android guest is required")
+        user = device.run("shell", "cmd", "activity", "get-current-user").strip()
+        ensure(user.isdecimal(), "Android did not identify the active local user")
+        root = f"/data/user/{user}/{APP}/files"
+        report["phase"] = "install-apk"
+        device.run("install", "--abi", "arm64-v8a", "--no-streaming", str(args.apk), timeout=180)
+        installed_apk(device, args.apk_sha256)
+        seed_document(device, args.previous, "stage-r1.sifasmv", args.previous_sha256)
+        seed_document(device, args.pack, "stage-r3.sifasmv", args.pack_sha256)
+        device.run("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
+        device.run("shell", "appops", "set", "--uid", APP, "MANAGE_EXTERNAL_STORAGE", "allow")
+        device.run("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
+        device.launch_editor()
+        pid = wait_for("the exact signed Elichika process", device.pid, 70)
+        tap_position = wait_for("the real Android 3D MV tab", device.tab_position, 120)
+        device.run("shell", "input", "tap", *map(str, tap_position))
+        with forwarded(device, 8772) as admin, forwarded(device, 8770) as editor:
+            wait_for("the installed MV tool", lambda: ready_tool(admin), 105)
+            ensure(not catalog(editor) and registry(device, root) is None,
+                   "The Stage gate already has the selected 0540 MV before installation")
+            steps = ("initial", "upgrade", "retry")
+            trials = {label: {} for label in steps}
+            report["trials"] = trials
+            jobs, hashes = set(), None
+            for label, filename, installed, expected, package in (
+                ("initial", "stage-r1.sifasmv", None, before, before_pack),
+                ("upgrade", "stage-r3.sifasmv", before, after, next_pack),
+                ("retry", "stage-r3.sifasmv", after, after, next_pack),
+            ):
+                report["phase"] = label
+                job = install_through_picker(device, editor, root, args.capture, filename, installed, trials[label], jobs)
+                ensure(job not in jobs, "Stage reused the previous installation job ID")
+                jobs.add(job)
+                device.require_pid(pid)
+                ensure(registry(device, root) == expected, "The app did not persist the selected editor catalog digest")
+                verify_catalog(catalog(editor))
+                current = device_hashes(device, root, package)
+                if label == "retry":
+                    ensure(current == hashes, "Retry changed the selected Android catalog or installed payload bytes")
+                    report["androidFilesUnchangedOnRetry"] = True
+                hashes = current
+                trials[label].update(catalogSha256=expected, payloadFiles=len(package["files"]))
+        report.update(status="PASS_SIGNED_ANDROID_STAGE_SAF_INSTALL", phase="finished")
+    except Exception as error:
+        report.update(status="FAIL_SIGNED_ANDROID_STAGE_SAF_INSTALL", failureType=type(error).__name__)
+        raise
+    finally:
+        args.report.write_text(json.dumps(report, allow_nan=False) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,138 @@
+name: Verify signed Android Stage file picker install and retry
+
+on:
+  workflow_dispatch:
+    inputs:
+      revision_asset:
+        description: Exact owner-only draft MV package asset ID
+        type: string
+        required: true
+      revision_sha256:
+        description: SHA-256 of the exact owner-only draft MV package
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: write # Only used to read existing owner-only draft assets.
+
+jobs:
+  stage-picker:
+    if: github.repository == 'tagundo/elichika'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    env:
+      BUILD_RUN: '47527860959'
+      BUILD_HEAD: 0532ad8da047bf37f867fc44b7a988ee2750621a
+      OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
+      PREVIOUS_SHA: 1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5
+      REVISION_ASSET: ${{ inputs.revision_asset }}
+      REVISION_SHA: ${{ inputs.revision_sha256 }}
+      REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pin and fetch the exact signed build and private input packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$REVISION_ASSET" =~ ^[0-9]+$ && "$REVISION_SHA" =~ ^[a-f0-9]{64}$ ]]
+          work="$RUNNER_TEMP/signed-stage-picker"
+          mkdir "$work"
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN"
+          gh api "$run" | jq -e --arg head "$BUILD_HEAD" '
+            .path==".github/workflows/android.yml" and .head_sha==$head and .event=="workflow_dispatch"
+            and .head_branch=="codex/mv-installed-ribbon-app"' >/dev/null
+          gh api "$run/jobs?per_page=100" | jq -e 'any(.jobs[]; .name=="build" and .conclusion=="success")' >/dev/null
+          artifact=$(gh api "$run/artifacts?per_page=100" | jq -er --arg head "$BUILD_HEAD" --argjson run "$BUILD_RUN" '
+            [.artifacts[] | select(.name=="elichika-release-apk" and .expired==false and .workflow_run.id==$run
+              and .workflow_run.head_sha==$head and (.digest | test("^sha256:[a-f0-9]{64}$")))]
+            | select(length==1) | .[0]')
+          id=$(jq -er .id <<< "$artifact")
+          digest=$(jq -er '.digest | sub("^sha256:"; "")' <<< "$artifact")
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$work/apk.zip"
+          printf '%s  %s\n' "$digest" "$work/apk.zip" | sha256sum --check --status
+          [[ "$(unzip -Z1 "$work/apk.zip")" == elichika-2026.12.05.10.apk ]]
+          unzip -p "$work/apk.zip" elichika-2026.12.05.10.apk > "$work/release.apk"
+          unlink "$work/apk.zip"
+          sha256sum "$work/release.apk" | cut -d ' ' -f 1 > "$work/apk.sha"
+          gh api "repos/$GITHUB_REPOSITORY/releases/470192077" | jq -e \
+            --arg prev "sha256:$PREVIOUS_SHA" --arg revision "sha256:$REVISION_SHA" --argjson id "$REVISION_ASSET" '
+              .draft==true and any(.assets[]; .id==836093090 and .digest==$prev)
+              and any(.assets[]; .id==$id and .state=="uploaded" and .size>0 and .digest==$revision
+                and .name=="SIFAC-0540-Hands-and-Ribbon.sifasmv")' >/dev/null
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/836093090" > "$work/old.sifasmv"
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$REVISION_ASSET" > "$work/new.sifasmv"
+          printf '%s  %s\n' "$PREVIOUS_SHA" "$work/old.sifasmv" "$REVISION_SHA" "$work/new.sifasmv" | sha256sum --check --status
+      - name: Run the signed build on disposable ARM64 Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/signed-stage-picker"
+          test "$(uname -m)" = aarch64
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends adb apksigner aapt tcpdump python3-venv
+          signer=$(apksigner verify --print-certs "$work/release.apk" | \
+            awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' | sort -u)
+          [[ "$signer" == "$OFFICIAL_SIGNER" ]]
+          package=$(aapt dump badging "$work/release.apk")
+          [[ "$package" == "package: name='com.tagundo.elichika' versionCode='2026120510' versionName='2026.12.05.10'"* ]]
+          if grep -q '^application-debuggable' <<< "$package"; then exit 1; fi
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          mkdir "$work/android-data"
+          docker run --detach --privileged --name elichika-signed-stage-picker \
+            --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
+            androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1280 \
+            androidboot.redroid_height=1024 androidboot.redroid_fps=30 ro.secure=0
+      - name: Touch Android Stage Open, choose a system document and confirm each install
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/signed-stage-picker"
+          python3 -m venv "$work/venv"
+          "$work/venv/bin/pip" install --disable-pip-version-check websockets==15.0.1
+          guest=$(docker inspect --format '{{.State.Pid}}' elichika-signed-stage-picker)
+          # Passively retain bounded headers of loopback GET requests only. The
+          # actual browser touches install and sends the EventSource job request.
+          sudo nsenter -t "$guest" -n timeout 900 tcpdump -n -p -A -l -s 160 -i lo \
+            'ip and tcp dst port 8770 and tcp[((tcp[12] & 0xf0) >> 2):4] = 0x47455420' \
+            > "$work/headers.log" 2> "$work/observer.log" &
+          observer=$!
+          trap 'sudo kill "$observer" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 20); do
+            if grep -q 'listening on lo' "$work/observer.log"; then break; fi
+            sleep 1
+          done
+          grep -q 'listening on lo' "$work/observer.log"
+          "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_stage_document_picker.py \
+            --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$(cat "$work/apk.sha")" \
+            --previous "$work/old.sifasmv" --previous-sha256 "$PREVIOUS_SHA" --pack "$work/new.sifasmv" \
+            --pack-sha256 "$REVISION_SHA" --capture "$work/headers.log" --report "$work/result.json"
+          jq -e '.status=="PASS_SIGNED_ANDROID_STAGE_SAF_INSTALL" and .androidFilesUnchangedOnRetry==true
+            and all(.trials[]; .androidDocumentsVisible and .confirmedInStage and .installComplete)' "$work/result.json" >/dev/null
+      - name: Retain only bounded verification metadata
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-stage-document-picker-result
+          path: ${{ runner.temp }}/signed-stage-picker/result.json
+          if-no-files-found: ignore
+          retention-days: 1
+      - name: Remove disposable device and inputs
+        if: always()
+        shell: bash
+        run: |
+          docker rm -f elichika-signed-stage-picker >/dev/null 2>&1 || true
+          work="$RUNNER_TEMP/signed-stage-picker"
+          for file in apk.zip release.apk old.sifasmv new.sifasmv headers.log observer.log; do
+            if [[ -f "$work/$file" ]]; then unlink "$work/$file"; fi
+          done
