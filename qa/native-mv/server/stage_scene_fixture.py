@@ -122,9 +122,10 @@ def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=Fal
     require(not (bundle is not None and synthetic_mesh), "Use a provided bundle or the synthetic mesh.")
     mesh = None
     if synthetic_mesh:
-        from stage_scene_mesh import replace_mesh, synthetic_geometry
+        from stage_scene_mesh import replace_mesh, synthetic_geometry, synthetic_textures
 
-        raw, mesh = replace_mesh(stock, synthetic_geometry())
+        textures = synthetic_textures()
+        raw, mesh = replace_mesh(stock, synthetic_geometry(len(textures)), textures=textures)
     else:
         raw = stock if bundle is None else native._read(bundle, bundle.suffix.lower(), 32 * 1024 * 1024)
     base_name, internal, version, dependencies, externals = scene_identity(stock)
@@ -187,6 +188,12 @@ def verify_playback(receipt, device, screenshot=None):
         witnessed = {int(number) for number in re.findall(r"\bstageMeshVertices=(\d+)\b", log)}
         require(witnessed == {vertices}, "Unity did not bind the expected replacement geometry to the stage MeshFilter.")
         geometry = {"loadedStageMeshVertices": vertices}
+        if "textureWidths" in receipt["mesh"]:
+            widths = receipt["mesh"]["textureWidths"]
+            bound = {tuple(map(int, list_.split(",")))
+                     for list_ in re.findall(r"\bstageMaterialTextureWidths=(\d+(?:,\d+)*)\b", log)}
+            require(bound == {tuple(widths)}, "Unity did not bind the expected stage renderer material textures.")
+            geometry.update(loadedStageMaterialSlots=len(widths), loadedStageMaterialTextureWidths=widths)
     if screenshot is not None:
         require(device.capture_preview(screenshot, pid), "Android did not capture the staged original scene.")
     device.require_same_apk_uid(pid, worker)

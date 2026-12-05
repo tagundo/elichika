@@ -653,7 +653,7 @@ struct Game {
     }
 
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
-    int32_t loadedStageMeshVertexCount(Ref stageName) {
+    std::string loadedStageMesh(Ref stageName) {
         const Class string = klass("System", "String");
         const Class object = klass("UnityEngine", "Object"), gameObject = klass("UnityEngine", "GameObject");
         const Class component = klass("UnityEngine", "Component");
@@ -668,6 +668,7 @@ struct Game {
         const auto count = filters ? api.array_length(filters) : 0;
         if (count > 512) throw std::runtime_error("Stage MeshFilter enumeration exceeded its scope");
         Ref ground = nullptr;
+        Ref groundNode = nullptr;
         for (int32_t index = 0; index < static_cast<int32_t>(count); ++index) {
             const Ref item = arrayItem(filters, index);
             const Ref node = item ? call(owner, item) : nullptr;
@@ -678,8 +679,37 @@ struct Game {
             if (!shared || text(call(meshName, shared)) != u"ground") continue;
             if (ground) throw std::runtime_error("Loaded stage has an ambiguous ground mesh");
             ground = shared;
+            groundNode = node;
         }
-        return ground ? value<int32_t>(method(mesh, "get_vertexCount", false, klass("System", "Int32")), ground) : 0;
+        if (!ground) return " stageMeshVertices=0";
+        const Class integer = klass("System", "Int32");
+        const auto vertexCount = value<int32_t>(method(mesh, "get_vertexCount", false, integer), ground);
+        std::string result = " stageMeshVertices=" + std::to_string(vertexCount);
+        try {
+            const Class renderer = klass("UnityEngine", "Renderer"), material = klass("UnityEngine", "Material");
+            const Class texture = klass("UnityEngine", "Texture");
+            const Class meshRenderer = klass("UnityEngine", "MeshRenderer");
+            void *args[] = {api.type_get_object(api.class_get_type(meshRenderer))};
+            const Ref boundRenderer = call(method(gameObject, "GetComponent", false, component,
+                                                  {klass("System", "Type")}), groundNode, args);
+            const Ref materials = boundRenderer ? call(method(renderer, "get_sharedMaterials", false, material, {}, true),
+                                                       boundRenderer) : nullptr;
+            const auto slots = materials ? api.array_length(materials) : 0;
+            if (slots == 0 || slots > 64) return result;
+            const auto mainTexture = method(material, "get_mainTexture", false, texture);
+            const auto width = method(texture, "get_width", false, integer);
+            std::string widths;
+            for (int32_t i = 0; i < static_cast<int32_t>(slots); ++i) {
+                const Ref item = arrayItem(materials, i);
+                const Ref diffuse = item ? call(mainTexture, item) : nullptr;
+                if (i) widths += ',';
+                widths += std::to_string(diffuse ? value<int32_t>(width, diffuse) : 0);
+            }
+            result += " stageMaterialTextureWidths=" + widths;
+        } catch (const std::exception &) {
+            result += " stageMaterialTextureWidths=unavailable";
+        }
+        return result;
     }
 
     std::string loadedComparisonIdentity(Ref director, int32_t asset) {
@@ -725,7 +755,7 @@ struct Game {
             " timelineKeyHex=" + keyHex + " stageScene=" + sceneName;
         if (sceneName == "bg0006_01_s1") {
             try {
-                identity += " stageMeshVertices=" + std::to_string(loadedStageMeshVertexCount(name));
+                identity += loadedStageMesh(name);
             } catch (const std::exception &) {
                 identity += " stageMeshVertices=unavailable";
             }
