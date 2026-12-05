@@ -82,7 +82,7 @@ def verify_motion(log, key, *, full=False):
     for asset, member, observed, _, _, socket, materials in _MERGED.findall(log):
         if (int(asset), int(member), observed) != (ASSET, MEMBER, key) or not socket.endswith("/LeftHand"):
             continue
-        rows = [_SUBMESH.fullmatch(record) for record in materials.split(",")]
+        rows = [_SUBMESH.fullmatch(record) for record in materials.rstrip(".").split(",")]
         if all(rows) and {row[1] for row in rows} == slots and all(row[5] == "1" for row in rows):
             visible += 1
     ensure(visible, "The original merged microphone and ribbon material partitions were never both visible")
@@ -122,6 +122,7 @@ def main():
     device.run("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
     device.run("shell", "appops", "set", "--uid", APP, "MANAGE_EXTERNAL_STORAGE", "allow")
     evidence = {"phase": "launch", "packSha256": package["sha256"], "bindingOnly": args.binding_only}
+    print("Ribbon gate: private pinned candidate ready", flush=True)
     try:
         with opened_editor(device) as (editor, pid):
             evidence["phase"] = "install"
@@ -134,6 +135,7 @@ def main():
                 ensure(user.isdecimal(), "Could not identify the Android app owner")
                 device_hashes(device, f"/data/user/{user}/{APP}/files", package)
             evidence["installedPayloadHashesMatch"] = True
+            print("Ribbon gate: actual Stage installation verified", flush=True)
             evidence["phase"] = "load-original"
             editor.click("#mv-import-game")
             for selector, value in (("#mv-game-region", "gl"), ("#mv-game-platform", "android"),
@@ -156,6 +158,7 @@ def main():
             if not state["playing"]:
                 editor.play_control(False)
             evidence["phase"] = "native-playback"
+            print("Ribbon gate: same-UID original Unity worker ready for full playback", flush=True)
             def observed():
                 log = device.native_mv_log(worker)
                 if args.binding_only:

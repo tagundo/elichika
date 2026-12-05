@@ -869,7 +869,9 @@ jobs:
           trap 'if test -f "$pack"; then unlink "$pack"; fi' EXIT
           python3 -m venv "$work/ribbon-venv"
           python="$work/ribbon-venv/bin/python"
-          "$python" -m pip install --disable-pip-version-check websockets==15.0.1 cryptography==50.0.0
+          "$python" -m pip install --disable-pip-version-check websockets==15.0.1 cryptography==50.0.0 Pillow==11.3.0
+          export PYTHONPATH="$PWD/qa/native-mv/server"
+          "$python" -B qa/native-mv/local-app/check_registered_ribbon.py --help >/dev/null
           "$python" -B qa/native-mv/local-app/sifac_ribbon_qa_relay.py receive \
             --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
             --commit "$GITHUB_SHA" --output "$pack" --bytes "$RIBBON_BYTES" --sha256 "$RIBBON_SHA256"
