@@ -3,9 +3,11 @@
 import argparse
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 from shutil import copyfileobj
-from zipfile import ZIP_DEFLATED, ZipFile
+from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from live_install_core import encrypt_bytes
 from mv_song_catalog_delta import validate_delta
@@ -95,11 +97,18 @@ def _rewrite_catalog(snapshot, profile, timeline, body):
     return replacements
 
 
-def build(archive, output, timelines, body):
+def _entry(name):
+    entry = ZipInfo(name)
+    entry.compress_type = ZIP_DEFLATED
+    entry.external_attr = 0o600 << 16
+    return entry
+
+
+def _write_package(archive, output, timelines, body):
     if body is not None and not body.startswith(b"UnityFS\x00"):
         raise ValueError("Expected a verified plaintext Unity body clip bundle.")
     encrypted_body = encrypt_bytes(body) if body is not None else None
-    with ZipFile(archive) as base, ZipFile(output, "x", compression=ZIP_DEFLATED, compresslevel=1) as updated:
+    with ZipFile(archive) as base, ZipFile(output, "x") as updated:
         manifest = json.loads(base.read("manifest.json"))
         if (manifest["liveId"], manifest["assetId"]) != (93000, 9300001):
             raise ValueError("Expected the 0540 full MV pack.")
@@ -119,21 +128,29 @@ def build(archive, output, timelines, body):
                 profile["files"]["static/" + new] = descriptor
                 member = "payload/" + descriptor["sha256"]
                 if member not in included:
-                    updated.writestr(member, data)
+                    updated.writestr(_entry(member), data)
                     included.add(member)
             validate_delta(snapshot, live_id=93000, asset_id=9300001,
                            pack_names={Path(path).name for path in profile["files"] if path.startswith("static/")})
             catalog = _json(snapshot)
             profile["catalog"] = _descriptor(catalog)
-            updated.writestr(name, catalog)
-            updated.writestr(f"catalog/{target}.previous.json", previous)
+            updated.writestr(_entry(name), catalog)
+            updated.writestr(_entry(f"catalog/{target}.previous.json"), previous)
             for item in profile["files"].values():
                 member = "payload/" + item["sha256"]
                 if member not in included:
-                    with base.open(member) as source, updated.open(member, "w") as dest:
+                    with base.open(member) as source, updated.open(_entry(member), "w") as dest:
                         copyfileobj(source, dest)
                     included.add(member)
-        updated.writestr("manifest.json", _json(manifest))
+        updated.writestr(_entry("manifest.json"), _json(manifest))
+
+
+def build(archive, output, timelines, body):
+    with TemporaryDirectory(prefix=".sifac-0540-revision-", dir=output.parent) as temporary:
+        package = Path(temporary) / output.name
+        _write_package(archive, package, timelines, body)
+        package.chmod(0o600)
+        os.link(package, output)
 
 
 def main():
