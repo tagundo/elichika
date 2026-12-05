@@ -1,0 +1,133 @@
+"""Read native post-processing settings after the uninstrumented Stage capture."""
+
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import threading
+import time
+from zipfile import ZipFile
+
+from editor_transport_qa import ORIGINAL_WORKER, ensure
+from install_mv_song_pack_qa import forwarded
+
+
+AGENT = r"""
+  rpc.exports.signedstagepost = function () {
+    requireReady();
+    return H.onMain(function () {
+      var ctx = new Ctx("frame", {budget:{soft:250,hard:600}}), camera = "UnityEngine.Camera";
+      var directors = readDirectors(ctx), core = liveCoreCameras(ctx)[0];
+      return {clock:readClock(ctx,directors), directorDuration:directors.main && directors.main.item.duration,
+        post:core ? postProcessValues(ctx,core.object) : null,
+        cameras:cameraCensus(ctx).slice(0,8).map(function (row) {
+          return {main:row.role === "main", enabled:g(ctx,"UnityEngine.Behaviour","get_enabled",row.object,bool),
+            pixelWidth:g(ctx,camera,"get_pixelWidth",row.object), pixelHeight:g(ctx,camera,"get_pixelHeight",row.object),
+            depth:g(ctx,camera,"get_depth",row.object), hdr:g(ctx,camera,"get_allowHDR",row.object,bool),
+            targetTexture:g(ctx,camera,"get_targetTexture",row.object,function (t) { return textureInfo(ctx,t,"targetTexture"); })};
+        })};
+    });
+  };
+"""
+
+
+def bounded(call, timeout=12):
+    value, errors = [], []
+
+    def run():
+        try:
+            value.append(call())
+        except Exception as error:
+            errors.append(error)
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        raise TimeoutError("Original readback callback timed out")
+    if errors:
+        raise errors[0]
+    return value[0]
+
+
+def main_thread_proof(device, worker, apk, toolkit):
+    script = toolkit.read_bytes()
+    ensure(sha256(script).hexdigest() == "81b9238cbd4c214e1f39d5d8f9c9296a816a64c9e8574acbc58e7526c9e7432f",
+           "The pinned Unity main thread validator changed")
+    stock = rb"com\.klab\.lovelive\.allstars(?:\.global)?"
+    ensure(script.count(stock) == 1, "The native worker allowlist anchor changed")
+    namespace = {}
+    exec(script.replace(stock, re.escape(ORIGINAL_WORKER).encode("ascii")), namespace)
+    with ZipFile(apk) as archive, tempfile.TemporaryDirectory() as temporary:
+        lib = archive.extract("lib/arm64-v8a/libunity.so", temporary)
+        notes = subprocess.check_output(["readelf", "-n", lib], timeout=10, text=True)
+    build_ids = re.findall(r"Build ID: ([a-f0-9]{40})\b", notes)
+    ensure(len(build_ids) == 1, "The exact signed libunity.so has no unique GNU build ID")
+    stat_path = f"/proc/{worker}/stat"
+    start_time = namespace["proc_stat_starttime"](device.run("shell", "cat", stat_path), worker)
+    for attempt in range(2):
+        raw = device.run("shell", "debuggerd", "-b", str(worker), timeout=15)
+        try:
+            found = namespace["select_unity_main_tid"](raw, expected_pid=worker, expected_package=ORIGINAL_WORKER,
+                                                       expected_unity_build_id=build_ids[0])
+            break
+        except namespace["TidProofError"]:
+            if attempt == 1:
+                raise
+    tid = found["main_tid"]
+    comm = device.run("shell", "cat", f"/proc/{worker}/task/{tid}/comm").strip()
+    ensure(comm == "UnityMain" and start_time == namespace["proc_stat_starttime"](device.run("shell", "cat", stat_path), worker),
+           "The native worker identity changed during main thread validation")
+    return {"pid": worker, "tid": tid, "comm": comm, "source": "native-debuggerd-engine-loop-and-proc-comm",
+            "nativeBacktraceSha256": sha256(raw.encode()).hexdigest()}
+
+
+def numeric_tree(value):
+    if isinstance(value, dict):
+        return {key: value if key == "source" and isinstance(value, str)
+                and value in {"PostProcessingBehaviour.profile", "LiveCoreCameraPostProcess.profile"}
+                else numeric_tree(value) for key, value in value.items()}
+    if isinstance(value, list):
+        return [numeric_tree(item) for item in value]
+    return value if value is None or type(value) in (int, float, bool) else None
+
+
+@contextmanager
+def observe(device, worker, apk, toolkit, executable):
+    import frida
+
+    proof = main_thread_proof(device, worker, apk, toolkit)
+    bundle = Path(__file__).resolve().parents[3] / "qa-mvdump" / "unity_ui.mvdump.bundle.js"
+    raw = bundle.read_bytes()
+    manifest = json.loads(bundle.with_suffix(".manifest.json").read_text())
+    anchor = b"  globalThis.QA_MVDUMP_EXT ="
+    ensure(sha256(raw).hexdigest() == manifest["sha256"] and raw.count(anchor) == 1,
+           "The pinned read-only runtime observer changed")
+    source = b"globalThis.QA_CACHED_BOOTSTRAP_ONLY=true;\n" + raw.replace(anchor, AGENT.encode() + anchor)
+    command = "/data/local/tmp/elichika-original-readback"
+    device.run("push", str(executable), command, timeout=20)
+    device.run("shell", "chmod", "755", command)
+    device.run("shell", "sh", "-c", f"'nohup {command} -l 127.0.0.1:27042 >/dev/null 2>&1 </dev/null &'", timeout=8)
+    time.sleep(.6)
+    with forwarded(device, 27042) as port:
+        manager = frida.get_device_manager()
+        remote = bounded(lambda: manager.add_remote_device(f"127.0.0.1:{port}"))
+        session = bounded(lambda: remote.attach(worker))
+        observer = session.create_script(source.decode())
+        try:
+            bounded(observer.load)
+            observed = bounded(lambda: observer.exports_sync.enablecached(proof), timeout=16)
+            ensure(observed.get("mainIdentityProof") == proof, "Unity did not confirm the independently observed thread")
+            yield lambda: numeric_tree(bounded(observer.exports_sync.signedstagepost))
+        finally:
+            try:
+                disposal = bounded(observer.exports_sync.dispose, timeout=5)
+                if disposal.get("redirected") is True:
+                    bounded(observer.unload, timeout=5)
+                    bounded(session.detach, timeout=5)
+            except Exception:
+                # The disposable guest is removed next. An unresolved posted delegate must not be unloaded.
+                pass

@@ -180,8 +180,13 @@ def main():
     parser.add_argument("--report", required=True, type=Path)
     parser.add_argument("--require-original-mode", action="store_true")
     parser.add_argument("--private-original-frames", type=Path)
+    parser.add_argument("--post-observer-server", type=Path)
+    parser.add_argument("--post-observer-toolkit", type=Path)
     args = parser.parse_args()
     capture_only = args.private_original_frames is not None
+    if (args.post_observer_server or args.post_observer_toolkit) and not (
+            capture_only and args.post_observer_server and args.post_observer_toolkit):
+        parser.error("the optional post observer requires a capture and both pinned observer files")
     if not capture_only and not (args.previous and args.previous_sha256):
         parser.error("the upgrade gate requires --previous and --previous-sha256")
     report = {"status": "IN_PROGRESS", "phase": "identify", "apkSha256": args.apk_sha256,
@@ -263,7 +268,10 @@ def main():
                 from capture_signed_original_stage import capture_original
 
                 report["phase"] = "original-frame-capture"
-                report["nativeOriginal"] = capture_original(device, pid, args.private_original_frames, tree, select, tap)
+                observer_config = ((args.apk, args.post_observer_toolkit, args.post_observer_server)
+                                   if args.post_observer_server else None)
+                report["nativeOriginal"] = capture_original(device, pid, args.private_original_frames, tree, select, tap,
+                                                           post_observer=observer_config)
         report.update(status="PASS_SIGNED_ANDROID_STAGE_ORIGINAL_CAPTURE" if capture_only
                       else "PASS_SIGNED_ANDROID_STAGE_SAF_INSTALL", phase="finished")
     except Exception as error:

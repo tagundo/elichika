@@ -19,9 +19,9 @@ PLAY = ("Play", "재생", "再生")
 PAUSE = ("Pause", "일시 정지", "一時停止")
 SIDE_PANEL = ("Side panel", "사이드 패널", "サイドパネル")
 TIMELINE_GRIP = ("Timeline height", "타임라인 높이", "タイムラインの高さ")
-PNG_NAMES = {55.0: "0540-Android-Original-Stage-Expanded-55s.png",
-             79.2: "0540-Android-Original-Stage-Expanded-79s.png"}
-VIDEO_NAME = "0540-Android-Original-Stage-Expanded-79s.mp4"
+PNG_NAMES = {55.0: "0540-R6-Android-Original-Stage-55s.png",
+             79.2: "0540-R6-Android-Original-Stage-79s.png"}
+VIDEO_NAME = "0540-R6-Android-Original-Stage-79s.mp4"
 
 
 def live_clock(nodes):
@@ -70,10 +70,16 @@ def seek(device, seconds, tree, select, tap):
     ensure(rectangle is not None, "The real Stage playhead has no on-screen rectangle")
     left, top, right, bottom = map(int, rectangle.groups())
     ensure(right - left >= 120, "The real Stage playhead is too narrow for touch seeking")
-    x = round(left + 7 + (right - left - 14) * seconds / timeline[1])
-    device.run("shell", "input", "tap", str(x), str((top + bottom) // 2))
-    actual = wait_for("the Stage playhead near the requested original frame", lambda: live_clock(tree(device)),
-                      30, lambda clock: clock is not None and abs(clock[0] - seconds) <= 2.3)
+    pixels_per_second = (right - left - 14) / timeline[1]
+    x = round(left + 7 + pixels_per_second * seconds)
+    for attempt in range(3):
+        device.run("shell", "input", "tap", str(x), str((top + bottom) // 2))
+        actual = wait_for("the Stage playhead near the requested original frame", lambda: live_clock(tree(device)),
+                          18, lambda clock: clock is not None and abs(clock[0] - seconds) <= 3)
+        if abs(actual[0] - seconds) <= .45:
+            break
+        x = min(right - 7, max(left + 7, x + round(pixels_per_second * (seconds - actual[0]))))
+    ensure(abs(actual[0] - seconds) <= .75, "The real Stage playhead did not reach the requested frame")
     time.sleep(.6)
     return actual[0]
 
@@ -138,9 +144,12 @@ def expand_preview(device, pid, initial, tree, select, tap):
 
 
 def playing_picture(device, pid, worker, viewport, directory, timestamp, tree, select, tap):
-    paused = seek(device, timestamp - 1.4, tree, select, tap)
-    rest = visible_picture(device, pid, worker, viewport, directory)
-    play = select(tree(device), label=PLAY, enabled=True)
+    paused = seek(device, timestamp, tree, select, tap)
+    frame = visible_picture(device, pid, worker, viewport, directory)
+    nodes = tree(device)
+    after = live_clock(nodes)
+    ensure(after is not None and abs(after[0] - paused) <= .04, "The named Original snapshot was not at a held playhead")
+    play = select(nodes, label=PLAY, enabled=True)
     ensure(play is not None, "Stage Play was unavailable after seeking")
     tap(device, play)
     clock = wait_for("the original Stage clock to advance after Play", lambda: live_clock(tree(device)), 30,
@@ -150,13 +159,13 @@ def playing_picture(device, pid, worker, viewport, directory, timestamp, tree, s
     second = visible_picture(device, pid, worker, viewport, directory)
     latest = live_clock(tree(device))
     change = picture_change(first, second)
-    motion = {"requestedSeconds": timestamp, "pausedSeconds": paused, "stageSeconds": clock[0],
-              "clockAfterCapture": latest[0] if latest else None, "pausedToPlayingPixels": round(picture_change(rest, first), 6),
+    motion = {"requestedSeconds": timestamp, "snapshotSeconds": paused, "playingSeconds": clock[0],
+              "clockAfterPlaybackCheck": latest[0] if latest else None, "pausedToPlayingPixels": round(picture_change(frame, first), 6),
               "playingPixelChange": round(change, 6)}
     print(json.dumps({"nativeViewCapture": motion}), flush=True)
-    ensure(latest and latest[0] > clock[0] and abs(clock[0] - timestamp) <= 4.5 and change >= .002,
+    ensure(latest and latest[0] > clock[0] and change >= .002,
            "The rendered Original viewport did not visibly advance in the requested playback window")
-    return first, motion
+    return frame, motion
 
 
 def try_record(device, pid, worker, viewport, directory, tree, select, tap):
@@ -212,7 +221,30 @@ def try_record(device, pid, worker, viewport, directory, tree, select, tap):
             path.unlink(missing_ok=True)
 
 
-def capture_original(device, pid, directory, tree, select, tap):
+def measure_post(device, worker, configuration, tree, select, tap):
+    from signed_original_post_observer import observe
+
+    samples = []
+    try:
+        paused = seek(device, 58.0, tree, select, tap)
+        with observe(device, worker, *configuration) as sample:
+            for target in [58.0, 83.0]:
+                if target != 58.0:
+                    paused = seek(device, target, tree, select, tap)
+                reading = sample()
+                clock = reading["clock"]["directorTime"]
+                reading["requestedSeconds"] = target
+                reading["snapshotSeconds"] = paused
+                reading["timeVerified"] = (type(clock) in (float, int) and abs(clock - target) <= .75)
+                samples.append(reading)
+        return {"samples": samples}
+    except Exception as error:
+        detail = str(error)
+        code = detail if re.fullmatch(r"[A-Z_]{10,64}", detail) else None
+        return {"samples": samples, "failureType": type(error).__name__, "failureCode": code}
+
+
+def capture_original(device, pid, directory, tree, select, tap, *, post_observer=None):
     directory.mkdir(mode=0o700)
     worker, viewport = wait_for("the original Unity frame of exact GL live 93000",
                                 lambda: worker_ready(device, pid), 185, interval=1)
@@ -228,6 +260,8 @@ def capture_original(device, pid, directory, tree, select, tap):
             picture.save(output, format="PNG", optimize=True)
         frames.append({"name": name, "sha256": sha256(target.read_bytes()).hexdigest(), "bytes": target.stat().st_size,
                        **motion})
+    seek(device, 79.2, tree, select, tap)
     video = try_record(device, pid, worker, viewport, directory, tree, select, tap)
     return {"scene": 93000, "viewport": list(viewport), "layout": layout, "nativeWorker": True,
-            "frames": frames, "video": video}
+            "frames": frames, "video": video,
+            "postObservation": measure_post(device, worker, post_observer, tree, select, tap) if post_observer else None}
