@@ -1,0 +1,18 @@
+name: Verify 0540 original Unity member geometry
+on:
+  push:
+    branches: [codex/native-mv-member-skin-observation]
+
+jobs:
+  original-member-skin:
+    if: github.repository == 'tagundo/elichika'
+    permissions:
+      actions: read
+      contents: write # Read the existing owner-only draft asset.
+    uses: ./.github/workflows/native-mv-runtime.yml
+    with:
+      verify_editor: true
+      editor_diagnostics: private-worker-boot
+      editor_host_run_id: '47512330018'
+      verify_sifac: true
+      verify_existing_0540_skin: true

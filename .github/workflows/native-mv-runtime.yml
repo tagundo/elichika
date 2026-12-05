@@ -15,6 +15,9 @@ on:
       verify_sifac:
         type: boolean
         default: false
+      verify_existing_0540_skin:
+        type: boolean
+        default: false
       verify_sifac_standalone:
         type: boolean
         default: false
@@ -785,8 +788,26 @@ jobs:
             python3 -B qa/native-mv/server/verify_camera_clip_proof.py \
               "$work/private-camera/camera-proof-receipt.json" "$work/evidence/host.log" "$work/evidence/camera-clip-proof.json"
           fi
+      - name: Inspect the installed 0540 member in original Unity
+        if: success() && inputs.verify_sifac && inputs.verify_existing_0540_skin
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_REPOSITORY" == tagundo/elichika &&
+             "$GITHUB_REF" == refs/heads/codex/native-mv-member-skin-observation ]]
+          work="$RUNNER_TEMP/mv"
+          pack="$work/SIFAC-0540.sifasmv"
+          trap 'unlink "$pack" 2>/dev/null || true' EXIT
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/836093090" > "$pack"
+          python3 -m venv "$work/member-skin-venv"
+          "$work/member-skin-venv/bin/pip" install --disable-pip-version-check websockets==15.0.1
+          "$work/member-skin-venv/bin/python" -B qa/native-mv/local-app/check_registered_member_skin.py \
+            --serial 127.0.0.1:5555 --pack "$pack"
       - name: Verify the privately registered 0540 MV in original Unity
-        if: success() && inputs.verify_sifac
+        if: success() && inputs.verify_sifac && !inputs.verify_existing_0540_skin
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -801,7 +822,7 @@ jobs:
           bash qa/native-mv/local-app/run_registered_sifac_verify.sh \
             "$RUNNER_TEMP/mv/local.apk" 127.0.0.1:5555 "$RUNNER_TEMP/sifac-0540-metrics.json" "${standalone_args[@]}"
       - uses: actions/upload-artifact@v4
-        if: always() && inputs.verify_sifac && !inputs.verify_sifac_standalone_only
+        if: always() && inputs.verify_sifac && !inputs.verify_sifac_standalone_only && !inputs.verify_existing_0540_skin
         with:
           name: sifac-0540-original-engine-metrics
           path: ${{ runner.temp }}/sifac-0540-metrics.json

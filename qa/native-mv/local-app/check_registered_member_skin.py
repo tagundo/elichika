@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Report 0540 actor geometry and local/world motion from original Unity."""
+
+import argparse
+import json
+from pathlib import Path
+import re
+
+from editor_transport_qa import Device, ensure, wait_for
+from install_mv_song_pack_qa import (
+    PACKAGE_SHA, catalog, forwarded, pack_identity, ready_tool, start_install, upload_for_stage, verify_catalog,
+)
+from replay_registered_mv_qa import COSTUME, opened_editor
+
+ROW = re.compile(
+    r"Original member skins deck=(\d+) timeMS=(\d+) actors=(\d+) initialized=(\d+) "
+    r"animated=(\d+) skins=(\d+) cameraVisible=(\d+) firstMember=(\d+) "
+    r"body=([\d/]+) hair=([\d/]+) face=([\d/]+)"
+    r"(?: rootMM=([\d,-]+) rootQ1e4=([\d,-]+) rootScale1e3=([\d,-]+))?"
+    r"(?: (?:parentMM=([\d,-]+) parentQ1e4=([\d,-]+)|parent=none))?"
+    r"(?: hipsLocalMM=([\d,-]+) hipsWorldMM=([\d,-]+))?"
+)
+FIELDS = ("deck", "timeMS", "actors", "initialized", "animated", "skins", "cameraVisible", "firstMember")
+VECTORS = ("rootMM", "rootQ1e4", "rootScale1e3", "parentMM", "parentQ1e4", "hipsLocalMM", "hipsWorldMM")
+
+
+def samples(log):
+    unique = {}
+    for match in ROW.finditer(log):
+        lanes = match.groups()
+        metadata = dict(zip(FIELDS, map(int, lanes[:8])))
+        for name, value in zip(("body", "hair", "face"), lanes[8:11]):
+            values = [int(part) for part in value.split("/")]
+            ensure(len(values) == 5, "Unexpected original member skin record shape")
+            metadata[name] = dict(zip(("vertices", "indices", "bones", "materials", "cameraVisible"), values))
+        for name, value in zip(VECTORS, lanes[11:]):
+            if value is not None:
+                metadata[name] = [int(part) for part in value.split(",")]
+        unique[metadata["timeMS"]] = metadata
+    return list(unique.values())
+
+
+def verify(samples_seen):
+    early = next((row for row in samples_seen if row["timeMS"] < 3000), None)
+    late = next((row for row in samples_seen if 22000 <= row["timeMS"] < 24000), None)
+    ensure(early and late, "Original Unity did not report 0540 skin observations near the start and 22 seconds")
+    for row in (early, late):
+        ensure(row["deck"] == 1 and row["actors"] == 1 and row["firstMember"] == 9
+               and row["initialized"] == 1 and row["animated"] == 1, "The live rig did not instantiate Nico")
+        body = row["body"]
+        ensure(body["vertices"] == 6223 and body["indices"] == 23130 and body["materials"] > 0
+               and body["bones"] > 0, "The live rig did not bind the stock Nico costume body skin")
+        ensure(len(row.get("rootQ1e4", ())) == 4 and len(row.get("hipsLocalMM", ())) == 3
+               and len(row.get("hipsWorldMM", ())) == 3, "The live Nico root and hip basis were unavailable")
+    ensure(early["body"]["cameraVisible"] or late["body"]["cameraVisible"],
+           "The active Nico body did not report camera visibility")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--serial", required=True)
+    parser.add_argument("--pack", type=Path, required=True)
+    args = parser.parse_args()
+    package = pack_identity(args.pack, PACKAGE_SHA)
+    device = Device("adb", args.serial, isolated_editor=True)
+    device.run("shell", "pm", "grant", "com.tagundo.elichika", "android.permission.POST_NOTIFICATIONS")
+    device.run("shell", "appops", "set", "--uid", "com.tagundo.elichika", "MANAGE_EXTERNAL_STORAGE", "allow")
+    stage = "editor"
+    worker = None
+    with opened_editor(device) as (editor, pid):
+        try:
+            stage = "install"
+            with forwarded(device, 8770) as modtools, forwarded(device, 8772) as admin:
+                wait_for("the MV installer", lambda: ready_tool(admin), 120)
+                path = upload_for_stage(modtools, args.pack, package)
+                start_install(admin, modtools, path, stage_open=True, receipt={})
+                verify_catalog(catalog(modtools))
+            stage = "original-load"
+            editor.click("#mv-import-game")
+            for selector, value in (("#mv-game-region", "gl"), ("#mv-game-platform", "android"),
+                                    ("#mv-game-song", "93000"), ("#mv-game-variant", "9300001"), ("#mv-game-deck", "1")):
+                editor.select(selector, value)
+            if not editor.evaluate("document.querySelector('#mv-game-download').checked", read_only=True):
+                editor.click("#mv-game-download")
+            editor.click("#mv-game-load")
+
+            def frame():
+                state = editor.original_status()
+                ensure(state["phase"] != "error", "The original engine reported a playback failure")
+                return state if state["phase"] == "ready" and all(device.original_engine(pid).values()) else None
+
+            state = wait_for("the registered original Unity frame", frame, 160)
+            worker = device.renderer_pid(pid)
+            device.require_same_apk_uid(pid, worker)
+            ensure(set(COSTUME.findall(device.native_mv_log(worker))) == {("9", "400092002")},
+                   "The original engine did not load Nico's registered costume binding")
+            stage = "playback"
+            if not state["playing"]:
+                editor.play_control(False)
+            wait_for("actor and hips observation at 22 native seconds",
+                     lambda: any(22000 <= row["timeMS"] < 24000 for row in samples(device.native_mv_log(worker))), 55,
+                     interval=1)
+            stage = "verify"
+            verify(samples(device.native_mv_log(worker)))
+        finally:
+            if worker is None:
+                worker = device.renderer_pid(pid)
+            print(json.dumps({"phase": stage, "samples": samples(device.native_mv_log(worker)) if worker else []},
+                             sort_keys=True), flush=True)
+
+
+if __name__ == "__main__":
+    main()
