@@ -1,7 +1,7 @@
-name: Verify full revised 0540 in original Unity
+name: Verify authored 0540 corrections in original Unity
 on:
   push:
-    branches: [codex/0540-full-native-replay]
+    branches: [codex/0540-full-merged-native-replay]
 
 jobs:
   original-member-skin:

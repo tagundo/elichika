@@ -99,9 +99,16 @@ def full_playthrough(device, worker, stage, evidence):
            observed["rootQ1e4"] == [0, 0, 0, 10000] and observed["rootScale1e3"] == [1000, 1000, 1000],
            "The original actor did not follow the validated stage-aligned path")
     evidence["bodyFollowsStageBasis"] = True
-    evidence["stageGeometry"] = verify_stage_geometry(log, {key: stage[key] for key in ("vertices", "draws")})
-    evidence["stageShafts"] = verify_stage_shafts(log, {"start": stage["shaftStart"], "draws": stage["shaftMeshes"]})
-    evidence["stageCrackers"] = verify_stage_cracker(log, {"starts": stage["crackerCueSeconds"]})
+    checks = (
+        ("stageGeometry", verify_stage_geometry, {key: stage[key] for key in ("vertices", "draws")}),
+        ("stageShafts", verify_stage_shafts, {"start": stage["shaftStart"], "draws": stage["shaftMeshes"]}),
+        ("stageCrackers", verify_stage_cracker, {"starts": stage["crackerCueSeconds"]}),
+    )
+    for name, check, expected in checks:
+        try:
+            evidence[name] = check(log, expected)
+        except RuntimeError as failure:
+            evidence.setdefault("witnessFailures", {})[name] = str(failure)
 
 
 def main():
@@ -157,12 +164,24 @@ def main():
             stage = "verify"
             log = device.native_mv_log(worker)
             rows = samples(log)
-            evidence["prop"] = verify_live_member_prop(log, prop)
-            verify(rows)
+            try:
+                evidence["prop"] = verify_live_member_prop(log, prop)
+            except RuntimeError as failure:
+                evidence.setdefault("witnessFailures", {})["prop"] = str(failure)
+                evidence["propDiagnostics"] = {
+                    "direct": log.count("Original member prop asset="),
+                    "merged": log.count("Original merged member prop asset="),
+                    "unavailable": log.count("Original member prop observation unavailable"),
+                }
+            try:
+                verify(rows)
+            except RuntimeError as failure:
+                evidence.setdefault("witnessFailures", {})["actor"] = str(failure)
             if args.full_playthrough:
                 stage = "full-playthrough"
                 full_playthrough(device, worker, json.loads(args.stage_receipt.read_text()), evidence)
-                stage = "verified"
+            ensure(not evidence.get("witnessFailures"), "One or more original Unity render witnesses did not pass")
+            stage = "verified"
         finally:
             if worker is None:
                 worker = device.renderer_pid(pid)

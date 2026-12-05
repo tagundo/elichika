@@ -15,6 +15,8 @@
         const Method find = method(transform, "Find", false, transform, {string});
         void *args[] = {api.string_new("Reference/Move/Hips_Position")};
         const Ref hips = call(find, rig, args), parent = call(getParent, rig);
+        void *hipsBoneArgs[] = {api.string_new("Hips")};
+        const Ref hipsBone = hips ? call(find, hips, hipsBoneArgs) : nullptr;
         const auto units = [](const auto &values, double multiplier) {
             std::string result;
             for (const auto value : values) {
@@ -37,8 +39,8 @@
         }
         if (hips) {
             result += " hipsLocalMM=" + units(value<Vector>(getLocal, hips), 1000.) +
-                " hipsWorldMM=" + units(value<Vector>(getPosition, hips), 1000.) +
-                " hipsQ1e4=" + units(value<Quaternion>(getLocalRotation, hips), 10000.);
+                " hipsWorldMM=" + units(value<Vector>(getPosition, hips), 1000.);
+            if (hipsBone) result += " hipsQ1e4=" + units(value<Quaternion>(getLocalRotation, hipsBone), 10000.);
         } else {
             result += " hips=missing";
         }

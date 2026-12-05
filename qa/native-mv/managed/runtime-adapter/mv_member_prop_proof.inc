@@ -82,11 +82,18 @@
                 }
                 const Ref rootObject = call(getGame, propRoot);
                 if (!rootObject) throw std::runtime_error("Original member prop root lacks a GameObject");
+                const std::string identity = "asset=" + std::to_string(assetId) + " member=" + std::to_string(memberId) +
+                    " keyHex=" + propertyKeyHex + " timeMS=" + std::to_string(std::lround(seconds * 1000.)) +
+                    " handMM=" + handMm + " socket=" + path;
+                if (assetId == 9300001) {
+                    const Ref actorObject = call(getGame, boundAnimator);
+                    const auto merged = actorObject ? memberPropMergedDraws(actorObject, propRoot, gameObject, component,
+                                                                            transform, type, boolean, integer) : "";
+                    if (!merged.empty()) return "Original merged member prop " + identity + " materials=" + merged;
+                }
                 const auto drawRecords = memberPropDraws(rootObject, propRoot, gameObject, transform, component, type, integer, boolean);
                 if (drawRecords.empty()) return {};
-                return "Original member prop asset=" + std::to_string(assetId) + " member=" + std::to_string(memberId) +
-                       " keyHex=" + propertyKeyHex + " timeMS=" + std::to_string(std::lround(seconds * 1000.)) +
-                       " handMM=" + handMm + " socket=" + path + " draws=" + drawRecords;
+                return "Original member prop " + identity + " draws=" + drawRecords;
             }
         }
         return {};
@@ -109,6 +116,87 @@
             node = call(parent, node);
         }
         return {};
+    }
+
+    std::string memberPropMergedDraws(Ref actor, Ref propRoot, Class gameObject, Class component,
+                                      Class transform, Class type, Class boolean, Class integer) {
+        // QA witnesses for the two known material slots of the registered 0540 prop.
+        const Class skinned = klass("UnityEngine", "SkinnedMeshRenderer"), renderer = klass("UnityEngine", "Renderer");
+        const Class mesh = klass("UnityEngine", "Mesh"), material = klass("UnityEngine", "Material");
+        const Class texture = klass("UnityEngine", "Texture"), indexType = klass("System", "UInt32");
+        const Class string = klass("System", "String"), object = klass("UnityEngine", "Object");
+        const Method getDraws = method(gameObject, "GetComponentsInChildren", false, component, {type, boolean}, true);
+        const Method getGame = method(component, "get_gameObject", false, gameObject);
+        const Method getActive = method(gameObject, "get_activeInHierarchy", false, boolean);
+        const Method getEnabled = method(renderer, "get_enabled", false, boolean);
+        const Method getVisible = method(renderer, "get_isVisible", false, boolean);
+        const Method getMaterials = method(renderer, "get_sharedMaterials", false, material, {}, true);
+        const Method mainTexture = method(material, "get_mainTexture", false, texture);
+        const Method getWidth = method(texture, "get_width", false, integer);
+        const Method getHeight = method(texture, "get_height", false, integer);
+        const Method getName = method(object, "get_name", false, string);
+        const Method getParent = method(transform, "get_parent", false, transform);
+        const Method getBones = method(skinned, "get_bones", false, transform, {}, true);
+        const Method getMesh = method(skinned, "get_sharedMesh", false, mesh);
+        const Method vertices = method(mesh, "get_vertexCount", false, integer);
+        const Method submeshes = method(mesh, "get_subMeshCount", false, integer);
+        const Method indices = method(mesh, "GetIndexCount", false, indexType, {integer});
+        uint8_t includeInactive = 1;
+        void *args[] = {api.type_get_object(api.class_get_type(skinned)), &includeInactive};
+        const Ref draws = call(getDraws, actor, args);
+        const auto count = draws ? api.array_length(draws) : 0;
+        if (!count || count > 128) return {};
+        constexpr std::array<std::u16string_view, 2> names{u"nicomic_fur_mt", u"nicomic_mt"};
+        constexpr std::array<const char *, 2> keys{"nicomic_fur_mt", "nicomic_mt"};
+        std::array<std::string, 2> observed{};
+        bool duplicated = false;
+        for (int32_t i = 0; i < static_cast<int32_t>(count); ++i) {
+            const Ref draw = arrayItem(draws, i);
+            const Ref owner = draw ? call(getGame, draw) : nullptr;
+            if (!owner || !value<uint8_t>(getActive, owner) || !value<uint8_t>(getEnabled, draw)) continue;
+            const Ref surfaces = call(getMaterials, draw), geometry = call(getMesh, draw);
+            if (!surfaces || !geometry) continue;
+            const auto surfaceCount = api.array_length(surfaces);
+            const auto parts = value<int32_t>(submeshes, geometry);
+            if (surfaceCount > 64 || parts < 1 || parts > 64) continue;
+            for (int32_t slot = 0; slot < parts && static_cast<uintptr_t>(slot) < surfaceCount; ++slot) {
+                const Ref surface = arrayItem(surfaces, slot);
+                if (!surface) continue;
+                auto name = text(call(getName, surface));
+                constexpr std::u16string_view suffix = u" (Instance)";
+                if (name.size() > suffix.size() && name.substr(name.size() - suffix.size()) == suffix) {
+                    name.remove_suffix(suffix.size());
+                }
+                const auto match = std::find(names.begin(), names.end(), name);
+                if (match == names.end()) continue;
+                const size_t index = static_cast<size_t>(match - names.begin());
+                const Ref bitmap = call(mainTexture, surface), joints = call(getBones, draw);
+                const auto jointCount = joints ? api.array_length(joints) : 0;
+                if (!bitmap || !jointCount || jointCount > 512) continue;
+                unsigned propBones = 0;
+                for (int32_t bone = 0; bone < static_cast<int32_t>(jointCount); ++bone) {
+                    Ref at = arrayItem(joints, bone);
+                    for (unsigned depth = 0; at && depth < 32; ++depth) {
+                        if (at == propRoot) {
+                            ++propBones;
+                            break;
+                        }
+                        at = call(getParent, at);
+                    }
+                }
+                if (!propBones) continue;
+                duplicated |= !observed[index].empty();
+                void *indexArgs[] = {&slot};
+                observed[index] = std::string(keys[index]) + ":" +
+                    std::to_string(value<uint32_t>(indices, geometry, indexArgs)) + ":" +
+                    std::to_string(value<int32_t>(vertices, geometry)) + ":" + std::to_string(propBones) + ":" +
+                    std::to_string(value<uint8_t>(getVisible, draw) != 0) + ":" +
+                    std::to_string(value<int32_t>(getWidth, bitmap)) + "x" +
+                    std::to_string(value<int32_t>(getHeight, bitmap));
+            }
+        }
+        if (duplicated || observed[0].empty() || observed[1].empty()) return {};
+        return observed[0] + "," + observed[1];
     }
 
     std::string memberPropDraws(Ref root, Ref propRoot, Class gameObject, Class transform, Class component, Class type,
