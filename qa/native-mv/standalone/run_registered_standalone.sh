@@ -2,7 +2,13 @@
 set -euo pipefail
 umask 077
 
-fixture=$(realpath -- "$1")
+probe=()
+home_hook=()
+case "$1" in
+  --stock-download) probe=(--probe download) ;;
+  --stock-home) probe=(--probe home); home_hook=(--stop-at-home) ;;
+  *) fixture=$(realpath -- "$1") ;;
+esac
 client=$(realpath -- "$2")
 metrics=$(realpath -m -- "$3")
 python=$4
@@ -18,8 +24,17 @@ serial=127.0.0.1:5556
 container_started=false
 source_created=false
 phase=tooling
+evidence="$scratch/evidence"
+startup_log="$scratch/startup.log"
+write_startup_metrics() {
+  "$python" -B "$root/qa/native-mv/standalone/startup_metrics.py" --evidence "$evidence" \
+    --log "$startup_log" --metrics "$metrics" --exit-code "$1" "${probe[@]}"
+}
 cleanup() {
   code=$?
+  if [[ "$code" != 0 && "$phase" == playback && ( ${#probe[@]} == 0 || ! -e "$metrics" ) ]]; then
+    write_startup_metrics "$code" || true
+  fi
   if "$container_started"; then
     adb disconnect "$serial" >/dev/null 2>&1 || true
     docker rm -f -v "$container" >/dev/null 2>&1 || true
@@ -31,8 +46,9 @@ cleanup() {
   fi
   rm -rf -- "$scratch"
   if [[ "$code" != 0 && ! -e "$metrics" ]]; then
-    printf '{"schema":"elichika.registered-standalone-mv/1","status":"failed","phase":"%s"}\n' \
-      "$phase" > "$metrics"
+    schema=elichika.registered-standalone-mv/1
+    if [[ ${#probe[@]} != 0 ]]; then schema=elichika.standalone-native-startup/1; fi
+    printf '{"schema":"%s","status":"failed","phase":"%s"}\n' "$schema" "$phase" > "$metrics"
   fi
 }
 trap cleanup EXIT
@@ -52,8 +68,7 @@ toolkit_ref=c04501f6ad25184dd63deadd9e976e835756ad2c
 git init -q "$toolkit"
 git -C "$toolkit" fetch -q --depth 1 https://github.com/tagundo/elichika.git "$toolkit_ref"
 git -C "$toolkit" checkout -q --detach "$toolkit_ref"
-"$qa_python" -B "$root/qa/native-mv/standalone/prepare_toolkit.py" --toolkit "$toolkit"
-evidence="$scratch/evidence"
+"$qa_python" -B "$root/qa/native-mv/standalone/prepare_toolkit.py" --toolkit "$toolkit" "${home_hook[@]}"
 "$qa_python" -B "$toolkit/qa/prepare_ocr_languages.py" --destination "$scratch/tessdata" --evidence "$evidence"
 
 progress package
@@ -81,9 +96,12 @@ source_created=true
 git -C "$server" submodule update --init --recursive --depth 1 assets modtools
 "$qa_python" -B "$toolkit/qa/build_host_go_fixture.py" --source-root "$server" \
   --source-sha "$source_sha" --output "$scratch/host"
-live=$(PYTHONPATH="$root/qa/native-mv/server:$root/modtools:$root" "$python" -B \
-  "$root/qa/native-mv/standalone/prepare_server.py" --fixture "$fixture" --destination "$server")
-[[ "$live" =~ ^[1-9][0-9]*$ ]]
+if [[ ${#probe[@]} == 0 ]]; then
+  live=$(PYTHONPATH="$root/qa/native-mv/server:$root/modtools:$root" "$python" -B \
+    "$root/qa/native-mv/standalone/prepare_server.py" --fixture "$fixture" --destination "$server")
+  [[ "$live" =~ ^[1-9][0-9]*$ ]]
+  export REGISTERED_STANDALONE_FIXTURE="$fixture" REGISTERED_STANDALONE_METRICS="$metrics" MV_EXPORT_LIVE="$live"
+fi
 
 progress android
 docker run --detach --privileged --name "$container" --publish "$serial:5555" --volume /data "$REDROID_IMAGE" \
@@ -108,14 +126,25 @@ adb -s "$serial" shell chmod 644 /data/local/tmp/webview-command-line
 adb -s "$serial" shell settings --user 0 put secure immersive_mode_confirmations confirmed
 
 progress playback
-export REGISTERED_STANDALONE_FIXTURE="$fixture" REGISTERED_STANDALONE_METRICS="$metrics"
-export MV_EXPORT_LIVE="$live" MV_EXPORT_FALLBACK_LIVE= MV_FOV_ORIENTATION=portrait MV_EXPORT_LANDSCAPE=1
+export MV_EXPORT_FALLBACK_LIVE= MV_FOV_ORIENTATION=portrait MV_EXPORT_LANDSCAPE=1
 export TESSDATA_PREFIX="$scratch/tessdata" OMP_THREAD_LIMIT=1 PYTHONDONTWRITEBYTECODE=1
 unset GH_TOKEN GITHUB_TOKEN
-timeout --signal=TERM --kill-after=30s 3000s "$qa_python" -B "$toolkit/qa/native_ocr_control.py" \
-  --serial "$serial" --fixtures "$scratch/fixtures.json" --host-server-root "$server" \
-  --host-server-receipt "$scratch/host/host-go-fixture.json" --server-source "$server" \
-  --client-apk "$client" --evidence "$evidence" --mv-focus --unity-agent "$toolkit/qa/unity_ui.registered.bundle.js" \
-  --frida-server "$scratch/frida-server" --max-seconds 2400 --one-native-download-retry
-jq -e '.status == "verified" and .naturalFinish == true' "$metrics" >/dev/null
+ocr_args=(--mv-focus --unity-agent "$toolkit/qa/unity_ui.registered.bundle.js"
+  --frida-server "$scratch/frida-server" --max-seconds 2400 --one-native-download-retry)
+if [[ ${probe[1]:-} == download ]]; then ocr_args=(--download-start-diagnostic --max-seconds 600); fi
+exit_code=0
+(
+  cd "$toolkit"
+  timeout --signal=TERM --kill-after=30s 3000s "$qa_python" -Bu "$toolkit/qa/native_ocr_control.py" \
+    --serial "$serial" --fixtures "$scratch/fixtures.json" --host-server-root "$server" \
+    --host-server-receipt "$scratch/host/host-go-fixture.json" --server-source "$server" \
+    --client-apk "$client" --evidence "$evidence" "${ocr_args[@]}"
+) > "$startup_log" 2>&1 || exit_code=$?
+if [[ ${#probe[@]} == 0 ]]; then
+  [[ "$exit_code" == 0 ]] || exit "$exit_code"
+  jq -e '.status == "verified" and .naturalFinish == true' "$metrics" >/dev/null
+else
+  write_startup_metrics "$exit_code"
+  jq -e '.status == "verified"' "$metrics" >/dev/null
+fi
 progress finished

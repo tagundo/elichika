@@ -1,0 +1,192 @@
+"""Project a private r8 startup report onto publishable QA measurements."""
+
+import argparse
+import json
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+
+SCHEMA = "elichika.registered-standalone-mv/1"
+PROBE_SCHEMA = "elichika.standalone-native-startup/1"
+REPORT_LIMIT = 8 * 1024 * 1024
+LOG_TAIL = 1024 * 1024
+STATUSES = {
+    "INCOMPLETE", "FAIL", "RUNNING", "RUNNING_MV_FOCUS", "RUNNING_REGULAR_LIGHT_DIAGNOSTIC",
+    "PARTIAL_NATIVE_STARTUP_PROGRESS", "PARTIAL_REGULAR_LIGHT_DOWNLOAD_STARTED",
+    "NATIVE_HOME_CANDIDATE_FOR_READ_ONLY_SCENE_VERIFICATION", "BLOCKED_BEFORE_MV", "WRONG_SONG",
+    "OBSERVER_FAILED", "OBSERVER_POISONED", "REGISTERED_STANDALONE_FAILED", "REGISTERED_STANDALONE_VERIFIED",
+}
+ACTIONS = {
+    "language-English", "title-start", "terms-agree", "download-settings-observed", "scroll-download",
+    "choose-light", "confirm-light", "close-complete", "native-dialog-OK", "settings-English",
+    "settings-orientation", "settings-intro", "settings-save-and-start",
+}
+SCENES = {"Title", "LanguageSetting", "Home", "LiveMusicSelect", "LiveMvDeckSelect", "LiveMv", "LiveMvCore"}
+DOWNLOAD_STATES = {
+    "unrecognized", "blocked-settings-regular-light-identity", "blocked-settings-caption-context",
+    "blocked-settings-row-layout", "blocked-settings-header-context", "blocked-radio-not-unique",
+    "blocked-marker-not-owned-by-one-row", "blocked-scroll-geometry", "settings-radio-clipped",
+    "blocked-unselected-radio-not-observed", "settings-full-selected", "settings-light-exclusively-selected",
+    "download-complete-candidate", "blocked-complete-without-exact-close", "downloading-observed-progress",
+    "downloading-progress-text-unreadable", "unrecognized-download-wait-screen", "native-home-candidate",
+    "waiting-for-native-home-candidate", "native-game-download-error",
+}
+FRAMES = {
+    "native_ocr_control.py", "native_download_driver.py", "native_download_flow.py", "native_download_guard.py",
+    "native_download_errors.py", "native_network_diagnostics.py", "android_release_smoke.py", "mv_export_focus.py",
+    "registered_replay.py", "host_go_fixture.py", "resource_phases.py", "unity_main_tid.py",
+    "feature_client_smoke.py", "subprocess.py", "Image.py", "core.py",
+}
+EXCEPTIONS = {
+    "AssertionError", "RuntimeError", "ValueError", "KeyError", "ImportError", "ModuleNotFoundError", "OSError",
+    "FileNotFoundError", "PermissionError", "CalledProcessError", "TimeoutExpired", "NativeRunDeadline",
+    "NativeDownloadError", "FixtureError", "RPCException", "ProcessNotFoundError", "TransportError",
+}
+REQUESTS = {"startup": "/login/startup", "login": "/login/login", "bootstrap": "/bootstrap/fetchBootstrap",
+            "mvStart": "/liveMv/start"}
+
+
+def object_value(value):
+    return value if isinstance(value, dict) else {}
+
+
+def read_object(path):
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(REPORT_LIMIT + 1)
+        if len(data) <= REPORT_LIMIT:
+            return object_value(json.loads(data))
+    except (OSError, UnicodeError, ValueError, RecursionError):
+        pass
+    return {}
+
+
+def allowed(value, choices):
+    return value if isinstance(value, str) and value in choices else None
+
+
+def seconds(value):
+    return round(value, 3) if type(value) in (int, float) and 0 <= value <= 10_800 else None
+
+
+def request_counts(value):
+    result = {}
+    for label, route in REQUESTS.items():
+        count = object_value(value).get(route)
+        if type(count) is int and 0 <= count <= 10_000:
+            result[label] = count
+    return result
+
+
+def primary_failure(log):
+    try:
+        with log.open("rb") as stream:
+            stream.seek(max(0, log.stat().st_size - LOG_TAIL))
+            lines = stream.read(LOG_TAIL).splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        if not line.startswith(b"{") or len(line) > 16_384 or b'"qa-primary-failure"' not in line:
+            continue
+        try:
+            event = object_value(json.loads(line))
+        except (UnicodeError, ValueError, RecursionError):
+            continue
+        if event.get("event") != "qa-primary-failure":
+            continue
+        result = {"exceptionClass": allowed(event.get("exception_class"), EXCEPTIONS) or "OtherError"}
+        elapsed = seconds(event.get("elapsed_seconds"))
+        if elapsed is not None:
+            result["elapsedSeconds"] = elapsed
+        frames = event.get("trace_frames")
+        if isinstance(frames, list):
+            result["frames"] = []
+            for row in map(object_value, frames[-16:]):
+                filename = allowed(row.get("filename"), FRAMES)
+                number = row.get("line")
+                if filename and type(number) is int and 0 < number < 20_000:
+                    result["frames"].append({"file": filename, "line": number})
+        return result
+    return None
+
+
+def summarize(report, log, exit_code):
+    download = object_value(report.get("native_download_progress"))
+    navigation = object_value(report.get("mv_focus")) or object_value(report.get("mv_export"))
+    selection = object_value(navigation.get("mv_selection"))
+    history = navigation.get("scenes")
+    action_names = []
+    actions = report.get("actions")
+    if isinstance(actions, list):
+        for action in map(object_value, actions[-256:]):
+            name = allowed(action.get("kind"), ACTIONS) or allowed(action.get("reason"), ACTIONS)
+            if name and name not in action_names:
+                action_names.append(name)
+    calls = request_counts(report.get("genuine_requests")) or request_counts(download.get("genuine_requests"))
+    authentication = object_value(report.get("actual_client_authentication")).get("successful_recent_accounts")
+    result = {
+        "exitCode": exit_code, "reportStatus": allowed(report.get("status"), STATUSES),
+        "elapsedSeconds": seconds(report.get("elapsed_seconds")), "actions": action_names, "requests": calls,
+        "observedDownloadSettings": report.get("observed_download_settings") is True,
+        "lightDownloadConfirmed": bool(object_value(report.get("native_light_download_confirmed"))),
+        "downloadStartObserved": bool(object_value(report.get("regular_light_download_start"))),
+        "completionAndCloseObserved": navigation.get("completion_and_close_observed") is True,
+        "recentAuthentication": type(authentication) is int and 0 < authentication <= 10_000,
+        "downloadPhase": allowed(download.get("phase"), {"settings", "download_wait", "home_wait"}),
+        "downloadState": allowed(download.get("state"), DOWNLOAD_STATES),
+        "mvStatus": allowed(navigation.get("status"), STATUSES),
+        "observerAttached": report.get("observer_attached") is True,
+        "songVerified": object_value(selection.get("music")).get("verified") is True,
+        "originalDeckVerified": object_value(selection.get("deck")).get("originalDeck") is True,
+        "gameStopProved": report.get("owned_diagnostic_game_stop_proved") is True,
+        "clientBytesUnchanged": report.get("client_bytes_unchanged") is True,
+    }
+    if isinstance(history, list):
+        known = (allowed(row.get("scene"), SCENES) for row in map(object_value, reversed(history[-64:])))
+        result["lastKnownScene"] = next((scene for scene in known if scene is not None), None)
+    event = primary_failure(log)
+    if event is not None:
+        result["primaryFailure"] = event
+    return result
+
+
+def write_result(path, result):
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+        json.dump(result, stream, indent=2, allow_nan=False)
+        stream.write("\n")
+    Path(stream.name).replace(path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--evidence", required=True, type=Path)
+    parser.add_argument("--log", required=True, type=Path)
+    parser.add_argument("--metrics", required=True, type=Path)
+    parser.add_argument("--exit-code", type=int, choices=range(256), required=True)
+    parser.add_argument("--probe", choices=("download", "home"))
+    args = parser.parse_args()
+    report = read_object(args.evidence / "native-only-control-report.json")
+    startup = summarize(report, args.log, args.exit_code)
+    if args.probe:
+        if args.probe == "home":
+            expected, evidence = ("NATIVE_HOME_CANDIDATE_FOR_READ_ONLY_SCENE_VERIFICATION", "completionAndCloseObserved")
+        else:
+            expected, evidence = "PARTIAL_REGULAR_LIGHT_DOWNLOAD_STARTED", "downloadStartObserved"
+        verified = (args.exit_code == 0 and startup["reportStatus"] == expected
+                    and all(startup[key] for key in ("recentAuthentication", "observedDownloadSettings",
+                            "lightDownloadConfirmed", evidence, "gameStopProved", "clientBytesUnchanged"))
+                    and startup["requests"].get("login", 0) > 0)
+        result = {"schema": PROBE_SCHEMA, "status": "verified" if verified else "failed", "phase": "startup",
+                  "targetMilestone": args.probe, "startup": startup}
+    else:
+        result = read_object(args.metrics)
+        if result.get("schema") != SCHEMA:
+            result = {"schema": SCHEMA, "phase": "playback"}
+        if result.get("status") == "verified":
+            result["phase"] = "playback-finalization"
+        result.update(status="failed", startup=startup)
+    write_result(args.metrics, result)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,77 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import json
+import sys
+import unittest
+
+from startup_metrics import SCHEMA, main, summarize
+
+
+class StartupMetricsTest(unittest.TestCase):
+    def test_publishes_only_allowlisted_crumbs_and_milestones(self):
+        with TemporaryDirectory() as directory:
+            log = Path(directory) / "control.log"
+            log.write_text(json.dumps({"event": "qa-primary-failure", "exception_class": "NativeRunDeadline",
+                                       "trace_frames": [{"filename": "native_download_driver.py", "line": 348},
+                                                        {"filename": "/private/token.py", "line": 2}],
+                                       "password": "private-content", "elapsed_seconds": 223.021}) + "\n"
+                           + json.dumps({"event": "qa-secondary-failure", "exception_class": "ValueError"}) + "\n")
+            result = summarize({
+                "status": "FAIL", "error": "abcdef", "traceback": "/private/token.py",
+                "native_download_progress": {"phase": "home_wait", "state": "waiting-for-native-home-candidate",
+                                             "last_capture": "private.png"},
+                "genuine_requests": {"/login/login": 1, "/private?token=abcdef": 99},
+                "observed_download_settings": True, "observer_attached": "false",
+                "actions": [{"kind": "title-start", "caption": "private-content"}, {"kind": "private-action"}],
+            }, log, 1)
+            self.assertEqual(result["primaryFailure"], {"exceptionClass": "NativeRunDeadline", "elapsedSeconds": 223.021,
+                                                        "frames": [{"file": "native_download_driver.py", "line": 348}]})
+            self.assertEqual(result["downloadPhase"], "home_wait")
+            self.assertEqual(result["downloadState"], "waiting-for-native-home-candidate")
+            self.assertEqual(result["requests"], {"login": 1})
+            self.assertEqual(result["actions"], ["title-start"])
+            self.assertFalse(result["observerAttached"])
+            for secret in ("private-content", "abcdef", "/private/token.py", "private.png"):
+                self.assertNotIn(secret, json.dumps(result))
+
+    def test_wrapper_failure_preserves_actual_playthrough_and_marks_finalization_failed(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            metrics = root / "metrics.json"
+            metrics.write_text(json.dumps({"schema": SCHEMA, "status": "verified", "phase": "finished",
+                                           "naturalFinish": True, "lastSeconds": 110.69}))
+            with patch.object(sys, "argv", ["startup_metrics", "--evidence", str(root), "--log", str(root / "absent"),
+                                            "--metrics", str(metrics), "--exit-code", "1"]):
+                main()
+            result = json.loads(metrics.read_text())
+            self.assertEqual(result["phase"], "playback-finalization")
+            self.assertEqual(result["status"], "failed")
+            self.assertTrue(result["naturalFinish"])
+            self.assertEqual(result["startup"]["exitCode"], 1)
+
+    def test_stock_probe_requires_login_and_requested_native_milestone(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            report = root / "native-only-control-report.json"
+            metrics = root / "metrics.json"
+            proof = {"status": "NATIVE_HOME_CANDIDATE_FOR_READ_ONLY_SCENE_VERIFICATION",
+                     "observed_download_settings": True, "native_light_download_confirmed": {"present": True},
+                     "owned_diagnostic_game_stop_proved": True, "client_bytes_unchanged": True,
+                     "genuine_requests": {"/login/login": 1}, "actual_client_authentication": {"successful_recent_accounts": 1},
+                     "mv_focus": {"completion_and_close_observed": True}}
+            command = ["startup_metrics", "--evidence", str(root), "--log", str(root / "absent"),
+                       "--metrics", str(metrics), "--exit-code", "0", "--probe", "home"]
+            report.write_text(json.dumps(proof))
+            with patch.object(sys, "argv", command):
+                main()
+            self.assertEqual(json.loads(metrics.read_text())["status"], "verified")
+            proof["genuine_requests"]["/login/login"] = 0
+            report.write_text(json.dumps(proof))
+            with patch.object(sys, "argv", command):
+                main()
+            self.assertEqual(json.loads(metrics.read_text())["status"], "failed")
+
+
+if __name__ == "__main__":
+    unittest.main()
