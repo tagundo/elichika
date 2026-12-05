@@ -20,7 +20,7 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
         selector = indent(dedent(patched[begin:end]), " " * 8)
         cls.attempt = "def attempt():\n    for _ in (0,):\n" + selector
 
-    def run_deck(self, *, selected_live, original, now=1, entered=None, deck_type=1):
+    def run_deck(self, *, selected_live, original, now=1, entered=None, deck_type=1, nodes=(), confirm_popup=None):
         target = 93000
         choose, sleep = Mock(return_value=True), Mock()
         result = {"mv_selection": {}}
@@ -29,7 +29,9 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
         scope = {"TARGET": target, "deck_live": selected_live,
                  "mv": {"liveMasterId": selected_live, "deckTabGroups": [{"tabs": [tab]}]},
                  "state": {} if entered is None else {"registered_deck_entered": entered},
-                 "tree": {}, "deck": {}, "re": re, "time": SimpleNamespace(sleep=sleep, monotonic=lambda: now),
+                 "tree": {"nodes": list(nodes)}, "deck": {}, "re": re,
+                 "confirm_popup": confirm_popup or Mock(return_value=False),
+                 "time": SimpleNamespace(sleep=sleep, monotonic=lambda: now),
                  "started": 0, "choose": choose, "result": result, "mv_clock": {}, "write_json": Mock(),
                  "rpc": Mock(), "release_observers": Mock(), "lifetime_check": Mock(),
                  "identity": {}, "save": Mock(), "sh": Mock(), "package": "com.klab.lovelive.allstars.global"}
@@ -41,7 +43,7 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
     def test_exact_original_tap_hands_off_without_waiting_or_seeking(self):
         returned, choose, sleep, run, result, rpc = self.run_deck(selected_live=93000, original=True)
         self.assertEqual(returned, "registered")
-        choose.assert_called_once_with({}, ["^PlayButton$"], "start-mv")
+        choose.assert_called_once_with({"nodes": []}, ["^PlayButton$"], "start-mv")
         self.assertTrue(result["mv_selection"]["deck"]["originalDeck"])
         self.assertTrue(result["mv_selection"]["deck"]["verified"])
         run.assert_called_once()
@@ -53,7 +55,7 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
         choose.assert_not_called()
         run.assert_not_called()
         _, choose, _, run, _, _ = self.run_deck(selected_live=93000, original=False)
-        choose.assert_called_once_with({}, ["^Original$"], "select-original-deck")
+        choose.assert_called_once_with({"nodes": []}, ["^Original$"], "select-original-deck")
         run.assert_not_called()
 
     def test_ordinary_export_wait_and_stock_home_probe_are_preserved(self):
@@ -64,12 +66,29 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
         returned, choose, sleep, run, _, _ = self.run_deck(selected_live=93000, original=True, deck_type=None,
                                                         now=76, entered=1)
         self.assertEqual(returned["status"], "BLOCKED_BEFORE_MV")
-        self.assertEqual(returned["registered_deck"], {"rootMatches": True, "originalTabs": 0, "customTabs": 0,
-                                                       "undecodedTabs": 1, "originalSelected": False,
-                                                       "originalControlHittable": False, "waitSeconds": 75})
+        evidence = returned["registered_deck"]
+        self.assertTrue(evidence["rootMatches"])
+        self.assertEqual((evidence["originalTabs"], evidence["undecodedTabs"], evidence["waitSeconds"]), (0, 1, 75))
+        self.assertFalse(evidence["originalControlPresent"])
+        self.assertFalse(evidence["originalControlHittable"])
         choose.assert_not_called()
         sleep.assert_not_called()
         run.assert_not_called()
+
+    def test_popup_controls_run_before_selecting_original_or_playing(self):
+        ok = {"path": "EntryPoint/PopupView/LiveDownloadPopup/OK", "visible": True}
+        deck_start = {"path": "EntryPoint/LiveMvDeckSelect/PlayButton/Text", "visible": True, "text": "Start"}
+        popup_start = {"path": "EntryPoint/PopupView/SomeOtherView/PlayButton", "visible": True, "text": "Start"}
+        for original in (False, True):
+            with self.subTest(original=original):
+                confirm = Mock(return_value=True)
+                _, choose, sleep, run, result, _ = self.run_deck(selected_live=93000, original=original,
+                    nodes=[ok, deck_start, popup_start], confirm_popup=confirm)
+                confirm.assert_called_once_with({"nodes": [ok]})
+                choose.assert_not_called()
+                run.assert_not_called()
+                sleep.assert_called_once_with(4)
+                self.assertEqual(result["registered_deck"]["popupConfirms"], 1)
 
     @unittest.skipUnless(shutil.which("node"), "Node is needed to run the observer helper")
     def test_observer_reads_nullable_enum_backing(self):

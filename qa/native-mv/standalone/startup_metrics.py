@@ -161,8 +161,12 @@ def summarize(report, log, exit_code):
         result["lastKnownScene"] = next((scene for scene in known if scene is not None), None)
     deck = object_value(navigation.get("registered_deck"))
     if deck:
-        evidence = {name: deck.get(name) is True for name in ("rootMatches", "originalSelected", "originalControlHittable")}
-        evidence.update({name: deck[name] for name in ("originalTabs", "customTabs", "undecodedTabs")
+        flags = ("rootMatches", "originalSelected", "originalControlPresent", "originalControlActive",
+                 "originalControlVisible", "originalControlEnabled", "originalGroupsInteractable", "originalBlocksRaycasts",
+                 "originalHitAvailable", "originalControlHittable", "originalHitPopup", "popupVisible")
+        evidence = {name: deck[name] for name in flags if type(deck.get(name)) is bool}
+        evidence.update({name: deck[name] for name in ("originalTabs", "customTabs", "undecodedTabs", "selectedIndex",
+                                                       "originalIndex", "popupConfirms")
                          if type(deck.get(name)) is int and 0 <= deck[name] <= 32})
         evidence["waitSeconds"] = seconds(deck.get("waitSeconds"))
         result["registeredDeckEvidence"] = evidence

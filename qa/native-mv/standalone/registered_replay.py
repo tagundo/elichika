@@ -104,15 +104,36 @@ def original_tab(mv, live):
     return None, None
 
 
+def _popup_path(path):
+    parts = str(path or "").casefold().split("/")
+    return "playbutton" not in parts and any(
+        part.endswith(("popup", "popupview", "dialog", "dialogview")) for part in parts[:-1])
+
+
+def deck_popup_controls(tree):
+    return {"nodes": [node for node in tree.get("nodes", ()) if _popup_path(node.get("path"))]}
+
+
 def deck_evidence(mv, live, selected, waiting):
-    tabs = [tab for group in mv.get("deckTabGroups", ()) for tab in group.get("tabs", ())
+    tabs = [(group, tab) for group in mv.get("deckTabGroups", ()) for tab in group.get("tabs", ())
             if tab.get("liveMasterId") == live]
-    types = [tab.get("deckType") for tab in tabs]
-    original = [tab.get("target") or {} for tab in tabs if tab.get("deckType") == 1]
-    hittable = len(original) == 1 and original[0].get("visible") is True and (original[0].get("hit") or {}).get("hittable") is True
+    types = [tab.get("deckType") for _, tab in tabs]
+    original = [(group, tab) for group, tab in tabs if tab.get("deckType") == 1]
+    group, tab = original[0] if len(original) == 1 else ({}, {})
+    target = tab.get("target") or {}
+    hit = target.get("hit") or {}
     return {"rootMatches": mv.get("liveMasterId") == live, "originalTabs": types.count(1),
             "customTabs": types.count(2), "undecodedTabs": types.count(None),
-            "originalSelected": selected is True, "originalControlHittable": hittable,
+            "originalSelected": selected is True, "originalControlPresent": bool(target),
+            "originalControlActive": target.get("active") is True,
+            "originalControlVisible": target.get("visible") is True,
+            "originalControlEnabled": target.get("enabled") is True,
+            "originalGroupsInteractable": target.get("groupsInteractable") is True,
+            "originalBlocksRaycasts": target.get("blocksRaycasts") is True,
+            "originalHitAvailable": hit.get("available") is True,
+            "originalControlHittable": target.get("visible") is True and hit.get("hittable") is True,
+            "originalHitPopup": _popup_path(hit.get("firstPath")), "selectedIndex": group.get("selectedDeckIndex"),
+            "originalIndex": tab.get("index"),
             "waitSeconds": round(waiting, 3)}
 
 

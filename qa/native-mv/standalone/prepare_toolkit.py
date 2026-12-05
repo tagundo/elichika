@@ -27,19 +27,33 @@ DECK_TYPE_HELPER = """function standaloneDeckType(vo) {
 }
 """
 DECK_ANCHOR = "            if choose(tree, [r'^PlayButton$'], 'start-mv'):\n"
+DECK_PLAY = "            if deck_live == TARGET and original is True and choose(tree, [r'^PlayButton$'], 'start-mv'):\n"
 DECK_PROOF = "                result['mv_selection']['deck'] = dict(deck, verified=deck_live == TARGET, t=round(time.monotonic() - started))\n"
-DECK_GATE = """            from registered_replay import DECK_WAIT_SECONDS, deck_evidence, original_tab
+CONFIRM_CONTROLS = "[r'^ButtonPositive[MLS]?$', r'^(?:OK|Ok|Yes|Close|Confirm|Download|Start|Skip|Next)$', r'^CloseButton$', r'^ButtonClose$']"
+CONFIRM_ANCHOR = "        if choose(scoped, " + CONFIRM_CONTROLS + ",\n                  'generic-confirm', cooldown=12):\n"
+CONFIRM_HELPER = "    def confirm_popup(tree):\n        return choose(tree, " + CONFIRM_CONTROLS + ", 'generic-confirm', cooldown=12)\n\n"
+TEXT_CONTROL_ANCHOR = "    def text_control(tree, path, text):\n"
+DECK_GATE = """            from registered_replay import DECK_WAIT_SECONDS, deck_evidence, deck_popup_controls, original_tab
             original, path = original_tab(mv, TARGET)
             now = time.monotonic()
             waiting = now - state.setdefault('registered_deck_entered', now)
-            result['registered_deck'] = deck_evidence(mv, TARGET, original, waiting)
+            deck_observation = deck_evidence(mv, TARGET, original, waiting)
+            result['registered_deck'] = deck_observation
+            popup = deck_popup_controls(tree)
+            deck_observation['popupVisible'] = any(node.get('visible') is True for node in popup['nodes'])
+            deck_observation['popupConfirms'] = state.get('registered_deck_popup_confirms', 0)
             if waiting >= DECK_WAIT_SECONDS:
                 result.update(status='BLOCKED_BEFORE_MV', blocked_reason='Native Original deck or Play control did not resolve')
                 save()
                 return result
-            if deck_live != TARGET or original is not True:
-                if deck_live == TARGET and path:
-                    choose(tree, ['^' + re.escape(path) + '$'], 'select-original-deck')
+            if deck_observation['popupVisible'] and confirm_popup(popup):
+                state['registered_deck_popup_confirms'] = deck_observation['popupConfirms'] + 1
+                deck_observation['popupConfirms'] = state['registered_deck_popup_confirms']
+                save()
+                time.sleep(4)
+                continue
+            if deck_live == TARGET and original is False and path and choose(
+                    tree, ['^' + re.escape(path) + '$'], 'select-original-deck'):
                 save()
                 time.sleep(2)
                 continue
@@ -71,7 +85,10 @@ DOWNLOAD_SCROLL_INPUT = "            scrolls+=1\n"
 
 
 def registered_focus(focus, *, stop_at_home=False):
-    focus, _ = replace_once(focus, DECK_ANCHOR, DECK_GATE + DECK_ANCHOR, "Original deck gate")
+    focus, _ = replace_once(focus, TEXT_CONTROL_ANCHOR, CONFIRM_HELPER + TEXT_CONTROL_ANCHOR, "Native popup controls")
+    focus, _ = replace_once(focus, CONFIRM_ANCHOR, "        if scene != 'LiveMvDeckSelect' and confirm_popup(scoped):\n",
+                            "Normal popup controls outside the registered deck")
+    focus, _ = replace_once(focus, DECK_ANCHOR, DECK_GATE + DECK_PLAY, "Original deck gate")
     focus, _ = replace_once(focus, DECK_PROOF, DECK_PROOF + "                result['mv_selection']['deck']['originalDeck'] = True\n",
                             "Original deck receipt")
     focus, _ = replace_once(focus, DECK_PLAY_WAIT, DECK_PLAY_RECEIPT + indent(PLAYBACK_GATE, " " * 16),
