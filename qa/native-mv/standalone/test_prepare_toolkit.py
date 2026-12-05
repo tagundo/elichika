@@ -6,8 +6,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from prepare_toolkit import (DECK_GATE, DECK_HELPER_ANCHOR, DECK_PLAY_WAIT, DECK_TYPE_ANCHOR, DECK_TYPE_HELPER,
-                             HOME_READY, HOME_STOP, REPO, registered_focus, standalone_observer)
+from prepare_toolkit import (DECK_GATE, DECK_HELPER_ANCHOR, DECK_PLAY_WAIT, DECK_TARGET_ANCHOR, DECK_TYPE_ANCHOR,
+                             DECK_TYPE_HELPER, HOME_READY, HOME_STOP, REPO, registered_focus, standalone_observer)
 
 
 class RegisteredToolkitHandoffTest(unittest.TestCase):
@@ -20,20 +20,21 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
         selector = indent(dedent(patched[begin:end]), " " * 8)
         cls.attempt = "def attempt():\n    for _ in (0,):\n" + selector
 
-    def run_deck(self, *, selected_live, original, now=1, entered=None, deck_type=1, nodes=(), confirm_popup=None):
+    def run_deck(self, *, selected_live, original, now=1, entered=None, deck_type=1, nodes=(), confirm_popup=None,
+                 first=None, second=None, tap=None):
         target = 93000
         choose, sleep = Mock(return_value=True), Mock()
         result = {"mv_selection": {}}
         tab = {"deckType": deck_type, "liveMasterId": target, "toggle": {"isOn": original},
                "target": {"path": "Original", "visible": True, "hit": {"hittable": True}}}
-        scope = {"TARGET": target, "deck_live": selected_live,
-                 "mv": {"liveMasterId": selected_live, "deckTabGroups": [{"tabs": [tab]}]},
+        mv = first["features"]["mv"] if first else {"liveMasterId": selected_live, "deckTabGroups": [{"tabs": [tab]}]}
+        scope = {"TARGET": target, "deck_live": selected_live, "mv": mv,
                  "state": {} if entered is None else {"registered_deck_entered": entered},
-                 "tree": {"nodes": list(nodes)}, "deck": {}, "re": re,
+                 "tree": first or {"nodes": list(nodes)}, "deck": {}, "re": re,
                  "confirm_popup": confirm_popup or Mock(return_value=False),
                  "time": SimpleNamespace(sleep=sleep, monotonic=lambda: now),
                  "started": 0, "choose": choose, "result": result, "mv_clock": {}, "write_json": Mock(),
-                 "rpc": Mock(), "release_observers": Mock(), "lifetime_check": Mock(),
+                 "tap": tap or Mock(), "rpc": Mock(return_value=second), "release_observers": Mock(), "lifetime_check": Mock(),
                  "identity": {}, "save": Mock(), "sh": Mock(), "package": "com.klab.lovelive.allstars.global"}
         exec(self.attempt, scope)
         with patch("registered_replay.run_registered", return_value="registered") as run:
@@ -90,9 +91,38 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
                 sleep.assert_called_once_with(4)
                 self.assertEqual(result["registered_deck"]["popupConfirms"], 1)
 
+    def test_interior_tap_requires_same_native_tab_in_fresh_unobscured_frames(self):
+        def observed(frame, *, button="42", modal=False):
+            tab = {"deckType": 1, "liveMasterId": 93000, "index": 0, "toggle": {"isOn": False},
+                   "interiorHit": {"x": 30, "y": 40},
+                   "target": {**dict.fromkeys(("visible", "enabled", "active", "interactable",
+                                                "groupsInteractable", "blocksRaycasts"), True),
+                              "hit": {"hittable": False}, "id": button,
+                              "visibleBounds": {"left": 10, "top": 10, "right": 60, "bottom": 60}}}
+            nodes = [{"path": "EntryPoint/PopupView/Modal/OK", "visible": True}] if modal else []
+            return {"screen": {"scene": "LiveMvDeckSelect", "width": 720, "height": 1280, "frame": frame},
+                    "features": {"mv": {"liveMasterId": 93000, "deckTabGroups": [{"tabs": [tab]}]}}, "nodes": nodes}
+
+        first = observed(101)
+        tap = Mock()
+        _, choose, _, run, result, _ = self.run_deck(selected_live=93000, original=False, first=first,
+                                                    second=observed(102), tap=tap)
+        tap.assert_called_once_with(30, 40, "select-original-deck-interior")
+        choose.assert_not_called()
+        run.assert_not_called()
+        self.assertEqual(result["registered_deck"]["interiorTaps"], 1)
+        for second in (observed(101), observed(102, button="43"), observed(102, modal=True)):
+            tap = Mock()
+            _, choose, _, run, _, _ = self.run_deck(selected_live=93000, original=False, first=first,
+                                                    second=second, tap=tap)
+            tap.assert_not_called()
+            choose.assert_not_called()
+            run.assert_not_called()
+
     @unittest.skipUnless(shutil.which("node"), "Node is needed to run the observer helper")
     def test_observer_reads_nullable_enum_backing(self):
-        source = (DECK_HELPER_ANCHOR + "\nreturn " + DECK_TYPE_ANCHOR + ";\n}\n").encode()
+        source = (DECK_HELPER_ANCHOR + "\nif (false) { var entry = {}" + DECK_TARGET_ANCHOR
+                  + "\nreturn " + DECK_TYPE_ANCHOR + ";\n}\n").encode()
         patched = standalone_observer(source).decode()
         self.assertIn(DECK_TYPE_HELPER, patched)
         self.assertNotIn(DECK_TYPE_ANCHOR, patched)
@@ -115,6 +145,14 @@ assert.equal(standaloneDeckType(tab(true, wrapper({value__: 2}))), 2);
 assert.equal(standaloneDeckType(tab(false, wrapper({value__: 1}))), null);
 assert.equal(standaloneDeckType(tab(true, 1)), 1);
 assert.equal(standaloneDeckType(tab(true, null)), null);
+const button = {};
+const rect = {left: 25, right: 125, top: 35, bottom: 135};
+const target = {active: true, enabled: true, visible: true, groupsInteractable: true,
+  blocksRaycasts: true, interactable: true, visibleBounds: rect, hit: {hittable: false}};
+const raycaster = {available: true, test: (p, o) => ({available: true, hittable: p.x===50 && p.y===85 && o===button})};
+assert.deepEqual(standaloneDeckInterior(button, target, raycaster), {x: 50, y: 85});
+assert.equal(standaloneDeckInterior(button, {...target, interactable: false}, raycaster), null);
+assert.equal(standaloneDeckInterior(button, target, {available: true, test: () => ({available: true, hittable: false})}), null);
 """
         subprocess.run(["node"], input=script, text=True, check=True, capture_output=True)
 

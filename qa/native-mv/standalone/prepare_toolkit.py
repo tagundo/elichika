@@ -19,11 +19,35 @@ from build_mvdump_agent import build
 OBSERVER_ANCHOR = "  globalThis.QA_MVDUMP_EXT = Object.freeze("
 DECK_TYPE_ANCHOR = 'mvNumber(mvBacking(vo,"LiveMvDeckType"))'
 DECK_HELPER_ANCHOR = "function observeExistingMusicRowsAndMvTabs(screen,raycaster) {"
+DECK_TARGET_ANCHOR = ";entry.target=mvUiTarget(button,screen,raycaster);}"
+DECK_TARGET_READ = """;entry.target=mvUiTarget(button,screen,raycaster);
+          entry.target.interactable=interactable(button);
+          if (entry.deckType===1 && entry.toggle && entry.toggle.isOn===false)
+            entry.interiorHit=standaloneDeckInterior(button,entry.target,raycaster);
+        }
+"""
 DECK_TYPE_HELPER = """function standaloneDeckType(vo) {
   var nullable = mvBacking(vo,"LiveMvDeckType");
   if (mvReadField(nullable,"has_value") !== true) return null;
   var type = numericField(nullable,"value");
   return Number.isInteger(type) ? type : null;
+}
+"""
+DECK_INTERIOR_HELPER = """function standaloneDeckInterior(button,target,raycaster) {
+  if (!target.active || !target.enabled || !target.visible || !target.groupsInteractable || !target.blocksRaycasts ||
+      target.interactable !== true || !raycaster.available || !target.hit || target.hit.hittable !== false) return null;
+  var box=target.visibleBounds, width=box.right-box.left, height=box.bottom-box.top;
+  if (width<4 || height<4) return null;
+  var fractions=[0.5,0.25,0.75];
+  for (var y=0;y<fractions.length;y++) for (var x=0;x<fractions.length;x++) {
+    if (x===0 && y===0) continue;
+    var point={x:Math.round(box.left+width*fractions[x]),y:Math.round(box.top+height*fractions[y])};
+    try {
+      var hit=raycaster.test(point,button);
+      if (hit.available===true && hit.hittable===true) return point;
+    } catch (_) { return null; }
+  }
+  return null;
 }
 """
 DECK_ANCHOR = "            if choose(tree, [r'^PlayButton$'], 'start-mv'):\n"
@@ -33,7 +57,9 @@ CONFIRM_CONTROLS = "[r'^ButtonPositive[MLS]?$', r'^(?:OK|Ok|Yes|Close|Confirm|Do
 CONFIRM_ANCHOR = "        if choose(scoped, " + CONFIRM_CONTROLS + ",\n                  'generic-confirm', cooldown=12):\n"
 CONFIRM_HELPER = "    def confirm_popup(tree):\n        return choose(tree, " + CONFIRM_CONTROLS + ", 'generic-confirm', cooldown=12)\n\n"
 TEXT_CONTROL_ANCHOR = "    def text_control(tree, path, text):\n"
-DECK_GATE = """            from registered_replay import DECK_WAIT_SECONDS, deck_evidence, deck_popup_controls, original_tab
+DECK_GATE = """            from registered_replay import (
+                DECK_WAIT_SECONDS, deck_evidence, deck_popup_controls, original_tab, original_tab_point, stable_tab_point,
+            )
             original, path = original_tab(mv, TARGET)
             now = time.monotonic()
             waiting = now - state.setdefault('registered_deck_entered', now)
@@ -42,6 +68,7 @@ DECK_GATE = """            from registered_replay import DECK_WAIT_SECONDS, deck
             popup = deck_popup_controls(tree)
             deck_observation['popupVisible'] = any(node.get('visible') is True for node in popup['nodes'])
             deck_observation['popupConfirms'] = state.get('registered_deck_popup_confirms', 0)
+            deck_observation['interiorTaps'] = state.get('registered_deck_interior_taps', 0)
             if waiting >= DECK_WAIT_SECONDS:
                 result.update(status='BLOCKED_BEFORE_MV', blocked_reason='Native Original deck or Play control did not resolve')
                 save()
@@ -57,6 +84,24 @@ DECK_GATE = """            from registered_replay import DECK_WAIT_SECONDS, deck
                 save()
                 time.sleep(2)
                 continue
+            if (deck_live == TARGET and original is not True and not deck_observation['popupVisible']
+                    and now - state.get('last_original_interior_tap', -1e9) >= 8):
+                first = original_tab_point(tree, TARGET)
+                if first:
+                    save()
+                    time.sleep(.15)
+                    second = rpc(lambda: agent.exports_sync.snapshot({'maxNodes': 1500, 'featureRegion': 'GL'}), timeout=8)
+                    point = stable_tab_point(first, original_tab_point(second, TARGET))
+                    if point is not None:
+                        lifetime_check(identity, 'verify-exact-original-tab-hit')
+                        if time.monotonic() - now < 8:
+                            tap(*point, 'select-original-deck-interior')
+                            state['last_original_interior_tap'] = now
+                            state['registered_deck_interior_taps'] = deck_observation['interiorTaps'] + 1
+                            deck_observation['interiorTaps'] = state['registered_deck_interior_taps']
+                            save()
+                            time.sleep(2)
+                            continue
 """
 DECK_PLAY_RECEIPT = "                write_json('mv-deck-select-play.json', tree)\n"
 DECK_PLAY_WAIT = DECK_PLAY_RECEIPT + "                time.sleep(8)\n                continue\n"
@@ -115,7 +160,9 @@ def standalone_download_driver(driver):
 
 def standalone_observer(bundle):
     source, _ = replace_once(bundle.decode("utf-8"), DECK_TYPE_ANCHOR, "standaloneDeckType(vo)", "Nullable deck type")
-    source, _ = replace_once(source, DECK_HELPER_ANCHOR, DECK_TYPE_HELPER + DECK_HELPER_ANCHOR, "Deck type reader")
+    source, _ = replace_once(source, DECK_TARGET_ANCHOR, DECK_TARGET_READ, "Current Original tab hit targets")
+    source, _ = replace_once(source, DECK_HELPER_ANCHOR, DECK_TYPE_HELPER + DECK_INTERIOR_HELPER + DECK_HELPER_ANCHOR,
+                             "Deck type and hit readers")
     return source.encode("utf-8")
 
 

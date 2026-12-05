@@ -162,11 +162,13 @@ def summarize(report, log, exit_code):
     deck = object_value(navigation.get("registered_deck"))
     if deck:
         flags = ("rootMatches", "originalSelected", "originalControlPresent", "originalControlActive",
-                 "originalControlVisible", "originalControlEnabled", "originalGroupsInteractable", "originalBlocksRaycasts",
-                 "originalHitAvailable", "originalControlHittable", "originalHitPopup", "popupVisible")
+                 "originalControlVisible", "originalControlEnabled", "originalControlInteractable",
+                 "originalGroupsInteractable", "originalBlocksRaycasts",
+                 "originalHitAvailable", "originalControlHittable", "originalHitPopup", "originalInteriorHittable",
+                 "popupVisible")
         evidence = {name: deck[name] for name in flags if type(deck.get(name)) is bool}
         evidence.update({name: deck[name] for name in ("originalTabs", "customTabs", "undecodedTabs", "selectedIndex",
-                                                       "originalIndex", "popupConfirms")
+                                                       "originalIndex", "popupConfirms", "interiorTaps")
                          if type(deck.get(name)) is int and 0 <= deck[name] <= 32})
         evidence["waitSeconds"] = seconds(deck.get("waitSeconds"))
         result["registeredDeckEvidence"] = evidence

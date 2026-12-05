@@ -89,12 +89,16 @@ def target_from_fixture(fixture):
 DECK_WAIT_SECONDS = 75
 
 
-def original_tab(mv, live):
+def _original_tab(mv, live):
     tabs = [tab for group in mv.get("deckTabGroups", ()) for tab in group.get("tabs", ())
             if tab.get("deckType") == 1 and tab.get("liveMasterId") == live]
-    if len(tabs) != 1:
+    return tabs[0] if len(tabs) == 1 else None
+
+
+def original_tab(mv, live):
+    tab = _original_tab(mv, live)
+    if tab is None:
         return None, None
-    tab = tabs[0]
     toggle = tab.get("toggle") or {}
     if toggle.get("isOn") is True:
         return True, None
@@ -114,6 +118,42 @@ def deck_popup_controls(tree):
     return {"nodes": [node for node in tree.get("nodes", ()) if _popup_path(node.get("path"))]}
 
 
+def original_tab_point(tree, live):
+    """Accept only an observed hit owned by the current, unselected Original tab."""
+    screen = tree.get("screen") or {}
+    mv = (tree.get("features") or {}).get("mv") or {}
+    if tree.get("truncated") is True or screen.get("scene") != "LiveMvDeckSelect" or mv.get("liveMasterId") != live:
+        return None
+    tab = _original_tab(mv, live)
+    if tab is None or (tab.get("toggle") or {}).get("isOn") is not False:
+        return None
+    point, target = tab.get("interiorHit") or {}, tab.get("target") or {}
+    if (not all(target.get(key) is True for key in ("active", "enabled", "visible", "interactable",
+                                                    "groupsInteractable", "blocksRaycasts"))
+            or any(node.get("visible") is True for node in deck_popup_controls(tree)["nodes"])):
+        return None
+    x, y = point.get("x"), point.get("y")
+    width, height, frame = (screen.get(key) for key in ("width", "height", "frame"))
+    if any(type(value) is not int for value in (x, y, width, height, frame, tab.get("index"))):
+        return None
+    bounds = target.get("visibleBounds") or {}
+    edges = tuple(bounds.get(key) for key in ("left", "top", "right", "bottom"))
+    if any(type(edge) not in (int, float) or not math.isfinite(edge) for edge in edges):
+        return None
+    left, top, right, bottom = edges
+    if (not 0 <= left < x < right <= width or not 0 <= top < y < bottom <= height or frame < 0
+            or not isinstance(target.get("id"), str) or not target["id"]):
+        return None
+    return frame, (target["id"], tab["index"], width, height, screen.get("orientation"), (x, y)), edges
+
+
+def stable_tab_point(first, second):
+    if (second is not None and first[0] < second[0] and first[1] == second[1]
+            and all(abs(a - b) <= 1 for a, b in zip(first[2], second[2]))):
+        return second[1][-1]
+    return None
+
+
 def deck_evidence(mv, live, selected, waiting):
     tabs = [(group, tab) for group in mv.get("deckTabGroups", ()) for tab in group.get("tabs", ())
             if tab.get("liveMasterId") == live]
@@ -128,10 +168,12 @@ def deck_evidence(mv, live, selected, waiting):
             "originalControlActive": target.get("active") is True,
             "originalControlVisible": target.get("visible") is True,
             "originalControlEnabled": target.get("enabled") is True,
+            "originalControlInteractable": target.get("interactable") is True,
             "originalGroupsInteractable": target.get("groupsInteractable") is True,
             "originalBlocksRaycasts": target.get("blocksRaycasts") is True,
             "originalHitAvailable": hit.get("available") is True,
             "originalControlHittable": target.get("visible") is True and hit.get("hittable") is True,
+            "originalInteriorHittable": bool(tab.get("interiorHit")),
             "originalHitPopup": _popup_path(hit.get("firstPath")), "selectedIndex": group.get("selectedDeckIndex"),
             "originalIndex": tab.get("index"),
             "waitSeconds": round(waiting, 3)}
