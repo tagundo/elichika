@@ -71,7 +71,7 @@ def receive(repo, run, attempt, commit, command):
 
 def send(repo, run, attempt, source):
     branch = _branch(run, attempt)
-    public = _wait(repo, branch, ".sifac-control/public.pem", 900)
+    public = _wait(repo, branch, ".sifac-control/public.pem", 2400)
     with TemporaryDirectory(prefix="sifac-sender-") as temp:
         key = Path(temp) / "public.pem"
         key.write_bytes(public)

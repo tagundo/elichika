@@ -7,7 +7,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from replay_registered_mv_qa import PROP_RECEIPT, PROP_SCHEMA, SEEK_REPORT, main, planned_files, seek_witness, witness_geometry
+from replay_registered_mv_qa import (
+    PROP_RECEIPT, PROP_SCHEMA, SEEK_REPORT, main, planned_files, seek_witness, verify_stage_geometry, witness_geometry,
+)
 
 
 class RegisteredFixtureTest(unittest.TestCase):
@@ -101,6 +103,17 @@ class RegisteredFixtureTest(unittest.TestCase):
                          {"meshIdentityVerified": True, "materialTexturesVerified": True})
         with self.assertRaisesRegex(RuntimeError, "Unexpected native stage textures"):
             witness_geometry("stageMaterialTextureWidths=256", {"materialTextureWidths": [512]})
+
+    def test_native_stage_geometry_requires_matching_inventory_and_visibility(self):
+        log = ("Original stage geometry frame=40 time=0.500000 uniqueMeshes=2 uniqueVertices=72 "
+               "meshInstances=3 vertices=100 draws=5 boundDraws=5 enabledDraws=4 visibleDraws=2 "
+               "cameraLayerDraws=4 visibleCameraLayerDraws=2")
+        expected = {"vertices": 100, "draws": 5}
+        self.assertTrue(verify_stage_geometry(log, expected)["nativeStageGeometryVerified"])
+        with self.assertRaisesRegex(RuntimeError, "differs from its geometry receipt"):
+            verify_stage_geometry(log.replace("boundDraws=5", "boundDraws=4"), expected)
+        with self.assertRaisesRegex(RuntimeError, "did not see any stage geometry"):
+            verify_stage_geometry(log.replace("visibleCameraLayerDraws=2", "visibleCameraLayerDraws=0"), expected)
 
     def test_public_failure_metrics_do_not_include_private_diagnostic_text(self):
         metrics = self.root / "public.json"

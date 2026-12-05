@@ -64,7 +64,7 @@ phase=body-audio
 phase=stage-conversion
 "$python" -B "$server/sifac_0540_stage.py" --source "$source_root" --stock-stage "$private/stock/stage.unity3d" \
   --stage-shader "$private/stock/stage-shader.unity3d" --stock-cube "$private/stock/stage-cube.unity3d" \
-  --laser-shader "$private/stock/laser-shader.unity3d" --output "$private/stage"
+  --laser-shader "$private/stock/laser-shader.unity3d" --output "$private/stage" > "$private/stage-receipt.json"
 phase=registration
 "$python" -B "$server/sifac_0540_fixture.py" --source "$private/initialized" --output "$private/fixture" \
   --timeline "$private/body-audio/stock-timeline.unity3d" --stock-timeline "$private/body-audio/stock-timeline.unity3d" \
@@ -82,7 +82,7 @@ phase=prop-registration
   --dynamics "$accessory/dynamics_data_c09_nico_a003" --output-dir "$private/prop"
 "$python" -B "$server/register_android_member_prop.py" --root "$private/fixture" --prepared "$private/prop" \
   --profile "$profile" --stock-prop-asset-id 1202803 --stock-member-key zd > "$private/prop-registration.log"
-printf '%s\n' '{"camera":true}' > "$private/witnesses.json"
+jq -e '{camera:true,stageGeometry:{vertices,draws}}' "$private/stage-receipt.json" > "$private/witnesses.json"
 phase=playback
 "$python" -B "$local_app/replay_registered_mv_qa.py" verify --serial "$device" --apk "$apk" \
   --apk-sha256 "$apk_sha" --fixture "$private/fixture" --metrics "$metrics" \

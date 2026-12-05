@@ -36,6 +36,10 @@ COSTUME = re.compile(r"\bOriginal MV costumes deck=1 members=(\d+):(\d+)\b")
 FRAME = re.compile(r"\bMV_WORKER ORIGINAL_FIRST_FRAME pid=\d+ width=([1-9]\d*) height=([1-9]\d*)\b")
 REGISTERED_CLOCK = re.compile(r"\bOriginal registered clock timeline=(\d+\.\d+) audioMS=(\d+)\b")
 REGISTERED_END = re.compile(r"\bOriginal registered end lastTimeline=(\d+\.\d+) lastAudioMS=(\d+)\b")
+STAGE_GEOMETRY = re.compile(r"\bOriginal stage geometry frame=(\d+) time=(\d+\.\d+) "
+                            r"uniqueMeshes=(\d+) uniqueVertices=(\d+) meshInstances=(\d+) vertices=(\d+) "
+                            r"draws=(\d+) boundDraws=(\d+) enabledDraws=(\d+) visibleDraws=(\d+) "
+                            r"cameraLayerDraws=(\d+) visibleCameraLayerDraws=(\d+)\b")
 
 
 def local_file(root, relative):
@@ -236,6 +240,24 @@ def witness_geometry(log, declared):
     return {"meshIdentityVerified": expected is not None, "materialTexturesVerified": widths is not None}
 
 
+def verify_stage_geometry(log, expected):
+    ensure(isinstance(expected, dict) and set(expected) == {"vertices", "draws"} and
+           all(type(value) is int and value > 0 for value in expected.values()), "Invalid stage geometry receipt")
+    frames = STAGE_GEOMETRY.findall(log)
+    ensure(frames, "The original stage did not report its live geometry")
+    visible = 0
+    for row in frames:
+        meshes, unique_vertices, instances, vertices, draws, bound, enabled, engine_visible, layer, in_view = map(int, row[2:])
+        ensure(0 < meshes <= instances <= draws and 0 < unique_vertices <= vertices == expected["vertices"] and
+               0 < enabled <= bound == draws == expected["draws"] and
+               0 <= in_view <= min(engine_visible, layer) <= max(engine_visible, layer) <= enabled,
+               "The loaded stage differs from its geometry receipt")
+        visible = max(visible, in_view)
+    ensure(visible > 0, "The native MV camera did not see any stage geometry")
+    return {"nativeStageGeometryVerified": True, "samples": len(frames), "vertices": expected["vertices"],
+            "materialBoundDraws": expected["draws"], "maxUnityVisibleCameraLayerDraws": visible}
+
+
 def session_playback(editor, device, pid, receipt, declared, proof, timeout, full_playthrough=False):
     private = PrivateWorkerProof(device, None, verify_boot=True)
     wait_for("Original renderer preference", lambda: editor.visible('#mv-native-toggle[aria-pressed="true"]'), 45)
@@ -419,6 +441,9 @@ def verify(device, apk, expected, root, proof, declared, timeout, full_playthrou
                     proof["propPackCacheVerified"] = True
             ensure(installed_catalog_hashes(device, canonical) == canonical, "Playback changed the registered catalogs")
             proof.update(managedPackCacheVerified=True, catalogUnchanged=True)
+            if "stageGeometry" in declared:
+                proof["phase"] = "stage-witness"
+                proof["stageGeometry"] = verify_stage_geometry(device.native_mv_log(worker), declared["stageGeometry"])
             if proof["propPackDeclared"]:
                 proof["phase"] = "prop-witness"
                 prop_receipt = read_json(local_file(root, PROP_RECEIPT))
@@ -469,7 +494,7 @@ def main():
     with args.metrics.open("x", encoding="utf-8") as metrics:
         try:
             declared = read_json(args.witnesses) if args.witnesses is not None else {}
-            ensure(not (declared.keys() - {"meshVertices", "materialTextureWidths", "camera"}) and
+            ensure(not (declared.keys() - {"meshVertices", "materialTextureWidths", "stageGeometry", "camera"}) and
                    type(declared.get("camera", False)) is bool, "Invalid optional witness request")
             verify(device, args.apk, args.apk_sha256, args.fixture.resolve(strict=True), proof, declared,
                    args.startup_seconds, args.full_playthrough)
