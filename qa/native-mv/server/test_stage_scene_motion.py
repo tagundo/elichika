@@ -6,7 +6,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from stage_scene_motion import encode_motion
+from stage_scene_motion import SHAFT_ALPHA_PROPERTY, encode_motion
 
 
 TRANSFORMS = {"duration": 3, "curves": [{"path": "Lamp", "property": "localPosition.x", "keys": [[0, 0, 0, 0]]}]}
@@ -17,6 +17,8 @@ LASERS = {"laserMotion": {
                       "nearWidth": 1, "farWidth": 2, "rotation": 5, "spread": 20}},
     "emitters": [{"path": "Lamp/BeamMesh", "preset": 1, "spans": [{"start": 0, "end": 3, "phase": 0}]}],
 }}
+SHAFTS = {"materialCurves": [{"material": "Shaft", "property": SHAFT_ALPHA_PROPERTY,
+                             "keys": [[0, 0, 0, 0, True], [2, 1, 0, 0, True]]}]}
 
 
 def encode(document):
@@ -37,6 +39,8 @@ class StageMotionTest(unittest.TestCase):
         for invalid in (1, None, "true"):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 encode(TRANSFORMS | {"requiresCameraDepth": invalid})
+        with self.assertRaises(ValueError):
+            encode(TRANSFORMS | SHAFTS)
 
     @unittest.skipUnless(shutil.which("c++"), "Requires a host C++ compiler")
     def test_native_decoder_accepts_legacy_and_opt_in_packets(self):
@@ -74,6 +78,12 @@ class StageMotionTest(unittest.TestCase):
                 packet[flags_index] = invalid
                 result = subprocess.run([decoder], input=packet, capture_output=True)
                 self.assertEqual(result.returncode, 1)
+            packet = encode(TRANSFORMS | SHAFTS | {"requiresCameraDepth": True})
+            result = subprocess.run([decoder], input=packet, capture_output=True, check=True)
+            self.assertEqual(result.stdout, b"1 1 1 0")
+            legacy_packet = b"MVSTG02\0" + packet[8:flags_index] + packet[flags_index + 1:]
+            result = subprocess.run([decoder], input=legacy_packet, capture_output=True)
+            self.assertEqual(result.returncode, 1)
 
 
 if __name__ == "__main__":

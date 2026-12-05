@@ -3,7 +3,8 @@
 from copy import deepcopy
 import unittest
 
-from stage_shaft_scene import MATERIAL, add_shaft_meshes
+from stage_scene_motion import SHAFT_ALPHA_PROPERTY
+from stage_shaft_scene import MATERIAL, add_shaft_meshes, shaft_alpha_curves
 
 
 class StageShaftSceneTests(unittest.TestCase):
@@ -53,3 +54,12 @@ class StageShaftSceneTests(unittest.TestCase):
         changed = {**self.cue, "shaft": {**self.cue["shaft"], "halfWidth": 2.}}
         with self.assertRaisesRegex(ValueError, "changing render settings"):
             add_shaft_meshes(self.stage, [self.cue, changed])
+
+    def test_score_gate_steps_alpha_and_holds_through_score_end(self):
+        later = {**self.cue, "start": 48., "end": 72.}
+        _, schedule = add_shaft_meshes(self.stage, [self.cue, later])
+        self.assertEqual(shaft_alpha_curves(schedule["materialGates"], 72.), [
+            {"material": MATERIAL, "property": SHAFT_ALPHA_PROPERTY,
+             "keys": [[0., 0., 0., 0., True], [12., 1., 0., 0., True], [24., 0., 0., 0., True],
+                      [48., 1., 0., 0., True]]},
+        ])

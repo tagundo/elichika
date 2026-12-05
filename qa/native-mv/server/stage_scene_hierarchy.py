@@ -18,6 +18,7 @@ from stage_scene_fixture import read_stock_stage, require, scene_identity
 from stage_scene_mesh import (
     MAX_MATERIALS, MAX_TRIANGLES, MAX_VERTICES, _append_object, _load_pngs, _local_materials, _write_geometry,
 )
+from stage_shaft_scene import bind_shaft_shader, serialized_bounds, verify_shaft_mesh, verify_shaft_shader
 from stage_shader_emission import bind_stage_emission
 import mv_studio_native_assets as native
 from stage_lightmap import add_neutral_dldr, renderer_binding, verify_neutral_dldr
@@ -102,7 +103,7 @@ def _transform(template, node, game, parent, children):
     return tree
 
 
-def _component_paths(env, root_id, expected):
+def _component_paths(env, root_id, expected, shaft_paths=None):
     root = next(obj for obj in env.objects if obj.type.name == "GameObject" and obj.path_id == root_id)
     objects = root.assets_file.objects
     transform = next(objects[ref.component.m_PathID] for ref in root.read().m_Component
@@ -119,11 +120,17 @@ def _component_paths(env, root_id, expected):
             require(child_ref.m_Father.m_PathID == node.path_id, "A serialized stage child cannot resolve its parent.")
             found[path] = 0
             if "MeshFilter" in parts:
-                mesh = parts["MeshFilter"].read().m_Mesh.read()
-                materials = parts["MeshRenderer"].read().m_Materials
+                mesh_object = parts["MeshFilter"].read().m_Mesh.deref()
+                mesh = mesh_object.read()
+                renderer = parts["MeshRenderer"].read()
+                materials = renderer.m_Materials
                 require(len(mesh.m_SubMeshes) == len(materials) and all(item.read() is not None for item in materials),
                         "A serialized rigid draw has incomplete mesh or material bindings.")
                 found[path] = len(materials)
+                if shaft_paths and path in shaft_paths:
+                    require(len(materials) == 1 and renderer.m_Enabled and not renderer.m_CastShadows
+                            and renderer.m_LightmapIndex == 65535, "The source shaft has an invalid renderer binding.")
+                    verify_shaft_mesh(mesh_object, shaft_paths[path])
             visit(child, path + "/")
 
     visit(transform, "")
@@ -132,7 +139,7 @@ def _component_paths(env, root_id, expected):
 
 def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emission_shader=None, emission_colors=None,
                       cube_template=None, cube_bindings=None, lights=None, specular=None, specular_textures=None,
-                      laser_shader=None):
+                      laser_shader=None, shafts=None):
     """Return UnityFS with joint-local rigid geometry and a stable stage scene identity."""
     images, names, tints = _palette(document, textures)
     nodes, paths = _joints(document, len(images))
@@ -158,6 +165,7 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
                                         for obj in scene.objects.values()), "The stage template root is ambiguous.")
     original_root = roots[0]
     materials = _local_materials(renderer, mesh.assets_file, images, names=names, tints=tints)
+    material_ids = [row["m_PathID"] for row in materials]
     programs = 0
     cubes, reflections = {}, {}
     if cube_template is not None and cube_bindings:
@@ -168,12 +176,18 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
                 cubes[source.name] = cube.path_id, side, rgba
             reflections[material] = cubes[source.name][0], color
     if emission_shader is not None and emission_colors:
-        programs = bind_stage_emission(mesh.assets_file, [row["m_PathID"] for row in materials],
+        programs = bind_stage_emission(mesh.assets_file, material_ids,
                                        emission_shader, emission_colors, reflections=reflections,
                                        lights=lights, specular=specular, specular_textures=specular_textures)
         neutral_lightmap = neutral_lightmap or bool(programs)
     if laser_shader is not None:
-        bind_laser_shader(mesh.assets_file, laser_shader, [row["m_PathID"] for row in materials])
+        bind_laser_shader(mesh.assets_file, laser_shader, material_ids)
+    shaft_paths, shaft_id = {}, None
+    if shafts is not None:
+        shaft_paths = {entry["path"]: entry for entry in shafts["emitters"]}
+        require(shaft_paths and shaft_paths.keys() <= set(paths) and laser_shader is not None,
+                "Source shafts need registered rig paths and the Android transparent shader template.")
+        shaft_id = bind_shaft_shader(mesh.assets_file, laser_shader, material_ids, shafts["materialGates"])
     lightmap = add_neutral_dldr(scene) if neutral_lightmap else None
     baked = renderer_binding(lightmap) if lightmap is not None else {"m_LightmapIndex": 65535}
     mesh_file_id = filter_tree["m_Mesh"]["m_FileID"]
@@ -209,18 +223,25 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
             geometry = {"submeshes": [{key: value for key, value in part.items() if key != "material"} for part in parts]}
             new_mesh = _append_object(mesh, mesh_id)
             readable = node.get("readable", False)
-            counts = _write_geometry(new_mesh, geometry, len(parts), name=node["name"], readable=readable)
+            bounds = serialized_bounds(shaft_paths[path]) if path in shaft_paths else None
+            counts = _write_geometry(new_mesh, geometry, len(parts), name=node["name"], readable=readable,
+                                     local_bounds=bounds)
             vertices += counts[0]
             triangles += counts[1]
             draws += len(parts)
             require(vertices <= MAX_VERTICES and triangles <= MAX_TRIANGLES, "The rigid stage exceeds the supported geometry size.")
             _append_object(filter_, filter_id, {**filter_tree, "m_GameObject": _pointer(game_id),
                                                 "m_Mesh": _pointer(mesh_id, mesh_file_id)})
-            draw_binding = {"m_LightmapIndex": 65535, "m_Enabled": False} if readable and laser_shader is not None else baked
+            if bounds is not None:
+                draw_binding = {"m_LightmapIndex": 65535, "m_Enabled": True, "m_CastShadows": 0, "m_ReceiveShadows": 0}
+            elif readable and laser_shader is not None:
+                draw_binding = {"m_LightmapIndex": 65535, "m_Enabled": False}
+            else:
+                draw_binding = baked
             _append_object(renderer, renderer_id, {**renderer_tree, "m_GameObject": _pointer(game_id),
                                                    "m_Materials": [materials[index] for index in indexes],
                                                    **draw_binding})
-            if not readable or laser_shader is None:
+            if bounds is None and (not readable or laser_shader is None):
                 imported_renderers.append(renderer_id)
             mesh_id += 1
             components += [filter_id, renderer_id]
@@ -230,7 +251,7 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
     written = env.file.save(packer="lz4")
     require(scene_identity(written) == expected_scene, "The written rig changed the original stage scene identity.")
     reopened = UnityPy.load(written)
-    _component_paths(reopened, root_id, expected)
+    _component_paths(reopened, root_id, expected, shaft_paths)
     receipt = {"root": RIG_ROOT, "joints": len(nodes), "draws": draws, "vertices": vertices, "triangles": triangles}
     if lightmap is not None:
         scene_file = next(file for file in reopened.assets if file.name == scene.name)
@@ -242,16 +263,20 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
         if lights is not None:
             receipt["sourceStageLights"] = sum(bool(row.get("light", {}).get("groupMask", 0) & 1) for row in lights)
             receipt["specularMaterials"] = len(specular or {})
-    if cubes:
+    if cubes or shaft_id is not None:
         assets_file = next(file for file in reopened.assets if file.name == mesh.assets_file.name)
+    if cubes:
         for path_id, side, rgba in cubes.values():
             verify_rgba_cube(assets_file.objects[path_id], side, rgba)
         receipt.update(cubeTextures=len(cubes), cubeMaterials=len(reflections))
+    if shaft_id is not None:
+        verify_shaft_shader(assets_file, shaft_id, material_ids, shafts["materialGates"])
+        receipt.update(shaftMeshes=len(shaft_paths), shaftMaterials=len(shafts["materialGates"]))
     return written, receipt
 
 
 def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=False, cube_template=None,
-                        source_lighting=False, laser_shader=None):
+                        source_lighting=False, laser_shader=None, shafts=None):
     """Use a stage imported by the workbench directly in a Unity scene."""
     document = stage["hierarchy"]
     colors, cube_bindings, specular = {}, {}, {}
@@ -285,7 +310,7 @@ def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=
                                  emission_shader=emission_shader, emission_colors=colors,
                                  cube_template=cube_template, cube_bindings=cube_bindings,
                                  lights=lights, specular=specular, specular_textures=stage.get("specularTextures"),
-                                 laser_shader=laser_shader)
+                                 laser_shader=laser_shader, shafts=shafts)
 
 
 def main():

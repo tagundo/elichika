@@ -22,6 +22,7 @@ PROPERTIES = tuple(f"local{kind}.{axis}" for kind, axes in (("Position", "xyz"),
                                                             ("Scale", "xyz")) for axis in axes)
 MATERIAL_PROPERTIES = tuple(f"{field}.{axis}" for field, axes in (("_EmissiveColor", "rgba"), ("_TintColor", "rgba"),
                                                                ("_MainTex.offset", "xy")) for axis in axes)
+SHAFT_ALPHA_PROPERTY = "_ShaftAlphaMultiplier"
 
 
 def _require(condition, message):
@@ -63,7 +64,8 @@ def encode_motion(document, asset, scene, model_key):
         output.append(CAMERA_DEPTH_FLAG | (LASER_FLAG if laser is not None else 0))
     output.extend((scene + model_key).encode("ascii"))
     key_count = _encode_curves(output, curves, "path", PROPERTIES, duration, 0)
-    _encode_curves(output, materials, "material", MATERIAL_PROPERTIES, duration, key_count)
+    material_properties = MATERIAL_PROPERTIES + (SHAFT_ALPHA_PROPERTY,) if camera_depth else MATERIAL_PROPERTIES
+    _encode_curves(output, materials, "material", material_properties, duration, key_count)
     if laser is not None:
         _encode_laser(output, laser, duration)
     _require(len(output) <= MAX_BYTES, "The stage motion exceeds the supported size.")

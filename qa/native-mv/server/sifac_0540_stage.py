@@ -1,6 +1,7 @@
 """Prepare the 0540 stage with its original lighting, materials, and laser cues."""
 
 import argparse
+from collections import defaultdict
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ import UnityPy
 from stage_laser_scene import add_laser_meshes
 from stage_scene_fixture import require
 from stage_scene_hierarchy import replace_sifac_stage
+from stage_shaft_scene import add_shaft_meshes, shaft_alpha_curves
 from webtools.core import sifac_native_laser, sifac_native_stage, sifac_stage_emission
 from webtools.core import sifac_stage_material_motion, sifac_stage_program, sifac_stage_source
 
@@ -40,7 +42,26 @@ def write_standalone_stage(output, stock, stage, materials, source_receipt, opti
     (output / "material-targets.json").write_text(json.dumps(descriptor, separators=(",", ":")), encoding="utf-8")
 
 
-def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shader, *, standalone_output=None):
+def _registered_shafts(stage, tracks):
+    from webtools.core.sifac_stage_special_controls import compile_shaft_windows, compile_spotlight_cues
+
+    names, paths = defaultdict(list), []
+    for node in stage["hierarchy"]["nodes"]:
+        name, parent = node["name"], node["parent"]
+        path = name if parent is None else paths[parent] + "/" + name
+        paths.append(path)
+        names[name].append(path)
+    cues = compile_spotlight_cues(tracks, names, stage["sourceMaterialEmission"], stage["sourceSpotlightRotations"])
+    targets = {binding["anchor"] for cue in cues if cue["registeredShaft"] is not None for binding in cue["bindings"]}
+    require(all(len(names[anchor]) == 1 for anchor in targets), "The source stage has ambiguous spotlight joint names.")
+    windows = compile_shaft_windows(cues, {anchor: names[anchor][0] for anchor in targets}, DURATION)
+    require(windows and all(window["shaft"]["core"] is None for window in windows),
+            "The registered 0540 stage must use the rear billboard without a separate spotlight core.")
+    return add_shaft_meshes(stage, windows)
+
+
+def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shader, *, standalone_output=None,
+                  include_spotlight_shafts=False):
     pac = source_dir / "stage/st001.pac"
     stage = sifac_stage_source.load_native(pac)
     stage_timeline = (source_dir / "scene_stage_0540_00.btlb").read_bytes()
@@ -56,7 +77,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         {take["name"] for take in stage["materialTakes"]})
     surface = sifac_stage_emission.compile_program(stage["sourceMaterialEmission"], stage["materialTakes"], tracks,
                                                   palette=palette, controller_palette=[9, 9], scene_mode=0)
-    transforms = sifac_native_stage.build_motion_curves(stage, tracks, DURATION)
+    ordinary_stage = {**stage, "sourceSpotlightRotations": {}}
+    transforms = sifac_native_stage.build_motion_curves(stage if include_spotlight_shafts else ordinary_stage,
+                                                       tracks, DURATION)
     materials = sifac_stage_material_motion.compile_native_material_curves(surface, duration=DURATION)
     lasers = sifac_native_laser.compile_schedule(stage_timeline, controls["gimmick_data.gmk"], controls["laser_data.lsb"],
                                                  stage["hierarchy"], audio_lead=lead, tempos=tempos, duration=DURATION)
@@ -66,12 +89,26 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     options = {"source_lighting": True, "emission_shader": _template(stage_shader, "Shader", "AS/Stage"),
                "cube_template": _template(stock_cube, "Cubemap"),
                "laser_shader": _template(laser_shader, "Shader", "AS/General/Transparent")}
-    data, receipt = replace_sifac_stage(stock, stage, **options)
+    editor_stage, shafts = _registered_shafts(stage, tracks) if include_spotlight_shafts else (stage, None)
+    data, receipt = replace_sifac_stage(stock, editor_stage, shafts=shafts, **options)
     if standalone_output is not None:
-        write_standalone_stage(standalone_output, stock, stage, materials, receipt, options)
+        standalone_geometry = receipt
+        if shafts is not None:
+            count = len(shafts["emitters"])
+            standalone_geometry = {"draws": receipt["draws"] - count, "vertices": receipt["vertices"] - 4 * count,
+                                   "triangles": receipt["triangles"] - 2 * count}
+        write_standalone_stage(standalone_output, stock, stage, materials, standalone_geometry, options)
+        if shafts is not None:
+            standalone_motion = {"duration": DURATION, "laserMotion": lasers, "materialCurves": materials,
+                                 "curves": sifac_native_stage.build_motion_curves(ordinary_stage, tracks, DURATION)}
+            (standalone_output / "motion.json").write_text(json.dumps(standalone_motion, separators=(",", ":")),
+                                                          encoding="utf-8")
     motion = {"duration": DURATION, "curves": transforms, "materialCurves": materials, "laserMotion": lasers}
+    if shafts is not None:
+        motion["requiresCameraDepth"] = True
+        motion["materialCurves"] = materials + shaft_alpha_curves(shafts["materialGates"], DURATION)
     return data, motion, {**receipt, "laserEmitters": len(lasers["emitters"]), "laserTextureSha256": texture["sourceSha256"],
-                          "materialCurves": len(materials), "transformCurves": len(transforms)}
+                          "materialCurves": len(motion["materialCurves"]), "transformCurves": len(transforms)}
 
 
 def main():
@@ -80,11 +117,14 @@ def main():
         parser.add_argument("--" + field, type=Path, required=True)
     parser.add_argument("--standalone-output", type=Path,
                         help="Write a separately split stage and material renderer targets.")
+    parser.add_argument("--include-spotlight-shafts", action="store_true",
+                        help="Include the original rear spotlight shafts in the original-engine editor stage.")
     args = parser.parse_args()
     require(args.standalone_output is None or args.standalone_output.resolve() != args.output.resolve(),
             "The editor and standalone stage outputs need separate folders.")
     data, motion, coverage = prepare_stage(args.source, args.stock_stage, args.stage_shader, args.stock_cube,
-                                          args.laser_shader, standalone_output=args.standalone_output)
+                                          args.laser_shader, standalone_output=args.standalone_output,
+                                          include_spotlight_shafts=args.include_spotlight_shafts)
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
     (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")

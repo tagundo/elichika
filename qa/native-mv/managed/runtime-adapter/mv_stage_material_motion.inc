@@ -35,12 +35,12 @@
         struct Property {
             uint32_t material = 0;
             int32_t id = 0;
-            bool offset = false;
+            Method setter = nullptr;
             std::array<float, 4> baseline{};
             std::array<uint32_t, 4> curves{};
         };
         Game &game;
-        Method evaluate = nullptr, setColor = nullptr, setOffset = nullptr;
+        Method evaluate = nullptr;
         std::vector<uint32_t> materials;
         std::vector<Property> animated;
         bool dirty = false;
@@ -52,10 +52,15 @@
             const Class integer = g.klass("System", "Int32"), single = g.klass("System", "Single");
             const Class boolean = g.klass("System", "Boolean"), string = g.klass("System", "String");
             evaluate = g.method(builder.curveClass, "Evaluate", false, single, {single});
-            setColor = g.method(material, "SetColor", false, noResult, {integer, color});
-            setOffset = g.method(material, "SetTextureOffset", false, noResult, {integer, vector});
+            const auto setColor = g.method(material, "SetColor", false, noResult, {integer, color});
+            const auto setOffset = g.method(material, "SetTextureOffset", false, noResult, {integer, vector});
             const auto getColor = g.method(material, "GetColor", false, color, {integer});
             const auto getOffset = g.method(material, "GetTextureOffset", false, vector, {integer});
+            const bool usesShaftAlpha = std::any_of(curves.begin(), curves.end(), [](const auto &channel) {
+                return channel.property == mv_stage_motion::shaftAlphaLane;
+            });
+            const auto setFloat = usesShaftAlpha ? g.method(material, "SetFloat", false, noResult, {integer, single}) : nullptr;
+            const auto getFloat = usesShaftAlpha ? g.method(material, "GetFloat", false, single, {integer}) : nullptr;
             const auto hasProperty = g.method(material, "HasProperty", false, boolean, {integer});
             const auto propertyToId = g.method(g.klass("UnityEngine", "Shader"), "PropertyToID", true, integer, {string});
 
@@ -72,7 +77,9 @@
                 for (const auto &channel : curves) {
                     const auto name = fullName(g.api.string_new(channel.path.c_str()));
                     const auto &match = requested.at(name);
-                    const uint8_t group = channel.property / 4, lane = channel.property % 4;
+                    const bool scalar = channel.property == mv_stage_motion::shaftAlphaLane;
+                    const uint8_t group = scalar ? mv_stage_motion::shaftAlphaGroup : channel.property / 4;
+                    const uint8_t lane = scalar ? 0 : channel.property % 4;
                     const auto [entry, added] = groups.try_emplace({match.id, group}, animated.size());
                     if (added) {
                         void *idArgs[] = {g.api.string_new(mv_stage_motion::materialProperties[group])};
@@ -85,11 +92,15 @@
                         animated.emplace_back();
                         auto &property = animated.back();
                         property.id = id;
-                        property.offset = group == 2;
-                        if (property.offset) {
+                        if (scalar) {
+                            property.setter = setFloat;
+                            property.baseline[0] = g.value<float>(getFloat, materialObject, propertyArgs);
+                        } else if (group == 2) {
+                            property.setter = setOffset;
                             const auto offset = g.value<std::array<float, 2>>(getOffset, materialObject, propertyArgs);
                             std::copy(offset.begin(), offset.end(), property.baseline.begin());
                         } else {
+                            property.setter = setColor;
                             property.baseline = g.value<std::array<float, 4>>(getColor, materialObject, propertyArgs);
                         }
                         property.material = match.handle;
@@ -187,7 +198,7 @@
                 throw std::runtime_error("A bound stage material was unloaded");
             }
             void *args[] = {&property.id, value.data()};
-            game.call(property.offset ? setOffset : setColor, material, args);
+            game.call(property.setter, material, args);
         }
 
         uint32_t keep(Ref value) {

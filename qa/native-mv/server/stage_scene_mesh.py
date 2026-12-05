@@ -70,7 +70,7 @@ def _submeshes(geometry, slots):
     return output, vertices, triangles
 
 
-def _write_geometry(obj, geometry, material_count=None, *, name=None, readable=False):
+def _write_geometry(obj, geometry, material_count=None, *, name=None, readable=False, local_bounds=None):
     tree = obj.read_typetree()
     slots = tree["m_SubMeshes"]
     require(slots and all(slot["topology"] == 0 for slot in slots) and not tree["m_BindPose"]
@@ -114,13 +114,13 @@ def _write_geometry(obj, geometry, material_count=None, *, name=None, readable=F
             dest[:] = np.rint(value[:, :dimension] * 255) if channel.format == 2 else value[:, :dimension]
         index_bytes = (indices.astype(np.int64) + vertex_offset).astype("<u4" if fmt else "<u2").tobytes()
         slot.update(firstByte=index_offset, indexCount=indices.size, baseVertex=0,
-                    firstVertex=vertex_offset, vertexCount=count, localAABB=_bounds(positions))
+                    firstVertex=vertex_offset, vertexCount=count, localAABB=local_bounds or _bounds(positions))
         entries.append(index_bytes)
         vertex_offset += count
         index_offset += len(index_bytes)
     tree["m_VertexData"].update(m_VertexCount=vertices, m_DataSize=bytes(data))
     tree.update(m_SubMeshes=slots, m_IndexFormat=fmt, m_IndexBuffer=b"".join(entries),
-                m_LocalAABB=_bounds(np.concatenate([part["positions"] for part, _ in parts])))
+                m_LocalAABB=local_bounds or _bounds(np.concatenate([part["positions"] for part, _ in parts])))
     if name is not None:
         tree["m_Name"] = name
     if readable:

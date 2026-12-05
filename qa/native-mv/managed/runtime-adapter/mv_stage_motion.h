@@ -17,8 +17,9 @@ constexpr size_t maxBytes = 5U * 1024 * 1024;
 constexpr uint32_t maxKeys = 100000, maxCurves = 5120;
 constexpr std::array<const char *, 10> properties{"localPosition.x", "localPosition.y", "localPosition.z",
     "localRotation.x", "localRotation.y", "localRotation.z", "localRotation.w", "localScale.x", "localScale.y", "localScale.z"};
-constexpr std::array<const char *, 3> materialProperties{"_EmissiveColor", "_TintColor", "_MainTex"};
-constexpr uint8_t materialLanes = 10;
+constexpr std::array<const char *, 4> materialProperties{
+    "_EmissiveColor", "_TintColor", "_MainTex", "_ShaftAlphaMultiplier"};
+constexpr uint8_t shaftAlphaLane = 10, shaftAlphaGroup = 3;
 constexpr uint32_t cameraDepthFlag = 1, laserFlag = 2;
 
 struct Key { float time, value, incoming, outgoing; bool hold; };
@@ -123,12 +124,13 @@ inline bool materialName(std::string_view value) {
 }
 
 inline void decodeCurves(Reader &read, std::vector<Curve> &curves, uint32_t count, uint32_t &total,
-                         float duration, bool material) {
+                         float duration, bool material, bool cameraDepth = false) {
     curves.reserve(count);
     std::set<std::pair<std::string, uint8_t>> seen;
+    const auto propertyCount = material ? shaftAlphaLane + static_cast<unsigned>(cameraDepth) : properties.size();
     for (uint32_t i = 0; i < count; ++i) {
         const auto length = read.integer(2), property = read.integer(1), keys = read.integer(4);
-        if (length > 512 || property >= (material ? materialLanes : properties.size()) || !keys || keys > maxKeys - total) {
+        if (length > 512 || property >= propertyCount || !keys || keys > maxKeys - total) {
             throw std::runtime_error("Invalid original stage channel header");
         }
         total += keys;
@@ -216,7 +218,7 @@ inline Motion decode(const uint8_t *data, size_t size, int32_t expectedAsset) {
     if (!name(motion.scene) || !name(motion.modelKey)) throw std::runtime_error("Invalid original stage motion identity");
     uint32_t total = 0;
     decodeCurves(read, motion.curves, count, total, duration, false);
-    decodeCurves(read, motion.materialCurves, materialCount, total, duration, true);
+    decodeCurves(read, motion.materialCurves, materialCount, total, duration, true, cameraDepth);
     if (laser) decodeBeams(read, motion);
     if (!read.empty()) throw std::runtime_error("Unexpected original stage motion trailing data");
     return motion;
