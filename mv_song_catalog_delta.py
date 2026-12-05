@@ -40,6 +40,12 @@ _MAX_ROWS = 512
 _PACK_NAME = re.compile(r"mvstudio_[0-9a-f]{16}_[0-9a-f]{12}\Z")
 _STOCK_NAME = re.compile(r"[0-9a-z]{6}\Z")
 _PACKAGE_VERSION = re.compile(r"[0-9a-f]{40}\Z")
+_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+_RECEIPTS = "_elichika_mv_song_pack_receipt"
+_LEGACY_RECEIPTS = {93000: {
+    "96720cc24cffaa61cdcfec175583d6968fac2999f317b79a714b862a1913dda6",
+    "09a18479aa94417f268a76e1d56c44cf9686366a38377bc1f9ef898fb30898f0",
+}}
 _MAIN_COLUMNS = ["package_key", "version", "pack_num"]
 _PACK_FIELDS = ("pack_name", "acb_pack_name", "awb_pack_name", "metapack_name")
 _PACK_TABLES = ("live_timeline", "stage", "live_prop_skeleton", "m_asset_sound", "m_asset_package_mapping")
@@ -376,7 +382,7 @@ def _same(left, right):
     return len(left) == len(right) and all(type(a) is type(b) and a == b for a, b in zip(left, right))
 
 
-def _apply_table(connection, schema, filename, table, entry, proof):
+def _apply_table(connection, schema, filename, table, entry, proof, previous=None):
     definitions = _table_definitions(connection, schema)
     if filename == _MASTER and table == _SONGS and table not in definitions:
         connection.execute(_NEW_TABLE)
@@ -392,23 +398,38 @@ def _apply_table(connection, schema, filename, table, entry, proof):
     where = " AND ".join(f"{_quote(column)} IS ?" for column in pk)
     marks = ",".join("?" for column in columns)
     indexes = [columns.index(column) for column in pk]
-    for before, after in entry["rows"]:
-        # The only allowed prior row is main's summary. Rebuild it after adding the mappings.
-        if before is not None:
-            continue
-        new = _decoded(after, len(columns))
-        key = _key(new, indexes)
+    assignments = ",".join(f"{_quote(column)}=?" for column in columns)
+
+    def rows(snapshot):
+        return _by_key((_decoded(after, len(columns)) for before, after in snapshot["rows"]
+                        if before is None), indexes, table)
+
+    if previous is not None:
+        _require(previous["columns"] == columns and previous["primaryKey"] == pk,
+                 f"Previous MV schema differs at {filename}/{table}.")
+    # Packs can still be referenced by other catalogs. Keep their immutable rows.
+    old = rows(previous) if previous is not None and table != "m_asset_pack" else {}
+    wanted = rows(entry)
+    for key in sorted(wanted.keys() | old.keys(), key=repr):
+        new = wanted.get(key)
         actual = connection.execute(f"SELECT {fields} FROM {target} WHERE {where} LIMIT 2", key).fetchall()
         _require(len(actual) <= 1, f"Ambiguous installed primary key in {filename}/{table}.")
         current = actual[0] if actual else None
         if _same(current, new):
             proof["alreadyPresent"] += 1
             continue
-        _require(current is None, f"Conflicting installed row in {filename}/{table} at {key!r}.")
-        connection.execute(f"INSERT INTO {target} ({fields}) VALUES ({marks})", new)
-        proof["inserted"] += 1
+        _require(_same(current, old.get(key)), f"Conflicting installed row in {filename}/{table} at {key!r}.")
+        if new is None:
+            connection.execute(f"DELETE FROM {target} WHERE {where}", key)
+            proof["deleted"] += 1
+        elif current is None:
+            connection.execute(f"INSERT INTO {target} ({fields}) VALUES ({marks})", new)
+            proof["inserted"] += 1
+        else:
+            connection.execute(f"UPDATE {target} SET {assignments} WHERE {where}", (*new, *key))
+            proof["updated"] += 1
         actual = connection.execute(f"SELECT {fields} FROM {target} WHERE {where} LIMIT 2", key).fetchall()
-        _require(len(actual) == 1 and _same(actual[0], new),
+        _require(not actual if new is None else len(actual) == 1 and _same(actual[0], new),
                  f"SQLite did not retain the exact MV row in {table}.")
 
 
@@ -433,10 +454,66 @@ def _installed_stock(connection, schema, filename, tables):
         _require(row is not None, f"A required stock pack is missing from {filename}: {name}")
 
 
-def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_id=None, pack_names=None) -> dict:
+def _replacement(connection, identity, records, previous, previous_records, previous_digest, installed_digest):
+    song, asset = identity["liveId"], identity["assetId"]
+    if _SONGS not in _table_definitions(connection, "main"):
+        return {}
+    entry = previous[_MASTER][_SONGS]
+    fields = ",".join(map(_quote, entry["columns"]))
+    installed = connection.execute(f"SELECT {fields} FROM {_SONGS} WHERE live_id=?", (song,)).fetchone()
+    if installed is None:
+        return {}
+    _require(installed_digest == previous_digest or
+             (installed_digest is None and previous_digest in _LEGACY_RECEIPTS.get(song, ())),
+             "This MV update is for a different installed version.")
+    before, after = (_one(snapshot[_MASTER], _SONGS) for snapshot in (previous_records, records))
+    _require(_same(installed, tuple(before[column] for column in entry["columns"])) and
+             type(after.get("revision")) is int and type(before.get("revision")) is int and
+             after["revision"] > before["revision"], "The installed MV song has changed since this update's base version.")
+
+    # Stable member and chart identities preserve the player's saved MV decks and results.
+    for table in ("m_live_difficulty", "m_live_difficulty_const"):
+        column = "live_difficulty_id" if table == "m_live_difficulty" else "id"
+        _require({row[column] for row in previous_records[_MASTER].get(table, ())} ==
+                 {row[column] for row in records[_MASTER].get(table, ())},
+                 "An MV update must preserve existing chart IDs.")
+    for table in ("m_live_mv", "m_live_difficulty"):
+        _require(connection.execute(f"SELECT 1 FROM {table} WHERE live_3d_asset_master_id=? AND live_id<>?",
+                                    (asset, song)).fetchone() is None,
+                 "Another song uses the installed MV asset.")
+    old_asset = _one(previous_records[_MASTER], "m_live_3d_asset")
+    old_song = _one(previous_records[_MASTER], "m_live")
+    for column in ("timeline", "live_prop_skeleton_asset_path"):
+        _require(connection.execute(f"SELECT 1 FROM m_live_3d_asset WHERE {_quote(column)}=? AND id<>?",
+                                    (old_asset.get(column), asset)).fetchone() is None,
+                 "Another MV asset uses the installed timeline or prop.")
+    if previous_records[_MASTER].get("m_live_stage") != records[_MASTER].get("m_live_stage"):
+        stage = old_asset["live_stage_master_id"]
+        _require(connection.execute("SELECT 1 FROM m_live_3d_asset WHERE live_stage_master_id=? AND id<>?",
+                                    (stage, asset)).fetchone() is None,
+                 "Another MV asset uses the installed stage.")
+    tracks = (old_song.get("bgm_path"), old_song.get("chorus_bgm_path"))
+    _require(connection.execute("SELECT 1 FROM m_live WHERE live_id<>? AND "
+                                "(bgm_path IN (?,?) OR chorus_bgm_path IN (?,?))",
+                                (song, *tracks, *tracks)).fetchone() is None,
+             "Another song uses the installed soundtrack.")
+    return previous
+
+
+def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_id=None, pack_names=None,
+                catalog_sha256=None, previous=None, previous_sha256=None) -> dict:
     """Check and apply touched rows under the caller's stopped-server maintenance lock."""
     _require(type(dry_run) is bool, "Choose a boolean SQLite dry-run mode.")
     identity, records, main_headers = _validated(delta, live_id=live_id, asset_id=asset_id, pack_names=pack_names)
+    _require(catalog_sha256 is None or isinstance(catalog_sha256, str) and _SHA256.fullmatch(catalog_sha256),
+             "Invalid MV catalog digest.")
+    if previous is not None:
+        _require(catalog_sha256 is not None and isinstance(previous_sha256, str) and _SHA256.fullmatch(previous_sha256),
+                 "Invalid previous MV catalog digest.")
+        _, previous_records, previous_headers = _validated(previous, live_id=identity["liveId"],
+                                                          asset_id=identity["assetId"])
+        _require(previous["catalogs"].keys() == delta["catalogs"].keys(),
+                 "An MV update must cover the same game catalogs as its base.")
     mv_studio_manage._require_guard(root)
     catalogs = delta["catalogs"]
     paths = {file: _catalog(root, file) for file in catalogs}
@@ -459,13 +536,28 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
             song, music = identity["liveId"], identity["musicId"]
             current = connection.execute("SELECT 1 FROM m_live WHERE music_id=? AND live_id<>?", (music, song)).fetchone()
             _require(current is None, "The imported MV soundtrack ID is already used by another song.")
+            prior = {}
+            if catalog_sha256 is not None:
+                connection.execute(f"CREATE TABLE IF NOT EXISTS {_RECEIPTS} (live_id INTEGER PRIMARY KEY, digest TEXT NOT NULL)")
+                receipt = connection.execute(f"SELECT digest FROM {_RECEIPTS} WHERE live_id=?", (song,)).fetchone()
+                installed = receipt[0] if receipt is not None else None
+                if previous is not None and installed != catalog_sha256:
+                    prior = _replacement(connection, identity, records, previous["catalogs"], previous_records,
+                                         previous_sha256, installed)
             for filename, tables in catalogs.items():
                 if filename.startswith("asset_"):
                     _installed_stock(connection, schemas[filename], filename, records[filename])
-                for table, entry in tables.items():
-                    _apply_table(connection, schemas[filename], filename, table, entry, proof)
-                if filename in main_headers:
+                prior_tables = prior.get(filename, {})
+                for table in sorted(tables.keys() | prior_tables.keys()):
+                    old = prior_tables.get(table)
+                    entry = tables.get(table) or {**old, "rows": []}
+                    _apply_table(connection, schemas[filename], filename, table, entry, proof, old)
+                if filename in main_headers or prior and filename in previous_headers:
                     _refresh_main(connection, schemas[filename], proof)
+            if catalog_sha256 is not None:
+                connection.execute(f"INSERT INTO {_RECEIPTS} VALUES (?,?) ON CONFLICT(live_id) "
+                                   "DO UPDATE SET digest=excluded.digest WHERE digest<>excluded.digest",
+                                   (song, catalog_sha256))
             if dry_run:
                 connection.rollback()
             else:

@@ -50,6 +50,7 @@ class Content:
 class Profile:
     catalog: Content
     files: dict
+    replaces: Content | None = None
 
 
 @dataclass(frozen=True)
@@ -173,13 +174,21 @@ def _read_package(archive):
     members = {"manifest.json"}
     expanded = {}
     for target, profile in targets.items():
-        _require(isinstance(profile, dict) and set(profile) == {"catalog", "files"},
+        _require(isinstance(profile, dict) and {"catalog", "files"} <= set(profile) <= {"catalog", "files", "replaces"},
                  "The MV target is incomplete.")
         catalog = _content(profile["catalog"], MAX_JSON)
         catalog_path = f"catalog/{target}.json"
         _require(_entry(archive, catalog_path, MAX_JSON).file_size == catalog.bytes, "The MV catalog size differs.")
         members.add(catalog_path)
         expanded[catalog_path] = catalog.bytes
+        replaces = None
+        if "replaces" in profile:
+            replaces = _content(profile["replaces"], MAX_JSON)
+            prior_path = f"catalog/{target}.previous.json"
+            _require(_entry(archive, prior_path, MAX_JSON).file_size == replaces.bytes,
+                     "The previous MV catalog size differs.")
+            members.add(prior_path)
+            expanded[prior_path] = replaces.bytes
         rows = profile["files"]
         _require(isinstance(rows, dict) and 4 <= len(rows) <= 48 and chart in rows
                  and ((motion in rows) == (target == "editor")),
@@ -194,7 +203,7 @@ def _read_package(archive):
             members.add(source)
             expanded[source] = item.bytes
             files[relative] = item
-        profiles[target] = Profile(catalog, files)
+        profiles[target] = Profile(catalog, files, replaces)
 
     expected = members | EXTRA_FILES | (LEGACY_FILES if legacy else set())
     _require(set(archive.namelist()) <= expected and sum(expanded.values()) <= MAX_ARCHIVE,
@@ -246,14 +255,22 @@ def _copy_verified(archive, name, content, write):
     _require(digest.hexdigest() == content.sha256, f"An MV archive entry failed its hash check: {name}.")
 
 
-def _catalog(archive, package, target, profile):
+def _read_catalog(archive, name, descriptor):
     data = bytearray()
-    _copy_verified(archive, f"catalog/{target}.json", profile.catalog, data.extend)
-    delta = _json(data)
+    _copy_verified(archive, name, descriptor, data.extend)
+    return _json(data)
+
+
+def _catalog(archive, package, target, profile):
+    delta = _read_catalog(archive, f"catalog/{target}.json", profile.catalog)
     packs = {Path(name).name for name in profile.files if PACK_PATH.fullmatch(name)}
     scope = {"live_id": package.live_id, "asset_id": package.asset_id, "pack_names": packs}
     identity = validate_delta(delta, **scope)
     _require(package.stage_id in identity["difficultyIds"], "The MV catalog lacks its installed chart.")
+    if profile.replaces is not None:
+        scope["previous"] = _read_catalog(archive, f"catalog/{target}.previous.json", profile.replaces)
+        scope["previous_sha256"] = profile.replaces.sha256
+    scope["catalog_sha256"] = profile.catalog.sha256
     return delta, scope, identity["pickerStageId"]
 
 
@@ -275,6 +292,15 @@ def _selected_target(root, archive, package, requested):
         installed = [name for name, profile in available.items()
                      if all(_destination(root, relative).is_file() for relative in profile.files)]
         if len(installed) == 1:
+            return installed[0]
+        for target, profile in available.items():
+            if profile.replaces is None:
+                continue
+            snapshot = _read_catalog(archive, f"catalog/{target}.previous.json", profile.replaces)
+            base = validate_delta(snapshot, live_id=package.live_id, asset_id=package.asset_id)
+            if all(_destination(root, f"static/{name}").is_file() for name in base["packNames"]):
+                installed.append(target)
+        if len(set(installed)) == 1:
             return installed[0]
         if "editor" in available and _editor_version() >= _motion_version(archive, package, available["editor"]):
             return "editor"
