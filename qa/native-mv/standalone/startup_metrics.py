@@ -170,11 +170,13 @@ def summarize(report, log, exit_code):
                  "originalRaycastGraphicTarget", "originalRaycastReceiverProved", "nativeSurfaceMatches",
                  "screenshotMatches", "popupVisible", "blockerOverCustom", "blockerOverPlay",
                  "initialOriginalSelected", "pointerReceiverVerified", "eventCameraKnown", "eventCameraIsNull",
-                 "eventCameraCenterMatches", "nativePickerVerified")
+                 "eventCameraCenterMatches", "nativePickerVerified", "stageTargetPresent",
+                 "stageTargetReceiverProved", "stagePointerReceiverVerified", "stageTargetClickable")
         evidence = {name: deck[name] for name in flags if type(deck.get(name)) is bool}
         evidence.update({name: deck[name] for name in ("originalTabs", "customTabs", "undecodedTabs", "selectedIndex",
                                                        "originalIndex", "popupConfirms", "pointerTaps",
-                                                       "originalAreaSamples", "originalBlockedSamples", "nativeStageOptionCount")
+                                                       "originalAreaSamples", "originalBlockedSamples", "nativeStageOptionCount",
+                                                       "stagePointerTaps")
                          if type(deck.get(name)) is int and 0 <= deck[name] <= 32})
         evidence.update({name: deck[name] for name in ("unityWidth", "unityHeight", "screenshotWidth", "screenshotHeight")
                          if type(deck.get(name)) is int and 0 < deck[name] <= 8192})
@@ -185,7 +187,9 @@ def summarize(report, log, exit_code):
         if type(deck.get("nativeSelectedStage")) is int and deck["nativeSelectedStage"] in (1000601, 1000702, 1000801):
             evidence["nativeSelectedStage"] = deck["nativeSelectedStage"]
         for key, choices in (("blockerOwner", {"back", "transition", "input", "screen", "fade", "loading", "other"}),
-                             ("blockerScope", {"tab-group", "popup", "deck", "outside-deck"})):
+                             ("blockerScope", {"tab-group", "popup", "deck", "outside-deck"}),
+                             ("stageTargetStatus", {"options", "locked", "unknown-lock", "settings", "button",
+                                                    "toggle-group", "observed"})):
             if allowed(deck.get(key), choices):
                 evidence[key] = deck[key]
         evidence["waitSeconds"] = seconds(deck.get("waitSeconds"))

@@ -166,6 +166,35 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
                       tap=tap, surface_matches=False)
         tap.assert_not_called()
 
+    def test_stage_tap_waits_for_original_deck_and_another_exact_native_receiver_frame(self):
+        def observed(frame, *, selected=1000801, original=True, hit="original-receiver"):
+            stage = {"index": 0, "toggle": {"isOn": False}, "nativeArea": {
+                "firstHit": hit, "point": {"x": 30, "y": 40}, "graphicTarget": True,
+                "target": {"id": "stage-raycast", "visibleBounds": {"left": 10, "top": 10, "right": 60, "bottom": 60}}},
+                "target": {**dict.fromkeys(("visible", "enabled", "active", "nativeClickable", "groupsInteractable",
+                                             "blocksRaycasts"), True), "id": "stage-control", "nativeSubmitHeld": False}}
+            tab = {"deckType": 1, "liveMasterId": 93000, "index": 1, "toggle": {"isOn": original}}
+            root = {"liveMasterId": 93000, "selectedStageId": selected, "stageOptions": [1000601, 1000702, 1000801],
+                    "pickerTarget": stage}
+            return {"screen": {"scene": "LiveMvDeckSelect", "width": 720, "height": 1280, "frame": frame}, "nodes": [],
+                    "features": {"mv": {"liveMasterId": 93000, "deckTabGroups": [{"tabs": [tab]}], "deckRoots": [root]}}}
+
+        first = observed(101)
+        with patch.dict(os.environ, {"REGISTERED_EXPECT_NATIVE_PICKER": "1"}):
+            tap = Mock()
+            _, choose, _, _, result, _ = self.run_deck(selected_live=93000, original=True, first=first,
+                                                       second=observed(102), tap=tap)
+            tap.assert_called_once_with(30, 40, "select-original-stage-pointer")
+            choose.assert_not_called()
+            self.assertTrue(result["registered_deck"]["stagePointerReceiverVerified"])
+            for second in (observed(102, original=False), observed(102, selected=1000601), observed(102, hit="scene-blocker")):
+                tap.reset_mock()
+                self.run_deck(selected_live=93000, original=True, first=first, second=second, tap=tap)
+                tap.assert_not_called()
+            _, choose, _, _, result, _ = self.run_deck(selected_live=93000, original=True, first=observed(101, selected=1000601))
+            choose.assert_called_once()
+            self.assertTrue(result["registered_deck"]["nativePickerVerified"])
+
     @unittest.skipUnless(shutil.which("node"), "Node is needed to run the observer helper")
     def test_observer_reads_nullable_enum_backing(self):
         source = (DECK_HELPER_ANCHOR + "\nif (false) { var entry = {}" + DECK_TARGET_ANCHOR
@@ -240,6 +269,22 @@ assert.equal(projected.eventCameraKnown, true);
 assert.equal(projected.eventCameraIsNull, true);
 assert.equal(projected.eventCameraCenterMatches, false);
 assert.deepEqual(projected.point, {x:50,y:85});
+function nativeArray(items) { return {length:items.length, get: index => items[index]}; }
+button.geometry = geometry;
+const stageToggle = {...wrapper({button, isOn: false}), id: 'special'};
+const otherToggle = {...wrapper({}), id: 'other'};
+const stageSettings = nativeArray([wrapper({button:stageToggle}), wrapper({button:otherToggle}),wrapper({})]);
+const stageOptions = nativeArray([wrapper({'<IsLocked>k__BackingField':false}),wrapper({}),wrapper({})]);
+const stageInfo = {stageOptions:[1000601,1000702,1000801], path:'Stages'};
+function rootWithGroup(group) {
+  return wrapper({stageInformation:wrapper({consumedSettings:stageSettings, toggleGroup:wrapper({toggles:group})})});
+}
+const validStageGroup = wrapper({_items:nativeArray([stageToggle,otherToggle,otherToggle]),_size:3});
+const wrongStageGroup = wrapper({_items:nativeArray([otherToggle,stageToggle,otherToggle]),_size:3});
+const pickedStage = standaloneStageTarget(rootWithGroup(validStageGroup),stageInfo,stageOptions,{},hit);
+assert.equal(pickedStage.index, 0);
+assert.equal(pickedStage.nativeArea.firstHit, 'original-receiver');
+assert.equal(standaloneStageTarget(rootWithGroup(wrongStageGroup),stageInfo,stageOptions,{},hit).status, 'toggle-group');
 area.receiver = {id: 'other'};
 assert.equal(standaloneDeckArea(button, target, {}, hit, '').point, null);
 """
