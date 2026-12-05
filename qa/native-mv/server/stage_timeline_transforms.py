@@ -1,0 +1,252 @@
+"""Bind authored stage transforms through a stock standalone Unity Timeline track."""
+
+import argparse
+from collections import defaultdict
+import json
+from pathlib import Path
+from struct import iter_unpack, pack, unpack
+from zlib import crc32
+
+import UnityPy
+from UnityPy.files.ObjectReader import ObjectReader
+from UnityPy.helpers.TypeTreeHelper import write_typetree
+from UnityPy.streams import EndianBinaryWriter
+
+from stage_scene_fixture import require, scene_identity
+from stage_scene_hierarchy import RIG_ROOT
+from stage_scene_motion import MAX_BYTES, PROPERTIES, _encode_curves, _number
+
+
+TIMELINE_CAB = "CAB-2b0f3449d98ea2679bdee5e841dc2315"
+TRACK = 8837974936061373945
+BINDINGS = 9076657292248758659
+TRACK_PATH = "/StageEffect/Expert/Control/fx_stg_so2035_02_root"
+RATE = 60
+SENTINEL = -3.4028234663852886e38
+CHANNELS = (("localPosition", "m_LocalPosition", "xyz", 1),
+            ("localRotation", "m_LocalRotation", "xyzw", 2),
+            ("localScale", "m_LocalScale", "xyz", 3))
+
+
+def pptr(path=0):
+    return {"m_FileID": 0, "m_PathID": path}
+
+
+def f32(number):
+    return unpack("<f", pack("<f", number))[0]
+
+
+def transform_tree(environment):
+    rigs = [obj for obj in environment.objects
+            if obj.type.name == "GameObject" and obj.read_typetree()["m_Name"] == RIG_ROOT]
+    require(len(rigs) == 1, "The additive stage scene needs one authored rig root.")
+    rig = rigs[0]
+    file = rig.assets_file
+    game = rig.read_typetree(check_read=True)
+    components = [file.objects[ref["component"]["m_PathID"]] for ref in game["m_Component"]]
+    require(not any(item.type.name == "Animator" for item in components), "The stage rig already has an Animator.")
+    root, = [obj for obj in components if obj.type.name == "Transform"]
+    parent = root.read_typetree(check_read=True)["m_Father"]
+    require(parent["m_FileID"] == 0 and parent["m_PathID"] != 0, "The authored rig has no local scene root.")
+    parent_tree = file.objects[parent["m_PathID"]].read_typetree(check_read=True)
+    require(parent_tree["m_Father"] == pptr(), "The additive stage root is not top-level.")
+    parent_game = file.objects[parent_tree["m_GameObject"]["m_PathID"]].read_typetree(check_read=True)
+    stage_root = parent_game["m_Name"]
+    require(stage_root and "/" not in stage_root, "The additive stage root has an invalid name.")
+    paths = {}
+
+    def visit(node, path):
+        require(path not in paths, "The rig has an ambiguous motion target.")
+        tree = node.read_typetree(check_read=True)
+        paths[path] = tree
+        for pointer in tree["m_Children"]:
+            require(pointer["m_FileID"] == 0, "A rig joint has an external target.")
+            child = file.objects[pointer["m_PathID"]]
+            child_tree = child.read_typetree(check_read=True)
+            child_game = file.objects[child_tree["m_GameObject"]["m_PathID"]].read_typetree(check_read=True)
+            name = child_game["m_Name"]
+            require(name and "/" not in name, "A stage rig joint has an invalid name.")
+            visit(child, f"{path}/{name}" if path else name)
+
+    visit(root, "")
+    # The game's StageSceneBindObjectFinder takes the additive root and
+    # Animator-relative path after MainStage, then resolves it in that Scene.
+    return rig, game, paths, f"/EntryPoint/Live/Stages/MainStage/{stage_root}/{RIG_ROOT}"
+
+
+def add_animator(rig, game, raw_template):
+    templates = [obj for obj in UnityPy.load(raw_template).objects if obj.type.name == "Animator"]
+    require(len(templates) == 1, "Choose a native Unity Android Animator template.")
+    template = templates[0]
+    source, target = template.assets_file, rig.assets_file
+    require(int(source.target_platform) == int(target.target_platform) == 13
+            and source.unity_version[:6] == target.unity_version[:6], "The stage and Animator Unity ABIs differ.")
+    tree = template.read_typetree(check_read=True)
+    require(tree.get("m_HasTransformHierarchy") is True, "The donor Animator has an unsupported transform ABI.")
+    tree.update(m_GameObject=pptr(rig.path_id), m_Enabled=1, m_Avatar=pptr(), m_Controller=pptr(),
+                m_CullingMode=0, m_UpdateMode=0, m_ApplyRootMotion=False)
+    path_id = max(target.objects) + 1
+    target.types.append(template.serialized_type)
+    obj = ObjectReader(assets_file=target, reader=template.reader, path_id=path_id, type_id=len(target.types) - 1,
+                       serialized_type=template.serialized_type, class_id=template.class_id, type=template.type,
+                       byte_start=template.byte_start, byte_size=template.byte_size,
+                       is_destroyed=template.is_destroyed, is_stripped=template.is_stripped)
+    obj.save_typetree(tree)
+    target.objects[path_id] = obj
+    game["m_Component"].append({"component": pptr(path_id)})
+    rig.save_typetree(game)
+    return path_id
+
+
+def scalar_segments(keys):
+    rounded = [(*map(f32, row[:4]), bool(len(row) == 5 and row[4])) for row in keys]
+    for pos, (time, value, _, outgoing, hold) in enumerate(rounded):
+        if hold or pos + 1 == len(rounded):
+            yield time, (0, 0, 0, value)
+            continue
+        stop, other, incoming, _, _ = rounded[pos + 1]
+        span = stop - time
+        require(span > 0, "Two source key times share one Unity float timestamp.")
+        delta = other - value
+        yield time, ((-2 * delta + (outgoing + incoming) * span) / span**3,
+                     (3 * delta - (2 * outgoing + incoming) * span) / span**2, outgoing, value)
+
+
+def stream_motion(document, transforms):
+    duration = _number(document["duration"], .000001, 900)
+    source = document["curves"]
+    require(isinstance(source, list) and 0 < len(source) <= len(transforms) * len(PROPERTIES),
+            "Choose the typed source transform curves.")
+    _encode_curves(bytearray(), source, "path", PROPERTIES, duration, 0)
+    by_path = defaultdict(dict)
+    for curve in source:
+        require(curve["path"] in transforms, "A source transform path does not exist in the additive stage.")
+        by_path[curve["path"]][curve["property"]] = curve["keys"]
+    frames = defaultdict(list)
+    bindings, endpoints, hashes = [], [], set()
+    for path, columns in sorted(by_path.items()):
+        path_hash = crc32(path.encode("utf-8"))
+        require(path_hash not in hashes, "Two stage joints share a Unity path hash.")
+        hashes.add(path_hash)
+        for kind, field, axes, attribute in CHANNELS:
+            if not any(f"{kind}.{axis}" in columns for axis in axes):
+                continue
+            bindings.append({"path": path_hash, "attribute": attribute, "script": pptr(), "typeID": 4,
+                             "customType": 0, "isPPtrCurve": 0})
+            for axis in axes:
+                keys = columns.get(f"{kind}.{axis}", [[0, transforms[path][field][axis], 0, 0, True]])
+                channel = len(endpoints)
+                first, final = f32(keys[0][1]), f32(keys[-1][1])
+                endpoints.append({"m_Start": first, "m_Stop": final})
+                frames[SENTINEL].append((channel, 0, 0, 0, first))
+                if keys[0][0] > 0:
+                    frames[0].append((channel, 0, 0, 0, first))
+                for stamp, coefficients in scalar_segments(keys):
+                    frames[stamp].append((channel, *coefficients))
+                if f32(keys[-1][0]) < f32(duration):
+                    frames[f32(duration)].append((channel, 0, 0, 0, final))
+    raw = bytearray()
+    for time, frame in sorted(frames.items()):
+        raw.extend(pack("<fI", time, len(frame)))
+        for row in frame:
+            raw.extend(pack("<Iffff", *row))
+    raw.extend(pack("<fI", float("inf"), 0))
+    require(len(raw) <= MAX_BYTES * 2, "The packed native transform clip exceeds its size limit.")
+    data = [item[0] for item in iter_unpack("<I", raw)]
+    return duration, bindings, endpoints, data
+
+
+def muscle_size(clip, muscle):
+    node = next(item for item in clip._get_typetree_node().m_Children if item.m_Name == "m_MuscleClip")
+    writer = EndianBinaryWriter(endian=clip.reader.endian)
+    write_typetree(muscle, node, writer, clip.assets_file)
+    return len(writer.bytes)
+
+
+def write_timeline(raw, motion, target_path):
+    env = UnityPy.load(raw)
+    file, = env.assets
+    require(file.name.casefold() == TIMELINE_CAB.casefold() and int(file.target_platform) == 13,
+            "Choose the verified Android stage animation Timeline donor.")
+    track, binding = (file.objects[path] for path in (TRACK, BINDINGS))
+    track_tree, binding_tree = (obj.read_typetree(check_read=True) for obj in (track, binding))
+    slot, = [row for row in binding_tree["bindingInfos"] if row["playableAssetPath"] == TRACK_PATH]
+    require(slot["bindReferenceType"] == 0 and slot["bindObjectTypeName"].startswith("UnityEngine.Animator, ")
+            and slot["playableAssetTypeName"].startswith("UnityEngine.Timeline.AnimationTrack, "),
+            "The stock track cannot bind a stage Animator by path.")
+    slot["bindObjectPath"] = target_path
+    item, = track_tree["m_Clips"]
+    require(item["m_Asset"]["m_FileID"] == 0 and item["m_Start"] == item["m_ClipIn"] == 0
+            and item["m_TimeScale"] == 1, "The stock stage clip has unexpected Timeline timing.")
+    playable = file.objects[item["m_Asset"]["m_PathID"]]
+    playable_tree = playable.read_typetree(check_read=True)
+    clip = file.objects[playable_tree["m_Clip"]["m_PathID"]]
+    require(playable_tree["m_Clip"]["m_FileID"] == 0 and clip.type.name == "AnimationClip",
+            "The stock playable does not hold its local animation clip.")
+    tree = clip.read_typetree(check_read=True)
+    muscle = tree["m_MuscleClip"]
+    padding = tree["m_MuscleClipSize"] - muscle_size(clip, muscle)
+    require(padding >= 0 and set(muscle["m_IndexArray"]) == {-1}, "The stage clip uses an unexpected humanoid ABI.")
+    duration, bindings, endpoints, words = motion
+    item["m_Duration"] = duration
+    track_tree.update(m_Muted=False, m_ApplyAvatarMask=0)
+    playable_tree.update(m_RemoveStartOffset=0, m_ApplyFootIK=0, m_UseTrackMatchFields=0)
+    muscle["m_Clip"]["data"].update(m_StreamedClip={"curveCount": len(endpoints), "data": words},
+                                     m_DenseClip={"m_FrameCount": 1, "m_CurveCount": 0, "m_SampleRate": RATE,
+                                                  "m_BeginTime": 0., "m_SampleArray": []},
+                                     m_ConstantClip={"data": []})
+    muscle.update(m_StartTime=0., m_StopTime=duration, m_ValueArrayDelta=endpoints, m_ValueArrayReferencePose=[],
+                  m_LoopTime=False, m_LoopBlend=False)
+    tree["m_ClipBindingConstant"].update(genericBindings=bindings, pptrCurveMapping=[])
+    tree.update(m_Name="ElichikaStageTransforms", m_SampleRate=RATE, m_MuscleClipSize=muscle_size(clip, muscle) + padding)
+    for key in ("m_RotationCurves", "m_CompressedRotationCurves", "m_EulerCurves", "m_PositionCurves",
+                "m_ScaleCurves", "m_FloatCurves", "m_PPtrCurves", "m_Events"):
+        tree[key] = []
+    for obj, value in ((track, track_tree), (binding, binding_tree), (playable, playable_tree), (clip, tree)):
+        obj.save_typetree(value)
+    result = env.file.save(packer="lz4")
+    written, = UnityPy.load(result).assets
+    rec = written.objects[clip.path_id].read_typetree(check_read=True)
+    rebound, = [row for row in written.objects[BINDINGS].read_typetree(check_read=True)["bindingInfos"]
+                if row["playableAssetPath"] == TRACK_PATH]
+    require(rec["m_MuscleClip"]["m_Clip"]["data"]["m_StreamedClip"]["data"] == words
+            and rec["m_ClipBindingConstant"]["genericBindings"] == bindings
+            and not written.objects[TRACK].read_typetree(check_read=True)["m_Muted"]
+            and rebound["bindObjectPath"] == target_path, "The native stage clip or binding did not round-trip.")
+    return result, clip.path_id
+
+
+def install(stage, timeline, animator, document):
+    env = UnityPy.load(stage)
+    rig, game, transforms, target_path = transform_tree(env)
+    motion = stream_motion(document, transforms)
+    animator_id = add_animator(rig, game, animator)
+    stage_output = env.file.save(packer="lz4")
+    require(scene_identity(stage_output) == scene_identity(stage), "The supplied stage identity or dependencies changed.")
+    read_back = [asset.objects[animator_id] for asset in UnityPy.load(stage_output).assets
+                 if asset.name == rig.assets_file.name and animator_id in asset.objects]
+    require(len(read_back) == 1 and read_back[0].type.name == "Animator"
+            and read_back[0].read_typetree()["m_GameObject"] == pptr(rig.path_id), "The stage Animator did not round-trip.")
+    timeline_output, clip = write_timeline(timeline, motion, target_path)
+    return stage_output, timeline_output, {"target": target_path, "clipPathId": clip,
+                                           "transformBindings": len(motion[1]), "scalarChannels": len(motion[2])}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for field in ("stage", "timeline", "animator-template", "motion", "output"):
+        parser.add_argument("--" + field, type=Path, required=True)
+    args = parser.parse_args()
+    with args.motion.open("rb") as file:
+        data = file.read(MAX_BYTES * 8 + 1)
+    require(len(data) <= MAX_BYTES * 8, "The stage motion JSON exceeds the fixture input limit.")
+    stage, timeline, receipt = install(args.stage.read_bytes(), args.timeline.read_bytes(),
+                                       args.animator_template.read_bytes(), json.loads(data))
+    args.output.mkdir(mode=0o700)
+    (args.output / "stage.unity3d").write_bytes(stage)
+    (args.output / "timeline.unity3d").write_bytes(timeline)
+    print(json.dumps(receipt))
+
+
+if __name__ == "__main__":
+    main()

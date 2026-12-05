@@ -212,6 +212,8 @@ def main():
     parser.add_argument("--lyrics", type=Path)
     parser.add_argument("--score", type=Path)
     parser.add_argument("--stage-motion", type=Path)
+    parser.add_argument("--standalone-transform-animator", type=Path,
+                        help="Bind the stage transforms through native Timeline instead of the editor bridge.")
     parser.add_argument("--bscam", type=Path)
     parser.add_argument("--character-timeline", type=Path)
     parser.add_argument("--common-face-pac", type=Path)
@@ -238,6 +240,16 @@ def main():
         timeline = _source_camera(timeline, args.bscam.read_bytes())
     timeline = _ready_timeline(timeline, duration, lips, face=face)
     body = _ready_body(args.body.read_bytes(), duration)
+    stage = args.stage.read_bytes()
+    stage_document = (json.loads(native._read(args.stage_motion, ".json", MOTION_BYTES * 8))
+                      if args.stage_motion is not None else None)
+    standalone_transforms = None
+    if args.standalone_transform_animator is not None:
+        from stage_timeline_transforms import install
+
+        require(stage_document is not None, "Standalone transforms need the typed source stage motion document.")
+        stage, timeline, standalone_transforms = install(
+            stage, timeline, args.standalone_transform_animator.read_bytes(), stage_document)
     source_catalogs = copied_catalogs(source / "assets/db/gl")
     original_hashes = {path.name: digest(path) for path in source_catalogs}
     with TemporaryDirectory(prefix="sifac-0540-register-", dir=output.parent) as temporary:
@@ -264,20 +276,21 @@ def main():
                 audio={"music": sound("music_90540"), "preview": sound("music_90540_SABI")},
             )
             live_id = registered["liveId"]
-            receipt = _add_motion_and_stage(root, live_id, body, args.stage.read_bytes(),
+            receipt = _add_motion_and_stage(root, live_id, body, stage,
                                             args.stock_stage.read_bytes())
         require({path.name: digest(path) for path in source_catalogs} == original_hashes,
                 "An installed source catalog changed during fixture preparation.")
-        if args.stage_motion is not None:
-            document = json.loads(native._read(args.stage_motion, ".json", MOTION_BYTES * 8))
-            packet = encode_motion(document, receipt["assetId"], receipt["scene"], receipt["stageModelKey"])
+        if standalone_transforms is not None:
+            receipt["nativeStageTimeline"] = standalone_transforms
+        elif stage_document is not None:
+            packet = encode_motion(stage_document, receipt["assetId"], receipt["scene"], receipt["stageModelKey"])
             directory = root / "native-stage-motion"
             directory.mkdir(mode=0o700)
             target = directory / f"{receipt['assetId']}.bin"
             target.write_bytes(packet)
             receipt["stageMotion"] = {"file": target.relative_to(root).as_posix(), "sha256": digest(target),
-                                      "transforms": len(document["curves"]),
-                                      "materials": len(document.get("materialCurves", ()))}
+                                      "transforms": len(stage_document["curves"]),
+                                      "materials": len(stage_document.get("materialCurves", ()))}
         receipt.update(liveId=live_id, durationSeconds=duration, musicId=90540, sourcePhonemes=len(lips or ()),
                        packs={path.name: digest(path) for path in (root / "static").iterdir()},
                        sourceCatalogSha256=original_hashes,

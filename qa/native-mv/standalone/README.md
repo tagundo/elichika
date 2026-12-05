@@ -18,8 +18,8 @@ release digest, signer and installed APK checks. Install only that APK.
 
 Reuse the ARM setup and initial native login from the workflow
 .github/workflows/mv-game-export.yml. The registered mode uses its existing
-qa/native_ocr_control.py and the real Home → Live → MV picker. It never
-selects another song as a fallback.
+qa/native_ocr_control.py and the real Home → Live → MV picker to select the
+registered song and Original deck.
 
 1. Check out tagundo/elichika at c04501f6ad25184dd63deadd9e976e835756ad2c into
    a disposable toolkit path. Build the normal host Go server and its
@@ -67,3 +67,19 @@ The Android editor's native-stage-motion/*.bin is a bridge-specific input.
 Stage transforms, material parameters and laser motion need native Timeline
 assets or equivalent standalone support. This check measures identity,
 clocks and natural completion. Stage visual parity needs its own witness.
+
+## Standalone native transform candidate
+
+For a separate standalone fixture, supply the normal 0540 registration
+inputs plus --standalone-transform-animator pointing to the Android body
+CAB that provides the stock Animator schema. Also supply --stage-motion
+with the original typed source curves. The fixture writer attaches an
+Animator to the existing authored additive-stage root and repurposes the
+donor's native stage AnimationTrack after camera and lip preparation. It
+uses the path format accepted by the game's ordinary additive scene binder
+and writes held source keys as constant Unity StreamedClip segments.
+
+The standalone candidate includes transforms only from the motion document.
+Material and beam schedule playback remains separate. Keep the ordinary
+editor fixture as a separate registration so it can use its full sidecar.
+Static serialization checks do not establish a live standalone binding.
