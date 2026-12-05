@@ -161,7 +161,7 @@ class Playback:
             return
         if self.phase == "native-entry":
             self.phase = "native-content"
-        if sample.get("timeline") is None:
+        if sample.get("timeline") is None or sample.get("musicPlaying") is not True or sample.get("musicPaused"):
             return
         require(all(sample.get(key) == self.target[key] for key in ("timeline", "stage", "stageModel")),
                 "The standalone engine loaded a different native timeline or stage.")
@@ -171,8 +171,6 @@ class Playback:
             require({(item["memberId"], item["suitId"]) for item in sample.get(key, ())} == {actor},
                     "The standalone engine did not load the registered performer and costume.")
         self.content_verified = True
-        if not sample.get("musicPlaying") or sample.get("musicPaused"):
-            return
         if self.phase != "native-end":
             self.phase = "playback"
         self.identity(sample)

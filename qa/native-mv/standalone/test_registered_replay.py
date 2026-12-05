@@ -63,6 +63,14 @@ class RegisteredReplayTest(unittest.TestCase):
                     witness.observe({"seconds": seconds, "stageFloor": {"instanceId": instance, "z": position}})
                 self.assertFalse(witness.metrics()["verified"])
 
+    def test_waits_for_playback_when_the_stage_is_still_loading(self):
+        playback = Playback(TARGET)
+        playback.observe(sample(0, stageLoaded=False, boundMembers=[], musicPlaying=False), 0)
+        self.assertFalse(playback.snapshot()["stageSceneVerified"])
+        playback.observe(sample(.2), 1)
+        self.assertTrue(playback.snapshot()["stageSceneVerified"])
+        self.assertEqual(playback.snapshot()["firstSeconds"], .2)
+
     def test_rejects_replacement_identity_or_divergent_music_clock(self):
         for change in ({"timeline": "stock"}, {"stageLoaded": False}, {"stageModel": "stock-model"},
                        {"musicMs": 9000}, {"boundMembers": []}):
