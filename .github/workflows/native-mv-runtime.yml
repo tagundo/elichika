@@ -12,6 +12,9 @@ on:
       verify_editor:
         type: boolean
         default: false
+      verify_sifac:
+        type: boolean
+        default: false
       editor_diagnostics:
         type: string
         default: 'off'
@@ -74,7 +77,7 @@ jobs:
           VERIFY_EDITOR: ${{ inputs.verify_editor }}
           MV_EDITED_TIMELINE_OBSERVER: ${{ inputs.verify_edited_timeline }}
           MV_CAMERA_CLIP_PROOF: ${{ inputs.verify_camera_clip }}
-          MV_LIVE_CAMERA_FOV: ${{ inputs.verify_editor && (inputs.editor_diagnostics == 'camera-live' || inputs.editor_diagnostics == 'floor-quality-replay' || inputs.editor_diagnostics == 'private-worker') }}
+          MV_LIVE_CAMERA_FOV: ${{ inputs.verify_sifac || (inputs.verify_editor && (inputs.editor_diagnostics == 'camera-live' || inputs.editor_diagnostics == 'floor-quality-replay' || inputs.editor_diagnostics == 'private-worker')) }}
           MV_FLOOR_RENDER_PROOF: ${{ startsWith(inputs.editor_diagnostics, 'floor-') }}
           MV_FLOOR_PARTICLE_REPLAY: ${{ inputs.editor_diagnostics == 'floor-replay' || inputs.editor_diagnostics == 'floor-high-replay' || inputs.editor_diagnostics == 'floor-quality-replay' }}
           MV_FLOOR_HIGH_QUALITY: ${{ inputs.editor_diagnostics == 'floor-high' || inputs.editor_diagnostics == 'floor-high-replay' }}
@@ -82,7 +85,7 @@ jobs:
           MV_PAUSED_RENDER_PROOF: ${{ inputs.editor_diagnostics == 'floor-quality-replay' }}
           MV_PRIVATE_PROFILE: ${{ inputs.editor_diagnostics == 'private-profile' || startsWith(inputs.editor_diagnostics, 'private-worker') }}
           MV_DIRECT_ORIGINAL_BOOT: ${{ startsWith(inputs.editor_diagnostics, 'private-worker') }}
-          MV_BEFORE_MOD_PROOF: ${{ inputs.deliver_verified_apk }}
+          MV_BEFORE_MOD_PROOF: ${{ inputs.deliver_verified_apk || inputs.verify_sifac }}
         run: |
           set -euo pipefail
           export ANDROID_SDK_ROOT=$ANDROID_HOME
@@ -117,7 +120,7 @@ jobs:
   native-startup:
     runs-on: ubuntu-24.04-arm
     needs: compile-host
-    timeout-minutes: ${{ inputs.deliver_verified_apk && 45 || 30 }}
+    timeout-minutes: ${{ inputs.verify_sifac && 105 || inputs.deliver_verified_apk && 45 || 30 }}
     # Normal callers grant read access. The dedicated draft caller grants write access.
     env:
       VERIFY_PLAYBACK: ${{ inputs.verify_playback }}
@@ -708,6 +711,22 @@ jobs:
             python3 -B qa/native-mv/server/verify_camera_clip_proof.py \
               "$work/private-camera/camera-proof-receipt.json" "$work/evidence/host.log" "$work/evidence/camera-clip-proof.json"
           fi
+      - name: Verify the privately registered 0540 MV in original Unity
+        if: success() && inputs.verify_sifac
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash qa/native-mv/local-app/run_registered_sifac_verify.sh \
+            "$RUNNER_TEMP/mv/local.apk" 127.0.0.1:5555 "$RUNNER_TEMP/sifac-0540-metrics.json"
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.verify_sifac
+        with:
+          name: sifac-0540-original-engine-metrics
+          path: ${{ runner.temp }}/sifac-0540-metrics.json
+          retention-days: 1
+          if-no-files-found: ignore
       - name: Verify before-mod playback in a second disposable Android install
         if: success() && inputs.deliver_verified_apk
         shell: bash
@@ -856,7 +875,7 @@ jobs:
                   ([.assets[] | select(.name == $new and .digest == $hash and .state == "uploaded")] | length == 1)) |
               {draft, html_url, assets: [.assets[] | {name, size, state, digest}]}' | tee "$work/evidence/draft-delivery.json"
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && !inputs.verify_sifac
         with:
           name: native-arm64-original-mv-evidence
           path: ${{ runner.temp }}/mv/evidence

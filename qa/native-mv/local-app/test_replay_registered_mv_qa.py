@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from replay_registered_mv_qa import SEEK_REPORT, main, planned_files, seek_witness, witness_geometry
+from replay_registered_mv_qa import PROP_RECEIPT, PROP_SCHEMA, SEEK_REPORT, main, planned_files, seek_witness, witness_geometry
 
 
 class RegisteredFixtureTest(unittest.TestCase):
@@ -58,6 +58,31 @@ class RegisteredFixtureTest(unittest.TestCase):
         path.unlink()
         path.symlink_to(self.root / "static" / self.receipt["bodyPack"])
         with self.assertRaisesRegex(RuntimeError, "Invalid staged fixture file"):
+            planned_files(self.root, self.receipt, self.baseline)
+
+    def test_optional_android_prop_receipt_requires_exact_pack(self):
+        self.receipt.update(memberId=9, suitId=400092002)
+        name = "mvstudio_" + "a" * 16 + "_" + "b" * 12
+        relative = "static/" + name
+        fingerprint = self.write(relative, b"native prop package")
+        prop = {"schema": PROP_SCHEMA, "platform": "android", "locale": "en", "liveId": 93000, "assetId": 9300001,
+                "memberId": 9, "suitId": 400092002, "nativePackVerified": True, "donorUnchanged": True,
+                "otherCatalogsUnchanged": True, "propPack": name, "propPackSha256": fingerprint}
+        self.write(PROP_RECEIPT, json.dumps(prop).encode())
+        files, _, packs = planned_files(self.root, self.receipt, self.baseline)
+        self.assertEqual(files[relative], fingerprint)
+        self.assertEqual([pack["name"] for pack in packs if pack.get("registeredProp")], [name])
+        self.assertNotIn(name, self.receipt["packs"])
+        self.write(PROP_RECEIPT, json.dumps({**prop, "assetId": 9300002}).encode())
+        with self.assertRaisesRegex(RuntimeError, "stale Android prop"):
+            planned_files(self.root, self.receipt, self.baseline)
+        self.write(PROP_RECEIPT, json.dumps(prop).encode())
+        self.write(relative, b"different pack")
+        with self.assertRaisesRegex(RuntimeError, "generated pack differs"):
+            planned_files(self.root, self.receipt, self.baseline)
+        (self.root / PROP_RECEIPT).unlink()
+        self.receipt["propPack"] = name
+        with self.assertRaisesRegex(RuntimeError, "no matching Android verification"):
             planned_files(self.root, self.receipt, self.baseline)
 
     def test_reads_post_seek_clocks_and_keeps_previous_clock_values(self):

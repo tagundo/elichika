@@ -27,10 +27,13 @@ from stage_scene_motion import MAX_BYTES as MAX_MOTION_BYTES
 STOCK_PRESET = "assets/stages/12035301.json"
 CAMERA = "/EntryPoint/Live/Cameras/MainCamera"
 SCHEMA = "elichika.registered-mv-metrics/1"
+PROP_RECEIPT = "android-member-prop-verification.json"
+PROP_SCHEMA = "elichika.android-native-member-prop-verification/1"
 HEX = re.compile(r"[0-9a-f]{64}")
 SMALL_JSON = 1024 * 1024
 COSTUME = re.compile(r"\bOriginal MV costumes deck=1 members=(\d+):(\d+)\b")
 FRAME = re.compile(r"\bMV_WORKER ORIGINAL_FIRST_FRAME pid=\d+ width=([1-9]\d*) height=([1-9]\d*)\b")
+REGISTERED_CLOCK = re.compile(r"\bOriginal registered clock timeline=(\d+\.\d+) audioMS=(\d+)\b")
 
 
 def local_file(root, relative):
@@ -126,6 +129,23 @@ def planned_files(root, receipt, baseline):
     expected_packs = receipt["packs"]
     ensure(isinstance(expected_packs, dict) and 3 <= len(expected_packs) <= 32 and
            {receipt["bodyPack"], receipt["stagePack"]} <= expected_packs.keys(), "Invalid registered pack inventory")
+    expected_packs = dict(expected_packs)
+    prop_pack = None
+    prop_path = root / PROP_RECEIPT
+    if prop_path.exists() or prop_path.is_symlink():
+        prop = read_json(local_file(root, PROP_RECEIPT))
+        prop_pack, fingerprint = prop.get("propPack"), prop.get("propPackSha256")
+        ensure(prop.get("schema") == PROP_SCHEMA and prop.get("platform") == "android" and prop.get("locale") == "en" and
+               all(key in receipt and prop.get(key) == receipt[key] for key in ("liveId", "assetId", "memberId", "suitId")) and
+               prop.get("nativePackVerified") is True and prop.get("donorUnchanged") is True and
+               prop.get("otherCatalogsUnchanged") is True and isinstance(prop_pack, str) and
+               re.fullmatch(r"mvstudio_[0-9a-f]{16}_[0-9a-f]{12}", prop_pack) and
+               prop_pack not in {receipt["bodyPack"], receipt["stagePack"]} and isinstance(fingerprint, str) and
+               HEX.fullmatch(fingerprint) and expected_packs.get(prop_pack, fingerprint) == fingerprint,
+               "Invalid or stale Android prop verification receipt")
+        expected_packs[prop_pack] = fingerprint
+    ensure(receipt.get("propPack", prop_pack) == prop_pack and len(expected_packs) <= 32,
+           "The registered prop pack has no matching Android verification receipt")
     packs = []
     for name, fingerprint in expected_packs.items():
         ensure(re.fullmatch(r"mvstudio_[0-9a-f]{16}_[0-9a-f]{12}", name) and HEX.fullmatch(fingerprint),
@@ -133,6 +153,8 @@ def planned_files(root, receipt, baseline):
         relative = "static/" + name
         path = local_file(root, relative)
         pack = {"name": name, "sha256": fingerprint, "bytes": path.stat().st_size}
+        if name == prop_pack:
+            pack["registeredProp"] = True
         managed_pack_name(pack)
         ensure(digest(path) == fingerprint, "The generated pack differs from its receipt")
         files[relative] = fingerprint
@@ -212,7 +234,7 @@ def witness_geometry(log, declared):
     return {"meshIdentityVerified": expected is not None, "materialTexturesVerified": widths is not None}
 
 
-def session_playback(editor, device, pid, receipt, declared, proof, timeout):
+def session_playback(editor, device, pid, receipt, declared, proof, timeout, full_playthrough=False):
     private = PrivateWorkerProof(device, None, verify_boot=True)
     wait_for("Original renderer preference", lambda: editor.visible('#mv-native-toggle[aria-pressed="true"]'), 45)
     editor.click("#mv-import-game")
@@ -279,6 +301,33 @@ def session_playback(editor, device, pid, receipt, declared, proof, timeout):
     if declared.get("camera"):
         proof["phase"] = "camera"
         proof["camera"] = verify_camera(editor, state, seek)
+    if full_playthrough:
+        proof["phase"] = "full-playthrough"
+        seek(0.0)
+        read = lambda: REGISTERED_CLOCK.findall(device.native_mv_log(worker))
+        prior = len(read())
+        editor.play_control(False)
+
+        def playback_rows():
+            rows = [(float(director), int(audio) / 1000) for director, audio in read()[prior:]]
+            if rows:
+                furthest = rows[-1][0]
+                proof["continuousPlaythroughSeconds"] = furthest
+                if furthest >= duration - 1.25:
+                    return rows
+            ensure(device.renderer_pid(pid) == worker, "The original worker stopped mid-song")
+            return None
+
+        rows = wait_for("continuous original native playback", playback_rows, duration + 60, interval=1)
+        ensure(rows[0][0] <= 1.5 and len(rows) >= duration / 3 and
+               all(0 < after[0] - before[0] <= 3 and 0 < after[1] - before[1] <= 3
+                   for before, after in zip(rows, rows[1:])), "The original playback clocks were discontinuous")
+        maximum_offset = max(abs(director - audio) for director, audio in rows)
+        ensure(maximum_offset <= .30, "The original director and audio clocks diverged during playback")
+        wait_for("the original playback to finish", editor.original_status, 15, lambda value: not value["playing"])
+        proof.update(continuousClockSamples=len(rows), continuousPlaythroughVerified=True,
+                     maxAudioDirectorOffsetMs=round(maximum_offset * 1000), playbackFinished=True)
+        return
     proof["phase"] = "end-clock"
     target = round(duration - min(5, max(2.5, duration * .10)), 3)
     late = seek(target)
@@ -331,7 +380,7 @@ def verify_camera(editor, status, seek):
     return {"samples": errors, "overrideInactive": True}
 
 
-def verify(device, apk, expected, root, proof, declared, timeout):
+def verify(device, apk, expected, root, proof, declared, timeout, full_playthrough=False):
     proof["phase"] = "device"
     platform, (manifest, bundled, _) = checked_device(device, apk, expected)
     proof.update(platform=platform, signedApkVerified=True)
@@ -340,6 +389,7 @@ def verify(device, apk, expected, root, proof, declared, timeout):
     baseline = installed_catalog_hashes(device, bundled)
     receipt = read_json(local_file(root, "registration.json"))
     files, canonical, packs = planned_files(root, receipt, baseline)
+    proof.update(propPackDeclared=any(pack.get("registeredProp") for pack in packs), propPackCacheVerified=False)
     proof["phase"] = "install"
     install_files(device, root, files)
     ensure(installed_catalog_hashes(device, canonical) == canonical and verify_installed_payload(device, manifest) == official,
@@ -347,10 +397,12 @@ def verify(device, apk, expected, root, proof, declared, timeout):
     proof.update(stagedCatalogCount=len(canonical), stagedManagedPackCount=len(packs), phase="playback")
     with opened_editor(device) as (editor, pid):
         try:
-            session_playback(editor, device, pid, receipt, declared, proof, timeout)
+            session_playback(editor, device, pid, receipt, declared, proof, timeout, full_playthrough)
             proof["phase"] = "pack-witness"
             for pack in packs:
                 verify_installed_managed_pack(device, pack, require_cached=True)
+                if pack.get("registeredProp"):
+                    proof["propPackCacheVerified"] = True
             ensure(installed_catalog_hashes(device, canonical) == canonical, "Playback changed the registered catalogs")
             proof.update(managedPackCacheVerified=True, catalogUnchanged=True, phase="verified")
         except Exception:
@@ -384,6 +436,7 @@ def main():
     verify_args.add_argument("--metrics", required=True, type=Path)
     verify_args.add_argument("--witnesses", type=Path)
     verify_args.add_argument("--startup-seconds", type=int, default=420)
+    verify_args.add_argument("--full-playthrough", action="store_true")
     args = parser.parse_args()
     device = Device(args.adb, args.serial, isolated_editor=True)
     if args.command == "capture":
@@ -399,7 +452,8 @@ def main():
             declared = read_json(args.witnesses) if args.witnesses is not None else {}
             ensure(not (declared.keys() - {"meshVertices", "materialTextureWidths", "camera"}) and
                    type(declared.get("camera", False)) is bool, "Invalid optional witness request")
-            verify(device, args.apk, args.apk_sha256, args.fixture.resolve(strict=True), proof, declared, args.startup_seconds)
+            verify(device, args.apk, args.apk_sha256, args.fixture.resolve(strict=True), proof, declared,
+                   args.startup_seconds, args.full_playthrough)
         except Exception as error:
             proof["failureType"] = type(error).__name__
             return_code = 1

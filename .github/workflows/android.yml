@@ -14,6 +14,10 @@ on:
         description: "Build the editor from this checkout and verify original Unity playback inside it"
         type: boolean
         default: false
+      original_mv_sifac_qa:
+        description: "Verify registered SIFAC 0540 in a private ARM64 original-engine run"
+        type: boolean
+        default: false
       original_mv_editor_host_run:
         description: "Optional prior successful editor host build, for an unchanged APK source"
         type: string
@@ -102,7 +106,7 @@ jobs:
 
   original-mv-editor-qa:
     if: >-
-      always() && github.event_name == 'workflow_dispatch' && inputs.original_mv_editor_qa && inputs.release_tag == '' &&
+      always() && github.event_name == 'workflow_dispatch' && inputs.original_mv_editor_qa && !inputs.original_mv_sifac_qa && inputs.release_tag == '' &&
       github.ref != 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.6' &&
       inputs.original_mv_editor_diagnostics != 'page-loader' &&
       (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.original_mv_editor_host_run != ''))
@@ -118,6 +122,22 @@ jobs:
       editor_diagnostics: ${{ inputs.original_mv_editor_diagnostics }}
       editor_host_sha256: ${{ needs.build.outputs.debug_apk_sha256 }}
       editor_host_run_id: ${{ inputs.original_mv_editor_host_run }}
+
+  original-mv-sifac-qa:
+    if: >-
+      always() && github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      inputs.original_mv_sifac_qa && inputs.release_tag == '' && !inputs.original_mv_release_candidate &&
+      needs.build.result == 'success'
+    needs: build
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/native-mv-runtime.yml
+    with:
+      verify_editor: true
+      editor_diagnostics: private-worker-boot
+      editor_host_sha256: ${{ needs.build.outputs.debug_apk_sha256 }}
+      verify_sifac: true
 
   original-mv-draft-delivery:
     if: >-
@@ -166,7 +186,7 @@ jobs:
       github.event_name != 'workflow_dispatch' ||
       (github.ref != 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.6' && inputs.original_mv_editor_diagnostics != 'page-loader' &&
        ((!inputs.original_mv_runtime_qa && !inputs.original_mv_editor_qa && !inputs.original_mv_edited_timeline_qa && inputs.original_mv_camera_clip_qa == 'off' && inputs.original_mv_editor_diagnostics != 'page-mv' && inputs.original_mv_editor_diagnostics != 'private-profile' && !startsWith(inputs.original_mv_editor_diagnostics, 'private-worker')) ||
-        (inputs.original_mv_editor_qa && inputs.release_tag == '' && inputs.original_mv_editor_host_run == '')))
+        ((inputs.original_mv_editor_qa || inputs.original_mv_sifac_qa) && inputs.release_tag == '' && inputs.original_mv_editor_host_run == '')))
     runs-on: ubuntu-latest
     outputs:
       debug_apk_sha256: ${{ steps.debug_apk.outputs.sha256 }}

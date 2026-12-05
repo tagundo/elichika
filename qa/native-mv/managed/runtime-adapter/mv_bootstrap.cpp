@@ -1467,6 +1467,9 @@ struct MvBootstrap {
     int floorRenderSamples = 0;
     bool floorRenderProbeFailed = false;
 #endif
+#ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
+    Clock::time_point nextRegisteredClockProof{};
+#endif
 #ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
     std::vector<uint8_t> cameraProofBytes;
     std::unique_ptr<Game::CameraClipProof> cameraClipProof;
@@ -1940,6 +1943,15 @@ struct MvBootstrap {
                         }
 #ifdef ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV
                         if (reading->musicPlaying) updateFreeCamera(director, timeline, music, *reading, freeCommand, now);
+#endif
+#ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
+                        if (!command && request.liveMaster == 93000 && request.asset == 9300001 &&
+                            reading->timelinePlaying && reading->musicPlaying && !reading->musicPaused &&
+                            reading->audioTime >= 0 && now >= nextRegisteredClockProof) {
+                            nextRegisteredClockProof = now + std::chrono::milliseconds(700);
+                            detail = "Original registered clock timeline=" + std::to_string(reading->position) +
+                                     " audioMS=" + std::to_string(reading->audioTime);
+                        }
 #endif
                     }
                 }
