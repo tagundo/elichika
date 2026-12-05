@@ -1,3 +1,4 @@
+import os
 import re
 import shutil
 import subprocess
@@ -9,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from prepare_toolkit import (CLIPPING_ANCHOR, DECK_GATE, DECK_HELPER_ANCHOR, DECK_PLAY_WAIT, DECK_TARGET_ANCHOR, DECK_TYPE_ANCHOR,
                              DECK_TYPE_HELPER, HOME_READY, HOME_STOP, RAYCAST_ID_ANCHOR, REPO,
-                             DECK_STOP, UI_TARGET_ANCHOR, registered_focus, standalone_observer)
+                             DECK_STOP, STAGE_VO_ANCHOR, UI_TARGET_ANCHOR, registered_focus, standalone_observer)
 
 
 class RegisteredToolkitHandoffTest(unittest.TestCase):
@@ -34,7 +35,7 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
         mv = first["features"]["mv"] if first else {"liveMasterId": selected_live, "deckTabGroups": [{"tabs": [tab]}]}
         scope = {"TARGET": target, "deck_live": selected_live, "mv": mv,
                  "state": {} if entered is None else {"registered_deck_entered": entered},
-                 "tree": first or {"nodes": list(nodes)}, "deck": {}, "re": re,
+                 "tree": first or {"nodes": list(nodes)}, "deck": {}, "re": re, "os": os,
                  "confirm_popup": confirm_popup or Mock(return_value=False),
                  "time": SimpleNamespace(sleep=sleep, monotonic=lambda: now),
                  "started": 0, "choose": choose, "result": result, "mv_clock": {}, "write_json": Mock(),
@@ -170,6 +171,7 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
         source = (DECK_HELPER_ANCHOR + "\nif (false) { var entry = {}" + DECK_TARGET_ANCHOR
                   + "\nreturn " + DECK_TYPE_ANCHOR + ";\n}\n"
                   + "function mockTest() { return {" + RAYCAST_ID_ANCHOR + "}\n"
+                  + "function mockStage() {\n" + STAGE_VO_ANCHOR + "}\n"
                   + "function anchors() {\n" + CLIPPING_ANCHOR + "return canvas;}\n"
                   + UI_TARGET_ANCHOR + "return geometry;}}\n").encode()
         patched = standalone_observer(source).decode()

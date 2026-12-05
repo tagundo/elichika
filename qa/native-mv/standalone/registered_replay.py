@@ -67,6 +67,12 @@ def target_from_fixture(fixture):
                                "WHERE live_id=? AND live_3d_asset_master_id=?",
                                (live, asset)).fetchall()
         require((manifest["pickerStageId"],) in selection, "The registered live is absent from the native MV picker.")
+        picker_slots = None
+        if manifest.get("verifyStandalonePickerSlots") is True:
+            picker_slots = db.execute("SELECT live_stage_master_id,position,live_3d_asset_master_id FROM m_live_mv "
+                                      "WHERE live_id=? ORDER BY position", (live,)).fetchall()
+            require(picker_slots == [(manifest["pickerStageId"], 1, asset), (1000702, 2, asset), (1000801, 3, asset)],
+                    "The registered standalone scene does not have the three native stage slots.")
         suits = db.execute("SELECT member_m_id FROM m_suit WHERE id=?", (manifest["suitId"],)).fetchall()
         require(suits == [(manifest["memberId"],)], "The registered costume does not belong to its performer.")
     stage_timeline = manifest.get("nativeStageTimeline", {})
@@ -85,7 +91,7 @@ def target_from_fixture(fixture):
     return {"live": live, "asset": asset, "timeline": timeline[0][1], "stage": scene[0], "stageModel": scene[1],
             "member": manifest["memberId"], "suit": manifest["suitId"], "duration": manifest["durationSeconds"],
             "stageTransform": stage_transform, "shaftActivationBindings": shafts, "crackerClock": cracker,
-            "verifyCorrectedProp": manifest.get("verifyCorrectedProp") is True}
+            "verifyCorrectedProp": manifest.get("verifyCorrectedProp") is True, "pickerSlots": picker_slots}
 
 
 DECK_WAIT_SECONDS = 75
@@ -214,6 +220,12 @@ def deck_evidence(mv, live, selected, waiting, nodes=()):
     blocker = area.get("blockerId")
     custom = [(item.get("target") or {}) for _, item in tabs if item.get("deckType") == 2]
     play = [node for node in nodes if node.get("name") == "PlayButton"]
+    roots = [root for root in mv.get("deckRoots", ()) if root.get("liveMasterId") == live]
+    root = roots[0] if len(roots) == 1 else {}
+    stage_options = root.get("stageOptions") or []
+    native_stage = root.get("selectedStageId")
+    native_picker_verified = (len(stage_options) == 3 and native_stage == 1000601
+                              and all(stage in stage_options for stage in (1000601, 1000702, 1000801)))
     return {"rootMatches": mv.get("liveMasterId") == live, "originalTabs": types.count(1),
             "customTabs": types.count(2), "undecodedTabs": types.count(None),
             "originalSelected": selected is True, "originalControlPresent": bool(target),
@@ -236,6 +248,8 @@ def deck_evidence(mv, live, selected, waiting, nodes=()):
             "eventCameraCenterMatches": area.get("eventCameraCenterMatches"),
             "originalAreaSamples": area.get("areaSamples"), "originalBlockedSamples": area.get("blockedSamples"),
             "blockerOverCustom": same_center_hit(blocker, custom), "blockerOverPlay": same_center_hit(blocker, play),
+            "nativeStageOptionCount": len(stage_options), "nativeSelectedStage": native_stage,
+            "nativePickerVerified": native_picker_verified,
             "originalHitPopup": _popup_path(hit.get("firstPath")), "selectedIndex": group.get("selectedDeckIndex"),
             "originalIndex": tab.get("index"),
             "waitSeconds": round(waiting, 3)}
@@ -569,6 +583,9 @@ def run_registered(context):
         require_standalone(context)
         proof.update(package=PACKAGE, liveId=target["live"], assetId=target["asset"], originalDeckVerified=True,
                      standaloneProcessVerified=True)
+        if target.get("pickerSlots") is not None:
+            proof["nativeCatalogPickerSlots"] = [dict(stageId=stage, position=position, assetId=asset)
+                                                for stage, position, asset in target["pickerSlots"]]
         playback = Playback(target)
         deadline = time.monotonic() + target["duration"] + 75
         context["lifetime"]("registered-start")

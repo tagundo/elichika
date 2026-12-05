@@ -170,11 +170,11 @@ def summarize(report, log, exit_code):
                  "originalRaycastGraphicTarget", "originalRaycastReceiverProved", "nativeSurfaceMatches",
                  "screenshotMatches", "popupVisible", "blockerOverCustom", "blockerOverPlay",
                  "initialOriginalSelected", "pointerReceiverVerified", "eventCameraKnown", "eventCameraIsNull",
-                 "eventCameraCenterMatches")
+                 "eventCameraCenterMatches", "nativePickerVerified")
         evidence = {name: deck[name] for name in flags if type(deck.get(name)) is bool}
         evidence.update({name: deck[name] for name in ("originalTabs", "customTabs", "undecodedTabs", "selectedIndex",
                                                        "originalIndex", "popupConfirms", "pointerTaps",
-                                                       "originalAreaSamples", "originalBlockedSamples")
+                                                       "originalAreaSamples", "originalBlockedSamples", "nativeStageOptionCount")
                          if type(deck.get(name)) is int and 0 <= deck[name] <= 32})
         evidence.update({name: deck[name] for name in ("unityWidth", "unityHeight", "screenshotWidth", "screenshotHeight")
                          if type(deck.get(name)) is int and 0 < deck[name] <= 8192})
@@ -182,6 +182,8 @@ def summarize(report, log, exit_code):
                       "area-without-button-receiver", "popup", "scene-blocker", "other-deck-control", "other-surface"})
         if hit:
             evidence["originalFirstHit"] = hit
+        if type(deck.get("nativeSelectedStage")) is int and deck["nativeSelectedStage"] in (1000601, 1000702, 1000801):
+            evidence["nativeSelectedStage"] = deck["nativeSelectedStage"]
         for key, choices in (("blockerOwner", {"back", "transition", "input", "screen", "fade", "loading", "other"}),
                              ("blockerScope", {"tab-group", "popup", "deck", "outside-deck"})):
             if allowed(deck.get(key), choices):
@@ -238,6 +240,7 @@ def main():
                                                                "stageSceneVerified", "loadedCostumeVerified"))
                     and startup["reportStatus"] == "REGISTERED_STANDALONE_VERIFIED"
                     and startup["requests"].get("mvStart", 0) > 0
+                    and startup.get("registeredDeckEvidence", {}).get("nativePickerVerified") is True
                     and all(startup[key] for key in ("recentAuthentication", "songVerified", "originalDeckVerified",
                                                      "gameStopProved", "clientBytesUnchanged")))
         if result.get("status") == "verified" and not verified:
