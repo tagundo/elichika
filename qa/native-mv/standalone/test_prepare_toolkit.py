@@ -7,9 +7,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from prepare_toolkit import (DECK_GATE, DECK_HELPER_ANCHOR, DECK_PLAY_WAIT, DECK_TARGET_ANCHOR, DECK_TYPE_ANCHOR,
+from prepare_toolkit import (CLIPPING_ANCHOR, DECK_GATE, DECK_HELPER_ANCHOR, DECK_PLAY_WAIT, DECK_TARGET_ANCHOR, DECK_TYPE_ANCHOR,
                              DECK_TYPE_HELPER, HOME_READY, HOME_STOP, RAYCAST_ID_ANCHOR, REPO,
-                             DECK_STOP, registered_focus, standalone_observer)
+                             DECK_STOP, UI_TARGET_ANCHOR, registered_focus, standalone_observer)
 
 
 class RegisteredToolkitHandoffTest(unittest.TestCase):
@@ -169,7 +169,9 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
     def test_observer_reads_nullable_enum_backing(self):
         source = (DECK_HELPER_ANCHOR + "\nif (false) { var entry = {}" + DECK_TARGET_ANCHOR
                   + "\nreturn " + DECK_TYPE_ANCHOR + ";\n}\n"
-                  + "function mockTest() { return {" + RAYCAST_ID_ANCHOR + "}\n").encode()
+                  + "function mockTest() { return {" + RAYCAST_ID_ANCHOR + "}\n"
+                  + "function anchors() {\n" + CLIPPING_ANCHOR + "return canvas;}\n"
+                  + UI_TARGET_ANCHOR + "return geometry;}}\n").encode()
         patched = standalone_observer(source).decode()
         self.assertIn(DECK_TYPE_HELPER, patched)
         self.assertNotIn(DECK_TYPE_ANCHOR, patched)
@@ -186,7 +188,10 @@ function exists(object) { return object != null; }
 function instanceId(object) { return object.id; }
 function gameObject(object) { return object; }
 function descendsFrom(hit, area) { return hit === area; }
-function mvUiTarget(area) { return area.geometry; }
+function mvUiTarget(area, screen, raycaster, projection) { return projection ? area.projectedGeometry : area.geometry; }
+function call(object, method) { return object[method]; }
+function component(canvas) { return canvas.raycaster; }
+function nullObject() { return null; }
 function findClass(name) {
   if (name.endsWith("ExecuteEvents")) return {method: () => ({inflate: () => ({invoke: hit => hit.receiver})})};
   return {};
@@ -211,7 +216,7 @@ assert.deepEqual(standaloneDeckControl({get_Clickable: false}), {nativeClickable
 assert.deepEqual(standaloneDeckControl({}), {nativeClickable: null, nativeSubmitHeld: null});
 const rect = {left: 25, right: 125, top: 35, bottom: 135};
 const geometry = {active: true, enabled: true, visible: true, groupsInteractable: true,
-  blocksRaycasts: true, visibleBounds: rect};
+  blocksRaycasts: true, visibleBounds: rect, center: {x:75,y:85}};
 const area = {geometry, get_raycastTarget: true};
 const button = {...wrapper({raycastArea: area}), id: 'button'};
 area.receiver = button;
@@ -226,6 +231,13 @@ assert.equal(blocked.blockerOwner, 'transition');
 assert.equal(blocked.blockerScope, 'popup');
 assert.equal(blocked.blockedSamples, 9);
 assert.equal(blocked.areaSamples, 9);
+area.get_canvas = {raycaster: {get_isActiveAndEnabled: true, get_eventCamera: null}};
+area.projectedGeometry = {...geometry, center: {x:50,y:85}, visibleBounds: {...rect,left:0,right:100}};
+const projected = standaloneDeckArea(button, target, {}, hit, 'Tabs');
+assert.equal(projected.eventCameraKnown, true);
+assert.equal(projected.eventCameraIsNull, true);
+assert.equal(projected.eventCameraCenterMatches, false);
+assert.deepEqual(projected.point, {x:50,y:85});
 area.receiver = {id: 'other'};
 assert.equal(standaloneDeckArea(button, target, {}, hit, '').point, null);
 """
