@@ -134,7 +134,11 @@ function standaloneAreaProjection(area) {
 DECK_ANCHOR = "            if choose(tree, [r'^PlayButton$'], 'start-mv'):\n"
 DECK_PLAY = """            native_picker_ready = (os.getenv('REGISTERED_EXPECT_NATIVE_PICKER') != '1'
                                    or deck_observation['nativePickerVerified'] is True)
-            if deck_live == TARGET and original is True and native_picker_ready and choose(tree, [r'^PlayButton$'], 'start-mv'):
+            native_play_ready = deck_live == TARGET and original is True and native_picker_ready
+            if native_play_ready:
+                from entry_diagnostics import read_entry_marker
+                state['native_play_marker'] = read_entry_marker(context.get('host'), sh)
+            if native_play_ready and choose(tree, [r'^PlayButton$'], 'start-mv'):
 """
 DECK_PROOF = "                result['mv_selection']['deck'] = dict(deck, verified=deck_live == TARGET, t=round(time.monotonic() - started))\n"
 CONFIRM_CONTROLS = "[r'^ButtonPositive[MLS]?$', r'^(?:OK|Ok|Yes|Close|Confirm|Download|Start|Skip|Next)$', r'^CloseButton$', r'^ButtonClose$']"
@@ -199,7 +203,7 @@ PLAYBACK_GATE = dedent("""\
     from registered_replay import run_registered
     return run_registered(dict(agent=lambda: agent, rpc=rpc, release_observers=release_observers,
         lifetime=lambda where: lifetime_check(identity, where), identity=identity, result=result,
-        save=save, sh=sh, package=package))
+        save=save, sh=sh, package=package, entry_marker=state.get('native_play_marker', {})))
 """)
 HOME_READY = "    result['native_download'] = reach_settled_home(context)\n"
 HOME_STOP = "    return result['native_download']\n"
@@ -306,12 +310,14 @@ def prepare(toolkit, *, stop_at_home=False, stop_at_deck=False):
         temporary.write(extension)
     bundle, _ = build(qa, local_extension)
     local_extension.unlink()
-    for name in ("mv_export_focus.py", "registered_replay.py", "standalone_settings.py", "unity_ui.registered.bundle.js"):
+    for name in ("mv_export_focus.py", "registered_replay.py", "entry_diagnostics.py", "standalone_settings.py",
+                 "unity_ui.registered.bundle.js"):
         if (qa / name).exists():
             raise ValueError("Use a fresh disposable toolkit checkout.")
     (qa / "mv_export_focus.py").write_text(focus, encoding="utf-8")
     (qa / "unity_ui.registered.bundle.js").write_bytes(standalone_observer(bundle))
     shutil.copyfile(HERE / "registered_replay.py", qa / "registered_replay.py")
+    shutil.copyfile(HERE / "entry_diagnostics.py", qa / "entry_diagnostics.py")
     shutil.copyfile(REPO / "qa-mvdump/mvdump_prefs.py", qa / "mvdump_prefs.py")
     shutil.copyfile(HERE / "standalone_settings.py", qa / "standalone_settings.py")
     download_driver.write_text(download, encoding="utf-8")

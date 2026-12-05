@@ -196,10 +196,51 @@
     return result;
   }
 
-  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker, withProp) {
+  function registeredEntry(ctx, expectedPicker) {
+    var proof = {};
+    try {
+      var state = H.call(H.findClass("DotUnder.State"), "get_Inst");
+      var mv = H.call(state, "get_LiveMv");
+      var stage = isObj(mv) ? H.call(mv, "get_LiveStageMasterId") : null;
+      proof.stateSongMatches = isObj(mv) && H.call(mv, "get_LiveMasterId") === 93000;
+      proof.stateHasPlayNonce = isObj(mv) && /^-?[1-9][0-9]*$/.test(String(H.call(mv, "get_UniqId")));
+      proof.stateStageMatchesPicker = Number.isInteger(expectedPicker) && stage === expectedPicker;
+      proof.stateStageMatchesAsset = stage === 1900000001;
+      proof.assetStatePresent = isObj(H.call(state, "get_LiveAssetState"));
+    } catch (_) {}
+    try {
+      var loading = instances(ctx, H.findClass("LLAS.LoadingManager", true), 4).filter(function (item) {
+        return activeGo(ctx, item);
+      });
+      if (loading.length === 1) {
+        var manager = loading[0], scene = fv(manager, "loadingScene");
+        proof.loadingBusy = fv(manager, "<IsBusy>k__BackingField") === true;
+        proof.loadingShown = H.call(manager, "get_IsShowing") === true;
+        if (alive(scene)) {
+          proof.loadingGuardActive = activeGo(ctx, fv(scene, "guardButton"));
+          proof.loadingPanelActive = activeGo(ctx, fv(scene, "loadingFullScreen"));
+        }
+      }
+    } catch (_) {}
+    var scenes = {liveMvSceneLoaded: "LiveMv", liveMvCoreSceneLoaded: "LiveMvCore", importedStageLoaded: "bg0006_01_s1"};
+    if (expectedPicker === 1000801) scenes.pickerStageLoaded = "bg0008_01_s1";
+    if (expectedPicker === 1000702) scenes.pickerStageLoaded = "bg0007_02_s1";
+    if (expectedPicker === 1000601) scenes.pickerStageLoaded = "bg0006_01_s1";
+    Object.keys(scenes).forEach(function (key) {
+      try {
+        var scene = H.call(H.findClass("UnityEngine.SceneManagement.SceneManager", true),
+                           "GetSceneByName", [Il2Cpp.string(scenes[key])]);
+        proof[key] = H.call(scene, "get_isLoaded") === true;
+      } catch (_) {}
+    });
+    return proof;
+  }
+
+  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker, withProp, withEntry, expectedPicker) {
     requireReady();
     return H.onMain(function () {
       var ctx = new Ctx("frame", {}), result = {scene: H.metadata().scene};
+      if (withEntry === true) result.entry = registeredEntry(ctx, expectedPicker);
       if (result.scene !== "LiveMv" && result.scene !== "LiveMvCore") return result;
       var directors = liveDirectors(ctx);
       if (directors.length !== 1) return result;

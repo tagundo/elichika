@@ -10,6 +10,9 @@ import sqlite3
 import subprocess
 from struct import pack, unpack
 import time
+from traceback import extract_tb
+
+from entry_diagnostics import EntryObservation, http_receipt, owned_native_errors
 
 
 PACKAGE = "com.klab.lovelive.allstars.global"
@@ -96,6 +99,7 @@ def target_from_fixture(fixture):
 
 
 DECK_WAIT_SECONDS = 75
+ENTRY_WAIT_SECONDS = 95
 
 
 def _original_tab(mv, live):
@@ -571,6 +575,8 @@ def run_registered(context):
     if observe_depth:
         proof["cameraDepthProbe"] = {"sampling": "unity-main-thread-rpc", "early": [], "around46s": [], "around48s": []}
     playback = None
+    entry = EntryObservation()
+    marker = context.get("entry_marker") or {}
     try:
         target = target_from_fixture(Path(os.environ["REGISTERED_STANDALONE_FIXTURE"]))
         require(result.get("target_live") == target["live"] and not result.get("fallback_from"),
@@ -595,13 +601,22 @@ def run_registered(context):
             proof["nativeSelectedPickerStage"] = selected
             proof["nativeCatalogStageMasterId"] = target["stageMaster"]
         playback = Playback(target)
-        deadline = time.monotonic() + target["duration"] + 75
+        started = time.monotonic()
+        entry_deadline = started + ENTRY_WAIT_SECONDS
+        deadline = entry_deadline + target["duration"] + 30
         context["lifetime"]("registered-start")
         while not playback.finished and time.monotonic() < deadline:
             proof["phase"] = playback.phase
+            observing_entry = playback.phase in {"native-entry", "native-content"}
+            if observing_entry and time.monotonic() >= entry_deadline:
+                proof["entryDeadlineExpired"] = True
+                break
             sample = context["rpc"](lambda: context["agent"]().exports_sync.registeredmv(
                 target["stageTransform"], observe_depth, playback.stage_shafts is not None,
-                playback.stage_cracker is not None, target.get("verifyCorrectedProp") is True), timeout=8)
+                playback.stage_cracker is not None, target.get("verifyCorrectedProp") is True,
+                observing_entry, proof.get("nativeSelectedPickerStage")), timeout=8)
+            if observing_entry:
+                entry.observe(sample.get("scene"), sample.get("entry"))
             playback.observe(sample, time.monotonic())
             if observe_depth and "cameraDepth" in sample:
                 seconds = sample["seconds"]
@@ -613,6 +628,7 @@ def run_registered(context):
             if not playback.finished:
                 time.sleep(.12 if playback.phase in {"native-end", "native-return"} else .4)
         proof["phase"] = playback.phase
+        proof["deadlineExpired"] = not playback.finished and time.monotonic() >= deadline
         context["lifetime"]("registered-finish")
         require_standalone(context)
         proof.update(playback.metrics())
@@ -631,10 +647,18 @@ def run_registered(context):
         if playback is not None and proof["phase"] not in {"stage-transform", "stage-shafts", "stage-cracker"}:
             proof["phase"] = playback.phase
         proof.update(failureType=type(error).__name__)
+        sites = {"run_registered", "metrics", "observe", "observe_finish", "identity", "require_standalone"}
+        trace = (frame.name for frame in reversed(extract_tb(error.__traceback__))
+                 if Path(frame.filename).name == "registered_replay.py" and frame.name in sites)
+        proof["failureSite"] = next(trace, None)
         result["status"] = "REGISTERED_STANDALONE_FAILED"
     finally:
         if playback is not None:
             proof.update(playback.snapshot())
+        if marker:
+            proof["nativeEntryObservation"] = entry.receipt()
+            proof["nativeEntryHTTP"] = http_receipt(marker.get("path"), marker.get("offset"))
+            proof["nativeEntryErrors"] = owned_native_errors(context["sh"], context["identity"].get("pid"), marker.get("deviceEpoch"))
         try:
             context["release_observers"]()
         finally:
