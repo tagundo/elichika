@@ -12,6 +12,7 @@
 #include <dlfcn.h>
 #include <initializer_list>
 #include <limits>
+#include <map>
 #ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
 #include <link.h>
 #endif
@@ -650,6 +651,7 @@ struct Game {
         }
     }
 
+#include "mv_stage_material_motion.inc"
 #include "mv_stage_clip.inc"
 
     Ref stageRootForMotion(Ref director, const mv_stage_motion::Motion &motion) {

@@ -17,6 +17,8 @@ constexpr size_t maxBytes = 5U * 1024 * 1024;
 constexpr uint32_t maxKeys = 100000, maxCurves = 5120;
 constexpr std::array<const char *, 10> properties{"localPosition.x", "localPosition.y", "localPosition.z",
     "localRotation.x", "localRotation.y", "localRotation.z", "localRotation.w", "localScale.x", "localScale.y", "localScale.z"};
+constexpr std::array<const char *, 3> materialProperties{"_EmissiveColor", "_TintColor", "_MainTex"};
+constexpr uint8_t materialLanes = 10;
 
 struct Key { float time, value, incoming, outgoing; bool hold; };
 struct Curve {
@@ -27,7 +29,7 @@ struct Curve {
 struct Motion {
     std::string scene, modelKey;
     float duration;
-    std::vector<Curve> curves;
+    std::vector<Curve> curves, materialCurves;
 };
 
 class Reader {
@@ -90,31 +92,29 @@ inline bool path(std::string_view value) {
     return false;
 }
 
-inline Motion decode(const uint8_t *data, size_t size, int32_t expectedAsset) {
-    if (!data || size > maxBytes || expectedAsset <= 0) throw std::runtime_error("Invalid original stage motion input");
-    Reader read(data, size);
-    if (read.text(8) != std::string_view("MVSTG01\0", 8) || read.integer(4) != static_cast<uint32_t>(expectedAsset)) {
-        throw std::runtime_error("Original stage motion belongs to another asset");
+inline bool materialName(std::string_view value) {
+    if (value.empty()) return false;
+    unsigned characters = 0;
+    for (unsigned char c : value) {
+        if (c < ' ' || c == 127) return false;
+        if ((c & 0xc0) != 0x80) ++characters;
     }
-    const float duration = read.real();
-    const auto count = read.integer(4), sceneSize = read.integer(2), keySize = read.integer(2);
-    if (!(duration > 0 && duration <= 900) || count == 0 || count > maxCurves || sceneSize > 24 || keySize > 63) {
-        throw std::runtime_error("Invalid original stage motion header");
-    }
-    Motion motion{read.text(sceneSize), read.text(keySize), duration, {}};
-    if (!name(motion.scene) || !name(motion.modelKey)) throw std::runtime_error("Invalid original stage motion identity");
-    motion.curves.reserve(count);
-    uint32_t total = 0;
+    return characters > 0 && characters <= 128;
+}
+
+inline void decodeCurves(Reader &read, std::vector<Curve> &curves, uint32_t count, uint32_t &total,
+                         float duration, bool material) {
+    curves.reserve(count);
     std::set<std::pair<std::string, uint8_t>> seen;
     for (uint32_t i = 0; i < count; ++i) {
         const auto length = read.integer(2), property = read.integer(1), keys = read.integer(4);
-        if (length > 512 || property >= properties.size() || !keys || keys > maxKeys - total) {
+        if (length > 512 || property >= (material ? materialLanes : properties.size()) || !keys || keys > maxKeys - total) {
             throw std::runtime_error("Invalid original stage channel header");
         }
         total += keys;
         Curve curve{read.text(length), static_cast<uint8_t>(property), {}};
-        if (!path(curve.path) || !seen.emplace(curve.path, curve.property).second) {
-            throw std::runtime_error("Invalid or ambiguous original stage channel path");
+        if (!(material ? materialName(curve.path) : path(curve.path)) || !seen.emplace(curve.path, curve.property).second) {
+            throw std::runtime_error("Invalid or ambiguous original stage channel target");
         }
         curve.keys.reserve(keys);
         float previous = -1;
@@ -129,8 +129,30 @@ inline Motion decode(const uint8_t *data, size_t size, int32_t expectedAsset) {
             curve.keys.push_back(key);
             previous = key.time;
         }
-        motion.curves.push_back(std::move(curve));
+        curves.push_back(std::move(curve));
     }
+}
+
+inline Motion decode(const uint8_t *data, size_t size, int32_t expectedAsset) {
+    if (!data || size > maxBytes || expectedAsset <= 0) throw std::runtime_error("Invalid original stage motion input");
+    Reader read(data, size);
+    const auto version = read.text(8);
+    const bool material = version == std::string_view("MVSTG02\0", 8);
+    if ((!material && version != std::string_view("MVSTG01\0", 8)) || read.integer(4) != static_cast<uint32_t>(expectedAsset)) {
+        throw std::runtime_error("Original stage motion belongs to another asset");
+    }
+    const float duration = read.real();
+    const auto count = read.integer(4), sceneSize = read.integer(2), keySize = read.integer(2);
+    const auto materialCount = material ? read.integer(4) : 0;
+    if (!(duration > 0 && duration <= 900) || count > maxCurves || materialCount > maxCurves - count ||
+        (material && !materialCount) || count + materialCount == 0 || sceneSize > 24 || keySize > 63) {
+        throw std::runtime_error("Invalid original stage motion header");
+    }
+    Motion motion{read.text(sceneSize), read.text(keySize), duration, {}, {}};
+    if (!name(motion.scene) || !name(motion.modelKey)) throw std::runtime_error("Invalid original stage motion identity");
+    uint32_t total = 0;
+    decodeCurves(read, motion.curves, count, total, duration, false);
+    decodeCurves(read, motion.materialCurves, materialCount, total, duration, true);
     if (!read.empty()) throw std::runtime_error("Unexpected original stage motion trailing data");
     return motion;
 }

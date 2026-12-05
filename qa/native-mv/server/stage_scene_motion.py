@@ -10,11 +10,14 @@ import struct
 
 
 MAGIC = b"MVSTG01\0"
+MATERIAL_MAGIC = b"MVSTG02\0"
 MAX_BYTES = 5 << 20
 MAX_CURVES = 5120
 MAX_KEYS = 100_000
 PROPERTIES = tuple(f"local{kind}.{axis}" for kind, axes in (("Position", "xyz"), ("Rotation", "xyzw"),
                                                             ("Scale", "xyz")) for axis in axes)
+MATERIAL_PROPERTIES = tuple(f"{field}.{axis}" for field, axes in (("_EmissiveColor", "rgba"), ("_TintColor", "rgba"),
+                                                               ("_MainTex.offset", "xy")) for axis in axes)
 
 
 def _require(condition, message):
@@ -33,27 +36,43 @@ def encode_motion(document, asset, scene, model_key):
              and isinstance(scene, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,24}", scene)
              and isinstance(model_key, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,63}", model_key),
              "The stage motion needs a valid installed asset, scene and model key.")
-    _require(isinstance(document, dict) and set(document) == {"duration", "curves"}, "Invalid stage motion document.")
+    _require(isinstance(document, dict) and {"duration", "curves"} <= document.keys()
+             and not document.keys() - {"duration", "curves", "materialCurves"}, "Invalid stage motion document.")
     duration = _number(document["duration"], 0.000001, 900)
     curves = document["curves"]
-    _require(isinstance(curves, list) and 0 < len(curves) <= MAX_CURVES, "Invalid stage animation curve count.")
-    output = bytearray(struct.pack("<8sIfIHH", MAGIC, asset, duration, len(curves), len(scene), len(model_key)))
+    materials = document.get("materialCurves", [])
+    _require(isinstance(curves, list) and isinstance(materials, list) and 0 < len(curves) + len(materials) <= MAX_CURVES,
+             "Invalid stage animation curve count.")
+    magic = MATERIAL_MAGIC if materials else MAGIC
+    output = bytearray(struct.pack("<8sIfIHH", magic, asset, duration, len(curves), len(scene), len(model_key)))
+    if materials:
+        output.extend(struct.pack("<I", len(materials)))
     output.extend((scene + model_key).encode("ascii"))
+    key_count = _encode_curves(output, curves, "path", PROPERTIES, duration, 0)
+    _encode_curves(output, materials, "material", MATERIAL_PROPERTIES, duration, key_count)
+    _require(len(output) <= MAX_BYTES, "The stage motion exceeds the supported size.")
+    return bytes(output)
+
+
+def _encode_curves(output, curves, target_field, properties, duration, key_count):
     seen = set()
-    key_count = 0
     for curve in curves:
-        _require(isinstance(curve, dict) and set(curve) == {"path", "property", "keys"}, "Invalid stage curve fields.")
-        path, prop, keys = curve["path"], curve["property"], curve["keys"]
-        _require(isinstance(path, str) and path.isprintable() and "\\" not in path
-                 and all(part and part not in {".", ".."} for part in path.split("/")), "Invalid stage joint path.")
-        path_bytes = path.encode("utf-8")
-        _require(len(path_bytes) <= 512 and prop in PROPERTIES and (path, prop) not in seen
+        _require(isinstance(curve, dict) and set(curve) == {target_field, "property", "keys"}, "Invalid stage curve fields.")
+        target, prop, keys = curve[target_field], curve["property"], curve["keys"]
+        _require(isinstance(target, str) and target and target.isprintable(), "Invalid stage joint or material name.")
+        if target_field == "path":
+            _require("\\" not in target and all(part and part not in {".", ".."} for part in target.split("/")),
+                     "Invalid stage joint path.")
+        else:
+            _require(len(target) <= 128, "The stage material name is too long.")
+        target_bytes = target.encode("utf-8")
+        _require(len(target_bytes) <= 512 and prop in properties and (target, prop) not in seen
                  and isinstance(keys, list) and bool(keys), "Invalid stage channel or keys.")
-        seen.add((path, prop))
+        seen.add((target, prop))
         key_count += len(keys)
         _require(key_count <= MAX_KEYS, "The stage animation has too many keys.")
-        output.extend(struct.pack("<HBI", len(path_bytes), PROPERTIES.index(prop), len(keys)))
-        output.extend(path_bytes)
+        output.extend(struct.pack("<HBI", len(target_bytes), properties.index(prop), len(keys)))
+        output.extend(target_bytes)
         previous = -1
         for key in keys:
             _require(isinstance(key, list) and len(key) in (4, 5) and (len(key) == 4 or type(key[4]) is bool),
@@ -66,8 +85,7 @@ def encode_motion(document, asset, scene, model_key):
             output.extend(struct.pack("<ffffB", time, _number(value, -10000, 10000),
                                       _number(incoming, -1e8, 1e8), _number(outgoing, -1e8, 1e8),
                                       len(key) == 5 and key[4]))
-    _require(len(output) <= MAX_BYTES, "The stage motion exceeds the supported size.")
-    return bytes(output)
+    return key_count
 
 
 def main():
