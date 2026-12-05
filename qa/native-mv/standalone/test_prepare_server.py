@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from prepare_server import add_chartless_normal_difficulties, verify_native_picker_layout
+from prepare_server import verify_chartless_normal_difficulties, verify_native_picker_layout
 
 
 class StandalonePickerLayoutTest(unittest.TestCase):
@@ -40,9 +40,14 @@ class StandaloneDifficultyTest(unittest.TestCase):
         self.root = Path(scratch.name)
         self.catalog = self.root / "assets/db/gl/masterdata.db"
         self.catalog.parent.mkdir(parents=True)
+        stages = self.root / "assets/stages"
+        stages.mkdir()
+        (stages / "93000301.json").write_text("{}", encoding="utf-8")
         self.installed = {"liveId": 93000, "assetId": 9300001}
         self.advanced = (93000301, 93000, 9300001, 30, 93000301, 1, 2, 1, 200)
         self.stock = (12035101, 12035, 1203501, 10, 12035101, 4, 5, 1, 50)
+        self.aliases = [(93000101, 93000, 9300001, 10, 93000301, None, None, 0, 200),
+                        (93000201, 93000, 9300001, 20, 93000301, None, None, 0, 200)]
         with sqlite3.connect(self.catalog) as db:
             db.execute("CREATE TABLE m_live_difficulty (live_difficulty_id INTEGER PRIMARY KEY,live_id,"
                        "live_3d_asset_master_id,live_difficulty_type,difficulty_const_master_id,"
@@ -53,26 +58,30 @@ class StandaloneDifficultyTest(unittest.TestCase):
         with sqlite3.connect(self.catalog) as db:
             return db.execute("SELECT * FROM m_live_difficulty ORDER BY live_difficulty_id").fetchall()
 
-    def test_supplies_normal_metadata_with_original_and_stock_rows_preserved(self):
-        for _ in range(2):
-            self.assertEqual(add_chartless_normal_difficulties(self.root, self.installed), [93000101, 93000201])
-            self.assertEqual(self.rows(), [self.stock, (93000101, 93000, 9300001, 10, 93000301, None, None, 0, 200),
-                                           (93000201, 93000, 9300001, 20, 93000301, None, None, 0, 200), self.advanced])
-        self.assertFalse((self.root / "assets/stages").exists())
+    def test_requires_packaged_normal_metadata_and_never_writes_the_database(self):
+        before = self.catalog.read_bytes()
+        with self.assertRaisesRegex(ValueError, "must supply both 0540 difficulty aliases"):
+            verify_chartless_normal_difficulties(self.root, self.installed)
+        self.assertEqual(self.catalog.read_bytes(), before)
+        with sqlite3.connect(self.catalog) as db:
+            db.executemany("INSERT INTO m_live_difficulty VALUES (?,?,?,?,?,?,?,?,?)", self.aliases)
+        before = self.catalog.read_bytes()
+        self.assertEqual(verify_chartless_normal_difficulties(self.root, self.installed), [93000101, 93000201])
+        self.assertEqual(self.catalog.read_bytes(), before)
+        self.assertEqual(self.rows(), [self.stock, *self.aliases, self.advanced])
 
     def test_leaves_catalog_untouched_if_an_alias_has_a_chart_or_a_conflicting_row(self):
         chart = self.root / "assets/stages/93000101.json"
-        chart.parent.mkdir()
         chart.touch()
         with self.assertRaisesRegex(ValueError, "must have no rhythm chart"):
-            add_chartless_normal_difficulties(self.root, self.installed)
+            verify_chartless_normal_difficulties(self.root, self.installed)
         self.assertEqual(self.rows(), [self.stock, self.advanced])
         chart.unlink()
         conflicting = (93000201, 12035, 1203501, 20, 12035201, 4, 5, 1, 50)
         with sqlite3.connect(self.catalog) as db:
             db.execute("INSERT INTO m_live_difficulty VALUES (?,?,?,?,?,?,?,?,?)", conflicting)
-        with self.assertRaisesRegex(ValueError, "does not match the QA layout"):
-            add_chartless_normal_difficulties(self.root, self.installed)
+        with self.assertRaisesRegex(ValueError, "must supply both 0540 difficulty aliases"):
+            verify_chartless_normal_difficulties(self.root, self.installed)
         self.assertEqual(self.rows(), [self.stock, conflicting, self.advanced])
 
 

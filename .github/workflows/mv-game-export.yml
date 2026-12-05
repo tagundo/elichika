@@ -1,7 +1,12 @@
-name: Standalone GL final 0540 Original playback
+name: Standalone GL packaged 0540 Original playback
 
 on:
   workflow_dispatch:
+    inputs:
+      draft_asset_id:
+        description: Owner-only asset ID for the exact R4 package
+        type: string
+        required: true
 
 permissions:
   contents: write  # Access the pinned owner-only draft package.
@@ -45,16 +50,20 @@ jobs:
       - name: Fetch the pinned owner-only package
         env:
           GH_TOKEN: ${{ github.token }}
+          DRAFT_ASSET_ID: ${{ inputs.draft_asset_id }}
         run: |
           set -euo pipefail
           umask 077
           package="$RUNNER_TEMP/standalone-stock/SIFAC-0540.sifasmv"
+          [[ "$DRAFT_ASSET_ID" =~ ^[1-9][0-9]{0,11}$ ]]
           gh api "repos/$GITHUB_REPOSITORY/releases/470192077" | \
-            jq -e '.draft == true and any(.assets[]; .id == 836927097 and .name == "SIFAC-0540-Hands-and-Ribbon.sifasmv"
-              and .state == "uploaded" and .size == 43397335)' >/dev/null
+            jq -e --argjson id "$DRAFT_ASSET_ID" '.draft == true and any(.assets[]; .id == $id
+              and (.name | endswith(".sifasmv")) and .state == "uploaded" and .size == 43401434)' >/dev/null
           gh api -H 'Accept: application/octet-stream' \
-            "repos/$GITHUB_REPOSITORY/releases/assets/836927097" > "$package"
-          printf '5cfbf0b818fe860fefa80421298f6ce7d90e10c874fb0220208f5c6947c5d41a  %s\n' "$package" | sha256sum --check --status
+            "repos/$GITHUB_REPOSITORY/releases/assets/$DRAFT_ASSET_ID" > "$package"
+          printf '0d59c5c2b2e5e4e347b039bebf76fab92c2b19449e68d77cfe7d40b057c41de3  %s\n' "$package" | sha256sum --check --status
+      - name: Verify native rhythm endpoints reject both chartless metadata aliases
+        run: go test ./handler/live -run '^TestChartlessMVNeverStartsOrSkipsRhythmGameplay$' -count=1
       - name: Verify private 0540 native playback from ordinary Original deck input
         shell: bash
         run: |

@@ -6,6 +6,7 @@ import (
 	"elichika/gamedata"
 	"elichika/userdata"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -32,30 +33,33 @@ func TestChartlessMVNeverStartsOrSkipsRhythmGameplay(t *testing.T) {
 	session := &userdata.Session{
 		UserStatus: &status,
 		Gamedata: &gamedata.Gamedata{LiveDifficulty: map[int32]*gamedata.LiveDifficulty{
-			507: {}, 90000: {},
+			507: {}, 93000101: {}, 93000201: {},
 		}},
 	}
 	for _, tc := range []struct {
-		name string
-		body json.RawMessage
-		call func(*gin.Context)
+		name       string
+		difficulty string
+		call       func(*gin.Context)
 	}{
-		{"start", json.RawMessage(`{"live_difficulty_id":90000,"deck_id":7}`), start},
-		{"skip", json.RawMessage(`{"live_difficulty_master_id":90000,"deck_id":7}`), skip},
+		{"start", "live_difficulty_id", start},
+		{"skip", "live_difficulty_master_id", skip},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			recorder := httptest.NewRecorder()
-			ctx, _ := gin.CreateTestContext(recorder)
-			ctx.Set("session", session)
-			ctx.Set("reqBody", &tc.body)
-			tc.call(ctx)
-			if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "No rhythm chart") {
-				t.Fatalf("unexpected response %d: %s", recorder.Code, recorder.Body.String())
-			}
-			if status.LastLiveDifficultyId != 507 || status.LatestLiveDeckId != 2 || status.LivePointFullAt != 60 || status.Rank != 15 {
-				t.Fatalf("missing chart changed the session: %+v", status)
-			}
-		})
+		for _, id := range []int32{93000101, 93000201} {
+			t.Run(fmt.Sprintf("%s/%d", tc.name, id), func(t *testing.T) {
+				recorder := httptest.NewRecorder()
+				ctx, _ := gin.CreateTestContext(recorder)
+				ctx.Set("session", session)
+				body := json.RawMessage(fmt.Sprintf(`{"%s":%d,"deck_id":7}`, tc.difficulty, id))
+				ctx.Set("reqBody", &body)
+				tc.call(ctx)
+				if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "No rhythm chart") {
+					t.Fatalf("unexpected response %d: %s", recorder.Code, recorder.Body.String())
+				}
+				if status.LastLiveDifficultyId != 507 || status.LatestLiveDeckId != 2 || status.LivePointFullAt != 60 || status.Rank != 15 {
+					t.Fatalf("missing chart changed the session: %+v", status)
+				}
+			})
+		}
 	}
 	if ctx, _ := gin.CreateTestContext(httptest.NewRecorder()); !requireRhythmChart(ctx, session, 507) {
 		t.Fatal("an installed difficulty must still reach the original gameplay path")
