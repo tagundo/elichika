@@ -122,7 +122,7 @@ register_prop() {
     --profile "$profile" --stock-prop-asset-id 1202803 --stock-member-key zd > "$1-prop-registration.log"
 }
 register_prop "$private/fixture"
-jq -e '{camera:true,stageGeometry:{vertices,draws}}' "$private/stage-receipt.json" > "$private/witnesses.json"
+jq -e '{camera:true,stageGeometry:{vertices,draws},stageShaft:{draws:.shaftMeshes,start:.shaftStart}}'   "$private/stage-receipt.json" > "$private/witnesses.json"
 phase=playback
 editor_status=0
 "$python" -B "$local_app/replay_registered_mv_qa.py" verify --serial "$device" --apk "$apk" \
