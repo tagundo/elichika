@@ -103,7 +103,7 @@ editor_status=0
 standalone_status=0
 if [[ $# == 5 ]]; then
   phase=standalone-registration
-  register_fixture "$private/standalone-fixture" --standalone-transform-animator "$private/body-audio/nico-model.unity3d"
+  register_fixture "$private/standalone-fixture" --standalone-transform-animator "$private/body-audio/body.unity3d"
   register_prop "$private/standalone-fixture"
   bash qa/native-mv/standalone/run_registered_standalone.sh \
     "$private/standalone-fixture" "$4" "$5" "$python" || standalone_status=$?
