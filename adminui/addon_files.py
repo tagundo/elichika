@@ -31,7 +31,7 @@ IDLE_TIMEOUT = 30
 UPLOAD_TIMEOUT = 5 * 60
 TOOL_KEYS = {"install_costume": "costume", "install_live": "live", "install_card": "card",
              "install_tower": "tower", "install_camera": "camera", "install_db": "db",
-             "install_mv_timeline_pack": "mvpack"}
+             "install_mv_timeline_pack": "mvpack", "install_mv_song_pack": "mvsong"}
 _PUBLISH_LOCK = threading.Lock()
 
 

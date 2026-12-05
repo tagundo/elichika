@@ -24,7 +24,7 @@ from adminui.tools.installers import (
     options_for, run_camera, run_card, run_costume, run_db, run_dictionary, run_live, run_tower,
 )
 from adminui.tools.restore import restore_options, run_restore
-from adminui.tools.mv_timeline import override_options, pack_options
+from adminui.tools.mv_timeline import override_options, pack_options, run_install_song, song_pack_options
 from adminui.tools.mv_timeline import run_install as run_mv_timeline_pack
 from adminui.tools.mv_timeline import run_restore as run_mv_timeline_restore
 
@@ -42,7 +42,7 @@ _CHARACTERS = character_choices()
 _EXTRACT_CHARACTERS = extract_characters()
 
 
-def _addon(folder, multi=False):
+def _addon(folder, multi=False, *, max_files=128):
     """Per-installer file picker. `folder` is the original per-type drop folder
     (suit / live / ...); the dropdown lists that folder plus the shared addons/.
     The help text is kept as a {folder} template so it can be translated before
@@ -51,8 +51,8 @@ def _addon(folder, multi=False):
     f = {"name": "addon", "label": "File to install", "type": "dynamic_select",
          "source": "addon", "required": True,
          "file_add": {"extensions": ["sql" if folder == "sql" else "zip"],
-                      "max_files": 128, "max_bytes": 512 * 1024 * 1024,
-                      "max_total_bytes": 8 * 1024 * 1024 * 1024},
+                      "max_files": max_files, "max_bytes": 512 * 1024 * 1024,
+                      "max_total_bytes": (512 if max_files == 1 else 8192) * 1024 * 1024},
          "help": "Files in sukusta/{folder} and …/addons appear here.",
          "help_folder": folder}
     if multi:
@@ -287,6 +287,15 @@ TOOLS = [
         "fields": [_addon("livetimeline", multi=True), _BACKUP, _STOP],
     },
     {
+        "id": "install_mv_song_pack",
+        "label": "Install MV (ZIP)",
+        "description": "Choose an MV song ZIP to install the song, stage, and timeline together.",
+        "run_label": "Install",
+        "run": run_install_song,
+        "options": song_pack_options,
+        "fields": [_addon("mvsong", max_files=1)],
+    },
+    {
         "id": "install_mv_timeline_pack",
         "label": "Install MV timeline pack (.sifasmv)",
         "description": ("Install an MV timeline pack from MV Studio (or an old live camera timeline zip) into a "
@@ -387,7 +396,7 @@ def public_tools(lang=None):
         for k, v in t.items():
             if k in ("run", "options"):
                 continue
-            if k in ("label", "description"):
+            if k in ("label", "description", "run_label"):
                 tool[k] = i18n.tr(v, lang=lang)
             elif k == "fields":
                 tool[k] = [_translate_field(f, lang) for f in v]

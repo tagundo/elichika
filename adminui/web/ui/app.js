@@ -144,7 +144,7 @@ function renderForm() {
   }
   for (const field of tool.fields) form.appendChild(renderField(field));
   const run = el("button", { class: "run-btn", type: "submit",
-    text: T(isRemovalTool(tool.id) ? "Review removal" : "Run") });
+    text: tool.run_label || T(isRemovalTool(tool.id) ? "Review removal" : "Run") });
   run.disabled = state.running;
   form.appendChild(run);
   if (isRemovalTool(tool.id)) {
@@ -350,8 +350,9 @@ function renderAddonFilePicker(wrap, field, select, refresh) {
   const owner = state.currentTool.id, language = state.lang, spec = field.file_add;
   const extensions = spec.extensions || [], maximum = spec.max_files || 128;
   const control = { wrap, select, active: false, files: [], pending: false, controller: null };
-  const picker = el("input", { type: "file", multiple: "multiple", hidden: "hidden",
+  const picker = el("input", { type: "file", hidden: "hidden",
     accept: extensions.map(value => "." + value).join(","), "data-addon-file-input": field.name });
+  picker.multiple = maximum > 1;
   const list = el("ul", { class: "multi-list addon-file-list", hidden: "hidden" });
   const hint = el("div", { class: "help", role: "status", "aria-live": "polite", hidden: "hidden" });
   const add = el("button", { type: "button", text: T("Add files"), "data-addon-files-add": field.name,
@@ -406,6 +407,7 @@ function renderAddonFilePicker(wrap, field, select, refresh) {
     // Manual files replace the default input. They never merge with a scanned
     // folder/default choice, including when an upload fails or the list empties.
     control.active = true; control.pending = true; control.error = "";
+    if (maximum === 1) control.files = [];
     const controller = new AbortController(); control.controller = controller;
     render(); changed();
     try {

@@ -518,6 +518,19 @@ for _source, _values in _ADDON_FILE_STRINGS.items():
 # MV timeline pack ("MV 타임라인 팩") install and restore (adminui.tools.mv_timeline, mv_timeline_pack,
 # mv_studio_stock refusals the jobs translate).
 _MV_TIMELINE_PACK_STRINGS = {
+    "Install MV (ZIP)": ["MV 설치 (ZIP)", "MVをインストール (ZIP)"],
+    "Install": ["설치", "インストール"],
+    "Choose an MV song ZIP to install the song, stage, and timeline together.": [
+        "MV 곡 ZIP을 선택해 곡, 무대, 타임라인을 함께 설치합니다.", "MV楽曲ZIPを選んで、楽曲・ステージ・タイムラインをまとめてインストールします。"],
+    "Choose one MV ZIP file.": ["MV ZIP 파일 하나를 선택하세요.", "MVのZIPファイルを1つ選んでください。"],
+    "The selected MV ZIP file is no longer available.": [
+        "선택한 MV ZIP 파일이 더 이상 없습니다.", "選択したMVのZIPファイルが見つかりません。"],
+    "MV installation cancelled.": ["MV 설치를 취소했습니다.", "MVのインストールをキャンセルしました。"],
+    "MV installed. Open 3D MV and choose Load MV from game.": [
+        "MV를 설치했습니다. 3D MV에서 ‘게임에서 MV 불러오기’를 선택하세요.", "MVをインストールしました。3D MVで「ゲームからMVを読み込む」を選んでください。"],
+    "MV installed. With the server running, reconnect the GL Android game and check the MV list.": [
+        "MV를 설치했습니다. 서버를 실행한 상태에서 GL Android 게임에 다시 접속해 MV 목록을 확인하세요.",
+        "MVをインストールしました。サーバーの起動中にGL Androidゲームへ再接続し、MV一覧を確認してください。"],
     "Install MV timeline pack (.sifasmv)": ["MV 타임라인 팩 설치 (.sifasmv)", "MVタイムラインパックのインストール (.sifasmv)"],
     "Install an MV timeline pack from MV Studio (or an old live camera timeline zip) into a 3D MV slot, per region and platform, with a backup. It can be undone with Restore MV timeline. Drop the file into sukusta/mvtimeline.": [
         "MV Studio에서 만든 MV 타임라인 팩(또는 예전 라이브 카메라 타임라인 zip)을 3D MV 슬롯에 지역·플랫폼별로 설치합니다. 설치 전에 백업하며, ‘MV 타임라인 복원’으로 되돌릴 수 있습니다. 파일은 sukusta/mvtimeline에 넣으세요.",

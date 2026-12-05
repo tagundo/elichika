@@ -13,14 +13,16 @@ import functools
 import hashlib
 import inspect
 import os
+from pathlib import Path
 import zipfile
 
-from adminui import i18n
+from adminui import i18n, serverctl
 from adminui.serverctl import installation_server
 from adminui.tools.common import ensure_repo_on_path, repo_root
-from adminui.tools.installers import _candidate_dirs, _checked_addon_name, _locate
+from adminui.tools.installers import _candidate_dirs, _checked_addon_name, _list_candidates, _locate
 
 KEY = "mvpack"
+SONG_KEY = "mvsong"
 EXTENSIONS = (".sifasmv", ".zip")
 REGION_CHOICES = {"gl": ("gl",), "jp": ("jp",), "both": ("gl", "jp")}
 
@@ -343,6 +345,57 @@ def run_install(job, params):
         job.log(f"⚠ [{warning['region']}] " + i18n.tr(warning["text"], lang) + detail)
     job.progress(1, 1)
     return i18n.tr("MV timeline pack installed — restart the server to apply.", lang)
+
+
+def _song_pack_module():
+    ensure_repo_on_path()
+    import mv_song_pack
+    return mv_song_pack
+
+
+def song_pack_options(_params):
+    package = _song_pack_module()
+    options = []
+    for item in _list_candidates(SONG_KEY):
+        name = item["value"]
+        if not name.lower().endswith(".zip"):
+            continue
+        try:
+            path = _locate(SONG_KEY, name)
+        except ValueError:
+            continue  # A manually dropped filename may be invalid for the install form.
+        if path and package.is_song_pack(path):
+            options.append(item)
+    return options
+
+
+@_translated
+def run_install_song(job, params):
+    from adminui.jobs import MANAGER
+
+    name = params.get("addon")
+    if isinstance(name, list):
+        name = name[0] if len(name) == 1 else None
+    if not name or not _checked_addon_name(name).lower().endswith(".zip"):
+        raise ValueError("Choose one MV ZIP file.")
+    path = _locate(SONG_KEY, name)
+    if path is None:
+        raise ValueError("The selected MV ZIP file is no longer available.")
+    package = _song_pack_module()
+    metadata = package.describe(path)
+    job.log(f"{metadata['name']} · {metadata['region'].upper()} · MV {metadata['liveId']}")
+    job.progress(0, 1)
+    if job.should_stop():
+        return i18n.tr("MV installation cancelled.", params.get("lang"))
+    managed = serverctl._controller is not None
+    with installation_server(job.log, stop=True, restart=managed):
+        if job.should_stop():
+            return i18n.tr("MV installation cancelled.", params.get("lang"))
+        result = package.install_package(Path(MANAGER._runtime_root), path)
+    job.progress(1, 1)
+    if result["target"] == "editor":
+        return i18n.tr("MV installed. Open 3D MV and choose Load MV from game.", params.get("lang"))
+    return i18n.tr("MV installed. With the server running, reconnect the GL Android game and check the MV list.", params.get("lang"))
 
 
 def override_options(params):
