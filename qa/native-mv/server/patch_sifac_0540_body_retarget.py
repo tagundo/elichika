@@ -17,18 +17,26 @@ PACK_SHA256 = "a9495308aa6f559c119226feaf7bb7a3193c81ab238cead369a40fc0936fac4a"
 BODY_SHA256 = "bf569f7c3f6b137fd32d92c3c2f7594232b6641009f2c20e42d761f705caa155"
 
 
-def read_body(path):
+def read_member_payloads(path, digests):
     with _archive(path, expected_sha256=PACK_SHA256) as archive:
         package = _read_package(archive)
         check((package.live_id, package.asset_id) == (93000, 9300001)
               and set(package.profiles) == {"editor", "standalone"}, "The source is not the verified 0540 pack.")
-        encoded = bytearray()
-        for profile in package.profiles.values():
-            matches = [item for item in profile.files.values() if item.sha256 == BODY_SHA256]
-            check(len(matches) == 1, "The profile does not contain the verified 0540 body.")
-            if not encoded:
-                _copy_verified(archive, "payload/" + BODY_SHA256, matches[0], encoded.extend)
-        return encrypt_bytes(encoded)
+        payloads = []
+        for digest in digests:
+            entries = [[item for item in profile.files.values() if item.sha256 == digest]
+                       for profile in package.profiles.values()]
+            check(all(len(items) == 1 for items in entries) and entries[0] == entries[1],
+                  "The editor and standalone profiles must use the same verified member payloads.")
+            encoded = bytearray()
+            _copy_verified(archive, "payload/" + digest, entries[0][0], encoded.extend)
+            payloads.append(encrypt_bytes(encoded))
+        return payloads
+
+
+def read_body(path):
+    body, = read_member_payloads(path, (BODY_SHA256,))
+    return body
 
 
 def main():

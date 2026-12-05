@@ -39,3 +39,48 @@ verified moving bone bindings and cue timings. The body starts at raw source
 frame 749. The audio contains the full 110.700-second source soundtrack with
 the original 200 BPM grid, plus a separate picker preview based on the native
 preview cue template.
+
+## Rebuild the verified 0540 installation pack
+
+Once the original assets and the R7 installation pack are available locally,
+build the corrected pack in one command. The R7 pack supplies the installed
+body and megaphone templates, stage, camera, soundtrack and both catalogs.
+Pass the verified ModTools checkout at `3f34487eddf79c6dbc3026d88e80a58c09e4e4e5`.
+
+```sh
+python qa/native-mv/server/build_sifac_0540_retarget_pack.py \
+  --package "$private/SIFAC-0540-Mahoutsukai-Final.sifasmv" \
+  --stock-model "$private/nico-model.unity3d" \
+  --rest "$source/mod_09_nico.bmarc" \
+  --motion "$source/mot_09_nico_0540_MTH.bmarc" \
+  --prop-source "$accessory/acc_09_nico_003_mic.bmarc" \
+  --dynamics "$accessory/dynamics_data_c09_nico_a003" \
+  --noesis-tools "$noesis/tools" --modtools "$modtools" \
+  --output "$private/SIFAC-0540-Mahoutsukai-Retarget.sifasmv"
+```
+
+The command reads the performer rig and take once, generates the native body
+and ribbon tracks in memory, and writes a one-file update for both targets.
+It reports the output hash and elapsed time per stage. A retry to the same
+path verifies and reuses the exact tested output.
+
+For additional songs, group the inputs into a per-song recipe with the source
+take and audio alignment, source model, target Avatar and clip, stage assets,
+and any prop socket and dynamics. Reuse the extracted source and stock assets.
+For camera-only revisions, reuse the actor bundles and update the timeline
+with `revise_sifac_0540_pack.py`. Use the signed Original Stage pass for a new
+candidate and save the full stock-client playthrough for final verification.
+
+## Native ribbon dynamics
+
+The current pack uses the original ribbon's weight bindings and a sampled
+spring simulation driven by the corrected hand motion. Runtime SwingBone
+requires registration with the existing member manager. Stock Android
+initializes one manager per member and allocates shared buffers from its
+registered bones and colliders. `SwingBoneManager.Start` performs no setup.
+
+A runtime trial can register one weighted ribbon chain after prop attachment
+and before the member's job buffers are built. Remove the sampled rotation
+bindings for that chain in the trial and observe its response to hand motion
+in Original Stage. Verify seek, pause, reset and repeat playback before adding
+collision behavior. The rigid handle remains attached to the hand.
