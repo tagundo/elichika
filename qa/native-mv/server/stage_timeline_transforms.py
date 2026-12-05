@@ -73,9 +73,9 @@ def transform_tree(environment):
             visit(child, f"{path}/{name}" if path else name)
 
     visit(root, "")
-    # The game's StageSceneBindObjectFinder takes the additive root and
-    # Animator-relative path after MainStage, then resolves it in that Scene.
-    return rig, game, paths, f"/EntryPoint/Live/Stages/MainStage/{stage_root}/{RIG_ROOT}"
+    # LiveStagePrefabSpawner names the mounted stage Model. The runtime
+    # binder compares that live name before resolving the rig below it.
+    return rig, game, paths, f"/EntryPoint/Live/Stages/MainStage/Model/{RIG_ROOT}"
 
 
 def add_animator(rig, game, raw_template):
