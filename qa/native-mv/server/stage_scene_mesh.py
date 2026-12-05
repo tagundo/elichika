@@ -70,7 +70,7 @@ def _submeshes(geometry, slots):
     return output, vertices, triangles
 
 
-def _write_geometry(obj, geometry, material_count=None):
+def _write_geometry(obj, geometry, material_count=None, *, name=None):
     tree = obj.read_typetree()
     slots = tree["m_SubMeshes"]
     require(slots and all(slot["topology"] == 0 for slot in slots) and not tree["m_BindPose"]
@@ -118,11 +118,13 @@ def _write_geometry(obj, geometry, material_count=None):
     tree["m_VertexData"].update(m_VertexCount=vertices, m_DataSize=bytes(data))
     tree.update(m_SubMeshes=slots, m_IndexFormat=fmt, m_IndexBuffer=b"".join(entries),
                 m_LocalAABB=_bounds(np.concatenate([part["positions"] for part, _ in parts])))
+    if name is not None:
+        tree["m_Name"] = name
     obj.save_typetree(tree)
     return vertices, triangles
 
 
-def _append_object(template, path_id, tree):
+def _append_object(template, path_id, tree=None):
     file = template.assets_file
     obj = ObjectReader(
         assets_file=file, reader=template.reader, path_id=path_id, type_id=template.type_id,
@@ -130,8 +132,10 @@ def _append_object(template, path_id, tree):
         byte_start=template.byte_start, byte_size=template.byte_size,
         is_destroyed=template.is_destroyed, is_stripped=template.is_stripped,
     )
-    obj.save_typetree(tree)
+    if tree is not None:
+        obj.save_typetree(tree)
     file.objects[path_id] = obj
+    return obj
 
 
 def _check_dimensions(image):
@@ -139,7 +143,7 @@ def _check_dimensions(image):
             "A stage texture exceeds the supported dimensions.")
 
 
-def _replace_materials(renderer, shared_file, textures):
+def _local_materials(renderer, shared_file, textures, *, names=None, tints=None):
     require(0 < len(textures) <= MAX_MATERIALS, "The stage has an unsupported number of material slots.")
     for reference in renderer.read().m_Materials:
         material = reference.deref()
@@ -175,15 +179,17 @@ def _replace_materials(renderer, shared_file, textures):
             texture_ids[key] = next_id
             next_id += 1
 
-        tree["m_Name"] = f"StageMaterial{index}"
+        tree["m_Name"] = f"StageMaterial{index}" if names is None else names[index]
+        if tints is not None:
+            colors = dict(tree["m_SavedProperties"]["m_Colors"])
+            colors["_TintColor"] = dict(zip("rgba", tints[index]))
+            tree["m_SavedProperties"]["m_Colors"] = list(colors.items())
         main["m_Texture"] = {"m_FileID": 0, "m_PathID": texture_ids[key]}
         _append_object(material, next_id, tree)
         links.append({"m_FileID": reference.m_FileID, "m_PathID": next_id})
         next_id += 1
 
-    output = renderer.read_typetree()
-    output["m_Materials"] = links
-    renderer.save_typetree(output)
+    return links
 
 
 def replace_mesh(raw, geometry, *, textures=None):
@@ -205,7 +211,8 @@ def replace_mesh(raw, geometry, *, textures=None):
             "The scene template mesh and its renderer material slots do not agree.")
     count = len(textures) if textures is not None else None
     if textures is not None:
-        _replace_materials(renderers[0], obj.assets_file, textures)
+        renderer["m_Materials"] = _local_materials(renderers[0], obj.assets_file, textures)
+        renderers[0].save_typetree(renderer)
     vertices, triangles = _write_geometry(obj, geometry, count)
     modified = env.file.save(packer="lz4")
     require(scene_identity(modified) == expected, "The written bundle changed the original scene identity.")
