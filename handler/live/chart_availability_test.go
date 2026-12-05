@@ -2,11 +2,14 @@ package live
 
 import (
 	"elichika/client"
+	"elichika/config"
 	"elichika/gamedata"
 	"elichika/userdata"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -14,10 +17,23 @@ import (
 )
 
 func TestChartlessMVNeverStartsOrSkipsRhythmGameplay(t *testing.T) {
+	oldRoot := config.RootPath
+	config.RootPath = t.TempDir()
+	t.Cleanup(func() { config.RootPath = oldRoot })
+	stages := filepath.Join(config.RootPath, "assets", "stages")
+	if err := os.MkdirAll(stages, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stages, "507.json"), []byte(`{"live_difficulty_id":507}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
 	status := client.UserStatus{LastLiveDifficultyId: 507, LatestLiveDeckId: 2, LivePointFullAt: 60, Rank: 15}
 	session := &userdata.Session{
 		UserStatus: &status,
-		Gamedata:   &gamedata.Gamedata{LiveDifficulty: map[int32]*gamedata.LiveDifficulty{507: {}}},
+		Gamedata: &gamedata.Gamedata{LiveDifficulty: map[int32]*gamedata.LiveDifficulty{
+			507: {}, 90000: {},
+		}},
 	}
 	for _, tc := range []struct {
 		name string
