@@ -107,6 +107,7 @@
             unsigned materials = 0, visible = 0, active = 0, enabled = 0, unityVisible = 0, cameraLayer = 0;
         };
         std::array<SkinSummary, 3> first{};
+        SkinSummary combined;
         for (int32_t index = 0; index < static_cast<int32_t>(count); ++index) {
             const Ref actor = arrayItem(members, index);
             if (!actor || api.object_get_class(actor) != member) continue;
@@ -152,6 +153,15 @@
                 const bool visible = active && enabled && unityVisible && cameraLayer;
                 visibleSkins += visible;
                 if (index) continue;
+                if (visible && layer == 16) {
+                    // A valid live member replaces the source mesh names during CombineBody.
+                    combined.vertices += vertices;
+                    ++combined.visible;
+                    for (int32_t slot = 0; slot < submeshes; ++slot) {
+                        void *indexArgs[] = {&slot};
+                        combined.indices += value<uint32_t>(getIndices, shared, indexArgs);
+                    }
+                }
                 const auto name = text(call(getName, shared));
                 const int kind = name == u"Body" ? 0 : name == u"Hair" ? 1 : name == u"Face" ? 2 : -1;
                 if (kind < 0) continue;
@@ -191,6 +201,8 @@
         result += " bodyFlags=" + std::to_string(body.active) + "/" + std::to_string(body.enabled) +
             "/" + std::to_string(body.unityVisible) + "/" + std::to_string(body.cameraLayer) +
             " bodyLayer=" + std::to_string(firstBodyLayer) + " cameraMask=" + std::to_string(mask);
+        result += " char=" + std::to_string(combined.vertices) + "/" + std::to_string(combined.indices) +
+            "/" + std::to_string(combined.visible);
         if (firstRig) {
             try {
                 result += observeMemberOrigin(firstRig, transform, getParent);

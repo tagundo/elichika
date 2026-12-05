@@ -18,6 +18,7 @@ ROW = re.compile(
     r"animated=(\d+) skins=(\d+) cameraVisible=(\d+) firstMember=(\d+) "
     r"body=([\d/]+) hair=([\d/]+) face=([\d/]+)"
     r"(?: bodyFlags=([\d/]+) bodyLayer=(-?\d+) cameraMask=(\d+))?"
+    r"(?: char=(\d+)/(\d+)/(\d+))?"
     r"(?: rootMM=([\d,-]+) rootQ1e4=([\d,-]+) rootScale1e3=([\d,-]+))?"
     r"(?: (?:parentMM=([\d,-]+) parentQ1e4=([\d,-]+)|parent=none))?"
     r"(?: hipsLocalMM=([\d,-]+) hipsWorldMM=([\d,-]+))?"
@@ -42,7 +43,9 @@ def samples(log):
             ensure(len(values) == 4, "Unexpected original member visibility flags")
             metadata["body"].update(dict(zip(("active", "enabled", "unityVisible", "cameraLayer"), values)))
             metadata["body"].update(layer=int(layer), cameraMask=int(mask))
-        for name, value in zip(VECTORS, lanes[14:]):
+        if lanes[14] is not None:
+            metadata["visibleCharacter"] = dict(zip(("vertices", "indices", "renderers"), map(int, lanes[14:17])))
+        for name, value in zip(VECTORS, lanes[17:]):
             if value is not None:
                 metadata[name] = [int(part) for part in value.split(",")]
         unique[metadata["timeMS"]] = metadata
@@ -56,13 +59,12 @@ def verify(samples_seen):
     for row in (early, late):
         ensure(row["deck"] == 1 and row["actors"] == 1 and row["firstMember"] == 9
                and row["animated"] == 1, "The live rig did not instantiate Nico")
-        body = row["body"]
-        ensure(body["vertices"] == 6223 and body["indices"] == 23130 and body["materials"] > 0
-               and body["bones"] > 0, "The live rig did not bind the stock Nico costume body skin")
+        visible = row.get("visibleCharacter", {})
+        ensure(row["initialized"] == 1 and visible.get("vertices", 0) >= 6223
+               and visible.get("indices", 0) >= 23130 and visible.get("renderers", 0) >= 1,
+               "Nico's combined native skin did not become visible on the original Character layer")
         ensure(len(row.get("rootQ1e4", ())) == 4 and len(row.get("hipsLocalMM", ())) == 3
                and len(row.get("hipsWorldMM", ())) == 3, "The live Nico root and hip basis were unavailable")
-    ensure(any(row["body"].get("cameraVisible") for row in (early, late)),
-           "The loaded Nico body did not report visibility from a camera covering its layer")
 
 
 def main():
@@ -116,11 +118,8 @@ def main():
             stage = "verify"
             log = device.native_mv_log(worker)
             rows = samples(log)
-            verify(rows)
-            ensure(any(row["initialized"] == 1 and row["body"]["layer"] == 16 and
-                       row["body"]["unityVisible"] and row["body"]["cameraLayer"] for row in rows),
-                   "The repaired model did not complete setup and become visible on the Character layer")
             evidence["prop"] = verify_live_member_prop(log, prop)
+            verify(rows)
         finally:
             if worker is None:
                 worker = device.renderer_pid(pid)
