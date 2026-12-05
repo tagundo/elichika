@@ -36,12 +36,13 @@ DECK_TYPE_HELPER = """function standaloneDeckType(vo) {
 """
 DECK_INTERIOR_HELPER = """function standaloneDeckControl(button) {
   var colleague=mvReadField(button,"colleague");
+  // OnPointerDown acquires the submit lock before the click handler can run.
   return {nativeClickable:maybe(button,"get_Clickable",null),
-          nativeSubmitEnabled:exists(colleague)?maybe(colleague,"get_IsEnable",null):null};
+          nativeSubmitHeld:exists(colleague)?maybe(colleague,"get_IsEnable",null):null};
 }
 function standaloneDeckInterior(button,target,raycaster) {
   if (!target.active || !target.enabled || !target.visible || !target.groupsInteractable || !target.blocksRaycasts ||
-      target.nativeClickable !== true || target.nativeSubmitEnabled === false || !raycaster.available ||
+      target.nativeClickable !== true || target.nativeSubmitHeld !== false || !raycaster.available ||
       !target.hit || target.hit.hittable !== false) return null;
   var box=target.visibleBounds, width=box.right-box.left, height=box.bottom-box.top;
   if (width<4 || height<4) return null;
@@ -86,9 +87,9 @@ DECK_GATE = """            from registered_replay import (
                 save()
                 time.sleep(4)
                 continue
-            if (deck_live == TARGET and original is False and path
+            if (deck_live == TARGET and original is False and path and not deck_observation['popupVisible']
                     and deck_observation['originalNativeClickable'] is True
-                    and deck_observation['originalNativeSubmitEnabled'] is not False
+                    and deck_observation['originalNativeSubmitHeld'] is False
                     and choose(tree, ['^' + re.escape(path) + '$'], 'select-original-deck')):
                 save()
                 time.sleep(2)

@@ -26,7 +26,7 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
         choose, sleep = Mock(return_value=True), Mock()
         result = {"mv_selection": {}}
         tab = {"deckType": deck_type, "liveMasterId": target, "toggle": {"isOn": original},
-               "target": {"path": "Original", "visible": True, "nativeClickable": clickable,
+               "target": {"path": "Original", "visible": True, "nativeClickable": clickable, "nativeSubmitHeld": False,
                           "hit": {"hittable": True}}}
         mv = first["features"]["mv"] if first else {"liveMasterId": selected_live, "deckTabGroups": [{"tabs": [tab]}]}
         scope = {"TARGET": target, "deck_live": selected_live, "mv": mv,
@@ -106,7 +106,7 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
                    "interiorHit": {"x": 30, "y": 40},
                    "target": {**dict.fromkeys(("visible", "enabled", "active", "nativeClickable",
                                                 "groupsInteractable", "blocksRaycasts"), True),
-                              "hit": {"hittable": False}, "id": button,
+                              "hit": {"hittable": False}, "id": button, "nativeSubmitHeld": False,
                               "visibleBounds": {"left": 10, "top": 10, "right": 60, "bottom": 60}}}
             nodes = [{"path": "EntryPoint/PopupView/Modal/OK", "visible": True}] if modal else []
             return {"screen": {"scene": "LiveMvDeckSelect", "width": 720, "height": 1280, "frame": frame},
@@ -129,9 +129,9 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
             run.assert_not_called()
 
     def test_center_tap_uses_native_clickable_when_generic_interaction_is_unknown(self):
-        def observed(frame, *, clickable=True, top_path="EntryPoint/LiveMvDeckSelect/Original/Label"):
+        def observed(frame, *, clickable=True, held=False, top_path="EntryPoint/LiveMvDeckSelect/Original/Label"):
             target = {**dict.fromkeys(("visible", "enabled", "active", "groupsInteractable", "blocksRaycasts"), True),
-                      "id": "42", "nativeClickable": clickable, "interactable": None,
+                      "id": "42", "nativeClickable": clickable, "interactable": None, "nativeSubmitHeld": held,
                       "center": {"x": 35, "y": 35}, "hit": {"available": True, "hittable": False, "firstPath": top_path},
                       "visibleBounds": {"left": 10, "top": 10, "right": 60, "bottom": 60}}
             tab = {"deckType": 1, "liveMasterId": 93000, "index": 1, "toggle": {"isOn": False}, "target": target}
@@ -144,7 +144,8 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
         tap.assert_called_once_with(35, 35, "select-original-deck-pointer")
         run.assert_not_called()
         self.assertEqual(result["registered_deck"]["pointerTaps"], 1)
-        for invalid in (observed(102, clickable=False), observed(102, top_path="EntryPoint/LiveMvDeckSelect/PlayButton")):
+        for invalid in (observed(102, clickable=False), observed(102, held=True), observed(102, held=None),
+                        observed(102, top_path="EntryPoint/LiveMvDeckSelect/PlayButton")):
             tap = Mock()
             self.run_deck(selected_live=93000, original=False, first=observed(101), second=invalid, tap=tap)
             tap.assert_not_called()
@@ -177,21 +178,21 @@ assert.equal(standaloneDeckType(tab(true, wrapper({value__: 2}))), 2);
 assert.equal(standaloneDeckType(tab(false, wrapper({value__: 1}))), null);
 assert.equal(standaloneDeckType(tab(true, 1)), 1);
 assert.equal(standaloneDeckType(tab(true, null)), null);
-assert.deepEqual(standaloneDeckControl({get_Clickable: true}), {nativeClickable: true, nativeSubmitEnabled: null});
+assert.deepEqual(standaloneDeckControl({get_Clickable: true}), {nativeClickable: true, nativeSubmitHeld: null});
 assert.deepEqual(standaloneDeckControl({...wrapper({colleague: {get_IsEnable: true}}), get_Clickable: true}),
-  {nativeClickable: true, nativeSubmitEnabled: true});
+  {nativeClickable: true, nativeSubmitHeld: true});
 assert.deepEqual(standaloneDeckControl({...wrapper({colleague: {get_IsEnable: false}}), get_Clickable: true}),
-  {nativeClickable: true, nativeSubmitEnabled: false});
-assert.deepEqual(standaloneDeckControl({get_Clickable: false}), {nativeClickable: false, nativeSubmitEnabled: null});
-assert.deepEqual(standaloneDeckControl({}), {nativeClickable: null, nativeSubmitEnabled: null});
+  {nativeClickable: true, nativeSubmitHeld: false});
+assert.deepEqual(standaloneDeckControl({get_Clickable: false}), {nativeClickable: false, nativeSubmitHeld: null});
+assert.deepEqual(standaloneDeckControl({}), {nativeClickable: null, nativeSubmitHeld: null});
 const button = {};
 const rect = {left: 25, right: 125, top: 35, bottom: 135};
 const target = {active: true, enabled: true, visible: true, groupsInteractable: true,
-  blocksRaycasts: true, interactable: null, nativeClickable: true, visibleBounds: rect, hit: {hittable: false}};
+  blocksRaycasts: true, interactable: null, nativeClickable: true, nativeSubmitHeld: false, visibleBounds: rect, hit: {hittable: false}};
 const raycaster = {available: true, test: (p, o) => ({available: true, hittable: p.x===50 && p.y===85 && o===button})};
 assert.deepEqual(standaloneDeckInterior(button, target, raycaster), {x: 50, y: 85});
 assert.equal(standaloneDeckInterior(button, {...target, nativeClickable: false}, raycaster), null);
-assert.equal(standaloneDeckInterior(button, {...target, nativeSubmitEnabled: false}, raycaster), null);
+assert.equal(standaloneDeckInterior(button, {...target, nativeSubmitHeld: true}, raycaster), null);
 assert.equal(standaloneDeckInterior(button, target, {available: true, test: () => ({available: true, hittable: false})}), null);
 """
         subprocess.run(["node"], input=script, text=True, check=True, capture_output=True)

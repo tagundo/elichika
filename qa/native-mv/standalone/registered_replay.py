@@ -130,7 +130,7 @@ def original_tab_point(tree, live):
     target = tab.get("target") or {}
     if (not all(target.get(key) is True for key in ("active", "enabled", "visible", "nativeClickable",
                                                     "groupsInteractable", "blocksRaycasts"))
-            or target.get("nativeSubmitEnabled") is False
+            or target.get("nativeSubmitHeld") is not False
             or any(node.get("visible") is True for node in deck_popup_controls(tree)["nodes"])):
         return None
     point = tab.get("interiorHit")
@@ -186,7 +186,7 @@ def deck_evidence(mv, live, selected, waiting):
             "originalControlEnabled": target.get("enabled") is True,
             "originalControlInteractable": target.get("interactable"),
             "originalNativeClickable": target.get("nativeClickable"),
-            "originalNativeSubmitEnabled": target.get("nativeSubmitEnabled"),
+            "originalNativeSubmitHeld": target.get("nativeSubmitHeld"),
             "originalGroupsInteractable": target.get("groupsInteractable") is True,
             "originalBlocksRaycasts": target.get("blocksRaycasts") is True,
             "originalHitAvailable": hit.get("available") is True,

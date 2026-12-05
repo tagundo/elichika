@@ -57,12 +57,12 @@ class StartupMetricsTest(unittest.TestCase):
 
     def test_keeps_native_clickability_and_does_not_report_unknown_generic_control_false(self):
         report = {"mv_focus": {"registered_deck": {"originalControlInteractable": None,
-                                                   "originalNativeClickable": True, "originalNativeSubmitEnabled": False,
+                                                   "originalNativeClickable": True, "originalNativeSubmitHeld": False,
                                                    "pointerTaps": 1}}}
         with TemporaryDirectory() as directory:
             witness = summarize(report, Path(directory) / "absent", 1)["registeredDeckEvidence"]
         self.assertTrue(witness["originalNativeClickable"])
-        self.assertFalse(witness["originalNativeSubmitEnabled"])
+        self.assertFalse(witness["originalNativeSubmitHeld"])
         self.assertEqual(witness["pointerTaps"], 1)
         self.assertNotIn("originalControlInteractable", witness)
 

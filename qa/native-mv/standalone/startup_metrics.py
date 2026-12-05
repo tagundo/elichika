@@ -163,7 +163,7 @@ def summarize(report, log, exit_code):
     if deck:
         flags = ("rootMatches", "originalSelected", "originalControlPresent", "originalControlActive",
                  "originalControlVisible", "originalControlEnabled", "originalControlInteractable",
-                 "originalNativeClickable", "originalNativeSubmitEnabled",
+                 "originalNativeClickable", "originalNativeSubmitHeld",
                  "originalGroupsInteractable", "originalBlocksRaycasts",
                  "originalHitAvailable", "originalControlHittable", "originalHitPopup", "originalInteriorHittable",
                  "popupVisible")
