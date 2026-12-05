@@ -78,7 +78,7 @@ def verify_playback(editor, device, pid, report, fixture):
                 if current["playing"] or abs(current["time"] - target) > .025 or not matches(evidence["error"]):
                     return None
                 for row in reversed(SEEK_REPORT.findall(device.native_mv_log(renderer))):
-                    token, requested, director, _, audio, _, result = row
+                    token, requested, _, director, _, audio, result = row
                     if (int(token) not in prior and result == "1" and abs(float(requested) - target) < .001
                             and abs(float(director) - target) < .025 and abs(int(audio) - target * 1000) < 35):
                         evidence.update(seekToken=int(token), directorTime=float(director), audioMilliseconds=int(audio))
