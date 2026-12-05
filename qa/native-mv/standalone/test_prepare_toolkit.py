@@ -139,8 +139,8 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
                     "features": {"mv": {"liveMasterId": 93000, "deckTabGroups": [{"tabs": [tab]}]}}, "nodes": []}
 
         tap = Mock()
-        _, _, run, result, _ = self.run_deck(selected_live=93000, original=False, first=observed(101),
-                                             second=observed(102), tap=tap)
+        _, _, _, run, result, _ = self.run_deck(selected_live=93000, original=False, first=observed(101),
+                                                second=observed(102), tap=tap)
         tap.assert_called_once_with(35, 35, "select-original-deck-pointer")
         run.assert_not_called()
         self.assertEqual(result["registered_deck"]["pointerTaps"], 1)
