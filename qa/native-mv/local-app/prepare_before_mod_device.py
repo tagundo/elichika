@@ -259,6 +259,8 @@ def main():
                            help="Use authored QA geometry inside the pinned stage scene.")
     synthetic.add_argument("--synthetic-stage-rig", action="store_true",
                            help="Use an authored articulated QA stage inside the pinned scene.")
+    synthetic.add_argument("--synthetic-stage-material", action="store_true",
+                           help="Use authored stage material curves on the approved QA scene.")
     args = parser.parse_args()
     build_fixture = stage_fixture
     if args.stage_scene:
@@ -267,7 +269,9 @@ def main():
             build_fixture = partial(build_fixture, synthetic_mesh=True)
         elif args.synthetic_stage_rig:
             build_fixture = partial(build_fixture, synthetic_rig=True)
-    elif args.synthetic_stage_mesh or args.synthetic_stage_rig:
+        elif args.synthetic_stage_material:
+            build_fixture = partial(build_fixture, synthetic_material=True)
+    elif args.synthetic_stage_mesh or args.synthetic_stage_rig or args.synthetic_stage_material:
         parser.error("Synthetic stage geometry requires --stage-scene")
     result = prepare(Device("adb", args.serial, isolated_editor=True), args.apk, args.apk_sha256,
                      args.fixture_root, args.fixture, args.stock_pack, build_fixture=build_fixture)

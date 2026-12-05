@@ -1566,6 +1566,63 @@ struct MvBootstrap {
 #ifdef ELICHIKA_NATIVE_MV_STAGE_RIG_PROOF
     unsigned stageRigSamples = 0;
 
+    std::string observeStageMaterialProof(Ref rig, double time) {
+        const Class component = game->klass("UnityEngine", "Component"), type = game->klass("System", "Type");
+        const Class renderer = game->klass("UnityEngine", "Renderer"), meshRenderer = game->klass("UnityEngine", "MeshRenderer");
+        const Class material = game->klass("UnityEngine", "Material"), transform = game->klass("UnityEngine", "Transform");
+        const Class string = game->klass("System", "String"), object = game->klass("UnityEngine", "Object");
+        const auto findChild = game->method(transform, "Find", false, transform, {string});
+        const auto getComponent = game->method(component, "GetComponent", false, component, {type});
+        const auto shared = game->method(renderer, "get_sharedMaterials", false, material, {}, true);
+        const auto rendererType = api->type_get_object(api->class_get_type(meshRenderer));
+        const auto slots = [&](const char *path) {
+            void *findArgs[] = {api->string_new(path)};
+            const Ref joint = game->call(findChild, rig, findArgs);
+            void *componentArgs[] = {rendererType};
+            const Ref node = joint ? game->call(getComponent, joint, componentArgs) : nullptr;
+            return node ? game->call(shared, node) : nullptr;
+        };
+        const Ref tip = slots("Pivot/Arm/Tip"), pedestal = slots("Pedestal");
+        if (!tip || api->array_length(tip) != 2 || !pedestal || api->array_length(pedestal) != 1) {
+            throw std::runtime_error("Synthetic stage material witness did not find its expected renderers and slots");
+        }
+        const Ref adjacent = game->arrayItem(tip, 0), animated = game->arrayItem(tip, 1), sharedAlias = game->arrayItem(pedestal, 0);
+        const auto getName = game->method(object, "get_name", false, string);
+        if (!adjacent || !animated || !sharedAlias || game->text(game->call(getName, animated)) != u"StageMaterial2" ||
+            game->text(game->call(getName, adjacent)) != u"StageMaterial1") {
+            throw std::runtime_error("Synthetic stage material witness found different material names");
+        }
+        const auto getId = game->method(object, "GetInstanceID", false, game->klass("System", "Int32"));
+        const bool alias = game->value<int32_t>(getId, animated) == game->value<int32_t>(getId, sharedAlias);
+        const auto getColor = game->method(material, "GetColor", false, game->klass("UnityEngine", "Color"), {string});
+        const auto getOffset = game->method(material, "GetTextureOffset", false, game->klass("UnityEngine", "Vector2"), {string});
+        const auto observe = [&](Ref mat) {
+            void *emissive[] = {api->string_new("_EmissiveColor")};
+            void *tint[] = {api->string_new("_TintColor")};
+            void *texture[] = {api->string_new("_MainTex")};
+            const auto emission = game->value<std::array<float, 4>>(getColor, mat, emissive);
+            const auto color = game->value<std::array<float, 4>>(getColor, mat, tint);
+            const auto offset = game->value<std::array<float, 2>>(getOffset, mat, texture);
+            if (emission[1] != 1 || emission[2] != 1 || emission[3] != 1 ||
+                color[0] != 1 || color[1] != 1 || color[3] != 1 || offset[1] != 0) {
+                throw std::runtime_error("Native stage material sampling changed an unanimated lane");
+            }
+            return std::array<float, 3>{emission[0], color[2], offset[0]};
+        };
+        const std::array<float, 3> baseline{1, 1, 0};
+        const bool untouched = observe(adjacent) == baseline;
+        const auto sample = observe(animated);
+        bool restored = false;
+        if (stageRigSamples == 2) {
+            stageClip->materials->restore();
+            restored = observe(animated) == baseline && observe(sharedAlias) == baseline;
+        }
+        return " stageMaterial time=" + std::to_string(time) + " emissiveR=" + std::to_string(sample[0]) +
+               " tintB=" + std::to_string(sample[1]) + " offsetX=" + std::to_string(sample[2]) +
+               " adjacent=" + std::to_string(untouched) + " alias=" + std::to_string(alias) +
+               " restored=" + std::to_string(restored);
+    }
+
     void observeStageRigProof() {
         try {
             const double time = stageClip->lastTime;
@@ -1587,6 +1644,7 @@ struct MvBootstrap {
                                                                               game->klass("System", "Int32")), geometry) : 0;
             detail = "Original stage rig motion sample time=" + std::to_string(time) + " x=" + std::to_string(position[0]) +
                      " vertices=" + std::to_string(vertices);
+            if (stageClip->materials) detail += observeStageMaterialProof(rig, time);
             ++stageRigSamples;
         } catch (const std::exception &failure) {
             detail = std::string("Original stage rig motion failed: ") + failure.what();

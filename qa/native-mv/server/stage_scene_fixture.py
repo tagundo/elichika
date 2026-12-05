@@ -111,7 +111,8 @@ def _install_scene(root, gl, original, raw, scene_name):
     }
 
 
-def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=False, synthetic_rig=False, motion=None):
+def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=False, synthetic_rig=False,
+                  synthetic_material=False, motion=None):
     source, output = source.resolve(strict=True), output.resolve()
     require(not output.exists() and not output.is_relative_to(source),
             "Use a new disposable output directory outside the installed source.")
@@ -120,7 +121,8 @@ def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=Fal
     require(identity(original) == STOCK and original["pickerStages"] == [PICKER_STAGE],
             "The source does not contain the pinned stock MV selection.")
     stock = read_stock_stage(stock_pack, gl / "asset_a_en.db")
-    require(sum((bundle is not None, synthetic_mesh, synthetic_rig)) <= 1, "Choose one provided or synthetic stage.")
+    require(sum((bundle is not None, synthetic_mesh, synthetic_rig, synthetic_material)) <= 1,
+            "Choose one provided or synthetic stage.")
     require(motion is None or bundle is not None, "A custom stage motion needs a provided rig scene.")
     mesh = rig = None
     if synthetic_mesh:
@@ -128,7 +130,7 @@ def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=Fal
 
         textures = synthetic_textures()
         raw, mesh = replace_mesh(stock, synthetic_geometry(len(textures)), textures=textures)
-    elif synthetic_rig:
+    elif synthetic_rig or synthetic_material:
         from stage_scene_hierarchy import replace_hierarchy
         from stage_scene_mesh import synthetic_geometry, synthetic_textures
 
@@ -139,10 +141,20 @@ def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=Fal
             {"name": "Tip", "parent": 1, "translation": [0, 0.5, 0], "submeshes": [{**parts[1], "material": 1}]},
             {"name": "Pedestal", "submeshes": [{**parts[2], "material": 2}]},
         ]}
+        if synthetic_material:
+            document["nodes"][2]["submeshes"].append({**parts[2], "material": 2})
         raw, rig = replace_hierarchy(stock, document, synthetic_textures()[:3])
         motion = {"duration": 2, "curves": [{"path": "Pivot/Arm", "property": "localPosition.x",
                                              "keys": [[0, 0, 2, 2], [0.5, 1, 2, 0, True],
                                                       [1, 3, 0, 0], [2, 3, 0, 0]]}]}
+        if synthetic_material:
+            motion["materialCurves"] = [
+                {"material": "StageMaterial2", "property": "_EmissiveColor.r", "keys": motion["curves"][0]["keys"]},
+                {"material": "StageMaterial2", "property": "_TintColor.b",
+                 "keys": [[0, 0.25, 0, 0, True], [1, 0.75, 0, 0]]},
+                {"material": "StageMaterial2", "property": "_MainTex.offset.x",
+                 "keys": [[0, 0.125, 0, 0, True], [1, 0.5, 0, 0]]},
+            ]
     else:
         raw = stock if bundle is None else native._read(bundle, bundle.suffix.lower(), 32 * 1024 * 1024)
     base_name, internal, version, dependencies, externals = scene_identity(stock)
@@ -175,7 +187,8 @@ def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=Fal
                 "An installed catalog changed during stage fixture preparation.")
         fixture.rename(output)
     return {
-        "schema": SCHEMA, "input": "synthetic-rig" if synthetic_rig else "synthetic-mesh" if synthetic_mesh
+        "schema": SCHEMA, "input": "synthetic-material" if synthetic_material else "synthetic-rig" if synthetic_rig
+        else "synthetic-mesh" if synthetic_mesh
         else "stock" if bundle is None else "provided",
         "selection": {"region": "gl", "liveId": LIVE, "assetId": TARGET_ASSET, "pickerStageId": PICKER_STAGE},
         **({"mesh": mesh} if mesh is not None else {}),
@@ -202,7 +215,7 @@ def verify_playback(receipt, device, screenshot=None):
     require(installed_catalog_hashes(device, expected) == expected, "The installed app does not serve the staged catalogs.")
     pack = receipt["managedPack"]
     verify_installed_managed_pack(device, pack, require_cached=True)
-    if receipt["input"] in {"stock", "synthetic-mesh", "synthetic-rig"}:
+    if receipt["input"] in {"stock", "synthetic-mesh", "synthetic-rig", "synthetic-material"}:
         require(device.run("shell", "id", "-u").strip() == "0", "Stock repack proof needs the disposable device.")
         for args in (("run-as", APP, "test", "!", "-e", "files/files/pkgd/d09zd7"),
                      ("test", "!", "-e", f"{EXTERNAL_CACHE}/pkgd/d09zd7")):
@@ -233,6 +246,19 @@ def verify_playback(receipt, device, screenshot=None):
                         (0.25, 0.5, lambda t: 2 * t), (0.65, 1, lambda _: 1), (1.15, 2, lambda _: 3)))),
                 "Unity did not sample the stage joint and bound mesh in the expected motion and hold spans.")
         geometry.update(loadedStageRigClipSamples=[{"time": t, "x": x, "vertices": n} for t, x, n in samples])
+    if receipt["input"] == "synthetic-material":
+        pattern = re.compile(r"\bstageMaterial time=([\d.]+) emissiveR=([\d.]+) tintB=([\d.]+) offsetX=([\d.]+) "
+                             r"adjacent=(\d) alias=(\d) restored=(\d)\b")
+        matched = wait_for("three original Unity stage material samples", lambda: pattern.findall(device.native_mv_log(worker)),
+                           12, lambda rows: len(set(rows)) >= 3)
+        materials = sorted({tuple(map(float, row)) for row in matched})
+        require(len(materials) == 3 and all(adjacent == alias == 1 and abs(red - expected[0]) < 0.025
+                    and abs(blue - expected[1]) < 0.001 and abs(offset - expected[2]) < 0.001
+                    and restored == expected[3] for (_, red, blue, offset, adjacent, alias, restored), expected in zip(materials,
+                        ((samples[0][1], 0.25, 0.125, 0), (1, 0.25, 0.125, 0), (3, 0.75, 0.5, 1)))),
+                "Unity did not animate and restore the expected shared material independently of the adjacent slot.")
+        geometry.update(loadedStageMaterialSamples=[{"time": t, "emissiveR": r, "tintB": b, "offsetX": x}
+                                                     for t, r, b, x, *_ in materials], stageMaterialRestored=True)
     if "stageMotion" in receipt:
         motion = receipt["stageMotion"]
         path = f"files/native-stage-motion/{motion['assetId']}.bin"
