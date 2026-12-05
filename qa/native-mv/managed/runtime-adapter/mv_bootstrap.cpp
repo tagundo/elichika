@@ -680,6 +680,8 @@ struct Game {
         return root;
     }
 
+#include "mv_member_skin_observation.inc"
+
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
 #include "mv_member_prop_proof.inc"
 #include "mv_stage_geometry_proof.inc"
@@ -1415,6 +1417,8 @@ struct MvBootstrap {
     std::optional<PlaybackCommand> pendingPlaybackCommand;
     int64_t latestPlaybackRequest = 0;
     Clock::time_point nextPlaybackSample{};
+    Clock::time_point nextMemberSkinObservation{};
+    unsigned memberSkinObservations = 0;
 #ifdef ELICHIKA_NATIVE_MV_EDITED_REPLAY_OBSERVER
     bool observedEditedReplay = false;
 #endif
@@ -2143,6 +2147,19 @@ struct MvBootstrap {
                             }
                         }
 #endif
+                        if (!command && editorTransport && request.liveMaster >= 93000 &&
+                            request.asset == static_cast<int64_t>(request.liveMaster) * 100 + 1 &&
+                            memberSkinObservations < 3 && now >= nextMemberSkinObservation &&
+                            (memberSkinObservations < 2 || (reading->position >= 22 && reading->position < 24))) {
+                            nextMemberSkinObservation = now + std::chrono::milliseconds(900);
+                            ++memberSkinObservations;
+                            try {
+                                detail = game->observeMemberSkins(director, request.deck, reading->position);
+                            } catch (const std::exception &) {
+                                memberSkinObservations = 3;
+                                detail = "Original member skin observation unavailable";
+                            }
+                        }
                     }
                 }
             }
