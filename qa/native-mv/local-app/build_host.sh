@@ -100,4 +100,4 @@ if [[ ${#adapter[@]} == 1 ]]; then
 fi
 "$tools/lld" -flavor gnu -m aarch64linux -shared --eh-frame-hdr -z max-page-size=16384 -z noexecstack \
     --no-undefined -soname libelichika_mv_host.so -L"$libraries" "$libraries/crtbegin_so.o" \
-    "$work/host.o" "${link_extra[@]}" -lc -ldl -llog "$libraries/crtend_so.o" -o "$dest/libelichika_mv_host.so"
+    "$work/host.o" "${link_extra[@]}" -lc -ldl -llog -lm "$libraries/crtend_so.o" -o "$dest/libelichika_mv_host.so"
