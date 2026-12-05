@@ -1469,6 +1469,33 @@ struct MvBootstrap {
 #endif
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
     Clock::time_point nextRegisteredClockProof{};
+    std::optional<PlaybackReading> priorRegisteredClock;
+
+    bool registeredReplayProof() const {
+        return editorTransport && request.liveMaster >= 93000 &&
+               request.asset == static_cast<int64_t>(request.liveMaster) * 100 + 1;
+    }
+
+    void observeRegisteredClock(const PlaybackReading &reading, Clock::time_point now) {
+        if (!registeredReplayProof()) return;
+        const bool active = reading.timelinePlaying && reading.musicPlaying && !reading.musicPaused && reading.audioTime >= 0;
+        if (active && now >= nextRegisteredClockProof) {
+            nextRegisteredClockProof = now + std::chrono::milliseconds(700);
+            detail = "Original registered clock timeline=" + std::to_string(reading.position) +
+                     " audioMS=" + std::to_string(reading.audioTime);
+        }
+        if (active) {
+            priorRegisteredClock = reading;
+        } else if (priorRegisteredClock) {
+            const auto prior = *priorRegisteredClock;
+            priorRegisteredClock.reset();
+            if (!reading.musicPaused && prior.position >= prior.duration - 0.35 &&
+                prior.audioTime / 1000.0 >= prior.duration - 0.35) {
+                detail = "Original registered end lastTimeline=" + std::to_string(prior.position) +
+                         " lastAudioMS=" + std::to_string(prior.audioTime);
+            }
+        }
+    }
 #endif
 #ifdef ELICHIKA_NATIVE_MV_CAMERA_CLIP_PROOF
     std::vector<uint8_t> cameraProofBytes;
@@ -1488,12 +1515,14 @@ struct MvBootstrap {
     void tickStageMotion(void *handle) {
         if (!stageClip || handle != borrowedHandle || !api->thread_current() || api->domain_get() != game->domain) return;
         try {
-            if (!stageClip->sample()) throw std::runtime_error("The configured Unity stage rig was unloaded");
+            if (stageClip->sample()) return;
         } catch (...) {
             stageClip->close();
             stageClip.reset();
             throw;
         }
+        stageClip->close();
+        stageClip.reset();
     }
 
     void *borrowedHandle = nullptr;
@@ -1908,6 +1937,17 @@ struct MvBootstrap {
                                 reading = game->readPlayback(timeline, music);
                                 if (handled && (!editorTransport || stockPausePopupCount == 0) &&
                                     reading->timelinePlaying != pause && reading->musicPaused == pause) {
+#ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
+                                    if (pause && registeredReplayProof()) {
+                                        const auto held = *reading;
+                                        game->resumePausedRender(director);
+                                        reading = game->readPlayback(timeline, music);
+                                        if (reading->timelinePlaying || !reading->musicPaused ||
+                                            reading->position != held.position || reading->audioTime != held.audioTime) {
+                                            throw std::runtime_error("Original registered preview wake changed a paused clock");
+                                        }
+                                    }
+#endif
 #if defined(ELICHIKA_NATIVE_MV_LIVE_CAMERA_FOV) || defined(ELICHIKA_NATIVE_MV_PAUSED_RENDER_PROOF)
                                     if (pause && request.liveMaster == 12035 && request.asset == 1203503 &&
                                         request.difficulty == 12035301 && request.stage == 1000601 && request.deck == 2) {
@@ -1945,13 +1985,8 @@ struct MvBootstrap {
                         if (reading->musicPlaying) updateFreeCamera(director, timeline, music, *reading, freeCommand, now);
 #endif
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
-                        if (!command && request.liveMaster == 93000 && request.asset == 9300001 &&
-                            reading->timelinePlaying && reading->musicPlaying && !reading->musicPaused &&
-                            reading->audioTime >= 0 && now >= nextRegisteredClockProof) {
-                            nextRegisteredClockProof = now + std::chrono::milliseconds(700);
-                            detail = "Original registered clock timeline=" + std::to_string(reading->position) +
-                                     " audioMS=" + std::to_string(reading->audioTime);
-                        }
+                        if (!command) observeRegisteredClock(*reading, now);
+                        else priorRegisteredClock.reset();
 #endif
                     }
                 }

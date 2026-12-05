@@ -34,6 +34,7 @@ SMALL_JSON = 1024 * 1024
 COSTUME = re.compile(r"\bOriginal MV costumes deck=1 members=(\d+):(\d+)\b")
 FRAME = re.compile(r"\bMV_WORKER ORIGINAL_FIRST_FRAME pid=\d+ width=([1-9]\d*) height=([1-9]\d*)\b")
 REGISTERED_CLOCK = re.compile(r"\bOriginal registered clock timeline=(\d+\.\d+) audioMS=(\d+)\b")
+REGISTERED_END = re.compile(r"\bOriginal registered end lastTimeline=(\d+\.\d+) lastAudioMS=(\d+)\b")
 
 
 def local_file(root, relative):
@@ -300,7 +301,8 @@ def session_playback(editor, device, pid, receipt, declared, proof, timeout, ful
     proof["earlyClock"] = {"directorSeconds": first["director"], "audioMilliseconds": first["audio"]}
     if declared.get("camera"):
         proof["phase"] = "camera"
-        proof["camera"] = verify_camera(editor, state, seek)
+        proof["camera"] = {"samples": []}
+        verify_camera(editor, state, seek, proof["camera"])
     if full_playthrough:
         proof["phase"] = "full-playthrough"
         seek(0.0)
@@ -324,9 +326,14 @@ def session_playback(editor, device, pid, receipt, declared, proof, timeout, ful
                    for before, after in zip(rows, rows[1:])), "The original playback clocks were discontinuous")
         maximum_offset = max(abs(director - audio) for director, audio in rows)
         ensure(maximum_offset <= .30, "The original director and audio clocks diverged during playback")
-        wait_for("the original playback to finish", editor.original_status, 15, lambda value: not value["playing"])
+        terminal = wait_for("the original director and audio to finish", lambda: REGISTERED_END.findall(
+            device.native_mv_log(worker)), 15)
+        director, audio = terminal[-1]
+        ensure(float(director) >= duration - .35 and int(audio) >= (duration - .35) * 1000 and
+               device.renderer_pid(pid) == worker, "The original worker did not finish the registered MV")
         proof.update(continuousClockSamples=len(rows), continuousPlaythroughVerified=True,
-                     maxAudioDirectorOffsetMs=round(maximum_offset * 1000), playbackFinished=True)
+                     maxAudioDirectorOffsetMs=round(maximum_offset * 1000), playbackFinished=True,
+                     finalDirectorSeconds=float(director), finalAudioMilliseconds=int(audio))
         return
     proof["phase"] = "end-clock"
     target = round(duration - min(5, max(2.5, duration * .10)), 3)
@@ -343,7 +350,7 @@ def session_playback(editor, device, pid, receipt, declared, proof, timeout, ful
                          "advancedSeconds": stopped["previousDirector"], "advancedAudioMilliseconds": stopped["previousAudio"]}
 
 
-def verify_camera(editor, status, seek):
+def verify_camera(editor, status, seek, proof):
     frames = editor.evaluate(f"""(() => {{
       const project = window.MVStudio.getState().project;
       const camera = project.tracks.filter(track => track.kind === 'camera' && track.binding === {json.dumps(CAMERA)});
@@ -356,16 +363,19 @@ def verify_camera(editor, status, seek):
       }});
     }})()""", read_only=True)
     ensure(len(frames) >= 2, "The registered camera lacks two sampleable keyframed shots")
-    errors = []
     for frame in frames[:2]:
         target, pose = round(frame["time"], 3), frame["pose"]
+        summary = {"seconds": target, "seekVerified": False, "poseVerified": False}
+        proof["samples"].append(summary)
         seek(target)
+        summary["seekVerified"] = True
         x, y, z, w = pose["rotation"]
         target_quat = (-z, w, x, -y)
 
         def matched():
             current = status()
             camera = current.get("freeCamera")
+            summary.update(observedSeconds=current["time"], overrideActive=bool(camera and camera["active"]))
             if (not camera or camera["active"] or current["playing"] or abs(current["time"] - target) > .035):
                 return None
             actual = camera["pose"]
@@ -373,11 +383,12 @@ def verify_camera(editor, status, seek):
             angle = math.degrees(2 * math.acos(min(1., dot / math.hypot(*actual[3:7]))))
             position = math.dist(actual[:3], pose["position"])
             lens = abs(actual[7] - pose["fov"])
-            if position < .08 and angle < 1.0 and lens < .5:
-                return {"seconds": target, "positionError": position, "rotationErrorDegrees": angle, "fovErrorDegrees": lens}
+            summary.update(positionError=position, rotationErrorDegrees=angle, fovErrorDegrees=lens)
+            return position < .08 and angle < 1.0 and lens < .5
 
-        errors.append(wait_for("the actual registered camera pose", matched, 12))
-    return {"samples": errors, "overrideInactive": True}
+        wait_for("the actual registered camera pose", matched, 12)
+        summary["poseVerified"] = True
+    proof["overrideInactive"] = True
 
 
 def verify(device, apk, expected, root, proof, declared, timeout, full_playthrough=False):
