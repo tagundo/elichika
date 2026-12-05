@@ -229,20 +229,21 @@ def receive_batch(handler, tool_id):
 def _rename_no_replace(root_fd, source, destination):
     """Atomic no-clobber rename on Android/Linux and macOS.
 
-    Android shared storage may not support hard links. Use the platform's
-    exclusive rename first, with an atomic hard-link fallback on other local
-    filesystems. Neither path can replace an existing destination.
+    Both paths are relative to root_fd and may be in different directories.
+    Android applications cannot create hard links. Other local filesystems
+    can use a hard-link fallback when exclusive rename is unavailable.
     """
     import ctypes
     library = ctypes.CDLL(None, use_errno=True)
     result = None
-    if sys.platform == "darwin":
+    android = sys.platform == "android" or hasattr(sys, "getandroidapilevel")
+    if sys.platform in ("darwin", "ios"):
         operation = getattr(library, "renameatx_np", None)
         if operation is not None:
             operation.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
             operation.restype = ctypes.c_int
             result = operation(root_fd, os.fsencode(source), root_fd, os.fsencode(destination), 4)  # RENAME_EXCL
-    elif sys.platform.startswith("linux") or sys.platform == "android":
+    elif sys.platform.startswith("linux") or android:
         operation = getattr(library, "renameat2", None)
         if operation is not None:
             operation.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
@@ -262,8 +263,10 @@ def _rename_no_replace(root_fd, source, destination):
         if result == 0:
             return
         failure = ctypes.get_errno()
-        if failure not in (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
+        if android or failure not in (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
             raise OSError(failure, os.strerror(failure), destination)
+    elif android:
+        raise OSError(errno.ENOSYS, "Android exclusive rename is unavailable", destination)
     os.link(source, destination, src_dir_fd=root_fd, dst_dir_fd=root_fd, follow_symlinks=False)
     os.unlink(source, dir_fd=root_fd)
 

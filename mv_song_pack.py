@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 import zipfile
 from zlib import error as ZlibError
 
+from adminui.addon_files import _rename_no_replace
 from database_maintenance import guard
 from mv_song_catalog_delta import apply_delta, validate_delta
 
@@ -311,19 +312,32 @@ def _stage_payload(root, archive, package, profile, workspace):
     return staged
 
 
-def _publish(root, staged):
-    folders = set()
-    for stage, dest in staged:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        os.link(stage, dest)
-        folders.update(parent for parent in dest.parents if parent.is_relative_to(root))
-    if os.name != "nt":
+def _publish(root, staged, files):
+    folders = {path.parent for path, _ in staged}
+    # Earlier interrupted installs can leave verified files in place. Flush
+    # their directories too before the catalog starts pointing at those files.
+    for relative in files:
+        folders.update(parent for parent in (root / relative).parents if parent.is_relative_to(root))
+
+    if os.name == "nt":
+        for stage, dest in staged:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(stage, dest)  # Windows refuses an existing destination.
+        return
+
+    root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for stage, dest in staged:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            _rename_no_replace(root_fd, stage.relative_to(root), dest.relative_to(root))
         for path in sorted(folders, key=lambda folder: len(folder.parts), reverse=True):
             fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
             try:
                 os.fsync(fd)
             finally:
                 os.close(fd)
+    finally:
+        os.close(root_fd)
 
 
 def install_package(root, path, *, target=None):
@@ -339,7 +353,7 @@ def install_package(root, path, *, target=None):
             apply_delta(root, delta, dry_run=True, **scope)
             # Commit catalog references only after every asset is in place.
             # A retry reuses already-published assets after an interrupted install.
-            _publish(root, staged)
+            _publish(root, staged, profile.files)
             changes = apply_delta(root, delta, **scope)
     return {"name": package.name, "liveId": package.live_id, "assetId": package.asset_id,
             "region": package.region, "platform": "android", "target": target, "filesAdded": len(staged),

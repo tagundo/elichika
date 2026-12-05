@@ -1,6 +1,8 @@
+import errno
 import hashlib
 import json
 from pathlib import Path
+import os
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -94,6 +96,59 @@ class SongPackTest(unittest.TestCase):
         self.assertEqual(packs.install_package(self.root, self.path)["filesAdded"], 0)
         self.assertEqual(mutate.call_count, 4)
         self.assertEqual(validate.call_args.kwargs["live_id"], LIVE)
+
+    @unittest.skipUnless(os.name == "posix", "The denial targets POSIX hard links.")
+    @patch("mv_song_pack.validate_delta")
+    @patch("mv_song_pack.apply_delta", return_value={"inserted": 1})
+    def test_install_publishes_files_when_hard_links_are_forbidden(self, _, __):
+        create_pack(self.path)
+        denied = PermissionError(errno.EACCES, "Android disallows hard links")
+        with patch("os.link", side_effect=denied) as link:
+            result = packs.install_package(self.root, self.path)
+        self.assertEqual(result["filesAdded"], 4)
+        self.assertTrue((self.root / CHART).is_file())
+        self.assertEqual(len(list((self.root / "static").iterdir())), 3)
+        link.assert_not_called()
+
+    @patch("mv_song_pack.validate_delta")
+    @patch("mv_song_pack.apply_delta")
+    def test_publish_never_replaces_an_asset_created_after_preflight(self, mutate, _):
+        create_pack(self.path)
+        chart = self.root / CHART
+        existing = b"earlier asset"
+
+        def preflight(*args, **kwargs):
+            self.assertTrue(kwargs["dry_run"])
+            chart.parent.mkdir(parents=True)
+            chart.write_bytes(existing)
+
+        mutate.side_effect = preflight
+        with self.assertRaises(FileExistsError):
+            packs.install_package(self.root, self.path)
+        self.assertEqual(chart.read_bytes(), existing)
+        mutate.assert_called_once()
+
+    @unittest.skipUnless(os.name == "posix", "This test interrupts the exclusive rename.")
+    @patch("mv_song_pack.validate_delta")
+    @patch("mv_song_pack.apply_delta", return_value={"inserted": 1})
+    def test_retry_uses_the_verified_file_left_by_interrupted_publish(self, mutate, _):
+        create_pack(self.path)
+        rename = packs._rename_no_replace
+
+        def interrupted(dir_fd, source, destination):
+            if str(destination).startswith("static/"):
+                raise PermissionError(errno.EACCES, "interrupted before remaining asset")
+            rename(dir_fd, source, destination)
+
+        with patch.object(packs, "_rename_no_replace", side_effect=interrupted):
+            with self.assertRaises(PermissionError):
+                packs.install_package(self.root, self.path)
+        self.assertTrue((self.root / CHART).is_file())
+        self.assertEqual(mutate.call_count, 1)
+        self.assertTrue(mutate.call_args.kwargs["dry_run"])
+        result = packs.install_package(self.root, self.path)
+        self.assertEqual(result["filesAdded"], 3)
+        self.assertFalse(mutate.call_args.kwargs.get("dry_run", False))
 
     @patch("mv_song_pack.validate_delta")
     @patch("mv_song_pack.apply_delta")
