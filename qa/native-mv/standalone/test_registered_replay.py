@@ -43,6 +43,17 @@ def cracker(row, **changes):
 
 
 class RegisteredReplayTest(unittest.TestCase):
+    def test_right_topology_only_verifies_when_all_left_hand_prop_parts_are_visible(self):
+        replay = Playback(dict(TARGET, verifyCorrectedProp=True))
+        draw = {"handBound": True, "furParts": 1, "micParts": 2, "micIndices": 5658, "visibleParts": 2,
+                "privatePath": "should not leave runner"}
+        replay.observe(sample(1, memberProp=draw), 1)
+        self.assertFalse(replay.snapshot()["nativeMemberProp"]["verified"])
+        replay.observe(sample(2, memberProp=dict(draw, visibleParts=3)), 2)
+        prop = replay.snapshot()["nativeMemberProp"]
+        self.assertTrue(prop["verified"])
+        self.assertNotIn("privatePath", prop)
+
     def test_natural_end_with_same_director_and_music_clock(self):
         playback = Playback(TARGET)
         for second in range(111):
