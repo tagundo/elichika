@@ -1,0 +1,168 @@
+"""Capture the actual Android Original 0540 Stage viewport on disposable QA."""
+
+from hashlib import sha256
+from io import BytesIO
+import re
+import shutil
+import subprocess
+import time
+
+from PIL import Image, ImageChops
+
+from editor_transport_qa import APP, ensure, position, wait_for
+
+
+TIME = re.compile(r"(?<!\d)(\d+):(\d{2}(?:\.\d+)?)\s*/\s*(\d+):(\d{2}(?:\.\d+)?)(?!\d)")
+BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+PLAY = ("Play", "재생", "再生")
+PAUSE = ("Pause", "일시 정지", "一時停止")
+PNG_NAMES = {55.0: "0540-Android-Original-Stage-55s.png", 79.2: "0540-Android-Original-Stage-79s.png"}
+VIDEO_NAME = "0540-Android-Original-Stage-79s.mp4"
+
+
+def live_clock(nodes):
+    for node in nodes:
+        match = TIME.search(node.get("text") or node.get("content-desc") or "")
+        if match:
+            clock, duration = [int(match[i]) * 60 + float(match[i + 1]) for i in (1, 3)]
+            if 110.0 <= duration <= 111.0 and 0 <= clock <= duration:
+                return clock, duration
+    return None
+
+
+def worker_ready(device, pid):
+    worker = device.renderer_pid(pid)
+    if not worker:
+        return None
+    witness = device.run("logcat", "-d", "-b", "main", f"--pid={worker}", "-t", "3500", "-v", "brief", "-s",
+                         "ElichikaNativeMV:I", "Unity:W", timeout=12, required=False) + device.native_mv_log(pid)
+    if not re.search(r"MV_EDITOR SCENE_READY GL live 93000\b", witness):
+        return None
+    if not all(device.original_engine(pid).values()):
+        return None
+    viewport = device.worker_viewport(pid)
+    return (worker, viewport) if viewport else None
+
+
+def seek(device, seconds, tree, select, tap):
+    nodes = tree(device)
+    paused = select(nodes, label=PLAY, enabled=True)
+    if paused is None:
+        pause = select(nodes, label=PAUSE, enabled=True)
+        ensure(pause is not None, "The actual Stage timeline has no active play or pause button")
+        tap(device, pause)
+    play = wait_for("the paused Stage transport", lambda: select(tree(device), label=PLAY, enabled=True),
+                    20, lambda value: value is not None)
+    nodes = tree(device)
+    timeline = live_clock(nodes)
+    ensure(timeline is not None, "The actual Stage timeline does not expose the 0540 soundtrack duration")
+    node = select(nodes, identity="mv-seek", enabled=True)
+    if node is None:
+        candidates = [row for row in nodes if row.get("package") == APP and row.get("class") == "android.widget.SeekBar"
+                      and row.get("enabled") == "true" and position(row) and abs(position(row)[1] - position(play)[1]) <= 40]
+        ensure(len(candidates) == 1, "Could not uniquely locate the real Stage playhead")
+        node = candidates[0]
+    rectangle = BOUNDS.fullmatch(node.get("bounds", ""))
+    ensure(rectangle is not None, "The real Stage playhead has no on-screen rectangle")
+    left, top, right, bottom = map(int, rectangle.groups())
+    ensure(right - left >= 120, "The real Stage playhead is too narrow for touch seeking")
+    x = round(left + 7 + (right - left - 14) * seconds / timeline[1])
+    device.run("shell", "input", "tap", str(x), str((top + bottom) // 2))
+    actual = wait_for("the Stage playhead near the requested original frame", lambda: live_clock(tree(device)),
+                      30, lambda clock: clock is not None and abs(clock[0] - seconds) <= 2.3)
+    time.sleep(.6)
+    return actual[0]
+
+
+def snap(device, pid, worker, viewport, directory, name):
+    ensure(device.renderer_pid(pid) == worker and device.worker_viewport(pid) == viewport
+           and any(APP in window for window in device.window_focus()),
+           "The original worker or its visible Stage rectangle changed before capture")
+    raw = directory / ".temporary-full-display.png"
+    try:
+        ensure(device.capture_preview(raw, pid), "Android could not capture the Stage compositor output")
+        x, y, width, height = viewport
+        with Image.open(raw) as image:
+            ensure(width >= 160 and height >= 90 and 0 <= x < x + width <= image.width
+                   and 0 <= y < y + height <= image.height,
+                   "The native preview rectangle is outside the actual displayed image")
+            result = image.convert("RGB").crop((x, y, x + width, y + height))
+        colors = result.resize((96, 54), Image.Resampling.BOX).quantize(colors=64).getcolors(maxcolors=64)
+        ensure(len(colors or ()) >= 18, "The Android Original preview is blank or unrendered")
+        target = directory / name
+        with target.open("xb") as output:
+            result.save(output, format="PNG", optimize=True)
+        return result, {"name": name, "sha256": sha256(target.read_bytes()).hexdigest(), "bytes": target.stat().st_size}
+    finally:
+        raw.unlink(missing_ok=True)
+
+
+def try_record(device, pid, worker, viewport, directory, tree, select, tap):
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        return None
+    remote = "/data/local/tmp/elichika-0540-original-capture.mp4"
+    raw = directory / ".temporary-full-display.mp4"
+    path = directory / VIDEO_NAME
+    keep = False
+    try:
+        play = select(tree(device), label=PLAY, enabled=True)
+        if play is None:
+            return None
+        tap(device, play)
+        device.run("shell", "screenrecord", "--time-limit", "5", "--bit-rate", "8000000", remote, timeout=17)
+        with raw.open("xb") as enclosed:
+            subprocess.run([*device.command, "exec-out", "cat", remote], stdout=enclosed,
+                           stderr=subprocess.DEVNULL, check=True, timeout=12)
+        if not 0 < raw.stat().st_size <= 12 * 1024 * 1024 or device.renderer_pid(pid) != worker:
+            return None
+        x, y, width, height = viewport
+        # Crop only the exact rendered rectangle. H.264 4:2:0 needs even edges.
+        crop = f"crop={width & ~1}:{height & ~1}:{x}:{y}"
+        ffmpeg = ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(raw)]
+        subprocess.run([*ffmpeg, "-vf", crop, "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                        "-preset", "fast", "-crf", "20", "-movflags", "+faststart", str(path)],
+                       check=True, timeout=25, capture_output=True)
+        seconds = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                                 "-of", "default=nw=1:nk=1", str(path)], timeout=12, text=True))
+        if not 3 <= seconds <= 5.5 or not 0 < path.stat().st_size <= 12 * 1024 * 1024 or device.worker_viewport(pid) != viewport:
+            return None
+        images = []
+        for point in (0.65, 2.8):
+            frame = subprocess.check_output(["ffmpeg", "-nostdin", "-loglevel", "error", "-ss", str(point),
+                                             "-i", str(path), "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"], timeout=12)
+            with Image.open(BytesIO(frame)) as picture:
+                images.append(picture.convert("RGB").resize((96, 54)))
+        ensure(ImageChops.difference(*images).convert("L").point(lambda value: 255 if value >= 12 else 0).histogram()[255] >= 12,
+               "The recorded original display did not visibly advance")
+        keep = True
+        return {"name": path.name, "sha256": sha256(path.read_bytes()).hexdigest(), "bytes": path.stat().st_size,
+                "seconds": seconds, "audio": False}
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        return None
+    finally:
+        try:
+            device.run("shell", "rm", "-f", remote, timeout=5, required=False)
+        except subprocess.SubprocessError:
+            pass  # The runner removes the disposable guest after the PNG gate.
+        raw.unlink(missing_ok=True)
+        if not keep:
+            path.unlink(missing_ok=True)
+
+
+def capture_original(device, pid, directory, tree, select, tap):
+    directory.mkdir(mode=0o700)
+    worker, viewport = wait_for("the original Unity frame of exact GL live 93000",
+                                lambda: worker_ready(device, pid), 185, interval=1)
+    device.require_same_apk_uid(pid, worker)
+    ensure(set(device.original_mappings(worker)) == {"libunity.so", "libil2cpp.so"},
+           "The Android worker did not map the actual Original Unity runtime")
+    pictures, frames = [], []
+    for timestamp, name in PNG_NAMES.items():
+        seconds = seek(device, timestamp, tree, select, tap)
+        picture, metadata = snap(device, pid, worker, viewport, directory, name)
+        pictures.append(picture)
+        frames.append({**metadata, "requestedSeconds": timestamp, "stageSeconds": seconds})
+    ensure(ImageChops.difference(*pictures).convert("L").point(lambda value: 255 if value >= 12 else 0).histogram()[255]
+           >= .002 * viewport[2] * viewport[3], "The two Original Stage frames are visually identical")
+    video = try_record(device, pid, worker, viewport, directory, tree, select, tap)
+    return {"scene": 93000, "viewport": list(viewport), "nativeWorker": True, "frames": frames, "video": video}

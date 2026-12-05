@@ -172,27 +172,37 @@ def main():
     parser.add_argument("--serial", required=True)
     parser.add_argument("--apk", required=True, type=Path)
     parser.add_argument("--apk-sha256", required=True)
-    parser.add_argument("--previous", required=True, type=Path)
-    parser.add_argument("--previous-sha256", required=True)
+    parser.add_argument("--previous", type=Path)
+    parser.add_argument("--previous-sha256")
     parser.add_argument("--pack", required=True, type=Path)
     parser.add_argument("--pack-sha256", required=True)
     parser.add_argument("--capture", required=True, type=Path)
     parser.add_argument("--report", required=True, type=Path)
     parser.add_argument("--require-original-mode", action="store_true")
+    parser.add_argument("--private-original-frames", type=Path)
     args = parser.parse_args()
+    capture_only = args.private_original_frames is not None
+    if not capture_only and not (args.previous and args.previous_sha256):
+        parser.error("the upgrade gate requires --previous and --previous-sha256")
     report = {"status": "IN_PROGRESS", "phase": "identify", "apkSha256": args.apk_sha256,
               "packageSha256": args.pack_sha256, "trials": {}}
     device = None
     try:
-        before_pack = pack_identity(args.previous, args.previous_sha256)
         next_pack = pack_identity(args.pack, args.pack_sha256)
-        before, _ = declared_profile(args.previous)
         after, predecessors = declared_profile(args.pack)
-        ensure(isinstance(predecessors, list) and len(predecessors) == 2 and after != before
-               and before in {entry["sha256"] for entry in predecessors},
-               "The exact revision does not declare both predecessors and include the Android update baseline")
-        report["editorPredecessors"] = 2
-        device = Device("adb", args.serial)
+        if capture_only:
+            operations = [("capture", UPDATE_FILE, None, after, next_pack)]
+        else:
+            before_pack = pack_identity(args.previous, args.previous_sha256)
+            before, _ = declared_profile(args.previous)
+            ensure(isinstance(predecessors, list) and len(predecessors) == 2 and after != before
+                   and before in {entry["sha256"] for entry in predecessors},
+                   "The exact revision does not declare both predecessors and include the Android update baseline")
+            report["editorPredecessors"] = 2
+            operations = [("initial", PREVIOUS_FILE, None, before, before_pack),
+                          ("upgrade", UPDATE_FILE, before, after, next_pack),
+                          ("retry", UPDATE_FILE, after, after, next_pack)]
+        device = Device("adb", args.serial, isolated_editor=capture_only)
 
         def booted():
             device.run("connect", args.serial, required=False)
@@ -208,7 +218,8 @@ def main():
         report["phase"] = "install-apk"
         device.run("install", "--abi", "arm64-v8a", "--no-streaming", str(args.apk), timeout=180)
         installed_apk(device, args.apk_sha256)
-        seed_document(device, args.previous, PREVIOUS_FILE, args.previous_sha256)
+        if not capture_only:
+            seed_document(device, args.previous, PREVIOUS_FILE, args.previous_sha256)
         seed_document(device, args.pack, UPDATE_FILE, args.pack_sha256)
         device.run("shell", "pm", "grant", APP, "android.permission.POST_NOTIFICATIONS")
         device.run("shell", "appops", "set", "--uid", APP, "MANAGE_EXTERNAL_STORAGE", "allow")
@@ -221,15 +232,10 @@ def main():
             wait_for("the installed MV tool", lambda: ready_tool(admin), 105)
             ensure(not catalog(editor) and registry(device, root) is None,
                    "The Stage gate already has the selected 0540 MV before installation")
-            steps = ("initial", "upgrade", "retry")
-            trials = {label: {} for label in steps}
+            trials = {label: {} for label, *_ in operations}
             report["trials"] = trials
             jobs, hashes = set(), None
-            for label, filename, installed, expected, package in (
-                ("initial", PREVIOUS_FILE, None, before, before_pack),
-                ("upgrade", UPDATE_FILE, before, after, next_pack),
-                ("retry", UPDATE_FILE, after, after, next_pack),
-            ):
+            for label, filename, installed, expected, package in operations:
                 report["phase"] = label
                 job = install_through_picker(device, editor, root, args.capture, filename, installed, trials[label], jobs)
                 ensure(job not in jobs, "Stage reused the previous installation job ID")
@@ -250,10 +256,16 @@ def main():
                 observe(device, "the Stage toolbar in its default Original mode", seconds=210,
                         label=WEB_PREVIEW, enabled=True)
                 report["originalDefaultVisible"] = True
-        report.update(status="PASS_SIGNED_ANDROID_STAGE_SAF_INSTALL", phase="finished")
+            if capture_only:
+                from capture_signed_original_stage import capture_original
+
+                report["phase"] = "original-frame-capture"
+                report["nativeOriginal"] = capture_original(device, pid, args.private_original_frames, tree, select, tap)
+        report.update(status="PASS_SIGNED_ANDROID_STAGE_ORIGINAL_CAPTURE" if capture_only
+                      else "PASS_SIGNED_ANDROID_STAGE_SAF_INSTALL", phase="finished")
     except Exception as error:
         report.update(status="FAIL_SIGNED_ANDROID_STAGE_SAF_INSTALL", failureType=type(error).__name__)
-        if device and (report["phase"] in report["trials"] or report["phase"] == "original-mode"):
+        if device and (report["phase"] in report["trials"] or report["phase"] in {"original-mode", "original-frame-capture"}):
             try:
                 report["visibleControls"] = visible_controls(device)
             except (RuntimeError, subprocess.SubprocessError):

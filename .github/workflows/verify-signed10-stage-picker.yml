@@ -1,12 +1,12 @@
-name: Verify production Android 2026.12.06.2 Stage file picker
+name: Capture exact Android Original 0540 Stage privately
 
 on:
   push:
-    branches: [codex/verify-signed0602-composed-stage-picker]
+    branches: [codex/capture-0540-signed-android-original]
 
 permissions:
   actions: read
-  contents: write # Only used to read existing owner-only draft assets.
+  contents: write # Read and attach the verified short captures to the owner-only draft.
 
 jobs:
   stage-picker:
@@ -20,7 +20,6 @@ jobs:
       APP_CODE: '2026120602'
       PRODUCTION_APK_SHA: f494611b0e027e159822217d84365421ec911c6cb591219439da28efad4c849c
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      PREVIOUS_SHA: 1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5
       REVISION_ASSET: '837365699'
       REVISION_SHA: e0b30ec724c86826ee81c12285990f48fb41aff90020cbf5266d828e0d3ccc29
       REVISION_EDITOR_CATALOG: f3bf234cddce46c34d765fd18827648468fd705540a441fa0c0230702c3ef423
@@ -73,13 +72,12 @@ jobs:
           unlink "$work/apk.zip"
           unlink "$work/receipt.zip"
           gh api "repos/$GITHUB_REPOSITORY/releases/470192077" | jq -e \
-            --arg prev "sha256:$PREVIOUS_SHA" --arg revision "sha256:$REVISION_SHA" --argjson id "$REVISION_ASSET" '
-              .draft==true and any(.assets[]; .id==836093090 and .digest==$prev)
+            --arg revision "sha256:$REVISION_SHA" --argjson id "$REVISION_ASSET" '
+              .draft==true and .tag_name=="untagged-e8fa5bc80a317c0d060a"
               and any(.assets[]; .id==$id and .state=="uploaded" and .size==43405516 and .digest==$revision
                 and .name=="SIFAC-0540-Standalone-R5-Stage-Binding-QA.sifasmv")' >/dev/null
-          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/836093090" > "$work/old.sifasmv"
           gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$REVISION_ASSET" > "$work/new.sifasmv"
-          printf '%s  %s\n' "$PREVIOUS_SHA" "$work/old.sifasmv" "$REVISION_SHA" "$work/new.sifasmv" | sha256sum --check --status
+          printf '%s  %s\n' "$REVISION_SHA" "$work/new.sifasmv" | sha256sum --check --status
       - name: Run the signed build on disposable ARM64 Android
         shell: bash
         run: |
@@ -88,7 +86,7 @@ jobs:
           work="$RUNNER_TEMP/signed-stage-picker"
           test "$(uname -m)" = aarch64
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends adb apksigner aapt tcpdump python3-venv
+          sudo apt-get install -y --no-install-recommends adb apksigner aapt tcpdump python3-venv ffmpeg
           signer=$(apksigner verify --print-certs "$work/release.apk" | \
             awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' | sort -u)
           [[ "$signer" == "$OFFICIAL_SIGNER" ]]
@@ -104,14 +102,14 @@ jobs:
             --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1280 \
             androidboot.redroid_height=1024 androidboot.redroid_fps=30 ro.secure=0
-      - name: Touch Android Stage Open, choose a system document and confirm each install
+      - name: Open R5 through Android Stage and capture the rendered Original viewport
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           work="$RUNNER_TEMP/signed-stage-picker"
           python3 -m venv "$work/venv"
-          "$work/venv/bin/pip" install --disable-pip-version-check websockets==15.0.1
+          "$work/venv/bin/pip" install --disable-pip-version-check websockets==15.0.1 Pillow==11.0.0
           guest=$(docker inspect --format '{{.State.Pid}}' elichika-signed-stage-picker)
           # Passively retain bounded headers of loopback GET requests only. The
           # actual browser touches install and sends the EventSource job request.
@@ -125,30 +123,80 @@ jobs:
             sleep 1
           done
           grep -q 'listening on lo' "$work/observer.log"
-          "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_stage_document_picker.py \
+          if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_stage_document_picker.py \
             --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$(cat "$work/apk.sha")" \
-            --previous "$work/old.sifasmv" --previous-sha256 "$PREVIOUS_SHA" --pack "$work/new.sifasmv" \
+            --pack "$work/new.sifasmv" \
             --pack-sha256 "$REVISION_SHA" --capture "$work/headers.log" --report "$work/result.json" \
-            --require-original-mode
+            --require-original-mode --private-original-frames "$work/private-frames"; then
+            jq -c '{phase,failureType,originalDefaultVisible,visibleControls,trials}' "$work/result.json" || true
+            exit 1
+          fi
           jq -e --arg editor "$REVISION_EDITOR_CATALOG" --arg apk "$PRODUCTION_APK_SHA" --arg pack "$REVISION_SHA" '
-            .status=="PASS_SIGNED_ANDROID_STAGE_SAF_INSTALL" and .androidFilesUnchangedOnRetry==true
+            .status=="PASS_SIGNED_ANDROID_STAGE_ORIGINAL_CAPTURE"
             and .originalDefaultVisible==true and .apkSha256==$apk and .packageSha256==$pack
-            and .trials.upgrade.catalogSha256==$editor and .trials.retry.catalogSha256==$editor
-            and all(.trials[]; .androidDocumentsVisible and .confirmedInStage and .installComplete)' "$work/result.json" >/dev/null
-      - name: Retain only bounded verification metadata
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: signed-stage-document-picker-result
-          path: ${{ runner.temp }}/signed-stage-picker/result.json
-          if-no-files-found: ignore
-          retention-days: 1
+            and .trials.capture.catalogSha256==$editor and .trials.capture.returnedRoute.target=="editor"
+            and .trials.capture.androidDocumentsVisible and .trials.capture.confirmedInStage and .trials.capture.installComplete
+            and .nativeOriginal.scene==93000 and .nativeOriginal.nativeWorker==true
+            and ([.nativeOriginal.frames[].name] | sort)==["0540-Android-Original-Stage-55s.png","0540-Android-Original-Stage-79s.png"]
+            and (.nativeOriginal.video==null or .nativeOriginal.video.name=="0540-Android-Original-Stage-79s.mp4")
+          ' "$work/result.json" >/dev/null
+          jq -c '{apkSha256,packageSha256,nativeOriginal}' "$work/result.json"
+      - name: Attach verified media only to the owner draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/signed-stage-picker"
+          release="repos/$GITHUB_REPOSITORY/releases/470192077"
+          gh api "$release" > "$work/unchanged-assets.json"
+          jq -e '.draft==true and .tag_name=="untagged-e8fa5bc80a317c0d060a"' "$work/unchanged-assets.json" >/dev/null
+          while IFS= read -r media; do
+            name=$(jq -er .name <<< "$media")
+            want=$(jq -er '.sha256 | select(test("^[a-f0-9]{64}$"))' <<< "$media")
+            bytes=$(jq -er '.bytes | select(type=="number" and 0<. and .<=12582912)' <<< "$media")
+            case "$name" in
+              0540-Android-Original-Stage-55s.png|0540-Android-Original-Stage-79s.png) mime=image/png ;;
+              0540-Android-Original-Stage-79s.mp4) mime=video/mp4 ;;
+              *) exit 1 ;;
+            esac
+            file="$work/private-frames/$name"
+            [[ "$(stat -c '%s' "$file")" == "$bytes" ]]
+            printf '%s  %s\n' "$want" "$file" | sha256sum --check --status
+            gh api "$release" > "$work/current.json"
+            jq -e '.draft==true and .tag_name=="untagged-e8fa5bc80a317c0d060a"' "$work/current.json" >/dev/null
+            if ! jq -ec --arg name "$name" '.assets[] | select(.name==$name)' "$work/current.json" > "$work/media.json"; then
+              curl -q --fail --silent --show-error --max-time 90 \
+                -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: $mime" --data-binary "@$file" \
+                "https://uploads.github.com/$release/assets?name=$name" > "$work/media.json"
+            fi
+            id=$(jq -er --arg name "$name" --arg digest "sha256:$want" --argjson bytes "$bytes" '
+              select(.name==$name and .state=="uploaded" and .digest==$digest and .size==$bytes) | .id' "$work/media.json")
+            endpoint="https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$id"
+            curl -q --fail --silent --show-error --location --max-time 90 \
+              -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/octet-stream' "$endpoint" -o "$work/readback"
+            printf '%s  %s\n' "$want" "$work/readback" | sha256sum --check --status
+            public=$(jq -er .browser_download_url "$work/media.json")
+            for url in "$endpoint" "$public"; do
+              code=$(curl -q --silent --show-error --location --max-time 20 --output /dev/null \
+                -w '%{http_code}' -H 'Accept: application/octet-stream' "$url")
+              [[ "$code" == 404 ]]
+            done
+            jq -c '{id,name,size,digest,authenticatedSha256Verified:true,anonymousHttp:404}' "$work/media.json"
+            unlink "$work/readback"
+          done < <(jq -c '.nativeOriginal | (.frames + [.video | select(.!=null)])[]' "$work/result.json")
+          gh api "$release" | jq -e --slurpfile prior "$work/unchanged-assets.json" '
+            .draft==true and .tag_name=="untagged-e8fa5bc80a317c0d060a" and
+            (.assets as $current | all($prior[0].assets[]; . as $old |
+              any($current[]; .id==$old.id and .digest==$old.digest and .size==$old.size)))' >/dev/null
       - name: Remove disposable device and inputs
         if: always()
         shell: bash
         run: |
           docker rm -f elichika-signed-stage-picker >/dev/null 2>&1 || true
           work="$RUNNER_TEMP/signed-stage-picker"
-          for file in apk.zip receipt.zip release.apk old.sifasmv new.sifasmv headers.log observer.log; do
+          for file in apk.zip receipt.zip release.apk new.sifasmv headers.log observer.log readback; do
             if [[ -f "$work/$file" ]]; then unlink "$work/$file"; fi
           done
+          rm -rf -- "$work/private-frames"
