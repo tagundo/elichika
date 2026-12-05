@@ -498,19 +498,24 @@ def stage_rig_receipt(observed):
     if not isinstance(observed, dict):
         return None
     flags = ("rootEnumeration", "sceneInventoryBounded", "directFind", "animatorInventoryBounded",
-             "serializedAnimator", "floorPresent", "crackerPresent")
+             "serializedAnimator", "floorPresent", "crackerPresent", "modelInstancePresent", "modelInstanceInStageScene",
+             "modelInstanceRig", "timelineTrackInventoryBounded", "timelineAnimatorBound")
     receipt = {name: observed[name] for name in flags if type(observed.get(name)) is bool}
-    counts = ("matches", "sameNameScenes")
+    counts = ("matches", "sameNameScenes", "timelineTrackMatches")
     receipt.update({name: observed[name] for name in counts if type(observed.get(name)) is int and 0 <= observed[name] <= 64})
     signatures = observed.get("rootSignatures")
     if isinstance(signatures, list) and len(signatures) <= 32:
-        keys = ("rootCount", "authoredRoots", "directRigs")
+        keys = ("rootCount", "authoredRoots", "postSpawnModelRoots", "directRigs")
         receipt["rootSignatures"] = [{key: item[key] for key in keys if type(item.get(key)) is int and 0 <= item[key] <= 4096}
                                      for item in signatures if isinstance(item, dict)]
-    known_paths = {"bg0006_01_mdl/ElichikaStageRig", "ElichikaStageRig", SIFAC_STAGE_BINDING.lstrip("/")}
+    known_paths = {"bg0006_01_mdl/ElichikaStageRig", "Model/ElichikaStageRig", "ElichikaStageRig",
+                   SIFAC_STAGE_BINDING.lstrip("/"), "EntryPoint/Live/Stages/MainStage/Model/ElichikaStageRig"}
     path = observed.get("relativePath")
     if isinstance(path, str) and path in known_paths:
         receipt["relativePath"] = path
+    model_name = observed.get("modelInstanceName")
+    if model_name in ("bg0006_01_mdl", "Model"):
+        receipt["modelInstanceName"] = model_name
     receipt["verified"] = (receipt.get("matches") == 1 and
                            all(receipt.get(key) is True for key in ("serializedAnimator", "floorPresent", "crackerPresent")))
     return receipt

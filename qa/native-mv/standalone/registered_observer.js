@@ -11,6 +11,8 @@
   SIG["UnityEngine.Mesh::GetIndexCount"] = INT;
   ALLOW["UnityEngine.Transform"].push("InverseTransformPoint");
   SIG["UnityEngine.Transform::InverseTransformPoint"] = ["UnityEngine.Vector3"];
+  ALLOW["UnityEngine.Playables.PlayableDirector"].push("GetGenericBinding");
+  SIG["UnityEngine.Playables.PlayableDirector::GetGenericBinding"] = ["UnityEngine.Object"];
   ALLOW["UnityEngine.Shader"].forEach(function (name) { STATIC_METHODS["UnityEngine.Shader::" + name] = 1; });
   delete STATIC_CLASSES["UnityEngine.Shader"];
   ALLOW["UnityEngine.Shader"].push("get_isSupported");
@@ -44,7 +46,7 @@
     return true;
   }
 
-  function registeredStageRig(ctx, stage) {
+  function registeredStageRig(ctx, stage, director, playable, playableAsset) {
     if (registeredStageProbe && alive(registeredStageProbe.rig) || registeredStageReads >= 6) return registeredStageProbe;
     registeredStageReads++;
     var gameObject = "UnityEngine.GameObject", transform = "UnityEngine.Transform";
@@ -58,11 +60,24 @@
       return name && name.content === expectedScene && H.call(scene, "get_isLoaded") === true;
     }
 
-    function add(go) {
-      if (!alive(go) || nameOf(ctx, go) !== rigName || !hasScene(go) || !activeGo(ctx, go)) return false;
+    function add(go, fromModel) {
+      if (!alive(go) || nameOf(ctx, go) !== rigName || !activeGo(ctx, go) || !fromModel && !hasScene(go)) return false;
       candidates.set(iid(go), go);
       return true;
     }
+
+    try {
+      var loader = H.call(fv(director, "assetLoader"), "get_Stage");
+      var model = H.call(loader, "get_ModelInstance");
+      proof.modelInstancePresent = alive(model);
+      if (proof.modelInstancePresent) {
+        var modelName = stripName(nameOf(ctx, model));
+        if (modelName === rootName || modelName === "Model") proof.modelInstanceName = modelName;
+        proof.modelInstanceInStageScene = hasScene(model);
+        var authored = refValue(inv(ctx, transform, "Find", trOf(ctx, model), [Il2Cpp.string(rigName)]));
+        proof.modelInstanceRig = alive(authored) && add(refValue(inv(ctx, "UnityEngine.Component", "get_gameObject", authored)), true);
+      }
+    } catch (_) {}
 
     var scenes = [];
     try {
@@ -80,13 +95,15 @@
     (scenes.length ? scenes : [stage]).forEach(function (candidate) {
       try {
         var roots = items(H.call(candidate, "GetRootGameObjects"), 32);
-        var signature = {rootCount: roots.total, authoredRoots: 0, directRigs: 0};
+        var signature = {rootCount: roots.total, authoredRoots: 0, postSpawnModelRoots: 0, directRigs: 0};
         proof.rootSignatures.push(signature);
         proof.rootEnumeration = proof.rootEnumeration || roots.total > 0 && roots.total <= 32;
         roots.forEach(function (go) {
           if (!alive(go)) return;
-          if (stripName(nameOf(ctx, go)) === rootName) {
-            signature.authoredRoots++;
+          var name = stripName(nameOf(ctx, go));
+          if (name === rootName || name === "Model") {
+            if (name === rootName) signature.authoredRoots++;
+            else signature.postSpawnModelRoots++;
             var rig = refValue(inv(ctx, transform, "Find", trOf(ctx, go), [Il2Cpp.string(rigName)]));
             if (alive(rig) && add(refValue(inv(ctx, "UnityEngine.Component", "get_gameObject", rig)))) signature.directRigs++;
           }
@@ -110,12 +127,26 @@
       var root = candidates.values().next().value;
       rig = trOf(ctx, root);
       var path = pathInfo(ctx, root).segments;
-      if (path.every(function (part) { return [rootName, rigName, "EntryPoint", "Live", "Stages", "MainStage"].includes(part); })) {
+      if (path.every(function (part) { return [rootName, rigName, "EntryPoint", "Live", "Stages", "MainStage", "Model"].includes(part); })) {
         proof.relativePath = path.join("/");
       }
       try {
         var attached = componentsOf(ctx, root, animator, 2);
         proof.serializedAnimator = attached.total === 1 && alive(attached[0]);
+        if (proof.serializedAnimator) {
+          var tracks = instances(ctx, H.findClass("UnityEngine.Timeline.AnimationTrack", true), 2048);
+          proof.timelineTrackInventoryBounded = tracks.total <= 2048;
+          if (proof.timelineTrackInventoryBounded) {
+            var currentTrack = tracks.filter(function (track) {
+              return nameOf(ctx, track) === "fx_stg_so2035_02_root" && iid(H.call(track, "get_timelineAsset")) === iid(playableAsset);
+            });
+            proof.timelineTrackMatches = currentTrack.length;
+            if (currentTrack.length === 1) {
+              var bound = inv(ctx, "UnityEngine.Playables.PlayableDirector", "GetGenericBinding", playable, [currentTrack[0]]);
+              proof.timelineAnimatorBound = alive(bound) && iid(bound) === iid(attached[0]);
+            }
+          }
+        }
       } catch (_) {}
       try { proof.floorPresent = alive(inv(ctx, transform, "Find", rig, [Il2Cpp.string("bml_axisNode/LiveStage_root/Glow_Floor_A")])); } catch (_) {}
       try { proof.crackerPresent = alive(inv(ctx, transform, "Find", rig, [Il2Cpp.string("ElichikaCrackerClock")])); } catch (_) {}
@@ -563,7 +594,7 @@
         if (floorWindow || shaftWindow || crackerWindow) {
           var rig = null;
           try {
-            var observation = registeredStageRig(ctx, stage);
+            var observation = registeredStageRig(ctx, stage, director, playable, playableAsset);
             if (observation) {
               rig = observation.rig;
               result.stageRig = observation.proof;
