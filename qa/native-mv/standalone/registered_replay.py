@@ -91,7 +91,8 @@ def target_from_fixture(fixture):
     return {"live": live, "asset": asset, "timeline": timeline[0][1], "stage": scene[0], "stageModel": scene[1],
             "member": manifest["memberId"], "suit": manifest["suitId"], "duration": manifest["durationSeconds"],
             "stageTransform": stage_transform, "shaftActivationBindings": shafts, "crackerClock": cracker,
-            "verifyCorrectedProp": manifest.get("verifyCorrectedProp") is True, "pickerSlots": picker_slots}
+            "verifyCorrectedProp": manifest.get("verifyCorrectedProp") is True, "pickerSlots": picker_slots,
+            "stageMaster": timeline[0][2]}
 
 
 DECK_WAIT_SECONDS = 75
@@ -224,7 +225,7 @@ def deck_evidence(mv, live, selected, waiting, nodes=()):
     root = roots[0] if len(roots) == 1 else {}
     stage_options = root.get("stageOptions") or []
     native_stage = root.get("selectedStageId")
-    native_picker_verified = (len(stage_options) == 3 and native_stage == 1000601
+    native_picker_verified = (len(stage_options) == 3 and native_stage in stage_options
                               and all(stage in stage_options for stage in (1000601, 1000702, 1000801)))
     return {"rootMatches": mv.get("liveMasterId") == live, "originalTabs": types.count(1),
             "customTabs": types.count(2), "undecodedTabs": types.count(None),
@@ -584,8 +585,15 @@ def run_registered(context):
         proof.update(package=PACKAGE, liveId=target["live"], assetId=target["asset"], originalDeckVerified=True,
                      standaloneProcessVerified=True)
         if target.get("pickerSlots") is not None:
+            deck_picker = result.get("registered_deck") or {}
+            selected = deck_picker.get("nativeSelectedStage")
+            require(deck_picker.get("nativePickerVerified") is True and
+                    any(stage == selected and asset == target["asset"] for stage, _, asset in target["pickerSlots"]),
+                    "The native stage selection does not resolve to the registered standalone asset.")
             proof["nativeCatalogPickerSlots"] = [dict(stageId=stage, position=position, assetId=asset)
                                                 for stage, position, asset in target["pickerSlots"]]
+            proof["nativeSelectedPickerStage"] = selected
+            proof["nativeCatalogStageMasterId"] = target["stageMaster"]
         playback = Playback(target)
         deadline = time.monotonic() + target["duration"] + 75
         context["lifetime"]("registered-start")
