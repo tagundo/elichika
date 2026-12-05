@@ -55,6 +55,17 @@ class StartupMetricsTest(unittest.TestCase):
                                                                "blocked-settings-caption-context"]})
         self.assertNotIn("private", json.dumps(result))
 
+    def test_keeps_native_clickability_and_does_not_report_unknown_generic_control_false(self):
+        report = {"mv_focus": {"registered_deck": {"originalControlInteractable": None,
+                                                   "originalNativeClickable": True, "originalNativeSubmitEnabled": False,
+                                                   "pointerTaps": 1}}}
+        with TemporaryDirectory() as directory:
+            witness = summarize(report, Path(directory) / "absent", 1)["registeredDeckEvidence"]
+        self.assertTrue(witness["originalNativeClickable"])
+        self.assertFalse(witness["originalNativeSubmitEnabled"])
+        self.assertEqual(witness["pointerTaps"], 1)
+        self.assertNotIn("originalControlInteractable", witness)
+
     def test_wrapper_failure_preserves_actual_playthrough_and_marks_finalization_failed(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

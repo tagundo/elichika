@@ -153,7 +153,16 @@ def _add_motion_and_stage(root, live_id, body, stage, stage_stock):
         suit = _pick_3d_suit(db.cursor(), NICO_MEMBER)
         require(suit is not None, "No native 3D Nico costume is installed.")
         manage._insert(db, "m_live_member_mapping", nico, mapping_id=live_id, suit_master_id=suit)
-        db.execute("UPDATE m_live SET live_member_mapping_id=? WHERE live_id=?", (live_id, live_id))
+        profile = db.execute(
+            "SELECT member_group,member_unit,original_deck_name,copyright,source,jacket_asset_path,background_asset_path "
+            "FROM m_live WHERE live_id=? AND live_member_mapping_id=?", (NICO_LIVE, NICO_LIVE),
+        ).fetchone()
+        require(profile is not None, "The original SIFAS song profile for Nico is missing.")
+        db.execute(
+            "UPDATE m_live SET live_member_mapping_id=?,member_group=?,member_unit=?,original_deck_name=?,"
+            "copyright=?,source=?,jacket_asset_path=?,background_asset_path=? WHERE live_id=?",
+            (live_id, *profile, live_id),
+        )
         live_package = f"live:{asset_id}"
         stock_stage_package = f"live:{PICKER_STAGE}"
         for schema in manage._asset_schemas("gl"):

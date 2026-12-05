@@ -22,6 +22,7 @@ DECK_HELPER_ANCHOR = "function observeExistingMusicRowsAndMvTabs(screen,raycaste
 DECK_TARGET_ANCHOR = ";entry.target=mvUiTarget(button,screen,raycaster);}"
 DECK_TARGET_READ = """;entry.target=mvUiTarget(button,screen,raycaster);
           entry.target.interactable=interactable(button);
+          Object.assign(entry.target, standaloneDeckControl(button));
           if (entry.deckType===1 && entry.toggle && entry.toggle.isOn===false)
             entry.interiorHit=standaloneDeckInterior(button,entry.target,raycaster);
         }
@@ -33,9 +34,15 @@ DECK_TYPE_HELPER = """function standaloneDeckType(vo) {
   return Number.isInteger(type) ? type : null;
 }
 """
-DECK_INTERIOR_HELPER = """function standaloneDeckInterior(button,target,raycaster) {
+DECK_INTERIOR_HELPER = """function standaloneDeckControl(button) {
+  var colleague=mvReadField(button,"colleague");
+  return {nativeClickable:maybe(button,"get_Clickable",null),
+          nativeSubmitEnabled:exists(colleague)?maybe(colleague,"get_IsEnable",null):null};
+}
+function standaloneDeckInterior(button,target,raycaster) {
   if (!target.active || !target.enabled || !target.visible || !target.groupsInteractable || !target.blocksRaycasts ||
-      target.interactable !== true || !raycaster.available || !target.hit || target.hit.hittable !== false) return null;
+      target.nativeClickable !== true || target.nativeSubmitEnabled === false || !raycaster.available ||
+      !target.hit || target.hit.hittable !== false) return null;
   var box=target.visibleBounds, width=box.right-box.left, height=box.bottom-box.top;
   if (width<4 || height<4) return null;
   var fractions=[0.5,0.25,0.75];
@@ -68,7 +75,7 @@ DECK_GATE = """            from registered_replay import (
             popup = deck_popup_controls(tree)
             deck_observation['popupVisible'] = any(node.get('visible') is True for node in popup['nodes'])
             deck_observation['popupConfirms'] = state.get('registered_deck_popup_confirms', 0)
-            deck_observation['interiorTaps'] = state.get('registered_deck_interior_taps', 0)
+            deck_observation['pointerTaps'] = state.get('registered_deck_pointer_taps', 0)
             if waiting >= DECK_WAIT_SECONDS:
                 result.update(status='BLOCKED_BEFORE_MV', blocked_reason='Native Original deck or Play control did not resolve')
                 save()
@@ -79,13 +86,15 @@ DECK_GATE = """            from registered_replay import (
                 save()
                 time.sleep(4)
                 continue
-            if deck_live == TARGET and original is False and path and choose(
-                    tree, ['^' + re.escape(path) + '$'], 'select-original-deck'):
+            if (deck_live == TARGET and original is False and path
+                    and deck_observation['originalNativeClickable'] is True
+                    and deck_observation['originalNativeSubmitEnabled'] is not False
+                    and choose(tree, ['^' + re.escape(path) + '$'], 'select-original-deck')):
                 save()
                 time.sleep(2)
                 continue
             if (deck_live == TARGET and original is not True and not deck_observation['popupVisible']
-                    and now - state.get('last_original_interior_tap', -1e9) >= 8):
+                    and deck_observation['pointerTaps'] == 0):
                 first = original_tab_point(tree, TARGET)
                 if first:
                     save()
@@ -95,10 +104,9 @@ DECK_GATE = """            from registered_replay import (
                     if point is not None:
                         lifetime_check(identity, 'verify-exact-original-tab-hit')
                         if time.monotonic() - now < 8:
-                            tap(*point, 'select-original-deck-interior')
-                            state['last_original_interior_tap'] = now
-                            state['registered_deck_interior_taps'] = deck_observation['interiorTaps'] + 1
-                            deck_observation['interiorTaps'] = state['registered_deck_interior_taps']
+                            tap(*point, 'select-original-deck-pointer')
+                            state['registered_deck_pointer_taps'] = deck_observation['pointerTaps'] + 1
+                            deck_observation['pointerTaps'] = state['registered_deck_pointer_taps']
                             save()
                             time.sleep(2)
                             continue

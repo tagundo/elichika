@@ -119,7 +119,7 @@ def deck_popup_controls(tree):
 
 
 def original_tab_point(tree, live):
-    """Accept only an observed hit owned by the current, unselected Original tab."""
+    """Resolve an ordinary tap for the exact, clickable native Original tab."""
     screen = tree.get("screen") or {}
     mv = (tree.get("features") or {}).get("mv") or {}
     if tree.get("truncated") is True or screen.get("scene") != "LiveMvDeckSelect" or mv.get("liveMasterId") != live:
@@ -127,12 +127,26 @@ def original_tab_point(tree, live):
     tab = _original_tab(mv, live)
     if tab is None or (tab.get("toggle") or {}).get("isOn") is not False:
         return None
-    point, target = tab.get("interiorHit") or {}, tab.get("target") or {}
-    if (not all(target.get(key) is True for key in ("active", "enabled", "visible", "interactable",
+    target = tab.get("target") or {}
+    if (not all(target.get(key) is True for key in ("active", "enabled", "visible", "nativeClickable",
                                                     "groupsInteractable", "blocksRaycasts"))
+            or target.get("nativeSubmitEnabled") is False
             or any(node.get("visible") is True for node in deck_popup_controls(tree)["nodes"])):
         return None
+    point = tab.get("interiorHit")
+    mode = "interior" if point else "center"
+    if mode == "center":
+        hit = target.get("hit") or {}
+        first_path = str(hit.get("firstPath") or "")
+        if (hit.get("available") is not True or _popup_path(first_path)
+                or "playbutton" in first_path.casefold().split("/")):
+            return None
+        point = target.get("center") or {}
     x, y = point.get("x"), point.get("y")
+    if mode == "center":
+        if any(type(value) not in (int, float) or not math.isfinite(value) for value in (x, y)):
+            return None
+        x, y = round(x), round(y)
     width, height, frame = (screen.get(key) for key in ("width", "height", "frame"))
     if any(type(value) is not int for value in (x, y, width, height, frame, tab.get("index"))):
         return None
@@ -144,7 +158,9 @@ def original_tab_point(tree, live):
     if (not 0 <= left < x < right <= width or not 0 <= top < y < bottom <= height or frame < 0
             or not isinstance(target.get("id"), str) or not target["id"]):
         return None
-    return frame, (target["id"], tab["index"], width, height, screen.get("orientation"), (x, y)), edges
+    if mode == "center" and (abs(x - (left + right) / 2) > 1 or abs(y - (top + bottom) / 2) > 1):
+        return None
+    return frame, (target["id"], tab["index"], width, height, screen.get("orientation"), mode, (x, y)), edges
 
 
 def stable_tab_point(first, second):
@@ -168,7 +184,9 @@ def deck_evidence(mv, live, selected, waiting):
             "originalControlActive": target.get("active") is True,
             "originalControlVisible": target.get("visible") is True,
             "originalControlEnabled": target.get("enabled") is True,
-            "originalControlInteractable": target.get("interactable") is True,
+            "originalControlInteractable": target.get("interactable"),
+            "originalNativeClickable": target.get("nativeClickable"),
+            "originalNativeSubmitEnabled": target.get("nativeSubmitEnabled"),
             "originalGroupsInteractable": target.get("groupsInteractable") is True,
             "originalBlocksRaycasts": target.get("blocksRaycasts") is True,
             "originalHitAvailable": hit.get("available") is True,
