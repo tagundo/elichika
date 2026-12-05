@@ -116,18 +116,23 @@ def _emission_subprogram(raw, lighting=None):
             raise ValueError("The Stage shader has an incompatible cube reflection variant.")
         effect = _REFLECTION_COLOR + (lighting or b"") + effect
     rewritten = vertex + found + fragment.replace(_MAIN_EXIT, effect + _MAIN_EXIT)
+    return _replace_program_code(raw, reader, variant, rewritten)
 
+
+def _replace_program_code(raw, reader, variant, rewritten):
     # ShaderSubProgram ends at the next aligned boundary after its byte array.
     # The encoder preserves the variant header and the remaining platform data.
+    code = variant.m_ProgramCode
     original_end = reader.Position
     code_start = original_end - ((len(code) + 3) & ~3)
     if code_start < 4 or raw[code_start:code_start + len(code)] != code:
-        raise ValueError("The Stage shader program has an invalid source byte array.")
+        raise ValueError("The shader program has an invalid source byte array.")
     updated = (raw[:code_start - 4] + _DWORD.pack(len(rewritten)) + rewritten
                + bytes((-len(rewritten)) % 4) + raw[original_end:])
     checked = ShaderSubProgram(EndianBinaryReader(updated, endian="<"))
-    if checked.m_ProgramCode != rewritten or checked.m_Keywords != variant.m_Keywords:
-        raise ValueError("The Stage shader variant failed to round-trip.")
+    if (checked.m_ProgramCode != rewritten or checked.m_Keywords != variant.m_Keywords
+            or checked.m_ProgramType != variant.m_ProgramType):
+        raise ValueError("The shader variant failed to round-trip.")
     return updated
 
 
