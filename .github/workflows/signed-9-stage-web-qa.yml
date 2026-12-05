@@ -40,7 +40,9 @@ jobs:
           mkdir -m 700 "$work"
           gh api "repos/tagundo/elichika/actions/runs/$SOURCE_RUN" | jq -e \
             --arg head "$SOURCE_HEAD" --arg ref "$SOURCE_REF" --arg run "$SOURCE_RUN" \
-            '(.id|tostring)==$run and .head_sha==$head and .head_branch==$ref and .path==".github/workflows/android.yml" and .event=="workflow_dispatch" and .status=="completed" and .conclusion=="success"' >/dev/null
+            '(.id|tostring)==$run and .head_sha==$head and .head_branch==$ref and .path==".github/workflows/android.yml" and .event=="workflow_dispatch"' >/dev/null
+          gh api "repos/tagundo/elichika/actions/runs/$SOURCE_RUN/jobs?per_page=100" | jq -e \
+            'any(.jobs[]; .name=="original-mv-release-candidate / native-startup" and .status=="completed" and .conclusion=="success")' >/dev/null
           gh run download "$SOURCE_RUN" --repo tagundo/elichika -n elichika-original-mv-release-apk -D "$work/apk" 2>"$work/fetch.log"
           gh run download "$SOURCE_RUN" --repo tagundo/elichika -n native-arm64-original-mv-evidence -D "$work/arm" 2>>"$work/fetch.log"
           test "$(find "$work/apk" -type f | wc -l)" -eq 1
