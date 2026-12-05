@@ -681,6 +681,8 @@ struct Game {
     }
 
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
+#include "mv_member_prop_proof.inc"
+
     std::string loadedComparisonIdentity(Ref director, int32_t asset) {
         const Class boolean = klass("System", "Boolean"), string = klass("System", "String");
         const Class assetClass = klass("LLAS.DM.ValueObject", "Live3DAssetVO");
@@ -1469,7 +1471,9 @@ struct MvBootstrap {
 #endif
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
     Clock::time_point nextRegisteredClockProof{};
+    Clock::time_point nextMemberPropProof{};
     std::optional<PlaybackReading> priorRegisteredClock;
+    unsigned memberPropProofChecks = 0;
 
     bool registeredReplayProof() const {
         return editorTransport && request.liveMaster >= 93000 &&
@@ -1987,6 +1991,24 @@ struct MvBootstrap {
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
                         if (!command) observeRegisteredClock(*reading, now);
                         else priorRegisteredClock.reset();
+                        constexpr unsigned maxPropProofChecks = 6;
+                        if (!command && registeredReplayProof() && memberPropProofChecks < maxPropProofChecks &&
+                            reading->position >= .2 && reading->timelinePlaying && reading->musicPlaying && !reading->musicPaused &&
+                            now >= nextMemberPropProof) {
+                            nextMemberPropProof = now + std::chrono::milliseconds(850);
+                            ++memberPropProofChecks;
+                            try {
+                                if (const auto witness = game->observeMemberProp(director, request.asset, reading->position)) {
+                                    const bool clockLine = detail.rfind("Original registered clock ", 0) == 0 &&
+                                                           detail.find("Original member prop ") == std::string::npos;
+                                    if (clockLine && detail.size() + witness->size() + 2 < 511) detail += ". " + *witness;
+                                    else detail = *witness;
+                                }
+                            } catch (const std::exception &) {
+                                memberPropProofChecks = maxPropProofChecks;
+                                detail = "Original member prop observation unavailable";
+                            }
+                        }
 #endif
                     }
                 }
