@@ -1,7 +1,7 @@
-name: Verify prop-only repair in original Unity
+name: Verify full revised 0540 in original Unity
 on:
   push:
-    branches: [codex/0540-prop-only-native-proof]
+    branches: [codex/0540-full-native-replay]
 
 jobs:
   original-member-skin:

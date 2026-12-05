@@ -171,8 +171,22 @@ def prepare_body(args, body, model, workspace, published, duration):
     check(animation.is_file() and animation.stat().st_size > 0, "Blender produced no Nico body clip.")
     target = published / "body.unity3d"
     inject(donor, animation, target, sample_rate=SAMPLE_RATE, target=clip_name, match_avatar=True, verbose=False)
-    clip = verified_asset(target.read_bytes(), BODY_CAB).objects[BODY_CLIP]
+    # The anatomical retarget preserves local joint articulation. Align its
+    # global facing and travel with the original stage's coordinate system.
+    from sifac_0540_root_motion import apply_source_stage_alignment, source_pelvis_positions
+
+    imported = verified_asset(target.read_bytes(), BODY_CAB)
+    clip = imported.objects[BODY_CLIP]
     tree = clip.read_typetree(check_read=True)
+    source_model = parse_bmarc(args.rest.read_bytes(), args.rest.stem).model
+    check(source_model is not None, "The verified 0540 rest asset has no source skeleton.")
+    stock_nico = verified_asset(model, NICO_CAB).objects[NICO_AVATAR].read_typetree(check_read=True)
+    pelvis = source_pelvis_positions(source_model, motion, SOURCE_FRAME, end_frame - SOURCE_FRAME + 1)
+    stage_alignment = apply_source_stage_alignment(tree, stock_nico, pelvis)
+    clip.save_typetree(tree)
+    target.write_bytes(imported.parent.save(packer="lz4"))
+    del tree, clip, imported
+    tree = verified_asset(target.read_bytes(), BODY_CAB).objects[BODY_CLIP].read_typetree(check_read=True)
     muscle = tree["m_MuscleClip"]
     dense = muscle["m_Clip"]["data"]["m_DenseClip"]
     bindings = tree["m_ClipBindingConstant"]["genericBindings"]
@@ -199,7 +213,7 @@ def prepare_body(args, body, model, workspace, published, duration):
     return {"bundle": target.name, "clipPathId": BODY_CLIP, "sourceStartFrame": SOURCE_FRAME,
             "sourceEndFrame": end_frame, "sampleRate": SAMPLE_RATE, "sampleFrames": frames,
             "curves": curves, "bindings": len(bindings), "avatarPathId": NICO_AVATAR, "suitId": NICO_SUIT,
-            "verifiedMovingBones": sorted(checked_bones)}
+            "verifiedMovingBones": sorted(checked_bones), "sourceStageAlignment": stage_alignment}
 
 
 def prepare_audio(args, stock, workspace, published):

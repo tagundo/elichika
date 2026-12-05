@@ -2,6 +2,7 @@
 """Report 0540 actor geometry and local/world motion from original Unity."""
 
 import argparse
+from itertools import groupby
 import json
 from pathlib import Path
 import re
@@ -10,7 +11,10 @@ from editor_transport_qa import Device, ensure, wait_for
 from install_mv_song_pack_qa import (
     PACKAGE_SHA, catalog, forwarded, pack_identity, ready_tool, start_install, upload_for_stage, verify_catalog,
 )
-from replay_registered_mv_qa import COSTUME, opened_editor
+from replay_registered_mv_qa import (
+    CONTENT, COSTUME, REGISTERED_CLOCK, REGISTERED_END, opened_editor,
+    verify_stage_cracker, verify_stage_geometry, verify_stage_shafts,
+)
 from native_member_prop_witness import verify_live_member_prop
 
 ROW = re.compile(
@@ -65,12 +69,47 @@ def verify(samples_seen):
            "The loaded Nico body did not report visibility from a camera covering its layer")
 
 
+def full_playthrough(device, worker, stage, evidence):
+    def complete():
+        log = device.native_mv_log(worker)
+        return log if REGISTERED_END.search(log) else None
+
+    log = wait_for("natural completion of the revised 0540 Unity playback", complete, 150, interval=1)
+    clocks = [(float(director), int(audio) / 1000)
+              for (director, audio), _ in groupby(REGISTERED_CLOCK.findall(log))]
+    director, audio, signal = REGISTERED_END.findall(log)[-1]
+    evidence.update(clockSamples=len(clocks), finalDirectorSeconds=float(director),
+                    finalAudioMilliseconds=int(audio), endSignal=signal)
+    ensure(len(clocks) >= 80 and clocks[0][0] <= 2.5 and float(director) >= 110.35 and int(audio) >= 110350,
+           "The original Unity clocks did not play the full 0540 span naturally")
+    ensure(all(0 < right[0] - left[0] <= 3 and 0 < right[1] - left[1] <= 3
+               for left, right in zip(clocks, clocks[1:])), "The full playback clocks were discontinuous")
+    evidence["maxAudioDirectorDelta"] = round(max(abs(director - audio) for director, audio in clocks), 3)
+    ensure(evidence["maxAudioDirectorDelta"] <= .30, "The Unity director diverged from the 0540 audio clock")
+    timeline = "6842da74".encode("ascii").hex()
+    ensure(any(int(asset) == 9300001 and key == timeline for asset, key, _ in CONTENT.findall(log)),
+           "Unity did not bind the revised 0540 timeline slot")
+    observed = next((row for row in samples(log) if 22000 <= row["timeMS"] < 24000), None)
+    ensure(observed and len(observed.get("hipsWorldMM", ())) == 3 and len(observed.get("hipsQ1e4", ())) == 4,
+           "The revised actor position and orientation were unavailable")
+    x, _, z = observed["hipsWorldMM"]
+    ensure(-175 <= x <= 175 and -1300 <= z <= -650 and
+           observed["rootQ1e4"] == [0, 0, 0, 10000] and observed["rootScale1e3"] == [1000, 1000, 1000],
+           "The original actor did not follow the validated stage-aligned path")
+    evidence["bodyFollowsStageBasis"] = True
+    evidence["stageGeometry"] = verify_stage_geometry(log, {key: stage[key] for key in ("vertices", "draws")})
+    evidence["stageShafts"] = verify_stage_shafts(log, {"start": stage["shaftStart"], "draws": stage["shaftMeshes"]})
+    evidence["stageCrackers"] = verify_stage_cracker(log, {"starts": stage["crackerCueSeconds"]})
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
     parser.add_argument("--pack", type=Path, required=True)
     parser.add_argument("--pack-sha256", default=PACKAGE_SHA)
     parser.add_argument("--prop-receipt", type=Path, required=True)
+    parser.add_argument("--stage-receipt", type=Path, required=True)
+    parser.add_argument("--full-playthrough", action="store_true")
     args = parser.parse_args()
     package = pack_identity(args.pack, args.pack_sha256)
     prop = json.loads(args.prop_receipt.read_text())
@@ -121,6 +160,10 @@ def main():
                        row["body"]["unityVisible"] and row["body"]["cameraLayer"] for row in rows),
                    "The repaired model did not complete setup and become visible on the Character layer")
             evidence["prop"] = verify_live_member_prop(log, prop)
+            if args.full_playthrough:
+                stage = "full-playthrough"
+                full_playthrough(device, worker, json.loads(args.stage_receipt.read_text()), evidence)
+                stage = "verified"
         finally:
             if worker is None:
                 worker = device.renderer_pid(pid)

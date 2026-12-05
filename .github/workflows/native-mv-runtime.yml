@@ -797,7 +797,7 @@ jobs:
           set -euo pipefail
           umask 077
           [[ "$GITHUB_REPOSITORY" == tagundo/elichika &&
-             "$GITHUB_REF" == refs/heads/codex/0540-prop-only-native-proof ]]
+             "$GITHUB_REF" == refs/heads/codex/0540-full-native-replay ]]
           work="$RUNNER_TEMP/mv"
           pack="$work/SIFAC-0540.sifasmv"
           trap 'unlink "$pack" 2>/dev/null || true' EXIT
@@ -806,12 +806,12 @@ jobs:
           "$work/member-skin-venv/bin/pip" install --disable-pip-version-check \
             websockets==15.0.1 Pillow==11.3.0 UnityPy==1.25.0 lz4==4.4.5 numpy==2.2.6
           python="$work/member-skin-venv/bin/python"
-          PYTHONPATH="$PWD:$PWD/qa/native-mv/server" "$python" -B qa/native-mv/server/make_0540_prop_only_qa.py \
-            --archive "$pack" --work "$work/prop-only"
+          bash qa/native-mv/local-app/prepare_0540_full_native_qa.sh "$work" "$pack" "$python" 127.0.0.1:5555
           PYTHONPATH="$PWD/qa/native-mv/server" "$python" -B qa/native-mv/local-app/check_registered_member_skin.py \
-            --serial 127.0.0.1:5555 --pack "$work/prop-only/SIFAC-0540.sifasmv" \
-            --pack-sha256 "$(sha256sum "$work/prop-only/SIFAC-0540.sifasmv" | cut -d ' ' -f 1)" \
-            --prop-receipt "$work/prop-only/prop-receipt.json"
+            --serial 127.0.0.1:5555 --pack "$work/full-0540/SIFAC-0540.sifasmv" \
+            --pack-sha256 "$(sha256sum "$work/full-0540/SIFAC-0540.sifasmv" | cut -d ' ' -f 1)" \
+            --prop-receipt "$work/full-0540/editor-prop-receipt.json" \
+            --stage-receipt "$work/full-0540/stage-receipt.json" --full-playthrough
       - name: Verify the privately registered 0540 MV in original Unity
         if: success() && inputs.verify_sifac && !inputs.verify_existing_0540_skin
         shell: bash
