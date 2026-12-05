@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from textwrap import dedent, indent
 
 
 HERE = Path(__file__).resolve().parent
@@ -26,14 +27,31 @@ DECK_GATE = """            from registered_replay import original_tab
                 time.sleep(2)
                 continue
 """
-PLAYBACK_GATE = """    from registered_replay import run_registered
+DECK_PLAY_RECEIPT = "                write_json('mv-deck-select-play.json', tree)\n"
+DECK_PLAY_WAIT = DECK_PLAY_RECEIPT + "                time.sleep(8)\n                continue\n"
+PLAYBACK_GATE = dedent("""\
+    from registered_replay import run_registered
     return run_registered(dict(agent=lambda: agent, rpc=rpc, release_observers=release_observers,
         lifetime=lambda where: lifetime_check(identity, where), identity=identity, result=result,
         save=save, sh=sh, package=package))
-"""
+""")
 HOME_READY = "    result['native_download'] = reach_settled_home(context)\n"
 HOME_STOP = "    return result['native_download']\n"
 HOME_STATUS = "'NATIVE_HOME_CANDIDATE_FOR_READ_ONLY_SCENE_VERIFICATION',"
+
+
+def registered_focus(focus, *, stop_at_home=False):
+    focus, _ = replace_once(focus, DECK_ANCHOR, DECK_GATE + DECK_ANCHOR, "Original deck gate")
+    focus, _ = replace_once(focus, DECK_PROOF, DECK_PROOF + "                result['mv_selection']['deck']['originalDeck'] = True\n",
+                            "Original deck receipt")
+    focus, _ = replace_once(focus, DECK_PLAY_WAIT, DECK_PLAY_RECEIPT + indent(PLAYBACK_GATE, " " * 16),
+                            "Immediate registered playback gate")
+    focus, _ = replace_once(focus, FOCUS_ANCHOR, indent(PLAYBACK_GATE, " " * 4) + FOCUS_ANCHOR,
+                            "Standalone playback gate for an already active scene")
+    if stop_at_home:
+        focus, _ = replace_once(focus, HOME_READY, HOME_READY + HOME_STOP, "Stock Home candidate gate")
+    compile(focus, "mv_export_focus.py", "exec")
+    return focus
 
 
 def prepare(toolkit, *, stop_at_home=False):
@@ -41,15 +59,8 @@ def prepare(toolkit, *, stop_at_home=False):
     if head != R8:
         raise ValueError("Use the pinned standalone GL toolkit checkout.")
     qa = toolkit / "qa"
-    focus = (REPO / "qa-mv/mv_export_focus.py").read_text(encoding="utf-8")
-    focus, _ = replace_once(focus, DECK_ANCHOR, DECK_GATE + DECK_ANCHOR, "Original deck gate")
-    focus, _ = replace_once(focus, DECK_PROOF, DECK_PROOF + "                result['mv_selection']['deck']['originalDeck'] = True\n",
-                            "Original deck receipt")
-    # The existing hook begins after the ordinary Play button and before export.
-    focus, _ = replace_once(focus, FOCUS_ANCHOR, PLAYBACK_GATE + FOCUS_ANCHOR, "Standalone playback gate")
-    if stop_at_home:
-        focus, _ = replace_once(focus, HOME_READY, HOME_READY + HOME_STOP, "Stock Home candidate gate")
-    compile(focus, "mv_export_focus.py", "exec")
+    focus = registered_focus((REPO / "qa-mv/mv_export_focus.py").read_text(encoding="utf-8"),
+                             stop_at_home=stop_at_home)
 
     ocr_input = qa / "native_ocr_control.py"
     ocr, _ = hook_ocr(ocr_input.read_text(encoding="utf-8"))
