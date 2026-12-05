@@ -1,4 +1,5 @@
 import errno
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -82,6 +83,19 @@ class SongPackTest(unittest.TestCase):
                 create_pack(self.path, extra=entry)
                 with self.assertRaises(packs.PackError):
                     packs.describe(self.path)
+
+    def test_chartless_aliases_require_standalone_and_cannot_claim_the_chart_file(self):
+        create_pack(self.path)
+        aliases = [93000101, 93000201]
+        validated = {**IDENTITY, "difficultyIds": [DIFFICULTY, *aliases], "chartlessDifficultyIds": aliases}
+        with packs._archive(self.path) as archive, patch.object(packs, "validate_delta", return_value=validated):
+            package = packs._read_package(archive)
+            with self.assertRaisesRegex(packs.PackError, "standalone target"):
+                packs._catalog(archive, package, "editor", package.profiles["editor"])
+            standalone = package.profiles["standalone"]
+            packs._catalog(archive, package, "standalone", standalone)
+            with self.assertRaisesRegex(packs.PackError, "lacks its installed chart"):
+                packs._catalog(archive, replace(package, stage_id=aliases[0]), "standalone", standalone)
 
     @patch("mv_song_pack.validate_delta", return_value=IDENTITY)
     def test_reads_single_and_alternate_predecessor_archive_members(self, _):

@@ -10,7 +10,8 @@ import unittest
 from unittest.mock import patch
 
 from database_maintenance import guard
-from mv_song_catalog_delta import _LEGACY_RECEIPTS, _RECEIPTS, _SONGS, SCHEMA, apply_delta, installed_catalog_digest
+from mv_song_catalog_delta import (_LEGACY_RECEIPTS, _RECEIPTS, _SONGS, SCHEMA, apply_delta,
+                                   installed_catalog_digest, standalone_difficulty_aliases, validate_delta)
 
 
 LIVE_ID, ASSET_ID, CHART_ID = 93000, 9300001, 93000301
@@ -34,8 +35,11 @@ def revision(version):
                       (LIVE_ID, LIVE_ID, 90540, "example", "example_preview")),
         "m_live_3d_asset": row(("id", "timeline", "live_stage_master_id", "live_prop_skeleton_asset_path"),
                                ("id",), (ASSET_ID, timeline, 1900000001, None)),
-        "m_live_difficulty": row(("live_difficulty_id", "live_id", "live_3d_asset_master_id"), ("live_difficulty_id",),
-                                 (CHART_ID, LIVE_ID, ASSET_ID)),
+        "m_live_difficulty": row(("live_difficulty_id", "live_id", "live_3d_asset_master_id", "live_difficulty_type",
+                                  "difficulty_const_master_id", "skip_master_id", "autoplay_requirement_id",
+                                  "is_count_target", "note_count"), ("live_difficulty_id",),
+                                 (CHART_ID, LIVE_ID, ASSET_ID, 30, CHART_ID, 123, 456, 1, 100)),
+        "m_live_difficulty_const": row(("id", "note_count"), ("id",), (CHART_ID, 100)),
         "m_live_mv": row(("live_id", "live_stage_master_id", "position", "live_3d_asset_master_id"),
                          ("live_id", "live_stage_master_id"), (LIVE_ID, 1000601, 1, ASSET_ID)),
     }
@@ -48,6 +52,14 @@ def revision(version):
 
 def digest(snapshot):
     return sha256(json.dumps(snapshot).encode()).hexdigest()
+
+
+def with_aliases(snapshot):
+    result = deepcopy(snapshot)
+    entry = result["catalogs"][MASTER]["m_live_difficulty"]
+    template = dict(zip(entry["columns"], entry["rows"][0][1]))
+    entry["rows"].extend([None, list(alias.values())] for alias in standalone_difficulty_aliases(template).values())
+    return result
 
 
 class MultiplePredecessorsTest(unittest.TestCase):
@@ -134,6 +146,59 @@ class MultiplePredecessorsTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "requested new MV song"):
                 apply_delta(self.root, self.latest, catalog_sha256=self.r3, predecessors=candidates)
             self.assertIsNone(self.timeline())
+
+    def test_standalone_upgrade_adds_exact_aliases_and_is_repeatable(self):
+        aliased = with_aliases(self.latest)
+        update = {**self.options, "catalog_sha256": digest(aliased)}
+        self.assertEqual(validate_delta(aliased)["chartlessDifficultyIds"], [93000101, 93000201])
+        with guard(self.root):
+            apply_delta(self.root, self.intermediate, catalog_sha256=self.r2)
+            dry_run = apply_delta(self.root, aliased, dry_run=True, **update)
+            self.assertEqual(apply_delta(self.root, aliased, **update), {**dry_run, "dryRun": False})
+            retry = apply_delta(self.root, aliased, **update)
+            self.assertEqual(tuple(retry[key] for key in ("inserted", "updated", "deleted")), (0, 0, 0))
+            newer = revision(4)
+            with self.assertRaisesRegex(ValueError, "preserve existing chart IDs"):
+                apply_delta(self.root, newer, catalog_sha256=digest(newer),
+                            previous=aliased, previous_sha256=digest(aliased))
+        with sqlite3.connect(self.gl / MASTER) as db:
+            self.assertEqual(db.execute("SELECT * FROM m_live_difficulty ORDER BY live_difficulty_id").fetchall(), [
+                (93000101, LIVE_ID, ASSET_ID, 10, CHART_ID, None, None, 0, 100),
+                (93000201, LIVE_ID, ASSET_ID, 20, CHART_ID, None, None, 0, 100),
+                (CHART_ID, LIVE_ID, ASSET_ID, 30, CHART_ID, 123, 456, 1, 100)])
+            self.assertEqual(db.execute("SELECT id FROM m_live_difficulty_const").fetchall(), [(CHART_ID,)])
+
+    def test_standalone_aliases_reject_changed_advanced_and_existing_chart(self):
+        altered = deepcopy(self.latest)
+        altered["catalogs"][MASTER]["m_live_difficulty"]["rows"][0][1][-1] += 1
+        aliased = with_aliases(self.latest)
+        with guard(self.root):
+            apply_delta(self.root, self.intermediate, catalog_sha256=self.r2)
+            changed = with_aliases(altered)
+            with self.assertRaisesRegex(ValueError, "preserve existing chart IDs"):
+                apply_delta(self.root, changed, **{**self.options, "catalog_sha256": digest(changed)})
+            chart = self.root / "assets/stages/93000101.json"
+            chart.parent.mkdir()
+            chart.write_text("existing chart")
+            update = {**self.options, "catalog_sha256": digest(aliased)}
+            with self.assertRaisesRegex(ValueError, "chart already exists"):
+                apply_delta(self.root, aliased, **update)
+            self.assertEqual(chart.read_text(), "existing chart")
+            chart.unlink()
+            with sqlite3.connect(self.gl / MASTER) as db:
+                db.execute("INSERT INTO m_live_difficulty_const VALUES (93000201, 100)")
+            with self.assertRaisesRegex(ValueError, "chart constant already exists"):
+                apply_delta(self.root, aliased, **update)
+            self.assertEqual(installed_catalog_digest(self.root, LIVE_ID), self.r2)
+
+    def test_incomplete_or_malformed_chartless_aliases_reject(self):
+        incomplete, altered, with_constant = (with_aliases(self.latest) for _ in range(3))
+        incomplete["catalogs"][MASTER]["m_live_difficulty"]["rows"].pop()
+        altered["catalogs"][MASTER]["m_live_difficulty"]["rows"][-1][1][-1] += 1
+        with_constant["catalogs"][MASTER]["m_live_difficulty_const"]["rows"].append([None, [93000101, 100]])
+        for snapshot in (incomplete, altered, with_constant):
+            with self.assertRaisesRegex(ValueError, "alias|difficulty"):
+                validate_delta(snapshot)
 
 
 if __name__ == "__main__":
