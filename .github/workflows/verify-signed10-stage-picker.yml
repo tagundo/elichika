@@ -1,16 +1,8 @@
 name: Verify signed Android Stage file picker install and retry
 
 on:
-  workflow_dispatch:
-    inputs:
-      revision_asset:
-        description: Exact owner-only draft MV package asset ID
-        type: string
-        required: true
-      revision_sha256:
-        description: SHA-256 of the exact owner-only draft MV package
-        type: string
-        required: true
+  push:
+    branches: [codex/verify-signed10-stage-picker]
 
 permissions:
   actions: read
@@ -26,8 +18,8 @@ jobs:
       BUILD_HEAD: 0532ad8da047bf37f867fc44b7a988ee2750621a
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
       PREVIOUS_SHA: 1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5
-      REVISION_ASSET: ${{ inputs.revision_asset }}
-      REVISION_SHA: ${{ inputs.revision_sha256 }}
+      REVISION_ASSET: '836927097'
+      REVISION_SHA: 5cfbf0b818fe860fefa80421298f6ce7d90e10c874fb0220208f5c6947c5d41a
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
