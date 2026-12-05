@@ -24,6 +24,7 @@ REVIEW = ("Install MV?", "MV를 설치할까요?", "MVをインストールし�
 INSTALL = ("Install MV", "MV 설치", "MVをインストール")
 ROOTS = ("Show roots", "Open navigation drawer", "루트 표시", "ナビゲーション ドロワーを開く")
 DOWNLOADS = ("Downloads", "Download", "다운로드", "ダウンロード")
+INTERNAL = ("Internal storage", "Internal shared storage", "내부 저장소", "内部ストレージ")
 DOCUMENTS = {"com.android.documentsui", "com.google.android.documentsui"}
 EVENT_REQUEST = re.compile(rb"GET /api/jobs/([0-9a-f]{12})/events HTTP/1\.[01]")
 
@@ -49,8 +50,8 @@ def select(nodes, *, label=(), identity="", packages=(APP,), enabled=False):
     return None
 
 
-def observe(device, description, **options):
-    return wait_for(description, lambda: select(tree(device), **options), 65, lambda value: value is not None)
+def observe(device, description, seconds=65, **options):
+    return wait_for(description, lambda: select(tree(device), **options), seconds, lambda value: value is not None)
 
 
 def tap(device, node):
@@ -89,6 +90,29 @@ def seed_document(device, path, name, sha):
                f"file://{destination}", required=False)
 
 
+def download_document(device, filename):
+    document = {"label": (filename,), "packages": DOCUMENTS, "enabled": True}
+    found = select(tree(device), **document)
+    if found is not None:
+        return found
+    root_menu = {"label": ROOTS, "packages": DOCUMENTS, "enabled": True}
+    tap(device, observe(device, "the Android document root menu", **root_menu))
+    tap(device, observe(device, "the Android Downloads document root", label=DOWNLOADS, packages=DOCUMENTS, enabled=True))
+    try:
+        return observe(device, "the stock Android Downloads document row", seconds=16, **document)
+    except RuntimeError:
+        # Some Android Downloads providers omit files acquired outside their
+        # own DownloadManager. The ordinary internal storage picker can still
+        # grant the actual file from the Download directory.
+        tap(device, observe(device, "the Android document root menu", **root_menu))
+        model = device.run("shell", "getprop", "ro.product.model").strip()
+        labels = INTERNAL + (model,) if model else INTERNAL
+        tap(device, observe(device, "the Android internal-storage document root", label=labels,
+                            packages=DOCUMENTS, enabled=True))
+        tap(device, observe(device, "the Android internal Download folder", label=DOWNLOADS, packages=DOCUMENTS, enabled=True))
+        return observe(device, "the exact Android internal-storage document row", **document)
+
+
 def install_through_picker(device, editor, root, capture, filename, before, report, prior_jobs):
     report["phase"] = "stage-open"
     tap(device, observe(device, "the real Stage Open toolbar action", label=OPEN, identity="mv-open", enabled=True))
@@ -96,12 +120,7 @@ def install_through_picker(device, editor, root, capture, filename, before, repo
     report["phase"] = "android-documents"
     wait_for("Android's system document picker", lambda: any(n.get("package") in DOCUMENTS for n in tree(device)), 40)
     report["androidDocumentsVisible"] = True
-    document = select(tree(device), label=(filename,), packages=DOCUMENTS, enabled=True)
-    if document is None:
-        tap(device, observe(device, "the Android document root menu", label=ROOTS, packages=DOCUMENTS, enabled=True))
-        tap(device, observe(device, "the Android Downloads document root", label=DOWNLOADS, packages=DOCUMENTS, enabled=True))
-        document = observe(device, "the exact stock Android document row", label=(filename,), packages=DOCUMENTS, enabled=True)
-    tap(device, document)
+    tap(device, download_document(device, filename))
     report["phase"] = "stage-confirm"
     observe(device, "the real Stage MV install review", label=REVIEW, identity="mv-song-pack-title")
     ensure(registry(device, root) == before, "Stage review changed the catalog before Android UI confirmation")
