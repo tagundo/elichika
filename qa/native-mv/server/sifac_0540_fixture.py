@@ -47,19 +47,52 @@ def _source_camera(raw, bscam):
     return export_timeline(raw, "0540", tracks)
 
 
-def _ready_timeline(raw, duration, lips=None):
+def _face_source(args, lead, duration):
+    from webtools.core import sifac_native_eye_binding, sifac_native_face
+
+    native_archive, *_ = sifac_stage_source.decoder_modules()
+    common = sifac_stage_source._arc(native._read(args.common_face_pac, ".pac", sifac_stage_source.MAX_SOURCE_BYTES),
+                                     native_archive)
+    if "character_common.pac" in common:
+        common = sifac_stage_source._arc(common["character_common.pac"], native_archive)
+    character = sifac_stage_source._arc(native._read(args.character_face_pac, ".pac", sifac_stage_source.MAX_SOURCE_BYTES),
+                                        native_archive)
+    motions = sifac_stage_source._arc(character["motion.pac"], native_archive)
+    blink = motions["mot_09_nico_facial_100_blink.bmarc"]
+    require(blink[:8] == b"BMAR104\0", "The ordinary Nico blink is not a supported motion archive.")
+    animation, = sifac_stage_source._arc(blink[8:], native_archive).values()
+    timeline = sifac_native_face.read_performer_timeline(native._read(args.character_timeline, ".btlb", 2 * 1024 * 1024),
+                                                       performer_id=NICO_MEMBER)
+    presets = sifac_native_face.read_presets(common["facial_preset_datas.bin"])
+    morph = sifac_native_face.read_morph_animation(animation)
+    blinks, eyelid_coverage = sifac_native_eye_binding.blink_cues(timeline, presets, morph, audio_lead=lead, duration=duration)
+    gaze, gaze_coverage = sifac_native_eye_binding.gaze_cues(timeline, audio_lead=lead, duration=duration)
+    require(eyelid_coverage["boundBlinkCommands"] == 6 and gaze_coverage["boundCommands"] == 17,
+            "The selected character files do not reproduce the verified 0540 blink and gaze counts.")
+    return blinks, gaze, {"eyelids": eyelid_coverage, "gaze": gaze_coverage}
+
+
+def _ready_timeline(raw, duration, lips=None, *, face=None):
     parsed = parse_timeline(raw, "0540")
     bound = None
     if lips is not None:
         bound = sifac_native_lips.bind_native_track(parsed["tracks"], lips, member_slot=1)
         tracks = [bound if track["id"] == bound["id"] else track for track in parsed["tracks"]]
         raw = export_timeline(raw, "0540", tracks)
+    if face is not None:
+        from webtools.core import sifac_native_eye_binding
+
+        blinks, gaze, _ = face
+        raw = sifac_native_eye_binding.patch_timeline(raw, "0540", blinks=blinks, gaze=gaze, member_slot=1)
     environment = UnityPy.load(raw)
     objects = {obj.path_id: obj for obj in environment.objects}
     body = None
     for track in parsed["tracks"]:
         name = track["label"]
         if track["kind"] == "group" or name == "CameraMotion/Camera1" or bound and bound["id"] == track["id"]:
+            continue
+        if (face is not None and track["kind"] in ("eyes", "gaze")
+                and track.get("binding") == "/EntryPoint/Live/Members/Member1"):
             continue
         obj = objects[int(track["id"].rsplit(":", 1)[1])]
         tree = obj.read_typetree(check_read=True)
@@ -180,20 +213,30 @@ def main():
     parser.add_argument("--score", type=Path)
     parser.add_argument("--stage-motion", type=Path)
     parser.add_argument("--bscam", type=Path)
+    parser.add_argument("--character-timeline", type=Path)
+    parser.add_argument("--common-face-pac", type=Path)
+    parser.add_argument("--character-face-pac", type=Path)
     args = parser.parse_args()
     source, output = args.source.resolve(strict=True), args.output.resolve()
     require(not output.exists() and not output.is_relative_to(source), "Choose a fresh output outside source data.")
     duration = 110.7
     require((args.lyrics is None) == (args.score is None), "Choose both the SIFAC lyrics and its original song score.")
+    face_sources = (args.character_timeline, args.common_face_pac, args.character_face_pac)
+    with_face = any(face_sources)
+    require(not with_face or all(face_sources) and args.score is not None,
+            "Choose the facial timeline, common and Nico archives, and the original song score together.")
     lips = None
+    face = None
     if args.lyrics is not None:
         audio_lead, _ = sifac_stage_program.score_clock(args.score)
         lips = sifac_native_lips.lyrics(args.lyrics.read_bytes(), performer_id=NICO_MEMBER, audio_lead=audio_lead,
                                        duration=duration)
+        if with_face:
+            face = _face_source(args, audio_lead, duration)
     timeline = args.timeline.read_bytes()
     if args.bscam is not None:
         timeline = _source_camera(timeline, args.bscam.read_bytes())
-    timeline = _ready_timeline(timeline, duration, lips)
+    timeline = _ready_timeline(timeline, duration, lips, face=face)
     body = _ready_body(args.body.read_bytes(), duration)
     source_catalogs = copied_catalogs(source / "assets/db/gl")
     original_hashes = {path.name: digest(path) for path in source_catalogs}
@@ -239,6 +282,8 @@ def main():
                        packs={path.name: digest(path) for path in (root / "static").iterdir()},
                        sourceCatalogSha256=original_hashes,
                        preflight=_verify_preflight(root, gl, live_id, receipt))
+        if face is not None:
+            receipt["sourceEyes"] = face[2]
         (root / "registration.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
         root.rename(output)
     print(json.dumps(receipt, indent=2))
