@@ -101,6 +101,7 @@ if [[ ${#probe[@]} == 0 ]]; then
     "$root/qa/native-mv/standalone/prepare_server.py" --fixture "$fixture" --destination "$server")
   [[ "$live" =~ ^[1-9][0-9]*$ ]]
   export REGISTERED_STANDALONE_FIXTURE="$fixture" REGISTERED_STANDALONE_METRICS="$metrics" MV_EXPORT_LIVE="$live"
+  export REGISTERED_STANDALONE_OBSERVE_DEPTH=1
 fi
 
 progress android
