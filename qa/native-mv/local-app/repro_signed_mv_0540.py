@@ -18,7 +18,9 @@ from install_mv_song_pack_qa import (
 
 LOAD_GAME = ("Load MV from game", "게임에서 MV 불러오기", "ゲームからMVを読み込む")
 LOAD_MV = ("Load MV", "MV 불러오기", "MVを読み込む")
-SEARCH = ("Search MVs", "MV 검색")
+SEARCH = ("Search MVs", "MV 검색", "MVを検索")
+COSTUME = ("Customize", "커스터마이즈", "カスタマイズ")
+MODEL_TAB = ("3D Model", "3D Models", "3D 모델", "3Dモデル")
 ORIGINAL_DECK = ("Original", "오리지널", "オリジナル")
 EVENTS = {
     "packPreparationStarted": r"MV_EDITOR native preview pack preparation started",
@@ -66,9 +68,11 @@ def click(device, name, finder: Callable, seconds=45):
     return node
 
 
-def configure_picker(device, use_original):
+def configure_picker(device, use_original, result):
+    result["step"] = "openCatalog"
     click(device, "the 3D MV catalog button",
           lambda nodes: find(nodes, "mv-import-game", LOAD_GAME))
+    result["step"] = "searchInstall"
     click(device, "the 3D MV search field",
           lambda nodes: find(nodes, "mv-game-search", SEARCH))
     device.run("shell", "input", "text", "93000")
@@ -79,11 +83,13 @@ def configure_picker(device, use_original):
     wait_for("only the requested song in the real 3D MV picker",
              lambda: next((node for node in ui_tree(device) if song(node)), None), 90)
     if use_original:
+        result["step"] = "selectOriginalDeck"
         click(device, "the native catalog costume deck selector",
-              lambda nodes: find(nodes, "mv-game-deck", ("Customize", "사용자 지정", "カスタマイズ")))
+              lambda nodes: find(nodes, "mv-game-deck", COSTUME + ORIGINAL_DECK))
         click(device, "the Original costume deck",
               lambda nodes: find(nodes, "", ORIGINAL_DECK))
     deck_label = next((label(node) for node in ui_tree(device) if has_id(node, "mv-game-deck")), "")
+    result["step"] = "loadMv"
     click(device, "the genuine Load MV action", lambda nodes: find(
         nodes, "mv-game-load", LOAD_MV, check=lambda node: node.get("enabled") == "true"))
     return deck_label in ORIGINAL_DECK
@@ -95,6 +101,31 @@ def restore_editor(device):
     node = wait_for("the real Android 3D MV tab", device.tab_position, 150)
     device.run("shell", "input", "tap", *map(str, node))
     return pid
+
+
+def reenter_mv_tab(device):
+    # The initial tab may have been selected while the embedded server was still booting.
+    model = next((node for node in ui_tree(device) if label(node) in MODEL_TAB and position(node)), None)
+    if model is not None:
+        device.run("shell", "input", "tap", *map(str, position(model)))
+    node = wait_for("the ready Android 3D MV tab", device.tab_position, 40)
+    device.run("shell", "input", "tap", *map(str, node))
+
+
+def picker_tree_state(device):
+    nodes = ui_tree(device)
+    return {
+        "nodes": len(nodes),
+        "webViews": sum(node.get("class") == "android.webkit.WebView" for node in nodes),
+        "mvTabsSelected": sum(label(node) == "3D MV" and node.get("selected") == "true" for node in nodes),
+        "recognizableControls": sorted({
+            node.get("resource-id", "").rsplit("/", 1)[-1] for node in nodes
+            if re.fullmatch(r"(?:[a-zA-Z0-9._:/]+/)?(?:mv|viewer)-[a-z0-9-]+", node.get("resource-id", ""))
+        })[:40],
+        "mvButtonLabels": [label(node) for node in nodes if label(node) in LOAD_GAME + LOAD_MV + SEARCH],
+        "focused": sum(node.get("focused") == "true" for node in nodes),
+        "editorFocused": any(APP in focus for focus in device.window_focus()),
+    }
 
 
 def summarize_log(device):
@@ -125,7 +156,8 @@ def reproduce(device, use_original):
               "stage": "picker", "bodyVisibility": "unverifiedByProductionTelemetry"}
     phase_end = time.monotonic() + 220
     try:
-        result["pickerObservedOriginal"] = configure_picker(device, use_original)
+        reenter_mv_tab(device)
+        result["pickerObservedOriginal"] = configure_picker(device, use_original, result)
         result["stage"] = "opening"
         while time.monotonic() < phase_end:
             result["events"] = summarize_log(device)
@@ -136,6 +168,7 @@ def reproduce(device, use_original):
         result["stage"] = "observed" if time.monotonic() < phase_end else "playbackTimeout"
     except Exception as error:
         result["failureType"] = type(error).__name__
+        result["pickerTree"] = picker_tree_state(device)
         result["events"] = summarize_log(device)
         result["uiErrors"] = model_errors_from_ui(device)
     print(json.dumps(result, sort_keys=True, ensure_ascii=False), flush=True)
