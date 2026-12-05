@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from registered_replay import Playback, RibbonWitness, StageCrackerWitness, StageShaftWitness, StageTransformWitness
-from registered_replay import cracker_receipt, original_tab, run_registered
+from registered_replay import cracker_receipt, original_tab, run_registered, stage_rig_receipt
 
 
 TARGET = {"live": 93000, "asset": 9300001, "timeline": "test-timeline", "stage": "test-stage", "stageModel": "test-model",
@@ -44,6 +44,19 @@ def cracker(row, **changes):
 
 
 class RegisteredReplayTest(unittest.TestCase):
+    def test_native_stage_rig_receipt_distinguishes_the_authored_scene_from_a_stock_namesake(self):
+        markers = {"serializedAnimator": True, "floorPresent": True, "crackerPresent": True}
+        stock = {"rootCount": 2, "authoredRoots": 1, "directRigs": 0}
+        author = {"rootCount": 3, "authoredRoots": 1, "directRigs": 1, "privatePath": "must not leave runner"}
+        self.assertFalse(stage_rig_receipt({"matches": 0, "sameNameScenes": 1, "rootSignatures": [stock]})["verified"])
+        observed = {**markers, "matches": 1, "sameNameScenes": 2, "rootSignatures": [stock, author],
+                    "relativePath": "bg0006_01_mdl/ElichikaStageRig"}
+        receipt = stage_rig_receipt(observed)
+        self.assertTrue(receipt["verified"])
+        self.assertEqual(receipt["sameNameScenes"], 2)
+        self.assertNotIn("privatePath", receipt["rootSignatures"][1])
+        self.assertFalse(stage_rig_receipt(dict(observed, matches=2))["verified"])
+
     def test_ribbon_needs_motion_in_the_same_visible_weighted_native_joint(self):
         def witness_for(*, weighted=True, instance=5, moved=True, late_time=103.):
             witness = RibbonWitness()

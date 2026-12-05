@@ -63,9 +63,11 @@ jobs:
             "repos/$GITHUB_REPOSITORY/releases/assets/$DRAFT_ASSET_ID" > "$package"
           printf '0d59c5c2b2e5e4e347b039bebf76fab92c2b19449e68d77cfe7d40b057c41de3  %s\n' "$package" | sha256sum --check --status
       - name: Verify native rhythm endpoints reject both chartless metadata aliases
-        run: go test ./handler/live -run '^TestChartlessMVNeverStartsOrSkipsRhythmGameplay$' -count=1
+        run: go test -tags elichika_inprocess ./handler/live -run '^TestChartlessMVNeverStartsOrSkipsRhythmGameplay$' -count=1
       - name: Verify private 0540 native playback from ordinary Original deck input
         shell: bash
+        env:
+          REGISTERED_PREFER_SAME_SCENE_PICKER: '0'
         run: |
           set -euo pipefail
           package="$RUNNER_TEMP/standalone-stock/SIFAC-0540.sifasmv"

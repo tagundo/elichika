@@ -1,6 +1,7 @@
   // Inserted only in the private standalone QA observer copy.
   var registeredMachine = null, registeredNonce = null, registeredGeneration = 0;
   var registeredRibbonWeighted = false, registeredRibbonWeightReads = 0;
+  var registeredStageProbe = null, registeredStageReads = 0, registeredAssetIdentity = null;
   ALLOW["UnityEngine.Shader"].push("GetGlobalTexture");
   SIG["UnityEngine.Shader::GetGlobalTexture"] = INT;
   ALLOW["UnityEngine.RenderTexture"].push("get_depth", "IsCreated");
@@ -26,6 +27,9 @@
       registeredGeneration += 1;
       registeredRibbonWeighted = false;
       registeredRibbonWeightReads = 0;
+      registeredStageProbe = null;
+      registeredStageReads = 0;
+      registeredAssetIdentity = null;
     }
     result.live = H.call(selected, "get_LiveMasterId");
     result.musicGeneration = registeredGeneration;
@@ -41,13 +45,97 @@
   }
 
   function registeredStageRig(ctx, stage) {
-    // Resolve the actual additive scene's root, which the Timeline binder addresses
-    // below /EntryPoint/Live/Stages/MainStage rather than in the actor hierarchy.
-    var roots = items(H.call(stage, "GetRootGameObjects"), 32).filter(function (root) {
-      return alive(root) && nameOf(ctx, root) === "bg0006_01_mdl";
+    if (registeredStageProbe && alive(registeredStageProbe.rig) || registeredStageReads >= 6) return registeredStageProbe;
+    registeredStageReads++;
+    var gameObject = "UnityEngine.GameObject", transform = "UnityEngine.Transform";
+    var animator = H.findClass("UnityEngine.Animator", true);
+    var rigName = "ElichikaStageRig", rootName = "bg0006_01_mdl", expectedScene = "bg0006_01_s1";
+    var candidates = new Map(), proof = {rootEnumeration: false, directFind: false, matches: 0};
+
+    function hasScene(go) {
+      var scene = H.call(go, "get_scene");
+      var name = H.call(scene, "get_name");
+      return name && name.content === expectedScene && H.call(scene, "get_isLoaded") === true;
+    }
+
+    function add(go) {
+      if (!alive(go) || nameOf(ctx, go) !== rigName || !hasScene(go) || !activeGo(ctx, go)) return false;
+      candidates.set(iid(go), go);
+      return true;
+    }
+
+    var scenes = [];
+    try {
+      var sceneManager = H.findClass("UnityEngine.SceneManagement.SceneManager", true);
+      var total = H.call(sceneManager, "get_sceneCount");
+      proof.sceneInventoryBounded = Number.isInteger(total) && total > 0 && total <= 32;
+      if (proof.sceneInventoryBounded) for (var i = 0; i < total; i++) {
+        var candidate = H.call(sceneManager, "GetSceneAt", [i]);
+        var sceneName = H.call(candidate, "get_name");
+        if (sceneName && sceneName.content === expectedScene && H.call(candidate, "get_isLoaded") === true) scenes.push(candidate);
+      }
+    } catch (_) {}
+    proof.sameNameScenes = scenes.length;
+    proof.rootSignatures = [];
+    (scenes.length ? scenes : [stage]).forEach(function (candidate) {
+      try {
+        var roots = items(H.call(candidate, "GetRootGameObjects"), 32);
+        var signature = {rootCount: roots.total, authoredRoots: 0, directRigs: 0};
+        proof.rootSignatures.push(signature);
+        proof.rootEnumeration = proof.rootEnumeration || roots.total > 0 && roots.total <= 32;
+        roots.forEach(function (go) {
+          if (!alive(go)) return;
+          if (stripName(nameOf(ctx, go)) === rootName) {
+            signature.authoredRoots++;
+            var rig = refValue(inv(ctx, transform, "Find", trOf(ctx, go), [Il2Cpp.string(rigName)]));
+            if (alive(rig) && add(refValue(inv(ctx, "UnityEngine.Component", "get_gameObject", rig)))) signature.directRigs++;
+          }
+          if (nameOf(ctx, go) === rigName && add(go)) signature.directRigs++;
+        });
+      } catch (_) {}
     });
-    if (roots.length !== 1) return null;
-    return refValue(inv(ctx, "UnityEngine.Transform", "Find", trOf(ctx, roots[0]), [Il2Cpp.string("ElichikaStageRig")]));
+    try { proof.directFind = add(inv(ctx, gameObject, "Find", null, [Il2Cpp.string(rigName)])); } catch (_) {}
+    try {
+      var objects = instances(ctx, animator, 64);
+      proof.animatorInventoryBounded = objects.total <= 64;
+      if (proof.animatorInventoryBounded) objects.forEach(function (component) {
+        var go = refValue(inv(ctx, "UnityEngine.Component", "get_gameObject", component));
+        if (alive(go) && nameOf(ctx, go) === rigName) add(go);
+      });
+    } catch (_) {}
+
+    proof.matches = candidates.size;
+    var rig = null;
+    if (candidates.size === 1) {
+      var root = candidates.values().next().value;
+      rig = trOf(ctx, root);
+      var path = pathInfo(ctx, root).segments;
+      if (path.every(function (part) { return [rootName, rigName, "EntryPoint", "Live", "Stages", "MainStage"].includes(part); })) {
+        proof.relativePath = path.join("/");
+      }
+      try {
+        var attached = componentsOf(ctx, root, animator, 2);
+        proof.serializedAnimator = attached.total === 1 && alive(attached[0]);
+      } catch (_) {}
+      try { proof.floorPresent = alive(inv(ctx, transform, "Find", rig, [Il2Cpp.string("bml_axisNode/LiveStage_root/Glow_Floor_A")])); } catch (_) {}
+      try { proof.crackerPresent = alive(inv(ctx, transform, "Find", rig, [Il2Cpp.string("ElichikaCrackerClock")])); } catch (_) {}
+    }
+    registeredStageProbe = {rig: rig, proof: proof};
+    return registeredStageProbe;
+  }
+
+  function registeredNativeIdentity(expectedPicker) {
+    if (registeredAssetIdentity) return registeredAssetIdentity;
+    var state = H.call(H.findClass("DotUnder.State"), "get_Inst");
+    var selection = H.call(state, "get_LiveMv");
+    if (H.call(selection, "get_LiveMasterId") !== 93000) return null;
+    var picker = H.call(selection, "get_LiveStageMasterId");
+    var vo = H.call(H.findClass("LLAS.DM.LiveMvDM"), "GetLiveMvVO");
+    var asset = H.call(vo, "get_AssetMasterId");
+    var stage = H.call(H.call(H.findClass("LLAS.DM.Dbapi.Live3dAssetMaster"), "Get", [asset]), "get_LiveStageMasterId");
+    var identity = {picker: picker, asset: asset, stage: stage};
+    if (picker === expectedPicker && asset === 9300001 && stage === 1900000001) registeredAssetIdentity = identity;
+    return identity;
   }
 
   function registeredStageFloor(ctx, rig) {
@@ -394,7 +482,7 @@
     return entryExceptionWatch;
   };
 
-  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker, withProp, withEntry, expectedPicker, withRibbon) {
+  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker, withProp, withEntry, expectedPicker, withRibbon, withStageIdentity) {
     requireReady();
     return H.onMain(function () {
       var ctx = new Ctx("frame", {}), result = {scene: H.metadata().scene};
@@ -435,6 +523,9 @@
         return {memberId: member.memberId, suitId: member.suitId};
       });
       result.duration = inv(ctx, "UnityEngine.Playables.PlayableDirector", "get_duration", playable);
+      if (withStageIdentity === true) {
+        try { result.nativeIdentity = registeredNativeIdentity(expectedPicker); } catch (_) {}
+      }
       var openingWindow = result.seconds >= .5 && result.seconds <= 9;
       var propWindow = withProp === true && openingWindow;
       var ribbonWindow = withRibbon === true && (openingWindow || result.seconds >= 53 && result.seconds <= 57 ||
@@ -471,7 +562,13 @@
         });
         if (floorWindow || shaftWindow || crackerWindow) {
           var rig = null;
-          try { rig = registeredStageRig(ctx, stage); } catch (_) {}
+          try {
+            var observation = registeredStageRig(ctx, stage);
+            if (observation) {
+              rig = observation.rig;
+              result.stageRig = observation.proof;
+            }
+          } catch (_) {}
           if (floorWindow) {
             try { result.stageFloor = registeredStageFloor(ctx, rig); } catch (_) { result.stageFloor = null; }
           }

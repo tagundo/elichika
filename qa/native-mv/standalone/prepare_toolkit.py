@@ -157,7 +157,8 @@ function standaloneStageTarget(root,info,options,screen,raycaster) {
 DECK_ANCHOR = "            if choose(tree, [r'^PlayButton$'], 'start-mv'):\n"
 DECK_PLAY = """            native_picker_ready = (os.getenv('REGISTERED_EXPECT_NATIVE_PICKER') != '1'
                                    or (deck_observation['nativePickerVerified'] is True
-                                       and (same_scene_selected or deck_observation['sameScenePickerFallback'])))
+                                       and (not prefer_same_scene or same_scene_selected
+                                            or deck_observation['sameScenePickerFallback'])))
             native_play_ready = deck_live == TARGET and original is True and native_picker_ready
             if native_play_ready:
                 from entry_diagnostics import native_catalog_receipt, read_catalog_probe, read_entry_marker
@@ -199,9 +200,18 @@ DECK_GATE = """            from registered_replay import (
             deck_observation['pointerReceiverVerified'] = deck_observation['pointerTaps'] == 1
             deck_observation['stagePointerTaps'] = state.get('registered_stage_pointer_taps', 0)
             deck_observation['stagePointerReceiverVerified'] = deck_observation['stagePointerTaps'] == 1
+            prefer_same_scene = os.getenv('REGISTERED_PREFER_SAME_SCENE_PICKER', '1') == '1'
             same_scene_selected = deck_observation['nativeSelectedStage'] == 1000601
-            same_scene_needed = (original is True and deck_observation['nativePickerVerified'] is True
-                                 and os.getenv('REGISTERED_EXPECT_NATIVE_PICKER') == '1' and not same_scene_selected)
+            same_scene_needed = (original is True and deck_observation['nativePickerSlotsVerified'] is True
+                                 and os.getenv('REGISTERED_EXPECT_NATIVE_PICKER') == '1' and not same_scene_selected
+                                 and (prefer_same_scene or not deck_observation['nativePickerVerified']))
+            default_unavailable = (not prefer_same_scene and deck_observation['nativePickerSlotsVerified'] is True
+                                   and not deck_observation['nativePickerVerified'])
+            if original is True:
+                state.setdefault('registered_initial_stage', deck_observation['nativeSelectedStage'])
+            deck_observation['nativeInitialPickerStage'] = state.get('registered_initial_stage')
+            deck_observation['defaultStageUnavailable'] = default_unavailable or state.get('registered_default_stage_unavailable', False)
+            state['registered_default_stage_unavailable'] = deck_observation['defaultStageUnavailable']
             stage_wait = now - state.setdefault('same_scene_picker_started', now) if same_scene_needed else 0
             deck_observation['sameScenePickerWaitSeconds'] = stage_wait
             deck_observation['sameScenePickerFallback'] = same_scene_needed and stage_wait >= SAME_SCENE_PICKER_WAIT_SECONDS

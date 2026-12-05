@@ -174,7 +174,8 @@ def summarize(report, log, exit_code):
                  "originalRaycastGraphicTarget", "originalRaycastReceiverProved", "nativeSurfaceMatches",
                  "screenshotMatches", "popupVisible", "blockerOverCustom", "blockerOverPlay",
                  "initialOriginalSelected", "pointerReceiverVerified", "eventCameraKnown", "eventCameraIsNull",
-                 "eventCameraCenterMatches", "nativePickerVerified", "stageTargetPresent",
+                 "eventCameraCenterMatches", "nativePickerVerified", "nativePickerSlotsVerified", "defaultStageUnavailable",
+                 "stageTargetPresent",
                  "stageTargetReceiverProved", "stagePointerReceiverVerified", "stageTargetClickable", "sameScenePickerFallback")
         evidence = {name: deck[name] for name in flags if type(deck.get(name)) is bool}
         evidence.update({name: deck[name] for name in ("originalTabs", "customTabs", "undecodedTabs", "selectedIndex",
@@ -188,8 +189,9 @@ def summarize(report, log, exit_code):
                       "area-without-button-receiver", "popup", "scene-blocker", "other-deck-control", "other-surface"})
         if hit:
             evidence["originalFirstHit"] = hit
-        if type(deck.get("nativeSelectedStage")) is int and deck["nativeSelectedStage"] in (1000601, 1000702, 1000801):
-            evidence["nativeSelectedStage"] = deck["nativeSelectedStage"]
+        for key in ("nativeSelectedStage", "nativeInitialPickerStage"):
+            if type(deck.get(key)) is int and deck[key] in (1000601, 1000702, 1000801):
+                evidence[key] = deck[key]
         for key, choices in (("blockerOwner", {"back", "transition", "input", "screen", "fade", "loading", "other"}),
                              ("blockerScope", {"tab-group", "popup", "deck", "outside-deck"}),
                              ("stageTargetStatus", {"options", "locked", "unknown-lock", "settings", "setting-button",

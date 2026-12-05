@@ -104,7 +104,8 @@ def target_from_fixture(fixture):
             "stageTransform": stage_transform, "shaftActivationBindings": shafts, "crackerClock": cracker,
             "verifyCorrectedProp": manifest.get("verifyCorrectedProp") is True, "pickerSlots": picker_slots,
             "stageMaster": timeline[0][2], "chartlessNormalDifficultyIds": normal_difficulty_ids,
-            "observeAnimatedRibbon": manifest.get("observeAnimatedRibbon") is True}
+            "observeAnimatedRibbon": manifest.get("observeAnimatedRibbon") is True,
+            "verifyNativeStageIdentity": manifest.get("verifyNativeStageIdentity") is True}
 
 
 DECK_WAIT_SECONDS = 75
@@ -160,7 +161,10 @@ def stage_tab_point(tree, live):
     if not mv or live != 93000 or original_tab(mv, live)[0] is not True:
         return None
     roots = [root for root in mv.get("deckRoots", ()) if root.get("liveMasterId") == live]
-    if len(roots) != 1 or roots[0].get("selectedStageId") not in (1000702, 1000801):
+    if len(roots) != 1 or roots[0].get("selectedStageId") == 1000601:
+        return None
+    options = roots[0].get("stageOptions") or []
+    if len(options) != 3 or any(stage not in options for stage in (1000601, 1000702, 1000801)):
         return None
     return _native_toggle_point(tree, roots[0].get("pickerTarget"))
 
@@ -258,8 +262,7 @@ def deck_evidence(mv, live, selected, waiting, nodes=()):
     root = roots[0] if len(roots) == 1 else {}
     stage_options = root.get("stageOptions") or []
     native_stage = root.get("selectedStageId")
-    native_picker_verified = (len(stage_options) == 3 and native_stage in stage_options
-                              and all(stage in stage_options for stage in (1000601, 1000702, 1000801)))
+    native_slots_verified = len(stage_options) == 3 and all(stage in stage_options for stage in (1000601, 1000702, 1000801))
     stage_target = root.get("pickerTarget") or {}
     return {"rootMatches": mv.get("liveMasterId") == live, "originalTabs": types.count(1),
             "customTabs": types.count(2), "undecodedTabs": types.count(None),
@@ -284,7 +287,8 @@ def deck_evidence(mv, live, selected, waiting, nodes=()):
             "originalAreaSamples": area.get("areaSamples"), "originalBlockedSamples": area.get("blockedSamples"),
             "blockerOverCustom": same_center_hit(blocker, custom), "blockerOverPlay": same_center_hit(blocker, play),
             "nativeStageOptionCount": len(stage_options), "nativeSelectedStage": native_stage,
-            "nativePickerVerified": native_picker_verified,
+            "nativePickerSlotsVerified": native_slots_verified,
+            "nativePickerVerified": native_slots_verified and native_stage in stage_options,
             "stageTargetPresent": bool(stage_target.get("target")), "stageTargetStatus": stage_target.get("status"),
             "stageTargetClickable": (stage_target.get("target") or {}).get("nativeClickable"),
             "stageTargetReceiverProved": (stage_target.get("nativeArea") or {}).get("firstHit") == "original-receiver",
@@ -490,6 +494,28 @@ class RibbonWitness:
                 "localRotationByWindowDegrees": {key: round(value, 3) for key, value in self.angle_windows.items()}}
 
 
+def stage_rig_receipt(observed):
+    if not isinstance(observed, dict):
+        return None
+    flags = ("rootEnumeration", "sceneInventoryBounded", "directFind", "animatorInventoryBounded",
+             "serializedAnimator", "floorPresent", "crackerPresent")
+    receipt = {name: observed[name] for name in flags if type(observed.get(name)) is bool}
+    counts = ("matches", "sameNameScenes")
+    receipt.update({name: observed[name] for name in counts if type(observed.get(name)) is int and 0 <= observed[name] <= 64})
+    signatures = observed.get("rootSignatures")
+    if isinstance(signatures, list) and len(signatures) <= 32:
+        keys = ("rootCount", "authoredRoots", "directRigs")
+        receipt["rootSignatures"] = [{key: item[key] for key in keys if type(item.get(key)) is int and 0 <= item[key] <= 4096}
+                                     for item in signatures if isinstance(item, dict)]
+    known_paths = {"bg0006_01_mdl/ElichikaStageRig", "ElichikaStageRig", SIFAC_STAGE_BINDING.lstrip("/")}
+    path = observed.get("relativePath")
+    if isinstance(path, str) and path in known_paths:
+        receipt["relativePath"] = path
+    receipt["verified"] = (receipt.get("matches") == 1 and
+                           all(receipt.get(key) is True for key in ("serializedAnimator", "floorPresent", "crackerPresent")))
+    return receipt
+
+
 class Playback:
     def __init__(self, target):
         self.target = target
@@ -504,6 +530,8 @@ class Playback:
         self.returned = False
         self.finished = False
         self.member_prop = None
+        self.stage_rig = None
+        self.native_asset = None
         self.ribbon = RibbonWitness() if target.get("observeAnimatedRibbon") else None
         self.stage_transform = StageTransformWitness() if target.get("stageTransform") else None
         shafts = target.get("shaftActivationBindings", 0)
@@ -544,6 +572,9 @@ class Playback:
             return
         if scene not in LIVE_SCENES:
             return
+        rig = stage_rig_receipt(sample.get("stageRig"))
+        if rig is not None and (self.stage_rig is None or rig["verified"] or not self.stage_rig["verified"]):
+            self.stage_rig = rig
         if sample.get("musicFinished") is True:
             if self.terminal is None:
                 self.observe_finish(sample)
@@ -558,6 +589,12 @@ class Playback:
         require(all(sample.get(key) == self.target[key] for key in ("timeline", "stage", "stageModel")),
                 "The standalone engine loaded a different native timeline or stage.")
         require(sample.get("stageLoaded") is True, "The selected Unity stage scene is not loaded.")
+        if self.target.get("verifyNativeStageIdentity") and not self.native_asset:
+            identity = sample.get("nativeIdentity") or {}
+            actual = (identity.get("picker"), identity.get("asset"), identity.get("stage"))
+            expected = (self.target["selectedPicker"], self.target["asset"], self.target["stageMaster"])
+            if actual == expected:
+                self.native_asset = dict(verified=True, picker=actual[0], asset=actual[1], stage=actual[2])
         actor = (self.target["member"], self.target["suit"])
         for key in ("members", "boundMembers"):
             require({(item["memberId"], item["suitId"]) for item in sample.get(key, ())} == {actor},
@@ -628,6 +665,9 @@ class Playback:
             result["nativeStageCracker"] = self.stage_cracker.metrics()
         if self.target.get("verifyCorrectedProp"):
             result["nativeMemberProp"] = self.member_prop or {"verified": False}
+        if self.target.get("verifyNativeStageIdentity"):
+            result["nativeSelectedAssetIdentity"] = self.native_asset or {"verified": False}
+            result["nativeStageRig"] = self.stage_rig or {"verified": False}
         if self.ribbon:
             result["nativeMemberRibbon"] = self.ribbon.metrics()
         return result
@@ -691,6 +731,7 @@ def run_registered(context):
                                                 for stage, position, asset in target["pickerSlots"]]
             proof["nativeSelectedPickerStage"] = selected
             proof["nativeCatalogStageMasterId"] = target["stageMaster"]
+            target["selectedPicker"] = selected
         playback = Playback(target)
         started = time.monotonic()
         entry_deadline = started + ENTRY_WAIT_SECONDS
@@ -705,7 +746,8 @@ def run_registered(context):
             sample = context["rpc"](lambda: context["agent"]().exports_sync.registeredmv(
                 target["stageTransform"], observe_depth, playback.stage_shafts is not None,
                 playback.stage_cracker is not None, target.get("verifyCorrectedProp") is True,
-                observing_entry, proof.get("nativeSelectedPickerStage"), playback.ribbon is not None), timeout=8)
+                observing_entry, proof.get("nativeSelectedPickerStage"), playback.ribbon is not None,
+                target.get("verifyNativeStageIdentity") is True), timeout=8)
             if observing_entry:
                 entry.observe(sample.get("scene"), sample.get("entry"))
             playback.observe(sample, time.monotonic())
@@ -723,6 +765,13 @@ def run_registered(context):
         context["lifetime"]("registered-finish")
         require_standalone(context)
         proof.update(playback.metrics())
+        if target.get("verifyNativeStageIdentity"):
+            proof["phase"] = "stage-identity"
+            require(playback.native_asset is not None and proof["nativeStageRig"]["verified"],
+                    "The original client did not establish the registered stage asset and its active native rig.")
+        if target.get("verifyCorrectedProp"):
+            proof["phase"] = "member-prop"
+            require(proof["nativeMemberProp"]["verified"], "The original client did not render the complete LeftHand prop.")
         if playback.stage_transform:
             proof["phase"] = "stage-transform"
             require(proof["nativeStageTransform"]["verified"], "The native stage transform did not follow both source holds.")
@@ -735,7 +784,7 @@ def run_registered(context):
         proof.update(status="verified", phase="finished")
         result["status"] = VERIFIED
     except (AssertionError, RuntimeError, ValueError, OSError, KeyError) as error:
-        if playback is not None and proof["phase"] not in {"stage-transform", "stage-shafts", "stage-cracker"}:
+        if playback is not None and proof["phase"] not in {"stage-identity", "member-prop", "stage-transform", "stage-shafts", "stage-cracker"}:
             proof["phase"] = playback.phase
         proof.update(failureType=type(error).__name__)
         sites = {"run_registered", "metrics", "observe", "observe_finish", "identity", "require_standalone"}

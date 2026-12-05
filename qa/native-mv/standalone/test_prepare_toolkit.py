@@ -132,6 +132,21 @@ class RegisteredToolkitHandoffTest(unittest.TestCase):
         run.assert_called_once()
         self.assertTrue(result["registered_deck"]["sameScenePickerFallback"])
 
+    def test_packaged_run_accepts_the_native_default_without_touching_the_stage_picker(self):
+        tab = {"deckType": 1, "liveMasterId": 93000, "toggle": {"isOn": True}}
+        root = {"liveMasterId": 93000, "stageOptions": [1000601, 1000702, 1000801]}
+        with patch.dict(os.environ, {"REGISTERED_EXPECT_NATIVE_PICKER": "1", "REGISTERED_PREFER_SAME_SCENE_PICKER": "0"}):
+            for stage in (1000801, None):
+                mv = {"liveMasterId": 93000, "deckTabGroups": [{"tabs": [tab]}],
+                      "deckRoots": [dict(root, selectedStageId=stage)]}
+                tap = Mock()
+                _, choose, _, run, result, _ = self.run_deck(selected_live=93000, original=True, tap=tap,
+                    first={"features": {"mv": mv}, "nodes": []})
+                self.assertEqual(choose.call_count, int(stage is not None))
+                self.assertEqual(run.call_count, int(stage is not None))
+                tap.assert_not_called()
+                self.assertIs(result["registered_deck"]["defaultStageUnavailable"], stage is None)
+
     def test_stock_deck_probe_checks_the_exact_selected_original_and_has_no_play_action(self):
         focus = registered_focus(self.ordinary, stop_at_deck=True)
         self.assertIn(DECK_STOP, focus)
