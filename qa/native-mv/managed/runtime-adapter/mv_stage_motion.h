@@ -26,10 +26,19 @@ struct Curve {
     uint8_t property;
     std::vector<Key> keys;
 };
+struct BeamSpan { double start, end, phase; };
+struct Beam {
+    std::string path;
+    uint8_t rays;
+    uint16_t interval;
+    float radius, depth, midpoint, nearWidth, farWidth, rotation, spread;
+    std::vector<BeamSpan> spans;
+};
 struct Motion {
     std::string scene, modelKey;
     float duration;
     std::vector<Curve> curves, materialCurves;
+    std::vector<Beam> beams;
 };
 
 class Reader {
@@ -47,6 +56,15 @@ public:
         static_assert(sizeof(float) == 4);
         const uint32_t bits = integer(4);
         float value;
+        std::memcpy(&value, &bits, sizeof(value));
+        return value;
+    }
+
+    double real64() {
+        static_assert(sizeof(double) == 8);
+        uint64_t bits = integer(4);
+        bits |= static_cast<uint64_t>(integer(4)) << 32;
+        double value;
         std::memcpy(&value, &bits, sizeof(value));
         return value;
     }
@@ -133,11 +151,48 @@ inline void decodeCurves(Reader &read, std::vector<Curve> &curves, uint32_t coun
     }
 }
 
+inline void decodeBeams(Reader &read, Motion &motion) {
+    const auto count = read.integer(2);
+    if (count == 0 || count > 8) throw std::runtime_error("Invalid stage laser emitter count");
+    motion.beams.reserve(count);
+    std::set<std::string> seen;
+    for (uint32_t i = 0; i < count; ++i) {
+        const auto pathSize = read.integer(2), rays = read.integer(1), interval = read.integer(2), spans = read.integer(2);
+        Beam beam{"", static_cast<uint8_t>(rays), static_cast<uint16_t>(interval), read.real(), read.real(),
+                  read.real(), read.real(), read.real(), read.real(), read.real(), {}};
+        if (pathSize > 512 || !rays || rays > 14 || !spans || spans > 256 ||
+            !(std::abs(beam.radius) <= 10000 && beam.depth > 0 && beam.depth <= 10000 &&
+              beam.midpoint > 0 && beam.midpoint < 1 && beam.nearWidth >= 0 && beam.nearWidth <= 10000 &&
+              beam.farWidth >= 0 && beam.farWidth <= 10000 && std::abs(beam.rotation) <= 720 && std::abs(beam.spread) <= 720)) {
+            throw std::runtime_error("Invalid stage laser beam preset");
+        }
+        beam.path = read.text(pathSize);
+        const size_t delimiter = beam.path.find_last_of('/');
+        const auto endpoint = std::string_view(beam.path).substr(delimiter == std::string::npos ? 0 : delimiter + 1);
+        if (!path(beam.path) || endpoint != "BeamMesh" || !seen.insert(beam.path).second) {
+            throw std::runtime_error("Invalid or ambiguous stage laser mesh path");
+        }
+        beam.spans.reserve(spans);
+        double previous = 0;
+        for (uint32_t j = 0; j < spans; ++j) {
+            const BeamSpan span{read.real64(), read.real64(), read.real64()};
+            if (!(span.start >= previous && span.start < span.end && span.end <= motion.duration + 0.0001 &&
+                  span.phase >= 0 && span.end - span.start + span.phase <= 900)) {
+                throw std::runtime_error("Invalid or overlapping stage laser spans");
+            }
+            beam.spans.push_back(span);
+            previous = span.end;
+        }
+        motion.beams.push_back(std::move(beam));
+    }
+}
+
 inline Motion decode(const uint8_t *data, size_t size, int32_t expectedAsset) {
     if (!data || size > maxBytes || expectedAsset <= 0) throw std::runtime_error("Invalid original stage motion input");
     Reader read(data, size);
     const auto version = read.text(8);
-    const bool material = version == std::string_view("MVSTG02\0", 8);
+    const bool laser = version == std::string_view("MVSTG03\0", 8);
+    const bool material = laser || version == std::string_view("MVSTG02\0", 8);
     if ((!material && version != std::string_view("MVSTG01\0", 8)) || read.integer(4) != static_cast<uint32_t>(expectedAsset)) {
         throw std::runtime_error("Original stage motion belongs to another asset");
     }
@@ -145,14 +200,15 @@ inline Motion decode(const uint8_t *data, size_t size, int32_t expectedAsset) {
     const auto count = read.integer(4), sceneSize = read.integer(2), keySize = read.integer(2);
     const auto materialCount = material ? read.integer(4) : 0;
     if (!(duration > 0 && duration <= 900) || count > maxCurves || materialCount > maxCurves - count ||
-        (material && !materialCount) || count + materialCount == 0 || sceneSize > 24 || keySize > 63) {
+        (!laser && ((material && !materialCount) || count + materialCount == 0)) || sceneSize > 24 || keySize > 63) {
         throw std::runtime_error("Invalid original stage motion header");
     }
-    Motion motion{read.text(sceneSize), read.text(keySize), duration, {}, {}};
+    Motion motion{read.text(sceneSize), read.text(keySize), duration, {}, {}, {}};
     if (!name(motion.scene) || !name(motion.modelKey)) throw std::runtime_error("Invalid original stage motion identity");
     uint32_t total = 0;
     decodeCurves(read, motion.curves, count, total, duration, false);
     decodeCurves(read, motion.materialCurves, materialCount, total, duration, true);
+    if (laser) decodeBeams(read, motion);
     if (!read.empty()) throw std::runtime_error("Unexpected original stage motion trailing data");
     return motion;
 }
