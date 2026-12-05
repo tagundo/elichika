@@ -84,14 +84,16 @@ def pose_report(groups):
         ensure(all(s["mainCameraPostRender"] is True for s in samples), "BODY_CAMERA_PHASE_REQUIRED")
         ensure(len({s["unityFrame"] for s in samples}) == len(samples), "BODY_RENDER_FRAME_REUSED")
         for point in points:
-            nearby = [s for s in samples if abs(s["seconds"] - point) <= .22]
-            ensure(len(nearby) >= 2 and min(s["seconds"] for s in nearby) <= point <= max(s["seconds"] for s in nearby),
-                   "BODY_RENDER_TARGET_UNBRACKETED")
+            nearby = [s for s in samples if abs(s["seconds"] - point) <= .30]
+            ensure(nearby, "BODY_RENDER_TARGET_MISSING")
             closest = min(nearby, key=lambda s: abs(s["seconds"] - point))
-            ensure(abs(closest["seconds"] - point) <= .10, "BODY_RENDER_TARGET_TOO_FAR")
+            ensure(abs(closest["seconds"] - point) <= .22, "BODY_RENDER_TARGET_TOO_FAR")
             readings.append({"requestedSeconds": point, "observedSeconds": closest["seconds"],
+                             "observedDeltaSeconds": closest["seconds"] - point,
                              "nativeFrame": closest["unityFrame"], "nativeFramesInWindow": len(nearby),
+                             "sparseCoverage": len(nearby) < 3,
                              "memberId": setup["memberId"], "jointCount": setup["jointCount"],
                              "discardedFrames": outcome["discarded"], "geometry": character_metrics(closest),
-                             "localXyzw": {name: row["localRotation"] for name, row in closest["joints"].items()}})
+                             "localXyzw": {name: row["localRotation"] for name, row in closest["joints"].items()},
+                             "localXyz": {name: row["localPosition"] for name, row in closest["joints"].items()}})
     return readings

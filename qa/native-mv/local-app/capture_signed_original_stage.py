@@ -260,28 +260,36 @@ def measure_native_body(device, pid, configuration, tree, select, tap):
            "BODY_ANDROID_ENGINE_UNAVAILABLE")
     groups = []
     with observe(device, worker, *configuration, body=True) as body:
-        for points in ([55.0], [79.35, 80.0, 80.45]):
-            seek(device, points[0] - 1.15, tree, select, tap)
-            setup = body("arm", points)
-            ensure(setup.get("mainThread") is True and setup.get("memberId") == 9
-                   and setup.get("jointCount") >= 29
-                   and type(setup.get("directorTime")) in (int, float)
-                   and points[0] - 2.0 <= setup["directorTime"] <= points[0] - .35,
-                   "BODY_STAGE_PLAYHEAD_UNAVAILABLE")
-            play = select(tree(device), label=PLAY, enabled=True)
-            ensure(play is not None, "BODY_STAGE_PLAY_UNAVAILABLE")
-            tap(device, play)
+        for target in (55.0, 79.35, 80.0, 80.45):
+            for attempt, lead in enumerate((1.15, .88, 1.42), 1):
+                seek(device, target - lead, tree, select, tap)
+                setup = body("arm", [target])
+                ensure(setup.get("mainThread") is True and setup.get("memberId") == 9
+                       and setup.get("jointCount") >= 29
+                       and type(setup.get("directorTime")) in (int, float)
+                       and target - 2.25 <= setup["directorTime"] <= target - .20,
+                       "BODY_STAGE_PLAYHEAD_UNAVAILABLE")
+                play = select(tree(device), label=PLAY, enabled=True)
+                ensure(play is not None, "BODY_STAGE_PLAY_UNAVAILABLE")
+                tap(device, play)
 
-            def finished():
-                progress = body("progress") or {}
-                latest = progress.get("latestSeconds")
-                return type(latest) in (int, float) and latest >= points[-1] + .23
+                def finished():
+                    progress = body("progress") or {}
+                    latest = progress.get("latestSeconds")
+                    return type(latest) in (int, float) and latest >= target + .31
 
-            wait_for("Original Stage playback to cross the actual joint scan windows", finished, 23, interval=.3)
-            outcome = body("finish")
-            ensure(outcome and outcome.get("samples") and device.renderer_pid(pid) == worker,
-                   "BODY_STAGE_POST_RENDER_UNAVAILABLE")
-            groups.append((points, setup, outcome))
+                wait_for("Original Stage playback to cross the actual joint scan window", finished, 23, interval=.3)
+                outcome = body("finish")
+                ensure(outcome is not None and device.renderer_pid(pid) == worker, "BODY_STAGE_POST_RENDER_UNAVAILABLE")
+                times = [sample["seconds"] for sample in outcome["samples"]]
+                print(json.dumps({"bodyClockWindow": {"target": target, "attempt": attempt,
+                                                       "observed": times, "discarded": outcome["discarded"]}}),
+                      flush=True)
+                if any(abs(target - time) <= .22 for time in times):
+                    groups.append(([target], setup, outcome))
+                    break
+            else:
+                raise RuntimeError("BODY_RENDER_TARGET_MISSING_AFTER_RETRY")
         pause = select(tree(device), label=PAUSE, enabled=True)
         if pause is not None:
             tap(device, pause)

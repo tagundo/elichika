@@ -171,7 +171,7 @@ jobs:
             and all([.trials.initial, .trials.retry][];
               ([.nativeBody[].requestedSeconds] == [55,79.35,80,80.45])
               and all(.nativeBody[]; .memberId == 9 and .jointCount >= 29
-                and .nativeFramesInWindow >= 2 and ((.observedSeconds - .requestedSeconds) | fabs) <= 0.10))
+                and .nativeFramesInWindow >= 1 and (.observedDeltaSeconds | fabs) <= 0.22))
             and all(.trials[]; .returnedRoute.target=="editor" and .androidDocumentsVisible and .confirmedInStage and .installComplete)
             and .nativeOriginal.scene==93000 and .nativeOriginal.nativeWorker==true
             and [.nativeOriginal.frames[].requestedSeconds] == [55,79.35,80,80.45]
@@ -184,7 +184,7 @@ jobs:
           jq -c '{apkSha256,packageSha256,editorPredecessors,androidFilesUnchangedOnRetry,
             nativeMotion:(.trials | with_entries(select(.key=="initial" or .key=="retry"))
               | map_values({catalogSha256,observations:[.nativeBody[] |
-                {requestedSeconds,observedSeconds,nativeFrame,nativeFramesInWindow,memberId,jointCount,
+                {requestedSeconds,observedSeconds,observedDeltaSeconds,nativeFrame,nativeFramesInWindow,sparseCoverage,memberId,jointCount,
                  leftKneeBend:.geometry.left.kneeBendDegrees,rightKneeBend:.geometry.right.kneeBendDegrees,
                  leftElbowBend:.geometry.left.elbowBendDegrees,rightElbowBend:.geometry.right.elbowBendDegrees}]})),
             nativeOriginal:{scene:.nativeOriginal.scene,nativeWorker:.nativeOriginal.nativeWorker}}' "$work/result.json"

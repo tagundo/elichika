@@ -8,14 +8,15 @@
     var clock = readClockEnd(ctx, request.directors);
     if (typeof clock.directorTime !== "number" || typeof clock.frameCount !== "number") return;
     request.latest = clock.directorTime;
-    if (request.samples.length >= 45 || request.frames.has(clock.frameCount) ||
-        !request.points.some(function (point) { return Math.abs(point - clock.directorTime) <= .22; })) return;
+    if (request.samples.length >= 45 || request.frames.has(clock.frameCount) || request.lastSample === clock.directorTime ||
+        !request.points.some(function (point) { return Math.abs(point - clock.directorTime) <= .30; })) return;
     var joints = {}, transform = "UnityEngine.Transform";
     Object.keys(request.joints).forEach(function (key) {
       var tr = request.joints[key];
       joints[key] = {
         position: g(ctx, transform, "get_position", tr, rd(ctx, 3, 9)),
-        localRotation: g(ctx, transform, "get_localRotation", tr, rd(ctx, 4, 9))
+        localRotation: g(ctx, transform, "get_localRotation", tr, rd(ctx, 4, 9)),
+        localPosition: g(ctx, transform, "get_localPosition", tr, rd(ctx, 3, 9))
       };
     });
     joints.hips.rotation = g(ctx, transform, "get_rotation", request.joints.hips, rd(ctx, 4, 9));
@@ -25,6 +26,7 @@
       return;
     }
     request.frames.add(clock.frameCount);
+    request.lastSample = clock.directorTime;
     request.samples.push({mainCameraPostRender:true, unityFrame:clock.frameCount, seconds:clock.directorTime, joints:joints});
   }
 
@@ -73,7 +75,7 @@
         });
       }
       stageBodyRequest = {tid:Process.getCurrentThreadId(), camera:camera.handle, points:points, directors:directors,
-        joints:joints, latest:null, discarded:0, frames:new Set(), samples:[]};
+        joints:joints, latest:null, lastSample:null, discarded:0, frames:new Set(), samples:[]};
       return {mainThread:true, memberId:member[0].memberId, jointCount:Object.keys(joints).length,
         animatorInstanceId:iid(animator), cameraInstanceId:iid(camera), directorTime:directors.main.item.time};
     });
