@@ -1,9 +1,12 @@
   var stageCaptureHook = null, stageCaptureSamples = [];
 
-  rpc.exports.stagecapturearm = function (requestedSeconds) {
+  rpc.exports.stagecapturearm = function (requestedSeconds, actorSuit, actorShader) {
     requireReady();
     if (!Number.isFinite(requestedSeconds) || requestedSeconds <= 0 || requestedSeconds >= 110.7)
       throw new Error("STAGE_CAPTURE_INVALID_TIME");
+    if ((actorSuit !== 400092002 || actorShader !== "AS/Member") &&
+        (actorSuit !== 1000930001 || !/^Elichika\/Member\/elichika_mv_suit_93000_1_[0-9a-f]{16}$/.test(actorShader)))
+      throw new Error("STAGE_CAPTURE_INVALID_ACTOR_PROFILE");
     return H.onMain(function () {
       if (stageCaptureHook) throw new Error("STAGE_CAPTURE_ALREADY_ARMED");
       var ctx = new Ctx("frame", {budget:{soft:250,hard:600}});
@@ -28,8 +31,8 @@
         try { targets[name] = resolvePath(ctx, paths[name]); } catch (_) { targets[name] = null; }
       });
       var members = memberList(ctx), actor = null, actorProbeError = false;
-      if (members.length === 1 && members[0].memberId === 9 && members[0].suitId === 400092002) {
-        try { actor = locateActorLighting(ctx, members[0]); } catch (_) { actorProbeError = true; }
+      if (members.length === 1 && members[0].memberId === 9 && members[0].suitId === actorSuit) {
+        try { actor = locateActorLighting(ctx, members[0], [actorShader]); } catch (_) { actorProbeError = true; }
       }
       stageCaptureSamples = [];
       stageCaptureHook = Interceptor.attach(callback.virtualAddress, {
@@ -48,12 +51,16 @@
                 var target = targets[name];
                 activeTargets[name] = alive(target) ? activeGo(frameCtx, target) : null;
               });
-              var actorLighting = null;
+              var actorLighting = null, cameraData = null;
               if (actor && clock.directorTime >= .75 && clock.directorTime <= 3.4) {
-                try { actorLighting = readActorLighting(frameCtx, actor); } catch (_) { actorProbeError = true; }
+                try {
+                  actorLighting = readActorLighting(frameCtx, actor);
+                  cameraData = readDirectionalCamera(frameCtx, camera);
+                } catch (_) { actorProbeError = true; }
               }
               stageCaptureSamples.push({seconds:clock.directorTime, frame:clock.frameCount, atMs:frameTime,
-                stageObjectsActive:activeTargets, actorLighting:actorLighting, actorLightingProbeError:actorProbeError});
+                stageObjectsActive:activeTargets, camera:cameraData,
+                actorLighting:actorLighting, actorLightingProbeError:actorProbeError});
             }
           } catch (_) {}
         }

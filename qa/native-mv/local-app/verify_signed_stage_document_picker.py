@@ -183,6 +183,7 @@ def main():
     parser.add_argument("--post-observer-server", type=Path)
     parser.add_argument("--post-observer-toolkit", type=Path)
     parser.add_argument("--compare-native-body", action="store_true")
+    parser.add_argument("--compare-directional-shader")
     parser.add_argument("--expected-editor-predecessors", type=int, default=2)
     args = parser.parse_args()
     capture_requested = args.private_original_frames is not None
@@ -194,6 +195,11 @@ def main():
         parser.error("the optional post observer requires a capture and both pinned observer files")
     if args.compare_native_body and not (upgrade_requested and args.require_original_mode and args.post_observer_server):
         parser.error("native body comparison requires an exact predecessor, Original mode and the pinned observer")
+    if args.compare_directional_shader and not (
+            upgrade_requested and capture_requested and args.require_original_mode and args.post_observer_server
+            and not args.compare_native_body and re.fullmatch(
+                r"Elichika/Member/elichika_mv_suit_93000_1_[0-9a-f]{16}", args.compare_directional_shader)):
+        parser.error("directional comparison requires the two exact packs, the scoped shader and the native observer")
     if not capture_requested and not upgrade_requested:
         parser.error("the upgrade gate requires --previous and --previous-sha256")
     report = {"status": "IN_PROGRESS", "phase": "identify", "apkSha256": args.apk_sha256,
@@ -214,6 +220,9 @@ def main():
             operations = [("initial", PREVIOUS_FILE, None, before, before_pack),
                           ("upgrade", UPDATE_FILE, before, after, next_pack),
                           ("retry", UPDATE_FILE, after, after, next_pack)]
+            if args.compare_directional_shader:
+                operations.pop()
+                report["previousPackageSha256"] = args.previous_sha256
         else:
             operations = [("capture", UPDATE_FILE, None, after, next_pack)]
         device = Device("adb", args.serial, isolated_editor=capture_requested)
@@ -267,6 +276,16 @@ def main():
                     report["androidFilesUnchangedOnRetry"] = True
                 hashes = current
                 trials[label].update(catalogSha256=expected, payloadFiles=len(package["files"]))
+                if args.compare_directional_shader and label == "initial":
+                    from capture_signed_original_stage import capture_original
+
+                    report["phase"] = "warm-original"
+                    observe(device, "the installed C preview in Original mode", seconds=210,
+                            label=WEB_PREVIEW, enabled=True)
+                    report["warmOriginal"] = capture_original(
+                        device, pid, args.private_original_frames, tree, select, tap,
+                        post_observer=observer_config, shot_prefix="control")
+                    device.require_pid(pid)
                 if args.compare_native_body and label in ("initial", "retry"):
                     from capture_signed_original_stage import measure_native_body
 
@@ -285,13 +304,23 @@ def main():
                 from capture_signed_original_stage import capture_original
 
                 report["phase"] = "original-frame-capture"
-                report["nativeOriginal"] = capture_original(device, pid, args.private_original_frames, tree, select, tap,
-                                                           post_observer=None if args.compare_native_body else observer_config)
+                report["nativeOriginal"] = capture_original(
+                    device, pid, args.private_original_frames, tree, select, tap,
+                    post_observer=None if args.compare_native_body else observer_config,
+                    shot_prefix="directional" if args.compare_directional_shader else None,
+                    actor_suit=1000930001 if args.compare_directional_shader else 400092002,
+                    actor_shader=args.compare_directional_shader or "AS/Member", prior=report.get("warmOriginal"))
+                if args.compare_directional_shader:
+                    device.require_pid(pid)
+                    ensure(device.run("shell", "cmd", "activity", "get-current-user").strip() == user,
+                           "The Android user changed between the warm pack and the directional upgrade")
+                    report["sameEditorProcessAndUser"] = True
+                    report["reusedNativeWorker"] = report["nativeOriginal"]["nativeWorkerIdentity"] == report["warmOriginal"]["nativeWorkerIdentity"]
         report.update(status="PASS_SIGNED_ANDROID_STAGE_ORIGINAL_CAPTURE" if capture_requested
                       else "PASS_SIGNED_ANDROID_STAGE_SAF_INSTALL", phase="finished")
     except Exception as error:
         report.update(status="FAIL_SIGNED_ANDROID_STAGE_SAF_INSTALL", failureType=type(error).__name__)
-        if device and (report["phase"] in report["trials"] or report["phase"] in {"original-mode", "original-frame-capture"}):
+        if device and (report["phase"] in report["trials"] or report["phase"] in {"warm-original", "original-mode", "original-frame-capture"}):
             try:
                 report["visibleControls"] = visible_controls(device)
             except (RuntimeError, subprocess.SubprocessError):

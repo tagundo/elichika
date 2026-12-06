@@ -22,7 +22,7 @@ PAUSE = ("Pause", "일시 정지", "一時停止")
 SIDE_PANEL = ("Side panel", "사이드 패널", "サイドパネル")
 TIMELINE_GRIP = ("Timeline height", "타임라인 높이", "タイムラインの高さ")
 PNG_NAMES = {
-    2.0: "0540-Pedestrian-Mall-Original-Lighting-Establishing.png",
+    1.938: "0540-Pedestrian-Mall-Original-Lighting-Establishing.png",
 }
 
 
@@ -145,10 +145,11 @@ def expand_preview(device, pid, initial, tree, select, tap):
     return final, observed
 
 
-def active_frame(device, pid, worker, viewport, directory, timestamp, tree, select, tap, observe_frame):
+def active_frame(device, pid, worker, viewport, directory, timestamp, tree, select, tap, observe_frame,
+                 actor_suit, actor_shader):
     for lead in (.80, 1.20, 1.65):
         old_tokens = {match[1] for match in SEEK_ACK.finditer(device.native_mv_log(worker))}
-        held = seek(device, timestamp - lead, tree, select, tap)
+        held = seek(device, max(.1, timestamp - lead), tree, select, tap)
 
         def seek_ack():
             for match in reversed(list(SEEK_ACK.finditer(device.native_mv_log(worker)))):
@@ -160,7 +161,7 @@ def active_frame(device, pid, worker, viewport, directory, timestamp, tree, sele
         acknowledgement = wait_for("a fresh native director/audio seek acknowledgement", seek_ack, 15)
         play = select(tree(device), label=PLAY, enabled=True)
         ensure(play is not None, "Stage Play was unavailable for active capture")
-        arm = observe_frame("arm", timestamp)
+        arm = observe_frame("arm", timestamp, actor_suit, actor_shader)
         ensure(arm["nativeCamera"] and abs(arm["heldSeconds"] - acknowledgement["director"]) < .06,
                "The exact native camera and timeline did not settle to the requested lead-in")
         remote = "/data/local/tmp/elichika-native-stage-capture"
@@ -211,6 +212,7 @@ def active_frame(device, pid, worker, viewport, directory, timestamp, tree, sele
                                "nativeFrame": frame["frame"], "renderToCaptureMs": lag,
                                "nativeFramesObserved": len(native), "seekAck": acknowledgement,
                                "stageObjectsActive": frame["stageObjectsActive"],
+                               "camera": frame["camera"],
                                "actorLightingBound": arm["actorLightingBound"],
                                "actorLightingProbeError": frame["actorLightingProbeError"],
                                "actorLighting": frame["actorLighting"]}
@@ -287,14 +289,19 @@ def measure_native_body(device, pid, configuration, tree, select, tap):
     return pose_report(groups)
 
 
-def capture_original(device, pid, directory, tree, select, tap, *, post_observer=None):
-    directory.mkdir(mode=0o700)
+def capture_original(device, pid, directory, tree, select, tap, *, post_observer=None,
+                     shot_prefix=None, actor_suit=400092002, actor_shader="AS/Member", prior=None):
+    directory.mkdir(mode=0o700, exist_ok=prior is not None)
     worker, viewport = wait_for("the original Unity frame of exact GL live 93000",
                                 lambda: worker_ready(device, pid), 185, interval=1)
     device.require_same_apk_uid(pid, worker)
     ensure(set(device.original_mappings(worker)) == {"libunity.so", "libil2cpp.so"},
            "The Android worker did not map the actual Original Unity runtime")
-    viewport, layout = expand_preview(device, pid, viewport, tree, select, tap)
+    if prior and tuple(prior["viewport"]) == tuple(viewport):
+        layout = prior["layout"]
+    else:
+        viewport, layout = expand_preview(device, pid, viewport, tree, select, tap)
+    worker_start = device.run("shell", "cat", f"/proc/{worker}/stat", timeout=6).rsplit(")", 1)[-1].split()[19]
     from signed_original_post_observer import observe
 
     ensure(post_observer is not None, "Active native Stage capture needs the signed-worker frame observer")
@@ -302,8 +309,13 @@ def capture_original(device, pid, directory, tree, select, tap, *, post_observer
     try:
         with observe(device, worker, *post_observer, playing=True) as observe_frame:
             for timestamp, name in PNG_NAMES.items():
+                if prior:
+                    timestamp = prior["frames"][0]["renderedSeconds"]
                 try:
-                    picture, motion = active_frame(device, pid, worker, viewport, directory, timestamp, tree, select, tap, observe_frame)
+                    picture, motion = active_frame(device, pid, worker, viewport, directory, timestamp,
+                                                   tree, select, tap, observe_frame, actor_suit, actor_shader)
+                    if shot_prefix:
+                        name = f"0540-Pedestrian-Mall-Original-{shot_prefix}-Opening.png"
                     target = directory / name
                     with target.open("xb") as output:
                         picture.save(output, format="PNG", optimize=True)
@@ -322,5 +334,10 @@ def capture_original(device, pid, directory, tree, select, tap, *, post_observer
             raise
         misses.append({"failureType": type(error).__name__, "phase": "nativeObserver"})
     ensure(frames, "No active Original Stage frame was verified")
+    if shot_prefix == "control":
+        pause = select(tree(device), label=PAUSE, enabled=True)
+        if pause:
+            tap(device, pause)
     return {"scene": 93000, "viewport": list(viewport), "layout": layout, "nativeWorker": True,
+            "nativeWorkerIdentity": [int(worker), int(worker_start)],
             "frames": frames, "misses": misses}
