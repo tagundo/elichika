@@ -22,6 +22,8 @@ from verify_signed_stage_document_picker import (
 VIEWPORT = [6, 172, 1216, 532]
 CUES = (15.550, 46.100, 90.075)
 MOUTH_SLOTS = (4, 0, 1)
+BELL_CUES = (88.850, 90.075)
+BELL_MOUTH_SLOTS = (3, 1)
 PROP_MATERIALS = ('nicomic_mt', 'nicomic_fur_mt')
 PROP_RENDERERS = {
     'nicomic_fur_mt_Bone1': ('nicomic_fur_mt', 9471),
@@ -129,16 +131,16 @@ def capture(device, pid, args, report, frames, tag, suit, shader, times):
     with observe_native(device, worker, args.apk, args.post_observer_toolkit, args.post_observer_server,
                         held_face=True) as native:
         for seconds in times:
-            probe = args.visual_fur and tag == 'candidate' and seconds in FUR_CROPS
+            probe = args.visual_fur and (tag == 'candidate' or args.bell_circumference) and seconds in FUR_CROPS
             frame = paused_capture(device,pid,args,tag,suit,shader,seconds,worker,stable_viewport,native,probe_fur=probe)
             frames[f'{seconds:.3f}'] = frame
             save(args.report,report)
     return worker
 
 
-def compare(report, baseline_shader, candidate_shader, *, neutral_default):
+def compare(report, baseline_shader, candidate_shader, *, neutral_default, cues=CUES, mouth_slots=MOUTH_SLOTS):
     comparison = report['comparisons'] = {}
-    for seconds, slot in zip(CUES, MOUTH_SLOTS, strict=True):
+    for seconds, slot in zip(cues, mouth_slots, strict=True):
         key = f'{seconds:.3f}'
         before, after = (report['samples'][trial][key] for trial in ('baseline','candidate'))
         delta = matrix_delta(before['camera'], after['camera'])
@@ -168,7 +170,7 @@ def compare(report, baseline_shader, candidate_shader, *, neutral_default):
                f'{key} did not render the same head and body geometry and texture sizes')
 
 
-def compare_held_prop(report, expected):
+def compare_held_prop(report, expected, *, cues=CUES, bell_circumference=False):
     def same_color(actual, reference):
         return (isinstance(actual, list) and len(actual) == len(reference)
                 and all(isinstance(value, (int, float)) and abs(value-target) <= .00001
@@ -176,7 +178,7 @@ def compare_held_prop(report, expected):
 
     comparison = report['propComparisons'] = {}
     issues = report['propIssues'] = []
-    for seconds in CUES:
+    for seconds in cues:
         key = f'{seconds:.3f}'
         arms = comparison[key] = {}
         for trial in ('baseline', 'candidate'):
@@ -194,10 +196,13 @@ def compare_held_prop(report, expected):
             before, after = (arms[trial].get(name) for trial in ('baseline', 'candidate'))
             if not before or not after:
                 continue
-            if not (before['shaderSupported'] and before['shader'] == 'AS/MemberProp'
+            previous_shader = expected[material]['shader'] if bell_circumference else 'AS/MemberProp'
+            if not (before['shaderSupported'] and before['shader'] == previous_shader
                     and same_color(before['tint'], [.82352942,.78431374,.78431374,1])
                     and before['rimIntensity'] == 0 and before['texture']):
-                issues.append(f'{key} baseline {name} did not match Clear Materials lighting')
+                issues.append(f'{key} baseline {name} did not match its original lighting')
+            if bell_circumference and before.get('cullMode') != 2:
+                issues.append(f'{key} baseline {name} did not preserve native back-face culling')
             if not after['shaderSupported']:
                 issues.append(f'{key} candidate {name} shader was unsupported')
                 continue
@@ -214,6 +219,26 @@ def compare_held_prop(report, expected):
     ensure(not issues, ' | '.join(issues))
 
 
+def measure_bell_circumference(report):
+    coverage = report['bellCoverage'] = {}
+    for seconds in BELL_CUES:
+        key = f'{seconds:.3f}'
+        arms = {trial:report['samples'][trial][key]['furVisibility'] for trial in ('baseline','candidate')}
+        occupied = {}
+        for trial, witness in arms.items():
+            ensure(witness['stablePixels'] >= witness['cropPixels'] * .9,
+                   f'{key} {trial} had excessive motion across the three fur captures')
+            occupied[trial] = {sector['degreesClockwiseFromRight'] for sector in witness['bellSectors']
+                               if sector['furPixels'] >= 24}
+        gained = occupied['candidate'] - occupied['baseline']
+        lost = occupied['baseline'] - occupied['candidate']
+        coverage[key] = {'baseline':arms['baseline']['bellSectors'],
+                         'candidate':arms['candidate']['bellSectors'],
+                         'newlyCoveredDegrees':sorted(gained),'lostDegrees':sorted(lost)}
+    ensure(all(coverage[key]['newlyCoveredDegrees'] and not coverage[key]['lostDegrees'] for key in coverage),
+           'The corrected front bell rim did not cover an additional sector without losing an old one in both views')
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     for name in ('apk','previous','pack','capture','report','frames','post-observer-server','post-observer-toolkit'):
@@ -226,10 +251,13 @@ def main():
     cli.add_argument('--fresh-candidate', action='store_true')
     cli.add_argument('--held-prop-expected', type=json.loads)
     cli.add_argument('--visual-fur', action='store_true')
+    cli.add_argument('--bell-circumference', action='store_true')
     args = cli.parse_args()
     held_prop = args.held_prop_expected is not None
     ensure(not (held_prop and args.with_ambient_timeline), 'Choose the exact prop or stage payload comparison')
     ensure(not args.visual_fur or held_prop, 'The visual fur comparison requires the mounted prop verifier')
+    ensure(not args.bell_circumference or args.visual_fur, 'The bell comparison requires the live fur visibility probe')
+    cues, mouth_slots = (BELL_CUES, BELL_MOUTH_SLOTS) if args.bell_circumference else (CUES, MOUTH_SLOTS)
     if held_prop:
         ensure(set(args.held_prop_expected) == set(PROP_MATERIALS)
                and all(draw.get('shader') for draw in args.held_prop_expected.values()),
@@ -307,7 +335,7 @@ def main():
                 report['phase'] = f'sample-{trial_name}'
                 save(args.report,report)
                 observe(device,'the original 3D Stage',label=WEB_PREVIEW,seconds=210,enabled=True)
-                worker = capture(device,pid,args,report,report['samples'][trial_name],trial_name,CLONE,shader,CUES)
+                worker = capture(device,pid,args,report,report['samples'][trial_name],trial_name,CLONE,shader,cues)
                 trial['originalWorkerPid'] = worker
             ensure(package_uid(device,user)==uid and android_user(device)==user and device.pid()==pid,
                    'The material update changed the expected Android app identity or process')
@@ -316,15 +344,18 @@ def main():
             same_editor = report['trials']['baseline']['editorPid'] == report['trials']['candidate']['editorPid']
             report.update(sameAndroidUser=True,sameEditorProcess=same_editor,
                           preservedFiles=len(old.keys() & new.keys()),phase='compare')
-            compare(report,args.previous_shader,args.pack_shader,neutral_default=args.with_ambient_timeline or held_prop)
+            compare(report,args.previous_shader,args.pack_shader,neutral_default=args.with_ambient_timeline or held_prop,
+                    cues=cues,mouth_slots=mouth_slots)
             if held_prop:
-                compare_held_prop(report,args.held_prop_expected)
+                compare_held_prop(report,args.held_prop_expected,cues=cues,bell_circumference=args.bell_circumference)
             if args.visual_fur:
                 visibility = {f'{seconds:.3f}':report['samples']['candidate'][f'{seconds:.3f}']['furVisibility']
-                              for seconds in FUR_CROPS}
+                              for seconds in cues if seconds in FUR_CROPS}
                 report['furVisibility'] = visibility
                 ensure(all(row['furPixels'] >= 24 for row in visibility.values()),
                        'The supported fur draw did not contribute repeatable visible pixels in both close-ups')
+            if args.bell_circumference:
+                measure_bell_circumference(report)
             save(args.report,report)
             if args.alternate:
                 report['phase'] = 'sample-stock-donor'

@@ -177,7 +177,7 @@
           if (inv(ctx, material, "HasProperty", slot, [prop]))
             colors[name] = raw(ctx, inv(ctx, material, "GetColor", slot, [prop]), 4, "heldProp." + name, 8);
         });
-        var rim = propertyId(ctx, "_RimglightIntensity");
+        var rim = propertyId(ctx, "_RimglightIntensity"), cull = propertyId(ctx, "_CullMode");
         var mesh = null, skin = "UnityEngine.SkinnedMeshRenderer", filter = "UnityEngine.MeshFilter";
         if (isA(draw, H.findClass(skin, true))) mesh = refValue(inv(ctx, skin, "get_sharedMesh", draw));
         else {
@@ -187,6 +187,11 @@
         }
         var node = refValue(inv(ctx, "UnityEngine.Component", "get_gameObject", draw));
         var layer = g(ctx, "UnityEngine.GameObject", "get_layer", node, enumInt);
+        var bone = null;
+        function matrix(source, method) {
+          try { return raw(ctx, H.call(source, method), 16, "heldProp." + method, 9); } catch (_) { return null; }
+        }
+        try { bone = refValue(H.call(draw, "get_rootBone")); } catch (_) {}
         found.push({materialAsset:label, materialId:iid(slot), rendererId:iid(draw),
           rendererAsset:stripName(nameOf(ctx, draw)), underHandProp:pathInfo(ctx, draw).segments.includes("ElichikaHandProp"),
           active:activeGo(ctx, draw), enabled:inv(ctx, renderer, "get_enabled", draw) === true,
@@ -198,7 +203,11 @@
           ambient:colors._AmbientColor || null, rimColor:colors._RimlightColor || null,
           rimIntensity:inv(ctx, material, "HasProperty", slot, [rim]) ?
             num(ctx, inv(ctx, material, "GetFloat", slot, [rim]), "heldProp.rim", 8) : null,
+          cullMode:inv(ctx, material, "HasProperty", slot, [cull]) ?
+            num(ctx, inv(ctx, material, "GetFloat", slot, [cull]), "heldProp.cull", 8) : null,
           bounds:g(ctx, renderer, "get_bounds", draw, function (v) { return raw(ctx, v, 6, "heldProp.bounds", 9); }),
+          localToWorld:matrix(draw, "get_localToWorldMatrix"), worldToLocal:matrix(draw, "get_worldToLocalMatrix"),
+          rootBoneToWorld:alive(bone) ? matrix(bone, "get_localToWorldMatrix") : null,
           vertexCount:alive(mesh) ? num(ctx, H.call(mesh, "get_vertexCount"), "heldProp.vertices") : null,
           texture:textureOf(slot, "_MainTex"), furNoise:textureOf(slot, "_RimlightTex")});
       });
@@ -246,6 +255,18 @@
     var uv = function (value) { return raw(ctx, value, 2, "heldFur.uv", 9); };
     source.uv0 = sample("get_uv", uv);
     source.uv2 = sample("get_uv2", uv);
+    source.baseVertexIndices = [0, 16, 40, 80, 110, 140, 180, 220];
+    function geometry(getter) {
+      try {
+        var data = H.call(mesh, getter);
+        if (Number(data.length) !== size) return null;
+        return source.baseVertexIndices.map(function (index) {
+          return raw(ctx, data.get(index), 3, "heldFur.geometry", 9);
+        });
+      } catch (_) { return null; }
+    }
+    source.basePositions = geometry("get_vertices");
+    source.baseNormals = geometry("get_normals");
     return source;
   }
 

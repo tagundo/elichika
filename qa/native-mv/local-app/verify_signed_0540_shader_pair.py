@@ -3,6 +3,7 @@ import argparse
 from hashlib import sha256
 import json
 from itertools import product
+import math
 from pathlib import Path
 import re
 
@@ -17,7 +18,10 @@ from verify_signed_stage_document_picker import UPDATE_FILE, WEB_PREVIEW, declar
 DONOR = 400092002
 SNOW = 400092001
 CUES = (17.470, 5.917, 15.550, 28.133)
-FUR_CROPS = {46.100: (967, 0, 1216, 216), 90.075: (795, 147, 1069, 419)}
+FUR_CROPS = {46.100: (967, 0, 1216, 216), 88.850: (512, 169, 786, 443),
+             90.075: (795, 147, 1084, 437)}
+# Solid lip ellipse on the two known uncropped 1216x532 original-engine frames.
+BELL_LIPS = {88.850: (649.5, 309.0, 103.5, 103.5), 90.075: (954.0, 306.5, 104.5, 102.5)}
 
 
 def precise_seek(device, pid, seconds):
@@ -66,14 +70,31 @@ def prop_pixels(before, hidden, restored, target):
     roi = FUR_CROPS[target]
     on, off, back = [frame.crop(roi).convert('RGB').getdata() for frame in (before, hidden, restored)]
     repeatable = contribution = 0
-    for start, removed, returned in zip(on, off, back, strict=True):
-        if max(abs(a-b) for a,b in zip(start,returned,strict=True)) <= 3:
-            repeatable += 1
-            if all(max(abs(a-b) for a,b in zip(visible,removed,strict=True)) >= 8
-                   for visible in (start,returned)):
-                contribution += 1
-    return {'crop':list(roi),'stablePixels':repeatable,'furPixels':contribution,
-            'cropPixels':len(on)}
+    sector_totals = [0] * 12
+    sector_fur = [0] * 12
+    lip = BELL_LIPS.get(target)
+    width = roi[2] - roi[0]
+    for index,(start,removed,returned) in enumerate(zip(on, off, back, strict=True)):
+        if max(abs(a-b) for a,b in zip(start,returned,strict=True)) > 3:
+            continue
+        repeatable += 1
+        changed = all(max(abs(a-b) for a,b in zip(visible,removed,strict=True)) >= 8
+                      for visible in (start,returned))
+        contribution += changed
+        if lip is not None:
+            row, col = divmod(index,width)
+            x = (roi[0] + col + .5 - lip[0]) / lip[2]
+            y = (roi[1] + row + .5 - lip[1]) / lip[3]
+            if .91**2 <= x*x + y*y <= 1.22**2:
+                sector = int((math.degrees(math.atan2(y,x)) + 15) % 360 // 30)
+                sector_totals[sector] += 1
+                sector_fur[sector] += changed
+    result = {'crop':list(roi),'stablePixels':repeatable,'furPixels':contribution,'cropPixels':len(on)}
+    if lip is not None:
+        result['bellLipEllipse'] = list(lip)
+        result['bellSectors'] = [{'degreesClockwiseFromRight':i*30,'stablePixels':total,'furPixels':count}
+                                 for i,(total,count) in enumerate(zip(sector_totals,sector_fur,strict=True))]
+    return result
 
 
 def paused_capture(device,pid,args,tag,suit,shader,target,worker,viewport,native,*,probe_fur=False):
@@ -144,8 +165,8 @@ def paused_capture(device,pid,args,tag,suit,shader,target,worker,viewport,native
                 previous_frame = fresh['clock']['frame']
             (hidden,hidden_state),(restored,restored_state) = passes
             frame['furVisibility'] = {**prop_pixels(picture, hidden, restored, target),
-                'initial':initial,'hidden':{**hidden_state['heldFur'],**write_picture(hidden,'fur-hidden')},
-                'restored':{**restored_state['heldFur'],**write_picture(restored,'fur-restored')},
+                'initial':initial,'hidden':{**hidden_state['heldFur'],**write_picture(hidden,f'{tag}-fur-hidden')},
+                'restored':{**restored_state['heldFur'],**write_picture(restored,f'{tag}-fur-restored')},
                 'clockFrames':[after['clock']['frame'],hidden_state['clock']['frame'],restored_state['clock']['frame']],
                 'meshChannels':started.get('furChannels')}
         frame.update(write_picture(picture,tag))
