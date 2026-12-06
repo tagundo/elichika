@@ -24,6 +24,7 @@
 #include <queue>
 #include <unordered_set>
 #endif
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -654,6 +655,7 @@ struct Game {
 #include "mv_stage_material_motion.inc"
 #include "mv_stage_beam_motion.inc"
 #include "mv_stage_clip.inc"
+#include "mv_performer_lighting.inc"
 
     Ref stageRootForMotion(Ref director, const mv_stage_motion::Motion &motion) {
         const Class assetClass = klass("LLAS.DM.ValueObject", "Live3DAssetVO");
@@ -1400,7 +1402,13 @@ struct Game {
 
 struct MvBootstrap {
     explicit MvBootstrap(MvBootstrapRequest value) : request(value) {}
-    ~MvBootstrap() { erase_key(authKey); }
+    ~MvBootstrap() {
+        if (performerLighting && std::this_thread::get_id() == unityThread &&
+            api->thread_current() && api->domain_get() == game->domain) {
+            closePerformerLighting();
+        }
+        erase_key(authKey);
+    }
     MvBootstrapRequest request;
     std::thread::id unityThread;
     Clock::time_point phaseStarted{};
@@ -1546,11 +1554,17 @@ struct MvBootstrap {
 #endif
     std::optional<mv_stage_motion::Motion> stageMotion;
     std::unique_ptr<Game::StageAnimationClip> stageClip;
+    std::unique_ptr<Game::PerformerLighting> performerLighting;
 
     void bindStageMotion(Ref director, Ref playable) {
         if (!stageMotion) return;
         const Ref root = game->stageRootForMotion(director, *stageMotion);
-        stageClip = std::make_unique<Game::StageAnimationClip>(*game, director, root, playable, *stageMotion);
+        if (!stageMotion->curves.empty() || !stageMotion->materialCurves.empty() || !stageMotion->beams.empty()) {
+            stageClip = std::make_unique<Game::StageAnimationClip>(*game, director, root, playable, *stageMotion);
+        }
+        if (editorTransport && stageMotion->memberLighting) {
+            performerLighting = std::make_unique<Game::PerformerLighting>(*game, director, root, request.asset);
+        }
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
         if (registeredReplayProof()) {
             stageCrackerKeys.clear();
@@ -1571,6 +1585,12 @@ struct MvBootstrap {
         }
 #endif
         stageMotion.reset();
+    }
+
+    void closePerformerLighting() {
+        if (!performerLighting) return;
+        performerLighting->close();
+        performerLighting.reset();
     }
 
 #ifdef ELICHIKA_NATIVE_MV_BEFORE_MOD_PROOF
@@ -1906,11 +1926,13 @@ struct MvBootstrap {
                 const Ref manager = game->uniqueObject(game->sceneManager);
                 const Ref currentState = game->call(game->state);
                 const MvGameState identity = currentState ? game->readState(currentState) : MvGameState{};
-                if (manager && currentState && game->value<int32_t>(game->sceneId, manager) == mvScene &&
+                const bool active = manager && currentState && game->value<int32_t>(game->sceneId, manager) == mvScene &&
                     !game->value<uint8_t>(game->sceneTransitioning, manager) &&
                     game->value<uint8_t>(game->auth) && game->call(game->user, currentState) &&
-                    matching_new_state(request, identity, nonceBefore) && identity.nonce == activeNonce) {
-                    const Ref director = game->uniqueObject(game->liveDirector);
+                    matching_new_state(request, identity, nonceBefore) && identity.nonce == activeNonce;
+                const Ref director = active ? game->uniqueObject(game->liveDirector) : nullptr;
+                if (performerLighting && !performerLighting->belongsTo(director)) closePerformerLighting();
+                if (director) {
                     const Ref timeline = director ? game->call(game->getTimeline, director) : nullptr;
                     const Ref music = director ? game->call(game->getMusic, director) : nullptr;
                     if (timeline && music) {
@@ -2436,6 +2458,7 @@ struct MvBootstrap {
                 detail += ". Original stage motion bound";
                 if (stageClip->cameraDirector) detail += " with camera depth";
             }
+            if (performerLighting) detail += ". " + performerLighting->summary();
 #ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
             if (requestedQuality) {
                 detail += ". Original preview quality " + std::to_string(requestedQuality) + " read bindings restored";
@@ -2539,6 +2562,7 @@ extern "C" int mv_bootstrap_tick(MvBootstrap *bootstrap, void *il2cppHandle) {
         bootstrap->stageClip->close();
         bootstrap->stageClip.reset();
     }
+    if (bootstrap->status == MV_BOOTSTRAP_FAILED) bootstrap->closePerformerLighting();
 #ifdef ELICHIKA_NATIVE_MV_PREVIEW_QUALITY
     if (bootstrap->status == MV_BOOTSTRAP_FAILED) {
         try {
