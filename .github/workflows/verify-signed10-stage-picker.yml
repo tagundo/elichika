@@ -1,8 +1,8 @@
-name: Capture the 0540 retarget in the signed Android Original Stage
+name: Verify the 0540 backdrop and stage prop in signed Android Original
 
 on:
   push:
-    branches: [codex/capture-0540-body-visual-signed-original]
+    branches: [codex/capture-0540-stage-revision-signed]
 
 permissions:
   actions: read
@@ -20,14 +20,14 @@ jobs:
       APP_CODE: '2026120602'
       PRODUCTION_APK_SHA: f494611b0e027e159822217d84365421ec911c6cb591219439da28efad4c849c
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      PREVIOUS_ASSET: '837629999'
-      PREVIOUS_SHA: a9495308aa6f559c119226feaf7bb7a3193c81ab238cead369a40fc0936fac4a
-      PREVIOUS_EDITOR_CATALOG: 415741349acfe306106591dc7b515a76349cc7845ad0746372af5552add46d75
-      REVISION_ASSET: '838345795'
-      REVISION_SHA: 8e7b7d1a56d8d893c70bec66b0a20ef62f4112647448db959fa5da532e761d21
-      REVISION_EDITOR_CATALOG: 6b031f9b9795a939c736d681a097fcc4865fa6c7c8cd9df98e85402c52bb9120
-      REVISION_BYTES: '43465930'
-      REVISION_FILENAME: SIFAC-0540-Mahoutsukai-Retarget.sifasmv
+      PREVIOUS_ASSET: '838345795'
+      PREVIOUS_SHA: 8e7b7d1a56d8d893c70bec66b0a20ef62f4112647448db959fa5da532e761d21
+      PREVIOUS_EDITOR_CATALOG: 6b031f9b9795a939c736d681a097fcc4865fa6c7c8cd9df98e85402c52bb9120
+      REVISION_ASSET: '838807884'
+      REVISION_SHA: 27219152408b5287aabbe788e92a6cecc1d8958ae908c8727e7e60bf3633460e
+      REVISION_EDITOR_CATALOG: 6c3134ab724b0853bda30d7b521b23ceae8cda02c384ef33bd2245903fd29bc0
+      REVISION_BYTES: '43423826'
+      REVISION_FILENAME: SIFAC-0540-Mahoutsukai-Night-Stage.sifasmv
       REVISION_EDITOR_PREDECESSORS: '4'
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
@@ -82,7 +82,7 @@ jobs:
             --arg revision "sha256:$REVISION_SHA" --argjson id "$REVISION_ASSET" \
             --argjson bytes "$REVISION_BYTES" --arg filename "$REVISION_FILENAME" '
               .draft==true and .tag_name=="untagged-e8fa5bc80a317c0d060a"
-              and any(.assets[]; .id==$previousId and .state=="uploaded" and .size==43413509 and .digest==$previous)
+              and any(.assets[]; .id==$previousId and .state=="uploaded" and .size==43465930 and .digest==$previous)
               and any(.assets[]; .id==$id and .state=="uploaded" and .size==$bytes and .digest==$revision
                 and .name==$filename)' >/dev/null
           gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$PREVIOUS_ASSET" > "$work/old.sifasmv"
@@ -97,7 +97,7 @@ jobs:
           work="$RUNNER_TEMP/signed-stage-picker"
           test "$(uname -m)" = aarch64
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends adb apksigner aapt tcpdump python3-venv ffmpeg
+          sudo apt-get install -y --no-install-recommends adb apksigner aapt tcpdump python3-venv
           signer=$(apksigner verify --print-certs "$work/release.apk" | \
             awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' | sort -u)
           [[ "$signer" == "$OFFICIAL_SIGNER" ]]
@@ -113,7 +113,7 @@ jobs:
             --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 \
             androidboot.redroid_height=1200 androidboot.redroid_fps=30 ro.secure=0
-      - name: Capture the retargeted body from the signed Android Original Stage
+      - name: Capture the revised backdrop in the signed Android Original Stage
         shell: bash
         run: |
           set -euo pipefail
@@ -151,12 +151,12 @@ jobs:
             and .trials.initial.catalogSha256==$previous and .trials.upgrade.catalogSha256==$editor and .trials.retry.catalogSha256==$editor
             and all(.trials[]; .returnedRoute.target=="editor" and .androidDocumentsVisible and .confirmedInStage and .installComplete)
             and .nativeOriginal.scene==93000 and .nativeOriginal.nativeWorker==true
-            and [.nativeOriginal.frames[].requestedSeconds] == [55,79.35,80,80.45]
+            and [.nativeOriginal.frames[].requestedSeconds] == [43,47.4,80,80.45]
             and [.nativeOriginal.frames[].name] ==
-              ["0540-Body-Visual-Android-Original-Stage-55s.png","0540-Body-Visual-Android-Original-Stage-79p35s.png",
-               "0540-Body-Visual-Android-Original-Stage-80s.png","0540-Body-Visual-Android-Original-Stage-80p45s.png"]
+              ["0540-Backdrop-Android-Original-Stage-Medium.png","0540-Backdrop-Android-Original-Stage-Display.png",
+               "0540-Backdrop-Android-Original-Stage-Wide.png","0540-Backdrop-Android-Original-Stage-Center.png"]
             and all(.nativeOriginal.frames[]; (.snapshotSeconds - .requestedSeconds | fabs) <= 0.75)
-            and (.nativeOriginal.video==null or .nativeOriginal.video.name=="0540-Body-Visual-Android-Original-Stage-79s.mp4")
+            and .nativeOriginal.frames[-1].playingPixelChange >= 0.002
           ' "$work/result.json" >/dev/null
           jq -c '{apkSha256,packageSha256,editorPredecessors,androidFilesUnchangedOnRetry,nativeOriginal}' "$work/result.json"
       - name: Attach verified media only to the owner draft
@@ -175,8 +175,7 @@ jobs:
             want=$(jq -er '.sha256 | select(test("^[a-f0-9]{64}$"))' <<< "$media")
             bytes=$(jq -er '.bytes | select(type=="number" and 0<. and .<=12582912)' <<< "$media")
             case "$name" in
-              0540-Body-Visual-Android-Original-Stage-55s.png|0540-Body-Visual-Android-Original-Stage-79p35s.png|0540-Body-Visual-Android-Original-Stage-80s.png|0540-Body-Visual-Android-Original-Stage-80p45s.png) mime=image/png ;;
-              0540-Body-Visual-Android-Original-Stage-79s.mp4) mime=video/mp4 ;;
+              0540-Backdrop-Android-Original-Stage-Medium.png|0540-Backdrop-Android-Original-Stage-Display.png|0540-Backdrop-Android-Original-Stage-Wide.png|0540-Backdrop-Android-Original-Stage-Center.png) mime=image/png ;;
               *) exit 1 ;;
             esac
             file="$work/private-frames/$name"
@@ -203,7 +202,7 @@ jobs:
             done
             jq -c '{id,name,size,digest,authenticatedSha256Verified:true,anonymousHttp:404}' "$work/media.json"
             unlink "$work/readback"
-          done < <(jq -c '.nativeOriginal | (.frames + [.video | select(.!=null)])[]' "$work/result.json")
+          done < <(jq -c '.nativeOriginal.frames[]' "$work/result.json")
           gh api "$release" | jq -e --slurpfile prior "$work/unchanged-assets.json" '
             .draft==true and .tag_name=="untagged-e8fa5bc80a317c0d060a" and
             (.assets as $current | all($prior[0].assets[]; . as $old |
@@ -214,7 +213,7 @@ jobs:
         run: |
           docker rm -f elichika-signed-stage-picker >/dev/null 2>&1 || true
           work="$RUNNER_TEMP/signed-stage-picker"
-          for file in apk.zip receipt.zip release.apk old.sifasmv new.sifasmv headers.log observer.log readback result.json frida frida.xz unity_main_tid.py unchanged-assets.json media.json current.json; do
+          for file in apk.zip receipt.zip release.apk old.sifasmv new.sifasmv headers.log observer.log readback result.json unchanged-assets.json media.json current.json; do
             if [[ -f "$work/$file" ]]; then unlink "$work/$file"; fi
           done
           rm -rf -- "$work/private-frames"

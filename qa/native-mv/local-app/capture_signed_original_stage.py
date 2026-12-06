@@ -1,11 +1,8 @@
 """Capture the actual Android Original 0540 Stage viewport on disposable QA."""
 
 from hashlib import sha256
-from io import BytesIO
 import json
 import re
-import shutil
-import subprocess
 import time
 
 from PIL import Image, ImageChops
@@ -20,13 +17,11 @@ PAUSE = ("Pause", "일시 정지", "一時停止")
 SIDE_PANEL = ("Side panel", "사이드 패널", "サイドパネル")
 TIMELINE_GRIP = ("Timeline height", "타임라인 높이", "タイムラインの高さ")
 PNG_NAMES = {
-    55.0: "0540-Body-Visual-Android-Original-Stage-55s.png",
-    79.35: "0540-Body-Visual-Android-Original-Stage-79p35s.png",
-    80.0: "0540-Body-Visual-Android-Original-Stage-80s.png",
-    80.45: "0540-Body-Visual-Android-Original-Stage-80p45s.png",
+    43.0: "0540-Backdrop-Android-Original-Stage-Medium.png",
+    47.4: "0540-Backdrop-Android-Original-Stage-Display.png",
+    80.0: "0540-Backdrop-Android-Original-Stage-Wide.png",
+    80.45: "0540-Backdrop-Android-Original-Stage-Center.png",
 }
-VIDEO_NAME = "0540-Body-Visual-Android-Original-Stage-79s.mp4"
-VIDEO_START_SECONDS = 78.8
 
 
 def live_clock(nodes):
@@ -148,12 +143,17 @@ def expand_preview(device, pid, initial, tree, select, tap):
     return final, observed
 
 
-def playing_picture(device, pid, worker, viewport, directory, timestamp, tree, select, tap):
+def held_picture(device, pid, worker, viewport, directory, timestamp, tree, select, tap):
     paused = seek(device, timestamp, tree, select, tap)
     frame = visible_picture(device, pid, worker, viewport, directory)
     nodes = tree(device)
     after = live_clock(nodes)
     ensure(after is not None and abs(after[0] - paused) <= .04, "The named Original snapshot was not at a held playhead")
+    return frame, paused, nodes
+
+
+def playing_picture(device, pid, worker, viewport, directory, timestamp, tree, select, tap):
+    frame, paused, nodes = held_picture(device, pid, worker, viewport, directory, timestamp, tree, select, tap)
     play = select(nodes, label=PLAY, enabled=True)
     ensure(play is not None, "Stage Play was unavailable after seeking")
     tap(device, play)
@@ -171,59 +171,6 @@ def playing_picture(device, pid, worker, viewport, directory, timestamp, tree, s
     ensure(latest and latest[0] > clock[0] and change >= .002,
            "The rendered Original viewport did not visibly advance in the requested playback window")
     return frame, motion
-
-
-def try_record(device, pid, worker, viewport, directory, tree, select, tap):
-    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
-        return None
-    remote = "/data/local/tmp/elichika-0540-original-capture.mp4"
-    raw = directory / ".temporary-full-display.mp4"
-    path = directory / VIDEO_NAME
-    keep = False
-    try:
-        play = select(tree(device), label=PLAY, enabled=True)
-        if play is not None:
-            tap(device, play)
-        elif select(tree(device), label=PAUSE, enabled=True) is None:
-            return None
-        device.run("shell", "screenrecord", "--time-limit", "5", "--bit-rate", "8000000", remote, timeout=17)
-        with raw.open("xb") as enclosed:
-            subprocess.run([*device.command, "exec-out", "cat", remote], stdout=enclosed,
-                           stderr=subprocess.DEVNULL, check=True, timeout=12)
-        if not 0 < raw.stat().st_size <= 12 * 1024 * 1024 or device.renderer_pid(pid) != worker:
-            return None
-        x, y, width, height = viewport
-        # Crop only the exact rendered rectangle. H.264 4:2:0 needs even edges.
-        crop = f"crop={width & ~1}:{height & ~1}:{x}:{y}"
-        ffmpeg = ["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(raw)]
-        subprocess.run([*ffmpeg, "-vf", crop, "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                        "-preset", "fast", "-crf", "20", "-movflags", "+faststart", str(path)],
-                       check=True, timeout=25, capture_output=True)
-        seconds = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                                                 "-of", "default=nw=1:nk=1", str(path)], timeout=12, text=True))
-        if not 3 <= seconds <= 5.5 or not 0 < path.stat().st_size <= 12 * 1024 * 1024 or device.worker_viewport(pid) != viewport:
-            return None
-        images = []
-        for point in (0.65, 2.8):
-            frame = subprocess.check_output(["ffmpeg", "-nostdin", "-loglevel", "error", "-ss", str(point),
-                                             "-i", str(path), "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"], timeout=12)
-            with Image.open(BytesIO(frame)) as picture:
-                images.append(picture.convert("RGB").resize((96, 54)))
-        ensure(ImageChops.difference(*images).convert("L").point(lambda value: 255 if value >= 12 else 0).histogram()[255] >= 12,
-               "The recorded original display did not visibly advance")
-        keep = True
-        return {"name": path.name, "sha256": sha256(path.read_bytes()).hexdigest(), "bytes": path.stat().st_size,
-                "seconds": seconds, "audio": False}
-    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-        return None
-    finally:
-        try:
-            device.run("shell", "rm", "-f", remote, timeout=5, required=False)
-        except subprocess.SubprocessError:
-            pass  # The runner removes the disposable guest after the PNG gate.
-        raw.unlink(missing_ok=True)
-        if not keep:
-            path.unlink(missing_ok=True)
 
 
 def measure_post(device, worker, configuration, tree, select, tap):
@@ -301,19 +248,16 @@ def capture_original(device, pid, directory, tree, select, tap, *, post_observer
     viewport, layout = expand_preview(device, pid, viewport, tree, select, tap)
     frames = []
     for timestamp, name in PNG_NAMES.items():
-        picture, motion = playing_picture(device, pid, worker, viewport, directory, timestamp, tree, select, tap)
+        if timestamp == 80.45:
+            picture, motion = playing_picture(device, pid, worker, viewport, directory, timestamp, tree, select, tap)
+        else:
+            picture, paused, _ = held_picture(device, pid, worker, viewport, directory, timestamp, tree, select, tap)
+            motion = {"requestedSeconds": timestamp, "snapshotSeconds": paused}
         target = directory / name
         with target.open("xb") as output:
             picture.save(output, format="PNG", optimize=True)
         frames.append({"name": name, "sha256": sha256(target.read_bytes()).hexdigest(), "bytes": target.stat().st_size,
                        **motion})
-    video_start = seek(device, VIDEO_START_SECONDS, tree, select, tap)
-    video = try_record(device, pid, worker, viewport, directory, tree, select, tap)
-    if video is None:
-        video_start = seek(device, VIDEO_START_SECONDS, tree, select, tap)
-        video = try_record(device, pid, worker, viewport, directory, tree, select, tap)
-    if video is not None:
-        video["playheadBeforeRecordSeconds"] = video_start
     return {"scene": 93000, "viewport": list(viewport), "layout": layout, "nativeWorker": True,
-            "frames": frames, "video": video,
+            "frames": frames,
             "postObservation": measure_post(device, worker, post_observer, tree, select, tap) if post_observer else None}
