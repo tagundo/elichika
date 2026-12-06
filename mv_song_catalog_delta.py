@@ -24,6 +24,7 @@ _NEW_TABLE = (
 )
 _MASTER_TABLES = frozenset({
     _SONGS, "m_live", "m_live_3d_asset", "m_live_stage", "m_live_mv", "m_live_member_mapping", "m_suit",
+    "m_live_visible_definition",
     "m_live_difficulty", "m_live_difficulty_const", "m_live_difficulty_gimmick", "m_live_difficulty_mission",
     "m_live_difficulty_note_gimmick", "m_live_note_wave_gimmick_group", "m_live_evaluation_drop",
     "m_live_difficulty_illust", "m_live_difficulty_override_member_mapping", "m_live_playable_setting",
@@ -387,6 +388,14 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
              and registered.get("asset_3d_id") == asset_key and isinstance(asset.get("timeline"), str)
              and (live_id is None or live_id == song_id) and (asset_id is None or asset_id == asset_key),
              "The row delta does not describe the requested new MV song.")
+
+    visible = master.get("m_live_visible_definition", ())
+    visible_modes = {"safe_swing_bone": (0, 1), "live_enable_skin_merge": (0, 1), "live_mixer_base_mode": (1, 2)}
+    _require(len(visible) <= 1 and all(row.keys() == {"live_m_id", *visible_modes}
+             and type(row["live_m_id"]) is int and row["live_m_id"] == song_id
+             and all(row[name] is None or type(row[name]) is int and row[name] in modes
+                     for name, modes in visible_modes.items()) for row in visible),
+             "The native visibility settings are invalid or belong to another MV.")
 
     stage_id = asset.get("live_stage_master_id")
     stage_rows = master.get("m_live_stage", ())

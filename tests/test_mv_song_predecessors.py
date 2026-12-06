@@ -143,6 +143,17 @@ class MultiplePredecessorsTest(unittest.TestCase):
         with sqlite3.connect(self.gl / MASTER) as db:
             return db.execute("SELECT timeline FROM m_live_3d_asset WHERE id=?", (ASSET_ID,)).fetchone()
 
+    def test_preserves_template_visibility_settings_for_the_new_song(self):
+        columns = ("live_m_id", "safe_swing_bone", "live_mixer_base_mode", "live_enable_skin_merge")
+        master = self.latest["catalogs"][MASTER]
+        for values in ((LIVE_ID, None, 1, 0), (LIVE_ID, 1, 2, None)):
+            master["m_live_visible_definition"] = row(columns, ("live_m_id",), values)
+            self.assertEqual(validate_delta(self.latest)["liveId"], LIVE_ID)
+        for values in ((1, None, 1, 0), (LIVE_ID, None, 1, 2)):
+            master["m_live_visible_definition"] = row(columns, ("live_m_id",), values)
+            with self.assertRaisesRegex(ValueError, "native visibility settings"):
+                validate_delta(self.latest)
+
     def assert_upgrade_and_retry(self, previous_version):
         preview = apply_delta(self.root, self.latest, dry_run=True, **self.options)
         self.assertGreater(preview["updated"], 0)
