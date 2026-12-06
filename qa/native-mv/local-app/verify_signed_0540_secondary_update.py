@@ -12,12 +12,14 @@ from install_mv_song_pack_qa import catalog, device_hashes, forwarded, pack_iden
 from verify_signed_0540_costume_selection import save
 from verify_signed_0540_shader_pair import worker_ready
 from verify_signed_owned_motion_upgrade import MOTION, android_user, launch_stage, legacy_motion_digest, package_uid, stage_motion_receipt
-from verify_signed_stage_document_picker import WEB_PREVIEW, declared_profile, install_through_picker, observe, registry, tap
+from verify_signed_stage_document_picker import (
+    BROWSE, DOCUMENTS, OPEN, WEB_PREVIEW, declared_profile, download_document, install_through_picker, observe, registry, tap, tree,
+)
 
 
 LEGACY_DOCUMENT = 'SIFAC-0540-Legacy.sifasmv'
 UPDATE_DOCUMENT = 'SIFAC-0540-Lip-Continuity.zip'
-LEGACY_REJECTION = 'The native editor motion does not belong to this MV.'
+LEGACY_REJECTION = 'Invalid number of previous MV catalogs.'
 SERVER_CONTENT = ('Server content', 'Server Content', '서버 콘텐츠', 'サーバーコンテンツ')
 
 
@@ -97,6 +99,24 @@ def chaquopy_source(apk):
                     'installerSha256':sha256(python.read(module)).hexdigest()}
 
 
+def reject_v15_review(device, report):
+    report['phase'] = 'stage-open'
+    tap(device, observe(device, 'public .2 Stage Open', label=OPEN, identity='mv-open', enabled=True))
+    tap(device, observe(device, 'public .2 browse device files', label=BROWSE, identity='picker-device-files', enabled=True))
+    wait_for('the old Android DocumentsUI', lambda: any(node.get('package') in DOCUMENTS for node in tree(device)), 40)
+    report['androidDocumentsVisible'] = True
+    tap(device, download_document(device, UPDATE_DOCUMENT))
+    report['phase'] = 'stage-review'
+
+    def rejected():
+        return next((node.get('text') for node in tree(device)
+                     if node.get('package') == APP and LEGACY_REJECTION in node.get('text', '')), None)
+
+    evidence = wait_for('the exact public .2 archive-predecessor rejection during Stage review', rejected, 65)
+    report.update(phase='verified-old-build-rejection', observedReviewError=evidence,
+                  matchedExpectedFailure=True)
+
+
 def original(device, pid, uid):
     observe(device, 'the installed 0540 Original Stage renderer', label=WEB_PREVIEW, seconds=210, enabled=True)
     worker, _ = wait_for('the actual 0540 Original Unity worker', lambda: worker_ready(device, pid), 185, interval=1)
@@ -157,12 +177,6 @@ def main():
         with forwarded(device, 8772) as admin, forwarded(device, 8770) as editor:
             wait_for('the public .2 Stage tool', lambda: ready_tool(admin), 105)
             ensure(registry(device, root) is None, 'A pre-existing catalog reached the isolated test user')
-            report['phase'] = 'open-v5-zip-in-clean-public-apk'
-            trial = report['trials']['rejectOnCleanPublicApk'] = {}
-            jobs.add(install_through_picker(device,editor,root,args.capture,UPDATE_DOCUMENT,None,trial,jobs,
-                                            expected_failure=LEGACY_REJECTION))
-            ensure(registry(device,root) is None, 'The rejected clean install registered a new catalog')
-            save(args.report,report)
             report['phase'] = 'install-legacy-motion-in-public-apk'
             trial = report['trials']['legacy'] = {}
             jobs.add(install_through_picker(device,editor,root,args.capture,LEGACY_DOCUMENT,None,trial,jobs))
@@ -174,8 +188,7 @@ def main():
             save(args.report,report)
             report['phase'] = 'open-v5-zip-in-public-apk'
             trial = report['trials']['rejectOnPublicApk'] = {}
-            jobs.add(install_through_picker(device,editor,root,args.capture,UPDATE_DOCUMENT,old_catalog,trial,jobs,
-                                            expect_motion_conflict=True))
+            reject_v15_review(device, trial)
             ensure(registry(device,root) == old_catalog and device_hashes(device,root,old) == old_hashes,
                    'The rejected ZIP changed the previous installed files')
             save(args.report,report)

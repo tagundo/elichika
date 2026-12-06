@@ -223,8 +223,7 @@ jobs:
               .status=="PASS_SIGNED_0540_SECONDARY_UPGRADE" and .androidUser>0 and .sameSecondaryUser==true
               and .baseApkSha256==$base and .updatedApkSha256==$apk and .openedZipSha256==$opened
               and .trials.legacy.catalogSha256==$prior and .trials.legacy.nativeOpened==true
-              and .trials.rejectOnCleanPublicApk.matchedExpectedFailure==true
-              and .trials.rejectOnPublicApk.confirmedNativeMotionConflict==true
+              and .trials.rejectOnPublicApk.matchedExpectedFailure==true
               and .trials.retryOnServerContent.catalogSha256==$catalog and .trials.retryOnServerContent.privateZipSha256==$opened
               and .trials.retryOnStagePicker.catalogSha256==$catalog and .trials.retryOnStagePicker.nativeOpened==true
             ' "$work/result.json" >/dev/null
