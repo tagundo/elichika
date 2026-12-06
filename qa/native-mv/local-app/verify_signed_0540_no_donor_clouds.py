@@ -77,6 +77,16 @@ def registered_effects(path):
     return profiles
 
 
+def neutral_effect_pack(path, key):
+    with ZipFile(path) as bundle:
+        catalog = json.loads(bundle.read('catalog/editor.json'))['catalogs']['asset_a_en.db']
+    table = catalog['stage_effect']
+    path_index, pack_index = (table['columns'].index(column) for column in ('asset_path', 'pack_name'))
+    packs = [row[pack_index] for before, row in table['rows'] if before is None and row[path_index] == key]
+    ensure(len(packs) == 1 and isinstance(packs[0], str), 'No unique registered Android neutral effect bundle')
+    return f'static/{packs[0]}'
+
+
 def changed_pixels(first, second):
     with Image.open(first) as before, Image.open(second) as after:
         differences = ImageChops.difference(before.convert('RGB'), after.convert('RGB')).split()
@@ -142,6 +152,8 @@ def main():
     for name in ('serial', 'apk-sha256', 'previous-sha256', 'previous-catalog-sha256', 'pack-sha256',
                  'pack-catalog-sha256', 'pack-shader', 'motion-sha256'):
         cli.add_argument(f'--{name}', required=True)
+    cli.add_argument('--effect-mode', required=True, choices=('deactivated', 'neutral'))
+    cli.add_argument('--effect-key', help='Expected registered asset key for the neutral effect prefab')
     args = cli.parse_args()
     report = {'status': 'IN_PROGRESS', 'phase': 'pins', 'apkSha256': args.apk_sha256,
               'samples': {'baseline': {}, 'candidate': {}}, 'trials': {}}
@@ -154,16 +166,27 @@ def main():
         shared = old.keys() & new.keys()
         old_timeline, new_timeline = (changed_payloads(path, with_ambient_timeline=True)['timeline']
                                       for path in (args.previous, args.pack))
+        expected_added = {new_timeline}
+        stock = {'effectKey':'`fg', 'stockEffectPacks':sorted(STOCK_EFFECT_PACKS)}
+        if args.effect_mode == 'neutral':
+            ensure(args.effect_key and args.effect_key != stock['effectKey'], 'Pin the neutral effect prefab registration')
+            neutral_pack = neutral_effect_pack(args.pack, args.effect_key)
+            expected_added.add(neutral_pack)
+            expected_registration = {'effectKey':args.effect_key, 'stockEffectPacks':[]}
+            report['neutralEffectPayload'] = new[neutral_pack]['sha256']
+        else:
+            ensure(not args.effect_key, 'The deactivation variant retains the stock effect registration')
+            expected_registration = stock
         ensure(old_motion == new_motion == args.motion_sha256
                and any(row['sha256'] == args.previous_catalog_sha256 for row in ancestors)
-               and old.keys() - new.keys() == {old_timeline} and new.keys() - old.keys() == {new_timeline}
+               and old.keys() - new.keys() == {old_timeline} and new.keys() - old.keys() == expected_added
                and all(old[key] == new[key] for key in shared), 'Unexpected changes to the 0540 Android editor payloads')
         baseline_effects = registered_effects(args.previous)
         candidate_effects = registered_effects(args.pack)
-        ensure(all(row == {'effectKey':'`fg', 'stockEffectPacks':sorted(STOCK_EFFECT_PACKS)}
-                   for row in baseline_effects.values()) and
-               all(row['effectKey'] in ('', None) and not row['stockEffectPacks'] for row in candidate_effects.values()),
+        ensure(all(row == stock for row in baseline_effects.values()) and
+               all(row == expected_registration for row in candidate_effects.values()),
                'Stock effect registration or packs differ from the pinned before/after expectation')
+        report['effectMode'] = args.effect_mode
         report['stageEffectRegistration'] = {'baseline':baseline_effects, 'candidate':candidate_effects}
         report['timelinePayload'] = {'baseline': old[old_timeline]['sha256'], 'candidate': new[new_timeline]['sha256']}
         device = Device('adb', args.serial, isolated_editor=True)

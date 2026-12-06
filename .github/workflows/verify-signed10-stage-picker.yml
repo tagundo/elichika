@@ -25,9 +25,11 @@ jobs:
       PREVIOUS_EDITOR_CATALOG: 912092bd4072b3fa1dc76f13aec1016037e2166c027f2b8a1f057873715ffd83
       PREVIOUS_BYTES: '72894207'
       REVISION_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_tone_balanced
-      REVISION_SHA: e244bf3d44ef98b0cf131152d2f7ca53e51376c0624c134fad8245714ae303b7
-      REVISION_EDITOR_CATALOG: e8801c201f42770722ff24b723f59d89b5bcddcaea787f9a4504c4f081a8e42f
-      REVISION_BYTES: '72893466'
+      REVISION_SHA: 7bfd9aaf2f6f8e59fe34957a92bf6a675d1d18f454053bf04411d30f36aad96e
+      REVISION_EDITOR_CATALOG: 14efccefd10100bc16112cd6b517f2c41cbe69ef08bdb1e34bdd4fd8cb2e960f
+      REVISION_BYTES: '72894368'
+      EFFECT_MODE: deactivated
+      EFFECT_KEY: ''
       SHARED_MOTION_SHA: 72a56467da9bf1159f21c05fe0118913ea654476c9ead4eb672318c93e6803bd
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
@@ -194,7 +196,8 @@ jobs:
             --previous "$work/previous.sifasmv" --previous-sha256 "$PREVIOUS_SHA" \
             --previous-catalog-sha256 "$PREVIOUS_EDITOR_CATALOG" --motion-sha256 "$SHARED_MOTION_SHA" \
             --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --pack-catalog-sha256 "$REVISION_EDITOR_CATALOG" \
-            --pack-shader "$REVISION_SHADER" --capture "$work/headers.log" --report "$work/result.json" \
+            --pack-shader "$REVISION_SHADER" --effect-mode "$EFFECT_MODE" --effect-key "$EFFECT_KEY" \
+            --capture "$work/headers.log" --report "$work/result.json" \
             --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" --frames "$work/private-frames"; then
             jq -c '{phase,status,failureType,sampleNames:(.samples|map_values(keys))}' "$work/result.json" || true
             exit 1
