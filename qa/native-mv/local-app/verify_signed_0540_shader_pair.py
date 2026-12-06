@@ -107,13 +107,13 @@ def paused_capture(device,pid,args,tag,suit,shader,target,worker,viewport,native
         native('finish')
 
 
-def capture_held_arm(device,pid,args,report,tag,suit,shader):
+def capture_held_arm(device,pid,args,report,tag,suit,shader,*,cues=CUES):
     worker,viewport=wait_for('the actual Original Stage worker',lambda:worker_ready(device,pid),150)
     device.require_same_apk_uid(pid,worker)
     args.frames.mkdir(mode=0o700,parents=True,exist_ok=True)
     outcome=report[tag]={'scene':93000,'nativeWorker':True,'viewport':list(viewport),'frames':[],'issues':[]}
     with observe_original(device,worker,args.apk,args.post_observer_toolkit,args.post_observer_server,held_face=True) as native:
-        for target in CUES:
+        for target in cues:
             try:
                 outcome['frames'].append(paused_capture(device,pid,args,tag,suit,shader,target,worker,viewport,native))
             except Exception as error:

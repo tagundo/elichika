@@ -1,8 +1,8 @@
-name: Verify matching native 0540 face close-ups in signed Android Original Stage
+name: Verify 0540 lighting trial upgrade in signed Android Original Stage
 
 on:
   push:
-    branches: [codex/verify-0540-paused-native-face-sealed]
+    branches: [codex/verify-0540-light-trial-upgrade-sealed]
 
 permissions:
   actions: read
@@ -21,9 +21,12 @@ jobs:
       APP_CODE: '2026120605'
       FIXED_APK_SHA: b793458924293b8c767e853da2d276ae3e1ce1bf23e23104675b315cfd2f11c0
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      REVISION_SHA: 41143f5e797421fe023a92f19d4391f986c5fb9726e1bb0ad7da1e18cd5abc0b
-      REVISION_EDITOR_CATALOG: f36af084d82b1d077fd373953784520e22311d1635d463c7d70e0fcf63c49f3c
-      REVISION_BYTES: '71332483'
+      PREVIOUS_SHA: 41143f5e797421fe023a92f19d4391f986c5fb9726e1bb0ad7da1e18cd5abc0b
+      REVISION_SHA: 8d985f861d56c1478be9d55dccdbc61a6b13a5ef408bacf025cb1422293c8a02
+      PREVIOUS_EDITOR_CATALOG: f36af084d82b1d077fd373953784520e22311d1635d463c7d70e0fcf63c49f3c
+      REVISION_EDITOR_CATALOG: 5a241d94cae6c5c23eb19cec7a64c61ceb74941d484b3e35191293c2c471eea6
+      PREVIOUS_BYTES: '71332483'
+      REVISION_BYTES: '71363878'
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -36,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          for digest in "$FIXED_APK_SHA" "$REVISION_SHA" "$REVISION_EDITOR_CATALOG"; do
+          for digest in "$FIXED_APK_SHA" "$PREVIOUS_SHA" "$PREVIOUS_EDITOR_CATALOG" "$REVISION_SHA" "$REVISION_EDITOR_CATALOG"; do
             [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
           done
           work="$RUNNER_TEMP/signed-stage-picker"
@@ -124,7 +127,7 @@ jobs:
             --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 \
             androidboot.redroid_height=1200 androidboot.redroid_fps=30 ro.secure=0
-      - name: Receive the encrypted exact directional D package
+      - name: Receive the exact baseline and trial on two sealed lanes
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -134,8 +137,12 @@ jobs:
           work="$RUNNER_TEMP/signed-stage-picker"
           python3 -m venv "$work/venv"
           "$work/venv/bin/pip" install --disable-pip-version-check cryptography==46.0.5
-          "$work/venv/bin/python" -B qa/native-mv/private-relay/sifac_ribbon_qa_relay.py receive \
-            --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+          relay=qa/native-mv/private-relay/sifac_ribbon_qa_relay.py
+          "$work/venv/bin/python" -B "$relay" receive \
+            --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "${GITHUB_RUN_ATTEMPT}01" \
+            --commit "$GITHUB_SHA" --output "$work/previous.sifasmv" --bytes "$PREVIOUS_BYTES" --sha256 "$PREVIOUS_SHA"
+          "$work/venv/bin/python" -B "$relay" receive \
+            --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "${GITHUB_RUN_ATTEMPT}02" \
             --commit "$GITHUB_SHA" --output "$work/new.sifasmv" --bytes "$REVISION_BYTES" --sha256 "$REVISION_SHA"
       - name: Fetch pinned temporary native observer inputs
         env:
@@ -155,7 +162,7 @@ jobs:
           printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" |
             sha256sum --check --status
           xz -dc -- "$work/frida.xz" > "$work/frida"
-      - name: Capture the actual paused same-frame Original Stage faces
+      - name: Install D then E and capture matched paused Original Stage faces
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -177,14 +184,16 @@ jobs:
             sleep 1
           done
           grep -q 'listening on lo' "$work/observer.log"
-          if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_0540_shader_pair.py \
+          if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_0540_light_trial.py \
             --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$FIXED_APK_SHA" \
-            --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --capture "$work/headers.log" --report "$work/result.json" \
+            --previous "$work/previous.sifasmv" --previous-sha256 "$PREVIOUS_SHA" --previous-catalog-sha256 "$PREVIOUS_EDITOR_CATALOG" \
+            --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --pack-catalog-sha256 "$REVISION_EDITOR_CATALOG" \
+            --capture "$work/headers.log" --report "$work/result.json" \
             --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" --frames "$work/private-frames"; then
-            jq -c '{phase,status,failureType,directionalIssues:.directional.issues,donorIssues:.donor.issues,pairs}' "$work/result.json" || true
+            jq -c '{phase,status,failureType,baselineIssues:.D.issues,trialIssues:.E.issues,trials:(.trials|keys)}' "$work/result.json" || true
             exit 1
           fi
-          jq -c '{phase,status,pairs}' "$work/result.json"
+          jq -c '{phase,status,sameAndroidUid,matchedTimes:[.pairs|to_entries[]|select(.value.matched).key]}' "$work/result.json"
       - name: Seal Original Stage captures for the local recipient
         if: ${{ always() && !cancelled() }}
         id: media
@@ -205,22 +214,21 @@ jobs:
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-original-paused-face-comparison
+          name: sealed-0540-light-trial-upgrade
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-      - name: Require exact paused original-camera face comparison
+      - name: Require the installed exact E revision and matched paused native frames
         shell: bash
         run: |
           work="$RUNNER_TEMP/signed-stage-picker"
-          jq -e --arg apk "$FIXED_APK_SHA" --arg pack "$REVISION_SHA" '
-            .status=="PASS_MATCHED_PAUSED_FACE" and .apkSha256==$apk and .packageSha256==$pack
-            and .install.installComplete==true and .install.returnedRoute.target=="editor"
-            and .choice.selectedSourceSuit==400092002
-            and .directional.frames[0].actorIdentity.suitId==1000930001
-            and .donor.frames[0].actorIdentity.suitId==400092002
-            and any(.pairs[]; .sameAuthoredFrame==true and .faceVisible==true)
+          jq -e --arg apk "$FIXED_APK_SHA" --arg prev "$PREVIOUS_SHA" --arg pack "$REVISION_SHA" '
+            .status=="PASS_SIGNED_0540_LIGHT_TRIAL" and .apkSha256==$apk
+            and .previousPackageSha256==$prev and .packageSha256==$pack
+            and .sameAndroidUid==true and .trials.D.installComplete==true and .trials.E.installComplete==true
+            and ([.pairs[]|select(.matched and .afterLight.Head.shader=="AS/Member"
+                 and .afterLight.Body.shader=="AS/Member")]|length)==2
           ' "$work/result.json" >/dev/null
       - name: Remove disposable device and inputs
         if: always()
@@ -228,7 +236,7 @@ jobs:
         run: |
           docker rm -f elichika-signed-stage-picker >/dev/null 2>&1 || true
           work="$RUNNER_TEMP/signed-stage-picker"
-          for file in release.zip release-receipt.zip release.apk release.sha production-apk.sh new.sifasmv headers.log observer.log result.json frida frida.xz unity_main_tid.py capture.zip sealed-captures.der; do
+          for file in release.zip release-receipt.zip release.apk release.sha production-apk.sh previous.sifasmv new.sifasmv headers.log observer.log result.json frida frida.xz unity_main_tid.py capture.zip sealed-captures.der; do
             if [[ -f "$work/$file" ]]; then unlink "$work/$file"; fi
           done
           rm -rf -- "$work/private-frames"

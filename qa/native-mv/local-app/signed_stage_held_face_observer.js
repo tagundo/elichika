@@ -8,6 +8,20 @@
       audioMs:H.call(music, "get_MusicPlayingTime"), audioPaused:H.call(music, "get_IsPausedMusic") === true};
   }
 
+  function heldMemberSpots(ctx) {
+    var result = [];
+    ["MemberSpotLightShaft", "LiveCoreMemberSpotlightArea"].forEach(function (name, kind) {
+      instances(ctx, cls(ctx, name), 16).forEach(function (spot) {
+        if (!activeGo(ctx, spot)) return;
+        var cached = fieldAny(spot, ["cachedColor", "<CachedColor>k__BackingField"]);
+        result.push({shaft:kind === 0, enabled:g(ctx, "UnityEngine.Behaviour", "get_enabled", spot, bool),
+          drawIndex:numberField(spot, ["currentDrawIndex", "<CurrentDrawIndex>k__BackingField"]),
+          color:cached ? raw(ctx, cached.value, 4, "heldFace.spotColor", 7) : null});
+      });
+    });
+    return result;
+  }
+
   rpc.exports.stageheldarm = function (targetSeconds, wantSuit, wantShader) {
     requireReady();
     if (!Number.isFinite(targetSeconds) || targetSeconds < 0 || targetSeconds > 110.7)
@@ -72,13 +86,15 @@
                 return g(read,"UnityEngine.SkinnedMeshRenderer","GetBlendShapeWeight",renderer,
                   function (v) { return num(read, v, "heldFace.weight", 7); }, [index]);
               });
-              fixed = {actorLighting:readActorLighting(read, actor),
+              var spots = null;
+              try { spots = heldMemberSpots(read); } catch (_) {}
+              fixed = {actorLighting:readActorLighting(read, actor), memberSpots:spots,
                 face:{bounds:g(read,"UnityEngine.Renderer","get_bounds",renderer,function (v) {
                     return raw(read, v, 6, "heldFace.bounds", 9);
                   }), weights:shape, weightCount:all.count}};
             }
             var row = {clock:clock, camera:cameraState, actorLighting:fixed.actorLighting,
-              face:fixed.face, cameraPaused:H.call(manager,"get_IsPause") === true};
+              face:fixed.face, memberSpots:fixed.memberSpots, cameraPaused:H.call(manager,"get_IsPause") === true};
             heldFaceFrames.push(row);
             if (heldFaceFrames.length > 6) heldFaceFrames.shift();
           } catch (error) {
