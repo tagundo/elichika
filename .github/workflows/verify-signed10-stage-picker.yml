@@ -25,11 +25,16 @@ jobs:
       PREVIOUS_EDITOR_CATALOG: 600f548d8a26f56fd07f3ea3a97bf765fff8c666e305e165a922cee69e2ac94e
       PREVIOUS_BYTES: '72697180'
       PREVIOUS_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_tone_balanced
-      REVISION_SHA: pending-verified-archive
+      REVISION_SHA: 6357636974d5f4e4827f97e32aa4aa8971e81bfcf4d59fdaf45b85f2ea3e56c2
       REVISION_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_tone_balanced
-      REVISION_EDITOR_CATALOG: pending-verified-catalog
-      REVISION_BYTES: '0'
-      EXPECTED_HELD_PROP: '{}'
+      REVISION_EDITOR_CATALOG: 156e7e71418348163894de88ee384c984e6c64d9fa4605fda1591ec251865934
+      REVISION_BYTES: '72920129'
+      EXPECTED_HELD_PROP: >-
+        {"nicomic_mt":{"shader":"Elichika/MemberProp/9300001_0ee810d2111877bc_solid",
+        "tint":[0.82352942,0.78431374,0.78431374,1],"rimIntensity":0},
+        "nicomic_fur_mt":{"shader":"Elichika/MemberProp/9300001_0ee810d2111877bc_fur",
+        "tint":[0.82352942,0.78431374,0.78431374,1],"rimIntensity":0,"vertexCount":9471,
+        "furNoise":{"textureAsset":"ElichikaFurNoise","width":256,"height":256}}}
       SHARED_MOTION_SHA: 72a56467da9bf1159f21c05fe0118913ea654476c9ead4eb672318c93e6803bd
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
