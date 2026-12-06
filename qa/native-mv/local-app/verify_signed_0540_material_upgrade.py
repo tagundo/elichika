@@ -1,0 +1,182 @@
+"""Compare the face and performer material in a same-user signed Original Stage update."""
+
+import argparse
+import json
+from pathlib import Path
+from zipfile import ZipFile
+
+from editor_transport_qa import APP, Device, ensure, wait_for
+from install_mv_song_pack_qa import catalog, device_hashes, forwarded, ready_tool, verify_catalog
+from signed_original_post_observer import observe as observe_native
+from verify_signed_0540_costume_selection import CLONE, costume_capability, save, select_costume
+from verify_signed_0540_shader_pair import DONOR, matrix_delta, native_materials, paused_capture, worker_ready
+from verify_signed_0540_shared_lighting import package_files
+from verify_signed_owned_motion_upgrade import android_user, install_signed, launch_stage, package_uid, stage_motion_receipt
+from verify_signed_stage_document_picker import (
+    PREVIOUS_FILE, UPDATE_FILE, WEB_PREVIEW, declared_profile, install_through_picker, observe, registry, seed_document,
+)
+
+
+VIEWPORT = [6, 172, 1216, 532]
+CUES = (15.550, 46.100, 90.075)
+MOUTH_SLOTS = (4, 0, 1)
+
+
+def stage_pack(path):
+    with ZipFile(path) as archive:
+        catalogs = json.loads(archive.read('catalog/editor.json'))['catalogs']
+    stage = catalogs['asset_a_en.db']['stage']
+    rows = [dict(zip(stage['columns'], after, strict=True)) for before, after in stage['rows'] if before is None]
+    ensure(len(rows) == 1 and isinstance(rows[0].get('pack_name'), str), 'Expected one registered Android stage payload')
+    return f"static/{rows[0]['pack_name']}"
+
+
+def capture(device, pid, args, report, frames, tag, suit, shader, times):
+    worker, _ = wait_for('the actual Original Stage worker', lambda: worker_ready(device, pid), 150)
+    device.require_same_apk_uid(pid, worker)
+    args.frames.mkdir(mode=0o700, exist_ok=True)
+
+    def stable_viewport():
+        previous = None
+
+        def current():
+            nonlocal previous
+            ensure(device.renderer_pid(pid) == worker, 'Original Stage worker changed during the held render')
+            viewport = device.worker_viewport(pid)
+            settled = viewport and viewport == previous and any(APP in window for window in device.window_focus())
+            previous = viewport
+            return viewport if settled else None
+
+        return wait_for('a stable foreground Original Stage viewport', current, 15, interval=.2)
+
+    with observe_native(device, worker, args.apk, args.post_observer_toolkit, args.post_observer_server,
+                        held_face=True) as native:
+        for seconds in times:
+            frame = paused_capture(device,pid,args,tag,suit,shader,seconds,worker,stable_viewport,native)
+            frames[f'{seconds:.3f}'] = frame
+            save(args.report,report)
+    return worker
+
+
+def compare(report, baseline_shader, candidate_shader):
+    comparison = report['comparisons'] = {}
+    for seconds, slot in zip(CUES, MOUTH_SLOTS, strict=True):
+        key = f'{seconds:.3f}'
+        before, after = (report['samples'][trial][key] for trial in ('baseline','candidate'))
+        delta = matrix_delta(before['camera'], after['camera'])
+        matched = (before['viewport'] == after['viewport'] == VIEWPORT and before['actorIdentity'] == after['actorIdentity']
+                   and before['clock']['audioMs'] == after['clock']['audioMs'] == round(seconds*1000)
+                   and abs(before['renderedSeconds']-seconds) <= .002 and abs(after['renderedSeconds']-seconds) <= .002
+                   and max(delta.values()) <= .004)
+        before_native = native_materials({'frames':[before]}, CLONE, baseline_shader)
+        after_native = native_materials({'frames':[after]}, CLONE, candidate_shader)
+        geometry = {part: [mats[part]['mesh']['vertexCount'] for mats in (before_native,after_native)] for part in ('Body','Head')}
+        texture_sizes = {}
+        for part in ('Body','Head'):
+            texture_sizes[part] = [{name:(row['width'],row['height']) for name,row in mats[part]['textures'].items()
+                                   if row is not None} for mats in (before_native,after_native)]
+        shape_a, shape_b = (frame['face']['weights'][slot] for frame in (before,after))
+        mouth_match = shape_a is not None and shape_b is not None and abs(shape_a-shape_b) <= .02
+        row = {'matchedCameraAndClock':matched,'cameraDelta':delta,'mouthSlot':slot,'mouthWeights':[shape_a,shape_b],
+               'matchedMouth':mouth_match, 'vertexCounts':geometry,'textureSizes':texture_sizes}
+        comparison[key] = row
+        ensure(matched, f'{key} camera, clock, costume or viewport differed between the samples')
+        ensure(mouth_match, f'{key} changed the active mouth pose')
+        ensure(all(before == after and before > 0 for before,after in geometry.values())
+               and all(before == after and '_MainTex' in before for before,after in texture_sizes.values()),
+               f'{key} did not render the same head and body geometry and texture sizes')
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    for name in ('apk','previous','pack','capture','report','frames','post-observer-server','post-observer-toolkit'):
+        cli.add_argument(f'--{name}', required=True, type=Path)
+    for name in ('serial','apk-sha256','previous-sha256','previous-catalog-sha256','previous-shader',
+                 'pack-sha256','pack-catalog-sha256','pack-shader','motion-sha256'):
+        cli.add_argument(f'--{name}', required=True)
+    cli.add_argument('--alternate', action='store_true')
+    args = cli.parse_args()
+    report = {'status':'IN_PROGRESS','phase':'pins','apkSha256':args.apk_sha256,
+              'samples':{'baseline':{},'candidate':{}},'trials':{}}
+    try:
+        before, old_motion = package_files(args.previous,args.previous_sha256,args.previous_catalog_sha256)
+        after, new_motion = package_files(args.pack,args.pack_sha256,args.pack_catalog_sha256)
+        _, ancestors = declared_profile(args.pack)
+        ensure(old_motion==new_motion==args.motion_sha256
+               and any(row['sha256']==args.previous_catalog_sha256 for row in ancestors),
+               'Candidate does not preserve the exact revision and stage motion ancestry')
+        old, new = before['files'],after['files']
+        old_stage,new_stage = stage_pack(args.previous),stage_pack(args.pack)
+        ensure(old_stage!=new_stage and old.keys()-new.keys()=={old_stage} and new.keys()-old.keys()=={new_stage}
+               and all(old[key]==new[key] for key in old.keys() & new.keys()),
+               'Expected only the stage shader carrier payload to change')
+        report['onlyReplacedStagePayload'] = {'baseline':old[old_stage]['sha256'],'candidate':new[new_stage]['sha256']}
+        device = Device('adb',args.serial,isolated_editor=True)
+
+        def booted():
+            device.run('connect',args.serial,required=False)
+            return device.run('shell','getprop','sys.boot_completed',required=False).strip()=='1'
+
+        wait_for('the disposable ARM64 Android boot',booted,150)
+        ensure(device.platform()['abi']=='arm64-v8a' and device.run('shell','id','-u').strip()=='0'
+               and not device.run('shell','pm','path',APP,required=False).strip(), 'Expected a clean ARM64 guest')
+        device.run('shell','wm','size','1600x1200')
+        device.run('shell','wm','density','160')
+        user = android_user(device)
+        root = f'/data/user/{user}/{APP}/files'
+        args.base_apk,args.base_apk_sha256 = args.apk,args.apk_sha256
+        report['phase'] = 'install-signed-apk'
+        install_signed(device,args)
+        uid = package_uid(device,user)
+        seed_document(device,args.previous,PREVIOUS_FILE,args.previous_sha256)
+        seed_document(device,args.pack,UPDATE_FILE,args.pack_sha256)
+        device.run('shell','pm','grant',APP,'android.permission.POST_NOTIFICATIONS')
+        device.run('shell','appops','set','--uid',APP,'MANAGE_EXTERNAL_STORAGE','allow')
+        device.run('shell','settings','put','secure','immersive_mode_confirmations','confirmed')
+        pid = launch_stage(device)
+        jobs = set()
+        registered = None
+        variants = (
+            ('baseline',PREVIOUS_FILE,before,args.previous_sha256,args.previous_catalog_sha256,args.previous_shader),
+            ('candidate',UPDATE_FILE,after,args.pack_sha256,args.pack_catalog_sha256,args.pack_shader),
+        )
+        with forwarded(device,8772) as admin, forwarded(device,8770) as editor:
+            wait_for('the signed Stage tools',lambda:ready_tool(admin),105)
+            for trial_name,filename,package,digest,expected_catalog,shader in variants:
+                report['phase'] = f'install-{trial_name}'
+                trial = report['trials'][trial_name] = {'packageSha256':digest}
+                jobs.add(install_through_picker(device,editor,root,args.capture,filename,registered,trial,jobs))
+                verify_catalog(catalog(editor))
+                ensure(registry(device,root)==expected_catalog and stage_motion_receipt(device,root)==new_motion,
+                       'The installed catalog and native stage motion did not match their exact pins')
+                trial.update(catalogSha256=expected_catalog,motionSha256=new_motion,files=device_hashes(device,root,package))
+                registered = expected_catalog
+                report['phase'] = f'sample-{trial_name}'
+                save(args.report,report)
+                observe(device,'the original 3D Stage',label=WEB_PREVIEW,seconds=210,enabled=True)
+                worker = capture(device,pid,args,report,report['samples'][trial_name],trial_name,CLONE,shader,CUES)
+            ensure(package_uid(device,user)==uid and android_user(device)==user, 'The material update changed Android app identity')
+            ensure(all(report['trials']['baseline']['files'][key]==report['trials']['candidate']['files'][key]
+                       for key in old.keys() & new.keys()), 'The update changed a shared non-stage payload')
+            report.update(sameAndroidUser=True,preservedFiles=len(old.keys() & new.keys()),phase='compare')
+            compare(report,args.previous_shader,args.pack_shader)
+            save(args.report,report)
+            if args.alternate:
+                report['phase'] = 'sample-stock-donor'
+                choice = report['alternate'] = {'samples':{}}
+                ensure(costume_capability(device,pid)=={'present':True,'supported':True}, 'Signed Stage lacked stock outfit selection')
+                select_costume(device,pid,DONOR,choice)
+                ensure(choice['selectedSourceSuit']==DONOR, 'Stage did not accept the stock Nico outfit')
+                wait_for('the fresh native worker for the alternate stock outfit',lambda:device.renderer_pid(pid) not in (None,worker),150)
+                capture(device,pid,args,report,choice['samples'],'stock-donor',DONOR,args.pack_shader,(90.075,))
+                ensure(device_hashes(device,root,after)==report['trials']['candidate']['files'], 'Stock outfit choice changed the installed files')
+        report.update(status='PASS_SIGNED_0540_MATERIAL_UPGRADE',phase='finished')
+    except Exception as error:
+        report.update(status='FAIL_SIGNED_0540_MATERIAL_UPGRADE',failureType=type(error).__name__,issue=str(error)[:300])
+        raise
+    finally:
+        save(args.report,report)
+
+
+if __name__=='__main__':
+    main()

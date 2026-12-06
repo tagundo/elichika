@@ -1,8 +1,8 @@
-name: Compare 0540 native same-vowel joins across a signed Stage file update
+name: Compare 0540 stock-color material in matched signed Original Stage close-ups
 
 on:
   push:
-    branches: [codex/verify-0540-lip-seam]
+    branches: [codex/verify-0540-stock-color-material]
 
 permissions:
   actions: read
@@ -21,13 +21,14 @@ jobs:
       APP_CODE: '2026120606'
       FIXED_APK_SHA: 04d8a9079c1a7990e25515f6dd9d8bbb13ebad36dd0272f8d96ed8d30fd21082
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      PREVIOUS_SHA: 3eaf8d25269028815817405e4decae1262341dded06269c48a8c8378b4fe764a
-      PREVIOUS_EDITOR_CATALOG: b2f0d14c74cf19ad9b42b09b5ab60fd0ba606e341d35f4faf2329739b596beab
-      PREVIOUS_BYTES: '72696148'
-      REVISION_SHA: 6f756e38f6ea4f20358954dcc0adf04ab51f4b2a8c0e7226946967734b3c5370
-      REVISION_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_balanced
-      REVISION_EDITOR_CATALOG: 1b31ae7ce777c86db373766abcd52c4db7de9502599a2069ef09af084dbd3993
-      REVISION_BYTES: '72696678'
+      PREVIOUS_SHA: 6f756e38f6ea4f20358954dcc0adf04ab51f4b2a8c0e7226946967734b3c5370
+      PREVIOUS_EDITOR_CATALOG: 1b31ae7ce777c86db373766abcd52c4db7de9502599a2069ef09af084dbd3993
+      PREVIOUS_BYTES: '72696678'
+      PREVIOUS_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_balanced
+      REVISION_SHA: dbaef4100f3366850d0c75780aa8c09c24556a5f97e554e9b7b1ebf2d06d0196
+      REVISION_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_stock_color_v1_balanced
+      REVISION_EDITOR_CATALOG: 561a7fe51bfe391fb9f9ee6abebf9e66e8a249b24c724a7e9574b88b36743267
+      REVISION_BYTES: '72697220'
       SHARED_MOTION_SHA: 72a56467da9bf1159f21c05fe0118913ea654476c9ead4eb672318c93e6803bd
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
@@ -131,7 +132,7 @@ jobs:
             --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 \
             androidboot.redroid_height=1200 androidboot.redroid_fps=30 ro.secure=0
-      - name: Receive exact baseline and seam package on separate sealed lanes
+      - name: Receive exact v15 and stock-color candidate on separate sealed lanes
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -166,7 +167,7 @@ jobs:
           printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" |
             sha256sum --check --status
           xz -dc -- "$work/frida.xz" > "$work/frida"
-      - name: Match actual lips across source joins before and after File Open
+      - name: Capture matched native face and costume materials before and after File Open
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -188,10 +189,11 @@ jobs:
             sleep 1
           done
           grep -q 'listening on lo' "$work/observer.log"
-          if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_0540_lip_calibration.py \
+          if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_0540_material_upgrade.py \
             --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$FIXED_APK_SHA" \
             --previous "$work/previous.sifasmv" --previous-sha256 "$PREVIOUS_SHA" \
             --previous-catalog-sha256 "$PREVIOUS_EDITOR_CATALOG" --motion-sha256 "$SHARED_MOTION_SHA" \
+            --previous-shader "$PREVIOUS_SHADER" --alternate \
             --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --pack-catalog-sha256 "$REVISION_EDITOR_CATALOG" \
             --pack-shader "$REVISION_SHADER" --capture "$work/headers.log" --report "$work/result.json" \
             --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" --frames "$work/private-frames"; then
@@ -219,26 +221,25 @@ jobs:
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-lip-seam
+          name: sealed-0540-stock-color-material
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-      - name: Require exact signed Stage update and held mouth witnesses
+      - name: Require exact signed Stage update and matched native material captures
         shell: bash
         run: |
           work="$RUNNER_TEMP/signed-stage-picker"
           jq -e --arg apk "$FIXED_APK_SHA" --arg old "$PREVIOUS_SHA" --arg new "$REVISION_SHA" \
             --arg priorCatalog "$PREVIOUS_EDITOR_CATALOG" --arg catalog "$REVISION_EDITOR_CATALOG" --arg motion "$SHARED_MOTION_SHA" '
-              .status=="PASS_SIGNED_0540_LIP_SEAM" and .apkSha256==$apk and .sameAndroidUser==true
+              .status=="PASS_SIGNED_0540_MATERIAL_UPGRADE" and .apkSha256==$apk and .sameAndroidUser==true
               and .trials.baseline.packageSha256==$old and .trials.baseline.catalogSha256==$priorCatalog and .trials.baseline.installComplete==true
-              and .trials.seam.packageSha256==$new and .trials.seam.catalogSha256==$catalog and .trials.seam.installComplete==true
-              and all([.trials.baseline,.trials.seam][]; .motionSha256==$motion)
-              and (.samples.seam["a-at-seam"].face.cue.active.index==1)
-              and (.samples.seam["o-at-seam"].face.cue.active.index==5)
-              and (.samples.seam["i-small"].face.cue.active.index==2)
-              and (.comparisons|length)==7 and all(.comparisons[]; .matchedCameraAndClock==true)
-              and all(.samples[][]; (.camera.projection|length)==16 and (.camera.worldToCamera|length)==16)
+              and .trials.candidate.packageSha256==$new and .trials.candidate.catalogSha256==$catalog and .trials.candidate.installComplete==true
+              and all([.trials.baseline,.trials.candidate][]; .motionSha256==$motion)
+              and (.comparisons|length)==3 and all(.comparisons[]; .matchedCameraAndClock==true and .matchedMouth==true)
+              and all(.samples[][]; .actorIdentity.suitId==1000930001
+                and (.camera.projection|length)==16 and (.camera.worldToCamera|length)==16)
+              and (.alternate.samples["90.075"].actorIdentity.suitId==400092002)
             ' "$work/result.json" >/dev/null
       - name: Remove disposable device and inputs
         if: always()
