@@ -85,13 +85,20 @@ def compare_lips(report):
             lane = face.get('cue') or {}
             cue = lane.get('active') or {}
             envelope = cue.get('envelope') or {}
-            expected_in = mix(in_start, 1., (seconds - start) / fade)
-            expected_out = mix(1., out_end, (seconds - start - duration + fade) / fade)
+            case = f'{name} {trial}'
+            durations = [envelope.get(key) for key in ('mixInDuration', 'mixOutDuration')]
+            if all(isinstance(value, (int, float)) and 0 < value <= fade + .000001 for value in durations):
+                effective_in, effective_out = durations
+            else:
+                failures.append(f'{case}: native effective ease duration was not observed')
+                effective_in = effective_out = fade
+            # Unity can shorten the effective mix on a short cue even while both serialized eases stay intact.
+            expected_in = mix(in_start, 1., (seconds - start) / effective_in)
+            expected_out = mix(1., out_end, (seconds - start - duration + effective_out) / effective_out)
             target = strength * expected_in * expected_out * 100.
             drawn = face['weights'][slot]
             pair[trial] = {'drawnWeight': drawn, 'expectedWeight': target, 'expectedMixIn': expected_in,
-                           'expectedMixOut': expected_out}
-            case = f'{name} {trial}'
+                           'expectedMixOut': expected_out, 'nativeMixDurations': durations}
             if not lane.get('trackEnabled'):
                 failures.append(f'{case}: native lip lane was not observed enabled')
             if (cue.get('index') != index or abs(cue.get('start', -1.) - start) > .000001
@@ -109,6 +116,12 @@ def compare_lips(report):
                 failures.append(f'{case}: engine ease evaluation differs')
             if drawn is None or abs(drawn - target) > .3:
                 failures.append(f'{case}: actual drawn mouth differs')
+        if pair['baseline']['nativeMixDurations'] != pair['seam']['nativeMixDurations']:
+            failures.append(f'{name}: the update changed the native effective ease durations')
+        if endpoints == (0., 0.):
+            control_a, control_b = ((frame['face'].get('cue') or {}).get('active') for frame in (before, after))
+            if control_a is None or control_a != control_b or pair['baseline']['drawnWeight'] != pair['seam']['drawnWeight']:
+                failures.append(f'{name}: untouched native control changed')
     return failures
 
 

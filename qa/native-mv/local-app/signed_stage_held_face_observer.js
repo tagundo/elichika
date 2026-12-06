@@ -101,6 +101,8 @@
       answer.curveOut = heldLipCurve(clip, "m_MixOutCurve");
     } catch (_) { answer.curveReadFailed = true; }
     try {
+      answer.mixInDuration = H.call(clip, "get_mixInDuration");
+      answer.mixOutDuration = H.call(clip, "get_mixOutDuration");
       answer.mixIn = H.call(clip, "EvaluateMixIn", [seconds]);
       answer.mixOut = H.call(clip, "EvaluateMixOut", [seconds]);
     } catch (_) { answer.mixReadFailed = true; }
