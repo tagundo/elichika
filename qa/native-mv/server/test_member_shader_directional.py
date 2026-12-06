@@ -35,11 +35,15 @@ class StockColorDirectionalTest(unittest.TestCase):
     def test_stock_color_uses_a_distinct_balanced_identity(self):
         identity = "stage_9300001_0ee810d2111877bc"
         wrapper, main = _names(identity, balanced=True, stock_color=True)
-        self.assertEqual(wrapper, "Elichika/Member/" + identity + "_stock_color_v2_balanced")
+        self.assertEqual(wrapper, "Elichika/Member/" + identity + "_tone_balanced")
         self.assertEqual(main, "Hidden/" + wrapper + "/Main")
         self.assertNotEqual((wrapper, main), _names(identity, balanced=True))
         with self.assertRaisesRegex(ValueError, "balanced performer shader identity"):
             _names(identity, stock_color=True)
+        largest, _ = _names("stage_2147483647_0ee810d2111877bc", balanced=True, stock_color=True)
+        self.assertEqual(len(largest), 63)
+        with self.assertRaisesRegex(ValueError, "63-character limit"):
+            _names("stage_2147483647_0ee810d2111877bc1", balanced=True, stock_color=True)
 
     def test_stock_color_applies_source_lights_then_stock_tint(self):
         original = (b"    u_xlat16_2.xyz = u_xlat16_3.xyz * _TintColor.xyz + (-u_xlat16_3.xyz);\n"

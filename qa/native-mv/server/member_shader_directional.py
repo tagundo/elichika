@@ -15,6 +15,7 @@ from stage_shader_emission import _DWORD, _ENTRY, _MAX_BLOB_BYTES, _append, _rep
 
 _MAIN = "Hidden/AS/Member/Main"
 _MEMBER = "AS/Member"
+_MEMBER_PREFIX = "Elichika/Member/"
 _MAIN_PATH_ID = 44896306225227252
 _OTHER_PASSES = ("Hidden/AS/Member/Outline/OUTLINE", "Hidden/AS/Member/Depth/DEPTH")
 _OTHER_BUNDLES = {"_asmemberdepth.shader.unity3d", "_asmemberoutline.shader.unity3d"}
@@ -204,14 +205,16 @@ def directional_identity(identity, *, balanced=False, stock_color=False):
     if stock_color and not balanced:
         raise ValueError("Stock-color lighting needs the versioned balanced performer shader identity.")
     if balanced and isinstance(identity, str):
-        identity += ("_stock_color_v2" if stock_color else "") + _BALANCED_SUFFIX
+        identity += ("_tone" if stock_color else "") + _BALANCED_SUFFIX
     if not isinstance(identity, str) or not _STAGE_NAME.fullmatch(identity):
         raise ValueError("Choose a unique performer shader identity.")
+    if stock_color and len(_MEMBER_PREFIX + identity) >= 64:
+        raise ValueError("The stock-color shader name exceeds the native renderer's 63-character limit.")
     return identity
 
 
 def _names(identity, *, balanced=False, stock_color=False):
-    wrapper = "Elichika/Member/" + directional_identity(identity, balanced=balanced, stock_color=stock_color)
+    wrapper = _MEMBER_PREFIX + directional_identity(identity, balanced=balanced, stock_color=stock_color)
     return wrapper, "Hidden/" + wrapper + "/Main"
 
 
