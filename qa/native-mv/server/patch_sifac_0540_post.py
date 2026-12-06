@@ -11,6 +11,13 @@ from live_install_core import encrypt_bytes
 POST_GROUP = 4788629120840872963
 _EXPERT_GROUP = 949758238192587181
 _STAGE_EFFECT_GROUP = -6437739837483814553
+_OVERLAY_GROUP = -5600600732774388312
+_OVERLAY_TRACK = 6566134640138921520
+_OVERLAY_PLAYABLE = 4448162925626521117
+_OVERLAY_CLIP = -5581178611553219867
+_BINDING_INFO = 9076657292248758659
+_OVERLAY_TRACK_PATH = "/StageEffect/Expert/OverlayEffect/Effect_root"
+_OVERLAY_ROOT_PATH = "/EntryPoint/Live/Stages/MainStage/Effect/fx_ove_so2035_01"
 _DONOR_TRACKS = (
     (4380900939543561488, "DOF", "LiveDepthOfFieldTrack", 43),
     (538672006756292289, "Bloom", "LiveBloomTrack", 44),
@@ -89,6 +96,34 @@ def remove_donor_stage_tracks(objects):
     return bool(groups)
 
 
+def remove_donor_overlay_track(objects):
+    """Disconnect the inherited 2035 flare animator from the 0540 overlay group."""
+    group, state = _track(objects, _OVERLAY_GROUP, "OverlayEffect", "GroupTrack")
+    _, expert = _track(objects, _EXPERT_GROUP, "Expert", "GroupTrack")
+    _, track = _track(objects, _OVERLAY_TRACK, "Effect_root", "AnimationTrack")
+    _, playable = _track(objects, _OVERLAY_PLAYABLE, "AnimationPlayableAsset(Clone)", "AnimationPlayableAsset")
+    _, bindings = _track(objects, _BINDING_INFO, "so2035_expert.bindings", "TimelineAssetBindingInfo")
+    target = _pointer(_OVERLAY_TRACK)
+    clips = track["m_Clips"]
+    aliases = [row for row in bindings["bindingInfos"] if row["playableAssetPath"] == _OVERLAY_TRACK_PATH
+               or row["bindObjectPath"] == _OVERLAY_ROOT_PATH
+               or row["bindObjectPath"].startswith(f"{_OVERLAY_ROOT_PATH}/")]
+    animation = objects.get(_OVERLAY_CLIP)
+    if (state["m_Parent"] != _pointer(_EXPERT_GROUP) or expert["m_Parent"] != _pointer(_STAGE_EFFECT_GROUP)
+            or expert["m_Children"].count(_pointer(_OVERLAY_GROUP)) != 1
+            or state["m_Clips"] or state["m_Children"] not in ([], [target])
+            or track["m_Parent"] != _pointer(_OVERLAY_GROUP) or track["m_Children"] or len(clips) != 1
+            or clips[0]["m_Asset"] != _pointer(_OVERLAY_PLAYABLE) or playable["m_Clip"] != _pointer(_OVERLAY_CLIP)
+            or animation is None or animation.type.name != "AnimationClip" or animation.peek_name() != "ac_ove_so2035_01"
+            or len(aliases) != 1 or (aliases[0]["playableAssetPath"], aliases[0]["bindObjectPath"]) !=
+            (_OVERLAY_TRACK_PATH, f"{_OVERLAY_ROOT_PATH}/Effect_root")):
+        raise ValueError("The 0540 donor Timeline has an unexpected overlay animation or binding.")
+    if not state["m_Children"]:
+        return False
+    group.save_typetree({**state, "m_Children": []})
+    return True
+
+
 def patch_encrypted_timeline(encrypted, *, stage_effects=False):
     raw = encrypt_bytes(encrypted)
     if not raw.startswith(b"UnityFS\x00"):
@@ -97,7 +132,8 @@ def patch_encrypted_timeline(encrypted, *, stage_effects=False):
     objects = {obj.path_id: obj for obj in scene.objects}
     post_changed = remove_donor_post_tracks(objects)
     stage_changed = stage_effects and remove_donor_stage_tracks(objects)
-    return encrypt_bytes(scene.file.save(packer="lz4")) if post_changed or stage_changed else encrypted
+    overlay_changed = stage_effects and remove_donor_overlay_track(objects)
+    return encrypt_bytes(scene.file.save(packer="lz4")) if post_changed or stage_changed or overlay_changed else encrypted
 
 
 def main():

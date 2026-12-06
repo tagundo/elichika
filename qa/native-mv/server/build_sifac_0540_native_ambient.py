@@ -235,10 +235,12 @@ def _write_revision(archive_path, output, source, rewrite, allowed_asset_tables)
                       (old_catalog, old_revision, old_history_count), "The input does not match the preceding catalog history.")
                 replacements, receipt = rewrite(base, parsed, delta, target, manifest)
                 _verify_catalog_scope(snapshot, delta, allowed_asset_tables[target])
-                catalog = _json(delta)
+                changed = bool(replacements) or delta != snapshot
+                catalog = _json(delta) if changed else previous
                 updated.writestr(_entry(name), catalog)
                 target_manifest["catalog"] = _descriptor(catalog)
-                _write_previous(updated, target, target_manifest, [*inherited, previous])
+                history = [*inherited, previous] if changed else inherited
+                _write_previous(updated, target, target_manifest, history)
                 files = target_manifest["files"]
                 change_receipt = {}
                 for old, (new, data) in replacements.items():
@@ -264,8 +266,12 @@ def _write_revision(archive_path, output, source, rewrite, allowed_asset_tables)
                         with updated.open(_entry(member), "w") as destination:
                             _copy_verified(base, member, content, destination.write)
                         included.add(member)
-                profiles[target] = {**receipt, "catalog": target_manifest["catalog"], "previousCatalogs": old_history_count + 1,
-                                    "revision": old_revision + 1, "replaced": change_receipt, "unchanged": unchanged}
+                revised_song, = _rows(delta["catalogs"]["masterdata.db"], "_elichika_mv_studio_song")
+                check(revised_song["revision"] == old_revision + int(changed),
+                      "The registered song revision does not match the profile rewrite.")
+                profiles[target] = {**receipt, "catalog": target_manifest["catalog"], "previousCatalogs": len(history),
+                                    "revision": revised_song["revision"], "replaced": change_receipt,
+                                    "unchanged": unchanged}
             updated.writestr(_entry("manifest.json"), _json(manifest))
         _verify_written(staged)
         staged.chmod(0o600)
