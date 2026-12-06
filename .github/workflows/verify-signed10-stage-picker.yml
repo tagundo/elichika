@@ -253,7 +253,7 @@ jobs:
           jq -e --arg base "$BASE_APK_SHA" --arg apk "$(cat "$work/release.sha")" \
             --arg pack "$REVISION_SHA" --arg catalog "$REVISION_EDITOR_CATALOG" '
             def real_suit($id; $shader):
-              .scene==93000 and .nativeWorker==true and (.frames|length)==1
+              .scene==93000 and .nativeWorker==true and .loadedCostumeSuitId==$id and (.frames|length)==1
               and any(.frames[]; .actorIdentity.suitId==$id and .actorIdentity.memberId==9
                 and .actorLighting.suitId==$id and .actorLighting.memberId==9
                 and any(.actorLighting.visibleMaterials[]?;
@@ -264,9 +264,9 @@ jobs:
             and all([.trials.legacy,.trials.fixed][]; .catalogSha256==$catalog and .installComplete==true and .returnedRoute.target=="editor")
             and .fixed.costumeSelectionCapability.present==true and .fixed.costumeSelectionCapability.supported==true
             and (.fixed.initialClone | real_suit(1000930001; $lighting))
-            and .fixed.stock.selectedSuit==400092001 and .fixed.stock.automaticallyReopened==true
+            and .fixed.stock.selectedSuit==400092001 and .fixed.stock.selectedSourceSuit==400092001 and .fixed.stock.automaticallyReopened==true
             and (.fixed.stock.native | real_suit(400092001; "AS/Member"))
-            and .fixed.restoredClone.selectedSuit==1000930001 and .fixed.restoredClone.automaticallyReopened==true
+            and .fixed.restoredClone.selectedSuit==1000930001 and .fixed.restoredClone.selectedSourceSuit==1000930001 and .fixed.restoredClone.automaticallyReopened==true
             and (.fixed.restoredClone.native | real_suit(1000930001; $lighting))
             and any(.fixed.restoredClone.native.frames[0].actorLighting.visibleMaterials[]?;
               .part=="Body" and .passes.mainPassIndex==0 and .passes.namedMainPass==true)

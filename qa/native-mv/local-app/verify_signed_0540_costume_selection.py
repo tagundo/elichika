@@ -9,8 +9,8 @@ import subprocess
 from threading import Event
 from time import sleep
 
-from capture_signed_original_stage import BOUNDS, PAUSE, PLAY, SIDE_PANEL, live_clock, seek, visible_picture, worker_ready
-from editor_transport_qa import APP, Device, ensure, position, wait_for
+from capture_signed_original_stage import PAUSE, PLAY, live_clock, seek, visible_picture, worker_ready
+from editor_transport_qa import APP, Device, ensure, wait_for
 from install_mv_song_pack_qa import catalog, device_hashes, forwarded, pack_identity, ready_tool, verify_catalog
 from verify_signed_owned_motion_upgrade import MOTION, android_user, install_signed, launch_stage, package_uid, stage_motion_receipt
 from verify_signed_stage_document_picker import UPDATE_FILE, WEB_PREVIEW, declared_profile, install_through_picker, observe, registry, seed_document, select, tap, tree, visible_controls
@@ -19,8 +19,6 @@ from signed_original_post_observer import bounded, observe as observe_original
 CLONE = 1000930001
 SNOW = 400092001
 SCOPED_SHADER = 'Elichika/Member/elichika_mv_suit_93000_1_0ee810d2111877bc'
-PERFORMERS = ('Performers', '출연자', '出演者', 'パフォーマー')
-OPTION_PACKAGES = (APP, 'android', 'com.android.webview', 'com.google.android.webview')
 
 
 def costume_capability(device, pid):
@@ -63,113 +61,141 @@ def costume_capability(device, pid):
     return result[0]
 
 
-def text_of(node):
-    return ' '.join([node.get('text', ''), node.get('content-desc', '')]).strip()
+def webview_costume(device, pid, *, suit=None, reveal=False):
+    """Inspect the real Stage WebView and use its standard outfit control."""
+    import frida
 
+    expression = r"""
+      (() => {
+        if (!['127.0.0.1', 'localhost'].includes(location.hostname) || location.hash !== '#mv') return null;
+        const data = window.MVStudio?.getState?.();
+        const section = document.getElementById('mv-performers');
+        const inspector = document.getElementById('mv-inspector');
+        const toggle = document.getElementById('mv-inspector-toggle');
+        const box = node => {
+          const pos = node?.getBoundingClientRect();
+          return pos ? {x:pos.x,y:pos.y,w:pos.width,h:pos.height} : null;
+        };
+        if (STAGE_REVEAL && section) {
+          if (inspector?.hidden && toggle && !toggle.hidden) toggle.click();
+          const assets = document.getElementById('mv-assets');
+          if (assets?.open) assets.querySelector('summary')?.click();
+          if (!section.open) section.querySelector('summary')?.click();
+        }
+        const field = document.getElementById('mv-performer-costume');
+        if (STAGE_REVEAL && field) field.scrollIntoView({block:'center', inline:'nearest'});
+        const options = [...(field?.options || [])];
+        const parse = label => {
+          const match = String(label || '').match(/\(([0-9]{5,10})(?:\s*·\s*([^)]*))?\)\s*$/);
+          return match ? {id:Number(match[1]), variant:!!match[2]?.match(/[0-9]/)} : null;
+        };
+        const target = options.find(option => {
+          const read = parse(option.label);
+          return read?.id === STAGE_WANT && !read.variant && !option.disabled;
+        });
+        const report = {
+          panel:{open:section?.open === true,bounds:box(section),inspector:box(inspector),scroll:inspector?.scrollTop ?? null},
+          field:field ? {selected:parse(options[field.selectedIndex]?.label)?.id ?? null,
+                        bounds:box(field),options:options.length, disabled:field.disabled,
+                        available:options.map(option=>parse(option.label)?.id ?? null), targetFound:!!target} : null,
+          source:data?.project?.source ? {
+            kind:data.project.source.kind,liveId:data.project.source.liveId,assetId:data.project.source.assetId,
+            registered:data.project.source.registered,pickerStageId:data.project.source.pickerStageId,
+            deckType:data.project.source.deck?.deckType,
+          } : null,
+          actors:(data?.project?.performers || []).map(actor => ({
+            position:actor.position,suit:actor.costumeId,suitSource:actor.suitSource,
+            optionCount:actor.costumes?.length ?? null,
+          })),
+          imported:document.getElementById('mv-open')?.disabled === false,
+          changed:false,
+        };
+        if (STAGE_WANT && target && !field.disabled && field.getClientRects().length && field.value !== target.value) {
+          field.value = target.value;
+          field.dispatchEvent(new Event('change', {bubbles:true}));
+          report.changed = true;
+        }
+        return report;
+      })()
+    """.replace('STAGE_WANT', json.dumps(suit)).replace('STAGE_REVEAL', json.dumps(reveal))
+    hook = r"""
+      Java.perform(() => {
+        const Reply = Java.registerClass({
+          name: 'com.tagundo.elichika.QAStageOptions' + Date.now(),
+          implements: [Java.use('android.webkit.ValueCallback')],
+          methods: { onReceiveValue(value) {
+            const report = JSON.parse(String(value));
+            if (report) send(report);
+          } },
+        });
+        Java.choose('android.webkit.WebView', {
+          onMatch(view) {
+            const retained = Java.retain(view);
+            Java.scheduleOnMainThread(() => {
+              const url = String(retained.getUrl());
+              if (url.endsWith('#mv')) retained.evaluateJavascript(STAGE_EXPRESSION, Reply.$new());
+            });
+          },
+          onComplete() {},
+        });
+      });
+    """.replace('STAGE_EXPRESSION', json.dumps(expression))
+    done = Event()
+    reports = []
 
-def marks_suit(node, suit):
-    return re.search(rf'\({suit}(?:\s*·\s*[^0-9()]+)?\)', text_of(node)) is not None
+    def receive(message, _):
+        if message['type'] == 'send' and isinstance(message.get('payload'), dict):
+            reports.append(message['payload'])
+            done.set()
+        elif message['type'] == 'error':
+            reports.append({'scriptError': str(message.get('description',''))[:170]})
+            done.set()
 
-
-def stage_costume_field(device, *, enabled=True):
-    return select(tree(device), identity='mv-performer-costume', enabled=enabled)
-
-
-def show_costume_field(device, pid):
-    nodes = tree(device)
-    control = select(nodes, identity='mv-performer-costume', enabled=True)
-    if control is not None:
-        return control
-    details = select(nodes, label=PERFORMERS)
-    if details is None:
-        details = select(nodes, identity='mv-performers')
-    if details is None:
-        # A hidden inspector widens the Original preview. Reveal it only when needed;
-        # otherwise scroll its existing right-hand panel, preserving the Stage layout.
-        viewport = device.worker_viewport(pid)
-        if viewport is None or viewport[2] >= 1450:
-            side = select(nodes, identity='mv-inspector-toggle', label=SIDE_PANEL, enabled=True)
-            if side is not None:
-                tap(device, side)
-                nodes = tree(device)
-                details = select(nodes, identity='mv-performers', label=PERFORMERS)
-    if details is None:
-        for _ in range(4):
-            device.run('shell','input','swipe','1460','706','1460','345','450')
-            nodes = tree(device)
-            details = select(nodes, identity='mv-performers', label=PERFORMERS)
-            control = select(nodes, identity='mv-performer-costume', enabled=True)
-            if details is not None or control is not None:
-                break
-    if control is not None:
-        return control
-    ensure(details is not None, 'The actual Stage Performers panel was unavailable')
-    tap(device, details)
-    return wait_for('the Stage Game costume field', lambda:stage_costume_field(device), 25, lambda value:value is not None)
+    with forwarded(device, 27042) as port:
+        manager = frida.get_device_manager()
+        remote = bounded(lambda:manager.add_remote_device(f'127.0.0.1:{port}'))
+        session = bounded(lambda:remote.attach(pid))
+        script = session.create_script(hook)
+        script.on('message', receive)
+        try:
+            bounded(script.load)
+            ensure(done.wait(12), 'No actual loopback Stage WebView returned costume controls')
+        finally:
+            bounded(script.unload, timeout=5)
+            bounded(session.detach, timeout=5)
+    return reports[0]
 
 
 def select_costume(device, pid, want, choice):
-    control = show_costume_field(device, pid)
-    tap(device, control)
-    choice['menu'] = []
-
-    def popup():
-        nodes = tree(device)
-        options = [node for node in nodes if position(node) and node.get('enabled') == 'true'
-                   and (node.get('package') in OPTION_PACKAGES or node.get('class') == 'android.widget.CheckedTextView')
-                   and re.search(r'\([0-9]{5,10}(?:\s*·|\))', text_of(node))
-                   and node.get('resource-id','').rsplit('/', 1)[-1] != 'mv-performer-costume']
-        box = next((node.get('bounds') for node in nodes if node.get('scrollable') == 'true'
-                    and any(option in tuple(node.iter('node')) for option in options)), None)
-        if not box and options:
-            bounds = [tuple(map(int, BOUNDS.fullmatch(node.get('bounds')).groups())) for node in options if BOUNDS.fullmatch(node.get('bounds', ''))]
-            if bounds:
-                box = f'[{min(r[0] for r in bounds)},{min(r[1] for r in bounds)}][{max(r[2] for r in bounds)},{max(r[3] for r in bounds)}]'
-        visible = [re.search(r'\(([0-9]{5,10})(?:\s*·|\))', text_of(option))[1] for option in options]
-        if len(choice['menu']) < 22:
-            diagnostics = {'bounds':box,'optionIds':visible[:26]}
-            if not visible:
-                diagnostics['dialogWidgets'] = [
-                    [node.get('package'), node.get('class'), node.get('bounds')]
-                    for node in nodes if node.get('scrollable') == 'true' or node.get('class') in
-                    ('android.widget.CheckedTextView', 'android.widget.ListView', 'android.widget.Spinner')
-                ][:12]
-            choice['menu'].append(diagnostics)
-        return next((node for node in options if marks_suit(node, want)), None), box, visible
-
-    row, box, visible = wait_for('the real Android costume option popup', popup, 12, lambda result:bool(result[2]))
-    for direction in (1, -1):
-        for _ in range(9):
-            if row is not None or not box:
-                break
-            left, top, right, bottom = map(int, BOUNDS.fullmatch(box).groups())
-            if bottom - top < 100:
-                break
-            x = (left + right) // 2
-            start, end = (top+30, bottom-30) if direction > 0 else (bottom-30, top+30)
-            device.run('shell','input','swipe',str(x),str(start),str(x),str(end),'485')
-            row, box, scrolled = popup()
-            if scrolled == visible:
-                break
-            visible = scrolled
-    ensure(row is not None, 'The exact Nico costume option was unavailable in the actual popup')
-    tap(device, row)
+    # Open and scroll the existing controls. A hidden native select popup exposes
+    # inconsistent accessibility rows across Android versions, so use the same
+    # field change event as the application's normal form handler.
+    choice['controlBefore'] = webview_costume(device,pid,reveal=True)
+    control = choice['controlBefore'].get('field')
+    ensure(control and control['options'] and want in control['available'],
+           'The actual Stage DOM did not contain the requested Nico costume option')
+    choice['change'] = webview_costume(device,pid,suit=want)
+    ensure(choice['change'].get('changed') and choice['change']['field']['targetFound'],
+           'The actual Game costume select did not send its normal change event')
 
     def accepted():
-        rows = tree(device)
-        if select(rows, identity='mv-open', enabled=True) is None:
-            return None
-        field = select(rows, identity='mv-performer-costume', enabled=True)
-        return field if field is not None and marks_suit(field, want) else None
+        report = webview_costume(device, pid)
+        choice['lastControlState'] = report
+        field = report.get('field')
+        if report.get('imported') and field and field['selected']==want and not field['disabled']:
+            return report
+        return None
 
-    field = wait_for('the imported project to present the selected costume ID', accepted, 140, lambda value:value is not None)
-    choice.update(selectedSuit=want, selectedText=text_of(field))
+    selected = wait_for('the imported project to present the selected costume ID', accepted, 135, interval=1)
+    choice.update(selectedSuit=want, selectedSourceSuit=selected['actors'][0]['suit'])
 
 
 def sample(device, pid, args, apk, prefix, suit):
     shader = SCOPED_SHADER if suit == CLONE else 'AS/Member'
     worker, viewport = wait_for('the actual visible Original worker', lambda:worker_ready(device,pid), 185)
     device.require_same_apk_uid(pid, worker)
+    witness = re.findall(r'Original MV costumes deck=1 members=9:(\d+)\b', device.native_mv_log(worker))
+    ensure(witness and int(witness[-1]) == suit, f'Fresh Original worker did not initialize the expected Nico suit {suit}')
     with observe_original(device, worker, apk, args.post_observer_toolkit, args.post_observer_server, playing=True) as observe_frame:
         arm = observe_frame('arm', 1.938, suit, shader, True)
         ensure(arm['nativeCamera'] and arm['actorIdentity']['memberId']==9, 'Expected Nico in the visible Original worker')
@@ -195,7 +221,7 @@ def sample(device, pid, args, apk, prefix, suit):
                      screenshotSeconds=clock[0] if clock else None)
     except (RuntimeError, subprocess.SubprocessError, OSError) as error:
         frame['optionalScreenshotError']=str(error)[:160]
-    return {'scene':93000,'nativeWorker':True,'viewport':list(viewport),'frames':[frame]}
+    return {'scene':93000,'nativeWorker':True,'loadedCostumeSuitId':int(witness[-1]),'viewport':list(viewport),'frames':[frame]}
 
 
 def require_suit(shot, suit):
@@ -272,26 +298,6 @@ def main():
             ensure(not catalog(editor) and registry(device,root) is None,'The guest already contains an MV revision')
             report['phase']='install-legacy-D'
             files_before = open_d(editor,'legacy',None)
-            save(args.report,report)
-            report['phase']='legacy-costume-reproducer'
-            legacy = report['legacyCostume'] = {}
-            try:
-                _, _ = wait_for('the old D Original worker',lambda:worker_ready(device,pid),185,interval=1)
-                old_worker=device.renderer_pid(pid)
-                select_costume(device,pid,SNOW,legacy)
-                if device.renderer_pid(pid)==old_worker:
-                    try:
-                        wait_for('the old worker to retire after costume reimport',lambda:device.renderer_pid(pid)!=old_worker,20)
-                    except RuntimeError:
-                        pass
-                native_button = observe(device,'the post-import Original open control',identity='mv-native-open',seconds=55,enabled=True)
-                tap(device,native_button)
-                legacy['manualOriginalReopen'] = True
-                legacy['native'] = sample(device,pid,args,args.base_apk,'legacy-snow-request',SNOW)
-                legacy['actualSuit'] = legacy['native']['frames'][0]['actorIdentity']['suitId']
-                legacy['reproduced'] = legacy['actualSuit']==CLONE
-            except (RuntimeError,subprocess.SubprocessError) as error:
-                legacy.update(probeError=type(error).__name__,probeIssue=str(error)[:200])
             save(args.report,report)
 
         report['phase']='wait-for-exact-fixed-production-apk'
