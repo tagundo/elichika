@@ -1,8 +1,8 @@
-name: Verify 0540 lighting trial upgrade in signed Android Original Stage
+name: Verify the 0540 balanced directional lighting upgrade in signed Android Original Stage
 
 on:
   push:
-    branches: [codex/verify-0540-light-trial-upgrade-sealed]
+    branches: [codex/verify-0540-balanced-light-upgrade-sealed]
 
 permissions:
   actions: read
@@ -21,12 +21,13 @@ jobs:
       APP_CODE: '2026120605'
       FIXED_APK_SHA: b793458924293b8c767e853da2d276ae3e1ce1bf23e23104675b315cfd2f11c0
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      PREVIOUS_SHA: 41143f5e797421fe023a92f19d4391f986c5fb9726e1bb0ad7da1e18cd5abc0b
-      REVISION_SHA: 8d985f861d56c1478be9d55dccdbc61a6b13a5ef408bacf025cb1422293c8a02
-      PREVIOUS_EDITOR_CATALOG: f36af084d82b1d077fd373953784520e22311d1635d463c7d70e0fcf63c49f3c
-      REVISION_EDITOR_CATALOG: 5a241d94cae6c5c23eb19cec7a64c61ceb74941d484b3e35191293c2c471eea6
-      PREVIOUS_BYTES: '71332483'
-      REVISION_BYTES: '71363878'
+      PREVIOUS_SHA: 8d985f861d56c1478be9d55dccdbc61a6b13a5ef408bacf025cb1422293c8a02
+      REVISION_SHA: 7e88b0acc2a169b8a2877b5a0ef1a425e5f73165c3e3bb9347cb0b48dc3a03d0
+      REVISION_SHADER: Elichika/Member/elichika_mv_suit_93000_1_0ee810d2111877bc_balanced
+      PREVIOUS_EDITOR_CATALOG: 5a241d94cae6c5c23eb19cec7a64c61ceb74941d484b3e35191293c2c471eea6
+      REVISION_EDITOR_CATALOG: ed2d0d6d6370daf7d125dfa61c48aadea0f6b0483c1b506fd5637017813580ae
+      PREVIOUS_BYTES: '71363878'
+      REVISION_BYTES: '71387489'
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -162,7 +163,7 @@ jobs:
           printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" |
             sha256sum --check --status
           xz -dc -- "$work/frida.xz" > "$work/frida"
-      - name: Install D then E and capture matched paused Original Stage faces
+      - name: Install E then F and capture matched paused Original Stage faces
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -188,9 +189,9 @@ jobs:
             --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$FIXED_APK_SHA" \
             --previous "$work/previous.sifasmv" --previous-sha256 "$PREVIOUS_SHA" --previous-catalog-sha256 "$PREVIOUS_EDITOR_CATALOG" \
             --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --pack-catalog-sha256 "$REVISION_EDITOR_CATALOG" \
-            --capture "$work/headers.log" --report "$work/result.json" \
+            --pack-shader "$REVISION_SHADER" --capture "$work/headers.log" --report "$work/result.json" \
             --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" --frames "$work/private-frames"; then
-            jq -c '{phase,status,failureType,baselineIssues:.D.issues,trialIssues:.E.issues,trials:(.trials|keys)}' "$work/result.json" || true
+            jq -c '{phase,status,failureType,baselineIssues:.E.issues,trialIssues:.F.issues,trials:(.trials|keys)}' "$work/result.json" || true
             exit 1
           fi
           jq -c '{phase,status,sameAndroidUid,matchedTimes:[.pairs|to_entries[]|select(.value.matched).key]}' "$work/result.json"
@@ -214,21 +215,21 @@ jobs:
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-light-trial-upgrade
+          name: sealed-0540-balanced-light-upgrade
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-      - name: Require the installed exact E revision and matched paused native frames
+      - name: Require the exact balanced revision and matched paused native frames
         shell: bash
         run: |
           work="$RUNNER_TEMP/signed-stage-picker"
-          jq -e --arg apk "$FIXED_APK_SHA" --arg prev "$PREVIOUS_SHA" --arg pack "$REVISION_SHA" '
-            .status=="PASS_SIGNED_0540_LIGHT_TRIAL" and .apkSha256==$apk
+          jq -e --arg apk "$FIXED_APK_SHA" --arg prev "$PREVIOUS_SHA" --arg pack "$REVISION_SHA" --arg shader "$REVISION_SHADER" '
+            .status=="PASS_SIGNED_0540_BALANCED_TRIAL" and .apkSha256==$apk
             and .previousPackageSha256==$prev and .packageSha256==$pack
-            and .sameAndroidUid==true and .trials.D.installComplete==true and .trials.E.installComplete==true
-            and ([.pairs[]|select(.matched and .afterLight.Head.shader=="AS/Member"
-                 and .afterLight.Body.shader=="AS/Member")]|length)==2
+            and .sameAndroidUid==true and .trials.E.installComplete==true and .trials.F.installComplete==true
+            and ([.pairs[]|select(.matched and .afterLight.Head.shader==$shader and .afterLight.Head.rimInactive==true
+                 and .afterLight.Body.shader==$shader and .afterLight.Body.rimInactive==true)]|length)==2
           ' "$work/result.json" >/dev/null
       - name: Remove disposable device and inputs
         if: always()
