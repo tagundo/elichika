@@ -1,0 +1,108 @@
+"""Apply a SIFAC stage's performer ambient light through native SIFAS tracks."""
+
+from hashlib import sha256
+import math
+import re
+
+import UnityPy
+
+from sifac_member_light_source import SCHEMA
+from stage_scene_fixture import require
+from webtools.core.mv_studio_timeline import parse_timeline
+
+
+_MEMBER = re.compile(r"/EntryPoint/Live/Members/Member([1-9][0-9]*)")
+_AMBIENT_TRACK = "LiveMemberAmbientTrack"
+_AMBIENT_CLIP = "LiveMemberAmbientClip"
+_NEUTRAL_BLEND = {"r": 1., "g": 1., "b": 1., "a": 0.}
+
+
+def performer_tint(profile):
+    """Convert original ambient RGBA8 energy to the native multiplicative tint."""
+    if profile is None:
+        return None
+    require(profile.get("schema") == SCHEMA, "Choose a verified SIFAC performer light profile.")
+    colors = [record["color"] for record in profile["records"] if record["kind"] == "ambient"]
+    if not colors:
+        return None
+    require(all(len(color) == 4 and all(type(value) is int and 0 <= value <= 255 for value in color)
+                for color in colors), "A SIFAC performer ambient color is invalid.")
+    channels = [min(1., math.fsum(color[axis] * color[3] for color in colors) / (255 * 255))
+                for axis in range(3)]
+    return dict(zip("rgba", (*channels, 1.)))
+
+
+def _object_identity(value):
+    cabinet, path = value.rsplit(":", 1)
+    return cabinet.casefold(), int(path)
+
+
+def _resource_fingerprint(environment):
+    return {name: sha256(stream.bytes).digest() for name, stream in environment.file.files.items()
+            if not hasattr(stream, "objects")}
+
+
+def _track_edits(track, objects, duration, tint):
+    key = _object_identity(track["id"])
+    asset = objects[key]
+    record = asset.read_typetree(check_read=True)
+    authored = record["m_Clips"]
+    require(authored, "The native performer ambient track has no playable to bind.")
+    clip = min(authored, key=lambda item: item["m_Start"])
+    pointer = clip["m_Asset"]
+    require(pointer["m_FileID"] == 0, "The native performer ambient playable is external.")
+    playable_key = (key[0], pointer["m_PathID"])
+    playable = objects[playable_key]
+    require(playable.read().m_Script.read().m_ClassName == _AMBIENT_CLIP,
+            "The native performer ambient track uses a different playable.")
+    values = playable.read_typetree(check_read=True)
+    values.update(colorSpecifiedType=0, color=dict(_NEUTRAL_BLEND), tintColor=tint)
+    # AS/Member uses AmbientColor.a to replace texture RGB. Keep the blend
+    # neutral and let TintColor multiply the source costume and face colors.
+    clip.update(m_Start=0., m_ClipIn=0., m_Duration=duration, m_TimeScale=1.,
+                m_EaseInDuration=0., m_EaseOutDuration=0., m_BlendInDuration=-1., m_BlendOutDuration=-1.,
+                m_PreExtrapolationMode=0, m_PostExtrapolationMode=0,
+                m_PreExtrapolationTime=0., m_PostExtrapolationTime=0., m_DisplayName="SIFAC Performer Ambient")
+    record.update(m_Clips=[clip], m_Muted=False)
+    return {key: record, playable_key: values}
+
+
+def apply_performer_lighting(raw, profile, duration, *, member_slots=None):
+    """Replace the donor's per-member ambient cues with the selected stage's source ambient."""
+    tint = performer_tint(profile)
+    if tint is None:
+        return raw, {"applied": False, "reason": "No source performer ambient light"}
+    require(type(duration) in (int, float) and math.isfinite(duration) and 0 < duration <= 3600,
+            "Choose the measured playback duration for the performer light.")
+    tracks = parse_timeline(raw, "SIFAC performer lighting")["tracks"]
+    bound = []
+    for track in tracks:
+        binding = _MEMBER.fullmatch(track.get("binding") or "")
+        if track.get("nativeClass") == _AMBIENT_TRACK and binding is not None:
+            slot = int(binding[1])
+            if member_slots is None or slot in member_slots:
+                bound.append((slot, track))
+    slots = {slot for slot, _ in bound}
+    require(slots and (member_slots is None or slots == set(member_slots)),
+            "The native Timeline does not bind performer ambient light for every selected member.")
+    environment = UnityPy.load(raw)
+    objects = {(file.name.casefold(), obj.path_id): obj for file in environment.assets for obj in file.objects.values()}
+    edits = {}
+    for _, track in bound:
+        for key, value in _track_edits(track, objects, duration, tint).items():
+            require(key not in edits or value == edits[key], "Two performer tracks disagree on a shared light playable.")
+            edits[key] = value
+    preserved = {key: sha256(obj.get_raw_data()).digest() for key, obj in objects.items() if key not in edits}
+    resources = _resource_fingerprint(environment)
+    changed = {key: objects[key].save_typetree(value) for key, value in edits.items()}
+    revised = environment.file.save(packer="lz4")
+    readback = UnityPy.load(revised)
+    written = {(file.name.casefold(), obj.path_id): obj for file in readback.assets for obj in file.objects.values()}
+    require(written.keys() == objects.keys() and _resource_fingerprint(readback) == resources
+            and all(written[key].get_raw_data() == data for key, data in changed.items())
+            and all(sha256(written[key].get_raw_data()).digest() == digest for key, digest in preserved.items()),
+            "The performer ambient light or an unrelated Timeline object did not round-trip.")
+    return revised, {"applied": True, "stageSha256": profile["stageSha256"], "lightSha256": profile["lightSha256"],
+                     "memberSlots": sorted(slots), "tracks": len(bound), "durationSeconds": duration,
+                     "ambientTint": tint, "ambientBlend": dict(_NEUTRAL_BLEND),
+                     "unmappedLightKinds": sorted({r["kind"] for r in profile["records"] if r["kind"] != "ambient"})}
