@@ -107,6 +107,7 @@ def target_from_fixture(fixture):
             "stageMaster": timeline[0][2], "chartlessNormalDifficultyIds": normal_difficulty_ids,
             "observeAnimatedRibbon": manifest.get("observeAnimatedRibbon") is True,
             "verifyNativeStageIdentity": manifest.get("verifyNativeStageIdentity") is True,
+            "verifyStandingMicHidden": manifest.get("verifyStandingMicHidden") is True,
             "verifyDetachedDonorPost": manifest.get("verifyDetachedDonorPost") is True}
 
 
@@ -551,6 +552,8 @@ class Playback:
         self.stage_readback = {"beforeRender": {}, "afterRender": {}}
         self.optical_readback = {}
         self.knee_readback = []
+        self.standing_mic_readback = []
+        self.standing_mic_draws = 0
         self.render_hook_armed = False
         self.last_post_frame = None
 
@@ -621,6 +624,12 @@ class Playback:
             if all(type(angle) in (int, float) and 0 <= angle <= 180 for angle in (left, right)):
                 self.knee_readback.append({"seconds": round(post["seconds"], 6), "frame": post["frame"],
                                            "leftDegrees": round(left, 4), "rightDegrees": round(right, 4)})
+        mic = post.get("standingMic")
+        fields = ("present", "active", "rendererEnabled", "meshPresent")
+        if isinstance(mic, dict) and all(type(mic.get(key)) is bool for key in fields):
+            self.standing_mic_draws += all(mic[key] for key in fields)
+            self.standing_mic_readback.append({"seconds": round(post["seconds"], 6),
+                                               **{key: mic[key] for key in fields}})
         if self.target.get("verifyDetachedDonorPost"):
             self.observe_optics(post)
         if self.post_transform:
@@ -787,6 +796,11 @@ class Playback:
         if self.knee_readback:
             result["nativeKneeSamples"] = {"captureSource": "original-main-camera-post-render",
                                            "samples": self.knee_readback}
+        if self.target.get("verifyStandingMicHidden"):
+            rows = self.standing_mic_readback
+            verified = len(rows) >= 3 and rows[0]["seconds"] < 5 and rows[-1]["seconds"] > 75 and not self.standing_mic_draws
+            result["nativeStandingMicrophone"] = {"verified": verified, "samples": len(rows),
+                                                  "renderableFrames": self.standing_mic_draws, "evidence": rows[:3] + rows[-3:]}
         return result
 
     def metrics(self):
@@ -864,7 +878,8 @@ def run_registered(context):
                 target["stageTransform"], observe_depth, playback.stage_shafts is not None,
                 playback.stage_cracker is not None, target.get("verifyCorrectedProp") is True,
                 observing_entry, proof.get("nativeSelectedPickerStage"), playback.ribbon is not None,
-                target.get("verifyNativeStageIdentity") is True, target.get("verifyDetachedDonorPost") is True), timeout=8)
+                target.get("verifyNativeStageIdentity") is True, target.get("verifyDetachedDonorPost") is True,
+                target.get("verifyStandingMicHidden") is True), timeout=8)
             if observing_entry:
                 entry.observe(sample.get("scene"), sample.get("entry"))
             playback.observe(sample, time.monotonic())
@@ -902,10 +917,13 @@ def run_registered(context):
             proof["phase"] = "camera-optics"
             require(proof["nativeCameraOptics"]["verifiedDetachedDonorEffects"],
                     "The actual native Timeline did not prove removal of the inherited donor effect outputs.")
+        if target.get("verifyStandingMicHidden"):
+            proof["phase"] = "standing-microphone"
+            require(proof["nativeStandingMicrophone"]["verified"], "The native stage microphone could still render.")
         proof.update(status="verified", phase="finished")
         result["status"] = VERIFIED
     except (AssertionError, RuntimeError, ValueError, OSError, KeyError) as error:
-        if playback is not None and proof["phase"] not in {"stage-identity", "member-prop", "stage-transform", "stage-shafts", "stage-cracker", "camera-optics"}:
+        if playback is not None and proof["phase"] not in {"stage-identity", "member-prop", "stage-transform", "stage-shafts", "stage-cracker", "camera-optics", "standing-microphone"}:
             proof["phase"] = playback.phase
         proof.update(failureType=type(error).__name__)
         sites = {"run_registered", "metrics", "observe", "observe_finish", "identity", "require_standalone"}

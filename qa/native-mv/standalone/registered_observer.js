@@ -6,6 +6,7 @@
   var registeredRenderListener = null, registeredPendingRender = null, registeredLastRender = null;
   var registeredOpticalTracks = null;
   var registeredLegs = null, registeredLegSearches = 0;
+  var registeredMicRoot = null, registeredMicSearches = 0;
   ALLOW["UnityEngine.Shader"].push("GetGlobalTexture");
   SIG["UnityEngine.Shader::GetGlobalTexture"] = INT;
   ALLOW["UnityEngine.RenderTexture"].push("get_depth", "IsCreated");
@@ -42,6 +43,8 @@
       registeredOpticalTracks = null;
       registeredLegs = null;
       registeredLegSearches = 0;
+      registeredMicRoot = null;
+      registeredMicSearches = 0;
     }
     result.live = H.call(selected, "get_LiveMasterId");
     result.musicGeneration = registeredGeneration;
@@ -194,7 +197,25 @@
     return angles.every(Number.isFinite) ? {leftDegrees: angles[0], rightDegrees: angles[1]} : null;
   }
 
-  function registeredPostRender(director, playable, playableAsset, machine, rig, verifyOptics, member) {
+  function registeredStandingMic(ctx) {
+    var gameObject = "UnityEngine.GameObject", transform = "UnityEngine.Transform";
+    if (!alive(registeredMicRoot)) {
+      if (registeredMicSearches++ >= 8) return null;
+      var effect = inv(ctx, gameObject, "Find", null, [Il2Cpp.string("fx_stg_so2035_01")]);
+      registeredMicRoot = effect && refValue(inv(ctx, transform, "Find", trOf(ctx, effect), [Il2Cpp.string("root")]));
+    }
+    if (!alive(registeredMicRoot)) return null;
+    var node = refValue(inv(ctx, transform, "Find", registeredMicRoot, [Il2Cpp.string("microphone")]));
+    if (!alive(node)) return {present: false, active: false, rendererEnabled: false, meshPresent: false};
+    var renderers = componentsOf(ctx, node, H.findClass("UnityEngine.MeshRenderer", true), 2);
+    var filters = componentsOf(ctx, node, H.findClass("UnityEngine.MeshFilter", true), 2);
+    if (renderers.total > 1 || filters.total > 1) return null;
+    return {present: true, active: activeGo(ctx, node),
+      rendererEnabled: alive(renderers[0]) && inv(ctx, "UnityEngine.Renderer", "get_enabled", renderers[0]) === true,
+      meshPresent: alive(filters[0]) && alive(inv(ctx, "UnityEngine.MeshFilter", "get_sharedMesh", filters[0]))};
+  }
+
+  function registeredPostRender(director, playable, playableAsset, machine, rig, verifyOptics, member, verifyStandingMic) {
     var manager = H.call(director, "get_CameraManager");
     var main = H.call(manager, "get_MainCamera"), camera = H.call(main, "get_Camera");
     if (!alive(camera) || !alive(rig)) return false;
@@ -227,6 +248,9 @@
             if (request.member) {
               try { render.knees = registeredKnees(request.ctx, request.member); } catch (_) {}
             }
+            if (request.verifyStandingMic) {
+              try { render.standingMic = registeredStandingMic(request.ctx); } catch (_) {}
+            }
             registeredLastRender = render;
           } catch (_) {}
         }
@@ -234,7 +258,7 @@
     }
     registeredPendingRender = {ctx: new Ctx("frame", {}), tid: Process.getCurrentThreadId(), camera: camera.handle,
       generation: registeredGeneration, playable: playable, playableAsset: playableAsset, machine: machine, rig: rig,
-      main: main, verifyOptics: verifyOptics, member: member};
+      main: main, verifyOptics: verifyOptics, member: member, verifyStandingMic: verifyStandingMic};
     return true;
   }
 
@@ -705,7 +729,7 @@
     return entryExceptionWatch;
   };
 
-  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker, withProp, withEntry, expectedPicker, withRibbon, withStageIdentity, verifyOptics) {
+  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker, withProp, withEntry, expectedPicker, withRibbon, withStageIdentity, verifyOptics, verifyStandingMic) {
     requireReady();
     return H.onMain(function () {
       var ctx = new Ctx("frame", {}), result = {scene: H.metadata().scene};
@@ -806,7 +830,7 @@
               result.seconds >= 78.6 && result.seconds <= 81);
             var kneeMember = kneeWindow && members.length === 1 && members[0].memberId === 9 ? members[0] : null;
             try { result.stagePostRenderArmed = registeredPostRender(director, playable, playableAsset, machine, rig,
-              verifyOptics === true, kneeMember); } catch (_) {}
+              verifyOptics === true, kneeMember, verifyStandingMic === true); } catch (_) {}
           }
           if (floorWindow) {
             try { result.stageFloor = registeredStageFloor(ctx, rig); } catch (_) { result.stageFloor = null; }
