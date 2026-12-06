@@ -22,10 +22,11 @@ PAUSE = ("Pause", "일시 정지", "一時停止")
 SIDE_PANEL = ("Side panel", "사이드 패널", "サイドパネル")
 TIMELINE_GRIP = ("Timeline height", "타임라인 높이", "タイムラインの高さ")
 PNG_NAMES = {
-    43.0: "0540-Backdrop-Android-Original-Stage-Medium.png",
-    47.4: "0540-Backdrop-Android-Original-Stage-Display.png",
-    80.0: "0540-Backdrop-Android-Original-Stage-Wide.png",
-    80.45: "0540-Backdrop-Android-Original-Stage-Center.png",
+    43.0: "0540-Pedestrian-Mall-Android-Original-Stage-Medium.png",
+    47.4: "0540-Pedestrian-Mall-Android-Original-Stage-Backdrop.png",
+    2.0: "0540-Pedestrian-Mall-Android-Original-Stage-Establishing.png",
+    80.0: "0540-Pedestrian-Mall-Android-Original-Stage-Wide.png",
+    80.45: "0540-Pedestrian-Mall-Android-Original-Stage-Center.png",
 }
 
 
@@ -149,7 +150,11 @@ def expand_preview(device, pid, initial, tree, select, tap):
 
 
 def active_frame(device, pid, worker, viewport, directory, timestamp, tree, select, tap, observe_frame):
-    tolerance = .90 if timestamp >= 80. else .33
+    tolerance = .33
+    if timestamp == 2.0:
+        tolerance = .55
+    if timestamp >= 80.:
+        tolerance = .90
     leads = (.45, .85, 1.35) if timestamp >= 80. else (.80, 1.20)
     for lead in leads:
         old_tokens = {match[1] for match in SEEK_ACK.finditer(device.native_mv_log(worker))}
