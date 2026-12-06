@@ -63,6 +63,9 @@ func serveNativePreview() error {
 		return nil
 	default:
 	}
+	if err := locale.Locales["en"].Gamedata.ValidateNativeMvPreviewLineup(runtime.Lineup); err != nil {
+		return err
+	}
 	userdata.Init()
 	gin.SetMode(gin.ReleaseMode)
 	auth, err := previewAccount(runtime.UserID)

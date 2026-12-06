@@ -34,6 +34,7 @@ type Runtime struct {
 	Source          string
 	StockCatalog    string
 	UserID          int32
+	Lineup          *Lineup
 	stockLease      *os.File
 	parentGone      <-chan struct{}
 	startupComplete chan struct{}
@@ -44,6 +45,10 @@ func Requested() bool { return len(os.Args) > 1 && os.Args[1] == Command }
 func Prepare() (Runtime, error) {
 	if len(os.Args) != 2 {
 		return Runtime{}, errors.New("native MV preview accepts no arguments")
+	}
+	lineup, err := parseLineup(os.Getenv(LineupEnvironment))
+	if err != nil {
+		return Runtime{}, err
 	}
 	token := os.Getenv(readiness.Environment)
 	if _, err := hex.DecodeString(token); len(token) != 32 || token != strings.ToLower(token) || err != nil {
@@ -95,7 +100,7 @@ func Prepare() (Runtime, error) {
 	startupComplete := make(chan struct{})
 	go watchParent(parent, parentGone, startupComplete)
 	retainLease = true
-	return Runtime{Root: root, Source: source, StockCatalog: stock, UserID: uid, stockLease: lease,
+	return Runtime{Root: root, Source: source, StockCatalog: stock, UserID: uid, Lineup: lineup, stockLease: lease,
 		parentGone: parentGone, startupComplete: startupComplete}, nil
 }
 

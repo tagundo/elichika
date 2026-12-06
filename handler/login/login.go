@@ -10,6 +10,7 @@ import (
 	"elichika/handler/common"
 	"elichika/router"
 	"elichika/subsystem/user_live"
+	"elichika/subsystem/user_live_mv"
 	"elichika/userdata"
 	"elichika/utils"
 
@@ -58,7 +59,11 @@ func login(ctx *gin.Context) {
 		}
 	}
 	resp.CheckMaintenance = true
-	common.JsonResponse(ctx, &resp)
+	previewModel, err := user_live_mv.NativePreviewLoginModel(session.UserId, resp.UserModel)
+	utils.CheckErr(err)
+	wire := resp
+	wire.UserModel = previewModel
+	common.JsonResponse(ctx, &wire)
 
 	{
 		backupText, err := json.Marshal(resp)
