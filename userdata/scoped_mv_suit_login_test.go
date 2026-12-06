@@ -6,6 +6,9 @@ import (
 	"elichika/userdata"
 	"reflect"
 	"testing"
+	"time"
+
+	"xorm.io/xorm"
 )
 
 func TestLoginGrantsScopedMvSuitToExistingAccount(t *testing.T) {
@@ -19,7 +22,18 @@ func TestLoginGrantsScopedMvSuitToExistingAccount(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	session := userdata.GetSession(ctx, homeSuitUserID)
+	openLogin := func() (*userdata.Session, *xorm.Session) {
+		db := engine.NewSession()
+		t.Cleanup(func() { db.Close() })
+		if err := db.Begin(); err != nil {
+			t.Fatal(err)
+		}
+		// Use a test-owned transaction so starting a login does not access
+		// the unrelated server scheduling database in embedded test mode.
+		parent := &userdata.Session{Db: db, Time: time.Now()}
+		return userdata.GetSessionWithSharedDb(ctx, homeSuitUserID, parent), db
+	}
+	session, db := openLogin()
 	before := homeSuitSnapshotInSession(t, session.Db)
 	response := session.Login()
 	suit, exists := response.UserModel.UserSuitBySuitId.Get(clone)
@@ -27,10 +41,12 @@ func TestLoginGrantsScopedMvSuitToExistingAccount(t *testing.T) {
 		t.Fatal("a previously created account did not receive the scoped costume at login")
 	}
 	session.Finalize()
-	session.Close()
+	if err := db.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
 
-	second := userdata.GetSession(ctx, homeSuitUserID)
-	defer second.Close()
+	second, _ := openLogin()
 	second.Login()
 	after := homeSuitSnapshotInSession(t, second.Db)
 	if len(after["u_suit"]) != len(before["u_suit"])+1 {
