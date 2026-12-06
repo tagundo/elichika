@@ -22,13 +22,24 @@ CUES = (15.550, 46.100, 90.075)
 MOUTH_SLOTS = (4, 0, 1)
 
 
-def stage_pack(path):
+def changed_payloads(path, *, with_ambient_timeline):
     with ZipFile(path) as archive:
         catalogs = json.loads(archive.read('catalog/editor.json'))['catalogs']
-    stage = catalogs['asset_a_en.db']['stage']
-    rows = [dict(zip(stage['columns'], after, strict=True)) for before, after in stage['rows'] if before is None]
-    ensure(len(rows) == 1 and isinstance(rows[0].get('pack_name'), str), 'Expected one registered Android stage payload')
-    return f"static/{rows[0]['pack_name']}"
+
+    def inserted(db, table):
+        data = catalogs[db][table]
+        return [dict(zip(data['columns'], after, strict=True)) for before, after in data['rows'] if before is None]
+
+    stage = inserted('asset_a_en.db', 'stage')
+    ensure(len(stage) == 1 and isinstance(stage[0].get('pack_name'), str), 'Expected one registered Android stage payload')
+    payloads = {'stage':f"static/{stage[0]['pack_name']}"}
+    if with_ambient_timeline:
+        song = inserted('masterdata.db', 'm_live_3d_asset')
+        ensure(len(song) == 1 and song[0]['id'] == 9300001, 'Expected one 0540 timeline registration')
+        track = [row for row in inserted('asset_a_en.db','live_timeline') if row['asset_path'] == song[0]['timeline']]
+        ensure(len(track) == 1 and isinstance(track[0].get('pack_name'), str), 'Expected the active Android 0540 timeline payload')
+        payloads['timeline'] = f"static/{track[0]['pack_name']}"
+    return payloads
 
 
 def capture(device, pid, args, report, frames, tag, suit, shader, times):
@@ -70,6 +81,8 @@ def compare(report, baseline_shader, candidate_shader):
                    and max(delta.values()) <= .004)
         before_native = native_materials({'frames':[before]}, CLONE, baseline_shader)
         after_native = native_materials({'frames':[after]}, CLONE, candidate_shader)
+        ensure(all(material['properties'].get('_TintColor') == [1, 1, 1, 1] for material in after_native.values()),
+               f'{key} did not render with the authored neutral default tint')
         geometry = {part: [mats[part]['mesh']['vertexCount'] for mats in (before_native,after_native)] for part in ('Body','Head')}
         texture_sizes = {}
         for part in ('Body','Head'):
@@ -95,6 +108,7 @@ def main():
                  'pack-sha256','pack-catalog-sha256','pack-shader','motion-sha256'):
         cli.add_argument(f'--{name}', required=True)
     cli.add_argument('--alternate', action='store_true')
+    cli.add_argument('--with-ambient-timeline', action='store_true')
     args = cli.parse_args()
     report = {'status':'IN_PROGRESS','phase':'pins','apkSha256':args.apk_sha256,
               'samples':{'baseline':{},'candidate':{}},'trials':{}}
@@ -106,11 +120,13 @@ def main():
                and any(row['sha256']==args.previous_catalog_sha256 for row in ancestors),
                'Candidate does not preserve the exact revision and stage motion ancestry')
         old, new = before['files'],after['files']
-        old_stage,new_stage = stage_pack(args.previous),stage_pack(args.pack)
-        ensure(old_stage!=new_stage and old.keys()-new.keys()=={old_stage} and new.keys()-old.keys()=={new_stage}
+        old_changed,new_changed = (changed_payloads(path,with_ambient_timeline=args.with_ambient_timeline)
+                                   for path in (args.previous,args.pack))
+        ensure(old.keys()-new.keys()==set(old_changed.values()) and new.keys()-old.keys()==set(new_changed.values())
                and all(old[key]==new[key] for key in old.keys() & new.keys()),
-               'Expected only the stage shader carrier payload to change')
-        report['onlyReplacedStagePayload'] = {'baseline':old[old_stage]['sha256'],'candidate':new[new_stage]['sha256']}
+               'Expected only the declared stage and ambient timeline payloads to change')
+        report['replacedEditorPayloads'] = {label:{'baseline':old[old_changed[label]]['sha256'],
+                                                   'candidate':new[new_changed[label]]['sha256']} for label in old_changed}
         device = Device('adb',args.serial,isolated_editor=True)
 
         def booted():

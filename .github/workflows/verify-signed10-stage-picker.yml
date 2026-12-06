@@ -1,8 +1,8 @@
-name: Compare 0540 stock-color material in matched signed Original Stage close-ups
+name: Compare 0540 stock color and ambient tint on signed Android Original Stage
 
 on:
   push:
-    branches: [codex/verify-0540-stock-color-material]
+    branches: [codex/verify-0540-stock-color-tint-preserved]
 
 permissions:
   actions: read
@@ -25,10 +25,10 @@ jobs:
       PREVIOUS_EDITOR_CATALOG: 1b31ae7ce777c86db373766abcd52c4db7de9502599a2069ef09af084dbd3993
       PREVIOUS_BYTES: '72696678'
       PREVIOUS_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_balanced
-      REVISION_SHA: dbaef4100f3366850d0c75780aa8c09c24556a5f97e554e9b7b1ebf2d06d0196
-      REVISION_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_stock_color_v1_balanced
-      REVISION_EDITOR_CATALOG: 561a7fe51bfe391fb9f9ee6abebf9e66e8a249b24c724a7e9574b88b36743267
-      REVISION_BYTES: '72697220'
+      REVISION_SHA: 6c09dc85d3b9d3f843f4e1ed92cf747e9c27ed63f429a5d8b6969342bcfc946b
+      REVISION_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_stock_color_v2_balanced
+      REVISION_EDITOR_CATALOG: d6388924804350d8a22502e0630ac18ba84c115f6539d70964f516441605831c
+      REVISION_BYTES: '72697186'
       SHARED_MOTION_SHA: 72a56467da9bf1159f21c05fe0118913ea654476c9ead4eb672318c93e6803bd
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
@@ -193,7 +193,7 @@ jobs:
             --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$FIXED_APK_SHA" \
             --previous "$work/previous.sifasmv" --previous-sha256 "$PREVIOUS_SHA" \
             --previous-catalog-sha256 "$PREVIOUS_EDITOR_CATALOG" --motion-sha256 "$SHARED_MOTION_SHA" \
-            --previous-shader "$PREVIOUS_SHADER" --alternate \
+            --previous-shader "$PREVIOUS_SHADER" --alternate --with-ambient-timeline \
             --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --pack-catalog-sha256 "$REVISION_EDITOR_CATALOG" \
             --pack-shader "$REVISION_SHADER" --capture "$work/headers.log" --report "$work/result.json" \
             --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" --frames "$work/private-frames"; then
@@ -221,7 +221,7 @@ jobs:
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-stock-color-material
+          name: sealed-0540-stock-color-tint-preserved
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
@@ -236,6 +236,7 @@ jobs:
               and .trials.baseline.packageSha256==$old and .trials.baseline.catalogSha256==$priorCatalog and .trials.baseline.installComplete==true
               and .trials.candidate.packageSha256==$new and .trials.candidate.catalogSha256==$catalog and .trials.candidate.installComplete==true
               and all([.trials.baseline,.trials.candidate][]; .motionSha256==$motion)
+              and ((.replacedEditorPayloads|keys)==["stage","timeline"])
               and (.comparisons|length)==3 and all(.comparisons[]; .matchedCameraAndClock==true and .matchedMouth==true)
               and all(.samples[][]; .actorIdentity.suitId==1000930001
                 and (.camera.projection|length)==16 and (.camera.worldToCamera|length)==16)
