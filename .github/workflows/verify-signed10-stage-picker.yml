@@ -1,8 +1,8 @@
-name: Compare 0540 native same-vowel joins across a signed Stage file update
+name: Verify the public 0540 installer upgrade in a disposable Android secondary user
 
 on:
   push:
-    branches: [codex/verify-0540-lip-seam]
+    branches: [codex/verify-0540-secondary-profile-upgrade]
 
 permissions:
   actions: read
@@ -12,8 +12,12 @@ jobs:
   stage-picker:
     if: github.repository == 'tagundo/elichika'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 32
+    timeout-minutes: 35
     env:
+      BASE_APP_VERSION: '2026.12.06.2'
+      BASE_APP_CODE: '2026120602'
+      BASE_APK_SHA: f494611b0e027e159822217d84365421ec911c6cb591219439da28efad4c849c
+      BASE_APK_BYTES: '381497867'
       BUILD_RUN: '47634036018'
       BUILD_HEAD: c794db67a438d38e8417dd82b6f29412cefdf9c6
       BUILD_BRANCH: codex/mv-song-native-signed-20261206.6
@@ -21,28 +25,28 @@ jobs:
       APP_CODE: '2026120606'
       FIXED_APK_SHA: 04d8a9079c1a7990e25515f6dd9d8bbb13ebad36dd0272f8d96ed8d30fd21082
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      PREVIOUS_SHA: 3eaf8d25269028815817405e4decae1262341dded06269c48a8c8378b4fe764a
-      PREVIOUS_EDITOR_CATALOG: b2f0d14c74cf19ad9b42b09b5ab60fd0ba606e341d35f4faf2329739b596beab
-      PREVIOUS_BYTES: '72696148'
+      PREVIOUS_SHA: 731327152bc20ad3fbae7ea71131bfbe604ddbc3eed85d2eb6453e32cf4e75a0
+      PREVIOUS_EDITOR_CATALOG: 05e7126bc0dddec39b8d1c75f25941b433190ffb959368e886afff38f695611b
+      PREVIOUS_BYTES: '43409554'
+      LEGACY_MOTION_SHA: 8cce03b0ee2bbb782c6d1608fc5a3327228025c9e59cb6e7ed03a2e73b2d2058
       REVISION_SHA: 6f756e38f6ea4f20358954dcc0adf04ab51f4b2a8c0e7226946967734b3c5370
-      REVISION_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_balanced
       REVISION_EDITOR_CATALOG: 1b31ae7ce777c86db373766abcd52c4db7de9502599a2069ef09af084dbd3993
       REVISION_BYTES: '72696678'
-      SHARED_MOTION_SHA: 72a56467da9bf1159f21c05fe0118913ea654476c9ead4eb672318c93e6803bd
+      REVISION_MOTION_SHA: 72a56467da9bf1159f21c05fe0118913ea654476c9ead4eb672318c93e6803bd
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Fetch and verify the exact official .6
+      - name: Fetch the exact public .2 and tested signed .6
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          for digest in "$FIXED_APK_SHA" "$PREVIOUS_SHA" "$PREVIOUS_EDITOR_CATALOG" \
-            "$REVISION_SHA" "$REVISION_EDITOR_CATALOG" "$SHARED_MOTION_SHA"; do
+          for digest in "$BASE_APK_SHA" "$FIXED_APK_SHA" "$PREVIOUS_SHA" "$PREVIOUS_EDITOR_CATALOG" \
+            "$REVISION_SHA" "$REVISION_EDITOR_CATALOG" "$LEGACY_MOTION_SHA" "$REVISION_MOTION_SHA"; do
             [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
           done
           work="$RUNNER_TEMP/signed-stage-picker"
@@ -110,6 +114,11 @@ jobs:
           }
           BASH
           source "$work/production-apk.sh"
+          curl -q --location --fail --silent --show-error --max-time 180 --retry 2 \
+            "https://github.com/tagundo/elichika/releases/download/v$BASE_APP_VERSION/elichika-$BASE_APP_VERSION.apk" \
+            -o "$work/base.apk"
+          [[ "$(stat -c %s "$work/base.apk")" == "$BASE_APK_BYTES" ]]
+          printf '%s  %s\n' "$BASE_APK_SHA" "$work/base.apk" | sha256sum --check --status
           fetch_apk "$BUILD_RUN" "$BUILD_HEAD" "$BUILD_BRANCH" "$APP_VERSION" "$FIXED_APK_SHA" release
       - name: Run the signed build on disposable ARM64 Android
         shell: bash
@@ -121,6 +130,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends adb apksigner aapt tcpdump python3-venv
           source "$work/production-apk.sh"
+          verify_apk base "$BASE_APP_VERSION" "$BASE_APP_CODE"
           verify_apk release "$APP_VERSION" "$APP_CODE"
           if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
             sudo apt-get install -y "linux-modules-extra-$(uname -r)"
@@ -131,7 +141,7 @@ jobs:
             --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 \
             androidboot.redroid_height=1200 androidboot.redroid_fps=30 ro.secure=0
-      - name: Receive exact baseline and seam package on separate sealed lanes
+      - name: Receive exact legacy and retry packages on separate sealed lanes
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -148,7 +158,7 @@ jobs:
           "$work/venv/bin/python" -B "$relay" receive \
             --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "${GITHUB_RUN_ATTEMPT}02" \
             --commit "$GITHUB_SHA" --output "$work/new.sifasmv" --bytes "$REVISION_BYTES" --sha256 "$REVISION_SHA"
-      - name: Fetch pinned temporary native observer inputs
+      - name: Retry the ZIP through Server Content and Stage File Open in the same secondary user
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -156,25 +166,7 @@ jobs:
           set -euo pipefail
           umask 077
           work="$RUNNER_TEMP/signed-stage-picker"
-          toolkit=c04501f6ad25184dd63deadd9e976e835756ad2c
-          gh api "repos/$GITHUB_REPOSITORY/contents/qa/unity_main_tid.py?ref=$toolkit" --jq .content |
-            base64 --decode > "$work/unity_main_tid.py"
-          printf '%s  %s\n' 81b9238cbd4c214e1f39d5d8f9c9296a816a64c9e8574acbc58e7526c9e7432f "$work/unity_main_tid.py" |
-            sha256sum --check --status
-          curl -q --location --fail --silent --show-error --max-time 35 \
-            'https://github.com/frida/frida/releases/download/16.6.6/frida-server-16.6.6-android-arm64.xz' -o "$work/frida.xz"
-          printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" |
-            sha256sum --check --status
-          xz -dc -- "$work/frida.xz" > "$work/frida"
-      - name: Match actual lips across source joins before and after File Open
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          work="$RUNNER_TEMP/signed-stage-picker"
-          "$work/venv/bin/pip" install --disable-pip-version-check websockets==15.0.1 Pillow==11.0.0 frida==16.6.6
+          "$work/venv/bin/pip" install --disable-pip-version-check websockets==15.0.1 Pillow==11.0.0
           guest=$(docker inspect --format '{{.State.Pid}}' elichika-signed-stage-picker)
           # Passively retain bounded headers of loopback GET requests only. The
           # actual browser touches install and sends the EventSource job request.
@@ -188,18 +180,18 @@ jobs:
             sleep 1
           done
           grep -q 'listening on lo' "$work/observer.log"
-          if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_0540_lip_calibration.py \
-            --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$FIXED_APK_SHA" \
+          if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_0540_secondary_update.py \
+            --serial 127.0.0.1:5555 --base-apk "$work/base.apk" --base-apk-sha256 "$BASE_APK_SHA" \
+            --apk "$work/release.apk" --apk-sha256 "$FIXED_APK_SHA" \
             --previous "$work/previous.sifasmv" --previous-sha256 "$PREVIOUS_SHA" \
-            --previous-catalog-sha256 "$PREVIOUS_EDITOR_CATALOG" --motion-sha256 "$SHARED_MOTION_SHA" \
+            --previous-catalog-sha256 "$PREVIOUS_EDITOR_CATALOG" --legacy-motion-sha256 "$LEGACY_MOTION_SHA" \
             --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --pack-catalog-sha256 "$REVISION_EDITOR_CATALOG" \
-            --pack-shader "$REVISION_SHADER" --capture "$work/headers.log" --report "$work/result.json" \
-            --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" --frames "$work/private-frames"; then
-            jq -c '{phase,status,failureType,sampleNames:(.samples|map_values(keys))}' "$work/result.json" || true
+            --pack-motion-sha256 "$REVISION_MOTION_SHA" --capture "$work/headers.log" --report "$work/result.json"; then
+            jq -c '{phase,status,failureType,androidUser,trials:(.trials|map_values(.phase))}' "$work/result.json" || true
             exit 1
           fi
-          jq -c '{phase,status,sampleNames:(.samples|map_values(keys))}' "$work/result.json"
-      - name: Seal Original Stage captures for the local recipient
+          jq -c '{phase,status,androidUser,sameSecondaryUser}' "$work/result.json"
+      - name: Seal the secondary-user verification receipt
         if: ${{ always() && !cancelled() }}
         id: media
         shell: bash
@@ -207,38 +199,33 @@ jobs:
           set -euo pipefail
           umask 077
           work="$RUNNER_TEMP/signed-stage-picker"
-          shopt -s nullglob
-          files=("$work/private-frames/"*.png)
           if [[ ! -s "$work/result.json" ]]; then exit 0; fi
-          python3 -m zipfile -c "$work/capture.zip" "$work/result.json" "${files[@]}"
+          python3 -m zipfile -c "$work/capture.zip" "$work/result.json"
           openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$work/capture.zip" \
             -out "$work/sealed-captures.der" qa/native-mv/local-app/signed_stage_capture_recipient.pem
           unlink "$work/capture.zip"
           echo 'present=true' >> "$GITHUB_OUTPUT"
-      - name: Retain only the encrypted Stage capture bundle
+      - name: Retain only the encrypted Stage verification receipt
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-lip-seam
+          name: sealed-0540-secondary-profile-upgrade
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-      - name: Require exact signed Stage update and held mouth witnesses
+      - name: Require exact APK update, legacy rejection and native ZIP replay in the secondary user
         shell: bash
         run: |
           work="$RUNNER_TEMP/signed-stage-picker"
-          jq -e --arg apk "$FIXED_APK_SHA" --arg old "$PREVIOUS_SHA" --arg new "$REVISION_SHA" \
-            --arg priorCatalog "$PREVIOUS_EDITOR_CATALOG" --arg catalog "$REVISION_EDITOR_CATALOG" --arg motion "$SHARED_MOTION_SHA" '
-              .status=="PASS_SIGNED_0540_LIP_SEAM" and .apkSha256==$apk and .sameAndroidUser==true
-              and .trials.baseline.packageSha256==$old and .trials.baseline.catalogSha256==$priorCatalog and .trials.baseline.installComplete==true
-              and .trials.seam.packageSha256==$new and .trials.seam.catalogSha256==$catalog and .trials.seam.installComplete==true
-              and all([.trials.baseline,.trials.seam][]; .motionSha256==$motion)
-              and (.samples.seam["a-at-seam"].face.cue.active.index==1)
-              and (.samples.seam["o-at-seam"].face.cue.active.index==5)
-              and (.samples.seam["i-small"].face.cue.active.index==2)
-              and (.comparisons|length)==7 and all(.comparisons[]; .matchedCameraAndClock==true)
-              and all(.samples[][]; (.camera.projection|length)==16 and (.camera.worldToCamera|length)==16)
+          jq -e --arg base "$BASE_APK_SHA" --arg apk "$FIXED_APK_SHA" --arg opened "$REVISION_SHA" \
+            --arg prior "$PREVIOUS_EDITOR_CATALOG" --arg catalog "$REVISION_EDITOR_CATALOG" '
+              .status=="PASS_SIGNED_0540_SECONDARY_UPGRADE" and .androidUser>0 and .sameSecondaryUser==true
+              and .baseApkSha256==$base and .updatedApkSha256==$apk and .openedZipSha256==$opened
+              and .trials.legacy.catalogSha256==$prior and .trials.legacy.nativeOpened==true
+              and .trials.rejectOnPublicApk.matchedExpectedFailure==true
+              and .trials.retryOnServerContent.catalogSha256==$catalog and .trials.retryOnServerContent.privateZipSha256==$opened
+              and .trials.retryOnStagePicker.catalogSha256==$catalog and .trials.retryOnStagePicker.nativeOpened==true
             ' "$work/result.json" >/dev/null
       - name: Remove disposable device and inputs
         if: always()
@@ -246,7 +233,7 @@ jobs:
         run: |
           docker rm -f elichika-signed-stage-picker >/dev/null 2>&1 || true
           work="$RUNNER_TEMP/signed-stage-picker"
-          for file in release.zip release-receipt.zip release.apk release.sha production-apk.sh previous.sifasmv new.sifasmv headers.log observer.log result.json frida frida.xz unity_main_tid.py capture.zip sealed-captures.der; do
+          for file in base.apk release.zip release-receipt.zip release.apk release.sha production-apk.sh previous.sifasmv new.sifasmv headers.log observer.log result.json capture.zip sealed-captures.der; do
             if [[ -f "$work/$file" ]]; then unlink "$work/$file"; fi
           done
           rm -rf -- "$work/private-frames"

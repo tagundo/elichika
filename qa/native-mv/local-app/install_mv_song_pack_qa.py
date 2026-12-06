@@ -115,7 +115,8 @@ def upload(admin_port, path, package):
         ensure(stream.tell() == size, 'The whole selected file was not streamed to the Android uploader')
     file = reply['file']
     selected = file['value']
-    ensure(file['label'] == name and Path(selected).name == selected and '\\' not in selected and selected.endswith('.sifasmv'),
+    ensure(file['label'] == name and Path(selected).name == selected and '\\' not in selected
+           and Path(selected).suffix.lower() == Path(name).suffix.lower() in {'.sifasmv', '.zip'},
            'The app returned an invalid canonical upload selection')
     return selected
 
