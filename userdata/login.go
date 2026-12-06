@@ -1,6 +1,7 @@
 package userdata
 
 import (
+	"elichika/client"
 	"elichika/client/response"
 	"elichika/utils"
 
@@ -47,8 +48,26 @@ func (session *Session) Login() response.LoginResponse {
 	for _, populator := range populators {
 		populator(session)
 	}
+	session.grantScopedMvSuits()
 	session.NormalizeTutorialState()
 	// only this part is necessary
 	login.MemberLovePanels.Slice = session.MemberLovePanels
 	return login
+}
+
+func (session *Session) grantScopedMvSuits() {
+	if session.Gamedata == nil {
+		return
+	}
+	owned := &session.UserModel.UserSuitBySuitId
+	for _, id := range session.Gamedata.ScopedMvSuitIDs {
+		if _, exists := owned.Get(id); exists {
+			continue
+		}
+		// Login commits status and authentication itself, so write the grant in
+		// the same transaction and include it in this response's complete model.
+		suit := client.UserSuit{SuitMasterId: id}
+		GenericDatabaseInsert(session, "u_suit", suit)
+		owned.Set(id, suit)
+	}
 }
