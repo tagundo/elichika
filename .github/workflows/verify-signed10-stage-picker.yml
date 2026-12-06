@@ -2,11 +2,11 @@ name: Verify the 0540 backdrop and stage prop in signed Android Original
 
 on:
   push:
-    branches: [codex/capture-0540-stage-revision-signed]
+    branches: [codex/capture-0540-stage-revision-sealed]
 
 permissions:
   actions: read
-  contents: write # Fetch and attach media to the existing owner-only draft.
+  contents: write # Read the R8 baseline and operate the single-use encrypted input relay.
 
 jobs:
   stage-picker:
@@ -23,18 +23,16 @@ jobs:
       PREVIOUS_ASSET: '838345795'
       PREVIOUS_SHA: 8e7b7d1a56d8d893c70bec66b0a20ef62f4112647448db959fa5da532e761d21
       PREVIOUS_EDITOR_CATALOG: 6b031f9b9795a939c736d681a097fcc4865fa6c7c8cd9df98e85402c52bb9120
-      REVISION_ASSET: '838807884'
       REVISION_SHA: 27219152408b5287aabbe788e92a6cecc1d8958ae908c8727e7e60bf3633460e
       REVISION_EDITOR_CATALOG: 6c3134ab724b0853bda30d7b521b23ceae8cda02c384ef33bd2245903fd29bc0
       REVISION_BYTES: '43423826'
-      REVISION_FILENAME: SIFAC-0540-Mahoutsukai-Night-Stage.sifasmv
       REVISION_EDITOR_PREDECESSORS: '4'
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Pin and fetch the exact signed build and private input packages
+      - name: Pin the exact signed build and installed predecessor
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -78,17 +76,12 @@ jobs:
           unlink "$work/apk.zip"
           unlink "$work/receipt.zip"
           gh api "repos/$GITHUB_REPOSITORY/releases/470192077" | jq -e \
-            --arg previous "sha256:$PREVIOUS_SHA" --argjson previousId "$PREVIOUS_ASSET" \
-            --arg revision "sha256:$REVISION_SHA" --argjson id "$REVISION_ASSET" \
-            --argjson bytes "$REVISION_BYTES" --arg filename "$REVISION_FILENAME" '
+            --arg previous "sha256:$PREVIOUS_SHA" --argjson previousId "$PREVIOUS_ASSET" '
               .draft==true and .tag_name=="untagged-e8fa5bc80a317c0d060a"
               and any(.assets[]; .id==$previousId and .state=="uploaded" and .size==43465930 and .digest==$previous)
-              and any(.assets[]; .id==$id and .state=="uploaded" and .size==$bytes and .digest==$revision
-                and .name==$filename)' >/dev/null
+            ' >/dev/null
           gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$PREVIOUS_ASSET" > "$work/old.sifasmv"
           printf '%s  %s\n' "$PREVIOUS_SHA" "$work/old.sifasmv" | sha256sum --check --status
-          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$REVISION_ASSET" > "$work/new.sifasmv"
-          printf '%s  %s\n' "$REVISION_SHA" "$work/new.sifasmv" | sha256sum --check --status
       - name: Run the signed build on disposable ARM64 Android
         shell: bash
         run: |
@@ -113,13 +106,25 @@ jobs:
             --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 \
             androidboot.redroid_height=1200 androidboot.redroid_fps=30 ro.secure=0
-      - name: Capture the revised backdrop in the signed Android Original Stage
+      - name: Receive and verify the exact encrypted Night Stage input
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           work="$RUNNER_TEMP/signed-stage-picker"
           python3 -m venv "$work/venv"
+          "$work/venv/bin/pip" install --disable-pip-version-check cryptography==46.0.5
+          "$work/venv/bin/python" -B qa/native-mv/private-relay/sifac_ribbon_qa_relay.py receive \
+            --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --commit "$GITHUB_SHA" --output "$work/new.sifasmv" --bytes "$REVISION_BYTES" --sha256 "$REVISION_SHA"
+      - name: Capture the revised backdrop in the signed Android Original Stage
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/signed-stage-picker"
           "$work/venv/bin/pip" install --disable-pip-version-check websockets==15.0.1 Pillow==11.0.0
           guest=$(docker inspect --format '{{.State.Pid}}' elichika-signed-stage-picker)
           # Passively retain bounded headers of loopback GET requests only. The
@@ -159,61 +164,31 @@ jobs:
             and .nativeOriginal.frames[-1].playingPixelChange >= 0.002
           ' "$work/result.json" >/dev/null
           jq -c '{apkSha256,packageSha256,editorPredecessors,androidFilesUnchangedOnRetry,nativeOriginal}' "$work/result.json"
-      - name: Attach verified media only to the owner draft
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Seal Original Stage captures for the local recipient
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           work="$RUNNER_TEMP/signed-stage-picker"
-          release="repos/$GITHUB_REPOSITORY/releases/470192077"
-          gh api "$release" > "$work/unchanged-assets.json"
-          jq -e '.draft==true and .tag_name=="untagged-e8fa5bc80a317c0d060a"' "$work/unchanged-assets.json" >/dev/null
-          while IFS= read -r media; do
-            name=$(jq -er .name <<< "$media")
-            want=$(jq -er '.sha256 | select(test("^[a-f0-9]{64}$"))' <<< "$media")
-            bytes=$(jq -er '.bytes | select(type=="number" and 0<. and .<=12582912)' <<< "$media")
-            case "$name" in
-              0540-Backdrop-Android-Original-Stage-Medium.png|0540-Backdrop-Android-Original-Stage-Display.png|0540-Backdrop-Android-Original-Stage-Wide.png|0540-Backdrop-Android-Original-Stage-Center.png) mime=image/png ;;
-              *) exit 1 ;;
-            esac
-            file="$work/private-frames/$name"
-            [[ "$(stat -c '%s' "$file")" == "$bytes" ]]
-            printf '%s  %s\n' "$want" "$file" | sha256sum --check --status
-            gh api "$release" > "$work/current.json"
-            jq -e '.draft==true and .tag_name=="untagged-e8fa5bc80a317c0d060a"' "$work/current.json" >/dev/null
-            if ! jq -ec --arg name "$name" '.assets[] | select(.name==$name)' "$work/current.json" > "$work/media.json"; then
-              curl -q --fail --silent --show-error --max-time 90 \
-                -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: $mime" --data-binary "@$file" \
-                "https://uploads.github.com/$release/assets?name=$name" > "$work/media.json"
-            fi
-            id=$(jq -er --arg name "$name" --arg digest "sha256:$want" --argjson bytes "$bytes" '
-              select(.name==$name and .state=="uploaded" and .digest==$digest and .size==$bytes) | .id' "$work/media.json")
-            endpoint="https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$id"
-            curl -q --fail --silent --show-error --location --max-time 90 \
-              -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/octet-stream' "$endpoint" -o "$work/readback"
-            printf '%s  %s\n' "$want" "$work/readback" | sha256sum --check --status
-            public=$(jq -er .browser_download_url "$work/media.json")
-            for url in "$endpoint" "$public"; do
-              code=$(curl -q --silent --show-error --location --max-time 20 --output /dev/null \
-                -w '%{http_code}' -H 'Accept: application/octet-stream' "$url")
-              [[ "$code" == 404 ]]
-            done
-            jq -c '{id,name,size,digest,authenticatedSha256Verified:true,anonymousHttp:404}' "$work/media.json"
-            unlink "$work/readback"
-          done < <(jq -c '.nativeOriginal.frames[]' "$work/result.json")
-          gh api "$release" | jq -e --slurpfile prior "$work/unchanged-assets.json" '
-            .draft==true and .tag_name=="untagged-e8fa5bc80a317c0d060a" and
-            (.assets as $current | all($prior[0].assets[]; . as $old |
-              any($current[]; .id==$old.id and .digest==$old.digest and .size==$old.size)))' >/dev/null
+          python3 -m zipfile -c "$work/capture.zip" "$work/private-frames/"*.png
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$work/capture.zip" \
+            -out "$work/sealed-captures.der" qa/native-mv/local-app/signed_stage_capture_recipient.pem
+          unlink "$work/capture.zip"
+      - name: Retain only the encrypted Stage capture bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sealed-0540-night-stage-captures
+          path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
       - name: Remove disposable device and inputs
         if: always()
         shell: bash
         run: |
           docker rm -f elichika-signed-stage-picker >/dev/null 2>&1 || true
           work="$RUNNER_TEMP/signed-stage-picker"
-          for file in apk.zip receipt.zip release.apk old.sifasmv new.sifasmv headers.log observer.log readback result.json unchanged-assets.json media.json current.json; do
+          for file in apk.zip receipt.zip release.apk old.sifasmv new.sifasmv headers.log observer.log readback result.json capture.zip sealed-captures.der; do
             if [[ -f "$work/$file" ]]; then unlink "$work/$file"; fi
           done
           rm -rf -- "$work/private-frames"
