@@ -18,13 +18,27 @@ internal object NativeMvPackPreparation {
         deckType: Int,
         cacheDirectory: String,
         cancelled: BooleanSupplier,
+    ): Int = prepareLineup(context, liveId, assetId, stageId, deckType, cacheDirectory, null, cancelled)
+
+    @JvmStatic
+    @Throws(IOException::class)
+    fun prepareLineup(
+        context: Context,
+        liveId: Int,
+        assetId: Int,
+        stageId: Int,
+        deckType: Int,
+        cacheDirectory: String,
+        lineupJson: String?,
+        cancelled: BooleanSupplier,
     ): Int {
         if (cancelled.asBoolean) throw IOException(PREPARATION_ERROR)
+        val lineupArguments = if (lineupJson == null) emptyArray() else arrayOf(lineupJson)
         val packCount = try {
             EmbeddedPython.instance(context).getModule("elichika_launch")
                 .callAttr(
                     "prepare_native_mv_packs", context.filesDir.canonicalPath, liveId, assetId,
-                    stageId, deckType, cacheDirectory, cancelled,
+                    stageId, deckType, cacheDirectory, cancelled, *lineupArguments,
                 ).toInt()
         } catch (_: Exception) {
             throw IOException(PREPARATION_ERROR)
@@ -45,14 +59,32 @@ internal object NativeMvPackPreparation {
         stockToken: String,
         catalogReady: Runnable,
         cancelled: BooleanSupplier,
+    ): Int = prepareStockLineup(
+        context, liveId, assetId, stageId, deckType, cacheDirectory, stockToken, catalogReady, null, cancelled,
+    )
+
+    @JvmStatic
+    @Throws(IOException::class)
+    fun prepareStockLineup(
+        context: Context,
+        liveId: Int,
+        assetId: Int,
+        stageId: Int,
+        deckType: Int,
+        cacheDirectory: String,
+        stockToken: String,
+        catalogReady: Runnable,
+        lineupJson: String?,
+        cancelled: BooleanSupplier,
     ): Int {
         if (cancelled.asBoolean) throw IOException(PREPARATION_ERROR)
+        val lineupArguments = if (lineupJson == null) emptyArray() else arrayOf(lineupJson)
         val packCount = try {
             NativeMvStockCatalog.prepare(context, stockToken, cancelled) { destination ->
                 EmbeddedPython.instance(context).getModule("elichika_launch")
                     .callAttr(
                         "prepare_native_mv_stock_packs", context.filesDir.canonicalPath, liveId, assetId,
-                        stageId, deckType, cacheDirectory, destination.toString(), catalogReady, cancelled,
+                        stageId, deckType, cacheDirectory, destination.toString(), catalogReady, cancelled, *lineupArguments,
                     ).toInt()
             }
         } catch (_: Exception) {
