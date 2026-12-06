@@ -89,7 +89,7 @@ def numeric_tree(value):
     if isinstance(value, dict):
         return {key: value if (key == "source" and isinstance(value, str)
                 and value in {"PostProcessingBehaviour.profile", "LiveCoreCameraPostProcess.profile"})
-                or (key == "shader" and isinstance(value, str) and (value == "AS/Member"
+                or (key == "shader" and isinstance(value, str) and (value in ("AS/Member", "Hidden/InternalErrorShader")
                     or re.fullmatch(r"Elichika/Member/elichika_mv_suit_93000_1_[0-9a-f]{16}", value)))
                 or (key == "part" and value in ("Body", "Head"))
                 or (key == "name" and value in ("LeftUpLeg", "RightUpLeg"))

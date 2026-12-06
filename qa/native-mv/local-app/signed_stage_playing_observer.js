@@ -31,9 +31,16 @@
         try { targets[name] = resolvePath(ctx, paths[name]); } catch (_) { targets[name] = null; }
       });
       var members = memberList(ctx), actor = null, actorProbeError = false, skirt = null;
-      if (members.length === 1 && members[0].memberId === 9 && members[0].suitId === actorSuit) {
-        try { actor = locateActorLighting(ctx, members[0], [actorShader]); } catch (_) { actorProbeError = true; }
-        if (requestedSeconds >= 80) {
+      var actorIdentity = {members:members.length, memberId:null, suitId:null};
+      if (members.length === 1) {
+        actorIdentity.memberId = members[0].memberId;
+        actorIdentity.suitId = members[0].suitId;
+      }
+      if (actorIdentity.memberId === 9) {
+        try {
+          actor = locateActorLighting(ctx, members[0], [actorShader, "AS/Member", "Hidden/InternalErrorShader"]);
+        } catch (_) { actorProbeError = true; }
+        if (requestedSeconds >= 80 && actorIdentity.suitId === actorSuit) {
           try { skirt = locateNativeSkirt(ctx, members[0], live[0]); } catch (_) {}
         }
       }
@@ -74,7 +81,7 @@
         }
       });
       return {heldSeconds:directors.main.item.time, nativeCamera:true, actorLightingBound:actor !== null,
-        skirtProbeBound:skirt !== null};
+        actorIdentity:actorIdentity, skirtProbeBound:skirt !== null};
     });
   };
 

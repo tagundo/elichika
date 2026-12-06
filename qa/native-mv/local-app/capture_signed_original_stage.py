@@ -219,6 +219,7 @@ def active_frame(device, pid, worker, viewport, directory, timestamp, tree, sele
                                "observedContinuousSeconds": round(frame["seconds"] - native[0]["seconds"], 4),
                                "stageObjectsActive": frame["stageObjectsActive"],
                                "camera": frame["camera"],
+                               "actorIdentity": arm["actorIdentity"],
                                "actorLightingBound": arm["actorLightingBound"],
                                "actorLightingProbeError": frame["actorLightingProbeError"],
                                "actorLighting": frame["actorLighting"]}
