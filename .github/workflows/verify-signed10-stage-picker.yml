@@ -1,8 +1,8 @@
-name: Compare the native 0540 Nico shaders in signed Android Original Stage
+name: Verify matching native 0540 face close-ups in signed Android Original Stage
 
 on:
   push:
-    branches: [codex/diagnose-0540-native-light-render-sealed]
+    branches: [codex/verify-0540-paused-native-face-sealed]
 
 permissions:
   actions: read
@@ -155,7 +155,7 @@ jobs:
           printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" |
             sha256sum --check --status
           xz -dc -- "$work/frida.xz" > "$work/frida"
-      - name: Compare the actual same-model original-engine shaders
+      - name: Capture the actual paused same-frame Original Stage faces
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -181,10 +181,10 @@ jobs:
             --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$FIXED_APK_SHA" \
             --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --capture "$work/headers.log" --report "$work/result.json" \
             --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" --frames "$work/private-frames"; then
-            jq -c '{phase,status,failureType,directionalCaptureIssue,donorCaptureIssue,alignment}' "$work/result.json" || true
+            jq -c '{phase,status,failureType,directionalIssues:.directional.issues,donorIssues:.donor.issues,pairs}' "$work/result.json" || true
             exit 1
           fi
-          jq -c '{phase,status,directionalCaptureIssue,donorCaptureIssue,alignment}' "$work/result.json"
+          jq -c '{phase,status,pairs}' "$work/result.json"
       - name: Seal Original Stage captures for the local recipient
         if: ${{ always() && !cancelled() }}
         id: media
@@ -205,21 +205,22 @@ jobs:
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-original-shader-comparison
+          name: sealed-0540-original-paused-face-comparison
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-      - name: Require true matching donor model rendered with both shaders
+      - name: Require exact paused original-camera face comparison
         shell: bash
         run: |
           work="$RUNNER_TEMP/signed-stage-picker"
           jq -e --arg apk "$FIXED_APK_SHA" --arg pack "$REVISION_SHA" '
-            .status=="PASS_EXACT_SHADER_BINDINGS" and .apkSha256==$apk and .packageSha256==$pack
+            .status=="PASS_MATCHED_PAUSED_FACE" and .apkSha256==$apk and .packageSha256==$pack
             and .install.installComplete==true and .install.returnedRoute.target=="editor"
             and .choice.selectedSourceSuit==400092002
-            and .baseline.frames[0].actorIdentity.suitId==1000930001
+            and .directional.frames[0].actorIdentity.suitId==1000930001
             and .donor.frames[0].actorIdentity.suitId==400092002
+            and any(.pairs[]; .sameAuthoredFrame==true and .faceVisible==true)
           ' "$work/result.json" >/dev/null
       - name: Remove disposable device and inputs
         if: always()

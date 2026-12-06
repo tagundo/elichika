@@ -102,7 +102,7 @@ def numeric_tree(value):
 
 
 @contextmanager
-def observe(device, worker, apk, toolkit, executable, *, body=False, playing=False):
+def observe(device, worker, apk, toolkit, executable, *, body=False, playing=False, held_face=False):
     import frida
 
     proof = main_thread_proof(device, worker, apk, toolkit)
@@ -120,6 +120,10 @@ def observe(device, worker, apk, toolkit, executable, *, body=False, playing=Fal
         ensure(extension.count(marker) == 1, "BODY_JOINT_CONFIG_ANCHOR_CHANGED")
         joint_paths = json.loads(path.with_name("signed_stage_body_paths.json").read_bytes())
         extension = extension.replace(marker, json.dumps(joint_paths, separators=(",", ":")).encode())
+    if held_face:
+        path = Path(__file__)
+        extension = path.with_name("signed_stage_actor_lighting.js").read_bytes() + b"\n"
+        extension += path.with_name("signed_stage_held_face_observer.js").read_bytes()
     if playing:
         path = Path(__file__)
         extension = path.with_name("signed_stage_actor_lighting.js").read_bytes() + b"\n"
@@ -147,7 +151,11 @@ def observe(device, worker, apk, toolkit, executable, *, body=False, playing=Fal
             bounded(observer.load)
             observed = bounded(lambda: observer.exports_sync.enablecached(proof), timeout=16)
             ensure(observed.get("mainIdentityProof") == proof, "Unity did not confirm the independently observed thread")
-            if playing:
+            if held_face:
+                methods = {"arm":observer.exports_sync.stageheldarm, "read":observer.exports_sync.stageheldread,
+                           "finish":observer.exports_sync.stageheldfinish}
+                yield lambda operation, *args: numeric_tree(bounded(lambda: methods[operation](*args),timeout=16))
+            elif playing:
                 methods = {"arm": observer.exports_sync.stagecapturearm, "finish": observer.exports_sync.stagecapturefinish}
                 yield lambda operation, *args: numeric_tree(bounded(lambda: methods[operation](*args)))
             elif body:
@@ -163,7 +171,9 @@ def observe(device, worker, apk, toolkit, executable, *, body=False, playing=Fal
                 yield lambda: numeric_tree(bounded(observer.exports_sync.signedstagepost))
         finally:
             try:
-                if playing:
+                if held_face:
+                    bounded(observer.exports_sync.stageheldfinish, timeout=5)
+                elif playing:
                     bounded(observer.exports_sync.stagecapturefinish, timeout=5)
                 elif body:
                     bounded(observer.exports_sync.signedstagebodyfinish, timeout=5)
@@ -173,7 +183,7 @@ def observe(device, worker, apk, toolkit, executable, *, body=False, playing=Fal
                     bounded(session.detach, timeout=5)
             except Exception:
                 # An unresolved posted delegate must remain loaded until the disposable guest exits.
-                if body or playing:
+                if body or playing or held_face:
                     raise
-            if body or playing:
+            if body or playing or held_face:
                 ensure(disposal.get("redirected") is True, "BODY_OBSERVER_WORKER_RESTART_REQUIRED")

@@ -1,20 +1,21 @@
-"""Compare the exact 0540 native stock donor and scoped shader in one signed app."""
+"""Verify matched paused facial close-ups in the exact signed original engine."""
 import argparse
 from hashlib import sha256
 import json
+from itertools import product
 from pathlib import Path
 import re
 
-from capture_signed_original_stage import PAUSE, PLAY, active_frame, worker_ready
+from capture_signed_original_stage import PAUSE, PLAY, SEEK_ACK, visible_picture, worker_ready
 from editor_transport_qa import APP, Device, ensure, wait_for
 from install_mv_song_pack_qa import catalog, device_hashes, forwarded, installed_apk, pack_identity, ready_tool, verify_catalog
 from signed_original_post_observer import observe as observe_original
-from verify_signed_0540_costume_selection import CLONE, SCOPED_SHADER, costume_capability, sample, save, select_costume, stage_webview
+from verify_signed_0540_costume_selection import CLONE, SCOPED_SHADER, costume_capability, save, select_costume, stage_webview
 from verify_signed_owned_motion_upgrade import MOTION, android_user, launch_stage, stage_motion_receipt
 from verify_signed_stage_document_picker import UPDATE_FILE, WEB_PREVIEW, declared_profile, install_through_picker, observe, registry, seed_document, select, tap, tree
 
 DONOR = 400092002
-CUE = 81.720
+CUES = (17.470, 5.917, 15.550, 28.133)
 
 
 def precise_seek(device, pid, seconds):
@@ -53,20 +54,113 @@ def native_materials(trial, suit, shader):
     return rows
 
 
-def capture_at(device,pid,args,tag,suit,shader,target):
-    worker, viewport = wait_for('the same installed MV in actual Original Unity',lambda:worker_ready(device,pid),150)
+def matrix_delta(first, second):
+    return {name:max(abs(a-b) for a,b in zip(first[name],second[name],strict=True))
+            for name in ('projection','worldToCamera')}
+
+
+def paused_capture(device,pid,args,tag,suit,shader,target,worker,viewport,native):
+    old={match[1] for match in SEEK_ACK.finditer(device.native_mv_log(worker))}
+    actual=precise_seek(device,pid,target)
+
+    def acknowledge():
+        for match in reversed(list(SEEK_ACK.finditer(device.native_mv_log(worker)))):
+            token,requested,director,audio=match.groups()
+            if token not in old and abs(float(requested)-actual)<.003 and abs(float(director)-actual)<.006 \
+                    and abs(int(audio)-round(1000*actual))<=36:
+                return {'token':int(token),'requested':float(requested),'director':float(director),'audioMs':int(audio)}
+        return None
+
+    ack=wait_for('a new exact paused original timeline and audio acknowledgement',acknowledge,18)
+    started=native('arm',actual,suit,shader)
+    reference=started['after']
+
+    def settled(after):
+        rows=native('read')
+        latest=[row for row in rows if row.get('clock') and row['clock']['frame'] > after]
+        if not latest:
+            return None
+        row=latest[-1]
+        clock=row['clock']
+        ensure(clock['playState']==0 and clock['audioPaused'] and not row['cameraPaused']
+               and clock['audioMs']==reference['audioMs'] and abs(clock['seconds']-reference['seconds'])<.001,
+               'The authored live camera did not hold the acknowledged paused frame')
+        return row if row.get('actorLighting') and row.get('camera') else None
+
+    try:
+        before=wait_for('fresh main-camera drawing of the paused face',lambda:settled(reference['frame']),15)
+        # Bracket an ordinary Android compositor capture with fresh still frames.
+        picture=visible_picture(device,pid,worker,viewport,args.frames)
+        after=wait_for('fresh paused main-camera draw after capture',lambda:settled(before['clock']['frame']),15)
+        delta=matrix_delta(before['camera'],after['camera'])
+        ensure(max(delta.values())<.001,'Authored camera moved across the paused compositor grab')
+        name=f'0540-Original-{tag}-Paused-{round(target*1000):06d}.png'
+        path=args.frames/name
+        frame={**after,'actorIdentity':started['actorIdentity'],'requestedSeconds':target,
+               'renderedSeconds':after['clock']['seconds'],'seekAck':ack,'clockBeforeCapture':before['clock'],
+               'cameraDeltaDuringCapture':delta,'wokeFrozenCamera':started['wokeCamera']}
+        native_materials({'frames':[frame]},suit,shader)
+        picture.save(path,format='PNG',optimize=True)
+        frame.update(name=name,sha256=sha256(path.read_bytes()).hexdigest(),bytes=path.stat().st_size)
+        return frame
+    finally:
+        native('finish')
+
+
+def capture_held_arm(device,pid,args,report,tag,suit,shader):
+    worker,viewport=wait_for('the actual Original Stage worker',lambda:worker_ready(device,pid),150)
     device.require_same_apk_uid(pid,worker)
     args.frames.mkdir(mode=0o700,parents=True,exist_ok=True)
-    with observe_original(device,worker,args.apk,args.post_observer_toolkit,args.post_observer_server,playing=True) as callback:
-        picture, frame = active_frame(device,pid,worker,viewport,args.frames,target,tree,select,tap,callback,suit,shader,
-            seek_control=lambda seconds:precise_seek(device,pid,seconds),matched_window=.22)
-    name=f'0540-Original-{tag}-Native-Face-Comparison.png'
-    path=args.frames/name
-    picture.save(path,format='PNG',optimize=True)
-    frame.update(name=name,sha256=sha256(path.read_bytes()).hexdigest(),bytes=path.stat().st_size)
-    result={'scene':93000,'nativeWorker':True,'viewport':list(viewport),'frames':[frame]}
-    native_materials(result,suit,shader)
-    return result
+    outcome=report[tag]={'scene':93000,'nativeWorker':True,'viewport':list(viewport),'frames':[],'issues':[]}
+    with observe_original(device,worker,args.apk,args.post_observer_toolkit,args.post_observer_server,held_face=True) as native:
+        for target in CUES:
+            try:
+                outcome['frames'].append(paused_capture(device,pid,args,tag,suit,shader,target,worker,viewport,native))
+            except Exception as error:
+                outcome['issues'].append({'targetSeconds':target,'reason':str(error).splitlines()[0][:190]})
+            save(args.report,report)
+
+
+def project_face(frame, viewport):
+    def mul(matrix, vector):
+        return [sum(matrix[row+column*4]*vector[column] for column in range(4)) for row in range(4)]
+
+    face=frame['face']['bounds']
+    if face is None or len(face)!=6:
+        return None
+    width,height=viewport[2:]
+    points=[]
+    for signs in product((-1,1),repeat=3):
+        position=[face[index]+signs[index]*face[index+3] for index in range(3)]
+        eye=mul(frame['camera']['worldToCamera'],[*position,1])
+        clip=mul(frame['camera']['projection'],eye)
+        if clip[3]<=0:
+            return None
+        points.append((width*(1+clip[0]/clip[3])/2,height*(1-clip[1]/clip[3])/2))
+    return [round(max(0,min(x for x,y in points))),round(max(0,min(y for x,y in points))),
+            round(min(width,max(x for x,y in points))),round(min(height,max(y for x,y in points)))]
+
+
+def compare_held(directional, donor):
+    by_time={row['requestedSeconds']:row for row in donor['frames']}
+    pairs=[]
+    for main in directional['frames']:
+        other=by_time.get(main['requestedSeconds'])
+        if other is None:
+            continue
+        delta=matrix_delta(main['camera'],other['camera'])
+        lenses=directional['viewport']==donor['viewport']
+        times=abs(main['renderedSeconds']-other['renderedSeconds'])
+        first_weights,second_weights=main['face']['weights'],other['face']['weights']
+        shape_delta=max((abs(a-b) for a,b in zip(first_weights,second_weights) if a is not None and b is not None),default=None)
+        first,second=project_face(main,directional['viewport']),project_face(other,donor['viewport'])
+        roi=[max(first[0],second[0]),max(first[1],second[1]),min(first[2],second[2]),min(first[3],second[3])] if first and second else None
+        fits=bool(roi and roi[2]-roi[0]>=45 and roi[3]-roi[1]>=35)
+        pairs.append({'requestedSeconds':main['requestedSeconds'],'directorDelta':times,'cameraMaxAbsMatrixDelta':delta,
+                      'sameViewport':lenses,'directional':main['name'],'donor':other['name'],'faceRoi':roi,
+                      'faceBlendWeightMaxDelta':shape_delta,'sameAuthoredFrame':lenses and times<=.002 and max(delta.values())<=.004,
+                      'faceVisible':fits})
+    return pairs
 
 
 def main():
@@ -114,50 +208,28 @@ def main():
             ensure(registry(device,root)==catalog_digest and stage_motion_receipt(device,root)==motion['sha256'],'Unexpected installed D bytes')
             files=device_hashes(device,root,pack)
             observe(device,'the default Original rendering mode',label=WEB_PREVIEW,seconds=210,enabled=True)
-            report['phase']='baseline-live-materials'
-            report['baseline']=sample(device,pid,args,args.apk,'D-material',CLONE)
-            native_materials(report['baseline'],CLONE,SCOPED_SHADER)
+            report['phase']='directional-paused-face'
+            previous=device.renderer_pid(pid)
+            capture_held_arm(device,pid,args,report,'directional',CLONE,SCOPED_SHADER)
             report['costumeSelectionCapability']=costume_capability(device,pid)
-            ensure(report['costumeSelectionCapability']=={'present':True,'supported':True},'Missing official Android costume selection')
-            save(args.report,report)
-
-            report['phase']='directional-close-camera'
-            try:
-                report['directional']=capture_at(device,pid,args,'Directional',CLONE,SCOPED_SHADER,CUE)
-            except RuntimeError as error:
-                report['directionalCaptureIssue']=str(error)[:180]
-            save(args.report,report)
-            measured=report.get('directional',{}).get('frames',[{'renderedSeconds':CUE}])[0]['renderedSeconds']
-            compare_time=max(measured,81.690)
+            ensure(report['costumeSelectionCapability']=={'present':True,'supported':True},'Missing signed costume selection capability')
 
             report['phase']='select-same-stock-donor'
-            previous=device.renderer_pid(pid)
             choice=report['choice']={}
             select_costume(device,pid,DONOR,choice)
-            ensure(choice['selectedSourceSuit']==DONOR,'Stage project did not select the same stock Nico donor')
-            ensure(wait_for('the new Original worker for the same donor costume',
-                lambda:worker_ready(device,pid) if device.renderer_pid(pid)!=previous else None,150),'Stock donor did not reopen')
-            ensure(device_hashes(device,root,pack)==files and registry(device,root)==catalog_digest,'The preview choice modified the installed D assets')
-            report['phase']='same-donor-close-camera'
-            try:
-                report['donor']=capture_at(device,pid,args,'Stock',DONOR,'AS/Member',compare_time)
-            except RuntimeError as error:
-                report['donorCaptureIssue']=str(error)[:180]
-                report['donor']=sample(device,pid,args,args.apk,'Stock-material',DONOR)
-                native_materials(report['donor'],DONOR,'AS/Member')
+            ensure(choice['selectedSourceSuit']==DONOR,'Stage did not select the stock Nico donor')
+            wait_for('the automatically reopened original worker of the stock donor',
+                lambda:worker_ready(device,pid) if device.renderer_pid(pid)!=previous else None,150)
+            ensure(device_hashes(device,root,pack)==files and registry(device,root)==catalog_digest,
+                   'The preview-only choice modified installed D assets')
+            report['phase']='donor-paused-face'
+            capture_held_arm(device,pid,args,report,'donor',DONOR,'AS/Member')
 
         report['phase']='comparison'
-        directional=report.get('directional',report['baseline'])['frames'][0]
-        donor=report['donor']['frames'][0]
-        if 'camera' in directional and 'camera' in donor and directional['camera'] and donor['camera']:
-            deltas={name:max(abs(a-b) for a,b in zip(directional['camera'][name],donor['camera'][name]))
-                    for name in ('projection','worldToCamera')}
-            frame_delta=abs(directional['renderedSeconds']-donor['renderedSeconds'])
-            report['alignment']={'seconds':frame_delta,'maxAbsMatrix':deltas,
-                                 'sameSettledCameraWindow':frame_delta<=.075 and min(directional['renderedSeconds'],donor['renderedSeconds'])>=81.450
-                                                          and deltas['worldToCamera']<=.08
-                                                          and deltas['projection']<=.05}
-        report['status']='PASS_EXACT_SHADER_BINDINGS'
+        report['pairs']=compare_held(report['directional'],report['donor'])
+        ensure(any(pair['sameAuthoredFrame'] and pair['faceVisible'] for pair in report['pairs']),
+               'The usable face close-ups did not meet matched exact native camera and time criteria')
+        report['status']='PASS_MATCHED_PAUSED_FACE'
     except Exception as error:
         report['status']='FAIL_NATIVE_SHADER_COMPARISON'
         report['failureType']=type(error).__name__
