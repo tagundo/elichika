@@ -13,12 +13,13 @@ from zipfile import ZipFile
 from build_mv_song_pack import REPO, _verify_written
 from adminui.addon_files import _rename_no_replace
 from live_install_core import encrypt_bytes
-from mv_song_catalog_delta import validate_delta
+from mv_song_catalog_delta import MAX_PREDECESSORS, validate_delta
 from mv_song_pack import _archive, _copy_verified, _json as _archive_json, _read_package, describe
 from mv_studio_manage import _package_version
 from prepare_sifac_0540_body_audio import NICO_CAB, NICO_MODEL, check
 from revise_sifac_0540_pack import (
-    _descriptor, _entry, _json, _new_pack, _previous_catalogs, _replace_rows, _rows, _write_previous,
+    _catalog_revision, _descriptor, _entry, _json, _new_pack, _previous_catalogs, _replace_rows, _rows,
+    _write_previous,
 )
 
 
@@ -207,7 +208,7 @@ def build_revision(archive_path, output, model, lighting_profile, source):
                            {target: {"live_timeline", "member_model"} for target in source.catalogs})
 
 
-def _write_revision(archive_path, output, source, rewrite, allowed_asset_tables):
+def _write_revision(archive_path, output, source, rewrite, allowed_asset_tables, *, retain_latest_predecessors=()):
     output = Path(output)
     output = output.parent.resolve(strict=True) / output.name
     if output.exists() or output.is_symlink():
@@ -240,6 +241,11 @@ def _write_revision(archive_path, output, source, rewrite, allowed_asset_tables)
                 updated.writestr(_entry(name), catalog)
                 target_manifest["catalog"] = _descriptor(catalog)
                 history = [*inherited, previous] if changed else inherited
+                if changed and target in retain_latest_predecessors and len(history) > MAX_PREDECESSORS:
+                    # Imported histories can contain older catalogs appended out of revision order.
+                    newest = set(sorted(history, key=lambda raw: _catalog_revision(_archive_json(raw)))[-MAX_PREDECESSORS:])
+                    receipt = {**receipt, "retiredPreviousCatalogs": [_descriptor(raw) for raw in history if raw not in newest]}
+                    history = [raw for raw in history if raw in newest]
                 _write_previous(updated, target, target_manifest, history)
                 files = target_manifest["files"]
                 change_receipt = {}

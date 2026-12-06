@@ -78,9 +78,7 @@ def _ready_timeline(raw, duration, lips=None, *, face=None):
     parsed = parse_timeline(raw, "0540")
     bound = None
     if lips is not None:
-        bound = sifac_native_lips.bind_native_track(parsed["tracks"], lips, member_slot=1)
-        tracks = [bound if track["id"] == bound["id"] else track for track in parsed["tracks"]]
-        raw = export_timeline(raw, "0540", tracks)
+        raw, bound = sifac_native_lips.export_native_track(raw, "0540", parsed, lips, member_slot=1)
     if face is not None:
         from webtools.core import sifac_native_eye_binding
 
@@ -121,19 +119,21 @@ def _ready_timeline(raw, duration, lips=None, *, face=None):
 
 def _source_lip_cues(lyrics_path, *, performer_id, audio_lead, duration, plan_path=None):
     lyrics_raw = lyrics_path.read_bytes()
+    plan_raw = native._read(plan_path, ".json", 8 << 20) if plan_path is not None else None
+    plan = json.loads(plan_raw) if plan_raw is not None else None
+    lane_options = {"lyrics_lane": plan["lyricsLane"]} if isinstance(plan, dict) and "lyricsLane" in plan else {}
     cues = sifac_native_lips.lyrics(lyrics_raw, performer_id=performer_id, audio_lead=audio_lead,
-                                   duration=duration)
-    if plan_path is None:
+                                   duration=duration, **lane_options)
+    if plan_raw is None:
         return cues, None
-    plan_raw = native._read(plan_path, ".json", 8 << 20)
-    plan = json.loads(plan_raw)
     cues = sifac_native_lips.apply_calibrated_plan(cues, plan, lyrics_raw=lyrics_raw,
                                                   performer_id=performer_id, audio_lead=audio_lead,
-                                                  duration=duration)
+                                                  duration=duration, **lane_options)
     return cues, {"planSha256": hashlib.sha256(plan_raw).hexdigest(),
                   "profileSha256": plan["calibration"]["sha256"],
                   "referenceSongs": plan["calibration"]["songs"],
-                  "adjustedCues": sum(cue["weight"] != 1.0 for cue in cues)}
+                  "adjustedCues": sum(cue["weight"] != 1.0 for cue in cues),
+                  "easedCues": sum("easeIn" in cue or "easeOut" in cue for cue in cues)}
 
 
 def _ready_body(raw, duration):
