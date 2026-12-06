@@ -58,6 +58,8 @@ jobs:
             --sha256 41143f5e797421fe023a92f19d4391f986c5fb9726e1bb0ad7da1e18cd5abc0b
       - name: Verify native rhythm endpoints reject both chartless metadata aliases
         run: go test -tags elichika_inprocess ./handler/live -run '^TestChartlessMVNeverStartsOrSkipsRhythmGameplay$' -count=1
+      - name: Verify the scoped native costume grant on existing-account login
+        run: go test -tags elichika_inprocess ./gamedata ./userdata -run '^(TestReadScopedMvSuitIDs|TestLoginGrantsScopedMvSuitToExistingAccount)$' -count=1
       - name: Verify private 0540 native playback from ordinary Original deck input
         shell: bash
         env:
