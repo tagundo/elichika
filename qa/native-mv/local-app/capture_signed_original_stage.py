@@ -147,7 +147,8 @@ def expand_preview(device, pid, initial, tree, select, tap):
 
 def active_frame(device, pid, worker, viewport, directory, timestamp, tree, select, tap, observe_frame,
                  actor_suit, actor_shader):
-    for lead in (.80, 1.20, 1.65):
+    sustained = timestamp >= 80
+    for lead in (2.65,) if sustained else (.80, 1.20, 1.65):
         old_tokens = {match[1] for match in SEEK_ACK.finditer(device.native_mv_log(worker))}
         held = seek(device, max(.1, timestamp - lead), tree, select, tap)
 
@@ -191,10 +192,14 @@ def active_frame(device, pid, worker, viewport, directory, timestamp, tree, sele
                   "cameraTimes": [min(observed), max(observed)] if observed else [],
                   "nearestMatchedSeconds": min(screenshot, key=lambda row: (row[0], row[1]))[-1]["seconds"]
                   if screenshot else None}}), flush=True)
-            in_opening = [item for item in screenshot if .75 <= item[-1]["seconds"] <= 3.40]
-            if not in_opening:
+            if sustained:
+                matching = [item for item in screenshot if abs(item[-1]["seconds"] - timestamp) <= .85
+                            and item[-1]["seconds"] - native[0]["seconds"] >= 2]
+            else:
+                matching = [item for item in screenshot if .75 <= item[-1]["seconds"] <= 3.40]
+            if not matching:
                 continue
-            _, lag, index, frame = min(in_opening, key=lambda row: (row[0], row[1]))
+            _, lag, index, frame = min(matching, key=lambda row: (row[0], row[1]))
             ensure(device.renderer_pid(pid) == worker and device.worker_viewport(pid) == viewport
                    and any(APP in window for window in device.window_focus()),
                    "The signed original worker or its visible viewport changed")
@@ -211,6 +216,7 @@ def active_frame(device, pid, worker, viewport, directory, timestamp, tree, sele
                 return image, {"requestedSeconds": timestamp, "renderedSeconds": frame["seconds"],
                                "nativeFrame": frame["frame"], "renderToCaptureMs": lag,
                                "nativeFramesObserved": len(native), "seekAck": acknowledgement,
+                               "observedContinuousSeconds": round(frame["seconds"] - native[0]["seconds"], 4),
                                "stageObjectsActive": frame["stageObjectsActive"],
                                "camera": frame["camera"],
                                "actorLightingBound": arm["actorLightingBound"],
@@ -306,16 +312,20 @@ def capture_original(device, pid, directory, tree, select, tap, *, post_observer
 
     ensure(post_observer is not None, "Active native Stage capture needs the signed-worker frame observer")
     frames, misses, hashes = [], [], set()
+    opening_time, opening_name = next(iter(PNG_NAMES.items()))
+    if prior:
+        opening_time = prior["frames"][0]["renderedSeconds"]
+    if shot_prefix:
+        opening_name = f"0540-Pedestrian-Mall-Original-{shot_prefix}-Opening.png"
+    cues = [(opening_time, opening_name)]
+    if shot_prefix == "directional":
+        cues.append((81.209, "0540-Pedestrian-Mall-Original-directional-Sustained.png"))
     try:
         with observe(device, worker, *post_observer, playing=True) as observe_frame:
-            for timestamp, name in PNG_NAMES.items():
-                if prior:
-                    timestamp = prior["frames"][0]["renderedSeconds"]
+            for timestamp, name in cues:
                 try:
                     picture, motion = active_frame(device, pid, worker, viewport, directory, timestamp,
                                                    tree, select, tap, observe_frame, actor_suit, actor_shader)
-                    if shot_prefix:
-                        name = f"0540-Pedestrian-Mall-Original-{shot_prefix}-Opening.png"
                     target = directory / name
                     with target.open("xb") as output:
                         picture.save(output, format="PNG", optimize=True)

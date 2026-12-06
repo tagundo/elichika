@@ -52,7 +52,9 @@
                 activeTargets[name] = alive(target) ? activeGo(frameCtx, target) : null;
               });
               var actorLighting = null, cameraData = null;
-              if (actor && clock.directorTime >= .75 && clock.directorTime <= 3.4) {
+              var inShot = requestedSeconds >= 80 ? Math.abs(clock.directorTime - requestedSeconds) <= .85 :
+                clock.directorTime >= .75 && clock.directorTime <= 3.4;
+              if (actor && inShot) {
                 try {
                   actorLighting = readActorLighting(frameCtx, actor);
                   cameraData = readDirectionalCamera(frameCtx, camera);

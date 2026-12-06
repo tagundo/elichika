@@ -178,10 +178,15 @@ jobs:
             and .previousPackageSha256==$base and .sameEditorProcessAndUser==true
             and .trials.initial.catalogSha256==$baseEdit and .trials.upgrade.catalogSha256==$edit
             and all(.trials[]; .returnedRoute.target=="editor" and .androidDocumentsVisible and .confirmedInStage and .installComplete)
+            and (.warmOriginal.frames | length)==1 and (.nativeOriginal.frames | length) >= 1
+            and (.nativeOriginal.frames | length) <= 2
             and all([.warmOriginal,.nativeOriginal][];
-              .scene==93000 and .nativeWorker==true and (.frames | length)==1
-              and all(.frames[]; .renderedSeconds >= 0.75 and .renderedSeconds <= 3.4
+              .scene==93000 and .nativeWorker==true
+              and (.frames[0] | .renderedSeconds >= 0.75 and .renderedSeconds <= 3.4
                 and .nativeFrame > 0 and .nativeFramesObserved >= 2))
+            and all(.nativeOriginal.frames[1:][];
+              .requestedSeconds==81.209 and .observedContinuousSeconds>=2
+              and (.renderedSeconds-81.209 | fabs) <= .85 and .nativeFrame>0 and .nativeFramesObserved>=2)
             and .warmOriginal.frames[0].sha256 != .nativeOriginal.frames[0].sha256
           ' "$work/result.json" >/dev/null
           jq -c '{apkSha256,packageSha256,previousPackageSha256,trials,sameEditorProcessAndUser,reusedNativeWorker,warmOriginal,nativeOriginal}' "$work/result.json"
