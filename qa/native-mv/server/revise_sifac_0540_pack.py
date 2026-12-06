@@ -218,7 +218,8 @@ def _encode_editor_motion(document, stage, snapshot):
 
 
 def _write_package(archive, output, timelines, body, prop, legacy_catalogs, *, stages=None, standalone_stock_deck=False,
-                   standalone_difficulty_aliases=False, retired_predecessors=(), editor_stage_motion=None):
+                   standalone_difficulty_aliases=False, retired_predecessors=(), editor_stage_motion=None,
+                   member_costume=None):
     retired_predecessors = set(retired_predecessors)
     retired = set()
     stages = stages or {}
@@ -239,6 +240,8 @@ def _write_package(archive, output, timelines, body, prop, legacy_catalogs, *, s
         if (manifest["liveId"], manifest["assetId"]) != (93000, 9300001):
             raise ValueError("Expected the 0540 full MV pack.")
         manifest.pop("registeredEditorWitness", None)
+        if member_costume is not None:
+            manifest["nicoCostumeId"] = member_costume.suit_id
         included = set()
         for target, profile in manifest["targets"].items():
             name = f"catalog/{target}.json"
@@ -247,7 +250,7 @@ def _write_package(archive, output, timelines, body, prop, legacy_catalogs, *, s
                 raise ValueError("The old catalog differs from its manifest.")
             stage = encrypted_stages.get(target)
             payload_changed = any(data is not None for data in (timelines.get(target), encrypted_body, encrypted_prop, stage))
-            keep_editor = standalone_metadata and target == "editor" and not payload_changed
+            keep_editor = standalone_metadata and target == "editor" and not payload_changed and member_costume is None
             snapshot = _archive_json(previous)
             if target == "editor" and editor_stage_motion is not None:
                 packet = _encode_editor_motion(editor_stage_motion, stages["editor"], snapshot)
@@ -265,15 +268,23 @@ def _write_package(archive, output, timelines, body, prop, legacy_catalogs, *, s
                     continue
                 inherited.append(candidate)
             replacements = {}
-            if not standalone_metadata or payload_changed:
+            if not standalone_metadata or payload_changed or member_costume is not None:
                 replacements = _rewrite_catalog(snapshot, target, timelines.get(target), encrypted_body, encrypted_prop, stage)
+            if member_costume is not None:
+                member_costume.apply(snapshot)
+                descriptor = _descriptor(member_costume.encrypted)
+                profile["files"]["static/" + member_costume.pack_name] = descriptor
+                member = "payload/" + descriptor["sha256"]
+                if member not in included:
+                    updated.writestr(_entry(member), member_costume.encrypted)
+                    included.add(member)
             if standalone_metadata and target == "standalone":
                 master = snapshot["catalogs"]["masterdata.db"]
                 if standalone_stock_deck:
                     _standalone_stock_deck(master)
                 if standalone_difficulty_aliases:
                     _add_standalone_difficulty_aliases(master)
-                if not payload_changed:
+                if not payload_changed and member_costume is None:
                     _replace_rows(master, "_elichika_mv_studio_song", lambda row: row.update(revision=row["revision"] + 1))
             for old, (new, data) in replacements.items():
                 del profile["files"]["static/" + old]
@@ -305,14 +316,19 @@ def _write_package(archive, output, timelines, body, prop, legacy_catalogs, *, s
 
 
 def build(archive, output, timelines, body, prop=None, *, stages=None, legacy_archive=None, standalone_stock_deck=False,
-          standalone_difficulty_aliases=False, retired_predecessors=(), editor_stage_motion=None):
+          standalone_difficulty_aliases=False, retired_predecessors=(), editor_stage_motion=None, member_costume=None):
     legacy_catalogs = _legacy_catalogs(legacy_archive)
     with TemporaryDirectory(prefix=".sifac-0540-revision-", dir=output.parent) as temporary:
         package = Path(temporary) / output.name
         _write_package(archive, package, timelines, body, prop, legacy_catalogs,
                        stages=stages, standalone_stock_deck=standalone_stock_deck,
                        standalone_difficulty_aliases=standalone_difficulty_aliases,
-                       retired_predecessors=retired_predecessors, editor_stage_motion=editor_stage_motion)
+                       retired_predecessors=retired_predecessors, editor_stage_motion=editor_stage_motion,
+                       member_costume=member_costume)
+        if member_costume is not None:
+            from build_mv_song_pack import _verify_written
+
+            _verify_written(package)
         package.chmod(0o600)
         os.link(package, output)
 

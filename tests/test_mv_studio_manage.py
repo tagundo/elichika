@@ -988,6 +988,57 @@ class RemoveTests(StudioCase):
             database.execute("INSERT INTO u_last_play_live_difficulty_deck VALUES (2,?,5)", (difficulty,))
             database.execute("INSERT INTO u_status VALUES (3,?,?,?)", (difficulty, str(difficulty), str(difficulty)))
 
+    def test_removal_cleans_only_the_scoped_costume_and_preserves_other_decks(self):
+        self.register()
+        suit, model = 1000930001, "elichika_mv_suit_93000_1"
+        stock_suit, stock_model, stock_pack = 400092002, "zd", "0nza78"
+        package = f"suit:{suit}"
+        pack = "mvstudio_0000000000000000_000000000000"
+        master = self.gl / "masterdata.db"
+        with closing_db(master) as database:
+            database.executescript("CREATE TABLE m_suit (id INTEGER PRIMARY KEY, member_m_id INTEGER, "
+                                   "model_asset_path TEXT, suit_release_route INTEGER, suit_release_value INTEGER);"
+                                   "CREATE TABLE m_live_member_mapping (mapping_id INTEGER, position INTEGER, "
+                                   "member_master_id INTEGER, suit_master_id INTEGER, PRIMARY KEY (mapping_id,position));"
+                                   "UPDATE m_live SET live_member_mapping_id=93000 WHERE live_id=93000;")
+            database.executemany("INSERT INTO m_suit VALUES (?,9,?,?,?)",
+                                 [(suit, model, 2, 0), (stock_suit, stock_model, 1, stock_suit)])
+            database.executemany("INSERT INTO m_live_member_mapping VALUES (?,1,9,?)", [(93000, suit), (11, stock_suit)])
+            owned, = database.execute(f"SELECT owned FROM {manage.SONGS} WHERE live_id=93000").fetchone()
+            owned = json.loads(owned)
+            owned.update(suits=[suit], memberModels=[model])
+            database.execute(f"UPDATE {manage.SONGS} SET owned=? WHERE live_id=93000", (json.dumps(owned),))
+        for catalog in self.catalogs():
+            with closing_db(catalog) as database:
+                database.executescript("CREATE TABLE member_model (asset_path TEXT PRIMARY KEY, pack_name TEXT);"
+                                       "CREATE TABLE member_model_dependency (asset_path TEXT, dependency TEXT, "
+                                       "PRIMARY KEY (asset_path,dependency));")
+                database.executemany("INSERT INTO member_model VALUES (?,?)", [(model, pack), (stock_model, stock_pack)])
+                database.execute("INSERT INTO member_model_dependency VALUES (?,?)", (model, stock_model))
+                database.execute("INSERT INTO m_asset_pack VALUES (?,0)", (pack,))
+                database.execute("INSERT INTO m_asset_package VALUES (?,'version',1)", (package,))
+                database.execute("INSERT INTO m_asset_package_mapping VALUES (?,?,7,NULL,0,3)", (package, pack))
+        static = self.root / "static"
+        static.mkdir(exist_ok=True)
+        (static / pack).write_bytes(b"costume")
+        users = self.root / "userdata.db"
+        with closing_db(users) as database:
+            database.executescript("CREATE TABLE u_suit (user_id INTEGER, suit_master_id INTEGER, "
+                                   "PRIMARY KEY (user_id,suit_master_id));"
+                                   "ALTER TABLE u_live_mv_deck ADD COLUMN suit_master_id_1 TEXT;")
+            database.executemany("INSERT INTO u_suit VALUES (1,?)", [(suit,), (stock_suit,)])
+            database.execute("UPDATE u_live_mv_deck SET suit_master_id_1=? WHERE live_master_id=21", (str(suit),))
+        self.assertEqual(manage.plan_remove_mv_song(self.root, region="gl", live_id=93000)["blocked"],
+                         [manage.BLOCK_COSTUME_DECK])
+        query(users, "UPDATE u_live_mv_deck SET suit_master_id_1=? WHERE live_master_id=21", (str(stock_suit),))
+        removed = self.remove(93000, backup=False)
+        self.assertIn(pack, removed["quarantined"])
+        self.assertEqual(query(master, "SELECT id FROM m_suit"), [(stock_suit,)])
+        self.assertEqual(query(master, "SELECT mapping_id FROM m_live_member_mapping"), [(11,)])
+        self.assertEqual(query(users, "SELECT suit_master_id FROM u_suit"), [(stock_suit,)])
+        for catalog in self.catalogs():
+            self.assertEqual(query(catalog, "SELECT asset_path FROM member_model"), [(stock_model,)])
+
     def test_plan_lists_everything_and_a_stale_token_is_refused(self):
         self.full()
         self.add_user_rows()
