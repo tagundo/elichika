@@ -1,4 +1,4 @@
-"""Verify a 0540 lip calibration in the actual signed Android Original Stage."""
+"""Observe 0540 same-vowel Timeline joins in the actual signed Android Original Stage."""
 
 import argparse
 from pathlib import Path
@@ -16,14 +16,16 @@ from verify_signed_stage_document_picker import (
 
 
 VIEWPORT = [6, 172, 1216, 532]
-# Seconds, source interval, native vowel index, final native shape weight.
+# Time, interval start and length, native vowel index, clip strength, fade length, seam-side endpoints.
 STILLS = {
-    'o-attack': (15.350, 15.300, .300, 5, 50.),
-    'o-mid': (15.450, 15.300, .300, 5, 100.),
-    'i-small': (27.375, 27.300, .150, 2, 48.03529943),
+    'a-before-seam': (46.000, 45.600, .450, 1, 1., .100, (0., 1.)),
+    'a-at-seam': (46.050, 46.050, .450, 1, 1., .100, (1., 0.)),
+    'a-after-seam': (46.100, 46.050, .450, 1, 1., .100, (1., 0.)),
+    'o-at-seam': (39.000, 39.000, .600, 5, 1., .100, (1., 0.)),
+    'isolated-o': (15.350, 15.300, .300, 5, 1., .100, (0., 0.)),
+    'short-e': (88.850, 88.800, .150, 4, 1., .075, (0., 0.)),
+    'i-small': (90.075, 90.000, .150, 2, .4803529943, .075, (0., 0.)),
 }
-CURVE_IN = [[0, 0, 0, 0, 0], [1, 1, 0, 0, 0]]
-CURVE_OUT = [[0, 1, 0, 0, 0], [1, 0, 0, 0, 0]]
 
 
 def capture_lips(device, pid, args, samples, report, trial_name):
@@ -51,53 +53,62 @@ def capture_lips(device, pid, args, samples, report, trial_name):
                 return native(operation, *values, 'lip-calibrated')
             return native(operation, *values)
 
-        for name, (seconds, _, _, _, _) in STILLS.items():
+        for name, (seconds, *_) in STILLS.items():
             frame = paused_capture(device, pid, args, f'{trial_name}-{name}', CLONE, args.pack_shader, seconds,
                                    worker, stable_viewport, controlled)
             samples[name] = frame
             save(args.report, report)
 
 
+def mix(first, last, position):
+    x = max(0., min(1., position))
+    return first + (last - first) * x * x * (3 - 2 * x)
+
+
 def compare_lips(report):
     comparisons = report['comparisons'] = {}
     failures = []
-    for name, (seconds, start, duration, index, target) in STILLS.items():
-        before, after = (report['samples'][version][name] for version in ('H', 'final'))
+    for name, (seconds, start, duration, index, strength, fade, endpoints) in STILLS.items():
+        before, after = (report['samples'][version][name] for version in ('baseline', 'seam'))
         delta = matrix_delta(before['camera'], after['camera'])
         matched = (before['viewport'] == after['viewport'] == VIEWPORT
                    and before['clock']['audioMs'] == after['clock']['audioMs'] == round(seconds * 1000)
                    and abs(before['renderedSeconds'] - seconds) <= .002
                    and abs(after['renderedSeconds'] - seconds) <= .002
                    and max(delta.values()) <= .004)
-        old_face, new_face = before['face'], after['face']
         slot = index - 1
-        old_cue, new_cue = ((face.get('cue') or {}).get('active') or {} for face in (old_face, new_face))
-        old_weight, new_weight = (face['weights'][slot] for face in (old_face, new_face))
-        comparisons[name] = {'matchedCameraAndClock': matched, 'cameraDelta': delta, 'mouthSlot': slot,
-                             'beforeWeight': old_weight, 'afterWeight': new_weight}
+        pair = comparisons[name] = {'matchedCameraAndClock': matched, 'cameraDelta': delta, 'mouthSlot': slot}
         if not matched:
-            failures.append(f'{name} camera, viewport, or clock differs')
-        if not all(face.get('cue', {}).get('trackEnabled') for face in (old_face, new_face)):
-            failures.append(f'{name} native lip lane was not observed enabled')
-        if not all(cue.get('index') == index and abs(cue.get('start', -1.) - start) < .000001
-                   and abs(cue.get('duration', -1.) - duration) < .000001 for cue in (old_cue, new_cue)):
-            failures.append(f'{name} active native playable changed its vowel or source interval')
-        strength = .4803529943 if name == 'i-small' else 1.
-        if abs(old_cue.get('weight', -1.) - 1.) > .000001 or abs(new_cue.get('weight', -1.) - strength) > .000001:
-            failures.append(f'{name} authored lip strength differs')
-        envelope = new_cue.get('envelope', {})
-        expected_ease = .075 if name == 'i-small' else .100
-        if (abs(envelope.get('easeIn', -1.) - expected_ease) > .000001
-                or abs(envelope.get('easeOut', -1.) - expected_ease) > .000001
-                or envelope.get('blendIn') != -1 or envelope.get('blendOut') != -1):
-            failures.append(f'{name} native ease durations differ')
-        if envelope.get('curveIn') != CURVE_IN or envelope.get('curveOut') != CURVE_OUT:
-            failures.append(f'{name} loaded smoothstep keys differ or were unreadable')
-        expected_mix_in = .5 if name == 'o-attack' else 1.
-        if abs(envelope.get('mixIn', -1.) - expected_mix_in) > .005 or abs(envelope.get('mixOut', -1.) - 1.) > .005:
-            failures.append(f'{name} native ease evaluation differs')
-        if old_weight is None or new_weight is None or abs(old_weight - 100.) > .3 or abs(new_weight - target) > .3:
-            failures.append(f'{name} actual drawn mouth weight differs')
+            failures.append(f'{name}: camera, viewport, or clock differs')
+        for trial, frame, (in_start, out_end) in zip(('baseline', 'seam'), (before, after), ((0., 0.), endpoints), strict=True):
+            face = frame['face']
+            lane = face.get('cue') or {}
+            cue = lane.get('active') or {}
+            envelope = cue.get('envelope') or {}
+            expected_in = mix(in_start, 1., (seconds - start) / fade)
+            expected_out = mix(1., out_end, (seconds - start - duration + fade) / fade)
+            target = strength * expected_in * expected_out * 100.
+            drawn = face['weights'][slot]
+            pair[trial] = {'drawnWeight': drawn, 'expectedWeight': target, 'expectedMixIn': expected_in,
+                           'expectedMixOut': expected_out}
+            case = f'{name} {trial}'
+            if not lane.get('trackEnabled'):
+                failures.append(f'{case}: native lip lane was not observed enabled')
+            if (cue.get('index') != index or abs(cue.get('start', -1.) - start) > .000001
+                    or abs(cue.get('duration', -1.) - duration) > .000001
+                    or abs(cue.get('weight', -1.) - strength) > .000001):
+                failures.append(f'{case}: active native cue has unexpected source time, vowel or weight')
+            if (abs(envelope.get('easeIn', -1.) - fade) > .000001 or abs(envelope.get('easeOut', -1.) - fade) > .000001
+                    or envelope.get('blendIn') != -1 or envelope.get('blendOut') != -1):
+                failures.append(f'{case}: native ease durations differ')
+            expected_in_keys = [[0, in_start, 0, 0, 0], [1, 1, 0, 0, 0]]
+            expected_out_keys = [[0, 1, 0, 0, 0], [1, out_end, 0, 0, 0]]
+            if envelope.get('curveIn') != expected_in_keys or envelope.get('curveOut') != expected_out_keys:
+                failures.append(f'{case}: loaded native smoothstep keys differ or were unreadable')
+            if abs(envelope.get('mixIn', -1.) - expected_in) > .005 or abs(envelope.get('mixOut', -1.) - expected_out) > .005:
+                failures.append(f'{case}: engine ease evaluation differs')
+            if drawn is None or abs(drawn - target) > .3:
+                failures.append(f'{case}: actual drawn mouth differs')
     return failures
 
 
@@ -109,7 +120,7 @@ def main():
                  'pack-catalog-sha256', 'pack-shader', 'motion-sha256'):
         cli.add_argument(f'--{name}', required=True)
     args = cli.parse_args()
-    report = {'status': 'IN_PROGRESS', 'phase': 'pins', 'apkSha256': args.apk_sha256, 'samples': {'H': {}, 'final': {}}, 'trials': {}}
+    report = {'status': 'IN_PROGRESS', 'phase': 'pins', 'apkSha256': args.apk_sha256, 'samples': {'baseline': {}, 'seam': {}}, 'trials': {}}
     try:
         previous, old_motion = package_files(args.previous, args.previous_sha256, args.previous_catalog_sha256)
         revision, new_motion = package_files(args.pack, args.pack_sha256, args.pack_catalog_sha256)
@@ -145,8 +156,8 @@ def main():
         jobs = set()
         registered = None
         variants = (
-            ('H', PREVIOUS_FILE, previous, args.previous_sha256, args.previous_catalog_sha256),
-            ('final', UPDATE_FILE, revision, args.pack_sha256, args.pack_catalog_sha256),
+            ('baseline', PREVIOUS_FILE, previous, args.previous_sha256, args.previous_catalog_sha256),
+            ('seam', UPDATE_FILE, revision, args.pack_sha256, args.pack_catalog_sha256),
         )
         with forwarded(device, 8772) as admin, forwarded(device, 8770) as editor:
             wait_for('the signed Stage tools', lambda: ready_tool(admin), 105)
@@ -166,15 +177,15 @@ def main():
                 capture_lips(device, pid, args, report['samples'][trial_name], report, trial_name)
             ensure(package_uid(device, user) == uid and android_user(device) == user,
                    'The Stage update changed the installed app identity')
-            ensure(all(report['trials']['H']['files'][path] == report['trials']['final']['files'][path] for path in shared),
+            ensure(all(report['trials']['baseline']['files'][path] == report['trials']['seam']['files'][path] for path in shared),
                    'The in-place Stage update changed a shared original file')
             report.update(sameAndroidUser=True, preservedFiles=len(shared), phase='compare-lips')
             failures = compare_lips(report)
             report['sampleIssues'] = failures
             ensure(not failures, ', '.join(failures))
-        report.update(status='PASS_SIGNED_0540_LIP_CALIBRATION', phase='finished')
+        report.update(status='PASS_SIGNED_0540_LIP_SEAM', phase='finished')
     except Exception as error:
-        report.update(status='FAIL_SIGNED_0540_LIP_CALIBRATION', failureType=type(error).__name__, issue=str(error)[:240])
+        report.update(status='FAIL_SIGNED_0540_LIP_SEAM', failureType=type(error).__name__, issue=str(error)[:240])
         raise
     finally:
         save(args.report, report)

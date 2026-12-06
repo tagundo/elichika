@@ -124,7 +124,9 @@
     var active = [];
     clips.forEach(function (clip) {
       var start = fv(clip, "m_Start"), duration = fv(clip, "m_Duration");
-      if (typeof start !== "number" || typeof duration !== "number" || seconds < start || seconds >= start + duration) return;
+      // Authored touches can differ by an ULP in double-precision sums. Label the right-hand clip at the shared edge.
+      var membershipTime = seconds + 0.0000001;
+      if (typeof start !== "number" || typeof duration !== "number" || membershipTime < start || membershipTime >= start + duration) return;
       var playable = fv(clip, "m_Asset");
       if (!alive(playable) || H.fullType(playable) !== clipClass) throw new Error("HELD_LIP_PLAYABLE_MISMATCH");
       var index = numberField(playable, ["index"]), weight = numberField(playable, ["weight"]);

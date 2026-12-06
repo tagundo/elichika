@@ -1,8 +1,8 @@
-name: Verify 0540 native lip fades and small-I after a signed Stage file update
+name: Compare 0540 native same-vowel joins across a signed Stage file update
 
 on:
   push:
-    branches: [codex/verify-0540-lip-final]
+    branches: [codex/verify-0540-lip-seam]
 
 permissions:
   actions: read
@@ -21,13 +21,13 @@ jobs:
       APP_CODE: '2026120606'
       FIXED_APK_SHA: 04d8a9079c1a7990e25515f6dd9d8bbb13ebad36dd0272f8d96ed8d30fd21082
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      PREVIOUS_SHA: 0b109171efc07168eec9e51a2329c55aa9cf1749e3cd636a63cec2d6b10f0c8f
-      PREVIOUS_EDITOR_CATALOG: ddce1b212efd3118d5e20c45e4f640561495523f15d9ea14ed3454be04180eda
-      PREVIOUS_BYTES: '72697001'
-      REVISION_SHA: 3eaf8d25269028815817405e4decae1262341dded06269c48a8c8378b4fe764a
+      PREVIOUS_SHA: 3eaf8d25269028815817405e4decae1262341dded06269c48a8c8378b4fe764a
+      PREVIOUS_EDITOR_CATALOG: b2f0d14c74cf19ad9b42b09b5ab60fd0ba606e341d35f4faf2329739b596beab
+      PREVIOUS_BYTES: '72696148'
+      REVISION_SHA: 6f756e38f6ea4f20358954dcc0adf04ab51f4b2a8c0e7226946967734b3c5370
       REVISION_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_balanced
-      REVISION_EDITOR_CATALOG: b2f0d14c74cf19ad9b42b09b5ab60fd0ba606e341d35f4faf2329739b596beab
-      REVISION_BYTES: '72696148'
+      REVISION_EDITOR_CATALOG: 1b31ae7ce777c86db373766abcd52c4db7de9502599a2069ef09af084dbd3993
+      REVISION_BYTES: '72696678'
       SHARED_MOTION_SHA: 72a56467da9bf1159f21c05fe0118913ea654476c9ead4eb672318c93e6803bd
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
@@ -131,7 +131,7 @@ jobs:
             --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 \
             androidboot.redroid_height=1200 androidboot.redroid_fps=30 ro.secure=0
-      - name: Receive exact H and final package on separate sealed lanes
+      - name: Receive exact baseline and seam package on separate sealed lanes
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -166,7 +166,7 @@ jobs:
           printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" |
             sha256sum --check --status
           xz -dc -- "$work/frida.xz" > "$work/frida"
-      - name: Match real O and small-I in Original Stage before and after File Open
+      - name: Match actual lips across source joins before and after File Open
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -219,7 +219,7 @@ jobs:
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-lip-final
+          name: sealed-0540-lip-seam
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
@@ -230,14 +230,14 @@ jobs:
           work="$RUNNER_TEMP/signed-stage-picker"
           jq -e --arg apk "$FIXED_APK_SHA" --arg old "$PREVIOUS_SHA" --arg new "$REVISION_SHA" \
             --arg priorCatalog "$PREVIOUS_EDITOR_CATALOG" --arg catalog "$REVISION_EDITOR_CATALOG" --arg motion "$SHARED_MOTION_SHA" '
-              .status=="PASS_SIGNED_0540_LIP_CALIBRATION" and .apkSha256==$apk and .sameAndroidUser==true
-              and .trials.H.packageSha256==$old and .trials.H.catalogSha256==$priorCatalog and .trials.H.installComplete==true
-              and .trials.final.packageSha256==$new and .trials.final.catalogSha256==$catalog and .trials.final.installComplete==true
-              and all([.trials.H,.trials.final][]; .motionSha256==$motion)
-              and (.samples.final["o-attack"].face.cue.active.index==5)
-              and (.samples.final["o-mid"].face.cue.active.index==5)
-              and (.samples.final["i-small"].face.cue.active.index==2)
-              and (.comparisons|length)==3 and all(.comparisons[]; .matchedCameraAndClock==true)
+              .status=="PASS_SIGNED_0540_LIP_SEAM" and .apkSha256==$apk and .sameAndroidUser==true
+              and .trials.baseline.packageSha256==$old and .trials.baseline.catalogSha256==$priorCatalog and .trials.baseline.installComplete==true
+              and .trials.seam.packageSha256==$new and .trials.seam.catalogSha256==$catalog and .trials.seam.installComplete==true
+              and all([.trials.baseline,.trials.seam][]; .motionSha256==$motion)
+              and (.samples.seam["a-at-seam"].face.cue.active.index==1)
+              and (.samples.seam["o-at-seam"].face.cue.active.index==5)
+              and (.samples.seam["i-small"].face.cue.active.index==2)
+              and (.comparisons|length)==7 and all(.comparisons[]; .matchedCameraAndClock==true)
               and all(.samples[][]; (.camera.projection|length)==16 and (.camera.worldToCamera|length)==16)
             ' "$work/result.json" >/dev/null
       - name: Remove disposable device and inputs
