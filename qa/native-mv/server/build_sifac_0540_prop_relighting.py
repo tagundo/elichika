@@ -42,7 +42,7 @@ def build(archive, output, light, noise, wrapper, main):
 
     def prepare_fur(bundle, material):
         report = prepare_fur_material(bundle, material, noise, noise_sha256=FUR_NOISE_SHA256,
-                                      shell_layers=41, shell_length=fur.length)
+                                      shell_layers=fur.shell_count, shell_length=fur.length, uv_stride=fur.uv_stride)
         check(report["verticesPerLayer"] == 231 and report["noiseMipCount"] == 4,
               "The source 0540 fur shells or texture mip layout differs.")
         return fur, report

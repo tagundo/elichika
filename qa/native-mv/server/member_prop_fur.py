@@ -39,13 +39,14 @@ def _noise_pixels(raw, expected_sha256):
     return width, height, levels, bytes(mips)
 
 
-def _shell_vertex_data(mesh, mesh_tree, shell_layers):
+def _shell_vertex_data(mesh, mesh_tree, shell_layers, uv_stride):
     vertex_data = mesh_tree["m_VertexData"]
     size = vertex_data["m_VertexCount"]
     channels = vertex_data["m_Channels"]
     require(0 < size <= 200_000 and len(channels) == 14 and channels[3]["dimension"] == 4
-            and channels[6]["dimension"] == 2 and channels[3]["format"] == channels[6]["format"] == 0,
-            "The original fur draw needs Float32 color and UV2 vertex channels.")
+            and channels[4]["dimension"] == channels[6]["dimension"] == 2
+            and channels[3]["format"] == channels[4]["format"] == channels[6]["format"] == 0,
+            "The original fur draw needs Float32 color and UV0/UV2 vertex channels.")
     native_mesh = mesh.read()
     streams = MeshHandler(native_mesh).get_streams(native_mesh.m_VertexData.m_Channels, size)
     data = bytearray(vertex_data["m_DataSize"])
@@ -59,6 +60,7 @@ def _shell_vertex_data(mesh, mesh_tree, shell_layers):
         return np.ndarray((size,), dtype="<f4", buffer=data, offset=index, strides=(stream.stride,))
 
     alpha = field(channels[3], 3)
+    u = field(channels[4], 0)
     shell = field(channels[6], 0)
     require(np.all(alpha == 1) and np.all(np.isfinite(shell)) and np.all((shell >= 0) & (shell <= 1)),
             "The authored fur shell coordinates or color alpha cannot be transferred losslessly.")
@@ -68,8 +70,18 @@ def _shell_vertex_data(mesh, mesh_tree, shell_layers):
     require(np.all(np.abs(scaled - rounded) < 1e-5) and np.all(counts == counts[0]) and counts[0] > 0,
             "The mesh does not have the complete authored fur shell set.")
     digest = sha256(shell.tobytes()).hexdigest()
-    alpha[:] = shell
-    return bytes(data), digest, int(counts[0])
+    stride = np.float32(uv_stride)
+    half_stride = np.float32(uv_stride * 0.5)
+    require(np.all(np.isfinite(u)) and np.all(np.abs(u) < half_stride),
+            "The original fur U coordinates exceed the native shell packing range.")
+    packed = (u.astype(np.float64) + rounded * stride).astype(np.float32)
+    decoded = np.floor((packed + half_stride) / stride)
+    reconstructed = packed - decoded * stride
+    max_error = float(np.max(np.abs(reconstructed - u)))
+    require(np.all(decoded == rounded) and max_error <= uv_stride * shell_layers * np.finfo(np.float32).eps,
+            "The fur shell and U coordinates cannot be recovered from the native vertex stream.")
+    u[:] = packed
+    return bytes(data), digest, int(counts[0]), max_error
 
 
 def _expand_bounds(bounds, shell_length):
@@ -79,16 +91,19 @@ def _expand_bounds(bounds, shell_length):
         bounds["m_Extent"][axis] = extent + shell_length
 
 
-def prepare_fur_material(bundle, material, noise_btx, *, noise_sha256, shell_layers, shell_length):
+def prepare_fur_material(bundle, material, noise_btx, *, noise_sha256, shell_layers, shell_length, uv_stride):
     """Wire the fur noise, stable shell lane and culling bounds before shader binding.
 
     The original fur uses the source BTX as repeat-sampled data. The native
-    shader reads its noise from the existing `_RimlightTex` sampler and its
-    normalized shell position from COLOR0.a. Original geometry and UV2 remain.
+    shader reads noise through `_RimlightTex` and recovers the shell index and
+    source U from the primary UV stream that the native renderer retains.
+    Geometry, vertex color, V, and the original UV2 are preserved.
     """
     require(type(shell_layers) is int and 2 <= shell_layers <= 128
             and type(shell_length) in (int, float) and math.isfinite(shell_length) and 0 < shell_length <= 0.1,
             "Choose the original fur shell count and displacement length.")
+    require(type(uv_stride) in (int, float) and math.isfinite(uv_stride) and 1 <= uv_stride <= 16,
+            "Choose the native shader's fur U packing stride.")
     file = material.assets_file
     require(bundle.assets_file is file and material.type.name == "Material" and int(file.target_platform) == 13
             and file.header.endian == "<", "Choose one Android hand prop material in its native prefab.")
@@ -107,7 +122,7 @@ def prepare_fur_material(bundle, material, noise_btx, *, noise_sha256, shell_lay
     mesh_tree = _tree(mesh)
     require(len(mesh_tree["m_SubMeshes"]) == 1 and mesh_tree["m_SubMeshes"][0]["topology"] == 0,
             "The fur accessory needs one indexed triangle shell draw.")
-    data, shell_digest, count = _shell_vertex_data(mesh, mesh_tree, shell_layers)
+    data, shell_digest, count, max_uv_error = _shell_vertex_data(mesh, mesh_tree, shell_layers, uv_stride)
     for bounds in (mesh_tree["m_LocalAABB"], mesh_tree["m_SubMeshes"][0]["localAABB"], renderer_tree["m_AABB"]):
         _expand_bounds(bounds, shell_length)
 
@@ -147,5 +162,6 @@ def prepare_fur_material(bundle, material, noise_btx, *, noise_sha256, shell_lay
     bundle.save_typetree(container)
     return {"meshPathId": mesh.path_id, "rendererPathId": renderer.path_id, "noiseTexturePathId": texture_id,
             "shellLayers": shell_layers, "verticesPerLayer": count, "shellCoordinateSha256": shell_digest,
+            "shellUvPacking": {"attribute": "TEXCOORD0.x", "stride": uv_stride, "maxUError": max_uv_error},
             "maximumDisplacement": shell_length, "sourceNoiseSha256": noise_sha256,
             "decodedNoiseSha256": sha256(pixels).hexdigest(), "noiseMipCount": levels}

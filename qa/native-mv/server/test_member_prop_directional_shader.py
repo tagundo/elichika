@@ -1,5 +1,6 @@
 """Check native MainProp programs and the opt-in shell splice points."""
 
+from math import floor
 import struct
 from types import SimpleNamespace
 import unittest
@@ -20,9 +21,11 @@ _RIM = b"    SV_Target0.xyz = u_xlat16_3.xyz * _RimglightIntensity;\n"
 _VERTEX = (b"#ifdef VERTEX\n"
            b"uniform vec4 hlslcc_mtx4x4unity_WorldToObject[4];\n"
            b"in highp vec3 in_NORMAL0;\n"
+           b"in highp vec2 in_TEXCOORD0;\n"
            b"void main()\n{\n"
            b"    u_xlat0 = u_xlat0 + hlslcc_mtx4x4unity_ObjectToWorld[3];\n"
            b"    gl_Position = u_xlat0;\n"
+           b"    vs_TEXCOORD0.xy = in_TEXCOORD0.xy;\n"
            b"    vs_COLOR0 = in_COLOR0;\n}\n#endif\n")
 _FRAGMENT = (b"#ifdef FRAGMENT\n"
              b"in mediump vec4 vs_COLOR0;\n"
@@ -68,18 +71,33 @@ class MemberPropDirectionalShaderTests(unittest.TestCase):
         self.assertIn(_TINT + b"    u_xlat16_3.xyz += elichikaAdded;\n" + _RIM, source)
         self.assertNotIn(b"elichikaShell", source)
 
-    def test_fur_uses_existing_alpha_channel_and_texture_reflection(self):
+    def test_fur_decodes_existing_uv_before_sampling_without_using_vertex_alpha(self):
         for row in (b"u_xlat0", b"u_xlat1"):
             with self.subTest(world_position=row):
                 vertex = _VERTEX.replace(b"u_xlat0", row)
                 result = _rewrite_source(vertex + _FRAGMENT, _LIGHTS, _FUR)
-                self.assertLess(result.index(b"ObjectToWorld[3];"), result.index(b"elichikaShell = in_COLOR0.a;"))
+                self.assertIn(b"floor((in_TEXCOORD0.x + 4.000000000e+00) / 8.000000000e+00)", result)
+                self.assertLess(result.index(b"elichikaShell = elichikaLayer / 4.000000000e+01;"),
+                                result.index(b"ObjectToWorld[3];"))
                 self.assertLess(result.index(row + b".xyz += elichikaFurNormal"), result.index(b"gl_Position"))
-                self.assertIn(b"elichikaShell = vs_COLOR0.a;", result)
+                self.assertIn(b"vs_TEXCOORD0.xy = elichikaUV;", result)
+                self.assertIn(b"out highp float elichikaShell;", result)
+                self.assertIn(b"in highp float elichikaShell;", result)
+                self.assertIn(b"vs_COLOR0 = in_COLOR0;", result)
+                self.assertNotIn(b"COLOR0.a", result)
                 self.assertIn(b"texture(_RimlightTex, vs_TEXCOORD0.xy * 1.000000000e+01)", result)
                 self.assertIn(b"if (elichikaFurNoise.r < mix(0.000000000e+00, 1.000000000e+00", result)
                 self.assertIn(b"clamp(elichikaFurNoise.a * u_xlat16_3.a - elichikaShell", result)
                 self.assertIn(_RIM + b"    SV_Target0.a = elichikaFurAlpha;", result)
+
+    def test_every_shell_band_recovers_float_uv_at_stock_range(self):
+        strand_uvs = (0.044444289058446884, 0.41733691096305847, -0.125, 0.875)
+        for original in strand_uvs:
+            for layer in range(_FUR.shell_count):
+                packed, = struct.unpack("<f", struct.pack("<f", original + _FUR.uv_stride * layer))
+                recovered = floor((packed + _FUR.uv_stride * 0.5) / _FUR.uv_stride)
+                self.assertEqual(recovered, layer)
+                self.assertAlmostEqual(packed - _FUR.uv_stride * recovered, original, delta=1.6e-5)
 
     def test_keeps_every_keyword_pair_and_empty_program(self):
         keys = sorted(sorted(features) for features in _FEATURE_SETS)
@@ -101,5 +119,7 @@ class MemberPropDirectionalShaderTests(unittest.TestCase):
     def test_rejects_unknown_fur_inputs_and_missing_world_transform(self):
         with self.assertRaisesRegex(ValueError, "shell controls"):
             PropFurSource(0.02, (0.0, float("nan"), 0.2), 10.0, (0.0, 1.0))
+        with self.assertRaisesRegex(ValueError, "shell controls"):
+            PropFurSource(0.02, (0.0, -0.2, -0.2), 10.0, (0.0, 1.0), uv_stride=3.0)
         with self.assertRaisesRegex(ValueError, "native world position"):
             _rewrite_source(_VERTEX.replace(b"ObjectToWorld", b"OtherMatrix") + _FRAGMENT, _LIGHTS, _FUR)

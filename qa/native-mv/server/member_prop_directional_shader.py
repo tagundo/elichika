@@ -36,6 +36,8 @@ _FEATURE_SETS = {frozenset(k for i, k in enumerate(_FEATURES) if mask & (1 << i)
 _WORLD_POSITION = re.compile(rb"    (u_xlat[01]) = \1 \+ hlslcc_mtx4x4unity_ObjectToWorld\[3\];\n")
 _MAIN_SAMPLE = re.compile(rb"    (u_xlat16_\d+) = texture\(_MainTex, vs_TEXCOORD0\.xy, vs_TEXCOORD0\.w\);\n")
 _FRAGMENT_END = b"    return;\n}"
+_UV_INPUT = b"in highp vec2 in_TEXCOORD0;"
+_UV_PASSTHROUGH = b"    vs_TEXCOORD0.xy = in_TEXCOORD0.xy;\n"
 
 
 @dataclass(frozen=True)
@@ -46,37 +48,49 @@ class PropFurSource:
     gravity: tuple[float, float, float]
     tiling: float
     threshold: tuple[float, float]
+    shell_count: int = 41
+    uv_stride: float = 8.0
 
     def __post_init__(self):
-        values = (self.length, *self.gravity, self.tiling, *self.threshold)
+        values = (self.length, *self.gravity, self.tiling, *self.threshold, self.uv_stride)
         if (len(self.gravity) != 3 or len(self.threshold) != 2
                 or not all(type(value) in (int, float) and math.isfinite(value) for value in values)
                 or self.length <= 0.0 or self.tiling <= 0.0
-                or not 0.0 <= self.threshold[0] <= self.threshold[1] <= 1.0):
+                or not 0.0 <= self.threshold[0] <= self.threshold[1] <= 1.0
+                or type(self.shell_count) is not int or self.shell_count < 2
+                or self.uv_stride <= 0 or math.frexp(self.uv_stride)[0] != 0.5):
             raise ValueError("The source prop fur shell controls are invalid.")
 
 
 def _with_fur(vertex, fragment, fur):
     positions, samples = list(_WORLD_POSITION.finditer(vertex)), list(_MAIN_SAMPLE.finditer(fragment))
     if (len(positions) != 1 or len(samples) != 1 or fragment.count(_FRAGMENT_END) != 1
-            or b"vs_COLOR0 = in_COLOR0;" not in vertex or b"vec4 vs_COLOR0;" not in fragment
+            or vertex.count(_UV_INPUT) != 1 or vertex.count(_UV_PASSTHROUGH) != 1
+            or vertex.count(b"in_TEXCOORD0") != 2
             or b"sampler2D _RimlightTex;" not in fragment):
-        raise ValueError("The source prop fur needs the native world position, color and texture inputs.")
+        raise ValueError("The source prop fur needs the native world position, UV and texture inputs.")
     position, sample = positions[0], samples[0]
     gravity = _vector3(fur.gravity)
-    extrusion = (f"    highp float elichikaShell = in_COLOR0.a;\n"
-                 f"    highp vec3 elichikaFurNormal = normalize({_WORLD_NORMAL.decode()} + elichikaShell * {gravity});\n"
+    extrusion = (f"    highp vec3 elichikaFurNormal = normalize({_WORLD_NORMAL.decode()} + elichikaShell * {gravity});\n"
                  f"    {position[1].decode()}.xyz += elichikaFurNormal * ({fur.length:.9e} * elichikaShell);\n").encode()
     vertex = vertex[:position.end()] + extrusion + vertex[position.end():]
+    # The native combiner can repurpose vertex alpha. Recover the original UV
+    # from the centered UV band before either native or fur texture sampling.
+    stride = fur.uv_stride
+    unpack = (f"    highp float elichikaLayer = floor((in_TEXCOORD0.x + {0.5 * stride:.9e}) / {stride:.9e});\n"
+              f"    highp vec2 elichikaUV = vec2(in_TEXCOORD0.x - elichikaLayer * {stride:.9e}, in_TEXCOORD0.y);\n"
+              f"    elichikaShell = elichikaLayer / {fur.shell_count - 1:.9e};\n").encode()
+    vertex = vertex.replace(_MAIN_HEADER, b"out highp float elichikaShell;\n" + _MAIN_HEADER + unpack)
+    vertex = vertex.replace(_UV_PASSTHROUGH, b"    vs_TEXCOORD0.xy = elichikaUV;\n")
 
     low, high = fur.threshold
-    alpha = (f"    highp float elichikaShell = vs_COLOR0.a;\n"
-             f"    mediump vec4 elichikaFurNoise = texture(_RimlightTex, vs_TEXCOORD0.xy * {fur.tiling:.9e});\n"
+    alpha = (f"    mediump vec4 elichikaFurNoise = texture(_RimlightTex, vs_TEXCOORD0.xy * {fur.tiling:.9e});\n"
              f"    if (elichikaFurNoise.r < mix({low:.9e}, {high:.9e}, elichikaShell)) discard;\n"
              f"    highp float elichikaFurAlpha = clamp(elichikaFurNoise.a * {sample[1].decode()}.a - elichikaShell, 0.0, 1.0);\n"
              "    if (elichikaFurAlpha <= 0.0) discard;\n").encode()
     fragment = fragment[:sample.end()] + alpha + fragment[sample.end():]
     fragment = fragment.replace(_FRAGMENT_END, b"    SV_Target0.a = elichikaFurAlpha;\n" + _FRAGMENT_END)
+    fragment = fragment.replace(_MAIN_HEADER, b"in highp float elichikaShell;\n" + _MAIN_HEADER)
     return vertex, fragment
 
 
@@ -140,7 +154,7 @@ def _rewrite_blob(raw, lights, fur):
 def prop_main_shader(shader, profile, name, *, fur=None):
     """Return a private MainProp shader tree and receipt for the caller's wrapper.
 
-    Fur materials supply the shell level in COLOR0.a and linear repeated noise
+    Fur materials pack the shell in TEXCOORD0.x and supply linear repeated noise
     in _RimlightTex. They use transparent Main blending and disable the native
     rim and unmodified auxiliary passes in the caller's binding.
     """
@@ -173,6 +187,7 @@ def prop_main_shader(shader, profile, name, *, fur=None):
                "balancedDirectional": {"meanLambert": _BALANCED_MEAN, "meanRgb": mean, "positiveBoundRgb": positive,
                                        "scaleCap": _BALANCED_SCALE_CAP, "positiveHeadroomFraction": _BALANCED_HEADROOM}}
     if fur is not None:
-        receipt["fur"] = {"shellAttribute": "COLOR0.a", "noiseSampler": "_RimlightTex", "length": fur.length,
-                          "gravity": fur.gravity, "tiling": fur.tiling, "threshold": fur.threshold}
+        receipt["fur"] = {"shellAttribute": "TEXCOORD0.x", "shellCount": fur.shell_count, "uvStride": fur.uv_stride,
+                          "noiseSampler": "_RimlightTex", "length": fur.length, "gravity": fur.gravity,
+                          "tiling": fur.tiling, "threshold": fur.threshold}
     return tree, receipt
