@@ -1898,8 +1898,8 @@ def _deletions(database, region, live_id, walk):
         items.append(("main", "m_live_member_mapping", f"mapping_id=? AND suit_master_id IN ({_marks(suits)})",
                       (live_id, *suits)))
         items.append(("main", "m_suit", f"id IN ({_marks(suits)})", suits))
-        if _table_exists(database, "main", "_elichika_mv_song_pack_receipt"):
-            items.append(("main", "_elichika_mv_song_pack_receipt", "live_id=?", (live_id,)))
+    if _table_exists(database, "main", "_elichika_mv_song_pack_receipt"):
+        items.append(("main", "_elichika_mv_song_pack_receipt", "live_id=?", (live_id,)))
     items.append(("main", SONGS, "live_id=?", (live_id,)))
     if walk["dictionary"]:
         for schema in _dictionary_schemas(region):

@@ -14,7 +14,7 @@ import mv_studio_manage
 
 
 SCHEMA = "elichika.gl-mv-catalog-row-delta/1"
-MAX_PREDECESSORS = 4
+MAX_PREDECESSORS = 12
 _MASTER = "masterdata.db"
 _SONGS = "_elichika_mv_studio_song"
 _NEW_TABLE = (
@@ -612,6 +612,24 @@ def installed_catalog_digest(root, live_id):
         return _installed_digest(connection, live_id)
 
 
+def _save_receipt(connection, song, digest, stage_motion_sha256):
+    columns, _ = _columns(connection, "main", _RECEIPTS)
+    if stage_motion_sha256 is not None and "stage_motion_sha256" not in columns:
+        connection.execute(f"ALTER TABLE {_RECEIPTS} ADD COLUMN stage_motion_sha256 TEXT")
+    if stage_motion_sha256 is not None:
+        connection.execute(f"INSERT INTO {_RECEIPTS} (live_id, digest, stage_motion_sha256) "
+                           "VALUES (?, ?, ?) ON CONFLICT(live_id) DO UPDATE SET digest=excluded.digest, "
+                           "stage_motion_sha256=excluded.stage_motion_sha256 "
+                           "WHERE digest<>excluded.digest OR stage_motion_sha256 IS NOT excluded.stage_motion_sha256",
+                           (song, digest, stage_motion_sha256))
+        return
+    if "stage_motion_sha256" in columns:
+        connection.execute(f"UPDATE {_RECEIPTS} SET stage_motion_sha256=NULL WHERE live_id=? AND digest<>?",
+                           (song, digest))
+    connection.execute(f"INSERT INTO {_RECEIPTS} (live_id, digest) VALUES (?,?) ON CONFLICT(live_id) "
+                       "DO UPDATE SET digest=excluded.digest WHERE digest<>excluded.digest", (song, digest))
+
+
 def _replacement(connection, identity, catalogs, records, candidates, installed_digest):
     song, asset = identity["liveId"], identity["assetId"]
     if _SONGS not in _table_definitions(connection, "main"):
@@ -674,12 +692,18 @@ def _replacement(connection, identity, catalogs, records, candidates, installed_
 
 
 def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_id=None, pack_names=None,
-                catalog_sha256=None, previous=None, previous_sha256=None, predecessors=None) -> dict:
+                catalog_sha256=None, previous=None, previous_sha256=None, predecessors=None,
+                stage_motion_sha256=None) -> dict:
     """Check and apply touched rows under the caller's stopped-server maintenance lock."""
     _require(type(dry_run) is bool, "Choose a boolean SQLite dry-run mode.")
     identity, records, main_headers = _validated(delta, live_id=live_id, asset_id=asset_id, pack_names=pack_names)
     _require(catalog_sha256 is None or isinstance(catalog_sha256, str) and _SHA256.fullmatch(catalog_sha256),
              "Invalid MV catalog digest.")
+    # NULL preserves legacy path lookup. An empty string identifies a catalog
+    # that uses its native Unity timeline without an external packet.
+    _require(stage_motion_sha256 is None or catalog_sha256 is not None and isinstance(stage_motion_sha256, str)
+             and (not stage_motion_sha256 or _SHA256.fullmatch(stage_motion_sha256)),
+             "Invalid MV stage motion digest.")
     _require((previous is None) == (previous_sha256 is None), "Invalid previous MV catalog digest.")
     _require(predecessors is None or (previous is None and isinstance(predecessors, dict)
              and 2 <= len(predecessors) <= MAX_PREDECESSORS), "Invalid alternate MV catalog predecessors.")
@@ -744,9 +768,7 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
                 if filename in main_headers or filename in prior_headers:
                     _refresh_main(connection, schemas[filename], proof)
             if catalog_sha256 is not None:
-                connection.execute(f"INSERT INTO {_RECEIPTS} VALUES (?,?) ON CONFLICT(live_id) "
-                                   "DO UPDATE SET digest=excluded.digest WHERE digest<>excluded.digest",
-                                   (song, catalog_sha256))
+                _save_receipt(connection, song, catalog_sha256, stage_motion_sha256)
             if dry_run:
                 connection.rollback()
             else:

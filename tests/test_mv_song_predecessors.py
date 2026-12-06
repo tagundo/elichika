@@ -154,6 +154,29 @@ class MultiplePredecessorsTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "native visibility settings"):
                 validate_delta(self.latest)
 
+    def test_catalog_and_stage_motion_receipt_advance_in_the_same_transaction(self):
+        def receipt():
+            with sqlite3.connect(self.gl / MASTER) as db:
+                columns = [row[1] for row in db.execute(f"PRAGMA table_info({_RECEIPTS})")]
+                digest, = db.execute(f"SELECT digest FROM {_RECEIPTS} WHERE live_id=?", (LIVE_ID,)).fetchone()
+                motion = None
+                if "stage_motion_sha256" in columns:
+                    motion, = db.execute(f"SELECT stage_motion_sha256 FROM {_RECEIPTS} WHERE live_id=?", (LIVE_ID,)).fetchone()
+                return digest, motion
+
+        with guard(self.root):
+            apply_delta(self.root, self.intermediate, catalog_sha256=self.r2)
+            self.assertEqual(receipt(), (self.r2, None))
+            options = {**self.options, "stage_motion_sha256": "e" * 64}
+            apply_delta(self.root, self.latest, dry_run=True, **options)
+            self.assertEqual(receipt(), (self.r2, None))
+            apply_delta(self.root, self.latest, **options)
+            self.assertEqual(receipt(), (self.r3, "e" * 64))
+            apply_delta(self.root, self.latest, **self.options)
+            self.assertEqual(receipt(), (self.r3, "e" * 64))
+            apply_delta(self.root, self.latest, **{**self.options, "stage_motion_sha256": ""})
+            self.assertEqual(receipt(), (self.r3, ""))
+
     def assert_upgrade_and_retry(self, previous_version):
         preview = apply_delta(self.root, self.latest, dry_run=True, **self.options)
         self.assertGreater(preview["updated"], 0)

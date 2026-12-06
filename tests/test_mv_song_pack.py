@@ -18,6 +18,7 @@ ASSET = 9300001
 DIFFICULTY = 93000301
 CHART = f"assets/stages/{DIFFICULTY}.json"
 MOTION = f"native-stage-motion/{ASSET}.bin"
+EDITOR_MOTION = b"MVSTG04\0" + ASSET.to_bytes(4, "little")
 IDENTITY = {"difficultyIds": [DIFFICULTY], "pickerStageId": 1000601}
 
 
@@ -31,7 +32,6 @@ def descriptor(data):
 
 def create_pack(path, *, targets=("editor", "standalone"), extra=None, corrupt=False, predecessors=None):
     chart = encode({"live_difficulty_id": DIFFICULTY})
-    motion = b"MVSTG04\0" + ASSET.to_bytes(4, "little")
     catalog = encode({"mock": True})
     profiles = {}
     members = {}
@@ -40,7 +40,7 @@ def create_pack(path, *, targets=("editor", "standalone"), extra=None, corrupt=F
         for index in range(3):
             assets[f"static/mvstudio_{index:016x}_{index:012x}"] = f"pack {index}".encode()
         if target == "editor":
-            assets[MOTION] = motion
+            assets[MOTION] = EDITOR_MOTION
         files = {key: descriptor(value) for key, value in assets.items()}
         profiles[target] = {"files": files, "catalog": descriptor(catalog)}
         members[f"catalog/{target}.json"] = catalog
@@ -160,6 +160,47 @@ class SongPackTest(unittest.TestCase):
         self.assertEqual(packs.install_package(self.root, self.path)["filesAdded"], 0)
         self.assertEqual(mutate.call_count, 4)
         self.assertEqual(validate.call_args.kwargs["live_id"], LIVE)
+
+    @patch("mv_song_pack._supports_versioned_stage_motion", return_value=True)
+    @patch("mv_song_pack._editor_version", return_value=4)
+    @patch("mv_song_pack.validate_delta", return_value=IDENTITY)
+    @patch("mv_song_pack.apply_delta")
+    def test_editor_update_keeps_legacy_motion_and_publishes_before_selecting_new_motion(self, mutate, *_):
+        create_pack(self.path, predecessors={"editor": (encode({"revision": 1}),)})
+        old = self.root / MOTION
+        old.parent.mkdir()
+        old_bytes = b"MVSTG03\0" + ASSET.to_bytes(4, "little") + b"old motion"
+        old.write_bytes(old_bytes)
+        digest = descriptor(EDITOR_MOTION)["sha256"]
+        motion = old.parent / str(ASSET) / f"{digest}.bin"
+
+        def apply_catalog(*args, **kwargs):
+            self.assertEqual(kwargs["stage_motion_sha256"], digest)
+            self.assertEqual(old.read_bytes(), old_bytes)
+            if kwargs.get("dry_run") and mutate.call_count == 1:
+                self.assertFalse(motion.exists())
+            if not kwargs.get("dry_run"):
+                self.assertEqual(motion.read_bytes(), EDITOR_MOTION)
+            return {}
+
+        mutate.side_effect = apply_catalog
+        self.assertEqual(packs.install_package(self.root, self.path, target="editor")["filesAdded"], 5)
+        self.assertEqual(packs.install_package(self.root, self.path, target="editor")["filesAdded"], 0)
+
+    @patch("mv_song_pack._supports_versioned_stage_motion", return_value=True)
+    @patch("mv_song_pack._editor_version", return_value=4)
+    @patch("mv_song_pack.validate_delta", return_value=IDENTITY)
+    @patch("mv_song_pack.apply_delta", side_effect=ValueError("This MV update is for a different installed version."))
+    def test_declined_editor_update_leaves_only_the_previous_motion(self, mutate, *_):
+        create_pack(self.path, predecessors={"editor": (encode({"revision": 1}),)})
+        old = self.root / MOTION
+        old.parent.mkdir()
+        old.write_bytes(b"existing stage motion")
+        with self.assertRaisesRegex(ValueError, "different installed version"):
+            packs.install_package(self.root, self.path, target="editor")
+        self.assertEqual(list(old.parent.iterdir()), [old])
+        self.assertEqual(old.read_bytes(), b"existing stage motion")
+        self.assertTrue(mutate.call_args.kwargs["dry_run"])
 
     @unittest.skipUnless(os.name == "posix", "The denial targets POSIX hard links.")
     @patch("mv_song_pack.validate_delta", return_value=IDENTITY)
