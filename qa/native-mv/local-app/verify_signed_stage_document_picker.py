@@ -180,16 +180,20 @@ def main():
     parser.add_argument("--report", required=True, type=Path)
     parser.add_argument("--require-original-mode", action="store_true")
     parser.add_argument("--private-original-frames", type=Path)
+    parser.add_argument("--private-native-skirt", type=Path)
     parser.add_argument("--post-observer-server", type=Path)
     parser.add_argument("--post-observer-toolkit", type=Path)
     parser.add_argument("--compare-native-body", action="store_true")
     parser.add_argument("--compare-directional-shader")
     parser.add_argument("--expected-editor-predecessors", type=int, default=2)
     args = parser.parse_args()
-    capture_requested = args.private_original_frames is not None
+    capture_requested = args.private_original_frames is not None or args.private_native_skirt is not None
     upgrade_requested = args.previous is not None and args.previous_sha256 is not None
     if (args.previous is None) != (args.previous_sha256 is None):
         parser.error("the predecessor package and its SHA-256 must both be supplied")
+    if args.private_native_skirt and (args.private_original_frames or upgrade_requested or not args.require_original_mode
+                                     or not args.post_observer_server or not args.post_observer_toolkit):
+        parser.error("skirt traces use one exact package, Original mode, and the pinned observer")
     if (args.post_observer_server or args.post_observer_toolkit) and not (
             capture_requested and args.post_observer_server and args.post_observer_toolkit):
         parser.error("the optional post observer requires a capture and both pinned observer files")
@@ -300,7 +304,13 @@ def main():
                 observe(device, "the Stage toolbar in its default Original mode", seconds=210,
                         label=WEB_PREVIEW, enabled=True)
                 report["originalDefaultVisible"] = True
-            if capture_requested:
+            if args.private_native_skirt:
+                from capture_signed_skirt_trace import capture_skirt_trace
+
+                report["phase"] = "original-skirt-trace"
+                report["nativeSkirtSummary"] = capture_skirt_trace(
+                    device, pid, args.private_native_skirt, observer_config, tree, select, tap)
+            elif capture_requested:
                 from capture_signed_original_stage import capture_original
 
                 report["phase"] = "original-frame-capture"
@@ -316,11 +326,12 @@ def main():
                            "The Android user changed between the warm pack and the directional upgrade")
                     report["sameEditorProcessAndUser"] = True
                     report["reusedNativeWorker"] = report["nativeOriginal"]["nativeWorkerIdentity"] == report["warmOriginal"]["nativeWorkerIdentity"]
-        report.update(status="PASS_SIGNED_ANDROID_STAGE_ORIGINAL_CAPTURE" if capture_requested
-                      else "PASS_SIGNED_ANDROID_STAGE_SAF_INSTALL", phase="finished")
+        report.update(status="PASS_SIGNED_ANDROID_STAGE_SKIRT_TRACE" if args.private_native_skirt else
+                      "PASS_SIGNED_ANDROID_STAGE_ORIGINAL_CAPTURE" if capture_requested else
+                      "PASS_SIGNED_ANDROID_STAGE_SAF_INSTALL", phase="finished")
     except Exception as error:
         report.update(status="FAIL_SIGNED_ANDROID_STAGE_SAF_INSTALL", failureType=type(error).__name__)
-        if device and (report["phase"] in report["trials"] or report["phase"] in {"warm-original", "original-mode", "original-frame-capture"}):
+        if device and (report["phase"] in report["trials"] or report["phase"] in {"warm-original", "original-mode", "original-frame-capture", "original-skirt-trace"}):
             try:
                 report["visibleControls"] = visible_controls(device)
             except (RuntimeError, subprocess.SubprocessError):

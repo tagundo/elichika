@@ -1,8 +1,8 @@
-name: Verify the scoped 0540 directional shader in signed Android Original Stage
+name: Trace the original 0540 skirt during continuous and seek playback
 
 on:
   push:
-    branches: [codex/capture-0540-pedestrian-mall-directional-sealed]
+    branches: [codex/probe-0540-native-skirt-cadence-sealed]
 
 permissions:
   actions: read
@@ -21,13 +21,9 @@ jobs:
       APP_CODE: '2026120603'
       PRODUCTION_APK_SHA: f9bde5bb800df3a4316b53326a843df1231d16dc90dfef7c8b9e09fe6d26bafe
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      CONTROL_SHA: 7002399d759618e48b9247ac921790b976fdcf6b3a70b7f0ee931a6efc7544d9
-      CONTROL_EDITOR_CATALOG: af57000c7dc36e946dcb5eecb7d20eb75086b58d12965f2edba8d22203b87379
-      CONTROL_BYTES: '70009790'
       REVISION_SHA: 41143f5e797421fe023a92f19d4391f986c5fb9726e1bb0ad7da1e18cd5abc0b
       REVISION_EDITOR_CATALOG: f36af084d82b1d077fd373953784520e22311d1635d463c7d70e0fcf63c49f3c
       REVISION_BYTES: '71332483'
-      DIRECTIONAL_SHADER: Elichika/Member/elichika_mv_suit_93000_1_0ee810d2111877bc
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -40,12 +36,11 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          for digest in "$PRODUCTION_APK_SHA" "$CONTROL_SHA" "$CONTROL_EDITOR_CATALOG" "$REVISION_SHA" "$REVISION_EDITOR_CATALOG"; do
+          for digest in "$PRODUCTION_APK_SHA" "$REVISION_SHA" "$REVISION_EDITOR_CATALOG"; do
             [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
           done
           [[ "$BUILD_RUN" =~ ^[1-9][0-9]+$ && "$BUILD_HEAD" =~ ^[a-f0-9]{40}$ ]]
-          [[ "$CONTROL_BYTES" =~ ^[1-9][0-9]+$ && "$REVISION_BYTES" =~ ^[1-9][0-9]+$ ]]
-          [[ "$DIRECTIONAL_SHADER" =~ ^Elichika/Member/elichika_mv_suit_93000_1_[a-f0-9]{16}$ ]]
+          [[ "$REVISION_BYTES" =~ ^[1-9][0-9]+$ ]]
           work="$RUNNER_TEMP/signed-stage-picker"
           mkdir "$work"
           run="repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN"
@@ -105,7 +100,7 @@ jobs:
             --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 \
             androidboot.redroid_height=1200 androidboot.redroid_fps=30 ro.secure=0
-      - name: Receive the encrypted control and scoped directional pack independently
+      - name: Receive the existing exact encrypted directional pack
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -115,13 +110,9 @@ jobs:
           work="$RUNNER_TEMP/signed-stage-picker"
           python3 -m venv "$work/venv"
           "$work/venv/bin/pip" install --disable-pip-version-check cryptography==46.0.5
-          receive() {
-            "$work/venv/bin/python" -B qa/native-mv/private-relay/sifac_ribbon_qa_relay.py receive \
-              --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "$((GITHUB_RUN_ATTEMPT * 10 + $1))" \
-              --commit "$GITHUB_SHA" --output "$work/$2" --bytes "$3" --sha256 "$4"
-          }
-          receive 1 control.sifasmv "$CONTROL_BYTES" "$CONTROL_SHA"
-          receive 2 new.sifasmv "$REVISION_BYTES" "$REVISION_SHA"
+          "$work/venv/bin/python" -B qa/native-mv/private-relay/sifac_ribbon_qa_relay.py receive \
+            --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --commit "$GITHUB_SHA" --output "$work/new.sifasmv" --bytes "$REVISION_BYTES" --sha256 "$REVISION_SHA"
       - name: Fetch pinned temporary native observer inputs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -140,7 +131,7 @@ jobs:
           printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" |
             sha256sum --check --status
           xz -dc -- "$work/frida.xz" > "$work/frida"
-      - name: Warm the original deck with C and capture the scoped upgrade through the Stage picker
+      - name: Install exact D through Stage and trace continuous original motion
         shell: bash
         run: |
           set -euo pipefail
@@ -162,37 +153,20 @@ jobs:
           grep -q 'listening on lo' "$work/observer.log"
           if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_stage_document_picker.py \
             --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$(cat "$work/apk.sha")" \
-            --previous "$work/control.sifasmv" --previous-sha256 "$CONTROL_SHA" --expected-editor-predecessors 4 \
-            --pack "$work/new.sifasmv" \
-            --pack-sha256 "$REVISION_SHA" --capture "$work/headers.log" --report "$work/result.json" \
+            --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --capture "$work/headers.log" --report "$work/result.json" \
             --require-original-mode --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" \
-            --compare-directional-shader "$DIRECTIONAL_SHADER" \
-            --private-original-frames "$work/private-frames"; then
-            jq -c 'del(.nativeOriginal.frames[]?.nativeSkirtSamples) |
-              {apkSha256,packageSha256,previousPackageSha256,phase,failureType,originalDefaultVisible,visibleControls,trials,warmOriginal,nativeOriginal}' "$work/result.json" || true
+            --private-native-skirt "$work/skirt-trace.json"; then
+            jq -c '{phase,failureType,visibleControls,trials}' "$work/result.json" || true
             exit 1
           fi
-          jq -e --arg edit "$REVISION_EDITOR_CATALOG" --arg baseEdit "$CONTROL_EDITOR_CATALOG" \
-            --arg apk "$PRODUCTION_APK_SHA" --arg pack "$REVISION_SHA" --arg base "$CONTROL_SHA" '
-            .status=="PASS_SIGNED_ANDROID_STAGE_ORIGINAL_CAPTURE"
-            and .originalDefaultVisible==true and .apkSha256==$apk and .packageSha256==$pack
-            and .previousPackageSha256==$base and .sameEditorProcessAndUser==true
-            and .trials.initial.catalogSha256==$baseEdit and .trials.upgrade.catalogSha256==$edit
-            and all(.trials[]; .returnedRoute.target=="editor" and .androidDocumentsVisible and .confirmedInStage and .installComplete)
-            and (.warmOriginal.frames | length)==1 and (.nativeOriginal.frames | length) >= 1
-            and (.nativeOriginal.frames | length) <= 2
-            and all([.warmOriginal,.nativeOriginal][];
-              .scene==93000 and .nativeWorker==true
-              and (.frames[0] | .renderedSeconds >= 0.75 and .renderedSeconds <= 3.4
-                and .nativeFrame > 0 and .nativeFramesObserved >= 2))
-            and all(.nativeOriginal.frames[1:][];
-              .requestedSeconds==81.209 and .observedContinuousSeconds>=2
-              and (.renderedSeconds-81.209 | fabs) <= .85 and .nativeFrame>0 and .nativeFramesObserved>=2)
-            and .warmOriginal.frames[0].sha256 != .nativeOriginal.frames[0].sha256
-          ' "$work/result.json" >/dev/null
-          jq -c 'del(.nativeOriginal.frames[]?.nativeSkirtSamples) |
-            {apkSha256,packageSha256,previousPackageSha256,trials,sameEditorProcessAndUser,reusedNativeWorker,warmOriginal,nativeOriginal}' "$work/result.json"
-      - name: Seal Original Stage captures for the local recipient
+          jq -ce --arg editor "$REVISION_EDITOR_CATALOG" --arg apk "$PRODUCTION_APK_SHA" --arg pack "$REVISION_SHA" '
+            select(.status=="PASS_SIGNED_ANDROID_STAGE_SKIRT_TRACE"
+              and .originalDefaultVisible==true and .apkSha256==$apk and .packageSha256==$pack
+              and .trials.capture.catalogSha256==$editor and .trials.capture.installComplete==true
+              and .trials.capture.androidDocumentsVisible==true and .trials.capture.confirmedInStage==true
+              and .trials.capture.returnedRoute.target=="editor") | .nativeSkirtSummary
+          ' "$work/result.json"
+      - name: Seal original skirt trace for the local recipient
         if: ${{ always() && !cancelled() }}
         id: media
         shell: bash
@@ -200,61 +174,44 @@ jobs:
           set -euo pipefail
           umask 077
           work="$RUNNER_TEMP/signed-stage-picker"
-          shopt -s nullglob
-          files=("$work/private-frames/"*.png)
-          if (( ${#files[@]} == 0 )); then exit 0; fi
-          python3 -m zipfile -c "$work/capture.zip" "$work/result.json" "${files[@]}"
+          if [[ ! -s "$work/skirt-trace.json" ]]; then exit 0; fi
+          python3 -m zipfile -c "$work/capture.zip" "$work/result.json" "$work/skirt-trace.json"
           openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$work/capture.zip" \
             -out "$work/sealed-captures.der" qa/native-mv/local-app/signed_stage_capture_recipient.pem
           unlink "$work/capture.zip"
           echo 'present=true' >> "$GITHUB_OUTPUT"
-      - name: Retain only the encrypted Stage capture bundle
+      - name: Retain only the encrypted trace
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-pedestrian-mall-directional-stage-comparison
+          name: sealed-0540-native-skirt-cadence-trace
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-      - name: Verify supported Body and Head shader, material data and matched opening camera
+      - name: Verify unbroken original playback and observed windows
         shell: bash
         run: |
           work="$RUNNER_TEMP/signed-stage-picker"
-          jq -e --arg shader "$DIRECTIONAL_SHADER" '
-            def original_actor($suit):
-              .actorLightingBound == true and .actorLighting.memberId == 9 and .actorLighting.suitId == $suit;
-            def source_color:
-              (.properties._AmbientColor | length) == 4
-              and (.properties._AmbientColor[3] | type == "number" and fabs <= 0.004)
-              and (.properties._RimlightColor | length) == 4
-              and (.properties._RimlightColor[3] | type == "number" and fabs <= 0.004)
-              and (.properties._TintColor as $actual | [210/255, 200/255, 200/255, 1] as $expected
-                | ($actual | length) == 4 and all(range(4); . as $i | ($actual[$i] | type) == "number"
-                  and ($actual[$i] - $expected[$i] | fabs) <= 0.004));
-            def stage_clean:
-              .stageObjectsActive.standingMicrophone == false
-              and .stageObjectsActive.donorDisplayMain == false
-              and .stageObjectsActive.donorDisplaySub == false;
-            .warmOriginal.frames[0] as $warm | .nativeOriginal.frames[0] as $new
-            | ($warm | original_actor(400092002) and stage_clean)
-            and ($new | original_actor(1000930001) and stage_clean)
-            and all([$warm, $new][]; (.camera.projection | length) == 16 and (.camera.worldToCamera | length) == 16)
-            and any($warm.actorLighting.visibleMaterials[]?; .shader == "AS/Member" and .part == "Body" and source_color)
-            and ([$new.actorLighting.visibleMaterials[].part] | sort) == ["Body", "Head"]
-            and all($new.actorLighting.visibleMaterials[];
-              .shader == $shader and .shaderSupported == true and source_color
-              and .controllerMatches.ambient == true and .controllerMatches.rim == true
-              and (.textures._MainTex.width > 0 and .textures._MainTex.height > 0)
-              and (.passes.mainPassIndex == null or .passes.mainPassIndex >= 0 or .passes.namedMainPass == true))
-          ' "$work/result.json"
+          jq -e '
+            .memberId==9 and .suitId==1000930001 and .originalRuntime==true and .sameNativeWorker==true
+            and .phases.continuous.anchor<=.25
+            and ([.phases.continuous.rows[] | select(.seconds>=.75 and .seconds<=3.1)] | length)>=2
+            and all(.phases[];
+              .interrupted==false and .samplerTimeout==null and .lastPlaying>=83
+              and ([.rows[]|select(.seconds>=78.4 and .seconds<=82.7)]|length)>=2
+              and all(.rows[];
+                (.deltaTime|type)=="number" and (.hips|length)==3 and (.hipsRotation|length)==4
+                and (.thighRotations|length)==2 and (.skirtTips|length)==3
+                and .safeSwingBone==false and .costumeSkirtSafeDisabled==false))
+          ' "$work/skirt-trace.json" >/dev/null
       - name: Remove disposable device and inputs
         if: always()
         shell: bash
         run: |
           docker rm -f elichika-signed-stage-picker >/dev/null 2>&1 || true
           work="$RUNNER_TEMP/signed-stage-picker"
-          for file in apk.zip receipt.zip release.apk control.sifasmv new.sifasmv headers.log observer.log result.json frida frida.xz unity_main_tid.py capture.zip sealed-captures.der; do
+          for file in apk.zip receipt.zip release.apk new.sifasmv headers.log observer.log result.json skirt-trace.json frida frida.xz unity_main_tid.py capture.zip sealed-captures.der; do
             if [[ -f "$work/$file" ]]; then unlink "$work/$file"; fi
           done
           rm -rf -- "$work/private-frames"
