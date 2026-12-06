@@ -20,9 +20,9 @@ jobs:
       APP_CODE: '2026120602'
       PRODUCTION_APK_SHA: f494611b0e027e159822217d84365421ec911c6cb591219439da28efad4c849c
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      REVISION_SHA: AWAITING_MALL_LIGHTING_ARCHIVE_SHA
-      REVISION_EDITOR_CATALOG: AWAITING_MALL_LIGHTING_EDITOR_CATALOG
-      REVISION_BYTES: 'AWAITING_MALL_LIGHTING_ARCHIVE_BYTES'
+      REVISION_SHA: 7002399d759618e48b9247ac921790b976fdcf6b3a70b7f0ee931a6efc7544d9
+      REVISION_EDITOR_CATALOG: af57000c7dc36e946dcb5eecb7d20eb75086b58d12965f2edba8d22203b87379
+      REVISION_BYTES: '70009790'
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -205,7 +205,11 @@ jobs:
               and any(.actorLighting.visibleMaterials[]?;
                 .shader == "AS/Member" and .body == true
                 and (.properties._AmbientColor | length) == 4
-                and (.properties._TintColor | length) == 4))
+                and (.properties._AmbientColor[3] | type == "number" and fabs <= 0.004)
+                and (.properties._TintColor as $actual | [210/255, 200/255, 200/255, 1] as $expected
+                  | ($actual | length) == 4
+                  and all(range(4); . as $i | ($actual[$i] | type) == "number"
+                    and ($actual[$i] - $expected[$i] | fabs) <= 0.004))))
           ' "$work/result.json"
       - name: Remove disposable device and inputs
         if: always()
