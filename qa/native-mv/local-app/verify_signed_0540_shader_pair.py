@@ -15,6 +15,7 @@ from verify_signed_owned_motion_upgrade import MOTION, android_user, launch_stag
 from verify_signed_stage_document_picker import UPDATE_FILE, WEB_PREVIEW, declared_profile, install_through_picker, observe, registry, seed_document, select, tap, tree
 
 DONOR = 400092002
+SNOW = 400092001
 CUES = (17.470, 5.917, 15.550, 28.133)
 
 
@@ -49,8 +50,9 @@ def native_materials(trial, suit, shader):
     ensure(frame['actorIdentity']['memberId']==9 and frame['actorIdentity']['suitId']==suit
            and all(rows[part]['shader']==shader and rows[part]['shaderSupported'] for part in ('Body','Head')),
            'Actual Original Nico body and head did not use the expected shader')
-    ensure(rows['Body']['mesh']['meshAsset']=='ch0009_co0011_body_Bone1'
-           and rows['Head']['materialAsset']=='ch0009_co0011_head','Expected the same original donor body and head assets')
+    model = 'ch0009_co0005' if suit == SNOW else 'ch0009_co0011'
+    ensure(rows['Body']['mesh']['meshAsset']==f'{model}_body_Bone1'
+           and rows['Head']['materialAsset']==f'{model}_head','Expected the selected original body and head assets')
     return rows
 
 

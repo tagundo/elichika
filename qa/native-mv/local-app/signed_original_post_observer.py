@@ -90,10 +90,13 @@ def numeric_tree(value):
         return {key: value if (key == "source" and isinstance(value, str)
                 and value in {"PostProcessingBehaviour.profile", "LiveCoreCameraPostProcess.profile"})
                 or (key == "shader" and isinstance(value, str) and (value in ("AS/Member", "Hidden/InternalErrorShader")
+                    or value == "AS/MemberProp"
+                    or re.fullmatch(r"Elichika/Member/stage_9300001_[0-9a-f]{16}_balanced", value)
                     or re.fullmatch(r"Elichika/Member/elichika_mv_suit_93000_1_[0-9a-f]{16}(?:_balanced)?", value)))
                 or (key == "part" and value in ("Body", "Head"))
                 or (key in ("materialAsset", "meshAsset") and isinstance(value, str)
-                    and re.fullmatch(r"ch0009_[0-9A-Za-z_]{1,55}", value))
+                    and (re.fullmatch(r"ch0009_[0-9A-Za-z_]{1,55}", value)
+                         or value in ("nicomic_mt", "nicomic_fur_mt")))
                 or (key == "name" and value in ("LeftUpLeg", "RightUpLeg"))
                 else numeric_tree(value) for key, value in value.items()}
     if isinstance(value, list):

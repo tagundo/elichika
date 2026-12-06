@@ -8,6 +8,30 @@
       audioMs:H.call(music, "get_MusicPlayingTime"), audioPaused:H.call(music, "get_IsPausedMusic") === true};
   }
 
+  function heldPropLighting(ctx, member) {
+    var root = resolvePath(ctx, member.root);
+    if (!alive(root)) return [];
+    var renderer = "UnityEngine.Renderer", material = "UnityEngine.Material";
+    var draws = componentsInChildren(ctx, root, H.findClass(renderer, true), 48);
+    if (draws.total > 48) return [];
+    var found = {};
+    draws.filter(alive).forEach(function (draw) {
+      if (!activeGo(ctx, draw) || inv(ctx, renderer, "get_enabled", draw) !== true ||
+          inv(ctx, renderer, "get_isVisible", draw) !== true) return;
+      items(inv(ctx, renderer, "get_sharedMaterials", draw), 16).filter(alive).forEach(function (slot) {
+        var label = stripName(nameOf(ctx, slot));
+        if (!['nicomic_mt', 'nicomic_fur_mt'].includes(label)) return;
+        var shader = refValue(inv(ctx, material, "get_shader", slot));
+        if (!alive(shader) || nameOf(ctx, shader) !== "AS/MemberProp") return;
+        var tint = inv(ctx, material, "GetColor", slot, [propertyId(ctx, "_TintColor")]);
+        var rim = inv(ctx, material, "GetFloat", slot, [propertyId(ctx, "_RimglightIntensity")]);
+        found[label] = {materialAsset:label, shader:"AS/MemberProp",
+          tint:raw(ctx, tint, 4, "heldProp.tint", 8), rimIntensity:num(ctx, rim, "heldProp.rim", 8)};
+      });
+    });
+    return Object.values(found);
+  }
+
   function heldMemberSpots(ctx) {
     var result = [];
     ["MemberSpotLightShaft", "LiveCoreMemberSpotlightArea"].forEach(function (name, kind) {
@@ -88,13 +112,16 @@
               });
               var spots = null;
               try { spots = heldMemberSpots(read); } catch (_) {}
-              fixed = {actorLighting:readActorLighting(read, actor), memberSpots:spots,
+              var props = [];
+              try { props = heldPropLighting(read, members[0]); } catch (_) {}
+              fixed = {actorLighting:readActorLighting(read, actor), memberSpots:spots, props:props,
                 face:{bounds:g(read,"UnityEngine.Renderer","get_bounds",renderer,function (v) {
                     return raw(read, v, 6, "heldFace.bounds", 9);
                   }), weights:shape, weightCount:all.count}};
             }
             var row = {clock:clock, camera:cameraState, actorLighting:fixed.actorLighting,
-              face:fixed.face, memberSpots:fixed.memberSpots, cameraPaused:H.call(manager,"get_IsPause") === true};
+              face:fixed.face, memberSpots:fixed.memberSpots, props:fixed.props,
+              cameraPaused:H.call(manager,"get_IsPause") === true};
             heldFaceFrames.push(row);
             if (heldFaceFrames.length > 6) heldFaceFrames.shift();
           } catch (error) {
