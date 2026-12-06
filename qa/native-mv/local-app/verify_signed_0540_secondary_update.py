@@ -157,6 +157,12 @@ def main():
         with forwarded(device, 8772) as admin, forwarded(device, 8770) as editor:
             wait_for('the public .2 Stage tool', lambda: ready_tool(admin), 105)
             ensure(registry(device, root) is None, 'A pre-existing catalog reached the isolated test user')
+            report['phase'] = 'open-v5-zip-in-clean-public-apk'
+            trial = report['trials']['rejectOnCleanPublicApk'] = {}
+            jobs.add(install_through_picker(device,editor,root,args.capture,UPDATE_DOCUMENT,None,trial,jobs,
+                                            expected_failure=LEGACY_REJECTION))
+            ensure(registry(device,root) is None, 'The rejected clean install registered a new catalog')
+            save(args.report,report)
             report['phase'] = 'install-legacy-motion-in-public-apk'
             trial = report['trials']['legacy'] = {}
             jobs.add(install_through_picker(device,editor,root,args.capture,LEGACY_DOCUMENT,None,trial,jobs))
@@ -169,7 +175,7 @@ def main():
             report['phase'] = 'open-v5-zip-in-public-apk'
             trial = report['trials']['rejectOnPublicApk'] = {}
             jobs.add(install_through_picker(device,editor,root,args.capture,UPDATE_DOCUMENT,old_catalog,trial,jobs,
-                                            expected_failure=LEGACY_REJECTION))
+                                            expect_motion_conflict=True))
             ensure(registry(device,root) == old_catalog and device_hashes(device,root,old) == old_hashes,
                    'The rejected ZIP changed the previous installed files')
             save(args.report,report)
