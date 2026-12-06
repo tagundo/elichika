@@ -36,9 +36,10 @@ python tools/sifac_anim_retarget.py --batch "$motions" --models-dir "$original_m
 새로운 효과와 무대 트랙은 사전 계획에서 따로 확인합니다.
 
 캐릭터 조명은 패키지 조립 시 무대 PAC의 조명 그룹 2에서 읽습니다. 환경광은 원본 엔진
-타임라인의 `LiveMemberAmbientTrack`에, 방향광은 오리지널 의상의 Android `AS/Member`
-셰이더에 연결합니다. 방향광 모델은 해당 곡의 오리지널 의상마다 따로 구성합니다.
-결과에는 원본 무대 해시와 환경광·방향광 적용 여부가 기록됩니다.
+타임라인의 `LiveMemberAmbientTrack`에 연결합니다. `--shared-directional`을 지정하면
+Android 3D 무대의 원본 엔진이 해당 곡의 무대에 저장된 방향광을 재생 시점에 선택한 의상과
+얼굴에 연결합니다. 독립 SIFAS 프로필은 방향광의 색을 네이티브 환경광에 반영합니다.
+결과에는 원본 무대 해시와 프로필별 조명 적용 방식이 기록됩니다.
 
 ```sh
 PYTHONPATH="$modtools" SIFAC_TOOLS_DIR="$noesis/tools" \
@@ -54,20 +55,22 @@ PYTHONPATH="$modtools" SIFAC_TOOLS_DIR="$noesis/tools" \
 ## 새 곡 패키지
 
 새 곡 ID, 정확한 캐스트, 네이티브 타임라인과 무대 의존성을 등록한 각 GL Android
-데이터 루트를 준비합니다. 일반 3D 무대용 fixture에는 그 곡의 stage-motion 패킷이,
-독립 클라이언트용 fixture에는 Unity Timeline에서 재생할 무대 모션이 필요합니다.
+데이터 루트를 준비합니다. 3D 무대용 fixture에 stage-motion 패킷이 있으면 채널을 보존하며
+공통 조명 형식으로 변환합니다. 정적인 무대는 `--duration`에 실측 재생 시간을 넘기면
+조명 전용 패킷을 만들 수 있습니다. 독립 클라이언트는 Unity Timeline에서 무대 모션을 재생합니다.
 
 ```sh
 python qa/native-mv/server/build_mv_song_pack.py \
   --stock "$stock_root" --editor "$editor_fixture" --standalone "$standalone_fixture" \
   --stage-pac "$stage_pac" --modtools "$modtools" --noesis-tools "$noesis/tools" \
+  --shared-directional --duration "$duration" \
   --live-id "$allocated_live_id" --output "$destination.sifasmv"
 ```
 
-무대 변환에 사용한 PAC을 지정하면 환경광과 방향광을 기본으로 함께 조립합니다.
-의상 모델과 호환 셰이더는 GL Android 카탈로그에서 찾습니다. 기존 패키지 캐시를
-사용할 때는 `--asset-pack-root`로 해당 경로를 지정할 수 있습니다. 원본에 한 가지
-조명만 있으면 있는 조명만 적용합니다. Android 팩의 iOS 카탈로그는 SIFAS 의상을 참조합니다.
+무대 변환에 사용한 PAC을 지정하면 원본에 들어 있는 환경광과 방향광을 조립합니다.
+호환 셰이더는 GL Android 카탈로그에서 찾습니다. 기존 패키지 캐시를 사용할 때는
+`--asset-pack-root`로 해당 경로를 지정할 수 있습니다. Android 3D 무대의 공통 방향광을
+사용하려면 stage-motion 형식 5를 지원하는 Elichika 빌드가 필요합니다.
 
 이 명령은 새 곡의 카탈로그 변경과 해당 파일을 묶습니다. 원래 SIFAS의 2D 곡은
 별도 곡으로 유지할 수 있습니다. 최종 후보를 3D 무대의 원본 엔진에서 열어 확인하고,
