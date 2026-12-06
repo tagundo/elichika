@@ -104,6 +104,39 @@ class MemberCostumeRowLimitTests(unittest.TestCase):
                 self.assertEqual(result["liveId"], self.LIVE)
                 self.assertEqual(len(result["packNames"]), slots + 1)
 
+    def test_managed_stage_effect_needs_scoped_prefabs_for_both_platforms(self):
+        delta = self.fixture(slots=0)
+        catalogs = delta["catalogs"]
+        master = catalogs["masterdata.db"]
+        effect = "mvstagefx_1234567890abcdef"
+        asset = master["m_live_3d_asset"]
+        asset["columns"].append("stage_effect_asset_path")
+        asset["rows"][0][1].append(effect)
+        song = master["_elichika_mv_studio_song"]
+        song["columns"].append("owned")
+        song["rows"][0][1].append(json.dumps({"stageEffects": [effect]}))
+        package = f"live:{self.ASSET}"
+        for name, catalog in catalogs.items():
+            if not name.startswith("asset_"):
+                continue
+            pack = "mvstudio_1111111111111111_000000000000" if name.startswith("asset_a_") else "mvstudio_2222222222222222_000000000000"
+            catalog["stage_effect"] = self.entry("asset_path pack_name head size key1 key2", "asset_path",
+                                                [(effect, pack, 0, 100, 0, 0)])
+            catalog["m_asset_pack"]["rows"].append([None, [pack]])
+            memberships = catalog["m_asset_package_mapping"]["rows"]
+            memberships.append([None, [package, pack, 100, 0]])
+            catalog["m_asset_package"]["rows"][0][1] = self.header(package, [row for _, row in memberships])
+        self.assertEqual(len(validate_delta(delta)["packNames"]), 3)
+
+        invalid = deepcopy(delta)
+        del invalid["catalogs"]["asset_i_ko.db"]["stage_effect"]
+        with self.assertRaisesRegex(ValueError, "stage effect in asset_i_ko.db"):
+            validate_delta(invalid)
+        invalid = deepcopy(delta)
+        invalid["catalogs"]["asset_a_ko.db"]["stage_effect"]["rows"][0][1][3] = 101
+        with self.assertRaisesRegex(ValueError, "stage effect in asset_a_ko.db"):
+            validate_delta(invalid)
+
     def test_ordinary_rows_still_have_an_exact_512_limit(self):
         for slots in (0, 6):
             with self.subTest(slots=slots):

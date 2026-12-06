@@ -184,15 +184,16 @@ def _rewrite_profile(base, profile, delta, target, model, lighting_profile, dura
                    "timelineSha256": sha256(raw_timeline).hexdigest(), "packages": sorted(affected_packages)}
 
 
-def _verify_catalog_scope(before, after, allowed_assets):
+def _verify_catalog_scope(before, after, allowed_assets, *, allowed_master=(), allowed_ios=()):
     before, after = before["catalogs"], after["catalogs"]
     check(before.keys() == after.keys(), "The revised pack changed its supported catalog profiles.")
     allowed_android = allowed_assets | {"m_asset_pack", "m_asset_package", "m_asset_package_mapping"}
     for db, tables in before.items():
-        allowed = allowed_android if db in ANDROID_CATALOGS else set()
+        allowed = allowed_android if db in ANDROID_CATALOGS else allowed_ios if db.startswith("asset_i_") else ()
         if db == "masterdata.db":
-            allowed = {"_elichika_mv_studio_song"}
-        check(tables.keys() == after[db].keys() and all(tables[name] == after[db][name] for name in tables if name not in allowed),
+            allowed = {"_elichika_mv_studio_song", *allowed_master}
+        check(tables.keys() <= after[db].keys() <= tables.keys() | set(allowed)
+              and all(tables[name] == after[db][name] for name in tables if name not in allowed),
               f"The lighting revision unexpectedly changed an unrelated catalog table: {db}.")
 
 
@@ -208,7 +209,8 @@ def build_revision(archive_path, output, model, lighting_profile, source):
                            {target: {"live_timeline", "member_model"} for target in source.catalogs})
 
 
-def _write_revision(archive_path, output, source, rewrite, allowed_asset_tables, *, retain_latest_predecessors=()):
+def _write_revision(archive_path, output, source, rewrite, allowed_asset_tables, *, retain_latest_predecessors=(),
+                    allowed_master=(), allowed_ios=(), allow_added_payloads=False):
     output = Path(output)
     output = output.parent.resolve(strict=True) / output.name
     if output.exists() or output.is_symlink():
@@ -235,7 +237,8 @@ def _write_revision(archive_path, output, source, rewrite, allowed_asset_tables,
                 check((sha256(previous).hexdigest(), song["revision"], len(inherited)) ==
                       (old_catalog, old_revision, old_history_count), "The input does not match the preceding catalog history.")
                 replacements, receipt = rewrite(base, parsed, delta, target, manifest)
-                _verify_catalog_scope(snapshot, delta, allowed_asset_tables[target])
+                _verify_catalog_scope(snapshot, delta, allowed_asset_tables[target], allowed_master=allowed_master,
+                                      allowed_ios=allowed_ios)
                 changed = bool(replacements) or delta != snapshot
                 catalog = _json(delta) if changed else previous
                 updated.writestr(_entry(name), catalog)
@@ -248,17 +251,22 @@ def _write_revision(archive_path, output, source, rewrite, allowed_asset_tables,
                     history = [raw for raw in history if raw in newest]
                 _write_previous(updated, target, target_manifest, history)
                 files = target_manifest["files"]
-                change_receipt = {}
+                change_receipt, added_receipt = {}, {}
                 for old, (new, data) in replacements.items():
-                    check(old in files and (old == new or new not in files),
-                          "A replacement conflicts with an existing 0540 payload destination.")
-                    del files[old]
+                    if old in files:
+                        check(old == new or new not in files, "A replacement conflicts with an existing 0540 payload.")
+                        del files[old]
+                        entries = change_receipt
+                    else:
+                        check(allow_added_payloads and old == new and new.startswith("static/"),
+                              "An added 0540 payload must be an owned native static asset.")
+                        entries = added_receipt
                     descriptor = files[new] = _descriptor(data)
                     member = f"payload/{descriptor['sha256']}"
                     if member not in included:
                         updated.writestr(_entry(member), data)
                         included.add(member)
-                    change_receipt[old] = {"path": new, **descriptor}
+                    entries[old] = {"path": new, **descriptor}
                 validate_delta(delta, live_id=93000, asset_id=9300001,
                                pack_names={Path(path).name for path in files if path.startswith("static/")})
                 unchanged = {path: content.sha256 for path, content in parsed.files.items() if path not in change_receipt}
@@ -278,6 +286,8 @@ def _write_revision(archive_path, output, source, rewrite, allowed_asset_tables,
                 profiles[target] = {**receipt, "catalog": target_manifest["catalog"], "previousCatalogs": len(history),
                                     "revision": revised_song["revision"], "replaced": change_receipt,
                                     "unchanged": unchanged}
+                if added_receipt:
+                    profiles[target]["added"] = added_receipt
             updated.writestr(_entry("manifest.json"), _json(manifest))
         _verify_written(staged)
         staged.chmod(0o600)

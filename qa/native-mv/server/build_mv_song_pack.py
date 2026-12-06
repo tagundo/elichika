@@ -33,7 +33,7 @@ def _entry(name):
 def _catalog_pack_sizes(delta):
     sizes = {}
     for tables in delta["catalogs"].values():
-        for table in ("m_asset_package_mapping", "live_timeline", "stage", "live_prop_skeleton", "member_model"):
+        for table in ("m_asset_package_mapping", "live_timeline", "stage", "stage_effect", "live_prop_skeleton", "member_model"):
             entry = tables.get(table)
             if entry is not None:
                 size_column = "file_size" if table == "m_asset_package_mapping" else "size"

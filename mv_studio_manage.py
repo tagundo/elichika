@@ -676,6 +676,20 @@ def _walk(database, region, live_id, song=None):
     textures = {key for key in textures if not any(database.execute(query, (live_id, key)).fetchone()
                                                     for query in jacket_tables)}
     costumes = _private_costumes(database, region, live_id, song)
+    effects = []
+    if song is not None and assets:
+        tracked = song["owned"].get("packs") or {}
+        for key in song["owned"].get("stageEffects", ()):
+            if (not isinstance(key, str) or not re.fullmatch(r"mvstagefx_[0-9a-f]{16}", key)
+                    or not database.execute(f"SELECT 1 FROM m_live_3d_asset WHERE stage_effect_asset_path=? "
+                                            f"AND id IN ({_marks(assets)})", (key, *assets)).fetchone()
+                    or database.execute(f"SELECT 1 FROM m_live_3d_asset WHERE stage_effect_asset_path=? "
+                                        f"AND id NOT IN ({_marks(assets)})", (key, *assets)).fetchone()):
+                continue
+            rows = [database.execute(f"SELECT pack_name FROM {schema}.stage_effect WHERE asset_path=?", (key,)).fetchone()
+                    for schema in _asset_schemas(region) if _table_exists(database, schema, "stage_effect")]
+            if rows and all(row and row[0] in tracked for row in rows):
+                effects.append(key)
     packages = [f"music:{live_id}"] + [f"live:{asset}" for asset in assets] + [f"suit:{suit}" for suit in sorted(costumes)]
     packs = {}
     for schema in _asset_schemas(region):
@@ -710,7 +724,7 @@ def _walk(database, region, live_id, song=None):
             "timelines": sorted(timelines), "dictionary": sorted(dictionary), "sheets": sorted(sheets),
             "textures": sorted(textures), "packages": packages, "packs": dict(sorted(packs.items())),
             "main": sorted(main), "stages": [f"{value}.json" for value in ids],
-            "suits": sorted(costumes), "memberModels": sorted(costumes.values())}
+            "suits": sorted(costumes), "memberModels": sorted(costumes.values()), "stageEffects": sorted(set(effects))}
 
 
 def _owned(database, region, song_live_id, song, content, flags):
@@ -728,6 +742,8 @@ def _owned(database, region, song_live_id, song, content, flags):
              "packages": walk["packages"], "content": dict(sorted(content.items()))}
     if walk["suits"]:
         owned.update(suits=walk["suits"], memberModels=walk["memberModels"])
+    if walk["stageEffects"]:
+        owned["stageEffects"] = walk["stageEffects"]
     return owned
 
 
@@ -1918,6 +1934,8 @@ def _deletions(database, region, live_id, walk):
         if walk["memberModels"]:
             for table in ("member_model_dependency", "member_model"):
                 items.append((schema, table, f"asset_path IN ({_marks(walk['memberModels'])})", tuple(walk["memberModels"])))
+        if walk["stageEffects"] and _table_exists(database, schema, "stage_effect"):
+            items.append((schema, "stage_effect", f"asset_path IN ({_marks(walk['stageEffects'])})", tuple(walk["stageEffects"])))
         if walk["main"]:
             items.append((schema, "m_asset_package_mapping", f"package_key='main' AND pack_name IN "
                                                              f"({_marks(walk['main'])})", tuple(walk["main"])))

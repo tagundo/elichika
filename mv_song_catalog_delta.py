@@ -32,7 +32,7 @@ _MASTER_TABLES = frozenset({
 _ASSET_TABLES = frozenset({
     "live_timeline", "live_timeline_dependency", "live_prop_skeleton", "live_prop_skeleton_dependency",
     "m_asset_pack", "m_asset_package", "m_asset_package_mapping", "m_asset_sound", "stage", "stage_dependency",
-    "member_model", "member_model_dependency",
+    "member_model", "member_model_dependency", "stage_effect",
 })
 _SUPPORTED = {_MASTER: _MASTER_TABLES}
 for _language in ("en", "ko", "zh"):
@@ -48,6 +48,7 @@ _MAX_COSTUME_DEPENDENCIES = 16
 _MAX_COSTUME_PACKAGE_MAPPINGS = 16
 _MAX_COSTUME_CATALOG_ROWS = 3 + _MAX_COSTUME_DEPENDENCIES + _MAX_COSTUME_PACKAGE_MAPPINGS
 _PACK_NAME = re.compile(r"mvstudio_[0-9a-f]{16}_[0-9a-f]{12}\Z")
+_STAGE_EFFECT_KEY = re.compile(r"mvstagefx_[0-9a-f]{16}\Z")
 _STOCK_NAME = re.compile(r"[0-9a-z]{6}\Z")
 _PACKAGE_VERSION = re.compile(r"[0-9a-f]{40}\Z")
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
@@ -58,7 +59,8 @@ _LEGACY_RECEIPTS = {93000: {
 }}
 _MAIN_COLUMNS = ["package_key", "version", "pack_num"]
 _PACK_FIELDS = ("pack_name", "acb_pack_name", "awb_pack_name", "metapack_name")
-_PACK_TABLES = ("live_timeline", "stage", "live_prop_skeleton", "m_asset_sound", "m_asset_package_mapping", "member_model")
+_PACK_TABLES = ("live_timeline", "stage", "stage_effect", "live_prop_skeleton", "m_asset_sound", "m_asset_package_mapping",
+                "member_model")
 _CHARTLESS_MV = (93000, 9300001)
 _CHARTLESS_ADVANCED = 93000301
 _CHARTLESS_TYPES = {93000101: 10, 93000201: 20}
@@ -403,6 +405,14 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
              and all(row.get("id") == stage_id and isinstance(row.get("stage_model_asset_path"), str)
                      for row in stage_rows), "The registered stage does not match its new asset.")
     stage_keys = {row["stage_model_asset_path"] for row in stage_rows}
+    effect_key = asset.get("stage_effect_asset_path")
+    managed_effect = isinstance(effect_key, str) and _STAGE_EFFECT_KEY.fullmatch(effect_key) is not None
+    _require(not managed_effect or all(filename in files for filename in _SUPPORTED if filename.startswith("asset_")),
+             "A packaged stage effect needs a prefab in each GL asset catalog.")
+    if managed_effect:
+        ownership = json.loads(registered.get("owned") or "{}")
+        _require(isinstance(ownership, dict) and ownership.get("stageEffects") == [effect_key],
+                 "The stage effect is missing from the MV ownership record.")
     prop_key = asset.get("live_prop_skeleton_asset_path")
     difficulties = master.get("m_live_difficulty", ())
     _require(difficulties and all(row.get("live_id") == song_id and row.get("live_3d_asset_master_id") == asset_key
@@ -481,6 +491,14 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
             _require(all(row.get("asset_path") in keys and row.get("asset_path") is not None
                          for suffix in ("", "_dependency") for row in tables.get(table + suffix, ())),
                      f"Unrelated {table} rows in {filename}.")
+        effects = tables.get("stage_effect", ())
+        _require(len(effects) == int(managed_effect) and all(
+            set(row) == {"asset_path", "pack_name", "head", "size", "key1", "key2"}
+            and row["asset_path"] == effect_key and row["pack_name"] in local_packs and _positive(row["size"])
+            and all(type(row[field]) is int and row[field] == 0 for field in ("head", "key1", "key2"))
+            and any(mapping["package_key"] == f"live:{asset_key}" and mapping["pack_name"] == row["pack_name"]
+                    and mapping["file_size"] == row["size"] for mapping in mappings) for row in effects),
+                 f"The stage effect in {filename} must be owned by this MV's native live package.")
         _require(all(row.get("sheet_name") in sheets and row.get("sheet_name")
                      for row in tables.get("m_asset_sound", ())), f"Unrelated audio rows in {filename}.")
         for table, name in _pack_references(tables):
@@ -678,6 +696,10 @@ def _replacement(connection, identity, catalogs, records, candidates, installed_
         _require(connection.execute(f"SELECT 1 FROM m_live_3d_asset WHERE {_quote(column)}=? AND id<>?",
                                     (old_asset.get(column), asset)).fetchone() is None,
                  "Another MV asset uses the installed timeline or prop.")
+    effect = old_asset.get("stage_effect_asset_path")
+    if isinstance(effect, str) and _STAGE_EFFECT_KEY.fullmatch(effect):
+        _require(connection.execute("SELECT 1 FROM m_live_3d_asset WHERE stage_effect_asset_path=? AND id<>?",
+                                    (effect, asset)).fetchone() is None, "Another MV asset uses the installed stage effect.")
     if previous_records[_MASTER].get("m_live_stage") != records[_MASTER].get("m_live_stage"):
         stage = old_asset["live_stage_master_id"]
         _require(connection.execute("SELECT 1 FROM m_live_3d_asset WHERE live_stage_master_id=? AND id<>?",
