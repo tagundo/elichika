@@ -44,26 +44,35 @@ def _number(value, low, high):
     return value
 
 
-def enable_member_lighting(packet):
-    """Enable lighting in a v3 or v4 packet without rewriting its channel data."""
+def enable_member_lighting(packet, *, asset_id=None, scene=None, model_key=None):
+    """Enable lighting in a prepared v1–v4 packet, preserving its channel data."""
     flags_index = _HEADER.size + _EXTRA_COUNTS.size
-    _require(isinstance(packet, bytes) and flags_index < len(packet) <= MAX_BYTES,
-             "Choose a complete v3 or v4 stage motion packet.")
+    _require(isinstance(packet, bytes) and _HEADER.size < len(packet) <= MAX_BYTES,
+             "Choose a complete v1–v4 stage motion packet.")
     magic, asset, duration, curves, scene_size, key_size = _HEADER.unpack_from(packet)
-    materials, = _EXTRA_COUNTS.unpack_from(packet, _HEADER.size)
-    _require(magic in (LASER_MAGIC, CAMERA_DEPTH_MAGIC), "Choose a v3 or v4 stage motion packet.")
+    _require(magic in (MAGIC, MATERIAL_MAGIC, LASER_MAGIC, CAMERA_DEPTH_MAGIC),
+             "Choose a v1–v4 stage motion packet.")
+    has_materials = magic != MAGIC
     has_flags = magic == CAMERA_DEPTH_MAGIC
-    flags = packet[flags_index] if has_flags else LASER_FLAG
-    _require(len(packet) + (not has_flags) <= MAX_BYTES, "The stage motion exceeds the supported size.")
+    identity = (_HEADER.size if not has_materials else flags_index) + has_flags
+    _require(identity < len(packet), "Choose a complete v1–v4 stage motion packet.")
+    materials = _EXTRA_COUNTS.unpack_from(packet, _HEADER.size)[0] if has_materials else 0
+    flags = packet[flags_index] if has_flags else LASER_FLAG if magic == LASER_MAGIC else 0
+    _require(len(packet) + flags_index + 1 - identity <= MAX_BYTES, "The stage motion exceeds the supported size.")
     _require(0 < asset <= 0x7fffffff and 0 < duration <= 900
              and (not has_flags or flags in (CAMERA_DEPTH_FLAG, CAMERA_DEPTH_FLAG | LASER_FLAG))
+             and (magic != MATERIAL_MAGIC or materials)
              and curves + materials <= MAX_CURVES and (curves or materials or flags & LASER_FLAG),
              "Invalid source stage motion header.")
-    identity = flags_index + has_flags
     offset = identity + scene_size + key_size
-    _require(offset <= len(packet) and re.fullmatch(rb"[A-Za-z0-9_-]{1,24}", packet[identity:identity + scene_size])
-             and re.fullmatch(rb"[A-Za-z0-9_-]{1,63}", packet[identity + scene_size:offset]),
+    source_scene = packet[identity:identity + scene_size]
+    source_key = packet[identity + scene_size:offset]
+    _require(offset <= len(packet) and re.fullmatch(rb"[A-Za-z0-9_-]{1,24}", source_scene)
+             and re.fullmatch(rb"[A-Za-z0-9_-]{1,63}", source_key),
              "Invalid source stage motion identity.")
+    _require((asset_id is None or asset_id == asset) and (scene is None or source_scene.decode("ascii") == scene)
+             and (model_key is None or source_key.decode("ascii") == model_key),
+             "The prepared stage motion does not match the registered asset, scene and model key.")
 
     # Check all record boundaries before copying. The runtime validates channel values and bindings.
     keys = 0
@@ -87,7 +96,8 @@ def enable_member_lighting(packet):
             _require(0 < length <= 512 and 0 < rays <= 14 and 0 < spans <= 256 and offset <= len(packet),
                      "Invalid source stage laser emitter.")
     _require(offset == len(packet), "Unexpected source stage motion trailing data.")
-    return MEMBER_LIGHTING_MAGIC + packet[8:flags_index] + bytes([flags | MEMBER_LIGHTING_FLAG]) + packet[identity:]
+    return (MEMBER_LIGHTING_MAGIC + packet[8:_HEADER.size] + _EXTRA_COUNTS.pack(materials)
+            + bytes([flags | MEMBER_LIGHTING_FLAG]) + packet[identity:])
 
 
 def encode_motion(document, asset, scene, model_key):

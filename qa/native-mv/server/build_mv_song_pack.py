@@ -47,7 +47,7 @@ def _catalog_pack_sizes(delta):
 
 def _profile(stock, fixture, target, live_id, member_costumes, source_lighting):
     delta = export_delta(stock, fixture)
-    generated = source_lighting.apply(fixture, delta, live_id) if source_lighting else {}
+    generated = source_lighting.apply(fixture, delta, live_id, target=target) if source_lighting else {}
     for costume in member_costumes:
         costume.apply(delta)
         generated[f"static/{costume.pack_name}"] = costume.encrypted
@@ -120,11 +120,11 @@ def _verify_written(path):
 
 
 def build_package(stock, fixtures, live_id, output, *, member_costumes=(), stage_pac=None, duration=None,
-                  pack_roots=(), directional_as_ambient=False, balanced_directional=False):
+                  pack_roots=(), directional_as_ambient=False, balanced_directional=False, shared_directional=False):
     """Publish a fresh MV, using both native performer lights from a selected SIFAC stage."""
     if not fixtures or set(fixtures) - set(pack.TARGETS):
         raise ValueError("Choose an editor fixture, a standalone fixture, or both.")
-    if (directional_as_ambient or balanced_directional) and stage_pac is None:
+    if (directional_as_ambient or balanced_directional or shared_directional) and stage_pac is None:
         raise ValueError("Choose the original SIFAC stage PAC to apply a performer lighting variant.")
     output = Path(output)
     output = output.parent.resolve(strict=True) / output.name
@@ -142,7 +142,8 @@ def build_package(stock, fixtures, live_id, output, *, member_costumes=(), stage
 
         source_lighting = SifacSongLighting(stock, stage_pac, duration=duration, pack_roots=pack_roots,
                                             directional_as_ambient=directional_as_ambient,
-                                            balanced_directional=balanced_directional)
+                                            balanced_directional=balanced_directional,
+                                            shared_directional=shared_directional)
     identity = None
     catalogs, payloads = {}, {}
     for target, root in sorted(fixtures.items()):
@@ -198,7 +199,11 @@ def main():
                           help="Trial: fold directional color into native ambient without increasing tint luma.")
     lighting.add_argument("--balanced-directional", action="store_true",
                           help="Trial: apply balanced directional lighting to each Original lineup costume.")
-    parser.add_argument("--duration", type=float, help="Measured soundtrack length, when it differs from the prepared Timeline.")
+    lighting.add_argument("--shared-directional", action="store_true",
+                          help="Apply stage-owned directional lighting to all outfits on Android 3D Stage (v5), "
+                               "with a native ambient color approximation in standalone SIFAS.")
+    parser.add_argument("--duration", type=float, help="Measured soundtrack length. Required for shared lighting on a "
+                                                       "static editor stage without a stage-motion file.")
     parser.add_argument("--modtools", type=Path, default=REPO / "modtools", help="ModTools checkout for SIFAC imports.")
     parser.add_argument("--noesis-tools", type=Path, help="Noesis tools directory for reading the original stage.")
     parser.add_argument("--asset-pack-root", type=Path, action="append", default=[],
@@ -213,7 +218,8 @@ def main():
         result = build_package(args.stock, fixtures, args.live_id, args.output, stage_pac=args.stage_pac,
                                duration=args.duration, pack_roots=args.asset_pack_root,
                                directional_as_ambient=args.directional_as_ambient,
-                               balanced_directional=args.balanced_directional)
+                               balanced_directional=args.balanced_directional,
+                               shared_directional=args.shared_directional)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(result, ensure_ascii=False))

@@ -11,6 +11,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from build_mv_song_pack import build_package
+from live_install_core import encrypt_bytes
 from mv_song_catalog_delta import _NEW_TABLE, _SUPPORTED
 from mv_song_pack import install_package
 from mv_studio_manage import _package_version
@@ -141,6 +142,91 @@ class FreshPackTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bytes do not match"):
             build_package(self.stock, self.profiles, LIVE, self.output)
         self.assertFalse(self.output.exists())
+
+    def test_shared_directional_updates_only_editor_stage_and_both_ambient_timelines(self):
+        from sifac_member_light_source import SCHEMA
+
+        pack_names = {}
+        for name, root in {"stock": self.stock, **self.profiles}.items():
+            gl = root / "assets/db/gl"
+            with closing(sqlite3.connect(gl / "asset_a_en.db")) as db, db:
+                for table in ("stage", "live_timeline"):
+                    for column in ("head", "key1", "key2"):
+                        db.execute(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0")
+                if name != "stock":
+                    pack_name, size = db.execute("SELECT pack_name,size FROM stage").fetchone()
+                    pack_names[name] = pack_name
+                    live = f"live:{ASSET}"
+                    db.execute("INSERT INTO m_asset_package_mapping VALUES (?,?,?)", (live, pack_name, size))
+                    db.row_factory = sqlite3.Row
+                    mappings = db.execute("SELECT * FROM m_asset_package_mapping WHERE package_key=?", (live,)).fetchall()
+                    db.execute("UPDATE m_asset_package SET version=?,pack_num=? WHERE package_key=?",
+                               (_package_version(mappings), len(mappings), live))
+                    saved = dict(db.execute("SELECT pack_name,file_size FROM m_asset_package_mapping"))
+            with closing(sqlite3.connect(gl / "masterdata.db")) as db, db:
+                db.execute("CREATE TABLE m_live_member_mapping (mapping_id INTEGER, position INTEGER, "
+                           "member_master_id INTEGER, suit_master_id INTEGER, PRIMARY KEY (mapping_id, position))")
+                if name != "stock":
+                    db.execute("INSERT INTO m_live_member_mapping VALUES (?,?,?,?)", (LIVE, 1, 9, 400092002))
+                    db.execute("UPDATE _elichika_mv_studio_song SET owned=?", (json.dumps({"packs": saved}),))
+
+        stage_profile = {
+            "schema": SCHEMA, "directionBasis": "sifac-native-y-up", "stageSha256": "a" * 64, "lightSha256": "b" * 64,
+            "records": [{"kind": "ambient", "color": [210, 200, 200, 255], "groupMask": 2},
+                        {"kind": "directional", "color": [170, 150, 150, 255], "groupMask": 2, "direction": (0., 1., 0.)}],
+        }
+        editor = self.profiles["editor"]
+        legacy_motion = (editor / MOTION).read_bytes()
+        with (patch("sifac_song_lighting.read_member_light_profile", return_value=stage_profile),
+              patch("sifac_song_lighting.SifacSongLighting._shader_templates", return_value=(None,) * 4) as shaders,
+              patch("sifac_song_lighting.SifacSongLighting._prepare_costumes") as costumes,
+              patch("stage_scene_fixture.scene_identity", return_value=("Stage",)),
+              patch("stage_performer_lighting.embed_performer_lighting", return_value=(b"lit stage", {})) as embed,
+              patch("sifac_song_lighting.apply_performer_lighting", side_effect=lambda raw, *_args, **_: (raw + b"lit", {}))
+              as ambient):
+            report = build_package(self.stock, self.profiles, LIVE, self.output, stage_pac=self.root / "source.pac",
+                                   shared_directional=True)
+            self.assertEqual((editor / MOTION).read_bytes(), legacy_motion)
+            (editor / MOTION).unlink()
+            static_output = self.root / "static-shared.sifasmv"
+            build_package(self.stock, {"editor": editor}, LIVE, static_output, stage_pac=self.root / "source.pac",
+                          shared_directional=True, duration=3)
+        self.assertEqual(shaders.call_count, 2)
+        costumes.assert_not_called()
+        self.assertEqual(embed.call_args.args[2], ASSET)
+        self.assertEqual([item.kwargs["directional_as_ambient"] for item in ambient.call_args_list], [False, True, False])
+        targets = report["performerLighting"]["targets"]
+        self.assertEqual(targets["editor"]["requiredStageMotionVersion"], 5)
+        self.assertEqual(targets["standalone"]["mode"], "directional-as-ambient")
+        self.assertFalse((editor / MOTION).exists())
+        with ZipFile(static_output) as archive:
+            files = json.loads(archive.read("manifest.json"))["targets"]["editor"]["files"]
+            packet = archive.read("payload/" + files[MOTION]["sha256"])
+        self.assertEqual(packet, encode_motion({"duration": 3, "curves": [], "memberLighting": True},
+                                              ASSET, "Stage", "stage_rig"))
+
+        for target in self.profiles:
+            with ZipFile(self.output) as archive:
+                files = json.loads(archive.read("manifest.json"))["targets"][target]["files"]
+                old = f"static/{pack_names[target]}"
+                self.assertEqual(old in files, target == "standalone")
+                self.assertEqual(MOTION in files, target == "editor")
+                if target == "editor":
+                    motion = archive.read("payload/" + files[MOTION]["sha256"])
+                    self.assertEqual(motion, b"MVSTG05\0" + legacy_motion[8:24] + b"\0\0\0\0\x04" + legacy_motion[24:])
+            installed = self.root / f"shared-{target}"
+            copytree(self.stock, installed)
+            with patch("mv_song_pack._editor_version", return_value=5):
+                install_package(installed, self.output, target=target)
+            catalog = installed / "assets/db/gl/asset_a_en.db"
+            with closing(sqlite3.connect(catalog)) as db:
+                name, size = db.execute("SELECT pack_name,size FROM stage").fetchone()
+                mapped = dict(db.execute("SELECT package_key,file_size FROM m_asset_package_mapping WHERE pack_name=?",
+                                         (name,)))
+            self.assertEqual(mapped, {f"live:{ASSET}": size, f"live:{STAGE}": size})
+            self.assertEqual(name == pack_names[target], target == "standalone")
+            if target == "editor":
+                self.assertEqual(encrypt_bytes((installed / "static" / name).read_bytes()), b"lit stage")
 
 
 if __name__ == "__main__":

@@ -64,12 +64,28 @@ class StageMotionTest(unittest.TestCase):
         self.assertEqual(upgraded, encode(TRANSFORMS | MATERIALS | LASERS | {"memberLighting": True}))
         self.assertEqual(upgraded[flags_index], 6)
         self.assertEqual(upgraded[flags_index + 1:], legacy[flags_index:])
-        for bad in (legacy[:-1], legacy + b"x", encode(TRANSFORMS)):
+        for bad in (legacy[:-1], legacy + b"x", b"MVSTG00\0" + legacy[8:]):
             with self.assertRaises(ValueError):
                 enable_member_lighting(bad)
         for invalid in (1, None, "true"):
             with self.assertRaises(ValueError):
                 encode(TRANSFORMS | {"memberLighting": invalid})
+
+    def test_upgrades_v1_and_v2_and_checks_registered_identity(self):
+        for extra in ({}, MATERIALS):
+            document = TRANSFORMS | extra
+            legacy = encode(document)
+            self.assertEqual(enable_member_lighting(legacy, asset_id=101, scene="Stage", model_key="Rig"),
+                             encode(document | {"memberLighting": True}))
+            for wrong in ({"asset_id": 102}, {"scene": "Other"}, {"model_key": "Other"}):
+                with self.assertRaisesRegex(ValueError, "does not match the registered"):
+                    enable_member_lighting(legacy, **wrong)
+            for broken in (legacy[:24], legacy[:-1], legacy + b"x"):
+                with self.assertRaises(ValueError):
+                    enable_member_lighting(broken)
+        legacy_v2 = encode(TRANSFORMS | MATERIALS)
+        with self.assertRaises(ValueError):
+            enable_member_lighting(legacy_v2[:24] + b"\0" * 4 + legacy_v2[28:])
 
     @unittest.skipUnless(shutil.which("c++"), "Requires a host C++ compiler")
     def test_native_decoder_accepts_legacy_and_opt_in_packets(self):
