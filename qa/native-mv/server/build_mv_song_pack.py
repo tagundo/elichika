@@ -32,7 +32,7 @@ def _entry(name):
 def _catalog_pack_sizes(delta):
     sizes = {}
     for tables in delta["catalogs"].values():
-        for table in ("m_asset_package_mapping", "live_timeline", "stage", "live_prop_skeleton"):
+        for table in ("m_asset_package_mapping", "live_timeline", "stage", "live_prop_skeleton", "member_model"):
             entry = tables.get(table)
             if entry is not None:
                 size_column = "file_size" if table == "m_asset_package_mapping" else "size"
@@ -44,8 +44,12 @@ def _catalog_pack_sizes(delta):
     return sizes
 
 
-def _profile(stock, fixture, target, live_id):
+def _profile(stock, fixture, target, live_id, member_costumes):
     delta = export_delta(stock, fixture)
+    generated = {}
+    for costume in member_costumes:
+        costume.apply(delta)
+        generated[f"static/{costume.pack_name}"] = costume.encrypted
     identity = validate_delta(delta, live_id=live_id)
     song = delta["catalogs"]["masterdata.db"]["_elichika_mv_studio_song"]
     title = song["rows"][0][1][song["columns"].index("title")]
@@ -62,18 +66,27 @@ def _profile(stock, fixture, target, live_id):
     sizes = _catalog_pack_sizes(delta)
     files, payloads = {}, {}
     for relative, limit in sorted(sources.items()):
-        path = pack._destination(fixture, relative)
-        if not path.is_file() or not 0 < (size := path.stat().st_size) <= limit:
+        if relative in generated:
+            payload = generated[relative]
+            size = len(payload)
+        else:
+            payload = pack._destination(fixture, relative)
+            size = payload.stat().st_size if payload.is_file() else 0
+        if not 0 < size <= limit:
             raise ValueError(f"Missing, empty or oversized {target} payload: {relative}")
-        with path.open("rb") as source:
-            digest = file_digest(source, "sha256").hexdigest()
+        if isinstance(payload, bytes):
+            digest = sha256(payload).hexdigest()
+        else:
+            with payload.open("rb") as source:
+                digest = file_digest(source, "sha256").hexdigest()
         if relative.startswith("static/"):
-            if not path.name.startswith(f"mvstudio_{digest[:16]}_"):
+            name = Path(relative).name
+            if not name.startswith(f"mvstudio_{digest[:16]}_"):
                 raise ValueError(f"Payload bytes do not match the catalog pack name: {relative}")
-            if sizes.get(path.name) != {size}:
+            if sizes.get(name) != {size}:
                 raise ValueError(f"Payload bytes do not match the catalog pack size: {relative}")
         files[relative] = {"bytes": size, "sha256": digest}
-        payloads[digest] = path
+        payloads[digest] = payload
     catalog = _encode(delta)
     profile = {"catalog": {"bytes": len(catalog), "sha256": sha256(catalog).hexdigest()}, "files": files}
     return (title, asset_id, identity["musicId"]), catalog, profile, payloads
@@ -105,8 +118,8 @@ def _verify_written(path):
                 checked.add(content.sha256)
 
 
-def build_package(stock, fixtures, live_id, output):
-    """Verify and atomically publish one new archive without editing its input roots."""
+def build_package(stock, fixtures, live_id, output, *, member_costumes=()):
+    """Publish a new archive, including any prepared performer costumes, without editing its input roots."""
     if not fixtures or set(fixtures) - set(pack.TARGETS):
         raise ValueError("Choose an editor fixture, a standalone fixture, or both.")
     output = Path(output)
@@ -116,10 +129,12 @@ def build_package(stock, fixtures, live_id, output):
     stock = Path(stock).resolve(strict=True)
     manifest = {"schema": pack.SCHEMA, "liveId": live_id, "region": "gl",
                 "nativeAssetPlatform": "android", "targets": {}}
+    member_costumes = tuple(member_costumes)
     identity = None
     catalogs, payloads = {}, {}
     for target, root in sorted(fixtures.items()):
-        candidate, catalog, profile, sources = _profile(stock, Path(root).resolve(strict=True), target, live_id)
+        candidate, catalog, profile, sources = _profile(stock, Path(root).resolve(strict=True), target, live_id,
+                                                        member_costumes)
         if identity is not None and candidate != identity:
             raise ValueError("The editor and standalone fixtures describe different songs.")
         identity = candidate
@@ -134,9 +149,13 @@ def build_package(stock, fixtures, live_id, output):
             archive.writestr(_entry("manifest.json"), _encode(manifest))
             for target, catalog in catalogs.items():
                 archive.writestr(_entry(f"catalog/{target}.json"), catalog)
-            for digest, path in sorted(payloads.items()):
-                with path.open("rb") as source, archive.open(_entry("payload/" + digest), "w") as destination:
-                    copyfileobj(source, destination, pack.CHUNK)
+            for digest, payload in sorted(payloads.items()):
+                entry = _entry("payload/" + digest)
+                if isinstance(payload, bytes):
+                    archive.writestr(entry, payload)
+                else:
+                    with payload.open("rb") as source, archive.open(entry, "w") as destination:
+                        copyfileobj(source, destination, pack.CHUNK)
         _verify_written(staged)
         staged.chmod(0o600)
         if os.name == "nt":
