@@ -11,11 +11,11 @@ from zipfile import ZipFile
 
 from registered_replay import target_from_fixture
 
-DRAFT_PACKAGE_SHA = "67c067114cd6245a5d027f6585abf1439d73fb285570ef7eb303cab45188d21d"
-NATIVE_STAGE_FILE = "static/mvstudio_c71b4897cf8d62ba_2aefd0e48310"
-NATIVE_STAGE_SHA = "c71b4897cf8d62ba22b3c95796760ca1fe497c29a59ee12bad94b5d2cb239c5b"
-NATIVE_TIMELINE_FILE = "static/mvstudio_fd2d45dc6015b039_86d87ad0afe3"
-NATIVE_TIMELINE_SHA = "fd2d45dc6015b039ad2ea611bfca56a426f4f1b8e3da7658c47e374e7e729239"
+DRAFT_PACKAGE_SHA = "7002399d759618e48b9247ac921790b976fdcf6b3a70b7f0ee931a6efc7544d9"
+NATIVE_STAGE_FILE = "static/mvstudio_4de0d0470fd1a527_5bf67267e6b9"
+NATIVE_STAGE_SHA = "4de0d0470fd1a52775d7036c62426abb96941a273820986b326d845a7da76acb"
+NATIVE_TIMELINE_FILE = "static/mvstudio_65ce88d29e970713_71c3c4a1e397"
+NATIVE_TIMELINE_SHA = "65ce88d29e97071372d84f6a7ec99368aad0b4cef827d6a99770a9fd3a4be065"
 STANDALONE_NORMAL_DIFFICULTIES = ((93000101, 10), (93000201, 20))
 
 
@@ -65,7 +65,7 @@ def playback_registration(package, installed):
         manifest = json.loads(archive.read("manifest.json"))
     files = manifest["targets"]["standalone"]["files"]
     if (files[NATIVE_STAGE_FILE]["sha256"], files[NATIVE_TIMELINE_FILE]["sha256"]) != (NATIVE_STAGE_SHA, NATIVE_TIMELINE_SHA):
-        raise ValueError("The standalone package does not carry the verified Pedestrian Mall and native visibility tracks.")
+        raise ValueError("The standalone package does not carry the verified Pedestrian Mall and native lighting timeline.")
     return {"liveId": installed["liveId"], "assetId": installed["assetId"], "pickerStageId": installed["pickerStageId"],
             "memberId": manifest["nicoMemberId"], "suitId": manifest["nicoCostumeId"],
             "durationSeconds": manifest["durationSeconds"], "musicId": 90540, "timelineKey": "2bbd7694",

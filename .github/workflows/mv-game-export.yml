@@ -1,4 +1,4 @@
-name: Standalone GL verified 0540 Pedestrian Mall
+name: Standalone GL verified 0540 Pedestrian Mall lighting
 
 on:
   workflow_dispatch:
@@ -54,8 +54,8 @@ jobs:
           PYTHONPATH=qa/native-mv/private-relay "$work/relay/bin/python" -B -c \
             'import sifac_ribbon_qa_relay as relay; relay.MAX_BYTES = 128 << 20; relay.main()' receive \
             --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
-            --commit "$GITHUB_SHA" --output "$work/SIFAC-0540.sifasmv" --bytes 70010315 \
-            --sha256 67c067114cd6245a5d027f6585abf1439d73fb285570ef7eb303cab45188d21d
+            --commit "$GITHUB_SHA" --output "$work/SIFAC-0540.sifasmv" --bytes 70009790 \
+            --sha256 7002399d759618e48b9247ac921790b976fdcf6b3a70b7f0ee931a6efc7544d9
       - name: Verify native rhythm endpoints reject both chartless metadata aliases
         run: go test -tags elichika_inprocess ./handler/live -run '^TestChartlessMVNeverStartsOrSkipsRhythmGameplay$' -count=1
       - name: Verify private 0540 native playback from ordinary Original deck input
