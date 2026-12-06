@@ -194,7 +194,9 @@ class FreshPackTest(unittest.TestCase):
         self.assertEqual(shaders.call_count, 2)
         costumes.assert_not_called()
         self.assertEqual(embed.call_args.args[2], ASSET)
+        self.assertTrue(all(call.kwargs["stock_color"] for call in embed.call_args_list))
         self.assertEqual([item.kwargs["directional_as_ambient"] for item in ambient.call_args_list], [False, True, False])
+        self.assertEqual([item.kwargs["ambient_in_shader"] for item in ambient.call_args_list], [True, False, True])
         targets = report["performerLighting"]["targets"]
         self.assertEqual(targets["editor"]["requiredStageMotionVersion"], 5)
         self.assertEqual(targets["standalone"]["mode"], "directional-as-ambient")

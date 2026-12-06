@@ -29,6 +29,9 @@ _BALANCED_SUFFIX = "_balanced"
 _BALANCED_MEAN = 0.25
 _BALANCED_SCALE_CAP = 0.25
 _BALANCED_HEADROOM = 0.5
+_STOCK_COLOR_DARKENING = 0.2
+_STOCK_COLOR_HIGHLIGHT_PROTECTION = 0.65
+_STOCK_COLOR_HIGHLIGHT_KNEE = (0.35, 0.9)
 _TINT = re.compile(
     rb"    (?P<delta>u_xlat16_\d+\.xyz) = (?P<base>u_xlat16_\d+\.xyz) \* _TintColor\.xyz \+ \(-(?P=base)\);\n"
     rb"    (?P=base) = _TintColor\.www \* (?P=delta) \+ (?P=base);\n"
@@ -57,7 +60,7 @@ def directional_lights(profile):
     return tuple(result)
 
 
-def _program_source(raw, lights, *, limit_to_source_tint, balanced=False):
+def _program_source(raw, lights, *, limit_to_source_tint, balanced=False, stock_ambient=None):
     reader = EndianBinaryReader(raw, endian="<")
     program = ShaderSubProgram(reader)
     features = frozenset(program.m_Keywords)
@@ -84,16 +87,21 @@ def _program_source(raw, lights, *, limit_to_source_tint, balanced=False):
                     + b"    " + _WORLD_NORMAL + b" = transpose(mat3(" + _WORLD_TO_OBJECT + b"[0].xyz, "
                     + _WORLD_TO_OBJECT + b"[1].xyz, " + _WORLD_TO_OBJECT + b"[2].xyz)) * in_NORMAL0;\n")
     vertex = vertex.replace(_MAIN_HEADER, vertex_entry)
-    fragment = (fragment[:tint.start()] + _diffuse_source(tint, lights, limit_to_source_tint, balanced=balanced)
+    fragment = (fragment[:tint.start()] + _diffuse_source(tint, lights, limit_to_source_tint,
+                                                          balanced=balanced, stock_ambient=stock_ambient)
                 + fragment[tint.end():])
     fragment = fragment.replace(_MAIN_HEADER, b"in highp vec3 " + _WORLD_NORMAL + b";\n" + _MAIN_HEADER)
     return _replace_program_code(raw, reader, program, vertex + boundary + fragment), features, True
 
 
+def _light_energy(lights):
+    return tuple(math.fsum(rgb[channel] for _, rgb in lights) for channel in range(3))
+
+
 def _balanced_limits(lights):
     # Uniform-sphere E[max(N dot L, 0)] is 1/4. The exact sum is an upper
     # bound even when the different source directions cannot all peak together.
-    total = tuple(math.fsum(rgb[channel] for _, rgb in lights) for channel in range(3))
+    total = _light_energy(lights)
     return (tuple(energy * _BALANCED_MEAN for energy in total),
             tuple(energy * (1.0 - _BALANCED_MEAN) for energy in total))
 
@@ -115,7 +123,27 @@ def _balanced_source(lights):
     ]
 
 
-def _diffuse_source(tint, lights, limit_to_source_tint, *, balanced=False):
+def _stock_color_source(base, lights, ambient):
+    total = _vector3(_light_energy(lights))
+    knee_start, knee_end = _STOCK_COLOR_HIGHLIGHT_KNEE
+    # A common white reference bounds all authored directional contributions
+    # while retaining differences in source RGB.
+    return [
+        f"    const highp vec3 elichikaLightEnergy = {total};",
+        f"    const highp vec3 elichikaAmbient = {_vector3(ambient)};",
+        "    highp vec3 elichikaPeakEnergy = elichikaAmbient + elichikaLightEnergy;",
+        "    highp float elichikaWhiteReference = max(1.0, max(elichikaPeakEnergy.r, max(elichikaPeakEnergy.g, elichikaPeakEnergy.b)));",
+        "    highp vec3 elichikaLocalEnergy = elichikaAmbient + elichikaDiffuse;",
+        "    highp vec3 elichikaDeficit = clamp(vec3(1.0) - elichikaLocalEnergy / elichikaWhiteReference, 0.0, 1.0);",
+        f"    highp vec3 elichikaStockRgb = {base};",
+        "    highp float elichikaStockPeak = max(elichikaStockRgb.r, max(elichikaStockRgb.g, elichikaStockRgb.b));",
+        f"    highp float elichikaHighlight = smoothstep({knee_start}, {knee_end}, elichikaStockPeak);",
+        f"    highp float elichikaStrength = {_STOCK_COLOR_DARKENING} * (1.0 - {_STOCK_COLOR_HIGHLIGHT_PROTECTION} * elichikaHighlight);",
+        "    highp vec3 elichikaShadedRgb = elichikaStockRgb * (vec3(1.0) - elichikaStrength * elichikaDeficit);",
+    ]
+
+
+def _diffuse_source(tint, lights, limit_to_source_tint, *, balanced=False, stock_ambient=None):
     base = tint["base"].decode("ascii")
     precision = "highp" if balanced else "mediump"
     lines = ["    highp vec3 elichikaN = elichikaPerformerWorldNormal;",
@@ -123,6 +151,11 @@ def _diffuse_source(tint, lights, limit_to_source_tint, *, balanced=False):
              f"    {precision} vec3 elichikaDiffuse = vec3(0.0);"]
     for direction, rgb in lights:
         lines.append(f"    elichikaDiffuse += {_vector3(rgb)} * max(dot(elichikaN, {_vector3(direction)}), 0.0);")
+    if stock_ambient is not None:
+        lines.extend(_stock_color_source(base, lights, stock_ambient))
+        shade = f"    {base} = elichikaShadedRgb;\n".encode("ascii")
+        # Native tint and the subsequent rim and emission use the stage-lit RGB.
+        return "\n".join(lines).encode("ascii") + b"\n" + shade + tint.group()
     diffuse = "elichikaDiffuse"
     if balanced:
         lines.extend(_balanced_source(lights))
@@ -136,7 +169,7 @@ def _diffuse_source(tint, lights, limit_to_source_tint, *, balanced=False):
             + f"    {base} += elichikaAdded;\n".encode("ascii"))
 
 
-def _rewrite_blob(raw, lights, *, limit_to_source_tint, balanced=False):
+def _rewrite_blob(raw, lights, *, limit_to_source_tint, balanced=False, stock_ambient=None):
     if len(raw) < _DWORD.size:
         raise ValueError("The performer shader program directory is truncated.")
     count, = _DWORD.unpack_from(raw)
@@ -152,7 +185,8 @@ def _rewrite_blob(raw, lights, *, limit_to_source_tint, balanced=False):
             raise ValueError("The performer shader has invalid program bounds.")
         output.extend(raw[cursor:offset])
         program, features, changed = _program_source(raw[offset:offset + length], lights,
-                                                     limit_to_source_tint=limit_to_source_tint, balanced=balanced)
+                                                     limit_to_source_tint=limit_to_source_tint, balanced=balanced,
+                                                     stock_ambient=stock_ambient)
         target = active if changed else empty
         if features in target:
             raise ValueError("The performer shader repeats a native feature variant.")
@@ -166,29 +200,38 @@ def _rewrite_blob(raw, lights, *, limit_to_source_tint, balanced=False):
     return bytes(output), len(active)
 
 
-def directional_identity(identity, *, balanced=False):
+def directional_identity(identity, *, balanced=False, stock_color=False):
+    if stock_color and not balanced:
+        raise ValueError("Stock-color lighting needs the versioned balanced performer shader identity.")
     if balanced and isinstance(identity, str):
-        identity += _BALANCED_SUFFIX
+        identity += ("_stock_color_v2" if stock_color else "") + _BALANCED_SUFFIX
     if not isinstance(identity, str) or not _STAGE_NAME.fullmatch(identity):
         raise ValueError("Choose a unique performer shader identity.")
     return identity
 
 
-def _names(identity, *, balanced=False):
-    wrapper = "Elichika/Member/" + directional_identity(identity, balanced=balanced)
+def _names(identity, *, balanced=False, stock_color=False):
+    wrapper = "Elichika/Member/" + directional_identity(identity, balanced=balanced, stock_color=stock_color)
     return wrapper, "Hidden/" + wrapper + "/Main"
 
 
-def member_directional_shader(shader, profile, identity, *, balanced=False):
+def member_directional_shader(shader, profile, identity, *, balanced=False, stock_color=False):
     """Return a new Hidden Main tree and receipt. The original object stays untouched.
 
     Bind the corresponding wrapper to the chosen member materials. A native
-    MemberAmbient track supplies the imported stage's multiplicative tint.
+    Stock-color lighting embeds source ambient, leaving native MemberAmbient
+    available for artistic tint.
     """
-    wrapper_name, main_name = _names(identity, balanced=balanced)
+    wrapper_name, main_name = _names(identity, balanced=balanced, stock_color=stock_color)
     lights = directional_lights(profile)
     if not lights:
         raise ValueError("The source stage has no active performer directional light.")
+    stock_ambient = None
+    if stock_color:
+        from sifac_member_lighting import performer_tint
+
+        tint = performer_tint(profile)
+        stock_ambient = tuple(tint[channel] for channel in "rgb") if tint is not None else (1., 1., 1.)
     tree = shader.read_typetree(check_read=True)
     parsed = tree["m_ParsedForm"]
     if (int(shader.assets_file.target_platform) != 13 or tuple(shader.version[:2]) != (2018, 4)
@@ -197,7 +240,7 @@ def member_directional_shader(shader, profile, identity, *, balanced=False):
             or len(tree["decompressedLengths"]) != 1 or not 0 < tree["decompressedLengths"][0] <= _MAX_BLOB_BYTES):
         raise ValueError("Choose the compatible Unity 2018.4 Android Hidden AS/Member Main shader.")
     original = CompressionHelper.decompress_lz4(bytes(tree["compressedBlob"]), tree["decompressedLengths"][0])
-    updated, variants = _rewrite_blob(original, lights, balanced=balanced,
+    updated, variants = _rewrite_blob(original, lights, balanced=balanced, stock_ambient=stock_ambient,
                                       limit_to_source_tint=any(row["kind"] == "ambient" for row in profile["records"]))
     packed = CompressionHelper.compress_lz4(updated)
     tree.update(m_Name=main_name, compressedBlob=packed, compressedLengths=[len(packed)],
@@ -205,16 +248,21 @@ def member_directional_shader(shader, profile, identity, *, balanced=False):
     parsed["m_Name"] = main_name
     receipt = {"wrapper": wrapper_name, "main": main_name, "variants": variants,
                "worldLights": [{"direction": direction, "rgb": rgb} for direction, rgb in lights]}
-    if balanced:
+    if stock_color:
+        receipt["stockColorDirectional"] = {"version": 2, "maximumDarkening": _STOCK_COLOR_DARKENING,
+                                            "highlightProtection": _STOCK_COLOR_HIGHLIGHT_PROTECTION,
+                                            "highlightKnee": _STOCK_COLOR_HIGHLIGHT_KNEE,
+                                            "totalDirectionalRgb": _light_energy(lights), "stageAmbientRgb": stock_ambient}
+    elif balanced:
         mean, positive = _balanced_limits(lights)
         receipt["balancedDirectional"] = {"meanLambert": _BALANCED_MEAN, "meanRgb": mean, "positiveBoundRgb": positive,
                                           "scaleCap": _BALANCED_SCALE_CAP, "positiveHeadroomFraction": _BALANCED_HEADROOM}
     return tree, receipt
 
 
-def member_directional_wrapper(shader, identity, *, main_file_id, main_path_id, balanced=False):
+def member_directional_wrapper(shader, identity, *, main_file_id, main_path_id, balanced=False, stock_color=False):
     """Return a private wrapper with its Main UsePass and dependency replaced."""
-    wrapper_name, main_name = _names(identity, balanced=balanced)
+    wrapper_name, main_name = _names(identity, balanced=balanced, stock_color=stock_color)
     tree = shader.read_typetree(check_read=True)
     parsed = tree["m_ParsedForm"]
     passes = [render_pass for subshader in parsed["m_SubShaders"] for render_pass in subshader["m_Passes"]]

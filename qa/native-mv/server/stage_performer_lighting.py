@@ -1,5 +1,7 @@
 """Embed a song's optional performer shader in its Android stage scene."""
 
+import gc
+from hashlib import sha256
 import re
 
 import UnityPy
@@ -28,7 +30,7 @@ def _retained_pass(source, stock_name, name):
     return tree
 
 
-def _shader_trees(shared, profile, identity, templates, ids):
+def _shader_trees(shared, profile, identity, templates, ids, *, stock_color=False):
     wrapper, main, outline, depth = templates
     fallback = wrapper.assets_file.objects.get(_FALLBACK)
     sources = (*templates, fallback)
@@ -39,10 +41,11 @@ def _shader_trees(shared, profile, identity, templates, ids):
                     and obj.serialized_type.old_type_hash == type_hash for obj in sources),
             "Choose the five native Android performer Shader objects with a common layout.")
     wrapper_id, main_id, outline_id, depth_id, fallback_id = ids
-    tree, receipt = member_directional_shader(main, profile, identity, balanced=True)
+    tree, receipt = member_directional_shader(main, profile, identity, balanced=True, stock_color=stock_color)
     require(not tree["m_Dependencies"] and not tree["m_NonModifiableTextures"],
             "The stock performer Main uses an unexpected external dependency.")
-    wrapper_tree = member_directional_wrapper(wrapper, identity, main_file_id=0, main_path_id=main_id, balanced=True)
+    wrapper_tree = member_directional_wrapper(wrapper, identity, main_file_id=0, main_path_id=main_id,
+                                              balanced=True, stock_color=stock_color)
     parsed = wrapper_tree["m_ParsedForm"]
     pointers = wrapper_tree["m_Dependencies"]
     external = wrapper.assets_file.externals
@@ -88,6 +91,14 @@ def _scene_objects(environment):
     return root, transforms[0], renderers[0], materials[0], preload, links[0]
 
 
+def _matches_shader(obj, tree):
+    if obj.type.name != "Shader":
+        return False
+    actual = obj.read_typetree(check_read=True)
+    return (bytes(actual.pop("compressedBlob")) == bytes(tree["compressedBlob"])
+            and actual == {name: value for name, value in tree.items() if name != "compressedBlob"})
+
+
 def _verify(environment, before, scene_name, shared_name, parent_id, game_id, renderer_id, material_id, shaders, ids, preload_id):
     require(parsed_scene_identity(environment) == before, "The performer carrier changed the stage scene identity.")
     files = {file.name: file for file in environment.assets}
@@ -107,19 +118,21 @@ def _verify(environment, before, scene_name, shared_name, parent_id, game_id, re
     preload = shared.objects[preload_id].read_typetree(check_read=True)
     require(preload["m_Assets"][-6:] == [_pointer(object_id) for object_id in (*ids, material_id)],
             "The stage does not preload its local performer Shader closure.")
-    for object_id, tree in zip(ids, shaders):
-        actual = shared.objects[object_id].read_typetree(check_read=True)
-        require(bytes(actual.pop("compressedBlob")) == bytes(tree["compressedBlob"])
-                and actual == {name: value for name, value in tree.items() if name != "compressedBlob"},
-                "A serialized performer Shader does not match its authored program and references.")
+    require(all(_matches_shader(shared.objects[object_id], tree) for object_id, tree in zip(ids, shaders)),
+            "A serialized performer Shader does not match its authored program and references.")
 
 
-def embed_performer_lighting(stage_raw, profile, asset_id, wrapper, main, outline, depth):
-    """Return the original streamed scene with one inert, self-contained shader carrier."""
+def _stage_identity(stage_raw, profile, asset_id):
     light_digest = profile.get("lightSha256", "")
     require(type(asset_id) is int and 0 < asset_id < 2**31 and isinstance(light_digest, str)
             and re.fullmatch(r"[0-9a-f]{64}", light_digest) and stage_raw.startswith(b"UnityFS\0"),
             "Choose a native Android additive stage and a verified source light profile.")
+    return f"stage_{asset_id}_{light_digest[:16]}", light_digest
+
+
+def embed_performer_lighting(stage_raw, profile, asset_id, wrapper, main, outline, depth, *, stock_color=False):
+    """Return the original streamed scene with one inert, self-contained shader carrier."""
+    identity, light_digest = _stage_identity(stage_raw, profile, asset_id)
     environment = UnityPy.load(stage_raw)
     before = parsed_scene_identity(environment)
     root, parent, renderer, material, preload, material_file = _scene_objects(environment)
@@ -130,8 +143,8 @@ def embed_performer_lighting(stage_raw, profile, asset_id, wrapper, main, outlin
     game_id, transform_id, renderer_id = range(scene_id + 1, scene_id + 4)
     shader_ids = tuple(range(shared_id + 1, shared_id + 6))
     material_id = shared_id + 6
-    identity = f"stage_{asset_id}_{light_digest[:16]}"
-    sources, shaders, receipt = _shader_trees(shared, profile, identity, (wrapper, main, outline, depth), shader_ids)
+    sources, shaders, receipt = _shader_trees(shared, profile, identity, (wrapper, main, outline, depth), shader_ids,
+                                             stock_color=stock_color)
     shared.types.append(main.serialized_type)
     for object_id, source, tree in zip(shader_ids, sources, shaders):
         _append(shared, source, object_id, tree, len(shared.types) - 1)
@@ -164,3 +177,52 @@ def embed_performer_lighting(stage_raw, profile, asset_id, wrapper, main, outlin
             material_id, shaders, shader_ids, preload.path_id)
     return written, {**receipt, "assetId": asset_id, "lightSha256": light_digest, "carrier": CARRIER,
                      "materialPathId": material_id}
+
+
+def _fingerprints(environment):
+    return ({(obj.assets_file.name, obj.path_id): sha256(obj.get_raw_data()).digest() for obj in environment.objects},
+            {name: sha256(file.bytes).digest() for name, file in environment.file.files.items()
+             if not hasattr(file, "objects")})
+
+
+def upgrade_performer_lighting(stage_raw, profile, asset_id, wrapper, main, outline, depth):
+    """Replace a verified balanced carrier's shader programs without touching the scene or materials."""
+    identity, light_digest = _stage_identity(stage_raw, profile, asset_id)
+    environment = UnityPy.load(stage_raw)
+    del stage_raw
+    stage = parsed_scene_identity(environment)
+    preloads = [obj for obj in environment.objects if obj.type.name == "PreloadData"]
+    require(len(preloads) == 1, "The stage must have one performer preload table.")
+    preload, = preloads
+    shared = preload.assets_file
+    table = preload.read_typetree(check_read=True)["m_Assets"][-6:]
+    require(len(table) == 6 and all(not pointer["m_FileID"] for pointer in table),
+            "The stage does not preload a local performer shader closure.")
+    *shader_ids, material_id = (pointer["m_PathID"] for pointer in table)
+    require(len(set(shader_ids)) == 5 and material_id not in shader_ids
+            and all(object_id in shared.objects for object_id in (*shader_ids, material_id)),
+            "The stage performer shader closure has invalid object references.")
+    material = shared.objects[material_id]
+    require(material.type.name == "Material" and material.read().m_Name == CARRIER
+            and material.read_typetree(check_read=True)["m_Shader"] == _pointer(shader_ids[0]),
+            "The stage does not contain the expected performer carrier material.")
+    objects = [shared.objects[object_id] for object_id in shader_ids]
+    templates = (wrapper, main, outline, depth)
+    _, expected, _ = _shader_trees(shared, profile, identity, templates, shader_ids)
+    require(all(_matches_shader(obj, tree) for obj, tree in zip(objects, expected)),
+            "The installed stage shader differs from its source.")
+    _, shaders, receipt = _shader_trees(shared, profile, identity, templates, shader_ids, stock_color=True)
+    original, streams = _fingerprints(environment)
+    changed = {(shared.name, obj.path_id): sha256(obj.save_typetree(tree)).digest() for obj, tree in zip(objects, shaders)}
+    written = environment.file.save(packer="lz4")
+    del objects, shared, material, preload, preloads, environment
+    gc.collect()
+
+    verified = UnityPy.load(written)
+    final, final_streams = _fingerprints(verified)
+    require(parsed_scene_identity(verified) == stage and streams == final_streams and original.keys() == final.keys()
+            and all(digest == changed.get(key, original[key]) for key, digest in final.items()),
+            "The stock color upgrade changed an unrelated stage object or stream.")
+    return written, {**receipt, "assetId": asset_id, "lightSha256": light_digest, "carrier": CARRIER,
+                     "materialPathId": material_id, "unchangedStageObjects": len(original) - len(changed),
+                     "unchangedStageStreams": len(streams)}

@@ -15,6 +15,7 @@ _MEMBER = re.compile(r"/EntryPoint/Live/Members/Member([1-9][0-9]*)")
 _AMBIENT_TRACK = "LiveMemberAmbientTrack"
 _AMBIENT_CLIP = "LiveMemberAmbientClip"
 _NEUTRAL_BLEND = {"r": 1., "g": 1., "b": 1., "a": 0.}
+_NEUTRAL_TINT = dict.fromkeys("rgba", 1.)
 _REC709 = (0.2126, 0.7152, 0.0722)
 _SPHERE_DIFFUSE_MEAN = 0.25
 
@@ -88,11 +89,13 @@ def _track_edits(track, objects, duration, tint):
     return {key: record, playable_key: values}
 
 
-def apply_performer_lighting(raw, profile, duration=None, *, member_slots=None, directional_as_ambient=False):
-    """Replace the donor's per-member ambient cues with the selected stage's source ambient."""
+def apply_performer_lighting(raw, profile, duration=None, *, member_slots=None, directional_as_ambient=False,
+                             ambient_in_shader=False):
+    """Bind stage ambient through native cues or leave the native tint ready for edits."""
     tint = performer_tint(profile, directional_as_ambient=directional_as_ambient)
     if tint is None:
         return raw, {"applied": False, "reason": "No source performer ambient light"}
+    native_tint = dict(_NEUTRAL_TINT) if ambient_in_shader else tint
     timeline = parse_timeline(raw, "SIFAC performer lighting")
     if duration is None:
         duration = timeline["duration"]
@@ -112,7 +115,7 @@ def apply_performer_lighting(raw, profile, duration=None, *, member_slots=None, 
     objects = {(file.name.casefold(), obj.path_id): obj for file in environment.assets for obj in file.objects.values()}
     edits = {}
     for _, track in bound:
-        for key, value in _track_edits(track, objects, duration, tint).items():
+        for key, value in _track_edits(track, objects, duration, native_tint).items():
             require(key not in edits or value == edits[key], "Two performer tracks disagree on a shared light playable.")
             edits[key] = value
     preserved = {key: sha256(obj.get_raw_data()).digest() for key, obj in objects.items() if key not in edits}
@@ -128,7 +131,9 @@ def apply_performer_lighting(raw, profile, duration=None, *, member_slots=None, 
     mapped = {"ambient"}
     receipt = {"applied": True, "stageSha256": profile["stageSha256"], "lightSha256": profile["lightSha256"],
                "memberSlots": sorted(slots), "tracks": len(bound), "durationSeconds": duration,
-               "ambientTint": tint, "ambientBlend": dict(_NEUTRAL_BLEND)}
+               "ambientTint": native_tint, "ambientBlend": dict(_NEUTRAL_BLEND)}
+    if ambient_in_shader:
+        receipt["sourceAmbientTint"] = tint
     if directional_as_ambient:
         has_ambient = any(r["kind"] == "ambient" for r in profile["records"])
         has_directional = any(_directional_rgb(profile))
