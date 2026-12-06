@@ -108,6 +108,7 @@ def target_from_fixture(fixture):
             "observeAnimatedRibbon": manifest.get("observeAnimatedRibbon") is True,
             "verifyNativeStageIdentity": manifest.get("verifyNativeStageIdentity") is True,
             "verifyStandingMicHidden": manifest.get("verifyStandingMicHidden") is True,
+            "verifyStageBackdrop": manifest.get("verifyStageBackdrop") is True,
             "verifyDetachedDonorPost": manifest.get("verifyDetachedDonorPost") is True}
 
 
@@ -554,6 +555,7 @@ class Playback:
         self.knee_readback = []
         self.standing_mic_readback = []
         self.standing_mic_draws = 0
+        self.backdrop_readback = []
         self.render_hook_armed = False
         self.last_post_frame = None
 
@@ -630,6 +632,13 @@ class Playback:
             self.standing_mic_draws += all(mic[key] for key in fields)
             self.standing_mic_readback.append({"seconds": round(post["seconds"], 6),
                                                **{key: mic[key] for key in fields}})
+        backdrop = post.get("backdrop")
+        fields = ("active", "rendererEnabled", "visible", "maskEnabled", "materialIdentity", "textureIdentity",
+                  "donorBoardsInactive")
+        if isinstance(backdrop, dict) and all(type(backdrop.get(key)) is bool for key in fields):
+            self.backdrop_readback.append({"seconds": round(post["seconds"], 6),
+                                          **{key: backdrop[key] for key in fields},
+                                          "textureSizeMatches": (backdrop.get("width"), backdrop.get("height")) == (960, 540)})
         if self.target.get("verifyDetachedDonorPost"):
             self.observe_optics(post)
         if self.post_transform:
@@ -801,6 +810,14 @@ class Playback:
             verified = len(rows) >= 3 and rows[0]["seconds"] < 5 and rows[-1]["seconds"] > 75 and not self.standing_mic_draws
             result["nativeStandingMicrophone"] = {"verified": verified, "samples": len(rows),
                                                   "renderableFrames": self.standing_mic_draws, "evidence": rows[:3] + rows[-3:]}
+        if self.target.get("verifyStageBackdrop"):
+            rows = self.backdrop_readback
+            visible = [row for row in rows if row["active"] and row["rendererEnabled"] and row["visible"]]
+            verified = (bool(visible) and all(row["materialIdentity"] and row["textureIdentity"] and
+                        row["textureSizeMatches"] and row["donorBoardsInactive"] and
+                        not row["maskEnabled"] for row in rows))
+            result["nativeStageBackdrop"] = {"verified": verified, "samples": len(rows),
+                                             "visibleFrames": len(visible), "firstVisible": visible[0] if visible else None}
         return result
 
     def metrics(self):
@@ -879,7 +896,7 @@ def run_registered(context):
                 playback.stage_cracker is not None, target.get("verifyCorrectedProp") is True,
                 observing_entry, proof.get("nativeSelectedPickerStage"), playback.ribbon is not None,
                 target.get("verifyNativeStageIdentity") is True, target.get("verifyDetachedDonorPost") is True,
-                target.get("verifyStandingMicHidden") is True), timeout=8)
+                target.get("verifyStandingMicHidden") is True, target.get("verifyStageBackdrop") is True), timeout=8)
             if observing_entry:
                 entry.observe(sample.get("scene"), sample.get("entry"))
             playback.observe(sample, time.monotonic())
@@ -920,10 +937,14 @@ def run_registered(context):
         if target.get("verifyStandingMicHidden"):
             proof["phase"] = "standing-microphone"
             require(proof["nativeStandingMicrophone"]["verified"], "The native stage microphone could still render.")
+        if target.get("verifyStageBackdrop"):
+            proof["phase"] = "stage-backdrop"
+            require(proof["nativeStageBackdrop"]["verified"], "The native stage did not render the revised backdrop.")
         proof.update(status="verified", phase="finished")
         result["status"] = VERIFIED
     except (AssertionError, RuntimeError, ValueError, OSError, KeyError) as error:
-        if playback is not None and proof["phase"] not in {"stage-identity", "member-prop", "stage-transform", "stage-shafts", "stage-cracker", "camera-optics", "standing-microphone"}:
+        if playback is not None and proof["phase"] not in {"stage-identity", "member-prop", "stage-transform", "stage-shafts", "stage-cracker",
+                                                          "camera-optics", "standing-microphone", "stage-backdrop"}:
             proof["phase"] = playback.phase
         proof.update(failureType=type(error).__name__)
         sites = {"run_registered", "metrics", "observe", "observe_finish", "identity", "require_standalone"}

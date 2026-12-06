@@ -7,6 +7,7 @@
   var registeredOpticalTracks = null;
   var registeredLegs = null, registeredLegSearches = 0;
   var registeredMicRoot = null, registeredMicSearches = 0;
+  var registeredDisplayRoot = null, registeredDisplaySearches = 0;
   ALLOW["UnityEngine.Shader"].push("GetGlobalTexture");
   SIG["UnityEngine.Shader::GetGlobalTexture"] = INT;
   ALLOW["UnityEngine.RenderTexture"].push("get_depth", "IsCreated");
@@ -45,6 +46,8 @@
       registeredLegSearches = 0;
       registeredMicRoot = null;
       registeredMicSearches = 0;
+      registeredDisplayRoot = null;
+      registeredDisplaySearches = 0;
     }
     result.live = H.call(selected, "get_LiveMasterId");
     result.musicGeneration = registeredGeneration;
@@ -215,7 +218,43 @@
       meshPresent: alive(filters[0]) && alive(inv(ctx, "UnityEngine.MeshFilter", "get_sharedMesh", filters[0]))};
   }
 
-  function registeredPostRender(director, playable, playableAsset, machine, rig, verifyOptics, member, verifyStandingMic) {
+  function registeredBackdrop(ctx, rig) {
+    var transform = "UnityEngine.Transform", renderer = "UnityEngine.Renderer";
+    if (!alive(registeredDisplayRoot) && registeredDisplaySearches++ < 8) {
+      registeredDisplayRoot = resolvePath(ctx, "/EntryPoint/Live/Stages/MainStage/Effect/dis_01");
+    }
+    if (!alive(registeredDisplayRoot)) return null;
+    var donorBoards = ["main_01", "sub_01"].map(function (name) {
+      return refValue(inv(ctx, transform, "Find", registeredDisplayRoot, [Il2Cpp.string(name)]));
+    });
+    if (!donorBoards.every(alive)) return null;
+    var monitor = refValue(inv(ctx, transform, "Find", rig, [Il2Cpp.string("bml_axisNode/LiveStage_root/monitor")]));
+    if (!alive(monitor)) return null;
+    var meshRenderer = H.findClass("UnityEngine.MeshRenderer", true);
+    var draw = refValue(inv(ctx, transform, "Find", monitor, [Il2Cpp.string("monitor_001_mesh")]));
+    var mask = refValue(inv(ctx, transform, "Find", monitor, [Il2Cpp.string("mon_dotmask")]));
+    if (!alive(draw) || !alive(mask)) return null;
+    var drawRenderers = componentsOf(ctx, draw, meshRenderer, 2);
+    var maskRenderers = componentsOf(ctx, mask, meshRenderer, 2);
+    if (drawRenderers.total !== 1 || maskRenderers.total !== 1) return null;
+    var display = drawRenderers[0];
+    var materials = items(inv(ctx, renderer, "get_sharedMaterials", display), 2);
+    var material = materials.total === 1 ? materials[0] : null;
+    if (!alive(material)) return null;
+    var property = inv(ctx, "UnityEngine.Shader", "PropertyToID", null, [Il2Cpp.string("_MainTex")]);
+    var texture = refValue(inv(ctx, "UnityEngine.Material", "GetTexture", material, [property]));
+    if (!alive(texture)) return null;
+    return {active: activeGo(ctx, draw), rendererEnabled: inv(ctx, renderer, "get_enabled", display) === true,
+      visible: inv(ctx, renderer, "get_isVisible", display) === true,
+      maskEnabled: inv(ctx, renderer, "get_enabled", maskRenderers[0]) === true,
+      donorBoardsInactive: !donorBoards.some(function (board) { return activeGo(ctx, board); }),
+      materialIdentity: stripName(nameOf(ctx, material)) === "monitor_001",
+      textureIdentity: nameOf(ctx, texture) === "StageTexture11",
+      width: inv(ctx, "UnityEngine.Texture", "get_width", texture),
+      height: inv(ctx, "UnityEngine.Texture", "get_height", texture)};
+  }
+
+  function registeredPostRender(director, playable, playableAsset, machine, rig, verifyOptics, member, verifyStandingMic, verifyBackdrop) {
     var manager = H.call(director, "get_CameraManager");
     var main = H.call(manager, "get_MainCamera"), camera = H.call(main, "get_Camera");
     if (!alive(camera) || !alive(rig)) return false;
@@ -251,6 +290,9 @@
             if (request.verifyStandingMic) {
               try { render.standingMic = registeredStandingMic(request.ctx); } catch (_) {}
             }
+            if (request.verifyBackdrop) {
+              try { render.backdrop = registeredBackdrop(request.ctx, request.rig); } catch (_) {}
+            }
             registeredLastRender = render;
           } catch (_) {}
         }
@@ -258,7 +300,7 @@
     }
     registeredPendingRender = {ctx: new Ctx("frame", {}), tid: Process.getCurrentThreadId(), camera: camera.handle,
       generation: registeredGeneration, playable: playable, playableAsset: playableAsset, machine: machine, rig: rig,
-      main: main, verifyOptics: verifyOptics, member: member, verifyStandingMic: verifyStandingMic};
+      main: main, verifyOptics: verifyOptics, member: member, verifyStandingMic: verifyStandingMic, verifyBackdrop: verifyBackdrop};
     return true;
   }
 
@@ -729,7 +771,7 @@
     return entryExceptionWatch;
   };
 
-  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker, withProp, withEntry, expectedPicker, withRibbon, withStageIdentity, verifyOptics, verifyStandingMic) {
+  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker, withProp, withEntry, expectedPicker, withRibbon, withStageIdentity, verifyOptics, verifyStandingMic, verifyBackdrop) {
     requireReady();
     return H.onMain(function () {
       var ctx = new Ctx("frame", {}), result = {scene: H.metadata().scene};
@@ -830,7 +872,7 @@
               result.seconds >= 78.6 && result.seconds <= 81);
             var kneeMember = kneeWindow && members.length === 1 && members[0].memberId === 9 ? members[0] : null;
             try { result.stagePostRenderArmed = registeredPostRender(director, playable, playableAsset, machine, rig,
-              verifyOptics === true, kneeMember, verifyStandingMic === true); } catch (_) {}
+              verifyOptics === true, kneeMember, verifyStandingMic === true, verifyBackdrop === true); } catch (_) {}
           }
           if (floorWindow) {
             try { result.stageFloor = registeredStageFloor(ctx, rig); } catch (_) { result.stageFloor = null; }

@@ -1,10 +1,10 @@
-name: Standalone GL verified 0540 dance retarget
+name: Standalone GL verified 0540 night stage
 
 on:
   workflow_dispatch:
     inputs:
       draft_asset_id:
-        description: Owner-only asset ID for the exact 0540 dance retarget package
+        description: Owner-only asset ID for the exact 0540 night stage package
         type: string
         required: true
 
@@ -55,14 +55,14 @@ jobs:
           set -euo pipefail
           umask 077
           package="$RUNNER_TEMP/standalone-stock/SIFAC-0540.sifasmv"
-          [[ "$DRAFT_ASSET_ID" == 838345795 ]]
+          [[ "$DRAFT_ASSET_ID" == 838807884 ]]
           gh api "repos/$GITHUB_REPOSITORY/releases/470192077" | \
             jq -e --argjson id "$DRAFT_ASSET_ID" '.draft == true and any(.assets[]; .id == $id
-              and .name == "SIFAC-0540-Mahoutsukai-Retarget.sifasmv"
-              and .state == "uploaded" and .size == 43465930)' >/dev/null
+              and .name == "SIFAC-0540-Mahoutsukai-Night-Stage.sifasmv"
+              and .state == "uploaded" and .size == 43423826)' >/dev/null
           gh api -H 'Accept: application/octet-stream' \
             "repos/$GITHUB_REPOSITORY/releases/assets/$DRAFT_ASSET_ID" > "$package"
-          printf '8e7b7d1a56d8d893c70bec66b0a20ef62f4112647448db959fa5da532e761d21  %s\n' "$package" | sha256sum --check --status
+          printf '27219152408b5287aabbe788e92a6cecc1d8958ae908c8727e7e60bf3633460e  %s\n' "$package" | sha256sum --check --status
       - name: Verify native rhythm endpoints reject both chartless metadata aliases
         run: go test -tags elichika_inprocess ./handler/live -run '^TestChartlessMVNeverStartsOrSkipsRhythmGameplay$' -count=1
       - name: Verify private 0540 native playback from ordinary Original deck input

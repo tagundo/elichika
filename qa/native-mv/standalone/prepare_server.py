@@ -11,9 +11,11 @@ from zipfile import ZipFile
 
 from registered_replay import SIFAC_STAGE_BINDING, target_from_fixture
 
-DRAFT_PACKAGE_SHA = "8e7b7d1a56d8d893c70bec66b0a20ef62f4112647448db959fa5da532e761d21"
-NATIVE_STAGE_FILE = "static/mvstudio_e2901966cf6de34c_84cc5cd1da1b"
-NATIVE_STAGE_SHA = "e2901966cf6de34cc4c501e8058e47f00368123e4209c90a8043946aa9a1b6b8"
+DRAFT_PACKAGE_SHA = "27219152408b5287aabbe788e92a6cecc1d8958ae908c8727e7e60bf3633460e"
+NATIVE_STAGE_FILE = "static/mvstudio_b7c35c4dc49fae6c_849e8ec7edf5"
+NATIVE_STAGE_SHA = "b7c35c4dc49fae6c9a42091c5c377c30ed732a59719fccce22a4b5f083bfc140"
+NATIVE_TIMELINE_FILE = "static/mvstudio_83018539443333b2_646de5913d3e"
+NATIVE_TIMELINE_SHA = "83018539443333b2f76ad875b8d676d440ee570dd96af54743493f7d7a8dcaa4"
 STANDALONE_NORMAL_DIFFICULTIES = ((93000101, 10), (93000201, 20))
 
 
@@ -61,15 +63,15 @@ def verify_chartless_normal_difficulties(destination, installed):
 def playback_registration(package, installed):
     with ZipFile(package) as archive:
         manifest = json.loads(archive.read("manifest.json"))
-    stage = manifest["targets"]["standalone"]["files"][NATIVE_STAGE_FILE]
-    if stage["sha256"] != NATIVE_STAGE_SHA:
-        raise ValueError("The standalone package does not carry the verified native stage payload.")
-    # The corrected body, timeline, and prop share the already verified stage payload.
+    files = manifest["targets"]["standalone"]["files"]
+    if (files[NATIVE_STAGE_FILE]["sha256"], files[NATIVE_TIMELINE_FILE]["sha256"]) != (NATIVE_STAGE_SHA, NATIVE_TIMELINE_SHA):
+        raise ValueError("The standalone package does not carry the verified night stage and native visibility tracks.")
     return {"liveId": installed["liveId"], "assetId": installed["assetId"], "pickerStageId": installed["pickerStageId"],
             "memberId": manifest["nicoMemberId"], "suitId": manifest["nicoCostumeId"],
             "durationSeconds": manifest["durationSeconds"], "musicId": 90540, "timelineKey": "2bbd7694",
             "scene": "bg0006_01_s1", "stageModelKey": "mvstage_60bd4cd09c596a0e", "verifyCorrectedProp": True,
             "observeAnimatedRibbon": True, "verifyNativeStageIdentity": True, "verifyDetachedDonorPost": True,
+            "verifyStandingMicHidden": True, "verifyStageBackdrop": True,
             "verifyStandalonePickerSlots": True,
             "nativeStageTimeline": {"target": SIFAC_STAGE_BINDING,
                                     "shaftActivationBindings": 9,
