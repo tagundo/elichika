@@ -1,6 +1,7 @@
 """Revise the installed 0540 pack with native stock Nico materials and performer lighting."""
 
 import argparse
+from dataclasses import dataclass
 from hashlib import sha256
 import json
 import os
@@ -32,6 +33,18 @@ SUIT_ID = 1000930001
 SLOT = 1
 ANDROID_CATALOGS = tuple(f"asset_a_{locale}.db" for locale in ("en", "ko", "zh"))
 _MEMBER_SHADER = (1, 8291131735116688333)
+
+
+@dataclass(frozen=True)
+class RevisionSource:
+    archive_sha256: str
+    catalogs: dict
+    model_pack: str
+    detach_counts: tuple[int, int]
+    directional_as_ambient: bool
+
+
+D_SOURCE = RevisionSource(EXPANDED_D, D_CATALOGS, D_MODEL_PACK, (3, 105), True)
 
 
 def _model_shader_pointers(raw):
@@ -111,7 +124,7 @@ def _timeline_bytes(base, profile, row):
     return raw
 
 
-def _rewrite_profile(base, profile, delta, target, model, lighting_profile, duration):
+def _rewrite_profile(base, profile, delta, target, model, lighting_profile, duration, source):
     from sifac_member_lighting import apply_performer_lighting
     from sifac_performer_light_tracks import detach_borrowed_performer_lighting
 
@@ -121,22 +134,23 @@ def _rewrite_profile(base, profile, delta, target, model, lighting_profile, dura
     suit, = _rows(master, "m_suit")
     performer, = _rows(master, "m_live_member_mapping")
     check((live["id"], suit["id"], suit["model_asset_path"], performer["position"], performer["suit_master_id"]) ==
-          (9300001, SUIT_ID, MODEL_KEY, SLOT, SUIT_ID), "The pack does not contain the known directional Original outfit.")
+          (9300001, SUIT_ID, MODEL_KEY, SLOT, SUIT_ID), "The pack does not contain the known scoped Original outfit.")
     timeline_key = live["timeline"]
     timeline = _managed_row(catalogs[ANDROID_CATALOGS[0]], "live_timeline", timeline_key)
     detached, detached_proof = detach_borrowed_performer_lighting(_timeline_bytes(base, profile, timeline))
-    check((detached_proof["detachedTracks"], detached_proof["detachedClips"]) == (3, 105),
-          "The directional 0540 donor lighting did not detach as expected.")
+    check((detached_proof["detachedTracks"], detached_proof["detachedClips"]) == source.detach_counts,
+          "The 0540 donor lighting did not match the required detached state.")
     raw_timeline, lighting = apply_performer_lighting(detached, lighting_profile, duration, member_slots=(SLOT,),
-                                                     directional_as_ambient=True)
-    check(lighting["applied"] and lighting["tracks"] == 1 and lighting["directionalAsAmbient"]["applied"]
+                                                     directional_as_ambient=source.directional_as_ambient)
+    folded = lighting.get("directionalAsAmbient", {}).get("applied", False)
+    check(lighting["applied"] and lighting["tracks"] == 1 and folded == source.directional_as_ambient
           and raw_timeline != detached,
           "The revised native timeline must carry the source-derived performer ambient.")
     affected_packages = set()
     replacements = {}
     for table, key, old, encrypted, pack_scope in (
         ("live_timeline", timeline_key, timeline["pack_name"], encrypt_bytes(raw_timeline), target),
-        ("member_model", MODEL_KEY, D_MODEL_PACK, model, "sifac-0540-native-model"),
+        ("member_model", MODEL_KEY, source.model_pack, model, "sifac-0540-native-model"),
     ):
         replacement = _new_pack(pack_scope, old, encrypted)
         check(replacement != old and f"static/{old}" in profile.files,
@@ -175,36 +189,36 @@ def _verify_catalog_scope(before, after):
               f"The lighting revision unexpectedly changed an unrelated catalog table: {db}.")
 
 
-def build(archive_path, output, stock_model, lighting_profile):
+def build_revision(archive_path, output, model, lighting_profile, source):
     output = Path(output)
     output = output.parent.resolve(strict=True) / output.name
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
-    model, model_proof = prepare_stock_model(stock_model)
+    check(model.startswith(b"UnityFS\0"), "Choose a verified plaintext Nico model bundle.")
     encrypted_model = encrypt_bytes(model)
     with TemporaryDirectory(prefix=".0540-native-ambient-", dir=output.parent) as temporary:
         staged = Path(temporary) / "song.sifasmv"
         profiles = {}
-        with _archive(archive_path, EXPANDED_D) as base, ZipFile(staged, "x") as updated:
+        with _archive(archive_path, source.archive_sha256) as base, ZipFile(staged, "x") as updated:
             package = _read_package(base)
             manifest = _archive_json(base.read("manifest.json"))
             check((package.live_id, package.asset_id, package.stage_id) == (93000, 9300001, 93000301)
-                  and set(package.profiles) == set(D_CATALOGS), "Choose the full expanded-history directional 0540 pack.")
+                  and set(package.profiles) == set(source.catalogs), "Choose the full preceding 0540 pack.")
             included = set()
             for target, parsed in package.profiles.items():
                 target_manifest = manifest["targets"][target]
                 name = f"catalog/{target}.json"
                 previous = base.read(name)
-                check(_descriptor(previous) == target_manifest["catalog"], "The directional catalog hash differs.")
+                check(_descriptor(previous) == target_manifest["catalog"], "The preceding catalog hash differs.")
                 delta = _archive_json(previous)
                 snapshot = _archive_json(previous)
                 inherited = _previous_catalogs(base, target, parsed, snapshot)
-                old_catalog, old_revision, old_history_count = D_CATALOGS[target]
+                old_catalog, old_revision, old_history_count = source.catalogs[target]
                 song, = _rows(snapshot["catalogs"]["masterdata.db"], "_elichika_mv_studio_song")
                 check((sha256(previous).hexdigest(), song["revision"], len(inherited)) ==
-                      (old_catalog, old_revision, old_history_count), "The input does not match the installed D catalog history.")
+                      (old_catalog, old_revision, old_history_count), "The input does not match the preceding catalog history.")
                 replacements, receipt = _rewrite_profile(base, parsed, delta, target, encrypted_model, lighting_profile,
-                                                         manifest["durationSeconds"])
+                                                         manifest["durationSeconds"], source)
                 _verify_catalog_scope(snapshot, delta)
                 catalog = _json(delta)
                 updated.writestr(_entry(name), catalog)
@@ -247,7 +261,12 @@ def build(archive_path, output, stock_model, lighting_profile):
             finally:
                 os.close(directory)
     return {"archive": describe(output, include_sha256=True), "bytes": output.stat().st_size,
-            "previousArchiveSha256": EXPANDED_D, "nativeStockModel": model_proof, "profiles": profiles}
+            "previousArchiveSha256": source.archive_sha256, "profiles": profiles}
+
+
+def build(archive_path, output, stock_model, lighting_profile):
+    model, proof = prepare_stock_model(stock_model)
+    return {**build_revision(archive_path, output, model, lighting_profile, D_SOURCE), "nativeStockModel": proof}
 
 
 def main():
