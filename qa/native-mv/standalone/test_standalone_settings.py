@@ -46,6 +46,19 @@ class StandaloneSettingsTest(unittest.TestCase):
         self.assertEqual(text_ocr.call_args_list, [call(image, scale=2, psm=11),
                                                   call(image, crop=box, scale=4, mode="pink", psm=7)])
 
+    def test_missing_cancel_retries_only_the_row_measured_from_the_current_ok(self):
+        image = Mock(height=1280)
+        missing = observed()
+        missing["observations"]["cancel_caption"] = None
+        cancel = {**CANCEL, "confidence": 90}
+        text_ocr = Mock(return_value=([cancel], {"scale": 4}))
+        analyzer = Mock(return_value=observed())
+        metadata = {"words": [FULL, LIGHT], "button_words": [OK]}
+        result = recover_settings_captions(image, metadata, missing, text_ocr, analyzer)
+        text_ocr.assert_called_once_with(image, crop=(0, 790, 480, 820), scale=4, psm=7)
+        analyzer.assert_called_once_with(image, {**metadata, "words": [FULL, LIGHT, cancel]}, "settings")
+        self.assertEqual(result["observations"]["settings_caption_ocr_transforms"], [{"scale": 4}])
+
     def test_fallback_cannot_discard_a_second_light_option(self):
         image = object()
         previous = observed(full=None, options=(LIGHT, AUTO))

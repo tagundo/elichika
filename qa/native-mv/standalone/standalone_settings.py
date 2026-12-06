@@ -1,5 +1,7 @@
 """Use another OCR resolution on the same native download settings frame."""
 
+from math import ceil, floor
+
 
 def _footer_button(metadata, cancel):
     if cancel is None:
@@ -17,8 +19,34 @@ def _same_caption(previous, current):
             and all(abs(a - b) <= 3 for a, b in zip(previous["bounds"], current["bounds"])))
 
 
+def _cancel_on_current_footer(image, ok, read_ocr):
+    left, top, _, bottom = ok["bounds"]
+    height = bottom - top
+    crop = (0, max(0, floor(top - height)), floor(left), min(image.height, ceil(bottom + height)))
+    if crop[2] <= 0 or crop[3] <= crop[1]:
+        return None, {}
+    words, transform = read_ocr(image, crop=crop, scale=4, psm=7)
+    candidates = [word for word in words if word["text"].casefold() == "cancel"
+                  and word["confidence"] >= 75
+                  and 0 <= word["bounds"][0] < word["bounds"][2] <= left
+                  and abs(word["bounds"][1] + word["bounds"][3] - top - bottom) <= height]
+    return (candidates[0] if len(candidates) == 1 else None), transform
+
+
 def recover_settings_captions(image, metadata, original, read_ocr, analyze):
     """Re-run the original state machine with measured captions from this PNG."""
+    previous = original["observations"]
+    if previous["cancel_caption"] is None and all(
+            previous.get(name) is not None for name in ("full_caption", "light_caption", "ok_caption")):
+        cancel, transform = _cancel_on_current_footer(image, previous["ok_caption"], read_ocr)
+        if cancel is not None:
+            reread = {**metadata, "words": [*metadata.get("words", ()), cancel]}
+            result = analyze(image, reread, "settings")
+            result["observations"]["settings_caption_ocr_transforms"] = [
+                *previous.get("settings_caption_ocr_transforms", ()), transform,
+            ]
+            return result
+
     words, transform = read_ocr(image, scale=2, psm=11)
     reread = {**metadata, "words": words}
     result = analyze(image, reread, "settings")
@@ -34,7 +62,6 @@ def recover_settings_captions(image, metadata, original, read_ocr, analyze):
             result = analyze(image, reread, "settings")
             captions = result["observations"]
 
-    previous = original["observations"]
     for name in ("full_caption", "light_caption", "ok_caption", "cancel_caption"):
         if previous[name] is not None and not _same_caption(previous[name], captions[name]):
             return original
