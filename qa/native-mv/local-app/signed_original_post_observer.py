@@ -162,6 +162,7 @@ def observe(device, worker, apk, toolkit, executable, *, body=False, playing=Fal
             ensure(observed.get("mainIdentityProof") == proof, "Unity did not confirm the independently observed thread")
             if held_face:
                 methods = {"arm":observer.exports_sync.stageheldarm, "read":observer.exports_sync.stageheldread,
+                           "fur-visibility":observer.exports_sync.stageheldfurvisibility,
                            "finish":observer.exports_sync.stageheldfinish}
                 yield lambda operation, *args: numeric_tree(bounded(lambda: methods[operation](*args),timeout=16))
             elif playing:

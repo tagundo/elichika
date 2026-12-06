@@ -1,6 +1,7 @@
   // Read the actual authored main camera while normal Stage playback is paused.
   var heldFaceHook = null, heldFaceFrames = [];
   var heldBeamCullHook = null, heldBeamRestore = null;
+  var heldFurRenderer = null;
 
   function heldStageBeams(ctx) {
     var go = "UnityEngine.GameObject", tr = "UnityEngine.Transform", renderer = "UnityEngine.Renderer";
@@ -205,6 +206,49 @@
     return found;
   }
 
+  function heldFurDraw(ctx, member) {
+    var root = resolvePath(ctx, member.root);
+    var kind = "UnityEngine.SkinnedMeshRenderer";
+    var renderers = componentsInChildren(ctx, root, H.findClass(kind, true), 48);
+    var matches = renderers.filter(function (draw) {
+      return alive(draw) && activeGo(ctx, draw)
+        && stripName(nameOf(ctx, draw)) === "nicomic_fur_mt_Bone1"
+        && pathInfo(ctx, draw).segments.includes("ElichikaHandProp");
+    });
+    if (renderers.total > 48 || matches.length !== 1 || H.call(matches[0], "get_enabled") !== true)
+      throw new Error("HELD_FUR_RENDERER_UNAVAILABLE");
+    return matches[0];
+  }
+
+  function heldFurChannels(ctx, renderer) {
+    var mesh = refValue(g(ctx, "UnityEngine.SkinnedMeshRenderer", "get_sharedMesh", renderer));
+    if (!alive(mesh)) return null;
+    var size = num(ctx, H.call(mesh, "get_vertexCount"), "heldFur.vertices");
+    if (size !== 9471) return null;
+    var readable = null;
+    try { readable = H.call(mesh, "get_isReadable") === true; } catch (_) {}
+    var source = {meshReadable:readable, count:size, verticesPerShell:231};
+    if (readable === false) return source;
+    function sample(getter, decode) {
+      try {
+        var data = H.call(mesh, getter);
+        var length = Number(data.length);
+        if (length !== size) return {length:length};
+        var shells = [];
+        for (var shell = 0; shell < 41; shell++) {
+          var first = shell * 231;
+          shells.push([decode(data.get(first)), decode(data.get(first + 115))]);
+        }
+        return {length:length, samples:shells};
+      } catch (_) { return null; }
+    }
+    source.colorAlpha8 = sample("get_colors32", function (value) { return value.handle.add(3).readU8(); });
+    var uv = function (value) { return raw(ctx, value, 2, "heldFur.uv", 9); };
+    source.uv0 = sample("get_uv", uv);
+    source.uv2 = sample("get_uv2", uv);
+    return source;
+  }
+
   function heldMemberSpots(ctx) {
     var result = [];
     ["MemberSpotLightShaft", "LiveCoreMemberSpotlightArea"].forEach(function (name, kind) {
@@ -219,7 +263,7 @@
     return result;
   }
 
-  rpc.exports.stageheldarm = function (targetSeconds, wantSuit, wantShader, flareMode) {
+  rpc.exports.stageheldarm = function (targetSeconds, wantSuit, wantShader, flareMode, probeFur) {
     requireReady();
     if (!Number.isFinite(targetSeconds) || targetSeconds < 0 || targetSeconds > 110.7)
       throw new Error("HELD_FACE_INVALID_TIME");
@@ -262,6 +306,11 @@
       var callback = H.findClass("UnityEngine.Camera", true).method("FireOnPostRender", 1);
       if (!callback.isStatic || callback.parameters[0].type.name !== "UnityEngine.Camera" || callback.virtualAddress.isNull())
         throw new Error("HELD_FACE_RENDER_CALLBACK_MISSING");
+      var fur = probeFur ? heldFurDraw(ctx, members[0]) : null, furChannels = null;
+      if (fur) {
+        heldFurRenderer = fur;
+        try { furChannels = heldFurChannels(ctx, fur); } catch (_) {}
+      }
       var flare = flareMode ? heldStageBeams(ctx) : null, hidden = [];
       if (flareMode === "hidden" || flareMode === "overlay-hidden") {
         var hideDraws = flareMode === "hidden" ? flare.beams : flare.overlay.draws;
@@ -331,6 +380,8 @@
             var row = {clock:clock, camera:cameraState, actorLighting:fixed.actorLighting,
               face:fixed.face, memberSpots:fixed.memberSpots, props:fixed.props, propReadIssue:fixed.propReadIssue,
               cameraPaused:H.call(manager,"get_IsPause") === true};
+            if (alive(fur)) row.heldFur = {rendererId:iid(fur),
+              enabled:H.call(fur, "get_enabled") === true, visible:H.call(fur, "get_isVisible") === true};
             if (flare) {
               function effectRows(effect) {
                 return {present:effect.present, active:effect.active, draws:effect.draws.map(function (draw) {
@@ -353,12 +404,24 @@
           }
         }
       });
-      return {before:before, after:after, wokeCamera:woke,
+      return {before:before, after:after, wokeCamera:woke, furChannels:furChannels,
         actorIdentity:{memberId:members[0].memberId,suitId:members[0].suitId}};
     });
   };
 
   rpc.exports.stageheldread = function () { return heldFaceFrames.slice(); };
+  rpc.exports.stageheldfurvisibility = function (enabled) {
+    return H.onMain(function () {
+      var draw = heldFurRenderer;
+      if (!heldFaceHook || !alive(draw) || typeof enabled !== "boolean")
+        throw new Error("HELD_FUR_VISIBILITY_UNAVAILABLE");
+      H.call(draw, "set_enabled", [enabled]);
+      if (H.call(draw, "get_enabled") !== enabled)
+        throw new Error("HELD_FUR_VISIBILITY_WRITE_UNCONFIRMED");
+      return {rendererId:iid(draw), enabled:enabled};
+    });
+  };
+
   rpc.exports.stageheldfinish = function () {
     if (heldBeamCullHook) {
       heldBeamCullHook.detach();
@@ -366,10 +429,15 @@
     }
     var restore = heldBeamRestore;
     heldBeamRestore = null;
+    var fur = heldFurRenderer;
+    heldFurRenderer = null;
     if (heldFaceHook) {
       heldFaceHook.detach();
       heldFaceHook = null;
     }
     heldFaceFrames = [];
-    return restore ? H.onMain(restore) : null;
+    return restore || fur ? H.onMain(function () {
+      if (restore) restore();
+      if (alive(fur) && H.call(fur, "get_enabled") !== true) H.call(fur, "set_enabled", [true]);
+    }) : null;
   };

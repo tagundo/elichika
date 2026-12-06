@@ -10,7 +10,7 @@ from editor_transport_qa import APP, Device, ensure, wait_for
 from install_mv_song_pack_qa import catalog, device_hashes, forwarded, ready_tool, verify_catalog
 from signed_original_post_observer import observe as observe_native
 from verify_signed_0540_costume_selection import CLONE, costume_capability, save, select_costume, stage_webview
-from verify_signed_0540_shader_pair import DONOR, matrix_delta, native_materials, paused_capture, worker_ready
+from verify_signed_0540_shader_pair import DONOR, FUR_CROPS, matrix_delta, native_materials, paused_capture, worker_ready
 from verify_signed_0540_shared_lighting import package_files
 from verify_signed_owned_motion_upgrade import android_user, install_signed, launch_stage, package_uid, stage_motion_receipt
 from verify_signed_stage_document_picker import (
@@ -129,7 +129,8 @@ def capture(device, pid, args, report, frames, tag, suit, shader, times):
     with observe_native(device, worker, args.apk, args.post_observer_toolkit, args.post_observer_server,
                         held_face=True) as native:
         for seconds in times:
-            frame = paused_capture(device,pid,args,tag,suit,shader,seconds,worker,stable_viewport,native)
+            probe = args.visual_fur and tag == 'candidate' and seconds in FUR_CROPS
+            frame = paused_capture(device,pid,args,tag,suit,shader,seconds,worker,stable_viewport,native,probe_fur=probe)
             frames[f'{seconds:.3f}'] = frame
             save(args.report,report)
     return worker
@@ -224,9 +225,11 @@ def main():
     cli.add_argument('--with-ambient-timeline', action='store_true')
     cli.add_argument('--fresh-candidate', action='store_true')
     cli.add_argument('--held-prop-expected', type=json.loads)
+    cli.add_argument('--visual-fur', action='store_true')
     args = cli.parse_args()
     held_prop = args.held_prop_expected is not None
     ensure(not (held_prop and args.with_ambient_timeline), 'Choose the exact prop or stage payload comparison')
+    ensure(not args.visual_fur or held_prop, 'The visual fur comparison requires the mounted prop verifier')
     if held_prop:
         ensure(set(args.held_prop_expected) == set(PROP_MATERIALS)
                and all(draw.get('shader') for draw in args.held_prop_expected.values()),
@@ -316,6 +319,12 @@ def main():
             compare(report,args.previous_shader,args.pack_shader,neutral_default=args.with_ambient_timeline or held_prop)
             if held_prop:
                 compare_held_prop(report,args.held_prop_expected)
+            if args.visual_fur:
+                visibility = {f'{seconds:.3f}':report['samples']['candidate'][f'{seconds:.3f}']['furVisibility']
+                              for seconds in FUR_CROPS}
+                report['furVisibility'] = visibility
+                ensure(all(row['furPixels'] >= 24 for row in visibility.values()),
+                       'The supported fur draw did not contribute repeatable visible pixels in both close-ups')
             save(args.report,report)
             if args.alternate:
                 report['phase'] = 'sample-stock-donor'

@@ -1,8 +1,8 @@
-name: Verify 0540 held prop materials on signed Android Original Stage
+name: Verify visible 0540 shell fur on signed Android Original Stage
 
 on:
   push:
-    branches: [codex/verify-0540-held-prop-material]
+    branches: [codex/verify-0540-held-fur-visibility]
 
 permissions:
   actions: read
@@ -25,10 +25,10 @@ jobs:
       PREVIOUS_EDITOR_CATALOG: 600f548d8a26f56fd07f3ea3a97bf765fff8c666e305e165a922cee69e2ac94e
       PREVIOUS_BYTES: '72697180'
       PREVIOUS_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_tone_balanced
-      REVISION_SHA: 999ee9ac843096e2a58c0b5613d22ebd154dc674fc4bac320d8bfd576565e62f
+      REVISION_SHA: b093e21f9e81f539ec9b3c3ab67c1b41706db41dbde347bc1e461075ed9d6d04
       REVISION_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_tone_balanced
-      REVISION_EDITOR_CATALOG: f63b33773400cc206b52f4e1506f599bea6f0ded60a490e3bed8aa0f03f5c977
-      REVISION_BYTES: '72920097'
+      REVISION_EDITOR_CATALOG: 0f790563e4ac4e60aaa6d23879a45d953d961e26f45dc769bfa490d2d2f4d3c7
+      REVISION_BYTES: '72890941'
       EXPECTED_HELD_PROP: >-
         {"nicomic_mt":{"shader":"Elichika/MemberProp/9300001_0ee810d2111877bc_solid",
         "tint":[0.82352942,0.78431374,0.78431374,1],"rimIntensity":0},
@@ -202,7 +202,7 @@ jobs:
             --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$FIXED_APK_SHA" \
             --previous "$work/previous.sifasmv" --previous-sha256 "$PREVIOUS_SHA" \
             --previous-catalog-sha256 "$PREVIOUS_EDITOR_CATALOG" --motion-sha256 "$SHARED_MOTION_SHA" \
-            --previous-shader "$PREVIOUS_SHADER" --held-prop-expected "$EXPECTED_HELD_PROP" \
+            --previous-shader "$PREVIOUS_SHADER" --held-prop-expected "$EXPECTED_HELD_PROP" --visual-fur \
             --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --pack-catalog-sha256 "$REVISION_EDITOR_CATALOG" \
             --pack-shader "$REVISION_SHADER" --capture "$work/headers.log" --report "$work/result.json" \
             --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" --frames "$work/private-frames"; then
@@ -230,7 +230,7 @@ jobs:
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-held-prop-materials
+          name: sealed-0540-held-fur-visibility
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
@@ -253,6 +253,10 @@ jobs:
               and (.propComparisons|length)==3 and .propIssues==[]
               and all(.propComparisons[][]; length==3)
               and all(.propComparisons[][][]; .visible and .underHandProp and .shaderSupported)
+              and ((.furVisibility|keys)==["46.100","90.075"])
+              and all(.furVisibility[]; .furPixels>=24 and .initial.enabled
+                and (.hidden.enabled==false) and .restored.enabled and .restored.visible
+                and (.initial.rendererId==.hidden.rendererId and .initial.rendererId==.restored.rendererId))
             ' "$work/result.json" >/dev/null
       - name: Remove disposable device and inputs
         if: always()

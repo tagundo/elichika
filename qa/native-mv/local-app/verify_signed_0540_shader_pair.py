@@ -17,6 +17,7 @@ from verify_signed_stage_document_picker import UPDATE_FILE, WEB_PREVIEW, declar
 DONOR = 400092002
 SNOW = 400092001
 CUES = (17.470, 5.917, 15.550, 28.133)
+FUR_CROPS = {46.100: (967, 0, 1216, 216), 90.075: (795, 147, 1069, 419)}
 
 
 def precise_seek(device, pid, seconds):
@@ -61,7 +62,21 @@ def matrix_delta(first, second):
             for name in ('projection','worldToCamera')}
 
 
-def paused_capture(device,pid,args,tag,suit,shader,target,worker,viewport,native):
+def prop_pixels(before, hidden, restored, target):
+    roi = FUR_CROPS[target]
+    on, off, back = [frame.crop(roi).convert('RGB').getdata() for frame in (before, hidden, restored)]
+    repeatable = contribution = 0
+    for start, removed, returned in zip(on, off, back, strict=True):
+        if max(abs(a-b) for a,b in zip(start,returned,strict=True)) <= 3:
+            repeatable += 1
+            if all(max(abs(a-b) for a,b in zip(visible,removed,strict=True)) >= 8
+                   for visible in (start,returned)):
+                contribution += 1
+    return {'crop':list(roi),'stablePixels':repeatable,'furPixels':contribution,
+            'cropPixels':len(on)}
+
+
+def paused_capture(device,pid,args,tag,suit,shader,target,worker,viewport,native,*,probe_fur=False):
     old={match[1] for match in SEEK_ACK.finditer(device.native_mv_log(worker))}
     actual=precise_seek(device,pid,target)
 
@@ -74,10 +89,10 @@ def paused_capture(device,pid,args,tag,suit,shader,target,worker,viewport,native
         return None
 
     ack=wait_for('a new exact paused original timeline and audio acknowledgement',acknowledge,18)
-    started=native('arm',actual,suit,shader)
+    started=native('arm',actual,suit,shader,None,True) if probe_fur else native('arm',actual,suit,shader)
     reference=started['after']
 
-    def settled(after):
+    def settled(after, fur_enabled=None):
         rows=native('read')
         latest=[row for row in rows if row.get('clock') and row['clock']['frame'] > after]
         if not latest:
@@ -87,7 +102,14 @@ def paused_capture(device,pid,args,tag,suit,shader,target,worker,viewport,native
         ensure(clock['playState']==0 and clock['audioPaused'] and not row['cameraPaused']
                and clock['audioMs']==reference['audioMs'] and abs(clock['seconds']-reference['seconds'])<.001,
                'The authored live camera did not hold the acknowledged paused frame')
+        if fur_enabled is not None and (row.get('heldFur') or {}).get('enabled') != fur_enabled:
+            return None
         return row if row.get('actorLighting') and row.get('camera') else None
+
+    def write_picture(image, label):
+        path=args.frames/f'0540-Original-{label}-Paused-{round(target*1000):06d}.png'
+        image.save(path,format='PNG',optimize=True)
+        return {'name':path.name,'sha256':sha256(path.read_bytes()).hexdigest(),'bytes':path.stat().st_size}
 
     try:
         before=wait_for('fresh main-camera drawing of the paused face',lambda:settled(reference['frame']),15)
@@ -97,14 +119,36 @@ def paused_capture(device,pid,args,tag,suit,shader,target,worker,viewport,native
         after=wait_for('fresh paused main-camera draw after capture',lambda:settled(before['clock']['frame']),15)
         delta=matrix_delta(before['camera'],after['camera'])
         ensure(max(delta.values())<.001,'Authored camera moved across the paused compositor grab')
-        name=f'0540-Original-{tag}-Paused-{round(target*1000):06d}.png'
-        path=args.frames/name
         frame={**after,'actorIdentity':started['actorIdentity'],'requestedSeconds':target,
                'renderedSeconds':after['clock']['seconds'],'seekAck':ack,'clockBeforeCapture':before['clock'],
                'cameraDeltaDuringCapture':delta,'wokeFrozenCamera':started['wokeCamera'],'viewport':list(viewport)}
         native_materials({'frames':[frame]},suit,shader)
-        picture.save(path,format='PNG',optimize=True)
-        frame.update(name=name,sha256=sha256(path.read_bytes()).hexdigest(),bytes=path.stat().st_size)
+        if probe_fur:
+            initial = after['heldFur']
+            ensure(initial['enabled'] and initial['visible'], 'The initial fur renderer was not visible')
+            passes = []
+            previous_frame = after['clock']['frame']
+            for enabled in (False, True):
+                change = native('fur-visibility', enabled)
+                ensure(change['rendererId'] == initial['rendererId'], 'The held fur renderer changed during diagnosis')
+                first = wait_for('two fresh draws for the toggled fur renderer',
+                                 lambda:settled(previous_frame+2,enabled),15)
+                image = visible_picture(device,pid,worker,viewport,args.frames)
+                fresh = wait_for('the fur draw after its Android screenshot',
+                                 lambda:settled(first['clock']['frame'],enabled),15)
+                ensure(fresh['heldFur']['rendererId']==initial['rendererId']
+                       and (not enabled or fresh['heldFur']['visible'])
+                       and max(matrix_delta(after['camera'],fresh['camera']).values())<.001,
+                       'The fur comparison did not hold the same renderer and authored camera')
+                passes.append((image,fresh))
+                previous_frame = fresh['clock']['frame']
+            (hidden,hidden_state),(restored,restored_state) = passes
+            frame['furVisibility'] = {**prop_pixels(picture, hidden, restored, target),
+                'initial':initial,'hidden':{**hidden_state['heldFur'],**write_picture(hidden,'fur-hidden')},
+                'restored':{**restored_state['heldFur'],**write_picture(restored,'fur-restored')},
+                'clockFrames':[after['clock']['frame'],hidden_state['clock']['frame'],restored_state['clock']['frame']],
+                'meshChannels':started.get('furChannels')}
+        frame.update(write_picture(picture,tag))
         return frame
     finally:
         native('finish')
