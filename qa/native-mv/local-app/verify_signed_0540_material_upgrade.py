@@ -22,17 +22,26 @@ from verify_signed_stage_document_picker import (
 VIEWPORT = [6, 172, 1216, 532]
 CUES = (15.550, 46.100, 90.075)
 MOUTH_SLOTS = (4, 0, 1)
+PROP_MATERIALS = ('nicomic_mt', 'nicomic_fur_mt')
 NATIVE_ACTION = ('Open native MV', 'Reopen native preview', 'Reload native MV')
 NATIVE_EVENT = re.compile(r'MV_(?:EDITOR|WORKER)|original MV stage|AssetBundle|Shader|Vulkan|GfxDevice', re.I)
 
 
-def changed_payloads(path, *, with_ambient_timeline):
+def changed_payloads(path, *, with_ambient_timeline, held_prop=False):
     with ZipFile(path) as archive:
         catalogs = json.loads(archive.read('catalog/editor.json'))['catalogs']
 
     def inserted(db, table):
         data = catalogs[db][table]
         return [dict(zip(data['columns'], after, strict=True)) for before, after in data['rows'] if before is None]
+
+    if held_prop:
+        song = inserted('masterdata.db', 'm_live_3d_asset')
+        ensure(len(song) == 1 and song[0]['id'] == 9300001, 'Expected one 0540 prop registration')
+        key = song[0]['live_prop_skeleton_asset_path']
+        props = [row for row in inserted('asset_a_en.db', 'live_prop_skeleton') if row['asset_path'] == key]
+        ensure(len(props) == 1 and isinstance(props[0]['pack_name'], str), 'Expected the bound Android 0540 prop payload')
+        return {'prop':f"static/{props[0]['pack_name']}"}
 
     stage = inserted('asset_a_en.db', 'stage')
     ensure(len(stage) == 1 and isinstance(stage[0].get('pack_name'), str), 'Expected one registered Android stage payload')
@@ -146,6 +155,49 @@ def compare(report, baseline_shader, candidate_shader, *, neutral_default):
                f'{key} did not render the same head and body geometry and texture sizes')
 
 
+def compare_held_prop(report, expected):
+    def same_color(actual, reference):
+        return (isinstance(actual, list) and len(actual) == len(reference)
+                and all(isinstance(value, (int, float)) and abs(value-target) <= .00001
+                        for value, target in zip(actual, reference, strict=True)))
+
+    comparison = report['propComparisons'] = {}
+    for seconds in CUES:
+        key = f'{seconds:.3f}'
+        arms = {}
+        for trial in ('baseline', 'candidate'):
+            frame = report['samples'][trial][key]
+            draws = [draw for draw in frame['props'] if draw.get('underHandProp') and draw.get('active')
+                     and draw.get('enabled') and draw.get('visible') and draw.get('includedInMainCamera')]
+            materials = {draw['materialAsset']: draw for draw in draws}
+            ensure(len(draws) == len(materials) == 2 and set(materials) == set(PROP_MATERIALS),
+                   f'{key} did not draw both original mounted prop materials in {trial}')
+            for name in PROP_MATERIALS:
+                draw = materials[name]
+                dimensions = draw['texture']
+                ensure(draw['shaderSupported'] and draw['rendererAsset']
+                       and type(draw['vertexCount']) is int and draw['vertexCount'] > 0
+                       and dimensions and dimensions['width'] > 0 and dimensions['height'] > 0,
+                       f'{key} did not read the live {name} shader, renderer geometry and main texture in {trial}')
+            arms[trial] = materials
+        comparison[key] = arms
+        for name in PROP_MATERIALS:
+            before, after = (arms[trial][name] for trial in ('baseline','candidate'))
+            ensure(before['shader'] == 'AS/MemberProp'
+                   and same_color(before['tint'], [.82352942,.78431374,.78431374,1])
+                   and before['rimIntensity'] == 0, f'{key} did not match the witnessed Clear Materials prop lighting')
+            identity = ('rendererAsset', 'vertexCount')
+            ensure(all(before[field] == after[field] for field in identity) and before['texture'] == after['texture'],
+                   f'{key} changed the mounted {name} renderer or its original main texture')
+            for field, value in expected[name].items():
+                actual = after.get(field)
+                if isinstance(value, dict):
+                    matches = isinstance(actual, dict) and all(actual.get(key) == item for key, item in value.items())
+                else:
+                    matches = same_color(actual, value) if isinstance(value, list) else actual == value
+                ensure(matches, f'{key} rendered an unexpected {name} {field}')
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     for name in ('apk','previous','pack','capture','report','frames','post-observer-server','post-observer-toolkit'):
@@ -156,7 +208,14 @@ def main():
     cli.add_argument('--alternate', action='store_true')
     cli.add_argument('--with-ambient-timeline', action='store_true')
     cli.add_argument('--fresh-candidate', action='store_true')
+    cli.add_argument('--held-prop-expected', type=json.loads)
     args = cli.parse_args()
+    held_prop = args.held_prop_expected is not None
+    ensure(not (held_prop and args.with_ambient_timeline), 'Choose the exact prop or stage payload comparison')
+    if held_prop:
+        ensure(set(args.held_prop_expected) == set(PROP_MATERIALS)
+               and all(draw.get('shader') for draw in args.held_prop_expected.values()),
+               'Pin the candidate shaders for both held prop materials')
     report = {'status':'IN_PROGRESS','phase':'pins','apkSha256':args.apk_sha256,
               'samples':{'baseline':{},'candidate':{}},'trials':{}}
     device = pid = None
@@ -168,11 +227,11 @@ def main():
                and any(row['sha256']==args.previous_catalog_sha256 for row in ancestors),
                'Candidate does not preserve the exact revision and stage motion ancestry')
         old, new = before['files'],after['files']
-        old_changed,new_changed = (changed_payloads(path,with_ambient_timeline=args.with_ambient_timeline)
+        old_changed,new_changed = (changed_payloads(path,with_ambient_timeline=args.with_ambient_timeline,held_prop=held_prop)
                                    for path in (args.previous,args.pack))
         ensure(old.keys()-new.keys()==set(old_changed.values()) and new.keys()-old.keys()==set(new_changed.values())
                and all(old[key]==new[key] for key in old.keys() & new.keys()),
-               'Expected only the declared stage and ambient timeline payloads to change')
+               'Expected only the declared material payloads to change')
         report['replacedEditorPayloads'] = {label:{'baseline':old[old_changed[label]]['sha256'],
                                                    'candidate':new[new_changed[label]]['sha256']} for label in old_changed}
         device = Device('adb',args.serial,isolated_editor=True)
@@ -220,7 +279,7 @@ def main():
                            'Reopening 3D Stage changed the same-user v15 installation')
                     report['freshCandidateProcess'] = {'before':previous_pid,'after':pid,'sameUid':True}
                 report['phase'] = f'install-{trial_name}'
-                trial = report['trials'][trial_name] = {'packageSha256':digest}
+                trial = report['trials'][trial_name] = {'packageSha256':digest,'editorPid':pid}
                 jobs.add(install_through_picker(device,editor,root,args.capture,filename,registered,trial,jobs))
                 verify_catalog(catalog(editor))
                 ensure(registry(device,root)==expected_catalog and stage_motion_receipt(device,root)==new_motion,
@@ -231,11 +290,17 @@ def main():
                 save(args.report,report)
                 observe(device,'the original 3D Stage',label=WEB_PREVIEW,seconds=210,enabled=True)
                 worker = capture(device,pid,args,report,report['samples'][trial_name],trial_name,CLONE,shader,CUES)
-            ensure(package_uid(device,user)==uid and android_user(device)==user, 'The material update changed Android app identity')
+                trial['originalWorkerPid'] = worker
+            ensure(package_uid(device,user)==uid and android_user(device)==user and device.pid()==pid,
+                   'The material update changed the expected Android app identity or process')
             ensure(all(report['trials']['baseline']['files'][key]==report['trials']['candidate']['files'][key]
-                       for key in old.keys() & new.keys()), 'The update changed a shared non-stage payload')
-            report.update(sameAndroidUser=True,preservedFiles=len(old.keys() & new.keys()),phase='compare')
-            compare(report,args.previous_shader,args.pack_shader,neutral_default=args.with_ambient_timeline)
+                       for key in old.keys() & new.keys()), 'The update changed a shared payload')
+            same_editor = report['trials']['baseline']['editorPid'] == report['trials']['candidate']['editorPid']
+            report.update(sameAndroidUser=True,sameEditorProcess=same_editor,
+                          preservedFiles=len(old.keys() & new.keys()),phase='compare')
+            compare(report,args.previous_shader,args.pack_shader,neutral_default=args.with_ambient_timeline or held_prop)
+            if held_prop:
+                compare_held_prop(report,args.held_prop_expected)
             save(args.report,report)
             if args.alternate:
                 report['phase'] = 'sample-stock-donor'

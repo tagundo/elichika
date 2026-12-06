@@ -97,6 +97,10 @@ def numeric_tree(value):
                 or (key in ("materialAsset", "meshAsset") and isinstance(value, str)
                     and (re.fullmatch(r"ch0009_[0-9A-Za-z_]{1,55}", value)
                          or value in ("nicomic_mt", "nicomic_fur_mt")))
+                or (key in ("rendererAsset", "textureAsset") and isinstance(value, str)
+                    and re.fullmatch(r"[0-9A-Za-z_.() -]{1,60}", value))
+                or (key == "propReadIssue" and isinstance(value, str)
+                    and re.fullmatch(r"(?:Error: )?MVDUMP_[0-9A-Za-z_.: -]{1,140}", value))
                 or (key == "name" and value in ("LeftUpLeg", "RightUpLeg"))
                 else numeric_tree(value) for key, value in value.items()}
     if isinstance(value, list):

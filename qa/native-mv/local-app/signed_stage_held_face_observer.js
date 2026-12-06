@@ -149,28 +149,60 @@
       audioMs:H.call(music, "get_MusicPlayingTime"), audioPaused:H.call(music, "get_IsPausedMusic") === true};
   }
 
-  function heldPropLighting(ctx, member) {
+  function heldPropLighting(ctx, member, camera) {
     var root = resolvePath(ctx, member.root);
     if (!alive(root)) return [];
     var renderer = "UnityEngine.Renderer", material = "UnityEngine.Material";
     var draws = componentsInChildren(ctx, root, H.findClass(renderer, true), 48);
     if (draws.total > 48) return [];
-    var found = {};
+    var mask = g(ctx, "UnityEngine.Camera", "get_cullingMask", camera, enumInt);
+    function textureOf(slot, name) {
+      var property = propertyId(ctx, name);
+      if (!inv(ctx, material, "HasProperty", slot, [property])) return null;
+      var texture = refValue(inv(ctx, material, "GetTexture", slot, [property]));
+      return alive(texture) ? {textureAsset:nameOf(ctx, texture),
+        width:inv(ctx, "UnityEngine.Texture", "get_width", texture),
+        height:inv(ctx, "UnityEngine.Texture", "get_height", texture)} : null;
+    }
+    var found = [];
     draws.filter(alive).forEach(function (draw) {
-      if (!activeGo(ctx, draw) || inv(ctx, renderer, "get_enabled", draw) !== true ||
-          inv(ctx, renderer, "get_isVisible", draw) !== true) return;
       items(inv(ctx, renderer, "get_sharedMaterials", draw), 16).filter(alive).forEach(function (slot) {
         var label = stripName(nameOf(ctx, slot));
         if (!['nicomic_mt', 'nicomic_fur_mt'].includes(label)) return;
         var shader = refValue(inv(ctx, material, "get_shader", slot));
-        if (!alive(shader) || nameOf(ctx, shader) !== "AS/MemberProp") return;
-        var tint = inv(ctx, material, "GetColor", slot, [propertyId(ctx, "_TintColor")]);
-        var rim = inv(ctx, material, "GetFloat", slot, [propertyId(ctx, "_RimglightIntensity")]);
-        found[label] = {materialAsset:label, shader:"AS/MemberProp",
-          tint:raw(ctx, tint, 4, "heldProp.tint", 8), rimIntensity:num(ctx, rim, "heldProp.rim", 8)};
+        var colors = {};
+        ["_TintColor", "_AmbientColor", "_RimlightColor"].forEach(function (name) {
+          var prop = propertyId(ctx, name);
+          if (inv(ctx, material, "HasProperty", slot, [prop]))
+            colors[name] = raw(ctx, inv(ctx, material, "GetColor", slot, [prop]), 4, "heldProp." + name, 8);
+        });
+        var rim = propertyId(ctx, "_RimglightIntensity");
+        var mesh = null, skin = "UnityEngine.SkinnedMeshRenderer", filter = "UnityEngine.MeshFilter";
+        if (isA(draw, H.findClass(skin, true))) mesh = refValue(inv(ctx, skin, "get_sharedMesh", draw));
+        else {
+          var component = refValue(g(ctx, "UnityEngine.Component", "GetComponent", draw, null,
+            [H.findClass(filter, true).type.object]));
+          if (alive(component)) mesh = refValue(inv(ctx, filter, "get_sharedMesh", component));
+        }
+        var node = refValue(inv(ctx, "UnityEngine.Component", "get_gameObject", draw));
+        var layer = g(ctx, "UnityEngine.GameObject", "get_layer", node, enumInt);
+        found.push({materialAsset:label, materialId:iid(slot), rendererId:iid(draw),
+          rendererAsset:stripName(nameOf(ctx, draw)), underHandProp:pathInfo(ctx, draw).segments.includes("ElichikaHandProp"),
+          active:activeGo(ctx, draw), enabled:inv(ctx, renderer, "get_enabled", draw) === true,
+          visible:inv(ctx, renderer, "get_isVisible", draw) === true,
+          layer:layer, includedInMainCamera:Number.isInteger(layer) && Number.isInteger(mask) && (mask & (1 << layer)) !== 0,
+          shader:alive(shader) ? nameOf(ctx, shader) : null,
+          shaderSupported:alive(shader) && H.call(shader, "get_isSupported") === true,
+          queue:inv(ctx, material, "get_renderQueue", slot), tint:colors._TintColor || null,
+          ambient:colors._AmbientColor || null, rimColor:colors._RimlightColor || null,
+          rimIntensity:inv(ctx, material, "HasProperty", slot, [rim]) ?
+            num(ctx, inv(ctx, material, "GetFloat", slot, [rim]), "heldProp.rim", 8) : null,
+          bounds:g(ctx, renderer, "get_bounds", draw, function (v) { return raw(ctx, v, 6, "heldProp.bounds", 9); }),
+          vertexCount:alive(mesh) ? num(ctx, H.call(mesh, "get_vertexCount"), "heldProp.vertices") : null,
+          texture:textureOf(slot, "_MainTex"), furNoise:textureOf(slot, "_RimlightTex")});
       });
     });
-    return Object.values(found);
+    return found;
   }
 
   function heldMemberSpots(ctx) {
@@ -275,9 +307,10 @@
               });
               var spots = null;
               try { spots = heldMemberSpots(read); } catch (_) {}
-              var props = [];
-              try { props = heldPropLighting(read, members[0]); } catch (_) {}
-              fixed = {actorLighting:readActorLighting(read, actor), memberSpots:spots, props:props,
+              var props = [], propReadIssue = null;
+              try { props = heldPropLighting(read, members[0], camera); }
+              catch (error) { propReadIssue = String(error).slice(0, 160); }
+              fixed = {actorLighting:readActorLighting(read, actor), memberSpots:spots, props:props, propReadIssue:propReadIssue,
                 face:{bounds:g(read,"UnityEngine.Renderer","get_bounds",renderer,function (v) {
                     return raw(read, v, 6, "heldFace.bounds", 9);
                   }), weights:shape, weightCount:all.count}};
@@ -296,7 +329,7 @@
               }
             }
             var row = {clock:clock, camera:cameraState, actorLighting:fixed.actorLighting,
-              face:fixed.face, memberSpots:fixed.memberSpots, props:fixed.props,
+              face:fixed.face, memberSpots:fixed.memberSpots, props:fixed.props, propReadIssue:fixed.propReadIssue,
               cameraPaused:H.call(manager,"get_IsPause") === true};
             if (flare) {
               function effectRows(effect) {
