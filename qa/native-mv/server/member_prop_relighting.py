@@ -1,0 +1,173 @@
+"""Bind native Android lighting shaders only to a song's imported hand prop."""
+
+from hashlib import sha256
+import re
+
+import UnityPy
+
+from member_prop_hierarchy import _ROOT, _children, _prefab, _tree
+from member_shader_directional import _asset_bundle, _retain_external
+from sifac_member_prop_lighting import _mounted_materials
+from stage_scene_hierarchy import _pointer
+from stage_scene_mesh import require
+from stage_shader_emission import _append
+
+
+PROP_WRAPPER = (-8442881240486637179, "9ebf0dbe6caf5718315109754563b2b8c087ccddf90d0896273f3fd59134e366")
+PROP_MAIN = (-9158263241803858324, "872c807cc716de7abeab33cf0776fadf4b7ffc09652c828c5ed413d3cb383681")
+_STOCK_PASSES = tuple(f"Hidden/AS/Member/{part}Prop/{part.upper()}" for part in ("Main", "Outline", "Depth"))
+_STOCK_BUNDLES = {"_asmemberoutlineprop.shader.unity3d", "_asmemberdepthprop.shader.unity3d"}
+
+
+def _wrapper_tree(source, name, main_name, main_id, externals, original_file_id, *, fur):
+    tree = _tree(source)
+    parsed = tree["m_ParsedForm"]
+    subshader, = parsed["m_SubShaders"]
+    passes = subshader["m_Passes"]
+    deps = tree["m_Dependencies"]
+    require(parsed["m_Name"] == "AS/MemberProp" and tuple(p["m_UseName"] for p in passes) == _STOCK_PASSES
+            and len(deps) == 4 and deps[0] == _pointer(PROP_MAIN[0], 1) and parsed["m_FallbackName"] == "Unlit/Texture"
+            and not tree["m_NonModifiableTextures"], "The original member prop shader has a different pass closure.")
+    tree["m_Name"] = parsed["m_Name"] = name
+    passes[0]["m_UseName"] = main_name + "/MAIN"
+    deps[0] = _pointer(main_id)
+    if fur:
+        # The outer shells draw only visible strands. The opaque stock outline
+        # and depth programs would draw solid copies of the fur's support mesh.
+        subshader["m_Passes"] = passes[:1]
+        subshader["m_Tags"] = {"tags": [("QUEUE", "Transparent"), ("RenderType", "Transparent")]}
+        parsed["m_FallbackName"] = ""
+        tree["m_Dependencies"] = deps[:1]
+    else:
+        original = source.assets_file.externals
+        for pointer in deps[1:]:
+            index = pointer["m_FileID"]
+            require(0 <= index <= len(original), "The member prop pass uses an invalid shader dependency.")
+            pointer["m_FileID"] = _retain_external(externals, original[index - 1]) if index else original_file_id
+    return tree
+
+
+def _blend_fur(main):
+    subshader, = main["m_ParsedForm"]["m_SubShaders"]
+    render_pass, = subshader["m_Passes"]
+    state = render_pass["m_State"]
+    require(state["m_Name"] == "MAIN" and state["zTest"]["val"] == 4
+            and state["zWrite"]["val"] == 1 and not state["rtSeparateBlend"],
+            "Choose the original native opaque prop render state.")
+    state["zWrite"]["val"] = 0.
+    state["stencilWriteMask"]["val"] = 0.
+    state["rtSeparateBlend"] = True
+    blend = state["rtBlend0"]
+    blend["srcBlend"]["val"] = 5.   # SrcAlpha
+    blend["srcBlendAlpha"]["val"] = 1.   # One
+    for key in ("destBlend", "destBlendAlpha"):
+        blend[key]["val"] = 10.  # OneMinusSrcAlpha
+
+
+def _render_templates(file, wrapper, main):
+    sources = (wrapper, main)
+    require(tuple(obj.path_id for obj in sources) == (PROP_WRAPPER[0], PROP_MAIN[0])
+            and all(obj.type.name == "Shader" and int(obj.assets_file.target_platform) == 13
+                    and tuple(obj.version[:2]) == (2018, 4) and obj.assets_file.header.version == file.header.version
+                    and obj.serialized_type.old_type_hash == main.serialized_type.old_type_hash for obj in sources),
+            "Choose the stock Unity 2018.4 Android member prop shader pair.")
+    source_bundles = set(_tree(_asset_bundle(wrapper.assets_file))["m_Dependencies"])
+    require(source_bundles == _STOCK_BUNDLES | {"_asmembermainprop.shader.unity3d"},
+            "The stock member prop shader bundle has unexpected dependencies.")
+
+
+def _fingerprints(environment):
+    objects = {(obj.assets_file.name, obj.path_id): sha256(obj.get_raw_data()).digest() for obj in environment.objects}
+    streams = {name: sha256(file.bytes).digest() for name, file in environment.file.files.items() if not hasattr(file, "objects")}
+    return objects, streams
+
+
+def relight_prop(raw, profile, wrapper, main, *, asset, member, socket, fur_name=None, prepare_fur=None):
+    """Keep native prop textures and stage lighting local to one imported accessory."""
+    from member_prop_directional_shader import prop_main_shader
+
+    light = profile.get("lightSha256", "")
+    require(type(asset) is int and 0 < asset < 2**31 and re.fullmatch(r"[0-9a-f]{64}", light)
+            and (fur_name is None) == (prepare_fur is None), "Choose a verified source light and optional prop fur material.")
+    environment = UnityPy.load(raw)
+    bundle, prefab, _, container, owner = _prefab(environment, member)
+    file = bundle.assets_file
+    require(int(file.target_platform) == 13, "Choose a native Android member prop prefab.")
+    _render_templates(file, wrapper, main)
+    for name in socket.split("/"):
+        owner = _children(owner).get(name)
+        require(owner is not None, "The native prop socket does not exist.")
+    mount = _children(owner).get(_ROOT)
+    require(mount is not None, "The selected socket does not contain an imported accessory.")
+    mounted = tuple(_mounted_materials(mount))
+    materials = {_tree(obj)["m_Name"]: obj for obj in mounted}
+    require(len(materials) == len(mounted), "The imported prop has duplicate material names.")
+    require(materials and (fur_name is None or fur_name in materials), "The requested fur material is outside the prop.")
+    require(any(name != fur_name for name in materials), "The accessory has no solid material to relight.")
+    externals = list(file.externals)
+    wraps = [i for i, ext in enumerate(externals, 1) if ext.name.casefold() == wrapper.assets_file.name.casefold()]
+    require(len(wraps) == 1, "The imported prop must reference the stock member prop wrapper once.")
+    stock_file_id, = wraps
+    require(all(_tree(obj)["m_Shader"] == _pointer(wrapper.path_id, stock_file_id) for obj in materials.values()),
+            "The mounted prop has an unexpected stock material shader.")
+    original, streams = _fingerprints(environment)
+    fur_controls, fur_proof = None, {}
+    if prepare_fur is not None:
+        fur_controls, fur_proof = prepare_fur(bundle, materials[fur_name])
+        require(fur_controls is not None, "The imported prop fur is missing its authored controls.")
+        prefab = _tree(bundle)
+        (_, container), = prefab["m_Container"]
+    next_id = max(file.objects) + 1
+    require(next_id < 2**63 - 4, "The prop prefab has no free shader paths.")
+    shader_type = len(file.types)
+    file.types.append(main.serialized_type)
+    preload = prefab["m_PreloadTable"]
+    appended, variants = [], {}
+    for kind, is_fur in (("solid", False), ("fur", True)):
+        if is_fur and fur_name is None:
+            continue
+        main_id, wrapper_id = next_id, next_id + 1
+        next_id += 2
+        name = f"Elichika/MemberProp/{asset}_{light[:16]}_{kind}"
+        main_name = "Hidden/" + name + "/Main"
+        main_tree, receipt = prop_main_shader(main, profile, main_name, fur=fur_controls if is_fur else None)
+        require(not main_tree["m_Dependencies"] and not main_tree["m_NonModifiableTextures"],
+                "The new member prop Main must not add hidden dependencies.")
+        if is_fur:
+            _blend_fur(main_tree)
+        wrapper_tree = _wrapper_tree(wrapper, name, main_name, main_id, externals, stock_file_id, fur=is_fur)
+        _append(file, main, main_id, main_tree, shader_type)
+        _append(file, wrapper, wrapper_id, wrapper_tree, shader_type)
+        additions = [*wrapper_tree["m_Dependencies"], _pointer(wrapper_id)]
+        appended.extend(pointer for pointer in additions if pointer not in preload and pointer not in appended)
+        names = []
+        for material_name, obj in materials.items():
+            if (material_name == fur_name) != is_fur:
+                continue
+            mat = _tree(obj)
+            mat["m_Shader"] = _pointer(wrapper_id)
+            if is_fur:
+                mat["m_CustomRenderQueue"] = 3000
+            obj.save_typetree(mat)
+            names.append(material_name)
+        variants[kind] = {**receipt, "wrapper": name, "mainPathId": main_id, "wrapperPathId": wrapper_id,
+                          "materials": sorted(names)}
+    file.externals[:] = externals
+    prefab["m_PreloadTable"] = [*appended, *preload]
+    container["preloadSize"] = len(prefab["m_PreloadTable"])
+    prefab["m_Dependencies"].extend(sorted(_STOCK_BUNDLES - set(prefab["m_Dependencies"])))
+    bundle.save_typetree(prefab)
+
+    # The fur helper may only touch the authored draw's bounds, color lane and
+    # dedicated material. All object changes and the newly appended shader and
+    # texture bytes must survive save/readback exactly.
+    staged = {(obj.assets_file.name, obj.path_id): sha256(obj.data).digest() for obj in environment.objects
+              if obj.data is not None}
+    written = environment.file.save(packer="lz4")
+    final, final_streams = _fingerprints(UnityPy.load(written))
+    require(final.keys() == original.keys() | staged.keys() and streams == final_streams
+            and all(digest == (staged[key] if key in staged else original[key]) for key, digest in final.items()),
+            "Prop relighting changed an unrelated Unity object or resource stream.")
+    return written, {"assetId": asset, "member": member, "socket": socket, "sourceLightSha256": light,
+                     "shaders": variants, "fur": fur_proof,
+                     "untouchedObjects": len(original.keys() - staged.keys())}

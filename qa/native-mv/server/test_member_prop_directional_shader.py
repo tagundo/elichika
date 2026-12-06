@@ -1,0 +1,84 @@
+"""Check native MainProp programs and the opt-in shell splice points."""
+
+import struct
+import unittest
+
+from UnityPy.export.ShaderConverter import ShaderSubProgram
+from UnityPy.streams import EndianBinaryReader
+
+from member_prop_directional_shader import PropFurSource, _FEATURE_SETS, _rewrite_blob, _rewrite_source
+from test_stage_shader_emission import _blob_member
+
+
+_LIGHTS = (((0.0, 1.0, 0.0), (0.5, 0.25, 0.25)),)
+_FUR = PropFurSource(0.02, (0.0, -0.2, -0.2), 10.0, (0.0, 1.0))
+_TINT = (b"    u_xlat16_2.xyz = u_xlat16_3.xyz * _TintColor.xyz + (-u_xlat16_3.xyz);\n"
+         b"    u_xlat16_3.xyz = _TintColor.www * u_xlat16_2.xyz + u_xlat16_3.xyz;\n")
+_RIM = b"    SV_Target0.xyz = u_xlat16_3.xyz * _RimglightIntensity;\n"
+_VERTEX = (b"#ifdef VERTEX\n"
+           b"uniform vec4 hlslcc_mtx4x4unity_WorldToObject[4];\n"
+           b"in highp vec3 in_NORMAL0;\n"
+           b"void main()\n{\n"
+           b"    u_xlat0 = u_xlat0 + hlslcc_mtx4x4unity_ObjectToWorld[3];\n"
+           b"    gl_Position = u_xlat0;\n"
+           b"    vs_COLOR0 = in_COLOR0;\n}\n#endif\n")
+_FRAGMENT = (b"#ifdef FRAGMENT\n"
+             b"in mediump vec4 vs_COLOR0;\n"
+             b"uniform mediump sampler2D _RimlightTex;\n"
+             b"void main()\n{\n"
+             b"    u_xlat16_3 = texture(_MainTex, vs_TEXCOORD0.xy, vs_TEXCOORD0.w);\n"
+             b"    u_xlat16_3.xyz *= _AmbientColor.www;\n" + _TINT + _RIM + b"    return;\n}\n#endif\n")
+
+
+def _packed_programs(programs):
+    offset = 4 + 8 * len(programs)
+    entries = []
+    for program in programs:
+        entries.append(struct.pack("<II", offset, len(program)))
+        offset += len(program)
+    return struct.pack("<I", len(programs)) + b"".join(entries + programs)
+
+
+class MemberPropDirectionalShaderTests(unittest.TestCase):
+    def test_stock_tint_and_rim_keep_original_order(self):
+        source = _rewrite_source(_VERTEX + _FRAGMENT, _LIGHTS, None)
+        self.assertIn(b"transpose(mat3(hlslcc_mtx4x4unity_WorldToObject", source)
+        self.assertIn(b"(elichikaDiffuse - elichikaMean) * elichikaScale", source)
+        self.assertIn(_TINT + b"    u_xlat16_3.xyz += elichikaAdded;\n" + _RIM, source)
+        self.assertNotIn(b"elichikaShell", source)
+
+    def test_fur_uses_existing_alpha_channel_and_texture_reflection(self):
+        for row in (b"u_xlat0", b"u_xlat1"):
+            with self.subTest(world_position=row):
+                vertex = _VERTEX.replace(b"u_xlat0", row)
+                result = _rewrite_source(vertex + _FRAGMENT, _LIGHTS, _FUR)
+                self.assertLess(result.index(b"ObjectToWorld[3];"), result.index(b"elichikaShell = in_COLOR0.a;"))
+                self.assertLess(result.index(row + b".xyz += elichikaFurNormal"), result.index(b"gl_Position"))
+                self.assertIn(b"elichikaShell = vs_COLOR0.a;", result)
+                self.assertIn(b"texture(_RimlightTex, vs_TEXCOORD0.xy * 1.000000000e+01)", result)
+                self.assertIn(b"if (elichikaFurNoise.r < mix(0.000000000e+00, 1.000000000e+00", result)
+                self.assertIn(b"clamp(elichikaFurNoise.a * u_xlat16_3.a - elichikaShell", result)
+                self.assertIn(_RIM + b"    SV_Target0.a = elichikaFurAlpha;", result)
+
+    def test_keeps_every_keyword_pair_and_empty_program(self):
+        keys = sorted(sorted(features) for features in _FEATURE_SETS)
+        programs = [_blob_member(keywords, source) for source in (_VERTEX + _FRAGMENT, b"") for keywords in keys]
+        updated = _rewrite_blob(_packed_programs(programs), _LIGHTS, None)
+        for index, (offset, length) in enumerate(struct.iter_unpack("<II", updated[4:132])):
+            program = updated[offset:offset + length]
+            parsed = ShaderSubProgram(EndianBinaryReader(program, endian="<"))
+            self.assertEqual(parsed.m_Keywords, keys[index % 8])
+            self.assertTrue(program.endswith(b"tail"))
+            if index < 8:
+                self.assertIn(b"elichikaDiffuse", parsed.m_ProgramCode)
+            else:
+                self.assertEqual(program, programs[index])
+        programs[-1] = programs[-2]
+        with self.assertRaisesRegex(ValueError, "unknown native GLES feature variant"):
+            _rewrite_blob(_packed_programs(programs), _LIGHTS, None)
+
+    def test_rejects_unknown_fur_inputs_and_missing_world_transform(self):
+        with self.assertRaisesRegex(ValueError, "shell controls"):
+            PropFurSource(0.02, (0.0, float("nan"), 0.2), 10.0, (0.0, 1.0))
+        with self.assertRaisesRegex(ValueError, "native world position"):
+            _rewrite_source(_VERTEX.replace(b"ObjectToWorld", b"OtherMatrix") + _FRAGMENT, _LIGHTS, _FUR)
