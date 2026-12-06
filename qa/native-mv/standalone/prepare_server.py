@@ -74,6 +74,7 @@ def playback_registration(package, installed):
             "durationSeconds": manifest["durationSeconds"], "musicId": 90540, "timelineKey": "2bbd7694",
             "scene": "bg0006_01_s1", "stageModelKey": "mvstage_60bd4cd09c596a0e", "verifyCorrectedProp": True,
             "observeAnimatedRibbon": True, "verifyNativeStageIdentity": True, "verifyRelitMemberProp": True,
+            "verifyPedestrianMall": True,
             "verifyStandalonePickerSlots": True}
 
 
