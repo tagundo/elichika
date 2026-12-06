@@ -12,12 +12,13 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from live_install_core import encrypt_bytes
 from mv_song_catalog_delta import MAX_PREDECESSORS, standalone_difficulty_aliases, validate_delta
-from mv_song_pack import _archive, _json as _archive_json, _previous_entries, _read_package
+from mv_song_pack import MAX_MOTION, _archive, _json as _archive_json, _previous_entries, _read_package
 from mv_studio_manage import _package_version
 
 
 LEGACY_ARCHIVE_SHA256 = "1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5"
 STANDALONE_STAGE_SLOTS = ((1000601, 1), (1000702, 2), (1000801, 3))
+EDITOR_MOTION_PATH = "native-stage-motion/9300001.bin"
 
 
 def _json(value):
@@ -205,11 +206,24 @@ def _previous_catalogs(base, target, profile, current):
     return snapshots
 
 
+def _encode_editor_motion(document, stage, snapshot):
+    from stage_scene_fixture import scene_identity
+    from stage_scene_motion import encode_motion
+
+    row, = _rows(snapshot["catalogs"]["masterdata.db"], "m_live_stage")
+    scene = scene_identity(stage)[0]
+    if scene != row["scene_name"]:
+        raise ValueError("The editor stage replacement has a different scene identity from its catalog.")
+    return encode_motion(document, 9300001, scene, row["stage_model_asset_path"])
+
+
 def _write_package(archive, output, timelines, body, prop, legacy_catalogs, *, stages=None, standalone_stock_deck=False,
-                   standalone_difficulty_aliases=False, retired_predecessors=()):
+                   standalone_difficulty_aliases=False, retired_predecessors=(), editor_stage_motion=None):
     retired_predecessors = set(retired_predecessors)
     retired = set()
     stages = stages or {}
+    if editor_stage_motion is not None and stages.get("editor") is None:
+        raise ValueError("An editor stage motion replacement needs a corresponding editor stage bundle.")
     if any(data is not None and not data.startswith(b"UnityFS\x00") for data in (body, prop, *stages.values())):
         raise ValueError("Expected verified plaintext Unity bundles for actor and stage payloads.")
     encrypted_body, encrypted_prop = (encrypt_bytes(data) if data is not None else None for data in (body, prop))
@@ -235,6 +249,14 @@ def _write_package(archive, output, timelines, body, prop, legacy_catalogs, *, s
             payload_changed = any(data is not None for data in (timelines.get(target), encrypted_body, encrypted_prop, stage))
             keep_editor = standalone_metadata and target == "editor" and not payload_changed
             snapshot = _archive_json(previous)
+            if target == "editor" and editor_stage_motion is not None:
+                packet = _encode_editor_motion(editor_stage_motion, stages["editor"], snapshot)
+                descriptor = _descriptor(packet)
+                profile["files"][EDITOR_MOTION_PATH] = descriptor
+                member = "payload/" + descriptor["sha256"]
+                if member not in included:
+                    updated.writestr(_entry(member), packet)
+                    included.add(member)
             inherited = []
             for candidate in _previous_catalogs(base, target, package.profiles[target], snapshot):
                 digest = sha256(candidate).hexdigest()
@@ -283,14 +305,14 @@ def _write_package(archive, output, timelines, body, prop, legacy_catalogs, *, s
 
 
 def build(archive, output, timelines, body, prop=None, *, stages=None, legacy_archive=None, standalone_stock_deck=False,
-          standalone_difficulty_aliases=False, retired_predecessors=()):
+          standalone_difficulty_aliases=False, retired_predecessors=(), editor_stage_motion=None):
     legacy_catalogs = _legacy_catalogs(legacy_archive)
     with TemporaryDirectory(prefix=".sifac-0540-revision-", dir=output.parent) as temporary:
         package = Path(temporary) / output.name
         _write_package(archive, package, timelines, body, prop, legacy_catalogs,
                        stages=stages, standalone_stock_deck=standalone_stock_deck,
                        standalone_difficulty_aliases=standalone_difficulty_aliases,
-                       retired_predecessors=retired_predecessors)
+                       retired_predecessors=retired_predecessors, editor_stage_motion=editor_stage_motion)
         package.chmod(0o600)
         os.link(package, output)
 
@@ -303,6 +325,8 @@ def main():
     parser.add_argument("--standalone-timeline", type=Path)
     parser.add_argument("--editor-stage", type=Path)
     parser.add_argument("--standalone-stage", type=Path)
+    parser.add_argument("--editor-stage-motion", type=Path,
+                        help="Stage motion JSON for the replacement editor stage.")
     parser.add_argument("--body", type=Path)
     parser.add_argument("--prop", type=Path)
     parser.add_argument("--legacy-archive", type=Path, help="The exact released r1 SIFAC-0540-Install.zip")
@@ -313,6 +337,17 @@ def main():
     parser.add_argument("--retire-predecessor", action="append", default=[], metavar="SHA256",
                         help="Exclude an exact older QA catalog from the supported predecessor list.")
     args = parser.parse_args()
+    editor_stage_motion = None
+    if args.editor_stage_motion is not None:
+        if args.editor_stage is None:
+            parser.error("--editor-stage-motion requires --editor-stage.")
+        with args.editor_stage_motion.open("rb") as source:
+            raw = source.read(MAX_MOTION * 8 + 1)
+        if len(raw) > MAX_MOTION * 8:
+            parser.error("The stage motion JSON exceeds the input limit.")
+        editor_stage_motion = _archive_json(raw)
+        if not isinstance(editor_stage_motion, dict):
+            parser.error("Choose a stage motion JSON object.")
     timelines = {name: path.read_bytes() for name, path in (("editor", args.editor_timeline),
                  ("standalone", args.standalone_timeline)) if path is not None}
     stages = {name: path.read_bytes() for name, path in (("editor", args.editor_stage),
@@ -323,7 +358,7 @@ def main():
     build(args.archive, args.output, timelines, args.body.read_bytes() if args.body else None,
           args.prop.read_bytes() if args.prop else None, stages=stages, legacy_archive=args.legacy_archive,
           standalone_stock_deck=args.standalone_stock_deck, standalone_difficulty_aliases=args.standalone_difficulty_aliases,
-          retired_predecessors=args.retire_predecessor)
+          retired_predecessors=args.retire_predecessor, editor_stage_motion=editor_stage_motion)
 
 
 if __name__ == "__main__":

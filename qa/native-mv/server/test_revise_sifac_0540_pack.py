@@ -7,7 +7,8 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from mv_song_pack import SCHEMA
-from revise_sifac_0540_pack import _descriptor, _standalone_stock_deck, build
+from revise_sifac_0540_pack import EDITOR_MOTION_PATH, _descriptor, _standalone_stock_deck, build
+from stage_scene_motion import encode_motion
 
 
 class StandaloneStockDeckTest(unittest.TestCase):
@@ -116,6 +117,40 @@ class StandaloneStockDeckTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "older catalog generation"):
                 build(base, output, {}, None, standalone_difficulty_aliases=True)
             self.assertFalse(output.exists())
+
+    def test_encodes_only_the_editor_motion_and_rejects_invalid_replacements(self):
+        stage = b"UnityFS\0authored scene fixture"
+        document = {"duration": 3, "curves": [{"path": "Lamp", "property": "localPosition.x", "keys": [[0, 0, 0, 0]]}]}
+        motion = encode_motion(document, 9300001, "Stage", "Model")
+        snapshot = deepcopy(self.snapshot)
+        snapshot["catalogs"]["masterdata.db"]["m_live_stage"] = {
+            "columns": ["scene_name", "stage_model_asset_path"], "rows": [[None, ["Stage", "Model"]]]}
+        with TemporaryDirectory() as directory, patch.object(self, "snapshot", snapshot), \
+                patch("revise_sifac_0540_pack.validate_delta"), \
+                patch("revise_sifac_0540_pack._rewrite_catalog", return_value={}) as rewrite, \
+                patch("stage_scene_fixture.scene_identity", return_value=("Stage",)) as scene:
+            base, output = (Path(directory) / name for name in ("base.sifasmv", "fixed.sifasmv"))
+            old, _, _ = self.write_pack(base, 2)
+            build(base, output, {}, None, stages={"editor": stage}, editor_stage_motion=document)
+            self.assertEqual([call.args[1] for call in rewrite.call_args_list], ["editor", "standalone"])
+            with ZipFile(output) as archive:
+                profiles = json.loads(archive.read("manifest.json"))["targets"]
+                self.assertEqual(profiles["standalone"]["files"], old["targets"]["standalone"]["files"])
+                self.assertEqual(profiles["editor"]["files"],
+                                 {**old["targets"]["editor"]["files"], EDITOR_MOTION_PATH: _descriptor(motion)})
+                self.assertEqual(archive.read("payload/" + _descriptor(motion)["sha256"]), motion)
+                self.assertNotIn("payload/" + old["targets"]["editor"]["files"][EDITOR_MOTION_PATH]["sha256"],
+                                 archive.namelist())
+
+            invalid = Path(directory) / "invalid.sifasmv"
+            with self.assertRaisesRegex(ValueError, "corresponding editor stage"):
+                build(base, invalid, {}, None, stages={"standalone": stage}, editor_stage_motion=document)
+            with self.assertRaisesRegex(ValueError, "Invalid stage animation curve count"):
+                build(base, invalid, {}, None, stages={"editor": stage}, editor_stage_motion={**document, "curves": []})
+            scene.return_value = ("DifferentStage",)
+            with self.assertRaisesRegex(ValueError, "different scene identity"):
+                build(base, invalid, {}, None, stages={"editor": stage}, editor_stage_motion=document)
+            self.assertFalse(invalid.exists())
 
 
 if __name__ == "__main__":
