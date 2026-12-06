@@ -29,7 +29,7 @@ def _digest(path):
         return file_digest(stream, "sha256").hexdigest()
 
 
-def _standalone_timeline(previous):
+def _standalone_templates(previous):
     with _archive(previous, expected_sha256=PREVIOUS_SHA256) as archive:
         package = _read_package(archive)
         target = "standalone"
@@ -37,14 +37,21 @@ def _standalone_timeline(previous):
         snapshot, _, _ = _catalog(archive, package, target, profile)
         catalogs = snapshot["catalogs"]
         asset, = _rows(catalogs["masterdata.db"], "m_live_3d_asset")
+        stage, = _rows(catalogs["masterdata.db"], "m_live_stage")
         timeline, = (row for row in _rows(catalogs["asset_a_en.db"], "live_timeline")
                      if row["asset_path"] == asset["timeline"])
-        content = profile.files["static/" + timeline["pack_name"]]
-        require(content.bytes == timeline["size"] and (timeline["head"], timeline["key1"], timeline["key2"]) == (0, 0, 0),
-                "Expected the verified standalone timeline pack.")
-        data = bytearray()
-        _copy_verified(archive, "payload/" + content.sha256, content, data.extend)
-        return encrypt_bytes(data)
+        stage_model, = (row for row in _rows(catalogs["asset_a_en.db"], "stage")
+                        if row["asset_path"] == stage["stage_model_asset_path"])
+
+        def read(row):
+            content = profile.files["static/" + row["pack_name"]]
+            require(content.bytes == row["size"] and (row["head"], row["key1"], row["key2"]) == (0, 0, 0),
+                    "Expected a verified standalone bundle for the timeline or stage Animator.")
+            data = bytearray()
+            _copy_verified(archive, "payload/" + content.sha256, content, data.extend)
+            return encrypt_bytes(data)
+
+        return read(timeline), read(stage_model)
 
 
 def build_variant(inputs, output):
@@ -65,9 +72,10 @@ def build_variant(inputs, output):
                 "The original Pedestrian Mall lighting cues did not resolve.")
         print(json.dumps({"preparedStage": source_receipt}), flush=True)
         member = (templates / "member.unity3d").read_bytes()
+        previous_timeline, animator = _standalone_templates(previous)
         targets = json.loads((stage_dir / "material-targets.json").read_text(encoding="utf-8"))
         standalone, timeline, binding_receipt = install(
-            (stage_dir / "stage.unity3d").read_bytes(), _standalone_timeline(previous), member, motion,
+            (stage_dir / "stage.unity3d").read_bytes(), previous_timeline, animator, motion,
             material_targets=targets, laser_skin_template=member)
         build(previous, archive, {"standalone": encrypt_bytes(timeline)}, None,
               stages={"editor": editor, "standalone": standalone}, editor_stage_motion=motion,
