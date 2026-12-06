@@ -6,6 +6,10 @@ import android.os.Messenger;
 import android.os.Process;
 import android.os.RemoteException;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
 final class OriginalMvWorkerMessages {
     static final String TAG = "ElichikaNativeMV";
     static final String SESSION = "session";
@@ -13,6 +17,7 @@ final class OriginalMvWorkerMessages {
     static final String DISPLAY = "display";
     static final String TASK = "task";
     static final String TARGET = "target";
+    static final String LINEUP = "lineup";
     static final String QUALITY_MODE = "qualityMode";
     static final String STOCK_CATALOG_TOKEN = "stockCatalogToken";
 
@@ -31,6 +36,33 @@ final class OriginalMvWorkerMessages {
     static boolean validQualityMode(int mode) { return mode == 10 || mode == 20 || mode == 30 || mode == 40; }
 
     static boolean validStockCatalogToken(String token) { return token != null && token.matches("[a-f0-9]{32}"); }
+
+    static String validatedLineup(JSONArray source) throws JSONException {
+        if (source.length() < 1 || source.length() > 12) throw new JSONException("Invalid MV preview lineup size");
+        final JSONArray result = new JSONArray();
+        int previous = 0;
+        for (int i = 0; i < source.length(); i++) {
+            final JSONObject slot = source.getJSONObject(i);
+            final int position = lineupInteger(slot, "position", 12);
+            if (slot.length() != 4 || position <= previous) throw new JSONException("Invalid MV preview slot");
+            previous = position;
+            result.put(new JSONObject().put("position", position)
+                    .put("memberId", lineupInteger(slot, "memberId", Integer.MAX_VALUE))
+                    .put("suitId", lineupInteger(slot, "suitId", Integer.MAX_VALUE))
+                    .put("viewStatus", lineupInteger(slot, "viewStatus", 2)));
+        }
+        return result.toString();
+    }
+
+    private static int lineupInteger(JSONObject slot, String field, int maximum) throws JSONException {
+        final Object raw = slot.get(field);
+        if (!(raw instanceof Number number)) throw new JSONException("Invalid MV preview lineup value");
+        final double value = number.doubleValue();
+        if (!Double.isFinite(value) || value < 1 || value > maximum || Math.rint(value) != value) {
+            throw new JSONException("Invalid MV preview lineup value");
+        }
+        return (int) value;
+    }
 
     static boolean isOwner(Message message, String token) {
         return token != null && message.sendingUid == Process.myUid() &&

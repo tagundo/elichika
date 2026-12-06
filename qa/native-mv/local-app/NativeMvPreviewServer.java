@@ -31,13 +31,17 @@ final class NativeMvPreviewServer {
 
     private final Context context;
     private final String stockCatalogToken;
+    private final String previewLineup;
     private volatile java.lang.Process child;
     private volatile boolean closed;
     private byte[] pendingProfile;
 
-    NativeMvPreviewServer(Context context, String stockCatalogToken) {
+    NativeMvPreviewServer(Context context, String stockCatalogToken, int live, int deckType, String lineup) {
         this.context = context;
         this.stockCatalogToken = stockCatalogToken;
+        // The bridge and private worker have already validated and serialized the members.
+        previewLineup = lineup == null ? null :
+                "{\"liveId\":" + live + ",\"deckType\":" + deckType + ",\"members\":" + lineup + "}";
     }
 
     void start(Runnable ready, Runnable failed) {
@@ -75,6 +79,8 @@ final class NativeMvPreviewServer {
         launch.environment().put("ELICHIKA_MV_PREVIEW_PARENT_PID", Integer.toString(Process.myPid()));
         if (stockCatalogToken == null) launch.environment().remove("ELICHIKA_MV_PREVIEW_STOCK_TOKEN");
         else launch.environment().put("ELICHIKA_MV_PREVIEW_STOCK_TOKEN", stockCatalogToken);
+        if (previewLineup == null) launch.environment().remove("ELICHIKA_MV_PREVIEW_LINEUP");
+        else launch.environment().put("ELICHIKA_MV_PREVIEW_LINEUP", previewLineup);
         launch.environment().put("ELICHIKA_READY_TOKEN", token);
         launch.environment().put("HOME", root.toString());
 

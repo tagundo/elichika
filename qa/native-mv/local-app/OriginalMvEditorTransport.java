@@ -6,7 +6,8 @@ import android.util.Log;
 import java.util.function.IntConsumer;
 
 interface OriginalMvEditorTransport {
-    void prepare(int live, int difficulty, int stage, int asset, int deckType, int qualityMode, boolean resumed);
+    void prepare(int live, int difficulty, int stage, int asset, int deckType, int qualityMode, boolean resumed,
+                 String lineup);
     boolean ready();
     OriginalMvEditorSession.Snapshot snapshot();
     boolean command(int command, long id, double seconds);

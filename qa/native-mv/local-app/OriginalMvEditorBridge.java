@@ -70,7 +70,8 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     private final Runnable pollCommand = this::poll;
     private final Runnable retryClose = this::closeWhenIdle;
 
-    private record Target(int live, int difficulty, int stage, int asset, int deckType, boolean stockCatalog) {}
+    private record Target(int live, int difficulty, int stage, int asset, int deckType, boolean stockCatalog,
+                          String lineup) {}
     private record Viewport(double x, double y, double width, double height,
                             double viewportWidth, double viewportHeight, boolean visible) {}
     private record Pending(long command, long expires, IntConsumer completed) {}
@@ -228,7 +229,9 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
                 (int) integer(target, "pickerStageId", 0, Integer.MAX_VALUE),
                 (int) integer(target, "assetId", 1, Integer.MAX_VALUE),
                 target.has("deckType") ? (int) integer(target, "deckType", 1, 2) : OriginalMvWorkerMessages.CUSTOM_DECK,
-                stockCatalog);
+                stockCatalog, target.has(OriginalMvWorkerMessages.LINEUP)
+                        ? OriginalMvWorkerMessages.validatedLineup(target.getJSONArray(OriginalMvWorkerMessages.LINEUP))
+                        : null);
     }
 
     private static Viewport readViewport(JSONObject rect) throws JSONException {
@@ -284,6 +287,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
 
     private void open(Target requested, int mode) throws IOException {
         if (requested.stockCatalog() && !stockCatalogAvailable) throw new IOException("Original stock MV catalog is unavailable");
+        if (requested.lineup() != null && !supportsCostumes()) throw new IOException("Original MV outfit selection is unavailable");
         if (closing != null) throw new IOException("The original preview is still closing");
         if (engine != null) {
             if (!requested.equals(target) || (mode != 0 && mode != qualityMode) || "error".equals(phase)) {
@@ -316,8 +320,12 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         phase = "opening";
         engine = opened;
         opened.prepare(requested.live(), requested.difficulty(), requested.stage(), requested.asset(), requested.deckType(), mode,
-                !resumeKnown || resumed);
+                !resumeKnown || resumed, requested.lineup());
         layout();
+    }
+
+    private boolean supportsCostumes() {
+        return workerAvailable && !NativeMvActivity.hasPrivateFixture(activity);
     }
 
     private JSONObject status() throws JSONException {
@@ -344,6 +352,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
                 .put("session", generation == null ? JSONObject.NULL : generation).put("playing", ready && snapshot.playing())
                 .put("time", ready ? snapshot.time() : 0).put("duration", ready ? snapshot.duration() : 0);
         if (workerAvailable) status.put("preferredRenderer", "original").put("viewportComposited", true);
+        if (supportsCostumes()) status.put("costumeSelection", true);
         if (stockCatalogAvailable) status.put("stockCatalogAvailable", true);
         final OriginalMvEditorSession.CameraSnapshot camera = ready ? engine.cameraSnapshot() : null;
         if (camera != null) {

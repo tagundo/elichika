@@ -152,12 +152,12 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     }
 
     @Override public void prepare(int live, int difficulty, int stage, int asset, int deckType, int qualityMode,
-                                  boolean resumed) {
-        prepare(live, difficulty, stage, asset, deckType, qualityMode, resumed, null);
+                                  boolean resumed, String lineup) {
+        prepare(live, difficulty, stage, asset, deckType, qualityMode, resumed, null, lineup);
     }
 
     void prepare(int live, int difficulty, int stage, int asset, int deckType, int qualityMode, boolean resumed,
-                 String stockCatalogToken) {
+                 String stockCatalogToken, String lineup) {
         selection = new UnityMvHost.Selection(UnityMvHost.Region.GL, live);
         this.difficulty = difficulty;
         this.stage = stage;
@@ -167,7 +167,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
         stockStage = stockCatalogToken != null;
         this.resumed = resumed;
         if (ownsPreviewServer) {
-            previewServer = new NativeMvPreviewServer(activity.getApplicationContext(), stockCatalogToken);
+            previewServer = new NativeMvPreviewServer(activity.getApplicationContext(), stockCatalogToken, live, deckType, lineup);
             Log.i(TAG, "MV_EDITOR private preview server starting");
             previewServer.start(() -> main.post(this::scheduleMeasuredStartup),
                     () -> main.post(this::previewServerStopped));

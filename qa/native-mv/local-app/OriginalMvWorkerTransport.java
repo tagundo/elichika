@@ -64,6 +64,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     private Messenger worker;
     private IBinder.DeathRecipient workerDeath;
     private String token;
+    private String lineup;
     private int[] target;
     private int qualityMode;
     private int workerPid, frameWidth, frameHeight;
@@ -127,10 +128,11 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
     }
 
     @Override public void prepare(int live, int difficulty, int stage, int asset, int deckType, int qualityMode,
-                                  boolean resumed) {
+                                  boolean resumed, String lineup) {
         target = new int[]{live, difficulty, stage, asset, deckType};
         this.qualityMode = qualityMode;
         this.resumed = resumed;
+        this.lineup = lineup;
     }
 
     boolean keepsEditorVisible() {
@@ -284,6 +286,7 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
         inputs.putInt(DISPLAY, activity.getWindowManager().getDefaultDisplay().getDisplayId());
         inputs.putInt(TASK, activity.getTaskId());
         inputs.putIntArray(TARGET, target);
+        if (lineup != null) inputs.putString(LINEUP, lineup);
         if (qualityMode != 0) inputs.putInt(QUALITY_MODE, qualityMode);
         if (stockCatalogToken != null) inputs.putString(STOCK_CATALOG_TOKEN, stockCatalogToken);
         final Intent intent = new Intent(activity, OriginalMvWorkerActivity.class).putExtras(inputs)
@@ -312,9 +315,15 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
                 final Class<?> preparer = Class.forName(PACK_PREPARER);
                 final Object result;
                 if (stockCatalogToken == null) {
-                    result = preparer.getMethod("prepare", Context.class, int.class, int.class, int.class,
-                                    int.class, String.class, BooleanSupplier.class)
-                            .invoke(null, context, live, asset, stage, deckType, cache, cancelled);
+                    if (lineup == null) {
+                        result = preparer.getMethod("prepare", Context.class, int.class, int.class, int.class,
+                                        int.class, String.class, BooleanSupplier.class)
+                                .invoke(null, context, live, asset, stage, deckType, cache, cancelled);
+                    } else {
+                        result = preparer.getMethod("prepareLineup", Context.class, int.class, int.class, int.class,
+                                        int.class, String.class, String.class, BooleanSupplier.class)
+                                .invoke(null, context, live, asset, stage, deckType, cache, lineup, cancelled);
+                    }
                 } else {
                     final Runnable catalogReady = () -> main.post(() -> {
                         if (closed || failed || cancelled.getAsBoolean()) return;
@@ -322,8 +331,16 @@ final class OriginalMvWorkerTransport implements OriginalMvEditorTransport, Surf
                         Log.i(TAG, "MV_EDITOR stock preview catalog prepared asset=" + asset + " stage=" + stage);
                         launch();
                     });
-                    result = stockPreparer(preparer)
-                            .invoke(null, context, live, asset, stage, deckType, cache, stockCatalogToken, catalogReady, cancelled);
+                    if (lineup == null) {
+                        result = stockPreparer(preparer)
+                                .invoke(null, context, live, asset, stage, deckType, cache, stockCatalogToken, catalogReady, cancelled);
+                    } else {
+                        result = preparer.getMethod("prepareStockLineup", Context.class, int.class, int.class,
+                                        int.class, int.class, String.class, String.class, Runnable.class,
+                                        String.class, BooleanSupplier.class)
+                                .invoke(null, context, live, asset, stage, deckType, cache, stockCatalogToken,
+                                        catalogReady, lineup, cancelled);
+                    }
                 }
                 if (!(result instanceof Integer count) || count <= 0) throw new IOException("Empty Unity pack plan");
                 main.post(() -> {
