@@ -27,7 +27,8 @@ MAX_MOTION = 5 << 20
 CHUNK = 128 << 10
 PACK_PATH = re.compile(r"static/mvstudio_[0-9a-f]{16}_[0-9a-f]{12}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
-STAGE_MOTION_HEADER = re.compile(rb"MVSTG0[1-5]\0")
+# Packet versions share this identity prefix. The native bridge advertises which it can read.
+STAGE_MOTION_HEADER = re.compile(rb"MVSTG(0[1-9]|[1-9][0-9])\0")
 EXTRA_FILES = {
     "README.ko.md", "README.md", "receipts/stage.json",
     "receipts/editor-catalog.json", "receipts/editor-prop.json",
@@ -306,44 +307,47 @@ def _motion_version(archive, package, profile):
     item = profile.files[f"native-stage-motion/{package.asset_id}.bin"]
     with archive.open(f"payload/{item.sha256}") as source:
         header = source.read(12)
-    _require(len(header) == 12 and STAGE_MOTION_HEADER.fullmatch(header[:8])
-             and int.from_bytes(header[8:12], "little") == package.asset_id,
+    version = STAGE_MOTION_HEADER.fullmatch(header[:8])
+    _require(len(header) == 12 and version is not None, "The native editor motion has an invalid header.")
+    _require(int.from_bytes(header[8:12], "little") == package.asset_id,
              "The native editor motion does not belong to this MV.")
-    return header[6] - 48
+    return int(version[1])
+
+
+def _installed_target(root, archive, package):
+    available = package.profiles
+    receipt = installed_catalog_digest(root, package.live_id)
+    known = [name for name, profile in available.items() if receipt == profile.catalog.sha256 or any(
+        receipt == descriptor.sha256 for _, descriptor in _previous_entries(name, profile.replaces))]
+    if len(known) == 1:
+        return known[0]
+    installed = [name for name, profile in available.items()
+                 if all(_destination(root, relative).is_file() for relative in profile.files)]
+    if len(installed) == 1:
+        return installed[0]
+    for target, profile in available.items():
+        for name, descriptor in _previous_entries(target, profile.replaces):
+            snapshot = _read_catalog(archive, name, descriptor)
+            base = validate_delta(snapshot, live_id=package.live_id, asset_id=package.asset_id)
+            if all(_destination(root, f"static/{name}").is_file() for name in base["packNames"]):
+                installed.append(target)
+                break
+    return installed[0] if len(set(installed)) == 1 else None
 
 
 def _selected_target(root, archive, package, requested):
     available = package.profiles
     _require(requested is None or (isinstance(requested, str) and requested in available),
              "The MV archive has no such playback target.")
-    if requested is None:
-        receipt = installed_catalog_digest(root, package.live_id)
-        known = [name for name, profile in available.items() if receipt == profile.catalog.sha256 or any(
-            receipt == descriptor.sha256 for _, descriptor in _previous_entries(name, profile.replaces))]
-        if len(known) == 1:
-            return known[0]
-        installed = [name for name, profile in available.items()
-                     if all(_destination(root, relative).is_file() for relative in profile.files)]
-        if len(installed) == 1:
-            return installed[0]
-        for target, profile in available.items():
-            for name, descriptor in _previous_entries(target, profile.replaces):
-                snapshot = _read_catalog(archive, name, descriptor)
-                base = validate_delta(snapshot, live_id=package.live_id, asset_id=package.asset_id)
-                if all(_destination(root, f"static/{name}").is_file() for name in base["packNames"]):
-                    installed.append(target)
-                    break
-        if len(set(installed)) == 1:
-            return installed[0]
-        if "editor" in available and _editor_version() >= _motion_version(archive, package, available["editor"]):
-            return "editor"
-        if "standalone" in available:
-            return "standalone"
-        raise PackError("This MV needs an Android original-engine build with native stage motion support.")
-    if requested == "editor":
-        _require(_editor_version() >= _motion_version(archive, package, available["editor"]),
-                 "This MV needs an Android original-engine build with native stage motion support.")
-    return requested
+    target = requested or _installed_target(root, archive, package)
+    if target == "standalone" or "editor" not in available:
+        return "standalone"
+    version = _motion_version(archive, package, available["editor"])
+    if _editor_version() >= version:
+        return "editor"
+    if target is None and "standalone" in available:
+        return "standalone"
+    raise PackError(f"This MV requires an Android original-engine build with native stage motion version {version}.")
 
 
 def _installed(path, item):
@@ -420,8 +424,6 @@ def install_package(root, path, *, target=None, expected_sha256=None):
         delta, scope, picker_stage = _catalog(archive, package, target, profile)
         destinations = {relative: relative for relative in profile.files}
         if target == "editor":
-            _require(_editor_version() >= _motion_version(archive, package, profile),
-                     "This MV needs an Android original-engine build with native stage motion support.")
             if _supports_versioned_stage_motion():
                 motion = f"native-stage-motion/{package.asset_id}.bin"
                 digest = profile.files[motion].sha256

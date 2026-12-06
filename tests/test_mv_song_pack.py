@@ -156,10 +156,44 @@ class SongPackTest(unittest.TestCase):
             pack = packs._read_package(archive)
             with patch.object(packs, "_editor_version", return_value=4):
                 self.assertEqual(packs._selected_target(self.root, archive, pack, None), "standalone")
-                with self.assertRaises(packs.PackError):
+                with self.assertRaisesRegex(packs.PackError, "stage motion version 5"):
                     packs._selected_target(self.root, archive, pack, "editor")
             with patch.object(packs, "_editor_version", return_value=5):
                 self.assertEqual(packs._selected_target(self.root, archive, pack, None), "editor")
+
+    @patch("mv_song_pack._editor_version", return_value=4)
+    @patch("mv_song_pack._catalog")
+    def test_newer_motion_never_switches_an_installed_editor_to_standalone(self, read_catalog, _):
+        previous = encode({"revision": 1})
+        create_pack(self.path, predecessors={"editor": (previous,)},
+                    editor_motion=b"MVSTG05\0" + ASSET.to_bytes(4, "little"))
+        master = self.root / "assets/db/gl/masterdata.db"
+        master.parent.mkdir(parents=True)
+        with sqlite3.connect(master) as connection:
+            connection.execute("CREATE TABLE _elichika_mv_song_pack_receipt (live_id INTEGER PRIMARY KEY, digest TEXT)")
+            connection.execute("INSERT INTO _elichika_mv_song_pack_receipt VALUES (?,?)", (LIVE, descriptor(previous)["sha256"]))
+
+        with self.assertRaisesRegex(packs.PackError, "stage motion version 5"):
+            packs.install_package(self.root, self.path)
+        read_catalog.assert_not_called()
+        self.assertFalse((self.root / "static").exists())
+        self.assertFalse((self.root / MOTION).exists())
+
+    @patch("mv_song_pack._editor_version", return_value=5)
+    def test_distinguishes_unknown_format_version_from_invalid_header_and_wrong_owner(self, _):
+        identity = ASSET.to_bytes(4, "little")
+        cases = (
+            (b"MVSTG06\0" + identity, "stage motion version 6"),
+            (b"MVSTG06\0" + (ASSET + 1).to_bytes(4, "little"), "does not belong to this MV"),
+            (b"MVSTG00\0" + identity, "invalid header"),
+            (b"INVALID\0" + identity, "invalid header"),
+            (b"MVSTG05\0", "invalid header"),
+        )
+        for packet, error in cases:
+            with self.subTest(packet=packet):
+                create_pack(self.path, targets=("editor",), editor_motion=packet)
+                with self.assertRaisesRegex(packs.PackError, error):
+                    packs.install_package(self.root, self.path)
 
     @patch("mv_song_pack._editor_version", return_value=4)
     @patch("mv_song_pack.validate_delta", return_value=IDENTITY)
