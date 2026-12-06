@@ -27,7 +27,7 @@ MAX_MOTION = 5 << 20
 CHUNK = 128 << 10
 PACK_PATH = re.compile(r"static/mvstudio_[0-9a-f]{16}_[0-9a-f]{12}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
-STAGE_MOTION_HEADER = re.compile(rb"MVSTG0[1-4]\0")
+STAGE_MOTION_HEADER = re.compile(rb"MVSTG0[1-5]\0")
 EXTRA_FILES = {
     "README.ko.md", "README.md", "receipts/stage.json",
     "receipts/editor-catalog.json", "receipts/editor-prop.json",
@@ -246,6 +246,15 @@ def _editor_version():
         return 0
 
 
+def _supports_versioned_stage_motion():
+    try:
+        from java import jclass
+
+        return bool(jclass("com.tagundo.elichika.mv.OriginalMvEditorBridge").supportsVersionedStageMotion())
+    except Exception:  # Non-Android and older workers retain the legacy file layout.
+        return False
+
+
 def _destination(root, relative):
     path = root / relative
     _require(path.is_relative_to(root) and path.resolve() == path and not path.is_symlink(),
@@ -349,10 +358,10 @@ def _installed(path, item):
     return True
 
 
-def _stage_payload(root, archive, package, profile, workspace):
+def _stage_payload(root, archive, package, profile, workspace, destinations):
     staged = []
     for relative, item in sorted(profile.files.items()):
-        dest = _destination(root, relative)
+        dest = _destination(root, destinations[relative])
         payload = "payload/" + item.sha256
         if relative == f"assets/stages/{package.stage_id}.json":
             chart = bytearray()
@@ -409,8 +418,19 @@ def install_package(root, path, *, target=None, expected_sha256=None):
         target = _selected_target(root, archive, package, target)
         profile = package.profiles[target]
         delta, scope, picker_stage = _catalog(archive, package, target, profile)
+        destinations = {relative: relative for relative in profile.files}
+        if target == "editor":
+            _require(_editor_version() >= _motion_version(archive, package, profile),
+                     "This MV needs an Android original-engine build with native stage motion support.")
+            if _supports_versioned_stage_motion():
+                motion = f"native-stage-motion/{package.asset_id}.bin"
+                digest = profile.files[motion].sha256
+                destinations[motion] = f"native-stage-motion/{package.asset_id}/{digest}.bin"
+                scope["stage_motion_sha256"] = digest
+        else:
+            scope["stage_motion_sha256"] = ""
         with TemporaryDirectory(prefix=".mv-song-install-", dir=root) as directory:
-            staged = _stage_payload(root, archive, package, profile, Path(directory))
+            staged = _stage_payload(root, archive, package, profile, Path(directory), destinations)
             apply_delta(root, delta, dry_run=True, **scope)
             if reviewed_stat is not None:
                 current = os.fstat(archive.fp.fileno())
@@ -419,7 +439,7 @@ def install_package(root, path, *, target=None, expected_sha256=None):
                          "The selected MV package has changed. Open it again to review it.")
             # Commit catalog references only after every asset is in place.
             # A retry reuses already-published assets after an interrupted install.
-            _publish(root, staged, profile.files)
+            _publish(root, staged, destinations.values())
             changes = apply_delta(root, delta, **scope)
     return {"name": package.name, "liveId": package.live_id, "assetId": package.asset_id,
             "region": package.region, "platform": "android", "target": target,

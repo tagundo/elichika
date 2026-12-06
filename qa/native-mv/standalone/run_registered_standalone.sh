@@ -102,8 +102,16 @@ git -C "$server" submodule update --init --recursive --depth 1 assets modtools
 "$qa_python" -B "$toolkit/qa/build_host_go_fixture.py" --source-root "$server" \
   --source-sha "$source_sha" --output "$scratch/host"
 if [[ -n "$draft_package" ]]; then
-  live=$(PYTHONPATH="$root/qa/native-mv/server:$root/modtools:$root" "$python" -B \
-    "$root/qa/native-mv/standalone/prepare_server.py" --draft-package "$draft_package" --destination "$server" "${draft_playback[@]}")
+  progress package-install
+  if ! live=$(PYTHONPATH="$root/qa/native-mv/server:$root/modtools:$root" "$python" -B \
+      "$root/qa/native-mv/standalone/prepare_server.py" --draft-package "$draft_package" --destination "$server" \
+      "${draft_playback[@]}" 2>"$scratch/package-error.log"); then
+    # Only known Python exception classes and our own source locations leave this worker.
+    sed -nE 's@.*(mv_song_pack\.py|mv_song_catalog_delta\.py|prepare_server\.py)", line ([0-9]+).*@\1:\2@p
+      s@^((PackError|CatalogError|ImportError|ValueError|KeyError|FileNotFoundError|sqlite3\.OperationalError))[:].*@\1@p' \
+      "$scratch/package-error.log" >&3
+    exit 1
+  fi
   [[ "$live" == 93000 ]]
   fixture=$server
 elif [[ ${#probe[@]} == 0 ]]; then

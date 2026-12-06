@@ -1,6 +1,7 @@
 """Export and apply a scoped GL MV registration as atomic SQLite row changes."""
 
 from base64 import b64decode, b64encode
+from collections import Counter
 from contextlib import closing
 from hashlib import file_digest
 import json
@@ -13,7 +14,7 @@ import mv_studio_manage
 
 
 SCHEMA = "elichika.gl-mv-catalog-row-delta/1"
-MAX_PREDECESSORS = 4
+MAX_PREDECESSORS = 12
 _MASTER = "masterdata.db"
 _SONGS = "_elichika_mv_studio_song"
 _NEW_TABLE = (
@@ -22,7 +23,8 @@ _NEW_TABLE = (
     "credit TEXT, revision INTEGER, updated_at INTEGER, owned TEXT, fingerprints TEXT)"
 )
 _MASTER_TABLES = frozenset({
-    _SONGS, "m_live", "m_live_3d_asset", "m_live_stage", "m_live_mv", "m_live_member_mapping",
+    _SONGS, "m_live", "m_live_3d_asset", "m_live_stage", "m_live_mv", "m_live_member_mapping", "m_suit",
+    "m_live_visible_definition",
     "m_live_difficulty", "m_live_difficulty_const", "m_live_difficulty_gimmick", "m_live_difficulty_mission",
     "m_live_difficulty_note_gimmick", "m_live_note_wave_gimmick_group", "m_live_evaluation_drop",
     "m_live_difficulty_illust", "m_live_difficulty_override_member_mapping", "m_live_playable_setting",
@@ -30,6 +32,7 @@ _MASTER_TABLES = frozenset({
 _ASSET_TABLES = frozenset({
     "live_timeline", "live_timeline_dependency", "live_prop_skeleton", "live_prop_skeleton_dependency",
     "m_asset_pack", "m_asset_package", "m_asset_package_mapping", "m_asset_sound", "stage", "stage_dependency",
+    "member_model", "member_model_dependency",
 })
 _SUPPORTED = {_MASTER: _MASTER_TABLES}
 for _language in ("en", "ko", "zh"):
@@ -38,6 +41,12 @@ for _language in ("en", "ko", "zh"):
         _SUPPORTED[f"asset_{_platform}_{_language}.db"] = _ASSET_TABLES
 _ROLLBACK_JOURNALS = {"delete", "truncate", "persist"}
 _MAX_ROWS = 512
+_MAX_MEMBER_SLOTS = 10
+# Stock GL models have at most 11 direct dependencies and their suit packages
+# have at most 10 mappings. Allow the private model as an additional mapping.
+_MAX_COSTUME_DEPENDENCIES = 16
+_MAX_COSTUME_PACKAGE_MAPPINGS = 16
+_MAX_COSTUME_CATALOG_ROWS = 3 + _MAX_COSTUME_DEPENDENCIES + _MAX_COSTUME_PACKAGE_MAPPINGS
 _PACK_NAME = re.compile(r"mvstudio_[0-9a-f]{16}_[0-9a-f]{12}\Z")
 _STOCK_NAME = re.compile(r"[0-9a-z]{6}\Z")
 _PACKAGE_VERSION = re.compile(r"[0-9a-f]{40}\Z")
@@ -49,7 +58,7 @@ _LEGACY_RECEIPTS = {93000: {
 }}
 _MAIN_COLUMNS = ["package_key", "version", "pack_num"]
 _PACK_FIELDS = ("pack_name", "acb_pack_name", "awb_pack_name", "metapack_name")
-_PACK_TABLES = ("live_timeline", "stage", "live_prop_skeleton", "m_asset_sound", "m_asset_package_mapping")
+_PACK_TABLES = ("live_timeline", "stage", "live_prop_skeleton", "m_asset_sound", "m_asset_package_mapping", "member_model")
 _CHARTLESS_MV = (93000, 9300001)
 _CHARTLESS_ADVANCED = 93000301
 _CHARTLESS_TYPES = {93000101: 10, 93000201: 20}
@@ -213,8 +222,14 @@ def _structure(delta):
             _require(len(set(columns)) == len(columns) and len(set(pk)) == len(pk)
                      and not (set(pk) - set(columns)), f"Invalid primary key layout for {filename}/{table}.")
             count += len(rows)
-    _require(count <= _MAX_ROWS, "The MV catalog delta exceeds its row limit.")
-    return catalogs
+    declared_suits = len(catalogs[_MASTER].get("m_suit", {}).get("rows", ()))
+    asset_catalogs = sum(filename.startswith("asset_") for filename in catalogs)
+    # Bound work before decoding rows. Only structurally valid, owned costume
+    # rows will actually be deducted from the original limit in _validated.
+    _require(declared_suits <= _MAX_MEMBER_SLOTS
+             and count <= _MAX_ROWS + declared_suits * (1 + asset_catalogs * _MAX_COSTUME_CATALOG_ROWS),
+             "The MV catalog delta exceeds its row limit.")
+    return catalogs, count
 
 
 def _fresh_rows(catalogs):
@@ -301,8 +316,67 @@ def _chartless_difficulties(song_id, asset_id, difficulties):
     return aliases
 
 
+def _member_suits(master, song_id):
+    """Only allow a cloned costume assigned to a member slot of this MV."""
+    mappings = master.get("m_live_member_mapping", ())
+    result = {}
+    for suit in master.get("m_suit", ()):
+        suit_id = suit.get("id")
+        matching = [row for row in mappings if row.get("suit_master_id") == suit_id]
+        _require(len(matching) == 1, "A packaged costume must belong to exactly one MV member slot.")
+        mapping = matching[0]
+        position = mapping.get("position")
+        path = f"elichika_mv_suit_{song_id}_{position}"
+        _require(type(position) is int and 0 <= position < _MAX_MEMBER_SLOTS
+                 and _positive(suit_id) and suit_id == 1_000_000_000 + song_id * 10 + position
+                 and _positive(suit.get("member_m_id")) and suit["member_m_id"] == mapping.get("member_master_id")
+                 and (suit.get("suit_release_route"), suit.get("suit_release_value")) == (2, 0)
+                 and suit.get("model_asset_path") == path and path not in result,
+                 "A packaged costume does not match its MV member slot.")
+        result[path] = f"suit:{suit_id}"
+    return result
+
+
+def _member_model_packs(filename, tables, suits, mappings, local_packs):
+    """Validate each model's scoped download graph and count its own added rows."""
+    rows = tables.get("member_model", ())
+    models = {row.get("asset_path"): row for row in rows}
+    _require(len(models) == len(rows) and models.keys() == suits.keys(),
+             f"The costume models do not match the packaged member slots in {filename}.")
+    dependencies = tables.get("member_model_dependency", ())
+    _require(all(row.get("asset_path") in models and isinstance(row.get("dependency"), str)
+                 and row["dependency"] and row["dependency"] not in models
+                 for row in dependencies), f"Unrelated costume model dependencies in {filename}.")
+    dependency_counts = Counter(row["asset_path"] for row in dependencies)
+    _require(all(count <= _MAX_COSTUME_DEPENDENCIES for count in dependency_counts.values()),
+             f"A costume model exceeds its dependency row limit in {filename}.")
+    scoped_packages = set(suits.values())
+    headers = [row for row in tables.get("m_asset_package", ()) if row["package_key"] in scoped_packages]
+    _require(len(headers) == len(scoped_packages), f"The costume package headers do not match the slots in {filename}.")
+    scoped_packs, mapping_count = set(), 0
+    for path, model in models.items():
+        pack = model.get("pack_name")
+        size, head, key1, key2 = (model.get(field) for field in ("size", "head", "key1", "key2"))
+        package = suits[path]
+        package_rows = [row for row in mappings if row.get("package_key") == package]
+        _require(len(package_rows) <= _MAX_COSTUME_PACKAGE_MAPPINGS,
+                 f"A costume package exceeds its mapping row limit in {filename}.")
+        _require(_positive(size) and all(type(value) is int for value in (head, key1, key2)) and head >= 0
+                 and (_stock(pack) or pack in local_packs and (head, key1, key2) == (0, 0, 0))
+                 and all(row.get("category") == 3 and (_stock(row.get("pack_name")) or row.get("pack_name") == pack)
+                         for row in package_rows)
+                 and any(row["pack_name"] == pack and row["file_size"] >= head + size for row in package_rows)
+                 and (not _managed(pack) or all(row["package_key"] == package for row in mappings
+                                                if row.get("pack_name") == pack)),
+                 f"The member model is outside its costume package in {filename}.")
+        if _managed(pack):
+            scoped_packs.add(pack)
+        mapping_count += len(package_rows)
+    return len(models) + len(dependencies) + len(headers) + mapping_count + len(scoped_packs)
+
+
 def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
-    catalogs = _structure(delta)
+    catalogs, row_count = _structure(delta)
     files, main_headers = _fresh_rows(catalogs)
     master = files[_MASTER]
     registered = _one(master, _SONGS)
@@ -314,6 +388,14 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
              and registered.get("asset_3d_id") == asset_key and isinstance(asset.get("timeline"), str)
              and (live_id is None or live_id == song_id) and (asset_id is None or asset_id == asset_key),
              "The row delta does not describe the requested new MV song.")
+
+    visible = master.get("m_live_visible_definition", ())
+    visible_modes = {"safe_swing_bone": (0, 1), "live_enable_skin_merge": (0, 1), "live_mixer_base_mode": (1, 2)}
+    _require(len(visible) <= 1 and all(row.keys() == {"live_m_id", *visible_modes}
+             and type(row["live_m_id"]) is int and row["live_m_id"] == song_id
+             and all(row[name] is None or type(row[name]) is int and row[name] in modes
+                     for name, modes in visible_modes.items()) for row in visible),
+             "The native visibility settings are invalid or belong to another MV.")
 
     stage_id = asset.get("live_stage_master_id")
     stage_rows = master.get("m_live_stage", ())
@@ -350,8 +432,13 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
                  for row in picker_rows), "An MV picker or member mapping belongs to another song.")
     picker_stage = min(picker_rows, key=lambda row: (row["position"], row["live_stage_master_id"]))["live_stage_master_id"]
 
+    suits = _member_suits(master, song_id)
+    costume_rows = len(suits)
+    _require(not suits or all(filename in files for filename in _SUPPORTED if filename.startswith("asset_")),
+             "A packaged costume needs a model in each GL asset catalog.")
     sheets = {live.get("bgm_path"), live.get("chorus_bgm_path")}
     owned, packages = set(), {f"live:{asset_key}", f"music:{song_id}", *(f"live:{row['id']}" for row in stage_rows)}
+    packages.update(suits.values())
     used_managed = set()
     for filename, tables in files.items():
         if filename == _MASTER:
@@ -383,6 +470,7 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
             _require(rows and header.get("pack_num") == len(rows)
                      and header.get("version") == mv_studio_manage._package_version(rows),
                      f"The package header disagrees with its declared mappings in {filename}.")
+        costume_rows += _member_model_packs(filename, tables, suits, mappings, local_packs)
         timelines = {row.get("asset_path") for row in tables.get("live_timeline", ())}
         dependencies = tables.get("live_timeline_dependency", ())
         _require(asset["timeline"] in timelines and all(row.get("asset_path") in timelines for row in dependencies)
@@ -400,6 +488,7 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
                      f"Undeclared payload reference in {filename}/{table}.")
             if _managed(name):
                 used_managed.add(name)
+    _require(row_count - costume_rows <= _MAX_ROWS, "The MV catalog delta exceeds its row limit.")
     _require(owned and owned == used_managed and (pack_names is None or set(pack_names) == owned),
              "The catalog does not bind exactly the managed files in the package.")
     identity = {"liveId": song_id, "assetId": asset_key, "musicId": music, "difficultyIds": sorted(difficulty_ids),
@@ -491,6 +580,19 @@ def _installed_stock(connection, schema, filename, tables):
         row = connection.execute(f"SELECT 1 FROM {_quote(schema)}.m_asset_pack WHERE pack_name=?",
                                  (name,)).fetchone()
         _require(row is not None, f"A required stock pack is missing from {filename}: {name}")
+    for model in tables.get("member_model", ()):
+        if _stock(model["pack_name"]):
+            fields = ("pack_name", "head", "size", "key1", "key2")
+            where = " AND ".join(f"{field}=?" for field in fields)
+            row = connection.execute(f"SELECT 1 FROM {schema}.member_model WHERE {where} AND asset_path<>?",
+                                     (*[model[field] for field in fields], model["asset_path"])).fetchone()
+            _require(row is not None, f"The fallback costume model does not match a stock model in {filename}.")
+    dependencies = {row["dependency"] for row in tables.get("member_model_dependency", ())}
+    for dependency in sorted(dependencies):
+        row = connection.execute(f"SELECT 1 FROM {schema}.member_model WHERE asset_path=? UNION ALL "
+                                 f"SELECT 1 FROM {schema}.shader WHERE asset_path=? LIMIT 1",
+                                 (dependency, dependency)).fetchone()
+        _require(row is not None, f"A required costume dependency is missing from {filename}: {dependency}")
 
 
 def _installed_digest(connection, song):
@@ -508,6 +610,24 @@ def installed_catalog_digest(root, live_id):
         return None
     with closing(_connect(_catalog(root, _MASTER), "ro")) as connection:
         return _installed_digest(connection, live_id)
+
+
+def _save_receipt(connection, song, digest, stage_motion_sha256):
+    columns, _ = _columns(connection, "main", _RECEIPTS)
+    if stage_motion_sha256 is not None and "stage_motion_sha256" not in columns:
+        connection.execute(f"ALTER TABLE {_RECEIPTS} ADD COLUMN stage_motion_sha256 TEXT")
+    if stage_motion_sha256 is not None:
+        connection.execute(f"INSERT INTO {_RECEIPTS} (live_id, digest, stage_motion_sha256) "
+                           "VALUES (?, ?, ?) ON CONFLICT(live_id) DO UPDATE SET digest=excluded.digest, "
+                           "stage_motion_sha256=excluded.stage_motion_sha256 "
+                           "WHERE digest<>excluded.digest OR stage_motion_sha256 IS NOT excluded.stage_motion_sha256",
+                           (song, digest, stage_motion_sha256))
+        return
+    if "stage_motion_sha256" in columns:
+        connection.execute(f"UPDATE {_RECEIPTS} SET stage_motion_sha256=NULL WHERE live_id=? AND digest<>?",
+                           (song, digest))
+    connection.execute(f"INSERT INTO {_RECEIPTS} (live_id, digest) VALUES (?,?) ON CONFLICT(live_id) "
+                       "DO UPDATE SET digest=excluded.digest WHERE digest<>excluded.digest", (song, digest))
 
 
 def _replacement(connection, identity, catalogs, records, candidates, installed_digest):
@@ -535,6 +655,10 @@ def _replacement(connection, identity, catalogs, records, candidates, installed_
 
     # Stable member and chart identities preserve the player's saved MV decks and results.
     old_master, new_master = previous_records[_MASTER], records[_MASTER]
+    for suit in old_master.get("m_suit", ()):
+        _require(connection.execute("SELECT 1 FROM m_live_member_mapping WHERE suit_master_id=? AND mapping_id<>?",
+                                    (suit["id"], song)).fetchone() is None,
+                 "Another MV uses the installed costume.")
     old_difficulties = {row["live_difficulty_id"]: row for row in old_master["m_live_difficulty"]}
     new_difficulties = {row["live_difficulty_id"]: row for row in new_master["m_live_difficulty"]}
     added = new_difficulties.keys() - old_difficulties.keys()
@@ -568,12 +692,18 @@ def _replacement(connection, identity, catalogs, records, candidates, installed_
 
 
 def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_id=None, pack_names=None,
-                catalog_sha256=None, previous=None, previous_sha256=None, predecessors=None) -> dict:
+                catalog_sha256=None, previous=None, previous_sha256=None, predecessors=None,
+                stage_motion_sha256=None) -> dict:
     """Check and apply touched rows under the caller's stopped-server maintenance lock."""
     _require(type(dry_run) is bool, "Choose a boolean SQLite dry-run mode.")
     identity, records, main_headers = _validated(delta, live_id=live_id, asset_id=asset_id, pack_names=pack_names)
     _require(catalog_sha256 is None or isinstance(catalog_sha256, str) and _SHA256.fullmatch(catalog_sha256),
              "Invalid MV catalog digest.")
+    # NULL preserves legacy path lookup. An empty string identifies a catalog
+    # that uses its native Unity timeline without an external packet.
+    _require(stage_motion_sha256 is None or catalog_sha256 is not None and isinstance(stage_motion_sha256, str)
+             and (not stage_motion_sha256 or _SHA256.fullmatch(stage_motion_sha256)),
+             "Invalid MV stage motion digest.")
     _require((previous is None) == (previous_sha256 is None), "Invalid previous MV catalog digest.")
     _require(predecessors is None or (previous is None and isinstance(predecessors, dict)
              and 2 <= len(predecessors) <= MAX_PREDECESSORS), "Invalid alternate MV catalog predecessors.")
@@ -638,9 +768,7 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
                 if filename in main_headers or filename in prior_headers:
                     _refresh_main(connection, schemas[filename], proof)
             if catalog_sha256 is not None:
-                connection.execute(f"INSERT INTO {_RECEIPTS} VALUES (?,?) ON CONFLICT(live_id) "
-                                   "DO UPDATE SET digest=excluded.digest WHERE digest<>excluded.digest",
-                                   (song, catalog_sha256))
+                _save_receipt(connection, song, catalog_sha256, stage_motion_sha256)
             if dry_run:
                 connection.rollback()
             else:

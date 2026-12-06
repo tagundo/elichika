@@ -54,8 +54,8 @@ jobs:
           PYTHONPATH=qa/native-mv/private-relay "$work/relay/bin/python" -B -c \
             'import sifac_ribbon_qa_relay as relay; relay.MAX_BYTES = 128 << 20; relay.main()' receive \
             --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
-            --commit "$GITHUB_SHA" --output "$work/SIFAC-0540.sifasmv" --bytes 72920129 \
-            --sha256 6357636974d5f4e4827f97e32aa4aa8971e81bfcf4d59fdaf45b85f2ea3e56c2
+            --commit "$GITHUB_SHA" --output "$work/SIFAC-0540.sifasmv" --bytes 72920097 \
+            --sha256 999ee9ac843096e2a58c0b5613d22ebd154dc674fc4bac320d8bfd576565e62f
       - name: Verify native rhythm endpoints reject both chartless metadata aliases
         run: go test -tags elichika_inprocess ./handler/live -run '^TestChartlessMVNeverStartsOrSkipsRhythmGameplay$' -count=1
       - name: Verify private 0540 native playback from ordinary Original deck input

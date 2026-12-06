@@ -580,6 +580,47 @@ def _state_packs(state):
 
 # ---------------------------------------------------------------- ownership walk
 
+def _private_costumes(database, region, live_id, song):
+    owned = song["owned"] if song is not None else {}
+    suits = {value for value in owned.get("suits", ()) if type(value) is int}
+    models = {value for value in owned.get("memberModels", ()) if isinstance(value, str)}
+    if not suits or not models or not database.execute(
+            "SELECT 1 FROM m_live WHERE live_id=? AND live_member_mapping_id=?", (live_id, live_id)).fetchone():
+        return {}
+    if database.execute("SELECT 1 FROM m_live WHERE live_member_mapping_id=? AND live_id<>?",
+                        (live_id, live_id)).fetchone():
+        return {}
+    rows = database.execute(
+        "SELECT mapping.position, mapping.member_master_id, suit.* FROM m_live_member_mapping mapping "
+        "JOIN m_suit suit ON suit.id=mapping.suit_master_id WHERE mapping.mapping_id=?", (live_id,))
+    result = {}
+    for row in rows:
+        position, member, suit, model = (row[name] for name in ("position", "member_master_id", "id", "model_asset_path"))
+        if (type(position) is not int or not 0 <= position < 10 or suit not in suits or model not in models
+                or suit != 1_000_000_000 + live_id * 10 + position
+                or model != f"elichika_mv_suit_{live_id}_{position}" or row["member_m_id"] != member
+                or (row["suit_release_route"], row["suit_release_value"]) != (2, 0)):
+            continue
+        if database.execute("SELECT 1 FROM m_live_member_mapping WHERE suit_master_id=? AND mapping_id<>? "
+                            "UNION ALL SELECT 1 FROM m_suit WHERE model_asset_path=? AND id<>? LIMIT 1",
+                            (suit, live_id, model, suit)).fetchone():
+            continue
+        refs = (("m_live_override_member_mapping", "suit_master_id", suit),
+                ("m_live_difficulty_override_member_mapping", "suit_master_id", suit),
+                ("m_suit_attach", "suit_master_id", suit),
+                ("m_suit_attach", "original_suit_master_id", suit),
+                ("m_suit_view", "suit_master_id", suit), ("m_suit_view", "model_asset_path", model))
+        if any(column in _columns(database, "main", table) and database.execute(
+                f"SELECT 1 FROM {table} WHERE {column}=? LIMIT 1", (value,)).fetchone()
+                for table, column, value in refs):
+            continue
+        if any(database.execute(f"SELECT 1 FROM {schema}.member_model_dependency WHERE dependency=? LIMIT 1",
+                                (model,)).fetchone() for schema in _asset_schemas(region)):
+            continue
+        result[suit] = model
+    return result
+
+
 def _walk(database, region, live_id, song=None):
     """Every row and file this song owns, re-checked against references from outside the song."""
     live = database.execute("SELECT * FROM m_live WHERE live_id=?", (live_id,)).fetchone()
@@ -634,7 +675,8 @@ def _walk(database, region, live_id, song=None):
         jacket_tables.append("SELECT 1 FROM m_jacket WHERE -1<>? AND jacket_asset_path=?")
     textures = {key for key in textures if not any(database.execute(query, (live_id, key)).fetchone()
                                                     for query in jacket_tables)}
-    packages = [f"music:{live_id}"] + [f"live:{asset}" for asset in assets]
+    costumes = _private_costumes(database, region, live_id, song)
+    packages = [f"music:{live_id}"] + [f"live:{asset}" for asset in assets] + [f"suit:{suit}" for suit in sorted(costumes)]
     packs = {}
     for schema in _asset_schemas(region):
         queries = [(f"SELECT pack_name,size FROM {schema}.live_timeline WHERE asset_path IN ({_marks(timelines)})",
@@ -667,7 +709,8 @@ def _walk(database, region, live_id, song=None):
     return {"difficulties": difficulties, "difficulty_ids": ids, "consts": consts, "assets": assets,
             "timelines": sorted(timelines), "dictionary": sorted(dictionary), "sheets": sorted(sheets),
             "textures": sorted(textures), "packages": packages, "packs": dict(sorted(packs.items())),
-            "main": sorted(main), "stages": [f"{value}.json" for value in ids]}
+            "main": sorted(main), "stages": [f"{value}.json" for value in ids],
+            "suits": sorted(costumes), "memberModels": sorted(costumes.values())}
 
 
 def _owned(database, region, song_live_id, song, content, flags):
@@ -679,10 +722,13 @@ def _owned(database, region, song_live_id, song, content, flags):
                              "const": row["difficulty_const_master_id"],
                              "placeholder": bool(flag.get("placeholder")), "template": flag.get("template"),
                              "gimmicks": list(flag.get("gimmicks") or [])})
-    return {"assets": walk["assets"], "difficulties": difficulties, "dictionary": walk["dictionary"],
-            "timelines": walk["timelines"], "packs": walk["packs"], "sheets": walk["sheets"],
-            "textures": walk["textures"], "stages": walk["stages"], "main": walk["main"],
-            "packages": walk["packages"], "content": dict(sorted(content.items()))}
+    owned = {"assets": walk["assets"], "difficulties": difficulties, "dictionary": walk["dictionary"],
+             "timelines": walk["timelines"], "packs": walk["packs"], "sheets": walk["sheets"],
+             "textures": walk["textures"], "stages": walk["stages"], "main": walk["main"],
+             "packages": walk["packages"], "content": dict(sorted(content.items()))}
+    if walk["suits"]:
+        owned.update(suits=walk["suits"], memberModels=walk["memberModels"])
+    return owned
 
 
 def _write_bookkeeping(database, region, live_id, *, title, template_live_id, template_asset_id, asset_id, credit,
@@ -1722,6 +1768,7 @@ _USER_DELETES = (
     ("u_play_list", "live_id", "live"),
     ("u_live_difficulty", "live_difficulty_id", "difficulty"),
     ("u_last_play_live_difficulty_deck", "live_difficulty_id", "difficulty"),
+    ("u_suit", "suit_master_id", "suit"),
 )
 _USER_STATUS = (
     ("last_live_difficulty_id", DEFAULT_LAST_LIVE_DIFFICULTY),
@@ -1731,6 +1778,7 @@ _USER_STATUS = (
 )
 BLOCK_LIVE = "A live in progress uses this song. Finish the live in the game, then try again."
 BLOCK_SHOWCASE = "A profile showcase or ranking uses this song. Change it to another song in the game, then try again."
+BLOCK_COSTUME_DECK = "A deck for another song uses this song's costume. Change that costume in the game, then try again."
 USERS_NOT_CLEANED = ("The song was removed, but players' records for it could not be cleaned. The game ignores "
                      "records of songs it no longer has.")
 FILES_NOT_CLEANED = ("The change was saved, but some files it no longer needs could not be moved or deleted. "
@@ -1748,19 +1796,19 @@ def _user_values(ids):
     return tuple(ids) + tuple(str(value) for value in ids)
 
 
-def _user_summary(repo_root, live_id, ids):
+def _user_summary(repo_root, live_id, ids, suits):
     path = Path(repo_root).resolve() / "userdata.db"
     counts, blocked = {}, []
     if not path.is_file():
         return counts, blocked
     with closing(_connect(path, "ro")) as database:
         tables = _user_tables(database)
+        scopes = {"live": (live_id,), "difficulty": tuple(ids), "suit": tuple(suits)}
         for table, column, kind in _USER_DELETES:
-            if column in tables.get(table, ()):
-                values = (live_id,) if kind == "live" else tuple(ids)
-                if values:
-                    counts[table] = database.execute(f"SELECT COUNT(*) FROM {table} WHERE {column} IN "
-                                                     f"({_marks(values)})", values).fetchone()[0]
+            values = scopes[kind]
+            if values and column in tables.get(table, ()):
+                counts[table] = database.execute(f"SELECT COUNT(*) FROM {table} WHERE {column} IN "
+                                                 f"({_marks(values)})", values).fetchone()[0]
         for column, _ in _USER_STATUS:
             if column in tables.get("u_status", ()) and ids:
                 values = _user_values(ids)
@@ -1787,10 +1835,26 @@ def _user_summary(repo_root, live_id, ids):
                     showcase = True
         if showcase:
             blocked.append(BLOCK_SHOWCASE)
+        if suits and _other_costume_deck(database, tables, live_id, suits):
+            blocked.append(BLOCK_COSTUME_DECK)
     return dict(sorted(counts.items())), blocked
 
 
-def _clean_userdata(repo_root, live_id, ids):
+def _other_costume_deck(database, tables, live_id, suits):
+    values = _user_values(suits)
+    for table in ("u_live_deck", "u_live_mv_deck", "u_live_mv_deck_custom"):
+        columns = tables.get(table, ())
+        scope = "live_master_id<>? AND " if "live_master_id" in columns else ""
+        key = (live_id,) if scope else ()
+        for column in sorted(columns):
+            if column.startswith("suit_master_id_") and database.execute(
+                    f"SELECT 1 FROM {table} WHERE {scope}{_quote(column)} IN ({_marks(values)}) LIMIT 1",
+                    (*key, *values)).fetchone():
+                return True
+    return False
+
+
+def _clean_userdata(repo_root, live_id, ids, suits):
     path = Path(repo_root).resolve() / "userdata.db"
     changed = {}
     if not path.is_file():
@@ -1800,8 +1864,9 @@ def _clean_userdata(repo_root, live_id, ids):
         with database:
             database.execute("BEGIN IMMEDIATE")
             tables = _user_tables(database)
+            scopes = {"live": (live_id,), "difficulty": tuple(ids), "suit": tuple(suits)}
             for table, column, kind in _USER_DELETES:
-                values = (live_id,) if kind == "live" else tuple(ids)
+                values = scopes[kind]
                 if values and column in tables.get(table, ()):
                     changed[table] = database.execute(f"DELETE FROM {table} WHERE {column} IN ({_marks(values)})",
                                                       values).rowcount
@@ -1828,6 +1893,13 @@ def _deletions(database, region, live_id, walk):
         items.append(("main", "m_live_difficulty_const", f"id IN ({_marks(walk['consts'])})", tuple(walk["consts"])))
     if walk["assets"]:
         items.append(("main", "m_live_3d_asset", f"id IN ({_marks(walk['assets'])})", tuple(walk["assets"])))
+    if walk["suits"]:
+        suits = tuple(walk["suits"])
+        items.append(("main", "m_live_member_mapping", f"mapping_id=? AND suit_master_id IN ({_marks(suits)})",
+                      (live_id, *suits)))
+        items.append(("main", "m_suit", f"id IN ({_marks(suits)})", suits))
+    if _table_exists(database, "main", "_elichika_mv_song_pack_receipt"):
+        items.append(("main", "_elichika_mv_song_pack_receipt", "live_id=?", (live_id,)))
     items.append(("main", SONGS, "live_id=?", (live_id,)))
     if walk["dictionary"]:
         for schema in _dictionary_schemas(region):
@@ -1843,6 +1915,9 @@ def _deletions(database, region, live_id, walk):
             items.append((schema, "m_asset_sound", f"sheet_name IN ({_marks(walk['sheets'])})", tuple(walk["sheets"])))
         if walk["textures"]:
             items.append((schema, "texture", f"asset_path IN ({_marks(walk['textures'])})", tuple(walk["textures"])))
+        if walk["memberModels"]:
+            for table in ("member_model_dependency", "member_model"):
+                items.append((schema, table, f"asset_path IN ({_marks(walk['memberModels'])})", tuple(walk["memberModels"])))
         if walk["main"]:
             items.append((schema, "m_asset_package_mapping", f"package_key='main' AND pack_name IN "
                                                              f"({_marks(walk['main'])})", tuple(walk["main"])))
@@ -1876,9 +1951,11 @@ def _remove_plan(database, region, repo_root, live_id):
         if name != region:
             other |= _packs_named_region(repo_root, name, set(walk["packs"]))
     stages = [name for name in walk["stages"] if (_stages_dir(repo_root) / name).is_file()]
-    users, blocked = _user_summary(repo_root, live_id, walk["difficulty_ids"])
+    users, blocked = _user_summary(repo_root, live_id, walk["difficulty_ids"], walk["suits"])
     kept = sorted({f"{kind}:{value}" for kind in ("dictionary", "timelines", "sheets", "textures")
                    for value in song["owned"].get(kind, []) if isinstance(value, str) and value not in walk[kind]})
+    kept.extend(f"suit:{value}" for value in song["owned"].get("suits", [])
+                if type(value) is int and value not in walk["suits"])
     summary = {"liveId": live_id, "region": region, "title": song["title"], "legacy": song["legacy"],
                "difficulties": walk["difficulty_ids"], "assets": walk["assets"],
                "rows": {label: dict(sorted(tables.items())) for label, tables in sorted(rows.items())},
@@ -1956,7 +2033,7 @@ def remove_mv_song(repo_root, *, region, live_id, review_token, backup=True, log
     log("Removing player records for the song")
     warnings = []
     try:
-        users = _clean_userdata(repo_root, live_id, walk["difficulty_ids"])
+        users = _clean_userdata(repo_root, live_id, walk["difficulty_ids"], walk["suits"])
     except (OSError, sqlite3.Error):
         # The catalogs already committed; the server tolerates records of songs it no longer has.
         users = None
@@ -2001,6 +2078,7 @@ MESSAGES = native.MESSAGES + (
     "The removal review is out of date. Review the song again before removing it.",
     BLOCK_LIVE,
     BLOCK_SHOWCASE,
+    BLOCK_COSTUME_DECK,
     USERS_NOT_CLEANED,
     FILES_NOT_CLEANED,
     BACKUPS_NOT_PRUNED,
