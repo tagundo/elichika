@@ -1,8 +1,8 @@
-name: Verify 0540 front bell material brightness on signed Android Original Stage
+name: Verify 0540 source gaze on signed Android Original Stage
 
 on:
   push:
-    branches: [codex/verify-0540-fur-brightness]
+    branches: [codex/verify-0540-source-gaze]
 
 permissions:
   actions: read
@@ -21,21 +21,13 @@ jobs:
       APP_CODE: '2026120606'
       FIXED_APK_SHA: 04d8a9079c1a7990e25515f6dd9d8bbb13ebad36dd0272f8d96ed8d30fd21082
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      PREVIOUS_SHA: ff0f65704248dd7e3cc8bdf69ba109be4982631fd4b8807e3549c8421bb51ecb
-      PREVIOUS_EDITOR_CATALOG: bc755a796dd1ed0119bfbd6b2b08a2b96b6b5e172b900d3eb8a24bade7911178
-      PREVIOUS_BYTES: '72891973'
-      PREVIOUS_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_tone_balanced
-      REVISION_SHA: d9afb622bb00b32f9a08ea392a68830a2e99134a8e326fd22f5864e5081c458f
+      PREVIOUS_SHA: d9afb622bb00b32f9a08ea392a68830a2e99134a8e326fd22f5864e5081c458f
+      PREVIOUS_EDITOR_CATALOG: 93c2aa59e9129b046d7c36903283af75caf20f5669237d35f8c07ab23741ffff
+      PREVIOUS_BYTES: '72893129'
       REVISION_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_tone_balanced
-      REVISION_EDITOR_CATALOG: 93c2aa59e9129b046d7c36903283af75caf20f5669237d35f8c07ab23741ffff
-      REVISION_BYTES: '72893129'
-      EXPECTED_HELD_PROP: >-
-        {"nicomic_mt":{"shader":"Elichika/MemberProp/9300001_0ee810d2111877bc_solid_lit",
-        "tint":[0.82352942,0.78431374,0.78431374,1],"rimIntensity":0,"cullMode":2,
-        "furNoise":{"textureAsset":"ElichikaFurNoise","width":256,"height":256}},
-        "nicomic_fur_mt":{"shader":"Elichika/MemberProp/9300001_0ee810d2111877bc_fur_lit",
-        "tint":[0.82352942,0.78431374,0.78431374,1],"rimIntensity":0,"vertexCount":9471,"cullMode":0,
-        "furNoise":{"textureAsset":"ElichikaFurNoise","width":256,"height":256}}}
+      REVISION_SHA: 4b33da120dfacf2890a1d4f441fc0248fac407d48c400f68d3ec804c7c04e338
+      REVISION_EDITOR_CATALOG: 912092bd4072b3fa1dc76f13aec1016037e2166c027f2b8a1f057873715ffd83
+      REVISION_BYTES: '72894207'
       SHARED_MOTION_SHA: 72a56467da9bf1159f21c05fe0118913ea654476c9ead4eb672318c93e6803bd
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
@@ -53,9 +45,7 @@ jobs:
             "$REVISION_SHA" "$REVISION_EDITOR_CATALOG" "$SHARED_MOTION_SHA"; do
             [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
           done
-          for shader in "$PREVIOUS_SHADER" "$REVISION_SHADER"; do
-            [[ "$shader" =~ ^Elichika/Member/stage_9300001_[A-Za-z0-9_]+_balanced$ && ${#shader} -lt 64 ]]
-          done
+          [[ "$REVISION_SHADER" =~ ^Elichika/Member/stage_9300001_[A-Za-z0-9_]+_balanced$ && ${#REVISION_SHADER} -lt 64 ]]
           work="$RUNNER_TEMP/signed-stage-picker"
           mkdir "$work"
           cat > "$work/production-apk.sh" <<'BASH'
@@ -142,7 +132,7 @@ jobs:
             --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 \
             androidboot.redroid_height=1200 androidboot.redroid_fps=30 ro.secure=0
-      - name: Receive the exact complete-rim and brightness archives on separate sealed lanes
+      - name: Receive the exact prior and corrected gaze archives on separate sealed lanes
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -177,7 +167,7 @@ jobs:
           printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" |
             sha256sum --check --status
           xz -dc -- "$work/frida.xz" > "$work/frida"
-      - name: Capture matched original held prop materials before and after File Open
+      - name: Capture matched Original Stage gaze before and after File Open
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -199,12 +189,10 @@ jobs:
             sleep 1
           done
           grep -q 'listening on lo' "$work/observer.log"
-          if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_0540_material_upgrade.py \
+          if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_0540_source_gaze.py \
             --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$FIXED_APK_SHA" \
             --previous "$work/previous.sifasmv" --previous-sha256 "$PREVIOUS_SHA" \
             --previous-catalog-sha256 "$PREVIOUS_EDITOR_CATALOG" --motion-sha256 "$SHARED_MOTION_SHA" \
-            --previous-shader "$PREVIOUS_SHADER" --held-prop-expected "$EXPECTED_HELD_PROP" \
-            --visual-fur --bell-circumference --bell-brightness \
             --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --pack-catalog-sha256 "$REVISION_EDITOR_CATALOG" \
             --pack-shader "$REVISION_SHADER" --capture "$work/headers.log" --report "$work/result.json" \
             --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" --frames "$work/private-frames"; then
@@ -232,40 +220,31 @@ jobs:
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-front-fur-brightness
+          name: sealed-0540-source-gaze
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-      - name: Require exact signed Stage update and matched native held prop captures
+      - name: Require exact signed Stage update and matched native gaze captures
         shell: bash
         run: |
           work="$RUNNER_TEMP/signed-stage-picker"
           jq -e --arg apk "$FIXED_APK_SHA" --arg old "$PREVIOUS_SHA" --arg new "$REVISION_SHA" \
             --arg priorCatalog "$PREVIOUS_EDITOR_CATALOG" --arg catalog "$REVISION_EDITOR_CATALOG" --arg motion "$SHARED_MOTION_SHA" '
-              .status=="PASS_SIGNED_0540_MATERIAL_UPGRADE" and .apkSha256==$apk
+              .status=="PASS_SIGNED_0540_SOURCE_GAZE" and .apkSha256==$apk
               and .sameAndroidUser==true and .sameEditorProcess==true
               and .trials.baseline.packageSha256==$old and .trials.baseline.catalogSha256==$priorCatalog and .trials.baseline.installComplete==true
               and .trials.candidate.packageSha256==$new and .trials.candidate.catalogSha256==$catalog and .trials.candidate.installComplete==true
               and all([.trials.baseline,.trials.candidate][]; .motionSha256==$motion)
-              and ((.replacedEditorPayloads|keys)==["prop"])
-              and ((.comparisons|keys)==["88.850","90.075"]) and all(.comparisons[]; .matchedCameraAndClock==true and .matchedMouth==true)
+              and (.timelinePayload.baseline != .timelinePayload.candidate) and .issues==[]
+              and ((.comparisons|keys)==["camera-control","left","up","upper-right"])
+              and all(.comparisons[]; .matchedCameraAndClock==true)
               and all(.samples[][]; .actorIdentity.suitId==1000930001
                 and (.camera.projection|length)==16 and (.camera.worldToCamera|length)==16)
-              and (.propComparisons|length)==2 and .propIssues==[]
-              and all(.propComparisons[][]; length==3)
-              and all(.propComparisons[][][]; .visible and .underHandProp and .shaderSupported)
-              and ((.furVisibility|keys)==["88.850","90.075"])
-              and all(.furVisibility[]; .furPixels>=24 and .initial.enabled
-                and (.hidden.enabled==false) and .restored.enabled and .restored.visible
-                and (.initial.rendererId==.hidden.rendererId and .initial.rendererId==.restored.rendererId))
-              and ((.bellCoverage|keys)==["88.850","90.075"])
-              and all(.bellCoverage[]; .newlyCoveredDegrees==[] and .lostDegrees==[]
-                and (.baseline|length)==12 and (.candidate|length)==12)
-              and ((.furBrightness|keys)==["88.850","90.075"])
-              and all(.furBrightness[]; .fur.pixels>=400 and .fur.medianLumaGain>0
-                and .solid.pixels>=1000 and .solid.medianLumaGain>0
-                and (.furMinusSolidMeanLuma|keys)==["baseline","candidate","change"])
+              and (.comparisons["upper-right"] | .baselineTarget==null and .candidateTarget==36)
+              and (.comparisons.up | .baselineTarget==null and .candidateTarget==31)
+              and (.comparisons.left | .baselineTarget==34 and .candidateTarget==33)
+              and (.comparisons["camera-control"] | .baselineTarget==21 and .candidateTarget==21)
             ' "$work/result.json" >/dev/null
       - name: Remove disposable device and inputs
         if: always()

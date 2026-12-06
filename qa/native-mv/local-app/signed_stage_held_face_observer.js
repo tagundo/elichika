@@ -284,7 +284,7 @@
     return result;
   }
 
-  rpc.exports.stageheldarm = function (targetSeconds, wantSuit, wantShader, flareMode, probeFur) {
+  rpc.exports.stageheldarm = function (targetSeconds, wantSuit, wantShader, flareMode, probeFur, probeGaze) {
     requireReady();
     if (!Number.isFinite(targetSeconds) || targetSeconds < 0 || targetSeconds > 110.7)
       throw new Error("HELD_FACE_INVALID_TIME");
@@ -313,6 +313,10 @@
         return draw.part === "Head" && /^(?:Face|CombineFace)$/i.test(stripName(nameOf(ctx, draw.renderer)));
       });
       if (!head) throw new Error("HELD_FACE_RENDERER_MISSING");
+      var eyeBones = null;
+      if (probeGaze) {
+        try { eyeBones = heldEyeBones(ctx, members[0], head.renderer); } catch (_) {}
+      }
 
       // Like .5's stock-camera refresh, wake only camera drawing. Do not
       // resume the PlayableDirector, music, or write any camera pose.
@@ -388,6 +392,10 @@
                 try { fixed.face.cue = heldLipCue(read, directors.main.object, clock.seconds); }
                 catch (error) { fixed.face.witnessFailed = true; }
               }
+              if (probeGaze) {
+                try { fixed.gaze = heldGazeCue(read, directors.main.object, clock.seconds); }
+                catch (_) { fixed.gaze = {witnessFailed:true}; }
+              }
               if (flare && (flareMode === "baseline" || flareMode === "lip-calibrated")) {
                 var scan = new Ctx("full", {budget:{soft:2000,hard:4000}});
                 try { fixed.flareInventory = heldFlareInventory(scan, flare); }
@@ -401,6 +409,10 @@
             var row = {clock:clock, camera:cameraState, actorLighting:fixed.actorLighting,
               face:fixed.face, memberSpots:fixed.memberSpots, props:fixed.props, propReadIssue:fixed.propReadIssue,
               cameraPaused:H.call(manager,"get_IsPause") === true};
+            if (probeGaze) {
+              row.gaze = fixed.gaze;
+              try { row.eyePose = eyeBones ? heldEyePose(read, eyeBones) : {}; } catch (_) { row.eyePose = {}; }
+            }
             if (alive(fur)) row.heldFur = {rendererId:iid(fur),
               enabled:H.call(fur, "get_enabled") === true, visible:H.call(fur, "get_isVisible") === true};
             if (flare) {

@@ -134,6 +134,7 @@ def observe(device, worker, apk, toolkit, executable, *, body=False, playing=Fal
     if held_face:
         path = Path(__file__)
         extension = path.with_name("signed_stage_actor_lighting.js").read_bytes() + b"\n"
+        extension += path.with_name("signed_stage_gaze_observer.js").read_bytes() + b"\n"
         extension += path.with_name("signed_stage_held_face_observer.js").read_bytes()
     if playing:
         path = Path(__file__)
