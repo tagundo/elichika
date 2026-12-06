@@ -25,6 +25,10 @@ _FRAGMENT = b"#ifdef FRAGMENT"
 _MAIN_HEADER = b"void main()\n{\n"
 _WORLD_TO_OBJECT = b"hlslcc_mtx4x4unity_WorldToObject"
 _WORLD_NORMAL = b"elichikaPerformerWorldNormal"
+_BALANCED_SUFFIX = "_balanced"
+_BALANCED_MEAN = 0.25
+_BALANCED_SCALE_CAP = 0.25
+_BALANCED_HEADROOM = 0.5
 _TINT = re.compile(
     rb"    (?P<delta>u_xlat16_\d+\.xyz) = (?P<base>u_xlat16_\d+\.xyz) \* _TintColor\.xyz \+ \(-(?P=base)\);\n"
     rb"    (?P=base) = _TintColor\.www \* (?P=delta) \+ (?P=base);\n"
@@ -53,7 +57,7 @@ def directional_lights(profile):
     return tuple(result)
 
 
-def _program_source(raw, lights, *, limit_to_source_tint):
+def _program_source(raw, lights, *, limit_to_source_tint, balanced=False):
     reader = EndianBinaryReader(raw, endian="<")
     program = ShaderSubProgram(reader)
     features = frozenset(program.m_Keywords)
@@ -80,29 +84,59 @@ def _program_source(raw, lights, *, limit_to_source_tint):
                     + b"    " + _WORLD_NORMAL + b" = transpose(mat3(" + _WORLD_TO_OBJECT + b"[0].xyz, "
                     + _WORLD_TO_OBJECT + b"[1].xyz, " + _WORLD_TO_OBJECT + b"[2].xyz)) * in_NORMAL0;\n")
     vertex = vertex.replace(_MAIN_HEADER, vertex_entry)
-    fragment = fragment[:tint.start()] + _diffuse_source(tint, lights, limit_to_source_tint) + fragment[tint.end():]
+    fragment = (fragment[:tint.start()] + _diffuse_source(tint, lights, limit_to_source_tint, balanced=balanced)
+                + fragment[tint.end():])
     fragment = fragment.replace(_MAIN_HEADER, b"in highp vec3 " + _WORLD_NORMAL + b";\n" + _MAIN_HEADER)
     return _replace_program_code(raw, reader, program, vertex + boundary + fragment), features, True
 
 
-def _diffuse_source(tint, lights, limit_to_source_tint):
+def _balanced_limits(lights):
+    # Uniform-sphere E[max(N dot L, 0)] is 1/4. The exact sum is an upper
+    # bound even when the different source directions cannot all peak together.
+    total = tuple(math.fsum(rgb[channel] for _, rgb in lights) for channel in range(3))
+    return (tuple(energy * _BALANCED_MEAN for energy in total),
+            tuple(energy * (1.0 - _BALANCED_MEAN) for energy in total))
+
+
+def _balanced_source(lights):
+    mean, positive = _balanced_limits(lights)
+    # One tint-dependent scale protects the entire angular range. Zero-energy
+    # channels do not constrain it, and a transparent tint has no positive room.
+    return [
+        f"    const highp vec3 elichikaMean = {_vector3(mean)};",
+        f"    const highp vec3 elichikaPositive = {_vector3(positive)};",
+        "    highp vec3 elichikaTintGain = vec3(1.0) + _TintColor.a * (_TintColor.rgb - vec3(1.0));",
+        "    highp vec3 elichikaLowerScale = max(elichikaTintGain, vec3(0.0)) / max(elichikaMean, vec3(1.0e-8));",
+        f"    highp vec3 elichikaRoom = {_BALANCED_HEADROOM} * max(vec3(1.0) - elichikaTintGain, vec3(0.0));",
+        "    highp vec3 elichikaUpperScale = elichikaRoom / max(elichikaPositive, vec3(1.0e-8));",
+        f"    highp vec3 elichikaLimits = mix(vec3({_BALANCED_SCALE_CAP}), min(elichikaLowerScale, elichikaUpperScale),",
+        "                                    greaterThan(elichikaMean, vec3(0.0)));",
+        f"    highp float elichikaScale = min({_BALANCED_SCALE_CAP}, min(elichikaLimits.r, min(elichikaLimits.g, elichikaLimits.b)));",
+    ]
+
+
+def _diffuse_source(tint, lights, limit_to_source_tint, *, balanced=False):
     base = tint["base"].decode("ascii")
+    precision = "highp" if balanced else "mediump"
     lines = ["    highp vec3 elichikaN = elichikaPerformerWorldNormal;",
              "    elichikaN *= inversesqrt(max(dot(elichikaN, elichikaN), 1.0e-12));",
-             "    mediump vec3 elichikaDiffuse = vec3(0.0);"]
+             f"    {precision} vec3 elichikaDiffuse = vec3(0.0);"]
     for direction, rgb in lights:
         lines.append(f"    elichikaDiffuse += {_vector3(rgb)} * max(dot(elichikaN, {_vector3(direction)}), 0.0);")
     diffuse = "elichikaDiffuse"
-    if limit_to_source_tint:
+    if balanced:
+        lines.extend(_balanced_source(lights))
+        diffuse = "((elichikaDiffuse - elichikaMean) * elichikaScale)"
+    elif limit_to_source_tint:
         lines.append("    mediump vec3 elichikaHeadroom = max(_TintColor.a * (vec3(1.0) - _TintColor.rgb), vec3(0.0));")
         diffuse = "min(elichikaDiffuse, elichikaHeadroom)"
-    lines.append(f"    mediump vec3 elichikaAdded = {base} * {diffuse};")
+    lines.append(f"    {precision} vec3 elichikaAdded = {base} * {diffuse};")
     # Preserve the original tint and subsequent rim/emission operations verbatim.
     return ("\n".join(lines).encode("ascii") + b"\n" + tint.group()
             + f"    {base} += elichikaAdded;\n".encode("ascii"))
 
 
-def _rewrite_blob(raw, lights, *, limit_to_source_tint):
+def _rewrite_blob(raw, lights, *, limit_to_source_tint, balanced=False):
     if len(raw) < _DWORD.size:
         raise ValueError("The performer shader program directory is truncated.")
     count, = _DWORD.unpack_from(raw)
@@ -118,7 +152,7 @@ def _rewrite_blob(raw, lights, *, limit_to_source_tint):
             raise ValueError("The performer shader has invalid program bounds.")
         output.extend(raw[cursor:offset])
         program, features, changed = _program_source(raw[offset:offset + length], lights,
-                                                     limit_to_source_tint=limit_to_source_tint)
+                                                     limit_to_source_tint=limit_to_source_tint, balanced=balanced)
         target = active if changed else empty
         if features in target:
             raise ValueError("The performer shader repeats a native feature variant.")
@@ -132,20 +166,26 @@ def _rewrite_blob(raw, lights, *, limit_to_source_tint):
     return bytes(output), len(active)
 
 
-def _names(identity):
+def directional_identity(identity, *, balanced=False):
+    if balanced and isinstance(identity, str):
+        identity += _BALANCED_SUFFIX
     if not isinstance(identity, str) or not _STAGE_NAME.fullmatch(identity):
         raise ValueError("Choose a unique performer shader identity.")
-    wrapper = "Elichika/Member/" + identity
+    return identity
+
+
+def _names(identity, *, balanced=False):
+    wrapper = "Elichika/Member/" + directional_identity(identity, balanced=balanced)
     return wrapper, "Hidden/" + wrapper + "/Main"
 
 
-def member_directional_shader(shader, profile, identity):
+def member_directional_shader(shader, profile, identity, *, balanced=False):
     """Return a new Hidden Main tree and receipt. The original object stays untouched.
 
     Bind the corresponding wrapper to the chosen member materials. A native
     MemberAmbient track supplies the imported stage's multiplicative tint.
     """
-    wrapper_name, main_name = _names(identity)
+    wrapper_name, main_name = _names(identity, balanced=balanced)
     lights = directional_lights(profile)
     if not lights:
         raise ValueError("The source stage has no active performer directional light.")
@@ -157,19 +197,24 @@ def member_directional_shader(shader, profile, identity):
             or len(tree["decompressedLengths"]) != 1 or not 0 < tree["decompressedLengths"][0] <= _MAX_BLOB_BYTES):
         raise ValueError("Choose the compatible Unity 2018.4 Android Hidden AS/Member Main shader.")
     original = CompressionHelper.decompress_lz4(bytes(tree["compressedBlob"]), tree["decompressedLengths"][0])
-    updated, variants = _rewrite_blob(original, lights,
+    updated, variants = _rewrite_blob(original, lights, balanced=balanced,
                                       limit_to_source_tint=any(row["kind"] == "ambient" for row in profile["records"]))
     packed = CompressionHelper.compress_lz4(updated)
     tree.update(m_Name=main_name, compressedBlob=packed, compressedLengths=[len(packed)],
                 decompressedLengths=[len(updated)])
     parsed["m_Name"] = main_name
-    return tree, {"wrapper": wrapper_name, "main": main_name, "variants": variants,
-                  "worldLights": [{"direction": direction, "rgb": rgb} for direction, rgb in lights]}
+    receipt = {"wrapper": wrapper_name, "main": main_name, "variants": variants,
+               "worldLights": [{"direction": direction, "rgb": rgb} for direction, rgb in lights]}
+    if balanced:
+        mean, positive = _balanced_limits(lights)
+        receipt["balancedDirectional"] = {"meanLambert": _BALANCED_MEAN, "meanRgb": mean, "positiveBoundRgb": positive,
+                                          "scaleCap": _BALANCED_SCALE_CAP, "positiveHeadroomFraction": _BALANCED_HEADROOM}
+    return tree, receipt
 
 
-def member_directional_wrapper(shader, identity, *, main_file_id, main_path_id):
+def member_directional_wrapper(shader, identity, *, main_file_id, main_path_id, balanced=False):
     """Return a private wrapper with its Main UsePass and dependency replaced."""
-    wrapper_name, main_name = _names(identity)
+    wrapper_name, main_name = _names(identity, balanced=balanced)
     tree = shader.read_typetree(check_read=True)
     parsed = tree["m_ParsedForm"]
     passes = [render_pass for subshader in parsed["m_SubShaders"] for render_pass in subshader["m_Passes"]]
@@ -184,7 +229,7 @@ def member_directional_wrapper(shader, identity, *, main_file_id, main_path_id):
     return tree
 
 
-def bind_member_directional_shaders(member_asset, wrapper_shader, main_shader, profile, identity):
+def bind_member_directional_shaders(member_asset, wrapper_shader, main_shader, profile, identity, *, balanced=False):
     """Embed matched local shaders into a private copy of the native member asset.
 
     The caller supplies a song-scoped model CAB and keeps the original model's
@@ -226,8 +271,9 @@ def bind_member_directional_shaders(member_asset, wrapper_shader, main_shader, p
     if not materials:
         raise ValueError("The member prefab has no material using this stock AS/Member wrapper.")
 
-    main_tree, receipt = member_directional_shader(main_shader, profile, identity)
-    wrapper_tree = member_directional_wrapper(wrapper_shader, identity, main_file_id=0, main_path_id=main_id)
+    main_tree, receipt = member_directional_shader(main_shader, profile, identity, balanced=balanced)
+    wrapper_tree = member_directional_wrapper(wrapper_shader, identity, main_file_id=0, main_path_id=main_id,
+                                              balanced=balanced)
     if main_tree["m_Dependencies"] or any(tree["m_NonModifiableTextures"] for tree in (main_tree, wrapper_tree)):
         raise ValueError("The native member shader contains an unexpected texture or Main dependency.")
     old_wrapper_external = wrapper_shader.assets_file.externals
