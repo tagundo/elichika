@@ -81,7 +81,7 @@ def detached_catalogs(device, device_root, host, names):
 
 
 def install_files(device, root, uid, host, files):
-    ensure(re.fullmatch(r'[1-9][0-9]{3,6}', uid), 'Invalid disposable Android owner')
+    ensure(type(uid) is int and 10_000 <= uid < 10_000_000, 'Invalid disposable Android owner')
     stage = device.run('shell', 'mktemp', '-d', f'{root}/.neutral-stage-qa.XXXXXX').strip()
     ensure(re.fullmatch(re.escape(root) + r'/\.neutral-stage-qa\.[A-Za-z0-9]+', stage),
            'The disposable device did not allocate a fixed transfer directory')
