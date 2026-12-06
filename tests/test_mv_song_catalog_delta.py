@@ -13,13 +13,143 @@ from zipfile import ZipFile
 
 import database_maintenance
 import mv_studio_manage
-from mv_song_catalog_delta import apply_delta, validate_delta
+from mv_song_catalog_delta import SCHEMA, apply_delta, validate_delta
 from mv_song_pack import install_package
 
 
 _ZIP = os.getenv("ELICHIKA_TEST_MV_REGISTRATION_ZIP")
 _BASE = os.getenv("ELICHIKA_TEST_MV_REGISTRATION_ROOT")
 _OTHER_PACK = "mvstudio_0000000000000000_000000000000"
+
+
+class MemberCostumeRowLimitTests(unittest.TestCase):
+    LIVE, ASSET, DIFFICULTY = 93001, 9300101, 93001301
+
+    @staticmethod
+    def entry(columns, primary_key, rows):
+        return {"columns": columns.split(), "primaryKey": primary_key.split(),
+                "rows": [[None, list(row)] for row in rows]}
+
+    def fixture(self, slots=6):
+        live, asset, difficulty = self.LIVE, self.ASSET, self.DIFFICULTY
+        song_package = f"live:{asset}"
+        positions = range(slots) if slots == 10 else range(1, slots + 1)
+        model_paths = [f"elichika_mv_suit_{live}_{position}" for position in positions]
+        suit_ids = [1_000_000_000 + live * 10 + position for position in positions]
+        master = {
+            "_elichika_mv_studio_song": self.entry("live_id asset_3d_id", "live_id", [(live, asset)]),
+            "m_live": self.entry("live_id live_member_mapping_id music_id", "live_id", [(live, live, 90001)]),
+            "m_live_3d_asset": self.entry("id timeline live_stage_master_id", "id", [(asset, "timeline", 1000601)]),
+            "m_live_difficulty": self.entry("live_difficulty_id live_id live_3d_asset_master_id", "live_difficulty_id",
+                                            [(difficulty, live, asset)]),
+            "m_live_mv": self.entry("live_id position live_stage_master_id live_3d_asset_master_id", "live_id position",
+                                    [(live, 1, 1000601, asset)]),
+        }
+        if slots:
+            master["m_live_member_mapping"] = self.entry(
+                "mapping_id position member_master_id suit_master_id", "mapping_id position",
+                [(live, position, i, suit) for i, (position, suit) in enumerate(zip(positions, suit_ids), 1)])
+            master["m_suit"] = self.entry("id member_m_id model_asset_path suit_release_route suit_release_value", "id",
+                                          [(suit, i, path, 2, 0)
+                                           for i, (suit, path) in enumerate(zip(suit_ids, model_paths), 1)])
+        catalogs = {"masterdata.db": master}
+        for platform in "ai":
+            for locale in ("en", "ko", "zh"):
+                packs = [(_OTHER_PACK,)]
+                mappings = [(song_package, _OTHER_PACK, 20, 0)]
+                headers, models, dependencies = [], [], []
+                for i, (suit, path) in enumerate(zip(suit_ids, model_paths), 1):
+                    package = f"suit:{suit}"
+                    if platform == "a":
+                        pack = f"mvstudio_{i:016x}_000000000000"
+                        packs.append((pack,))
+                        models.append((path, pack, 0, 10, 0, 0))
+                    else:
+                        pack = f"ios{i:03d}"
+                        models.append((path, pack, 2, 10, 100, 200))
+                    mappings.append((package, pack, 12, 3))
+                    mappings.extend((package, f"dep{index:03d}", 15, 3) for index in range(5))
+                    dependencies.extend((path, f"modelKey{index}") for index in range(10))
+                for package in [song_package, *(f"suit:{suit}" for suit in suit_ids)]:
+                    headers.append(self.header(package, mappings))
+                tables = {
+                    "live_timeline": self.entry("asset_path pack_name size", "asset_path", [("timeline", _OTHER_PACK, 20)]),
+                    "m_asset_pack": self.entry("pack_name", "pack_name", packs),
+                    "m_asset_package": self.entry("package_key version pack_num", "package_key", headers),
+                    "m_asset_package_mapping": self.entry("package_key pack_name file_size category", "package_key pack_name",
+                                                          mappings),
+                }
+                if slots:
+                    tables["member_model"] = self.entry("asset_path pack_name head size key1 key2", "asset_path", models)
+                    tables["member_model_dependency"] = self.entry("asset_path dependency", "asset_path dependency",
+                                                                    dependencies)
+                catalogs[f"asset_{platform}_{locale}.db"] = tables
+        return {"format": SCHEMA, "catalogs": catalogs}
+
+    @staticmethod
+    def header(package, mappings):
+        rows = [{"pack_name": name, "file_size": size} for key, name, size, _ in mappings if key == package]
+        return [package, mv_studio_manage._package_version(rows), len(rows)]
+
+    @staticmethod
+    def row_count(delta):
+        return sum(len(table["rows"]) for tables in delta["catalogs"].values() for table in tables.values())
+
+    def test_complete_multimember_delta_can_exceed_512_total_rows(self):
+        for slots in (6, 10):
+            with self.subTest(slots=slots):
+                delta = self.fixture(slots=slots)
+                self.assertGreater(self.row_count(delta), 512)
+                result = validate_delta(delta)
+                self.assertEqual(result["liveId"], self.LIVE)
+                self.assertEqual(len(result["packNames"]), slots + 1)
+
+    def test_ordinary_rows_still_have_an_exact_512_limit(self):
+        for slots in (0, 6):
+            with self.subTest(slots=slots):
+                delta = self.fixture(slots=slots)
+                ordinary = self.row_count(self.fixture(slots=0)) + slots
+                master = delta["catalogs"]["masterdata.db"]
+                master["m_live_difficulty_note_gimmick"] = self.entry(
+                    "live_difficulty_id note_id", "live_difficulty_id note_id",
+                    [(self.DIFFICULTY, i) for i in range(512 - ordinary)])
+                validate_delta(delta)
+                tables = delta["catalogs"]["asset_a_en.db"]
+                mappings = tables["m_asset_package_mapping"]["rows"]
+                package = f"live:{self.ASSET}"
+                mappings.append([None, [package, "extra0", 20, 0]])
+                tables["m_asset_package"]["rows"][0][1] = self.header(package, [row for _, row in mappings])
+                with self.assertRaisesRegex(ValueError, "delta exceeds its row limit"):
+                    validate_delta(delta)
+
+    def test_each_slot_has_a_bounded_and_owned_costume_graph(self):
+        delta = self.fixture()
+        tables = delta["catalogs"]["asset_a_en.db"]
+        orphan = deepcopy(delta)
+        dependencies = orphan["catalogs"]["asset_a_en.db"]["member_model_dependency"]
+        dependencies["rows"][0][1][0] = f"elichika_mv_suit_{self.LIVE}_9"
+        with self.assertRaisesRegex(ValueError, "Unrelated costume model dependencies"):
+            validate_delta(orphan)
+        orphan = deepcopy(delta)
+        headers = orphan["catalogs"]["asset_a_en.db"]["m_asset_package"]["rows"]
+        headers[1][1][0] = f"suit:{1_000_000_000 + self.LIVE * 10 + 9}"
+        with self.assertRaisesRegex(ValueError, "Unrelated package headers"):
+            validate_delta(orphan)
+
+        deps = tables["member_model_dependency"]["rows"]
+        path = f"elichika_mv_suit_{self.LIVE}_1"
+        extra_deps = [[None, [path, f"addedKey{i}"]] for i in range(7)]
+        deps.extend(extra_deps)
+        with self.assertRaisesRegex(ValueError, "costume model exceeds its dependency row limit"):
+            validate_delta(delta)
+        del deps[-len(extra_deps):]
+
+        mappings = tables["m_asset_package_mapping"]["rows"]
+        package = f"suit:{1_000_000_000 + self.LIVE * 10 + 1}"
+        mappings.extend([None, [package, f"add{i:03d}", 20, 3]] for i in range(11))
+        tables["m_asset_package"]["rows"][1][1] = self.header(package, [row for _, row in mappings])
+        with self.assertRaisesRegex(ValueError, "costume package exceeds its mapping row limit"):
+            validate_delta(delta)
 
 
 @unittest.skipUnless(_ZIP, "Set the private ZIP path in ELICHIKA_TEST_MV_REGISTRATION_ZIP.")

@@ -1,6 +1,7 @@
 """Export and apply a scoped GL MV registration as atomic SQLite row changes."""
 
 from base64 import b64decode, b64encode
+from collections import Counter
 from contextlib import closing
 from hashlib import file_digest
 import json
@@ -39,6 +40,12 @@ for _language in ("en", "ko", "zh"):
         _SUPPORTED[f"asset_{_platform}_{_language}.db"] = _ASSET_TABLES
 _ROLLBACK_JOURNALS = {"delete", "truncate", "persist"}
 _MAX_ROWS = 512
+_MAX_MEMBER_SLOTS = 10
+# Stock GL models have at most 11 direct dependencies and their suit packages
+# have at most 10 mappings. Allow the private model as an additional mapping.
+_MAX_COSTUME_DEPENDENCIES = 16
+_MAX_COSTUME_PACKAGE_MAPPINGS = 16
+_MAX_COSTUME_CATALOG_ROWS = 3 + _MAX_COSTUME_DEPENDENCIES + _MAX_COSTUME_PACKAGE_MAPPINGS
 _PACK_NAME = re.compile(r"mvstudio_[0-9a-f]{16}_[0-9a-f]{12}\Z")
 _STOCK_NAME = re.compile(r"[0-9a-z]{6}\Z")
 _PACKAGE_VERSION = re.compile(r"[0-9a-f]{40}\Z")
@@ -214,8 +221,14 @@ def _structure(delta):
             _require(len(set(columns)) == len(columns) and len(set(pk)) == len(pk)
                      and not (set(pk) - set(columns)), f"Invalid primary key layout for {filename}/{table}.")
             count += len(rows)
-    _require(count <= _MAX_ROWS, "The MV catalog delta exceeds its row limit.")
-    return catalogs
+    declared_suits = len(catalogs[_MASTER].get("m_suit", {}).get("rows", ()))
+    asset_catalogs = sum(filename.startswith("asset_") for filename in catalogs)
+    # Bound work before decoding rows. Only structurally valid, owned costume
+    # rows will actually be deducted from the original limit in _validated.
+    _require(declared_suits <= _MAX_MEMBER_SLOTS
+             and count <= _MAX_ROWS + declared_suits * (1 + asset_catalogs * _MAX_COSTUME_CATALOG_ROWS),
+             "The MV catalog delta exceeds its row limit.")
+    return catalogs, count
 
 
 def _fresh_rows(catalogs):
@@ -313,7 +326,7 @@ def _member_suits(master, song_id):
         mapping = matching[0]
         position = mapping.get("position")
         path = f"elichika_mv_suit_{song_id}_{position}"
-        _require(type(position) is int and 0 <= position < 10
+        _require(type(position) is int and 0 <= position < _MAX_MEMBER_SLOTS
                  and _positive(suit_id) and suit_id == 1_000_000_000 + song_id * 10 + position
                  and _positive(suit.get("member_m_id")) and suit["member_m_id"] == mapping.get("member_master_id")
                  and (suit.get("suit_release_route"), suit.get("suit_release_value")) == (2, 0)
@@ -324,6 +337,7 @@ def _member_suits(master, song_id):
 
 
 def _member_model_packs(filename, tables, suits, mappings, local_packs):
+    """Validate each model's scoped download graph and count its own added rows."""
     rows = tables.get("member_model", ())
     models = {row.get("asset_path"): row for row in rows}
     _require(len(models) == len(rows) and models.keys() == suits.keys(),
@@ -332,11 +346,20 @@ def _member_model_packs(filename, tables, suits, mappings, local_packs):
     _require(all(row.get("asset_path") in models and isinstance(row.get("dependency"), str)
                  and row["dependency"] and row["dependency"] not in models
                  for row in dependencies), f"Unrelated costume model dependencies in {filename}.")
+    dependency_counts = Counter(row["asset_path"] for row in dependencies)
+    _require(all(count <= _MAX_COSTUME_DEPENDENCIES for count in dependency_counts.values()),
+             f"A costume model exceeds its dependency row limit in {filename}.")
+    scoped_packages = set(suits.values())
+    headers = [row for row in tables.get("m_asset_package", ()) if row["package_key"] in scoped_packages]
+    _require(len(headers) == len(scoped_packages), f"The costume package headers do not match the slots in {filename}.")
+    scoped_packs, mapping_count = set(), 0
     for path, model in models.items():
         pack = model.get("pack_name")
         size, head, key1, key2 = (model.get(field) for field in ("size", "head", "key1", "key2"))
         package = suits[path]
         package_rows = [row for row in mappings if row.get("package_key") == package]
+        _require(len(package_rows) <= _MAX_COSTUME_PACKAGE_MAPPINGS,
+                 f"A costume package exceeds its mapping row limit in {filename}.")
         _require(_positive(size) and all(type(value) is int for value in (head, key1, key2)) and head >= 0
                  and (_stock(pack) or pack in local_packs and (head, key1, key2) == (0, 0, 0))
                  and all(row.get("category") == 3 and (_stock(row.get("pack_name")) or row.get("pack_name") == pack)
@@ -345,10 +368,14 @@ def _member_model_packs(filename, tables, suits, mappings, local_packs):
                  and (not _managed(pack) or all(row["package_key"] == package for row in mappings
                                                 if row.get("pack_name") == pack)),
                  f"The member model is outside its costume package in {filename}.")
+        if _managed(pack):
+            scoped_packs.add(pack)
+        mapping_count += len(package_rows)
+    return len(models) + len(dependencies) + len(headers) + mapping_count + len(scoped_packs)
 
 
 def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
-    catalogs = _structure(delta)
+    catalogs, row_count = _structure(delta)
     files, main_headers = _fresh_rows(catalogs)
     master = files[_MASTER]
     registered = _one(master, _SONGS)
@@ -397,6 +424,7 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
     picker_stage = min(picker_rows, key=lambda row: (row["position"], row["live_stage_master_id"]))["live_stage_master_id"]
 
     suits = _member_suits(master, song_id)
+    costume_rows = len(suits)
     _require(not suits or all(filename in files for filename in _SUPPORTED if filename.startswith("asset_")),
              "A packaged costume needs a model in each GL asset catalog.")
     sheets = {live.get("bgm_path"), live.get("chorus_bgm_path")}
@@ -433,7 +461,7 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
             _require(rows and header.get("pack_num") == len(rows)
                      and header.get("version") == mv_studio_manage._package_version(rows),
                      f"The package header disagrees with its declared mappings in {filename}.")
-        _member_model_packs(filename, tables, suits, mappings, local_packs)
+        costume_rows += _member_model_packs(filename, tables, suits, mappings, local_packs)
         timelines = {row.get("asset_path") for row in tables.get("live_timeline", ())}
         dependencies = tables.get("live_timeline_dependency", ())
         _require(asset["timeline"] in timelines and all(row.get("asset_path") in timelines for row in dependencies)
@@ -451,6 +479,7 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
                      f"Undeclared payload reference in {filename}/{table}.")
             if _managed(name):
                 used_managed.add(name)
+    _require(row_count - costume_rows <= _MAX_ROWS, "The MV catalog delta exceeds its row limit.")
     _require(owned and owned == used_managed and (pack_names is None or set(pack_names) == owned),
              "The catalog does not bind exactly the managed files in the package.")
     identity = {"liveId": song_id, "assetId": asset_key, "musicId": music, "difficultyIds": sorted(difficulty_ids),
