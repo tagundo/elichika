@@ -22,9 +22,9 @@ PAUSE = ("Pause", "일시 정지", "一時停止")
 SIDE_PANEL = ("Side panel", "사이드 패널", "サイドパネル")
 TIMELINE_GRIP = ("Timeline height", "타임라인 높이", "タイムラインの高さ")
 PNG_NAMES = {
-    2.0: "0540-Pedestrian-Mall-Original-Monitor-Establishing.png",
-    43.0: "0540-Pedestrian-Mall-Original-Monitor-Medium.png",
-    80.45: "0540-Pedestrian-Mall-Original-Monitor-Center.png",
+    2.0: "0540-Pedestrian-Mall-Original-Lighting-Establishing.png",
+    43.0: "0540-Pedestrian-Mall-Original-Lighting-Medium.png",
+    80.45: "0540-Pedestrian-Mall-Original-Lighting-Center.png",
 }
 
 
@@ -168,7 +168,7 @@ def active_frame(device, pid, worker, viewport, directory, timestamp, tree, sele
         acknowledgement = wait_for("a fresh native director/audio seek acknowledgement", seek_ack, 15)
         play = select(tree(device), label=PLAY, enabled=True)
         ensure(play is not None, "Stage Play was unavailable for active capture")
-        arm = observe_frame("arm")
+        arm = observe_frame("arm", timestamp)
         ensure(arm["nativeCamera"] and abs(arm["heldSeconds"] - acknowledgement["director"]) < .06,
                "The exact native camera and timeline did not settle to the requested lead-in")
         remote = "/data/local/tmp/elichika-native-stage-capture"
@@ -219,7 +219,10 @@ def active_frame(device, pid, worker, viewport, directory, timestamp, tree, sele
                 return image, {"requestedSeconds": timestamp, "renderedSeconds": frame["seconds"],
                                "nativeFrame": frame["frame"], "renderToCaptureMs": lag,
                                "nativeFramesObserved": len(native), "seekAck": acknowledgement,
-                               "stageObjectsActive": frame["stageObjectsActive"]}
+                               "stageObjectsActive": frame["stageObjectsActive"],
+                               "actorLightingBound": arm["actorLightingBound"],
+                               "actorLightingProbeError": frame["actorLightingProbeError"],
+                               "actorLighting": frame["actorLighting"]}
             finally:
                 raw.unlink(missing_ok=True)
         finally:

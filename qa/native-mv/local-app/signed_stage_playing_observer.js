@@ -1,7 +1,9 @@
   var stageCaptureHook = null, stageCaptureSamples = [];
 
-  rpc.exports.stagecapturearm = function () {
+  rpc.exports.stagecapturearm = function (requestedSeconds) {
     requireReady();
+    if (!Number.isFinite(requestedSeconds) || requestedSeconds <= 0 || requestedSeconds >= 110.7)
+      throw new Error("STAGE_CAPTURE_INVALID_TIME");
     return H.onMain(function () {
       if (stageCaptureHook) throw new Error("STAGE_CAPTURE_ALREADY_ARMED");
       var ctx = new Ctx("frame", {budget:{soft:250,hard:600}});
@@ -25,6 +27,11 @@
       Object.keys(paths).forEach(function (name) {
         try { targets[name] = resolvePath(ctx, paths[name]); } catch (_) { targets[name] = null; }
       });
+      var members = memberList(ctx), actor = null, actorProbeError = false;
+      if (members.length === 1 && members[0].memberId === 9 && members[0].suitId === 400092002) {
+        try { actor = locateActorLighting(ctx, members[0]); } catch (_) { actorProbeError = true; }
+      }
+      var actorWindow = requestedSeconds >= 80 ? .90 : requestedSeconds === 2 ? .55 : .33;
       stageCaptureSamples = [];
       stageCaptureHook = Interceptor.attach(callback.virtualAddress, {
         onEnter: function (args) {
@@ -42,13 +49,17 @@
                 var target = targets[name];
                 activeTargets[name] = alive(target) ? activeGo(frameCtx, target) : null;
               });
+              var actorLighting = null;
+              if (actor && Math.abs(clock.directorTime - requestedSeconds) <= actorWindow) {
+                try { actorLighting = readActorLighting(frameCtx, actor); } catch (_) { actorProbeError = true; }
+              }
               stageCaptureSamples.push({seconds:clock.directorTime, frame:clock.frameCount, atMs:frameTime,
-                stageObjectsActive:activeTargets});
+                stageObjectsActive:activeTargets, actorLighting:actorLighting, actorLightingProbeError:actorProbeError});
             }
           } catch (_) {}
         }
       });
-      return {heldSeconds:directors.main.item.time, nativeCamera:true};
+      return {heldSeconds:directors.main.item.time, nativeCamera:true, actorLightingBound:actor !== null};
     });
   };
 

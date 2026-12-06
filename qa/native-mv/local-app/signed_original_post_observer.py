@@ -87,8 +87,9 @@ def main_thread_proof(device, worker, apk, toolkit):
 
 def numeric_tree(value):
     if isinstance(value, dict):
-        return {key: value if key == "source" and isinstance(value, str)
-                and value in {"PostProcessingBehaviour.profile", "LiveCoreCameraPostProcess.profile"}
+        return {key: value if (key == "source" and isinstance(value, str)
+                and value in {"PostProcessingBehaviour.profile", "LiveCoreCameraPostProcess.profile"})
+                or (key == "shader" and value == "AS/Member")
                 else numeric_tree(value) for key, value in value.items()}
     if isinstance(value, list):
         return [numeric_tree(item) for item in value]
@@ -115,7 +116,9 @@ def observe(device, worker, apk, toolkit, executable, *, body=False, playing=Fal
         joint_paths = json.loads(path.with_name("signed_stage_body_paths.json").read_bytes())
         extension = extension.replace(marker, json.dumps(joint_paths, separators=(",", ":")).encode())
     if playing:
-        extension = Path(__file__).with_name("signed_stage_playing_observer.js").read_bytes()
+        path = Path(__file__)
+        extension = path.with_name("signed_stage_actor_lighting.js").read_bytes() + b"\n"
+        extension += path.with_name("signed_stage_playing_observer.js").read_bytes()
     source = b"globalThis.QA_CACHED_BOOTSTRAP_ONLY=true;\n" + raw.replace(anchor, extension + b"\n" + anchor)
     command = "/data/local/tmp/elichika-original-readback"
     pid_file = command + ".pid"
@@ -140,7 +143,7 @@ def observe(device, worker, apk, toolkit, executable, *, body=False, playing=Fal
             ensure(observed.get("mainIdentityProof") == proof, "Unity did not confirm the independently observed thread")
             if playing:
                 methods = {"arm": observer.exports_sync.stagecapturearm, "finish": observer.exports_sync.stagecapturefinish}
-                yield lambda operation: numeric_tree(bounded(methods[operation]))
+                yield lambda operation, *args: numeric_tree(bounded(lambda: methods[operation](*args)))
             elif body:
                 methods = {"arm": observer.exports_sync.signedstagearmbody,
                            "progress": observer.exports_sync.signedstagebodyprogress,
