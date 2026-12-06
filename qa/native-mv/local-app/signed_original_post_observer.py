@@ -92,6 +92,7 @@ def numeric_tree(value):
                 or (key == "shader" and isinstance(value, str) and (value == "AS/Member"
                     or re.fullmatch(r"Elichika/Member/elichika_mv_suit_93000_1_[0-9a-f]{16}", value)))
                 or (key == "part" and value in ("Body", "Head"))
+                or (key == "name" and value in ("LeftUpLeg", "RightUpLeg"))
                 else numeric_tree(value) for key, value in value.items()}
     if isinstance(value, list):
         return [numeric_tree(item) for item in value]
@@ -120,6 +121,7 @@ def observe(device, worker, apk, toolkit, executable, *, body=False, playing=Fal
     if playing:
         path = Path(__file__)
         extension = path.with_name("signed_stage_actor_lighting.js").read_bytes() + b"\n"
+        extension += path.with_name("signed_stage_skirt_observer.js").read_bytes() + b"\n"
         extension += path.with_name("signed_stage_playing_observer.js").read_bytes()
     source = b"globalThis.QA_CACHED_BOOTSTRAP_ONLY=true;\n" + raw.replace(anchor, extension + b"\n" + anchor)
     command = "/data/local/tmp/elichika-original-readback"

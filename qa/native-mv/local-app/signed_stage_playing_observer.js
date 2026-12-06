@@ -30,9 +30,12 @@
       Object.keys(paths).forEach(function (name) {
         try { targets[name] = resolvePath(ctx, paths[name]); } catch (_) { targets[name] = null; }
       });
-      var members = memberList(ctx), actor = null, actorProbeError = false;
+      var members = memberList(ctx), actor = null, actorProbeError = false, skirt = null;
       if (members.length === 1 && members[0].memberId === 9 && members[0].suitId === actorSuit) {
         try { actor = locateActorLighting(ctx, members[0], [actorShader]); } catch (_) { actorProbeError = true; }
+        if (requestedSeconds >= 80) {
+          try { skirt = locateNativeSkirt(ctx, members[0], live[0]); } catch (_) {}
+        }
       }
       stageCaptureSamples = [];
       stageCaptureHook = Interceptor.attach(callback.virtualAddress, {
@@ -51,7 +54,7 @@
                 var target = targets[name];
                 activeTargets[name] = alive(target) ? activeGo(frameCtx, target) : null;
               });
-              var actorLighting = null, cameraData = null;
+              var actorLighting = null, cameraData = null, skirtSample = null;
               var inShot = requestedSeconds >= 80 ? Math.abs(clock.directorTime - requestedSeconds) <= .85 :
                 clock.directorTime >= .75 && clock.directorTime <= 3.4;
               if (actor && inShot) {
@@ -60,14 +63,18 @@
                   cameraData = readDirectionalCamera(frameCtx, camera);
                 } catch (_) { actorProbeError = true; }
               }
+              if (skirt && inShot) {
+                try { skirtSample = readNativeSkirt(frameCtx, skirt, clock.directorTime); } catch (_) {}
+              }
               stageCaptureSamples.push({seconds:clock.directorTime, frame:clock.frameCount, atMs:frameTime,
                 stageObjectsActive:activeTargets, camera:cameraData,
-                actorLighting:actorLighting, actorLightingProbeError:actorProbeError});
+                actorLighting:actorLighting, actorLightingProbeError:actorProbeError, nativeSkirt:skirtSample});
             }
           } catch (_) {}
         }
       });
-      return {heldSeconds:directors.main.item.time, nativeCamera:true, actorLightingBound:actor !== null};
+      return {heldSeconds:directors.main.item.time, nativeCamera:true, actorLightingBound:actor !== null,
+        skirtProbeBound:skirt !== null};
     });
   };
 

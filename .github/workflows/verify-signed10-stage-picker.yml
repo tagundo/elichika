@@ -168,7 +168,8 @@ jobs:
             --require-original-mode --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" \
             --compare-directional-shader "$DIRECTIONAL_SHADER" \
             --private-original-frames "$work/private-frames"; then
-            jq -c '{apkSha256,packageSha256,previousPackageSha256,phase,failureType,originalDefaultVisible,visibleControls,trials,warmOriginal,nativeOriginal}' "$work/result.json" || true
+            jq -c 'del(.nativeOriginal.frames[]?.nativeSkirtSamples) |
+              {apkSha256,packageSha256,previousPackageSha256,phase,failureType,originalDefaultVisible,visibleControls,trials,warmOriginal,nativeOriginal}' "$work/result.json" || true
             exit 1
           fi
           jq -e --arg edit "$REVISION_EDITOR_CATALOG" --arg baseEdit "$CONTROL_EDITOR_CATALOG" \
@@ -189,7 +190,8 @@ jobs:
               and (.renderedSeconds-81.209 | fabs) <= .85 and .nativeFrame>0 and .nativeFramesObserved>=2)
             and .warmOriginal.frames[0].sha256 != .nativeOriginal.frames[0].sha256
           ' "$work/result.json" >/dev/null
-          jq -c '{apkSha256,packageSha256,previousPackageSha256,trials,sameEditorProcessAndUser,reusedNativeWorker,warmOriginal,nativeOriginal}' "$work/result.json"
+          jq -c 'del(.nativeOriginal.frames[]?.nativeSkirtSamples) |
+            {apkSha256,packageSha256,previousPackageSha256,trials,sameEditorProcessAndUser,reusedNativeWorker,warmOriginal,nativeOriginal}' "$work/result.json"
       - name: Seal Original Stage captures for the local recipient
         if: ${{ always() && !cancelled() }}
         id: media

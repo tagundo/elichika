@@ -213,7 +213,7 @@ def active_frame(device, pid, worker, viewport, directory, timestamp, tree, sele
                     image = picture.convert("RGB").crop((x, y, x + width, y + height))
                 colors = image.resize((96, 54), Image.Resampling.BOX).quantize(colors=64).getcolors(maxcolors=64)
                 ensure(len(colors or ()) >= 18, "The playing Original viewport is blank")
-                return image, {"requestedSeconds": timestamp, "renderedSeconds": frame["seconds"],
+                motion = {"requestedSeconds": timestamp, "renderedSeconds": frame["seconds"],
                                "nativeFrame": frame["frame"], "renderToCaptureMs": lag,
                                "nativeFramesObserved": len(native), "seekAck": acknowledgement,
                                "observedContinuousSeconds": round(frame["seconds"] - native[0]["seconds"], 4),
@@ -222,6 +222,11 @@ def active_frame(device, pid, worker, viewport, directory, timestamp, tree, sele
                                "actorLightingBound": arm["actorLightingBound"],
                                "actorLightingProbeError": frame["actorLightingProbeError"],
                                "actorLighting": frame["actorLighting"]}
+                if sustained:
+                    motion["skirtProbeBound"] = arm["skirtProbeBound"]
+                    motion["nativeSkirtSamples"] = [{"seconds": item["seconds"], "nativeFrame": item["frame"], **item["nativeSkirt"]}
+                                                     for item in native if item["nativeSkirt"] is not None]
+                return image, motion
             finally:
                 raw.unlink(missing_ok=True)
         finally:
@@ -335,7 +340,8 @@ def capture_original(device, pid, directory, tree, select, tap, *, post_observer
                         raise RuntimeError("The original camera returned a retained frame at two different times")
                     hashes.add(digest)
                     frames.append({"name": name, "sha256": digest, "bytes": target.stat().st_size, **motion})
-                    print(json.dumps({"activeOriginalStageFrame": motion}), flush=True)
+                    notes = {key: value for key, value in motion.items() if key != "nativeSkirtSamples"}
+                    print(json.dumps({"activeOriginalStageFrame": notes}), flush=True)
                 except (RuntimeError, subprocess.SubprocessError) as error:
                     misses.append({"requestedSeconds": timestamp, "failureType": type(error).__name__})
                     print(json.dumps({"activeOriginalStageMiss": misses[-1]}), flush=True)
