@@ -1,4 +1,4 @@
-"""Read the actual beam and stage draw state at the verified 0540 flare frame."""
+"""Capture the actual signed stage draw with the editor overlay timeline detached."""
 
 import argparse
 from pathlib import Path
@@ -9,14 +9,13 @@ from editor_transport_qa import APP, Device, ensure, wait_for
 from install_mv_song_pack_qa import catalog, forwarded, ready_tool, verify_catalog
 from signed_original_post_observer import observe as observe_native
 from verify_signed_0540_costume_selection import CLONE, save
-from verify_signed_0540_shader_pair import matrix_delta, paused_capture, worker_ready
+from verify_signed_0540_shader_pair import paused_capture, worker_ready
 from verify_signed_0540_shared_lighting import package_files
 from verify_signed_owned_motion_upgrade import android_user, install_signed, launch_stage, stage_motion_receipt
 from verify_signed_stage_document_picker import UPDATE_FILE, WEB_PREVIEW, install_through_picker, observe, registry, seed_document
 
 
 FLARE_SECONDS = 5.917
-EVEN_TICK_SECONDS = 5.908333
 REFERENCE_SECONDS = 15.55
 
 
@@ -67,34 +66,13 @@ def run_samples(device, pid, args, report):
             save(args.report, report)
             return frame
 
-        baseline = capture('flare-baseline', FLARE_SECONDS, 'baseline')
-        ensure(baseline['flare']['inventory'].get('scanned', 0) > 0, 'The visible stage material inventory could not be read')
-
-        def enabled(frame, select):
-            return {draw['id'] for draw in select(frame['flare']) if draw['active'] and draw['enabled']}
-
-        def trial(label, mode, select):
-            active = enabled(baseline, select)
-            if not active:
-                return None
-            hidden = capture(f'{label}-hidden', FLARE_SECONDS, mode)
-            restored = capture(f'{label}-restored', FLARE_SECONDS, 'observed')
-            for frame in (hidden, restored):
-                ensure(abs(frame['renderedSeconds'] - baseline['renderedSeconds']) <= .002
-                       and frame['viewport'] == baseline['viewport']
-                       and max(matrix_delta(baseline['camera'], frame['camera']).values()) <= .004,
-                       'The original camera moved between the A/B captures')
-            ensure(not enabled(hidden, select) and set(hidden['flare']['hiddenRenderers']) == active
-                   and enabled(restored, select) == active,
-                   'The isolated visibility override or restoration did not reach the matched actual draw')
-            return {'baselineWhite': baseline['leftWhiteFraction'], 'hiddenWhite': hidden['leftWhiteFraction'],
-                    'restoredWhite': restored['leftWhiteFraction'], 'renderers': sorted(active)}
-
-        report['enabledAtFlare'] = [beam['slot'] for beam in baseline['flare']['beams'] if beam['active'] and beam['enabled']]
-        report['beamAB'] = trial('beam', 'hidden', lambda flare: flare['beams'])
-        report['overlayAB'] = trial('overlay', 'overlay-hidden', lambda flare: flare['overlay']['draws'])
-        capture('flare-even-tick', EVEN_TICK_SECONDS, 'observed')
-        capture('flare-reference', REFERENCE_SECONDS, 'baseline')
+        for label, seconds in (('flare-target', FLARE_SECONDS), ('flare-reference', REFERENCE_SECONDS)):
+            frame = capture(label, seconds, 'baseline')
+            flare = frame['flare']
+            ensure(flare['inventory'].get('scanned', 0) > 0 and flare['post'].get('profile'),
+                   'The actual stage drawings and camera profile could not be read')
+            ensure(isinstance(flare['overlay']['present'], bool) and isinstance(flare['overlay']['draws'], list),
+                   'The original donor overlay subtree was not inspected')
 
 
 def main():
@@ -122,7 +100,7 @@ def main():
         user = android_user(device)
         root = f'/data/user/{user}/{APP}/files'
         args.base_apk, args.base_apk_sha256 = args.apk, args.apk_sha256
-        report['phase'] = 'install-signed-G'
+        report['phase'] = 'install-signed-overlay-detach'
         install_signed(device, args)
         seed_document(device, args.pack, UPDATE_FILE, args.pack_sha256)
         device.run('shell', 'pm', 'grant', APP, 'android.permission.POST_NOTIFICATIONS')
@@ -134,14 +112,14 @@ def main():
             install_through_picker(device, editor, root, args.capture, UPDATE_FILE, None, report['install'], set())
             verify_catalog(catalog(editor))
             ensure(registry(device, root) == args.pack_catalog_sha256 and stage_motion_receipt(device, root) == motion,
-                   'The G catalog and motion must match the exact package')
+                   'The overlay-detached catalog and stage motion must match the exact package')
             report['catalogSha256'] = args.pack_catalog_sha256
             observe(device, 'the original 3D Stage', label=WEB_PREVIEW, seconds=210, enabled=True)
             report['phase'] = 'sample-renderers'
             run_samples(device, pid, args, report)
-        report.update(status='PASS_SIGNED_0540_FLARE_DIAGNOSTIC', phase='finished')
+        report.update(status='PASS_SIGNED_0540_OVERLAY_DETACH_CAPTURE', phase='finished')
     except Exception as error:
-        report.update(status='FAIL_SIGNED_0540_FLARE_DIAGNOSTIC', failureType=type(error).__name__, issue=str(error)[:240])
+        report.update(status='FAIL_SIGNED_0540_OVERLAY_DETACH_CAPTURE', failureType=type(error).__name__, issue=str(error)[:240])
         raise
     finally:
         save(args.report, report)

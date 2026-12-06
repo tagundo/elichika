@@ -1,8 +1,8 @@
-name: Diagnose the 0540 flare on exact signed Android Original Stage
+name: Capture the 0540 overlay-detached stage on exact signed Android
 
 on:
   push:
-    branches: [codex/verify-0540-stage-flare-control]
+    branches: [codex/verify-0540-overlay-detach]
 
 permissions:
   actions: read
@@ -21,10 +21,10 @@ jobs:
       APP_CODE: '2026120606'
       FIXED_APK_SHA: 04d8a9079c1a7990e25515f6dd9d8bbb13ebad36dd0272f8d96ed8d30fd21082
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      REVISION_SHA: 0f4e0af7883b870fa5015929dd44ea612c1f58ca8627bf901770abe43578a083
+      REVISION_SHA: 0b109171efc07168eec9e51a2329c55aa9cf1749e3cd636a63cec2d6b10f0c8f
       REVISION_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_balanced
-      REVISION_EDITOR_CATALOG: b546b23084bcdd1591af9dc8559c9847a21923cd603d1f1d2aab4a42c3b8b653
-      REVISION_BYTES: '72692461'
+      REVISION_EDITOR_CATALOG: ddce1b212efd3118d5e20c45e4f640561495523f15d9ea14ed3454be04180eda
+      REVISION_BYTES: '72697001'
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -188,7 +188,7 @@ jobs:
             jq -c '{phase,status,failureType,sampleNames:(.samples|keys)}' "$work/result.json" || true
             exit 1
           fi
-          jq -c '{phase,status,enabledAtFlare,beamAB,overlayAB}' "$work/result.json"
+          jq -c '{phase,status,sampleNames:(.samples|keys)}' "$work/result.json"
       - name: Seal Original Stage captures for the local recipient
         if: ${{ always() && !cancelled() }}
         id: media
@@ -209,21 +209,24 @@ jobs:
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-stage-flare-control
+          name: sealed-0540-stage-overlay-detach
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-      - name: Require exact G and actual flare/control renderer readings
+      - name: Require exact signed overlay-detached package and actual held draws
         shell: bash
         run: |
           work="$RUNNER_TEMP/signed-stage-picker"
           jq -e --arg apk "$FIXED_APK_SHA" --arg pack "$REVISION_SHA" --arg catalog "$REVISION_EDITOR_CATALOG" '
-            .status=="PASS_SIGNED_0540_FLARE_DIAGNOSTIC" and .apkSha256==$apk
+            .status=="PASS_SIGNED_0540_OVERLAY_DETACH_CAPTURE" and .apkSha256==$apk
             and .packageSha256==$pack and .catalogSha256==$catalog
             and .install.installComplete==true
-            and all([.samples["flare-baseline"],.samples["flare-even-tick"],.samples["flare-reference"]][];
-              (.flare.beams|length)==2 and (.leftWhiteFraction|type)=="number")
+            and all([.samples["flare-target"],.samples["flare-reference"]][];
+              (.flare.beams|length)==2 and (.leftWhiteFraction|type)=="number"
+              and (.flare.overlay.present|type)=="boolean" and (.flare.overlay.draws|type)=="array"
+              and (.flare.inventory.scanned > 0) and (.camera.projection|length)==16
+              and (.camera.worldToCamera|length)==16)
           ' "$work/result.json" >/dev/null
       - name: Remove disposable device and inputs
         if: always()
