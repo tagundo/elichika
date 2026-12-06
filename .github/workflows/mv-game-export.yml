@@ -54,8 +54,8 @@ jobs:
           PYTHONPATH=qa/native-mv/private-relay "$work/relay/bin/python" -B -c \
             'import sifac_ribbon_qa_relay as relay; relay.MAX_BYTES = 128 << 20; relay.main()' receive \
             --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
-            --commit "$GITHUB_SHA" --output "$work/SIFAC-0540.sifasmv" --bytes 72920097 \
-            --sha256 999ee9ac843096e2a58c0b5613d22ebd154dc674fc4bac320d8bfd576565e62f
+            --commit "$GITHUB_SHA" --output "$work/SIFAC-0540.sifasmv" --bytes 72890941 \
+            --sha256 b093e21f9e81f539ec9b3c3ab67c1b41706db41dbde347bc1e461075ed9d6d04
       - name: Verify native rhythm endpoints reject both chartless metadata aliases
         run: go test -tags elichika_inprocess ./handler/live -run '^TestChartlessMVNeverStartsOrSkipsRhythmGameplay$' -count=1
       - name: Verify private 0540 native playback from ordinary Original deck input
@@ -69,6 +69,14 @@ jobs:
           bash qa/native-mv/standalone/run_registered_standalone.sh --draft-playback "$package" \
             "$RUNNER_TEMP/standalone-stock/LLAS_GL_FOVMOD_2026.11.27.1.apk" \
             "$RUNNER_TEMP/sifas-private-0540-playback-metrics.json" python3
+      - name: Show the bounded native playback and material results
+        if: always()
+        shell: bash
+        run: |
+          result="$RUNNER_TEMP/sifas-private-0540-playback-metrics.json"
+          if [[ -s "$result" ]]; then
+            jq -c '{status,phase,naturalFinish,standaloneProcessVerified,nativeMemberProp,nativePropLighting}' "$result"
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
