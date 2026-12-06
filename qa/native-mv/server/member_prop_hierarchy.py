@@ -1,5 +1,6 @@
 """Graft a hand accessory into a native member prop prefab in memory."""
 
+import math
 import re
 
 import UnityPy
@@ -91,6 +92,27 @@ def _append_child(game, transform, prefix, name, ids, *, local):
     return child, game_id
 
 
+def prop_lighting_tint(source_tint, ambient_tint):
+    """Compose the accessory's color with the owning performer's ambient RGB."""
+    for tint in (source_tint, ambient_tint):
+        require(isinstance(tint, (list, tuple)) and len(tint) == 4
+                and all(type(value) in (float, int) and math.isfinite(value) and 0 <= value <= 1 for value in tint),
+                "A member prop lighting tint needs four normalized channels.")
+    return [source_tint[index] * ambient_tint[index] for index in range(3)] + [source_tint[3]]
+
+
+def set_prop_material_lighting(tree, tint=None):
+    properties = tree["m_SavedProperties"]
+    floats = dict(properties["m_Floats"])
+    # Native MainProp evaluates rim even without the donor's _RIMLIGHT keyword.
+    floats["_RimglightIntensity"] = 0.
+    properties["m_Floats"] = list(floats.items())
+    if tint is not None:
+        colors = dict(properties["m_Colors"])
+        colors["_TintColor"] = dict(zip("rgba", tint))
+        properties["m_Colors"] = list(colors.items())
+
+
 def _material_palette(renderer, file, images, names, tints):
     material_links = _local_materials(renderer, file, images, names=names, tints=tints)
     for reference in material_links:
@@ -105,6 +127,7 @@ def _material_palette(renderer, file, images, names, tints):
             if setting in floats:
                 floats[setting] = 0.
         tree["m_SavedProperties"]["m_Floats"] = list(floats.items())
+        set_prop_material_lighting(tree)
         material.save_typetree(tree)
     return material_links
 
@@ -125,7 +148,7 @@ def _placeholder(game, transform, model):
     return controls
 
 
-def graft(raw, document, textures, *, member, socket, target_paths, grip, skin_template=None):
+def graft(raw, document, textures, *, member, socket, target_paths, grip, skin_template=None, ambient_tint=None):
     """Return an ephemeral UnityFS prefab with a proven member socket and explicit TRS.
 
     Supply the stage hierarchy geometry and optional four-lane skin tables.
@@ -144,6 +167,8 @@ def graft(raw, document, textures, *, member, socket, target_paths, grip, skin_t
             "An explicit member prop grip transform is required.")
 
     images, material_names, tints = _palette(document, textures)
+    if ambient_tint is not None:
+        tints = [prop_lighting_tint(tint, ambient_tint) for tint in tints]
     nodes, nested_paths = _joints(document, len(images))
     skins = member_prop_skin.validate_skins(document, nodes)
     env = UnityPy.load(raw)

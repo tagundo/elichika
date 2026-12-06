@@ -11,6 +11,8 @@ import UnityPy
 
 from member_prop_hierarchy import _children, _component, _prefab, graft
 from member_prop_skin import validate_skins
+from sifac_member_light_source import SCHEMA
+from sifac_member_prop_lighting import apply_prop_lighting
 
 
 _TEMPLATE = os.environ.get("ELICHIKA_TEST_PROP_TEMPLATE")
@@ -70,6 +72,7 @@ def exercise_prefab(template):
     assert mesh.m_VertexData.m_VertexCount == 3 and renderer.read_typetree()["m_Enabled"]
     material = renderer.read().m_Materials[0].deref().read_typetree()
     assert material["m_Name"] == "Authored Marker" and "_UV2ANGLE_ON" not in material["m_ShaderKeywords"]
+    assert dict(material["m_SavedProperties"]["m_Floats"])["_RimglightIntensity"] == 0.
     texture = dict(material["m_SavedProperties"]["m_TexEnvs"])["_MainTex"]["m_Texture"]
     assert bundle.assets_file.objects[texture["m_PathID"]].read().image.getpixel((2, 2)) == (20, 150, 215, 255)
     return report
@@ -98,6 +101,24 @@ class NativeMemberPropTests(unittest.TestCase):
     def test_synthetic_prop_round_trips_in_stock_member_prefab(self):
         result = exercise_prefab(Path(_TEMPLATE).read_bytes())
         self.assertEqual((result["bone"], result["draws"], result["vertices"]), (_SOCKET, 1, 3))
+
+    @unittest.skipUnless(_TEMPLATE, "Set ELICHIKA_TEST_PROP_TEMPLATE to a decrypted original member prop prefab.")
+    def test_import_and_retrofit_compose_the_same_source_tint(self):
+        template = Path(_TEMPLATE).read_bytes()
+        image = Image.new("RGBA", (4, 4), (20, 150, 215, 255))
+        options = dict(member=1, socket=_SOCKET, target_paths=_DESTINATION, grip=_GRIP)
+        raw, _ = graft(template, _FIXTURE, [image], **options)
+        ambient = [128, 64, 192, 255]
+        profile = {"schema": SCHEMA, "records": [{"kind": "ambient", "color": ambient}]}
+        source = {"Authored Marker": (.5, .75, 1., 1.)}
+        patched, receipt = apply_prop_lighting(raw, profile, member=1, socket=_SOCKET, source_tints=source)
+        fresh, _ = graft(template, _FIXTURE, [image], **options, ambient_tint=[value / 255 for value in ambient])
+        self.assertEqual(patched, fresh)
+        material, = receipt["materials"]
+        np.testing.assert_allclose(material["tint"], [64 / 255, 48 / 255, 192 / 255, 1.])
+        self.assertEqual(material["rim"], 0.)
+        again, _ = apply_prop_lighting(patched, profile, member=1, socket=_SOCKET, source_tints=source)
+        self.assertIs(again, patched)
 
     @unittest.skipUnless(_TEMPLATE and _MEMBER, "Stock prop and member model ABI templates are required.")
     def test_synthetic_skin_round_trips_with_native_joint_and_vertex_attributes(self):
