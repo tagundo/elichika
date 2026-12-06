@@ -9,6 +9,7 @@ from UnityPy.export.ShaderConverter import ShaderSubProgram
 from UnityPy.streams import EndianBinaryReader
 
 from member_prop_directional_shader import PropFurSource, _FEATURE_SETS, _rewrite_blob, _rewrite_source
+from member_prop_fur import pack_fur_cell_ramp
 from member_prop_relighting import _fur_shader, set_fur_culling
 from test_stage_shader_emission import _blob_member
 
@@ -79,6 +80,20 @@ class MemberPropDirectionalShaderTests(unittest.TestCase):
         self.assertIn(b"(elichikaDiffuse - elichikaMean) * elichikaScale", source)
         self.assertIn(_TINT + b"    u_xlat16_3.xyz += elichikaAdded;\n" + _RIM, source)
         self.assertNotIn(b"elichikaShell", source)
+
+    def test_source_surface_uses_cel_light_and_subsurface_before_existing_effects(self):
+        source = _rewrite_source(_VERTEX + _FRAGMENT, _LIGHTS, _FUR, (194 / 255, 233 / 255, 241 / 255))
+        self.assertIn(b"elichikaPropLight = _TintColor.rgb;", source)
+        self.assertIn(b"textureLod(_RimlightTex, vec2(elichikaCelX0, 0.5 * elichikaTexel.y), 0.0).g", source)
+        self.assertIn(b"u_xlat16_3.xyz *= elichikaPropLight * (1.0 + vec3(", source)
+        self.assertIn(_RIM + b"    SV_Target0.a = elichikaFurAlpha;", source)
+        self.assertNotIn(_TINT, source)
+        self.assertNotIn(b"elichikaMean", source)
+
+    def test_cel_ramp_keeps_all_active_fur_noise_channels_and_lower_mips(self):
+        pixels = bytes(range(21))
+        expected = bytes((0, 43, 2, 3, 4, 201, 6, 7, *range(8, len(pixels))))
+        self.assertEqual(pack_fur_cell_ramp(pixels, 2, bytes((43, 201))), expected)
 
     def test_fur_decodes_existing_uv_before_sampling_without_using_vertex_alpha(self):
         for row in (b"u_xlat0", b"u_xlat1"):

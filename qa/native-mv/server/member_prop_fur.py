@@ -39,6 +39,15 @@ def _noise_pixels(raw, expected_sha256):
     return width, height, levels, bytes(mips)
 
 
+def pack_fur_cell_ramp(pixels, width, ramp):
+    """Store the cel lookup in the unused green lane of the first noise row."""
+    require(type(ramp) is bytes and len(ramp) == width and len(pixels) >= width * 4,
+            "The source fur cel lookup must match the noise texture width.")
+    packed = bytearray(pixels)
+    packed[1:width * 4:4] = ramp
+    return bytes(packed)
+
+
 def _shell_vertex_data(mesh, mesh_tree, shell_layers, uv_stride):
     vertex_data = mesh_tree["m_VertexData"]
     size = vertex_data["m_VertexCount"]

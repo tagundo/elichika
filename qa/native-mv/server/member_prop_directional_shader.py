@@ -62,6 +62,29 @@ class PropFurSource:
             raise ValueError("The source prop fur shell controls are invalid.")
 
 
+def _surface_lighting(tint, lights, subsurface_rgb):
+    base = tint["base"].decode("ascii")
+    lines = [
+        "    highp vec3 elichikaN = normalize(elichikaPerformerWorldNormal);",
+        # The material tint carries the stage's authored ambient.
+        "    highp vec3 elichikaPropLight = _TintColor.rgb;",
+        "    highp vec2 elichikaTexel = 1.0 / vec2(textureSize(_RimlightTex, 0));",
+    ]
+    for index, (direction, rgb) in enumerate(lights):
+        lines.extend((
+            f"    highp float elichikaCelX{index} = clamp(dot(elichikaN, {_vector3(direction)}),"
+            " 0.5 * elichikaTexel.x, 1.0 - 0.5 * elichikaTexel.x);",
+            f"    elichikaPropLight += {_vector3(rgb)} * textureLod(_RimlightTex,"
+            f" vec2(elichikaCelX{index}, 0.5 * elichikaTexel.y), 0.0).g;",
+        ))
+    subsurface = _vector3(tuple(2 * value - 1 for value in subsurface_rgb))
+    lines.extend((
+        "    elichikaPropLight = clamp(elichikaPropLight, 0.0, 1.0);",
+        f"    {base} *= elichikaPropLight * (1.0 + {subsurface} * (1.0 - elichikaPropLight));",
+    ))
+    return ("\n".join(lines) + "\n").encode("ascii")
+
+
 def _with_fur(vertex, fragment, fur):
     positions, samples = list(_WORLD_POSITION.finditer(vertex)), list(_MAIN_SAMPLE.finditer(fragment))
     if (len(positions) != 1 or len(samples) != 1 or fragment.count(_FRAGMENT_END) != 1
@@ -94,7 +117,7 @@ def _with_fur(vertex, fragment, fur):
     return vertex, fragment
 
 
-def _rewrite_source(source, lights, fur):
+def _rewrite_source(source, lights, fur, subsurface_rgb=None):
     vertex, separator, fragment = source.partition(_FRAGMENT)
     tints = list(_TINT.finditer(fragment))
     if (not separator or vertex.count(_MAIN_HEADER) != 1 or fragment.count(_MAIN_HEADER) != 1
@@ -108,14 +131,20 @@ def _rewrite_source(source, lights, fur):
                     + b"    " + _WORLD_NORMAL + b" = transpose(mat3(" + _WORLD_TO_OBJECT + b"[0].xyz, "
                     + _WORLD_TO_OBJECT + b"[1].xyz, " + _WORLD_TO_OBJECT + b"[2].xyz)) * in_NORMAL0;\n")
     vertex = vertex.replace(_MAIN_HEADER, vertex_entry)
-    fragment = fragment[:tint.start()] + _diffuse_source(tint, lights, True, balanced=True) + fragment[tint.end():]
+    if subsurface_rgb is not None:
+        if b"sampler2D _RimlightTex;" not in fragment:
+            raise ValueError("The authored prop cel ramp needs the native rim sampler.")
+        shading = _surface_lighting(tint, lights, subsurface_rgb)
+    else:
+        shading = _diffuse_source(tint, lights, True, balanced=True)
+    fragment = fragment[:tint.start()] + shading + fragment[tint.end():]
     fragment = fragment.replace(_MAIN_HEADER, b"in highp vec3 " + _WORLD_NORMAL + b";\n" + _MAIN_HEADER)
     if fur is not None:
         vertex, fragment = _with_fur(vertex, fragment, fur)
     return vertex + separator + fragment
 
 
-def _rewrite_blob(raw, lights, fur):
+def _rewrite_blob(raw, lights, fur, subsurface_rgb=None):
     if len(raw) < _DWORD.size:
         raise ValueError("The MainProp shader program directory is truncated.")
     count, = _DWORD.unpack_from(raw)
@@ -140,7 +169,7 @@ def _rewrite_blob(raw, lights, fur):
             raise ValueError("The MainProp shader repeats or uses an unknown native GLES feature variant.")
         found.add(features)
         if variant.m_ProgramCode:
-            code = _rewrite_source(variant.m_ProgramCode, lights, fur)
+            code = _rewrite_source(variant.m_ProgramCode, lights, fur, subsurface_rgb)
             program = _replace_program_code(program, reader, variant, code)
         _ENTRY.pack_into(output, _DWORD.size + index * _ENTRY.size, len(output), len(program))
         output.extend(program)
@@ -151,7 +180,7 @@ def _rewrite_blob(raw, lights, fur):
     return bytes(output)
 
 
-def prop_main_shader(shader, profile, name, *, fur=None):
+def prop_main_shader(shader, profile, name, *, fur=None, subsurface_rgb=None):
     """Return a private MainProp shader tree and receipt for the caller's wrapper.
 
     Fur materials pack the shell in TEXCOORD0.x and supply linear repeated noise
@@ -162,6 +191,9 @@ def prop_main_shader(shader, profile, name, *, fur=None):
         raise ValueError("Choose a unique private MainProp shader name.")
     if fur is not None and not isinstance(fur, PropFurSource):
         raise ValueError("Choose verified source fur shell controls.")
+    if subsurface_rgb is not None and (len(subsurface_rgb) != 3 or not all(
+            type(value) in (int, float) and 0.0 <= value <= 1.0 for value in subsurface_rgb)):
+        raise ValueError("Choose normalized RGB from the authored subsurface texture.")
     lights = directional_lights(profile)
     if not lights:
         raise ValueError("The source stage has no active performer directional light.")
@@ -176,16 +208,20 @@ def prop_main_shader(shader, profile, name, *, fur=None):
     original = CompressionHelper.decompress_lz4(bytes(tree["compressedBlob"]), tree["decompressedLengths"][0])
     if sha256(original).hexdigest() != _STOCK_PROGRAMS_SHA:
         raise ValueError("The MainProp shader native programs differ from the pinned stock template.")
-    updated = _rewrite_blob(original, lights, fur)
+    updated = _rewrite_blob(original, lights, fur, subsurface_rgb)
     compressed = CompressionHelper.compress_lz4(updated)
     tree.update(m_Name=name, compressedBlob=compressed, compressedLengths=[len(compressed)],
                 decompressedLengths=[len(updated)])
     parsed["m_Name"] = name
-    mean, positive = _balanced_limits(lights)
     receipt = {"main": name, "variants": len(_FEATURE_SETS), "stockProgramsSha256": _STOCK_PROGRAMS_SHA,
-               "worldLights": [{"direction": direction, "rgb": rgb} for direction, rgb in lights],
-               "balancedDirectional": {"meanLambert": _BALANCED_MEAN, "meanRgb": mean, "positiveBoundRgb": positive,
-                                       "scaleCap": _BALANCED_SCALE_CAP, "positiveHeadroomFraction": _BALANCED_HEADROOM}}
+               "worldLights": [{"direction": direction, "rgb": rgb} for direction, rgb in lights]}
+    if subsurface_rgb is None:
+        mean, positive = _balanced_limits(lights)
+        receipt["balancedDirectional"] = {"meanLambert": _BALANCED_MEAN, "meanRgb": mean, "positiveBoundRgb": positive,
+                                          "scaleCap": _BALANCED_SCALE_CAP, "positiveHeadroomFraction": _BALANCED_HEADROOM}
+    else:
+        receipt["sourceSubsurfaceRgb"] = subsurface_rgb
+        receipt["sourceCelSampler"] = "_RimlightTex.g"
     if fur is not None:
         receipt["fur"] = {"shellAttribute": "TEXCOORD0.x", "shellCount": fur.shell_count, "uvStride": fur.uv_stride,
                           "noiseSampler": "_RimlightTex", "length": fur.length, "gravity": fur.gravity,

@@ -79,6 +79,65 @@ def _fingerprints(environment):
     return objects, streams
 
 
+def apply_source_prop_shading(raw, profile, wrapper, main, materials, fur_controls, cell_ramp):
+    """Restore the source cel ramp and each material's subsurface response."""
+    from member_prop_directional_shader import prop_main_shader
+    from member_prop_fur import pack_fur_cell_ramp
+
+    environment = UnityPy.load(raw)
+    source, streams = _fingerprints(environment)
+    by_name = {_tree(obj)["m_Name"]: obj for obj in environment.objects if obj.type.name == "Material"}
+    (solid_name, solid_rgb), (fur_name, fur_rgb) = materials
+    solid, fur = by_name[solid_name], by_name[fur_name]
+    solid_mat, fur_mat = _tree(solid), _tree(fur)
+    require(solid.assets_file is fur.assets_file, "The two prop materials must use the same native prefab.")
+    file = solid.assets_file
+    _render_templates(file, wrapper, main)
+
+    solid_textures = dict(solid_mat["m_SavedProperties"]["m_TexEnvs"])
+    fur_textures = dict(fur_mat["m_SavedProperties"]["m_TexEnvs"])
+    require(all(dict(tree["m_SavedProperties"]["m_Floats"])["_RimglightIntensity"] == 0 for tree in (solid_mat, fur_mat)),
+            "The prop lookup needs the dedicated, inactive native rim slots.")
+    lookup = fur_textures["_RimlightTex"]["m_Texture"]
+    texture = file.objects[lookup["m_PathID"]]
+    pixels = _tree(texture)
+    require(lookup["m_FileID"] == 0 and texture.type.name == "Texture2D"
+            and pixels["m_Name"] == "ElichikaFurNoise" and len(pixels["image data"]) >= pixels["m_Width"] * 4,
+            "Choose the local prop noise texture for the cel ramp.")
+    pixels["image data"] = pack_fur_cell_ramp(pixels["image data"], pixels["m_Width"], cell_ramp)
+    texture.save_typetree(pixels)
+    solid_textures["_RimlightTex"].update(fur_textures["_RimlightTex"])
+    solid.save_typetree(solid_mat)
+
+    require(solid_mat["m_Shader"]["m_FileID"] == fur_mat["m_Shader"]["m_FileID"] == 0,
+            "The prop must use the previous local Android shaders.")
+    solid_wrapper = file.objects[solid_mat["m_Shader"]["m_PathID"]]
+    solid_bound = _tree(solid_wrapper)
+    main_pointer = solid_bound["m_Dependencies"][0]
+    solid_main = file.objects[main_pointer["m_PathID"]]
+    fur_shader = file.objects[fur_mat["m_Shader"]["m_PathID"]]
+    require(main_pointer["m_FileID"] == 0 and all(obj.type.name == "Shader" for obj in (solid_wrapper, solid_main, fur_shader)),
+            "The two prop materials must have their own previous shader bindings.")
+
+    solid_name = solid_bound["m_ParsedForm"]["m_Name"] + "_lit"
+    fur_name = _tree(fur_shader)["m_ParsedForm"]["m_Name"] + "_lit"
+    solid_tree, solid_receipt = prop_main_shader(main, profile, f"Hidden/{solid_name}/Main", subsurface_rgb=solid_rgb)
+    fur_tree, fur_receipt = prop_main_shader(main, profile, f"Hidden/{fur_name}/Main", fur=fur_controls, subsurface_rgb=fur_rgb)
+    _fur_shader(fur_tree, wrapper, fur_name)
+    solid_bound["m_Name"] = solid_bound["m_ParsedForm"]["m_Name"] = solid_name
+    solid_bound["m_ParsedForm"]["m_SubShaders"][0]["m_Passes"][0]["m_UseName"] = solid_receipt["main"] + "/MAIN"
+    solid_wrapper.save_typetree(solid_bound)
+    solid_main.save_typetree(solid_tree)
+    fur_shader.save_typetree(fur_tree)
+
+    for obj in (texture, solid, solid_wrapper, solid_main, fur_shader):
+        source[(obj.assets_file.name, obj.path_id)] = sha256(obj.data).digest()
+    revised = environment.file.save(packer="lz4")
+    require(_fingerprints(UnityPy.load(revised)) == (source, streams),
+            "The source prop shading changed unrelated Unity objects or resource streams.")
+    return revised, {"cellRampSha256": sha256(cell_ramp).hexdigest(), "fur": fur_receipt, "solid": solid_receipt}
+
+
 def set_fur_culling(material, mode):
     values = material["m_SavedProperties"]["m_Floats"]
     matches = [i for i, (key, _) in enumerate(values) if key == "_CullMode"]
