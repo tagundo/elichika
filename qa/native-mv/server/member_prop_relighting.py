@@ -79,13 +79,25 @@ def _fingerprints(environment):
     return objects, streams
 
 
-def relight_prop(raw, profile, wrapper, main, *, asset, member, socket, fur_name=None, prepare_fur=None):
+def set_fur_culling(material, mode):
+    values = material["m_SavedProperties"]["m_Floats"]
+    matches = [i for i, (key, _) in enumerate(values) if key == "_CullMode"]
+    require(type(mode) is int and mode in (0, 1, 2) and len(matches) == 1,
+            "Use the authored face culling mode with a single native material property.")
+    index, = matches
+    previous = values[index][1]
+    values[index] = ("_CullMode", float(mode))
+    return previous
+
+
+def relight_prop(raw, profile, wrapper, main, *, asset, member, socket, fur_name=None, prepare_fur=None, fur_cull=None):
     """Keep native prop textures and stage lighting local to one imported accessory."""
     from member_prop_directional_shader import prop_main_shader
 
     light = profile.get("lightSha256", "")
     require(type(asset) is int and 0 < asset < 2**31 and re.fullmatch(r"[0-9a-f]{64}", light)
-            and (fur_name is None) == (prepare_fur is None), "Choose a verified source light and optional prop fur material.")
+            and (fur_name is None) == (prepare_fur is None) == (fur_cull is None),
+            "Choose a verified source light and optional prop fur material.")
     environment = UnityPy.load(raw)
     bundle, prefab, _, container, owner = _prefab(environment, member)
     file = bundle.assets_file
@@ -151,6 +163,7 @@ def relight_prop(raw, profile, wrapper, main, *, asset, member, socket, fur_name
             mat["m_Shader"] = _pointer(shader_id)
             if is_fur:
                 mat["m_CustomRenderQueue"] = 3000
+                set_fur_culling(mat, fur_cull)
             obj.save_typetree(mat)
             names.append(material_name)
         variants[kind] = {**receipt, "shader": name, "mainPathId": main_id, "boundPathId": shader_id,
@@ -161,7 +174,7 @@ def relight_prop(raw, profile, wrapper, main, *, asset, member, socket, fur_name
     prefab["m_Dependencies"].extend(sorted(_STOCK_BUNDLES - set(prefab["m_Dependencies"])))
     bundle.save_typetree(prefab)
 
-    # The fur helper may only touch the authored draw's bounds, color lane and
+    # The fur helper may only touch the authored draw's bounds, UV lane and
     # dedicated material. All object changes and the newly appended shader and
     # texture bytes must survive save/readback exactly.
     staged = {(obj.assets_file.name, obj.path_id): sha256(obj.data).digest() for obj in environment.objects

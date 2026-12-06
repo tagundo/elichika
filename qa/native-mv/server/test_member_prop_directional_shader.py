@@ -9,7 +9,7 @@ from UnityPy.export.ShaderConverter import ShaderSubProgram
 from UnityPy.streams import EndianBinaryReader
 
 from member_prop_directional_shader import PropFurSource, _FEATURE_SETS, _rewrite_blob, _rewrite_source
-from member_prop_relighting import _fur_shader
+from member_prop_relighting import _fur_shader, set_fur_culling
 from test_stage_shader_emission import _blob_member
 
 
@@ -63,6 +63,15 @@ class MemberPropDirectionalShaderTests(unittest.TestCase):
         self.assertEqual(state["zWrite"]["val"], 0.)
         self.assertEqual(state["stencilWriteMask"]["val"], 0.)
         self.assertEqual(tuple(item["val"] for item in blend.values()), (5., 10., 1., 10.))
+
+    def test_fur_culling_changes_only_the_authored_material_property(self):
+        values = [("_CullMode", 2.), ("_RimglightIntensity", 0.)]
+        material = {"m_SavedProperties": {"m_Floats": values}, "m_CustomRenderQueue": 3000}
+        self.assertEqual(set_fur_culling(material, 0), 2.)
+        self.assertEqual(values, [("_CullMode", 0.), ("_RimglightIntensity", 0.)])
+        self.assertEqual(material["m_CustomRenderQueue"], 3000)
+        with self.assertRaisesRegex(ValueError, "authored face culling"):
+            set_fur_culling(material, 3)
 
     def test_stock_tint_and_rim_keep_original_order(self):
         source = _rewrite_source(_VERTEX + _FRAGMENT, _LIGHTS, None)
