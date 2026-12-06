@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Verify the MV stage-motion upgrade across two exact, signed Android APKs."""
 import argparse
+from contextlib import closing
 import json
 from pathlib import Path
 import re
+import sqlite3
+import subprocess
+from tempfile import TemporaryDirectory
 
 from capture_signed_original_stage import capture_original, worker_ready
 from editor_transport_qa import APP, Device, ensure, wait_for
@@ -47,19 +51,45 @@ def write_report(path, data):
     path.write_text(json.dumps(data, allow_nan=False) + '\n', encoding='utf-8')
 
 
+def stage_motion_receipt(device, root):
+    with TemporaryDirectory(prefix='versioned-motion-receipt-') as folder:
+        copy = Path(folder) / 'masterdata.db'
+        with copy.open('xb') as output:
+            subprocess.run([*device.command, 'exec-out', 'cat', f'{root}/assets/db/gl/masterdata.db'],
+                           stdout=output, stderr=subprocess.PIPE, timeout=35, check=True)
+        with closing(sqlite3.connect(copy.as_uri() + '?mode=ro&immutable=1', uri=True)) as data:
+            data.execute('PRAGMA trusted_schema=OFF')
+            columns = {row[1] for row in data.execute('PRAGMA table_info(_elichika_mv_song_pack_receipt)')}
+            if 'stage_motion_sha256' not in columns:
+                return None
+            row = data.execute('SELECT stage_motion_sha256 FROM _elichika_mv_song_pack_receipt WHERE live_id=?',
+                               (93000,)).fetchone()
+            return row[0] if row else None
+
+
+def legacy_motion_digest(device, root):
+    path = f'{root}/{MOTION}'
+    value = device.run('shell', 'sha256sum', path).split()
+    ensure(len(value) == 2 and value[1] == path and re.fullmatch(r'[0-9a-f]{64}', value[0]),
+           'Android did not retain the historical stage motion file')
+    return value[0]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', required=True)
-    for name in ('base-apk', 'apk', 'previous', 'pack'):
+    for name in ('base-apk', 'previous', 'pack'):
         parser.add_argument(f'--{name}', required=True, type=Path)
         parser.add_argument(f'--{name}-sha256', required=True)
+    parser.add_argument('--apk', required=True, type=Path)
+    parser.add_argument('--fixed-apk-resolver', required=True, type=Path)
     for name in ('capture', 'report', 'frames', 'post-observer-server', 'post-observer-toolkit'):
         parser.add_argument(f'--{name}', required=True, type=Path)
     parser.add_argument('--directional-shader', required=True)
     args = parser.parse_args()
     ensure(re.fullmatch(r'Elichika/Member/elichika_mv_suit_93000_1_[0-9a-f]{16}', args.directional_shader) is not None,
            'Invalid scoped D shader')
-    report = {'status':'IN_PROGRESS','phase':'pins','baselineApkSha256':args.base_apk_sha256,'apkSha256':args.apk_sha256,
+    report = {'status':'IN_PROGRESS','phase':'pins','baselineApkSha256':args.base_apk_sha256,'apkSha256':None,
               'previousPackageSha256':args.previous_sha256,'packageSha256':args.pack_sha256,'trials':{}}
     device = None
     try:
@@ -72,7 +102,12 @@ def main():
         old_motion, new_motion = (pack['files'][MOTION] for pack in (older, new))
         ensure(old_motion['sha256'] == OLD_MOTION and old_motion['sha256'] != new_motion['sha256'],
                'The regression must install the differing exact historical native-stage motion bytes')
-        report.update(nativeMotionPath=MOTION, expectedPreviousMotion=old_motion, expectedUpdatedMotion=new_motion)
+        versioned_motion = f"native-stage-motion/9300001/{new_motion['sha256']}.bin"
+        updated_files = dict(new['files'])
+        updated_files[versioned_motion] = updated_files.pop(MOTION)
+        updated_package = {**new, 'files': updated_files}
+        report.update(legacyMotionPath=MOTION, versionedMotionPath=versioned_motion,
+                      expectedPreviousMotion=old_motion, expectedUpdatedMotion=new_motion)
 
         device = Device('adb', args.serial, isolated_editor=True)
         def booted():
@@ -85,6 +120,7 @@ def main():
         device.run('shell', 'wm', 'size', '1600x1200')
         device.run('shell', 'wm', 'density', '160')
         user = android_user(device)
+        report['androidUser'] = int(user)
         root = f'/data/user/{user}/{APP}/files'
         report['phase'] = 'baseline-apk'
         install_signed(device, args)
@@ -119,11 +155,17 @@ def main():
                     trial['nativeOriginalOpened'] = True
                 write_report(args.report, report)
 
-        report['phase'] = 'upgrade-apk-in-place'
+        report['phase'] = 'wait-for-exact-fixed-production-apk'
+        write_report(args.report, report)
+        args.apk_sha256 = subprocess.check_output(['bash', str(args.fixed_apk_resolver)], text=True, timeout=1530).strip()
+        ensure(re.fullmatch(r'[0-9a-f]{64}', args.apk_sha256) is not None,
+               'The exact signed release resolver must return the installed-smoke candidate digest')
+        report.update(phase='upgrade-apk-in-place',apkSha256=args.apk_sha256)
         install_signed(device, args, upgrade=True)
         ensure(android_user(device)==user and package_uid(device, user)==original_uid,
                'The in-place upgrade changed Android user/app identity')
-        ensure(registry(device,root)==old_catalog and device_hashes(device,root,older)[MOTION]==old_motion['sha256'],
+        ensure(registry(device,root)==old_catalog and stage_motion_receipt(device,root) is None
+               and device_hashes(device,root,older)[MOTION]==old_motion['sha256'],
                'The in-place APK update erased the old MV revision or native motion')
         report['legacyStatePreservedAcrossApkUpgrade'] = True
         pid = launch_stage(device)
@@ -139,19 +181,26 @@ def main():
                 device.require_pid(pid)
                 ensure(registry(device,root)==new_catalog, 'The corrected pack was not registered')
                 verify_catalog(catalog(editor))
-                files = device_hashes(device, root, new)
-                ensure(files[MOTION]==new_motion['sha256'], 'Original Stage did not replace the old signed motion bytes')
+                files = device_hashes(device, root, updated_package)
+                legacy_digest = legacy_motion_digest(device, root)
+                pointer = stage_motion_receipt(device, root)
+                ensure(files[versioned_motion]==new_motion['sha256'] and pointer==new_motion['sha256']
+                       and legacy_digest==old_motion['sha256'], 'Stage must bind exact D without overwriting the legacy motion file')
                 if installed_files is not None:
                     ensure(files==installed_files, 'Unchanged retry did not preserve the installed D revision')
                     report['idempotentMotionAndFiles'] = True
                 installed_files = files
-                trial.update(catalogSha256=new_catalog,motionSha256=files[MOTION])
+                trial.update(catalogSha256=new_catalog,motionSha256=files[versioned_motion],
+                             legacyMotionSha256=legacy_digest,stageMotionReceipt=pointer)
                 write_report(args.report, report)
             report['phase'] = 'reopen-original-after-upgrade'
             observe(device, 'the updated original-mode Stage', label=WEB_PREVIEW, seconds=210, enabled=True)
             report['nativeOriginal'] = capture_original(device, pid, args.frames, tree, select, tap,
                 post_observer=(args.apk,args.post_observer_toolkit,args.post_observer_server),
                 shot_prefix='upgrade',actor_suit=1000930001,actor_shader=args.directional_shader)
+            native_worker = report['nativeOriginal']['nativeWorkerIdentity'][0]
+            report['nativeStageMotionBoundLog'] = 'Original stage motion bound' in (
+                device.native_mv_log(native_worker) + device.native_mv_log(pid))
         report.update(status='PASS_SIGNED_OWNED_MOTION_UPGRADE',phase='finished')
     except Exception as error:
         report.update(status='FAIL_SIGNED_OWNED_MOTION_UPGRADE',failureType=type(error).__name__)

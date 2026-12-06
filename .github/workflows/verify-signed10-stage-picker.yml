@@ -12,7 +12,7 @@ jobs:
   stage-picker:
     if: github.repository == 'tagundo/elichika'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 38
+    timeout-minutes: 44
     env:
       BASE_BUILD_RUN: '47599509233'
       BASE_BUILD_HEAD: 140be3ae6c2f45cfbb0fe4800e99945a0827420a
@@ -20,12 +20,11 @@ jobs:
       BASE_APP_VERSION: '2026.12.06.3'
       BASE_APP_CODE: '2026120603'
       BASE_APK_SHA: f9bde5bb800df3a4316b53326a843df1231d16dc90dfef7c8b9e09fe6d26bafe
-      BUILD_RUN: 'AWAITING_FIXED_SIGNED_APK_RUN'
-      BUILD_HEAD: AWAITING_FIXED_SIGNED_APK_HEAD
-      BUILD_BRANCH: AWAITING_FIXED_SIGNED_APK_BRANCH
-      APP_VERSION: 'AWAITING_FIXED_SIGNED_APP_VERSION'
-      APP_CODE: 'AWAITING_FIXED_SIGNED_APP_CODE'
-      PRODUCTION_APK_SHA: AWAITING_FIXED_SIGNED_APK_SHA
+      BUILD_RUN: '47607674734'
+      BUILD_HEAD: 80dd42033ba702d75b0352395c1c8e44bd610a82
+      BUILD_BRANCH: codex/mv-song-motion-signed-20261206.4
+      APP_VERSION: '2026.12.06.4'
+      APP_CODE: '2026120604'
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
       CONTROL_SHA: 27219152408b5287aabbe788e92a6cecc1d8958ae908c8727e7e60bf3633460e
       CONTROL_EDITOR_CATALOG: 6c3134ab724b0853bda30d7b521b23ceae8cda02c384ef33bd2245903fd29bc0
@@ -41,29 +40,51 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Pin and verify both exact official APKs
+      - name: Fetch exact official .3 and prepare gate for the fixed release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          for digest in "$BASE_APK_SHA" "$PRODUCTION_APK_SHA" "$CONTROL_SHA" "$CONTROL_EDITOR_CATALOG" "$CONTROL_MOTION_SHA" "$REVISION_SHA" "$REVISION_EDITOR_CATALOG" "$REVISION_MOTION_SHA"; do
+          for digest in "$BASE_APK_SHA" "$CONTROL_SHA" "$CONTROL_EDITOR_CATALOG" "$CONTROL_MOTION_SHA" "$REVISION_SHA" "$REVISION_EDITOR_CATALOG" "$REVISION_MOTION_SHA"; do
             [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
           done
           [[ "$CONTROL_MOTION_SHA" != "$REVISION_MOTION_SHA" ]]
           work="$RUNNER_TEMP/signed-stage-picker"
           mkdir "$work"
-          fetch_apk() {
-            local id=$1 head=$2 branch=$3 version=$4 digest=$5 prefix=$6 run artifacts receipt
-            [[ "$id" =~ ^[1-9][0-9]+$ && "$head" =~ ^[a-f0-9]{40}$ && "$version" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+$ ]]
-            run="repos/$GITHUB_REPOSITORY/actions/runs/$id"
+          cat > "$work/production-apk.sh" <<'BASH'
+          work="$RUNNER_TEMP/signed-stage-picker"
+
+          verify_apk() {
+            local name=$1 version=$2 code=$3 signer package
+            signer=$(apksigner verify --print-certs "$work/$name.apk" | \
+              awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' | sort -u)
+            [[ "$signer" == "$OFFICIAL_SIGNER" ]]
+            package=$(aapt dump badging "$work/$name.apk")
+            [[ "$package" == "package: name='com.tagundo.elichika' versionCode='$code' versionName='$version'"* ]]
+            if grep -q '^application-debuggable' <<< "$package"; then return 1; fi
+          }
+
+          require_build() {
+            local run=$1 head=$2 branch=$3
             gh api "$run" | jq -e --arg head "$head" --arg branch "$branch" '
               .path==".github/workflows/android.yml" and .head_sha==$head and .event=="workflow_dispatch"
               and .head_branch==$branch' >/dev/null
-            gh api "$run/jobs?per_page=100" | jq -e 'any(.jobs[]; .name=="original-mv-release-candidate / native-startup"
+          }
+
+          production_passed() {
+            jq -e 'any(.jobs[]; .name=="original-mv-release-candidate / native-startup"
               and .conclusion=="success" and any(.steps[];
               .name=="Retain only the tested exact Android production candidate" and .conclusion=="success"))' >/dev/null
+          }
+
+          fetch_apk() {
+            local id=$1 head=$2 branch=$3 version=$4 expected=$5 prefix=$6 run artifacts receipt digest
+            [[ "$id" =~ ^[1-9][0-9]+$ && "$head" =~ ^[a-f0-9]{40}$ && "$version" =~ ^[0-9]{4}\.[0-9]{2}\.[0-9]{2}\.[0-9]+$ ]]
+            run="repos/$GITHUB_REPOSITORY/actions/runs/$id"
+            require_build "$run" "$head" "$branch"
+            gh api "$run/jobs?per_page=100" | production_passed
             artifacts=$(gh api "$run/artifacts?per_page=100")
             fetch_artifact() {
               local name=$1 output=$2 artifact artifact_id checksum
@@ -82,15 +103,48 @@ jobs:
             unzip -p "$work/$prefix.zip" "elichika-$version.apk" > "$work/$prefix.apk"
             receipt=$(unzip -Z1 "$work/$prefix-receipt.zip" | grep -E '(^|/)production-release-smoke\.json$')
             [[ "$receipt" =~ ^([a-zA-Z0-9_.-]+/)*production-release-smoke\.json$ ]]
-            unzip -p "$work/$prefix-receipt.zip" "$receipt" | jq -e --arg head "$head" --arg signer "$OFFICIAL_SIGNER" --arg apk "$digest" '
-              .source==$head and .certificateSha256==$signer and .apkSha256==$apk
-              and .installedBytesMatch==true and .nondebuggableManifest==true and .privateWorkerOnly==true' >/dev/null
+            digest=$(unzip -p "$work/$prefix-receipt.zip" "$receipt" | jq -er --arg head "$head" --arg signer "$OFFICIAL_SIGNER" '
+              select(.source==$head and .certificateSha256==$signer and .installedBytesMatch==true
+                and .nondebuggableManifest==true and .privateWorkerOnly==true) | .apkSha256
+              | select(test("^[a-f0-9]{64}$"))')
+            [[ -z "$expected" || "$digest" == "$expected" ]]
             printf '%s  %s\n' "$digest" "$work/$prefix.apk" | sha256sum --check --status
+            printf '%s\n' "$digest" > "$work/$prefix.sha"
             unlink "$work/$prefix.zip"
             unlink "$work/$prefix-receipt.zip"
           }
+          BASH
+          source "$work/production-apk.sh"
           fetch_apk "$BASE_BUILD_RUN" "$BASE_BUILD_HEAD" "$BASE_BUILD_BRANCH" "$BASE_APP_VERSION" "$BASE_APK_SHA" old
-          fetch_apk "$BUILD_RUN" "$BUILD_HEAD" "$BUILD_BRANCH" "$APP_VERSION" "$PRODUCTION_APK_SHA" release
+          cat > "$work/resolve-fixed-apk.sh" <<'BASH'
+          set -euo pipefail
+          umask 077
+          source "$RUNNER_TEMP/signed-stage-picker/production-apk.sh"
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN"
+          require_build "$run" "$BUILD_HEAD" "$BUILD_BRANCH"
+          deadline=$((SECONDS + 1440))
+          while (( SECONDS < deadline )); do
+            if jobs=$(gh api "$run/jobs?per_page=100" 2>/dev/null); then
+              if production_passed <<< "$jobs"; then
+                if artifacts=$(gh api "$run/artifacts?per_page=100" 2>/dev/null) && jq -e '
+                    any(.artifacts[]; .name=="elichika-original-mv-release-apk" and .expired==false)
+                    and any(.artifacts[]; .name=="native-arm64-original-mv-evidence" and .expired==false)
+                  ' <<< "$artifacts" >/dev/null; then
+                  fetch_apk "$BUILD_RUN" "$BUILD_HEAD" "$BUILD_BRANCH" "$APP_VERSION" "" release
+                  verify_apk release "$APP_VERSION" "$APP_CODE"
+                  (( APP_CODE >= BASE_APP_CODE ))
+                  cat "$work/release.sha"
+                  exit 0
+                fi
+              elif jq -e 'any(.jobs[]; .name=="original-mv-release-candidate / native-startup"
+                        and .status=="completed" and .conclusion!="success")' <<< "$jobs" >/dev/null; then
+                exit 2
+              fi
+            fi
+            sleep 16
+          done
+          exit 3
+          BASH
       - name: Run the signed build on disposable ARM64 Android
         shell: bash
         run: |
@@ -100,18 +154,8 @@ jobs:
           test "$(uname -m)" = aarch64
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends adb apksigner aapt tcpdump python3-venv
-          verify_apk() {
-            local name=$1 version=$2 code=$3 signer package
-            signer=$(apksigner verify --print-certs "$work/$name.apk" | \
-              awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' | sort -u)
-            [[ "$signer" == "$OFFICIAL_SIGNER" ]]
-            package=$(aapt dump badging "$work/$name.apk")
-            [[ "$package" == "package: name='com.tagundo.elichika' versionCode='$code' versionName='$version'"* ]]
-            if grep -q '^application-debuggable' <<< "$package"; then return 1; fi
-          }
+          source "$work/production-apk.sh"
           verify_apk old "$BASE_APP_VERSION" "$BASE_APP_CODE"
-          verify_apk release "$APP_VERSION" "$APP_CODE"
-          (( APP_CODE >= BASE_APP_CODE ))
           if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
             sudo apt-get install -y "linux-modules-extra-$(uname -r)"
             sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
@@ -157,6 +201,8 @@ jobs:
             sha256sum --check --status
           xz -dc -- "$work/frida.xz" > "$work/frida"
       - name: Install the Night predecessor on signed .3, update the APK and reopen exact D
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
@@ -166,7 +212,7 @@ jobs:
           guest=$(docker inspect --format '{{.State.Pid}}' elichika-signed-stage-picker)
           # Passively retain bounded headers of loopback GET requests only. The
           # actual browser touches install and sends the EventSource job request.
-          sudo nsenter -t "$guest" -n timeout 900 tcpdump -n -p -A -l -s 160 -i lo \
+          sudo nsenter -t "$guest" -n timeout 2400 tcpdump -n -p -A -l -s 160 -i lo \
             'ip and tcp dst port 8770 and tcp[((tcp[12] & 0xf0) >> 2):4] = 0x47455420' \
             > "$work/headers.log" 2> "$work/observer.log" &
           observer=$!
@@ -178,7 +224,7 @@ jobs:
           grep -q 'listening on lo' "$work/observer.log"
           if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_owned_motion_upgrade.py \
             --serial 127.0.0.1:5555 --base-apk "$work/old.apk" --base-apk-sha256 "$BASE_APK_SHA" \
-            --apk "$work/release.apk" --apk-sha256 "$PRODUCTION_APK_SHA" \
+            --apk "$work/release.apk" --fixed-apk-resolver "$work/resolve-fixed-apk.sh" \
             --previous "$work/control.sifasmv" --previous-sha256 "$CONTROL_SHA" \
             --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --capture "$work/headers.log" --report "$work/result.json" \
             --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" \
@@ -186,7 +232,7 @@ jobs:
             jq -c '{phase,failureType,visibleControls,trials,legacyStatePreservedAcrossApkUpgrade,idempotentMotionAndFiles}' "$work/result.json" || true
             exit 1
           fi
-          jq -c '{status,phase,trials,legacyStatePreservedAcrossApkUpgrade,idempotentMotionAndFiles,nativeMotionPath}' "$work/result.json"
+          jq -c '{status,phase,androidUser,trials,legacyStatePreservedAcrossApkUpgrade,idempotentMotionAndFiles,legacyMotionPath,versionedMotionPath,nativeStageMotionBoundLog}' "$work/result.json"
       - name: Seal Original Stage captures for the local recipient
         if: ${{ always() && !cancelled() }}
         id: media
@@ -212,20 +258,23 @@ jobs:
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-      - name: Require an observed legacy conflict and exact replacement after the signed update
+      - name: Require the retained legacy file and bound versioned motion after the signed update
         shell: bash
         run: |
           work="$RUNNER_TEMP/signed-stage-picker"
-          jq -e --arg base "$BASE_APK_SHA" --arg apk "$PRODUCTION_APK_SHA" \
+          jq -e --arg base "$BASE_APK_SHA" --arg apk "$(cat "$work/release.sha")" \
             --arg oldPack "$CONTROL_SHA" --arg pack "$REVISION_SHA" \
             --arg oldCatalog "$CONTROL_EDITOR_CATALOG" --arg catalog "$REVISION_EDITOR_CATALOG" \
             --arg oldMotion "$CONTROL_MOTION_SHA" --arg motion "$REVISION_MOTION_SHA" --arg shader "$DIRECTIONAL_SHADER" '
             .status=="PASS_SIGNED_OWNED_MOTION_UPGRADE" and .baselineApkSha256==$base and .apkSha256==$apk
             and .previousPackageSha256==$oldPack and .packageSha256==$pack
+            and .legacyMotionPath=="native-stage-motion/9300001.bin"
+            and .versionedMotionPath==("native-stage-motion/9300001/" + $motion + ".bin")
             and .trials.predecessor.nativeOriginalOpened==true and .trials["legacy-conflict"].confirmedNativeMotionConflict==true
             and all([.trials.predecessor,.trials["legacy-conflict"]][]; .catalogSha256==$oldCatalog and .motionSha256==$oldMotion)
             and .legacyStatePreservedAcrossApkUpgrade==true and .idempotentMotionAndFiles==true
             and all([.trials.upgrade,.trials.retry][]; .catalogSha256==$catalog and .motionSha256==$motion
+              and .legacyMotionSha256==$oldMotion and .stageMotionReceipt==$motion
               and .returnedRoute.target=="editor" and .androidDocumentsVisible and .confirmedInStage and .installComplete)
             and .nativeOriginal.scene==93000 and .nativeOriginal.nativeWorker==true
             and any(.nativeOriginal.frames[]?; .actorLighting.suitId==1000930001 and .actorLighting.memberId==9
@@ -237,7 +286,7 @@ jobs:
         run: |
           docker rm -f elichika-signed-stage-picker >/dev/null 2>&1 || true
           work="$RUNNER_TEMP/signed-stage-picker"
-          for file in old.zip old-receipt.zip old.apk release.zip release-receipt.zip release.apk control.sifasmv new.sifasmv headers.log observer.log result.json frida frida.xz unity_main_tid.py capture.zip sealed-captures.der; do
+          for file in old.zip old-receipt.zip old.apk old.sha release.zip release-receipt.zip release.apk release.sha production-apk.sh resolve-fixed-apk.sh control.sifasmv new.sifasmv headers.log observer.log result.json frida frida.xz unity_main_tid.py capture.zip sealed-captures.der; do
             if [[ -f "$work/$file" ]]; then unlink "$work/$file"; fi
           done
           rm -rf -- "$work/private-frames"
