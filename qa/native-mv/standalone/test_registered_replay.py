@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from registered_replay import Playback, RibbonWitness, StageCrackerWitness, StageShaftWitness, StageTransformWitness
+from registered_replay import PEDESTRIAN_MALL_OBJECTS, Playback, RibbonWitness, StageCrackerWitness, StageShaftWitness, StageTransformWitness
 from registered_replay import cracker_receipt, original_tab, run_registered, stage_rig_receipt
 
 
@@ -44,6 +44,34 @@ def cracker(row, **changes):
 
 
 class RegisteredReplayTest(unittest.TestCase):
+    def test_pedestrian_mall_requires_the_authored_meshes_and_hidden_donor_boards(self):
+        rig = {"matches": 1, "rootEnumeration": True, "relativePath": "Model/ElichikaStageRig"}
+        self.assertTrue(stage_rig_receipt(rig, pedestrian_mall=True)["verified"])
+        self.assertFalse(stage_rig_receipt(rig)["verified"])
+        self.assertFalse(stage_rig_receipt(dict(rig, matches=2), pedestrian_mall=True)["verified"])
+        self.assertFalse(stage_rig_receipt(dict(rig, relativePath="Model"), pedestrian_mall=True)["verified"])
+
+        def proof(*, wrong_geometry=False, boards_visible=False):
+            played = Playback({**TARGET, "verifyPedestrianMall": True})
+            for second in (1., 35., 79.9):
+                objects = {key: {"vertices": vertices, "submeshes": len(materials), "materials": list(materials),
+                                 "active": True, "enabled": True, "visible": key in ("floor", "buildings"),
+                                 "privateData": "must stay on runner"}
+                           for key, (vertices, materials) in PEDESTRIAN_MALL_OBJECTS.items()}
+                if second == 35. and wrong_geometry:
+                    objects["buildings"]["materials"][2] = "stand_in_material"
+                mall = {"donorBoardsInactive": second != 35. or not boards_visible, "objects": objects}
+                post = sample(second, phase="main-camera-post-render", pedestrianMall=mall)
+                played.observe(sample(second + .1, stagePostRender=post), second + .1)
+            return played.snapshot()["nativePedestrianMall"]
+
+        receipt = proof()
+        self.assertTrue(receipt["verified"])
+        self.assertEqual(receipt["visibleFrames"], {"floor": 3, "road": 0, "buildings": 3, "sky": 0})
+        self.assertNotIn("privateData", receipt["firstSample"]["objects"]["floor"])
+        self.assertFalse(proof(wrong_geometry=True)["verified"])
+        self.assertFalse(proof(boards_visible=True)["verified"])
+
     def test_native_optics_need_removed_donor_outputs_across_actual_render_windows(self):
         played = Playback({**TARGET, "verifyDetachedDonorPost": True})
         settings = {"outputTracks": 42, "donorPostOutputs": 0, "bloomEnabled": False, "depthOfFieldEnabled": False,

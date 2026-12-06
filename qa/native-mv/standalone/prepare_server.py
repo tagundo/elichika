@@ -9,13 +9,13 @@ import sqlite3
 import sys
 from zipfile import ZipFile
 
-from registered_replay import SIFAC_STAGE_BINDING, target_from_fixture
+from registered_replay import target_from_fixture
 
-DRAFT_PACKAGE_SHA = "27219152408b5287aabbe788e92a6cecc1d8958ae908c8727e7e60bf3633460e"
-NATIVE_STAGE_FILE = "static/mvstudio_b7c35c4dc49fae6c_849e8ec7edf5"
-NATIVE_STAGE_SHA = "b7c35c4dc49fae6c9a42091c5c377c30ed732a59719fccce22a4b5f083bfc140"
-NATIVE_TIMELINE_FILE = "static/mvstudio_83018539443333b2_646de5913d3e"
-NATIVE_TIMELINE_SHA = "83018539443333b2f76ad875b8d676d440ee570dd96af54743493f7d7a8dcaa4"
+DRAFT_PACKAGE_SHA = "67c067114cd6245a5d027f6585abf1439d73fb285570ef7eb303cab45188d21d"
+NATIVE_STAGE_FILE = "static/mvstudio_c71b4897cf8d62ba_2aefd0e48310"
+NATIVE_STAGE_SHA = "c71b4897cf8d62ba22b3c95796760ca1fe497c29a59ee12bad94b5d2cb239c5b"
+NATIVE_TIMELINE_FILE = "static/mvstudio_fd2d45dc6015b039_86d87ad0afe3"
+NATIVE_TIMELINE_SHA = "fd2d45dc6015b039ad2ea611bfca56a426f4f1b8e3da7658c47e374e7e729239"
 STANDALONE_NORMAL_DIFFICULTIES = ((93000101, 10), (93000201, 20))
 
 
@@ -65,20 +65,14 @@ def playback_registration(package, installed):
         manifest = json.loads(archive.read("manifest.json"))
     files = manifest["targets"]["standalone"]["files"]
     if (files[NATIVE_STAGE_FILE]["sha256"], files[NATIVE_TIMELINE_FILE]["sha256"]) != (NATIVE_STAGE_SHA, NATIVE_TIMELINE_SHA):
-        raise ValueError("The standalone package does not carry the verified night stage and native visibility tracks.")
+        raise ValueError("The standalone package does not carry the verified Pedestrian Mall and native visibility tracks.")
     return {"liveId": installed["liveId"], "assetId": installed["assetId"], "pickerStageId": installed["pickerStageId"],
             "memberId": manifest["nicoMemberId"], "suitId": manifest["nicoCostumeId"],
             "durationSeconds": manifest["durationSeconds"], "musicId": 90540, "timelineKey": "2bbd7694",
             "scene": "bg0006_01_s1", "stageModelKey": "mvstage_60bd4cd09c596a0e", "verifyCorrectedProp": True,
             "observeAnimatedRibbon": True, "verifyNativeStageIdentity": True, "verifyDetachedDonorPost": True,
-            "verifyStandingMicHidden": True, "verifyStageBackdrop": True,
-            "verifyStandalonePickerSlots": True,
-            "nativeStageTimeline": {"target": SIFAC_STAGE_BINDING,
-                                    "shaftActivationBindings": 9,
-                                    "crackerClock": {"rowScale": 8192, "rowRate": 60, "trajectoryRows": 1100, "cues": [
-                                        {"startSeconds": 48.0, "firstRow": 0, "rowCount": 550},
-                                        {"startSeconds": 79.2, "firstRow": 550, "rowCount": 550},
-                                    ]}}}
+            "verifyStandingMicHidden": True, "verifyPedestrianMall": True,
+            "verifyStandalonePickerSlots": True}
 
 
 def native_catalog_expectation(destination, receipt):

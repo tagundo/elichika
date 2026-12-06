@@ -8,6 +8,7 @@
   var registeredLegs = null, registeredLegSearches = 0;
   var registeredMicRoot = null, registeredMicSearches = 0;
   var registeredDisplayRoot = null, registeredDisplaySearches = 0;
+  var registeredMallDraws = null;
   ALLOW["UnityEngine.Shader"].push("GetGlobalTexture");
   SIG["UnityEngine.Shader::GetGlobalTexture"] = INT;
   ALLOW["UnityEngine.RenderTexture"].push("get_depth", "IsCreated");
@@ -48,6 +49,7 @@
       registeredMicSearches = 0;
       registeredDisplayRoot = null;
       registeredDisplaySearches = 0;
+      registeredMallDraws = null;
     }
     result.live = H.call(selected, "get_LiveMasterId");
     result.musicGeneration = registeredGeneration;
@@ -218,8 +220,8 @@
       meshPresent: alive(filters[0]) && alive(inv(ctx, "UnityEngine.MeshFilter", "get_sharedMesh", filters[0]))};
   }
 
-  function registeredBackdrop(ctx, rig) {
-    var transform = "UnityEngine.Transform", renderer = "UnityEngine.Renderer";
+  function registeredDonorBoardsInactive(ctx) {
+    var transform = "UnityEngine.Transform";
     if (!alive(registeredDisplayRoot) && registeredDisplaySearches++ < 8) {
       registeredDisplayRoot = resolvePath(ctx, "/EntryPoint/Live/Stages/MainStage/Effect/dis_01");
     }
@@ -228,6 +230,13 @@
       return refValue(inv(ctx, transform, "Find", registeredDisplayRoot, [Il2Cpp.string(name)]));
     });
     if (!donorBoards.every(alive)) return null;
+    return !donorBoards.some(function (board) { return activeGo(ctx, board); });
+  }
+
+  function registeredBackdrop(ctx, rig) {
+    var transform = "UnityEngine.Transform", renderer = "UnityEngine.Renderer";
+    var donorBoardsInactive = registeredDonorBoardsInactive(ctx);
+    if (donorBoardsInactive === null) return null;
     var monitor = refValue(inv(ctx, transform, "Find", rig, [Il2Cpp.string("bml_axisNode/LiveStage_root/monitor")]));
     if (!alive(monitor)) return null;
     var meshRenderer = H.findClass("UnityEngine.MeshRenderer", true);
@@ -247,14 +256,53 @@
     return {active: activeGo(ctx, draw), rendererEnabled: inv(ctx, renderer, "get_enabled", display) === true,
       visible: inv(ctx, renderer, "get_isVisible", display) === true,
       maskEnabled: inv(ctx, renderer, "get_enabled", maskRenderers[0]) === true,
-      donorBoardsInactive: !donorBoards.some(function (board) { return activeGo(ctx, board); }),
+      donorBoardsInactive: donorBoardsInactive,
       materialIdentity: stripName(nameOf(ctx, material)) === "monitor_001",
       textureIdentity: nameOf(ctx, texture) === "StageTexture11",
       width: inv(ctx, "UnityEngine.Texture", "get_width", texture),
       height: inv(ctx, "UnityEngine.Texture", "get_height", texture)};
   }
 
-  function registeredPostRender(director, playable, playableAsset, machine, rig, verifyOptics, member, verifyStandingMic, verifyBackdrop) {
+  function registeredPedestrianMall(ctx, rig) {
+    var renderer = "UnityEngine.Renderer";
+    if (!registeredMallDraws) {
+      var meshRenderer = H.findClass("UnityEngine.MeshRenderer", true);
+      var meshFilter = H.findClass("UnityEngine.MeshFilter", true);
+      var sourcePaths = {
+        floor: "bml_axisNode/hokoten_root/stage_master/Stage_floor",
+        road: "bml_axisNode/hokoten_root/road",
+        buildings: "bml_axisNode/hokoten_root/Hokoten_Building_mesh",
+        sky: "bml_axisNode/hokoten_root/skydome",
+      };
+      var located = {};
+      for (var role in sourcePaths) {
+        var node = refValue(inv(ctx, "UnityEngine.Transform", "Find", rig, [Il2Cpp.string(sourcePaths[role])]));
+        if (!alive(node)) return null;
+        var draws = componentsOf(ctx, node, meshRenderer, 2), filters = componentsOf(ctx, node, meshFilter, 2);
+        if (draws.total !== 1 || filters.total !== 1) return null;
+        var mesh = refValue(inv(ctx, "UnityEngine.MeshFilter", "get_sharedMesh", filters[0]));
+        var materials = items(inv(ctx, renderer, "get_sharedMaterials", draws[0]), 16);
+        if (!alive(mesh) || materials.total > 16 || !materials.every(alive)) return null;
+        located[role] = {draw: draws[0], mesh: mesh, description: {
+          vertices: inv(ctx, "UnityEngine.Mesh", "get_vertexCount", mesh),
+          submeshes: inv(ctx, "UnityEngine.Mesh", "get_subMeshCount", mesh),
+          materials: materials.map(function (material) { return stripName(nameOf(ctx, material)); }),
+        }};
+      }
+      registeredMallDraws = located;
+    }
+    var proof = {donorBoardsInactive: registeredDonorBoardsInactive(ctx), objects: {}};
+    for (var role in registeredMallDraws) {
+      var source = registeredMallDraws[role];
+      if (!alive(source.draw) || !alive(source.mesh)) return null;
+      proof.objects[role] = Object.assign({}, source.description, {active: activeGo(ctx, source.draw),
+        enabled: inv(ctx, renderer, "get_enabled", source.draw) === true,
+        visible: inv(ctx, renderer, "get_isVisible", source.draw) === true});
+    }
+    return proof;
+  }
+
+  function registeredPostRender(director, playable, playableAsset, machine, rig, verifyOptics, member, verifyStandingMic, verifyBackdrop, verifyMall) {
     var manager = H.call(director, "get_CameraManager");
     var main = H.call(manager, "get_MainCamera"), camera = H.call(main, "get_Camera");
     if (!alive(camera) || !alive(rig)) return false;
@@ -274,12 +322,16 @@
             var render = {phase: "main-camera-post-render"};
             if (!registeredClock(request.ctx, render, request.playable, request.machine)) return;
             if (render.musicPlaying !== true || render.musicPaused || render.musicFinished) return;
-            try { render.graph = registeredGraphClocks(request.ctx, request.playable); } catch (_) {}
-            try { render.stageFloor = registeredStageFloor(request.ctx, request.rig); } catch (_) {}
-            if (45 <= render.seconds && render.seconds <= 52)
-              try { render.stageShafts = registeredStageShafts(request.ctx, request.rig); } catch (_) {}
-            if ([48, 79.2].some(function (cue) { return Math.abs(render.seconds - cue) <= 3; }))
-              try { render.stageCracker = registeredCracker(request.ctx, request.rig); } catch (_) {}
+            if (request.verifyMall) {
+              try { render.pedestrianMall = registeredPedestrianMall(request.ctx, request.rig); } catch (_) {}
+            } else {
+              try { render.graph = registeredGraphClocks(request.ctx, request.playable); } catch (_) {}
+              try { render.stageFloor = registeredStageFloor(request.ctx, request.rig); } catch (_) {}
+              if (45 <= render.seconds && render.seconds <= 52)
+                try { render.stageShafts = registeredStageShafts(request.ctx, request.rig); } catch (_) {}
+              if ([48, 79.2].some(function (cue) { return Math.abs(render.seconds - cue) <= 3; }))
+                try { render.stageCracker = registeredCracker(request.ctx, request.rig); } catch (_) {}
+            }
             if (request.verifyOptics && (render.seconds <= 4 || render.seconds >= 55 && render.seconds <= 59 ||
                 render.seconds >= 80 && render.seconds <= 85)) {
               try { render.optics = registeredCameraOptics(request.ctx, request.main, request.playableAsset); } catch (_) {}
@@ -300,11 +352,12 @@
     }
     registeredPendingRender = {ctx: new Ctx("frame", {}), tid: Process.getCurrentThreadId(), camera: camera.handle,
       generation: registeredGeneration, playable: playable, playableAsset: playableAsset, machine: machine, rig: rig,
-      main: main, verifyOptics: verifyOptics, member: member, verifyStandingMic: verifyStandingMic, verifyBackdrop: verifyBackdrop};
+      main: main, verifyOptics: verifyOptics, member: member, verifyStandingMic: verifyStandingMic,
+      verifyBackdrop: verifyBackdrop, verifyMall: verifyMall};
     return true;
   }
 
-  function registeredStageRig(ctx, stage, director, playable, playableAsset) {
+  function registeredStageRig(ctx, stage, director, playable, playableAsset, verifyMall) {
     if (registeredStageProbe && alive(registeredStageProbe.rig) || registeredStageReads >= 6) return registeredStageProbe;
     registeredStageReads++;
     var gameObject = "UnityEngine.GameObject", transform = "UnityEngine.Transform";
@@ -370,14 +423,16 @@
       } catch (_) {}
     });
     try { proof.directFind = add(inv(ctx, gameObject, "Find", null, [Il2Cpp.string(rigName)])); } catch (_) {}
-    try {
-      var objects = instances(ctx, animator, 64);
-      proof.animatorInventoryBounded = objects.total <= 64;
-      if (proof.animatorInventoryBounded) objects.forEach(function (component) {
-        var go = refValue(inv(ctx, "UnityEngine.Component", "get_gameObject", component));
-        if (alive(go) && nameOf(ctx, go) === rigName) add(go);
-      });
-    } catch (_) {}
+    if (!verifyMall) {
+      try {
+        var objects = instances(ctx, animator, 64);
+        proof.animatorInventoryBounded = objects.total <= 64;
+        if (proof.animatorInventoryBounded) objects.forEach(function (component) {
+          var go = refValue(inv(ctx, "UnityEngine.Component", "get_gameObject", component));
+          if (alive(go) && nameOf(ctx, go) === rigName) add(go);
+        });
+      } catch (_) {}
+    }
 
     proof.matches = candidates.size;
     var rig = null;
@@ -391,7 +446,7 @@
       try {
         var attached = componentsOf(ctx, root, animator, 2);
         proof.serializedAnimator = attached.total === 1 && alive(attached[0]);
-        if (proof.serializedAnimator) {
+        if (proof.serializedAnimator && !verifyMall) {
           var tracks = instances(ctx, H.findClass("UnityEngine.Timeline.AnimationTrack", true), 2048);
           proof.timelineTrackInventoryBounded = tracks.total <= 2048;
           if (proof.timelineTrackInventoryBounded) {
@@ -406,8 +461,10 @@
           }
         }
       } catch (_) {}
-      try { proof.floorPresent = alive(inv(ctx, transform, "Find", rig, [Il2Cpp.string("bml_axisNode/LiveStage_root/Glow_Floor_A")])); } catch (_) {}
-      try { proof.crackerPresent = alive(inv(ctx, transform, "Find", rig, [Il2Cpp.string("ElichikaCrackerClock")])); } catch (_) {}
+      if (!verifyMall) {
+        try { proof.floorPresent = alive(inv(ctx, transform, "Find", rig, [Il2Cpp.string("bml_axisNode/LiveStage_root/Glow_Floor_A")])); } catch (_) {}
+        try { proof.crackerPresent = alive(inv(ctx, transform, "Find", rig, [Il2Cpp.string("ElichikaCrackerClock")])); } catch (_) {}
+      }
     }
     registeredStageProbe = {rig: rig, proof: proof};
     return registeredStageProbe;
@@ -771,7 +828,7 @@
     return entryExceptionWatch;
   };
 
-  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker, withProp, withEntry, expectedPicker, withRibbon, withStageIdentity, verifyOptics, verifyStandingMic, verifyBackdrop) {
+  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker, withProp, withEntry, expectedPicker, withRibbon, withStageIdentity, verifyOptics, verifyStandingMic, verifyBackdrop, verifyMall) {
     requireReady();
     return H.onMain(function () {
       var ctx = new Ctx("frame", {}), result = {scene: H.metadata().scene};
@@ -860,19 +917,19 @@
         if (floorWindow || shaftWindow || crackerWindow || withStageIdentity === true && (stageReadbackWindow || opticsReadbackWindow)) {
           var rig = null;
           try {
-            var observation = registeredStageRig(ctx, stage, director, playable, playableAsset);
+            var observation = registeredStageRig(ctx, stage, director, playable, playableAsset, verifyMall === true);
             if (observation) {
               rig = observation.rig;
               result.stageRig = observation.proof;
             }
           } catch (_) {}
           if (withStageIdentity === true && (stageReadbackWindow || opticsReadbackWindow) && alive(rig)) {
-            if (stageReadbackWindow) try { result.stagePreGraph = registeredGraphClocks(ctx, playable); } catch (_) {}
+            if (stageReadbackWindow && verifyMall !== true) try { result.stagePreGraph = registeredGraphClocks(ctx, playable); } catch (_) {}
             var kneeWindow = verifyOptics === true && (result.seconds >= 55 && result.seconds <= 57 ||
               result.seconds >= 78.6 && result.seconds <= 81);
             var kneeMember = kneeWindow && members.length === 1 && members[0].memberId === 9 ? members[0] : null;
             try { result.stagePostRenderArmed = registeredPostRender(director, playable, playableAsset, machine, rig,
-              verifyOptics === true, kneeMember, verifyStandingMic === true, verifyBackdrop === true); } catch (_) {}
+              verifyOptics === true, kneeMember, verifyStandingMic === true, verifyBackdrop === true, verifyMall === true); } catch (_) {}
           }
           if (floorWindow) {
             try { result.stageFloor = registeredStageFloor(ctx, rig); } catch (_) { result.stageFloor = null; }

@@ -109,6 +109,7 @@ def target_from_fixture(fixture):
             "verifyNativeStageIdentity": manifest.get("verifyNativeStageIdentity") is True,
             "verifyStandingMicHidden": manifest.get("verifyStandingMicHidden") is True,
             "verifyStageBackdrop": manifest.get("verifyStageBackdrop") is True,
+            "verifyPedestrianMall": manifest.get("verifyPedestrianMall") is True,
             "verifyDetachedDonorPost": manifest.get("verifyDetachedDonorPost") is True}
 
 
@@ -527,7 +528,7 @@ class RibbonWitness:
                 "localRotationByWindowDegrees": {key: round(value, 3) for key, value in self.angle_windows.items()}}
 
 
-def stage_rig_receipt(observed):
+def stage_rig_receipt(observed, *, pedestrian_mall=False):
     if not isinstance(observed, dict):
         return None
     flags = ("rootEnumeration", "sceneInventoryBounded", "directFind", "animatorInventoryBounded",
@@ -549,9 +550,44 @@ def stage_rig_receipt(observed):
     model_name = observed.get("modelInstanceName")
     if model_name in ("bg0006_01_mdl", "Model"):
         receipt["modelInstanceName"] = model_name
-    receipt["verified"] = (receipt.get("matches") == 1 and
-                           all(receipt.get(key) is True for key in ("serializedAnimator", "floorPresent", "crackerPresent")))
+    if pedestrian_mall:
+        # The mall scene can use a static rig. Requiring the previous song-specific
+        # Animator/particle nodes would reject the intended native replacement.
+        loaded = receipt.get("modelInstanceRig") is True or (
+            receipt.get("rootEnumeration") is True and "relativePath" in receipt)
+    else:
+        loaded = all(receipt.get(key) is True for key in ("serializedAnimator", "floorPresent", "crackerPresent"))
+    receipt["verified"] = receipt.get("matches") == 1 and loaded
     return receipt
+
+
+PEDESTRIAN_MALL_OBJECTS = {
+    "floor": (298, ("hoko_stage_mt",)),
+    "road": (712, ("hoko_asphart_mt", "line_orange_mt", "line_white_mt")),
+    "buildings": (1694, ("building_002_mt", "building_001_mt", "stage_mt", "building_003_mt", "building_007_mt",
+                         "building_006_mt", "building_005_mt", "building_008_mt", "building_010_mt", "building_009_mt")),
+    "sky": (296, ("hoko_sky_mt",)),
+}
+
+
+def pedestrian_mall_sample(post):
+    value = post.get("pedestrianMall")
+    if not isinstance(value, dict) or type(value.get("donorBoardsInactive")) is not bool:
+        return None
+    draws = value.get("objects")
+    if not isinstance(draws, dict):
+        return None
+    fields = ("active", "enabled", "visible")
+    objects = {}
+    for key, (vertices, materials) in PEDESTRIAN_MALL_OBJECTS.items():
+        draw = draws.get(key)
+        if not isinstance(draw, dict) or any(type(draw.get(field)) is not bool for field in fields):
+            return None
+        objects[key] = {field: draw[field] for field in fields}
+        objects[key]["sourceGeometry"] = (
+            draw.get("vertices") == vertices and draw.get("submeshes") == len(materials) and
+            draw.get("materials") == list(materials))
+    return {"seconds": round(post["seconds"], 6), "donorBoardsInactive": value["donorBoardsInactive"], "objects": objects}
 
 
 class Playback:
@@ -585,6 +621,7 @@ class Playback:
         self.standing_mic_readback = []
         self.standing_mic_draws = 0
         self.backdrop_readback = []
+        self.pedestrian_mall_readback = []
         self.render_hook_armed = False
         self.last_post_frame = None
 
@@ -668,6 +705,9 @@ class Playback:
             self.backdrop_readback.append({"seconds": round(post["seconds"], 6),
                                           **{key: backdrop[key] for key in fields},
                                           "textureSizeMatches": (backdrop.get("width"), backdrop.get("height")) == (960, 540)})
+        mall = pedestrian_mall_sample(post)
+        if mall is not None:
+            self.pedestrian_mall_readback.append(mall)
         if self.target.get("verifyDetachedDonorPost"):
             self.observe_optics(post)
         if self.post_transform:
@@ -712,7 +752,7 @@ class Playback:
             return
         if scene not in LIVE_SCENES:
             return
-        rig = stage_rig_receipt(sample.get("stageRig"))
+        rig = stage_rig_receipt(sample.get("stageRig"), pedestrian_mall=self.target.get("verifyPedestrianMall") is True)
         if rig is not None and (self.stage_rig is None or rig["verified"] or not self.stage_rig["verified"]):
             self.stage_rig = rig
         if sample.get("musicFinished") is True:
@@ -847,6 +887,16 @@ class Playback:
                         not row["maskEnabled"] for row in rows))
             result["nativeStageBackdrop"] = {"verified": verified, "samples": len(rows),
                                              "visibleFrames": len(visible), "firstVisible": visible[0] if visible else None}
+        if self.target.get("verifyPedestrianMall"):
+            rows = self.pedestrian_mall_readback
+            visible = {part: sum(row["objects"][part]["visible"] for row in rows) for part in PEDESTRIAN_MALL_OBJECTS}
+            verified = (len(rows) >= 3 and rows[0]["seconds"] < 5 and rows[-1]["seconds"] > 75
+                        and visible["floor"] > 0 and visible["buildings"] > 0
+                        and all(row["donorBoardsInactive"] and
+                                all(item["sourceGeometry"] and item["active"] and item["enabled"]
+                                    for item in row["objects"].values()) for row in rows))
+            result["nativePedestrianMall"] = {"verified": verified, "samples": len(rows), "visibleFrames": visible,
+                                             "firstSample": rows[0] if rows else None}
         return result
 
     def metrics(self):
@@ -925,7 +975,8 @@ def run_registered(context):
                 playback.stage_cracker is not None, target.get("verifyCorrectedProp") is True,
                 observing_entry, proof.get("nativeSelectedPickerStage"), playback.ribbon is not None,
                 target.get("verifyNativeStageIdentity") is True, target.get("verifyDetachedDonorPost") is True,
-                target.get("verifyStandingMicHidden") is True, target.get("verifyStageBackdrop") is True), timeout=8)
+                target.get("verifyStandingMicHidden") is True, target.get("verifyStageBackdrop") is True,
+                target.get("verifyPedestrianMall") is True), timeout=8)
             if observing_entry:
                 entry.observe(sample.get("scene"), sample.get("entry"))
             playback.observe(sample, time.monotonic())
@@ -969,11 +1020,16 @@ def run_registered(context):
         if target.get("verifyStageBackdrop"):
             proof["phase"] = "stage-backdrop"
             require(proof["nativeStageBackdrop"]["verified"], "The native stage did not render the revised backdrop.")
+        if target.get("verifyPedestrianMall"):
+            proof["phase"] = "pedestrian-mall"
+            require(proof["nativePedestrianMall"]["verified"], "The selected native stage did not render the actual Pedestrian Mall.")
+            require(len(playback.knee_readback) >= 3 and proof["nativeMemberRibbon"]["verified"],
+                    "The native Pedestrian Mall playback did not establish the existing body and ribbon motion.")
         proof.update(status="verified", phase="finished")
         result["status"] = VERIFIED
     except (AssertionError, RuntimeError, ValueError, OSError, KeyError) as error:
         if playback is not None and proof["phase"] not in {"stage-identity", "member-prop", "stage-transform", "stage-shafts", "stage-cracker",
-                                                          "camera-optics", "standing-microphone", "stage-backdrop"}:
+                                                          "camera-optics", "standing-microphone", "stage-backdrop", "pedestrian-mall"}:
             proof["phase"] = playback.phase
         proof.update(failureType=type(error).__name__)
         sites = {"run_registered", "metrics", "observe", "observe_finish", "identity", "require_standalone"}
