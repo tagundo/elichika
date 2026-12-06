@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from build_mv_song_pack import _verify_written
 from live_install_core import encrypt_bytes
 from mv_song_pack import _archive, _catalog, _copy_verified, _read_package, describe
+from patch_sifac_0540_pedestrian_mask import patch_pedestrian_mask
 from revise_sifac_0540_pack import _rows, build
 from sifac_0540_stage import prepare_stage
 from stage_scene_fixture import require
@@ -77,13 +78,16 @@ def build_variant(inputs, output):
         standalone, timeline, binding_receipt = install(
             (stage_dir / "stage.unity3d").read_bytes(), previous_timeline, animator, motion,
             material_targets=targets, laser_skin_template=member)
+        editor, editor_display = patch_pedestrian_mask(editor)
+        standalone, standalone_display = patch_pedestrian_mask(standalone)
         build(previous, archive, {"standalone": encrypt_bytes(timeline)}, None,
               stages={"editor": editor, "standalone": standalone}, editor_stage_motion=motion,
               retired_predecessors=RETIRED_PREDECESSORS)
     _verify_written(archive)
     receipt = {"st004Sha256": STAGE_SHA256, "previousSha256": PREVIOUS_SHA256,
                "pack": describe(archive, include_sha256=True), "sourceStage": source_receipt,
-               "standaloneBinding": binding_receipt}
+               "standaloneBinding": binding_receipt,
+               "nativeDisplay": {"editor": editor_display, "standalone": standalone_display}}
     (output / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return receipt
 
