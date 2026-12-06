@@ -1,8 +1,8 @@
-name: Verify 0540 lip calibration after Stage file update on signed Android
+name: Verify 0540 native lip fades and small-I after a signed Stage file update
 
 on:
   push:
-    branches: [codex/verify-0540-lip-calibration]
+    branches: [codex/verify-0540-lip-final]
 
 permissions:
   actions: read
@@ -24,10 +24,10 @@ jobs:
       PREVIOUS_SHA: 0b109171efc07168eec9e51a2329c55aa9cf1749e3cd636a63cec2d6b10f0c8f
       PREVIOUS_EDITOR_CATALOG: ddce1b212efd3118d5e20c45e4f640561495523f15d9ea14ed3454be04180eda
       PREVIOUS_BYTES: '72697001'
-      REVISION_SHA: ccf6d6e16c950fa5b029af3a6a9b9dc6c352e66b5b83ffb7c8df7266d8040138
+      REVISION_SHA: 3eaf8d25269028815817405e4decae1262341dded06269c48a8c8378b4fe764a
       REVISION_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_balanced
-      REVISION_EDITOR_CATALOG: 185cdf02d717f7f52f5e27cd41f6761a4da75f1c6495d19cc3101ea5bd2e0181
-      REVISION_BYTES: '72696664'
+      REVISION_EDITOR_CATALOG: b2f0d14c74cf19ad9b42b09b5ab60fd0ba606e341d35f4faf2329739b596beab
+      REVISION_BYTES: '72696148'
       SHARED_MOTION_SHA: 72a56467da9bf1159f21c05fe0118913ea654476c9ead4eb672318c93e6803bd
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
@@ -131,7 +131,7 @@ jobs:
             --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 \
             androidboot.redroid_height=1200 androidboot.redroid_fps=30 ro.secure=0
-      - name: Receive exact H and I on separate sealed lanes
+      - name: Receive exact H and final package on separate sealed lanes
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -166,7 +166,7 @@ jobs:
           printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" |
             sha256sum --check --status
           xz -dc -- "$work/frida.xz" > "$work/frida"
-      - name: Update through Stage File Open and sample actual O and E
+      - name: Match real O and small-I in Original Stage before and after File Open
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -195,10 +195,10 @@ jobs:
             --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --pack-catalog-sha256 "$REVISION_EDITOR_CATALOG" \
             --pack-shader "$REVISION_SHADER" --capture "$work/headers.log" --report "$work/result.json" \
             --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" --frames "$work/private-frames"; then
-            jq -c '{phase,status,failureType,sampleNames:(.samples|keys)}' "$work/result.json" || true
+            jq -c '{phase,status,failureType,sampleNames:(.samples|map_values(keys))}' "$work/result.json" || true
             exit 1
           fi
-          jq -c '{phase,status,sampleNames:(.samples|keys)}' "$work/result.json"
+          jq -c '{phase,status,sampleNames:(.samples|map_values(keys))}' "$work/result.json"
       - name: Seal Original Stage captures for the local recipient
         if: ${{ always() && !cancelled() }}
         id: media
@@ -219,7 +219,7 @@ jobs:
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-lip-calibration
+          name: sealed-0540-lip-final
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
@@ -232,11 +232,13 @@ jobs:
             --arg priorCatalog "$PREVIOUS_EDITOR_CATALOG" --arg catalog "$REVISION_EDITOR_CATALOG" --arg motion "$SHARED_MOTION_SHA" '
               .status=="PASS_SIGNED_0540_LIP_CALIBRATION" and .apkSha256==$apk and .sameAndroidUser==true
               and .trials.H.packageSha256==$old and .trials.H.catalogSha256==$priorCatalog and .trials.H.installComplete==true
-              and .trials.I.packageSha256==$new and .trials.I.catalogSha256==$catalog and .trials.I.installComplete==true
-              and all([.trials.H,.trials.I][]; .motionSha256==$motion)
-              and (.samples.o.face.cue.active.index==5) and (.samples.e.face.cue.active.index==4)
-              and all([.samples.o,.samples.e][]; (.mouth.rgbSha256|type)=="string"
-                and (.camera.projection|length)==16 and (.camera.worldToCamera|length)==16)
+              and .trials.final.packageSha256==$new and .trials.final.catalogSha256==$catalog and .trials.final.installComplete==true
+              and all([.trials.H,.trials.final][]; .motionSha256==$motion)
+              and (.samples.final["o-attack"].face.cue.active.index==5)
+              and (.samples.final["o-mid"].face.cue.active.index==5)
+              and (.samples.final["i-small"].face.cue.active.index==2)
+              and (.comparisons|length)==3 and all(.comparisons[]; .matchedCameraAndClock==true)
+              and all(.samples[][]; (.camera.projection|length)==16 and (.camera.worldToCamera|length)==16)
             ' "$work/result.json" >/dev/null
       - name: Remove disposable device and inputs
         if: always()

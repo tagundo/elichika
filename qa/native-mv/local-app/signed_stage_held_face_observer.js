@@ -79,6 +79,34 @@
       })};
   }
 
+  function heldLipCurve(clip, field) {
+    var curve = fv(clip, field);
+    if (!isObj(curve)) return null;
+    var keys = items(H.call(curve, "get_keys"), 8);
+    if (keys.total > 8) throw new Error("HELD_LIP_CURVE_LIMIT");
+    return keys.map(function (key) {
+      return ["m_Time", "m_Value", "m_InTangent", "m_OutTangent", "m_WeightedMode"].map(function (name) {
+        var n = key.field(name).value;
+        if (typeof n !== "number" || !isFinite(n)) throw new Error("HELD_LIP_KEY_INVALID");
+        return n;
+      });
+    });
+  }
+
+  function heldLipEnvelope(clip, seconds) {
+    var answer = {easeIn:fv(clip, "m_EaseInDuration"), easeOut:fv(clip, "m_EaseOutDuration"),
+      blendIn:fv(clip, "m_BlendInDuration"), blendOut:fv(clip, "m_BlendOutDuration")};
+    try {
+      answer.curveIn = heldLipCurve(clip, "m_MixInCurve");
+      answer.curveOut = heldLipCurve(clip, "m_MixOutCurve");
+    } catch (_) { answer.curveReadFailed = true; }
+    try {
+      answer.mixIn = H.call(clip, "EvaluateMixIn", [seconds]);
+      answer.mixOut = H.call(clip, "EvaluateMixOut", [seconds]);
+    } catch (_) { answer.mixReadFailed = true; }
+    return answer;
+  }
+
   function heldLipCue(ctx, director, seconds) {
     var asset = inv(ctx, "UnityEngine.Playables.PlayableDirector", "get_playableAsset", director, []);
     if (!alive(asset) || H.fullType(asset) !== "UnityEngine.Timeline.TimelineAsset")
@@ -102,10 +130,12 @@
       var index = numberField(playable, ["index"]), weight = numberField(playable, ["weight"]);
       if (!Number.isInteger(index) || typeof weight !== "number" || weight < 0 || weight > 1)
         throw new Error("HELD_LIP_PLAYABLE_FIELDS_INVALID");
-      if (weight > 0) active.push({start:start, duration:duration, index:index, weight:weight});
+      if (weight > 0) active.push({start:start, duration:duration, index:index, weight:weight,
+        envelope:heldLipEnvelope(clip, seconds)});
     });
     if (active.length !== 1) throw new Error("HELD_LIP_CUE_AMBIGUOUS");
-    return {trackInstanceId:iid(track), timelineInstanceId:iid(asset), clipCount:clips.length, active:active[0]};
+    return {trackInstanceId:iid(track), timelineInstanceId:iid(asset), clipCount:clips.length,
+      trackEnabled:fv(track, "m_Muted") === false, active:active[0]};
   }
 
   function heldFaceClock(ctx, directors, music) {

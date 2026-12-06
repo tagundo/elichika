@@ -1,16 +1,13 @@
 """Verify a 0540 lip calibration in the actual signed Android Original Stage."""
 
 import argparse
-from hashlib import sha256
 from pathlib import Path
-
-from PIL import Image
 
 from editor_transport_qa import APP, Device, ensure, wait_for
 from install_mv_song_pack_qa import catalog, device_hashes, forwarded, ready_tool, verify_catalog
 from signed_original_post_observer import observe as observe_native
 from verify_signed_0540_costume_selection import CLONE, save
-from verify_signed_0540_shader_pair import paused_capture, worker_ready
+from verify_signed_0540_shader_pair import matrix_delta, paused_capture, worker_ready
 from verify_signed_0540_shared_lighting import package_files
 from verify_signed_owned_motion_upgrade import android_user, install_signed, launch_stage, package_uid, stage_motion_receipt
 from verify_signed_stage_document_picker import (
@@ -18,18 +15,21 @@ from verify_signed_stage_document_picker import (
 )
 
 
-# The Stage rectangle and facial close-ups match the retained H proof.
 VIEWPORT = [6, 172, 1216, 532]
-H_STILLS = (
-    ('o', 15.550, 5, .8825, (700, 110, 781, 189)),
-    ('e', 5.917, 4, 1., (795, 53, 829, 77)),
-)
+# Seconds, source interval, native vowel index, final native shape weight.
+STILLS = {
+    'o-attack': (15.350, 15.300, .300, 5, 50.),
+    'o-mid': (15.450, 15.300, .300, 5, 100.),
+    'i-small': (27.375, 27.300, .150, 2, 48.03529943),
+}
+CURVE_IN = [[0, 0, 0, 0, 0], [1, 1, 0, 0, 0]]
+CURVE_OUT = [[0, 1, 0, 0, 0], [1, 0, 0, 0, 0]]
 
 
-def capture_lips(device, pid, args, report):
+def capture_lips(device, pid, args, samples, report, trial_name):
     worker, _ = wait_for('the signed Original Stage worker', lambda: worker_ready(device, pid), 150)
     device.require_same_apk_uid(pid, worker)
-    args.frames.mkdir(mode=0o700)
+    args.frames.mkdir(mode=0o700, exist_ok=True)
 
     def stable_viewport():
         previous = None
@@ -51,29 +51,54 @@ def capture_lips(device, pid, args, report):
                 return native(operation, *values, 'lip-calibrated')
             return native(operation, *values)
 
-        failures = []
-        for label, seconds, index, weight, mouth in H_STILLS:
-            frame = paused_capture(device, pid, args, label, CLONE, args.pack_shader, seconds, worker,
-                                   stable_viewport, controlled)
-            slot = index - 1
-            weights = frame['face']['weights']
-            frame['mouth'] = {'rect': mouth, 'expectedIndex': index, 'expectedWeight': weight,
-                              'renderedBlendShapeSlot': slot, 'renderedBlendShapeWeight': weights[slot]}
-            report['samples'][label] = frame
+        for name, (seconds, _, _, _, _) in STILLS.items():
+            frame = paused_capture(device, pid, args, f'{trial_name}-{name}', CLONE, args.pack_shader, seconds,
+                                   worker, stable_viewport, controlled)
+            samples[name] = frame
             save(args.report, report)
-            ensure(frame['viewport'] == VIEWPORT, 'The calibrated preview viewport differs from the retained original')
-            with Image.open(args.frames / frame['name']) as image:
-                rgb = image.crop(mouth).convert('RGB')
-                frame['mouth']['rgbSha256'] = sha256(rgb.tobytes()).hexdigest()
-            cue = (frame['face'].get('cue') or {}).get('active') or {}
-            if cue.get('index') != index or abs(cue.get('weight', -1) - weight) > .000001:
-                failures.append(f'{label.upper()} actual loaded playable does not match the expected phoneme or weight')
-            elif label == 'o' and (abs(cue['start'] - 15.300) > .000001 or abs(cue['duration'] - .300) > .000001):
-                failures.append('O actual loaded playable is outside its original source interval')
-            if abs(weights[slot] - 100 * weight) > .01:
-                failures.append(f'{label.upper()} actual drawn mouth blend shape differs from the active cue')
-            save(args.report, report)
-        ensure(not failures, '; '.join(failures))
+
+
+def compare_lips(report):
+    comparisons = report['comparisons'] = {}
+    failures = []
+    for name, (seconds, start, duration, index, target) in STILLS.items():
+        before, after = (report['samples'][version][name] for version in ('H', 'final'))
+        delta = matrix_delta(before['camera'], after['camera'])
+        matched = (before['viewport'] == after['viewport'] == VIEWPORT
+                   and before['clock']['audioMs'] == after['clock']['audioMs'] == round(seconds * 1000)
+                   and abs(before['renderedSeconds'] - seconds) <= .002
+                   and abs(after['renderedSeconds'] - seconds) <= .002
+                   and max(delta.values()) <= .004)
+        old_face, new_face = before['face'], after['face']
+        slot = index - 1
+        old_cue, new_cue = ((face.get('cue') or {}).get('active') or {} for face in (old_face, new_face))
+        old_weight, new_weight = (face['weights'][slot] for face in (old_face, new_face))
+        comparisons[name] = {'matchedCameraAndClock': matched, 'cameraDelta': delta, 'mouthSlot': slot,
+                             'beforeWeight': old_weight, 'afterWeight': new_weight}
+        if not matched:
+            failures.append(f'{name} camera, viewport, or clock differs')
+        if not all(face.get('cue', {}).get('trackEnabled') for face in (old_face, new_face)):
+            failures.append(f'{name} native lip lane was not observed enabled')
+        if not all(cue.get('index') == index and abs(cue.get('start', -1.) - start) < .000001
+                   and abs(cue.get('duration', -1.) - duration) < .000001 for cue in (old_cue, new_cue)):
+            failures.append(f'{name} active native playable changed its vowel or source interval')
+        strength = .4803529943 if name == 'i-small' else 1.
+        if abs(old_cue.get('weight', -1.) - 1.) > .000001 or abs(new_cue.get('weight', -1.) - strength) > .000001:
+            failures.append(f'{name} authored lip strength differs')
+        envelope = new_cue.get('envelope', {})
+        expected_ease = .075 if name == 'i-small' else .100
+        if (abs(envelope.get('easeIn', -1.) - expected_ease) > .000001
+                or abs(envelope.get('easeOut', -1.) - expected_ease) > .000001
+                or envelope.get('blendIn') != -1 or envelope.get('blendOut') != -1):
+            failures.append(f'{name} native ease durations differ')
+        if envelope.get('curveIn') != CURVE_IN or envelope.get('curveOut') != CURVE_OUT:
+            failures.append(f'{name} loaded smoothstep keys differ or were unreadable')
+        expected_mix_in = .5 if name == 'o-attack' else 1.
+        if abs(envelope.get('mixIn', -1.) - expected_mix_in) > .005 or abs(envelope.get('mixOut', -1.) - 1.) > .005:
+            failures.append(f'{name} native ease evaluation differs')
+        if old_weight is None or new_weight is None or abs(old_weight - 100.) > .3 or abs(new_weight - target) > .3:
+            failures.append(f'{name} actual drawn mouth weight differs')
+    return failures
 
 
 def main():
@@ -84,7 +109,7 @@ def main():
                  'pack-catalog-sha256', 'pack-shader', 'motion-sha256'):
         cli.add_argument(f'--{name}', required=True)
     args = cli.parse_args()
-    report = {'status': 'IN_PROGRESS', 'phase': 'pins', 'apkSha256': args.apk_sha256, 'samples': {}, 'trials': {}}
+    report = {'status': 'IN_PROGRESS', 'phase': 'pins', 'apkSha256': args.apk_sha256, 'samples': {'H': {}, 'final': {}}, 'trials': {}}
     try:
         previous, old_motion = package_files(args.previous, args.previous_sha256, args.previous_catalog_sha256)
         revision, new_motion = package_files(args.pack, args.pack_sha256, args.pack_catalog_sha256)
@@ -121,7 +146,7 @@ def main():
         registered = None
         variants = (
             ('H', PREVIOUS_FILE, previous, args.previous_sha256, args.previous_catalog_sha256),
-            ('I', UPDATE_FILE, revision, args.pack_sha256, args.pack_catalog_sha256),
+            ('final', UPDATE_FILE, revision, args.pack_sha256, args.pack_catalog_sha256),
         )
         with forwarded(device, 8772) as admin, forwarded(device, 8770) as editor:
             wait_for('the signed Stage tools', lambda: ready_tool(admin), 105)
@@ -136,13 +161,17 @@ def main():
                              files=device_hashes(device, root, package))
                 registered = expected_catalog
                 save(args.report, report)
+                report['phase'] = f'sample-{trial_name}-lips'
+                observe(device, 'the original 3D Stage', label=WEB_PREVIEW, seconds=210, enabled=True)
+                capture_lips(device, pid, args, report['samples'][trial_name], report, trial_name)
             ensure(package_uid(device, user) == uid and android_user(device) == user,
                    'The Stage update changed the installed app identity')
-            ensure(all(report['trials']['H']['files'][path] == report['trials']['I']['files'][path] for path in shared),
+            ensure(all(report['trials']['H']['files'][path] == report['trials']['final']['files'][path] for path in shared),
                    'The in-place Stage update changed a shared original file')
-            report.update(sameAndroidUser=True, preservedFiles=len(shared), phase='sample-lips')
-            observe(device, 'the original 3D Stage', label=WEB_PREVIEW, seconds=210, enabled=True)
-            capture_lips(device, pid, args, report)
+            report.update(sameAndroidUser=True, preservedFiles=len(shared), phase='compare-lips')
+            failures = compare_lips(report)
+            report['sampleIssues'] = failures
+            ensure(not failures, ', '.join(failures))
         report.update(status='PASS_SIGNED_0540_LIP_CALIBRATION', phase='finished')
     except Exception as error:
         report.update(status='FAIL_SIGNED_0540_LIP_CALIBRATION', failureType=type(error).__name__, issue=str(error)[:240])
