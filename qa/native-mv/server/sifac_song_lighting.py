@@ -131,12 +131,16 @@ def _apply_ambient(fixture, delta, profile, duration, slots, *, directional_as_a
 class SifacSongLighting:
     """Read one authoritative stage and reuse prepared costumes across pack targets."""
 
-    def __init__(self, stock, stage_pac, *, duration=None, pack_roots=(), directional_as_ambient=False):
+    def __init__(self, stock, stage_pac, *, duration=None, pack_roots=(), directional_as_ambient=False,
+                 balanced_directional=False):
+        if directional_as_ambient and balanced_directional:
+            raise ValueError("Choose one way to apply SIFAC performer directional lighting.")
         self.stock = stock
         self.profile = read_member_light_profile(stage_pac)
         self.duration = duration
         self.pack_roots = pack_roots
         self.directional_as_ambient = directional_as_ambient
+        self.balanced_directional = balanced_directional
         self.tint = performer_tint(self.profile, directional_as_ambient=directional_as_ambient)
         self.ambient = self.tint is not None
         self.directional = bool(not directional_as_ambient and self.profile and directional_lights(self.profile))
@@ -153,7 +157,8 @@ class SifacSongLighting:
                 if slot not in self.costumes:
                     model_key, _ = _stock_suit(self.stock, slot)
                     stock_model = _read_stock_asset(self.stock, catalog, "member_model", model_key, self.pack_roots)
-                    model, _ = prepare_directional_model(stock_model, *self.templates, self.profile, slot)
+                    model, _ = prepare_directional_model(stock_model, *self.templates, self.profile, slot,
+                                                         balanced=self.balanced_directional)
                     self.costumes[slot] = MemberCostume.from_stock(self.stock, slot, model)
 
     def apply(self, fixture, delta, live_id):
@@ -184,4 +189,6 @@ class SifacSongLighting:
                   "directionalCostumes": len(self.costumes)}
         if self.directional_as_ambient:
             report.update(directionalAsAmbient=True, ambientTint=self.tint)
+        if self.balanced_directional:
+            report["balancedDirectional"] = self.directional
         return report
