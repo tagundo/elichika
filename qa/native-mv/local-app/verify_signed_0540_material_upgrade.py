@@ -7,10 +7,11 @@ import re
 from zipfile import ZipFile
 
 from editor_transport_qa import APP, Device, ensure, wait_for
+from fur_brightness_qa import compare_front_fur
 from install_mv_song_pack_qa import catalog, device_hashes, forwarded, ready_tool, verify_catalog
 from signed_original_post_observer import observe as observe_native
 from verify_signed_0540_costume_selection import CLONE, costume_capability, save, select_costume, stage_webview
-from verify_signed_0540_shader_pair import DONOR, FUR_CROPS, matrix_delta, native_materials, paused_capture, worker_ready
+from verify_signed_0540_shader_pair import BELL_LIPS, DONOR, FUR_CROPS, matrix_delta, native_materials, paused_capture, worker_ready
 from verify_signed_0540_shared_lighting import package_files
 from verify_signed_owned_motion_upgrade import android_user, install_signed, launch_stage, package_uid, stage_motion_receipt
 from verify_signed_stage_document_picker import (
@@ -170,7 +171,7 @@ def compare(report, baseline_shader, candidate_shader, *, neutral_default, cues=
                f'{key} did not render the same head and body geometry and texture sizes')
 
 
-def compare_held_prop(report, expected, *, cues=CUES, bell_circumference=False):
+def compare_held_prop(report, expected, *, cues=CUES, bell_circumference=False, brighter_fur=False):
     def same_color(actual, reference):
         return (isinstance(actual, list) and len(actual) == len(reference)
                 and all(isinstance(value, (int, float)) and abs(value-target) <= .00001
@@ -197,17 +198,26 @@ def compare_held_prop(report, expected, *, cues=CUES, bell_circumference=False):
             if not before or not after:
                 continue
             previous_shader = expected[material]['shader'] if bell_circumference else 'AS/MemberProp'
+            if brighter_fur:
+                kind = 'fur' if material == 'nicomic_fur_mt' else 'solid'
+                previous_shader = f'Elichika/MemberProp/9300001_0ee810d2111877bc_{kind}'
             if not (before['shaderSupported'] and before['shader'] == previous_shader
                     and same_color(before['tint'], [.82352942,.78431374,.78431374,1])
                     and before['rimIntensity'] == 0 and before['texture']):
                 issues.append(f'{key} baseline {name} did not match its original lighting')
-            if bell_circumference and before.get('cullMode') != 2:
-                issues.append(f'{key} baseline {name} did not preserve native back-face culling')
+            previous_cull = 0 if brighter_fur and material == 'nicomic_fur_mt' else 2
+            if bell_circumference and before.get('cullMode') != previous_cull:
+                issues.append(f'{key} baseline {name} used unexpected native culling')
             if not after['shaderSupported']:
                 issues.append(f'{key} candidate {name} shader was unsupported')
                 continue
             if before['texture'] != after['texture']:
                 issues.append(f'{key} candidate {name} changed the original main texture binding')
+            if brighter_fur and material == 'nicomic_mt' and any(
+                before[field] != after[field]
+                for field in ('shader','queue','cullMode','ambient','tint','rimColor','rimIntensity','vertexCount')
+            ):
+                issues.append(f'{key} candidate changed the solid {name} geometry or native material')
             for field, value in expected[material].items():
                 actual = after.get(field)
                 if isinstance(value, dict):
@@ -219,7 +229,7 @@ def compare_held_prop(report, expected, *, cues=CUES, bell_circumference=False):
     ensure(not issues, ' | '.join(issues))
 
 
-def measure_bell_circumference(report):
+def measure_bell_circumference(report, *, preserve=False):
     coverage = report['bellCoverage'] = {}
     for seconds in BELL_CUES:
         key = f'{seconds:.3f}'
@@ -235,8 +245,34 @@ def measure_bell_circumference(report):
         coverage[key] = {'baseline':arms['baseline']['bellSectors'],
                          'candidate':arms['candidate']['bellSectors'],
                          'newlyCoveredDegrees':sorted(gained),'lostDegrees':sorted(lost)}
-    ensure(all(coverage[key]['newlyCoveredDegrees'] and not coverage[key]['lostDegrees'] for key in coverage),
-           'The corrected front bell rim did not cover an additional sector without losing an old one in both views')
+    if preserve:
+        ensure(all(all(sector['furPixels'] >= 24 for arm in ('baseline','candidate') for sector in row[arm])
+                   for row in coverage.values()), 'Both brightness arms must preserve all twelve visible fur sectors')
+    else:
+        ensure(all(row['newlyCoveredDegrees'] and not row['lostDegrees'] for row in coverage.values()),
+               'The corrected front bell rim did not cover an additional sector without losing an old one in both views')
+
+
+def measure_fur_brightness(report, directory):
+    brightness = report['furBrightness'] = {}
+    for seconds in BELL_CUES:
+        key = f'{seconds:.3f}'
+        frames = [report['samples'][arm][key] for arm in ('baseline','candidate')]
+        row = brightness[key] = compare_front_fur(frames,directory,BELL_LIPS[seconds])
+        pose_delta = {}
+        for name in PROP_RENDERERS:
+            old,new = (report['propComparisons'][key][arm][name]['rootBoneToWorld'] for arm in ('baseline','candidate'))
+            ensure(old and new and len(old) == len(new) == 16, f'{key} could not verify the mounted {name} bone')
+            pose_delta[name] = max(abs(a-b) for a,b in zip(old,new,strict=True))
+        row['propBoneMatrixMaxDelta'] = pose_delta
+        ensure(max(pose_delta.values()) <= .001, f'{key} did not hold the same mounted prop geometry pose')
+    for key,row in brightness.items():
+        ensure(row['commonFurPixels'] >= 400 and row['sharedFurFraction'] >= .85,
+               f'{key} brightness comparison did not preserve a common visible front fur strip')
+        ensure(row['solidControlPixels'] >= 1000 and row['solidControlMatchFraction'] >= .98,
+               f'{key} the solid bell changed between the fur-hidden controls')
+        ensure(row['medianLumaGain'] > 0 and row['brighterFraction'] > .5,
+               f'{key} the common front-bell fur did not get brighter')
 
 
 def main():
@@ -252,11 +288,13 @@ def main():
     cli.add_argument('--held-prop-expected', type=json.loads)
     cli.add_argument('--visual-fur', action='store_true')
     cli.add_argument('--bell-circumference', action='store_true')
+    cli.add_argument('--bell-brightness', action='store_true')
     args = cli.parse_args()
     held_prop = args.held_prop_expected is not None
     ensure(not (held_prop and args.with_ambient_timeline), 'Choose the exact prop or stage payload comparison')
     ensure(not args.visual_fur or held_prop, 'The visual fur comparison requires the mounted prop verifier')
     ensure(not args.bell_circumference or args.visual_fur, 'The bell comparison requires the live fur visibility probe')
+    ensure(not args.bell_brightness or args.bell_circumference, 'The brightness comparison requires full-rim witnesses')
     cues, mouth_slots = (BELL_CUES, BELL_MOUTH_SLOTS) if args.bell_circumference else (CUES, MOUTH_SLOTS)
     if held_prop:
         ensure(set(args.held_prop_expected) == set(PROP_MATERIALS)
@@ -347,7 +385,8 @@ def main():
             compare(report,args.previous_shader,args.pack_shader,neutral_default=args.with_ambient_timeline or held_prop,
                     cues=cues,mouth_slots=mouth_slots)
             if held_prop:
-                compare_held_prop(report,args.held_prop_expected,cues=cues,bell_circumference=args.bell_circumference)
+                compare_held_prop(report,args.held_prop_expected,cues=cues,bell_circumference=args.bell_circumference,
+                                  brighter_fur=args.bell_brightness)
             if args.visual_fur:
                 visibility = {f'{seconds:.3f}':report['samples']['candidate'][f'{seconds:.3f}']['furVisibility']
                               for seconds in cues if seconds in FUR_CROPS}
@@ -355,7 +394,9 @@ def main():
                 ensure(all(row['furPixels'] >= 24 for row in visibility.values()),
                        'The supported fur draw did not contribute repeatable visible pixels in both close-ups')
             if args.bell_circumference:
-                measure_bell_circumference(report)
+                measure_bell_circumference(report,preserve=args.bell_brightness)
+            if args.bell_brightness:
+                measure_fur_brightness(report,args.frames)
             save(args.report,report)
             if args.alternate:
                 report['phase'] = 'sample-stock-donor'

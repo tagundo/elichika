@@ -1,8 +1,8 @@
-name: Verify 0540 front bell fur circumference on signed Android Original Stage
+name: Verify 0540 front bell fur brightness on signed Android Original Stage
 
 on:
   push:
-    branches: [codex/verify-0540-front-fur-circumference]
+    branches: [codex/verify-0540-fur-brightness]
 
 permissions:
   actions: read
@@ -21,14 +21,14 @@ jobs:
       APP_CODE: '2026120606'
       FIXED_APK_SHA: 04d8a9079c1a7990e25515f6dd9d8bbb13ebad36dd0272f8d96ed8d30fd21082
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      PREVIOUS_SHA: b093e21f9e81f539ec9b3c3ab67c1b41706db41dbde347bc1e461075ed9d6d04
-      PREVIOUS_EDITOR_CATALOG: 0f790563e4ac4e60aaa6d23879a45d953d961e26f45dc769bfa490d2d2f4d3c7
-      PREVIOUS_BYTES: '72890941'
+      PREVIOUS_SHA: ff0f65704248dd7e3cc8bdf69ba109be4982631fd4b8807e3549c8421bb51ecb
+      PREVIOUS_EDITOR_CATALOG: bc755a796dd1ed0119bfbd6b2b08a2b96b6b5e172b900d3eb8a24bade7911178
+      PREVIOUS_BYTES: '72891973'
       PREVIOUS_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_tone_balanced
-      REVISION_SHA: ff0f65704248dd7e3cc8bdf69ba109be4982631fd4b8807e3549c8421bb51ecb
+      REVISION_SHA: pending-exact-brightness-archive
       REVISION_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_tone_balanced
-      REVISION_EDITOR_CATALOG: bc755a796dd1ed0119bfbd6b2b08a2b96b6b5e172b900d3eb8a24bade7911178
-      REVISION_BYTES: '72891973'
+      REVISION_EDITOR_CATALOG: pending-exact-brightness-catalog
+      REVISION_BYTES: '0'
       EXPECTED_HELD_PROP: >-
         {"nicomic_mt":{"shader":"Elichika/MemberProp/9300001_0ee810d2111877bc_solid",
         "tint":[0.82352942,0.78431374,0.78431374,1],"rimIntensity":0,"cullMode":2},
@@ -141,7 +141,7 @@ jobs:
             --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 \
             androidboot.redroid_height=1200 androidboot.redroid_fps=30 ro.secure=0
-      - name: Receive the exact previous and corrected fur archives on separate sealed lanes
+      - name: Receive the exact complete-rim and brightness archives on separate sealed lanes
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -202,7 +202,8 @@ jobs:
             --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$FIXED_APK_SHA" \
             --previous "$work/previous.sifasmv" --previous-sha256 "$PREVIOUS_SHA" \
             --previous-catalog-sha256 "$PREVIOUS_EDITOR_CATALOG" --motion-sha256 "$SHARED_MOTION_SHA" \
-            --previous-shader "$PREVIOUS_SHADER" --held-prop-expected "$EXPECTED_HELD_PROP" --visual-fur --bell-circumference \
+            --previous-shader "$PREVIOUS_SHADER" --held-prop-expected "$EXPECTED_HELD_PROP" \
+            --visual-fur --bell-circumference --bell-brightness \
             --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --pack-catalog-sha256 "$REVISION_EDITOR_CATALOG" \
             --pack-shader "$REVISION_SHADER" --capture "$work/headers.log" --report "$work/result.json" \
             --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" --frames "$work/private-frames"; then
@@ -230,7 +231,7 @@ jobs:
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-front-fur-circumference
+          name: sealed-0540-front-fur-brightness
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
@@ -258,7 +259,11 @@ jobs:
                 and (.hidden.enabled==false) and .restored.enabled and .restored.visible
                 and (.initial.rendererId==.hidden.rendererId and .initial.rendererId==.restored.rendererId))
               and ((.bellCoverage|keys)==["88.850","90.075"])
-              and all(.bellCoverage[]; ((.newlyCoveredDegrees|length)>0) and .lostDegrees==[])
+              and all(.bellCoverage[]; .newlyCoveredDegrees==[] and .lostDegrees==[]
+                and (.baseline|length)==12 and (.candidate|length)==12)
+              and ((.furBrightness|keys)==["88.850","90.075"])
+              and all(.furBrightness[]; .commonFurPixels>=400 and .sharedFurFraction>=.85
+                and .solidControlMatchFraction>=.98 and .medianLumaGain>0 and .brighterFraction>.5)
             ' "$work/result.json" >/dev/null
       - name: Remove disposable device and inputs
         if: always()
