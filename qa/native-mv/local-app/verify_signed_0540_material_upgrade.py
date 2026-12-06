@@ -3,23 +3,27 @@
 import argparse
 import json
 from pathlib import Path
+import re
 from zipfile import ZipFile
 
 from editor_transport_qa import APP, Device, ensure, wait_for
 from install_mv_song_pack_qa import catalog, device_hashes, forwarded, ready_tool, verify_catalog
 from signed_original_post_observer import observe as observe_native
-from verify_signed_0540_costume_selection import CLONE, costume_capability, save, select_costume
+from verify_signed_0540_costume_selection import CLONE, costume_capability, save, select_costume, stage_webview
 from verify_signed_0540_shader_pair import DONOR, matrix_delta, native_materials, paused_capture, worker_ready
 from verify_signed_0540_shared_lighting import package_files
 from verify_signed_owned_motion_upgrade import android_user, install_signed, launch_stage, package_uid, stage_motion_receipt
 from verify_signed_stage_document_picker import (
     PREVIOUS_FILE, UPDATE_FILE, WEB_PREVIEW, declared_profile, install_through_picker, observe, registry, seed_document,
+    select, tap, tree,
 )
 
 
 VIEWPORT = [6, 172, 1216, 532]
 CUES = (15.550, 46.100, 90.075)
 MOUTH_SLOTS = (4, 0, 1)
+NATIVE_ACTION = ('Open native MV', 'Reopen native preview', 'Reload native MV')
+NATIVE_EVENT = re.compile(r'MV_(?:EDITOR|WORKER)|original MV stage|AssetBundle|Shader|Vulkan|GfxDevice', re.I)
 
 
 def changed_payloads(path, *, with_ambient_timeline):
@@ -42,8 +46,49 @@ def changed_payloads(path, *, with_ambient_timeline):
     return payloads
 
 
+def startup_diagnostics(device, pid):
+    result = {'expectedEditorPid': pid}
+    try:
+        result.update(editorPid=device.pid(), workerPid=device.renderer_pid(pid))
+        result['recentNativeEvents'] = [
+            re.sub(r'https?://\S+', '[URL]', line)[:280]
+            for line in device.run('logcat', '-d', '-b', 'main', '-t', '1800', '-v', 'brief', '-s',
+                                   'ElichikaNativeMV:I', 'Unity:W', timeout=12, required=False).splitlines()
+            if NATIVE_EVENT.search(line)
+        ][-60:]
+        if result['editorPid'] == pid:
+            result['stageControls'] = stage_webview(device, pid, r"""
+              (() => Object.fromEntries(['mv-native-toggle','mv-native-open','mv-native-status','mv-play'].map(id => {
+                const el = document.getElementById(id);
+                return [id, el && {text: (el.textContent || el.title || '').trim().slice(0, 180),
+                                   disabled: !!el.disabled, visible: !!el.getClientRects().length}];
+              })))()
+            """)
+    except Exception as issue:
+        result['diagnosticError'] = type(issue).__name__
+    return result
+
+
 def capture(device, pid, args, report, frames, tag, suit, shader, times):
-    worker, _ = wait_for('the actual Original Stage worker', lambda: worker_ready(device, pid), 150)
+    try:
+        worker, _ = wait_for('the actual Original Stage worker', lambda: worker_ready(device, pid), 150)
+    except RuntimeError:
+        attempts = report.setdefault('nativeStartupAttempts', {}).setdefault(tag, [])
+        attempts.append(startup_diagnostics(device, pid))
+        if tag != 'candidate' or not args.fresh_candidate or device.pid() != pid:
+            raise
+        action = select(tree(device), identity='mv-native-open', label=NATIVE_ACTION, enabled=True)
+        if action is None:
+            raise
+        attempts[-1]['retriedNativeOpenControl'] = True
+        save(args.report, report)
+        tap(device, action)
+        try:
+            worker, _ = wait_for('Original Stage after its visible Open native MV action',
+                                 lambda: worker_ready(device, pid), 150)
+        except RuntimeError:
+            attempts.append(startup_diagnostics(device, pid))
+            raise
     device.require_same_apk_uid(pid, worker)
     args.frames.mkdir(mode=0o700, exist_ok=True)
 
@@ -69,7 +114,7 @@ def capture(device, pid, args, report, frames, tag, suit, shader, times):
     return worker
 
 
-def compare(report, baseline_shader, candidate_shader):
+def compare(report, baseline_shader, candidate_shader, *, neutral_default):
     comparison = report['comparisons'] = {}
     for seconds, slot in zip(CUES, MOUTH_SLOTS, strict=True):
         key = f'{seconds:.3f}'
@@ -81,7 +126,8 @@ def compare(report, baseline_shader, candidate_shader):
                    and max(delta.values()) <= .004)
         before_native = native_materials({'frames':[before]}, CLONE, baseline_shader)
         after_native = native_materials({'frames':[after]}, CLONE, candidate_shader)
-        ensure(all(material['properties'].get('_TintColor') == [1, 1, 1, 1] for material in after_native.values()),
+        ensure(not neutral_default or all(material['properties'].get('_TintColor') == [1, 1, 1, 1]
+                                          for material in after_native.values()),
                f'{key} did not render with the authored neutral default tint')
         geometry = {part: [mats[part]['mesh']['vertexCount'] for mats in (before_native,after_native)] for part in ('Body','Head')}
         texture_sizes = {}
@@ -109,9 +155,11 @@ def main():
         cli.add_argument(f'--{name}', required=True)
     cli.add_argument('--alternate', action='store_true')
     cli.add_argument('--with-ambient-timeline', action='store_true')
+    cli.add_argument('--fresh-candidate', action='store_true')
     args = cli.parse_args()
     report = {'status':'IN_PROGRESS','phase':'pins','apkSha256':args.apk_sha256,
               'samples':{'baseline':{},'candidate':{}},'trials':{}}
+    device = pid = None
     try:
         before, old_motion = package_files(args.previous,args.previous_sha256,args.previous_catalog_sha256)
         after, new_motion = package_files(args.pack,args.pack_sha256,args.pack_catalog_sha256)
@@ -159,6 +207,18 @@ def main():
         with forwarded(device,8772) as admin, forwarded(device,8770) as editor:
             wait_for('the signed Stage tools',lambda:ready_tool(admin),105)
             for trial_name,filename,package,digest,expected_catalog,shader in variants:
+                if trial_name == 'candidate' and args.fresh_candidate:
+                    report['phase'] = 'restart-stage-before-candidate-picker'
+                    previous_pid = pid
+                    device.run('shell','am','force-stop',APP)
+                    wait_for('retirement of the first signed Stage and original worker',
+                             lambda: not device.pid() and device.renderer_pid(previous_pid) is None, 15)
+                    pid = launch_stage(device)
+                    wait_for('signed Stage tools in the fresh app process', lambda:ready_tool(admin),105)
+                    ensure(pid != previous_pid and package_uid(device,user)==uid
+                           and registry(device,root)==args.previous_catalog_sha256,
+                           'Reopening 3D Stage changed the same-user v15 installation')
+                    report['freshCandidateProcess'] = {'before':previous_pid,'after':pid,'sameUid':True}
                 report['phase'] = f'install-{trial_name}'
                 trial = report['trials'][trial_name] = {'packageSha256':digest}
                 jobs.add(install_through_picker(device,editor,root,args.capture,filename,registered,trial,jobs))
@@ -175,7 +235,7 @@ def main():
             ensure(all(report['trials']['baseline']['files'][key]==report['trials']['candidate']['files'][key]
                        for key in old.keys() & new.keys()), 'The update changed a shared non-stage payload')
             report.update(sameAndroidUser=True,preservedFiles=len(old.keys() & new.keys()),phase='compare')
-            compare(report,args.previous_shader,args.pack_shader)
+            compare(report,args.previous_shader,args.pack_shader,neutral_default=args.with_ambient_timeline)
             save(args.report,report)
             if args.alternate:
                 report['phase'] = 'sample-stock-donor'
@@ -189,6 +249,8 @@ def main():
         report.update(status='PASS_SIGNED_0540_MATERIAL_UPGRADE',phase='finished')
     except Exception as error:
         report.update(status='FAIL_SIGNED_0540_MATERIAL_UPGRADE',failureType=type(error).__name__,issue=str(error)[:300])
+        if device is not None and pid is not None:
+            report['lastNativeState'] = startup_diagnostics(device,pid)
         raise
     finally:
         save(args.report,report)

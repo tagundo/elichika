@@ -1,8 +1,8 @@
-name: Compare 0540 stock color and ambient tint on signed Android Original Stage
+name: Compare 0540 materials from fresh signed Android Original Stage
 
 on:
   push:
-    branches: [codex/verify-0540-stock-color-tint-preserved]
+    branches: [codex/verify-0540-stock-color-fresh-native]
 
 permissions:
   actions: read
@@ -193,7 +193,7 @@ jobs:
             --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$FIXED_APK_SHA" \
             --previous "$work/previous.sifasmv" --previous-sha256 "$PREVIOUS_SHA" \
             --previous-catalog-sha256 "$PREVIOUS_EDITOR_CATALOG" --motion-sha256 "$SHARED_MOTION_SHA" \
-            --previous-shader "$PREVIOUS_SHADER" --alternate --with-ambient-timeline \
+            --previous-shader "$PREVIOUS_SHADER" --alternate --with-ambient-timeline --fresh-candidate \
             --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --pack-catalog-sha256 "$REVISION_EDITOR_CATALOG" \
             --pack-shader "$REVISION_SHADER" --capture "$work/headers.log" --report "$work/result.json" \
             --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" --frames "$work/private-frames"; then
@@ -221,7 +221,7 @@ jobs:
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-stock-color-tint-preserved
+          name: sealed-0540-stock-color-fresh-native
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
