@@ -58,9 +58,12 @@ NICO_SLOT = MemberSlot(live_id=LIVE_ID, position=1, member_id=9, source_suit_id=
 
 
 def _shader(path, pin):
+    return _shader_from_bytes(path.read_bytes(), pin)
+
+
+def _shader_from_bytes(raw, pin):
     import UnityPy
 
-    raw = path.read_bytes()
     path_id, expected = pin
     check(sha256(raw).hexdigest() == expected, "Choose the pinned Android stock member Shader bundle.")
     asset, = UnityPy.load(raw).assets

@@ -10,7 +10,8 @@ import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(REPO))
 
 import mv_song_pack as pack
 from adminui.addon_files import _rename_no_replace
@@ -44,9 +45,9 @@ def _catalog_pack_sizes(delta):
     return sizes
 
 
-def _profile(stock, fixture, target, live_id, member_costumes):
+def _profile(stock, fixture, target, live_id, member_costumes, source_lighting):
     delta = export_delta(stock, fixture)
-    generated = {}
+    generated = source_lighting.apply(fixture, delta, live_id) if source_lighting else {}
     for costume in member_costumes:
         costume.apply(delta)
         generated[f"static/{costume.pack_name}"] = costume.encrypted
@@ -118,8 +119,9 @@ def _verify_written(path):
                 checked.add(content.sha256)
 
 
-def build_package(stock, fixtures, live_id, output, *, member_costumes=()):
-    """Publish a new archive, including any prepared performer costumes, without editing its input roots."""
+def build_package(stock, fixtures, live_id, output, *, member_costumes=(), stage_pac=None, duration=None,
+                  pack_roots=()):
+    """Publish a fresh MV, using both native performer lights from a selected SIFAC stage."""
     if not fixtures or set(fixtures) - set(pack.TARGETS):
         raise ValueError("Choose an editor fixture, a standalone fixture, or both.")
     output = Path(output)
@@ -130,11 +132,18 @@ def build_package(stock, fixtures, live_id, output, *, member_costumes=()):
     manifest = {"schema": pack.SCHEMA, "liveId": live_id, "region": "gl",
                 "nativeAssetPlatform": "android", "targets": {}}
     member_costumes = tuple(member_costumes)
+    source_lighting = None
+    if stage_pac is not None:
+        if member_costumes:
+            raise ValueError("The selected SIFAC stage prepares its own scoped performer costumes.")
+        from sifac_song_lighting import SifacSongLighting
+
+        source_lighting = SifacSongLighting(stock, stage_pac, duration=duration, pack_roots=pack_roots)
     identity = None
     catalogs, payloads = {}, {}
     for target, root in sorted(fixtures.items()):
         candidate, catalog, profile, sources = _profile(stock, Path(root).resolve(strict=True), target, live_id,
-                                                        member_costumes)
+                                                        member_costumes, source_lighting)
         if identity is not None and candidate != identity:
             raise ValueError("The editor and standalone fixtures describe different songs.")
         identity = candidate
@@ -166,7 +175,10 @@ def build_package(stock, fixtures, live_id, output, *, member_costumes=()):
                 _rename_no_replace(folder, staged.relative_to(output.parent), output.name)
             finally:
                 os.close(folder)
-    return pack.describe(output, include_sha256=True)
+    result = pack.describe(output, include_sha256=True)
+    if source_lighting:
+        result["performerLighting"] = source_lighting.report()
+    return result
 
 
 def main():
@@ -176,10 +188,21 @@ def main():
     parser.add_argument("--standalone", type=Path, help="prepared standalone SIFAS data root")
     parser.add_argument("--live-id", required=True, type=int)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--stage-pac", type=Path, help="Original SIFAC stage used by the song. Imports both performer lights.")
+    parser.add_argument("--duration", type=float, help="Measured soundtrack length, when it differs from the prepared Timeline.")
+    parser.add_argument("--modtools", type=Path, default=REPO / "modtools", help="ModTools checkout for SIFAC imports.")
+    parser.add_argument("--noesis-tools", type=Path, help="Noesis tools directory for reading the original stage.")
+    parser.add_argument("--asset-pack-root", type=Path, action="append", default=[],
+                        help="Additional existing native pack cache.")
     args = parser.parse_args()
     fixtures = {target: getattr(args, target) for target in pack.TARGETS if getattr(args, target) is not None}
     try:
-        result = build_package(args.stock, fixtures, args.live_id, args.output)
+        if args.stage_pac is not None:
+            sys.path.insert(0, str(args.modtools.resolve(strict=True)))
+            if args.noesis_tools is not None:
+                os.environ["SIFAC_TOOLS_DIR"] = str(args.noesis_tools.resolve(strict=True))
+        result = build_package(args.stock, fixtures, args.live_id, args.output, stage_pac=args.stage_pac,
+                               duration=args.duration, pack_roots=args.asset_pack_root)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(result, ensure_ascii=False))

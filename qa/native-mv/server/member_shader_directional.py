@@ -48,12 +48,12 @@ def directional_lights(profile):
         if any(rgb):
             x, y, z = direction
             result.append(((-x, -y, z), rgb))
-    if not 1 <= len(result) <= 4:
-        raise ValueError("Choose a stage with one to four active SIFAC performer directional lights.")
+    if len(result) > 4:
+        raise ValueError("The native performer shader supports up to four active SIFAC directional lights.")
     return tuple(result)
 
 
-def _program_source(raw, lights):
+def _program_source(raw, lights, *, limit_to_source_tint):
     reader = EndianBinaryReader(raw, endian="<")
     program = ShaderSubProgram(reader)
     features = frozenset(program.m_Keywords)
@@ -80,26 +80,29 @@ def _program_source(raw, lights):
                     + b"    " + _WORLD_NORMAL + b" = transpose(mat3(" + _WORLD_TO_OBJECT + b"[0].xyz, "
                     + _WORLD_TO_OBJECT + b"[1].xyz, " + _WORLD_TO_OBJECT + b"[2].xyz)) * in_NORMAL0;\n")
     vertex = vertex.replace(_MAIN_HEADER, vertex_entry)
-    fragment = fragment[:tint.start()] + _diffuse_source(tint, lights) + fragment[tint.end():]
+    fragment = fragment[:tint.start()] + _diffuse_source(tint, lights, limit_to_source_tint) + fragment[tint.end():]
     fragment = fragment.replace(_MAIN_HEADER, b"in highp vec3 " + _WORLD_NORMAL + b";\n" + _MAIN_HEADER)
     return _replace_program_code(raw, reader, program, vertex + boundary + fragment), features, True
 
 
-def _diffuse_source(tint, lights):
+def _diffuse_source(tint, lights, limit_to_source_tint):
     base = tint["base"].decode("ascii")
     lines = ["    highp vec3 elichikaN = elichikaPerformerWorldNormal;",
              "    elichikaN *= inversesqrt(max(dot(elichikaN, elichikaN), 1.0e-12));",
              "    mediump vec3 elichikaDiffuse = vec3(0.0);"]
     for direction, rgb in lights:
         lines.append(f"    elichikaDiffuse += {_vector3(rgb)} * max(dot(elichikaN, {_vector3(direction)}), 0.0);")
-    lines.extend(["    mediump vec3 elichikaHeadroom = max(_TintColor.a * (vec3(1.0) - _TintColor.rgb), vec3(0.0));",
-                  f"    mediump vec3 elichikaAdded = {base} * min(elichikaDiffuse, elichikaHeadroom);"])
+    diffuse = "elichikaDiffuse"
+    if limit_to_source_tint:
+        lines.append("    mediump vec3 elichikaHeadroom = max(_TintColor.a * (vec3(1.0) - _TintColor.rgb), vec3(0.0));")
+        diffuse = "min(elichikaDiffuse, elichikaHeadroom)"
+    lines.append(f"    mediump vec3 elichikaAdded = {base} * {diffuse};")
     # Preserve the original tint and subsequent rim/emission operations verbatim.
     return ("\n".join(lines).encode("ascii") + b"\n" + tint.group()
             + f"    {base} += elichikaAdded;\n".encode("ascii"))
 
 
-def _rewrite_blob(raw, lights):
+def _rewrite_blob(raw, lights, *, limit_to_source_tint):
     if len(raw) < _DWORD.size:
         raise ValueError("The performer shader program directory is truncated.")
     count, = _DWORD.unpack_from(raw)
@@ -114,7 +117,8 @@ def _rewrite_blob(raw, lights):
         if offset < cursor or length <= 0 or offset + length > len(raw) or offset % 4 or length % 4:
             raise ValueError("The performer shader has invalid program bounds.")
         output.extend(raw[cursor:offset])
-        program, features, changed = _program_source(raw[offset:offset + length], lights)
+        program, features, changed = _program_source(raw[offset:offset + length], lights,
+                                                     limit_to_source_tint=limit_to_source_tint)
         target = active if changed else empty
         if features in target:
             raise ValueError("The performer shader repeats a native feature variant.")
@@ -143,6 +147,8 @@ def member_directional_shader(shader, profile, identity):
     """
     wrapper_name, main_name = _names(identity)
     lights = directional_lights(profile)
+    if not lights:
+        raise ValueError("The source stage has no active performer directional light.")
     tree = shader.read_typetree(check_read=True)
     parsed = tree["m_ParsedForm"]
     if (int(shader.assets_file.target_platform) != 13 or tuple(shader.version[:2]) != (2018, 4)
@@ -151,7 +157,8 @@ def member_directional_shader(shader, profile, identity):
             or len(tree["decompressedLengths"]) != 1 or not 0 < tree["decompressedLengths"][0] <= _MAX_BLOB_BYTES):
         raise ValueError("Choose the compatible Unity 2018.4 Android Hidden AS/Member Main shader.")
     original = CompressionHelper.decompress_lz4(bytes(tree["compressedBlob"]), tree["decompressedLengths"][0])
-    updated, variants = _rewrite_blob(original, lights)
+    updated, variants = _rewrite_blob(original, lights,
+                                      limit_to_source_tint=any(row["kind"] == "ambient" for row in profile["records"]))
     packed = CompressionHelper.compress_lz4(updated)
     tree.update(m_Name=main_name, compressedBlob=packed, compressedLengths=[len(packed)],
                 decompressedLengths=[len(updated)])

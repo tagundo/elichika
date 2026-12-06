@@ -28,8 +28,6 @@ python tools/sifac_anim_retarget.py --batch "$motions" --models-dir "$original_m
   새 SIFAS ACB/AWB를 만듭니다. 출력 영수증의 실제 음원 길이와 템포를 사용합니다.
 - `prepare_sifac_solo_timeline.py`는 호환 GL Android 솔로 Timeline에 원본 BSCAM,
   입 모양, 안무 길이를 연결합니다. 기존 검증에 사용한 12035 솔로 템플릿 계열을 받습니다.
-  무대 변환과 같은 원본 `--stage-pac`을 지정하면, 그 무대의 캐릭터 환경광을 곡의
-  네이티브 `LiveMemberAmbientTrack`에 자동으로 적용합니다.
 - `sifac_0540_stage.py`에는 호환 무대용 `--stage-pac`, `--stage-timeline`, `--score`,
   `--duration`이 있습니다. 원본 무대 모델과 각 곡의 큐를 별도로 지정합니다.
 
@@ -37,9 +35,10 @@ python tools/sifac_anim_retarget.py --batch "$motions" --models-dir "$original_m
 애니메이션·재질, 레이저, 스포트라이트 등 이미 지원하는 종류에 이 경로를 사용합니다.
 새로운 효과와 무대 트랙은 사전 계획에서 따로 확인합니다.
 
-캐릭터 환경광은 원본 무대의 조명 그룹 2에서 읽고, 모델 색과 질감을 보존하는
-`AS/Member`의 곱셈 틴트에 연결합니다. 방향광과 점광원은 별도 셰이더 매핑이 필요하며,
-변환 영수증에 남습니다. 원본 PAC에 캐릭터 환경광이 없으면 기존 타임라인을 사용합니다.
+캐릭터 조명은 패키지 조립 시 무대 PAC의 조명 그룹 2에서 읽습니다. 환경광은 원본 엔진
+타임라인의 `LiveMemberAmbientTrack`에, 방향광은 오리지널 의상의 Android `AS/Member`
+셰이더에 연결합니다. 방향광 모델은 해당 곡의 오리지널 의상마다 따로 구성합니다.
+결과에는 원본 무대 해시와 환경광·방향광 적용 여부가 기록됩니다.
 
 ```sh
 PYTHONPATH="$modtools" SIFAC_TOOLS_DIR="$noesis/tools" \
@@ -61,10 +60,16 @@ PYTHONPATH="$modtools" SIFAC_TOOLS_DIR="$noesis/tools" \
 ```sh
 python qa/native-mv/server/build_mv_song_pack.py \
   --stock "$stock_root" --editor "$editor_fixture" --standalone "$standalone_fixture" \
+  --stage-pac "$stage_pac" --modtools "$modtools" --noesis-tools "$noesis/tools" \
   --live-id "$allocated_live_id" --output "$destination.sifasmv"
 ```
 
-이 명령은 새 곡의 카탈로그 변경과 해당 파일만 묶습니다. 원래 SIFAS의 2D 곡은
+무대 변환에 사용한 PAC을 지정하면 환경광과 방향광을 기본으로 함께 조립합니다.
+의상 모델과 호환 셰이더는 GL Android 카탈로그에서 찾습니다. 기존 패키지 캐시를
+사용할 때는 `--asset-pack-root`로 해당 경로를 지정할 수 있습니다. 원본에 한 가지
+조명만 있으면 있는 조명만 적용합니다. Android 팩의 iOS 카탈로그는 SIFAS 의상을 참조합니다.
+
+이 명령은 새 곡의 카탈로그 변경과 해당 파일을 묶습니다. 원래 SIFAS의 2D 곡은
 별도 곡으로 유지할 수 있습니다. 최종 후보를 3D 무대의 원본 엔진에서 열어 확인하고,
 독립 SIFAS 대상은 같은 패키지로 시작부터 곡 선택 복귀까지 검증합니다.
 

@@ -67,16 +67,18 @@ def _track_edits(track, objects, duration, tint):
     return {key: record, playable_key: values}
 
 
-def apply_performer_lighting(raw, profile, duration, *, member_slots=None):
+def apply_performer_lighting(raw, profile, duration=None, *, member_slots=None):
     """Replace the donor's per-member ambient cues with the selected stage's source ambient."""
     tint = performer_tint(profile)
     if tint is None:
         return raw, {"applied": False, "reason": "No source performer ambient light"}
+    timeline = parse_timeline(raw, "SIFAC performer lighting")
+    if duration is None:
+        duration = timeline["duration"]
     require(type(duration) in (int, float) and math.isfinite(duration) and 0 < duration <= 3600,
             "Choose the measured playback duration for the performer light.")
-    tracks = parse_timeline(raw, "SIFAC performer lighting")["tracks"]
     bound = []
-    for track in tracks:
+    for track in timeline["tracks"]:
         binding = _MEMBER.fullmatch(track.get("binding") or "")
         if track.get("nativeClass") == _AMBIENT_TRACK and binding is not None:
             slot = int(binding[1])
