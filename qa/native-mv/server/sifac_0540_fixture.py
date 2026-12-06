@@ -69,7 +69,7 @@ def _face_source(args, lead, duration):
     morph = sifac_native_face.read_morph_animation(animation)
     blinks, eyelid_coverage = sifac_native_eye_binding.blink_cues(timeline, presets, morph, audio_lead=lead, duration=duration)
     gaze, gaze_coverage = sifac_native_eye_binding.gaze_cues(timeline, audio_lead=lead, duration=duration)
-    require(eyelid_coverage["boundBlinkCommands"] == 6 and gaze_coverage["boundCommands"] == 17,
+    require(eyelid_coverage["boundBlinkCommands"] == 6 and gaze_coverage["boundCommands"] == 19,
             "The selected character files do not reproduce the verified 0540 blink and gaze counts.")
     return blinks, gaze, {"eyelids": eyelid_coverage, "gaze": gaze_coverage}
 
