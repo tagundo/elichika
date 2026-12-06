@@ -30,7 +30,8 @@ def descriptor(data):
     return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
 
-def create_pack(path, *, targets=("editor", "standalone"), extra=None, corrupt=False, predecessors=None):
+def create_pack(path, *, targets=("editor", "standalone"), extra=None, corrupt=False, predecessors=None,
+                editor_motion=EDITOR_MOTION):
     chart = encode({"live_difficulty_id": DIFFICULTY})
     catalog = encode({"mock": True})
     profiles = {}
@@ -40,7 +41,7 @@ def create_pack(path, *, targets=("editor", "standalone"), extra=None, corrupt=F
         for index in range(3):
             assets[f"static/mvstudio_{index:016x}_{index:012x}"] = f"pack {index}".encode()
         if target == "editor":
-            assets[MOTION] = EDITOR_MOTION
+            assets[MOTION] = editor_motion
         files = {key: descriptor(value) for key, value in assets.items()}
         profiles[target] = {"files": files, "catalog": descriptor(catalog)}
         members[f"catalog/{target}.json"] = catalog
@@ -148,6 +149,17 @@ class SongPackTest(unittest.TestCase):
         create_pack(self.path, targets=("editor",))
         with patch.object(packs, "_editor_version", return_value=0), self.assertRaises(packs.PackError):
             packs.install_package(self.root, self.path)
+
+    def test_v5_motion_requires_the_new_editor_bridge(self):
+        create_pack(self.path, editor_motion=b"MVSTG05\0" + ASSET.to_bytes(4, "little"))
+        with packs._archive(self.path) as archive:
+            pack = packs._read_package(archive)
+            with patch.object(packs, "_editor_version", return_value=4):
+                self.assertEqual(packs._selected_target(self.root, archive, pack, None), "standalone")
+                with self.assertRaises(packs.PackError):
+                    packs._selected_target(self.root, archive, pack, "editor")
+            with patch.object(packs, "_editor_version", return_value=5):
+                self.assertEqual(packs._selected_target(self.root, archive, pack, None), "editor")
 
     @patch("mv_song_pack._editor_version", return_value=4)
     @patch("mv_song_pack.validate_delta", return_value=IDENTITY)

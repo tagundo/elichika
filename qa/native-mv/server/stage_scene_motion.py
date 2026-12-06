@@ -13,11 +13,19 @@ MAGIC = b"MVSTG01\0"
 MATERIAL_MAGIC = b"MVSTG02\0"
 LASER_MAGIC = b"MVSTG03\0"
 CAMERA_DEPTH_MAGIC = b"MVSTG04\0"
+MEMBER_LIGHTING_MAGIC = b"MVSTG05\0"
 CAMERA_DEPTH_FLAG = 1
 LASER_FLAG = 2
+MEMBER_LIGHTING_FLAG = 4
 MAX_BYTES = 5 << 20
 MAX_CURVES = 5120
 MAX_KEYS = 100_000
+_HEADER = struct.Struct("<8sIfIHH")
+_EXTRA_COUNTS = struct.Struct("<I")
+_CHANNEL_HEADER = struct.Struct("<HBI")
+_KEYFRAME = struct.Struct("<ffffB")
+_BEAM_HEADER = struct.Struct("<HBHH7f")
+_BEAM_SPAN = struct.Struct("<ddd")
 PROPERTIES = tuple(f"local{kind}.{axis}" for kind, axes in (("Position", "xyz"), ("Rotation", "xyzw"),
                                                             ("Scale", "xyz")) for axis in axes)
 MATERIAL_PROPERTIES = tuple(f"{field}.{axis}" for field, axes in (("_EmissiveColor", "rgba"), ("_TintColor", "rgba"),
@@ -36,32 +44,84 @@ def _number(value, low, high):
     return value
 
 
+def enable_member_lighting(packet):
+    """Enable lighting in a v3 or v4 packet without rewriting its channel data."""
+    flags_index = _HEADER.size + _EXTRA_COUNTS.size
+    _require(isinstance(packet, bytes) and flags_index < len(packet) <= MAX_BYTES,
+             "Choose a complete v3 or v4 stage motion packet.")
+    magic, asset, duration, curves, scene_size, key_size = _HEADER.unpack_from(packet)
+    materials, = _EXTRA_COUNTS.unpack_from(packet, _HEADER.size)
+    _require(magic in (LASER_MAGIC, CAMERA_DEPTH_MAGIC), "Choose a v3 or v4 stage motion packet.")
+    has_flags = magic == CAMERA_DEPTH_MAGIC
+    flags = packet[flags_index] if has_flags else LASER_FLAG
+    _require(len(packet) + (not has_flags) <= MAX_BYTES, "The stage motion exceeds the supported size.")
+    _require(0 < asset <= 0x7fffffff and 0 < duration <= 900
+             and (not has_flags or flags in (CAMERA_DEPTH_FLAG, CAMERA_DEPTH_FLAG | LASER_FLAG))
+             and curves + materials <= MAX_CURVES and (curves or materials or flags & LASER_FLAG),
+             "Invalid source stage motion header.")
+    identity = flags_index + has_flags
+    offset = identity + scene_size + key_size
+    _require(offset <= len(packet) and re.fullmatch(rb"[A-Za-z0-9_-]{1,24}", packet[identity:identity + scene_size])
+             and re.fullmatch(rb"[A-Za-z0-9_-]{1,63}", packet[identity + scene_size:offset]),
+             "Invalid source stage motion identity.")
+
+    # Check all record boundaries before copying. The runtime validates channel values and bindings.
+    keys = 0
+    for index in range(curves + materials):
+        _require(offset + _CHANNEL_HEADER.size <= len(packet), "Truncated source stage channel.")
+        length, prop, count = _CHANNEL_HEADER.unpack_from(packet, offset)
+        properties = len(PROPERTIES) if index < curves else len(MATERIAL_PROPERTIES) + has_flags
+        keys += count
+        offset += _CHANNEL_HEADER.size + length + count * _KEYFRAME.size
+        _require(0 < length <= 512 and prop < properties and 0 < count and keys <= MAX_KEYS and offset <= len(packet),
+                 "Invalid source stage channel.")
+    if flags & LASER_FLAG:
+        _require(offset + 2 <= len(packet), "Truncated source stage lasers.")
+        beams, = struct.unpack_from("<H", packet, offset)
+        offset += 2
+        _require(0 < beams <= 8, "Invalid source stage laser count.")
+        for _ in range(beams):
+            _require(offset + _BEAM_HEADER.size <= len(packet), "Truncated source stage laser emitter.")
+            length, rays, _interval, spans, *_preset = _BEAM_HEADER.unpack_from(packet, offset)
+            offset += _BEAM_HEADER.size + length + spans * _BEAM_SPAN.size
+            _require(0 < length <= 512 and 0 < rays <= 14 and 0 < spans <= 256 and offset <= len(packet),
+                     "Invalid source stage laser emitter.")
+    _require(offset == len(packet), "Unexpected source stage motion trailing data.")
+    return MEMBER_LIGHTING_MAGIC + packet[8:flags_index] + bytes([flags | MEMBER_LIGHTING_FLAG]) + packet[identity:]
+
+
 def encode_motion(document, asset, scene, model_key):
     _require(type(asset) is int and 0 < asset <= 0x7fffffff
              and isinstance(scene, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,24}", scene)
              and isinstance(model_key, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,63}", model_key),
              "The stage motion needs a valid installed asset, scene and model key.")
     _require(isinstance(document, dict) and {"duration", "curves"} <= document.keys()
-             and not document.keys() - {"duration", "curves", "materialCurves", "laserMotion", "requiresCameraDepth"},
+             and not document.keys() - {"duration", "curves", "materialCurves", "laserMotion", "requiresCameraDepth",
+                                        "memberLighting"},
              "Invalid stage motion document.")
     duration = _number(document["duration"], 0.000001, 900)
     curves = document["curves"]
     materials = document.get("materialCurves", [])
     laser = document.get("laserMotion")
     camera_depth = document.get("requiresCameraDepth", False)
+    member_lighting = document.get("memberLighting", False)
     _require(type(camera_depth) is bool, "Invalid stage camera depth requirement.")
+    _require(type(member_lighting) is bool, "Invalid stage member lighting requirement.")
     _require(isinstance(curves, list) and isinstance(materials, list) and len(curves) + len(materials) <= MAX_CURVES
-             and (curves or materials or laser is not None),
+             and (curves or materials or laser is not None or member_lighting),
              "Invalid stage animation curve count.")
-    if camera_depth:
+    if member_lighting:
+        magic = MEMBER_LIGHTING_MAGIC
+    elif camera_depth:
         magic = CAMERA_DEPTH_MAGIC
     else:
         magic = LASER_MAGIC if laser is not None else MATERIAL_MAGIC if materials else MAGIC
-    output = bytearray(struct.pack("<8sIfIHH", magic, asset, duration, len(curves), len(scene), len(model_key)))
-    if camera_depth or materials or laser is not None:
-        output.extend(struct.pack("<I", len(materials)))
-    if camera_depth:
-        output.append(CAMERA_DEPTH_FLAG | (LASER_FLAG if laser is not None else 0))
+    output = bytearray(_HEADER.pack(magic, asset, duration, len(curves), len(scene), len(model_key)))
+    if camera_depth or member_lighting or materials or laser is not None:
+        output.extend(_EXTRA_COUNTS.pack(len(materials)))
+    if camera_depth or member_lighting:
+        output.append((CAMERA_DEPTH_FLAG if camera_depth else 0) | (LASER_FLAG if laser is not None else 0)
+                      | (MEMBER_LIGHTING_FLAG if member_lighting else 0))
     output.extend((scene + model_key).encode("ascii"))
     key_count = _encode_curves(output, curves, "path", PROPERTIES, duration, 0)
     material_properties = MATERIAL_PROPERTIES + (SHAFT_ALPHA_PROPERTY,) if camera_depth else MATERIAL_PROPERTIES
@@ -89,7 +149,7 @@ def _encode_curves(output, curves, target_field, properties, duration, key_count
         seen.add((target, prop))
         key_count += len(keys)
         _require(key_count <= MAX_KEYS, "The stage animation has too many keys.")
-        output.extend(struct.pack("<HBI", len(target_bytes), properties.index(prop), len(keys)))
+        output.extend(_CHANNEL_HEADER.pack(len(target_bytes), properties.index(prop), len(keys)))
         output.extend(target_bytes)
         previous = -1
         for key in keys:
@@ -100,9 +160,8 @@ def _encode_curves(output, curves, target_field, properties, duration, key_count
             rounded = struct.unpack("<f", struct.pack("<f", time))[0]
             _require(rounded > previous, "Stage keys must have distinct ordered Unity times.")
             previous = rounded
-            output.extend(struct.pack("<ffffB", time, _number(value, -10000, 10000),
-                                      _number(incoming, -1e8, 1e8), _number(outgoing, -1e8, 1e8),
-                                      len(key) == 5 and key[4]))
+            output.extend(_KEYFRAME.pack(time, _number(value, -10000, 10000), _number(incoming, -1e8, 1e8),
+                                         _number(outgoing, -1e8, 1e8), len(key) == 5 and key[4]))
     return key_count
 
 
@@ -134,8 +193,8 @@ def _encode_laser(output, laser, duration):
         rotation = _number(preset.get("rotation"), -720, 720)
         spread = _number(preset.get("spread"), -720, 720)
         target = path.encode("utf-8")
-        output.extend(struct.pack("<HBHH7f", len(target), rays, interval, len(spans), math.sin(tilt) * length,
-                                  math.cos(tilt) * length, midpoint, near, far, rotation, spread))
+        output.extend(_BEAM_HEADER.pack(len(target), rays, interval, len(spans), math.sin(tilt) * length,
+                                        math.cos(tilt) * length, midpoint, near, far, rotation, spread))
         output.extend(target)
         previous = 0
         for span in spans:
@@ -145,7 +204,7 @@ def _encode_laser(output, laser, duration):
             phase = _number(span.get("phase"), 0, 900)
             _require(previous <= start < end and end - start + phase <= 900, "Invalid or overlapping stage laser span.")
             previous = end
-            output.extend(struct.pack("<ddd", start, end, phase))
+            output.extend(_BEAM_SPAN.pack(start, end, phase))
 
 
 def main():

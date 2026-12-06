@@ -20,7 +20,7 @@ constexpr std::array<const char *, 10> properties{"localPosition.x", "localPosit
 constexpr std::array<const char *, 4> materialProperties{
     "_EmissiveColor", "_TintColor", "_MainTex", "_ShaftAlphaMultiplier"};
 constexpr uint8_t shaftAlphaLane = 10, shaftAlphaGroup = 3;
-constexpr uint32_t cameraDepthFlag = 1, laserFlag = 2;
+constexpr uint32_t cameraDepthFlag = 1, laserFlag = 2, memberLightingFlag = 4;
 
 struct Key { float time, value, incoming, outgoing; bool hold; };
 struct Curve {
@@ -42,6 +42,7 @@ struct Motion {
     bool requiresCameraDepth;
     std::vector<Curve> curves, materialCurves;
     std::vector<Beam> beams;
+    bool memberLighting = false;
 };
 
 class Reader {
@@ -195,26 +196,32 @@ inline Motion decode(const uint8_t *data, size_t size, int32_t expectedAsset) {
     if (!data || size > maxBytes || expectedAsset <= 0) throw std::runtime_error("Invalid original stage motion input");
     Reader read(data, size);
     const auto version = read.text(8);
-    const bool cameraDepth = version == std::string_view("MVSTG04\0", 8);
+    const bool memberLighting = version == std::string_view("MVSTG05\0", 8);
+    const bool legacyCameraDepth = version == std::string_view("MVSTG04\0", 8);
+    const bool hasFlags = legacyCameraDepth || memberLighting;
     const bool legacyLaser = version == std::string_view("MVSTG03\0", 8);
     const bool legacyMaterial = version == std::string_view("MVSTG02\0", 8);
-    if ((!cameraDepth && !legacyLaser && !legacyMaterial && version != std::string_view("MVSTG01\0", 8)) ||
+    if ((!hasFlags && !legacyLaser && !legacyMaterial && version != std::string_view("MVSTG01\0", 8)) ||
         read.integer(4) != static_cast<uint32_t>(expectedAsset)) {
         throw std::runtime_error("Original stage motion belongs to another asset");
     }
     const float duration = read.real();
     const auto count = read.integer(4), sceneSize = read.integer(2), keySize = read.integer(2);
-    const auto materialCount = (cameraDepth || legacyLaser || legacyMaterial) ? read.integer(4) : 0;
-    const auto flags = cameraDepth ? read.integer(1) : 0;
-    if (cameraDepth && (!(flags & cameraDepthFlag) || (flags & ~(cameraDepthFlag | laserFlag)))) {
+    const auto materialCount = (hasFlags || legacyLaser || legacyMaterial) ? read.integer(4) : 0;
+    const auto flags = hasFlags ? read.integer(1) : 0;
+    const auto allowedFlags = cameraDepthFlag | laserFlag | (memberLighting ? memberLightingFlag : 0);
+    const bool cameraDepth = flags & cameraDepthFlag;
+    if ((legacyCameraDepth && !cameraDepth) || (memberLighting && !(flags & memberLightingFlag)) ||
+        (flags & ~allowedFlags)) {
         throw std::runtime_error("Invalid original stage motion flags");
     }
     const bool laser = legacyLaser || (flags & laserFlag);
     if (!(duration > 0 && duration <= 900) || count > maxCurves || materialCount > maxCurves - count ||
-        (legacyMaterial && !materialCount) || (!laser && count + materialCount == 0) || sceneSize > 24 || keySize > 63) {
+        (legacyMaterial && !materialCount) || (!laser && !memberLighting && count + materialCount == 0) ||
+        sceneSize > 24 || keySize > 63) {
         throw std::runtime_error("Invalid original stage motion header");
     }
-    Motion motion{read.text(sceneSize), read.text(keySize), duration, cameraDepth, {}, {}, {}};
+    Motion motion{read.text(sceneSize), read.text(keySize), duration, cameraDepth, {}, {}, {}, memberLighting};
     if (!name(motion.scene) || !name(motion.modelKey)) throw std::runtime_error("Invalid original stage motion identity");
     uint32_t total = 0;
     decodeCurves(read, motion.curves, count, total, duration, false);

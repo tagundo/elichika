@@ -27,7 +27,7 @@ MAX_MOTION = 5 << 20
 CHUNK = 128 << 10
 PACK_PATH = re.compile(r"static/mvstudio_[0-9a-f]{16}_[0-9a-f]{12}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
-STAGE_MOTION_HEADER = re.compile(rb"MVSTG0[1-4]\0")
+STAGE_MOTION_HEADER = re.compile(rb"MVSTG0[1-5]\0")
 EXTRA_FILES = {
     "README.ko.md", "README.md", "receipts/stage.json",
     "receipts/editor-catalog.json", "receipts/editor-prop.json",

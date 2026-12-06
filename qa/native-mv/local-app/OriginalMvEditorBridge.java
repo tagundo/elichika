@@ -86,7 +86,7 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     }
 
     public static int stageMotionFormatVersion() {
-        return 4;
+        return 5;
     }
 
     public static boolean supportsVersionedStageMotion() {

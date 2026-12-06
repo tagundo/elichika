@@ -6,7 +6,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from stage_scene_motion import SHAFT_ALPHA_PROPERTY, encode_motion
+from stage_scene_motion import SHAFT_ALPHA_PROPERTY, enable_member_lighting, encode_motion
 
 
 TRANSFORMS = {"duration": 3, "curves": [{"path": "Lamp", "property": "localPosition.x", "keys": [[0, 0, 0, 0]]}]}
@@ -35,12 +35,41 @@ class StageMotionTest(unittest.TestCase):
             with self.subTest(extra=extra.keys()):
                 packet = encode(TRANSFORMS | extra)
                 self.assertEqual(encode(TRANSFORMS | extra | {"requiresCameraDepth": False}), packet)
+                self.assertEqual(encode(TRANSFORMS | extra | {"memberLighting": False}), packet)
                 self.assertEqual(hashlib.sha256(packet).hexdigest(), digest)
         for invalid in (1, None, "true"):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 encode(TRANSFORMS | {"requiresCameraDepth": invalid})
         with self.assertRaises(ValueError):
             encode(TRANSFORMS | SHAFTS)
+
+    def test_upgrades_framed_v3_and_v4_without_reencoding_any_motion(self):
+        flags_index = struct.calcsize("<8sIfIHHI")
+        for extra in (SHAFTS, MATERIALS | LASERS):
+            document = TRANSFORMS | extra | {"requiresCameraDepth": True}
+            legacy = encode(document)
+            self.assertEqual(encode(document | {"memberLighting": False}), legacy)
+            upgraded = enable_member_lighting(legacy)
+            self.assertEqual(upgraded, encode(document | {"memberLighting": True}))
+            self.assertEqual(upgraded[:8], b"MVSTG05\0")
+            self.assertEqual(upgraded[flags_index], legacy[flags_index] | 4)
+            self.assertEqual(upgraded[8:flags_index], legacy[8:flags_index])
+            self.assertEqual(upgraded[flags_index + 1:], legacy[flags_index + 1:])
+            invalid_flags = legacy[:flags_index] + b"\x05" + legacy[flags_index + 1:]
+            for bad in (legacy[:flags_index], legacy[:-1], legacy + b"x", invalid_flags, upgraded):
+                with self.assertRaises(ValueError):
+                    enable_member_lighting(bad)
+        legacy = encode(TRANSFORMS | MATERIALS | LASERS)
+        upgraded = enable_member_lighting(legacy)
+        self.assertEqual(upgraded, encode(TRANSFORMS | MATERIALS | LASERS | {"memberLighting": True}))
+        self.assertEqual(upgraded[flags_index], 6)
+        self.assertEqual(upgraded[flags_index + 1:], legacy[flags_index:])
+        for bad in (legacy[:-1], legacy + b"x", encode(TRANSFORMS)):
+            with self.assertRaises(ValueError):
+                enable_member_lighting(bad)
+        for invalid in (1, None, "true"):
+            with self.assertRaises(ValueError):
+                encode(TRANSFORMS | {"memberLighting": invalid})
 
     @unittest.skipUnless(shutil.which("c++"), "Requires a host C++ compiler")
     def test_native_decoder_accepts_legacy_and_opt_in_packets(self):
@@ -54,7 +83,7 @@ class StageMotionTest(unittest.TestCase):
             try {
                 const auto motion = mv_stage_motion::decode(packet.data(), packet.size(), 101);
                 std::cout << motion.requiresCameraDepth << ' ' << motion.curves.size() << ' '
-                    << motion.materialCurves.size() << ' ' << motion.beams.size();
+                    << motion.materialCurves.size() << ' ' << motion.beams.size() << ' ' << motion.memberLighting;
             } catch (const std::exception &) {
                 return 1;
             }
@@ -65,11 +94,11 @@ class StageMotionTest(unittest.TestCase):
             subprocess.run(["c++", "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", str(include),
                             "-x", "c++", "-", "-o", str(decoder)], input=source.encode(), check=True)
             for extra, counts in (({}, b"1 0 0"), (MATERIALS, b"1 1 0"), (MATERIALS | LASERS, b"1 1 1")):
-                for depth in (False, True):
-                    packet = encode(TRANSFORMS | extra | {"requiresCameraDepth": depth})
-                    with self.subTest(extra=extra.keys(), depth=depth):
+                for depth, lighting in ((False, False), (True, False), (False, True), (True, True)):
+                    packet = encode(TRANSFORMS | extra | {"requiresCameraDepth": depth, "memberLighting": lighting})
+                    with self.subTest(extra=extra.keys(), depth=depth, lighting=lighting):
                         result = subprocess.run([decoder], input=packet, capture_output=True, check=True)
-                        self.assertEqual(result.stdout, (b"1 " if depth else b"0 ") + counts)
+                        self.assertEqual(result.stdout, f"{int(depth)} ".encode() + counts + f" {int(lighting)}".encode())
             packet = bytearray(encode(TRANSFORMS | {"requiresCameraDepth": True}))
             flags_index = struct.calcsize("<8sIfIHHI")
             self.assertEqual(packet[:8], b"MVSTG04\0")
@@ -80,10 +109,19 @@ class StageMotionTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
             packet = encode(TRANSFORMS | SHAFTS | {"requiresCameraDepth": True})
             result = subprocess.run([decoder], input=packet, capture_output=True, check=True)
-            self.assertEqual(result.stdout, b"1 1 1 0")
+            self.assertEqual(result.stdout, b"1 1 1 0 0")
             legacy_packet = b"MVSTG02\0" + packet[8:flags_index] + packet[flags_index + 1:]
             result = subprocess.run([decoder], input=legacy_packet, capture_output=True)
             self.assertEqual(result.returncode, 1)
+
+            lighting_only = encode({"duration": 3, "curves": [], "memberLighting": True})
+            self.assertEqual(subprocess.run([decoder], input=lighting_only, capture_output=True, check=True).stdout,
+                             b"0 0 0 0 1")
+            for invalid in (0, 1, 2, 3, 8, 12):
+                rejected = lighting_only[:flags_index] + bytes([invalid]) + lighting_only[flags_index + 1:]
+                self.assertEqual(subprocess.run([decoder], input=rejected, capture_output=True).returncode, 1)
+            wrong_asset = lighting_only[:8] + struct.pack("<I", 102) + lighting_only[12:]
+            self.assertEqual(subprocess.run([decoder], input=wrong_asset, capture_output=True).returncode, 1)
 
 
 if __name__ == "__main__":
