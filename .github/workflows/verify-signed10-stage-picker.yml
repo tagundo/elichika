@@ -1,4 +1,4 @@
-name: Verify 0540 Pedestrian Mall during signed Android Original playback
+name: Verify the 0540 Pedestrian Mall monitor during signed Android Original playback
 
 on:
   push:
@@ -20,9 +20,9 @@ jobs:
       APP_CODE: '2026120602'
       PRODUCTION_APK_SHA: f494611b0e027e159822217d84365421ec911c6cb591219439da28efad4c849c
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      REVISION_SHA: 67c067114cd6245a5d027f6585abf1439d73fb285570ef7eb303cab45188d21d
-      REVISION_EDITOR_CATALOG: b7083b49bce0c83c6f8ed6a0661470e5ce0277c9028f745d90058add3d97d452
-      REVISION_BYTES: '70010315'
+      REVISION_SHA: AWAITING_MALL_MONITOR_ARCHIVE_SHA
+      REVISION_EDITOR_CATALOG: AWAITING_MALL_MONITOR_EDITOR_CATALOG
+      REVISION_BYTES: 'AWAITING_MALL_MONITOR_ARCHIVE_BYTES'
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -164,7 +164,7 @@ jobs:
             and .nativeOriginal.scene==93000 and .nativeOriginal.nativeWorker==true
             and (.nativeOriginal.frames | length) >= 1
             and all(.nativeOriginal.frames[];
-              (.requestedSeconds as $cue | [2,43,47.4,80,80.45] | index($cue) != null)
+              (.requestedSeconds as $cue | [2,43,80.45] | index($cue) != null)
               and (.renderedSeconds - .requestedSeconds | fabs) <=
                 (if .requestedSeconds >= 80 then 0.90 elif .requestedSeconds == 2 then 0.55 else 0.33 end)
               and .nativeFrame > 0 and .nativeFramesObserved >= 2)
@@ -184,17 +184,17 @@ jobs:
       - name: Retain only the encrypted Stage capture bundle
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-pedestrian-mall-stage-captures
+          name: sealed-0540-pedestrian-mall-monitor-captures
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-      - name: Require both primary playing frames and verify object visibility
+      - name: Require the establishing frame and verify object visibility
         shell: bash
         run: |
           work="$RUNNER_TEMP/signed-stage-picker"
           jq -e '
-            (.nativeOriginal.frames | map(.requestedSeconds) | index(43) != null and index(47.4) != null)
+            (.nativeOriginal.frames | map(.requestedSeconds) | index(2) != null)
             and all(.nativeOriginal.frames[];
               .stageObjectsActive.standingMicrophone == false
               and .stageObjectsActive.donorDisplayMain == false

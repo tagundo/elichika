@@ -22,11 +22,9 @@ PAUSE = ("Pause", "일시 정지", "一時停止")
 SIDE_PANEL = ("Side panel", "사이드 패널", "サイドパネル")
 TIMELINE_GRIP = ("Timeline height", "타임라인 높이", "タイムラインの高さ")
 PNG_NAMES = {
-    43.0: "0540-Pedestrian-Mall-Android-Original-Stage-Medium.png",
-    47.4: "0540-Pedestrian-Mall-Android-Original-Stage-Backdrop.png",
-    2.0: "0540-Pedestrian-Mall-Android-Original-Stage-Establishing.png",
-    80.0: "0540-Pedestrian-Mall-Android-Original-Stage-Wide.png",
-    80.45: "0540-Pedestrian-Mall-Android-Original-Stage-Center.png",
+    2.0: "0540-Pedestrian-Mall-Original-Monitor-Establishing.png",
+    43.0: "0540-Pedestrian-Mall-Original-Monitor-Medium.png",
+    80.45: "0540-Pedestrian-Mall-Original-Monitor-Center.png",
 }
 
 
