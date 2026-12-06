@@ -119,6 +119,23 @@ def _ready_timeline(raw, duration, lips=None, *, face=None):
     return environment.file.save(packer="lz4")
 
 
+def _source_lip_cues(lyrics_path, *, performer_id, audio_lead, duration, plan_path=None):
+    lyrics_raw = lyrics_path.read_bytes()
+    cues = sifac_native_lips.lyrics(lyrics_raw, performer_id=performer_id, audio_lead=audio_lead,
+                                   duration=duration)
+    if plan_path is None:
+        return cues, None
+    plan_raw = native._read(plan_path, ".json", 8 << 20)
+    plan = json.loads(plan_raw)
+    cues = sifac_native_lips.apply_calibrated_plan(cues, plan, lyrics_raw=lyrics_raw,
+                                                  performer_id=performer_id, audio_lead=audio_lead,
+                                                  duration=duration)
+    return cues, {"planSha256": hashlib.sha256(plan_raw).hexdigest(),
+                  "profileSha256": plan["calibration"]["sha256"],
+                  "referenceSongs": plan["calibration"]["songs"],
+                  "adjustedCues": sum(cue["weight"] != 1.0 for cue in cues)}
+
+
 def _ready_body(raw, duration):
     asset, = UnityPy.load(native.timeline_bytes(raw)).assets
     require(int(asset.target_platform) == 13 and asset.name.casefold() == BODY_CAB.casefold(),
@@ -225,6 +242,7 @@ def main():
         parser.add_argument(f"--{name}", required=True, type=Path)
     parser.add_argument("--lyrics", type=Path)
     parser.add_argument("--score", type=Path)
+    parser.add_argument("--lip-plan", type=Path, help="Calibrated cue weights exported by the Noesis lip tool.")
     parser.add_argument("--stage-motion", type=Path)
     parser.add_argument("--standalone-transform-animator", type=Path,
                         help="Bind the stage transforms through native Timeline instead of the editor bridge.")
@@ -245,16 +263,18 @@ def main():
             "Standalone lasers need the separately prepared material stage.")
     duration = 110.7
     require((args.lyrics is None) == (args.score is None), "Choose both the SIFAC lyrics and its original song score.")
+    require(args.lip_plan is None or args.lyrics is not None, "A calibrated lip plan needs its original lyrics and score.")
     face_sources = (args.character_timeline, args.common_face_pac, args.character_face_pac)
     with_face = any(face_sources)
     require(not with_face or all(face_sources) and args.score is not None,
             "Choose the facial timeline, common and Nico archives, and the original song score together.")
     lips = None
+    lip_calibration = None
     face = None
     if args.lyrics is not None:
         audio_lead, _ = sifac_stage_program.score_clock(args.score)
-        lips = sifac_native_lips.lyrics(args.lyrics.read_bytes(), performer_id=NICO_MEMBER, audio_lead=audio_lead,
-                                       duration=duration)
+        lips, lip_calibration = _source_lip_cues(args.lyrics, performer_id=NICO_MEMBER, audio_lead=audio_lead,
+                                                duration=duration, plan_path=args.lip_plan)
         if with_face:
             face = _face_source(args, audio_lead, duration)
     timeline = args.timeline.read_bytes()
@@ -324,6 +344,8 @@ def main():
                        preflight=_verify_preflight(root, gl, live_id, receipt))
         if face is not None:
             receipt["sourceEyes"] = face[2]
+        if lip_calibration is not None:
+            receipt["lipCalibration"] = lip_calibration
         (root / "registration.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
         root.rename(output)
     print(json.dumps(receipt, indent=2))

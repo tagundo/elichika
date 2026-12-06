@@ -28,6 +28,9 @@ python tools/sifac_anim_retarget.py --batch "$motions" --models-dir "$original_m
   새 SIFAS ACB/AWB를 만듭니다. 출력 영수증의 실제 음원 길이와 템포를 사용합니다.
 - `prepare_sifac_solo_timeline.py`는 호환 GL Android 솔로 Timeline에 원본 BSCAM,
   입 모양, 안무 길이를 연결합니다. 기존 검증에 사용한 12035 솔로 템플릿 계열을 받습니다.
+  Noesis `tools/sifac_lip_sync.py export`에서 만든 `--lip-plan`을 지정하면 곡쌍에서
+  검증한 립싱크 강도를 함께 기록합니다. 계획은 같은 가사 BTLB, 출연자, 스코어 시작점과
+  실측 음원 길이에 연결됩니다.
 - `sifac_0540_stage.py`에는 호환 무대용 `--stage-pac`, `--stage-timeline`, `--score`,
   `--duration`이 있습니다. 원본 무대 모델과 각 곡의 큐를 별도로 지정합니다.
 
