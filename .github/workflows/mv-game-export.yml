@@ -1,4 +1,4 @@
-name: Standalone GL verified 0540 Pedestrian Mall lighting
+name: Standalone GL registered 0540 megaphone and fur
 
 on:
   workflow_dispatch:
@@ -42,7 +42,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/standalone-stock"
           gh release download sifas-client-v2026.12.03.2 --repo tagundo/elichika \
             --pattern LLAS_GL_FOVMOD_2026.11.27.1.apk --dir "$RUNNER_TEMP/standalone-stock"
-      - name: Receive and verify the exact encrypted Pedestrian Mall input
+      - name: Receive and verify the exact encrypted megaphone and fur revision
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -54,8 +54,8 @@ jobs:
           PYTHONPATH=qa/native-mv/private-relay "$work/relay/bin/python" -B -c \
             'import sifac_ribbon_qa_relay as relay; relay.MAX_BYTES = 128 << 20; relay.main()' receive \
             --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
-            --commit "$GITHUB_SHA" --output "$work/SIFAC-0540.sifasmv" --bytes 70009790 \
-            --sha256 7002399d759618e48b9247ac921790b976fdcf6b3a70b7f0ee931a6efc7544d9
+            --commit "$GITHUB_SHA" --output "$work/SIFAC-0540.sifasmv" --bytes 72920129 \
+            --sha256 6357636974d5f4e4827f97e32aa4aa8971e81bfcf4d59fdaf45b85f2ea3e56c2
       - name: Verify native rhythm endpoints reject both chartless metadata aliases
         run: go test -tags elichika_inprocess ./handler/live -run '^TestChartlessMVNeverStartsOrSkipsRhythmGameplay$' -count=1
       - name: Verify private 0540 native playback from ordinary Original deck input

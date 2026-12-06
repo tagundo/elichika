@@ -104,6 +104,7 @@ def target_from_fixture(fixture):
             "member": manifest["memberId"], "suit": manifest["suitId"], "duration": manifest["durationSeconds"],
             "stageTransform": stage_transform, "shaftActivationBindings": shafts, "crackerClock": cracker,
             "verifyCorrectedProp": manifest.get("verifyCorrectedProp") is True, "pickerSlots": picker_slots,
+            "verifyRelitMemberProp": manifest.get("verifyRelitMemberProp") is True,
             "stageMaster": timeline[0][2], "chartlessNormalDifficultyIds": normal_difficulty_ids,
             "observeAnimatedRibbon": manifest.get("observeAnimatedRibbon") is True,
             "verifyNativeStageIdentity": manifest.get("verifyNativeStageIdentity") is True,
@@ -243,6 +244,38 @@ def corrected_prop_witness(value):
     result["handBound"] = True
     result["verified"] = (result["furParts"], result["micParts"], result["micIndices"], result["visibleParts"]) == (1, 2, 5658, 3)
     return result
+
+
+def relit_prop_witness(value, seconds):
+    if not isinstance(value, dict) or not isinstance(value.get("lighting"), dict):
+        return None
+    result = {"seconds": round(seconds, 3)}
+    for role, count in (("fur", 1), ("solid", 2)):
+        samples = value["lighting"].get(role)
+        if not isinstance(samples, list) or len(samples) > 4:
+            return None
+        rows = []
+        for row in samples:
+            if not isinstance(row, dict):
+                continue
+            proof = {k: row.get(k) is True for k in ("expectedShader", "supported")}
+            proof.update({k: row[k] for k in ("queue", "main", "outline", "depth")
+                          if type(row.get(k)) is int and -1 <= row[k] <= 5000})
+            if role == "fur":
+                noise = row.get("noise")
+                proof["expectedNoise"] = (isinstance(noise, dict) and noise.get("nameMatches") is True
+                                          and (noise.get("width"), noise.get("height")) == (256, 256))
+                state_ok = (proof.get("queue") == 3000 and proof.get("outline") == -1
+                            and proof.get("depth") == -1 and proof["expectedNoise"])
+            else:
+                state_ok = 0 <= proof.get("queue", -1) <= 2500 and min(proof.get("outline", -1), proof.get("depth", -1)) >= 0
+            proof["verified"] = state_ok and proof["expectedShader"] and proof["supported"] and proof.get("main", -1) >= 0
+            rows.append(proof)
+        result[role] = rows
+        result[role + "Verified"] = len(rows) == count and all(row["verified"] for row in rows)
+    result["verified"] = result["furVerified"] and result["solidVerified"]
+    return result
+
 
 def same_center_hit(blocker, targets):
     ids = [(target.get("hit") or {}).get("firstId") for target in targets if target.get("visible") is True]
@@ -646,6 +679,7 @@ class Playback:
         self.returned = False
         self.finished = False
         self.member_prop = None
+        self.relit_member_prop = None
         self.stage_rig = None
         self.native_asset = None
         self.ribbon = RibbonWitness() if target.get("observeAnimatedRibbon") else None
@@ -873,6 +907,12 @@ class Playback:
             if prop is not None and (self.member_prop is None or
                     (prop["verified"], prop["visibleParts"]) > (self.member_prop["verified"], self.member_prop["visibleParts"])):
                 self.member_prop = prop
+        if self.target.get("verifyRelitMemberProp"):
+            relit = relit_prop_witness(sample.get("memberProp"), sample["seconds"])
+            if relit is not None and (self.relit_member_prop is None or
+                    (relit["furVerified"] + relit["solidVerified"]) >
+                    (self.relit_member_prop["furVerified"] + self.relit_member_prop["solidVerified"])):
+                self.relit_member_prop = relit
 
     def snapshot(self):
         result = {"samples": self.samples, "duplicateClockSamples": self.duplicate_samples,
@@ -907,6 +947,8 @@ class Playback:
                 result.update(after)
         if self.target.get("verifyCorrectedProp"):
             result["nativeMemberProp"] = self.member_prop or {"verified": False}
+        if self.target.get("verifyRelitMemberProp"):
+            result["nativePropLighting"] = self.relit_member_prop or {"verified": False}
         if self.target.get("verifyNativeStageIdentity"):
             result["nativeSelectedAssetIdentity"] = self.native_asset or {"verified": False}
             result["nativeStageRig"] = self.stage_rig or {"verified": False}
@@ -1056,6 +1098,10 @@ def run_registered(context):
         if target.get("verifyCorrectedProp"):
             proof["phase"] = "member-prop"
             require(proof["nativeMemberProp"]["verified"], "The original client did not render the complete LeftHand prop.")
+        if target.get("verifyRelitMemberProp"):
+            proof["phase"] = "member-prop-lighting"
+            require(proof["nativePropLighting"]["verified"],
+                    "The original client did not bind both expected megaphone shaders and the fur noise.")
         if playback.stage_transform:
             proof["phase"] = "stage-transform"
             require(proof["nativeStageTransform"]["verified"], "The native stage transform did not follow both source holds.")

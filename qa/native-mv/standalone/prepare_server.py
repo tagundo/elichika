@@ -11,11 +11,13 @@ from zipfile import ZipFile
 
 from registered_replay import target_from_fixture
 
-DRAFT_PACKAGE_SHA = "7002399d759618e48b9247ac921790b976fdcf6b3a70b7f0ee931a6efc7544d9"
+DRAFT_PACKAGE_SHA = "6357636974d5f4e4827f97e32aa4aa8971e81bfcf4d59fdaf45b85f2ea3e56c2"
 NATIVE_STAGE_FILE = "static/mvstudio_4de0d0470fd1a527_5bf67267e6b9"
 NATIVE_STAGE_SHA = "4de0d0470fd1a52775d7036c62426abb96941a273820986b326d845a7da76acb"
-NATIVE_TIMELINE_FILE = "static/mvstudio_65ce88d29e970713_71c3c4a1e397"
-NATIVE_TIMELINE_SHA = "65ce88d29e97071372d84f6a7ec99368aad0b4cef827d6a99770a9fd3a4be065"
+NATIVE_TIMELINE_FILE = "static/mvstudio_e97c38f32a80394b_f46db1967a9b"
+NATIVE_TIMELINE_SHA = "e97c38f32a80394b346e602f07b558d6e5169b377b7898ba5ecf836c1c9d0631"
+NATIVE_PROP_FILE = "static/mvstudio_7477c9a080cc6243_f85be9ea042c"
+NATIVE_PROP_SHA = "7477c9a080cc62432b642fe75924637c2bc616905ebccbdcc12040c48766dddd"
 STANDALONE_NORMAL_DIFFICULTIES = ((93000101, 10), (93000201, 20))
 
 
@@ -64,15 +66,14 @@ def playback_registration(package, installed):
     with ZipFile(package) as archive:
         manifest = json.loads(archive.read("manifest.json"))
     files = manifest["targets"]["standalone"]["files"]
-    if (files[NATIVE_STAGE_FILE]["sha256"], files[NATIVE_TIMELINE_FILE]["sha256"]) != (NATIVE_STAGE_SHA, NATIVE_TIMELINE_SHA):
-        raise ValueError("The standalone package does not carry the verified Pedestrian Mall and native lighting timeline.")
+    expected = {NATIVE_STAGE_FILE: NATIVE_STAGE_SHA, NATIVE_TIMELINE_FILE: NATIVE_TIMELINE_SHA, NATIVE_PROP_FILE: NATIVE_PROP_SHA}
+    if any(files[path]["sha256"] != digest for path, digest in expected.items()):
+        raise ValueError("The standalone package does not carry the verified native stage, timeline and prop.")
     return {"liveId": installed["liveId"], "assetId": installed["assetId"], "pickerStageId": installed["pickerStageId"],
             "memberId": manifest["nicoMemberId"], "suitId": manifest["nicoCostumeId"],
             "durationSeconds": manifest["durationSeconds"], "musicId": 90540, "timelineKey": "2bbd7694",
             "scene": "bg0006_01_s1", "stageModelKey": "mvstage_60bd4cd09c596a0e", "verifyCorrectedProp": True,
-            "observeAnimatedRibbon": True, "verifyNativeStageIdentity": True, "verifyDetachedDonorPost": True,
-            "verifyStandingMicHidden": True, "verifyPedestrianMall": True,
-            "verifyPedestrianMallActorLighting": True,
+            "observeAnimatedRibbon": True, "verifyNativeStageIdentity": True, "verifyRelitMemberProp": True,
             "verifyStandalonePickerSlots": True}
 
 

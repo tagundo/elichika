@@ -24,6 +24,8 @@
   ALLOW["UnityEngine.Shader"].forEach(function (name) { STATIC_METHODS["UnityEngine.Shader::" + name] = 1; });
   delete STATIC_CLASSES["UnityEngine.Shader"];
   ALLOW["UnityEngine.Shader"].push("get_isSupported");
+  ALLOW["UnityEngine.Material"].push("FindPass");
+  SIG["UnityEngine.Material::FindPass"] = ["System.String"];
 
   function registeredClock(ctx, result, playable, machine) {
     var state = H.call(H.findClass("DotUnder.State"), "get_Inst");
@@ -692,6 +694,30 @@
     return false;
   }
 
+  function registeredAccessoryMaterial(ctx, material, fur) {
+    var type = "UnityEngine.Material", shader = refValue(inv(ctx, type, "get_shader", material));
+    if (!alive(shader)) return null;
+    var prefix = "Elichika/MemberProp/9300001_0ee810d2111877bc_";
+    var expected = prefix + (fur ? "fur" : "solid");
+    var queue = g(ctx, type, "get_renderQueue", material);
+    var supported = g(ctx, "UnityEngine.Shader", "get_isSupported", shader, bool) === true;
+    function pass(name) {
+      return g(ctx, type, "FindPass", material, null, [Il2Cpp.string(name)]);
+    }
+    var main = pass("MAIN"), outline = pass("OUTLINE"), depth = pass("DEPTH");
+    var result = {expectedShader: nameOf(ctx, shader) === expected, supported: supported,
+      queue: queue, main: main, outline: outline, depth: depth};
+    if (fur) {
+      var noise = refValue(inv(ctx, type, "GetTexture", material, [propertyId(ctx, "_RimlightTex")]));
+      if (alive(noise)) {
+        result.noise = {nameMatches: nameOf(ctx, noise) === "ElichikaFurNoise",
+          width: g(ctx, "UnityEngine.Texture", "get_width", noise),
+          height: g(ctx, "UnityEngine.Texture", "get_height", noise)};
+      }
+    }
+    return result;
+  }
+
   function registeredMemberProp(ctx, director, socket, ribbonJoint) {
     var transform = "UnityEngine.Transform", skinned = "UnityEngine.SkinnedMeshRenderer";
     var renderer = "UnityEngine.Renderer", meshType = "UnityEngine.Mesh";
@@ -700,7 +726,8 @@
     if (candidates.total > 128) return null;
     var camera = H.call(H.call(H.call(director, "get_CameraManager"), "get_MainCamera"), "get_Camera");
     var mask = g(ctx, "UnityEngine.Camera", "get_cullingMask", camera);
-    var result = {handBound: true, furParts: 0, micParts: 0, micIndices: 0, visibleParts: 0};
+    var result = {handBound: true, furParts: 0, micParts: 0, micIndices: 0, visibleParts: 0,
+      lighting: {fur: [], solid: []}};
     function propBone(bone) {
       for (var depth = 0; alive(bone) && depth < 18; depth++) {
         if (iid(bone) === propId) return true;
@@ -734,9 +761,16 @@
       matching.forEach(function (entry) {
         var indices = g(ctx, meshType, "GetIndexCount", mesh, null, [entry.slot]);
         if (!Number.isInteger(indices) || indices < 3) return;
-        if (entry.name === "nicomic_fur_mt") result.furParts++;
+        var fur = entry.name === "nicomic_fur_mt";
+        if (fur) result.furParts++;
         else { result.micParts++; result.micIndices += indices; }
-        if (visible === true && inCamera) result.visibleParts++;
+        if (visible === true && inCamera) {
+          result.visibleParts++;
+          var values = result.lighting[fur ? "fur" : "solid"];
+          if (values.length < 4) {
+            try { values.push(registeredAccessoryMaterial(ctx, materials[entry.slot], fur)); } catch (_) {}
+          }
+        }
       });
     });
     return result;
@@ -956,7 +990,8 @@
         try { result.nativeIdentity = registeredNativeIdentity(expectedPicker); } catch (_) {}
       }
       var openingWindow = result.seconds >= .5 && result.seconds <= 9;
-      var propWindow = withProp === true && openingWindow;
+      var propWindow = withProp === true && (openingWindow ||
+        result.seconds >= 53 && result.seconds <= 57 || result.seconds >= 77 && result.seconds <= 82);
       var ribbonWindow = withRibbon === true && (openingWindow || result.seconds >= 53 && result.seconds <= 57 ||
         result.seconds >= 77 && result.seconds <= 82 || result.seconds >= 99 && result.seconds <= 109);
       if ((propWindow || ribbonWindow) && members.length === 1 && members[0].memberId === 9 &&
