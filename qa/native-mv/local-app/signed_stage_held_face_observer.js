@@ -79,6 +79,35 @@
       })};
   }
 
+  function heldLipCue(ctx, director, seconds) {
+    var asset = inv(ctx, "UnityEngine.Playables.PlayableDirector", "get_playableAsset", director, []);
+    if (!alive(asset) || H.fullType(asset) !== "UnityEngine.Timeline.TimelineAsset")
+      throw new Error("HELD_LIP_TIMELINE_MISSING");
+    var trackClass = "LLAS.Components.Timeline.MemberLipSyncTrack";
+    var clipClass = "LLAS.Components.Timeline.MemberLipSyncClip";
+    var lanes = timelineTracks(asset).filter(function (row) {
+      return alive(row.track) && H.fullType(row.track) === trackClass
+        && fv(row.track, "isRinaFacial") === false && fv(row.track, "m_Muted") === false;
+    });
+    if (lanes.length !== 1) throw new Error("HELD_LIP_TRACK_AMBIGUOUS");
+    var track = lanes[0].track;
+    var clips = listItems(fv(track, "m_Clips"), 1024);
+    if (!clips.length || clips.total > 1024) throw new Error("HELD_LIP_CLIPS_UNAVAILABLE");
+    var active = [];
+    clips.forEach(function (clip) {
+      var start = fv(clip, "m_Start"), duration = fv(clip, "m_Duration");
+      if (typeof start !== "number" || typeof duration !== "number" || seconds < start || seconds >= start + duration) return;
+      var playable = fv(clip, "m_Asset");
+      if (!alive(playable) || H.fullType(playable) !== clipClass) throw new Error("HELD_LIP_PLAYABLE_MISMATCH");
+      var index = numberField(playable, ["index"]), weight = numberField(playable, ["weight"]);
+      if (!Number.isInteger(index) || typeof weight !== "number" || weight < 0 || weight > 1)
+        throw new Error("HELD_LIP_PLAYABLE_FIELDS_INVALID");
+      if (weight > 0) active.push({start:start, duration:duration, index:index, weight:weight});
+    });
+    if (active.length !== 1) throw new Error("HELD_LIP_CUE_AMBIGUOUS");
+    return {trackInstanceId:iid(track), timelineInstanceId:iid(asset), clipCount:clips.length, active:active[0]};
+  }
+
   function heldFaceClock(ctx, directors, music) {
     var clock = readClockEnd(ctx, directors);
     var state = g(ctx, "UnityEngine.Playables.PlayableDirector", "get_state", directors.main.object, en("PlayState"));
@@ -218,7 +247,11 @@
                 face:{bounds:g(read,"UnityEngine.Renderer","get_bounds",renderer,function (v) {
                     return raw(read, v, 6, "heldFace.bounds", 9);
                   }), weights:shape, weightCount:all.count}};
-              if (flare && flareMode === "baseline") {
+              if (flareMode === "lip-calibrated") {
+                try { fixed.face.cue = heldLipCue(read, directors.main.object, clock.seconds); }
+                catch (error) { fixed.face.witnessFailed = true; }
+              }
+              if (flare && (flareMode === "baseline" || flareMode === "lip-calibrated")) {
                 var scan = new Ctx("full", {budget:{soft:2000,hard:4000}});
                 try { fixed.flareInventory = heldFlareInventory(scan, flare); }
                 catch (error) { fixed.flareInventory = {error:String(error).slice(0,160)}; }
