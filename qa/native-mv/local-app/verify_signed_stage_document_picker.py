@@ -130,7 +130,7 @@ def visible_controls(device):
                              for name in (PREVIOUS_FILE, UPDATE_FILE))}
 
 
-def install_through_picker(device, editor, root, capture, filename, before, report, prior_jobs):
+def install_through_picker(device, editor, root, capture, filename, before, report, prior_jobs, *, expect_motion_conflict=False):
     report["phase"] = "stage-open"
     tap(device, observe(device, "the real Stage Open toolbar action", label=OPEN, identity="mv-open", enabled=True))
     tap(device, observe(device, "the Stage device-file button", label=BROWSE, identity="picker-device-files", enabled=True))
@@ -158,11 +158,23 @@ def install_through_picker(device, editor, root, capture, filename, before, repo
     report.update(confirmedInStage=True, browserJob=job)
     try:
         finish_install(editor, job, stage_open=True, receipt=receipt)
+        ensure(not expect_motion_conflict, "The old build unexpectedly accepted the conflicting motion file")
+    except RuntimeError:
+        if not expect_motion_conflict:
+            raise
+        diagnostics = "\n".join([str(receipt.get("summary", "")), *receipt.get("logs", [])])
+        ensure(receipt.get("status") not in (None, "done")
+               and "An installed MV file differs: 9300001.bin." in diagnostics,
+               "The old build did not report the exact expected native motion conflict")
+        report["confirmedNativeMotionConflict"] = True
     finally:
         selection = receipt.get("installedMv") or {}
         report["returnedRoute"] = {key: selection.get(key) for key in (
             "target", "region", "platform", "liveId", "assetId", "pickerStageId", "nativeDifficultyId")}
         report["returnedStatus"] = receipt.get("status")
+    if expect_motion_conflict:
+        report["phase"] = "verified-old-build-conflict"
+        return job
     report.update(phase="verified", installComplete=True, liveId=receipt["installedMv"]["liveId"])
     return job
 
