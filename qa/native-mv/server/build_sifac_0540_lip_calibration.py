@@ -27,9 +27,19 @@ SOURCE = RevisionSource(
     },
     "mvstudio_e98d505cd5754a96_dd98cc8f99a1", (0, 0), False,
 )
+REPEAT_SOURCE = RevisionSource(
+    "3eaf8d25269028815817405e4decae1262341dded06269c48a8c8378b4fe764a",
+    {
+        "editor": ("b2f0d14c74cf19ad9b42b09b5ab60fd0ba606e341d35f4faf2329739b596beab", 14, 12),
+        "standalone": ("155de2961a720c0c6ce1d0e2058aded10ad4bd541690f9516d3721ac2ed5934d", 14, 12),
+    },
+    "mvstudio_e98d505cd5754a96_dd98cc8f99a1", (0, 0), False,
+)
 TIMELINE_KEY = "6842da74"
 TIMELINE_PACK = "mvstudio_8fee4b22b0480e62_972af07558e2"
 PREVIOUS_TIMELINE_SHA256 = "0691dcdf39069093e14e75794e527d8d981432461c3cec2b63ae75bd256dc2f7"
+REPEAT_TIMELINE_PACK = "mvstudio_f3b942c9b9b1d3da_de9ee79066ee"
+REPEAT_TIMELINE_SHA256 = "68590bfcda1c2cc84df79b89ca982bcc65a2d51639a258054dac634aaf1ed1bb"
 LYRICS_SHA256 = "a30baac897e1a5f5340a3fa846e9683baf5df6a228b8a27ce8a32f80e07c743d"
 MEMBER_BINDING = "/EntryPoint/Live/Members/Member1"
 
@@ -125,30 +135,78 @@ def patch_timeline(raw, lyrics, plan_raw, duration):
                     "unchangedTracks": unchanged_tracks, "unchangedTimelineObjects": unchanged_objects}
 
 
-def _rewrite(base, profile, delta, target, manifest, lyrics, plan):
+def patch_repeat_timeline(raw, lyrics, plan_raw, duration):
+    from webtools.core import mv_studio_timeline, sifac_native_lips
+
+    check(sha256(raw).hexdigest() == REPEAT_TIMELINE_SHA256 and sha256(lyrics).hexdigest() == LYRICS_SHA256,
+          "Choose the verified 0540 lip-sync pack and original lyrics for a repeat-edge revision.")
+    plan = json.loads(plan_raw)
+    check(plan.get("schema") == "sifac-lip-plan/3", "A repeat-edge revision needs a version 3 lip-sync plan.")
+    clock = {"performer_id": 9, "audio_lead": 2400, "duration": duration}
+    source = sifac_native_lips.lyrics(lyrics, **clock)
+    cues = sifac_native_lips.apply_calibrated_plan(source, plan, lyrics_raw=lyrics, **clock)
+    parsed = mv_studio_timeline.parse_timeline(raw, "0540")
+    mouth, = (track for track in parsed["tracks"] if track["kind"] == "mouth" and track.get("binding") == MEMBER_BINDING)
+    active = [(index, event) for index, event in enumerate(mouth["events"]) if event["duration"] > 0.]
+    check(not mouth["muted"] and len(active) == len(cues) == 208,
+          "The 0540 native mouth track no longer matches the calibrated lip cues.")
+    curve_slots = []
+    for (slot, event), cue in zip(active, cues):
+        values = event["values"]
+        weight, = unpack("<f", pack("<f", cue["weight"]))
+        check((event["start"], event["duration"], values["index"], values["weight"], values["easeIn"], values["easeOut"]) ==
+              (cue["start"], cue["duration"], cue["index"], weight, cue["easeIn"], cue["easeOut"]),
+              "A repeat-edge revision must preserve the installed mouth weights, times, poses and fade lengths.")
+        if "easeInStart" in cue or "easeOutEnd" in cue:
+            curve_slots.append((mouth["id"], slot, cue.get("easeInStart", 0.), cue.get("easeOutEnd", 0.)))
+    check(bool(curve_slots), "The repeat plan contains no changed 0540 mouth edges.")
+    output = mv_studio_timeline._rewrite_timeline(raw, parsed, parsed, lip_curve_slots=curve_slots)
+    check(mv_studio_timeline.parse_timeline(output, "0540") == parsed,
+          "A repeat-edge revision changed an unrelated Timeline property.")
+    mouth_id = mouth["id"]
+    untouched_tracks = len(parsed["tracks"]) - 1
+    del parsed, mouth, active
+    original, streams, before = _native_snapshot(raw, {mouth_id})
+    gc.collect()
+    revised, final_streams, after = _native_snapshot(output, {mouth_id})
+    for _, slot, incoming, outgoing in curve_slots:
+        mv_studio_timeline._set_lip_ease_curves(before[mouth_id]["m_Clips"][slot], incoming_start=incoming, outgoing_end=outgoing)
+    altered = {f"{cab.casefold()}:{path_id}" for (cab, path_id), digest in original.items()
+               if revised.get((cab, path_id)) != digest}
+    check(before == after and original.keys() == revised.keys() and streams == final_streams and altered == {mouth_id},
+          "A repeat-edge revision changed serialized data outside the selected mouth curve edges.")
+    return output, {"planSha256": sha256(plan_raw).hexdigest(), "timelineSha256": sha256(output).hexdigest(),
+                    "sourceCues": len(cues), "repeatJoins": plan["repeatJoins"], "changedCurveClips": len(curve_slots),
+                    "unchangedTracks": untouched_tracks, "unchangedTimelineObjects": len(original) - len(altered)}
+
+
+def _rewrite(base, profile, delta, target, manifest, lyrics, plan, repeat_joins):
     if target != "editor":
         return {}, {}
     catalogs = delta["catalogs"]
     master = catalogs["masterdata.db"]
     live, = _rows(master, "m_live_3d_asset")
     row = _managed_row(catalogs[ANDROID_CATALOGS[0]], "live_timeline", TIMELINE_KEY)
-    check(live["id"] == 9300001 and live["timeline"] == TIMELINE_KEY and row["pack_name"] == TIMELINE_PACK,
+    old_pack = REPEAT_TIMELINE_PACK if repeat_joins else TIMELINE_PACK
+    old_sha = REPEAT_TIMELINE_SHA256 if repeat_joins else PREVIOUS_TIMELINE_SHA256
+    check(live["id"] == 9300001 and live["timeline"] == TIMELINE_KEY and row["pack_name"] == old_pack,
           "The verified 0540 editor Timeline no longer matches its catalog.")
-    raw, receipt = patch_timeline(_managed_bundle(base, profile, row), lyrics, plan, manifest["durationSeconds"])
-    if receipt["timelineSha256"] == PREVIOUS_TIMELINE_SHA256:
+    patch = patch_repeat_timeline if repeat_joins else patch_timeline
+    raw, receipt = patch(_managed_bundle(base, profile, row), lyrics, plan, manifest["durationSeconds"])
+    if receipt["timelineSha256"] == old_sha:
         return {}, receipt
     encrypted = encrypt_bytes(raw)
-    replacement = _new_pack(target, TIMELINE_PACK, encrypted)
+    replacement = _new_pack(target, old_pack, encrypted)
     for filename in ANDROID_CATALOGS:
-        check(_replace_pack(catalogs[filename], "live_timeline", TIMELINE_KEY, TIMELINE_PACK, replacement,
+        check(_replace_pack(catalogs[filename], "live_timeline", TIMELINE_KEY, old_pack, replacement,
                             len(encrypted)) == ["live:9300001"], "The 0540 editor Timeline has an unexpected owner.")
 
     def revise(song):
         owned = json.loads(song["owned"])
-        check(owned["packs"].get(TIMELINE_PACK) == row["size"] and replacement not in owned["packs"]
-              and owned["content"]["android"] == PREVIOUS_TIMELINE_SHA256,
+        check(owned["packs"].get(old_pack) == row["size"] and replacement not in owned["packs"]
+              and owned["content"]["android"] == old_sha,
               "The 0540 registry does not own the verified editor Timeline.")
-        del owned["packs"][TIMELINE_PACK]
+        del owned["packs"][old_pack]
         owned["packs"][replacement] = len(encrypted)
         owned["content"]["android"] = receipt["timelineSha256"]
         song["owned"] = _json(owned).decode()
@@ -158,14 +216,15 @@ def _rewrite(base, profile, delta, target, manifest, lyrics, plan):
         song["revision"] += 1
 
     _replace_rows(master, "_elichika_mv_studio_song", revise)
-    return {f"static/{TIMELINE_PACK}": (f"static/{replacement}", encrypted)}, receipt
+    return {f"static/{old_pack}": (f"static/{replacement}", encrypted)}, receipt
 
 
-def build(archive, output, lyrics, plan):
+def build(archive, output, lyrics, plan, *, repeat_joins=False):
     def rewrite(base, profile, delta, target, manifest):
-        return _rewrite(base, profile, delta, target, manifest, lyrics, plan)
+        return _rewrite(base, profile, delta, target, manifest, lyrics, plan, repeat_joins)
 
-    return _write_revision(archive, output, SOURCE, rewrite, {"editor": {"live_timeline"}, "standalone": set()},
+    return _write_revision(archive, output, REPEAT_SOURCE if repeat_joins else SOURCE,
+                           rewrite, {"editor": {"live_timeline"}, "standalone": set()},
                            retain_latest_predecessors=("editor",))
 
 
@@ -175,11 +234,12 @@ def main():
     parser.add_argument("--lyrics", required=True, type=Path)
     parser.add_argument("--lip-calibration-plan", required=True, type=Path)
     parser.add_argument("--modtools", type=Path, default=REPO / "modtools")
+    parser.add_argument("--repeat-joins", action="store_true", help="Revise the verified 0540 lip-sync pack's measured repeat edges.")
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     sys.path.insert(0, str(args.modtools.resolve(strict=True)))
     result = build(args.archive, args.output, _read(args.lyrics, ".btlb", 2 << 20),
-                   _read(args.lip_calibration_plan, ".json", 8 << 20))
+                   _read(args.lip_calibration_plan, ".json", 8 << 20), repeat_joins=args.repeat_joins)
     print(json.dumps(result, ensure_ascii=False))
 
 

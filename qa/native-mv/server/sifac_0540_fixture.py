@@ -129,11 +129,14 @@ def _source_lip_cues(lyrics_path, *, performer_id, audio_lead, duration, plan_pa
     cues = sifac_native_lips.apply_calibrated_plan(cues, plan, lyrics_raw=lyrics_raw,
                                                   performer_id=performer_id, audio_lead=audio_lead,
                                                   duration=duration, **lane_options)
-    return cues, {"planSha256": hashlib.sha256(plan_raw).hexdigest(),
-                  "profileSha256": plan["calibration"]["sha256"],
-                  "referenceSongs": plan["calibration"]["songs"],
-                  "adjustedCues": sum(cue["weight"] != 1.0 for cue in cues),
-                  "easedCues": sum("easeIn" in cue or "easeOut" in cue for cue in cues)}
+    receipt = {"planSha256": hashlib.sha256(plan_raw).hexdigest(),
+               "profileSha256": plan["calibration"]["sha256"],
+               "referenceSongs": plan["calibration"]["songs"],
+               "adjustedCues": sum(cue["weight"] != 1.0 for cue in cues),
+               "easedCues": sum("easeIn" in cue or "easeOut" in cue for cue in cues)}
+    if plan["schema"] == "sifac-lip-plan/3":
+        receipt["repeatJoins"] = sum("easeInStart" in cue for cue in cues)
+    return cues, receipt
 
 
 def _ready_body(raw, duration):

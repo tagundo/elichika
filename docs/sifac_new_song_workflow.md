@@ -30,7 +30,10 @@ python tools/sifac_anim_retarget.py --batch "$motions" --models-dir "$original_m
   입 모양, 안무 길이를 연결합니다. 기존 검증에 사용한 12035 솔로 템플릿 계열을 받습니다.
   Noesis `tools/sifac_lip_sync.py export`에서 만든 `--lip-plan`을 지정하면 곡쌍에서
   검증한 립싱크 강도를 함께 기록합니다. 계획은 같은 가사 BTLB, 출연자, 스코어 시작점과
-  실측 음원 길이에 연결됩니다.
+  실측 음원 길이에 연결됩니다. 버전 3 계획은 같은 원본 입 모양이 정확히 이어지는
+  곳의 전환 경계도 지정할 수 있습니다. Noesis에서 같은 곡 순정 참조에 `--repeat-joins`를
+  쓰거나, 연속 모프 얼굴을 원본 영상과 비교한 경우 `--repeat-join-evidence`를 사용합니다.
+  일반 가져오기는 기존 강도와 전환을 사용합니다.
 - `sifac_0540_stage.py`에는 호환 무대용 `--stage-pac`, `--stage-timeline`, `--score`,
   `--duration`이 있습니다. 원본 무대 모델과 각 곡의 큐를 별도로 지정합니다.
 
