@@ -1,8 +1,8 @@
-name: Verify shared performer lighting across the signed Android Original Stage upgrade
+name: Diagnose the 0540 flare on exact signed Android Original Stage
 
 on:
   push:
-    branches: [codex/verify-0540-all-outfits-shared-lighting]
+    branches: [codex/verify-0540-stage-flare-control]
 
 permissions:
   actions: read
@@ -12,24 +12,15 @@ jobs:
   stage-picker:
     if: github.repository == 'tagundo/elichika'
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 70
+    timeout-minutes: 32
     env:
-      BASE_BUILD_RUN: '47612532672'
-      BASE_BUILD_HEAD: 374920992960b981329d7064594ee0eaeadaea4c
-      BASE_BUILD_BRANCH: codex/mv-song-costume-signed-20261206.5
-      BASE_APP_VERSION: '2026.12.06.5'
-      BASE_APP_CODE: '2026120605'
-      BASE_APK_SHA: b793458924293b8c767e853da2d276ae3e1ce1bf23e23104675b315cfd2f11c0
       BUILD_RUN: '47634036018'
       BUILD_HEAD: c794db67a438d38e8417dd82b6f29412cefdf9c6
       BUILD_BRANCH: codex/mv-song-native-signed-20261206.6
       APP_VERSION: '2026.12.06.6'
       APP_CODE: '2026120606'
+      FIXED_APK_SHA: 04d8a9079c1a7990e25515f6dd9d8bbb13ebad36dd0272f8d96ed8d30fd21082
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      PREVIOUS_SHA: 7e88b0acc2a169b8a2877b5a0ef1a425e5f73165c3e3bb9347cb0b48dc3a03d0
-      PREVIOUS_SHADER: Elichika/Member/elichika_mv_suit_93000_1_0ee810d2111877bc_balanced
-      PREVIOUS_EDITOR_CATALOG: ed2d0d6d6370daf7d125dfa61c48aadea0f6b0483c1b506fd5637017813580ae
-      PREVIOUS_BYTES: '71387489'
       REVISION_SHA: 0f4e0af7883b870fa5015929dd44ea612c1f58ca8627bf901770abe43578a083
       REVISION_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_balanced
       REVISION_EDITOR_CATALOG: b546b23084bcdd1591af9dc8559c9847a21923cd603d1f1d2aab4a42c3b8b653
@@ -39,19 +30,16 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Verify the source pins and fetch the exact official .5
+      - name: Fetch and verify the exact official .6
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          for digest in "$BASE_APK_SHA" "$PREVIOUS_SHA" "$PREVIOUS_EDITOR_CATALOG" "$REVISION_SHA" "$REVISION_EDITOR_CATALOG"; do
+          for digest in "$FIXED_APK_SHA" "$REVISION_SHA" "$REVISION_EDITOR_CATALOG"; do
             [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
           done
-          [[ "$BUILD_RUN" =~ ^[1-9][0-9]+$ && "$BUILD_HEAD" =~ ^[a-f0-9]{40}$ ]]
-          [[ "$PREVIOUS_BYTES" =~ ^[1-9][0-9]+$ && "$REVISION_BYTES" =~ ^[1-9][0-9]+$ ]]
-          [[ "$PREVIOUS_SHA" != "$REVISION_SHA" && "$PREVIOUS_EDITOR_CATALOG" != "$REVISION_EDITOR_CATALOG" ]]
           work="$RUNNER_TEMP/signed-stage-picker"
           mkdir "$work"
           cat > "$work/production-apk.sh" <<'BASH'
@@ -117,41 +105,7 @@ jobs:
           }
           BASH
           source "$work/production-apk.sh"
-          require_build "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" "$BUILD_HEAD" "$BUILD_BRANCH"
-          fetch_apk "$BASE_BUILD_RUN" "$BASE_BUILD_HEAD" "$BASE_BUILD_BRANCH" "$BASE_APP_VERSION" "$BASE_APK_SHA" old
-          cat > "$work/resolve-fixed-apk.sh" <<'BASH'
-          set -euo pipefail
-          umask 077
-          source "$RUNNER_TEMP/signed-stage-picker/production-apk.sh"
-          run="repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN"
-          require_build "$run" "$BUILD_HEAD" "$BUILD_BRANCH"
-          deadline=$((SECONDS + 2700))
-          while (( SECONDS < deadline )); do
-            if jobs=$(gh api "$run/jobs?per_page=100" 2>/dev/null); then
-              if production_passed <<< "$jobs"; then
-                if artifacts=$(gh api "$run/artifacts?per_page=100" 2>/dev/null) && jq -e '
-                    any(.artifacts[]; .name=="elichika-original-mv-release-apk" and .expired==false)
-                    and any(.artifacts[]; .name=="native-arm64-original-mv-evidence" and .expired==false)
-                  ' <<< "$artifacts" >/dev/null; then
-                  fetch_apk "$BUILD_RUN" "$BUILD_HEAD" "$BUILD_BRANCH" "$APP_VERSION" '' release
-                  verify_apk release "$APP_VERSION" "$APP_CODE"
-                  (( APP_CODE > BASE_APP_CODE ))
-                  [[ "$(cat "$work/release.sha")" != "$BASE_APK_SHA" ]]
-                  cat "$work/release.sha"
-                  exit 0
-                fi
-              elif jq -e 'any(.jobs[]; (.name=="build" or .name=="original-mv-release-candidate / compile-host"
-                        or .name=="original-mv-release-candidate / native-startup") and .status=="completed"
-                        and .conclusion!="success")' <<< "$jobs" >/dev/null; then
-                echo 'The pinned .6 APK producer did not pass.' >&2
-                exit 2
-              fi
-            fi
-            sleep 16
-          done
-          echo 'The pinned .6 APK was not retained within the wait budget.' >&2
-          exit 3
-          BASH
+          fetch_apk "$BUILD_RUN" "$BUILD_HEAD" "$BUILD_BRANCH" "$APP_VERSION" "$FIXED_APK_SHA" release
       - name: Run the signed build on disposable ARM64 Android
         shell: bash
         run: |
@@ -162,7 +116,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends adb apksigner aapt tcpdump python3-venv
           source "$work/production-apk.sh"
-          verify_apk old "$BASE_APP_VERSION" "$BASE_APP_CODE"
+          verify_apk release "$APP_VERSION" "$APP_CODE"
           if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
             sudo apt-get install -y "linux-modules-extra-$(uname -r)"
             sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
@@ -172,7 +126,7 @@ jobs:
             --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 \
             androidboot.redroid_height=1200 androidboot.redroid_fps=30 ro.secure=0
-      - name: Receive exact F and G on two sealed lanes
+      - name: Receive exact G on its single-use encrypted lane
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -184,10 +138,7 @@ jobs:
           "$work/venv/bin/pip" install --disable-pip-version-check cryptography==46.0.5
           relay=qa/native-mv/private-relay/sifac_ribbon_qa_relay.py
           "$work/venv/bin/python" -B "$relay" receive \
-            --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "${GITHUB_RUN_ATTEMPT}01" \
-            --commit "$GITHUB_SHA" --output "$work/previous.sifasmv" --bytes "$PREVIOUS_BYTES" --sha256 "$PREVIOUS_SHA"
-          "$work/venv/bin/python" -B "$relay" receive \
-            --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "${GITHUB_RUN_ATTEMPT}02" \
+            --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
             --commit "$GITHUB_SHA" --output "$work/new.sifasmv" --bytes "$REVISION_BYTES" --sha256 "$REVISION_SHA"
       - name: Fetch pinned temporary native observer inputs
         env:
@@ -207,7 +158,7 @@ jobs:
           printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" |
             sha256sum --check --status
           xz -dc -- "$work/frida.xz" > "$work/frida"
-      - name: Prewarm F on .5, update in place and verify G in Original Stage
+      - name: Sample the native flare, donor overlay and beam controls
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -219,7 +170,7 @@ jobs:
           guest=$(docker inspect --format '{{.State.Pid}}' elichika-signed-stage-picker)
           # Passively retain bounded headers of loopback GET requests only. The
           # actual browser touches install and sends the EventSource job request.
-          sudo nsenter -t "$guest" -n timeout 3900 tcpdump -n -p -A -l -s 160 -i lo \
+          sudo nsenter -t "$guest" -n timeout 1500 tcpdump -n -p -A -l -s 160 -i lo \
             'ip and tcp dst port 8770 and tcp[((tcp[12] & 0xf0) >> 2):4] = 0x47455420' \
             > "$work/headers.log" 2> "$work/observer.log" &
           observer=$!
@@ -229,18 +180,15 @@ jobs:
             sleep 1
           done
           grep -q 'listening on lo' "$work/observer.log"
-          if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_0540_shared_lighting.py \
-            --serial 127.0.0.1:5555 --base-apk "$work/old.apk" --base-apk-sha256 "$BASE_APK_SHA" \
-            --apk "$work/release.apk" --fixed-apk-resolver "$work/resolve-fixed-apk.sh" \
-            --previous "$work/previous.sifasmv" --previous-sha256 "$PREVIOUS_SHA" --previous-catalog-sha256 "$PREVIOUS_EDITOR_CATALOG" \
-            --previous-shader "$PREVIOUS_SHADER" \
+          if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_0540_stage_flare.py \
+            --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$FIXED_APK_SHA" \
             --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --pack-catalog-sha256 "$REVISION_EDITOR_CATALOG" \
             --pack-shader "$REVISION_SHADER" --capture "$work/headers.log" --report "$work/result.json" \
             --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" --frames "$work/private-frames"; then
-            jq -c '{phase,status,failureType,preservedFOnSameUser,trials:(.trials|keys)}' "$work/result.json" || true
+            jq -c '{phase,status,failureType,sampleNames:(.samples|keys)}' "$work/result.json" || true
             exit 1
           fi
-          jq -c '{phase,status,preservedFOnSameUser,trials:(.trials|keys)}' "$work/result.json"
+          jq -c '{phase,status,enabledAtFlare,beamAB,overlayAB}' "$work/result.json"
       - name: Seal Original Stage captures for the local recipient
         if: ${{ always() && !cancelled() }}
         id: media
@@ -261,33 +209,21 @@ jobs:
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-all-outfits-shared-lighting
+          name: sealed-0540-stage-flare-control
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-      - name: Require the exact signed upgrade and shared lighting proof
+      - name: Require exact G and actual flare/control renderer readings
         shell: bash
         run: |
           work="$RUNNER_TEMP/signed-stage-picker"
-          jq -e --arg base "$BASE_APK_SHA" --arg apk "$(cat "$work/release.sha")" \
-            --arg prev "$PREVIOUS_SHA" --arg pack "$REVISION_SHA" \
-            --arg prevCatalog "$PREVIOUS_EDITOR_CATALOG" --arg catalog "$REVISION_EDITOR_CATALOG" \
-            --arg shader "$REVISION_SHADER" '
-            def shared_suit($id):
-              .nativeWorker==true and (.frames|length)>0 and all(.frames[];
-                .actorIdentity.suitId==$id and .actorLighting.suitId==$id and
-                ([.actorLighting.visibleMaterials[] | select(.shader==$shader and .shaderSupported==true) | .part]
-                 | unique)==["Body","Head"]);
-            .status=="PASS_SIGNED_0540_SHARED_LIGHTING" and .baseApkSha256==$base and .apkSha256==$apk
-            and .previousPackageSha256==$prev and .packageSha256==$pack and .preservedFOnSameUser==true
-            and .trials.F.installComplete==true and .trials.F.catalogSha256==$prevCatalog
-            and .trials.G.installComplete==true and .trials.G.catalogSha256==$catalog
-            and ([.pairs[] | select(.matched)] | length)==2
-            and (.shared | shared_suit(1000930001)) and (.stock_donor | shared_suit(400092002))
-            and (.stock_snow | shared_suit(400092001))
-            and all([.propLighting.shared,.propLighting.stock_donor,.propLighting.stock_snow][];
-              .nicomic_mt.shader=="AS/MemberProp" and .nicomic_mt.rimIntensity==0)
+          jq -e --arg apk "$FIXED_APK_SHA" --arg pack "$REVISION_SHA" --arg catalog "$REVISION_EDITOR_CATALOG" '
+            .status=="PASS_SIGNED_0540_FLARE_DIAGNOSTIC" and .apkSha256==$apk
+            and .packageSha256==$pack and .catalogSha256==$catalog
+            and .install.installComplete==true
+            and all([.samples["flare-baseline"],.samples["flare-even-tick"],.samples["flare-reference"]][];
+              (.flare.beams|length)==2 and (.leftWhiteFraction|type)=="number")
           ' "$work/result.json" >/dev/null
       - name: Remove disposable device and inputs
         if: always()
@@ -295,7 +231,7 @@ jobs:
         run: |
           docker rm -f elichika-signed-stage-picker >/dev/null 2>&1 || true
           work="$RUNNER_TEMP/signed-stage-picker"
-          for file in old.zip old-receipt.zip old.apk old.sha release.zip release-receipt.zip release.apk release.sha production-apk.sh resolve-fixed-apk.sh previous.sifasmv new.sifasmv headers.log observer.log result.json frida frida.xz unity_main_tid.py capture.zip sealed-captures.der; do
+          for file in release.zip release-receipt.zip release.apk release.sha production-apk.sh new.sifasmv headers.log observer.log result.json frida frida.xz unity_main_tid.py capture.zip sealed-captures.der; do
             if [[ -f "$work/$file" ]]; then unlink "$work/$file"; fi
           done
           rm -rf -- "$work/private-frames"

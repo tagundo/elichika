@@ -1,5 +1,83 @@
   // Read the actual authored main camera while normal Stage playback is paused.
   var heldFaceHook = null, heldFaceFrames = [];
+  var heldBeamCullHook = null, heldBeamRestore = null;
+
+  function heldStageBeams(ctx) {
+    var go = "UnityEngine.GameObject", tr = "UnityEngine.Transform", renderer = "UnityEngine.Renderer";
+    var root = refValue(inv(ctx, go, "Find", null, [Il2Cpp.string("ElichikaStageRig")]));
+    if (!alive(root)) throw new Error("FLARE_STAGE_RIG_MISSING");
+    var beams = ["002", "004"].map(function (slot) {
+      var path = "bml_axisNode/hokoten_root/stage_master/locate_ef_laserbeam_" + slot + "/BeamMesh";
+      var node = refValue(inv(ctx, tr, "Find", trOf(ctx, root), [Il2Cpp.string(path)]));
+      if (!alive(node)) throw new Error("FLARE_BEAM_NODE_MISSING");
+      var draws = componentsOf(ctx, node, H.findClass(renderer, true), 2).filter(alive);
+      if (draws.length !== 1) throw new Error("FLARE_BEAM_DRAW_AMBIGUOUS");
+      return {slot:Number(slot), renderer:draws[0]};
+    });
+    function stockEffect(name) {
+      var parent = resolvePath(ctx, "/EntryPoint/Live/Stages/MainStage/Effect"), node = null;
+      if (alive(parent)) {
+        var children = Math.min(inv(ctx, tr, "get_childCount", parent), 48);
+        for (var index = 0; index < children; index++) {
+          var candidate = refValue(inv(ctx, tr, "GetChild", parent, [index]));
+          if (alive(candidate) && stripName(nameOf(ctx, candidate)) === name) { node = candidate; break; }
+        }
+      }
+      var draws = alive(node) ? componentsInChildren(ctx, node, H.findClass(renderer, true), 24) : [];
+      if (draws.total > 24) throw new Error("FLARE_STOCK_EFFECT_DRAW_LIMIT");
+      return {present:alive(node), active:alive(node) && activeGo(ctx, node), draws:draws.filter(alive).map(function (draw) {
+        return {renderer:draw, node:pathInfo(ctx, draw).path};
+      })};
+    }
+    return {root:root, beams:beams, overlay:stockEffect("fx_ove_so2035_01"), stockStage:stockEffect("fx_stg_so2035_02")};
+  }
+
+  function heldFlareMaterial(ctx, slot) {
+    var material = "UnityEngine.Material", summary = materialSummary(ctx, slot), props = {};
+    ["_TintColor", "_Color", "_EmissiveColor", "_SrcBlend", "_DstBlend", "_BlendSrc", "_BlendDst"].forEach(function (name, index) {
+      var prop = propertyId(ctx, name);
+      if (!inv(ctx, material, "HasProperty", slot, [prop])) return;
+      var v = inv(ctx, material, index < 3 ? "GetColor" : "GetFloat", slot, [prop]);
+      props[name] = index < 3 ? raw(ctx, v, 4, "flare.color", 8) : num(ctx, v, "flare.blend", 8);
+    });
+    return {materialAsset:summary.name, shader:summary.shader, queue:summary.renderQueue, properties:props};
+  }
+
+  function heldFlareInventory(ctx, scope) {
+    var renderer = "UnityEngine.Renderer", draws = [], seen = {}, scanned = 0, truncated = false;
+    var stages = resolvePath(ctx, "/EntryPoint/Live/Stages");
+    [scope.root, stages].filter(alive).forEach(function (root) {
+      var itemsInRoot = componentsInChildren(ctx, root, H.findClass(renderer, true), 220);
+      if (itemsInRoot.total > 220) truncated = true;
+      itemsInRoot.filter(alive).forEach(function (draw) {
+        var id = iid(draw);
+        if (seen[id]) return;
+        seen[id] = true;
+        scanned++;
+        if (!inv(ctx, renderer, "get_enabled", draw) || !inv(ctx, renderer, "get_isVisible", draw) || !activeGo(ctx, draw)) return;
+        var slots = items(inv(ctx, renderer, "get_sharedMaterials", draw), 16).filter(alive);
+        var effects = slots.filter(function (slot) {
+          var mat = materialSummary(ctx, slot);
+          return mat.renderQueue >= 2500 || /glow|flare|flash|beam|laser|shaft|additive/i.test(mat.name + "/" + mat.shader);
+        });
+        if (!effects.length) return;
+        if (draws.length >= 64) { truncated = true; return; }
+        draws.push({node:pathInfo(ctx, draw).path, id:id, materials:effects.map(function (slot) {
+          return heldFlareMaterial(ctx, slot);
+        })});
+      });
+    });
+    return {scanned:scanned, truncated:truncated, visible:draws};
+  }
+
+  function heldBeamState(ctx, entry) {
+    var renderer = "UnityEngine.Renderer";
+    return {slot:entry.slot, node:entry.node, id:iid(entry.renderer), enabled:inv(ctx, renderer, "get_enabled", entry.renderer),
+      visible:inv(ctx, renderer, "get_isVisible", entry.renderer), active:activeGo(ctx, entry.renderer),
+      material:items(inv(ctx, renderer, "get_sharedMaterials", entry.renderer), 1).filter(alive).map(function (slot) {
+        return heldFlareMaterial(ctx, slot);
+      })};
+  }
 
   function heldFaceClock(ctx, directors, music) {
     var clock = readClockEnd(ctx, directors);
@@ -46,7 +124,7 @@
     return result;
   }
 
-  rpc.exports.stageheldarm = function (targetSeconds, wantSuit, wantShader) {
+  rpc.exports.stageheldarm = function (targetSeconds, wantSuit, wantShader, flareMode) {
     requireReady();
     if (!Number.isFinite(targetSeconds) || targetSeconds < 0 || targetSeconds > 110.7)
       throw new Error("HELD_FACE_INVALID_TIME");
@@ -89,6 +167,28 @@
       var callback = H.findClass("UnityEngine.Camera", true).method("FireOnPostRender", 1);
       if (!callback.isStatic || callback.parameters[0].type.name !== "UnityEngine.Camera" || callback.virtualAddress.isNull())
         throw new Error("HELD_FACE_RENDER_CALLBACK_MISSING");
+      var flare = flareMode ? heldStageBeams(ctx) : null, hidden = [];
+      if (flareMode === "hidden" || flareMode === "overlay-hidden") {
+        var hideDraws = flareMode === "hidden" ? flare.beams : flare.overlay.draws;
+        var precull = H.findClass("UnityEngine.Camera", true).method("FireOnPreCull", 1);
+        if (!precull.isStatic || precull.parameters[0].type.name !== "UnityEngine.Camera" || precull.virtualAddress.isNull())
+          throw new Error("FLARE_MAIN_CAMERA_PRE_CULL_MISSING");
+        heldBeamRestore = function () {
+          hidden.splice(0).forEach(function (beam) {
+            if (alive(beam.renderer)) H.call(beam.renderer, "set_enabled", [true]);
+          });
+        };
+        heldBeamCullHook = Interceptor.attach(precull.virtualAddress, {onEnter:function (args) {
+          if (this.threadId !== tid || !args[0].equals(camera.handle)) return;
+          heldBeamRestore();
+          hideDraws.forEach(function (beam) {
+            if (alive(beam.renderer) && H.call(beam.renderer, "get_enabled") === true) {
+              hidden.push(beam);
+              H.call(beam.renderer, "set_enabled", [false]);
+            }
+          });
+        }});
+      }
       heldFaceFrames = [];
       heldFaceHook = Interceptor.attach(callback.virtualAddress, {
         onEnter: function (args) {
@@ -118,15 +218,38 @@
                 face:{bounds:g(read,"UnityEngine.Renderer","get_bounds",renderer,function (v) {
                     return raw(read, v, 6, "heldFace.bounds", 9);
                   }), weights:shape, weightCount:all.count}};
+              if (flare && flareMode === "baseline") {
+                var scan = new Ctx("full", {budget:{soft:2000,hard:4000}});
+                try { fixed.flareInventory = heldFlareInventory(scan, flare); }
+                catch (error) { fixed.flareInventory = {error:String(error).slice(0,160)}; }
+                try {
+                  var core = liveCoreCameras(scan)[0];
+                  fixed.flarePost = core ? postProcessValues(scan, core.object) : null;
+                } catch (error) { fixed.flarePost = {error:String(error).slice(0,160)}; }
+              }
             }
             var row = {clock:clock, camera:cameraState, actorLighting:fixed.actorLighting,
               face:fixed.face, memberSpots:fixed.memberSpots, props:fixed.props,
               cameraPaused:H.call(manager,"get_IsPause") === true};
+            if (flare) {
+              function effectRows(effect) {
+                return {present:effect.present, active:effect.active, draws:effect.draws.map(function (draw) {
+                  return heldBeamState(read, draw);
+                })};
+              }
+              row.flare = {beams:flare.beams.map(function (beam) { return heldBeamState(read, beam); }),
+                overlay:effectRows(flare.overlay), stockStage:effectRows(flare.stockStage),
+                hiddenForDraw:hidden.map(function (beam) { return beam.slot; }),
+                hiddenRenderers:hidden.map(function (draw) { return iid(draw.renderer); }),
+                inventory:fixed.flareInventory, post:fixed.flarePost};
+            }
             heldFaceFrames.push(row);
             if (heldFaceFrames.length > 6) heldFaceFrames.shift();
           } catch (error) {
             heldFaceFrames.push({errorCode:1});
             if (heldFaceFrames.length > 6) heldFaceFrames.shift();
+          } finally {
+            if (heldBeamRestore) heldBeamRestore();
           }
         }
       });
@@ -137,9 +260,16 @@
 
   rpc.exports.stageheldread = function () { return heldFaceFrames.slice(); };
   rpc.exports.stageheldfinish = function () {
+    if (heldBeamCullHook) {
+      heldBeamCullHook.detach();
+      heldBeamCullHook = null;
+    }
+    var restore = heldBeamRestore;
+    heldBeamRestore = null;
     if (heldFaceHook) {
       heldFaceHook.detach();
       heldFaceHook = null;
     }
     heldFaceFrames = [];
+    return restore ? H.onMain(restore) : null;
   };

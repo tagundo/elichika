@@ -87,7 +87,7 @@ def main_thread_proof(device, worker, apk, toolkit):
 
 def numeric_tree(value):
     if isinstance(value, dict):
-        return {key: value if (key == "source" and isinstance(value, str)
+        return {key: value if (key == "flare" and isinstance(value, dict)) or (key == "source" and isinstance(value, str)
                 and value in {"PostProcessingBehaviour.profile", "LiveCoreCameraPostProcess.profile"})
                 or (key == "shader" and isinstance(value, str) and (value in ("AS/Member", "Hidden/InternalErrorShader")
                     or value == "AS/MemberProp"
