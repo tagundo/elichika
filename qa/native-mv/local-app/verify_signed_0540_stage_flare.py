@@ -28,18 +28,39 @@ def white_fraction(path):
 
 
 def run_samples(device, pid, args, report):
-    worker, viewport = wait_for('the signed Original Stage worker', lambda: worker_ready(device, pid), 150)
+    worker, _ = wait_for('the signed Original Stage worker', lambda: worker_ready(device, pid), 150)
     device.require_same_apk_uid(pid, worker)
     args.frames.mkdir(mode=0o700)
     samples = report['samples']
+
+    def stable_viewport():
+        previous = None
+
+        def current():
+            nonlocal previous
+            ensure(device.renderer_pid(pid) == worker, 'The Original worker changed during the held draw')
+            viewport = device.worker_viewport(pid)
+            settled = viewport and viewport == previous and any(APP in window for window in device.window_focus())
+            previous = viewport
+            return viewport if settled else None
+
+        return wait_for('a stable visible Stage viewport for the same worker', current, 15, interval=.2)
+
     with observe_native(device, worker, args.apk, args.post_observer_toolkit, args.post_observer_server,
                         held_face=True) as native:
         def capture(label, seconds, mode):
             def controlled(operation, *values):
                 if operation == 'arm':
                     return native(operation, *values, mode)
-                return native(operation, *values)
-            frame = paused_capture(device, pid, args, label, CLONE, args.pack_shader, seconds, worker, viewport, controlled)
+                result = native(operation, *values)
+                if operation == 'read':
+                    reading = next((row for row in reversed(result) if row.get('flare') and row.get('clock')), None)
+                    if reading:
+                        report.setdefault('nativeReadbacks', {})[label] = {
+                            'clock': reading['clock'], 'flare': reading['flare'],
+                        }
+                return result
+            frame = paused_capture(device, pid, args, label, CLONE, args.pack_shader, seconds, worker, stable_viewport, controlled)
             frame['leftWhiteFraction'] = white_fraction(args.frames / frame['name'])
             ensure({beam['slot'] for beam in frame['flare']['beams']} == {2, 4}, 'The two authored beam draws were not observed')
             samples[label] = frame
@@ -60,6 +81,7 @@ def run_samples(device, pid, args, report):
             restored = capture(f'{label}-restored', FLARE_SECONDS, 'observed')
             for frame in (hidden, restored):
                 ensure(abs(frame['renderedSeconds'] - baseline['renderedSeconds']) <= .002
+                       and frame['viewport'] == baseline['viewport']
                        and max(matrix_delta(baseline['camera'], frame['camera']).values()) <= .004,
                        'The original camera moved between the A/B captures')
             ensure(not enabled(hidden, select) and set(hidden['flare']['hiddenRenderers']) == active

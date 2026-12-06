@@ -92,6 +92,7 @@ def paused_capture(device,pid,args,tag,suit,shader,target,worker,viewport,native
     try:
         before=wait_for('fresh main-camera drawing of the paused face',lambda:settled(reference['frame']),15)
         # Bracket an ordinary Android compositor capture with fresh still frames.
+        viewport = viewport() if callable(viewport) else viewport
         picture=visible_picture(device,pid,worker,viewport,args.frames)
         after=wait_for('fresh paused main-camera draw after capture',lambda:settled(before['clock']['frame']),15)
         delta=matrix_delta(before['camera'],after['camera'])
@@ -100,7 +101,7 @@ def paused_capture(device,pid,args,tag,suit,shader,target,worker,viewport,native
         path=args.frames/name
         frame={**after,'actorIdentity':started['actorIdentity'],'requestedSeconds':target,
                'renderedSeconds':after['clock']['seconds'],'seekAck':ack,'clockBeforeCapture':before['clock'],
-               'cameraDeltaDuringCapture':delta,'wokeFrozenCamera':started['wokeCamera']}
+               'cameraDeltaDuringCapture':delta,'wokeFrozenCamera':started['wokeCamera'],'viewport':list(viewport)}
         native_materials({'frames':[frame]},suit,shader)
         picture.save(path,format='PNG',optimize=True)
         frame.update(name=name,sha256=sha256(path.read_bytes()).hexdigest(),bytes=path.stat().st_size)
