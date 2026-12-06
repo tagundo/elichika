@@ -63,8 +63,6 @@ def costume_capability(device, pid):
 
 def webview_costume(device, pid, *, suit=None, reveal=False):
     """Inspect the real Stage WebView and use its standard outfit control."""
-    import frida
-
     expression = r"""
       (() => {
         if (!['127.0.0.1', 'localhost'].includes(location.hostname) || location.hash !== '#mv') return null;
@@ -118,6 +116,12 @@ def webview_costume(device, pid, *, suit=None, reveal=False):
         return report;
       })()
     """.replace('STAGE_WANT', json.dumps(suit)).replace('STAGE_REVEAL', json.dumps(reveal))
+    return stage_webview(device, pid, expression)
+
+
+def stage_webview(device, pid, expression):
+    import frida
+
     hook = r"""
       Java.perform(() => {
         const Reply = Java.registerClass({

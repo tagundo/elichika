@@ -1,6 +1,6 @@
   var stageCaptureHook = null, stageCaptureSamples = [];
 
-  rpc.exports.stagecapturearm = function (requestedSeconds, actorSuit, actorShader, readAnyPlayingFrame) {
+  rpc.exports.stagecapturearm = function (requestedSeconds, actorSuit, actorShader, readAnyPlayingFrame, skipSkirt) {
     requireReady();
     if (!Number.isFinite(requestedSeconds) || requestedSeconds <= 0 || requestedSeconds >= 110.7)
       throw new Error("STAGE_CAPTURE_INVALID_TIME");
@@ -42,7 +42,7 @@
           actor = locateActorLighting(ctx, members[0], [actorShader, "AS/Member", "Hidden/InternalErrorShader",
             "Elichika/Member/elichika_mv_suit_93000_1_0ee810d2111877bc"]);
         } catch (_) { actorProbeError = true; }
-        if (requestedSeconds >= 80 && actorIdentity.suitId === actorSuit) {
+        if (requestedSeconds >= 80 && skipSkirt !== true && actorIdentity.suitId === actorSuit) {
           try { skirt = locateNativeSkirt(ctx, members[0], live[0]); } catch (_) {}
         }
       }

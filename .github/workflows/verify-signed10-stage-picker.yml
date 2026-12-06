@@ -1,8 +1,8 @@
-name: Verify Nico costume switching in signed Android Original Stage
+name: Compare the native 0540 Nico shaders in signed Android Original Stage
 
 on:
   push:
-    branches: [codex/verify-0540-costume-selection-sealed]
+    branches: [codex/diagnose-0540-native-light-render-sealed]
 
 permissions:
   actions: read
@@ -14,12 +14,6 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 44
     env:
-      BASE_BUILD_RUN: '47607674734'
-      BASE_BUILD_HEAD: 80dd42033ba702d75b0352395c1c8e44bd610a82
-      BASE_BUILD_BRANCH: codex/mv-song-motion-signed-20261206.4
-      BASE_APP_VERSION: '2026.12.06.4'
-      BASE_APP_CODE: '2026120604'
-      BASE_APK_SHA: 62da13c64afe5dc5f49cc73ebba57825052576f65bdc125b1f0475e57514803d
       BUILD_RUN: '47612532672'
       BUILD_HEAD: 374920992960b981329d7064594ee0eaeadaea4c
       BUILD_BRANCH: codex/mv-song-costume-signed-20261206.5
@@ -35,14 +29,14 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Fetch exact official .4 and prepare gate for .5
+      - name: Fetch and verify the exact official .5
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          for digest in "$BASE_APK_SHA" "$FIXED_APK_SHA" "$REVISION_SHA" "$REVISION_EDITOR_CATALOG"; do
+          for digest in "$FIXED_APK_SHA" "$REVISION_SHA" "$REVISION_EDITOR_CATALOG"; do
             [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
           done
           work="$RUNNER_TEMP/signed-stage-picker"
@@ -109,36 +103,7 @@ jobs:
           }
           BASH
           source "$work/production-apk.sh"
-          fetch_apk "$BASE_BUILD_RUN" "$BASE_BUILD_HEAD" "$BASE_BUILD_BRANCH" "$BASE_APP_VERSION" "$BASE_APK_SHA" old
-          cat > "$work/resolve-fixed-apk.sh" <<'BASH'
-          set -euo pipefail
-          umask 077
-          source "$RUNNER_TEMP/signed-stage-picker/production-apk.sh"
-          run="repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN"
-          require_build "$run" "$BUILD_HEAD" "$BUILD_BRANCH"
-          deadline=$((SECONDS + 1440))
-          while (( SECONDS < deadline )); do
-            if jobs=$(gh api "$run/jobs?per_page=100" 2>/dev/null); then
-              if production_passed <<< "$jobs"; then
-                if artifacts=$(gh api "$run/artifacts?per_page=100" 2>/dev/null) && jq -e '
-                    any(.artifacts[]; .name=="elichika-original-mv-release-apk" and .expired==false)
-                    and any(.artifacts[]; .name=="native-arm64-original-mv-evidence" and .expired==false)
-                  ' <<< "$artifacts" >/dev/null; then
-                  fetch_apk "$BUILD_RUN" "$BUILD_HEAD" "$BUILD_BRANCH" "$APP_VERSION" "$FIXED_APK_SHA" release
-                  verify_apk release "$APP_VERSION" "$APP_CODE"
-                  (( APP_CODE >= BASE_APP_CODE ))
-                  cat "$work/release.sha"
-                  exit 0
-                fi
-              elif jq -e 'any(.jobs[]; .name=="original-mv-release-candidate / native-startup"
-                        and .status=="completed" and .conclusion!="success")' <<< "$jobs" >/dev/null; then
-                exit 2
-              fi
-            fi
-            sleep 16
-          done
-          exit 3
-          BASH
+          fetch_apk "$BUILD_RUN" "$BUILD_HEAD" "$BUILD_BRANCH" "$APP_VERSION" "$FIXED_APK_SHA" release
       - name: Run the signed build on disposable ARM64 Android
         shell: bash
         run: |
@@ -149,7 +114,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends adb apksigner aapt tcpdump python3-venv
           source "$work/production-apk.sh"
-          verify_apk old "$BASE_APP_VERSION" "$BASE_APP_CODE"
+          verify_apk release "$APP_VERSION" "$APP_CODE"
           if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
             sudo apt-get install -y "linux-modules-extra-$(uname -r)"
             sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
@@ -190,7 +155,7 @@ jobs:
           printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" |
             sha256sum --check --status
           xz -dc -- "$work/frida.xz" > "$work/frida"
-      - name: Verify the actual Stage costume chooser across the signed update
+      - name: Compare the actual same-model original-engine shaders
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -212,15 +177,14 @@ jobs:
             sleep 1
           done
           grep -q 'listening on lo' "$work/observer.log"
-          if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_0540_costume_selection.py \
-            --serial 127.0.0.1:5555 --base-apk "$work/old.apk" --base-apk-sha256 "$BASE_APK_SHA" \
-            --apk "$work/release.apk" --fixed-apk-resolver "$work/resolve-fixed-apk.sh" \
+          if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_0540_shader_pair.py \
+            --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$FIXED_APK_SHA" \
             --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --capture "$work/headers.log" --report "$work/result.json" \
             --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" --frames "$work/private-frames"; then
-            jq -c '{phase,failureType,visibleControls,trials,preservedDOnSameUser,fixed:(.fixed|keys),legacyCostume:(.legacyCostume|del(.native))}' "$work/result.json" || true
+            jq -c '{phase,status,failureType,directionalCaptureIssue,donorCaptureIssue,alignment}' "$work/result.json" || true
             exit 1
           fi
-          jq -c '{status,phase,androidUser,trials,preservedDOnSameUser,fixed:(.fixed|keys),legacyCostume:(.legacyCostume|del(.native))}' "$work/result.json"
+          jq -c '{phase,status,directionalCaptureIssue,donorCaptureIssue,alignment}' "$work/result.json"
       - name: Seal Original Stage captures for the local recipient
         if: ${{ always() && !cancelled() }}
         id: media
@@ -241,35 +205,21 @@ jobs:
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-original-costume-selection-proof
+          name: sealed-0540-original-shader-comparison
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-      - name: Require actual Original costume change and automatic return to the scoped costume
+      - name: Require true matching donor model rendered with both shaders
         shell: bash
         run: |
           work="$RUNNER_TEMP/signed-stage-picker"
-          jq -e --arg base "$BASE_APK_SHA" --arg apk "$(cat "$work/release.sha")" \
-            --arg pack "$REVISION_SHA" --arg catalog "$REVISION_EDITOR_CATALOG" '
-            def real_suit($id; $shader):
-              .scene==93000 and .nativeWorker==true and .loadedCostumeSuitId==$id and (.frames|length)==1
-              and any(.frames[]; .actorIdentity.suitId==$id and .actorIdentity.memberId==9
-                and .actorLighting.suitId==$id and .actorLighting.memberId==9
-                and any(.actorLighting.visibleMaterials[]?;
-                  .part=="Body" and .shader==$shader and .shaderSupported==true));
-            "Elichika/Member/elichika_mv_suit_93000_1_0ee810d2111877bc" as $lighting
-            | .status=="PASS_SIGNED_0540_STAGE_COSTUME" and .baseApkSha256==$base and .apkSha256==$apk
-            and .packageSha256==$pack and .preservedDOnSameUser==true
-            and all([.trials.legacy,.trials.fixed][]; .catalogSha256==$catalog and .installComplete==true and .returnedRoute.target=="editor")
-            and .fixed.costumeSelectionCapability.present==true and .fixed.costumeSelectionCapability.supported==true
-            and (.fixed.initialClone | real_suit(1000930001; $lighting))
-            and .fixed.stock.selectedSuit==400092001 and .fixed.stock.selectedSourceSuit==400092001 and .fixed.stock.automaticallyReopened==true
-            and (.fixed.stock.native | real_suit(400092001; "AS/Member"))
-            and .fixed.restoredClone.selectedSuit==1000930001 and .fixed.restoredClone.selectedSourceSuit==1000930001 and .fixed.restoredClone.automaticallyReopened==true
-            and (.fixed.restoredClone.native | real_suit(1000930001; $lighting))
-            and any(.fixed.restoredClone.native.frames[0].actorLighting.visibleMaterials[]?;
-              .part=="Body" and .passes.mainPassIndex==0 and .passes.namedMainPass==true)
+          jq -e --arg apk "$FIXED_APK_SHA" --arg pack "$REVISION_SHA" '
+            .status=="PASS_EXACT_SHADER_BINDINGS" and .apkSha256==$apk and .packageSha256==$pack
+            and .install.installComplete==true and .install.returnedRoute.target=="editor"
+            and .choice.selectedSourceSuit==400092002
+            and .baseline.frames[0].actorIdentity.suitId==1000930001
+            and .donor.frames[0].actorIdentity.suitId==400092002
           ' "$work/result.json" >/dev/null
       - name: Remove disposable device and inputs
         if: always()
@@ -277,7 +227,7 @@ jobs:
         run: |
           docker rm -f elichika-signed-stage-picker >/dev/null 2>&1 || true
           work="$RUNNER_TEMP/signed-stage-picker"
-          for file in old.zip old-receipt.zip old.apk old.sha release.zip release-receipt.zip release.apk release.sha production-apk.sh resolve-fixed-apk.sh new.sifasmv headers.log observer.log result.json frida frida.xz unity_main_tid.py capture.zip sealed-captures.der; do
+          for file in release.zip release-receipt.zip release.apk release.sha production-apk.sh new.sifasmv headers.log observer.log result.json frida frida.xz unity_main_tid.py capture.zip sealed-captures.der; do
             if [[ -f "$work/$file" ]]; then unlink "$work/$file"; fi
           done
           rm -rf -- "$work/private-frames"

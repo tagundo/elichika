@@ -146,11 +146,13 @@ def expand_preview(device, pid, initial, tree, select, tap):
 
 
 def active_frame(device, pid, worker, viewport, directory, timestamp, tree, select, tap, observe_frame,
-                 actor_suit, actor_shader):
+                 actor_suit, actor_shader, *, seek_control=None, matched_window=None):
     sustained = timestamp >= 80
-    for lead in (2.65,) if sustained else (.80, 1.20, 1.65):
+    leads = (.28, .44, .62) if matched_window is not None else ((2.65,) if sustained else (.80, 1.20, 1.65))
+    for lead in leads:
         old_tokens = {match[1] for match in SEEK_ACK.finditer(device.native_mv_log(worker))}
-        held = seek(device, max(.1, timestamp - lead), tree, select, tap)
+        target = max(.1, timestamp - lead)
+        held = seek_control(target) if seek_control else seek(device, target, tree, select, tap)
 
         def seek_ack():
             for match in reversed(list(SEEK_ACK.finditer(device.native_mv_log(worker)))):
@@ -162,7 +164,7 @@ def active_frame(device, pid, worker, viewport, directory, timestamp, tree, sele
         acknowledgement = wait_for("a fresh native director/audio seek acknowledgement", seek_ack, 15)
         play = select(tree(device), label=PLAY, enabled=True)
         ensure(play is not None, "Stage Play was unavailable for active capture")
-        arm = observe_frame("arm", timestamp, actor_suit, actor_shader)
+        arm = observe_frame("arm", timestamp, actor_suit, actor_shader, False, matched_window is not None)
         ensure(arm["nativeCamera"] and abs(arm["heldSeconds"] - acknowledgement["director"]) < .06,
                "The exact native camera and timeline did not settle to the requested lead-in")
         remote = "/data/local/tmp/elichika-native-stage-capture"
@@ -192,7 +194,9 @@ def active_frame(device, pid, worker, viewport, directory, timestamp, tree, sele
                   "cameraTimes": [min(observed), max(observed)] if observed else [],
                   "nearestMatchedSeconds": min(screenshot, key=lambda row: (row[0], row[1]))[-1]["seconds"]
                   if screenshot else None}}), flush=True)
-            if sustained:
+            if matched_window is not None:
+                matching = [item for item in screenshot if abs(item[-1]["seconds"] - timestamp) <= matched_window]
+            elif sustained:
                 matching = [item for item in screenshot if abs(item[-1]["seconds"] - timestamp) <= .85
                             and item[-1]["seconds"] - native[0]["seconds"] >= 2]
             else:
