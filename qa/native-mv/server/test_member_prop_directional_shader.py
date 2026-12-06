@@ -1,12 +1,14 @@
 """Check native MainProp programs and the opt-in shell splice points."""
 
 import struct
+from types import SimpleNamespace
 import unittest
 
 from UnityPy.export.ShaderConverter import ShaderSubProgram
 from UnityPy.streams import EndianBinaryReader
 
 from member_prop_directional_shader import PropFurSource, _FEATURE_SETS, _rewrite_blob, _rewrite_source
+from member_prop_relighting import _fur_shader
 from test_stage_shader_emission import _blob_member
 
 
@@ -40,6 +42,25 @@ def _packed_programs(programs):
 
 
 class MemberPropDirectionalShaderTests(unittest.TestCase):
+    def test_fur_binds_properties_to_a_single_transparent_native_pass(self):
+        properties = {"m_Props": [{"m_Name": "_MainTex"}, {"m_Name": "_RimlightTex"}]}
+        wrapper = SimpleNamespace(data=None, read_typetree=lambda: {"m_ParsedForm": {"m_PropInfo": properties}})
+        blend = {name: {"val": 0.} for name in ("srcBlend", "destBlend", "srcBlendAlpha", "destBlendAlpha")}
+        state = {"m_Name": "MAIN", "zTest": {"val": 4.}, "zWrite": {"val": 1.}, "rtSeparateBlend": False,
+                 "stencilWriteMask": {"val": 255.}, "rtBlend0": blend}
+        subshader = {"m_Passes": [{"m_State": state}], "m_Tags": {"tags": []}}
+        main = {"m_ParsedForm": {"m_SubShaders": [subshader], "m_PropInfo": {"m_Props": []}}}
+
+        _fur_shader(main, wrapper, "Elichika/MemberProp/ExampleFur")
+
+        self.assertEqual(main["m_ParsedForm"]["m_Name"], "Elichika/MemberProp/ExampleFur")
+        self.assertEqual(main["m_ParsedForm"]["m_PropInfo"], properties)
+        self.assertEqual(subshader["m_Tags"]["tags"], [("QUEUE", "Transparent"), ("RenderType", "Transparent")])
+        self.assertFalse(state["rtSeparateBlend"])
+        self.assertEqual(state["zWrite"]["val"], 0.)
+        self.assertEqual(state["stencilWriteMask"]["val"], 0.)
+        self.assertEqual(tuple(item["val"] for item in blend.values()), (5., 10., 1., 10.))
+
     def test_stock_tint_and_rim_keep_original_order(self):
         source = _rewrite_source(_VERTEX + _FRAGMENT, _LIGHTS, None)
         self.assertIn(b"transpose(mat3(hlslcc_mtx4x4unity_WorldToObject", source)

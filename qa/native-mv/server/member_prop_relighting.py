@@ -19,7 +19,7 @@ _STOCK_PASSES = tuple(f"Hidden/AS/Member/{part}Prop/{part.upper()}" for part in 
 _STOCK_BUNDLES = {"_asmemberoutlineprop.shader.unity3d", "_asmemberdepthprop.shader.unity3d"}
 
 
-def _wrapper_tree(source, name, main_name, main_id, externals, original_file_id, *, fur):
+def _wrapper_tree(source, name, main_name, main_id, externals, original_file_id):
     tree = _tree(source)
     parsed = tree["m_ParsedForm"]
     subshader, = parsed["m_SubShaders"]
@@ -31,24 +31,22 @@ def _wrapper_tree(source, name, main_name, main_id, externals, original_file_id,
     tree["m_Name"] = parsed["m_Name"] = name
     passes[0]["m_UseName"] = main_name + "/MAIN"
     deps[0] = _pointer(main_id)
-    if fur:
-        # The outer shells draw only visible strands. The opaque stock outline
-        # and depth programs would draw solid copies of the fur's support mesh.
-        subshader["m_Passes"] = passes[:1]
-        subshader["m_Tags"] = {"tags": [("QUEUE", "Transparent"), ("RenderType", "Transparent")]}
-        parsed["m_FallbackName"] = ""
-        tree["m_Dependencies"] = deps[:1]
-    else:
-        original = source.assets_file.externals
-        for pointer in deps[1:]:
-            index = pointer["m_FileID"]
-            require(0 <= index <= len(original), "The member prop pass uses an invalid shader dependency.")
-            pointer["m_FileID"] = _retain_external(externals, original[index - 1]) if index else original_file_id
+    original = source.assets_file.externals
+    for pointer in deps[1:]:
+        index = pointer["m_FileID"]
+        require(0 <= index <= len(original), "The member prop pass uses an invalid shader dependency.")
+        pointer["m_FileID"] = _retain_external(externals, original[index - 1]) if index else original_file_id
     return tree
 
 
-def _blend_fur(main):
-    subshader, = main["m_ParsedForm"]["m_SubShaders"]
+def _fur_shader(main, wrapper, name):
+    # The published shader owns the fur program and its properties together.
+    # Opaque auxiliary passes would fill in the perforated shell geometry.
+    parsed = main["m_ParsedForm"]
+    main["m_Name"] = parsed["m_Name"] = name
+    parsed["m_PropInfo"] = _tree(wrapper)["m_ParsedForm"]["m_PropInfo"]
+    subshader, = parsed["m_SubShaders"]
+    subshader["m_Tags"] = {"tags": [("QUEUE", "Transparent"), ("RenderType", "Transparent")]}
     render_pass, = subshader["m_Passes"]
     state = render_pass["m_State"]
     require(state["m_Name"] == "MAIN" and state["zTest"]["val"] == 4
@@ -56,7 +54,6 @@ def _blend_fur(main):
             "Choose the original native opaque prop render state.")
     state["zWrite"]["val"] = 0.
     state["stencilWriteMask"]["val"] = 0.
-    state["rtSeparateBlend"] = True
     blend = state["rtBlend0"]
     blend["srcBlend"]["val"] = 5.   # SrcAlpha
     blend["srcBlendAlpha"]["val"] = 1.   # One
@@ -126,31 +123,37 @@ def relight_prop(raw, profile, wrapper, main, *, asset, member, socket, fur_name
     for kind, is_fur in (("solid", False), ("fur", True)):
         if is_fur and fur_name is None:
             continue
-        main_id, wrapper_id = next_id, next_id + 1
-        next_id += 2
+        main_id = next_id
+        next_id += 1
         name = f"Elichika/MemberProp/{asset}_{light[:16]}_{kind}"
         main_name = "Hidden/" + name + "/Main"
         main_tree, receipt = prop_main_shader(main, profile, main_name, fur=fur_controls if is_fur else None)
         require(not main_tree["m_Dependencies"] and not main_tree["m_NonModifiableTextures"],
                 "The new member prop Main must not add hidden dependencies.")
         if is_fur:
-            _blend_fur(main_tree)
-        wrapper_tree = _wrapper_tree(wrapper, name, main_name, main_id, externals, stock_file_id, fur=is_fur)
+            _fur_shader(main_tree, wrapper, name)
+            shader_id = main_id
+            additions = [_pointer(shader_id)]
+            receipt["main"] = name
+        else:
+            shader_id = next_id
+            next_id += 1
+            wrapper_tree = _wrapper_tree(wrapper, name, main_name, main_id, externals, stock_file_id)
+            _append(file, wrapper, shader_id, wrapper_tree, shader_type)
+            additions = [*wrapper_tree["m_Dependencies"], _pointer(shader_id)]
         _append(file, main, main_id, main_tree, shader_type)
-        _append(file, wrapper, wrapper_id, wrapper_tree, shader_type)
-        additions = [*wrapper_tree["m_Dependencies"], _pointer(wrapper_id)]
         appended.extend(pointer for pointer in additions if pointer not in preload and pointer not in appended)
         names = []
         for material_name, obj in materials.items():
             if (material_name == fur_name) != is_fur:
                 continue
             mat = _tree(obj)
-            mat["m_Shader"] = _pointer(wrapper_id)
+            mat["m_Shader"] = _pointer(shader_id)
             if is_fur:
                 mat["m_CustomRenderQueue"] = 3000
             obj.save_typetree(mat)
             names.append(material_name)
-        variants[kind] = {**receipt, "wrapper": name, "mainPathId": main_id, "wrapperPathId": wrapper_id,
+        variants[kind] = {**receipt, "shader": name, "mainPathId": main_id, "boundPathId": shader_id,
                           "materials": sorted(names)}
     file.externals[:] = externals
     prefab["m_PreloadTable"] = [*appended, *preload]
