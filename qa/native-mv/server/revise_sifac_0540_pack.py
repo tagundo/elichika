@@ -82,7 +82,7 @@ def _include_android_prop(catalogs, android, old_pack):
             tables[table]["rows"].extend(deepcopy(matches))
 
 
-def _rewrite_catalog(snapshot, profile, timeline, body, prop):
+def _rewrite_catalog(snapshot, profile, timeline, body, prop, stage=None):
     catalogs = snapshot["catalogs"]
     master = catalogs["masterdata.db"]
     asset, = _rows(master, "m_live_3d_asset")
@@ -93,10 +93,16 @@ def _rewrite_catalog(snapshot, profile, timeline, body, prop):
     old_prop, = _rows(android, "live_prop_skeleton")
     if prop is not None:
         _include_android_prop(catalogs, android, old_prop["pack_name"])
+    payloads = [(old_timeline, timeline), (old_body, body), (old_prop, prop)]
+    if stage is not None:
+        stage_row, = _rows(master, "m_live_stage")
+        old_stage, = (row for row in _rows(android, "stage")
+                      if row["asset_path"] == stage_row["stage_model_asset_path"])
+        payloads.append((old_stage, stage))
     replacements = {}
-    for old, data in ((old_timeline, timeline), (old_body, body), (old_prop, prop)):
+    for old, data in payloads:
         if (old["head"], old["key1"], old["key2"]) != (0, 0, 0):
-            raise ValueError("The 0540 timeline, body, and prop must use whole-file managed packs.")
+            raise ValueError("The 0540 assets must use whole-file managed packs.")
         if data is not None:
             previous = old["pack_name"]
             replacements[previous] = (_new_pack(profile, previous, data), data)
@@ -114,6 +120,8 @@ def _rewrite_catalog(snapshot, profile, timeline, body, prop):
         _replace_rows(tables, "live_timeline", lambda row: rebind(row, "size"))
         if "live_prop_skeleton" in tables:
             _replace_rows(tables, "live_prop_skeleton", lambda row: rebind(row, "size"))
+        if stage is not None and "stage" in tables:
+            _replace_rows(tables, "stage", lambda row: rebind(row, "size"))
         _replace_rows(tables, "m_asset_package_mapping", lambda row: rebind(row, "file_size"))
         _replace_rows(tables, "m_asset_pack", rebind)
         by_package = {}
@@ -197,16 +205,20 @@ def _previous_catalogs(base, target, profile, current):
     return snapshots
 
 
-def _write_package(archive, output, timelines, body, prop, legacy_catalogs, *, standalone_stock_deck=False,
+def _write_package(archive, output, timelines, body, prop, legacy_catalogs, *, stages=None, standalone_stock_deck=False,
                    standalone_difficulty_aliases=False, retired_predecessors=()):
     retired_predecessors = set(retired_predecessors)
     retired = set()
-    if any(data is not None and not data.startswith(b"UnityFS\x00") for data in (body, prop)):
-        raise ValueError("Expected verified plaintext Unity body and prop bundles.")
+    stages = stages or {}
+    if any(data is not None and not data.startswith(b"UnityFS\x00") for data in (body, prop, *stages.values())):
+        raise ValueError("Expected verified plaintext Unity bundles for actor and stage payloads.")
     encrypted_body, encrypted_prop = (encrypt_bytes(data) if data is not None else None for data in (body, prop))
+    encrypted_stages = {profile: encrypt_bytes(data) for profile, data in stages.items()}
     standalone_metadata = standalone_stock_deck or standalone_difficulty_aliases
     with _archive(archive) as base, ZipFile(output, "x") as updated:
         package = _read_package(base)
+        if (set(timelines) | set(stages)) - set(package.profiles):
+            raise ValueError("The 0540 archive is missing a requested playback profile.")
         if standalone_metadata and "standalone" not in package.profiles:
             raise ValueError("The 0540 archive has no standalone profile to update.")
         manifest = _archive_json(base.read("manifest.json"))
@@ -219,7 +231,8 @@ def _write_package(archive, output, timelines, body, prop, legacy_catalogs, *, s
             previous = base.read(name)
             if _descriptor(previous) != profile["catalog"]:
                 raise ValueError("The old catalog differs from its manifest.")
-            payload_changed = timelines.get(target) is not None or encrypted_body is not None or encrypted_prop is not None
+            stage = encrypted_stages.get(target)
+            payload_changed = any(data is not None for data in (timelines.get(target), encrypted_body, encrypted_prop, stage))
             keep_editor = standalone_metadata and target == "editor" and not payload_changed
             snapshot = _archive_json(previous)
             inherited = []
@@ -231,7 +244,7 @@ def _write_package(archive, output, timelines, body, prop, legacy_catalogs, *, s
                 inherited.append(candidate)
             replacements = {}
             if not standalone_metadata or payload_changed:
-                replacements = _rewrite_catalog(snapshot, target, timelines.get(target), encrypted_body, encrypted_prop)
+                replacements = _rewrite_catalog(snapshot, target, timelines.get(target), encrypted_body, encrypted_prop, stage)
             if standalone_metadata and target == "standalone":
                 master = snapshot["catalogs"]["masterdata.db"]
                 if standalone_stock_deck:
@@ -269,13 +282,13 @@ def _write_package(archive, output, timelines, body, prop, legacy_catalogs, *, s
         updated.writestr(_entry("manifest.json"), _json(manifest))
 
 
-def build(archive, output, timelines, body, prop=None, *, legacy_archive=None, standalone_stock_deck=False,
+def build(archive, output, timelines, body, prop=None, *, stages=None, legacy_archive=None, standalone_stock_deck=False,
           standalone_difficulty_aliases=False, retired_predecessors=()):
     legacy_catalogs = _legacy_catalogs(legacy_archive)
     with TemporaryDirectory(prefix=".sifac-0540-revision-", dir=output.parent) as temporary:
         package = Path(temporary) / output.name
         _write_package(archive, package, timelines, body, prop, legacy_catalogs,
-                       standalone_stock_deck=standalone_stock_deck,
+                       stages=stages, standalone_stock_deck=standalone_stock_deck,
                        standalone_difficulty_aliases=standalone_difficulty_aliases,
                        retired_predecessors=retired_predecessors)
         package.chmod(0o600)
@@ -288,6 +301,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--editor-timeline", type=Path)
     parser.add_argument("--standalone-timeline", type=Path)
+    parser.add_argument("--editor-stage", type=Path)
+    parser.add_argument("--standalone-stage", type=Path)
     parser.add_argument("--body", type=Path)
     parser.add_argument("--prop", type=Path)
     parser.add_argument("--legacy-archive", type=Path, help="The exact released r1 SIFAC-0540-Install.zip")
@@ -300,11 +315,13 @@ def main():
     args = parser.parse_args()
     timelines = {name: path.read_bytes() for name, path in (("editor", args.editor_timeline),
                  ("standalone", args.standalone_timeline)) if path is not None}
-    if not (timelines or args.body is not None or args.prop is not None or args.standalone_stock_deck
+    stages = {name: path.read_bytes() for name, path in (("editor", args.editor_stage),
+              ("standalone", args.standalone_stage)) if path is not None}
+    if not (timelines or stages or args.body is not None or args.prop is not None or args.standalone_stock_deck
             or args.standalone_difficulty_aliases):
         parser.error("Supply the verified revised payloads or select a standalone metadata update.")
     build(args.archive, args.output, timelines, args.body.read_bytes() if args.body else None,
-          args.prop.read_bytes() if args.prop else None, legacy_archive=args.legacy_archive,
+          args.prop.read_bytes() if args.prop else None, stages=stages, legacy_archive=args.legacy_archive,
           standalone_stock_deck=args.standalone_stock_deck, standalone_difficulty_aliases=args.standalone_difficulty_aliases,
           retired_predecessors=args.retire_predecessor)
 
