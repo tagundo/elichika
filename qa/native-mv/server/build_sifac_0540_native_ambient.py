@@ -114,13 +114,18 @@ def _replace_pack(tables, table, key, before, replacement, size):
     return sorted(packages)
 
 
-def _timeline_bytes(base, profile, row):
-    content = profile.files[f"static/{row['pack_name']}"]
-    check(content.bytes == row["size"], "The Android timeline size differs from its manifest.")
+def _payload_bytes(base, profile, path):
+    content = profile.files[path]
     data = bytearray()
     _copy_verified(base, f"payload/{content.sha256}", content, data.extend)
-    raw = encrypt_bytes(data)
-    check(raw.startswith(b"UnityFS\0"), "The Android timeline is not a Unity asset bundle.")
+    return bytes(data)
+
+
+def _managed_bundle(base, profile, row):
+    path = f"static/{row['pack_name']}"
+    check(profile.files[path].bytes == row["size"], "The Android asset size differs from its manifest.")
+    raw = encrypt_bytes(_payload_bytes(base, profile, path))
+    check(raw.startswith(b"UnityFS\0"), "The managed Android asset is not a Unity asset bundle.")
     return raw
 
 
@@ -137,7 +142,7 @@ def _rewrite_profile(base, profile, delta, target, model, lighting_profile, dura
           (9300001, SUIT_ID, MODEL_KEY, SLOT, SUIT_ID), "The pack does not contain the known scoped Original outfit.")
     timeline_key = live["timeline"]
     timeline = _managed_row(catalogs[ANDROID_CATALOGS[0]], "live_timeline", timeline_key)
-    detached, detached_proof = detach_borrowed_performer_lighting(_timeline_bytes(base, profile, timeline))
+    detached, detached_proof = detach_borrowed_performer_lighting(_managed_bundle(base, profile, timeline))
     check((detached_proof["detachedTracks"], detached_proof["detachedClips"]) == source.detach_counts,
           "The 0540 donor lighting did not match the required detached state.")
     raw_timeline, lighting = apply_performer_lighting(detached, lighting_profile, duration, member_slots=(SLOT,),
@@ -173,14 +178,15 @@ def _rewrite_profile(base, profile, delta, target, model, lighting_profile, dura
         song["revision"] += 1
 
     _replace_rows(master, "_elichika_mv_studio_song", revise)
-    return replacements, {"lighting": lighting, "detached": detached_proof, "timelineKey": timeline_key,
-                          "timelineSha256": sha256(raw_timeline).hexdigest(), "packages": sorted(affected_packages)}
+    files = {f"static/{old}": (f"static/{new}", data) for old, (new, data) in replacements.items()}
+    return files, {"lighting": lighting, "detached": detached_proof, "timelineKey": timeline_key,
+                   "timelineSha256": sha256(raw_timeline).hexdigest(), "packages": sorted(affected_packages)}
 
 
-def _verify_catalog_scope(before, after):
+def _verify_catalog_scope(before, after, allowed_assets):
     before, after = before["catalogs"], after["catalogs"]
     check(before.keys() == after.keys(), "The revised pack changed its supported catalog profiles.")
-    allowed_android = {"member_model", "live_timeline", "m_asset_pack", "m_asset_package", "m_asset_package_mapping"}
+    allowed_android = allowed_assets | {"m_asset_pack", "m_asset_package", "m_asset_package_mapping"}
     for db, tables in before.items():
         allowed = allowed_android if db in ANDROID_CATALOGS else set()
         if db == "masterdata.db":
@@ -190,13 +196,23 @@ def _verify_catalog_scope(before, after):
 
 
 def build_revision(archive_path, output, model, lighting_profile, source):
+    check(model.startswith(b"UnityFS\0"), "Choose a verified plaintext Nico model bundle.")
+    encrypted_model = encrypt_bytes(model)
+
+    def rewrite(base, parsed, snapshot, target, manifest):
+        return _rewrite_profile(base, parsed, snapshot, target, encrypted_model, lighting_profile,
+                                manifest["durationSeconds"], source)
+
+    return _write_revision(archive_path, output, source, rewrite,
+                           {target: {"live_timeline", "member_model"} for target in source.catalogs})
+
+
+def _write_revision(archive_path, output, source, rewrite, allowed_asset_tables):
     output = Path(output)
     output = output.parent.resolve(strict=True) / output.name
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
-    check(model.startswith(b"UnityFS\0"), "Choose a verified plaintext Nico model bundle.")
-    encrypted_model = encrypt_bytes(model)
-    with TemporaryDirectory(prefix=".0540-native-ambient-", dir=output.parent) as temporary:
+    with TemporaryDirectory(prefix=".0540-revision-", dir=output.parent) as temporary:
         staged = Path(temporary) / "song.sifasmv"
         profiles = {}
         with _archive(archive_path, source.archive_sha256) as base, ZipFile(staged, "x") as updated:
@@ -217,9 +233,8 @@ def build_revision(archive_path, output, model, lighting_profile, source):
                 song, = _rows(snapshot["catalogs"]["masterdata.db"], "_elichika_mv_studio_song")
                 check((sha256(previous).hexdigest(), song["revision"], len(inherited)) ==
                       (old_catalog, old_revision, old_history_count), "The input does not match the preceding catalog history.")
-                replacements, receipt = _rewrite_profile(base, parsed, delta, target, encrypted_model, lighting_profile,
-                                                         manifest["durationSeconds"], source)
-                _verify_catalog_scope(snapshot, delta)
+                replacements, receipt = rewrite(base, parsed, delta, target, manifest)
+                _verify_catalog_scope(snapshot, delta, allowed_asset_tables[target])
                 catalog = _json(delta)
                 updated.writestr(_entry(name), catalog)
                 target_manifest["catalog"] = _descriptor(catalog)
@@ -227,13 +242,15 @@ def build_revision(archive_path, output, model, lighting_profile, source):
                 files = target_manifest["files"]
                 change_receipt = {}
                 for old, (new, data) in replacements.items():
-                    del files[f"static/{old}"]
-                    descriptor = files[f"static/{new}"] = _descriptor(data)
+                    check(old in files and (old == new or new not in files),
+                          "A replacement conflicts with an existing 0540 payload destination.")
+                    del files[old]
+                    descriptor = files[new] = _descriptor(data)
                     member = f"payload/{descriptor['sha256']}"
                     if member not in included:
                         updated.writestr(_entry(member), data)
                         included.add(member)
-                    change_receipt[f"static/{old}"] = {"path": f"static/{new}", **descriptor}
+                    change_receipt[old] = {"path": new, **descriptor}
                 validate_delta(delta, live_id=93000, asset_id=9300001,
                                pack_names={Path(path).name for path in files if path.startswith("static/")})
                 unchanged = {path: content.sha256 for path, content in parsed.files.items() if path not in change_receipt}
