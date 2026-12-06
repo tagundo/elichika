@@ -110,6 +110,7 @@ def target_from_fixture(fixture):
             "verifyStandingMicHidden": manifest.get("verifyStandingMicHidden") is True,
             "verifyStageBackdrop": manifest.get("verifyStageBackdrop") is True,
             "verifyPedestrianMall": manifest.get("verifyPedestrianMall") is True,
+            "verifyPedestrianMallActorLighting": manifest.get("verifyPedestrianMallActorLighting") is True,
             "verifyDetachedDonorPost": manifest.get("verifyDetachedDonorPost") is True}
 
 
@@ -590,6 +591,47 @@ def pedestrian_mall_sample(post):
     return {"seconds": round(post["seconds"], 6), "donorBoardsInactive": value["donorBoardsInactive"], "objects": objects}
 
 
+PEDESTRIAN_MALL_ACTOR_TINT = (210 / 255, 200 / 255, 200 / 255, 1.)
+
+
+def member_lighting_sample(post, target):
+    source = post.get("memberLighting")
+    if not isinstance(source, dict) or (source.get("memberId"), source.get("suitId")) != (target["member"], target["suit"]):
+        return None
+    draws = source.get("visibleMaterials")
+    if not isinstance(draws, list) or len(draws) > 6:
+        return None
+    colors = ("_AmbientColor", "_TintColor", "_RimlightColor", "_RimlightDirection")
+    scalars = ("_RimglightIntensity", "_RimglightPower")
+    body = []
+    for draw in draws:
+        if not isinstance(draw, dict) or draw.get("body") is not True or draw.get("shader") != "AS/Member":
+            continue
+        material, renderer, slot = draw.get("materialId"), draw.get("rendererId"), draw.get("materialSlot")
+        values, controllers = draw.get("properties"), draw.get("controllerMatches")
+        if any(type(value) is not int for value in (material, renderer, slot)) or not 0 <= slot < 16 or not isinstance(values, dict):
+            continue
+        row = {"materialId": material, "rendererId": renderer, "materialSlot": slot, "properties": {}}
+        if isinstance(controllers, dict):
+            row["controllerMatches"] = {name: controllers[name] for name in ("ambient", "rim")
+                                        if type(controllers.get(name)) is bool}
+        for key in colors:
+            value = values.get(key)
+            if (isinstance(value, list) and len(value) == 4 and
+                    all(type(channel) in (int, float) and math.isfinite(channel) for channel in value)):
+                row["properties"][key] = value
+        for key in scalars:
+            value = values.get(key)
+            if type(value) in (int, float) and math.isfinite(value):
+                row["properties"][key] = value
+        ambient, tint = (row["properties"].get(name) for name in ("_AmbientColor", "_TintColor"))
+        row["matchesSource"] = bool(ambient and tint and abs(ambient[3]) <= .00002 and
+                                    all(abs(value - expected) <= .00002
+                                        for value, expected in zip(tint, PEDESTRIAN_MALL_ACTOR_TINT)))
+        body.append(row)
+    return {"seconds": round(post["seconds"], 6), "frame": post["frame"], "bodyMaterials": body} if body else None
+
+
 class Playback:
     def __init__(self, target):
         self.target = target
@@ -622,6 +664,7 @@ class Playback:
         self.standing_mic_draws = 0
         self.backdrop_readback = []
         self.pedestrian_mall_readback = []
+        self.member_lighting_readback = []
         self.render_hook_armed = False
         self.last_post_frame = None
 
@@ -708,6 +751,10 @@ class Playback:
         mall = pedestrian_mall_sample(post)
         if mall is not None:
             self.pedestrian_mall_readback.append(mall)
+        if self.target.get("verifyPedestrianMallActorLighting"):
+            lighting = member_lighting_sample(post, self.target)
+            if lighting is not None:
+                self.member_lighting_readback.append(lighting)
         if self.target.get("verifyDetachedDonorPost"):
             self.observe_optics(post)
         if self.post_transform:
@@ -897,6 +944,14 @@ class Playback:
                                     for item in row["objects"].values()) for row in rows))
             result["nativePedestrianMall"] = {"verified": verified, "samples": len(rows), "visibleFrames": visible,
                                              "firstSample": rows[0] if rows else None}
+        if self.target.get("verifyPedestrianMallActorLighting"):
+            rows = self.member_lighting_readback
+            opening = [row for row in rows if .75 <= row["seconds"] <= 2.6]
+            late = [row for row in rows if 78 <= row["seconds"] <= 83.2]
+            verified = bool(opening and late and all(item["matchesSource"] for row in rows for item in row["bodyMaterials"]))
+            result["nativeMemberLighting"] = {"verified": verified, "captureSource": "original-main-camera-post-render",
+                                              "ambientAlphaExpected": 0., "tintExpected": PEDESTRIAN_MALL_ACTOR_TINT,
+                                              "samples": rows}
         return result
 
     def metrics(self):
@@ -976,7 +1031,7 @@ def run_registered(context):
                 observing_entry, proof.get("nativeSelectedPickerStage"), playback.ribbon is not None,
                 target.get("verifyNativeStageIdentity") is True, target.get("verifyDetachedDonorPost") is True,
                 target.get("verifyStandingMicHidden") is True, target.get("verifyStageBackdrop") is True,
-                target.get("verifyPedestrianMall") is True), timeout=8)
+                target.get("verifyPedestrianMall") is True, target.get("verifyPedestrianMallActorLighting") is True), timeout=8)
             if observing_entry:
                 entry.observe(sample.get("scene"), sample.get("entry"))
             playback.observe(sample, time.monotonic())
@@ -1025,11 +1080,15 @@ def run_registered(context):
             require(proof["nativePedestrianMall"]["verified"], "The selected native stage did not render the actual Pedestrian Mall.")
             require(len(playback.knee_readback) >= 3 and proof["nativeMemberRibbon"]["verified"],
                     "The native Pedestrian Mall playback did not establish the existing body and ribbon motion.")
+        if target.get("verifyPedestrianMallActorLighting"):
+            proof["phase"] = "member-lighting"
+            require(proof["nativeMemberLighting"]["verified"], "The visible Nico body did not receive the source ambient lighting.")
         proof.update(status="verified", phase="finished")
         result["status"] = VERIFIED
     except (AssertionError, RuntimeError, ValueError, OSError, KeyError) as error:
         if playback is not None and proof["phase"] not in {"stage-identity", "member-prop", "stage-transform", "stage-shafts", "stage-cracker",
-                                                          "camera-optics", "standing-microphone", "stage-backdrop", "pedestrian-mall"}:
+                                                          "camera-optics", "standing-microphone", "stage-backdrop", "pedestrian-mall",
+                                                          "member-lighting"}:
             proof["phase"] = playback.phase
         proof.update(failureType=type(error).__name__)
         sites = {"run_registered", "metrics", "observe", "observe_finish", "identity", "require_standalone"}

@@ -6,7 +6,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from registered_replay import PEDESTRIAN_MALL_OBJECTS, Playback, RibbonWitness, StageCrackerWitness, StageShaftWitness, StageTransformWitness
+from registered_replay import PEDESTRIAN_MALL_ACTOR_TINT, PEDESTRIAN_MALL_OBJECTS, Playback, RibbonWitness
+from registered_replay import StageCrackerWitness, StageShaftWitness, StageTransformWitness
 from registered_replay import cracker_receipt, original_tab, run_registered, stage_rig_receipt
 
 
@@ -44,6 +45,32 @@ def cracker(row, **changes):
 
 
 class RegisteredReplayTest(unittest.TestCase):
+    def test_source_ambient_is_read_from_visible_nico_body_at_opening_and_later(self):
+        replay = Playback({**TARGET, "verifyPedestrianMallActorLighting": True})
+        visible_body = {"materialId": -44, "rendererId": 20, "materialSlot": 0, "shader": "AS/Member", "body": True,
+                        "controllerMatches": {"ambient": True, "privateRef": "must stay on the runner"},
+                        "properties": {"_AmbientColor": [1, 1, 1, 0], "_TintColor": list(PEDESTRIAN_MALL_ACTOR_TINT),
+                                       "_RimglightIntensity": .35, "_RimglightPower": 13, "private": 30}}
+
+        def observe(second, draw=visible_body, *, suit=TARGET["suit"]):
+            light = {"memberId": TARGET["member"], "suitId": suit, "visibleMaterials": [draw]}
+            post = sample(second, phase="main-camera-post-render", memberLighting=light)
+            replay.observe(sample(second + .14, stagePostRender=post), second + .14)
+            return replay.snapshot()["nativeMemberLighting"]
+
+        self.assertFalse(observe(1.9)["verified"])
+        self.assertFalse(observe(79.1, suit=7)["verified"])
+        self.assertFalse(observe(79.5, dict(visible_body, body=False))["verified"])
+        receipt = observe(80.)
+        self.assertTrue(receipt["verified"])
+        self.assertEqual(len(receipt["samples"]), 2)
+        body = receipt["samples"][0]["bodyMaterials"][0]
+        self.assertEqual(body["controllerMatches"], {"ambient": True})
+        self.assertEqual(body["properties"]["_RimglightIntensity"], .35)
+        self.assertNotIn("private", body["properties"])
+        donor_tint = dict(visible_body["properties"], _TintColor=[.3, .3, .3, 1])
+        self.assertFalse(observe(81., dict(visible_body, properties=donor_tint))["verified"])
+
     def test_pedestrian_mall_requires_the_authored_meshes_and_hidden_donor_boards(self):
         rig = {"matches": 1, "rootEnumeration": True, "relativePath": "Model/ElichikaStageRig"}
         self.assertTrue(stage_rig_receipt(rig, pedestrian_mall=True)["verified"])

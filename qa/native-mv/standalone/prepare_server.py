@@ -72,6 +72,7 @@ def playback_registration(package, installed):
             "scene": "bg0006_01_s1", "stageModelKey": "mvstage_60bd4cd09c596a0e", "verifyCorrectedProp": True,
             "observeAnimatedRibbon": True, "verifyNativeStageIdentity": True, "verifyDetachedDonorPost": True,
             "verifyStandingMicHidden": True, "verifyPedestrianMall": True,
+            "verifyPedestrianMallActorLighting": True,
             "verifyStandalonePickerSlots": True}
 
 
