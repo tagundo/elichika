@@ -2,6 +2,9 @@ package com.tagundo.elichika.mv;
 
 import android.app.Activity;
 import android.content.res.Configuration;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteException;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
@@ -26,6 +29,8 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.function.BooleanSupplier;
 
@@ -237,11 +242,24 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     }
 
     private void configureInstalledStageMotion() throws IOException {
-        final Path folder = activity.getFilesDir().toPath().resolve("native-stage-motion");
-        if (Files.notExists(folder, LinkOption.NOFOLLOW_LINKS)) return;
+        final Path root = activity.getFilesDir().toPath();
+        final String digest = selection.region() == UnityMvHost.Region.GL
+                ? installedStageMotionDigest(root.resolve("assets/db/gl/masterdata.db"), selection.liveId())
+                : null;
+        if ("".equals(digest)) return;
+
+        final Path folder = root.resolve("native-stage-motion");
+        if (digest == null && Files.notExists(folder, LinkOption.NOFOLLOW_LINKS)) return;
         if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid installed stage motion folder");
-        final Path input = folder.resolve(asset + ".bin");
-        if (Files.notExists(input, LinkOption.NOFOLLOW_LINKS)) return;
+        final Path input;
+        if (digest == null) {
+            input = folder.resolve(asset + ".bin");
+            if (Files.notExists(input, LinkOption.NOFOLLOW_LINKS)) return;
+        } else {
+            final Path assetFolder = folder.resolve(Integer.toString(asset));
+            if (!Files.isDirectory(assetFolder, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid installed stage motion asset folder");
+            input = assetFolder.resolve(digest + ".bin");
+        }
         if (!Files.isRegularFile(input, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid installed stage motion file");
         final long bytes = Files.size(input);
         if (bytes <= 0 || bytes > MAX_STAGE_MOTION_BYTES) throw new IOException("Invalid installed stage motion size");
@@ -250,8 +268,55 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
             stream.readFully(payload);
             if (stream.read() != -1) throw new IOException("Installed stage motion changed while reading");
         }
+        if (digest != null) verifyInstalledStageMotion(payload, digest);
         if (!configureOriginalStageMotion(payload)) {
             throw new IOException("Installed stage motion is incompatible with the selected MV");
+        }
+    }
+
+    private static String installedStageMotionDigest(Path catalog, int live) throws IOException {
+        if (Files.notExists(catalog, LinkOption.NOFOLLOW_LINKS)) return null;
+        if (!Files.isRegularFile(catalog, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid installed MV catalog");
+        try (SQLiteDatabase db = SQLiteDatabase.openDatabase(catalog.toString(), null, SQLiteDatabase.OPEN_READONLY)) {
+            boolean hasMotionColumn = false;
+            try (Cursor columns = db.rawQuery("PRAGMA table_info(_elichika_mv_song_pack_receipt)", null)) {
+                final int name = columns.getColumnIndexOrThrow("name");
+                while (columns.moveToNext()) {
+                    if ("stage_motion_sha256".equals(columns.getString(name))) {
+                        hasMotionColumn = true;
+                        break;
+                    }
+                }
+            }
+            if (!hasMotionColumn) return null;
+            try (Cursor receipt = db.rawQuery(
+                    "SELECT stage_motion_sha256 FROM _elichika_mv_song_pack_receipt WHERE live_id = ?",
+                    new String[]{Integer.toString(live)})) {
+                if (!receipt.moveToFirst() || receipt.isNull(0)) return null;
+                final String digest = receipt.getString(0);
+                if (!digest.isEmpty() && !digest.matches("[0-9a-f]{64}")) {
+                    throw new IOException("Invalid installed stage motion digest");
+                }
+                return digest;
+            }
+        } catch (SQLiteException failure) {
+            throw new IOException("Could not read the installed MV catalog", failure);
+        }
+    }
+
+    private static void verifyInstalledStageMotion(byte[] payload, String digest) throws IOException {
+        final byte[] actual;
+        try {
+            actual = MessageDigest.getInstance("SHA-256").digest(payload);
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IOException("SHA-256 is unavailable", unavailable);
+        }
+        final byte[] expected = new byte[actual.length];
+        for (int i = 0; i < expected.length; ++i) {
+            expected[i] = (byte) Integer.parseInt(digest.substring(2 * i, 2 * i + 2), 16);
+        }
+        if (!MessageDigest.isEqual(actual, expected)) {
+            throw new IOException("Installed stage motion failed digest verification");
         }
     }
 

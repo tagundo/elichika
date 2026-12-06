@@ -88,6 +88,10 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
         return 4;
     }
 
+    public static boolean supportsVersionedStageMotion() {
+        return true;
+    }
+
     public static void attach(WebView view) {
         if (ATTACHED.containsKey(view) || !(view.getContext() instanceof Activity activity) ||
                 !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
