@@ -1,4 +1,4 @@
-"""Measure display brightness on the common original-engine front-bell fur."""
+"""Measure display brightness on the original-engine fur and solid bell."""
 
 from statistics import fmean, median
 
@@ -6,7 +6,7 @@ from PIL import Image
 
 
 def compare_front_fur(frames, directory, lip):
-    """Use the same stable pixels attributable to the fur in both captures."""
+    """Use matching fur pixels and a separate solid-only strip in both poses."""
     cx, cy, rx, ry = lip
     crop = (int(cx - 1.22 * rx), int(cy - .65 * ry), int(cx + 1.22 * rx) + 1, int(cy + 1.22 * ry) + 1)
 
@@ -21,21 +21,36 @@ def compare_front_fur(frames, directory, lip):
         r, g, b = pixel
         return .2126*r + .7152*g + .0722*b
 
+    def summary(before, after):
+        differences = [new-old for old, new in zip(before, after, strict=True)]
+        count = len(differences)
+        return {
+            'pixels': count,
+            'baselineMeanLuma': fmean(before) if count else None,
+            'candidateMeanLuma': fmean(after) if count else None,
+            'medianLumaGain': median(differences) if count else None,
+            'brighterFraction': sum(value > 0 for value in differences) / count if count else None,
+        }
+
     images = []
     for frame in frames:
         states = frame['furVisibility']
         images.extend(pixels(image) for image in (frame, states['hidden'], states['restored']))
 
     before_luma, after_luma = [], []
-    before_visible = after_visible = union = solid_count = changed_solid = 0
+    before_solid, after_solid = [], []
+    before_visible = after_visible = union = 0
     width = crop[2] - crop[0]
     for index, (old, old_off, old_restored, new, new_off, new_restored) in enumerate(zip(*images, strict=True)):
         y, x = divmod(index, width)
         x, y = (x + crop[0] + .5 - cx) / rx, (y + crop[1] + .5 - cy) / ry
         distance = x*x + y*y
-        if distance <= .58**2:
-            solid_count += 1
-            changed_solid += delta(old_off, new_off) > 3
+        # The separate inner cone strip stays clear of the rear rim and center horn.
+        if y >= .1 and .5**2 <= distance <= .8**2:
+            if max(delta(old, old_off), delta(old_off, old_restored),
+                   delta(new, new_off), delta(new_off, new_restored)) <= 3:
+                before_solid.append(luma(old_off))
+                after_solid.append(luma(new_off))
         # The lower and side strips lie in front of the rear fur ring.
         if y < -.15 or not .92**2 <= distance <= 1.19**2 or delta(old_off, new_off) > 3:
             continue
@@ -48,15 +63,13 @@ def compare_front_fur(frames, directory, lip):
             before_luma.append((luma(old) + luma(old_restored)) / 2)
             after_luma.append((luma(new) + luma(new_restored)) / 2)
 
-    count = len(before_luma)
-    differences = [new-old for old, new in zip(before_luma, after_luma, strict=True)]
+    fur, solid = summary(before_luma, after_luma), summary(before_solid, after_solid)
+    contrast = {}
+    if fur['pixels'] and solid['pixels']:
+        contrast = {arm:fur[f'{arm}MeanLuma'] - solid[f'{arm}MeanLuma'] for arm in ('baseline', 'candidate')}
+        contrast['change'] = contrast['candidate'] - contrast['baseline']
     return {
-        'crop': list(crop), 'commonFurPixels': count, 'baselineFurPixels': before_visible,
-        'candidateFurPixels': after_visible, 'sharedFurFraction': count / max(1, union),
-        'baselineMeanLuma': fmean(before_luma) if count else None,
-        'candidateMeanLuma': fmean(after_luma) if count else None,
-        'medianLumaGain': median(differences) if count else None,
-        'brighterFraction': sum(value > 0 for value in differences) / count if count else None,
-        'solidControlPixels': solid_count, 'solidControlChangedPixels': changed_solid,
-        'solidControlMatchFraction': 1 - changed_solid / max(1, solid_count),
+        'crop': list(crop), 'baselineFurPixels': before_visible, 'candidateFurPixels': after_visible,
+        'sharedFurFraction': fur['pixels'] / max(1, union),
+        'fur': fur, 'solid': solid, 'furMinusSolidMeanLuma': contrast,
     }

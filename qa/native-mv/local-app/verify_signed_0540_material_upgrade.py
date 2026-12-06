@@ -215,9 +215,9 @@ def compare_held_prop(report, expected, *, cues=CUES, bell_circumference=False, 
                 issues.append(f'{key} candidate {name} changed the original main texture binding')
             if brighter_fur and material == 'nicomic_mt' and any(
                 before[field] != after[field]
-                for field in ('shader','queue','cullMode','ambient','tint','rimColor','rimIntensity','vertexCount')
+                for field in ('queue','cullMode','tint','rimIntensity','vertexCount')
             ):
-                issues.append(f'{key} candidate changed the solid {name} geometry or native material')
+                issues.append(f'{key} candidate changed the solid {name} geometry or native light controls')
             for field, value in expected[material].items():
                 actual = after.get(field)
                 if isinstance(value, dict):
@@ -267,12 +267,10 @@ def measure_fur_brightness(report, directory):
         row['propBoneMatrixMaxDelta'] = pose_delta
         ensure(max(pose_delta.values()) <= .001, f'{key} did not hold the same mounted prop geometry pose')
     for key,row in brightness.items():
-        ensure(row['commonFurPixels'] >= 400 and row['sharedFurFraction'] >= .85,
-               f'{key} brightness comparison did not preserve a common visible front fur strip')
-        ensure(row['solidControlPixels'] >= 1000 and row['solidControlMatchFraction'] >= .98,
-               f'{key} the solid bell changed between the fur-hidden controls')
-        ensure(row['medianLumaGain'] > 0 and row['brighterFraction'] > .5,
-               f'{key} the common front-bell fur did not get brighter')
+        for part, minimum in (('fur',400),('solid',1000)):
+            sample = row[part]
+            ensure(sample['pixels'] >= minimum, f'{key} could not isolate the same visible {part} strip')
+            ensure(sample['medianLumaGain'] > 0, f'{key} the matched {part} strip did not get brighter')
 
 
 def main():

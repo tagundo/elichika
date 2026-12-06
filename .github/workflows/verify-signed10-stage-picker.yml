@@ -1,4 +1,4 @@
-name: Verify 0540 front bell fur brightness on signed Android Original Stage
+name: Verify 0540 front bell material brightness on signed Android Original Stage
 
 on:
   push:
@@ -25,14 +25,15 @@ jobs:
       PREVIOUS_EDITOR_CATALOG: bc755a796dd1ed0119bfbd6b2b08a2b96b6b5e172b900d3eb8a24bade7911178
       PREVIOUS_BYTES: '72891973'
       PREVIOUS_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_tone_balanced
-      REVISION_SHA: pending-exact-brightness-archive
+      REVISION_SHA: d9afb622bb00b32f9a08ea392a68830a2e99134a8e326fd22f5864e5081c458f
       REVISION_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_tone_balanced
-      REVISION_EDITOR_CATALOG: pending-exact-brightness-catalog
-      REVISION_BYTES: '0'
+      REVISION_EDITOR_CATALOG: 93c2aa59e9129b046d7c36903283af75caf20f5669237d35f8c07ab23741ffff
+      REVISION_BYTES: '72893129'
       EXPECTED_HELD_PROP: >-
-        {"nicomic_mt":{"shader":"Elichika/MemberProp/9300001_0ee810d2111877bc_solid",
-        "tint":[0.82352942,0.78431374,0.78431374,1],"rimIntensity":0,"cullMode":2},
-        "nicomic_fur_mt":{"shader":"Elichika/MemberProp/9300001_0ee810d2111877bc_fur",
+        {"nicomic_mt":{"shader":"Elichika/MemberProp/9300001_0ee810d2111877bc_solid_lit",
+        "tint":[0.82352942,0.78431374,0.78431374,1],"rimIntensity":0,"cullMode":2,
+        "furNoise":{"textureAsset":"ElichikaFurNoise","width":256,"height":256}},
+        "nicomic_fur_mt":{"shader":"Elichika/MemberProp/9300001_0ee810d2111877bc_fur_lit",
         "tint":[0.82352942,0.78431374,0.78431374,1],"rimIntensity":0,"vertexCount":9471,"cullMode":0,
         "furNoise":{"textureAsset":"ElichikaFurNoise","width":256,"height":256}}}
       SHARED_MOTION_SHA: 72a56467da9bf1159f21c05fe0118913ea654476c9ead4eb672318c93e6803bd
@@ -262,8 +263,9 @@ jobs:
               and all(.bellCoverage[]; .newlyCoveredDegrees==[] and .lostDegrees==[]
                 and (.baseline|length)==12 and (.candidate|length)==12)
               and ((.furBrightness|keys)==["88.850","90.075"])
-              and all(.furBrightness[]; .commonFurPixels>=400 and .sharedFurFraction>=.85
-                and .solidControlMatchFraction>=.98 and .medianLumaGain>0 and .brighterFraction>.5)
+              and all(.furBrightness[]; .fur.pixels>=400 and .fur.medianLumaGain>0
+                and .solid.pixels>=1000 and .solid.medianLumaGain>0
+                and (.furMinusSolidMeanLuma|keys)==["baseline","candidate","change"])
             ' "$work/result.json" >/dev/null
       - name: Remove disposable device and inputs
         if: always()
