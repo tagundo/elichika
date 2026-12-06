@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from sifac_source_control import _api, _branch, _put, _wait
 from sifac_source_relay import prepare
 
-MAX_BYTES = 48 * 1024 * 1024
+MAX_BYTES = 96 * 1024 * 1024
 PART_BYTES = 5 * 1024 * 1024
 PUBLIC = ".sifac-control/public.pem"
 READY = ".sifac-control/ribbon-ready"
