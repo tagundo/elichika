@@ -1,0 +1,274 @@
+"""Build a dedicated Android AS/Member variant with SIFAC directional diffuse."""
+
+import math
+import re
+from copy import copy
+
+from UnityPy.enums import ShaderGpuProgramType
+from UnityPy.export.ShaderConverter import ShaderSubProgram
+from UnityPy.helpers import CompressionHelper
+from UnityPy.streams import EndianBinaryReader
+
+from sifac_member_light_source import SCHEMA
+from stage_shader_emission import _DWORD, _ENTRY, _MAX_BLOB_BYTES, _append, _replace_program_code, _vector3
+
+
+_MAIN = "Hidden/AS/Member/Main"
+_MEMBER = "AS/Member"
+_MAIN_PATH_ID = 44896306225227252
+_OTHER_PASSES = ("Hidden/AS/Member/Outline/OUTLINE", "Hidden/AS/Member/Depth/DEPTH")
+_OTHER_BUNDLES = {"_asmemberdepth.shader.unity3d", "_asmemberoutline.shader.unity3d"}
+_STAGE_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\Z")
+_FEATURES = ("_CHEEK_ON", "_EMISSIVE_ON", "_MATCAP_ON")
+_FEATURE_SETS = {frozenset(k for i, k in enumerate(_FEATURES) if mask & (1 << i)) for mask in range(8)}
+_FRAGMENT = b"#ifdef FRAGMENT"
+_MAIN_HEADER = b"void main()\n{\n"
+_WORLD_TO_OBJECT = b"hlslcc_mtx4x4unity_WorldToObject"
+_WORLD_NORMAL = b"elichikaPerformerWorldNormal"
+_TINT = re.compile(
+    rb"    (?P<delta>u_xlat16_\d+\.xyz) = (?P<base>u_xlat16_\d+\.xyz) \* _TintColor\.xyz \+ \(-(?P=base)\);\n"
+    rb"    (?P=base) = _TintColor\.www \* (?P=delta) \+ (?P=base);\n"
+)
+
+
+def directional_lights(profile):
+    """Read SIFAC primary diffuse lights as direction-to-light and RGB energy."""
+    if (profile.get("schema") != SCHEMA or profile.get("directionBasis") != "sifac-native-y-up"):
+        raise ValueError("Choose a SIFAC performer light profile in its source coordinate basis.")
+    result = []
+    for light in profile["records"]:
+        if light["kind"] != "directional" or not light["groupMask"] & 2:
+            continue
+        color, direction = light["color"], light["direction"]
+        if (len(color) != 4 or any(type(value) is not int or not 0 <= value <= 255 for value in color)
+                or len(direction) != 3 or not all(math.isfinite(value) for value in direction)
+                or not math.isclose(math.hypot(*direction), 1., abs_tol=1e-5)):
+            raise ValueError("A SIFAC performer directional light is invalid.")
+        rgb = tuple(value * color[3] / (255 * 255) for value in color[:3])
+        if any(rgb):
+            x, y, z = direction
+            result.append(((-x, -y, z), rgb))
+    if not 1 <= len(result) <= 4:
+        raise ValueError("Choose a stage with one to four active SIFAC performer directional lights.")
+    return tuple(result)
+
+
+def _program_source(raw, lights):
+    reader = EndianBinaryReader(raw, endian="<")
+    program = ShaderSubProgram(reader)
+    features = frozenset(program.m_Keywords)
+    if program.m_ProgramType != ShaderGpuProgramType.kShaderGpuProgramGLES3 or features not in _FEATURE_SETS:
+        raise ValueError("The performer template has an unknown GLES feature variant.")
+    source = program.m_ProgramCode
+    if not source:
+        return raw, features, False
+
+    vertex, boundary, fragment = source.partition(_FRAGMENT)
+    if (not boundary or vertex.count(_MAIN_HEADER) != 1 or fragment.count(_MAIN_HEADER) != 1
+            or b"in highp vec3 in_NORMAL0;" not in vertex or _WORLD_TO_OBJECT + b"[4];" not in vertex
+            or b"_AmbientColor.www" not in fragment or b"_RimglightIntensity" not in fragment
+            or _WORLD_NORMAL in source):
+        raise ValueError("The performer template does not use the expected native member program layout.")
+    sites = list(_TINT.finditer(fragment))
+    if len(sites) != 1:
+        raise ValueError("The native member program does not have a unique pre-emission tint calculation.")
+    tint = sites[0]
+
+    # Unity's world-to-object matrix supplies the inverse transpose for normals.
+    # The fragment receives an interpolated world normal, independent of the camera.
+    vertex_entry = (b"out highp vec3 " + _WORLD_NORMAL + b";\n" + _MAIN_HEADER
+                    + b"    " + _WORLD_NORMAL + b" = transpose(mat3(" + _WORLD_TO_OBJECT + b"[0].xyz, "
+                    + _WORLD_TO_OBJECT + b"[1].xyz, " + _WORLD_TO_OBJECT + b"[2].xyz)) * in_NORMAL0;\n")
+    vertex = vertex.replace(_MAIN_HEADER, vertex_entry)
+    fragment = fragment[:tint.start()] + _diffuse_source(tint, lights) + fragment[tint.end():]
+    fragment = fragment.replace(_MAIN_HEADER, b"in highp vec3 " + _WORLD_NORMAL + b";\n" + _MAIN_HEADER)
+    return _replace_program_code(raw, reader, program, vertex + boundary + fragment), features, True
+
+
+def _diffuse_source(tint, lights):
+    base = tint["base"].decode("ascii")
+    lines = ["    highp vec3 elichikaN = elichikaPerformerWorldNormal;",
+             "    elichikaN *= inversesqrt(max(dot(elichikaN, elichikaN), 1.0e-12));",
+             "    mediump vec3 elichikaDiffuse = vec3(0.0);"]
+    for direction, rgb in lights:
+        lines.append(f"    elichikaDiffuse += {_vector3(rgb)} * max(dot(elichikaN, {_vector3(direction)}), 0.0);")
+    lines.extend(["    mediump vec3 elichikaHeadroom = max(_TintColor.a * (vec3(1.0) - _TintColor.rgb), vec3(0.0));",
+                  f"    mediump vec3 elichikaAdded = {base} * min(elichikaDiffuse, elichikaHeadroom);"])
+    # Preserve the original tint and subsequent rim/emission operations verbatim.
+    return ("\n".join(lines).encode("ascii") + b"\n" + tint.group()
+            + f"    {base} += elichikaAdded;\n".encode("ascii"))
+
+
+def _rewrite_blob(raw, lights):
+    if len(raw) < _DWORD.size:
+        raise ValueError("The performer shader program directory is truncated.")
+    count, = _DWORD.unpack_from(raw)
+    directory_end = _DWORD.size + count * _ENTRY.size
+    if count != 16 or directory_end > len(raw):
+        raise ValueError("The performer shader does not contain the pinned eight native GLES pairs.")
+    entries = tuple(_ENTRY.iter_unpack(raw[_DWORD.size:directory_end]))
+    output = bytearray(raw[:directory_end])
+    cursor = directory_end
+    active, empty = set(), set()
+    for index, (offset, length) in sorted(enumerate(entries), key=lambda entry: entry[1][0]):
+        if offset < cursor or length <= 0 or offset + length > len(raw) or offset % 4 or length % 4:
+            raise ValueError("The performer shader has invalid program bounds.")
+        output.extend(raw[cursor:offset])
+        program, features, changed = _program_source(raw[offset:offset + length], lights)
+        target = active if changed else empty
+        if features in target:
+            raise ValueError("The performer shader repeats a native feature variant.")
+        target.add(features)
+        _ENTRY.pack_into(output, _DWORD.size + index * _ENTRY.size, len(output), len(program))
+        output.extend(program)
+        cursor = offset + length
+    output.extend(raw[cursor:])
+    if active != empty or active != _FEATURE_SETS or len(output) > _MAX_BLOB_BYTES:
+        raise ValueError("The performer shader feature combinations are incomplete.")
+    return bytes(output), len(active)
+
+
+def _names(identity):
+    if not isinstance(identity, str) or not _STAGE_NAME.fullmatch(identity):
+        raise ValueError("Choose a unique performer shader identity.")
+    wrapper = "Elichika/Member/" + identity
+    return wrapper, "Hidden/" + wrapper + "/Main"
+
+
+def member_directional_shader(shader, profile, identity):
+    """Return a new Hidden Main tree and receipt. The original object stays untouched.
+
+    Bind the corresponding wrapper to the chosen member materials. A native
+    MemberAmbient track supplies the imported stage's multiplicative tint.
+    """
+    wrapper_name, main_name = _names(identity)
+    lights = directional_lights(profile)
+    tree = shader.read_typetree(check_read=True)
+    parsed = tree["m_ParsedForm"]
+    if (int(shader.assets_file.target_platform) != 13 or tuple(shader.version[:2]) != (2018, 4)
+            or parsed["m_Name"] != _MAIN or tree["platforms"] != [9] or tree["offsets"] != [0]
+            or tree["compressedLengths"] != [len(tree["compressedBlob"])]
+            or len(tree["decompressedLengths"]) != 1 or not 0 < tree["decompressedLengths"][0] <= _MAX_BLOB_BYTES):
+        raise ValueError("Choose the compatible Unity 2018.4 Android Hidden AS/Member Main shader.")
+    original = CompressionHelper.decompress_lz4(bytes(tree["compressedBlob"]), tree["decompressedLengths"][0])
+    updated, variants = _rewrite_blob(original, lights)
+    packed = CompressionHelper.compress_lz4(updated)
+    tree.update(m_Name=main_name, compressedBlob=packed, compressedLengths=[len(packed)],
+                decompressedLengths=[len(updated)])
+    parsed["m_Name"] = main_name
+    return tree, {"wrapper": wrapper_name, "main": main_name, "variants": variants,
+                  "worldLights": [{"direction": direction, "rgb": rgb} for direction, rgb in lights]}
+
+
+def member_directional_wrapper(shader, identity, *, main_file_id, main_path_id):
+    """Return a private wrapper with its Main UsePass and dependency replaced."""
+    wrapper_name, main_name = _names(identity)
+    tree = shader.read_typetree(check_read=True)
+    parsed = tree["m_ParsedForm"]
+    passes = [render_pass for subshader in parsed["m_SubShaders"] for render_pass in subshader["m_Passes"]]
+    main_dependencies = [pointer for pointer in tree["m_Dependencies"] if pointer["m_PathID"] == _MAIN_PATH_ID]
+    if (int(shader.assets_file.target_platform) != 13 or tuple(shader.version[:2]) != (2018, 4)
+            or parsed["m_Name"] != _MEMBER or tuple(p["m_UseName"] for p in passes) != (_MAIN + "/MAIN", *_OTHER_PASSES)
+            or len(main_dependencies) != 1 or main_file_id < 0 or not main_path_id):
+        raise ValueError("Choose the original Unity 2018.4 Android AS/Member wrapper and a valid Main dependency.")
+    tree["m_Name"] = parsed["m_Name"] = wrapper_name
+    passes[0]["m_UseName"] = main_name + "/MAIN"
+    main_dependencies[0].update(m_FileID=main_file_id, m_PathID=main_path_id)
+    return tree
+
+
+def bind_member_directional_shaders(member_asset, wrapper_shader, main_shader, profile, identity):
+    """Embed matched local shaders into a private copy of the native member asset.
+
+    The caller supplies a song-scoped model CAB and keeps the original model's
+    dependency closure in the asset catalog. The source shader objects are read
+    only. Only materials using the original AS/Member wrapper are rebound.
+    """
+    if (int(member_asset.target_platform) != 13 or tuple(member_asset.version[:2]) != (2018, 4)
+            or member_asset.header.version != main_shader.assets_file.header.version
+            or main_shader.serialized_type.old_type_hash != wrapper_shader.serialized_type.old_type_hash):
+        raise ValueError("Choose a Unity 2018.4 Android member model with the matching Shader object layout.")
+    bundle = _asset_bundle(member_asset)
+    bundle_tree = bundle.read_typetree(check_read=True)
+    preload = bundle_tree["m_PreloadTable"]
+    containers = [entry for _, entry in bundle_tree["m_Container"]]
+    if not containers or any(entry["preloadIndex"] != 0 or entry["preloadSize"] != len(preload) for entry in containers):
+        raise ValueError("The member bundle does not preload all objects with its character prefab.")
+    if bundle_tree["m_MainAsset"]["asset"]["m_PathID"]:
+        raise ValueError("The member bundle uses an unsupported main asset preload range.")
+
+    externals = list(member_asset.externals)
+    wrapper_cab = wrapper_shader.assets_file.name.casefold()
+    original_wrappers = [index for index, ext in enumerate(externals, 1) if ext.name.casefold() == wrapper_cab]
+    if len(original_wrappers) != 1:
+        raise ValueError("The member bundle must reference the original member wrapper once.")
+    stock_file_id = original_wrappers[0]
+    materials = []
+    stock_pointer = {"m_FileID": stock_file_id, "m_PathID": wrapper_shader.path_id}
+    first_id = max(member_asset.objects) + 1
+    if first_id >= (1 << 63) - 1:
+        raise ValueError("The member model has no free path IDs for the private shaders.")
+    main_id, wrapper_id = first_id, first_id + 1
+    wrapper_pointer = {"m_FileID": 0, "m_PathID": wrapper_id}
+    for material in member_asset.objects.values():
+        if material.type.name == "Material":
+            tree = material.read_typetree(check_read=True)
+            if tree["m_Shader"] == stock_pointer:
+                tree["m_Shader"] = wrapper_pointer
+                materials.append((material, tree))
+    if not materials:
+        raise ValueError("The member prefab has no material using this stock AS/Member wrapper.")
+
+    main_tree, receipt = member_directional_shader(main_shader, profile, identity)
+    wrapper_tree = member_directional_wrapper(wrapper_shader, identity, main_file_id=0, main_path_id=main_id)
+    if main_tree["m_Dependencies"] or any(tree["m_NonModifiableTextures"] for tree in (main_tree, wrapper_tree)):
+        raise ValueError("The native member shader contains an unexpected texture or Main dependency.")
+    old_wrapper_external = wrapper_shader.assets_file.externals
+    for pointer in wrapper_tree["m_Dependencies"]:
+        if pointer["m_PathID"] == main_id and pointer["m_FileID"] == 0:
+            continue
+        source_id = pointer["m_FileID"]
+        if not 0 <= source_id <= len(old_wrapper_external):
+            raise ValueError("The native member wrapper has an invalid shader dependency.")
+        pointer["m_FileID"] = (_retain_external(externals, old_wrapper_external[source_id - 1])
+                               if source_id else stock_file_id)
+
+    stock_shader_bundle = _asset_bundle(wrapper_shader.assets_file)
+    stock_bundles = set(stock_shader_bundle.read_typetree(check_read=True)["m_Dependencies"])
+    if stock_bundles != _OTHER_BUNDLES | {"_asmembermain.shader.unity3d"}:
+        raise ValueError("The original member shader bundle has a different render pass closure.")
+    for name in sorted(_OTHER_BUNDLES - set(bundle_tree["m_Dependencies"])):
+        bundle_tree["m_Dependencies"].append(name)
+    shader_preload = [*wrapper_tree["m_Dependencies"], wrapper_pointer]
+    new_preload = [pointer for pointer in shader_preload if pointer not in preload]
+    bundle_tree["m_PreloadTable"] = [*new_preload, *preload]
+    for item in containers:
+        item["preloadSize"] += len(new_preload)
+
+    member_asset.externals[:] = externals
+    shader_type = len(member_asset.types)
+    member_asset.types.append(main_shader.serialized_type)
+    _append(member_asset, main_shader, main_id, main_tree, shader_type)
+    _append(member_asset, wrapper_shader, wrapper_id, wrapper_tree, shader_type)
+    for material, tree in materials:
+        material.save_typetree(tree)
+    bundle.save_typetree(bundle_tree)
+    return {**receipt, "mainPathId": main_id, "wrapperPathId": wrapper_id,
+            "materials": [tree["m_Name"] for _, tree in materials]}
+
+
+def _asset_bundle(asset):
+    bundles = [obj for obj in asset.objects.values() if obj.type.name == "AssetBundle"]
+    if len(bundles) != 1:
+        raise ValueError("Choose one native Unity AssetBundle.")
+    return bundles[0]
+
+
+def _retain_external(externals, item):
+    matches = [index for index, ext in enumerate(externals, 1) if ext.name.casefold() == item.name.casefold()]
+    if len(matches) > 1:
+        raise ValueError("The member bundle repeats a render pass dependency.")
+    if matches:
+        return matches[0]
+    externals.append(copy(item))
+    return len(externals)
