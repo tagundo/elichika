@@ -6,7 +6,7 @@ import math
 import os
 from pathlib import Path
 import re
-from subprocess import TimeoutExpired
+from subprocess import PIPE, TimeoutExpired, run as subprocess_run
 from tempfile import TemporaryDirectory
 import time
 
@@ -56,6 +56,37 @@ def send(repo, run, attempt, path):
     _put(repo, branch, READY, str(size).encode("ascii"))
 
 
+def _fetch_chunks(repo, branch, sealed_size):
+    head = _api(f"repos/{repo}/git/ref/heads/{branch}")["object"]["sha"]
+    if re.fullmatch(r"[0-9a-f]{40}", head) is None:
+        raise ValueError("The sealed transfer ref has no verified commit identity.")
+    tree = _api(f"repos/{repo}/git/trees/{head}?recursive=1")
+    if tree.get("truncated") is not False:
+        raise ValueError("The sealed transfer tree is incomplete.")
+    entries = {row["path"]: row for row in tree["tree"] if row.get("type") == "blob"}
+    sealed = bytearray()
+    for index in range(math.ceil(sealed_size / PART_BYTES)):
+        row = entries.get(object_name(index), {})
+        oid, length = row.get("sha", ""), row.get("size")
+        if re.fullmatch(r"[0-9a-f]{40}", oid) is None or length != min(PART_BYTES, sealed_size - len(sealed)):
+            raise ValueError(f"Encrypted part {index + 1} is absent or its size differs from the exact transfer.")
+        for retry in range(3):
+            try:
+                packet = subprocess_run(
+                    ["gh", "api", "-H", "Accept: application/vnd.github.raw+json", f"repos/{repo}/git/blobs/{oid}"],
+                    stdout=PIPE, stderr=PIPE, timeout=30, check=False,
+                )
+            except TimeoutExpired:
+                packet = None
+            if packet and not packet.returncode and len(packet.stdout) == length:
+                sealed.extend(packet.stdout)
+                break
+            time.sleep(retry + 1)
+        else:
+            raise ValueError(f"Encrypted part {index + 1} could not be read from its pinned Git blob.")
+    return sealed
+
+
 def receive(repo, run, attempt, commit, output, size, expected):
     if not 1 <= size <= MAX_BYTES or re.fullmatch(r"[0-9a-f]{64}", expected) is None:
         raise ValueError("Invalid pinned private fixture identity.")
@@ -69,17 +100,7 @@ def receive(repo, run, attempt, commit, output, size, expected):
             _put(repo, branch, PUBLIC, public)
             if _wait(repo, branch, READY, 600) != str(size).encode("ascii"):
                 raise ValueError("The sender supplied a different candidate size.")
-            sealed = bytearray()
-            for index in range(math.ceil(sealed_size / PART_BYTES)):
-                row = _api(f"repos/{repo}/contents/{object_name(index)}?ref={branch}")
-                oid, length = row["sha"], row["size"]
-                if re.fullmatch(r"[0-9a-f]{40}", oid) is None or length != min(PART_BYTES, sealed_size-len(sealed)):
-                    raise ValueError("A sealed candidate part differs from its receipt.")
-                packet = _api(f"repos/{repo}/git/blobs/{oid}")
-                block = base64.b64decode(packet["content"])
-                if len(block) != length:
-                    raise ValueError("A sealed candidate part is incomplete.")
-                sealed.extend(block)
+            sealed = _fetch_chunks(repo, branch, sealed_size)
         finally:
             _api("--method", "DELETE", f"repos/{repo}/git/refs/heads/{branch}")
         rsa_path = worker / "private.pem"
@@ -116,7 +137,16 @@ def main():
             send(args.repo, args.run, args.attempt, args.input)
         else:
             receive(args.repo, args.run, args.attempt, args.commit, args.output, args.bytes, args.sha256)
-    except (InvalidTag, KeyError, OSError, ValueError, TimeoutExpired):
+    except InvalidTag:
+        parser.exit(1, "The sealed transfer did not authenticate with this runner's key and receipt.\n")
+    except ValueError as error:
+        # Every explicit transfer check uses bounded status text. Unexpected
+        # library errors may include unsigned input, so report only known messages.
+        note = str(error)
+        if note.startswith("Encrypted part ") and re.fullmatch(r"Encrypted part [0-9]+ [a-zA-Z .]+", note):
+            parser.exit(1, note + "\n")
+        parser.exit(1, "The single-use encrypted ribbon verification transfer failed its metadata or content check.\n")
+    except (KeyError, OSError, TimeoutExpired):
         parser.exit(1, "The single-use encrypted ribbon verification transfer failed.\n")
 
 
