@@ -1,4 +1,4 @@
-"""Capture the actual Android Original 0540 Stage viewport on disposable QA."""
+"""Capture playing frames from the signed Android Original 0540 Stage."""
 
 from hashlib import sha256
 import json
@@ -10,6 +10,10 @@ from PIL import Image, ImageChops
 from editor_transport_qa import APP, ensure, position, wait_for
 
 
+SEEK_ACK = re.compile(
+    r"\bOriginal seek token=(\d+) target=(\d+(?:\.\d+)?) "
+    r"timeline=\d+(?:\.\d+)?/(\d+(?:\.\d+)?) audioMS=-?\d+/(\d+) result=1\b")
+SCREEN_TIMES = re.compile(r"(?m)^(\d{1,2}) (\d{18,20}) (\d{18,20})$")
 TIME = re.compile(r"(?<!\d)(\d+):(\d{2}(?:\.\d+)?)\s*/\s*(\d+):(\d{2}(?:\.\d+)?)(?!\d)")
 BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 PLAY = ("Play", "재생", "再生")
@@ -143,34 +147,73 @@ def expand_preview(device, pid, initial, tree, select, tap):
     return final, observed
 
 
-def held_picture(device, pid, worker, viewport, directory, timestamp, tree, select, tap):
-    paused = seek(device, timestamp, tree, select, tap)
-    frame = visible_picture(device, pid, worker, viewport, directory)
-    nodes = tree(device)
-    after = live_clock(nodes)
-    ensure(after is not None and abs(after[0] - paused) <= .04, "The named Original snapshot was not at a held playhead")
-    return frame, paused, nodes
+def active_frame(device, pid, worker, viewport, directory, timestamp, tree, select, tap, observe_frame):
+    for lead in (.80, 1.20):
+        old_tokens = {match[1] for match in SEEK_ACK.finditer(device.native_mv_log(worker))}
+        held = seek(device, timestamp - lead, tree, select, tap)
 
+        def seek_ack():
+            for match in reversed(list(SEEK_ACK.finditer(device.native_mv_log(worker)))):
+                token, requested, director, audio = match.groups()
+                if token not in old_tokens and abs(float(requested) - held) < .045 and abs(float(director) - held) < .06 \
+                        and abs(int(audio) / 1000 - held) < .09:
+                    return {"token": int(token), "director": float(director), "audioMs": int(audio)}
 
-def playing_picture(device, pid, worker, viewport, directory, timestamp, tree, select, tap):
-    frame, paused, nodes = held_picture(device, pid, worker, viewport, directory, timestamp, tree, select, tap)
-    play = select(nodes, label=PLAY, enabled=True)
-    ensure(play is not None, "Stage Play was unavailable after seeking")
-    tap(device, play)
-    clock = wait_for("the original Stage clock to advance after Play", lambda: live_clock(tree(device)), 30,
-                     lambda value: value is not None and value[0] > paused + .20)
-    first = visible_picture(device, pid, worker, viewport, directory)
-    time.sleep(.8)
-    second = visible_picture(device, pid, worker, viewport, directory)
-    latest = live_clock(tree(device))
-    change = picture_change(first, second)
-    motion = {"requestedSeconds": timestamp, "snapshotSeconds": paused, "playingSeconds": clock[0],
-              "clockAfterPlaybackCheck": latest[0] if latest else None, "pausedToPlayingPixels": round(picture_change(frame, first), 6),
-              "playingPixelChange": round(change, 6)}
-    print(json.dumps({"nativeViewCapture": motion}), flush=True)
-    ensure(latest and latest[0] > clock[0] and change >= .002,
-           "The rendered Original viewport did not visibly advance in the requested playback window")
-    return frame, motion
+        acknowledgement = wait_for("a fresh native director/audio seek acknowledgement", seek_ack, 15)
+        play = select(tree(device), label=PLAY, enabled=True)
+        ensure(play is not None, "Stage Play was unavailable for active capture")
+        arm = observe_frame("arm")
+        ensure(arm["nativeCamera"] and abs(arm["heldSeconds"] - acknowledgement["director"]) < .06,
+               "The exact native camera and timeline did not settle to the requested lead-in")
+        remote = "/data/local/tmp/elichika-native-stage-capture"
+        device.run("shell", "mkdir", "-p", remote)
+        try:
+            tap(device, play)
+            # Measure around each Android compositor copy in Android wall time,
+            # the same clock used by the native main-camera post-render observer.
+            command = (
+                f"'i=0; while [ $i -lt 12 ]; do b=$(date +%s%N); "
+                f"screencap -p {remote}/$i.png || exit; a=$(date +%s%N); "
+                "echo $i $b $a; i=$((i+1)); sleep .04; done'"
+            )
+            times = device.run("shell", "sh", "-c", command, timeout=28)
+            native = observe_frame("finish")
+            screenshot = []
+            for index, begin, end in SCREEN_TIMES.findall(times):
+                capture_ms = (int(begin) + int(end)) / 2_000_000
+                presented = [row for row in native if 17 <= capture_ms - row["atMs"] <= 230]
+                if presented:
+                    latest = presented[-1]
+                    screenshot.append((abs(latest["seconds"] - timestamp),
+                                       round(capture_ms - latest["atMs"], 1), index, latest))
+            if not screenshot:
+                continue
+            delta, lag, index, frame = min(screenshot, key=lambda row: (row[0], row[1]))
+            if delta > .33:
+                continue
+            ensure(device.renderer_pid(pid) == worker and device.worker_viewport(pid) == viewport
+                   and any(APP in window for window in device.window_focus()),
+                   "The signed original worker or its visible viewport changed")
+            raw = directory / ".original-active.png"
+            device.run("pull", f"{remote}/{index}.png", str(raw), timeout=15)
+            try:
+                x, y, width, height = viewport
+                with Image.open(raw) as picture:
+                    ensure(0 <= x < x + width <= picture.width and 0 <= y < y + height <= picture.height,
+                           "The native viewport changed during active frame capture")
+                    image = picture.convert("RGB").crop((x, y, x + width, y + height))
+                colors = image.resize((96, 54), Image.Resampling.BOX).quantize(colors=64).getcolors(maxcolors=64)
+                ensure(len(colors or ()) >= 18, "The playing Original viewport is blank")
+                return image, {"requestedSeconds": timestamp, "renderedSeconds": frame["seconds"],
+                               "nativeFrame": frame["frame"], "renderToCaptureMs": lag,
+                               "nativeFramesObserved": len(native), "seekAck": acknowledgement,
+                               "stageObjectsActive": frame["stageObjectsActive"]}
+            finally:
+                raw.unlink(missing_ok=True)
+        finally:
+            observe_frame("finish")
+            device.run("shell", "rm", "-rf", remote, required=False)
+    raise RuntimeError("The active compositor frames missed the requested Original Stage time")
 
 
 def measure_post(device, worker, configuration, tree, select, tap):
@@ -246,18 +289,20 @@ def capture_original(device, pid, directory, tree, select, tap, *, post_observer
     ensure(set(device.original_mappings(worker)) == {"libunity.so", "libil2cpp.so"},
            "The Android worker did not map the actual Original Unity runtime")
     viewport, layout = expand_preview(device, pid, viewport, tree, select, tap)
-    frames = []
-    for timestamp, name in PNG_NAMES.items():
-        if timestamp == 80.45:
-            picture, motion = playing_picture(device, pid, worker, viewport, directory, timestamp, tree, select, tap)
-        else:
-            picture, paused, _ = held_picture(device, pid, worker, viewport, directory, timestamp, tree, select, tap)
-            motion = {"requestedSeconds": timestamp, "snapshotSeconds": paused}
-        target = directory / name
-        with target.open("xb") as output:
-            picture.save(output, format="PNG", optimize=True)
-        frames.append({"name": name, "sha256": sha256(target.read_bytes()).hexdigest(), "bytes": target.stat().st_size,
-                       **motion})
+    from signed_original_post_observer import observe
+
+    ensure(post_observer is not None, "Active native Stage capture needs the signed-worker frame observer")
+    frames, hashes = [], set()
+    with observe(device, worker, *post_observer, playing=True) as observe_frame:
+        for timestamp, name in PNG_NAMES.items():
+            picture, motion = active_frame(device, pid, worker, viewport, directory, timestamp, tree, select, tap, observe_frame)
+            target = directory / name
+            with target.open("xb") as output:
+                picture.save(output, format="PNG", optimize=True)
+            digest = sha256(target.read_bytes()).hexdigest()
+            ensure(digest not in hashes, "The original camera returned a retained frame at two different times")
+            hashes.add(digest)
+            frames.append({"name": name, "sha256": digest, "bytes": target.stat().st_size, **motion})
+            print(json.dumps({"activeOriginalStageFrame": motion}), flush=True)
     return {"scene": 93000, "viewport": list(viewport), "layout": layout, "nativeWorker": True,
-            "frames": frames,
-            "postObservation": measure_post(device, worker, post_observer, tree, select, tap) if post_observer else None}
+            "frames": frames}

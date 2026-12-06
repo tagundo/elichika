@@ -1,4 +1,4 @@
-name: Verify the 0540 backdrop and stage prop in signed Android Original
+name: Verify the 0540 backdrop during signed Android Original playback
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
 
 permissions:
   actions: read
-  contents: write # Read the R8 baseline and operate the single-use encrypted input relay.
+  contents: write # Operate the single-use encrypted input relay.
 
 jobs:
   stage-picker:
@@ -20,19 +20,15 @@ jobs:
       APP_CODE: '2026120602'
       PRODUCTION_APK_SHA: f494611b0e027e159822217d84365421ec911c6cb591219439da28efad4c849c
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      PREVIOUS_ASSET: '838345795'
-      PREVIOUS_SHA: 8e7b7d1a56d8d893c70bec66b0a20ef62f4112647448db959fa5da532e761d21
-      PREVIOUS_EDITOR_CATALOG: 6b031f9b9795a939c736d681a097fcc4865fa6c7c8cd9df98e85402c52bb9120
       REVISION_SHA: 27219152408b5287aabbe788e92a6cecc1d8958ae908c8727e7e60bf3633460e
       REVISION_EDITOR_CATALOG: 6c3134ab724b0853bda30d7b521b23ceae8cda02c384ef33bd2245903fd29bc0
       REVISION_BYTES: '43423826'
-      REVISION_EDITOR_PREDECESSORS: '4'
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Pin the exact signed build and installed predecessor
+      - name: Pin the exact signed Android build
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -75,13 +71,6 @@ jobs:
           printf '%s  %s\n' "$(cat "$work/apk.sha")" "$work/release.apk" | sha256sum --check --status
           unlink "$work/apk.zip"
           unlink "$work/receipt.zip"
-          gh api "repos/$GITHUB_REPOSITORY/releases/470192077" | jq -e \
-            --arg previous "sha256:$PREVIOUS_SHA" --argjson previousId "$PREVIOUS_ASSET" '
-              .draft==true and .tag_name=="untagged-e8fa5bc80a317c0d060a"
-              and any(.assets[]; .id==$previousId and .state=="uploaded" and .size==43465930 and .digest==$previous)
-            ' >/dev/null
-          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$PREVIOUS_ASSET" > "$work/old.sifasmv"
-          printf '%s  %s\n' "$PREVIOUS_SHA" "$work/old.sifasmv" | sha256sum --check --status
       - name: Run the signed build on disposable ARM64 Android
         shell: bash
         run: |
@@ -119,13 +108,31 @@ jobs:
           "$work/venv/bin/python" -B qa/native-mv/private-relay/sifac_ribbon_qa_relay.py receive \
             --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
             --commit "$GITHUB_SHA" --output "$work/new.sifasmv" --bytes "$REVISION_BYTES" --sha256 "$REVISION_SHA"
+      - name: Fetch pinned temporary native observer inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/signed-stage-picker"
+          toolkit=c04501f6ad25184dd63deadd9e976e835756ad2c
+          gh api "repos/$GITHUB_REPOSITORY/contents/qa/unity_main_tid.py?ref=$toolkit" --jq .content |
+            base64 --decode > "$work/unity_main_tid.py"
+          printf '%s  %s\n' 81b9238cbd4c214e1f39d5d8f9c9296a816a64c9e8574acbc58e7526c9e7432f "$work/unity_main_tid.py" |
+            sha256sum --check --status
+          curl -q --location --fail --silent --show-error --max-time 35 \
+            'https://github.com/frida/frida/releases/download/16.6.6/frida-server-16.6.6-android-arm64.xz' -o "$work/frida.xz"
+          printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" |
+            sha256sum --check --status
+          xz -dc -- "$work/frida.xz" > "$work/frida"
       - name: Capture the revised backdrop in the signed Android Original Stage
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           work="$RUNNER_TEMP/signed-stage-picker"
-          "$work/venv/bin/pip" install --disable-pip-version-check websockets==15.0.1 Pillow==11.0.0
+          "$work/venv/bin/pip" install --disable-pip-version-check websockets==15.0.1 Pillow==11.0.0 frida==16.6.6
           guest=$(docker inspect --format '{{.State.Pid}}' elichika-signed-stage-picker)
           # Passively retain bounded headers of loopback GET requests only. The
           # actual browser touches install and sends the EventSource job request.
@@ -141,29 +148,28 @@ jobs:
           grep -q 'listening on lo' "$work/observer.log"
           if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_stage_document_picker.py \
             --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$(cat "$work/apk.sha")" \
-            --previous "$work/old.sifasmv" --previous-sha256 "$PREVIOUS_SHA" --pack "$work/new.sifasmv" \
+            --pack "$work/new.sifasmv" \
             --pack-sha256 "$REVISION_SHA" --capture "$work/headers.log" --report "$work/result.json" \
-            --expected-editor-predecessors "$REVISION_EDITOR_PREDECESSORS" --require-original-mode \
+            --require-original-mode --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" \
             --private-original-frames "$work/private-frames"; then
             jq -c '{phase,failureType,originalDefaultVisible,visibleControls,trials:(.trials|map_values(del(.nativeBody)))}' "$work/result.json" || true
             exit 1
           fi
-          jq -e --arg previous "$PREVIOUS_EDITOR_CATALOG" --arg editor "$REVISION_EDITOR_CATALOG" --arg apk "$PRODUCTION_APK_SHA" --arg pack "$REVISION_SHA" \
-            --argjson predecessors "$REVISION_EDITOR_PREDECESSORS" '
+          jq -e --arg editor "$REVISION_EDITOR_CATALOG" --arg apk "$PRODUCTION_APK_SHA" --arg pack "$REVISION_SHA" '
             .status=="PASS_SIGNED_ANDROID_STAGE_ORIGINAL_CAPTURE"
             and .originalDefaultVisible==true and .apkSha256==$apk and .packageSha256==$pack
-            and .editorPredecessors==$predecessors and .androidFilesUnchangedOnRetry
-            and .trials.initial.catalogSha256==$previous and .trials.upgrade.catalogSha256==$editor and .trials.retry.catalogSha256==$editor
+            and .trials.capture.catalogSha256==$editor
             and all(.trials[]; .returnedRoute.target=="editor" and .androidDocumentsVisible and .confirmedInStage and .installComplete)
             and .nativeOriginal.scene==93000 and .nativeOriginal.nativeWorker==true
             and [.nativeOriginal.frames[].requestedSeconds] == [43,47.4,80,80.45]
             and [.nativeOriginal.frames[].name] ==
               ["0540-Backdrop-Android-Original-Stage-Medium.png","0540-Backdrop-Android-Original-Stage-Display.png",
                "0540-Backdrop-Android-Original-Stage-Wide.png","0540-Backdrop-Android-Original-Stage-Center.png"]
-            and all(.nativeOriginal.frames[]; (.snapshotSeconds - .requestedSeconds | fabs) <= 0.75)
-            and .nativeOriginal.frames[-1].playingPixelChange >= 0.002
+            and all(.nativeOriginal.frames[]; (.renderedSeconds - .requestedSeconds | fabs) <= 0.33
+                 and .nativeFrame > 0 and .nativeFramesObserved >= 2)
+            and ([.nativeOriginal.frames[].sha256] | unique | length) == 4
           ' "$work/result.json" >/dev/null
-          jq -c '{apkSha256,packageSha256,editorPredecessors,androidFilesUnchangedOnRetry,nativeOriginal}' "$work/result.json"
+          jq -c '{apkSha256,packageSha256,trials,nativeOriginal}' "$work/result.json"
       - name: Seal Original Stage captures for the local recipient
         shell: bash
         run: |
@@ -188,7 +194,7 @@ jobs:
         run: |
           docker rm -f elichika-signed-stage-picker >/dev/null 2>&1 || true
           work="$RUNNER_TEMP/signed-stage-picker"
-          for file in apk.zip receipt.zip release.apk old.sifasmv new.sifasmv headers.log observer.log readback result.json capture.zip sealed-captures.der; do
+          for file in apk.zip receipt.zip release.apk new.sifasmv headers.log observer.log result.json frida frida.xz unity_main_tid.py capture.zip sealed-captures.der; do
             if [[ -f "$work/$file" ]]; then unlink "$work/$file"; fi
           done
           rm -rf -- "$work/private-frames"

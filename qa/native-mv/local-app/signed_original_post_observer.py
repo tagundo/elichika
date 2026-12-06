@@ -96,7 +96,7 @@ def numeric_tree(value):
 
 
 @contextmanager
-def observe(device, worker, apk, toolkit, executable, *, body=False):
+def observe(device, worker, apk, toolkit, executable, *, body=False, playing=False):
     import frida
 
     proof = main_thread_proof(device, worker, apk, toolkit)
@@ -114,6 +114,8 @@ def observe(device, worker, apk, toolkit, executable, *, body=False):
         ensure(extension.count(marker) == 1, "BODY_JOINT_CONFIG_ANCHOR_CHANGED")
         joint_paths = json.loads(path.with_name("signed_stage_body_paths.json").read_bytes())
         extension = extension.replace(marker, json.dumps(joint_paths, separators=(",", ":")).encode())
+    if playing:
+        extension = Path(__file__).with_name("signed_stage_playing_observer.js").read_bytes()
     source = b"globalThis.QA_CACHED_BOOTSTRAP_ONLY=true;\n" + raw.replace(anchor, extension + b"\n" + anchor)
     command = "/data/local/tmp/elichika-original-readback"
     pid_file = command + ".pid"
@@ -136,7 +138,10 @@ def observe(device, worker, apk, toolkit, executable, *, body=False):
             bounded(observer.load)
             observed = bounded(lambda: observer.exports_sync.enablecached(proof), timeout=16)
             ensure(observed.get("mainIdentityProof") == proof, "Unity did not confirm the independently observed thread")
-            if body:
+            if playing:
+                methods = {"arm": observer.exports_sync.stagecapturearm, "finish": observer.exports_sync.stagecapturefinish}
+                yield lambda operation: numeric_tree(bounded(methods[operation]))
+            elif body:
                 methods = {"arm": observer.exports_sync.signedstagearmbody,
                            "progress": observer.exports_sync.signedstagebodyprogress,
                            "finish": observer.exports_sync.signedstagebodyfinish}
@@ -149,7 +154,9 @@ def observe(device, worker, apk, toolkit, executable, *, body=False):
                 yield lambda: numeric_tree(bounded(observer.exports_sync.signedstagepost))
         finally:
             try:
-                if body:
+                if playing:
+                    bounded(observer.exports_sync.stagecapturefinish, timeout=5)
+                elif body:
                     bounded(observer.exports_sync.signedstagebodyfinish, timeout=5)
                 disposal = bounded(observer.exports_sync.dispose, timeout=5)
                 if disposal.get("redirected") is True:
@@ -157,7 +164,7 @@ def observe(device, worker, apk, toolkit, executable, *, body=False):
                     bounded(session.detach, timeout=5)
             except Exception:
                 # An unresolved posted delegate must remain loaded until the disposable guest exits.
-                if body:
+                if body or playing:
                     raise
-            if body:
+            if body or playing:
                 ensure(disposal.get("redirected") is True, "BODY_OBSERVER_WORKER_RESTART_REQUIRED")
