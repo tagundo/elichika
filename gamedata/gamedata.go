@@ -158,7 +158,8 @@ type Gamedata struct {
 	Content               map[int32]map[int32]*Content // content type then content id, not guaranteed to be valid for things like Card/Suit/...
 	ContentsByContentType map[int32][]*client.Content
 
-	Suit map[int32]*Suit
+	Suit            map[int32]*Suit
+	ScopedMvSuitIDs []int32
 
 	StoryMember       map[int32]*StoryMember
 	StoryMainChapter  map[int32]*StoryMainChapter
