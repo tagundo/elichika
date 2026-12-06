@@ -1,25 +1,25 @@
 #!/usr/bin/env python3
 """Exercise a stock and scoped Nico costume through the exact signed Stage UI."""
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
 import subprocess
 from threading import Event
+from time import sleep
 
-from capture_signed_original_stage import SIDE_PANEL, capture_original, live_clock, seek, worker_ready
+from capture_signed_original_stage import BOUNDS, PAUSE, PLAY, SIDE_PANEL, live_clock, seek, visible_picture, worker_ready
 from editor_transport_qa import APP, Device, ensure, position, wait_for
 from install_mv_song_pack_qa import catalog, device_hashes, forwarded, pack_identity, ready_tool, verify_catalog
 from verify_signed_owned_motion_upgrade import MOTION, android_user, install_signed, launch_stage, package_uid, stage_motion_receipt
 from verify_signed_stage_document_picker import UPDATE_FILE, WEB_PREVIEW, declared_profile, install_through_picker, observe, registry, seed_document, select, tap, tree, visible_controls
-from signed_original_post_observer import bounded
+from signed_original_post_observer import bounded, observe as observe_original
 
 CLONE = 1000930001
 SNOW = 400092001
 SCOPED_SHADER = 'Elichika/Member/elichika_mv_suit_93000_1_0ee810d2111877bc'
 PERFORMERS = ('Performers', '출연자', '出演者', 'パフォーマー')
-GAME_COSTUME = ('Game costume', '게임 의상', 'ゲーム衣装')
-OPEN_NATIVE = ('Open native MV', '원본 엔진으로 열기', 'ゲームエンジンで開く')
 OPTION_PACKAGES = (APP, 'android', 'com.android.webview', 'com.google.android.webview')
 
 
@@ -72,7 +72,7 @@ def marks_suit(node, suit):
 
 
 def stage_costume_field(device, *, enabled=True):
-    return select(tree(device), identity='mv-performer-costume', label=GAME_COSTUME, enabled=enabled)
+    return select(tree(device), identity='mv-performer-costume', enabled=enabled)
 
 
 def show_costume_field(device, pid):
@@ -108,22 +108,51 @@ def show_costume_field(device, pid):
     return wait_for('the Stage Game costume field', lambda:stage_costume_field(device), 25, lambda value:value is not None)
 
 
-def select_costume(device, pid, want):
+def select_costume(device, pid, want, choice):
     control = show_costume_field(device, pid)
     tap(device, control)
-    def menu_option():
-        return next((node for node in tree(device) if node.get('package') in OPTION_PACKAGES
-                     and position(node) and node.get('enabled')=='true' and marks_suit(node, want)
-                     and node.get('resource-id','').rsplit('/',1)[-1]!='mv-performer-costume'), None)
+    choice['menu'] = []
 
-    row = menu_option()
-    for _ in range(4):
-        if row is not None:
-            break
-        device.run('shell','input','swipe','805','815','805','428','500')
-        row = menu_option()
-    if row is None:
-        row = wait_for('the exact Nico outfit option in the real Stage chooser', menu_option, 20, lambda value:value is not None)
+    def popup():
+        nodes = tree(device)
+        options = [node for node in nodes if position(node) and node.get('enabled') == 'true'
+                   and (node.get('package') in OPTION_PACKAGES or node.get('class') == 'android.widget.CheckedTextView')
+                   and re.search(r'\([0-9]{5,10}(?:\s*·|\))', text_of(node))
+                   and node.get('resource-id','').rsplit('/', 1)[-1] != 'mv-performer-costume']
+        box = next((node.get('bounds') for node in nodes if node.get('scrollable') == 'true'
+                    and any(option in tuple(node.iter('node')) for option in options)), None)
+        if not box and options:
+            bounds = [tuple(map(int, BOUNDS.fullmatch(node.get('bounds')).groups())) for node in options if BOUNDS.fullmatch(node.get('bounds', ''))]
+            if bounds:
+                box = f'[{min(r[0] for r in bounds)},{min(r[1] for r in bounds)}][{max(r[2] for r in bounds)},{max(r[3] for r in bounds)}]'
+        visible = [re.search(r'\(([0-9]{5,10})(?:\s*·|\))', text_of(option))[1] for option in options]
+        if len(choice['menu']) < 22:
+            diagnostics = {'bounds':box,'optionIds':visible[:26]}
+            if not visible:
+                diagnostics['dialogWidgets'] = [
+                    [node.get('package'), node.get('class'), node.get('bounds')]
+                    for node in nodes if node.get('scrollable') == 'true' or node.get('class') in
+                    ('android.widget.CheckedTextView', 'android.widget.ListView', 'android.widget.Spinner')
+                ][:12]
+            choice['menu'].append(diagnostics)
+        return next((node for node in options if marks_suit(node, want)), None), box, visible
+
+    row, box, visible = wait_for('the real Android costume option popup', popup, 12, lambda result:bool(result[2]))
+    for direction in (1, -1):
+        for _ in range(9):
+            if row is not None or not box:
+                break
+            left, top, right, bottom = map(int, BOUNDS.fullmatch(box).groups())
+            if bottom - top < 100:
+                break
+            x = (left + right) // 2
+            start, end = (top+30, bottom-30) if direction > 0 else (bottom-30, top+30)
+            device.run('shell','input','swipe',str(x),str(start),str(x),str(end),'485')
+            row, box, scrolled = popup()
+            if scrolled == visible:
+                break
+            visible = scrolled
+    ensure(row is not None, 'The exact Nico costume option was unavailable in the actual popup')
     tap(device, row)
 
     def accepted():
@@ -133,18 +162,40 @@ def select_costume(device, pid, want):
         field = select(rows, identity='mv-performer-costume', enabled=True)
         return field if field is not None and marks_suit(field, want) else None
 
-    choice = wait_for('the imported project to present the selected costume ID', accepted, 140, lambda value:value is not None)
-    return {'selectedSuit':want,'selectedText':text_of(choice)}
+    field = wait_for('the imported project to present the selected costume ID', accepted, 140, lambda value:value is not None)
+    choice.update(selectedSuit=want, selectedText=text_of(field))
 
 
 def sample(device, pid, args, apk, prefix, suit):
     shader = SCOPED_SHADER if suit == CLONE else 'AS/Member'
-    shot = capture_original(device, pid, args.frames, tree, select, tap,
-        post_observer=(apk,args.post_observer_toolkit,args.post_observer_server),shot_prefix=prefix,
-        actor_suit=suit, actor_shader=shader, keep_stage_layout=True)
-    frame, = shot['frames']
-    ensure(frame['actorIdentity']['memberId']==9, 'Expected Nico in the visible Original worker')
-    return shot
+    worker, viewport = wait_for('the actual visible Original worker', lambda:worker_ready(device,pid), 185)
+    device.require_same_apk_uid(pid, worker)
+    with observe_original(device, worker, apk, args.post_observer_toolkit, args.post_observer_server, playing=True) as observe_frame:
+        arm = observe_frame('arm', 1.938, suit, shader, True)
+        ensure(arm['nativeCamera'] and arm['actorIdentity']['memberId']==9, 'Expected Nico in the visible Original worker')
+        controls = tree(device)
+        play = select(controls, label=PLAY, enabled=True)
+        if play is not None:
+            tap(device, play)
+        else:
+            ensure(select(controls,label=PAUSE,enabled=True) is not None,'The actual Original worker was not ready to play')
+        sleep(1.45)
+        readings = observe_frame('finish')
+    frame = next((row for row in readings if (row['actorLighting'] or {}).get('visibleMaterials')), None)
+    ensure(frame is not None and device.renderer_pid(pid)==worker, 'No playing Original Camera frame reported actual actor materials')
+    frame = {**frame, 'actorIdentity':arm['actorIdentity'], 'renderedSeconds':frame['seconds'], 'nativeFramesObserved':len(readings)}
+    args.frames.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        picture = visible_picture(device,pid,worker,viewport,args.frames)
+        name = f'0540-Pedestrian-Mall-Original-{prefix}-Opening.png'
+        path = args.frames/name
+        picture.save(path, format='PNG', optimize=True)
+        clock = live_clock(tree(device))
+        frame.update(name=name,bytes=path.stat().st_size,sha256=sha256(path.read_bytes()).hexdigest(),
+                     screenshotSeconds=clock[0] if clock else None)
+    except (RuntimeError, subprocess.SubprocessError, OSError) as error:
+        frame['optionalScreenshotError']=str(error)[:160]
+    return {'scene':93000,'nativeWorker':True,'viewport':list(viewport),'frames':[frame]}
 
 
 def require_suit(shot, suit):
@@ -227,7 +278,7 @@ def main():
             try:
                 _, _ = wait_for('the old D Original worker',lambda:worker_ready(device,pid),185,interval=1)
                 old_worker=device.renderer_pid(pid)
-                legacy.update(select_costume(device,pid,SNOW))
+                select_costume(device,pid,SNOW,legacy)
                 if device.renderer_pid(pid)==old_worker:
                     try:
                         wait_for('the old worker to retire after costume reimport',lambda:device.renderer_pid(pid)!=old_worker,20)
@@ -269,7 +320,8 @@ def main():
                 report['phase']='fixed-costume-'+label
                 old_worker=device.renderer_pid(pid)
                 previous_time=seek(device,1.65,tree,select,tap)
-                entry=fixed[label]=select_costume(device,pid,suit)
+                entry=fixed[label]={}
+                select_costume(device,pid,suit,entry)
                 save(args.report,report)
                 worker,_=wait_for('the automatically reopened Original worker',
                     lambda:worker_ready(device,pid) if device.renderer_pid(pid)!=old_worker else None,185,interval=1)

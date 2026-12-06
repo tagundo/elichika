@@ -1,6 +1,6 @@
   var stageCaptureHook = null, stageCaptureSamples = [];
 
-  rpc.exports.stagecapturearm = function (requestedSeconds, actorSuit, actorShader) {
+  rpc.exports.stagecapturearm = function (requestedSeconds, actorSuit, actorShader, readAnyPlayingFrame) {
     requireReady();
     if (!Number.isFinite(requestedSeconds) || requestedSeconds <= 0 || requestedSeconds >= 110.7)
       throw new Error("STAGE_CAPTURE_INVALID_TIME");
@@ -64,8 +64,8 @@
                 activeTargets[name] = alive(target) ? activeGo(frameCtx, target) : null;
               });
               var actorLighting = null, cameraData = null, skirtSample = null;
-              var inShot = requestedSeconds >= 80 ? Math.abs(clock.directorTime - requestedSeconds) <= .85 :
-                clock.directorTime >= .75 && clock.directorTime <= 3.4;
+              var inShot = readAnyPlayingFrame === true || (requestedSeconds >= 80 ? Math.abs(clock.directorTime - requestedSeconds) <= .85 :
+                clock.directorTime >= .75 && clock.directorTime <= 3.4);
               if (actor && inShot) {
                 try {
                   actorLighting = readActorLighting(frameCtx, actor);

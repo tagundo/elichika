@@ -25,6 +25,7 @@ jobs:
       BUILD_BRANCH: codex/mv-song-costume-signed-20261206.5
       APP_VERSION: '2026.12.06.5'
       APP_CODE: '2026120605'
+      FIXED_APK_SHA: b793458924293b8c767e853da2d276ae3e1ce1bf23e23104675b315cfd2f11c0
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
       REVISION_SHA: 41143f5e797421fe023a92f19d4391f986c5fb9726e1bb0ad7da1e18cd5abc0b
       REVISION_EDITOR_CATALOG: f36af084d82b1d077fd373953784520e22311d1635d463c7d70e0fcf63c49f3c
@@ -41,7 +42,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          for digest in "$BASE_APK_SHA" "$REVISION_SHA" "$REVISION_EDITOR_CATALOG"; do
+          for digest in "$BASE_APK_SHA" "$FIXED_APK_SHA" "$REVISION_SHA" "$REVISION_EDITOR_CATALOG"; do
             [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
           done
           work="$RUNNER_TEMP/signed-stage-picker"
@@ -123,7 +124,7 @@ jobs:
                     any(.artifacts[]; .name=="elichika-original-mv-release-apk" and .expired==false)
                     and any(.artifacts[]; .name=="native-arm64-original-mv-evidence" and .expired==false)
                   ' <<< "$artifacts" >/dev/null; then
-                  fetch_apk "$BUILD_RUN" "$BUILD_HEAD" "$BUILD_BRANCH" "$APP_VERSION" "" release
+                  fetch_apk "$BUILD_RUN" "$BUILD_HEAD" "$BUILD_BRANCH" "$APP_VERSION" "$FIXED_APK_SHA" release
                   verify_apk release "$APP_VERSION" "$APP_CODE"
                   (( APP_CODE >= BASE_APP_CODE ))
                   cat "$work/release.sha"
