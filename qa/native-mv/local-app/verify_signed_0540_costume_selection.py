@@ -68,7 +68,7 @@ def text_of(node):
 
 
 def marks_suit(node, suit):
-    return re.search(rf'\({suit}\)', text_of(node)) is not None
+    return re.search(rf'\({suit}(?:\s*·\s*[^0-9()]+)?\)', text_of(node)) is not None
 
 
 def stage_costume_field(device, *, enabled=True):
@@ -80,7 +80,9 @@ def show_costume_field(device, pid):
     control = select(nodes, identity='mv-performer-costume', enabled=True)
     if control is not None:
         return control
-    details = select(nodes, identity='mv-performers', label=PERFORMERS)
+    details = select(nodes, label=PERFORMERS)
+    if details is None:
+        details = select(nodes, identity='mv-performers')
     if details is None:
         # A hidden inspector widens the Original preview. Reveal it only when needed;
         # otherwise scroll its existing right-hand panel, preserving the Stage layout.
