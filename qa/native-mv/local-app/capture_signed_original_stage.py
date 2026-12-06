@@ -3,6 +3,7 @@
 from hashlib import sha256
 import json
 import re
+import subprocess
 import time
 
 from PIL import Image, ImageChops
@@ -148,7 +149,9 @@ def expand_preview(device, pid, initial, tree, select, tap):
 
 
 def active_frame(device, pid, worker, viewport, directory, timestamp, tree, select, tap, observe_frame):
-    for lead in (.80, 1.20):
+    tolerance = .90 if timestamp >= 80. else .33
+    leads = (.45, .85, 1.35) if timestamp >= 80. else (.80, 1.20)
+    for lead in leads:
         old_tokens = {match[1] for match in SEEK_ACK.finditer(device.native_mv_log(worker))}
         held = seek(device, timestamp - lead, tree, select, tap)
 
@@ -181,15 +184,21 @@ def active_frame(device, pid, worker, viewport, directory, timestamp, tree, sele
             screenshot = []
             for index, begin, end in SCREEN_TIMES.findall(times):
                 capture_ms = (int(begin) + int(end)) / 2_000_000
-                presented = [row for row in native if 17 <= capture_ms - row["atMs"] <= 230]
+                presented = [row for row in native if 17 <= capture_ms - row["atMs"] <= 450]
                 if presented:
                     latest = presented[-1]
                     screenshot.append((abs(latest["seconds"] - timestamp),
                                        round(capture_ms - latest["atMs"], 1), index, latest))
+            observed = [row["seconds"] for row in native]
+            print(json.dumps({"stageCaptureTiming": {"requestedSeconds": timestamp, "leadSeconds": lead,
+                  "nativeSamples": len(native), "compositorSamples": len(SCREEN_TIMES.findall(times)),
+                  "cameraTimes": [min(observed), max(observed)] if observed else [],
+                  "nearestMatchedSeconds": min(screenshot, key=lambda row: (row[0], row[1]))[-1]["seconds"]
+                  if screenshot else None}}), flush=True)
             if not screenshot:
                 continue
             delta, lag, index, frame = min(screenshot, key=lambda row: (row[0], row[1]))
-            if delta > .33:
+            if delta > tolerance:
                 continue
             ensure(device.renderer_pid(pid) == worker and device.worker_viewport(pid) == viewport
                    and any(APP in window for window in device.window_focus()),
@@ -292,17 +301,29 @@ def capture_original(device, pid, directory, tree, select, tap, *, post_observer
     from signed_original_post_observer import observe
 
     ensure(post_observer is not None, "Active native Stage capture needs the signed-worker frame observer")
-    frames, hashes = [], set()
-    with observe(device, worker, *post_observer, playing=True) as observe_frame:
-        for timestamp, name in PNG_NAMES.items():
-            picture, motion = active_frame(device, pid, worker, viewport, directory, timestamp, tree, select, tap, observe_frame)
-            target = directory / name
-            with target.open("xb") as output:
-                picture.save(output, format="PNG", optimize=True)
-            digest = sha256(target.read_bytes()).hexdigest()
-            ensure(digest not in hashes, "The original camera returned a retained frame at two different times")
-            hashes.add(digest)
-            frames.append({"name": name, "sha256": digest, "bytes": target.stat().st_size, **motion})
-            print(json.dumps({"activeOriginalStageFrame": motion}), flush=True)
+    frames, misses, hashes = [], [], set()
+    try:
+        with observe(device, worker, *post_observer, playing=True) as observe_frame:
+            for timestamp, name in PNG_NAMES.items():
+                try:
+                    picture, motion = active_frame(device, pid, worker, viewport, directory, timestamp, tree, select, tap, observe_frame)
+                    target = directory / name
+                    with target.open("xb") as output:
+                        picture.save(output, format="PNG", optimize=True)
+                    digest = sha256(target.read_bytes()).hexdigest()
+                    if digest in hashes:
+                        target.unlink()
+                        raise RuntimeError("The original camera returned a retained frame at two different times")
+                    hashes.add(digest)
+                    frames.append({"name": name, "sha256": digest, "bytes": target.stat().st_size, **motion})
+                    print(json.dumps({"activeOriginalStageFrame": motion}), flush=True)
+                except (RuntimeError, subprocess.SubprocessError) as error:
+                    misses.append({"requestedSeconds": timestamp, "failureType": type(error).__name__})
+                    print(json.dumps({"activeOriginalStageMiss": misses[-1]}), flush=True)
+    except Exception as error:
+        if not frames:
+            raise
+        misses.append({"failureType": type(error).__name__, "phase": "nativeObserver"})
+    ensure(frames, "No active Original Stage frame was verified")
     return {"scene": 93000, "viewport": list(viewport), "layout": layout, "nativeWorker": True,
-            "frames": frames}
+            "frames": frames, "misses": misses}

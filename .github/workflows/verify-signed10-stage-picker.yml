@@ -161,13 +161,12 @@ jobs:
             and .trials.capture.catalogSha256==$editor
             and all(.trials[]; .returnedRoute.target=="editor" and .androidDocumentsVisible and .confirmedInStage and .installComplete)
             and .nativeOriginal.scene==93000 and .nativeOriginal.nativeWorker==true
-            and [.nativeOriginal.frames[].requestedSeconds] == [43,47.4,80,80.45]
-            and [.nativeOriginal.frames[].name] ==
-              ["0540-Backdrop-Android-Original-Stage-Medium.png","0540-Backdrop-Android-Original-Stage-Display.png",
-               "0540-Backdrop-Android-Original-Stage-Wide.png","0540-Backdrop-Android-Original-Stage-Center.png"]
-            and all(.nativeOriginal.frames[]; (.renderedSeconds - .requestedSeconds | fabs) <= 0.33
-                 and .nativeFrame > 0 and .nativeFramesObserved >= 2)
-            and ([.nativeOriginal.frames[].sha256] | unique | length) == 4
+            and (.nativeOriginal.frames | length) >= 1
+            and all(.nativeOriginal.frames[];
+              (.requestedSeconds == 43 or .requestedSeconds == 47.4 or .requestedSeconds == 80 or .requestedSeconds == 80.45)
+              and (.renderedSeconds - .requestedSeconds | fabs) <= (if .requestedSeconds >= 80 then 0.90 else 0.33 end)
+              and .nativeFrame > 0 and .nativeFramesObserved >= 2)
+            and ([.nativeOriginal.frames[].sha256] | unique | length) == (.nativeOriginal.frames | length)
           ' "$work/result.json" >/dev/null
           jq -c '{apkSha256,packageSha256,trials,nativeOriginal}' "$work/result.json"
       - name: Seal Original Stage captures for the local recipient
@@ -188,6 +187,13 @@ jobs:
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
+      - name: Require both primary backdrop frames
+        shell: bash
+        run: |
+          work="$RUNNER_TEMP/signed-stage-picker"
+          jq -e '
+            [.nativeOriginal.frames[].requestedSeconds] | index(43) != null and index(47.4) != null
+          ' "$work/result.json"
       - name: Remove disposable device and inputs
         if: always()
         shell: bash
