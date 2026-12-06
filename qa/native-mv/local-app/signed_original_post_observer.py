@@ -92,6 +92,8 @@ def numeric_tree(value):
                 or (key == "shader" and isinstance(value, str) and (value in ("AS/Member", "Hidden/InternalErrorShader")
                     or re.fullmatch(r"Elichika/Member/elichika_mv_suit_93000_1_[0-9a-f]{16}", value)))
                 or (key == "part" and value in ("Body", "Head"))
+                or (key in ("materialAsset", "meshAsset") and isinstance(value, str)
+                    and re.fullmatch(r"ch0009_[0-9A-Za-z_]{1,55}", value))
                 or (key == "name" and value in ("LeftUpLeg", "RightUpLeg"))
                 else numeric_tree(value) for key, value in value.items()}
     if isinstance(value, list):

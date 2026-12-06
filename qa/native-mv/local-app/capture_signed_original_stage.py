@@ -302,8 +302,8 @@ def measure_native_body(device, pid, configuration, tree, select, tap):
 
 
 def capture_original(device, pid, directory, tree, select, tap, *, post_observer=None,
-                     shot_prefix=None, actor_suit=400092002, actor_shader="AS/Member", prior=None):
-    directory.mkdir(mode=0o700, exist_ok=prior is not None)
+                     shot_prefix=None, actor_suit=400092002, actor_shader="AS/Member", prior=None, keep_stage_layout=False):
+    directory.mkdir(mode=0o700, exist_ok=prior is not None or keep_stage_layout)
     worker, viewport = wait_for("the original Unity frame of exact GL live 93000",
                                 lambda: worker_ready(device, pid), 185, interval=1)
     device.require_same_apk_uid(pid, worker)
@@ -311,6 +311,8 @@ def capture_original(device, pid, directory, tree, select, tap, *, post_observer
            "The Android worker did not map the actual Original Unity runtime")
     if prior and tuple(prior["viewport"]) == tuple(viewport):
         layout = prior["layout"]
+    elif keep_stage_layout:
+        layout = {"initial": list(viewport), "final": list(viewport)}
     else:
         viewport, layout = expand_preview(device, pid, viewport, tree, select, tap)
     worker_start = device.run("shell", "cat", f"/proc/{worker}/stat", timeout=6).rsplit(")", 1)[-1].split()[19]

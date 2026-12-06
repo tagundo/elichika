@@ -85,6 +85,16 @@
         shader: nameOf(ctx, shader), shaderSupported: H.call(shader, "get_isSupported") === true,
         part: draw.part, controllerMatches: controllerMatches, properties: {}, textures: {},
         passes: draw.passes, usesCheek: keywords && (keywords.includes("_CHEEK") || keywords.includes("_CHEEK_ON"))};
+      if (!draw.mesh) {
+        var mesh = refValue(g(ctx, "UnityEngine.SkinnedMeshRenderer", "get_sharedMesh", draw.renderer));
+        draw.mesh = {meshAsset: null, vertexCount: null};
+        if (alive(mesh)) {
+          draw.mesh.meshAsset = stripName(nameOf(ctx, mesh));
+          try { draw.mesh.vertexCount = num(ctx, H.call(mesh, "get_vertexCount"), "actorMeshVertexCount"); } catch (_) {}
+        }
+      }
+      row.mesh = draw.mesh;
+      row.materialAsset = stripName(nameOf(ctx, material));
       Object.keys(properties).forEach(function (name) {
         var property = propertyId(ctx, name), method = properties[name];
         if (!inv(ctx, materialClass, "HasProperty", material, [property])) return;

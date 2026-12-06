@@ -4,8 +4,9 @@
     requireReady();
     if (!Number.isFinite(requestedSeconds) || requestedSeconds <= 0 || requestedSeconds >= 110.7)
       throw new Error("STAGE_CAPTURE_INVALID_TIME");
-    if ((actorSuit !== 400092002 || actorShader !== "AS/Member") &&
-        (actorSuit !== 1000930001 || !/^Elichika\/Member\/elichika_mv_suit_93000_1_[0-9a-f]{16}$/.test(actorShader)))
+    var stockSuit = [400092001, 400092002].includes(actorSuit) && actorShader === "AS/Member";
+    var scopedSuit = actorSuit === 1000930001 && /^Elichika\/Member\/elichika_mv_suit_93000_1_[0-9a-f]{16}$/.test(actorShader);
+    if (!stockSuit && !scopedSuit)
       throw new Error("STAGE_CAPTURE_INVALID_ACTOR_PROFILE");
     return H.onMain(function () {
       if (stageCaptureHook) throw new Error("STAGE_CAPTURE_ALREADY_ARMED");
@@ -38,7 +39,8 @@
       }
       if (actorIdentity.memberId === 9) {
         try {
-          actor = locateActorLighting(ctx, members[0], [actorShader, "AS/Member", "Hidden/InternalErrorShader"]);
+          actor = locateActorLighting(ctx, members[0], [actorShader, "AS/Member", "Hidden/InternalErrorShader",
+            "Elichika/Member/elichika_mv_suit_93000_1_0ee810d2111877bc"]);
         } catch (_) { actorProbeError = true; }
         if (requestedSeconds >= 80 && actorIdentity.suitId === actorSuit) {
           try { skirt = locateNativeSkirt(ctx, members[0], live[0]); } catch (_) {}

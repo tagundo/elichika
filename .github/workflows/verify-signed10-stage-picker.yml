@@ -1,8 +1,8 @@
-name: Verify an installed older 0540 motion upgrades in Android Original Stage
+name: Verify Nico costume switching in signed Android Original Stage
 
 on:
   push:
-    branches: [codex/verify-0540-owned-motion-upgrade-sealed]
+    branches: [codex/verify-0540-costume-selection-sealed]
 
 permissions:
   actions: read
@@ -14,43 +14,36 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 44
     env:
-      BASE_BUILD_RUN: '47599509233'
-      BASE_BUILD_HEAD: 140be3ae6c2f45cfbb0fe4800e99945a0827420a
-      BASE_BUILD_BRANCH: codex/mv-song-directional-signed-20261206.3
-      BASE_APP_VERSION: '2026.12.06.3'
-      BASE_APP_CODE: '2026120603'
-      BASE_APK_SHA: f9bde5bb800df3a4316b53326a843df1231d16dc90dfef7c8b9e09fe6d26bafe
-      BUILD_RUN: '47607674734'
-      BUILD_HEAD: 80dd42033ba702d75b0352395c1c8e44bd610a82
-      BUILD_BRANCH: codex/mv-song-motion-signed-20261206.4
-      APP_VERSION: '2026.12.06.4'
-      APP_CODE: '2026120604'
+      BASE_BUILD_RUN: '47607674734'
+      BASE_BUILD_HEAD: 80dd42033ba702d75b0352395c1c8e44bd610a82
+      BASE_BUILD_BRANCH: codex/mv-song-motion-signed-20261206.4
+      BASE_APP_VERSION: '2026.12.06.4'
+      BASE_APP_CODE: '2026120604'
+      BASE_APK_SHA: 62da13c64afe5dc5f49cc73ebba57825052576f65bdc125b1f0475e57514803d
+      BUILD_RUN: '47612532672'
+      BUILD_HEAD: 374920992960b981329d7064594ee0eaeadaea4c
+      BUILD_BRANCH: codex/mv-song-costume-signed-20261206.5
+      APP_VERSION: '2026.12.06.5'
+      APP_CODE: '2026120605'
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      CONTROL_SHA: 27219152408b5287aabbe788e92a6cecc1d8958ae908c8727e7e60bf3633460e
-      CONTROL_EDITOR_CATALOG: 6c3134ab724b0853bda30d7b521b23ceae8cda02c384ef33bd2245903fd29bc0
-      CONTROL_BYTES: '43423826'
-      CONTROL_MOTION_SHA: 8cce03b0ee2bbb782c6d1608fc5a3327228025c9e59cb6e7ed03a2e73b2d2058
-      REVISION_MOTION_SHA: 17305f9a1641ce6d63b036835855bed3352c33163d805b6709c7676e315b921a
       REVISION_SHA: 41143f5e797421fe023a92f19d4391f986c5fb9726e1bb0ad7da1e18cd5abc0b
       REVISION_EDITOR_CATALOG: f36af084d82b1d077fd373953784520e22311d1635d463c7d70e0fcf63c49f3c
       REVISION_BYTES: '71332483'
-      DIRECTIONAL_SHADER: Elichika/Member/elichika_mv_suit_93000_1_0ee810d2111877bc
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Fetch exact official .3 and prepare gate for the fixed release
+      - name: Fetch exact official .4 and prepare gate for .5
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          for digest in "$BASE_APK_SHA" "$CONTROL_SHA" "$CONTROL_EDITOR_CATALOG" "$CONTROL_MOTION_SHA" "$REVISION_SHA" "$REVISION_EDITOR_CATALOG" "$REVISION_MOTION_SHA"; do
+          for digest in "$BASE_APK_SHA" "$REVISION_SHA" "$REVISION_EDITOR_CATALOG"; do
             [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
           done
-          [[ "$CONTROL_MOTION_SHA" != "$REVISION_MOTION_SHA" ]]
           work="$RUNNER_TEMP/signed-stage-picker"
           mkdir "$work"
           cat > "$work/production-apk.sh" <<'BASH'
@@ -165,7 +158,7 @@ jobs:
             --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 \
             androidboot.redroid_height=1200 androidboot.redroid_fps=30 ro.secure=0
-      - name: Receive the encrypted exact Night and directional packages
+      - name: Receive the encrypted exact directional D package
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -175,13 +168,9 @@ jobs:
           work="$RUNNER_TEMP/signed-stage-picker"
           python3 -m venv "$work/venv"
           "$work/venv/bin/pip" install --disable-pip-version-check cryptography==46.0.5
-          receive() {
-            "$work/venv/bin/python" -B qa/native-mv/private-relay/sifac_ribbon_qa_relay.py receive \
-              --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "$((GITHUB_RUN_ATTEMPT * 10 + $1))" \
-              --commit "$GITHUB_SHA" --output "$work/$2" --bytes "$3" --sha256 "$4"
-          }
-          receive 1 control.sifasmv "$CONTROL_BYTES" "$CONTROL_SHA"
-          receive 2 new.sifasmv "$REVISION_BYTES" "$REVISION_SHA"
+          "$work/venv/bin/python" -B qa/native-mv/private-relay/sifac_ribbon_qa_relay.py receive \
+            --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --commit "$GITHUB_SHA" --output "$work/new.sifasmv" --bytes "$REVISION_BYTES" --sha256 "$REVISION_SHA"
       - name: Fetch pinned temporary native observer inputs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -200,7 +189,7 @@ jobs:
           printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" |
             sha256sum --check --status
           xz -dc -- "$work/frida.xz" > "$work/frida"
-      - name: Install the Night predecessor on signed .3, update the APK and reopen exact D
+      - name: Verify the actual Stage costume chooser across the signed update
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -222,17 +211,15 @@ jobs:
             sleep 1
           done
           grep -q 'listening on lo' "$work/observer.log"
-          if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_owned_motion_upgrade.py \
+          if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_0540_costume_selection.py \
             --serial 127.0.0.1:5555 --base-apk "$work/old.apk" --base-apk-sha256 "$BASE_APK_SHA" \
             --apk "$work/release.apk" --fixed-apk-resolver "$work/resolve-fixed-apk.sh" \
-            --previous "$work/control.sifasmv" --previous-sha256 "$CONTROL_SHA" \
             --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --capture "$work/headers.log" --report "$work/result.json" \
-            --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" \
-            --directional-shader "$DIRECTIONAL_SHADER" --frames "$work/private-frames"; then
-            jq -c '{phase,failureType,visibleControls,trials,legacyStatePreservedAcrossApkUpgrade,idempotentMotionAndFiles}' "$work/result.json" || true
+            --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" --frames "$work/private-frames"; then
+            jq -c '{phase,failureType,visibleControls,trials,preservedDOnSameUser,fixed:(.fixed|keys),legacyCostume:(.legacyCostume|del(.native))}' "$work/result.json" || true
             exit 1
           fi
-          jq -c '{status,phase,androidUser,trials,legacyStatePreservedAcrossApkUpgrade,idempotentMotionAndFiles,legacyMotionPath,versionedMotionPath,nativeStageMotionBoundLog}' "$work/result.json"
+          jq -c '{status,phase,androidUser,trials,preservedDOnSameUser,fixed:(.fixed|keys),legacyCostume:(.legacyCostume|del(.native))}' "$work/result.json"
       - name: Seal Original Stage captures for the local recipient
         if: ${{ always() && !cancelled() }}
         id: media
@@ -253,32 +240,35 @@ jobs:
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-owned-motion-upgrade-proof
+          name: sealed-0540-original-costume-selection-proof
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-      - name: Require the retained legacy file and bound versioned motion after the signed update
+      - name: Require actual Original costume change and automatic return to the scoped costume
         shell: bash
         run: |
           work="$RUNNER_TEMP/signed-stage-picker"
           jq -e --arg base "$BASE_APK_SHA" --arg apk "$(cat "$work/release.sha")" \
-            --arg oldPack "$CONTROL_SHA" --arg pack "$REVISION_SHA" \
-            --arg oldCatalog "$CONTROL_EDITOR_CATALOG" --arg catalog "$REVISION_EDITOR_CATALOG" \
-            --arg oldMotion "$CONTROL_MOTION_SHA" --arg motion "$REVISION_MOTION_SHA" --arg shader "$DIRECTIONAL_SHADER" '
-            .status=="PASS_SIGNED_OWNED_MOTION_UPGRADE" and .baselineApkSha256==$base and .apkSha256==$apk
-            and .previousPackageSha256==$oldPack and .packageSha256==$pack
-            and .legacyMotionPath=="native-stage-motion/9300001.bin"
-            and .versionedMotionPath==("native-stage-motion/9300001/" + $motion + ".bin")
-            and .trials.predecessor.nativeOriginalOpened==true and .trials["legacy-conflict"].confirmedNativeMotionConflict==true
-            and all([.trials.predecessor,.trials["legacy-conflict"]][]; .catalogSha256==$oldCatalog and .motionSha256==$oldMotion)
-            and .legacyStatePreservedAcrossApkUpgrade==true and .idempotentMotionAndFiles==true
-            and all([.trials.upgrade,.trials.retry][]; .catalogSha256==$catalog and .motionSha256==$motion
-              and .legacyMotionSha256==$oldMotion and .stageMotionReceipt==$motion
-              and .returnedRoute.target=="editor" and .androidDocumentsVisible and .confirmedInStage and .installComplete)
-            and .nativeOriginal.scene==93000 and .nativeOriginal.nativeWorker==true
-            and any(.nativeOriginal.frames[]?; .actorLighting.suitId==1000930001 and .actorLighting.memberId==9
-              and any(.actorLighting.visibleMaterials[]?; .shader==$shader and .shaderSupported==true))
+            --arg pack "$REVISION_SHA" --arg catalog "$REVISION_EDITOR_CATALOG" '
+            def real_suit($id; $shader):
+              .scene==93000 and .nativeWorker==true and (.frames|length)==1
+              and any(.frames[]; .actorIdentity.suitId==$id and .actorIdentity.memberId==9
+                and .actorLighting.suitId==$id and .actorLighting.memberId==9
+                and any(.actorLighting.visibleMaterials[]?;
+                  .part=="Body" and .shader==$shader and .shaderSupported==true));
+            "Elichika/Member/elichika_mv_suit_93000_1_0ee810d2111877bc" as $lighting
+            | .status=="PASS_SIGNED_0540_STAGE_COSTUME" and .baseApkSha256==$base and .apkSha256==$apk
+            and .packageSha256==$pack and .preservedDOnSameUser==true
+            and all([.trials.legacy,.trials.fixed][]; .catalogSha256==$catalog and .installComplete==true and .returnedRoute.target=="editor")
+            and .fixed.costumeSelectionCapability.present==true and .fixed.costumeSelectionCapability.supported==true
+            and (.fixed.initialClone | real_suit(1000930001; $lighting))
+            and .fixed.stock.selectedSuit==400092001 and .fixed.stock.automaticallyReopened==true
+            and (.fixed.stock.native | real_suit(400092001; "AS/Member"))
+            and .fixed.restoredClone.selectedSuit==1000930001 and .fixed.restoredClone.automaticallyReopened==true
+            and (.fixed.restoredClone.native | real_suit(1000930001; $lighting))
+            and any(.fixed.restoredClone.native.frames[0].actorLighting.visibleMaterials[]?;
+              .part=="Body" and .passes.mainPassIndex==0 and .passes.namedMainPass==true)
           ' "$work/result.json" >/dev/null
       - name: Remove disposable device and inputs
         if: always()
@@ -286,7 +276,7 @@ jobs:
         run: |
           docker rm -f elichika-signed-stage-picker >/dev/null 2>&1 || true
           work="$RUNNER_TEMP/signed-stage-picker"
-          for file in old.zip old-receipt.zip old.apk old.sha release.zip release-receipt.zip release.apk release.sha production-apk.sh resolve-fixed-apk.sh control.sifasmv new.sifasmv headers.log observer.log result.json frida frida.xz unity_main_tid.py capture.zip sealed-captures.der; do
+          for file in old.zip old-receipt.zip old.apk old.sha release.zip release-receipt.zip release.apk release.sha production-apk.sh resolve-fixed-apk.sh new.sifasmv headers.log observer.log result.json frida frida.xz unity_main_tid.py capture.zip sealed-captures.der; do
             if [[ -f "$work/$file" ]]; then unlink "$work/$file"; fi
           done
           rm -rf -- "$work/private-frames"
