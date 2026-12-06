@@ -14,7 +14,7 @@ const scopedMvSuitQuery = `
 	  ON m.suit_master_id = s.id AND m.member_master_id = s.member_m_id
 	JOIN m_live AS l
 	  ON l.live_member_mapping_id = m.mapping_id AND l.live_id = m.mapping_id
-	WHERE l.live_id > 0 AND m.position BETWEEN 1 AND 12 AND m.member_master_id > 0
+	WHERE l.live_id > 0 AND m.position BETWEEN 0 AND 9 AND m.member_master_id > 0
 	  AND s.id > 1000000000 AND s.id <= 2147483647
 	  AND s.id = 1000000000 + l.live_id * 10 + m.position
 	  AND s.suit_release_route = 2 AND s.suit_release_value = 0
