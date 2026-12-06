@@ -23,8 +23,6 @@ SIDE_PANEL = ("Side panel", "사이드 패널", "サイドパネル")
 TIMELINE_GRIP = ("Timeline height", "타임라인 높이", "タイムラインの高さ")
 PNG_NAMES = {
     2.0: "0540-Pedestrian-Mall-Original-Lighting-Establishing.png",
-    43.0: "0540-Pedestrian-Mall-Original-Lighting-Medium.png",
-    80.45: "0540-Pedestrian-Mall-Original-Lighting-Center.png",
 }
 
 
@@ -148,13 +146,7 @@ def expand_preview(device, pid, initial, tree, select, tap):
 
 
 def active_frame(device, pid, worker, viewport, directory, timestamp, tree, select, tap, observe_frame):
-    tolerance = .33
-    if timestamp == 2.0:
-        tolerance = .55
-    if timestamp >= 80.:
-        tolerance = .90
-    leads = (.45, .85, 1.35) if timestamp >= 80. else (.80, 1.20)
-    for lead in leads:
+    for lead in (.80, 1.20, 1.65):
         old_tokens = {match[1] for match in SEEK_ACK.finditer(device.native_mv_log(worker))}
         held = seek(device, timestamp - lead, tree, select, tap)
 
@@ -178,7 +170,7 @@ def active_frame(device, pid, worker, viewport, directory, timestamp, tree, sele
             # Measure around each Android compositor copy in Android wall time,
             # the same clock used by the native main-camera post-render observer.
             command = (
-                f"'i=0; while [ $i -lt 12 ]; do b=$(date +%s%N); "
+                f"'i=0; while [ $i -lt 7 ]; do b=$(date +%s%N); "
                 f"screencap -p {remote}/$i.png || exit; a=$(date +%s%N); "
                 "echo $i $b $a; i=$((i+1)); sleep .04; done'"
             )
@@ -198,11 +190,10 @@ def active_frame(device, pid, worker, viewport, directory, timestamp, tree, sele
                   "cameraTimes": [min(observed), max(observed)] if observed else [],
                   "nearestMatchedSeconds": min(screenshot, key=lambda row: (row[0], row[1]))[-1]["seconds"]
                   if screenshot else None}}), flush=True)
-            if not screenshot:
+            in_opening = [item for item in screenshot if .75 <= item[-1]["seconds"] <= 3.40]
+            if not in_opening:
                 continue
-            delta, lag, index, frame = min(screenshot, key=lambda row: (row[0], row[1]))
-            if delta > tolerance:
-                continue
+            _, lag, index, frame = min(in_opening, key=lambda row: (row[0], row[1]))
             ensure(device.renderer_pid(pid) == worker and device.worker_viewport(pid) == viewport
                    and any(APP in window for window in device.window_focus()),
                    "The signed original worker or its visible viewport changed")

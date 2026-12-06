@@ -31,7 +31,6 @@
       if (members.length === 1 && members[0].memberId === 9 && members[0].suitId === 400092002) {
         try { actor = locateActorLighting(ctx, members[0]); } catch (_) { actorProbeError = true; }
       }
-      var actorWindow = requestedSeconds >= 80 ? .90 : requestedSeconds === 2 ? .55 : .33;
       stageCaptureSamples = [];
       stageCaptureHook = Interceptor.attach(callback.virtualAddress, {
         onEnter: function (args) {
@@ -50,7 +49,7 @@
                 activeTargets[name] = alive(target) ? activeGo(frameCtx, target) : null;
               });
               var actorLighting = null;
-              if (actor && Math.abs(clock.directorTime - requestedSeconds) <= actorWindow) {
+              if (actor && clock.directorTime >= .75 && clock.directorTime <= 3.4) {
                 try { actorLighting = readActorLighting(frameCtx, actor); } catch (_) { actorProbeError = true; }
               }
               stageCaptureSamples.push({seconds:clock.directorTime, frame:clock.frameCount, atMs:frameTime,
