@@ -15,20 +15,41 @@ _MEMBER = re.compile(r"/EntryPoint/Live/Members/Member([1-9][0-9]*)")
 _AMBIENT_TRACK = "LiveMemberAmbientTrack"
 _AMBIENT_CLIP = "LiveMemberAmbientClip"
 _NEUTRAL_BLEND = {"r": 1., "g": 1., "b": 1., "a": 0.}
+_REC709 = (0.2126, 0.7152, 0.0722)
+_SPHERE_DIFFUSE_MEAN = 0.25
 
 
-def performer_tint(profile):
-    """Convert original ambient RGBA8 energy to the native multiplicative tint."""
+def _light_rgb(colors, kind):
+    require(all(len(color) == 4 and all(type(value) is int and 0 <= value <= 255 for value in color)
+                for color in colors), f"A SIFAC performer {kind} color is invalid.")
+    return [math.fsum(color[axis] * color[3] for color in colors) / (255 * 255) for axis in range(3)]
+
+
+def _directional_rgb(profile):
+    return _light_rgb([record["color"] for record in profile["records"]
+                       if record["kind"] == "directional" and record["groupMask"] & 2], "directional")
+
+
+def _fold_directional_tint(ambient, directional):
+    rgb = [base + source * _SPHERE_DIFFUSE_MEAN for base, source in zip(ambient, directional)]
+    luma = math.fsum(channel * weight for channel, weight in zip(ambient, _REC709))
+    mixed_luma = math.fsum(channel * weight for channel, weight in zip(rgb, _REC709))
+    scale = min(luma / mixed_luma, 1. / max(rgb))
+    return [min(1., value * scale) for value in rgb]
+
+
+def performer_tint(profile, *, directional_as_ambient=False):
+    """Convert source light energy to tint, with neutral gain for directional-only trials."""
     if profile is None:
         return None
     require(profile.get("schema") == SCHEMA, "Choose a verified SIFAC performer light profile.")
     colors = [record["color"] for record in profile["records"] if record["kind"] == "ambient"]
+    directional = _directional_rgb(profile) if directional_as_ambient else ()
     if not colors:
-        return None
-    require(all(len(color) == 4 and all(type(value) is int and 0 <= value <= 255 for value in color)
-                for color in colors), "A SIFAC performer ambient color is invalid.")
-    channels = [min(1., math.fsum(color[axis] * color[3] for color in colors) / (255 * 255))
-                for axis in range(3)]
+        return dict.fromkeys("rgba", 1.) if any(directional) else None
+    channels = [min(1., value) for value in _light_rgb(colors, "ambient")]
+    if any(directional):
+        channels = _fold_directional_tint(channels, directional)
     return dict(zip("rgba", (*channels, 1.)))
 
 
@@ -67,9 +88,9 @@ def _track_edits(track, objects, duration, tint):
     return {key: record, playable_key: values}
 
 
-def apply_performer_lighting(raw, profile, duration=None, *, member_slots=None):
+def apply_performer_lighting(raw, profile, duration=None, *, member_slots=None, directional_as_ambient=False):
     """Replace the donor's per-member ambient cues with the selected stage's source ambient."""
-    tint = performer_tint(profile)
+    tint = performer_tint(profile, directional_as_ambient=directional_as_ambient)
     if tint is None:
         return raw, {"applied": False, "reason": "No source performer ambient light"}
     timeline = parse_timeline(raw, "SIFAC performer lighting")
@@ -104,7 +125,17 @@ def apply_performer_lighting(raw, profile, duration=None, *, member_slots=None):
             and all(written[key].get_raw_data() == data for key, data in changed.items())
             and all(sha256(written[key].get_raw_data()).digest() == digest for key, digest in preserved.items()),
             "The performer ambient light or an unrelated Timeline object did not round-trip.")
-    return revised, {"applied": True, "stageSha256": profile["stageSha256"], "lightSha256": profile["lightSha256"],
-                     "memberSlots": sorted(slots), "tracks": len(bound), "durationSeconds": duration,
-                     "ambientTint": tint, "ambientBlend": dict(_NEUTRAL_BLEND),
-                     "unmappedLightKinds": sorted({r["kind"] for r in profile["records"] if r["kind"] != "ambient"})}
+    mapped = {"ambient"}
+    receipt = {"applied": True, "stageSha256": profile["stageSha256"], "lightSha256": profile["lightSha256"],
+               "memberSlots": sorted(slots), "tracks": len(bound), "durationSeconds": duration,
+               "ambientTint": tint, "ambientBlend": dict(_NEUTRAL_BLEND)}
+    if directional_as_ambient:
+        has_ambient = any(r["kind"] == "ambient" for r in profile["records"])
+        has_directional = any(_directional_rgb(profile))
+        if has_ambient and has_directional:
+            mapped.add("directional")
+        receipt["directionalAsAmbient"] = {"weight": _SPHERE_DIFFUSE_MEAN, "luma": "Rec.709",
+                                            "applied": has_ambient and has_directional,
+                                            "neutralFallback": has_directional and not has_ambient}
+    receipt["unmappedLightKinds"] = sorted({r["kind"] for r in profile["records"]} - mapped)
+    return revised, receipt

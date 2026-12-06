@@ -120,10 +120,12 @@ def _verify_written(path):
 
 
 def build_package(stock, fixtures, live_id, output, *, member_costumes=(), stage_pac=None, duration=None,
-                  pack_roots=()):
+                  pack_roots=(), directional_as_ambient=False):
     """Publish a fresh MV, using both native performer lights from a selected SIFAC stage."""
     if not fixtures or set(fixtures) - set(pack.TARGETS):
         raise ValueError("Choose an editor fixture, a standalone fixture, or both.")
+    if directional_as_ambient and stage_pac is None:
+        raise ValueError("The native ambient lighting trial requires the original SIFAC stage PAC.")
     output = Path(output)
     output = output.parent.resolve(strict=True) / output.name
     if output.exists() or output.is_symlink():
@@ -138,7 +140,8 @@ def build_package(stock, fixtures, live_id, output, *, member_costumes=(), stage
             raise ValueError("The selected SIFAC stage prepares its own scoped performer costumes.")
         from sifac_song_lighting import SifacSongLighting
 
-        source_lighting = SifacSongLighting(stock, stage_pac, duration=duration, pack_roots=pack_roots)
+        source_lighting = SifacSongLighting(stock, stage_pac, duration=duration, pack_roots=pack_roots,
+                                            directional_as_ambient=directional_as_ambient)
     identity = None
     catalogs, payloads = {}, {}
     for target, root in sorted(fixtures.items()):
@@ -189,6 +192,8 @@ def main():
     parser.add_argument("--live-id", required=True, type=int)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--stage-pac", type=Path, help="Original SIFAC stage used by the song. Imports both performer lights.")
+    parser.add_argument("--directional-as-ambient", action="store_true",
+                        help="Trial: fold directional color into native ambient without increasing tint luma.")
     parser.add_argument("--duration", type=float, help="Measured soundtrack length, when it differs from the prepared Timeline.")
     parser.add_argument("--modtools", type=Path, default=REPO / "modtools", help="ModTools checkout for SIFAC imports.")
     parser.add_argument("--noesis-tools", type=Path, help="Noesis tools directory for reading the original stage.")
@@ -202,7 +207,8 @@ def main():
             if args.noesis_tools is not None:
                 os.environ["SIFAC_TOOLS_DIR"] = str(args.noesis_tools.resolve(strict=True))
         result = build_package(args.stock, fixtures, args.live_id, args.output, stage_pac=args.stage_pac,
-                               duration=args.duration, pack_roots=args.asset_pack_root)
+                               duration=args.duration, pack_roots=args.asset_pack_root,
+                               directional_as_ambient=args.directional_as_ambient)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(result, ensure_ascii=False))

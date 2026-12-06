@@ -29,7 +29,7 @@ def _read_stock_asset(stock, catalog, table, key, pack_roots):
     return raw
 
 
-def _ambient_pack(fixture, timeline, profile, duration, positions):
+def _ambient_pack(fixture, timeline, profile, duration, positions, *, directional_as_ambient=False):
     name = timeline["pack_name"]
     relative = "static/" + name
     size = timeline["size"]
@@ -43,7 +43,8 @@ def _ambient_pack(fixture, timeline, profile, duration, positions):
     if not name.startswith(f"mvstudio_{sha256(encrypted).hexdigest()[:16]}_"):
         raise ValueError("The prepared Android Timeline differs from its managed pack identity.")
     raw = encrypt_bytes(encrypted)
-    revised, _ = apply_performer_lighting(raw, profile, duration, member_slots=positions)
+    revised, _ = apply_performer_lighting(raw, profile, duration, member_slots=positions,
+                                         directional_as_ambient=directional_as_ambient)
     content = sha256(revised).hexdigest()
     if revised == raw:
         return name, encrypted, content
@@ -84,7 +85,7 @@ def _replace_ambient_pack(tables, asset_path, previous, replacement, size):
             if row["package_key"] in touched else None)
 
 
-def _apply_ambient(fixture, delta, profile, duration, slots):
+def _apply_ambient(fixture, delta, profile, duration, slots, *, directional_as_ambient=False):
     catalogs = delta["catalogs"]
     master = catalogs["masterdata.db"]
     asset, = _rows(master, "m_live_3d_asset")
@@ -98,7 +99,8 @@ def _apply_ambient(fixture, delta, profile, duration, slots):
             timeline, = [row for row in _rows(tables, "live_timeline") if row["asset_path"] == asset_path]
             original = timeline["pack_name"]
             if original not in revisions:
-                revisions[original] = _ambient_pack(fixture, timeline, profile, duration, positions)
+                revisions[original] = _ambient_pack(fixture, timeline, profile, duration, positions,
+                                                   directional_as_ambient=directional_as_ambient)
             new, encrypted, _ = revisions[original]
             _replace_ambient_pack(tables, asset_path, original, new, len(encrypted))
             if new != original:
@@ -129,13 +131,15 @@ def _apply_ambient(fixture, delta, profile, duration, slots):
 class SifacSongLighting:
     """Read one authoritative stage and reuse prepared costumes across pack targets."""
 
-    def __init__(self, stock, stage_pac, *, duration=None, pack_roots=()):
+    def __init__(self, stock, stage_pac, *, duration=None, pack_roots=(), directional_as_ambient=False):
         self.stock = stock
         self.profile = read_member_light_profile(stage_pac)
         self.duration = duration
         self.pack_roots = pack_roots
-        self.ambient = performer_tint(self.profile) is not None
-        self.directional = bool(self.profile and directional_lights(self.profile))
+        self.directional_as_ambient = directional_as_ambient
+        self.tint = performer_tint(self.profile, directional_as_ambient=directional_as_ambient)
+        self.ambient = self.tint is not None
+        self.directional = bool(not directional_as_ambient and self.profile and directional_lights(self.profile))
         self.templates = None
         self.costumes = {}
 
@@ -163,7 +167,8 @@ class SifacSongLighting:
                       for row in mappings)
         if not slots or len({slot.position for slot in slots}) != len(slots):
             raise ValueError("SIFAC performer lighting needs a unique Original outfit for each member slot.")
-        generated = _apply_ambient(fixture, delta, self.profile, self.duration, slots) if self.ambient else {}
+        generated = _apply_ambient(fixture, delta, self.profile, self.duration, slots,
+                                   directional_as_ambient=self.directional_as_ambient) if self.ambient else {}
         if self.directional:
             self._prepare_costumes(slots)
             for slot in slots:
@@ -173,7 +178,10 @@ class SifacSongLighting:
         return generated
 
     def report(self):
-        return {"stageSha256": self.profile["stageSha256"] if self.profile else None,
-                "lightSha256": self.profile["lightSha256"] if self.profile else None,
-                "ambient": self.ambient, "directional": self.directional,
-                "directionalCostumes": len(self.costumes)}
+        report = {"stageSha256": self.profile["stageSha256"] if self.profile else None,
+                  "lightSha256": self.profile["lightSha256"] if self.profile else None,
+                  "ambient": self.ambient, "directional": self.directional,
+                  "directionalCostumes": len(self.costumes)}
+        if self.directional_as_ambient:
+            report.update(directionalAsAmbient=True, ambientTint=self.tint)
+        return report
