@@ -28,12 +28,18 @@ python tools/sifac_anim_retarget.py --batch "$motions" --models-dir "$original_m
   새 SIFAS ACB/AWB를 만듭니다. 출력 영수증의 실제 음원 길이와 템포를 사용합니다.
 - `prepare_sifac_solo_timeline.py`는 호환 GL Android 솔로 Timeline에 원본 BSCAM,
   입 모양, 안무 길이를 연결합니다. 기존 검증에 사용한 12035 솔로 템플릿 계열을 받습니다.
+  무대 변환과 같은 원본 `--stage-pac`을 지정하면, 그 무대의 캐릭터 환경광을 곡의
+  네이티브 `LiveMemberAmbientTrack`에 자동으로 적용합니다.
 - `sifac_0540_stage.py`에는 호환 무대용 `--stage-pac`, `--stage-timeline`, `--score`,
   `--duration`이 있습니다. 원본 무대 모델과 각 곡의 큐를 별도로 지정합니다.
 
 무대 효과는 원본 타임라인의 그룹 번호를 stage PAC의 GMK 정의와 맞춰 연결합니다.
 애니메이션·재질, 레이저, 스포트라이트 등 이미 지원하는 종류에 이 경로를 사용합니다.
 새로운 효과와 무대 트랙은 사전 계획에서 따로 확인합니다.
+
+캐릭터 환경광은 원본 무대의 조명 그룹 2에서 읽고, 모델 색과 질감을 보존하는
+`AS/Member`의 곱셈 틴트에 연결합니다. 방향광과 점광원은 별도 셰이더 매핑이 필요하며,
+변환 영수증에 남습니다. 원본 PAC에 캐릭터 환경광이 없으면 기존 타임라인을 사용합니다.
 
 ```sh
 PYTHONPATH="$modtools" SIFAC_TOOLS_DIR="$noesis/tools" \

@@ -13,6 +13,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("template", "body", "camera", "score", "lyrics", "modtools", "noesis-tools", "output"):
         parser.add_argument(f"--{name}", type=Path, required=True)
+    parser.add_argument("--stage-pac", type=Path, help="Selected original SIFAC stage for performer lighting.")
     parser.add_argument("--source-start", type=int, required=True, help="Raw 60 Hz frame at the start of the source audio.")
     parser.add_argument("--duration", type=float, required=True, help="Playback length measured from the source audio.")
     parser.add_argument("--performer-id", type=int, required=True, help="Source performer ID in the SIFAC lyric data.")
@@ -37,13 +38,20 @@ def main():
     with_camera = _source_camera(raw, args.camera.read_bytes(), source_start_frame=args.source_start,
                                  duration=args.duration, expected_shots=None)
     timeline = _ready_timeline(with_camera, args.duration, lips)
+    lighting = {"applied": False, "reason": "No source stage was supplied"}
+    if args.stage_pac is not None:
+        from sifac_member_light_source import read_member_light_profile
+        from sifac_member_lighting import apply_performer_lighting
+
+        timeline, lighting = apply_performer_lighting(timeline, read_member_light_profile(args.stage_pac),
+                                                       args.duration, member_slots=(1,))
     tracks = parse_timeline(timeline, "SIFAC solo")["tracks"]
     camera, = (track for track in tracks if track["label"] == "CameraMotion/Camera1")
     with args.output.open("xb") as stream:
         stream.write(timeline)
     print(json.dumps({"sha256": sha256(timeline).hexdigest(), "sourceStartFrame": args.source_start,
                       "durationSeconds": args.duration, "scoreLeadMs": lead, "cameraShots": len(camera["events"]),
-                      "phonemeCues": len(lips), "performerId": args.performer_id}))
+                      "phonemeCues": len(lips), "performerId": args.performer_id, "performerLighting": lighting}))
 
 
 if __name__ == "__main__":

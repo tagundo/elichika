@@ -11,7 +11,9 @@ from live_install_core import encrypt_bytes
 from mv_song_pack import _archive, _catalog, _copy_verified, _read_package, describe
 from patch_sifac_0540_pedestrian_mask import patch_pedestrian_mask
 from revise_sifac_0540_pack import _rows, build
-from sifac_0540_stage import prepare_stage
+from sifac_0540_stage import DURATION, prepare_stage
+from sifac_member_light_source import read_member_light_profile
+from sifac_member_lighting import apply_performer_lighting
 from stage_scene_fixture import require
 from stage_timeline_transforms import install
 
@@ -30,21 +32,10 @@ def _digest(path):
         return file_digest(stream, "sha256").hexdigest()
 
 
-def _standalone_templates(previous):
+def _read_templates(previous):
     with _archive(previous, expected_sha256=PREVIOUS_SHA256) as archive:
         package = _read_package(archive)
-        target = "standalone"
-        profile = package.profiles[target]
-        snapshot, _, _ = _catalog(archive, package, target, profile)
-        catalogs = snapshot["catalogs"]
-        asset, = _rows(catalogs["masterdata.db"], "m_live_3d_asset")
-        stage, = _rows(catalogs["masterdata.db"], "m_live_stage")
-        timeline, = (row for row in _rows(catalogs["asset_a_en.db"], "live_timeline")
-                     if row["asset_path"] == asset["timeline"])
-        stage_model, = (row for row in _rows(catalogs["asset_a_en.db"], "stage")
-                        if row["asset_path"] == stage["stage_model_asset_path"])
-
-        def read(row):
+        def read(profile, row):
             content = profile.files["static/" + row["pack_name"]]
             require(content.bytes == row["size"] and (row["head"], row["key1"], row["key2"]) == (0, 0, 0),
                     "Expected a verified standalone bundle for the timeline or stage Animator.")
@@ -52,7 +43,22 @@ def _standalone_templates(previous):
             _copy_verified(archive, "payload/" + content.sha256, content, data.extend)
             return encrypt_bytes(data)
 
-        return read(timeline), read(stage_model)
+        timelines = {}
+        animator = None
+        for target in ("editor", "standalone"):
+            profile = package.profiles[target]
+            snapshot, _, _ = _catalog(archive, package, target, profile)
+            catalogs = snapshot["catalogs"]
+            asset, = _rows(catalogs["masterdata.db"], "m_live_3d_asset")
+            timeline, = (row for row in _rows(catalogs["asset_a_en.db"], "live_timeline")
+                         if row["asset_path"] == asset["timeline"])
+            timelines[target] = read(profile, timeline)
+            if target == "standalone":
+                stage, = _rows(catalogs["masterdata.db"], "m_live_stage")
+                stage_model, = (row for row in _rows(catalogs["asset_a_en.db"], "stage")
+                                if row["asset_path"] == stage["stage_model_asset_path"])
+                animator = read(profile, stage_model)
+        return timelines, animator
 
 
 def build_variant(inputs, output):
@@ -73,20 +79,28 @@ def build_variant(inputs, output):
                 "The original Pedestrian Mall lighting cues did not resolve.")
         print(json.dumps({"preparedStage": source_receipt}), flush=True)
         member = (templates / "member.unity3d").read_bytes()
-        previous_timeline, animator = _standalone_templates(previous)
+        timelines, animator = _read_templates(previous)
         targets = json.loads((stage_dir / "material-targets.json").read_text(encoding="utf-8"))
-        standalone, timeline, binding_receipt = install(
-            (stage_dir / "stage.unity3d").read_bytes(), previous_timeline, animator, motion,
+        standalone, timelines["standalone"], binding_receipt = install(
+            (stage_dir / "stage.unity3d").read_bytes(), timelines["standalone"], animator, motion,
             material_targets=targets, laser_skin_template=member)
+        light = read_member_light_profile(original, expected_sha256=STAGE_SHA256)
+        performer_lighting = {}
+        for target, original_timeline in timelines.items():
+            lit, performer_lighting[target] = apply_performer_lighting(original_timeline, light, DURATION,
+                                                                     member_slots=(1,))
+            require(performer_lighting[target]["applied"], "The Pedestrian Mall performer ambient was not applied.")
+            timelines[target] = encrypt_bytes(lit)
         editor, editor_display = patch_pedestrian_mask(editor)
         standalone, standalone_display = patch_pedestrian_mask(standalone)
-        build(previous, archive, {"standalone": encrypt_bytes(timeline)}, None,
+        build(previous, archive, timelines, None,
               stages={"editor": editor, "standalone": standalone}, editor_stage_motion=motion,
               retired_predecessors=RETIRED_PREDECESSORS)
     _verify_written(archive)
     receipt = {"st004Sha256": STAGE_SHA256, "previousSha256": PREVIOUS_SHA256,
                "pack": describe(archive, include_sha256=True), "sourceStage": source_receipt,
                "standaloneBinding": binding_receipt,
+               "performerLighting": performer_lighting,
                "nativeDisplay": {"editor": editor_display, "standalone": standalone_display}}
     (output / "receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return receipt
