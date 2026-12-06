@@ -97,7 +97,7 @@ def prop_pixels(before, hidden, restored, target):
     return result
 
 
-def paused_capture(device,pid,args,tag,suit,shader,target,worker,viewport,native,*,probe_fur=False):
+def paused_capture(device,pid,args,tag,suit,shader,target,worker,viewport,native,*,probe_fur=False,require_actor_materials=True):
     old={match[1] for match in SEEK_ACK.finditer(device.native_mv_log(worker))}
     actual=precise_seek(device,pid,target)
 
@@ -143,7 +143,8 @@ def paused_capture(device,pid,args,tag,suit,shader,target,worker,viewport,native
         frame={**after,'actorIdentity':started['actorIdentity'],'requestedSeconds':target,
                'renderedSeconds':after['clock']['seconds'],'seekAck':ack,'clockBeforeCapture':before['clock'],
                'cameraDeltaDuringCapture':delta,'wokeFrozenCamera':started['wokeCamera'],'viewport':list(viewport)}
-        native_materials({'frames':[frame]},suit,shader)
+        if require_actor_materials:
+            native_materials({'frames':[frame]},suit,shader)
         if probe_fur:
             initial = after['heldFur']
             ensure(initial['enabled'] and initial['visible'], 'The initial fur renderer was not visible')

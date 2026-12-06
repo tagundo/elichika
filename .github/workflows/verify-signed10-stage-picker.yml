@@ -1,8 +1,8 @@
-name: Verify 0540 source gaze on signed Android Original Stage
+name: Verify removal of donor stage effects from signed Android Original Stage
 
 on:
   push:
-    branches: [codex/verify-0540-source-gaze]
+    branches: [codex/verify-0540-no-donor-clouds]
 
 permissions:
   actions: read
@@ -21,13 +21,13 @@ jobs:
       APP_CODE: '2026120606'
       FIXED_APK_SHA: 04d8a9079c1a7990e25515f6dd9d8bbb13ebad36dd0272f8d96ed8d30fd21082
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      PREVIOUS_SHA: d9afb622bb00b32f9a08ea392a68830a2e99134a8e326fd22f5864e5081c458f
-      PREVIOUS_EDITOR_CATALOG: 93c2aa59e9129b046d7c36903283af75caf20f5669237d35f8c07ab23741ffff
-      PREVIOUS_BYTES: '72893129'
+      PREVIOUS_SHA: 4b33da120dfacf2890a1d4f441fc0248fac407d48c400f68d3ec804c7c04e338
+      PREVIOUS_EDITOR_CATALOG: 912092bd4072b3fa1dc76f13aec1016037e2166c027f2b8a1f057873715ffd83
+      PREVIOUS_BYTES: '72894207'
       REVISION_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_tone_balanced
-      REVISION_SHA: 4b33da120dfacf2890a1d4f441fc0248fac407d48c400f68d3ec804c7c04e338
-      REVISION_EDITOR_CATALOG: 912092bd4072b3fa1dc76f13aec1016037e2166c027f2b8a1f057873715ffd83
-      REVISION_BYTES: '72894207'
+      REVISION_SHA: e244bf3d44ef98b0cf131152d2f7ca53e51376c0624c134fad8245714ae303b7
+      REVISION_EDITOR_CATALOG: e8801c201f42770722ff24b723f59d89b5bcddcaea787f9a4504c4f081a8e42f
+      REVISION_BYTES: '72893466'
       SHARED_MOTION_SHA: 72a56467da9bf1159f21c05fe0118913ea654476c9ead4eb672318c93e6803bd
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
@@ -132,7 +132,7 @@ jobs:
             --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 \
             androidboot.redroid_height=1200 androidboot.redroid_fps=30 ro.secure=0
-      - name: Receive the exact prior and corrected gaze archives on separate sealed lanes
+      - name: Receive the exact previous and donor-free stage archives on separate sealed lanes
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -167,7 +167,7 @@ jobs:
           printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" |
             sha256sum --check --status
           xz -dc -- "$work/frida.xz" > "$work/frida"
-      - name: Capture matched Original Stage gaze before and after File Open
+      - name: Inspect matched Original Stage effects before and after File Open
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -189,7 +189,7 @@ jobs:
             sleep 1
           done
           grep -q 'listening on lo' "$work/observer.log"
-          if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_0540_source_gaze.py \
+          if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_0540_no_donor_clouds.py \
             --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$FIXED_APK_SHA" \
             --previous "$work/previous.sifasmv" --previous-sha256 "$PREVIOUS_SHA" \
             --previous-catalog-sha256 "$PREVIOUS_EDITOR_CATALOG" --motion-sha256 "$SHARED_MOTION_SHA" \
@@ -220,31 +220,30 @@ jobs:
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-source-gaze
+          name: sealed-0540-no-donor-clouds
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-      - name: Require exact signed Stage update and matched native gaze captures
+      - name: Require matched native stage renders with the donor effects removed
         shell: bash
         run: |
           work="$RUNNER_TEMP/signed-stage-picker"
           jq -e --arg apk "$FIXED_APK_SHA" --arg old "$PREVIOUS_SHA" --arg new "$REVISION_SHA" \
             --arg priorCatalog "$PREVIOUS_EDITOR_CATALOG" --arg catalog "$REVISION_EDITOR_CATALOG" --arg motion "$SHARED_MOTION_SHA" '
-              .status=="PASS_SIGNED_0540_SOURCE_GAZE" and .apkSha256==$apk
+              .status=="PASS_SIGNED_0540_NO_DONOR_CLOUDS" and .apkSha256==$apk
               and .sameAndroidUser==true and .sameEditorProcess==true
               and .trials.baseline.packageSha256==$old and .trials.baseline.catalogSha256==$priorCatalog and .trials.baseline.installComplete==true
               and .trials.candidate.packageSha256==$new and .trials.candidate.catalogSha256==$catalog and .trials.candidate.installComplete==true
               and all([.trials.baseline,.trials.candidate][]; .motionSha256==$motion)
               and (.timelinePayload.baseline != .timelinePayload.candidate) and .issues==[]
-              and ((.comparisons|keys)==["camera-control","left","up","upper-right"])
-              and all(.comparisons[]; .matchedCameraAndClock==true)
+              and .baselineCloudNodes==["cloud","soft_fog"]
+              and ((.comparisons|keys)==["55.000","57.300","79.200"])
+              and all(.comparisons[]; .matchedCameraAndClock==true and .matchedSourceStageMarkers==true
+                and .candidateActiveEffectRenderers==[] and .candidateActiveDonorNodes==[]
+                and .candidateActiveEffectParticleSystems==[])
               and all(.samples[][]; .actorIdentity.suitId==1000930001
                 and (.camera.projection|length)==16 and (.camera.worldToCamera|length)==16)
-              and (.comparisons["upper-right"] | .baselineTarget==null and .candidateTarget==36)
-              and (.comparisons.up | .baselineTarget==null and .candidateTarget==31)
-              and (.comparisons.left | .baselineTarget==34 and .candidateTarget==33)
-              and (.comparisons["camera-control"] | .baselineTarget==21 and .candidateTarget==21)
             ' "$work/result.json" >/dev/null
       - name: Remove disposable device and inputs
         if: always()

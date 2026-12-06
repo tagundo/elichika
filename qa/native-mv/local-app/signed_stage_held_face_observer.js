@@ -80,6 +80,59 @@
       })};
   }
 
+  function heldDonorEffects(ctx) {
+    var transform = "UnityEngine.Transform", renderer = "UnityEngine.Renderer", particle = "UnityEngine.ParticleSystem";
+    var stage = resolvePath(ctx, "/EntryPoint/Live/Stages/MainStage");
+    var root = alive(stage) ? resolvePath(ctx, "/EntryPoint/Live/Stages/MainStage/Effect") : null;
+    var rig = refValue(inv(ctx, "UnityEngine.GameObject", "Find", null, [Il2Cpp.string("ElichikaStageRig")]));
+    function components(node, name, limit) {
+      if (!alive(node)) return [];
+      var klass = H.findClass(name, true);
+      if (!klass) throw new Error("HELD_EFFECT_COMPONENT_UNAVAILABLE:" + name);
+      var result = componentsInChildren(ctx, node, klass, limit);
+      if (result.total > limit) throw new Error("HELD_EFFECT_COMPONENT_LIMIT:" + name);
+      return result.filter(alive);
+    }
+    function state(object) {
+      return {path:pathInfo(ctx, object).path, active:activeGo(ctx, object)};
+    }
+    var donors = [];
+    var nodes = components(root, transform, 800);
+    nodes.forEach(function (object) {
+      var name = stripName(nameOf(ctx, object));
+      if (/^(Cloud|soft_fog|fx_.+so2035.*|dis_01)$/i.test(name)) donors.push(state(object));
+    });
+    var draws = components(root, renderer, 320).map(function (draw) {
+      var value = state(draw);
+      value.enabled = inv(ctx, renderer, "get_enabled", draw) === true;
+      value.visible = inv(ctx, renderer, "get_isVisible", draw) === true;
+      value.materials = items(inv(ctx, renderer, "get_sharedMaterials", draw), 12).filter(alive).map(function (slot) {
+        var mat = materialSummary(ctx, slot);
+        return {name:mat.name, shader:mat.shader, queue:mat.renderQueue};
+      });
+      return value;
+    });
+    var particles = components(root, particle, 240).map(function (system) {
+      var value = state(system);
+      // The GL client may strip some individual ParticleSystem readbacks.
+      ["isPlaying", "isEmitting", "isPaused", "particleCount"].forEach(function (property) {
+        try { value[property] = H.call(system, "get_" + property); }
+        catch (_) { value[property] = null; }
+      });
+      return value;
+    });
+    var markerParent = "bml_axisNode/hokoten_root/stage_master";
+    var markers = [markerParent, markerParent + "/locate_ef_laserbeam_002/BeamMesh",
+      markerParent + "/locate_ef_laserbeam_004/BeamMesh"].map(function (path) {
+      if (!alive(rig)) return {path:path, present:false};
+      var marker = refValue(inv(ctx, transform, "Find", trOf(ctx, rig), [Il2Cpp.string(path)]));
+      return {path:path, present:alive(marker), active:alive(marker) && activeGo(ctx, marker)};
+    });
+    return {stage:alive(stage) ? state(stage) : null, root:alive(root) ? state(root) : null,
+      rig:alive(rig) ? state(rig) : null, markers:markers, transforms:nodes.length,
+      namedDonorNodes:donors, draws:draws, particles:particles};
+  }
+
   function heldLipCurve(clip, field) {
     var curve = fv(clip, field);
     if (!isObj(curve)) return null;
@@ -336,7 +389,8 @@
         heldFurRenderer = fur;
         try { furChannels = heldFurChannels(ctx, fur); } catch (_) {}
       }
-      var flare = flareMode ? heldStageBeams(ctx) : null, hidden = [];
+      var inspectDonorEffects = flareMode === "donor-effects";
+      var flare = flareMode && !inspectDonorEffects ? heldStageBeams(ctx) : null, hidden = [];
       if (flareMode === "hidden" || flareMode === "overlay-hidden") {
         var hideDraws = flareMode === "hidden" ? flare.beams : flare.overlay.draws;
         var precull = H.findClass("UnityEngine.Camera", true).method("FireOnPreCull", 1);
@@ -396,6 +450,11 @@
                 try { fixed.gaze = heldGazeCue(read, directors.main.object, clock.seconds); }
                 catch (_) { fixed.gaze = {witnessFailed:true}; }
               }
+              if (inspectDonorEffects) {
+                var effects = new Ctx("full", {budget:{soft:3000,hard:6000}});
+                try { fixed.donorEffects = heldDonorEffects(effects); }
+                catch (error) { fixed.donorEffects = {error:String(error).slice(0,160)}; }
+              }
               if (flare && (flareMode === "baseline" || flareMode === "lip-calibrated")) {
                 var scan = new Ctx("full", {budget:{soft:2000,hard:4000}});
                 try { fixed.flareInventory = heldFlareInventory(scan, flare); }
@@ -413,6 +472,7 @@
               row.gaze = fixed.gaze;
               try { row.eyePose = eyeBones ? heldEyePose(read, eyeBones) : {}; } catch (_) { row.eyePose = {}; }
             }
+            if (inspectDonorEffects) row.donorEffects = fixed.donorEffects;
             if (alive(fur)) row.heldFur = {rendererId:iid(fur),
               enabled:H.call(fur, "get_enabled") === true, visible:H.call(fur, "get_isVisible") === true};
             if (flare) {
