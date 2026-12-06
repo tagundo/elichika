@@ -1,8 +1,8 @@
-name: Verify removal of donor stage effects from signed Android Original Stage
+name: Verify the neutral 0540 prefab in signed Android Original Stage
 
 on:
   push:
-    branches: [codex/verify-0540-no-donor-clouds]
+    branches: [codex/verify-0540-neutral-native-fixture]
 
 permissions:
   actions: read
@@ -21,20 +21,23 @@ jobs:
       APP_CODE: '2026120606'
       FIXED_APK_SHA: 04d8a9079c1a7990e25515f6dd9d8bbb13ebad36dd0272f8d96ed8d30fd21082
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      PREVIOUS_SHA: 4b33da120dfacf2890a1d4f441fc0248fac407d48c400f68d3ec804c7c04e338
-      PREVIOUS_EDITOR_CATALOG: 912092bd4072b3fa1dc76f13aec1016037e2166c027f2b8a1f057873715ffd83
-      PREVIOUS_BYTES: '72894207'
       REVISION_SHADER: Elichika/Member/stage_9300001_0ee810d2111877bc_tone_balanced
-      REVISION_SHA: 7bfd9aaf2f6f8e59fe34957a92bf6a675d1d18f454053bf04411d30f36aad96e
-      REVISION_EDITOR_CATALOG: 14efccefd10100bc16112cd6b517f2c41cbe69ef08bdb1e34bdd4fd8cb2e960f
-      REVISION_BYTES: '72894368'
-      EFFECT_MODE: deactivated
-      EFFECT_KEY: ''
+      REVISION_SHA: 81ad79d2b29821fea097c736f8147b8d1f08877c931596bd47427802f97be55c
+      REVISION_EDITOR_CATALOG: d58ac9a7eaa5a1487b095b19baf93c1ee2505623adfbed6a14125670d58419ab
+      REVISION_BYTES: '72901187'
+      EFFECT_KEY: mvstagefx_e5a551de9e56cb70
+      EFFECT_SHA: cb3b1c46dded9b1df65908796b1c8bc6074c6bea52dfcf27693bdad4bbce4d2d
+      PATCHED_INSTALLER: a0395578eb61bb29c3312b6f0b1429b36755e19f
       SHARED_MOTION_SHA: 72a56467da9bf1159f21c05fe0118913ea654476c9ead4eb672318c93e6803bd
       REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: a0395578eb61bb29c3312b6f0b1429b36755e19f
+          path: fixture-installer
           persist-credentials: false
       - name: Fetch and verify the exact official .6
         env:
@@ -43,8 +46,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          for digest in "$FIXED_APK_SHA" "$PREVIOUS_SHA" "$PREVIOUS_EDITOR_CATALOG" \
-            "$REVISION_SHA" "$REVISION_EDITOR_CATALOG" "$SHARED_MOTION_SHA"; do
+          for digest in "$FIXED_APK_SHA" "$REVISION_SHA" "$REVISION_EDITOR_CATALOG" "$EFFECT_SHA" "$SHARED_MOTION_SHA"; do
             [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
           done
           [[ "$REVISION_SHADER" =~ ^Elichika/Member/stage_9300001_[A-Za-z0-9_]+_balanced$ && ${#REVISION_SHADER} -lt 64 ]]
@@ -134,7 +136,7 @@ jobs:
             --publish 127.0.0.1:5555:5555 --volume "$work/android-data:/data" "$REDROID_IMAGE" \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 \
             androidboot.redroid_height=1200 androidboot.redroid_fps=30 ro.secure=0
-      - name: Receive the exact previous and donor-free stage archives on separate sealed lanes
+      - name: Receive the exact neutral archive through a single sealed lane
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -147,9 +149,6 @@ jobs:
           relay=qa/native-mv/private-relay/sifac_ribbon_qa_relay.py
           "$work/venv/bin/python" -B "$relay" receive \
             --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "${GITHUB_RUN_ATTEMPT}01" \
-            --commit "$GITHUB_SHA" --output "$work/previous.sifasmv" --bytes "$PREVIOUS_BYTES" --sha256 "$PREVIOUS_SHA"
-          "$work/venv/bin/python" -B "$relay" receive \
-            --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "${GITHUB_RUN_ATTEMPT}02" \
             --commit "$GITHUB_SHA" --output "$work/new.sifasmv" --bytes "$REVISION_BYTES" --sha256 "$REVISION_SHA"
       - name: Fetch pinned temporary native observer inputs
         env:
@@ -169,35 +168,20 @@ jobs:
           printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" |
             sha256sum --check --status
           xz -dc -- "$work/frida.xz" > "$work/frida"
-      - name: Inspect matched Original Stage effects before and after File Open
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Render the patched-host neutral catalog in untouched signed Android .6
         shell: bash
         run: |
           set -euo pipefail
           umask 077
           work="$RUNNER_TEMP/signed-stage-picker"
+          test "$(git -C fixture-installer rev-parse HEAD)" = "$PATCHED_INSTALLER"
           "$work/venv/bin/pip" install --disable-pip-version-check websockets==15.0.1 Pillow==11.0.0 frida==16.6.6
-          guest=$(docker inspect --format '{{.State.Pid}}' elichika-signed-stage-picker)
-          # Passively retain bounded headers of loopback GET requests only. The
-          # actual browser touches install and sends the EventSource job request.
-          sudo nsenter -t "$guest" -n timeout 1500 tcpdump -n -p -A -l -s 160 -i lo \
-            'ip and tcp dst port 8770 and tcp[((tcp[12] & 0xf0) >> 2):4] = 0x47455420' \
-            > "$work/headers.log" 2> "$work/observer.log" &
-          observer=$!
-          trap 'sudo kill "$observer" 2>/dev/null || true' EXIT
-          for _ in $(seq 1 20); do
-            if grep -q 'listening on lo' "$work/observer.log"; then break; fi
-            sleep 1
-          done
-          grep -q 'listening on lo' "$work/observer.log"
-          if ! "$work/venv/bin/python" -B qa/native-mv/local-app/verify_signed_0540_no_donor_clouds.py \
+          if ! PYTHONPATH="$GITHUB_WORKSPACE/fixture-installer" "$work/venv/bin/python" -B \
+            qa/native-mv/local-app/verify_signed_0540_neutral_fixture.py \
             --serial 127.0.0.1:5555 --apk "$work/release.apk" --apk-sha256 "$FIXED_APK_SHA" \
-            --previous "$work/previous.sifasmv" --previous-sha256 "$PREVIOUS_SHA" \
-            --previous-catalog-sha256 "$PREVIOUS_EDITOR_CATALOG" --motion-sha256 "$SHARED_MOTION_SHA" \
             --pack "$work/new.sifasmv" --pack-sha256 "$REVISION_SHA" --pack-catalog-sha256 "$REVISION_EDITOR_CATALOG" \
-            --pack-shader "$REVISION_SHADER" --effect-mode "$EFFECT_MODE" --effect-key "$EFFECT_KEY" \
-            --capture "$work/headers.log" --report "$work/result.json" \
+            --pack-shader "$REVISION_SHADER" --motion-sha256 "$SHARED_MOTION_SHA" \
+            --effect-key "$EFFECT_KEY" --effect-sha256 "$EFFECT_SHA" --report "$work/result.json" \
             --post-observer-server "$work/frida" --post-observer-toolkit "$work/unity_main_tid.py" --frames "$work/private-frames"; then
             jq -c '{phase,status,failureType,sampleNames:(.samples|map_values(keys))}' "$work/result.json" || true
             exit 1
@@ -223,31 +207,24 @@ jobs:
         if: ${{ always() && !cancelled() && steps.media.outputs.present == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: sealed-0540-no-donor-clouds
+          name: sealed-0540-neutral-native-fixture
           path: ${{ runner.temp }}/signed-stage-picker/sealed-captures.der
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
-      - name: Require matched native stage renders with the donor effects removed
+      - name: Require the signed engine to instantiate the native draw-free prefab
         shell: bash
         run: |
           work="$RUNNER_TEMP/signed-stage-picker"
-          jq -e --arg apk "$FIXED_APK_SHA" --arg old "$PREVIOUS_SHA" --arg new "$REVISION_SHA" \
-            --arg priorCatalog "$PREVIOUS_EDITOR_CATALOG" --arg catalog "$REVISION_EDITOR_CATALOG" --arg motion "$SHARED_MOTION_SHA" '
-              .status=="PASS_SIGNED_0540_NO_DONOR_CLOUDS" and .apkSha256==$apk
-              and .sameAndroidUser==true and .sameEditorProcess==true
-              and .trials.baseline.packageSha256==$old and .trials.baseline.catalogSha256==$priorCatalog and .trials.baseline.installComplete==true
-              and .trials.candidate.packageSha256==$new and .trials.candidate.catalogSha256==$catalog and .trials.candidate.installComplete==true
-              and all([.trials.baseline,.trials.candidate][]; .motionSha256==$motion)
-              and (.timelinePayload.baseline != .timelinePayload.candidate) and .issues==[]
-              and .baselineCloudNodes==["cloud","soft_fog"]
-              and ((.comparisons|keys)==["55.000","57.300","79.200"])
-              and all(.comparisons[]; .matchedCameraAndClock==true and .matchedSourceStageMarkers==true
-                and .candidateActiveEffectRenderers==[] and .candidateActiveDonorNodes==[]
-                and .candidateActiveEffectParticleSystems==[])
-              and all(.samples[][]; .actorIdentity.suitId==1000930001
-                and (.camera.projection|length)==16 and (.camera.worldToCamera|length)==16)
-            ' "$work/result.json" >/dev/null
+          jq -e --arg apk "$FIXED_APK_SHA" --arg archive "$REVISION_SHA" --arg catalog "$REVISION_EDITOR_CATALOG" --arg effect "$EFFECT_SHA" '
+            .status=="PASS_SIGNED_0540_NEUTRAL_FIXTURE" and .apkSha256==$apk and .archiveSha256==$archive
+            and .installedCatalogSha256==$catalog and .installedEffectSha256==$effect
+            and (.apkInstallerExercised==false) and .signedBridge.versioned
+            and ((.samples.neutral|keys)==["15.550","55.000","57.300"])
+            and all(.samples.neutral[]; .actorIdentity.suitId==1000930001 and .donorEffects.transforms==1
+              and .donorEffects.nativeScripts=={"effect":1,"ambient":1,"ambientLinked":true}
+              and .donorEffects.draws==[] and .donorEffects.particles==[] and .donorEffects.namedDonorNodes==[])
+          ' "$work/result.json" >/dev/null
       - name: Remove disposable device and inputs
         if: always()
         shell: bash

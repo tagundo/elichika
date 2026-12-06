@@ -112,6 +112,21 @@ def numeric_tree(value):
     return value if value is None or type(value) in (int, float, bool) else None
 
 
+def start_observer_server(device, executable):
+    command = "/data/local/tmp/elichika-original-readback"
+    pid_file = command + ".pid"
+    running = device.run("shell", "sh", "-c",
+                         f"'if test -s {pid_file} && kill -0 $(cat {pid_file}) 2>/dev/null; then echo running; fi'",
+                         timeout=8).strip()
+    if running != "running":
+        device.run("push", str(executable), command, timeout=20)
+        device.run("shell", "chmod", "755", command)
+        device.run("shell", "sh", "-c",
+                   f"'nohup {command} -l 127.0.0.1:27042 >/dev/null 2>&1 </dev/null & echo $! > {pid_file}'",
+                   timeout=8)
+        time.sleep(.6)
+
+
 @contextmanager
 def observe(device, worker, apk, toolkit, executable, *, body=False, playing=False, held_face=False):
     import frida
@@ -142,18 +157,7 @@ def observe(device, worker, apk, toolkit, executable, *, body=False, playing=Fal
         extension += path.with_name("signed_stage_skirt_observer.js").read_bytes() + b"\n"
         extension += path.with_name("signed_stage_playing_observer.js").read_bytes()
     source = b"globalThis.QA_CACHED_BOOTSTRAP_ONLY=true;\n" + raw.replace(anchor, extension + b"\n" + anchor)
-    command = "/data/local/tmp/elichika-original-readback"
-    pid_file = command + ".pid"
-    running = device.run("shell", "sh", "-c",
-                         f"'if test -s {pid_file} && kill -0 $(cat {pid_file}) 2>/dev/null; then echo running; fi'",
-                         timeout=8).strip()
-    if running != "running":
-        device.run("push", str(executable), command, timeout=20)
-        device.run("shell", "chmod", "755", command)
-        device.run("shell", "sh", "-c",
-                   f"'nohup {command} -l 127.0.0.1:27042 >/dev/null 2>&1 </dev/null & echo $! > {pid_file}'",
-                   timeout=8)
-        time.sleep(.6)
+    start_observer_server(device, executable)
     with forwarded(device, 27042) as port:
         manager = frida.get_device_manager()
         remote = bounded(lambda: manager.add_remote_device(f"127.0.0.1:{port}"))

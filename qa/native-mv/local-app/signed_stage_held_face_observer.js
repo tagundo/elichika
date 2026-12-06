@@ -128,9 +128,25 @@
       var marker = refValue(inv(ctx, transform, "Find", trOf(ctx, rig), [Il2Cpp.string(path)]));
       return {path:path, present:alive(marker), active:alive(marker) && activeGo(ctx, marker)};
     });
+    var nativeScripts = {effect:0, ambient:0, ambientLinked:false};
+    if (alive(root)) {
+      var namespace = "LLAS.Scene.Live.Components.";
+      var effect = components(root, namespace + "LiveCoreStageEffect", 4);
+      var ambient = components(root, namespace + "LiveCoreStageAmbient", 4);
+      nativeScripts.effect = effect.length;
+      nativeScripts.ambient = ambient.length;
+      var link = effect.length === 1 ? fv(effect[0], "ambient") : null;
+      nativeScripts.ambientLinked = alive(link) && ambient.length === 1 && iid(link) === iid(ambient[0]);
+    }
+    var sourceBeams = [];
+    if (alive(rig)) {
+      try {
+        sourceBeams = heldStageBeams(ctx).beams.map(function (beam) { return heldBeamState(ctx, beam); });
+      } catch (_) {}
+    }
     return {stage:alive(stage) ? state(stage) : null, root:alive(root) ? state(root) : null,
       rig:alive(rig) ? state(rig) : null, markers:markers, transforms:nodes.length,
-      namedDonorNodes:donors, draws:draws, particles:particles};
+      namedDonorNodes:donors, draws:draws, particles:particles, nativeScripts:nativeScripts, sourceBeams:sourceBeams};
   }
 
   function heldLipCurve(clip, field) {

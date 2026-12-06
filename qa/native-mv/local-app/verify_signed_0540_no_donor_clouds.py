@@ -24,7 +24,7 @@ STILLS = (55.000, 57.300, 79.200)
 CLOUD_NODES = {'cloud', 'soft_fog'}
 STOCK_EFFECT_PACKS = {'delkx5', '4xjg4s'}
 
-def capture(device, pid, args, report, tag):
+def capture(device, pid, args, report, tag, *, stills=STILLS):
     worker, _ = wait_for('the signed Original Stage worker', lambda: worker_ready(device, pid), 150)
     device.require_same_apk_uid(pid, worker)
     args.frames.mkdir(mode=0o700, exist_ok=True)
@@ -47,7 +47,7 @@ def capture(device, pid, args, report, tag):
         def controlled(operation, *values):
             return native(operation, *values, 'donor-effects') if operation == 'arm' else native(operation, *values)
 
-        for seconds in STILLS:
+        for seconds in stills:
             name = f'{seconds:.3f}'
             frame = paused_capture(device, pid, args, f'{tag}-{name}', CLONE, args.pack_shader, seconds,
                                    worker, stable_viewport, controlled, require_actor_materials=False)
