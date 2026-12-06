@@ -394,6 +394,7 @@ def unity_stamp(seconds, *, ceiling=False):
 class StageCrackerWitness:
     def __init__(self, clock):
         self.table_rows = clock["trajectoryRows"]
+        self.row_rate = clock["rowRate"]
         self.cues = [{**cue} for cue in clock["cues"]]
         times, rows = [0.], [-1]
         for cue in self.cues:
@@ -406,6 +407,28 @@ class StageCrackerWitness:
         self.inspections = 0
         self.invalid = 0
         self.first_invalid = None
+        self.boundary_samples = []
+
+    def boundary_receipt(self, sample, cue, row, expected_index):
+        """Distinguish two adjacent rows at a nominal tick between Unity floats."""
+        stage_seconds = (sample.get("graph") or {}).get("stageClipSeconds")
+        if (sample.get("phase") != "main-camera-post-render" or type(stage_seconds) not in (int, float)
+                or not math.isfinite(stage_seconds) or expected_index + 1 >= len(self.rows)):
+            return None
+        expected = self.rows[expected_index]
+        if (type(row) is not int or row != expected + 1 or row != self.rows[expected_index + 1]
+                or not cue["firstRow"] <= expected < row < cue["firstRow"] + cue["rowCount"]):
+            return None
+        authored = cue["startSeconds"] + (row - cue["firstRow"]) / self.row_rate
+        radius = math.ulp(stage_seconds)
+        if abs(stage_seconds - authored) > radius or abs(stage_seconds - sample["seconds"]) > radius:
+            return None
+        lower = unity_stamp(stage_seconds)
+        upper = unity_stamp(stage_seconds, ceiling=True)
+        if not lower < stage_seconds < upper or self.times[expected_index + 1] != upper:
+            return None
+        return {"seconds": stage_seconds, "nominalTick": authored, "earlierFloat32": lower,
+                "laterFloat32": upper, "earlierRow": expected, "observedRow": row}
 
     def observe(self, sample):
         seconds = sample["seconds"]
@@ -413,7 +436,8 @@ class StageCrackerWitness:
         if cue is None:
             return
         phase = "before" if seconds < cue["startSeconds"] else "after"
-        expected = self.rows[bisect_right(self.times, unity_stamp(seconds)) - 1]
+        expected_index = bisect_right(self.times, unity_stamp(seconds)) - 1
+        expected = self.rows[expected_index]
         state = sample.get("stageCracker") or {}
         atlas, trajectory = state.get("atlas") or {}, state.get("trajectory") or {}
         ids = (state.get("clockId"), state.get("rendererId"), state.get("shaderId"),
@@ -430,7 +454,8 @@ class StageCrackerWitness:
                   "atlasSize": [atlas.get("width"), atlas.get("height")],
                   "trajectorySize": [trajectory.get("width"), trajectory.get("height")]}
         self.inspections += 1
-        if (not stable or self.instances != ids or type(row) is not int or row != expected
+        boundary = self.boundary_receipt(sample, cue, row, expected_index)
+        if (not stable or self.instances != ids or type(row) is not int or (row != expected and boundary is None)
                 or (expected < 0) != (phase == "before") or type(visible) is not bool
                 or not all(values[key] is True for key in ("sourceShader", "shaderSupported", "rendererEnabled"))
                 or values["carrierVertices"] != 320 or values["atlasSize"] != [256, 256]
@@ -439,12 +464,16 @@ class StageCrackerWitness:
             if self.first_invalid is None:
                 self.first_invalid = values
             return
+        if boundary is not None:
+            self.boundary_samples.append(boundary)
+            return
         cue.setdefault(phase, values)
 
     def metrics(self):
         return {"verified": not self.invalid and all("before" in cue and "after" in cue for cue in self.cues),
                 "inspections": self.inspections, "invalidInspections": self.invalid,
-                "trajectoryRows": self.table_rows, "cues": self.cues, "firstInvalid": self.first_invalid}
+                "trajectoryRows": self.table_rows, "cues": self.cues, "firstInvalid": self.first_invalid,
+                "boundarySamples": self.boundary_samples}
 
 
 class RibbonWitness:

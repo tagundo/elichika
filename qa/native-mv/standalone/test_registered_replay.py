@@ -204,6 +204,29 @@ class RegisteredReplayTest(unittest.TestCase):
                 self.assertFalse(witness.metrics()["verified"])
                 self.assertEqual(witness.metrics()["firstInvalid"]["expectedRow"], 565)
 
+    def test_cracker_boundary_still_needs_exact_cue_evidence(self):
+        clock = cracker_receipt(CRACKER_CLOCK)
+        boundary = sample(79.35, phase="main-camera-post-render", graph={"stageClipSeconds": 79.35},
+                          stageCracker=cracker(559))
+        witness = StageCrackerWitness(clock)
+        for seconds, row in ((47.5, -1), (48.26, 15), (78.8, -1)):
+            witness.observe(sample(seconds, stageCracker=cracker(row)))
+        witness.observe(boundary)
+        metrics = witness.metrics()
+        self.assertFalse(metrics["verified"])
+        self.assertEqual(metrics["invalidInspections"], 0)
+        self.assertEqual(metrics["boundarySamples"][0]["laterFloat32"], 79.35000610351562)
+        witness.observe(sample(79.46, stageCracker=cracker(565)))
+        self.assertTrue(witness.metrics()["verified"])
+
+        for changes in ({"seconds": 79.349, "graph": {"stageClipSeconds": 79.349}},
+                        {"phase": "before-render"}, {"graph": {"stageClipSeconds": 79.351}},
+                        {"stageCracker": cracker(560)}, {"stageCracker": cracker(559, shaderSupported=False)}):
+            with self.subTest(changes=changes):
+                witness = StageCrackerWitness(clock)
+                witness.observe({**boundary, **changes})
+                self.assertEqual(witness.metrics()["invalidInspections"], 1)
+
     def test_waits_for_playback_when_the_stage_is_still_loading(self):
         playback = Playback(TARGET)
         playback.observe(sample(0, stageLoaded=False, boundMembers=[], musicPlaying=False), 0)
