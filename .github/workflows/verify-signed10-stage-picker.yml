@@ -250,10 +250,9 @@ jobs:
               and (.comparisons|length)==3 and all(.comparisons[]; .matchedCameraAndClock==true and .matchedMouth==true)
               and all(.samples[][]; .actorIdentity.suitId==1000930001
                 and (.camera.projection|length)==16 and (.camera.worldToCamera|length)==16)
-              and (.propComparisons|length)==3
-              and all(.propComparisons[][];
-                (.nicomic_mt.visible and .nicomic_mt.underHandProp and .nicomic_mt.shaderSupported)
-                and (.nicomic_fur_mt.visible and .nicomic_fur_mt.underHandProp and .nicomic_fur_mt.shaderSupported))
+              and (.propComparisons|length)==3 and .propIssues==[]
+              and all(.propComparisons[][]; length==3)
+              and all(.propComparisons[][][]; .visible and .underHandProp and .shaderSupported)
             ' "$work/result.json" >/dev/null
       - name: Remove disposable device and inputs
         if: always()

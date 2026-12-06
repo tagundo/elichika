@@ -23,6 +23,11 @@ VIEWPORT = [6, 172, 1216, 532]
 CUES = (15.550, 46.100, 90.075)
 MOUTH_SLOTS = (4, 0, 1)
 PROP_MATERIALS = ('nicomic_mt', 'nicomic_fur_mt')
+PROP_RENDERERS = {
+    'nicomic_fur_mt_Bone1': ('nicomic_fur_mt', 9471),
+    'nicomic_mt_Bone1': ('nicomic_mt', 1193),
+    'nicomic_mt_Bone2': ('nicomic_mt', 366),
+}
 NATIVE_ACTION = ('Open native MV', 'Reopen native preview', 'Reload native MV')
 NATIVE_EVENT = re.compile(r'MV_(?:EDITOR|WORKER)|original MV stage|AssetBundle|Shader|Vulkan|GfxDevice', re.I)
 
@@ -65,6 +70,13 @@ def startup_diagnostics(device, pid):
                                    'ElichikaNativeMV:I', 'Unity:W', timeout=12, required=False).splitlines()
             if NATIVE_EVENT.search(line)
         ][-60:]
+        result['shaderDiagnostics'] = [
+            re.sub(r'https?://\S+', '[URL]', line)[:280]
+            for line in device.run('logcat', '-d', '-b', 'main', '-t', '2500', '-v', 'brief', '-s',
+                                   'Unity:D', 'libEGL:W', 'Mesa:W', 'ANGLE:W',
+                                   timeout=12, required=False).splitlines()
+            if re.search(r'shader|GL_INVALID|compile|linker|GLSL|UsePass', line, re.I)
+        ][-30:]
         if result['editorPid'] == pid:
             result['stageControls'] = stage_webview(device, pid, r"""
               (() => Object.fromEntries(['mv-native-toggle','mv-native-open','mv-native-status','mv-play'].map(id => {
@@ -162,40 +174,43 @@ def compare_held_prop(report, expected):
                         for value, target in zip(actual, reference, strict=True)))
 
     comparison = report['propComparisons'] = {}
+    issues = report['propIssues'] = []
     for seconds in CUES:
         key = f'{seconds:.3f}'
-        arms = {}
+        arms = comparison[key] = {}
         for trial in ('baseline', 'candidate'):
             frame = report['samples'][trial][key]
             draws = [draw for draw in frame['props'] if draw.get('underHandProp') and draw.get('active')
                      and draw.get('enabled') and draw.get('visible') and draw.get('includedInMainCamera')]
-            materials = {draw['materialAsset']: draw for draw in draws}
-            ensure(len(draws) == len(materials) == 2 and set(materials) == set(PROP_MATERIALS),
-                   f'{key} did not draw both original mounted prop materials in {trial}')
-            for name in PROP_MATERIALS:
-                draw = materials[name]
-                dimensions = draw['texture']
-                ensure(draw['shaderSupported'] and draw['rendererAsset']
-                       and type(draw['vertexCount']) is int and draw['vertexCount'] > 0
-                       and dimensions and dimensions['width'] > 0 and dimensions['height'] > 0,
-                       f'{key} did not read the live {name} shader, renderer geometry and main texture in {trial}')
-            arms[trial] = materials
-        comparison[key] = arms
-        for name in PROP_MATERIALS:
-            before, after = (arms[trial][name] for trial in ('baseline','candidate'))
-            ensure(before['shader'] == 'AS/MemberProp'
-                   and same_color(before['tint'], [.82352942,.78431374,.78431374,1])
-                   and before['rimIntensity'] == 0, f'{key} did not match the witnessed Clear Materials prop lighting')
-            identity = ('rendererAsset', 'vertexCount')
-            ensure(all(before[field] == after[field] for field in identity) and before['texture'] == after['texture'],
-                   f'{key} changed the mounted {name} renderer or its original main texture')
-            for field, value in expected[name].items():
+            renderers = arms[trial] = {draw['rendererAsset']: draw for draw in draws}
+            geometry = {name: (draw['materialAsset'], draw['vertexCount']) for name, draw in renderers.items()}
+            if len(draws) != len(renderers) or geometry != PROP_RENDERERS:
+                issues.append(f'{key} {trial} did not draw the three original mounted prop meshes')
+                continue
+            if renderers['nicomic_mt_Bone1']['materialId'] != renderers['nicomic_mt_Bone2']['materialId']:
+                issues.append(f'{key} {trial} solid prop meshes did not share the original material')
+        for name, (material, _) in PROP_RENDERERS.items():
+            before, after = (arms[trial].get(name) for trial in ('baseline', 'candidate'))
+            if not before or not after:
+                continue
+            if not (before['shaderSupported'] and before['shader'] == 'AS/MemberProp'
+                    and same_color(before['tint'], [.82352942,.78431374,.78431374,1])
+                    and before['rimIntensity'] == 0 and before['texture']):
+                issues.append(f'{key} baseline {name} did not match Clear Materials lighting')
+            if not after['shaderSupported']:
+                issues.append(f'{key} candidate {name} shader was unsupported')
+                continue
+            if before['texture'] != after['texture']:
+                issues.append(f'{key} candidate {name} changed the original main texture binding')
+            for field, value in expected[material].items():
                 actual = after.get(field)
                 if isinstance(value, dict):
                     matches = isinstance(actual, dict) and all(actual.get(key) == item for key, item in value.items())
                 else:
                     matches = same_color(actual, value) if isinstance(value, list) else actual == value
-                ensure(matches, f'{key} rendered an unexpected {name} {field}')
+                if not matches:
+                    issues.append(f'{key} candidate {name} had unexpected {field}')
+    ensure(not issues, ' | '.join(issues))
 
 
 def main():
