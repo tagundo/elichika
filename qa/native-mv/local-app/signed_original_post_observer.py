@@ -90,7 +90,7 @@ def numeric_tree(value):
         return {key: value if (key == "flare" and isinstance(value, dict)) or (key == "source" and isinstance(value, str)
                 and value in {"PostProcessingBehaviour.profile", "LiveCoreCameraPostProcess.profile"})
                 or (key == "shader" and isinstance(value, str) and (value in ("AS/Member", "Hidden/InternalErrorShader")
-                    or value == "AS/MemberProp"
+                    or value in ("AS/MemberProp", "Elichika/Member/stage_9300001_0ee810d2111877bc_stock_color_v1_balanced")
                     or re.fullmatch(r"Elichika/Member/stage_9300001_[0-9a-f]{16}_balanced", value)
                     or re.fullmatch(r"Elichika/Member/elichika_mv_suit_93000_1_[0-9a-f]{16}(?:_balanced)?", value)))
                 or (key == "part" and value in ("Body", "Head"))
