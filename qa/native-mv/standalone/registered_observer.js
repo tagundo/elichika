@@ -304,13 +304,14 @@
     return proof;
   }
 
-  function locateActorLighting(ctx, member) {
+  function locateActorLighting(ctx, member, exactShaders) {
     var root = member && resolvePath(ctx, member.root);
     if (!alive(root)) return null;
     var mesh = H.findClass("UnityEngine.SkinnedMeshRenderer", true);
     var renderers = componentsInChildren(ctx, root, mesh, 48);
     if (renderers.total > 48) return null;
     var source = {memberId: member.memberId, suitId: member.suitId, draws: []};
+    var expected = exactShaders || ["AS/Member"];
     var materialClass = "UnityEngine.Material", rendererClass = "UnityEngine.Renderer";
     for (var index = 0; index < renderers.length; index++) {
       var renderer = renderers[index];
@@ -321,14 +322,21 @@
         var material = slots[slot];
         if (!alive(material)) continue;
         var shader = refValue(inv(ctx, materialClass, "get_shader", material));
-        if (alive(shader) && nameOf(ctx, shader) === "AS/Member") {
-          var isBody = stripName(nameOf(ctx, renderer)) === "Body" || /_body$/.test(stripName(nameOf(ctx, material)));
-          source.draws.push({renderer: renderer, material: material, slot: slot, isBody: isBody});
+        var shaderName = alive(shader) ? nameOf(ctx, shader) : null;
+        if (expected.includes(shaderName)) {
+          var rendererName = stripName(nameOf(ctx, renderer)), materialName = stripName(nameOf(ctx, material));
+          var isBody = rendererName === "Body" || /_body$/.test(materialName);
+          var isFace = rendererName === "Face" || rendererName === "CombineFace";
+          var isHead = isFace || rendererName === "Hair" || /_head$/.test(materialName);
+          source.draws.push({renderer: renderer, material: material, slot: slot, isBody: isBody, isFace: isFace,
+            isHead: isHead, shader: shader});
         }
       }
     }
     if (!source.draws.length) return null;
-    source.draws.sort(function (a, b) { return Number(b.isBody) - Number(a.isBody); });
+    source.draws.sort(function (a, b) {
+      return Number(b.isBody) - Number(a.isBody) || Number(b.isFace) - Number(a.isFace);
+    });
     var controllers = [["ambient", "LiveCoreMemberAmbient"], ["rim", "LiveCoreMemberRimlight"]];
     source.references = {};
     controllers.forEach(function (pair) {
@@ -348,6 +356,7 @@
     var properties = {
       _AmbientColor: "GetColor", _TintColor: "GetColor", _RimlightColor: "GetColor",
       _RimlightDirection: "GetVector", _RimglightIntensity: "GetFloat", _RimglightPower: "GetFloat",
+      _CHEEK: "GetFloat", _CheekIntensity: "GetFloat", _CheekTexArrayIndex: "GetFloat",
     };
     var out = {memberId: source.memberId, suitId: source.suitId, visibleMaterials: []}, seen = {};
     for (var index = 0; index < source.draws.length && out.visibleMaterials.length < 6; index++) {
@@ -358,13 +367,19 @@
       var shared = items(inv(ctx, rendererClass, "get_sharedMaterials", draw.renderer), 16);
       var material = shared[draw.slot];
       if (!alive(material) || !alive(draw.material) || iid(material) !== iid(draw.material) || seen[iid(material)]) continue;
+      var shader = refValue(inv(ctx, materialClass, "get_shader", material));
+      if (!alive(shader) || !alive(draw.shader) || iid(shader) !== iid(draw.shader)) continue;
       var id = iid(material), controllerMatches = {};
       seen[id] = true;
       Object.keys(source.references).forEach(function (role) {
         controllerMatches[role] = source.references[role].includes(id);
       });
+      var keywords = items(inv(ctx, materialClass, "get_shaderKeywords", material), 32).map(str);
       var row = {materialId: id, rendererId: iid(draw.renderer), materialSlot: draw.slot,
-        shader: "AS/Member", body: draw.isBody, controllerMatches: controllerMatches, properties: {}};
+        shader: nameOf(ctx, shader), shaderSupported: H.call(shader, "get_isSupported") === true,
+        body: draw.isBody, head: draw.isHead, face: draw.isFace,
+        controllerMatches: controllerMatches, properties: {}, textures: {},
+        usesCheek: keywords.includes("_CHEEK") || keywords.includes("_CHEEK_ON")};
       Object.keys(properties).forEach(function (name) {
         var property = propertyId(ctx, name), method = properties[name];
         if (!inv(ctx, materialClass, "HasProperty", material, [property])) return;
@@ -372,9 +387,25 @@
         row.properties[name] = method === "GetFloat" ? num(ctx, value, "actorLighting." + name, 7) :
           raw(ctx, value, 4, "actorLighting." + name, 7);
       });
+      ["_MainTex", "_CheekTex"].forEach(function (name) {
+        var property = propertyId(ctx, name);
+        if (!inv(ctx, materialClass, "HasProperty", material, [property])) return;
+        var texture = refValue(inv(ctx, materialClass, "GetTexture", material, [property]));
+        if (alive(texture)) row.textures[name] = {name: nameOf(ctx, texture),
+          width: inv(ctx, "UnityEngine.Texture", "get_width", texture), height: inv(ctx, "UnityEngine.Texture", "get_height", texture)};
+      });
       out.visibleMaterials.push(row);
     }
     return out.visibleMaterials.length ? out : null;
+  }
+
+  function readDirectionalCamera(ctx, camera) {
+    var cameraClass = "UnityEngine.Camera";
+    return {projection: g(ctx, cameraClass, "get_projectionMatrix", camera, function (value) {
+      return raw(ctx, value, 16, "directional.projection", 9);
+    }), worldToCamera: g(ctx, cameraClass, "get_worldToCameraMatrix", camera, function (value) {
+      return raw(ctx, value, 16, "directional.worldToCamera", 9);
+    })};
   }
 
   function registeredPostRender(director, playable, playableAsset, machine, rig, verifyOptics, member, verifyStandingMic,
@@ -422,7 +453,10 @@
               try { render.backdrop = registeredBackdrop(request.ctx, request.rig); } catch (_) {}
             }
             if (request.lightingSource) {
-              try { render.memberLighting = readActorLighting(request.ctx, request.lightingSource); } catch (_) {}
+              try {
+                render.memberLighting = readActorLighting(request.ctx, request.lightingSource);
+                if (render.memberLighting) render.memberLighting.camera = readDirectionalCamera(request.ctx, request.mainCamera);
+              } catch (_) {}
             }
             registeredLastRender = render;
           } catch (_) {}
@@ -430,7 +464,7 @@
       });
     }
     registeredPendingRender = {ctx: new Ctx("frame", {}), tid: Process.getCurrentThreadId(), camera: camera.handle,
-      generation: registeredGeneration, playable: playable, playableAsset: playableAsset, machine: machine, rig: rig,
+      generation: registeredGeneration, playable: playable, playableAsset: playableAsset, machine: machine, rig: rig, mainCamera: camera,
       main: main, verifyOptics: verifyOptics, member: member, verifyStandingMic: verifyStandingMic,
       verifyBackdrop: verifyBackdrop, verifyMall: verifyMall, lightingSource: lightingSource};
     return true;
@@ -907,7 +941,7 @@
     return entryExceptionWatch;
   };
 
-  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker, withProp, withEntry, expectedPicker, withRibbon, withStageIdentity, verifyOptics, verifyStandingMic, verifyBackdrop, verifyMall, verifyActorLighting) {
+  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker, withProp, withEntry, expectedPicker, withRibbon, withStageIdentity, verifyOptics, verifyStandingMic, verifyBackdrop, verifyMall, verifyActorLighting, expectedSuit, expectedDirectionalShader) {
     requireReady();
     return H.onMain(function () {
       var ctx = new Ctx("frame", {}), result = {scene: H.metadata().scene};
@@ -993,7 +1027,9 @@
           result.seconds >= 76 && result.seconds <= 83;
         var opticsReadbackWindow = verifyOptics === true && (result.seconds >= 55 && result.seconds <= 59 ||
           result.seconds >= 83 && result.seconds <= 85);
-        if (floorWindow || shaftWindow || crackerWindow || withStageIdentity === true && (stageReadbackWindow || opticsReadbackWindow)) {
+        var actorReferenceWindow = !!expectedDirectionalShader && result.seconds >= 41 && result.seconds <= 44.7;
+        var renderWindow = stageReadbackWindow || opticsReadbackWindow || actorReferenceWindow;
+        if (floorWindow || shaftWindow || crackerWindow || withStageIdentity === true && renderWindow) {
           var rig = null;
           try {
             var observation = registeredStageRig(ctx, stage, director, playable, playableAsset, verifyMall === true);
@@ -1002,15 +1038,16 @@
               result.stageRig = observation.proof;
             }
           } catch (_) {}
-          if (withStageIdentity === true && (stageReadbackWindow || opticsReadbackWindow) && alive(rig)) {
+          if (withStageIdentity === true && renderWindow && alive(rig)) {
             if (stageReadbackWindow && verifyMall !== true) try { result.stagePreGraph = registeredGraphClocks(ctx, playable); } catch (_) {}
             var kneeWindow = verifyOptics === true && (result.seconds >= 55 && result.seconds <= 57 ||
               result.seconds >= 78.6 && result.seconds <= 81);
-            var nico = members.length === 1 && members[0].memberId === 9 && members[0].suitId === 400092002 ? members[0] : null;
-            var lightWindow = verifyActorLighting === true && (result.seconds >= .6 && result.seconds <= 2.7 ||
-              result.seconds >= 78 && result.seconds <= 83);
+            var nico = members.length === 1 && members[0].memberId === 9 && members[0].suitId === expectedSuit ? members[0] : null;
+            var lightWindow = verifyActorLighting === true && (result.seconds >= .6 && result.seconds <= 3.4 ||
+              result.seconds >= 78 && result.seconds <= 83 || actorReferenceWindow);
             if (lightWindow && nico && !registeredActorLighting) {
-              try { registeredActorLighting = locateActorLighting(ctx, nico); } catch (_) {}
+              var shaders = expectedDirectionalShader ? [expectedDirectionalShader, "AS/Member"] : null;
+              try { registeredActorLighting = locateActorLighting(ctx, nico, shaders); } catch (_) {}
             }
             try { result.stagePostRenderArmed = registeredPostRender(director, playable, playableAsset, machine, rig,
               verifyOptics === true, kneeWindow ? nico : null, verifyStandingMic === true, verifyBackdrop === true,

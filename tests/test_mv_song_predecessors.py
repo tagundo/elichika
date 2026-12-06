@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from database_maintenance import guard
+from mv_studio_manage import _package_version
 from mv_song_catalog_delta import (_LEGACY_RECEIPTS, _RECEIPTS, _SONGS, SCHEMA, apply_delta,
                                    installed_catalog_digest, standalone_difficulty_aliases, validate_delta)
 
@@ -60,6 +61,53 @@ def with_aliases(snapshot):
     template = dict(zip(entry["columns"], entry["rows"][0][1]))
     entry["rows"].extend([None, list(alias.values())] for alias in standalone_difficulty_aliases(template).values())
     return result
+
+
+class PackagedMemberCostumeTest(unittest.TestCase):
+    def setUp(self):
+        self.delta = revision(1)
+        catalogs = self.delta["catalogs"]
+        self.suit = 1_000_000_000 + LIVE_ID * 10 + 1
+        key = f"suit:{self.suit}"
+        path = f"elichika_mv_suit_{LIVE_ID}_1"
+        private_pack = "mvstudio_0000000000000001_000000000002"
+        master = catalogs[MASTER]
+        master["m_live_member_mapping"] = row(("mapping_id", "member_master_id", "position", "suit_master_id"),
+                                              ("mapping_id", "member_master_id"), (LIVE_ID, 9, 1, self.suit))
+        master["m_suit"] = row(("id", "member_m_id", "model_asset_path", "suit_release_route", "suit_release_value"),
+                               ("id",), (self.suit, 9, path, 2, 0))
+        template = deepcopy(catalogs[ASSETS])
+        for platform in ("a", "i"):
+            private = platform == "a"
+            model_pack = private_pack if private else "abcd12"
+            for language in ("en", "ko", "zh"):
+                tables = catalogs[f"asset_{platform}_{language}.db"] = deepcopy(template)
+                if private:
+                    tables["m_asset_pack"]["rows"].append([None, [private_pack, 0]])
+                tables["member_model"] = row(("asset_path", "pack_name", "head", "size", "key1", "key2"),
+                                             ("asset_path",), (path, model_pack, 0, 100, 0, 0))
+                tables["member_model_dependency"] = row(("asset_path", "dependency"), ("asset_path", "dependency"),
+                                                        (path, "stock-model-shader"))
+                mapping = {"package_key": key, "pack_name": model_pack, "file_size": 100,
+                           "metapack_name": None, "metapack_offset": 0, "category": 3}
+                tables["m_asset_package_mapping"] = row(mapping, ("package_key", "pack_name"), mapping.values())
+                tables["m_asset_package"] = row(("package_key", "version", "pack_num"), ("package_key",),
+                                                (key, _package_version([mapping]), 1))
+
+    def test_costume_is_scoped_to_its_member_and_payload(self):
+        self.assertEqual(len(validate_delta(self.delta)["packNames"]), 2)
+        for filename, table, field, invalid, reason in (
+            (MASTER, "m_suit", "member_m_id", 8, "does not match"),
+            (MASTER, "m_live_member_mapping", "suit_master_id", self.suit - 1, "exactly one MV member slot"),
+            (ASSETS, "member_model", "size", 101, "outside its costume package"),
+            (ASSETS, "member_model_dependency", "asset_path", "another-model", "Unrelated costume model dependencies"),
+        ):
+            with self.subTest(table=table, field=field):
+                changed = deepcopy(self.delta)
+                entry = changed["catalogs"][filename][table]
+                entry["rows"][0][1][entry["columns"].index(field)] = invalid
+                with self.assertRaisesRegex(ValueError, reason):
+                    validate_delta(changed)
 
 
 class MultiplePredecessorsTest(unittest.TestCase):

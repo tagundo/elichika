@@ -111,6 +111,7 @@ def target_from_fixture(fixture):
             "verifyStageBackdrop": manifest.get("verifyStageBackdrop") is True,
             "verifyPedestrianMall": manifest.get("verifyPedestrianMall") is True,
             "verifyPedestrianMallActorLighting": manifest.get("verifyPedestrianMallActorLighting") is True,
+            "directionalMemberShader": manifest.get("directionalMemberShader"),
             "verifyDetachedDonorPost": manifest.get("verifyDetachedDonorPost") is True}
 
 
@@ -602,10 +603,14 @@ def member_lighting_sample(post, target):
     if not isinstance(draws, list) or len(draws) > 6:
         return None
     colors = ("_AmbientColor", "_TintColor", "_RimlightColor", "_RimlightDirection")
-    scalars = ("_RimglightIntensity", "_RimglightPower")
-    body = []
+    scalars = ("_RimglightIntensity", "_RimglightPower", "_CHEEK", "_CheekIntensity", "_CheekTexArrayIndex")
+    body, head = [], []
+    directional = target.get("directionalMemberShader")
     for draw in draws:
-        if not isinstance(draw, dict) or draw.get("body") is not True or draw.get("shader") != "AS/Member":
+        if not isinstance(draw, dict) or draw.get("shader") not in {"AS/Member", directional}:
+            continue
+        role = body if draw.get("body") is True else head if directional and draw.get("head") is True else None
+        if role is None:
             continue
         material, renderer, slot = draw.get("materialId"), draw.get("rendererId"), draw.get("materialSlot")
         values, controllers = draw.get("properties"), draw.get("controllerMatches")
@@ -628,8 +633,29 @@ def member_lighting_sample(post, target):
         row["matchesSource"] = bool(ambient and tint and abs(ambient[3]) <= .00002 and
                                     all(abs(value - expected) <= .00002
                                         for value, expected in zip(tint, PEDESTRIAN_MALL_ACTOR_TINT)))
-        body.append(row)
-    return {"seconds": round(post["seconds"], 6), "frame": post["frame"], "bodyMaterials": body} if body else None
+        if directional:
+            row.update(shader=draw["shader"], shaderSupported=draw.get("shaderSupported") is True,
+                       face=draw.get("face") is True, usesCheek=draw.get("usesCheek") is True)
+            textures = draw.get("textures")
+            if isinstance(textures, dict):
+                row["textures"] = {}
+                for key in ("_MainTex", "_CheekTex"):
+                    tex = textures.get(key)
+                    if (isinstance(tex, dict) and isinstance(tex.get("name"), str) and len(tex["name"]) <= 96 and
+                            all(type(tex.get(axis)) is int and 0 < tex[axis] <= 8192 for axis in ("width", "height"))):
+                        row["textures"][key] = {field: tex[field] for field in ("name", "width", "height")}
+        role.append(row)
+    if not body and not head:
+        return None
+    row = {"seconds": round(post["seconds"], 6), "frame": post["frame"], "bodyMaterials": body}
+    if directional:
+        row["headMaterials"] = head
+        camera = source.get("camera")
+        if isinstance(camera, dict):
+            row["camera"] = {key: camera[key] for key in ("projection", "worldToCamera")
+                             if isinstance(camera.get(key), list) and len(camera[key]) == 16 and
+                             all(type(value) in (int, float) and math.isfinite(value) for value in camera[key])}
+    return row
 
 
 class Playback:
@@ -946,12 +972,24 @@ class Playback:
                                              "firstSample": rows[0] if rows else None}
         if self.target.get("verifyPedestrianMallActorLighting"):
             rows = self.member_lighting_readback
-            opening = [row for row in rows if .75 <= row["seconds"] <= 2.6]
+            directional = self.target.get("directionalMemberShader")
+            opening = [row for row in rows if .75 <= row["seconds"] <= (3.4 if directional else 2.6)]
             late = [row for row in rows if 78 <= row["seconds"] <= 83.2]
-            verified = bool(opening and late and all(item["matchesSource"] for row in rows for item in row["bodyMaterials"]))
-            result["nativeMemberLighting"] = {"verified": verified, "captureSource": "original-main-camera-post-render",
-                                              "ambientAlphaExpected": 0., "tintExpected": PEDESTRIAN_MALL_ACTOR_TINT,
-                                              "samples": rows}
+            verified = bool(any(row["bodyMaterials"] for row in opening) and any(row["bodyMaterials"] for row in late)
+                            and all(item["matchesSource"] for row in rows for item in row["bodyMaterials"]))
+            lighting = {"verified": verified, "captureSource": "original-main-camera-post-render",
+                        "ambientAlphaExpected": 0., "tintExpected": PEDESTRIAN_MALL_ACTOR_TINT, "samples": rows}
+            if directional:
+                reference = [row for row in rows if 41 <= row["seconds"] <= 44.8]
+                exact = all(item["shader"] == directional and item["shaderSupported"]
+                            for row in rows for role in ("bodyMaterials", "headMaterials") for item in row[role])
+                opening_roles = {role for row in opening for role in ("bodyMaterials", "headMaterials") if row[role]}
+                reference_roles = {role for row in reference + late
+                                   for role in ("bodyMaterials", "headMaterials") if row[role]}
+                lighting["expectedDirectionalShader"] = directional
+                lighting["directionalShaderVerified"] = (exact and opening_roles == reference_roles ==
+                                                         {"bodyMaterials", "headMaterials"})
+            result["nativeMemberLighting"] = lighting
         return result
 
     def metrics(self):
@@ -1031,7 +1069,8 @@ def run_registered(context):
                 observing_entry, proof.get("nativeSelectedPickerStage"), playback.ribbon is not None,
                 target.get("verifyNativeStageIdentity") is True, target.get("verifyDetachedDonorPost") is True,
                 target.get("verifyStandingMicHidden") is True, target.get("verifyStageBackdrop") is True,
-                target.get("verifyPedestrianMall") is True, target.get("verifyPedestrianMallActorLighting") is True), timeout=8)
+                target.get("verifyPedestrianMall") is True, target.get("verifyPedestrianMallActorLighting") is True,
+                target["suit"], target.get("directionalMemberShader")), timeout=8)
             if observing_entry:
                 entry.observe(sample.get("scene"), sample.get("entry"))
             playback.observe(sample, time.monotonic())
@@ -1083,6 +1122,9 @@ def run_registered(context):
         if target.get("verifyPedestrianMallActorLighting"):
             proof["phase"] = "member-lighting"
             require(proof["nativeMemberLighting"]["verified"], "The visible Nico body did not receive the source ambient lighting.")
+            if target.get("directionalMemberShader"):
+                require(proof["nativeMemberLighting"]["directionalShaderVerified"],
+                        "The visible original Nico body and head did not render with the directional shader.")
         proof.update(status="verified", phase="finished")
         result["status"] = VERIFIED
     except (AssertionError, RuntimeError, ValueError, OSError, KeyError) as error:

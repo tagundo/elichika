@@ -11,7 +11,8 @@ from zipfile import ZipFile
 
 from registered_replay import target_from_fixture
 
-DRAFT_PACKAGE_SHA = "7002399d759618e48b9247ac921790b976fdcf6b3a70b7f0ee931a6efc7544d9"
+DRAFT_PACKAGE_SHA = "41143f5e797421fe023a92f19d4391f986c5fb9726e1bb0ad7da1e18cd5abc0b"
+DIRECTIONAL_SHADER = "Elichika/Member/elichika_mv_suit_93000_1_0ee810d2111877bc"
 NATIVE_STAGE_FILE = "static/mvstudio_4de0d0470fd1a527_5bf67267e6b9"
 NATIVE_STAGE_SHA = "4de0d0470fd1a52775d7036c62426abb96941a273820986b326d845a7da76acb"
 NATIVE_TIMELINE_FILE = "static/mvstudio_65ce88d29e970713_71c3c4a1e397"
@@ -73,6 +74,7 @@ def playback_registration(package, installed):
             "observeAnimatedRibbon": True, "verifyNativeStageIdentity": True, "verifyDetachedDonorPost": True,
             "verifyStandingMicHidden": True, "verifyPedestrianMall": True,
             "verifyPedestrianMallActorLighting": True,
+            "directionalMemberShader": DIRECTIONAL_SHADER,
             "verifyStandalonePickerSlots": True}
 
 

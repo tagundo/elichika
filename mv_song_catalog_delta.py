@@ -22,7 +22,7 @@ _NEW_TABLE = (
     "credit TEXT, revision INTEGER, updated_at INTEGER, owned TEXT, fingerprints TEXT)"
 )
 _MASTER_TABLES = frozenset({
-    _SONGS, "m_live", "m_live_3d_asset", "m_live_stage", "m_live_mv", "m_live_member_mapping",
+    _SONGS, "m_live", "m_live_3d_asset", "m_live_stage", "m_live_mv", "m_live_member_mapping", "m_suit",
     "m_live_difficulty", "m_live_difficulty_const", "m_live_difficulty_gimmick", "m_live_difficulty_mission",
     "m_live_difficulty_note_gimmick", "m_live_note_wave_gimmick_group", "m_live_evaluation_drop",
     "m_live_difficulty_illust", "m_live_difficulty_override_member_mapping", "m_live_playable_setting",
@@ -30,6 +30,7 @@ _MASTER_TABLES = frozenset({
 _ASSET_TABLES = frozenset({
     "live_timeline", "live_timeline_dependency", "live_prop_skeleton", "live_prop_skeleton_dependency",
     "m_asset_pack", "m_asset_package", "m_asset_package_mapping", "m_asset_sound", "stage", "stage_dependency",
+    "member_model", "member_model_dependency",
 })
 _SUPPORTED = {_MASTER: _MASTER_TABLES}
 for _language in ("en", "ko", "zh"):
@@ -49,7 +50,7 @@ _LEGACY_RECEIPTS = {93000: {
 }}
 _MAIN_COLUMNS = ["package_key", "version", "pack_num"]
 _PACK_FIELDS = ("pack_name", "acb_pack_name", "awb_pack_name", "metapack_name")
-_PACK_TABLES = ("live_timeline", "stage", "live_prop_skeleton", "m_asset_sound", "m_asset_package_mapping")
+_PACK_TABLES = ("live_timeline", "stage", "live_prop_skeleton", "m_asset_sound", "m_asset_package_mapping", "member_model")
 _CHARTLESS_MV = (93000, 9300001)
 _CHARTLESS_ADVANCED = 93000301
 _CHARTLESS_TYPES = {93000101: 10, 93000201: 20}
@@ -301,6 +302,51 @@ def _chartless_difficulties(song_id, asset_id, difficulties):
     return aliases
 
 
+def _member_suits(master, song_id):
+    """Only allow a cloned costume assigned to a member slot of this MV."""
+    mappings = master.get("m_live_member_mapping", ())
+    result = {}
+    for suit in master.get("m_suit", ()):
+        suit_id = suit.get("id")
+        matching = [row for row in mappings if row.get("suit_master_id") == suit_id]
+        _require(len(matching) == 1, "A packaged costume must belong to exactly one MV member slot.")
+        mapping = matching[0]
+        position = mapping.get("position")
+        path = f"elichika_mv_suit_{song_id}_{position}"
+        _require(type(position) is int and 0 <= position < 10
+                 and _positive(suit_id) and suit_id == 1_000_000_000 + song_id * 10 + position
+                 and _positive(suit.get("member_m_id")) and suit["member_m_id"] == mapping.get("member_master_id")
+                 and (suit.get("suit_release_route"), suit.get("suit_release_value")) == (2, 0)
+                 and suit.get("model_asset_path") == path and path not in result,
+                 "A packaged costume does not match its MV member slot.")
+        result[path] = f"suit:{suit_id}"
+    return result
+
+
+def _member_model_packs(filename, tables, suits, mappings, local_packs):
+    rows = tables.get("member_model", ())
+    models = {row.get("asset_path"): row for row in rows}
+    _require(len(models) == len(rows) and models.keys() == suits.keys(),
+             f"The costume models do not match the packaged member slots in {filename}.")
+    dependencies = tables.get("member_model_dependency", ())
+    _require(all(row.get("asset_path") in models and isinstance(row.get("dependency"), str)
+                 and row["dependency"] and row["dependency"] not in models
+                 for row in dependencies), f"Unrelated costume model dependencies in {filename}.")
+    for path, model in models.items():
+        pack = model.get("pack_name")
+        size, head, key1, key2 = (model.get(field) for field in ("size", "head", "key1", "key2"))
+        package = suits[path]
+        package_rows = [row for row in mappings if row.get("package_key") == package]
+        _require(_positive(size) and all(type(value) is int for value in (head, key1, key2)) and head >= 0
+                 and (_stock(pack) or pack in local_packs and (head, key1, key2) == (0, 0, 0))
+                 and all(row.get("category") == 3 and (_stock(row.get("pack_name")) or row.get("pack_name") == pack)
+                         for row in package_rows)
+                 and any(row["pack_name"] == pack and row["file_size"] >= head + size for row in package_rows)
+                 and (not _managed(pack) or all(row["package_key"] == package for row in mappings
+                                                if row.get("pack_name") == pack)),
+                 f"The member model is outside its costume package in {filename}.")
+
+
 def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
     catalogs = _structure(delta)
     files, main_headers = _fresh_rows(catalogs)
@@ -350,8 +396,12 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
                  for row in picker_rows), "An MV picker or member mapping belongs to another song.")
     picker_stage = min(picker_rows, key=lambda row: (row["position"], row["live_stage_master_id"]))["live_stage_master_id"]
 
+    suits = _member_suits(master, song_id)
+    _require(not suits or all(filename in files for filename in _SUPPORTED if filename.startswith("asset_")),
+             "A packaged costume needs a model in each GL asset catalog.")
     sheets = {live.get("bgm_path"), live.get("chorus_bgm_path")}
     owned, packages = set(), {f"live:{asset_key}", f"music:{song_id}", *(f"live:{row['id']}" for row in stage_rows)}
+    packages.update(suits.values())
     used_managed = set()
     for filename, tables in files.items():
         if filename == _MASTER:
@@ -383,6 +433,7 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
             _require(rows and header.get("pack_num") == len(rows)
                      and header.get("version") == mv_studio_manage._package_version(rows),
                      f"The package header disagrees with its declared mappings in {filename}.")
+        _member_model_packs(filename, tables, suits, mappings, local_packs)
         timelines = {row.get("asset_path") for row in tables.get("live_timeline", ())}
         dependencies = tables.get("live_timeline_dependency", ())
         _require(asset["timeline"] in timelines and all(row.get("asset_path") in timelines for row in dependencies)
@@ -491,6 +542,19 @@ def _installed_stock(connection, schema, filename, tables):
         row = connection.execute(f"SELECT 1 FROM {_quote(schema)}.m_asset_pack WHERE pack_name=?",
                                  (name,)).fetchone()
         _require(row is not None, f"A required stock pack is missing from {filename}: {name}")
+    for model in tables.get("member_model", ()):
+        if _stock(model["pack_name"]):
+            fields = ("pack_name", "head", "size", "key1", "key2")
+            where = " AND ".join(f"{field}=?" for field in fields)
+            row = connection.execute(f"SELECT 1 FROM {schema}.member_model WHERE {where} AND asset_path<>?",
+                                     (*[model[field] for field in fields], model["asset_path"])).fetchone()
+            _require(row is not None, f"The fallback costume model does not match a stock model in {filename}.")
+    dependencies = {row["dependency"] for row in tables.get("member_model_dependency", ())}
+    for dependency in sorted(dependencies):
+        row = connection.execute(f"SELECT 1 FROM {schema}.member_model WHERE asset_path=? UNION ALL "
+                                 f"SELECT 1 FROM {schema}.shader WHERE asset_path=? LIMIT 1",
+                                 (dependency, dependency)).fetchone()
+        _require(row is not None, f"A required costume dependency is missing from {filename}: {dependency}")
 
 
 def _installed_digest(connection, song):
@@ -535,6 +599,10 @@ def _replacement(connection, identity, catalogs, records, candidates, installed_
 
     # Stable member and chart identities preserve the player's saved MV decks and results.
     old_master, new_master = previous_records[_MASTER], records[_MASTER]
+    for suit in old_master.get("m_suit", ()):
+        _require(connection.execute("SELECT 1 FROM m_live_member_mapping WHERE suit_master_id=? AND mapping_id<>?",
+                                    (suit["id"], song)).fetchone() is None,
+                 "Another MV uses the installed costume.")
     old_difficulties = {row["live_difficulty_id"]: row for row in old_master["m_live_difficulty"]}
     new_difficulties = {row["live_difficulty_id"]: row for row in new_master["m_live_difficulty"]}
     added = new_difficulties.keys() - old_difficulties.keys()
