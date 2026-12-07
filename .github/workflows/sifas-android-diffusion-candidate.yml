@@ -22,9 +22,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      BUILD_VERSION: '2026.12.07.2'
+      BUILD_VERSION: '2026.12.07.3'
       BASE_APK_SHA: cbb589db6c0cad6680c7c1b86d4d423ffa12218a625be480bbcced5d832f0924
-      HELPER_SHA: 7b817bd6f2704ec5deb1df2f8712885a24b9d60c3f1ee88419cc4e941e4d1b5f
+      HELPER_SHA: 61118c775d54e2a4a53f403c009f765d84a85e2349be3ea357dfc9257144e95a
       EXPECTED_CERT: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
       PYTHONPATH: sifas-client/ci/sifas_mv_export/metadata
     steps:
@@ -48,17 +48,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/tagundo/elichika/actions/artifacts/16066080402 | jq -e '
+          gh api repos/tagundo/elichika/actions/artifacts/16096019164 | jq -e '
             .name == "elichika-mv-lab-host" and .expired == false and
-            .digest == "sha256:453c0e26a0c9b53730675aae073020c198083f53c7ae7fe4a138136db93fc191" and
-            .workflow_run.id == 47832712260 and .workflow_run.head_sha == "f21984edd4817add712054aa69c24d64d516a4e2"
+            .digest == "sha256:333930a6d9ff9be8adb859c6f361c1d342d48a7cf12f793357d8cee654f7ad43" and
+            .workflow_run.id == 47901509752 and .workflow_run.head_sha == "9532779740bc7a174d0fa28c46809a97aac46706"
           ' >/dev/null
       - uses: actions/download-artifact@v4
         with:
           name: elichika-mv-lab-host
           github-token: ${{ github.token }}
           repository: tagundo/elichika
-          run-id: 47832712260
+          run-id: 47901509752
           path: ${{ runner.temp }}/mv-diffusion-standalone/helper
       - name: Repack the exact published GL client
         run: |
@@ -70,7 +70,7 @@ jobs:
             --output "$work/base.apk"
           printf '%s  %s\n' "$BASE_APK_SHA" "$work/base.apk" "$HELPER_SHA" "$work/helper/libfovmod.so" | sha256sum --check
           jq -e --arg helper "$HELPER_SHA" '
-            .sha256 == $helper and .bytes == 443568 and .new_load_alignment == 65536 and .foreign_cpp_runtime == false
+            .sha256 == $helper and .bytes == 444192 and .new_load_alignment == 65536 and .foreign_cpp_runtime == false
           ' "$work/helper/source-diffusion-helper.json" >/dev/null
           "$apksigner" verify --print-certs "$work/base.apk" | awk -v expected="$EXPECTED_CERT" '
             /^Signer #[0-9]+ certificate SHA-256 digest:/ { count++; if (tolower($NF) != expected) exit 1 }
@@ -114,18 +114,18 @@ jobs:
           "$tools/zipalign" -c 4 "$candidate"
           "$tools/aapt" dump badging "$work/base.apk" > "$work/base.metadata"
           "$tools/aapt" dump badging "$candidate" > "$work/candidate.metadata"
-          grep -Fq "package: name='com.klab.lovelive.allstars.global' versionCode='2026120702' versionName='3.12.0-fovmod.2026.12.07.2'" "$work/candidate.metadata"
+          grep -Fq "package: name='com.klab.lovelive.allstars.global' versionCode='2026120703' versionName='3.12.0-fovmod.2026.12.07.3'" "$work/candidate.metadata"
           grep -Fq "launchable-activity: name='com.klab.lovelive.allstars.fovmod.FovSettingsActivity'" "$work/candidate.metadata"
           diff -u <(grep -E '^(launchable-activity|sdkVersion|targetSdkVersion):' "$work/base.metadata") \
             <(grep -E '^(launchable-activity|sdkVersion|targetSdkVersion):' "$work/candidate.metadata")
           python3 -B qa/native-mv/standalone/verify_apk_alignment.py --base "$work/base.apk" \
             --signed "$candidate" --helper-sha256 "$HELPER_SHA" --build "$BUILD_VERSION" > "$work/payload-proof.json"
           jq --arg certificate "$signer" --arg package com.klab.lovelive.allstars.global \
-            '. + {signerCertificateSha256: $certificate, package: $package, apkSignatureSchemes: [1, 2, 3], helperRunId: 47832712260, helperArtifactId: 16066080402}' \
+            '. + {signerCertificateSha256: $certificate, package: $package, apkSignatureSchemes: [1, 2, 3], helperRunId: 47901509752, helperArtifactId: 16096019164}' \
             "$work/payload-proof.json" > "$work/deliver/standalone-diffusion-proof.json"
       - uses: actions/upload-artifact@v4
         with:
-          name: sifas-android-gl-diffusion-2026.12.07.2
+          name: sifas-android-gl-diffusion-2026.12.07.3
           path: ${{ runner.temp }}/mv-diffusion-standalone/deliver/
           if-no-files-found: error
           compression-level: 0
