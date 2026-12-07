@@ -677,8 +677,6 @@ if not os.path.exists(modding_elichika_path):
 
 # ---- zip 파일 선택 ----
 clear_terminal()
-temp_directory = "assets/package/.cache/"
-shutil.rmtree(temp_directory, ignore_errors=True)
 
 zip_files = []
 for root, dirs, files in os.walk(modding_elichika_path):
@@ -704,7 +702,32 @@ except ValueError:
     print("Invalid input. Please enter a number.")
     sys.exit(1)
 
+from live_addon_clone import install_reused_live, read_reuse_config
+
+try:
+    reuse_config = read_reuse_config(zip_file_path)
+except (OSError, ValueError, zipfile.BadZipFile) as exc:
+    print(f"Live Addon: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+if reuse_config is not None:
+    print(f"Base live ID: {reuse_config['base_live_id']}")
+    print("The add-on inherits settings from the base song and applies the overrides in this ZIP.")
+    if input("do you want add this? (y/n): ").strip().lower() != "y":
+        sys.exit(1)
+    backup = input("would you like backup database? (y/n): ").strip().lower() == "y"
+    try:
+        result = install_reused_live(os.getcwd(), zip_file_path, config=reuse_config, backup=backup)
+    except (OSError, ValueError, RuntimeError, sqlite3.Error, zipfile.BadZipFile) as exc:
+        print(f"Live Addon: {exc}", file=sys.stderr)
+        sys.exit(1)
+    print(f"Installed live ID: {result['liveId']}")
+    print("FINISHED")
+    sys.exit(0)
+
 # ---- zip 추출 및 .txt 설정 exec (원본과 동일하게 모듈 전역에서 실행) ----
+temp_directory = "assets/package/.cache/"
+shutil.rmtree(temp_directory, ignore_errors=True)
 os.makedirs(temp_directory, exist_ok=True)
 with open(zip_file_path, 'rb') as zip_file:
     zip_data = zip_file.read()

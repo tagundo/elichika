@@ -25,6 +25,7 @@ import os
 import shutil
 import sys
 import unicodedata
+from pathlib import Path
 
 from adminui.serverctl import installation_server, stop_server
 from adminui.tools.common import capture_stdout, ensure_repo_on_path
@@ -209,7 +210,7 @@ def _file_sha256(path):
     return digest.hexdigest()
 
 
-def _install_one(job, key, spec, chosen, do_backup, *, source_path=None, expected_sha256=None):
+def _install_one(job, key, spec, chosen, do_backup, *, source_path=None, expected_sha256=None, base_live_id=None):
     """Install a single addon file. Returns True on success, False if the file
     couldn't be located (logged and skipped so a batch keeps going)."""
     # Viewer-created packages are already source-bound. They must never be
@@ -220,6 +221,16 @@ def _install_one(job, key, spec, chosen, do_backup, *, source_path=None, expecte
         return False
     if expected_sha256 is not None and _file_sha256(src) != expected_sha256:
         raise ValueError("The selected costume package changed before installation.")
+    if key == "live":
+        from adminui.jobs import MANAGER
+        from live_addon_clone import install_reused_live, read_reuse_config
+
+        config = read_reuse_config(src, base_live_id=base_live_id)
+        if config is not None:
+            result = install_reused_live(Path(MANAGER._runtime_root), src, base_live_id=base_live_id,
+                                         config=config, backup=do_backup, log=job.log)
+            job.log(f"[live] Installed live ID: {result['liveId']}")
+            return True
     if key == "costume":
         from costume_scene_installer import is_scene_package, install_package
         if is_scene_package(src):
@@ -313,6 +324,19 @@ def _run_installer(job, key, params):
 def _run_install_batch(job, key, params, spec, chosen_list, thumbnails=None):
     folder = spec.get("folder", "addons")
 
+    live_options = {}
+    if key == "live":
+        base_live_id = params.get("base_live_id")
+        if isinstance(base_live_id, str):
+            value = base_live_id.strip()
+            if value and (len(value) > 19 or not value.isascii() or not value.isdecimal()):
+                raise ValueError("Enter a positive base live ID.")
+            base_live_id = int(value) if value else None
+        if base_live_id is not None:
+            if type(base_live_id) is not int or base_live_id <= 0:
+                raise ValueError("Enter a positive base live ID.")
+            live_options["base_live_id"] = base_live_id
+
     want_backup = bool(params.get("backup", True))
     want_restart = key == "costume" and bool(params.get("restart_server", False))
     total = len(chosen_list)
@@ -337,7 +361,7 @@ def _run_install_batch(job, key, params, spec, chosen_list, thumbnails=None):
                 installed = _install_one(job, key, spec, os.path.basename(item["output_path"]),
                     do_backup=(want_backup and done == 0), source_path=item["output_path"], expected_sha256=item["sha256"])
             else:
-                installed = _install_one(job, key, spec, chosen, do_backup=(want_backup and done == 0))
+                installed = _install_one(job, key, spec, chosen, do_backup=(want_backup and done == 0), **live_options)
             if installed:
                 done += 1
             else:

@@ -213,6 +213,10 @@ _TABLES = {
         # field labels
         "File to install": "설치할 파일",
         "Files to install": "설치할 파일 (여러 개 선택)",
+        "Base live ID (optional)": "원본 곡 ID (선택)",
+        "Use this song as the base and apply the overrides in the ZIP. Leave blank to use the ZIP setting or install the song normally.":
+            "이 곡을 바탕으로 ZIP에 지정된 항목을 적용합니다. 비워 두면 ZIP의 설정을 사용하거나 곡을 일반 방식으로 설치합니다.",
+        "Enter a positive base live ID.": "원본 곡 ID를 양의 정수로 입력하세요.",
         "Back up the database first": "DB 먼저 백업",
         "Stop the elichika server first": "먼저 elichika 서버 중지",
         "Automatically restart the server after installation": "설치 후 서버 자동 재시작",
@@ -409,6 +413,10 @@ _TABLES = {
             "JPクライアントのテキストを別言語の辞書に置き換えます。戻すにはjaに置換し直してください。",
         "File to install": "インストールするファイル",
         "Files to install": "インストールするファイル（複数選択）",
+        "Base live ID (optional)": "元のライブID（任意）",
+        "Use this song as the base and apply the overrides in the ZIP. Leave blank to use the ZIP setting or install the song normally.":
+            "この楽曲を元にして、ZIPで指定した内容を適用します。空欄の場合はZIP内の設定を使うか、通常どおり楽曲をインストールします。",
+        "Enter a positive base live ID.": "元のライブIDを正の整数で入力してください。",
         "Back up the database first": "先にDBをバックアップ",
         "Stop the elichika server first": "先にelichikaサーバーを停止",
         "Automatically restart the server after installation": "インストール後にサーバーを自動再起動",

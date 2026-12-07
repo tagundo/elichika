@@ -258,7 +258,12 @@ TOOLS = [
                         "into sukusta/live."),
         "run": run_live,
         "options": options_for("live"),
-        "fields": [_addon("live"), _BACKUP, _STOP],
+        "fields": [
+            _addon("live"),
+            {"name": "base_live_id", "label": "Base live ID (optional)", "type": "text",
+             "help": "Use this song as the base and apply the overrides in the ZIP. Leave blank to use the ZIP setting or install the song normally."},
+            _BACKUP, _STOP,
+        ],
     },
     {
         "id": "install_card",
