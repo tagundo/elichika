@@ -46,11 +46,12 @@ def _managed_file(fixture, row, label):
     return name, encrypted
 
 
-def _ambient_pack(fixture, timeline, profile, duration, positions, *, directional_as_ambient=False):
+def _ambient_pack(fixture, timeline, profile, duration, positions, *, directional_as_ambient=False, ambient_in_shader=False):
     name, encrypted = _managed_file(fixture, timeline, "Timeline")
     raw = encrypt_bytes(encrypted)
     revised, _ = prepare_performer_lighting(raw, profile, duration, member_slots=positions,
-                                           directional_as_ambient=directional_as_ambient)
+                                           directional_as_ambient=directional_as_ambient,
+                                           ambient_in_shader=ambient_in_shader)
     content = sha256(revised).hexdigest()
     if revised == raw:
         return name, encrypted, content
@@ -94,7 +95,7 @@ def _owned_pack_names(catalogs):
             if "m_asset_pack" in tables for row in _rows(tables, "m_asset_pack")}
 
 
-def _apply_ambient(fixture, delta, profile, duration, positions, *, directional_as_ambient=False):
+def _apply_ambient(fixture, delta, profile, duration, positions, *, directional_as_ambient=False, ambient_in_shader=False):
     catalogs = delta["catalogs"]
     master = catalogs["masterdata.db"]
     asset, = _rows(master, "m_live_3d_asset")
@@ -108,7 +109,8 @@ def _apply_ambient(fixture, delta, profile, duration, positions, *, directional_
             original = timeline["pack_name"]
             if original not in revisions:
                 revisions[original] = _ambient_pack(fixture, timeline, profile, duration, positions,
-                                                   directional_as_ambient=directional_as_ambient)
+                                                   directional_as_ambient=directional_as_ambient,
+                                                   ambient_in_shader=ambient_in_shader)
             new, encrypted, _ = revisions[original]
             _replace_owned_pack(tables, "live_timeline", asset_path, original, new, len(encrypted))
             if new != original:
@@ -160,7 +162,7 @@ def _shared_stage_pack(fixture, row, scene, profile, asset_id, templates):
     if scene_identity(raw)[0] != scene:
         raise ValueError("The prepared Unity stage scene name differs from the registered stage.")
     gc.collect()
-    revised, receipt = embed_performer_lighting(raw, profile, asset_id, *templates)
+    revised, receipt = embed_performer_lighting(raw, profile, asset_id, *templates, stock_color=True)
     del raw
     gc.collect()
     encrypted = encrypt_bytes(revised)
@@ -252,6 +254,7 @@ class SifacSongLighting:
         self.ambient = self.tint is not None
         self.directional = bool(not (directional_as_ambient or shared_directional)
                                 and self.profile and directional_lights(self.profile))
+        self.stock_color = self.directional and not balanced_directional
         self.templates = None
         self.costumes = {}
         self.target_lighting = {}
@@ -270,7 +273,7 @@ class SifacSongLighting:
                     model_key, _ = _stock_suit(self.stock, slot)
                     stock_model = _read_stock_asset(self.stock, catalog, "member_model", model_key, self.pack_roots)
                     model, _ = prepare_directional_model(stock_model, *self.templates, self.profile, slot,
-                                                         balanced=self.balanced_directional)
+                                                         balanced=True, stock_color=self.stock_color)
                     self.costumes[slot] = MemberCostume.from_stock(self.stock, slot, model)
 
     def _apply_shared(self, fixture, delta, target):
@@ -282,9 +285,10 @@ class SifacSongLighting:
         if tint is None and not directional:
             return {}
         generated = {}
-        if tint is not None:
+        if tint is not None or directional:
             _, positions = _original_lineup(delta)
-            generated = _apply_ambient(fixture, delta, self.profile, self.duration, positions, directional_as_ambient=fold)
+            generated = _apply_ambient(fixture, delta, self.profile, self.duration, positions,
+                                       directional_as_ambient=fold, ambient_in_shader=bool(directional))
         if directional:
             from stage_performer_lighting import DEPTH, OUTLINE
 
@@ -304,7 +308,8 @@ class SifacSongLighting:
         slots = tuple(MemberSlot(live_id, row["position"], row["member_master_id"], row["suit_master_id"])
                       for row in mappings)
         generated = _apply_ambient(fixture, delta, self.profile, self.duration, positions,
-                                   directional_as_ambient=self.directional_as_ambient) if self.ambient else {}
+                                   directional_as_ambient=self.directional_as_ambient,
+                                   ambient_in_shader=self.stock_color) if self.ambient or self.stock_color else {}
         if self.directional:
             self._prepare_costumes(slots)
             for slot in slots:
@@ -318,6 +323,8 @@ class SifacSongLighting:
                   "lightSha256": self.profile["lightSha256"] if self.profile else None,
                   "ambient": self.ambient, "directional": self.directional,
                   "directionalCostumes": len(self.costumes)}
+        if self.stock_color:
+            report["stockColorDirectional"] = self.directional
         if self.directional_as_ambient:
             report.update(directionalAsAmbient=True, ambientTint=self.tint)
         if self.balanced_directional:

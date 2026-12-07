@@ -193,7 +193,8 @@ def main():
     parser.add_argument("--standalone", type=Path, help="prepared standalone SIFAS data root")
     parser.add_argument("--live-id", required=True, type=int)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--stage-pac", type=Path, help="Original SIFAC stage used by the song. Imports both performer lights.")
+    parser.add_argument("--stage-pac", type=Path, help="Original SIFAC stage. Replaces donor performer lights and "
+                                                       "applies source ambient and directional light to stock materials.")
     lighting = parser.add_mutually_exclusive_group()
     lighting.add_argument("--directional-as-ambient", action="store_true",
                           help="Trial: fold directional color into native ambient without increasing tint luma.")

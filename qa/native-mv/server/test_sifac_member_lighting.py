@@ -33,7 +33,8 @@ class PerformerLightingTest(unittest.TestCase):
             output, receipt = prepare_performer_lighting(b"donor", profile, 115.4, member_slots=(1,),
                                                          directional_as_ambient=True)
         detach.assert_called_once_with(b"donor")
-        ambient.assert_called_once_with(b"detached", profile, 115.4, member_slots=(1,), directional_as_ambient=True)
+        ambient.assert_called_once_with(b"detached", profile, 115.4, member_slots=(1,), directional_as_ambient=True,
+                                        ambient_in_shader=False)
         self.assertEqual(output, b"lit")
         self.assertEqual(receipt, {"applied": True, "detachedDonorLighting": cleanup})
 
@@ -80,7 +81,9 @@ class PerformerLightingTest(unittest.TestCase):
             costumes.assert_not_called()
             self.assertEqual(trial.report()["ambientTint"], performer_tint(stage, directional_as_ambient=True))
             self.assertEqual(trial.report()["directionalCostumes"], 0)
-            self.assertTrue(SifacSongLighting(None, None).directional)
+            default = SifacSongLighting(None, None)
+            self.assertTrue(default.stock_color)
+            self.assertFalse(SifacSongLighting(None, None, balanced_directional=True).stock_color)
 
 
 if __name__ == "__main__":

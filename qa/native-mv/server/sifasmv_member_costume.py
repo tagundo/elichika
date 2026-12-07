@@ -72,7 +72,8 @@ def _shader_from_bytes(raw, pin):
     return shader
 
 
-def prepare_directional_model(stock_model, wrapper, main, profile, slot, *, expected_cab=None, balanced=False):
+def prepare_directional_model(stock_model, wrapper, main, profile, slot, *, expected_cab=None, balanced=False,
+                              stock_color=False):
     """Preserve the stock model's prefab, rig and texture refs; own only the light shader and CAB."""
     import UnityPy
 
@@ -82,9 +83,12 @@ def prepare_directional_model(stock_model, wrapper, main, profile, slot, *, expe
     check(len(assets) == 1 and (expected_cab is None or assets[0].name.casefold() == expected_cab.casefold()),
           "Choose one verified stock costume UnityFS bundle.")
     asset, = assets
-    identity = f"{slot.model_path}_{profile['lightSha256'][:16]}"
-    receipt = bind_member_directional_shaders(asset, wrapper, main, profile, identity, balanced=balanced)
-    model = isolate_bundle(asset.parent.save(packer="lz4"), directional_identity(identity, balanced=balanced))
+    scope = f"mv{slot.live_id}_{slot.position}" if stock_color else slot.model_path
+    identity = f"{scope}_{profile['lightSha256'][:16]}"
+    receipt = bind_member_directional_shaders(asset, wrapper, main, profile, identity, balanced=balanced,
+                                              stock_color=stock_color)
+    namespace = directional_identity(identity, balanced=balanced, stock_color=stock_color)
+    model = isolate_bundle(asset.parent.save(packer="lz4"), namespace)
     return model, receipt
 
 
