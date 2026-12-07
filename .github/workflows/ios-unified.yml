@@ -71,8 +71,13 @@ jobs:
           for module in assets modtools; do
             test "$(git -C "$module" rev-parse HEAD)" = "$(git rev-parse "HEAD:$module")"
           done
+          if [ "$GITHUB_SHA" != "$EXPECTED_SOURCE" ]; then
+            git merge-base --is-ancestor "$EXPECTED_SOURCE" "$GITHUB_SHA"
+            test "$(git diff --name-only "$EXPECTED_SOURCE" "$GITHUB_SHA" | paste -sd ' ' -)" = '.github/workflows/ios-unified-exact-release.yml .github/workflows/ios-unified.yml'
+          fi
           mkdir -p "$RUNNER_TEMP/ios-evidence"
           {
+            printf 'workflow %s\n' "$GITHUB_SHA"
             printf 'app %s\n' "$EXPECTED_SOURCE"
             git ls-tree HEAD assets modtools sifas-client
           } | tee "$RUNNER_TEMP/ios-evidence/release-source-pins.txt"
@@ -237,6 +242,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           BUILD_MODE: ${{ inputs.mode }}
           REQUESTED_VERSION: ${{ inputs.version }}
+          EXPECTED_SOURCE: ${{ inputs.source_ref || github.sha }}
           REUSE_INLINE_PAYLOAD: ${{ inputs.reuse_inline_payload }}
         run: |
           set -euo pipefail
@@ -257,7 +263,10 @@ jobs:
               --game-input "$RUNNER_TEMP/ios-verified-game.ipa" \
               --game-provenance "$RUNNER_TEMP/ios-evidence/game-input-provenance.json"
           fi
-          python3 -B ios/ci/run_build.py --mode "$BUILD_MODE" --repo . \
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          # The dispatch commit is recorded separately above. Keep the existing
+          # run_build source guard bound to the independently verified checkout.
+          GITHUB_SHA="$EXPECTED_SOURCE" python3 -B ios/ci/run_build.py --mode "$BUILD_MODE" --repo . \
             --work "$RUNNER_TEMP/ios-build" --evidence "$RUNNER_TEMP/ios-evidence" \
             --delivery "$RUNNER_TEMP/ios-candidate" --version "$REQUESTED_VERSION" \
             --built-inputs "$RUNNER_TEMP/ios-built-inputs" \
