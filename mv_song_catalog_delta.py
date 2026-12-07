@@ -11,6 +11,7 @@ import re
 import sqlite3
 
 import mv_studio_manage
+from mv_studio_native_assets import MAX_JACKET_BYTES
 
 
 SCHEMA = "elichika.gl-mv-catalog-row-delta/1"
@@ -32,7 +33,7 @@ _MASTER_TABLES = frozenset({
 _ASSET_TABLES = frozenset({
     "live_timeline", "live_timeline_dependency", "live_prop_skeleton", "live_prop_skeleton_dependency",
     "m_asset_pack", "m_asset_package", "m_asset_package_mapping", "m_asset_sound", "stage", "stage_dependency",
-    "member_model", "member_model_dependency", "stage_effect",
+    "member_model", "member_model_dependency", "stage_effect", "texture",
 })
 _SUPPORTED = {_MASTER: _MASTER_TABLES}
 for _language in ("en", "ko", "zh"):
@@ -49,6 +50,7 @@ _MAX_COSTUME_PACKAGE_MAPPINGS = 16
 _MAX_COSTUME_CATALOG_ROWS = 3 + _MAX_COSTUME_DEPENDENCIES + _MAX_COSTUME_PACKAGE_MAPPINGS
 _PACK_NAME = re.compile(r"mvstudio_[0-9a-f]{16}_[0-9a-f]{12}\Z")
 _STAGE_EFFECT_KEY = re.compile(r"mvstagefx_[0-9a-f]{16}\Z")
+_JACKET_KEY = re.compile(r"[0-9a-f]{8}\Z")
 _STOCK_NAME = re.compile(r"[0-9a-z]{6}\Z")
 _PACKAGE_VERSION = re.compile(r"[0-9a-f]{40}\Z")
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
@@ -60,7 +62,7 @@ _LEGACY_RECEIPTS = {93000: {
 _MAIN_COLUMNS = ["package_key", "version", "pack_num"]
 _PACK_FIELDS = ("pack_name", "acb_pack_name", "awb_pack_name", "metapack_name")
 _PACK_TABLES = ("live_timeline", "stage", "stage_effect", "live_prop_skeleton", "m_asset_sound", "m_asset_package_mapping",
-                "member_model")
+                "member_model", "texture")
 _CHARTLESS_MV = (93000, 9300001)
 _CHARTLESS_ADVANCED = 93000301
 _CHARTLESS_TYPES = {93000101: 10, 93000201: 20}
@@ -446,6 +448,15 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
     costume_rows = len(suits)
     _require(not suits or all(filename in files for filename in _SUPPORTED if filename.startswith("asset_")),
              "A packaged costume needs a model in each GL asset catalog.")
+    jacket_key = live.get("jacket_asset_path")
+    has_jacket = any("texture" in tables for tables in files.values())
+    jacket = None
+    if has_jacket:
+        ownership = json.loads(registered.get("owned") or "{}")
+        _require(isinstance(jacket_key, str) and _JACKET_KEY.fullmatch(jacket_key)
+                 and isinstance(ownership, dict) and ownership.get("textures") == [jacket_key]
+                 and all(filename in files for filename in _SUPPORTED if filename.startswith("asset_")),
+                 "The packaged jacket does not belong to this MV in every GL asset catalog.")
     sheets = {live.get("bgm_path"), live.get("chorus_bgm_path")}
     owned, packages = set(), {f"live:{asset_key}", f"music:{song_id}", *(f"live:{row['id']}" for row in stage_rows)}
     packages.update(suits.values())
@@ -475,6 +486,19 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
         _require(all(_positive(row.get("file_size")) and
                      (_managed(row.get("pack_name")) or _stock(row.get("pack_name"))) for row in mappings),
                  f"Invalid asset package mapping in {filename}.")
+        if has_jacket:
+            row = _one(tables, "texture")
+            pack, size = row.get("pack_name"), row.get("size")
+            jacket_mappings = [mapping for mapping in mappings if mapping.get("pack_name") == pack]
+            _require(set(row) == {"asset_path", "pack_name", "head", "size", "key1", "key2"}
+                     and row["asset_path"] == jacket_key and pack in local_packs
+                     and _positive(size) and size <= MAX_JACKET_BYTES
+                     and all(type(row[field]) is int and row[field] == 0 for field in ("head", "key1", "key2"))
+                     and len(jacket_mappings) == 1
+                     and tuple(jacket_mappings[0].get(field) for field in ("package_key", "category", "file_size"))
+                     == ("main", 8, size) and (jacket is None or jacket == (pack, size)),
+                     f"The jacket in {filename} must be this MV's exact main-package image.")
+            jacket = (pack, size)
         for header in package_rows:
             rows = [row for row in mappings if row["package_key"] == header["package_key"]]
             _require(rows and header.get("pack_num") == len(rows)
@@ -513,6 +537,8 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
                 "pickerStageId": picker_stage, "packNames": sorted(owned), "catalogs": len(catalogs)}
     if chartless:
         identity["chartlessDifficultyIds"] = sorted(chartless)
+    if jacket:
+        identity["jacket"] = {"pack": jacket[0], "size": jacket[1]}
     return identity, files, main_headers
 
 
@@ -692,6 +718,15 @@ def _replacement(connection, identity, catalogs, records, candidates, installed_
                  "Another song uses the installed MV asset.")
     old_asset = _one(previous_records[_MASTER], "m_live_3d_asset")
     old_song = _one(previous_records[_MASTER], "m_live")
+    if any("texture" in tables for tables in previous_records.values()):
+        jacket = old_song["jacket_asset_path"]
+        _require(connection.execute("SELECT 1 FROM m_live WHERE live_id<>? "
+                                    "AND ? IN (jacket_asset_path,background_asset_path)",
+                                    (song, jacket)).fetchone() is None,
+                 "Another song uses the installed jacket.")
+        if "m_jacket" in _table_definitions(connection, "main"):
+            _require(connection.execute("SELECT 1 FROM m_jacket WHERE jacket_asset_path=?", (jacket,)).fetchone() is None,
+                     "Another game entry uses the installed jacket.")
     for column in ("timeline", "live_prop_skeleton_asset_path"):
         _require(connection.execute(f"SELECT 1 FROM m_live_3d_asset WHERE {_quote(column)}=? AND id<>?",
                                     (old_asset.get(column), asset)).fetchone() is None,

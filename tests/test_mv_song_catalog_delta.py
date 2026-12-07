@@ -137,6 +137,42 @@ class MemberCostumeRowLimitTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "stage effect in asset_a_ko.db"):
             validate_delta(invalid)
 
+    def test_packaged_jacket_needs_its_own_image_bound_in_every_catalog(self):
+        delta = self.fixture(slots=0)
+        catalogs = delta["catalogs"]
+        master = catalogs["masterdata.db"]
+        key, pack = "11abcdef", "mvstudio_1111111111111111_000000000000"
+        live = master["m_live"]
+        live["columns"].append("jacket_asset_path")
+        live["rows"][0][1].append(key)
+        song = master["_elichika_mv_studio_song"]
+        song["columns"].append("owned")
+        song["rows"][0][1].append(json.dumps({"textures": [key]}))
+        for name, catalog in catalogs.items():
+            if not name.startswith("asset_"):
+                continue
+            catalog["texture"] = self.entry("asset_path pack_name head size key1 key2", "asset_path",
+                                            [(key, pack, 0, 400, 0, 0)])
+            catalog["m_asset_pack"]["rows"].append([None, [pack]])
+            catalog["m_asset_package_mapping"]["rows"].append([None, ["main", pack, 400, 8]])
+            catalog["m_asset_package"]["rows"].append([["main", "0" * 40, 1], ["main", "1" * 40, 2]])
+        self.assertEqual(validate_delta(delta)["jacket"], {"pack": pack, "size": 400})
+
+        invalid = deepcopy(delta)
+        del invalid["catalogs"]["asset_i_zh.db"]["texture"]
+        with self.assertRaisesRegex(ValueError, "exactly one registered texture"):
+            validate_delta(invalid)
+
+        invalid = deepcopy(delta)
+        invalid["catalogs"]["asset_a_en.db"]["texture"]["rows"][0][1][0] = "22abcdef"
+        with self.assertRaisesRegex(ValueError, "jacket in asset_a_en.db"):
+            validate_delta(invalid)
+
+        invalid = deepcopy(delta)
+        invalid["catalogs"]["asset_a_en.db"]["m_asset_package_mapping"]["rows"][-1][1][3] = 6
+        with self.assertRaisesRegex(ValueError, "jacket in asset_a_en.db"):
+            validate_delta(invalid)
+
     def test_ordinary_rows_still_have_an_exact_512_limit(self):
         for slots in (0, 6):
             with self.subTest(slots=slots):

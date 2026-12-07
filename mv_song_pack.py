@@ -14,7 +14,9 @@ from zlib import error as ZlibError
 
 from adminui.addon_files import _rename_no_replace
 from database_maintenance import guard
+from live_install_core import encrypt_bytes
 from mv_song_catalog_delta import MAX_PREDECESSORS, apply_delta, installed_catalog_digest, validate_delta
+from mv_studio_native_assets import jacket_format
 
 
 SCHEMA = "elichika.mv-song-pack/1"
@@ -288,6 +290,13 @@ def _catalog(archive, package, target, profile):
     packs = {Path(name).name for name in profile.files if PACK_PATH.fullmatch(name)}
     scope = {"live_id": package.live_id, "asset_id": package.asset_id, "pack_names": packs}
     identity = validate_delta(delta, **scope)
+    jacket = identity.get("jacket")
+    if jacket:
+        content = profile.files[f"static/{jacket['pack']}"]
+        _require(content.bytes == jacket["size"], "The jacket payload differs from its catalog entry.")
+        data = bytearray()
+        _copy_verified(archive, f"payload/{content.sha256}", content, data.extend)
+        jacket_format(encrypt_bytes(data))
     chartless = identity.get("chartlessDifficultyIds", ())
     _require(not chartless or target == "standalone", "Chartless MV difficulty aliases require the standalone target.")
     _require(package.stage_id in identity["difficultyIds"] and package.stage_id not in chartless,
