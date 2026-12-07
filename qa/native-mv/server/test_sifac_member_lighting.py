@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from sifac_member_lighting import SCHEMA, _REC709, performer_tint
+from sifac_member_lighting import SCHEMA, _REC709, performer_tint, prepare_performer_lighting
 from sifac_song_lighting import SifacSongLighting
 
 
@@ -23,6 +23,20 @@ def _luma(tint):
 
 
 class PerformerLightingTest(unittest.TestCase):
+    def test_prepare_binds_source_ambient_to_the_detached_timeline(self):
+        profile = _profile(_ambient((180, 180, 180, 255)))
+        cleanup = {"detachedTracks": 3, "detachedClips": 105, "tracks": []}
+        with (patch("sifac_member_lighting.detach_borrowed_performer_lighting", return_value=(b"detached", cleanup))
+              as detach,
+              patch("sifac_member_lighting.apply_performer_lighting", return_value=(b"lit", {"applied": True}))
+              as ambient):
+            output, receipt = prepare_performer_lighting(b"donor", profile, 115.4, member_slots=(1,),
+                                                         directional_as_ambient=True)
+        detach.assert_called_once_with(b"donor")
+        ambient.assert_called_once_with(b"detached", profile, 115.4, member_slots=(1,), directional_as_ambient=True)
+        self.assertEqual(output, b"lit")
+        self.assertEqual(receipt, {"applied": True, "detachedDonorLighting": cleanup})
+
     def test_pedestrian_trial_changes_rgb_at_the_source_ambient_luma(self):
         stage = _profile(_ambient((210, 200, 200, 255)), _directional((170, 150, 150, 255)))
         original = performer_tint(stage)

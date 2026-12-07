@@ -182,7 +182,7 @@ class FreshPackTest(unittest.TestCase):
               patch("sifac_song_lighting.SifacSongLighting._prepare_costumes") as costumes,
               patch("stage_scene_fixture.scene_identity", return_value=("Stage",)),
               patch("stage_performer_lighting.embed_performer_lighting", return_value=(b"lit stage", {})) as embed,
-              patch("sifac_song_lighting.apply_performer_lighting", side_effect=lambda raw, *_args, **_: (raw + b"lit", {}))
+              patch("sifac_song_lighting.prepare_performer_lighting", side_effect=lambda raw, *_args, **_: (raw + b"lit", {}))
               as ambient):
             report = build_package(self.stock, self.profiles, LIVE, self.output, stage_pac=self.root / "source.pac",
                                    shared_directional=True)

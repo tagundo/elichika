@@ -11,7 +11,7 @@ from mv_song_catalog_delta import _catalog, _connect
 from mv_song_pack import MAX_ASSET, MAX_MOTION, PACK_PATH, _destination
 from mv_studio_manage import _package_version
 from revise_sifac_0540_pack import _json, _new_pack, _replace_rows, _rows
-from sifac_member_lighting import apply_performer_lighting, performer_tint
+from sifac_member_lighting import performer_tint, prepare_performer_lighting
 from sifac_member_light_source import read_member_light_profile
 from sifasmv_member_costume import MAIN, WRAPPER, MemberCostume, MemberSlot, _shader_from_bytes, _stock_suit
 from sifasmv_member_costume import prepare_directional_model
@@ -49,8 +49,8 @@ def _managed_file(fixture, row, label):
 def _ambient_pack(fixture, timeline, profile, duration, positions, *, directional_as_ambient=False):
     name, encrypted = _managed_file(fixture, timeline, "Timeline")
     raw = encrypt_bytes(encrypted)
-    revised, _ = apply_performer_lighting(raw, profile, duration, member_slots=positions,
-                                         directional_as_ambient=directional_as_ambient)
+    revised, _ = prepare_performer_lighting(raw, profile, duration, member_slots=positions,
+                                           directional_as_ambient=directional_as_ambient)
     content = sha256(revised).hexdigest()
     if revised == raw:
         return name, encrypted, content

@@ -7,6 +7,7 @@ import re
 import UnityPy
 
 from sifac_member_light_source import SCHEMA
+from sifac_performer_light_tracks import detach_borrowed_performer_lighting
 from stage_scene_fixture import require
 from webtools.core.mv_studio_timeline import parse_timeline
 
@@ -139,3 +140,11 @@ def apply_performer_lighting(raw, profile, duration=None, *, member_slots=None, 
                                             "neutralFallback": has_directional and not has_ambient}
     receipt["unmappedLightKinds"] = sorted({r["kind"] for r in profile["records"]} - mapped)
     return revised, receipt
+
+
+def prepare_performer_lighting(raw, profile, duration=None, *, member_slots=None, directional_as_ambient=False):
+    """Prepare a borrowed Timeline by removing donor lights and binding source ambient."""
+    detached, cleanup = detach_borrowed_performer_lighting(raw)
+    revised, receipt = apply_performer_lighting(detached, profile, duration, member_slots=member_slots,
+                                                directional_as_ambient=directional_as_ambient)
+    return revised, {**receipt, "detachedDonorLighting": cleanup}
