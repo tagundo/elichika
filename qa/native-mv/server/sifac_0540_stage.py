@@ -9,6 +9,7 @@ from pathlib import Path
 import UnityPy
 
 from plan_sifac_stage_effects import describe_effects
+from stage_cracker_asset import cracker_cues, prepare_cracker_stage, read_cracker_atlas, read_cracker_effect
 from stage_laser_scene import add_laser_meshes
 from stage_scene_fixture import require
 from stage_scene_hierarchy import replace_sifac_stage
@@ -52,7 +53,7 @@ def write_standalone_stage(output, stock, stage, materials, source_receipt, opti
 
 def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shader, *, standalone_output=None,
                   include_spotlight_shafts=False, standalone_spotlight_shafts=False, include_cracker_particles=False,
-                  include_spotlight_surface=False,
+                  include_spotlight_surface=False, cracker_seed=540,
                   stage_pac=None, stage_timeline_path=None, score_path=None, duration=DURATION,
                   controller_palette=(9, 9)):
     require(not standalone_spotlight_shafts or standalone_output is not None,
@@ -68,7 +69,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     native = codecs[0]
     packed, _ = sifac_stage_source._read_pac(pac, stage["sha256"])
     controls = sifac_stage_source._arc(sifac_stage_source._arc(packed, native)["data.pac"], native)
-    palette = sifac_stage_emission.parse_image_color_palette((source_dir / "common/character_params.bin").read_bytes())
+    character_params = (source_dir / "common/character_params.bin").read_bytes()
+    palette = sifac_stage_emission.parse_image_color_palette(character_params)
     tracks = sifac_stage_program.compile_cues(
         stage_timeline, stage["sourceCues"], audio_lead=lead, tempos=tempos, source_id="sifac-stage",
         duration=duration, take_names={take.name for take in stage["motionTakes"]} |
@@ -87,15 +89,17 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     options = {"source_lighting": True, "emission_shader": _template(stage_shader, "Shader", "AS/Stage"),
                "cube_template": _template(stock_cube, "Cubemap"),
                "laser_shader": _template(laser_shader, "Shader", "AS/General/Transparent")}
-    if include_cracker_particles:
-        from sifac_0540_particles import prepare_cracker_stage
-
-        effect = source_dir / "effect"
+    effect_dir = source_dir / "effect"
+    scheduled_crackers = cracker_cues(tracks)
+    effect = read_cracker_effect(effect_dir) if scheduled_crackers or include_cracker_particles else None
+    require(not include_cracker_particles or effect is not None, "Supply the original source effect 005.")
+    cracker = None
+    if effect is not None:
         stage, cracker = prepare_cracker_stage(
-            stage, tracks, (effect / "ef_005_cracker.efx").read_bytes(),
-            (effect / "ef_00_kamihubuki01_alp.btx").read_bytes(), duration)
+            stage, scheduled_crackers, effect, lambda name: read_cracker_atlas(effect_dir, name), duration,
+            seed=cracker_seed, character_params=character_params)
         options["cracker"] = {**cracker, "existingCurves": transforms, "duration": duration}
-    shaft_stage, shaft_inputs = stage, None
+    shaft_stage, shaft_inputs, spotlights = stage, None, None
     if include_spotlight_shafts or standalone_spotlight_shafts:
         spotlights = plan_spotlight_assets(stage, tracks, duration)
         require(not spotlights["issues"], "Unsupported authored spotlights: " + ", ".join(
@@ -137,19 +141,32 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                 standalone_transforms = [*standalone_transforms, standalone_clock]
             standalone_motion = {"duration": duration, "laserMotion": lasers, "materialCurves": standalone_materials,
                                  "curves": standalone_transforms}
+            if cracker is not None:
+                standalone_motion["crackerWindows"] = cracker["windows"]
             (standalone_output / "motion.json").write_text(json.dumps(standalone_motion, separators=(",", ":")),
                                                           encoding="utf-8")
     if cracker_clock is not None:
         transforms = [*transforms, cracker_clock]
     motion = {"duration": duration, "curves": transforms, "materialCurves": materials, "laserMotion": lasers}
+    resolved_assets = {}
+    if cracker is not None:
+        motion["crackerWindows"] = cracker["windows"]
+        receipt["crackerSource"] = cracker["sourceEffect"]
+        resolved_assets.update((cue["id"], "cracker") for cue in scheduled_crackers)
     if shafts is not None:
         motion["requiresCameraDepth"] = True
         alpha_curves = shaft_alpha_curves(shafts["materialGates"], duration)
         motion["materialCurves"] = materials + alpha_curves
         receipt["shaftStart"] = min(key[0] for curve in alpha_curves for key in curve["keys"] if key[1] == 1.)
+    if spotlights is not None:
+        receipt["sourceSpotlightPlan"] = {
+            "scheduledWindows": len(spotlights["windows"]),
+            "unscheduledAssets": [{"id": row["id"], "name": row["name"], "selectors": row["unknownIds"]}
+                                  for row in spotlights["unscheduled"]],
+        }
     return data, motion, {**receipt, "laserEmitters": len(lasers["emitters"]), "laserTextureSha256": texture["sourceSha256"],
                           "materialCurves": len(motion["materialCurves"]), "transformCurves": len(transforms),
-                          "sourceEffectPlan": describe_effects(stage_timeline, tracks)}
+                          "sourceEffectPlan": describe_effects(stage_timeline, tracks, resolved_assets=resolved_assets)}
 
 
 def main():
@@ -170,7 +187,9 @@ def main():
     parser.add_argument("--include-spotlight-surface", action="store_true",
                         help="Import the original moving spotlight contribution to the standalone stage materials.")
     parser.add_argument("--include-cracker-particles", action="store_true",
-                        help="Import the source 0540 cracker trajectories and atlas into both native targets.")
+                        help="Require the show to provide a resolvable source cracker effect.")
+    parser.add_argument("--cracker-seed", type=int, default=540,
+                        help="Fixed seed for repeatable rendering of the original effect distributions.")
     args = parser.parse_args()
     timing = (args.stage_timeline, args.score, args.duration)
     require(all(value is None for value in timing) or all(value is not None for value in timing),
@@ -183,6 +202,7 @@ def main():
                                           standalone_spotlight_shafts=args.standalone_spotlight_shafts,
                                           include_cracker_particles=args.include_cracker_particles,
                                           include_spotlight_surface=args.include_spotlight_surface,
+                                          cracker_seed=args.cracker_seed,
                                           stage_pac=args.stage_pac, stage_timeline_path=args.stage_timeline,
                                           score_path=args.score, duration=DURATION if args.duration is None else args.duration,
                                           controller_palette=args.controller_palette or (9, 9))

@@ -6,15 +6,21 @@ import json
 from pathlib import Path
 
 
-def describe_effects(timeline, lanes):
+def describe_effects(timeline, lanes, *, resolved_assets=None):
     from webtools.core.sifac_stage_timeline import read_timeline
 
     events = [event for lane in lanes for event in lane["events"]]
     ordinary = {event["values"]["sourceCueOrder"][0] for event in events}
-    kinds = Counter(event["stageSourceCue"]["kind"] for event in events)
     known = {1: "animation", 2: "laser", 3: "spotlight"}
-    manual = Counter((event["stageSourceCue"]["kind"], event["stageSourceCue"]["name"])
-                     for event in events if event["stageSourceCue"]["kind"] not in known)
+    counts, manual = Counter(), Counter()
+    resolved_assets = resolved_assets or {}
+    for event in events:
+        cue = event["stageSourceCue"]
+        adapter = resolved_assets.get(event["id"], known.get(cue["kind"]))
+        if adapter is None:
+            manual[cue["kind"], cue["name"]] += 1
+        else:
+            counts[adapter] += 1
     other = []
     for track in read_timeline(timeline):
         is_ordinary = track["kind"] == 3 and track["id"] == 1
@@ -22,8 +28,7 @@ def describe_effects(timeline, lanes):
                          if not (is_ordinary and event["opcode"] == 299 and event["index"] in ordinary))
         if counts:
             other.append({"trackKind": track["kind"], "trackId": track["id"], "opcodes": dict(sorted(counts.items()))})
-    return {"resolvedGroupCommands": len(ordinary), "resolvedCueKinds": {
-                name: kinds[kind] for kind, name in known.items() if kinds[kind]},
+    return {"resolvedGroupCommands": len(ordinary), "resolvedCueKinds": dict(counts),
             "effectsRequiringAnAdapter": [{"kind": kind, "effect": effect, "triggers": count}
                                           for (kind, effect), count in sorted(manual.items())],
             "commandsOutsideResolvedGroups": other}

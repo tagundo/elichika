@@ -101,6 +101,16 @@ class CrackerClockTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exact row"):
             registered_cracker_clock_receipt(document)
 
+    def test_standalone_receipt_uses_new_song_schedule_and_rejects_drift(self):
+        windows = [{"start": 2.724, "end": 2.724 + 5 / 60, "firstRow": 0, "rowCount": 5}]
+        curve = cracker_clock_curve(self.scene, self.paths, (), self.anchors, windows, 8., table_rows=5)
+        document = {"duration": 8., "curves": [curve], "crackerWindows": windows}
+        receipt = registered_cracker_clock_receipt(document)
+        self.assertEqual(receipt["cues"], [{"startSeconds": 2.724, "firstRow": 0, "rowCount": 5}])
+        windows[0].update(start=3., end=3. + 5 / 60)
+        with self.assertRaisesRegex(ValueError, "exact authored"):
+            registered_cracker_clock_receipt(document)
+
     @unittest.skipUnless(os.getenv("ELICHIKA_TEST_CRACKER_STAGE"), "Original 0540 stage fixture unavailable")
     def test_supplied_0540_stage_and_fireflower_anchors_are_static(self):
         source = Path(os.environ["ELICHIKA_TEST_CRACKER_STAGE"])

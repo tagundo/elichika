@@ -12,6 +12,7 @@ from stage_scene_fixture import require
 
 CRACKER_MATERIAL = "SIFAC0540Cracker"
 SLOTS = 80
+_MAX_SLOTS = 256
 _ATLAS_EDGE = 256
 _HALF_SIZE = (.02, .03)
 _CORNERS = ((-1., -1.), (1., -1.), (-1., 1.), (1., 1.))
@@ -33,13 +34,14 @@ def _carrier(material, tint_by_slot):
 def add_cracker_geometry(stage, trajectories, atlas_rgba, tint_by_slot):
     """Mount one camera-facing carrier under the stage's verified rigid basis."""
     require(isinstance(trajectories, np.ndarray) and trajectories.dtype == np.float32
-            and trajectories.ndim == 3 and trajectories.shape[1:] == (SLOTS * 2, 4)
+            and trajectories.ndim == 3 and trajectories.shape[2] == 4
+            and 0 < trajectories.shape[1] <= _MAX_SLOTS * 2 and trajectories.shape[1] % 2 == 0
             and 1 <= len(trajectories) < 8192 and np.isfinite(trajectories).all(),
             "The cracker trajectory table has an invalid native texture shape.")
     require(isinstance(atlas_rgba, bytes) and len(atlas_rgba) == _ATLAS_EDGE * _ATLAS_EDGE * 4,
             "The source cracker atlas lacks its exact RGBA pixels.")
     tints = np.asarray(tint_by_slot, dtype=np.float64)
-    require(tints.shape == (SLOTS, 4) and np.isfinite(tints).all()
+    require(tints.shape == (trajectories.shape[1] // 2, 4) and np.isfinite(tints).all()
             and tints.min() >= 0 and tints.max() <= 1 and (tints[:, 3] == 1).all(),
             "Each cracker slot needs its original primary tint.")
 

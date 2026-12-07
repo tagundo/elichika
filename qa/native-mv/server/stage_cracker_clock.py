@@ -8,7 +8,7 @@ CLOCK_NODE = "ElichikaCrackerClock"
 ROW_SCALE = 8192
 MAX_ROWS = ROW_SCALE - 1
 RATE = 60
-REGISTERED_CUES = (48., 79.2)
+_LEGACY_CUES = (48., 79.2)
 
 _ZERO = {"x": 0., "y": 0., "z": 0.}
 _UNIT = {"x": 1., "y": 1., "z": 1.}
@@ -54,19 +54,24 @@ def validate_cracker_basis(scene, transforms, existing_curves, anchors):
 
 def cracker_clock_curve(scene, transforms, existing_curves, anchors, windows, duration, *, table_rows):
     """Encode held trajectory rows for both the editor clip and stock Timeline."""
-    from stage_timeline_laser import next_stamp
-    from stage_timeline_transforms import f32
-
     validate_cracker_basis(scene, transforms, existing_curves, anchors)
     clock = transforms.get(CLOCK_NODE)
     require(clock is not None and _identity(clock) and not clock["m_Children"]
             and clock["m_Father"]["m_FileID"] == 0 and clock["m_Father"]["m_PathID"] in scene.objects
             and scene.objects[clock["m_Father"]["m_PathID"]].read_typetree(check_read=True) == transforms[""],
             "The cracker clock renderer must be an identity leaf directly on the stage rig.")
+    keys, _ = _trajectory_keys(windows, duration, table_rows)
+    return {"path": CLOCK_NODE, "property": "localScale.x", "keys": keys}
+
+
+def _trajectory_keys(windows, duration, table_rows):
+    from stage_timeline_laser import next_stamp
+    from stage_timeline_transforms import f32
+
     duration = _number(duration, .000001, 900)
     require(type(table_rows) is int and 0 < table_rows <= MAX_ROWS and isinstance(windows, list)
             and 0 < len(windows) <= 64, "Choose bounded fixed-tick cracker trajectory rows and windows.")
-    last_end = 0.
+    last_end, cues = 0., []
     events = {0.: 1.}
     for window in windows:
         require(isinstance(window, dict) and set(window) == {"start", "end", "firstRow", "rowCount"},
@@ -84,9 +89,10 @@ def cracker_clock_curve(scene, transforms, existing_curves, anchors, windows, du
             events[stamp] = 1. + (first + tick + 1) / ROW_SCALE
         if end_stamp <= f32(duration):
             events[end_stamp] = 1.
+        cues.append({"startSeconds": start, "firstRow": first, "rowCount": count})
         last_end = end
     keys = [[stamp, value, 0., 0., True] for stamp, value in sorted(events.items())]
-    return {"path": CLOCK_NODE, "property": "localScale.x", "keys": keys}
+    return keys, cues
 
 
 def registered_cracker_clock_receipt(document):
@@ -94,14 +100,29 @@ def registered_cracker_clock_receipt(document):
     from stage_timeline_laser import next_stamp
 
     clocks = [row for row in document["curves"] if row["path"] == CLOCK_NODE]
+    windows = document.get("crackerWindows")
     if not clocks:
+        require(windows is None, "The source cracker schedule has no native clock.")
         return None
     require(len(clocks) == 1 and clocks[0]["property"] == "localScale.x",
             "The registered cracker clock needs a single localScale.x lane.")
     keys = clocks[0]["keys"]
+    if windows is not None:
+        require(isinstance(windows, list) and bool(windows)
+                and all(isinstance(window, dict) and type(window.get("rowCount")) is int for window in windows),
+                "The source cracker window metadata is invalid.")
+        rows = sum(window["rowCount"] for window in windows)
+        expected, cues = _trajectory_keys(windows, document["duration"], rows)
+        next_row = 0
+        for cue in cues:
+            require(cue["firstRow"] == next_row, "The source cracker windows must cover consecutive trajectory rows.")
+            next_row += cue["rowCount"]
+        require(keys == expected, "The cracker clock does not contain the exact authored effect windows.")
+        return {"rowRate": RATE, "rowScale": ROW_SCALE, "trajectoryRows": rows, "cues": cues}
+    # Older 0540 motion documents only recorded their held keys.
     require(keys and keys[0] == [0., 1., 0., 0., True], "The registered cracker clock must start at rest.")
     cursor, rows, cues = 1, 0, []
-    for start in REGISTERED_CUES:
+    for start in _LEGACY_CUES:
         first = rows
         while cursor < len(keys) and keys[cursor][1] != 1.:
             stamp = next_stamp(start + (rows - first) / RATE)
