@@ -87,8 +87,6 @@ class ServerService : Service() {
                 if (destroyed || current !== this) return@Thread
                 val prepared = AssetInstaller.install(appContext, ::preparationChanged) { Bus.log(it) }
                 if (destroyed) return@Thread
-                // Cold Chaquopy initialization also belongs off the UI thread.
-                PyServers.ensureStarted(appContext, prepared)
                 main.post {
                     if (current !== this || destroyed) return@post
                     workDir = prepared
@@ -273,6 +271,7 @@ class ServerService : Service() {
                         Bus.setServerReady()
                         Bus.log(getString(R.string.log_server_ready))
                         scheduleAutoStop()
+                        PyServers.prepareAfterServerReady(applicationContext, workDir)
                     }
                     ServerReadiness.Result.TIMED_OUT -> {
                         // Prevent the old exit callback or a delayed HTTP reply

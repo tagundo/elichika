@@ -203,21 +203,28 @@ func writeRekeyed(outPath string, output []byte) {
 	utils.CheckErr(os.Rename(file.Name(), outPath))
 }
 
-// Stream a new raw-DEFLATE/HWD output to a private file, fully decode and verify
-// it, then atomically rename. Both clear and cipher memory stay bounded.
 func rekeyFile(inPath, outPath string, fromFile *FileReference, keySpec hwdecrypt.HwdKeyset) error {
+	return prepareRekeyedFile(inPath, outPath, fromFile, keySpec, true)
+}
+
+// Stream a new raw-DEFLATE/HWD output to a private file, fully decode and verify
+// it, then atomically rename. Only callers with a later full source verification
+// before publication may skip the additional clear read on a cache hit.
+func prepareRekeyedFile(inPath, outPath string, fromFile *FileReference, keySpec hwdecrypt.HwdKeyset, verifySourceOnReuse bool) error {
 	if !manifestHash.MatchString(fromFile.SHA) {
 		return fmt.Errorf("invalid SQLite source hash: %s", inPath)
 	}
 	verified := *fromFile
 	proof := rekeyVerifiedProof{}
 	if verifyRekeyed(inPath, outPath, &verified, keySpec, &proof) {
-		current, _, err := hashSQLiteFile(inPath)
-		if err != nil {
-			return err
-		}
-		if current != fromFile.SHA {
-			return fmt.Errorf("clear database changed while verifying cached client data: %s", inPath)
+		if verifySourceOnReuse {
+			current, _, err := hashSQLiteFile(inPath)
+			if err != nil {
+				return err
+			}
+			if current != fromFile.SHA {
+				return fmt.Errorf("clear database changed while verifying cached client data: %s", inPath)
+			}
 		}
 		*fromFile = verified
 		rememberVerifiedCipher(outPath, fromFile, keySpec, proof)

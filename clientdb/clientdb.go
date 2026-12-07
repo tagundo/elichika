@@ -169,7 +169,8 @@ func updateClientDbWithCatalogs(baseDir string, masterdataRefs []string, workerL
 	}
 	utils.CheckErr(runClientDBJobs(len(files), workers, func(index int) error {
 		file := &files[index]
-		return rekeyFile(file.path, filepath.Join(outputDir, file.name), &file.reference, keySpec)
+		// The publication barrier below hashes every clear input again before any manifest write.
+		return prepareRekeyedFile(file.path, filepath.Join(outputDir, file.name), &file.reference, keySpec, false)
 	}))
 	// Keep both catalog reads within the final source verification barrier.
 	if scopedDownloadCommand(os.Args) {

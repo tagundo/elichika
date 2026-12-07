@@ -18,22 +18,31 @@ object PyServers {
     private val preparationLock = Any()
 
     /** Open the local editors without launching the game server or a foreground service. */
-    fun prepareAsync(ctx: Context) {
+    fun prepareAsync(ctx: Context) = prepareAsync(ctx, null)
+
+    /** The game listener is already ready and this root has passed mandatory preparation. */
+    internal fun prepareAfterServerReady(ctx: Context, root: File) = prepareAsync(ctx, root)
+
+    private fun gameServerIsLoading(): Boolean = Bus.serverStarting || (Bus.serverRunning && !Bus.serverReady)
+
+    private fun prepareAsync(ctx: Context, preparedRoot: File?) {
         val appContext = ctx.applicationContext
         synchronized(preparationLock) {
             if (started) {
-                ManagementServer.prepare(appContext, appContext.filesDir)
+                ManagementServer.prepare(appContext, preparedRoot ?: appContext.filesDir)
                 return
             }
-            if (preparing) return
+            if (preparing || (preparedRoot == null && gameServerIsLoading())) return
             preparing = true
             preparationError = null
         }
         Bus.toolsStateChanged()
         Thread({
             try {
-                val directory = AssetInstaller.install(appContext, Bus::setPreparationPhase) { Bus.log(it) }
-                ensureStarted(appContext, directory)
+                val directory = preparedRoot ?: AssetInstaller.install(appContext, Bus::setPreparationPhase) { Bus.log(it) }
+                // A game Start may have arrived during an offline tool's payload check.
+                // Its owned HTTP-ready callback will launch the optional Python WebUIs.
+                if (preparedRoot != null || !gameServerIsLoading()) ensureStarted(appContext, directory)
             } catch (error: PayloadUpgrade.CostumeRecoveryRequired) {
                 // Recovery tools must remain reachable without resuming payload
                 // writes or launching Go while a costume transaction is pending.

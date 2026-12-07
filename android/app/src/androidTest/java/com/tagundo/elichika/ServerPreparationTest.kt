@@ -22,6 +22,65 @@ import java.util.concurrent.TimeUnit
 @RunWith(AndroidJUnit4::class)
 class ServerPreparationTest {
     @Test
+    fun gameHttpIsReadyBeforeOptionalToolsCanStart() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        assumeFalse("This test requires a stopped game server", Bus.serverRunning)
+        assumeFalse("This test requires a fresh app process without tool listeners", PyServers.isStarted())
+        instrumentation.runOnMainSync {
+            if (ServerService.current != null) ServerService.stop(context)
+        }
+        awaitOnMain(300) { ServerService.current == null }
+        val preferences = context.getSharedPreferences("elichika", Context.MODE_PRIVATE)
+        val hadGuide = preferences.contains("seen_guide")
+        val seenGuide = preferences.getBoolean("seen_guide", false)
+        preferences.edit().putBoolean("seen_guide", true).commit()
+        val activity = instrumentation.startActivitySync(
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        val bothLocked = CountDownLatch(1)
+        val releasePayload = CountDownLatch(1)
+        val releaseTools = CountDownLatch(1)
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            // Hold the real monitors, with no production-only test flag or fake HTTP listener.
+            worker.submit {
+                synchronized(PyServers) {
+                    synchronized(AssetInstaller) {
+                        bothLocked.countDown()
+                        releasePayload.await(30, TimeUnit.SECONDS)
+                    }
+                    releaseTools.await(360, TimeUnit.SECONDS)
+                }
+            }
+            assertTrue(bothLocked.await(5, TimeUnit.SECONDS))
+            instrumentation.runOnMainSync { ServerService.start(context) }
+            awaitOnMain(10) { ServerService.current != null && Bus.serverStarting }
+            instrumentation.runOnMainSync {
+                PyServers.prepareAsync(context)
+                assertFalse("Tools cannot reserve payload preparation during a pending game Start", PyServers.isPreparing())
+            }
+            releasePayload.countDown()
+            awaitOnMain(300) { Bus.serverReady && PyServers.isPreparing() }
+            assertFalse("Optional tools must still be blocked behind their monitor", PyServers.isStarted())
+            releaseTools.countDown()
+            awaitOnMain(60) { PyServers.isStarted() && !PyServers.isPreparing() }
+            assertTrue("Game and tool listeners can both become ready", Bus.serverReady)
+        } finally {
+            releasePayload.countDown()
+            releaseTools.countDown()
+            worker.shutdownNow()
+            instrumentation.runOnMainSync {
+                if (ServerService.current != null) ServerService.stop(context)
+                activity.finish()
+            }
+            preferences.edit().apply {
+                if (hadGuide) putBoolean("seen_guide", seenGuide) else remove("seen_guide")
+            }.commit()
+        }
+    }
+
+    @Test
     fun pendingStartRemainsResponsiveAcrossWindowsAndStopWins() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext

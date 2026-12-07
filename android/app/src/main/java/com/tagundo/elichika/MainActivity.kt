@@ -444,12 +444,13 @@ class MainActivity : AppCompatActivity() {
         val archiveOnlyUpdate = archive != null && archiveProgressWasActive
         archiveProgressWasActive = archive != null
         if (archiveOnlyUpdate) return
-        // If a web tab is showing the offline overlay and the server just came up,
-        // swap the overlay for the (now reachable) page.
-        if (tabs[currentTab].managementPage) {
+        // Retry a tools tab deferred during game startup after Ready or Stop.
+        val tab = tabs[currentTab]
+        val canPrepareTools = tab.localTools && (PyServers.isStarted() || (!Bus.serverStarting && !running))
+        if (tab.managementPage) {
             showTab(currentTab)
-        } else if (((running && Bus.serverReady) || (tabs[currentTab].localTools && PyServers.isStarted())) &&
-            tabs[currentTab].url != null && offlineOverlay.visibility == View.VISIBLE) {
+        } else if (((running && Bus.serverReady) || canPrepareTools) &&
+            tab.url != null && offlineOverlay.visibility == View.VISIBLE) {
             showTab(currentTab)
         }
     }
