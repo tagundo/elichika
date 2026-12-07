@@ -277,8 +277,12 @@ jobs:
         if: ${{ inputs.mode == 'full-candidate' || inputs.mode == 'experimental-parity' }}
         env:
           BUILD_MODE: ${{ inputs.mode }}
+          EXPECTED_SOURCE: ${{ inputs.source_ref || github.sha }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          # Keep both unchanged native-proof guards tied to the source checkout.
+          export GITHUB_SHA="$EXPECTED_SOURCE"
           set --
           if [ "$BUILD_MODE" = full-candidate ]; then
             set -- --require-editing-codecs
@@ -330,7 +334,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: elichika-ios-verified-shared-payload-NOT-IPA-${{ github.sha }}
+          name: elichika-ios-verified-shared-payload-NOT-IPA-${{ inputs.source_ref || github.sha }}
           path: ${{ runner.temp }}/ios-verified-payload-retention/
           if-no-files-found: error
           compression-level: 0
@@ -340,7 +344,7 @@ jobs:
         if: ${{ inputs.mode == 'runtime-inputs' && success() }}
         uses: actions/upload-artifact@v4
         with:
-          name: elichika-ios-runtime-inputs-NOT-IPA-${{ github.sha }}
+          name: elichika-ios-runtime-inputs-NOT-IPA-${{ inputs.source_ref || github.sha }}
           path: ${{ runner.temp }}/ios-built-inputs/
           if-no-files-found: error
           compression-level: 0
@@ -360,7 +364,7 @@ jobs:
         if: ${{ (inputs.mode == 'experimental-candidate' || inputs.mode == 'experimental-package' || inputs.mode == 'experimental-parity') && success() }}
         uses: actions/upload-artifact@v4
         with:
-          name: elichika-sifas-EXPERIMENTAL-ARCHIVE_PENDING-UNTESTED_DEVICE-${{ github.sha }}
+          name: elichika-sifas-EXPERIMENTAL-ARCHIVE_PENDING-UNTESTED_DEVICE-${{ inputs.source_ref || github.sha }}
           path: ${{ runner.temp }}/ios-candidate/
           if-no-files-found: error
           compression-level: 0
