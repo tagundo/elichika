@@ -1,7 +1,6 @@
 """Prepare a compatible SIFAC stage with its original lighting, materials and laser cues."""
 
 import argparse
-from collections import defaultdict
 from hashlib import sha256
 import json
 import math
@@ -14,6 +13,7 @@ from stage_laser_scene import add_laser_meshes
 from stage_scene_fixture import require
 from stage_scene_hierarchy import replace_sifac_stage
 from stage_shaft_scene import add_shaft_meshes, shaft_alpha_curves
+from stage_spotlight_asset import plan_spotlight_assets
 from webtools.core import sifac_native_laser, sifac_native_stage, sifac_stage_emission
 from webtools.core import sifac_stage_material_motion, sifac_stage_program, sifac_stage_source
 
@@ -48,24 +48,6 @@ def write_standalone_stage(output, stock, stage, materials, source_receipt, opti
     (output / "stage.unity3d").write_bytes(data)
     (output / "material-targets.json").write_text(json.dumps(descriptor, separators=(",", ":")), encoding="utf-8")
     return receipt.get("crackerClock"), receipt.get("spotlightSurface")
-
-
-def _registered_shafts(stage, tracks, duration):
-    from webtools.core.sifac_stage_special_controls import compile_shaft_windows, compile_spotlight_cues
-
-    names, paths = defaultdict(list), []
-    for node in stage["hierarchy"]["nodes"]:
-        name, parent = node["name"], node["parent"]
-        path = name if parent is None else paths[parent] + "/" + name
-        paths.append(path)
-        names[name].append(path)
-    cues = compile_spotlight_cues(tracks, names, stage["sourceMaterialEmission"], stage["sourceSpotlightRotations"])
-    targets = {binding["anchor"] for cue in cues if cue["registeredShaft"] is not None for binding in cue["bindings"]}
-    require(all(len(names[anchor]) == 1 for anchor in targets), "The source stage has ambiguous spotlight joint names.")
-    windows = compile_shaft_windows(cues, {anchor: names[anchor][0] for anchor in targets}, duration)
-    require(windows and all(window["shaft"]["core"] is None for window in windows),
-            "The registered 0540 stage must use the rear billboard without a separate spotlight core.")
-    return add_shaft_meshes(stage, windows)
 
 
 def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shader, *, standalone_output=None,
@@ -113,8 +95,13 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
             stage, tracks, (effect / "ef_005_cracker.efx").read_bytes(),
             (effect / "ef_00_kamihubuki01_alp.btx").read_bytes(), duration)
         options["cracker"] = {**cracker, "existingCurves": transforms, "duration": duration}
-    shaft_stage, shaft_inputs = (_registered_shafts(stage, tracks, duration)
-                                 if include_spotlight_shafts or standalone_spotlight_shafts else (stage, None))
+    shaft_stage, shaft_inputs = stage, None
+    if include_spotlight_shafts or standalone_spotlight_shafts:
+        spotlights = plan_spotlight_assets(stage, tracks, duration)
+        require(not spotlights["issues"], "Unsupported authored spotlights: " + ", ".join(
+            f"{row['effect']}: {row['reason']}" for row in spotlights["issues"]))
+        require(spotlights["windows"], "The source song has no resolved spotlight activation.")
+        shaft_stage, shaft_inputs = add_shaft_meshes(stage, spotlights["windows"])
     editor_stage, shafts = (shaft_stage, shaft_inputs) if include_spotlight_shafts else (stage, None)
     data, receipt = replace_sifac_stage(stock, editor_stage, shafts=shafts, **options)
     cracker_clock = receipt.pop("crackerClock", None)
