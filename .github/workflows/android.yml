@@ -56,6 +56,10 @@ on:
         type: choice
         options: ['off', 'self-contained', 'stock-linked']
         default: 'off'
+      sifas_android_diffusion_candidate:
+        description: "Sign only the standalone GL Android diffusion APK and retain it as an artifact"
+        type: boolean
+        default: false
       original_mv_runtime_qa:
         description: "Run only original Unity QA on disposable ARM64 Android"
         type: boolean
@@ -97,6 +101,23 @@ permissions:
   actions: read
 
 jobs:
+  sifas-android-diffusion-candidate:
+    if: >-
+      github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.6' &&
+      inputs.sifas_android_diffusion_candidate && inputs.original_mv_runtime_qa &&
+      inputs.original_mv_editor_diagnostics == 'private-worker' && inputs.release_tag == '' &&
+      !inputs.original_mv_editor_qa && !inputs.original_mv_sifac_qa && !inputs.original_mv_release_candidate
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/sifas-android-diffusion-candidate.yml
+    secrets:
+      RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+      RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+      RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+      RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+
   original-mv-page-qa:
     if: github.event_name == 'workflow_dispatch' && inputs.original_mv_editor_diagnostics == 'page-loader' && inputs.release_tag == ''
     permissions:
