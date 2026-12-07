@@ -1,0 +1,43 @@
+name: Publish verified Elichika 2026.12.07.1
+
+on:
+  push:
+    branches: [codex/publish-20261207.1]
+    paths: ['.github/release/20261207-1.json']
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: publish-20261207-1
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'tagundo/elichika'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install Android signature and package inspection tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends apksigner aapt
+      - name: Verify the three producers and publish their exact binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B .github/release/publish_20261207_1.py \
+            .github/release/20261207-1.json "$RUNNER_TEMP/verified-elichika-release"
+      - name: Retain the verified publication receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verified-elichika-release-20261207.1
+          path: |
+            ${{ runner.temp }}/verified-elichika-release/receipt.json
+            ${{ runner.temp }}/verified-elichika-release/SHA256SUMS
+          if-no-files-found: ignore
