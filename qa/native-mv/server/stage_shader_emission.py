@@ -40,7 +40,7 @@ def _vector3(values):
     return "vec3(" + ", ".join(f"{float(value):.9e}" for value in values) + ")"
 
 
-def stage_light_source(records):
+def stage_light_source(records, spotlight=b""):
     """Emit the stage group's primary directional and distance-faded point terms."""
     ambient, directionals, points = [], [], []
     for record in records:
@@ -90,6 +90,8 @@ def stage_light_source(records):
                       "    }"])
     lines.extend(["    vec3 stageSpecular = max(stageSpecularLight * _AmbientColor.rgb * texture(_EmissiveTex, vs_TEXCOORD0.xy).rgb, vec3(0.0));",
                   "    SV_Target0.xyz = SV_Target0.xyz * clamp(stageDiffuseLight, 0.0, 1.0) + stageSpecular;"])
+    if spotlight:
+        lines.append(spotlight.decode("ascii"))
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
@@ -122,7 +124,7 @@ def stage_fog_source(fog):
             "    SV_Target0.rgb = mix(SV_Target0.rgb, stageFogColor, stageFogWeight);\n").encode("ascii")
 
 
-def _emission_subprogram(raw, lighting=None, fog=b""):
+def _emission_subprogram(raw, lighting=None, fog=b"", spotlight=None):
     reader = EndianBinaryReader(raw, endian="<")
     variant = ShaderSubProgram(reader)
     code = variant.m_ProgramCode
@@ -143,6 +145,14 @@ def _emission_subprogram(raw, lighting=None, fog=b""):
         if any(token not in fragment for token in (b"samplerCube _Cube;", b"vec3 _WorldSpaceCameraPos;",
                                                    b"vec3 vs_TEXCOORD2;", b"vec3 vs_TEXCOORD3;")):
             raise ValueError("The Stage shader has an incompatible cube reflection variant.")
+        if spotlight is not None:
+            vertex_declarations, vertex_sample, fragment_declarations, _ = spotlight
+            anchor = b"void main()"
+            body = b"void main()\n{\n"
+            if vertex.count(body) != 1 or fragment.count(anchor) != 1:
+                raise ValueError("The Stage shader has an incompatible spotlight program layout.")
+            vertex = vertex.replace(body, vertex_declarations + body + vertex_sample)
+            fragment = fragment.replace(anchor, fragment_declarations + anchor)
         effect = _REFLECTION_COLOR + (lighting or b"") + effect + fog
     rewritten = vertex + found + fragment.replace(_MAIN_EXIT, effect + _MAIN_EXIT)
     return _replace_program_code(raw, reader, variant, rewritten)
@@ -165,7 +175,7 @@ def _replace_program_code(raw, reader, variant, rewritten):
     return updated
 
 
-def _rewrite_blob(raw, lighting=None, fog=b""):
+def _rewrite_blob(raw, lighting=None, fog=b"", spotlight=None):
     if len(raw) < _DWORD.size:
         raise ValueError("The Stage shader program directory is truncated.")
     count, = _DWORD.unpack_from(raw)
@@ -180,7 +190,7 @@ def _rewrite_blob(raw, lighting=None, fog=b""):
             raise ValueError("The Stage shader has invalid program bounds.")
         output.extend(raw[cursor:offset])
         original = raw[offset:offset + length]
-        program = _emission_subprogram(original, lighting, fog)
+        program = _emission_subprogram(original, lighting, fog, spotlight)
         _ENTRY.pack_into(output, _DWORD.size + index * _ENTRY.size, len(output), len(program))
         output.extend(program)
         changed += program != original
@@ -191,7 +201,7 @@ def _rewrite_blob(raw, lighting=None, fog=b""):
     return bytes(output), changed
 
 
-def independent_stage_emission(shader, *, lights=None, fog=None):
+def independent_stage_emission(shader, *, lights=None, fog=None, spotlight_surface=None):
     """Return a new local Shader tree that adds linear RGB emission.
 
     Bind materials using the emissive keyword and an explicit black
@@ -209,8 +219,24 @@ def independent_stage_emission(shader, *, lights=None, fog=None):
             or not 0 < tree["decompressedLengths"][0] <= _MAX_BLOB_BYTES):
         raise ValueError("The Stage shader template has an incompatible GLES program layout.")
     blob = CompressionHelper.decompress_lz4(bytes(tree["compressedBlob"]), tree["decompressedLengths"][0])
-    updated, count = _rewrite_blob(blob, stage_light_source(lights) if lights is not None else None,
-                                   stage_fog_source(fog))
+    spotlight = None
+    if spotlight_surface is not None:
+        from stage_spotlight_surface import CLOCK_PROPERTY, DATA_PROPERTY, spotlight_program
+
+        if lights is None:
+            raise ValueError("Moving stage spotlights need the source light group.")
+        spotlight = spotlight_program(spotlight_surface)
+        props = parsed["m_PropInfo"]["m_Props"]
+        donors = {prop["m_Name"]: prop for prop in props}
+        props.extend([
+            {**donors["_EmissiveColor"], "m_Name": CLOCK_PROPERTY, "m_Description": CLOCK_PROPERTY,
+             "m_Type": 1, "m_Attributes": [], "m_Flags": 0,
+             **{f"m_DefValue[{i}]": 0. for i in range(4)}},
+            {**donors["_MainTex"], "m_Name": DATA_PROPERTY, "m_Description": DATA_PROPERTY,
+             "m_Attributes": [], "m_Flags": 0},
+        ])
+    lighting = stage_light_source(lights, spotlight[3] if spotlight else b"") if lights is not None else None
+    updated, count = _rewrite_blob(blob, lighting, stage_fog_source(fog), spotlight)
     packed = CompressionHelper.compress_lz4(updated)
     tree.update(m_Name="Elichika/StageEmission", compressedBlob=packed,
                 compressedLengths=[len(packed)], decompressedLengths=[len(updated)])
@@ -236,7 +262,7 @@ def _current_tree(obj):
 
 
 def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *, reflections=None,
-                        lights=None, specular=None, specular_textures=None, fog=None):
+                        lights=None, specular=None, specular_textures=None, fog=None, spotlight_surface=None):
     """Bind a local shader and mask to the supplied imported material objects."""
     if not emission_by_name:
         return 0
@@ -265,6 +291,12 @@ def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *
     if ref["m_FileID"] != 0 or shared_file.objects[ref["m_PathID"]].type.name != "Texture2D":
         raise ValueError("Independent emission needs a local stage texture template.")
     tex = shared_file.objects[ref["m_PathID"]]
+    spotlight_texture = None
+    if spotlight_surface is not None:
+        from stage_spotlight_surface import CLOCK_PROPERTY, DATA_PROPERTY
+        from stage_trajectory_texture import append_trajectory_texture
+
+        spotlight_texture = append_trajectory_texture(tex, spotlight_surface["samples"], name="SIFACSpotlightData")
     next_id = max(shared_file.objects) + 1
     specular = {} if specular is None else specular
     specular_textures = {} if specular_textures is None else specular_textures
@@ -300,6 +332,10 @@ def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *
         envs = dict(saved["m_TexEnvs"])
         colors = dict(saved["m_Colors"])
         colors["_EmissiveColor"] = dict(zip("rgba", rgba))
+        if spotlight_texture is not None:
+            colors[CLOCK_PROPERTY] = dict.fromkeys("rgba", 0.)
+            envs[DATA_PROPERTY] = {"m_Texture": {"m_FileID": 0, "m_PathID": spotlight_texture.path_id},
+                                   "m_Scale": {"x": 1., "y": 1.}, "m_Offset": {"x": 0., "y": 0.}}
         specular_color, specular_texture = specular.get(name, ((0., 0., 0., 1.), None))
         envs["_EmissiveTex"]["m_Texture"] = {"m_FileID": 0, "m_PathID": texture_ids[specular_texture]}
         if lights is not None:
@@ -325,7 +361,8 @@ def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *
         saved.update(m_TexEnvs=list(envs.items()), m_Colors=list(colors.items()), m_Floats=list(floats.items()))
         updates.append((material, tree))
 
-    shader, programs = independent_stage_emission(template, lights=lights, fog=fog)
+    shader, programs = independent_stage_emission(template, lights=lights, fog=fog,
+                                                   spotlight_surface=spotlight_surface)
     if shader["m_NonModifiableTextures"] or any(ref["m_FileID"] != 0 for ref in shader["m_Dependencies"]):
         raise ValueError("The local emission shader contains unsupported external dependencies.")
     shader["m_Dependencies"] = [{**ref, "m_FileID": file_id} for ref in shader["m_Dependencies"]]

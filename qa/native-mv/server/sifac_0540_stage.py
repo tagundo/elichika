@@ -29,11 +29,12 @@ def _template(path, type_, name=None):
     return objects[0]
 
 
-def write_standalone_stage(output, stock, stage, materials, source_receipt, options, *, shafts=None):
+def write_standalone_stage(output, stock, stage, materials, source_receipt, options, *, shafts=None, spotlight_surface=None):
     from stage_timeline_materials import GEOMETRY_COUNTS, MATERIAL_TARGETS_SCHEMA, split_material_renderers
 
     hierarchy, targets = split_material_renderers(stage["hierarchy"], {row["material"] for row in materials})
-    data, receipt = replace_sifac_stage(stock, {**stage, "hierarchy": hierarchy}, shafts=shafts, **options)
+    data, receipt = replace_sifac_stage(stock, {**stage, "hierarchy": hierarchy}, shafts=shafts,
+                                       spotlight_surface=spotlight_surface, **options)
     geometry = {key: receipt[key] for key in GEOMETRY_COUNTS}
     require(geometry == {key: source_receipt[key] for key in GEOMETRY_COUNTS},
             "Splitting the standalone material renderers changed the source geometry inventory.")
@@ -46,7 +47,7 @@ def write_standalone_stage(output, stock, stage, materials, source_receipt, opti
     output.mkdir(mode=0o700)
     (output / "stage.unity3d").write_bytes(data)
     (output / "material-targets.json").write_text(json.dumps(descriptor, separators=(",", ":")), encoding="utf-8")
-    return receipt.get("crackerClock")
+    return receipt.get("crackerClock"), receipt.get("spotlightSurface")
 
 
 def _registered_shafts(stage, tracks, duration):
@@ -69,10 +70,13 @@ def _registered_shafts(stage, tracks, duration):
 
 def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shader, *, standalone_output=None,
                   include_spotlight_shafts=False, standalone_spotlight_shafts=False, include_cracker_particles=False,
+                  include_spotlight_surface=False,
                   stage_pac=None, stage_timeline_path=None, score_path=None, duration=DURATION,
                   controller_palette=(9, 9)):
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
+    require(not include_spotlight_surface or standalone_spotlight_shafts,
+            "Moving stage spotlights need the standalone source shafts.")
     require(math.isfinite(duration) and 0 < duration <= 3600, "Choose the source soundtrack's measured duration.")
     pac = stage_pac or source_dir / "stage/st001.pac"
     stage = sifac_stage_source.load_native(pac)
@@ -115,22 +119,36 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     data, receipt = replace_sifac_stage(stock, editor_stage, shafts=shafts, **options)
     cracker_clock = receipt.pop("crackerClock", None)
     if standalone_output is not None:
+        standalone_transforms = transforms if include_spotlight_shafts == standalone_spotlight_shafts else (
+            sifac_native_stage.build_motion_curves(stage if standalone_spotlight_shafts else ordinary_stage,
+                                                  tracks, duration))
         standalone_stage, standalone_shafts = (shaft_stage, shaft_inputs) if standalone_spotlight_shafts else (stage, None)
+        standalone_materials, spotlight_surface = materials, None
+        if include_spotlight_surface:
+            from stage_spotlight_surface import prepare_spotlight_surface, spotlight_clock_curves
+
+            receivers = [item["name"] for item in standalone_stage["hierarchy"]["materials"]
+                         if len(uniforms := stage["sourceMaterialEmission"].get(item["name"], {}).get("gEmissionByShader", ())) == 1
+                         and uniforms[0]["shader"].startswith("ll3model-")]
+            require(receivers, "The source has no stage materials that receive moving spotlights.")
+            spotlight_surface = prepare_spotlight_surface(standalone_stage["hierarchy"]["nodes"], standalone_transforms,
+                                                          standalone_shafts, duration)
+            standalone_materials = [*materials, *spotlight_clock_curves(receivers, duration)]
         standalone_geometry = receipt
         if include_spotlight_shafts != standalone_spotlight_shafts:
             count = len(shaft_inputs["emitters"]) * (1 if standalone_spotlight_shafts else -1)
             standalone_geometry = {"draws": receipt["draws"] + count, "vertices": receipt["vertices"] + 4 * count,
                                    "triangles": receipt["triangles"] + 2 * count}
-        standalone_clock = write_standalone_stage(standalone_output, stock, standalone_stage, materials,
-                                                  standalone_geometry, options, shafts=standalone_shafts)
+        standalone_clock, spotlight_receipt = write_standalone_stage(
+            standalone_output, stock, standalone_stage, standalone_materials, standalone_geometry, options,
+            shafts=standalone_shafts, spotlight_surface=spotlight_surface)
+        if spotlight_receipt is not None:
+            receipt["standaloneSpotlightSurface"] = spotlight_receipt
         require(standalone_clock == cracker_clock, "The editor and standalone particle clocks diverged.")
         if shaft_inputs is not None or standalone_clock is not None:
-            standalone_transforms = transforms if include_spotlight_shafts == standalone_spotlight_shafts else (
-                sifac_native_stage.build_motion_curves(stage if standalone_spotlight_shafts else ordinary_stage,
-                                                      tracks, duration))
             if standalone_clock is not None:
                 standalone_transforms = [*standalone_transforms, standalone_clock]
-            standalone_motion = {"duration": duration, "laserMotion": lasers, "materialCurves": materials,
+            standalone_motion = {"duration": duration, "laserMotion": lasers, "materialCurves": standalone_materials,
                                  "curves": standalone_transforms}
             (standalone_output / "motion.json").write_text(json.dumps(standalone_motion, separators=(",", ":")),
                                                           encoding="utf-8")
@@ -162,6 +180,8 @@ def main():
                         help="Include the original rear spotlight shafts in the original-engine editor stage.")
     parser.add_argument("--standalone-spotlight-shafts", action="store_true",
                         help="Also include the original rear shaft geometry and activation in the standalone stage.")
+    parser.add_argument("--include-spotlight-surface", action="store_true",
+                        help="Import the original moving spotlight contribution to the standalone stage materials.")
     parser.add_argument("--include-cracker-particles", action="store_true",
                         help="Import the source 0540 cracker trajectories and atlas into both native targets.")
     args = parser.parse_args()
@@ -175,6 +195,7 @@ def main():
                                           include_spotlight_shafts=args.include_spotlight_shafts,
                                           standalone_spotlight_shafts=args.standalone_spotlight_shafts,
                                           include_cracker_particles=args.include_cracker_particles,
+                                          include_spotlight_surface=args.include_spotlight_surface,
                                           stage_pac=args.stage_pac, stage_timeline_path=args.stage_timeline,
                                           score_path=args.score, duration=DURATION if args.duration is None else args.duration,
                                           controller_palette=args.controller_palette or (9, 9))

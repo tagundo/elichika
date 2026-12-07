@@ -139,7 +139,7 @@ def _component_paths(env, root_id, expected, shaft_paths=None):
 
 def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emission_shader=None, emission_colors=None,
                       cube_template=None, cube_bindings=None, lights=None, specular=None, specular_textures=None,
-                      laser_shader=None, shafts=None, cracker=None, fog=None):
+                      laser_shader=None, shafts=None, cracker=None, fog=None, spotlight_surface=None):
     """Return UnityFS with joint-local rigid geometry and a stable stage scene identity."""
     images, names, tints = _palette(document, textures)
     nodes, paths = _joints(document, len(images))
@@ -178,7 +178,8 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
     if emission_shader is not None and emission_colors:
         programs = bind_stage_emission(mesh.assets_file, material_ids,
                                        emission_shader, emission_colors, reflections=reflections,
-                                       lights=lights, specular=specular, specular_textures=specular_textures, fog=fog)
+                                       lights=lights, specular=specular, specular_textures=specular_textures, fog=fog,
+                                       spotlight_surface=spotlight_surface)
         neutral_lightmap = neutral_lightmap or bool(programs)
     if laser_shader is not None:
         bind_laser_shader(mesh.assets_file, laser_shader, material_ids)
@@ -274,7 +275,7 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
             receipt["specularMaterials"] = len(specular or {})
         if fog is not None and fog["intensity"] > 0:
             receipt["sourceStageFog"] = {key: fog[key] for key in ("nearColor", "farColor", "near", "far", "intensity")}
-    if cubes or shaft_id is not None or cracker_shader_id is not None:
+    if cubes or shaft_id is not None or cracker_shader_id is not None or spotlight_surface is not None:
         assets_file = next(file for file in reopened.assets if file.name == mesh.assets_file.name)
     if cubes:
         for path_id, side, rgba in cubes.values():
@@ -283,6 +284,14 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
     if shaft_id is not None:
         verify_shaft_shader(assets_file, shaft_id, material_ids, shafts["materialGates"])
         receipt.update(shaftMeshes=len(shaft_paths), shaftMaterials=len(shafts["materialGates"]))
+    if spotlight_surface is not None:
+        from stage_spotlight_surface import verify_spotlight_surface
+
+        require(programs and spotlight_surface["lightCount"] > 0, "The stage spotlights have no shader receivers.")
+        verify_spotlight_surface(assets_file, material_ids, emission_colors, spotlight_surface)
+        receipt["spotlightSurface"] = {"emitters": spotlight_surface["lightCount"], "materials": len(emission_colors),
+                                       "rows": spotlight_surface["samples"].shape[0] - 2,
+                                       "firstActive": spotlight_surface["firstActive"]}
     if cracker_shader_id is not None:
         from stage_cracker_clock import cracker_clock_curve
         from stage_cracker_scene import verify_cracker_binding
@@ -298,7 +307,7 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
 
 
 def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=False, cube_template=None,
-                        source_lighting=False, laser_shader=None, shafts=None, cracker=None):
+                        source_lighting=False, laser_shader=None, shafts=None, cracker=None, spotlight_surface=None):
     """Use a stage imported by the workbench directly in a Unity scene."""
     document = stage["hierarchy"]
     colors, cube_bindings, specular = {}, {}, {}
@@ -334,7 +343,8 @@ def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=
                                  emission_shader=emission_shader, emission_colors=colors,
                                  cube_template=cube_template, cube_bindings=cube_bindings,
                                  lights=lights, specular=specular, specular_textures=stage.get("specularTextures"),
-                                 laser_shader=laser_shader, shafts=shafts, cracker=cracker, fog=fog)
+                                 laser_shader=laser_shader, shafts=shafts, cracker=cracker, fog=fog,
+                                 spotlight_surface=spotlight_surface)
 
 
 def main():

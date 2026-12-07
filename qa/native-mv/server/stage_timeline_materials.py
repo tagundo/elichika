@@ -7,6 +7,7 @@ from zlib import crc32
 from stage_scene_fixture import require
 from stage_scene_hierarchy import _joints
 from stage_scene_motion import MATERIAL_PROPERTIES, _encode_curves, _number
+from stage_spotlight_surface import CLOCK_PROPERTY, MATERIAL_PROPERTY
 from stage_timeline_transforms import pptr
 
 
@@ -104,7 +105,8 @@ def _baseline(material, property_name):
         texture = dict(saved["m_TexEnvs"]).get("_MainTex")
         require(texture is not None, "The stage material has no saved main texture transform.")
         return tuple(texture[kind][axis] for kind in ("m_Scale", "m_Offset") for axis in "xy")
-    require(properties.get(property_name) == 0, "The stage shader does not declare the animated color.")
+    kind = 1 if property_name == CLOCK_PROPERTY else 0
+    require(properties.get(property_name) == kind, "The stage shader does not declare the animated material vector.")
     color = dict(saved["m_Colors"]).get(property_name)
     require(color is not None, "The stage material has no saved animated color.")
     return tuple(color[axis] for axis in "rgba")
@@ -114,7 +116,7 @@ def material_channels(scene, transforms, targets, document):
     """Map authored color/offset lanes to each split renderer, keeping unkeyed lanes."""
     duration = _number(document["duration"], .000001, 900)
     curves = document["materialCurves"]
-    _encode_curves(bytearray(), curves, "material", MATERIAL_PROPERTIES, duration, 0)
+    _encode_curves(bytearray(), curves, "material", (*MATERIAL_PROPERTIES, MATERIAL_PROPERTY), duration, 0)
     grouped = defaultdict(lambda: defaultdict(dict))
     for curve in curves:
         prop, axis = curve["property"].rsplit(".", 1)
