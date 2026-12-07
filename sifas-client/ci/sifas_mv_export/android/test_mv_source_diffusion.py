@@ -1,0 +1,165 @@
+"""Exercise the Android camera ownership and cleanup code against managed-call doubles."""
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import unittest
+
+
+HEADER = Path(__file__).with_name('android_mv_source_diffusion.h')
+FUNCTIONS = ('command_handle', 'expected_order', 'stop_rendering', 'within', 'read_controls')
+
+
+def function(text, name):
+    match = re.search(r'^\w+ ' + name + r'\([^\n]+\) \{|^\w+ ' + name + r'\(\) \{', text, re.M)
+    assert match, name
+    pos = match.end()
+    braces = 1
+    while braces:
+        braces += (text[pos] == '{') - (text[pos] == '}')
+        pos += 1
+    return text[match.start():pos]
+
+
+HARNESS = r'''
+#include <cassert>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+using std::isfinite;
+constexpr int32_t after_everything = 20;
+constexpr char source_step[] = "step", source_tone[] = "tone", source_exponent[] = "exponent";
+struct Vector { float x, y, z, w; };
+struct Field { size_t offset; };
+struct Buffer { uintptr_t native; };
+struct Controls { float step, power; Vector tone; };
+struct Retained {
+ void *value = nullptr;
+ void *get() const { return value; }
+ void reset() { value = nullptr; }
+};
+struct {
+ Field command_pointer{offsetof(Buffer,native)};
+ int remove_commands = 1, command_dispose = 2, get_float = 3, get_vector = 4;
+} api;
+struct { int command_clear = 5, camera_commands = 6; } m;
+struct { void *string_new(const char *name) { return const_cast<char *>(name); } } e;
+struct {
+ Retained commands, camera, stock_commands, source, target[3];
+ bool attached = false;
+ float step_scale = 0;
+ int32_t width = 0, height = 0;
+} session;
+struct Array { void *entries[3]; uint32_t count; };
+Array camera_commands;
+bool fail_removal;
+unsigned removed, cleared, disposed, destroyed;
+void *retired;
+void *reference(int method, void *camera, void **args) {
+ assert(method == m.camera_commands && camera && *static_cast<int32_t *>(args[0]) == 20);
+ return &camera_commands;
+}
+uint32_t length(void *array, uint32_t max) {
+ uint32_t count = static_cast<Array *>(array)->count;
+ return count <= max ? count : UINT32_MAX;
+}
+void *element(void *array, uint32_t index) { return static_cast<Array *>(array)->entries[index]; }
+template<class T> T load(void *object, size_t offset) {
+ T value; std::memcpy(&value, static_cast<char *>(object) + offset, sizeof(value)); return value;
+}
+bool field_object(void *object, const Field &) { return object != nullptr; }
+bool alive(void *object) { return object && object != retired; }
+void destroy(Retained &item) { if (item.get()) ++destroyed; item.reset(); }
+bool invoke_void(int method, void *object, void **args = nullptr) {
+ assert(object);
+ if (method == api.remove_commands) {
+  assert(*static_cast<int32_t *>(args[0]) == 20 && args[1] == session.commands.get());
+  ++removed; return !fail_removal;
+ }
+ if (method == api.command_dispose) { ++disposed; assert(object == session.commands.get()); }
+ else if (method == m.command_clear) { ++cleared; assert(object == session.commands.get()); }
+ else assert(false);
+ return true;
+}
+bool value(int method, void *object, float *output, void **args) {
+ assert(method == api.get_float);
+ auto &material = *static_cast<Controls *>(object);
+ *output = args[0] == source_step ? material.step : material.power;
+ return true;
+}
+bool value(int method, void *object, Vector *output, void **) {
+ assert(method == api.get_vector);
+ *output = static_cast<Controls *>(object)->tone;
+ return true;
+}
+
+ACTUAL_FUNCTIONS
+
+int main() {
+ Buffer stock{1}, stock_wrapper{1}, owned{2}, owned_wrapper{2}, another{3}, disposed_wrapper{0};
+ int camera, render_source, scratch;
+ camera_commands = {{&stock_wrapper, nullptr, nullptr}, 1};
+ assert(expected_order(&camera, &stock));
+ assert(!expected_order(&camera, &disposed_wrapper));
+ assert(!expected_order(&camera, &stock, &owned));
+ camera_commands = {{&stock_wrapper, &owned_wrapper, nullptr}, 2};
+ assert(expected_order(&camera, &stock, &owned));
+ assert(!expected_order(&camera, &stock, &another));
+ camera_commands = {{&owned_wrapper, &stock_wrapper, nullptr}, 2};
+ assert(!expected_order(&camera, &stock, &owned));
+ camera_commands = {{&stock_wrapper, &stock, nullptr}, 2};
+ assert(!expected_order(&camera, &stock, &stock));
+ camera_commands = {{&stock_wrapper, &owned_wrapper, &another}, 3};
+ assert(!expected_order(&camera, &stock, &owned));
+
+ session = {{&owned}, {&camera}, {&stock}, {&render_source}, {{&scratch},{&scratch},{&scratch}}, true, 3, 1280, 720};
+ fail_removal = true;
+ assert(!stop_rendering());
+ assert(removed == 1 && cleared == 1 && disposed == 0 && destroyed == 0 && session.attached);
+ assert(!session.width && !session.height);
+ fail_removal = false;
+ assert(stop_rendering());
+ assert(removed == 2 && cleared == 1 && disposed == 1 && destroyed == 3 && !session.attached);
+ assert(!session.camera.get() && !session.source.get() && !session.commands.get());
+ assert(!session.width && !session.height && stop_rendering());
+ assert(removed == 2 && disposed == 1 && destroyed == 3);
+ session = {{&owned}, {&camera}, {&stock}, {&render_source}, {{&scratch},{&scratch},{&scratch}}, true, 3, 1280, 720};
+ retired = &camera;
+ assert(stop_rendering());
+ assert(removed == 2 && disposed == 2 && destroyed == 6);
+
+ Controls x{3, 0, {}}, y{3, 0, {}}, composite{0, 3, {1, 1, 1, .3f}};
+ bool enabled = false;
+ assert(read_controls(&x, &y, &composite, &enabled) && enabled && session.step_scale == 3);
+ y.step = 2;
+ assert(!read_controls(&x, &y, &composite, &enabled));
+ y.step = x.step;
+ composite.tone.w = 0;
+ assert(read_controls(&x, &y, &composite, &enabled) && !enabled);
+ composite.tone.w = .3f;
+ composite.power = std::numeric_limits<float>::quiet_NaN();
+ assert(!read_controls(&x, &y, &composite, &enabled));
+ return 0;
+}
+'''
+
+
+class SourceDiffusionTest(unittest.TestCase):
+    def test_command_order_detach_and_authored_controls(self):
+        source_text = HEADER.read_text()
+        methods = '\n'.join(function(source_text, name) for name in FUNCTIONS)
+        source = HARNESS.replace('ACTUAL_FUNCTIONS', methods)
+        with tempfile.TemporaryDirectory() as folder:
+            cpp = Path(folder, 'test.cpp')
+            cpp.write_text(source)
+            executable = Path(folder, 'test')
+            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                str(cpp), '-o', str(executable)], check=True)
+            subprocess.run([str(executable)], check=True)
+
+
+if __name__ == '__main__':
+    unittest.main()

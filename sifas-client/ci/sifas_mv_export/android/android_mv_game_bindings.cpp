@@ -59,6 +59,7 @@ struct Engine {
     void *(*gchandle_get_target)(uint32_t); void (*gchandle_free)(uint32_t);
     uintptr_t (*array_length)(void *); void *(*thread_current)();
     int32_t (*string_length)(void *); const uint16_t *(*string_chars)(void *);
+    void *(*string_new)(const char *);
     unsigned char (*type_is_byref)(const void *);
     void (*format_exception)(void *,char *,int32_t);
 } e;
@@ -1518,6 +1519,7 @@ bool confirm_begin() {
         !strcmp(loaded.json,queue_scene.json);
 }
 } // namespace queue
+#include "android_mv_source_diffusion.h"
 void observe(void *value) {
     if (director!=value) {
         release(&observed_director_root); release(&observed_overlay_root);
@@ -2127,6 +2129,7 @@ extern "C" void amv_game_time_update(void *manager) {
     if(!own_thread()){fallback(manager);return;}
     if(active&&clock_manager!=manager){clock_manager=nullptr;abandoned=true;fail("Unity replaced its native clock during export");fallback(manager);return;}
     clock_manager=manager;
+    diffusion::sweep();
     queue::pump();
     Query song{};pthread_mutex_lock(&guard);if(query.pending){song=query;query={};}pthread_mutex_unlock(&guard);
     if(song.pending){AmvGameStatus status{};AmvAudioSelection selection{};
@@ -2136,6 +2139,7 @@ extern "C" void amv_game_time_update(void *manager) {
     pthread_mutex_lock(&guard);cancel=request.cancel;request.cancel=false;
     if(request.pending){start=request;request.pending=false;request.encoder=nullptr;}pthread_mutex_unlock(&guard);
     if(start.pending){if(cancel){encoder=start.encoder;vm=start.vm;sink=start.sink;fail("Export cancelled before setup");}
+        else if(!diffusion::stop_rendering()){encoder=start.encoder;vm=start.vm;sink=start.sink;fail("Could not detach the original MV diffusion camera commands");}
         else if(!begin(start))fail(setup_failure[0]?setup_failure:"MV export setup failed without a diagnostic");}
     if(cancel&&active)fail("Export cancelled");
     if(!active){fallback(manager);dispatch_terminal();return;}
@@ -2233,7 +2237,7 @@ extern "C" void amv_game_live_update(void *self,const void *mi) {
             runtime_rejected=true;record_failure("This game client does not match the verified MV export interfaces");phase("unsupported MV interfaces");}
         if(!runtime_ready){fallback(self,mi);return;}
     }
-    if(!active){observe(self);fallback(self,mi);return;}
+    if(!active){observe(self);fallback(self,mi);diffusion::update(self);return;}
     if(self!=director){abandoned=true;fail("Different live director appeared during export");observe(self);fallback(self,mi);return;}
     if(advancing&&!original_call(LIVE,self))fail("MV beat/shader update failed");
 }
@@ -2361,6 +2365,7 @@ bool exports(void *library) {
     E(field_get_flags,"field_get_flags");E(gchandle_new,"gchandle_new");E(gchandle_get_target,"gchandle_get_target");
     E(gchandle_free,"gchandle_free");E(array_length,"array_length");E(thread_current,"thread_current");
     E(string_length,"string_length");E(string_chars,"string_chars");
+    e.string_new=(decltype(e.string_new))dlsym(library,"il2cpp_string_new");
     E(type_is_byref,"type_is_byref");
     E(format_exception,"format_exception");
 #undef E

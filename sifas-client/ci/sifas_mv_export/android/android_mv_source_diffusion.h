@@ -1,0 +1,410 @@
+#ifndef ANDROID_MV_SOURCE_DIFFUSION_H
+#define ANDROID_MV_SOURCE_DIFFUSION_H
+
+// Included by android_mv_game_bindings.cpp. Work here is confined to the
+// Unity thread and to a drawless carrier in the live main stage's own rig.
+namespace diffusion {
+
+constexpr char carrier_path[] = "Model/ElichikaStageRig/ElichikaSifacDiffusion";
+constexpr const char *pass_names[] = {"Downsample", "FilterX", "FilterY", "Composite"};
+constexpr char material_prefix[] = "ElichikaSifacDiffusion_";
+constexpr char shader_prefix[] = "Hidden/Elichika/SifacDiffusion/";
+constexpr char command_name[] = "Elichika SIFAC diffusion";
+constexpr char main_texture[] = "_MainTex";
+constexpr char downsample_step[] = "_SifacDownsampleStep";
+constexpr char filter_step[] = "_SifacDiffusionStep";
+constexpr char source_step[] = "_SifacDiffusionStepScale";
+constexpr char blur_texture[] = "_SifacBlurred";
+constexpr char source_tone[] = "_SifacDiffusionTone";
+constexpr char source_exponent[] = "_SifacDiffusionExponent";
+constexpr int32_t after_everything = 20;
+constexpr int32_t camera_target = -1;
+constexpr int32_t current_active = 1;
+
+struct Vector {
+    float x, y, z, w;
+};
+struct Retained {
+    uint32_t handle = 0;
+    void *get() const { return handle ? e.gchandle_get_target(handle) : nullptr; }
+    bool retain(void *object) { release(&handle); handle = root(object); return handle != 0; }
+    void reset() { release(&handle); }
+};
+struct Bindings {
+    Method main_stage, stage_model, transform, transform_find;
+    Method get_component, active_object, renderer_enabled, shared_materials, object_name;
+    Method material_copy, material_shader, shader_supported, material_pass_count;
+    Method has_property, get_vector, get_float, set_vector, set_texture;
+    Method main_camera, split_screen, command_create, command_dispose, command_set_name;
+    Method command_effect, add_commands, remove_commands, texture_filter, texture_wrap;
+    Field list_items, list_size, command_pointer, director_ready;
+    void *renderer_type = nullptr, *mesh_filter_type = nullptr;
+    bool discovery_attempted = false, discovery_supported = false;
+    bool renderer_attempted = false, renderer_supported = false;
+} api;
+struct Session {
+    Retained owner, stage, model, carrier, camera, source, stock_commands, commands;
+    Retained material[4], target[3];
+    float step_scale = 0;
+    int32_t width = 0, height = 0;
+    uint64_t surface = 0;
+    double retry_after = 0;
+    bool attempted_carrier = false, prepared = false, attached = false;
+} session;
+
+bool discovery_api() {
+    if (api.discovery_attempted) return api.discovery_supported;
+    api.discovery_attempted = true;
+    if (!e.string_new) return false;
+    void *director_class = klass("LLAS.Scene.Live", "LiveDirectorBase");
+    void *manager = klass("LLAS.Scene.Live.Components", "LiveCoreStageManager");
+    void *stage = klass("LLAS.Scene.Live.Components", "LiveCoreStage");
+    void *component = klass("UnityEngine", "Component");
+    void *transform = klass("UnityEngine", "Transform");
+    const char *string[] = {"System.String"};
+    api.discovery_supported =
+        field(&api.director_ready, director_class, "isInitialized", "System.Boolean", 1) &&
+        method(&api.main_stage, manager, "get_MainStage", false, "LLAS.Scene.Live.Components.LiveCoreStage", 0) &&
+        method(&api.stage_model, stage, "get_StageModel", false, "LLAS.Scene.Live.Components.LiveCoreStageModel", 0) &&
+        method(&api.transform, component, "get_transform", false, "UnityEngine.Transform", 0) &&
+        method(&api.transform_find, transform, "Find", false, "UnityEngine.Transform", 1, string);
+    return api.discovery_supported;
+}
+
+bool renderer_api() {
+    if (api.renderer_attempted) return api.renderer_supported;
+    api.renderer_attempted = true;
+    void *go = klass("UnityEngine", "GameObject"), *obj = klass("UnityEngine", "Object");
+    void *renderer = klass("UnityEngine", "Renderer"), *texture = klass("UnityEngine", "Texture");
+    void *mat = klass("UnityEngine", "Material"), *shader = klass("UnityEngine", "Shader");
+    void *manager = klass("LLAS.Scene.Live.Components", "LiveCoreCameraManager");
+    void *camera = klass("UnityEngine", "Camera"), *command = klass("UnityEngine.Rendering", "CommandBuffer");
+    void *mesh_renderer = klass("UnityEngine", "MeshRenderer"), *mesh_filter = klass("UnityEngine", "MeshFilter");
+    if (!mesh_renderer || !mesh_filter) return false;
+    api.renderer_type = e.type_get_object(e.class_get_type(mesh_renderer));
+    api.mesh_filter_type = e.type_get_object(e.class_get_type(mesh_filter));
+    if (!api.renderer_type || !api.mesh_filter_type) return false;
+    const char *type[] = {"System.Type"}, *str[] = {"System.String"}, *matarg[] = {"UnityEngine.Material"};
+    const char *vector[] = {"System.String", "UnityEngine.Vector4"};
+    const char *tex[] = {"System.String", "UnityEngine.Texture"};
+    const char *which[] = {"UnityEngine.Rendering.CameraEvent", "UnityEngine.Rendering.CommandBuffer"};
+    const char *blit[] = {"UnityEngine.Texture", "UnityEngine.Rendering.RenderTargetIdentifier",
+                          "UnityEngine.Material", "System.Int32"};
+    const char *filter[] = {"UnityEngine.FilterMode"}, *wrap[] = {"UnityEngine.TextureWrapMode"};
+    api.renderer_supported =
+        field(&api.command_pointer, command, "m_Ptr", "System.IntPtr", sizeof(uintptr_t)) &&
+        method(&api.get_component, go, "GetComponent", false, "UnityEngine.Component", 1, type) &&
+        method(&api.active_object, go, "get_activeInHierarchy", false, "System.Boolean", 0) &&
+        method(&api.renderer_enabled, renderer, "get_enabled", false, "System.Boolean", 0) &&
+        method(&api.shared_materials, renderer, "get_sharedMaterials", false, "UnityEngine.Material[]", 0) &&
+        method(&api.object_name, obj, "get_name", false, "System.String", 0) &&
+        method(&api.material_copy, mat, ".ctor", false, "System.Void", 1, matarg) &&
+        method(&api.material_shader, mat, "get_shader", false, "UnityEngine.Shader", 0) &&
+        method(&api.shader_supported, shader, "get_isSupported", false, "System.Boolean", 0) &&
+        method(&api.material_pass_count, mat, "get_passCount", false, "System.Int32", 0) &&
+        method(&api.has_property, mat, "HasProperty", false, "System.Boolean", 1, str) &&
+        method(&api.get_vector, mat, "GetVector", false, "UnityEngine.Vector4", 1, str) &&
+        method(&api.get_float, mat, "GetFloat", false, "System.Single", 1, str) &&
+        method(&api.set_vector, mat, "SetVector", false, "System.Void", 2, vector) &&
+        method(&api.set_texture, mat, "SetTexture", false, "System.Void", 2, tex) &&
+        method(&api.main_camera, manager, "get_MainCamera", false, "LLAS.Scene.Live.Components.LiveCoreCamera", 0) &&
+        method(&api.split_screen, manager, "get_IsSplitScreenEnabled", false, "System.Boolean", 0) &&
+        method(&api.command_create, command, ".ctor", false, "System.Void", 0) &&
+        method(&api.command_dispose, command, "Dispose", false, "System.Void", 0) &&
+        method(&api.command_set_name, command, "set_name", false, "System.Void", 1, str) &&
+        method(&api.command_effect, command, "Blit", false, "System.Void", 4, blit) &&
+        method(&api.add_commands, camera, "AddCommandBuffer", false, "System.Void", 2, which) &&
+        method(&api.remove_commands, camera, "RemoveCommandBuffer", false, "System.Void", 2, which) &&
+        method(&api.texture_filter, texture, "set_filterMode", false, "System.Void", 1, filter) &&
+        method(&api.texture_wrap, texture, "set_wrapMode", false, "System.Void", 1, wrap);
+    return api.renderer_supported;
+}
+
+void destroy(Retained &object) {
+    if (alive(object.get())) {
+        void *args[] = {object.get()};
+        // Unity's deferred Destroy keeps queued draws valid through the current frame.
+        invoke_void(m.destroy, nullptr, args);
+    }
+    object.reset();
+}
+
+bool stop_rendering() {
+    void *buffer = session.commands.get(), *camera = session.camera.get();
+    if (session.attached && alive(camera)) {
+        int32_t event = after_everything;
+        void *args[] = {&event, buffer};
+        if (!invoke_void(api.remove_commands, camera, args)) {
+            // Silence only our own buffer if removal fails. Retain its resources
+            // and try detaching again before reconfiguration or offline export.
+            invoke_void(m.command_clear, buffer);
+            session.width = session.height = 0;
+            return false;
+        }
+    }
+    session.attached = false;
+    if (buffer) invoke_void(api.command_dispose, buffer);
+    session.commands.reset();
+    session.stock_commands.reset();
+    session.source.reset();
+    session.camera.reset();
+    for (auto &texture : session.target) destroy(texture);
+    session.width = session.height = 0;
+    return true;
+}
+
+bool clear_stage() {
+    if (!stop_rendering()) return false;
+    for (auto &material : session.material) destroy(material);
+    session.carrier.reset();
+    session.model.reset();
+    session.stage.reset();
+    session.owner.reset();
+    session.step_scale = 0;
+    session.retry_after = 0;
+    session.attempted_carrier = session.prepared = false;
+    return true;
+}
+
+bool named(void *object, const char *prefix, const char *suffix) {
+    char actual[128], expected[128];
+    if (!managed_string(reference(api.object_name, object), actual, sizeof(actual))) return false;
+    snprintf(expected, sizeof(expected), "%s%s", prefix, suffix);
+    return !strcmp(actual, expected);
+}
+
+bool property(void *material, const char *name) {
+    uint8_t has = 0;
+    void *args[] = {e.string_new(name)};
+    return args[0] && value(api.has_property, material, &has, args) && has;
+}
+
+bool validated_material(void *material, size_t pass) {
+    if (!alive(material) || !named(material, material_prefix, pass_names[pass])) return false;
+    void *shader = reference(api.material_shader, material);
+    uint8_t supported = 0;
+    int32_t pass_count = 0;
+    if (!alive(shader) || !named(shader, shader_prefix, pass_names[pass]) ||
+            !value(api.shader_supported, shader, &supported) || !supported ||
+            !value(api.material_pass_count, material, &pass_count) || pass_count != 1 ||
+            !property(material, main_texture)) return false;
+    if (pass == 0) return property(material, downsample_step);
+    if (pass < 3) return property(material, filter_step) && property(material, source_step);
+    return property(material, blur_texture) && property(material, source_tone) && property(material, source_exponent);
+}
+
+bool within(float number, float lower, float upper) {
+    return isfinite(number) && number >= lower && number <= upper;
+}
+
+bool read_controls(void *filter_x, void *filter_y, void *composite, bool *enabled) {
+    void *step[] = {e.string_new(source_step)}, *tone[] = {e.string_new(source_tone)};
+    void *exponent[] = {e.string_new(source_exponent)};
+    float x = 0, y = 0, power = 0;
+    Vector color{};
+    if (!step[0] || !tone[0] || !exponent[0] || !value(api.get_float, filter_x, &x, step) ||
+        !value(api.get_float, filter_y, &y, step) || !value(api.get_vector, composite, &color, tone) ||
+        !value(api.get_float, composite, &power, exponent) || !within(x, 0, 64) || x != y ||
+        !within(power, 0.0001f, 64) || !within(color.x, 0, 1) || !within(color.y, 0, 1) ||
+        !within(color.z, 0, 1) || !within(color.w, 0, 1)) return false;
+    *enabled = color.w > 0;
+    session.step_scale = x;
+    return true;
+}
+
+bool load_carrier(void *transform, bool *enabled) {
+    if (!renderer_api()) return false;
+    void *carrier = reference(m.component_gameobject, transform);
+    uint8_t active_object = 0, drawing = 1;
+    if (!alive(carrier) || !value(api.active_object, carrier, &active_object) || !active_object) return false;
+    void *renderer_args[] = {api.renderer_type}, *filter_args[] = {api.mesh_filter_type};
+    auto filter = invoke(api.get_component, carrier, filter_args);
+    void *renderer = reference(api.get_component, carrier, renderer_args);
+    if (!filter.ok || filter.value || !alive(renderer) || !value(api.renderer_enabled, renderer, &drawing) || drawing) return false;
+    Retained material_array;
+    void *array = reference(api.shared_materials, renderer);
+    if (length(array, 4) != 4 || !material_array.retain(array)) return false;
+    bool valid = true;
+    for (size_t pass = 0; valid && pass < 4; ++pass) valid = validated_material(element(array, pass), pass);
+    valid = valid && read_controls(element(array, 1), element(array, 2), element(array, 3), enabled);
+    if (valid && !*enabled) { material_array.reset(); return true; }
+    for (size_t pass = 0; valid && pass < 4; ++pass) {
+        void *copy = e.object_new(api.material_copy.owner), *args[] = {element(array, pass)};
+        valid = session.material[pass].retain(copy) && invoke_void(api.material_copy, copy, args);
+    }
+    material_array.reset();
+    valid = valid && session.carrier.retain(carrier);
+    if (!valid) for (auto &material : session.material) destroy(material);
+    return valid;
+}
+
+void *stock_buffer(void *core) {
+    if (!field_object(core, f.core_command_buffers)) return nullptr;
+    void *list = load<void *>(core, f.core_command_buffers.offset);
+    if (!list) return nullptr;
+    if (!api.list_items.owner || !field_object(list, api.list_items)) {
+        void *type = e.object_get_class(list);
+        if (!field(&api.list_items, type, "_items", nullptr, 8) ||
+            !field(&api.list_size, type, "_size", "System.Int32", 4)) return nullptr;
+    }
+    if (load<int32_t>(list, api.list_size.offset) != 1) return nullptr;
+    void *items = load<void *>(list, api.list_items.offset);
+    uint32_t count = length(items, UINT32_MAX - 1);
+    return count != UINT32_MAX && count ? element(items, 0) : nullptr;
+}
+
+uintptr_t command_handle(void *buffer) {
+    if (!buffer || !field_object(buffer, api.command_pointer)) return 0;
+    return load<uintptr_t>(buffer, api.command_pointer.offset);
+}
+
+bool expected_order(void *camera, void *original, void *appended = nullptr) {
+    int32_t event = after_everything;
+    void *args[] = {&event};
+    void *list = reference(m.camera_commands, camera, args);
+    if (length(list, 2) != (appended ? 2u : 1u)) return false;
+    const uintptr_t stock_handle = command_handle(original);
+    if (!stock_handle || command_handle(element(list, 0)) != stock_handle) return false;
+    if (!appended) return true;
+    const uintptr_t effect_handle = command_handle(appended);
+    return effect_handle && stock_handle != effect_handle && command_handle(element(list, 1)) == effect_handle;
+}
+
+bool set_vector(void *material, const char *name, Vector vector) {
+    void *args[] = {e.string_new(name), &vector};
+    return args[0] && invoke_void(api.set_vector, material, args);
+}
+
+bool create_target(Retained &retained, int32_t width, int32_t height) {
+    // Linear RGBA half-float keeps highlights and alpha through the filters.
+    int32_t depth = 0, argb_half = 2, linear = 1, bilinear = 1, clamp = 1;
+    void *ctor[] = {&width, &height, &depth, &argb_half, &linear};
+    void *filter[] = {&bilinear}, *wrap[] = {&clamp};
+    void *texture = e.object_new(m.rt_constructor.owner);
+    uint8_t created = 0;
+    return retained.retain(texture) && invoke_void(m.rt_constructor, texture, ctor) &&
+        invoke_void(api.texture_filter, texture, filter) && invoke_void(api.texture_wrap, texture, wrap) &&
+        value(m.rt_create, texture, &created) && created;
+}
+
+bool blit(void *buffer, void *texture, RenderTargetIdentifier &destination, size_t material_index) {
+    int32_t pass = 0;
+    void *args[] = {texture, &destination, session.material[material_index].get(), &pass};
+    return invoke_void(api.command_effect, buffer, args);
+}
+
+bool attach(void *camera, void *source, void *original, int32_t width, int32_t height, uint64_t current_surface) {
+    if (!expected_order(camera, original)) return false;
+    int32_t half_width = width / 2, half_height = height / 2;
+    RenderTargetIdentifier destinations[3]{}, screen{}, current{};
+    for (size_t index = 0; index < 3; ++index) {
+        if (!create_target(session.target[index], half_width, half_height)) return false;
+        void *args[] = {session.target[index].get()};
+        if (!value(m.target_identifier, nullptr, &destinations[index], args)) return false;
+    }
+    Vector gaussian{session.step_scale / width, session.step_scale / height, 0, 0};
+    if (!set_vector(session.material[0].get(), downsample_step, {1.f / half_width, 1.f / half_height, 0, 0}) ||
+        !set_vector(session.material[1].get(), filter_step, gaussian) ||
+        !set_vector(session.material[2].get(), filter_step, gaussian)) return false;
+    void *blur_args[] = {e.string_new(blur_texture), session.target[2].get()};
+    if (!blur_args[0] || !invoke_void(api.set_texture, session.material[3].get(), blur_args)) return false;
+    int32_t screen_target = camera_target, active_target = current_active;
+    void *for_screen[] = {&screen_target}, *for_current[] = {&active_target}, *select[] = {&screen};
+    void *buffer = e.object_new(api.command_create.owner);
+    if (!session.commands.retain(buffer) || !invoke_void(api.command_create, buffer)) return false;
+    void *name[] = {e.string_new(command_name)};
+    if (!name[0] || !invoke_void(api.command_set_name, buffer, name) ||
+        !value(m.builtin_identifier, nullptr, &screen, for_screen) || !value(m.builtin_identifier, nullptr, &current, for_current) ||
+        !blit(buffer, source, destinations[0], 0) ||
+        !blit(buffer, session.target[0].get(), destinations[1], 1) ||
+        !blit(buffer, session.target[1].get(), destinations[2], 2) ||
+        !invoke_void(m.command_target, buffer, select) || !blit(buffer, source, current, 3) ||
+        !session.camera.retain(camera) || !session.source.retain(source) || !session.stock_commands.retain(original)) return false;
+    int32_t event = after_everything;
+    void *args[] = {&event, buffer};
+    // Keep the stock camera's own commands and pause overlay untouched. Check
+    // the actual order after adding our independent AfterEverything buffer.
+    session.attached = true;
+    if (!invoke_void(api.add_commands, camera, args) || !expected_order(camera, original, buffer)) return false;
+    session.width = width;
+    session.height = height;
+    session.surface = current_surface;
+    __android_log_print(ANDROID_LOG_INFO, "SIFAS-MV", "Original SIFAC diffusion attached %dx%d -> %dx%d",
+                        width, height, half_width, half_height);
+    return true;
+}
+
+void update(void *live) {
+    if (region != 1 || !discovery_api() || !alive(live) || !field_object(live, api.director_ready)) return;
+    if (!load<uint8_t>(live, api.director_ready.offset)) {
+        if (session.owner.get() == live) clear_stage();
+        return;
+    }
+    void *manager = reference(m.stage_manager, live);
+    void *stage = reference(api.main_stage, manager);
+    void *model = reference(api.stage_model, stage);
+    if (!alive(stage) || !alive(model)) { clear_stage(); return; }
+    if (session.owner.get() != live || session.stage.get() != stage || session.model.get() != model) {
+        if (!clear_stage() || !session.owner.retain(live) || !session.stage.retain(stage) || !session.model.retain(model)) return;
+    }
+    if (!session.attempted_carrier) {
+        void *machine = reference(m.music_machine, live);
+        if (!alive(machine) || load<uint8_t>(machine, f.loading.offset) || load<int32_t>(machine, f.length.offset) <= 0) return;
+        session.attempted_carrier = true;
+        void *root_transform = reference(api.transform, stage), *args[] = {e.string_new(carrier_path)};
+        if (!args[0]) return;
+        void *marker = reference(api.transform_find, root_transform, args);
+        if (!alive(marker)) return;
+        bool enabled = false;
+        const bool accepted = load_carrier(marker, &enabled);
+        session.prepared = accepted && enabled;
+        if (!accepted)
+            __android_log_print(ANDROID_LOG_WARN, "SIFAS-MV", "Original SIFAC diffusion carrier rejected");
+    }
+    if (!session.prepared) return;
+    uint8_t visible = 0;
+    if (!alive(session.carrier.get()) || !value(api.active_object, session.carrier.get(), &visible) || !visible) {
+        stop_rendering(); return;
+    }
+    void *cameras = reference(m.camera_manager, live);
+    uint8_t split = 1, post = 0;
+    if (!alive(cameras) || !value(api.split_screen, cameras, &split) || split ||
+        load<uint8_t>(cameras, f.camera_live_blur.offset) || load<uint8_t>(cameras, f.camera_skill_pause.offset)) {
+        stop_rendering(); return;
+    }
+    void *core = reference(api.main_camera, cameras), *camera = reference(m.core_camera, core);
+    if (!alive(camera) || !field_object(core, f.core_quality) ||
+        !value(m.quality_post_effect, load<void *>(core, f.core_quality.offset), &post)) { stop_rendering(); return; }
+    void *source = load<void *>(cameras, f.camera_buffers[post ? 1 : 0].offset), *original = stock_buffer(core);
+    Result destination = invoke(m.camera_target, camera);
+    uint8_t created = 0;
+    int32_t width = 0, height = 0;
+    if (!original || !destination.ok || destination.value || !alive(source) ||
+        !value(m.rt_created, source, &created) || !created ||
+        !value(m.texture_width, source, &width) || !value(m.texture_height, source, &height) ||
+        width < 2 || height < 2 || width > 4096 || height > 4096) { stop_rendering(); return; }
+    uint64_t current_surface = surface_revision.load();
+    if (session.attached && session.surface == current_surface && session.camera.get() == camera &&
+        session.source.get() == source && session.stock_commands.get() == original &&
+        session.width == width && session.height == height) {
+        bool buffers_valid = true;
+        for (const auto &target : session.target)
+            buffers_valid = buffers_valid && value(m.rt_created, target.get(), &created) && created;
+        if (buffers_valid) return;
+    }
+    if (!stop_rendering() || now() < session.retry_after) return;
+    if (!attach(camera, source, original, width, height, current_surface)) {
+        stop_rendering();
+        session.retry_after = now() + 1;
+    }
+}
+
+void sweep() {
+    // Destroyed Unity objects can leave their managed references alive until
+    // the next player loop. Retire our resources before a later scene plays.
+    if (session.owner.handle && (!alive(session.owner.get()) || !alive(session.stage.get()) ||
+        (session.prepared && !alive(session.carrier.get())))) clear_stage();
+}
+
+} // namespace diffusion
+#endif
