@@ -8,7 +8,8 @@ import unittest
 
 
 HEADER = Path(__file__).with_name('android_mv_source_diffusion.h')
-FUNCTIONS = ('command_handle', 'expected_order', 'stop_rendering', 'within', 'read_controls', 'clone_materials')
+FUNCTIONS = ('command_handle', 'expected_order', 'stop_rendering', 'within', 'read_controls',
+             'clone_materials', 'apply_export', 'release_export')
 
 
 def function(text, name):
@@ -50,9 +51,9 @@ struct Retained {
 struct {
  Field command_pointer{offsetof(Buffer,native)};
  int remove_commands = 1, command_dispose = 2, get_float = 3, get_vector = 4;
- Method material_copy{7, &material_class}, material_hide_flags{8, &material_class};
+ Method material_copy{7, &material_class}, material_hide_flags{8, &material_class}, execute_commands{9, nullptr};
 } api;
-struct { int command_clear = 5, camera_commands = 6; } m;
+struct { int command_clear = 5, camera_commands = 6, rt_created = 10; } m;
 struct {
  void *string_new(const char *name) { return const_cast<char *>(name); }
  void *object_new(void *owner) { assert(owner == &material_class && allocated < 12); return &copies[allocated++]; }
@@ -64,10 +65,14 @@ struct {
  int32_t width = 0, height = 0;
  Retained material[4], authored[4];
 } session;
+struct {
+ Retained commands, material[4], target[3], output;
+ uint64_t frames = 0;
+} export_passes;
 struct Array { void *entries[3]; uint32_t count; };
 Array camera_commands;
-bool fail_removal;
-unsigned removed, cleared, disposed, destroyed;
+bool fail_removal, fail_execute;
+unsigned removed, cleared, disposed, destroyed, executed;
 void *retired;
 void *reference(int method, void *camera, void **args) {
  assert(method == m.camera_commands && camera && *static_cast<int32_t *>(args[0]) == 20);
@@ -90,12 +95,18 @@ bool invoke_void(int method, void *object, void **args = nullptr) {
   assert(*static_cast<int32_t *>(args[0]) == 20 && args[1] == session.commands.get());
   ++removed; return !fail_removal;
  }
- if (method == api.command_dispose) { ++disposed; assert(object == session.commands.get()); }
+ if (method == api.command_dispose) {
+  ++disposed; assert(object == session.commands.get() || object == export_passes.commands.get());
+ }
  else if (method == m.command_clear) { ++cleared; assert(object == session.commands.get()); }
  else assert(false);
  return true;
 }
 bool invoke_void(const Method &method, void *object, void **args) {
+ if (method.info == api.execute_commands.info) {
+  assert(!object && args[0] == export_passes.commands.get());
+  ++executed; return !fail_execute;
+ }
  auto &material = *static_cast<Material *>(object);
  if (method.info == api.material_copy.info) {
   assert(!material.source && args[0] != object);
@@ -117,6 +128,13 @@ bool value(int method, void *object, Vector *output, void **) {
  *output = static_cast<Controls *>(object)->tone;
  return true;
 }
+bool value(int method, void *object, uint8_t *output) {
+ assert(method == m.rt_created);
+ *output = alive(object);
+ return true;
+}
+constexpr int ANDROID_LOG_INFO = 4;
+void __android_log_print(int, const char *, const char *, unsigned long long frames) { assert(frames == 1); }
 
 ACTUAL_FUNCTIONS
 
@@ -155,7 +173,7 @@ int main() {
 
  Material authored[4];
  for (size_t i = 0; i < 4; ++i) assert(session.authored[i].retain(&authored[i]));
- assert(clone_materials());
+ assert(clone_materials(session.material));
  for (size_t i = 0; i < 4; ++i) {
   const auto *copy = static_cast<Material *>(session.material[i].get());
   assert(copy != &authored[i] && copy->source == &authored[i] && copy->flags == 32 && !authored[i].flags);
@@ -163,10 +181,10 @@ int main() {
  void *first = session.material[0].get();
  assert(stop_rendering() && destroyed == 10);
  assert(!session.material[0].get() && session.authored[0].get() == &authored[0]);
- assert(clone_materials() && session.material[0].get() != first);
+ assert(clone_materials(session.material) && session.material[0].get() != first);
  assert(stop_rendering() && destroyed == 14);
  retired = &authored[2];
- assert(!clone_materials() && allocated == 10);
+ assert(!clone_materials(session.material) && allocated == 10);
  assert(stop_rendering() && destroyed == 16);
  assert(session.authored[2].get() == &authored[2] && !session.material[2].get());
 
@@ -181,6 +199,25 @@ int main() {
  composite.tone.w = .3f;
  composite.power = std::numeric_limits<float>::quiet_NaN();
  assert(!read_controls(&x, &y, &composite, &enabled));
+
+ int output;
+ void *readback = &render_source;
+ assert(apply_export(&readback) && readback == &render_source && !executed);
+ assert(export_passes.commands.retain(&owned) && export_passes.output.retain(&output));
+ for (auto &target : export_passes.target) assert(target.retain(&scratch));
+ for (auto &material : export_passes.material) assert(material.retain(&authored[0]));
+ retired = &scratch;
+ assert(!apply_export(&readback) && readback == &render_source && !executed);
+ retired = nullptr;
+ fail_execute = true;
+ assert(!apply_export(&readback) && readback == &render_source && executed == 1);
+ fail_execute = false;
+ assert(apply_export(&readback) && readback == &output && executed == 2 && export_passes.frames == 1);
+ release_export();
+ assert(disposed == 3 && destroyed == 24 && !export_passes.frames);
+ readback = &render_source;
+ assert(apply_export(&readback) && readback == &render_source && executed == 2);
+ assert(!session.commands.get() && session.authored[0].get() == &authored[0]);
  return 0;
 }
 '''

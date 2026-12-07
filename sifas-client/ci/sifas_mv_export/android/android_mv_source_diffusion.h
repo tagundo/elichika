@@ -10,6 +10,7 @@ constexpr const char *pass_names[] = {"Downsample", "FilterX", "FilterY", "Compo
 constexpr char material_prefix[] = "ElichikaSifacDiffusion_";
 constexpr char shader_prefix[] = "Hidden/Elichika/SifacDiffusion/";
 constexpr char command_name[] = "Elichika SIFAC diffusion";
+constexpr char export_command_name[] = "Elichika SIFAC diffusion (MP4)";
 constexpr char main_texture[] = "_MainTex";
 constexpr char downsample_step[] = "_SifacDownsampleStep";
 constexpr char filter_step[] = "_SifacDiffusionStep";
@@ -41,8 +42,9 @@ struct Bindings {
     void *renderer_type = nullptr, *mesh_filter_type = nullptr;
     bool discovery_attempted = false, discovery_supported = false;
     bool renderer_attempted = false, renderer_supported = false;
-    Method material_hide_flags;
+    Method material_hide_flags, execute_commands;
 } api;
+enum class CarrierStatus { waiting, absent, rejected, ready };
 struct Session {
     Retained owner, stage, model, carrier, camera, source, stock_commands, commands;
     Retained material[4], target[3];
@@ -50,9 +52,14 @@ struct Session {
     int32_t width = 0, height = 0;
     uint64_t surface = 0;
     double retry_after = 0;
-    bool attempted_carrier = false, prepared = false, attached = false;
+    CarrierStatus carrier_status = CarrierStatus::waiting;
+    bool attached = false;
     Retained authored[4];
 } session;
+struct ExportPasses {
+    Retained commands, material[4], target[3], output;
+    uint64_t frames = 0;
+} export_passes;
 
 // Original editor binds only this Unity camera subset. Standalone already
 // resolves the same members through its export runtime bootstrap.
@@ -218,7 +225,7 @@ bool clear_stage() {
     session.owner.reset();
     session.step_scale = 0;
     session.retry_after = 0;
-    session.attempted_carrier = session.prepared = false;
+    session.carrier_status = CarrierStatus::waiting;
     return true;
 }
 
@@ -291,14 +298,14 @@ bool load_carrier(void *transform, bool *enabled) {
     return valid;
 }
 
-bool clone_materials() {
+bool clone_materials(Retained (&material)[4]) {
     // Unity can unload native Material objects across a viewport rebind. The
     // stage owns the originals. Each render attachment owns its private copies.
     for (size_t pass = 0; pass < 4; ++pass) {
         void *source = session.authored[pass].get();
         if (!alive(source)) return false;
         void *copy = e.object_new(api.material_copy.owner), *args[] = {source};
-        if (!session.material[pass].retain(copy) || !invoke_void(api.material_copy, copy, args) || !alive(copy)) return false;
+        if (!material[pass].retain(copy) || !invoke_void(api.material_copy, copy, args) || !alive(copy)) return false;
         int32_t keep = 32; // UnityEngine.HideFlags.DontUnloadUnusedAsset
         void *flags[] = {&keep};
         if (api.material_hide_flags.info) invoke_void(api.material_hide_flags, copy, flags);
@@ -343,10 +350,9 @@ bool set_vector(void *material, const char *name, Vector vector) {
     return args[0] && invoke_void(api.set_vector, material, args);
 }
 
-bool create_target(Retained &retained, int32_t width, int32_t height) {
-    // Linear RGBA half-float keeps highlights and alpha through the filters.
-    int32_t depth = 0, argb_half = 2, linear = 1, bilinear = 1, clamp = 1;
-    void *ctor[] = {&width, &height, &depth, &argb_half, &linear};
+bool create_target(Retained &retained, int32_t width, int32_t height, int32_t format, int32_t read_write) {
+    int32_t depth = 0, bilinear = 1, clamp = 1;
+    void *ctor[] = {&width, &height, &depth, &format, &read_write};
     void *filter[] = {&bilinear}, *wrap[] = {&clamp};
     void *texture = e.object_new(m.rt_constructor.owner);
     uint8_t created = 0;
@@ -355,40 +361,51 @@ bool create_target(Retained &retained, int32_t width, int32_t height) {
         value(m.rt_create, texture, &created) && created;
 }
 
-bool blit(void *buffer, void *texture, RenderTargetIdentifier &destination, size_t material_index) {
+bool blit(void *buffer, void *texture, RenderTargetIdentifier &destination, void *material) {
     int32_t pass = 0;
-    void *args[] = {texture, &destination, session.material[material_index].get(), &pass};
+    void *args[] = {texture, &destination, material, &pass};
     return invoke_void(api.command_effect, buffer, args);
 }
 
-bool attach(void *camera, void *source, void *original, int32_t width, int32_t height, uint64_t current_surface) {
-    if (!expected_order(camera, original) || !clone_materials()) return false;
+bool record_passes(Retained &commands, Retained (&material)[4], Retained (&target)[3],
+                   void *source, int32_t width, int32_t height, RenderTargetIdentifier &output,
+                   RenderTargetIdentifier *screen, const char *label) {
+    if (width < 2 || height < 2 || !clone_materials(material)) return false;
     int32_t half_width = width / 2, half_height = height / 2;
-    RenderTargetIdentifier destinations[3]{}, screen{}, current{};
+    RenderTargetIdentifier destinations[3]{};
     for (size_t index = 0; index < 3; ++index) {
-        if (!create_target(session.target[index], half_width, half_height)) return false;
-        void *args[] = {session.target[index].get()};
+        // Linear RGBA half-float keeps highlights and alpha through the filters.
+        if (!create_target(target[index], half_width, half_height, 2, 1)) return false;
+        void *args[] = {target[index].get()};
         if (!value(m.target_identifier, nullptr, &destinations[index], args)) return false;
     }
     Vector gaussian{session.step_scale / width, session.step_scale / height, 0, 0};
-    if (!set_vector(session.material[0].get(), downsample_step, {1.f / half_width, 1.f / half_height, 0, 0}) ||
-        !set_vector(session.material[1].get(), filter_step, gaussian) ||
-        !set_vector(session.material[2].get(), filter_step, gaussian)) return false;
-    void *blur_args[] = {e.string_new(blur_texture), session.target[2].get()};
-    if (!blur_args[0] || !invoke_void(api.set_texture, session.material[3].get(), blur_args)) return false;
-    int32_t screen_target = camera_target, active_target = current_active;
-    void *for_screen[] = {&screen_target}, *for_current[] = {&active_target}, *select[] = {&screen};
+    if (!set_vector(material[0].get(), downsample_step, {1.f / half_width, 1.f / half_height, 0, 0}) ||
+        !set_vector(material[1].get(), filter_step, gaussian) ||
+        !set_vector(material[2].get(), filter_step, gaussian)) return false;
+    void *blur_args[] = {e.string_new(blur_texture), target[2].get()};
+    if (!blur_args[0] || !invoke_void(api.set_texture, material[3].get(), blur_args)) return false;
     void *buffer = e.object_new(api.command_create.owner);
-    if (!session.commands.retain(buffer) || !invoke_void(api.command_create, buffer)) return false;
-    void *name[] = {e.string_new(command_name)};
-    if (!name[0] || !invoke_void(api.command_set_name, buffer, name) ||
+    if (!commands.retain(buffer) || !invoke_void(api.command_create, buffer)) return false;
+    void *name[] = {e.string_new(label)}, *select[] = {screen};
+    return name[0] && invoke_void(api.command_set_name, buffer, name) &&
+        blit(buffer, source, destinations[0], material[0].get()) &&
+        blit(buffer, target[0].get(), destinations[1], material[1].get()) &&
+        blit(buffer, target[1].get(), destinations[2], material[2].get()) &&
+        (!screen || invoke_void(m.command_target, buffer, select)) &&
+        blit(buffer, source, output, material[3].get());
+}
+
+bool attach(void *camera, void *source, void *original, int32_t width, int32_t height, uint64_t current_surface) {
+    RenderTargetIdentifier screen{}, current{};
+    int32_t screen_target = camera_target, active_target = current_active;
+    void *for_screen[] = {&screen_target}, *for_current[] = {&active_target};
+    if (!expected_order(camera, original) ||
         !value(m.builtin_identifier, nullptr, &screen, for_screen) || !value(m.builtin_identifier, nullptr, &current, for_current) ||
-        !blit(buffer, source, destinations[0], 0) ||
-        !blit(buffer, session.target[0].get(), destinations[1], 1) ||
-        !blit(buffer, session.target[1].get(), destinations[2], 2) ||
-        !invoke_void(m.command_target, buffer, select) || !blit(buffer, source, current, 3) ||
+        !record_passes(session.commands, session.material, session.target, source, width, height, current, &screen, command_name) ||
         !session.camera.retain(camera) || !session.source.retain(source) || !session.stock_commands.retain(original)) return false;
     int32_t event = after_everything;
+    void *buffer = session.commands.get();
     void *args[] = {&event, buffer};
     // Keep the stock camera's own commands and pause overlay untouched. Check
     // the actual order after adding our independent AfterEverything buffer.
@@ -398,38 +415,92 @@ bool attach(void *camera, void *source, void *original, int32_t width, int32_t h
     session.height = height;
     session.surface = current_surface;
     __android_log_print(ANDROID_LOG_INFO, "SIFAS-MV", "Original SIFAC diffusion attached %dx%d -> %dx%d",
-                        width, height, half_width, half_height);
+                        width, height, width / 2, height / 2);
     return true;
 }
 
-void update(void *live) {
-    if (region != 1 || !discovery_api() || !alive(live) || !field_object(live, api.director_ready)) return;
+CarrierStatus prepare_stage(void *live) {
+    if (region != 1) return CarrierStatus::absent;
+    if (!discovery_api()) return CarrierStatus::rejected;
+    if (!alive(live) || !field_object(live, api.director_ready)) return CarrierStatus::waiting;
     if (!load<uint8_t>(live, api.director_ready.offset)) {
         if (session.owner.get() == live) clear_stage();
-        return;
+        return CarrierStatus::waiting;
     }
     void *manager = reference(m.stage_manager, live);
     void *stage = reference(api.main_stage, manager);
     void *model = reference(api.stage_model, stage);
-    if (!alive(stage) || !alive(model)) { clear_stage(); return; }
+    if (!alive(stage) || !alive(model)) { clear_stage(); return CarrierStatus::waiting; }
     if (session.owner.get() != live || session.stage.get() != stage || session.model.get() != model) {
-        if (!clear_stage() || !session.owner.retain(live) || !session.stage.retain(stage) || !session.model.retain(model)) return;
+        if (!clear_stage() || !session.owner.retain(live) || !session.stage.retain(stage) || !session.model.retain(model))
+            return CarrierStatus::rejected;
     }
-    if (!session.attempted_carrier) {
-        void *machine = reference(m.music_machine, live);
-        if (!alive(machine) || load<uint8_t>(machine, f.loading.offset) || load<int32_t>(machine, f.length.offset) <= 0) return;
-        session.attempted_carrier = true;
-        void *root_transform = reference(api.transform, session.model.get()), *args[] = {e.string_new(carrier_path)};
-        if (!args[0]) return;
-        void *marker = reference(api.transform_find, root_transform, args);
-        if (!alive(marker)) return;
-        bool enabled = false;
-        const bool accepted = load_carrier(marker, &enabled);
-        session.prepared = accepted && enabled;
-        if (!accepted)
-            __android_log_print(ANDROID_LOG_WARN, "SIFAS-MV", "Original SIFAC diffusion carrier rejected");
+    if (session.carrier_status != CarrierStatus::waiting) return session.carrier_status;
+    void *machine = reference(m.music_machine, live);
+    if (!alive(machine) || load<uint8_t>(machine, f.loading.offset) || load<int32_t>(machine, f.length.offset) <= 0)
+        return CarrierStatus::waiting;
+    void *root_transform = reference(api.transform, model), *args[] = {e.string_new(carrier_path)};
+    Result marker = alive(root_transform) && args[0] ? invoke(api.transform_find, root_transform, args) : Result{};
+    bool enabled = false;
+    if (!marker.ok || (marker.value && (!alive(marker.value) || !load_carrier(marker.value, &enabled)))) {
+        session.carrier_status = CarrierStatus::rejected;
+        __android_log_print(ANDROID_LOG_WARN, "SIFAS-MV", "Original SIFAC diffusion carrier rejected");
+    } else {
+        session.carrier_status = enabled ? CarrierStatus::ready : CarrierStatus::absent;
     }
-    if (!session.prepared) return;
+    return session.carrier_status;
+}
+
+bool prepare_export(void *live, void *source, int32_t width, int32_t height) {
+    CarrierStatus status = prepare_stage(live);
+    if (status == CarrierStatus::absent) return true;
+    if (status != CarrierStatus::ready) return false;
+    const char *buffer[] = {"UnityEngine.Rendering.CommandBuffer"};
+    if (!api.execute_commands.info &&
+        !method(&api.execute_commands, klass("UnityEngine", "Graphics"), "ExecuteCommandBuffer", true, "System.Void", 1, buffer)) return false;
+    // Match the final stock compositor's color space. The composite samples
+    // that texture and writes a separate full-size, depthless target.
+    if (!create_target(export_passes.output, width, height, 0, 0)) return false;
+    RenderTargetIdentifier destination{};
+    void *output[] = {export_passes.output.get()};
+    if (!value(m.target_identifier, nullptr, &destination, output) ||
+        !record_passes(export_passes.commands, export_passes.material, export_passes.target,
+                       source, width, height, destination, nullptr, export_command_name)) return false;
+    __android_log_print(ANDROID_LOG_INFO, "SIFAS-MV", "Original SIFAC diffusion prepared for MP4 %dx%d -> %dx%d",
+                        width, height, width / 2, height / 2);
+    return true;
+}
+
+bool apply_export(void **source) {
+    void *buffer = export_passes.commands.get();
+    if (!buffer) return true;
+    uint8_t created = 0;
+    for (const auto &target : export_passes.target)
+        if (!value(m.rt_created, target.get(), &created) || !created) return false;
+    for (const auto &material : export_passes.material)
+        if (!alive(material.get())) return false;
+    void *output = export_passes.output.get(), *args[] = {buffer};
+    if (!value(m.rt_created, output, &created) || !created ||
+        !invoke_void(api.execute_commands, nullptr, args)) return false;
+    *source = output;
+    ++export_passes.frames;
+    return true;
+}
+
+void release_export() {
+    if (void *buffer = export_passes.commands.get()) invoke_void(api.command_dispose, buffer);
+    export_passes.commands.reset();
+    destroy(export_passes.output);
+    for (auto &target : export_passes.target) destroy(target);
+    for (auto &material : export_passes.material) destroy(material);
+    if (export_passes.frames)
+        __android_log_print(ANDROID_LOG_INFO, "SIFAS-MV", "Original SIFAC diffusion ran on %llu MP4 frames",
+                            static_cast<unsigned long long>(export_passes.frames));
+    export_passes.frames = 0;
+}
+
+void update(void *live) {
+    if (prepare_stage(live) != CarrierStatus::ready) return;
     uint8_t visible = 0;
     if (!alive(session.carrier.get()) || !value(api.active_object, session.carrier.get(), &visible) || !visible) {
         stop_rendering(); return;
@@ -472,7 +543,7 @@ void sweep() {
     // Destroyed Unity objects can leave their managed references alive until
     // the next player loop. Retire our resources before a later scene plays.
     if (session.owner.handle && (!alive(session.owner.get()) || !alive(session.stage.get()) ||
-        (session.prepared && !alive(session.carrier.get())))) clear_stage();
+        (session.carrier_status == CarrierStatus::ready && !alive(session.carrier.get())))) clear_stage();
 }
 
 } // namespace diffusion

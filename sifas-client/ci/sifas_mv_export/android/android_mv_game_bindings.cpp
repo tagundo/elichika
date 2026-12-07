@@ -774,9 +774,11 @@ JNIEnv *environment() {
 }
 bool restore_render_state();
 void release_render_state();
+namespace diffusion { void release_export(); }
 bool restore_scene() {
     bool safe=!abandoned&&scene_valid(),ok=safe;
     active=false; advancing=false;
+    diffusion::release_export();
     if (safe && (!spring_owners_valid()||!complete_jobs())) {
         // Do not race worker jobs with snapshot writes. Retain this one bounded
         // owner/snapshot set and disable further exports instead of guessing
@@ -851,6 +853,7 @@ void fail(const char *message) {
     JNIEnv *env=environment(); if (env&&encoder) { jthrowable error=nullptr; amv_encoder_cancel(env,encoder,&error); if(error)env->DeleteLocalRef(error); }
     bool restored=true;
     if (active) restored=restore_scene(); else {
+        diffusion::release_export();
         release(&session_director_root); release(&session_overlay_root); release(&scene_root);release(&overlay_camera_root);
         release_session_roots();free_snapshot();release_render_state();
     }
@@ -1948,6 +1951,8 @@ bool begin(const Request &begin_request) {
     // Build/reroute targets only after the original baseline reset and fresh
     // track initialization; a later full reset would clear the routed state.
     if(!create_render_targets())return false;
+    if(!diffusion::prepare_export(director,rt,config.width,config.height))
+        return setup_rejected("Could not prepare the stage's original SIFAC diffusion for MP4 export");
     uint8_t yes=1,no=0; void *pause_sound[]={&yes};
     if (!invoke_void(m.sound_pause,sound,pause_sound))return setup_rejected("The original SoundPlayer could not pause live audio for offline export");
     put<uint8_t>(music,f.playing.offset,yes); put<uint8_t>(music,f.pausing.offset,no);
@@ -2034,10 +2039,13 @@ void capture_frame(void *target, uint8_t active_splits, bool main_active) {
     amv_render_report_split(active_splits,main_active,full_split);
     amv_render_report_sample();
     Result old=invoke(m.rt_active_get,nullptr);void *previous=old.value;
-    void *select[]={target};bool selected=old.ok&&invoke_void(m.rt_active_set,nullptr,select);
+    if(!old.ok){fail("Could not preserve Unity's active target before MV readback");return;}
+    bool diffused=diffusion::apply_export(&target);
+    void *select[]={target};bool selected=diffused&&invoke_void(m.rt_active_set,nullptr,select);
     Rect rect{0,0,(float)config.width,(float)config.height};int32_t zero=0;uint8_t no=0;
     void *readargs[]={&rect,&zero,&zero,&no};bool read=selected&&invoke_void(m.read_pixels,texture,readargs);
-    void *restore[]={previous};bool restored=!selected||invoke_void(m.rt_active_set,nullptr,restore);
+    void *restore[]={previous};bool restored=invoke_void(m.rt_active_set,nullptr,restore);
+    if(!diffused){fail("The original SIFAC diffusion failed on the final MP4 frame");return;}
     int64_t bytes=0;uintptr_t pointer=0;void *mip[]={&zero};
     if(!read||!restored||!value(m.image_size,texture,&bytes)||!value(m.image_pointer,texture,&pointer,mip)||
         !pointer||bytes!=(int64_t)config.width*config.height*4){fail("Unity returned an unexpected MV readback layout");return;}
