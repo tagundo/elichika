@@ -11,6 +11,7 @@ from stage_scene_hierarchy import RIG_ROOT, _pointer, _transform
 from stage_scene_mesh import _append_object
 from stage_shader_emission import _append
 from stage_shaft_program import SOURCE_PASS, assemble_transparent_program, make_transparent_stage_shader
+from sifac_shared_diffusion import _carrier, _local, _material_tree, _resource_target, _shader_pass
 from webtools.core.sifac_stage_lighting import parse_stage_light_data
 
 
@@ -176,36 +177,21 @@ def _rig(environment):
     return rig, game, parent
 
 
-def _check_carrier(environment, expected):
-    rig, _, parent = _rig(environment)
-    file = rig.assets_file
-    marker, = [obj for obj in file.objects.values() if obj.type.name == "GameObject" and obj.peek_name() == MARKER]
-    game = marker.read_typetree(check_read=True)
-    ids = [entry["component"]["m_PathID"] for entry in game["m_Component"]]
-    require(game["m_IsActive"] and [file.objects[pid].type.name for pid in ids] == ["Transform", "MeshRenderer"],
-            "The diffusion marker must be an active lookup object without geometry.")
-    node, draw = [file.objects[pid].read_typetree(check_read=True) for pid in ids]
-    parent_data = parent.read_typetree(check_read=True)
-    require(node["m_Father"] == _pointer(parent.path_id) and _pointer(ids[0]) in parent_data["m_Children"]
-            and not draw["m_Enabled"], "The diffusion marker must be a drawless child of the live stage rig.")
-    require(len(draw["m_Materials"]) == len(expected), "The marker lost a diffusion pass.")
-    for (name, saved), pointer in zip(expected, draw["m_Materials"], strict=True):
-        require(pointer["m_FileID"] == 0, "The diffusion marker acquired an external material.")
-        material = file.objects[pointer["m_PathID"]].read_typetree(check_read=True)
-        shader = material["m_Shader"]
-        require(shader["m_FileID"] == 0 and material["m_Name"] == MARKER + "_" + name
-                and material["m_SavedProperties"] == saved and material["m_ShaderKeywords"] == _KEYWORD,
+def _check_carrier(environment, expected, resource_name, external_index):
+    _, draw, _ = _carrier(environment)
+    renderer = draw.read()
+    resource = environment.file.files[resource_name]
+    for (name, saved), pointer in zip(expected, renderer.m_Materials, strict=True):
+        require(pointer.m_FileID == external_index, "The diffusion marker lost its existing sharedAssets route.")
+        bound = _local(resource, _pointer(pointer.m_PathID), "Material")
+        material = _material_tree(bound, name)
+        require(pointer.deref() is bound and material["m_SavedProperties"] == saved,
                 "The diffusion marker's material parameters changed during serialization.")
-        parsed = file.objects[shader["m_PathID"]].read_typetree(check_read=True)
-        subshader, = parsed["m_ParsedForm"]["m_SubShaders"]
-        render_pass, = subshader["m_Passes"]
-        require(parsed["m_ParsedForm"]["m_Name"] == _SHADER + name and parsed["platforms"] == [9]
-                and render_pass["m_State"]["m_Name"] == name,
-                "The original camera pass lost its Android program.")
+        _shader_pass(_local(resource, material["m_Shader"], "Shader"), name)
 
 
 def apply_stage_overlay(stage, shader_donor, light_data):
-    """Add four materials for the native final camera. Authored mesh draws stay intact."""
+    """Add four native camera passes using an already bound stage sharedAssets CAB."""
     source = read_diffusion(light_data)
     require(source["mix"] > 0, "The source stage does not enable diffusion.")
     environment = UnityPy.load(stage)
@@ -217,31 +203,29 @@ def apply_stage_overlay(stage, shader_donor, light_data):
     rig, game, parent = _rig(environment)
     file = rig.assets_file
     renderer = next(obj for obj in file.objects.values() if obj.type.name == "MeshRenderer")
-    # Reuse the local Material type if present. The scene renderer may use
-    # materials stored in another CAB in the same streamed bundle.
-    material_template = next(obj for obj in environment.objects if obj.type.name == "Material")
-    material_type = material_template.type_id if material_template.assets_file is file else len(file.types)
-    if material_template.assets_file is not file:
-        file.types.append(material_template.serialized_type)
-    shader_type = len(file.types)
-    file.types.append(donor.serialized_type)
+    resource, external_index, material_template, shader_template = _resource_target(environment, file, donor)
+    resource_name = resource.name
     material_tree = material_template.read_typetree(check_read=True)
 
     expected, material_refs = [], []
-    next_id = max(file.objects) + 1
+    next_id = max((0, *resource.objects)) + 1
+    require(next_id + 2 * len(PASSES) <= 2**63, "The stage resource CAB has no free camera-pass PathIDs.")
     for name, fragment, properties in zip(PASSES, FRAGMENTS, pass_properties(source), strict=True):
         shader_id, material_id = next_id, next_id + 1
-        _append(file, donor, shader_id, shader_tree(donor, name, fragment, properties), shader_type)
+        _append(resource, shader_template, shader_id, shader_tree(donor, name, fragment, properties),
+                shader_template.type_id)
         saved = _saved(properties)
         material = {**material_tree, "m_Name": MARKER + "_" + name, "m_Shader": _pointer(shader_id),
                     "m_ShaderKeywords": _KEYWORD, "m_CustomRenderQueue": -1, "m_SavedProperties": saved,
                     "stringTagMap": [], "disabledShaderPasses": []}
-        _append(file, material_template, material_id, material, material_type)
+        _append(resource, material_template, material_id, material, material_template.type_id)
         expected.append((name, saved))
-        material_refs.append(_pointer(material_id))
+        material_refs.append({"m_FileID": external_index, "m_PathID": material_id})
         next_id += 2
 
-    game_id, transform_id, renderer_id = range(next_id, next_id + 3)
+    scene_start = max((0, *file.objects)) + 1
+    require(scene_start + 3 <= 2**63, "The stage scene CAB has no free carrier PathIDs.")
+    game_id, transform_id, renderer_id = range(scene_start, scene_start + 3)
     parent_data = parent.read_typetree(check_read=True)
     parent_data["m_Children"].append(_pointer(transform_id))
     parent.save_typetree(parent_data)
@@ -258,5 +242,6 @@ def apply_stage_overlay(stage, shader_donor, light_data):
     del environment
     reopened = UnityPy.load(serialized)
     require(parsed_scene_identity(reopened) == baseline, "The camera carrier changed the original stage scene identity.")
-    _check_carrier(reopened, expected)
-    return serialized, {"marker": f"{RIG_ROOT}/{MARKER}", "passes": list(PASSES), **source}
+    _check_carrier(reopened, expected, resource_name, external_index)
+    return serialized, {"marker": f"{RIG_ROOT}/{MARKER}", "passes": list(PASSES),
+                        "sourceResourceCAB": resource_name, "sceneExternalFileId": external_index, **source}
