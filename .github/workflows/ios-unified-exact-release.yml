@@ -1,0 +1,17 @@
+name: Build exact unified IPA for Elichika 2026.12.07.1
+
+on:
+  push:
+    branches: [codex/ios-unified-release-20261207.1]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  candidate:
+    uses: ./.github/workflows/ios-unified.yml
+    with:
+      mode: full-candidate
+      version: '2026.12.07.1'
+      source_ref: 208799eb964ae136db09f8904c538d7cfb0000de
