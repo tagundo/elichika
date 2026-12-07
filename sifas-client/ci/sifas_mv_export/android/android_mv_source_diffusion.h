@@ -5,7 +5,7 @@
 // Unity thread and to a drawless carrier in the live main stage's own rig.
 namespace diffusion {
 
-constexpr char carrier_path[] = "Model/ElichikaStageRig/ElichikaSifacDiffusion";
+constexpr char carrier_path[] = "ElichikaStageRig/ElichikaSifacDiffusion";
 constexpr const char *pass_names[] = {"Downsample", "FilterX", "FilterY", "Composite"};
 constexpr char material_prefix[] = "ElichikaSifacDiffusion_";
 constexpr char shader_prefix[] = "Hidden/Elichika/SifacDiffusion/";
@@ -402,7 +402,7 @@ void update(void *live) {
         void *machine = reference(m.music_machine, live);
         if (!alive(machine) || load<uint8_t>(machine, f.loading.offset) || load<int32_t>(machine, f.length.offset) <= 0) return;
         session.attempted_carrier = true;
-        void *root_transform = reference(api.transform, stage), *args[] = {e.string_new(carrier_path)};
+        void *root_transform = reference(api.transform, session.model.get()), *args[] = {e.string_new(carrier_path)};
         if (!args[0]) return;
         void *marker = reference(api.transform_find, root_transform, args);
         if (!alive(marker)) return;
