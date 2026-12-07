@@ -9,20 +9,29 @@ from stage_spotlight_samples import sample_spotlight_rows, spotlight_clock_times
 CLOCK_PROPERTY = "_SifacSpotlightClock"
 DATA_PROPERTY = "_SifacSpotlightData"
 MATERIAL_PROPERTY = CLOCK_PROPERTY + ".r"
+MAX_ATLAS_EDGE = 2048
+
+
+def spotlight_atlas_shape(row_count, row_width):
+    """Pack several authored rows on each GLES3 texture scanline as needed."""
+    rows_per_scanline = (row_count + MAX_ATLAS_EDGE - 1) // MAX_ATLAS_EDGE
+    atlas_height = (row_count + rows_per_scanline - 1) // rows_per_scanline
+    atlas_width = row_width * rows_per_scanline
+    require(atlas_width <= MAX_ATLAS_EDGE, "The moving stage spotlights exceed the trajectory texture size.")
+    return (atlas_height, atlas_width, 4), rows_per_scanline
 
 
 def prepare_spotlight_surface(nodes, curves, shafts, duration):
     """Pack two static profile rows and the timestamped source emitter rows."""
-    from stage_trajectory_texture import MAX_EDGE, MAX_TEXELS
-
     times = spotlight_clock_times(shafts, duration)
     count = len(shafts["emitters"])
     width = 1 + 2 * count
-    height = len(times) + 2
-    require(count > 0 and width <= MAX_EDGE and height <= MAX_EDGE and width * height <= MAX_TEXELS,
-            "The moving stage spotlights exceed the trajectory texture size.")
+    row_count = len(times) + 2
+    require(count > 0, "The moving stage spotlights need source light emitters.")
+    shape, rows_per_scanline = spotlight_atlas_shape(row_count, width)
     profiles, sampled = sample_spotlight_rows(nodes, curves, shafts, times, duration)
-    rows = np.zeros((height, width, 4), dtype=np.float32)
+    atlas = np.zeros(shape, dtype=np.float32)
+    rows = atlas.reshape(-1, width, 4)[:row_count]
     rows[2:, 0, 0] = times
     rows[2:, 1:] = sampled
     for index, profile in enumerate(profiles):
@@ -33,7 +42,8 @@ def prepare_spotlight_surface(nodes, curves, shafts, duration):
         rows[1, column, 0] = bias
     active = np.any(sampled[:, ::2, 3] > 0, axis=1).nonzero()[0]
     require(active.size > 0, "The moving stage spotlights have no active samples.")
-    return {"samples": rows, "lightCount": count, "firstActive": float(times[active[0]])}
+    return {"samples": atlas, "rowCount": row_count, "rowsPerScanline": rows_per_scanline,
+            "lightCount": count, "firstActive": float(times[active[0]])}
 
 
 def spotlight_clock_curves(materials, duration):
@@ -74,12 +84,18 @@ def verify_spotlight_surface(file, material_ids, names, surface):
 def spotlight_program(surface):
     """Return GLSL declarations and the source Lambert contribution."""
     count, first = surface["lightCount"], surface["firstActive"]
-    height = surface["samples"].shape[0]
+    height, rows_per_scanline = surface["rowCount"], surface["rowsPerScanline"]
     attempts = (height - 1).bit_length()
+    lookup = f"""highp vec4 readSpotlightSample(highp int column, highp int row) {{
+    highp int x = column + (row % {rows_per_scanline}) * {1 + 2 * count};
+    highp int y = row / {rows_per_scanline};
+    return texelFetch({DATA_PROPERTY}, ivec2(x, y), 0);
+}}
+"""
     vertex_declarations = f"""uniform highp vec4 {CLOCK_PROPERTY};
 uniform highp sampler2D {DATA_PROPERTY};
 flat out highp int sifacSpotlightRow;
-""".encode("ascii")
+{lookup}""".encode("ascii")
     vertex_sample = f"""    sifacSpotlightRow = -1;
     if ({CLOCK_PROPERTY}.r >= {first:.9e}) {{
         int lo = 2;
@@ -87,7 +103,7 @@ flat out highp int sifacSpotlightRow;
         for (int iteration = 0; iteration < {attempts}; ++iteration) {{
             if (lo >= hi) break;
             int center = (lo + hi) / 2;
-            float stamp = texelFetch({DATA_PROPERTY}, ivec2(0, center), 0).r;
+            float stamp = readSpotlightSample(0, center).r;
             if (stamp <= {CLOCK_PROPERTY}.r) lo = center + 1;
             else hi = center;
         }}
@@ -96,27 +112,27 @@ flat out highp int sifacSpotlightRow;
 """.encode("ascii")
     fragment_declarations = f"""uniform highp sampler2D {DATA_PROPERTY};
 flat in highp int sifacSpotlightRow;
-""".encode("ascii")
+{lookup}""".encode("ascii")
     fragment_light = f"""    if (sifacSpotlightRow >= 2) {{
         vec3 movingSpotlightDiffuse = vec3(0.0);
         for (int lightIndex = 0; lightIndex < {count}; ++lightIndex) {{
             int column = 1 + 2 * lightIndex;
-            vec4 lightOrigin = texelFetch({DATA_PROPERTY}, ivec2(column, sifacSpotlightRow), 0);
+            vec4 lightOrigin = readSpotlightSample(column, sifacSpotlightRow);
             if (lightOrigin.a <= 0.0) continue;
             vec3 delta = lightOrigin.xyz - vs_TEXCOORD2;
             float distanceToLight = max(length(delta), 0.0001);
             vec3 directionToLight = delta / distanceToLight;
             float incidence = max(dot(stageN, directionToLight), 0.0);
             if (incidence <= 0.0) continue;
-            vec3 shaftAxis = texelFetch({DATA_PROPERTY}, ivec2(column + 1, sifacSpotlightRow), 0).xyz;
-            vec4 shape = texelFetch({DATA_PROPERTY}, ivec2(column + 1, 0), 0);
+            vec3 shaftAxis = readSpotlightSample(column + 1, sifacSpotlightRow).xyz;
+            vec4 shape = readSpotlightSample(column + 1, 0);
             float cone = shape.x > shape.y
                 ? clamp((dot(-directionToLight, shaftAxis) - shape.y) / (shape.x - shape.y), 0.0, 1.0)
                 : 1.0;
             if (cone <= 0.0) continue;
-            float bias = texelFetch({DATA_PROPERTY}, ivec2(column, 1), 0).r;
+            float bias = readSpotlightSample(column, 1).r;
             float radial = clamp(pow(distanceToLight, shape.z) * shape.w + bias, 0.0, 1.0);
-            vec4 color = texelFetch({DATA_PROPERTY}, ivec2(column, 0), 0);
+            vec4 color = readSpotlightSample(column, 0);
             movingSpotlightDiffuse += color.rgb * (color.a * incidence * cone * radial);
         }}
         SV_Target0.xyz += stageLight * stageDiffuse * movingSpotlightDiffuse;

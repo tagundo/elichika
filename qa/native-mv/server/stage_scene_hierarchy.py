@@ -290,7 +290,7 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
         require(programs and spotlight_surface["lightCount"] > 0, "The stage spotlights have no shader receivers.")
         verify_spotlight_surface(assets_file, material_ids, emission_colors, spotlight_surface)
         receipt["spotlightSurface"] = {"emitters": spotlight_surface["lightCount"], "materials": len(emission_colors),
-                                       "rows": spotlight_surface["samples"].shape[0] - 2,
+                                       "rows": spotlight_surface["rowCount"] - 2,
                                        "firstActive": spotlight_surface["firstActive"]}
     if cracker_shader_id is not None:
         from stage_cracker_clock import cracker_clock_curve

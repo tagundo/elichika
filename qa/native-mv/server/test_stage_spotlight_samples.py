@@ -7,6 +7,7 @@ import numpy as np
 
 from stage_shaft_scene import add_shaft_meshes
 from stage_spotlight_samples import sample_spotlight_rows, spotlight_clock_times, spotlight_diffuse
+from stage_spotlight_surface import MAX_ATLAS_EDGE, prepare_spotlight_surface
 from stage_timeline_laser import next_stamp
 
 
@@ -40,6 +41,29 @@ class StageSpotlightSampleTest(unittest.TestCase):
         clock = spotlight_clock_times(inputs, 2., rate=60)
         self.assertIn(np.float32(on), clock)
         self.assertIn(np.float32(off), clock)
+
+    def test_packs_long_authored_clock_below_the_gles3_texture_limit(self):
+        hierarchy = {"nodes": [{"name": "Spot", "parent": None}], "materials": []}
+        shaft = {"axis": [0., 0., -1.], "length": 10., "halfWidth": 1.25,
+                 "innerHalfAngle": 0., "outerHalfAngle": radians(7.5),
+                 "radialCoefficients": [1., -1., 11.]}
+        start, stop = 73.2806666667, 87.9306666667
+        _, inputs = add_shaft_meshes({"hierarchy": hierarchy}, [
+            {"start": start, "end": stop, "targets": ["Spot"], "shaft": shaft,
+             "baseLightRgba": [1., .5, .25, 1.], "baseLightIntensity": 1.},
+        ])
+        surface = prepare_spotlight_surface(hierarchy["nodes"], [], inputs, 115.42)
+        atlas = surface["samples"]
+        self.assertLessEqual(max(atlas.shape[:2]), MAX_ATLAS_EDGE)
+        self.assertEqual(surface["rowsPerScanline"], 4)
+        self.assertEqual(surface["firstActive"], next_stamp(start))
+        rows = atlas.reshape(-1, 3, 4)[:surface["rowCount"]]
+        np.testing.assert_equal(rows[0, 1], [1., .5, .25, 1.])
+        np.testing.assert_equal(rows[1, 1, 0], 11.)
+        clocks = rows[2:, 0, 0]
+        self.assertGreater(len(clocks), MAX_ATLAS_EDGE)
+        self.assertTrue(np.all(np.diff(clocks) > 0))
+        np.testing.assert_equal(rows[2:, 1, 3], (clocks >= next_stamp(start)) & (clocks < next_stamp(stop)))
 
 
 if __name__ == "__main__":
