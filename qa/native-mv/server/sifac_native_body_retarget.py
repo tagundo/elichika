@@ -137,6 +137,10 @@ def _pelvis(values, basis):
     return _frame((left - right) @ basis, (spine - hips) @ basis)
 
 
+def _heading(lateral):
+    return _frame(lateral - UP * np.dot(lateral, UP), UP)
+
+
 def _target_world(source_rest, poses, target_rest, actor):
     source_sockets = _positions(source_rest, ("RightUpLeg", "LeftUpLeg")) @ STAGE
     target_sockets = _positions(target_rest, ("RightUpLeg", "LeftUpLeg"))
@@ -147,6 +151,7 @@ def _target_world(source_rest, poses, target_rest, actor):
     hips = (_pelvis(poses, STAGE) @ _pelvis(target_rest, np.eye(3)).T @
             actor._rotation(target_rest["Hips"][:3, :3]))
     source_side, target_side = _unit(source_lateral), _unit(target_lateral)
+    target_heading = _heading(source_lateral) @ _heading(target_lateral).T
     desired = _segment_rotations(source_rest, poses, target_rest, delta, SPINE, source_side, target_side, actor)
     desired["Hips"] = hips
     for side in SIDES:
@@ -154,12 +159,16 @@ def _target_world(source_rest, poses, target_rest, actor):
         desired.update(_segment_rotations(source_rest, poses, target_rest, delta, legs,
                                           np.stack((source_side, source_side, UP, UP)),
                                           np.stack((target_side, target_side, UP, UP)), actor))
-        arm = tuple(side + name for name in ("Shoulder", *ARM))
+        shoulder = side + "Shoulder"
+        # Transfer clavicle motion around the target bind. A raw source ray
+        # would also copy the source rig's raised neutral clavicle angle.
+        desired[shoulder] = delta[shoulder] @ target_heading @ actor._rotation(target_rest[shoulder][:3, :3])
+        arm = tuple(side + name for name in ARM)
         source_palm = _palm(source_rest, side, STAGE)[:, 1]
         target_palm = _palm(target_rest, side, np.eye(3))[:, 1]
         desired.update(_segment_rotations(source_rest, poses, target_rest, delta, arm,
-                                          np.stack((UP, UP, source_palm)),
-                                          np.stack((UP, UP, target_palm)), actor))
+                                          np.stack((UP, source_palm)),
+                                          np.stack((UP, target_palm)), actor))
         hand = side + "Hand"
         desired[hand] = (_palm(poses, side, STAGE) @ _transpose(_palm(target_rest, side, np.eye(3))) @
                          actor._rotation(target_rest[hand][:3, :3]))
@@ -244,9 +253,9 @@ def _direction_error(actual, expected):
     return np.rad2deg(np.arctan2(np.linalg.norm(np.cross(a, b), axis=-1), np.sum(a * b, axis=-1)))
 
 
-def _witness(source, prior, revised):
+def _witness(source, prior, revised, target_rest, desired, actor):
     paths = {"spine": SPINE, **{side + "Leg": tuple(side + name for name in LEG) for side in SIDES},
-             **{side + "Arm": tuple(side + name for name in ("Shoulder", *ARM)) for side in SIDES}}
+             **{side + "Arm": tuple(side + name for name in ARM) for side in SIDES}}
     result = {}
     for name, chain in paths.items():
         expected = np.diff(_positions(source, chain), axis=-2) @ STAGE
@@ -254,6 +263,16 @@ def _witness(source, prior, revised):
         after = _direction_error(np.diff(_positions(revised, chain), axis=-2), expected)
         result[name] = {"medianBeforeDegrees": np.median(before, axis=0).round(4).tolist(),
                         "maxAfterDegrees": after.max(axis=0).round(4).tolist()}
+    for side in SIDES:
+        shoulder = side + "Shoulder"
+        chain = (shoulder, side + "Arm")
+        target_ray = np.diff(_positions(target_rest, chain), axis=0)[0]
+        target_local = actor._rotation(target_rest[shoulder][:3, :3]).T @ target_ray
+        expected = desired[shoulder] @ target_local
+        before = _direction_error(np.diff(_positions(prior, chain), axis=-2)[:, 0], expected)
+        after = _direction_error(np.diff(_positions(revised, chain), axis=-2)[:, 0], expected)
+        result[shoulder] = {"medianBeforeDegrees": [round(float(np.median(before)), 4)],
+                            "maxAfterDegrees": [round(float(after.max()), 4)]}
     for name, frame in {"hips": _pelvis, **{side + "Palm": lambda pose, basis, side=side: _palm(pose, side, basis)
                                            for side in SIDES}}.items():
         expected = frame(source, STAGE)
@@ -262,7 +281,7 @@ def _witness(source, prior, revised):
         result[name] = {"medianBeforeDegrees": np.median(before, axis=0).round(4).tolist(),
                         "maxAfterDegrees": after.max(axis=0).round(4).tolist()}
     require(max(max(row["maxAfterDegrees"]) for row in result.values()) <= .03,
-            "The decoded target does not preserve the authored segment and palm directions.")
+            "The decoded target does not preserve the calibrated shoulders and authored segment directions.")
     return result
 
 
@@ -304,4 +323,5 @@ def retarget_body(body, target_model, source_model, source_clip):
     before = _position_witness(rig, paths, old_lanes, prior, actor)
     after = _position_witness(rig, paths, new_lanes, restored, actor)
     return binary, {"bodySha256": sha256(binary).hexdigest(), "frames": len(prior), "rotationTracks": sorted(rotations),
-                    "preservedScalarChannels": len(untouched), "directions": _witness(poses, before, after)}
+                    "preservedScalarChannels": len(untouched),
+                    "directions": _witness(poses, before, after, target_rest, desired, actor)}
