@@ -24,7 +24,7 @@ jobs:
     env:
       BUILD_VERSION: '2026.12.07.2'
       BASE_APK_SHA: cbb589db6c0cad6680c7c1b86d4d423ffa12218a625be480bbcced5d832f0924
-      HELPER_SHA: ade0ca5aa7bc35c5d607f55024ebf83033e2c7db27fc3885e5587a76f40baabe
+      HELPER_SHA: 7b817bd6f2704ec5deb1df2f8712885a24b9d60c3f1ee88419cc4e941e4d1b5f
       EXPECTED_CERT: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
       PYTHONPATH: sifas-client/ci/sifas_mv_export/metadata
     steps:
@@ -48,17 +48,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/tagundo/elichika/actions/artifacts/16059413201 | jq -e '
+          gh api repos/tagundo/elichika/actions/artifacts/16066080402 | jq -e '
             .name == "elichika-mv-lab-host" and .expired == false and
-            .digest == "sha256:bbc3234e8b4cdab650967ad5752aecd1afc1e0cda36636e969c57b32df0a5554" and
-            .workflow_run.id == 47821008788 and .workflow_run.head_sha == "4676c20aaa92b6ac4d264a1b7c09efbaccc29d44"
+            .digest == "sha256:453c0e26a0c9b53730675aae073020c198083f53c7ae7fe4a138136db93fc191" and
+            .workflow_run.id == 47832712260 and .workflow_run.head_sha == "f21984edd4817add712054aa69c24d64d516a4e2"
           ' >/dev/null
       - uses: actions/download-artifact@v4
         with:
           name: elichika-mv-lab-host
           github-token: ${{ github.token }}
           repository: tagundo/elichika
-          run-id: 47821008788
+          run-id: 47832712260
           path: ${{ runner.temp }}/mv-diffusion-standalone/helper
       - name: Repack the exact published GL client
         run: |
@@ -70,7 +70,7 @@ jobs:
             --output "$work/base.apk"
           printf '%s  %s\n' "$BASE_APK_SHA" "$work/base.apk" "$HELPER_SHA" "$work/helper/libfovmod.so" | sha256sum --check
           jq -e --arg helper "$HELPER_SHA" '
-            .sha256 == $helper and .bytes == 443712 and .new_load_alignment == 65536 and .foreign_cpp_runtime == false
+            .sha256 == $helper and .bytes == 443568 and .new_load_alignment == 65536 and .foreign_cpp_runtime == false
           ' "$work/helper/source-diffusion-helper.json" >/dev/null
           "$apksigner" verify --print-certs "$work/base.apk" | awk -v expected="$EXPECTED_CERT" '
             /^Signer #[0-9]+ certificate SHA-256 digest:/ { count++; if (tolower($NF) != expected) exit 1 }
@@ -121,7 +121,7 @@ jobs:
           python3 -B qa/native-mv/standalone/verify_apk_alignment.py --base "$work/base.apk" \
             --signed "$candidate" --helper-sha256 "$HELPER_SHA" --build "$BUILD_VERSION" > "$work/payload-proof.json"
           jq --arg certificate "$signer" --arg package com.klab.lovelive.allstars.global \
-            '. + {signerCertificateSha256: $certificate, package: $package, apkSignatureSchemes: [1, 2, 3], helperRunId: 47821008788, helperArtifactId: 16059413201}' \
+            '. + {signerCertificateSha256: $certificate, package: $package, apkSignatureSchemes: [1, 2, 3], helperRunId: 47832712260, helperArtifactId: 16066080402}' \
             "$work/payload-proof.json" > "$work/deliver/standalone-diffusion-proof.json"
       - uses: actions/upload-artifact@v4
         with:
