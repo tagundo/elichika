@@ -21,6 +21,7 @@ SHAFT_SHADER = "Elichika/StageShaft"
 SHAFT_FLOATS = {"_ShaftLength": 10., "_ShaftAngularPower": 1., "_ShaftLightIntensity": 1.,
                 "_ShaftAlphaMultiplier": 1., "_ShaftDepthFadeDistance": 1.}
 SHAFT_VECTORS = {"_ShaftConeCos": (1., cos(radians(7.5)), 0., 0.),
+                 "_ShaftRadialFalloff": (1., -1., 11., 0.),
                  "_ShaftLightColor": (1., 1., 1., 1.)}
 _WORD = Struct("<I")
 _ENTRY = Struct("<II")
@@ -53,8 +54,8 @@ in highp vec3 v_ShaftViewPosition;
 in highp vec4 v_ShaftClipPosition;
 in mediump vec4 v_ShaftVertexColor;
 uniform highp sampler2D _CameraDepthTexture;
-uniform highp float _ShaftLength;
 uniform highp vec4 _ShaftConeCos;
+uniform highp vec4 _ShaftRadialFalloff;
 uniform highp float _ShaftAngularPower;
 uniform highp vec4 _ShaftLightColor;
 uniform highp float _ShaftLightIntensity;
@@ -71,8 +72,11 @@ float saturate(float value) {
 vec4 shadeShaft(vec3 originView, vec3 directionView, float coneApexOffset, float sceneZ) {
     vec3 view = v_ShaftViewPosition;
     vec3 ray = view - originView;
-    float distanceToOrigin = length(ray);
-    float radial = saturate(_ShaftLength + 1.0 - max(0.0001, distanceToOrigin));
+    // The source samples radial power, gain, and bias independently of
+    // the billboard length. The last lane is the light's origin radius.
+    float radialDistance = max(0.0001, length(ray) - _ShaftRadialFalloff.w);
+    float radial = saturate(pow(radialDistance, _ShaftRadialFalloff.x)
+        * _ShaftRadialFalloff.y + _ShaftRadialFalloff.z);
     float angular = 1.0;
     float coneRange = _ShaftConeCos.x - _ShaftConeCos.y;
     vec3 coneRay = ray + coneApexOffset * directionView;
@@ -86,11 +90,11 @@ vec4 shadeShaft(vec3 originView, vec3 directionView, float coneApexOffset, float
         ? saturate(4.0 - 4.0 * abs(dot(directionView, view) / viewLength))
         : 0.0;
     float z = view.z;
-    float alpha = v_ShaftVertexColor.a * _ShaftAlphaMultiplier
+    float alpha = v_ShaftVertexColor.a * _ShaftLightColor.a * _ShaftAlphaMultiplier
         * saturate(-z / _ShaftDepthFadeDistance)
         * saturate((z - sceneZ) / _ShaftDepthFadeDistance);
     vec3 rgb = v_ShaftVertexColor.rgb * _ShaftLightColor.rgb
-        * (_ShaftLightIntensity * radial * angular * facing);
+        * (min(1.0, _ShaftLightIntensity) * radial * angular * facing);
     return vec4(rgb, alpha);
 }
 """
@@ -167,7 +171,7 @@ void main() {
     vec2 sampleUv = v_ShaftClipPosition.xy / v_ShaftClipPosition.w * 0.5 + 0.5;
     float deviceDepth = texture(_CameraDepthTexture, sampleUv).r;
     float sceneZ = -1.0 / (_ZBufferParams.z * deviceDepth + _ZBufferParams.w);
-    SV_Target0 = shadeShaft(v_ShaftOriginView, v_ShaftDirectionView, 0.0, sceneZ);
+    SV_Target0 = shadeShaft(v_ShaftOriginView, v_ShaftDirectionView, _ShaftConeCos.z, sceneZ);
 }
 """
 
@@ -217,6 +221,7 @@ def make_shaft_shader(template):
     """Return a local UnityFS shader tree for the verified rear shaft profile."""
     properties = {name: (2, (value, 0., 0., 0.)) for name, value in SHAFT_FLOATS.items()}
     properties["_ShaftConeCos"] = (1, SHAFT_VECTORS["_ShaftConeCos"])
+    properties["_ShaftRadialFalloff"] = (1, SHAFT_VECTORS["_ShaftRadialFalloff"])
     properties["_ShaftLightColor"] = (0, SHAFT_VECTORS["_ShaftLightColor"])
     return make_transparent_stage_shader(template, assemble_shaft_program(template, world_mesh=True),
                                          SHAFT_SHADER, SOURCE_PASS, properties)

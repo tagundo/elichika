@@ -1,6 +1,6 @@
 """Attach shaft mesh inputs to source stage joints for the registered billboard pass."""
 
-from math import cos, isclose, isfinite
+from math import cos, isclose, isfinite, tan
 
 from stage_scene_fixture import require
 from stage_scene_motion import SHAFT_ALPHA_PROPERTY
@@ -95,10 +95,15 @@ def shaft_alpha_curves(gates, duration):
 def _params(gate):
     settings = gate["settings"]
     shaft = settings["shaft"]
+    inner, outer = shaft["innerHalfAngle"], shaft["outerHalfAngle"]
+    radius = shaft.get("lightRadius", 0.)
+    mean_angle = (inner + outer) / 2.
+    apex = radius / tan(mean_angle) if mean_angle else 0.
     floats = {"_ShaftLength": shaft["length"], "_ShaftAngularPower": shaft["angularExponent"],
               "_ShaftLightIntensity": settings["baseLightIntensity"], SHAFT_ALPHA_PROPERTY: 0.,
               "_ShaftDepthFadeDistance": shaft["depthFadeDistance"]}
-    colors = {"_ShaftConeCos": (cos(shaft["innerHalfAngle"]), cos(shaft["outerHalfAngle"]), 0., 0.),
+    colors = {"_ShaftConeCos": (cos(inner), cos(outer), apex, 0.),
+              "_ShaftRadialFalloff": (*shaft["radialCoefficients"], radius),
               "_ShaftLightColor": settings["baseLightRgba"]}
     return floats, {name: dict(zip("rgba", rgba)) for name, rgba in colors.items()}
 

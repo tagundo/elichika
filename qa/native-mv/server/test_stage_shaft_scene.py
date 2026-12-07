@@ -1,10 +1,11 @@
 """Host checks for registered shaft vertex packing and source score gates."""
 
 from copy import deepcopy
+from math import radians, tan
 import unittest
 
 from stage_scene_motion import SHAFT_ALPHA_PROPERTY
-from stage_shaft_scene import MATERIAL, add_shaft_meshes, shaft_alpha_curves
+from stage_shaft_scene import MATERIAL, _params, add_shaft_meshes, shaft_alpha_curves
 
 
 class StageShaftSceneTests(unittest.TestCase):
@@ -18,7 +19,10 @@ class StageShaftSceneTests(unittest.TestCase):
             "textures": [],
         }
         self.cue = {"start": 12., "end": 24., "targets": ["Rig/Left", "Rig/Right"],
-                    "shaft": {"axis": [0., 0., -1.], "length": 10., "halfWidth": 1.25},
+                    "shaft": {"axis": [0., 0., -1.], "length": 10., "halfWidth": 1.25,
+                              "innerHalfAngle": 0., "outerHalfAngle": radians(7.5),
+                              "angularExponent": 1., "depthFadeDistance": 1.,
+                              "radialCoefficients": [1., -1., 11.]},
                     "baseLightRgba": [1., 1., 1., 1.], "baseLightIntensity": 1.}
 
     def test_mounts_four_white_verts_to_each_original_anchor(self):
@@ -47,6 +51,17 @@ class StageShaftSceneTests(unittest.TestCase):
         _, schedule = add_shaft_meshes(self.stage, [self.cue, later])
         self.assertEqual([gate["settings"]["alphaIntervals"] for gate in schedule["materialGates"]],
                          [[[12., 24.], [30., 36.]], [[12., 24.]]])
+
+    def test_separates_radial_shape_and_source_alpha_from_score_gate(self):
+        cue = {**self.cue, "baseLightRgba": [1., .5, .25, .4],
+               "shaft": {**self.cue["shaft"], "radialCoefficients": [2., -.5, 8.], "lightRadius": .25}}
+        _, schedule = add_shaft_meshes(self.stage, [cue])
+        gate, = schedule["materialGates"]
+        floats, vectors = _params(gate)
+        self.assertEqual(floats[SHAFT_ALPHA_PROPERTY], 0.)
+        self.assertEqual(vectors["_ShaftLightColor"], dict(zip("rgba", cue["baseLightRgba"])))
+        self.assertEqual(vectors["_ShaftRadialFalloff"], {"r": 2., "g": -.5, "b": 8., "a": .25})
+        self.assertAlmostEqual(vectors["_ShaftConeCos"]["b"], .25 / tan(radians(3.75)))
 
     def test_rejects_missing_anchor_and_shaft_profile_changes(self):
         with self.assertRaisesRegex(ValueError, "missing"):
