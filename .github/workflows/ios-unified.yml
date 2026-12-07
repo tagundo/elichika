@@ -9,6 +9,9 @@ on:
       version:
         type: string
         default: ''
+      source_ref:
+        type: string
+        default: ''
       skip_menu_probe:
         type: boolean
         default: false
@@ -38,7 +41,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: ios-unified-${{ github.sha }}-${{ inputs.mode }}
+  group: ios-unified-${{ inputs.source_ref || github.sha }}-${{ inputs.mode }}
   cancel-in-progress: false
 
 jobs:
@@ -52,11 +55,27 @@ jobs:
       - name: Check out exact reviewed implementation and official data
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.source_ref || github.sha }}
           submodules: recursive
           # Official SQL validators compare the historical Harasho baseline.
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Record the exact source and runtime gitlinks
+        shell: bash
+        env:
+          EXPECTED_SOURCE: ${{ inputs.source_ref || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          for module in assets modtools; do
+            test "$(git -C "$module" rev-parse HEAD)" = "$(git rev-parse "HEAD:$module")"
+          done
+          mkdir -p "$RUNNER_TEMP/ios-evidence"
+          {
+            printf 'app %s\n' "$EXPECTED_SOURCE"
+            git ls-tree HEAD assets modtools sifas-client
+          } | tee "$RUNNER_TEMP/ios-evidence/release-source-pins.txt"
 
       - name: Set up Go compiler for the actual in-process backend
         if: ${{ inputs.mode != 'runtime-inputs' }}
@@ -322,7 +341,7 @@ jobs:
         if: ${{ inputs.mode == 'full-candidate' && success() }}
         uses: actions/upload-artifact@v4
         with:
-          name: elichika-sifas-ios-UNTESTED-${{ github.sha }}
+          name: elichika-sifas-ios-UNTESTED-${{ inputs.source_ref || github.sha }}
           path: ${{ runner.temp }}/ios-candidate/
           if-no-files-found: error
           compression-level: 0
@@ -342,7 +361,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: elichika-ios-${{ inputs.mode }}-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          name: elichika-ios-${{ inputs.mode }}-evidence-${{ inputs.source_ref || github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ios-evidence/
           if-no-files-found: warn
           retention-days: 7
