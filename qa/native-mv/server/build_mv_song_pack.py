@@ -136,8 +136,9 @@ def build_package(stock, fixtures, live_id, output, *, member_costumes=(), stage
     member_costumes = tuple(member_costumes)
     source_lighting = None
     if stage_pac is not None:
-        if member_costumes:
-            raise ValueError("The selected SIFAC stage prepares its own scoped performer costumes.")
+        shared_directional = shared_directional or not (directional_as_ambient or balanced_directional)
+        if member_costumes and balanced_directional:
+            raise ValueError("Balanced costume-specific lighting creates its own performer costumes.")
         from sifac_song_lighting import SifacSongLighting
 
         source_lighting = SifacSongLighting(stock, stage_pac, duration=duration, pack_roots=pack_roots,
@@ -200,8 +201,8 @@ def main():
     lighting.add_argument("--balanced-directional", action="store_true",
                           help="Trial: apply balanced directional lighting to each Original lineup costume.")
     lighting.add_argument("--shared-directional", action="store_true",
-                          help="Apply stage-owned directional lighting to all outfits on Android 3D Stage (v5), "
-                               "with a native ambient color approximation in standalone SIFAS.")
+                          help="Apply the stage's performer lighting to all outfits in the Android original engine "
+                               "(default when a source stage PAC is supplied).")
     parser.add_argument("--duration", type=float, help="Measured soundtrack length. Required for shared lighting on a "
                                                        "static editor stage without a stage-motion file.")
     parser.add_argument("--modtools", type=Path, default=REPO / "modtools", help="ModTools checkout for SIFAC imports.")

@@ -451,6 +451,10 @@ CarrierStatus prepare_stage(void *live) {
     return session.carrier_status;
 }
 
+void *prepared_model(void *live) {
+    return session.owner.get() == live && session.carrier_status != CarrierStatus::waiting ? session.model.get() : nullptr;
+}
+
 bool prepare_export(void *live, void *source, int32_t width, int32_t height) {
     CarrierStatus status = prepare_stage(live);
     if (status == CarrierStatus::absent) return true;

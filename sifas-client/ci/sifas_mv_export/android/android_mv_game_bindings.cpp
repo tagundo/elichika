@@ -1523,6 +1523,7 @@ bool confirm_begin() {
 }
 } // namespace queue
 #include "android_mv_source_diffusion.h"
+#include "android_mv_member_lighting.h"
 void observe(void *value) {
     if (director!=value) {
         release(&observed_director_root); release(&observed_overlay_root);
@@ -1953,6 +1954,9 @@ bool begin(const Request &begin_request) {
     if(!create_render_targets())return false;
     if(!diffusion::prepare_export(director,rt,config.width,config.height))
         return setup_rejected("Could not prepare the stage's original SIFAC diffusion for MP4 export");
+    const auto lighting=member_lighting::update(director,diffusion::prepared_model(director),true);
+    if(lighting!=member_lighting::Status::absent&&lighting!=member_lighting::Status::ready)
+        return setup_rejected("Could not bind the stage's performer lighting to the selected MV costumes");
     uint8_t yes=1,no=0; void *pause_sound[]={&yes};
     if (!invoke_void(m.sound_pause,sound,pause_sound))return setup_rejected("The original SoundPlayer could not pause live audio for offline export");
     put<uint8_t>(music,f.playing.offset,yes); put<uint8_t>(music,f.pausing.offset,no);
@@ -2137,6 +2141,7 @@ extern "C" void amv_game_time_update(void *manager) {
     if(!own_thread()){fallback(manager);return;}
     if(active&&clock_manager!=manager){clock_manager=nullptr;abandoned=true;fail("Unity replaced its native clock during export");fallback(manager);return;}
     clock_manager=manager;
+    member_lighting::sweep();
     diffusion::sweep();
     queue::pump();
     Query song{};pthread_mutex_lock(&guard);if(query.pending){song=query;query={};}pthread_mutex_unlock(&guard);
@@ -2245,7 +2250,11 @@ extern "C" void amv_game_live_update(void *self,const void *mi) {
             runtime_rejected=true;record_failure("This game client does not match the verified MV export interfaces");phase("unsupported MV interfaces");}
         if(!runtime_ready){fallback(self,mi);return;}
     }
-    if(!active){observe(self);fallback(self,mi);diffusion::update(self);return;}
+    if(!active){
+        observe(self);fallback(self,mi);diffusion::update(self);
+        member_lighting::update(self,diffusion::prepared_model(self));
+        return;
+    }
     if(self!=director){abandoned=true;fail("Different live director appeared during export");observe(self);fallback(self,mi);return;}
     if(advancing&&!original_call(LIVE,self))fail("MV beat/shader update failed");
 }

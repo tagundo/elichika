@@ -657,6 +657,27 @@ struct Game {
 #include "mv_stage_clip.inc"
 #include "mv_performer_lighting.inc"
 
+    Ref stageRootWithPerformerLighting(Ref director) {
+        const Class base = klass("LLAS.Scene.Live", "LiveDirectorBase");
+        const Class stages = klass("LLAS.Scene.Live.Components", "LiveCoreStageManager");
+        const Class stage = klass("LLAS.Scene.Live.Components", "LiveCoreStage");
+        const Class model = klass("LLAS.Scene.Live.Components", "LiveCoreStageModel");
+        const Class component = klass("UnityEngine", "Component"), transform = klass("UnityEngine", "Transform");
+        const Class gameObject = klass("UnityEngine", "GameObject"), string = klass("System", "String");
+        const Ref manager = call(method(base, "get_StageManager", false, stages), director);
+        const Ref main = manager ? call(method(stages, "get_MainStage", false, stage), manager) : nullptr;
+        const Ref instance = main ? call(method(stage, "get_StageModel", false, model), main) : nullptr;
+        const Ref instanceTransform = instance ? call(method(component, "get_transform", false, transform), instance) : nullptr;
+        if (!instanceTransform) return nullptr;
+        const auto find = method(transform, "Find", false, transform, {string});
+        void *rigArgs[] = {api.string_new("ElichikaStageRig")};
+        const Ref rig = call(find, instanceTransform, rigArgs);
+        if (!rig) return nullptr;
+        void *markerArgs[] = {api.string_new("ElichikaPerformerLighting")};
+        if (!call(find, rig, markerArgs)) return nullptr;
+        return call(method(component, "get_gameObject", false, gameObject), rig);
+    }
+
     Ref stageRootForMotion(Ref director, const mv_stage_motion::Motion &motion) {
         const Class assetClass = klass("LLAS.DM.ValueObject", "Live3DAssetVO");
         const Class stageClass = klass("LLAS.DM.ValueObject", "LiveStage3DAssetVO");
@@ -1557,7 +1578,16 @@ struct MvBootstrap {
     std::unique_ptr<Game::PerformerLighting> performerLighting;
 
     void bindStageMotion(Ref director, Ref playable) {
-        if (!stageMotion) return;
+        if (!stageMotion) {
+            if (editorTransport) {
+                // A standalone .sifasmv can carry the same authored stage
+                // shader without an editor stage-motion sidecar.
+                if (const Ref root = game->stageRootWithPerformerLighting(director)) {
+                    performerLighting = std::make_unique<Game::PerformerLighting>(*game, director, root, request.asset);
+                }
+            }
+            return;
+        }
         const Ref root = game->stageRootForMotion(director, *stageMotion);
         if (!stageMotion->curves.empty() || !stageMotion->materialCurves.empty() || !stageMotion->beams.empty()) {
             stageClip = std::make_unique<Game::StageAnimationClip>(*game, director, root, playable, *stageMotion);

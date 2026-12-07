@@ -167,7 +167,7 @@ def _shared_stage_pack(fixture, row, scene, profile, asset_id, templates):
     return _new_pack("sifac-shared-performer-lighting", old, encrypted), encrypted, receipt
 
 
-def _apply_shared_stage(fixture, delta, profile, templates, duration):
+def _apply_shared_stage(fixture, delta, profile, templates, duration, *, editor_motion):
     catalogs = delta["catalogs"]
     master = catalogs["masterdata.db"]
     asset, = _rows(master, "m_live_3d_asset")
@@ -177,9 +177,13 @@ def _apply_shared_stage(fixture, delta, profile, templates, duration):
         raise ValueError("Shared performer lighting requires the song's own prepared stage scene.")
     stage, = stage_rows
     asset_id, scene, model_key = asset["id"], stage["scene_name"], stage["stage_model_asset_path"]
-    relative, motion = _shared_stage_motion(fixture, asset_id, scene, model_key, duration)
     allowed_packages = {f"live:{asset_id}", f"live:{stage['id']}"}
-    revisions, payloads, receipts = {}, {relative: motion}, {}
+    revisions, payloads, receipts = {}, {}, {}
+    motion_receipt = {}
+    if editor_motion:
+        relative, motion = _shared_stage_motion(fixture, asset_id, scene, model_key, duration)
+        payloads[relative] = motion
+        motion_receipt["motionSha256"] = sha256(motion).hexdigest()
     for filename, tables in catalogs.items():
         if not filename.startswith("asset_a_") or "stage" not in tables:
             continue
@@ -220,7 +224,7 @@ def _apply_shared_stage(fixture, delta, profile, templates, duration):
 
     _replace_rows(master, "_elichika_mv_studio_song", own_stage)
     return payloads, {**receipts["asset_a_en.db"], "stageScene": scene, "stageModelKey": model_key,
-                      "motionSha256": sha256(motion).hexdigest()}
+                      **motion_receipt}
 
 
 def _original_lineup(delta):
@@ -274,10 +278,9 @@ class SifacSongLighting:
                     self.costumes[slot] = MemberCostume.from_stock(self.stock, slot, model)
 
     def _apply_shared(self, fixture, delta, target):
-        fold = target == "standalone"
-        tint = performer_tint(self.profile, directional_as_ambient=True) if fold else self.tint
-        directional = not fold and self.profile and directional_lights(self.profile)
-        result = {"mode": "directional-as-ambient" if fold else "native-ambient", "ambientTint": tint}
+        tint = self.tint
+        directional = self.profile and directional_lights(self.profile)
+        result = {"mode": "native-ambient", "ambientTint": tint}
         self.target_lighting[target] = result
         if tint is None and not directional:
             return {}
@@ -285,15 +288,19 @@ class SifacSongLighting:
         if tint is not None:
             _, positions = _original_lineup(delta)
             generated = _apply_ambient(fixture, delta, self.profile, self.duration, positions,
-                                       directional_as_ambient=fold, ambient_in_shader=bool(directional))
+                                       ambient_in_shader=bool(directional))
         if directional:
             from stage_performer_lighting import DEPTH, OUTLINE
 
             with closing(_connect(_catalog(self.stock, "asset_a_en.db"), "ro")) as catalog, game.shared_downloads():
                 templates = self._shader_templates(catalog, (*_STOCK_SHADER_TEMPLATES, ("§y7", OUTLINE), ("§n8#", DEPTH)))
-            stage_files, receipt = _apply_shared_stage(fixture, delta, self.profile, templates, self.duration)
+            editor_motion = target == "editor"
+            stage_files, receipt = _apply_shared_stage(fixture, delta, self.profile, templates, self.duration,
+                                                       editor_motion=editor_motion)
             generated.update(stage_files)
-            result.update(mode="shared-directional", requiredStageMotionVersion=5, stageCarrier=receipt)
+            result.update(mode="shared-directional", stageCarrier=receipt)
+            if editor_motion:
+                result["requiredStageMotionVersion"] = 5
         return generated
 
     def apply(self, fixture, delta, live_id, *, target="editor"):

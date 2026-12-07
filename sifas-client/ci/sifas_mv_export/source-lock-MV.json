@@ -89,12 +89,16 @@
       "sha256": "22a02b5c38cae3ced7b6d2f52e1ac3e09ae20a888a39c57cf124f99f6a091968"
     },
     "android/android_mv_game_bindings.cpp": {
-      "bytes": 167060,
-      "sha256": "b8e683846e78648fa1ceaeb6d63f2e6e4155a72b62fd4cbc967c8b6c3d71cd4e"
+      "bytes": 167524,
+      "sha256": "889c5adc180aa9eebfb72a92e4a7beebca871168ff1ce7642d93e1c8eff5bf29"
     },
     "android/android_mv_game_bindings.h": {
       "bytes": 5158,
       "sha256": "c66050c40b257ba509c1857c59dca4417d612326134c887da00cc923d428cccb"
+    },
+    "android/android_mv_member_lighting.h": {
+      "bytes": 18878,
+      "sha256": "52c2afbc566f7f7d2695cc1585541a5cf4629d69e9343b08a444d648dd95818a"
     },
     "android/android_mv_patch_plan.json": {
       "bytes": 78646,
@@ -121,8 +125,8 @@
       "sha256": "546b70e48581613d084e9f918967a13ecdbb2865046b01b441bce0da752a8a11"
     },
     "android/android_mv_source_diffusion.h": {
-      "bytes": 31557,
-      "sha256": "be1a74f6b8b5e64356f981f43a976776e05210c2d1f69b31564227c44fb286a5"
+      "bytes": 31719,
+      "sha256": "66c01bf5bc0139861596386df253e1d42f86cb70b819421a136aeeb890ffcba7"
     },
     "android/audit_mv_game_bindings.py": {
       "bytes": 6180,
@@ -280,6 +284,10 @@
       "bytes": 14708,
       "sha256": "a47c80e2d7c4458c56071f138ed7cfe3730ea89d46b81cc2321e38e9924c3b74"
     },
+    "android/test_mv_member_lighting.py": {
+      "bytes": 7224,
+      "sha256": "be207d70c7f6e70323a8b4a1b881e56f9e1f42b1ac3c0bd64d0435c0db7478ca"
+    },
     "android/test_mv_particle_culling.cpp": {
       "bytes": 1932,
       "sha256": "cf065a62d97eb1d75f234409623cb299d23a7a66caee491a0c910407c495072c"
@@ -297,8 +305,8 @@
       "sha256": "867b06545c8f3201d1b52187a2c4f747e597151c4291cd5b9e144877d132583a"
     },
     "build_android_mv.py": {
-      "bytes": 22080,
-      "sha256": "c7b7f4b9abc7976e6a0761b7019d753a0f3fa2eb2aee903bdbc192290585cc4c"
+      "bytes": 22120,
+      "sha256": "ec819884b54e4f8c71316842746683e6f46153077ad0146d655f56a581cd0d02"
     },
     "metadata/client_build_version.py": {
       "bytes": 4300,

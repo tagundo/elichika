@@ -143,7 +143,7 @@ class FreshPackTest(unittest.TestCase):
             build_package(self.stock, self.profiles, LIVE, self.output)
         self.assertFalse(self.output.exists())
 
-    def test_shared_directional_updates_only_editor_stage_and_both_ambient_timelines(self):
+    def test_shared_directional_uses_both_original_engines_and_keeps_stock_suits(self):
         from sifac_member_light_source import SCHEMA
 
         pack_names = {}
@@ -184,22 +184,24 @@ class FreshPackTest(unittest.TestCase):
               patch("stage_performer_lighting.embed_performer_lighting", return_value=(b"lit stage", {})) as embed,
               patch("sifac_song_lighting.apply_performer_lighting", side_effect=lambda raw, *_args, **_: (raw + b"lit", {}))
               as ambient):
-            report = build_package(self.stock, self.profiles, LIVE, self.output, stage_pac=self.root / "source.pac",
-                                   shared_directional=True)
+            report = build_package(self.stock, self.profiles, LIVE, self.output, stage_pac=self.root / "source.pac")
             self.assertEqual((editor / MOTION).read_bytes(), legacy_motion)
             (editor / MOTION).unlink()
             static_output = self.root / "static-shared.sifasmv"
             build_package(self.stock, {"editor": editor}, LIVE, static_output, stage_pac=self.root / "source.pac",
                           shared_directional=True, duration=3)
-        self.assertEqual(shaders.call_count, 2)
+        self.assertEqual(shaders.call_count, 3)
         costumes.assert_not_called()
+        self.assertEqual(embed.call_count, 3)
         self.assertEqual(embed.call_args.args[2], ASSET)
         self.assertTrue(all(call.kwargs["stock_color"] for call in embed.call_args_list))
-        self.assertEqual([item.kwargs["directional_as_ambient"] for item in ambient.call_args_list], [False, True, False])
-        self.assertEqual([item.kwargs["ambient_in_shader"] for item in ambient.call_args_list], [True, False, True])
+        self.assertTrue(all(not item.kwargs.get("directional_as_ambient") for item in ambient.call_args_list))
+        self.assertTrue(all(item.kwargs["ambient_in_shader"] for item in ambient.call_args_list))
         targets = report["performerLighting"]["targets"]
         self.assertEqual(targets["editor"]["requiredStageMotionVersion"], 5)
-        self.assertEqual(targets["standalone"]["mode"], "directional-as-ambient")
+        self.assertEqual(targets["standalone"]["mode"], "shared-directional")
+        self.assertNotIn("requiredStageMotionVersion", targets["standalone"])
+        self.assertNotIn("motionSha256", targets["standalone"]["stageCarrier"])
         self.assertFalse((editor / MOTION).exists())
         with ZipFile(static_output) as archive:
             files = json.loads(archive.read("manifest.json"))["targets"]["editor"]["files"]
@@ -211,7 +213,7 @@ class FreshPackTest(unittest.TestCase):
             with ZipFile(self.output) as archive:
                 files = json.loads(archive.read("manifest.json"))["targets"][target]["files"]
                 old = f"static/{pack_names[target]}"
-                self.assertEqual(old in files, target == "standalone")
+                self.assertNotIn(old, files)
                 self.assertEqual(MOTION in files, target == "editor")
                 if target == "editor":
                     motion = archive.read("payload/" + files[MOTION]["sha256"])
@@ -226,9 +228,11 @@ class FreshPackTest(unittest.TestCase):
                 mapped = dict(db.execute("SELECT package_key,file_size FROM m_asset_package_mapping WHERE pack_name=?",
                                          (name,)))
             self.assertEqual(mapped, {f"live:{ASSET}": size, f"live:{STAGE}": size})
-            self.assertEqual(name == pack_names[target], target == "standalone")
-            if target == "editor":
-                self.assertEqual(encrypt_bytes((installed / "static" / name).read_bytes()), b"lit stage")
+            self.assertNotEqual(name, pack_names[target])
+            self.assertEqual(encrypt_bytes((installed / "static" / name).read_bytes()), b"lit stage")
+            with closing(sqlite3.connect(installed / "assets/db/gl/masterdata.db")) as db:
+                suit, = db.execute("SELECT suit_master_id FROM m_live_member_mapping WHERE mapping_id=?", (LIVE,)).fetchone()
+            self.assertEqual(suit, 400092002)
 
 
 if __name__ == "__main__":
