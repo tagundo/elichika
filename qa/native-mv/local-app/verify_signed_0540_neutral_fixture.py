@@ -16,6 +16,7 @@ from editor_transport_qa import APP, Device, ensure, wait_for
 from install_mv_song_pack_qa import catalog, device_hashes, forwarded, ready_tool, verify_catalog
 from signed_original_post_observer import bounded, start_observer_server
 from verify_signed_0540_costume_selection import save, stage_webview
+from verify_signed_0540_material_upgrade import startup_diagnostics
 from verify_signed_0540_no_donor_clouds import capture, neutral_effect_pack, registered_effects
 from verify_signed_0540_shared_lighting import package_files
 from verify_signed_owned_motion_upgrade import android_user, install_signed, launch_stage, package_uid, stage_motion_receipt
@@ -120,6 +121,13 @@ def open_game_picker(device, pid):
             if (value === null) {
               if (field.disabled || !field.getClientRects().length) return {ok:false};
               field.click();
+            } else if (value === true) {
+              if (field.type !== 'checkbox') return {ok:false};
+              if (!field.checked) {
+                if (field.disabled) return {ok:false};
+                field.click();
+              }
+              return {ok:field.checked};
             }
             else {
               if (![...field.options].some(option => option.value === value)) return {ok:false};
@@ -141,6 +149,7 @@ def open_game_picker(device, pid):
     change('#mv-game-song', '93000')
     change('#mv-game-variant', '9300001')
     change('#mv-game-deck', '1')
+    change('#mv-game-download', True)
     change('#mv-game-load')
 
 
@@ -155,6 +164,7 @@ def main():
     report = {'status':'IN_PROGRESS', 'phase':'pins', 'apkSha256':args.apk_sha256,
               'archiveSha256':args.pack_sha256, 'samples':{'neutral':{}},
               'deployment':'patched-host-installer-and-stopped-disposable-transfer', 'apkInstallerExercised':False}
+    device = pid = None
     try:
         package, motion = package_files(args.pack, args.pack_sha256, args.pack_catalog_sha256)
         effect_path = neutral_effect_pack(args.pack, args.effect_key)
@@ -234,6 +244,18 @@ def main():
         report.update(status='PASS_SIGNED_0540_NEUTRAL_FIXTURE', phase='finished', originalWorkerPid=worker)
     except Exception as error:
         report.update(status='FAIL_SIGNED_0540_NEUTRAL_FIXTURE', failureType=type(error).__name__, issue=str(error)[:240])
+        if device is not None and pid is not None:
+            report['loader'] = startup_diagnostics(device, pid)
+            try:
+                lines = device.run('logcat', '-d', '-b', 'main', '-t', '1600', '-v', 'brief', '-s',
+                                   'ElichikaNativeMV:I', 'Unity:W', timeout=9, required=False).splitlines()
+                report['loader']['dependencyErrors'] = [
+                    re.sub(r'https?://\S+|(?i:token|ticket)=[^\s&]+', '[redacted]', line)[:220]
+                    for line in lines
+                    if re.search(r'missing.*(?:pack|asset)|stage.?effect|mv.*(?:fail|error)|stage.*(?:fail|error)', line, re.I)
+                ][-24:]
+            except (OSError, RuntimeError, subprocess.TimeoutExpired) as diagnostic:
+                report['loader']['dependencyDiagnosticsError'] = type(diagnostic).__name__
         raise
     finally:
         save(args.report, report)
