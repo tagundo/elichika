@@ -70,7 +70,7 @@ def _registered_shafts(stage, tracks, duration):
 def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shader, *, standalone_output=None,
                   include_spotlight_shafts=False, standalone_spotlight_shafts=False, include_cracker_particles=False,
                   stage_pac=None, stage_timeline_path=None, score_path=None, duration=DURATION,
-                  controller_palette=(9, 9)):
+                  controller_palette=(9, 9), cracker_seed=540):
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
     require(math.isfinite(duration) and 0 < duration <= 3600, "Choose the source soundtrack's measured duration.")
@@ -107,7 +107,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         effect = source_dir / "effect"
         stage, cracker = prepare_cracker_stage(
             stage, tracks, (effect / "ef_005_cracker.efx").read_bytes(),
-            (effect / "ef_00_kamihubuki01_alp.btx").read_bytes(), duration)
+            (effect / "ef_00_kamihubuki01_alp.btx").read_bytes(), duration, seed=cracker_seed)
         options["cracker"] = {**cracker, "existingCurves": transforms, "duration": duration}
     shaft_stage, shaft_inputs = (_registered_shafts(stage, tracks, duration)
                                  if include_spotlight_shafts or standalone_spotlight_shafts else (stage, None))

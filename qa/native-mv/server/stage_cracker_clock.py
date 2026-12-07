@@ -89,7 +89,7 @@ def cracker_clock_curve(scene, transforms, existing_curves, anchors, windows, du
     return {"path": CLOCK_NODE, "property": "localScale.x", "keys": keys}
 
 
-def registered_cracker_clock_receipt(document):
+def registered_cracker_clock_receipt(document, *, cue_starts=REGISTERED_CUES):
     """Describe only the exact held rows that the registered stock clip writes."""
     from stage_timeline_laser import next_stamp
 
@@ -101,7 +101,10 @@ def registered_cracker_clock_receipt(document):
     keys = clocks[0]["keys"]
     require(keys and keys[0] == [0., 1., 0., 0., True], "The registered cracker clock must start at rest.")
     cursor, rows, cues = 1, 0, []
-    for start in REGISTERED_CUES:
+    starts = tuple(_number(start, 0, document.get("duration", 900.)) for start in cue_starts)
+    require(0 < len(starts) <= 64 and all(left < right for left, right in zip(starts, starts[1:])),
+            "The authored cracker cue times must be nonempty and strictly increasing.")
+    for start in starts:
         first = rows
         while cursor < len(keys) and keys[cursor][1] != 1.:
             stamp = next_stamp(start + (rows - first) / RATE)

@@ -252,7 +252,7 @@ def write_timeline(raw, motion, target_path):
 
 
 def install(stage, timeline, animator, document, *, generated_curves=(), activation=None,
-            material_targets=None, laser_skin_template=None):
+            material_targets=None, laser_skin_template=None, cracker_cue_starts=None):
     require(laser_skin_template is None or material_targets is not None and not (generated_curves or activation),
             "The combined stage needs standalone material targets and a single laser source.")
     require(stage.startswith(b"UnityFS\0"), "The stage is not a plaintext UnityFS bundle.")
@@ -286,7 +286,8 @@ def install(stage, timeline, animator, document, *, generated_curves=(), activat
         activation = {**(activation or {}), **shaft_activation}
         shaft_receipt = {"shaftActivationBindings": len(shaft_draws)}
     motion = stream_motion(document, transforms, channels, generated_curves=generated_curves, activation=activation)
-    cracker_clock = registered_cracker_clock_receipt(document)
+    cracker_clock = (registered_cracker_clock_receipt(document) if cracker_cue_starts is None
+                     else registered_cracker_clock_receipt(document, cue_starts=cracker_cue_starts))
     animator_id = add_animator(rig, game, animator)
     stage_output = env.file.save(packer="lz4")
     reopened = UnityPy.load(stage_output)

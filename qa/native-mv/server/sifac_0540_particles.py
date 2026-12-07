@@ -63,19 +63,19 @@ def _rows(emitters):
     return rows, [emitter.tint for _, emitter in particles]
 
 
-def prepare_cracker_stage(stage, cue_lanes, efx, atlas_btx, duration):
+def prepare_cracker_stage(stage, cue_lanes, efx, atlas_btx, duration, *, seed=540):
     from webtools.core import sifac_stage_source
     from webtools.core.sifac_stage_particle_motion import compile_registered_cracker_motion
 
     cues = [event for lane in cue_lanes if lane["label"] == "fireFlowerF" for event in lane["events"]
             if event["values"]["gimmickGroup"] == 5 and event["values"]["sourceCueKind"] == 4]
     require(len(cues) == 2 and all(event["stageSourceCue"]["attachment"] == "locate_ef_Fireflower01" for event in cues),
-            "The original 0540 stage does not contain its two ordinary cracker cues.")
+            "The stage does not contain the two supported ordinary cracker cues.")
     anchors = _source_anchors(stage)
     windows, tables, tints, offset = [], [], None, 0
     for index, cue in enumerate(cues):
         emitters = [emitter for side, (_, anchor) in enumerate(anchors)
-                    for emitter in compile_registered_cracker_motion(efx, anchor, seed=540 + index * 65536 + side)]
+                    for emitter in compile_registered_cracker_motion(efx, anchor, seed=seed + index * 65536 + side)]
         rows, colors = _rows(emitters)
         require(tints is None or colors == tints, "Source cracker slot tint changed between cues.")
         tints = colors
