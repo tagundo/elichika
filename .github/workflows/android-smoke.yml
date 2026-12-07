@@ -199,18 +199,45 @@ jobs:
             | tee evidence/native-header-diagnostic.txt
           python3 -c 'from pathlib import Path; text=Path("evidence/native-header-diagnostic.txt").read_text(); assert "OK (1 test)" in text and "FAILURES" not in text, text'
 
+      - name: Verify a cold game server reaches owned HTTP readiness before optional tools
+        if: ${{ !inputs.focused_header_diagnostic }}
+        timeout-minutes: 8
+        env:
+          EXPECTED_CANDIDATE_SHA: ${{ inputs.candidate_sha256 }}
+        run: |
+          set -euo pipefail
+          adb -s 127.0.0.1:5555 install -r instrumentation/*.apk
+          trap 'adb -s 127.0.0.1:5555 shell am force-stop com.tagundo.elichika' EXIT
+          adb -s 127.0.0.1:5555 shell am force-stop com.tagundo.elichika
+          adb -s 127.0.0.1:5555 shell am instrument -w \
+            -e class 'com.tagundo.elichika.ServerPreparationTest#gameHttpIsReadyBeforeOptionalToolsCanStart' \
+            com.tagundo.elichika.test/androidx.test.runner.AndroidJUnitRunner \
+            | tee evidence/native-server-cold-start.txt
+          adb -s 127.0.0.1:5555 exec-out cat /data/user/0/com.tagundo.elichika/files/native-server-cold-start.json > evidence/native-server-cold-start.json
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          folder = Path('evidence')
+          text = (folder / 'native-server-cold-start.txt').read_text()
+          assert 'OK (1 test)' in text and 'FAILURES' not in text, text
+          report = json.loads((folder / 'native-server-cold-start.json').read_text())
+          assert report['status'] == 'PASS' and report['gameHttpReadyBeforeTools'] is True, report
+          assert report['apkSha256'] == os.environ['EXPECTED_CANDIDATE_SHA'], report
+          assert 0 < report['payloadReleaseToGameHttpReadyMs'] <= report['startToGameHttpReadyMs'], report
+          assert report['gameHttpReadyToToolsReadyMs'] > 0, report
+          PY
+
       - name: Exercise Python, console, multiwindow and service configuration
         if: ${{ !inputs.focused_header_diagnostic }}
         env:
           EXPECTED_CANDIDATE_SHA: ${{ inputs.candidate_sha256 }}
         run: |
           set -euo pipefail
-          adb -s 127.0.0.1:5555 install -r instrumentation/*.apk
           # These service-control checks intentionally require a stopped server.
           adb -s 127.0.0.1:5555 shell am force-stop com.tagundo.elichika
           adb -s 127.0.0.1:5555 shell am instrument -w \
             -e allowPublicFixtureInstall true \
-            -e class com.tagundo.elichika.ModelViewerWebViewTest,com.tagundo.elichika.ModelViewerAutoFaceTest,com.tagundo.elichika.ModelViewerRigTest,com.tagundo.elichika.ViewerPersistenceTest,com.tagundo.elichika.NativePythonTest,com.tagundo.elichika.PayloadFileHasherTest,com.tagundo.elichika.PayloadRevisionTest,com.tagundo.elichika.PayloadProgressTest,com.tagundo.elichika.ServerReadinessTest,com.tagundo.elichika.ConsoleLayoutTest,com.tagundo.elichika.WindowBusTest,com.tagundo.elichika.ServerPreparationTest,com.tagundo.elichika.ServerControlTest,com.tagundo.elichika.ServerConfigTest,com.tagundo.elichika.MeshWebViewTest \
+            -e class 'com.tagundo.elichika.ModelViewerWebViewTest,com.tagundo.elichika.ModelViewerAutoFaceTest,com.tagundo.elichika.ModelViewerRigTest,com.tagundo.elichika.ViewerPersistenceTest,com.tagundo.elichika.NativePythonTest,com.tagundo.elichika.PayloadFileHasherTest,com.tagundo.elichika.PayloadRevisionTest,com.tagundo.elichika.PayloadProgressTest,com.tagundo.elichika.ServerReadinessTest,com.tagundo.elichika.ConsoleLayoutTest,com.tagundo.elichika.WindowBusTest,com.tagundo.elichika.ServerPreparationTest#pendingStartRemainsResponsiveAcrossWindowsAndStopWins,com.tagundo.elichika.ServerControlTest,com.tagundo.elichika.ServerConfigTest,com.tagundo.elichika.MeshWebViewTest' \
             com.tagundo.elichika.test/androidx.test.runner.AndroidJUnitRunner \
             | tee evidence/native-instrumentation.txt
           python3 - <<'PY'

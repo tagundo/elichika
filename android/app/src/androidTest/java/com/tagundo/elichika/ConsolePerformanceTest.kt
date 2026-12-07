@@ -171,8 +171,9 @@ class ConsolePerformanceTest {
                 text.addTextChangedListener(watcher)
                 launched.finish()
             }
-            instrumentation.waitForIdleSync()
-            Thread.sleep(300)
+            // finish() and main-queue idleness do not mean Android has stopped the Activity.
+            await("The Console activity must be destroyed before its stopped-window burst") { launched.isDestroyed }
+            report.put("activityDestroyedBeforeStoppedBurst", true)
             instrumentation.runOnMainSync { changes = 0 }
             repeat(2_000) { Bus.log("$prefix-stopped-$it") }
             Thread.sleep(600)

@@ -4,9 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.widget.Button
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -14,6 +16,7 @@ import org.junit.Assert.fail
 import org.junit.Assume.assumeFalse
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -25,8 +28,10 @@ class ServerPreparationTest {
     fun gameHttpIsReadyBeforeOptionalToolsCanStart() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        assumeFalse("This test requires a stopped game server", Bus.serverRunning)
-        assumeFalse("This test requires a fresh app process without tool listeners", PyServers.isStarted())
+        val evidence = File(context.filesDir, "native-server-cold-start.json")
+        if (evidence.exists()) assertTrue("A prior startup receipt must be removed", evidence.delete())
+        assertFalse("Run the cold-start test in a fresh, stopped app process", Bus.serverRunning || Bus.serverStarting)
+        assertFalse("Run the cold-start test separately before tool listeners start", PyServers.isStarted() || PyServers.isPreparing())
         instrumentation.runOnMainSync {
             if (ServerService.current != null) ServerService.stop(context)
         }
@@ -54,18 +59,31 @@ class ServerPreparationTest {
                 }
             }
             assertTrue(bothLocked.await(5, TimeUnit.SECONDS))
-            instrumentation.runOnMainSync { ServerService.start(context) }
+            val start = SystemClock.elapsedRealtime()
+            instrumentation.runOnMainSync {
+                assertTrue("Exercise the normal Start server button", activity.findViewById<Button>(R.id.btn_toggle).performClick())
+            }
             awaitOnMain(10) { ServerService.current != null && Bus.serverStarting }
             instrumentation.runOnMainSync {
                 PyServers.prepareAsync(context)
                 assertFalse("Tools cannot reserve payload preparation during a pending game Start", PyServers.isPreparing())
             }
+            val payloadReleased = SystemClock.elapsedRealtime()
             releasePayload.countDown()
             awaitOnMain(300) { Bus.serverReady && PyServers.isPreparing() }
+            val serverReady = SystemClock.elapsedRealtime()
             assertFalse("Optional tools must still be blocked behind their monitor", PyServers.isStarted())
             releaseTools.countDown()
             awaitOnMain(60) { PyServers.isStarted() && !PyServers.isPreparing() }
+            val toolsReady = SystemClock.elapsedRealtime()
             assertTrue("Game and tool listeners can both become ready", Bus.serverReady)
+            val report = JSONObject().put("status", "PASS")
+                .put("gameHttpReadyBeforeTools", true).put("processId", android.os.Process.myPid())
+                .put("apkSha256", PayloadFileHasher.sha256File(context.applicationInfo.sourceDir))
+                .put("startToGameHttpReadyMs", serverReady - start)
+                .put("payloadReleaseToGameHttpReadyMs", serverReady - payloadReleased)
+                .put("gameHttpReadyToToolsReadyMs", toolsReady - serverReady)
+            evidence.writeText(report.toString(2))
         } finally {
             releasePayload.countDown()
             releaseTools.countDown()

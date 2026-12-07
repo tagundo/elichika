@@ -15,15 +15,19 @@ GO_CONSUMERS = {'handler/asset/bulk.go', 'handler/asset/cache.go'}
 ANDROID_MV_PREFIX = 'ci/sifas_mv_export/'
 ANDROID_MV_MANIFEST = Path(__file__).with_name('android-mv-consumer.lock.json')
 ANDROID_MV_MANIFEST_SHA256 = 'ee14252df977fb18ed21bdf7cd22fab81c96da84131f53ea1cd398b88b57cb04'
-# The one reviewed C runtime-only verification cache. Normal builds use the
-# hash-bound no-op implementation, and no SQL/assets/retained payload change.
-# Any future edit requires a new explicit review, never a clientdb/ prefix rule.
+# Exact reviewed rekey consumers. The newer rekey helper keeps verification on
+# by default; the startup caller can reuse its later full verification barrier.
+# The original helper remains valid for existing receipts. Future edits need a
+# new explicit review, never a clientdb/ prefix rule.
 RUNTIME_REKEY_INPUTS = {
-    'clientdb/rekey.go': 'c3004443fbc897f21b472546f6c2783f819398aa623cda58dd55a9bc3230d10f',
-    'clientdb/verified_cache_inprocess.go': 'ff9dfda3c0d7f6998b3dd86b9aead6991328c250b592ea148dec6a80ede8f519',
-    'clientdb/verified_cache_normal.go': 'dabd1d29c2d81f6d80205ba9c32115365dbbd630cbea7495acf16af3f23cd8cb',
-    'clientdb/verified_cache_inprocess_test.go': '4baffefbd29dbc57820661374b4bc49880dc83c20801391faddaf1823afb4e31',
-    'clientdb/verified_cache_normal_test.go': '98c3c4d2e5b1c44c12b1f9f3d755bda7aacd79302f2e22605c717e99fab8bb9a',
+    'clientdb/rekey.go': (
+        'c3004443fbc897f21b472546f6c2783f819398aa623cda58dd55a9bc3230d10f',
+        'aef9b2afe96bab8ddff2ca9cb1647a000d6cd46c03994eb80e02e4f9e0324620',
+    ),
+    'clientdb/verified_cache_inprocess.go': ('ff9dfda3c0d7f6998b3dd86b9aead6991328c250b592ea148dec6a80ede8f519',),
+    'clientdb/verified_cache_normal.go': ('dabd1d29c2d81f6d80205ba9c32115365dbbd630cbea7495acf16af3f23cd8cb',),
+    'clientdb/verified_cache_inprocess_test.go': ('4baffefbd29dbc57820661374b4bc49880dc83c20801391faddaf1823afb4e31',),
+    'clientdb/verified_cache_normal_test.go': ('98c3c4d2e5b1c44c12b1f9f3d755bda7aacd79302f2e22605c717e99fab8bb9a',),
 }
 
 
@@ -34,7 +38,7 @@ def verify_lock(repo, lock):
     require(json.loads(path.read_text()) == lock, 'Parity payload lock was substituted')
     for name, expected in RUNTIME_REKEY_INPUTS.items():
         runtime = Path(repo) / name
-        require(runtime.is_file() and not runtime.is_symlink() and sha256(runtime) == expected,
+        require(runtime.is_file() and not runtime.is_symlink() and sha256(runtime) in expected,
                 'Unreviewed runtime-only rekey consumer source: ' + name)
     for name, tag in (('verified_cache_inprocess.go', '//go:build elichika_inprocess'),
                       ('verified_cache_normal.go', '//go:build !elichika_inprocess')):

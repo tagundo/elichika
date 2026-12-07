@@ -455,7 +455,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun logIsVisible(): Boolean = logWindowStarted && logExpanded && !headerDisposed &&
+    private fun logIsVisible(): Boolean = logWindowStarted && logExpanded && !isFinishing && !headerDisposed &&
         tabs[currentTab].id == TAB_CONSOLE && consolePanel.visibility == View.VISIBLE
 
     private fun cancelLogRefresh() {

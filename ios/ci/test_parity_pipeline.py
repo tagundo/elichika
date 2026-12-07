@@ -99,6 +99,16 @@ class ParityDataTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'rekey consumer source'):
                     verify_lock(repo, lock)
 
+    def test_reviewed_rekey_update_preserves_the_legacy_consumer_digest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            lock = canonical_repo(repo)
+            legacy = 'c3004443fbc897f21b472546f6c2783f819398aa623cda58dd55a9bc3230d10f'
+            rekey = repo / 'clientdb/rekey.go'
+            with patch('parity_payload_policy.sha256',
+                       side_effect=lambda path: legacy if path == rekey else sha256(path)):
+                verify_lock(repo, lock)
+
     def test_client_database_runtime_cache_is_tested_in_both_go_build_modes(self):
         primary = (ROOT/'.github/workflows/ios-unified.yml').read_text()
         commands = [shlex.split(line.strip().rstrip(chr(92))) for line in primary.splitlines()
