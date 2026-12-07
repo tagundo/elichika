@@ -55,7 +55,7 @@ def digest(path):
 
 def download(endpoint, destination, record):
     with destination.open("xb") as stream:
-        gh("api", "-H", "Accept: application/octet-stream", f"repos/{REPO}/{endpoint}", stdout=stream)
+        gh("api", "-H", "Accept: application/vnd.github+json", f"repos/{REPO}/{endpoint}", stdout=stream)
     require(destination.stat().st_size == record["size_in_bytes"] and
             f"sha256:{digest(destination)}" == record["digest"], f"GitHub download does not match {record['name']}.")
 
@@ -217,8 +217,12 @@ def publish(work, notes, files):
         gh("release", "create", TAG, "--repo", REPO, "--target", SOURCE, "--draft", "--title", f"Elichika {VERSION}",
            "--notes-file", str(notes))
     draft = next(release for release in api("releases?per_page=100") if release["tag_name"] == TAG)
-    require(draft["draft"] is True and draft["target_commitish"] == SOURCE
-            and draft["body"].strip() == notes.read_text().strip(), "Unexpected release draft source or notes.")
+    require(draft["target_commitish"] == SOURCE and draft["body"].strip() == notes.read_text().strip(),
+            "Unexpected release source or notes.")
+    if not draft["draft"]:
+        require(ref.returncode == 0 and not draft["prerelease"], "Unexpected published release state.")
+        verify_assets(draft, files)
+        return draft["html_url"]
     by_name = {item["name"]: item for item in files}
     existing_names = set()
     for item in draft["assets"]:
@@ -233,7 +237,7 @@ def publish(work, notes, files):
     verify_assets(draft, files)
     gh("release", "edit", TAG, "--repo", REPO, "--draft=false", "--latest")
     release = api(f"releases/tags/{TAG}")
-    require(release["id"] == draft["id"] and release["draft"] is False
+    require(release["id"] == draft["id"] and release["draft"] is False and release["prerelease"] is False
             and api(f"git/ref/tags/{TAG}")["object"]["sha"] == SOURCE, "Published release tag differs from the app source.")
     verify_assets(release, files)
     return release["html_url"]
