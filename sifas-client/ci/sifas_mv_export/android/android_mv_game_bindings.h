@@ -61,6 +61,7 @@ int amv_game_request_queue_selection(const char *selection,void *context,AmvQueu
  * APIs; no managed/Unity call or thread attachment. Safe to retry before load.
  * 1=bound,0=waiting,-1=unsupported/corrupt image/contract. */
 int amv_game_try_bind_loaded(void);
+int amv_game_try_bind_editor_diffusion(void);
 /* Called from an app Java thread. Retains encoder before queuing setup; actual
  * scene/clock/render operations run on the verified original Unity thread.
  * One request/session at a time. Java encoder counts must match this config.

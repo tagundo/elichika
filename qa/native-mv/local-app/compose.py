@@ -23,6 +23,7 @@ WORKER_ACTIVITY = HOST_PACKAGE + ".mv.OriginalMvWorkerActivity"
 ANDROID = "http://schemas.android.com/apk/res/android"
 NONE = 0xFFFFFFFF
 NATIVE_PREFIX = "lib/arm64-v8a/"
+FOV_HELPER = NATIVE_PREFIX + "libfovmod.so"
 RUNTIME_ASSETS = ("assets/bin/Data/", "assets/Sound/", "assets/HapticEffects/")
 RUNTIME_NETWORK_RESOURCES = {"okhttp3/internal/publicsuffix/publicsuffixes.gz"}
 RUNTIME_LIBRARIES = frozenset({
@@ -208,6 +209,22 @@ def copy_entry(source, target, info, replacement=None):
                 shutil.copyfileobj(inp, out, 1024 * 1024)
 
 
+def read_runtime_helper(args):
+    helper = None
+    if args.runtime_helper is not None or args.runtime_helper_sha256:
+        check(args.isolated_editor and args.runtime_helper is not None and
+              re.fullmatch(r"[a-f0-9]{64}", args.runtime_helper_sha256 or ""),
+              "Isolated Original runtime helper and its SHA-256 are required together")
+        check(args.runtime_helper.is_file() and not args.runtime_helper.is_symlink() and
+              args.runtime_helper.stat().st_size <= 2 * 1024 * 1024, "Invalid Original runtime helper input")
+        helper = args.runtime_helper.read_bytes()
+        check(len(helper) >= 64 and helper[:7] == b"\x7fELF\x02\x01\x01" and
+              struct.unpack_from("<HH", helper, 16) == (3, 183) and
+              hashlib.sha256(helper).hexdigest() == args.runtime_helper_sha256,
+              "Original runtime helper is not the expected Android ARM64 ELF")
+    return helper
+
+
 def compose(args, metadata):
     check(re.fullmatch(r"[a-f0-9]{64}", args.host_sha256) and file_sha(args.host) == args.host_sha256,
           "The Elichika host APK does not match its expected SHA-256")
@@ -230,6 +247,8 @@ def compose(args, metadata):
     if cxx:
         check(cxx[:7] == b"\x7fELF\x02\x01\x01" and struct.unpack_from("<H", cxx, 18)[0] == 183,
               "Expected an Android ARM64 libc++ runtime")
+
+    helper = read_runtime_helper(args)
 
     output_started = False
     try:
@@ -258,6 +277,9 @@ def compose(args, metadata):
                 check(PAGE_PLANS.keys() <= RUNTIME_LIBRARIES, "Unexpected original runtime layout candidate")
                 replacements = {NATIVE_PREFIX + name: repage(name, runtime.read(NATIVE_PREFIX + name))
                                 for name in PAGE_PLANS}
+            if helper is not None:
+                check(FOV_HELPER not in replacements, "Original helper unexpectedly needs native layout changes")
+                replacements[FOV_HELPER] = helper
             if args.direct_original_boot:
                 name = NATIVE_PREFIX + "libil2cpp.so"
                 check(name not in replacements, "Original MV launcher unexpectedly needs native layout changes")
@@ -287,6 +309,8 @@ def main():
     for name in ("host", "runtime", "host-dex", "runtime-dex", "bridge", "metadata-tools", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--cxx-runtime", type=Path)
+    parser.add_argument("--runtime-helper", type=Path, help="Verified Original MV camera helper ELF")
+    parser.add_argument("--runtime-helper-sha256", help="Expected SHA-256 of the exact replacement helper")
     parser.add_argument("--repage-original", action="store_true", help="Test the pinned GL native-library layout candidate")
     parser.add_argument("--isolated-editor", action="store_true", help="Use a private preview process for editor QA")
     parser.add_argument("--production", action="store_true", help="Keep the nondebuggable host and install only the private worker")

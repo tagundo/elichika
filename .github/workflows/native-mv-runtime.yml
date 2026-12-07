@@ -48,6 +48,9 @@ on:
       release_signed_candidate:
         type: boolean
         default: false
+      source_diffusion:
+        type: boolean
+        default: false
       verify_mv_song_install:
         type: boolean
         default: false
@@ -119,6 +122,28 @@ jobs:
           bash local-app/build_host.sh "$RUNNER_TEMP/mv-host" runtime-module/FovMod.java managed/runtime-adapter/mv_bootstrap.cpp
           readelf --dyn-syms --wide "$RUNNER_TEMP/mv-host/libelichika_mv_host.so" | grep -F 'mv_bootstrap_set_local_account'
           readelf -Wl "$RUNNER_TEMP/mv-host/libelichika_mv_host.so" | grep -F 'GNU_EH_FRAME'
+      - name: Compile the source stage diffusion helper
+        if: inputs.source_diffusion && inputs.release_signed_candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358'
+          work="$RUNNER_TEMP/mv-stage-diffusion"
+          mkdir "$work"
+          PYTHONPATH="$PWD/sifas-client/ci/sifas_mv_export" python3 -B - "$ANDROID_HOME" "$work" <<'PYTHON'
+          import json
+          from pathlib import Path
+          import sys
+
+          from build_android_mv import compile_helper, verify_source_lock
+
+          sdk, work = map(Path, sys.argv[1:])
+          verify_source_lock()
+          _, proof = compile_helper(sdk, work)
+          (work / "source-diffusion-helper.json").write_text(json.dumps(proof, indent=2) + "\n")
+          PYTHON
+          cp "$work/libfovmod.so" "$work/source-diffusion-helper.json" "$RUNNER_TEMP/mv-host/"
       - uses: actions/upload-artifact@v4
         with:
           name: elichika-mv-lab-host
@@ -145,6 +170,7 @@ jobs:
       DELIVER_VERIFIED_APK: ${{ inputs.deliver_verified_apk }}
       DRAFT_PREDECESSOR_SHA256: ${{ inputs.draft_predecessor_sha256 }}
       RELEASE_SIGNED_CANDIDATE: ${{ inputs.release_signed_candidate }}
+      SOURCE_DIFFUSION: ${{ inputs.source_diffusion }}
       RELEASE_VERSION_NAME: ${{ inputs.release_version_name }}
       RELEASE_VERSION_CODE: ${{ inputs.release_version_code }}
       RELEASE_CERTIFICATE_SHA256: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
@@ -182,7 +208,13 @@ jobs:
           [[ "$prior" =~ ^[0-9a-f]{40}$ ]]
           gh api "$slug/jobs" | jq -e 'any(.jobs[]; .name == "build" and .conclusion == "success")'
           git fetch --depth 1 --no-tags origin "$prior"
-          git diff --quiet "$prior" "$GITHUB_SHA" -- . ':(exclude)qa/native-mv/**' ':(exclude).github/workflows/**'
+          app_paths=(. ':(exclude)qa/native-mv/**' ':(exclude).github/workflows/**')
+          if [[ "$SOURCE_DIFFUSION" == true ]]; then
+            [[ "$RELEASE_SIGNED_CANDIDATE" == true ]]
+            # The host APK build does not compile the original Unity runtime helper.
+            app_paths+=(':(exclude)sifas-client/ci/sifas_mv_export/**')
+          fi
+          git diff --quiet "$prior" "$GITHUB_SHA" -- "${app_paths[@]}"
           python3 -B - "$prior" "$GITHUB_SHA" <<'PY'
           import subprocess
           import sys
@@ -318,6 +350,11 @@ jobs:
             private-worker|private-worker-boot) layout_options+=(--isolated-editor --repage-original --direct-original-boot) ;;
           esac
           if [[ "$RELEASE_SIGNED_CANDIDATE" == true ]]; then layout_options+=(--production); fi
+          if [[ "$SOURCE_DIFFUSION" == true ]]; then
+            [[ "$RELEASE_SIGNED_CANDIDATE" == true && "$EDITOR_DIAGNOSTICS" == private-worker ]]
+            helper_hash=$(jq -er '.sha256 | select(test("^[0-9a-f]{64}$"))' "$host/source-diffusion-helper.json")
+            layout_options+=(--runtime-helper "$host/libfovmod.so" --runtime-helper-sha256 "$helper_hash")
+          fi
           python3 local-app/compose.py --host "$host_apk" "${host_pin[@]}" \
             --runtime "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" --host-dex "$host/classes.dex" \
             --runtime-dex "$work/unity.dex" --bridge "$host/libelichika_mv_host.so" \
@@ -349,6 +386,11 @@ jobs:
             apksigner sign --ks "$work/qa.jks" --ks-pass pass:android --out "$work/local.apk" "$work/aligned.apk"
           fi
           apksigner verify "$work/local.apk"
+          if [[ "$SOURCE_DIFFUSION" == true ]]; then
+            installed_hash=$(unzip -p "$work/local.apk" lib/arm64-v8a/libfovmod.so | sha256sum | cut -d ' ' -f 1)
+            [[ "$installed_hash" == "$helper_hash" ]]
+            cp "$host/source-diffusion-helper.json" "$work/evidence/"
+          fi
       - name: Verify and launch the exact nondebuggable Android release candidate
         if: inputs.release_signed_candidate
         shell: bash

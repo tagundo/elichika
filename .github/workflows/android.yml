@@ -34,6 +34,10 @@ on:
         description: "Compose a nondebuggable Original MV APK, sign it with the official update key, and test a clean install"
         type: boolean
         default: false
+      original_mv_source_diffusion:
+        description: "Compile original-engine stage diffusion for the artifact-only signed Android candidate"
+        type: boolean
+        default: false
       original_mv_song_install_qa:
         description: "Install the private 0540 song pack twice through the signed Android app"
         type: boolean
@@ -190,6 +194,7 @@ jobs:
       editor_host_sha256: ${{ needs.build.outputs.apk_sha256 }}
       editor_host_run_id: ${{ inputs.original_mv_editor_host_run }}
       release_signed_candidate: true
+      source_diffusion: ${{ inputs.original_mv_source_diffusion }}
       verify_mv_song_install: ${{ inputs.original_mv_song_install_qa }}
       release_version_name: ${{ needs.build.outputs.version_name || inputs.build_version }}
       release_version_code: ${{ needs.build.outputs.version_code }}

@@ -66,7 +66,8 @@ REQUIRED_SOURCES = frozenset({"build_android_mv.py", "android/build_menu_dex.py"
     {name for name, _ in NATIVE_UNITS})
 JNI_EXPORTS = frozenset({"JNI_OnLoad"} |
     {"Java_com_klab_lovelive_allstars_fovmod_FovMod_"+name for name in
-     ("nativeConfigure", "nativeCaptureExportFov", "nativeApplyExportFov", "nativeRestoreExportFov")} |
+     ("nativeConfigure", "nativeCaptureExportFov", "nativeApplyExportFov", "nativeRestoreExportFov",
+      "nativeBindOriginalMvDiffusion")} |
     {"Java_com_klab_lovelive_allstars_fovmod_AndroidMVExport_"+name for name in
      ("nativeQuery", "nativePrepare", "nativePreparedInfo", "nativeBegin", "nativeRelease", "nativeCancel",
       "nativeQueueSelection", "nativeQueueOpen", "nativeBackgroundSurfaceChanged")})

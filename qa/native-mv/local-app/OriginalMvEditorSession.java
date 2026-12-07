@@ -390,6 +390,7 @@ final class OriginalMvEditorSession implements OriginalMvEditorTransport {
     private void tickOnUnityThread() {
         final UnityMvHost.SceneSignals sink = signals;
         if (sink == null) return;
+        if (worker) FovMod.bindOriginalMvDiffusion();
         final int stage = NativeMvActivity.tickOriginalUnity();
         if (stage == lastStage) return;
         lastStage = stage;

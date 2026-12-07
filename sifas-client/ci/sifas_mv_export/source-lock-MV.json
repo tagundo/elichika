@@ -85,16 +85,16 @@
       "sha256": "4cf4fbdfd9ee4a329acad30726c076caa4164b95d41c0713847900dce2d8cc09"
     },
     "android/android_mv_export_jni.cpp": {
-      "bytes": 20364,
-      "sha256": "7be8ea2b3dc418f4b5be44a55226d1dd95b48b8c0939fb9d35c8b86ab6bd4c0f"
+      "bytes": 20546,
+      "sha256": "22a02b5c38cae3ced7b6d2f52e1ac3e09ae20a888a39c57cf124f99f6a091968"
     },
     "android/android_mv_game_bindings.cpp": {
-      "bytes": 164343,
-      "sha256": "2ac56fe74f12cc9cba0a4b5a82572325cb373c832dc2105cf6721fe03f90f01c"
+      "bytes": 166534,
+      "sha256": "164a864c7083f7e709931812b7f130a8612d6b1bb83ec05fafd51bc8ec7514f6"
     },
     "android/android_mv_game_bindings.h": {
-      "bytes": 5112,
-      "sha256": "5d1490005f501d2f23507d48283220ac042e4ca473d6158b94198ed16caed719"
+      "bytes": 5158,
+      "sha256": "c66050c40b257ba509c1857c59dca4417d612326134c887da00cc923d428cccb"
     },
     "android/android_mv_patch_plan.json": {
       "bytes": 78646,
@@ -121,8 +121,8 @@
       "sha256": "546b70e48581613d084e9f918967a13ecdbb2865046b01b441bce0da752a8a11"
     },
     "android/android_mv_source_diffusion.h": {
-      "bytes": 22608,
-      "sha256": "a44d769009b93da652e50af9bb65f3f2c4ac167ce979f3c20fcb54f6c226e87d"
+      "bytes": 26822,
+      "sha256": "11dcc6177ee4b62fe5d1b29f5d9fd02b52c2174f9787e2f67187579736d85d99"
     },
     "android/audit_mv_game_bindings.py": {
       "bytes": 6180,
@@ -293,12 +293,12 @@
       "sha256": "e8ba5a5fb2f17c6685104a1a63e7f385d6b21d2ff77ccf38176e95871d961d33"
     },
     "android/test_mv_source_diffusion.py": {
-      "bytes": 6527,
-      "sha256": "4244784751fbe8615dec1e486bc12d02f45176994fcd74b2b128c95acd8fab09"
+      "bytes": 8527,
+      "sha256": "9bc013602badb197dd2fa7cf074905c3ff58ec2cf3358e67e2ff445668bce0f2"
     },
     "build_android_mv.py": {
-      "bytes": 22041,
-      "sha256": "4e3cb4280c61d795c27b038f2d1f544241b5f43db178771ca1310e16d09f8a8b"
+      "bytes": 22080,
+      "sha256": "c7b7f4b9abc7976e6a0761b7019d753a0f3fa2eb2aee903bdbc192290585cc4c"
     },
     "metadata/client_build_version.py": {
       "bytes": 4300,

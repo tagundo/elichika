@@ -135,7 +135,7 @@ pthread_t unity_thread;
 bool thread_known,installed,runtime_ready,runtime_rejected,advancing,awaiting_capture,have_tick,finishing,abandoned,request_busy;
 bool resolution_ready,render_state_saved,render_chain_rebuilt,cameras_suspended;
 std::atomic<bool> scoped_render_dimensions{false};
-bool quarantined;
+bool quarantined, editor_diffusion_bound;
 std::atomic<bool> active{false};
 uint32_t region,reentry;
 Sidecar *il_sidecar,*unity_sidecar;
@@ -2372,9 +2372,51 @@ bool exports(void *library) {
     return true;
 }
 }
-extern "C" int amv_game_try_bind_loaded() {
+namespace {
+bool editor_diffusion_ready;
+
+void editor_diffusion_time_update(void *manager) {
+    using Fn = void (*)(void *);
+    reinterpret_cast<Fn>(original.entry[TIME])(manager);
+    if (own_thread() && editor_diffusion_ready) diffusion::sweep();
+}
+
+void editor_diffusion_live_update(void *live, const void *info) {
+    using Fn = void (*)(void *, const void *);
+    reinterpret_cast<Fn>(original.entry[LIVE])(live, info);
+    if (!own_thread() || !e.thread_current()) return;
+    static bool attempted = false;
+    if (!attempted) {
+        attempted = true;
+        editor_diffusion_ready = diffusion::editor_camera_api();
+        if (!editor_diffusion_ready)
+            __android_log_print(ANDROID_LOG_WARN, "SIFAS-MV", "Original editor diffusion camera APIs unavailable");
+    }
+    if (editor_diffusion_ready) diffusion::update(live);
+}
+
+bool install_editor_diffusion(const Found &found) {
+    Sidecar *il = found.il.side, *unity = found.unity.side;
+    if (il->region != 1 || !il->original[LIVE] || !unity->original[TIME] || !e.string_new) return false;
+    original.entry[LIVE] = found.il.bias + il->original[LIVE];
+    original.entry[TIME] = found.unity.bias + unity->original[TIME];
+    region = il->region;
+    editor_diffusion_bound = true;
+    // All other slots stay null and dispatch directly to the stock
+    // instructions. The editor keeps its existing timeline/session host.
+    il->callback[LIVE] = reinterpret_cast<uintptr_t>(editor_diffusion_live_update);
+    unity->callback[TIME] = reinterpret_cast<uintptr_t>(editor_diffusion_time_update);
+    __atomic_store_n(&il->ready, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&unity->ready, 1, __ATOMIC_RELEASE);
+    return true;
+}
+
+int bind_loaded(bool editor_diffusion_only) {
     pthread_mutex_lock(&guard);
-    if(installed){pthread_mutex_unlock(&guard);return 1;}
+    if(installed||editor_diffusion_bound){
+        const int result = editor_diffusion_only == editor_diffusion_bound ? 1 : -1;
+        pthread_mutex_unlock(&guard);return result;
+    }
     Found found{};dl_iterate_phdr(find_image,&found);
     if(found.corrupt){pthread_mutex_unlock(&guard);return -1;}
     if(!found.il.bias||!found.unity.bias){pthread_mutex_unlock(&guard);return 0;}
@@ -2388,6 +2430,10 @@ extern "C" int amv_game_try_bind_loaded() {
     if(!library){pthread_mutex_unlock(&guard);return 0;}
     bool valid=exports(library);dlclose(library);
     if(!valid){pthread_mutex_unlock(&guard);return -1;}
+    if (editor_diffusion_only) {
+        const bool enabled = install_editor_diffusion(found);
+        pthread_mutex_unlock(&guard);return enabled ? 1 : -1;
+    }
     for(unsigned i=0;i<SLOTS;i++){
         Sidecar *side=i==TIME?unity:il;uintptr_t bias=i==TIME?found.unity.bias:found.il.bias;
         if(!side->original[i]||side->callback[i]){pthread_mutex_unlock(&guard);return -1;}
@@ -2411,3 +2457,7 @@ extern "C" int amv_game_try_bind_loaded() {
     cached.installed=1;cached.region=region;snprintf(cached.phase,sizeof(cached.phase),"waiting for loaded MV");
     pthread_mutex_unlock(&guard);return 1;
 }
+} // namespace
+
+extern "C" int amv_game_try_bind_loaded() { return bind_loaded(false); }
+extern "C" int amv_game_try_bind_editor_diffusion() { return bind_loaded(true); }

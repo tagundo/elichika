@@ -52,6 +52,57 @@ struct Session {
     bool attempted_carrier = false, prepared = false, attached = false;
 } session;
 
+// Original editor binds only this Unity camera subset. Standalone already
+// resolves the same members through its export runtime bootstrap.
+bool editor_camera_api() {
+    void *ld = klass("LLAS.Scene.Live", "LiveDirectorBase");
+    void *cm = klass("LLAS.Scene.Live.Components", "LiveCoreCameraManager");
+    void *core = klass("LLAS.Scene.Live.Components", "LiveCoreCamera");
+    void *music = klass("LLAS.Scene.Live.Components", "LiveMusicMachine");
+    void *quality = klass("LLAS.DM.ValueObject", "LiveQualitySettingVO");
+    void *object = klass("UnityEngine", "Object"), *camera = klass("UnityEngine", "Camera");
+    void *texture = klass("UnityEngine", "Texture"), *render = klass("UnityEngine", "RenderTexture");
+    void *component = klass("UnityEngine", "Component");
+    void *commands = klass("UnityEngine.Rendering", "CommandBuffer");
+    void *identifier = klass("UnityEngine.Rendering", "RenderTargetIdentifier");
+    if (!e.string_new || !identifier) return false;
+    uint32_t alignment = 0;
+    if (e.class_value_size(identifier, &alignment) != sizeof(RenderTargetIdentifier)) return false;
+    const char *uobj[] = {"UnityEngine.Object"}, *tex[] = {"UnityEngine.Texture"};
+    const char *target[] = {"UnityEngine.Rendering.RenderTargetIdentifier"};
+    const char *builtin[] = {"UnityEngine.Rendering.BuiltinRenderTextureType"};
+    const char *event[] = {"UnityEngine.Rendering.CameraEvent"};
+    const char *ctor[] = {"System.Int32", "System.Int32", "System.Int32", "UnityEngine.RenderTextureFormat",
+                          "UnityEngine.RenderTextureReadWrite"};
+    return method(&m.alive, object, "op_Implicit", true, "System.Boolean", 1, uobj) &&
+        method(&m.destroy, object, "Destroy", true, "System.Void", 1, uobj) &&
+        method(&m.camera_manager, ld, "get_CameraManager", false, "LLAS.Scene.Live.Components.LiveCoreCameraManager", 0) &&
+        method(&m.stage_manager, ld, "get_StageManager", false, "LLAS.Scene.Live.Components.LiveCoreStageManager", 0) &&
+        method(&m.music_machine, ld, "get_MusicMachine", false, "LLAS.Scene.Live.Components.LiveMusicMachine", 0) &&
+        method(&m.core_camera, core, "get_Camera", false, "UnityEngine.Camera", 0) &&
+        method(&m.quality_post_effect, quality, "get_PostEffect", false, "System.Boolean", 0) &&
+        method(&m.component_gameobject, component, "get_gameObject", false, "UnityEngine.GameObject", 0) &&
+        method(&m.camera_target, camera, "get_targetTexture", false, "UnityEngine.RenderTexture", 0) &&
+        method(&m.camera_commands, camera, "GetCommandBuffers", false, "UnityEngine.Rendering.CommandBuffer[]", 1, event) &&
+        method(&m.command_clear, commands, "Clear", false, "System.Void", 0) &&
+        method(&m.command_target, commands, "SetRenderTarget", false, "System.Void", 1, target) &&
+        method(&m.target_identifier, identifier, "op_Implicit", true, "UnityEngine.Rendering.RenderTargetIdentifier", 1, tex) &&
+        method(&m.builtin_identifier, identifier, "op_Implicit", true, "UnityEngine.Rendering.RenderTargetIdentifier", 1, builtin) &&
+        method(&m.texture_width, texture, "get_width", false, "System.Int32", 0) &&
+        method(&m.texture_height, texture, "get_height", false, "System.Int32", 0) &&
+        method(&m.rt_constructor, render, ".ctor", false, "System.Void", 5, ctor) &&
+        method(&m.rt_create, render, "Create", false, "System.Boolean", 0) &&
+        method(&m.rt_created, render, "IsCreated", false, "System.Boolean", 0) &&
+        field(&f.loading, music, "isLoading", "System.Boolean", 1) &&
+        field(&f.length, music, "<MusicLength>k__BackingField", "System.Int32", 4) &&
+        field(&f.camera_buffers[0], cm, "beforePostprocessingBuffer", "UnityEngine.RenderTexture", 8) &&
+        field(&f.camera_buffers[1], cm, "afterPostprocessingBuffer", "UnityEngine.RenderTexture", 8) &&
+        field(&f.camera_live_blur, cm, "isLiveEndBlur", "System.Boolean", 1) &&
+        field(&f.camera_skill_pause, cm, "isSkillCutinPause", "System.Boolean", 1) &&
+        field(&f.core_command_buffers, core, "commandBuffers", nullptr, 8) &&
+        field(&f.core_quality, core, "liveQualitySetting", "LLAS.DM.ValueObject.LiveQualitySettingVO", 8);
+}
+
 bool discovery_api() {
     if (api.discovery_attempted) return api.discovery_supported;
     api.discovery_attempted = true;

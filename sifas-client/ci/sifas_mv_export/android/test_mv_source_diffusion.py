@@ -147,11 +147,55 @@ int main() {
 '''
 
 
+WORKER_BINDER_HARNESS = r"""
+#include <cassert>
+#include <cstdint>
+enum Slot { TIME, LIVE, MUSIC, MEMBER, OVERLAY, WIDTH, HEIGHT, LATE, POST, SLOTS };
+struct Sidecar {
+ uint32_t ready = 0, region = 1;
+ uintptr_t original[SLOTS]{}, callback[SLOTS]{};
+};
+struct Image { uintptr_t bias; Sidecar *side; };
+struct Found { Image il, unity; };
+struct { bool string_new = true; } e;
+struct { uintptr_t entry[SLOTS]{}; } original;
+uint32_t region;
+bool editor_diffusion_bound;
+void editor_diffusion_live_update(void *, const void *) {}
+void editor_diffusion_time_update(void *) {}
+
+ACTUAL_FUNCTIONS
+
+int main() {
+ Sidecar il, unity;
+ Found found{{0x1000,&il},{0x2000,&unity}};
+ il.original[LIVE] = 0x20;
+ unity.original[TIME] = 0x40;
+ il.region = 2;
+ assert(!install_editor_diffusion(found));
+ assert(!il.ready && !unity.ready && !editor_diffusion_bound);
+ il.region = 1;
+ e.string_new = false;
+ assert(!install_editor_diffusion(found));
+ assert(!il.ready && !unity.ready && !editor_diffusion_bound);
+ e.string_new = true;
+ assert(install_editor_diffusion(found));
+ assert(il.ready == 1 && unity.ready == 1 && region == 1 && editor_diffusion_bound);
+ assert(original.entry[LIVE] == 0x1020 && original.entry[TIME] == 0x2040);
+ for (unsigned slot = 0; slot < SLOTS; ++slot) {
+  assert((il.callback[slot] != 0) == (slot == LIVE));
+  assert((unity.callback[slot] != 0) == (slot == TIME));
+  if (slot != TIME && slot != LIVE) assert(!original.entry[slot]);
+ }
+ assert(il.callback[LIVE] == reinterpret_cast<uintptr_t>(editor_diffusion_live_update));
+ assert(unity.callback[TIME] == reinterpret_cast<uintptr_t>(editor_diffusion_time_update));
+ return 0;
+}
+"""
+
+
 class SourceDiffusionTest(unittest.TestCase):
-    def test_command_order_detach_and_authored_controls(self):
-        source_text = HEADER.read_text()
-        methods = '\n'.join(function(source_text, name) for name in FUNCTIONS)
-        source = HARNESS.replace('ACTUAL_FUNCTIONS', methods)
+    def compile_and_run(self, source):
         with tempfile.TemporaryDirectory() as folder:
             cpp = Path(folder, 'test.cpp')
             cpp.write_text(source)
@@ -159,6 +203,17 @@ class SourceDiffusionTest(unittest.TestCase):
             subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++17', '-Wall', '-Wextra', '-Werror',
                 str(cpp), '-o', str(executable)], check=True)
             subprocess.run([str(executable)], check=True)
+
+
+    def test_command_order_detach_and_authored_controls(self):
+        source_text = HEADER.read_text()
+        methods = '\n'.join(function(source_text, name) for name in FUNCTIONS)
+        self.compile_and_run(HARNESS.replace('ACTUAL_FUNCTIONS', methods))
+
+    def test_worker_binds_only_live_and_clock_sweep(self):
+        source_text = HEADER.with_name('android_mv_game_bindings.cpp').read_text()
+        install = function(source_text, 'install_editor_diffusion')
+        self.compile_and_run(WORKER_BINDER_HARNESS.replace('ACTUAL_FUNCTIONS', install))
 
 
 if __name__ == '__main__':

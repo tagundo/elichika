@@ -375,3 +375,8 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_klab_lovelive_allstars_fovmod_AndroidMVExport_nativeBackgroundSurfaceChanged(JNIEnv *,jclass) {
     amv_game_surface_changed();
 }
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_klab_lovelive_allstars_fovmod_FovMod_nativeBindOriginalMvDiffusion(JNIEnv *, jclass) {
+    return amv_game_try_bind_editor_diffusion();
+}
