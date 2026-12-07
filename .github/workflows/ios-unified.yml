@@ -9,6 +9,9 @@ on:
       version:
         type: string
         default: ''
+      source_ref:
+        type: string
+        default: ''
       skip_menu_probe:
         type: boolean
         default: false
@@ -38,7 +41,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: ios-unified-${{ github.sha }}-${{ inputs.mode }}
+  group: ios-unified-${{ inputs.source_ref || github.sha }}-${{ inputs.mode }}
   cancel-in-progress: false
 
 jobs:
@@ -52,11 +55,32 @@ jobs:
       - name: Check out exact reviewed implementation and official data
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.source_ref || github.sha }}
           submodules: recursive
           # Official SQL validators compare the historical Harasho baseline.
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Record the exact source and runtime gitlinks
+        shell: bash
+        env:
+          EXPECTED_SOURCE: ${{ inputs.source_ref || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          for module in assets modtools; do
+            test "$(git -C "$module" rev-parse HEAD)" = "$(git rev-parse "HEAD:$module")"
+          done
+          if [ "$GITHUB_SHA" != "$EXPECTED_SOURCE" ]; then
+            git merge-base --is-ancestor "$EXPECTED_SOURCE" "$GITHUB_SHA"
+            test "$(git diff --name-only "$EXPECTED_SOURCE" "$GITHUB_SHA" | paste -sd ' ' -)" = '.github/workflows/ios-unified-exact-release.yml .github/workflows/ios-unified.yml'
+          fi
+          mkdir -p "$RUNNER_TEMP/ios-evidence"
+          {
+            printf 'workflow %s\n' "$GITHUB_SHA"
+            printf 'app %s\n' "$EXPECTED_SOURCE"
+            git ls-tree HEAD assets modtools sifas-client
+          } | tee "$RUNNER_TEMP/ios-evidence/release-source-pins.txt"
 
       - name: Set up Go compiler for the actual in-process backend
         if: ${{ inputs.mode != 'runtime-inputs' }}
@@ -218,6 +242,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           BUILD_MODE: ${{ inputs.mode }}
           REQUESTED_VERSION: ${{ inputs.version }}
+          EXPECTED_SOURCE: ${{ inputs.source_ref || github.sha }}
           REUSE_INLINE_PAYLOAD: ${{ inputs.reuse_inline_payload }}
         run: |
           set -euo pipefail
@@ -238,7 +263,10 @@ jobs:
               --game-input "$RUNNER_TEMP/ios-verified-game.ipa" \
               --game-provenance "$RUNNER_TEMP/ios-evidence/game-input-provenance.json"
           fi
-          python3 -B ios/ci/run_build.py --mode "$BUILD_MODE" --repo . \
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          # The dispatch commit is recorded separately above. Keep the existing
+          # run_build source guard bound to the independently verified checkout.
+          GITHUB_SHA="$EXPECTED_SOURCE" python3 -B ios/ci/run_build.py --mode "$BUILD_MODE" --repo . \
             --work "$RUNNER_TEMP/ios-build" --evidence "$RUNNER_TEMP/ios-evidence" \
             --delivery "$RUNNER_TEMP/ios-candidate" --version "$REQUESTED_VERSION" \
             --built-inputs "$RUNNER_TEMP/ios-built-inputs" \
@@ -249,8 +277,12 @@ jobs:
         if: ${{ inputs.mode == 'full-candidate' || inputs.mode == 'experimental-parity' }}
         env:
           BUILD_MODE: ${{ inputs.mode }}
+          EXPECTED_SOURCE: ${{ inputs.source_ref || github.sha }}
         run: |
           set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          # Keep both unchanged native-proof guards tied to the source checkout.
+          export GITHUB_SHA="$EXPECTED_SOURCE"
           set --
           if [ "$BUILD_MODE" = full-candidate ]; then
             set -- --require-editing-codecs
@@ -302,7 +334,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: elichika-ios-verified-shared-payload-NOT-IPA-${{ github.sha }}
+          name: elichika-ios-verified-shared-payload-NOT-IPA-${{ inputs.source_ref || github.sha }}
           path: ${{ runner.temp }}/ios-verified-payload-retention/
           if-no-files-found: error
           compression-level: 0
@@ -312,7 +344,7 @@ jobs:
         if: ${{ inputs.mode == 'runtime-inputs' && success() }}
         uses: actions/upload-artifact@v4
         with:
-          name: elichika-ios-runtime-inputs-NOT-IPA-${{ github.sha }}
+          name: elichika-ios-runtime-inputs-NOT-IPA-${{ inputs.source_ref || github.sha }}
           path: ${{ runner.temp }}/ios-built-inputs/
           if-no-files-found: error
           compression-level: 0
@@ -322,7 +354,7 @@ jobs:
         if: ${{ inputs.mode == 'full-candidate' && success() }}
         uses: actions/upload-artifact@v4
         with:
-          name: elichika-sifas-ios-UNTESTED-${{ github.sha }}
+          name: elichika-sifas-ios-UNTESTED-${{ inputs.source_ref || github.sha }}
           path: ${{ runner.temp }}/ios-candidate/
           if-no-files-found: error
           compression-level: 0
@@ -332,7 +364,7 @@ jobs:
         if: ${{ (inputs.mode == 'experimental-candidate' || inputs.mode == 'experimental-package' || inputs.mode == 'experimental-parity') && success() }}
         uses: actions/upload-artifact@v4
         with:
-          name: elichika-sifas-EXPERIMENTAL-ARCHIVE_PENDING-UNTESTED_DEVICE-${{ github.sha }}
+          name: elichika-sifas-EXPERIMENTAL-ARCHIVE_PENDING-UNTESTED_DEVICE-${{ inputs.source_ref || github.sha }}
           path: ${{ runner.temp }}/ios-candidate/
           if-no-files-found: error
           compression-level: 0
@@ -342,7 +374,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: elichika-ios-${{ inputs.mode }}-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          name: elichika-ios-${{ inputs.mode }}-evidence-${{ inputs.source_ref || github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ios-evidence/
           if-no-files-found: warn
           retention-days: 7
