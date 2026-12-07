@@ -41,6 +41,7 @@ struct Bindings {
     void *renderer_type = nullptr, *mesh_filter_type = nullptr;
     bool discovery_attempted = false, discovery_supported = false;
     bool renderer_attempted = false, renderer_supported = false;
+    Method material_hide_flags;
 } api;
 struct Session {
     Retained owner, stage, model, carrier, camera, source, stock_commands, commands;
@@ -50,6 +51,7 @@ struct Session {
     uint64_t surface = 0;
     double retry_after = 0;
     bool attempted_carrier = false, prepared = false, attached = false;
+    Retained authored[4];
 } session;
 
 // Original editor binds only this Unity camera subset. Standalone already
@@ -142,6 +144,8 @@ bool renderer_api() {
     const char *blit[] = {"UnityEngine.Texture", "UnityEngine.Rendering.RenderTargetIdentifier",
                           "UnityEngine.Material", "System.Int32"};
     const char *filter[] = {"UnityEngine.FilterMode"}, *wrap[] = {"UnityEngine.TextureWrapMode"};
+    const char *hide_flags[] = {"UnityEngine.HideFlags"};
+    method(&api.material_hide_flags, obj, "set_hideFlags", false, "System.Void", 1, hide_flags);
     api.renderer_supported =
         field(&api.command_pointer, command, "m_Ptr", "System.IntPtr", sizeof(uintptr_t)) &&
         method(&api.get_component, go, "GetComponent", false, "UnityEngine.Component", 1, type) &&
@@ -200,13 +204,14 @@ bool stop_rendering() {
     session.source.reset();
     session.camera.reset();
     for (auto &texture : session.target) destroy(texture);
+    for (auto &material : session.material) destroy(material);
     session.width = session.height = 0;
     return true;
 }
 
 bool clear_stage() {
     if (!stop_rendering()) return false;
-    for (auto &material : session.material) destroy(material);
+    for (auto &material : session.authored) material.reset();
     session.carrier.reset();
     session.model.reset();
     session.stage.reset();
@@ -279,14 +284,26 @@ bool load_carrier(void *transform, bool *enabled) {
     for (size_t pass = 0; valid && pass < 4; ++pass) valid = validated_material(element(array, pass), pass);
     valid = valid && read_controls(element(array, 1), element(array, 2), element(array, 3), enabled);
     if (valid && !*enabled) { material_array.reset(); return true; }
-    for (size_t pass = 0; valid && pass < 4; ++pass) {
-        void *copy = e.object_new(api.material_copy.owner), *args[] = {element(array, pass)};
-        valid = session.material[pass].retain(copy) && invoke_void(api.material_copy, copy, args);
-    }
+    for (size_t pass = 0; valid && pass < 4; ++pass) valid = session.authored[pass].retain(element(array, pass));
     material_array.reset();
     valid = valid && session.carrier.retain(carrier);
-    if (!valid) for (auto &material : session.material) destroy(material);
+    if (!valid) for (auto &material : session.authored) material.reset();
     return valid;
+}
+
+bool clone_materials() {
+    // Unity can unload native Material objects across a viewport rebind. The
+    // stage owns the originals. Each render attachment owns its private copies.
+    for (size_t pass = 0; pass < 4; ++pass) {
+        void *source = session.authored[pass].get();
+        if (!alive(source)) return false;
+        void *copy = e.object_new(api.material_copy.owner), *args[] = {source};
+        if (!session.material[pass].retain(copy) || !invoke_void(api.material_copy, copy, args) || !alive(copy)) return false;
+        int32_t keep = 32; // UnityEngine.HideFlags.DontUnloadUnusedAsset
+        void *flags[] = {&keep};
+        if (api.material_hide_flags.info) invoke_void(api.material_hide_flags, copy, flags);
+    }
+    return true;
 }
 
 void *stock_buffer(void *core) {
@@ -345,7 +362,7 @@ bool blit(void *buffer, void *texture, RenderTargetIdentifier &destination, size
 }
 
 bool attach(void *camera, void *source, void *original, int32_t width, int32_t height, uint64_t current_surface) {
-    if (!expected_order(camera, original)) return false;
+    if (!expected_order(camera, original) || !clone_materials()) return false;
     int32_t half_width = width / 2, half_height = height / 2;
     RenderTargetIdentifier destinations[3]{}, screen{}, current{};
     for (size_t index = 0; index < 3; ++index) {
@@ -441,6 +458,7 @@ void update(void *live) {
         bool buffers_valid = true;
         for (const auto &target : session.target)
             buffers_valid = buffers_valid && value(m.rt_created, target.get(), &created) && created;
+        for (const auto &material : session.material) buffers_valid = buffers_valid && alive(material.get());
         if (buffers_valid) return;
     }
     if (!stop_rendering() || now() < session.retry_after) return;
