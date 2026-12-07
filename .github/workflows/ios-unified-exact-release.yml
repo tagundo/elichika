@@ -1,0 +1,17 @@
+name: Build the verified-source Elichika 2026.12.07.1 unified IPA
+
+on:
+  push:
+    branches: [codex/ios-unified-release-20261207.1-verified]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  candidate:
+    uses: ./.github/workflows/ios-unified.yml
+    with:
+      mode: full-candidate
+      version: '2026.12.07.1'
+      source_ref: 9fa573962d7fc1169c85823e31364e9e0679c1f6
