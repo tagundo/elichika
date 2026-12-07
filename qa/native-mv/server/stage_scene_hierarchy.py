@@ -139,7 +139,7 @@ def _component_paths(env, root_id, expected, shaft_paths=None):
 
 def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emission_shader=None, emission_colors=None,
                       cube_template=None, cube_bindings=None, lights=None, specular=None, specular_textures=None,
-                      laser_shader=None, shafts=None, cracker=None):
+                      laser_shader=None, shafts=None, cracker=None, fog=None):
     """Return UnityFS with joint-local rigid geometry and a stable stage scene identity."""
     images, names, tints = _palette(document, textures)
     nodes, paths = _joints(document, len(images))
@@ -178,7 +178,7 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
     if emission_shader is not None and emission_colors:
         programs = bind_stage_emission(mesh.assets_file, material_ids,
                                        emission_shader, emission_colors, reflections=reflections,
-                                       lights=lights, specular=specular, specular_textures=specular_textures)
+                                       lights=lights, specular=specular, specular_textures=specular_textures, fog=fog)
         neutral_lightmap = neutral_lightmap or bool(programs)
     if laser_shader is not None:
         bind_laser_shader(mesh.assets_file, laser_shader, material_ids)
@@ -272,6 +272,8 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
         if lights is not None:
             receipt["sourceStageLights"] = sum(bool(row.get("light", {}).get("groupMask", 0) & 1) for row in lights)
             receipt["specularMaterials"] = len(specular or {})
+        if fog is not None and fog["intensity"] > 0:
+            receipt["sourceStageFog"] = {key: fog[key] for key in ("nearColor", "farColor", "near", "far", "intensity")}
     if cubes or shaft_id is not None or cracker_shader_id is not None:
         assets_file = next(file for file in reopened.assets if file.name == mesh.assets_file.name)
     if cubes:
@@ -300,7 +302,9 @@ def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=
     """Use a stage imported by the workbench directly in a Unity scene."""
     document = stage["hierarchy"]
     colors, cube_bindings, specular = {}, {}, {}
-    lights = stage["sourceLighting"].get("light", {}).get("records", ()) if source_lighting else None
+    source_light = stage["sourceLighting"].get("light", {}) if source_lighting else {}
+    lights = source_light.get("records", ()) if source_lighting else None
+    fog = source_light.get("sections", {}).get("fogData")
     if emission_shader is not None:
         palette = []
         for item in document["materials"]:
@@ -330,7 +334,7 @@ def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=
                                  emission_shader=emission_shader, emission_colors=colors,
                                  cube_template=cube_template, cube_bindings=cube_bindings,
                                  lights=lights, specular=specular, specular_textures=stage.get("specularTextures"),
-                                 laser_shader=laser_shader, shafts=shafts, cracker=cracker)
+                                 laser_shader=laser_shader, shafts=shafts, cracker=cracker, fog=fog)
 
 
 def main():

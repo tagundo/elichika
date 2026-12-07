@@ -93,7 +93,36 @@ def stage_light_source(records):
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
-def _emission_subprogram(raw, lighting=None):
+def stage_fog_source(fog):
+    """Compile the common SIFAC stage material's distance-fog calculation."""
+    if fog is None:
+        return b""
+    near, far, density = (fog.get(field) for field in ("near", "far", "intensity"))
+    if not all(type(value) in (int, float) and math.isfinite(value) for value in (near, far, density)):
+        raise ValueError("A source stage fog record has invalid distances or density.")
+    if density == 0:
+        return b""
+    if not 0 <= near < far or not 0 < density <= 1:
+        raise ValueError("A source stage fog record has an unsupported range or density.")
+
+    colors = []
+    for field in ("nearColor", "farColor"):
+        rgba = fog.get(field)
+        if not isinstance(rgba, (list, tuple)) or len(rgba) != 4 or any(
+            type(channel) is not int or not 0 <= channel <= 255 for channel in rgba
+        ):
+            raise ValueError("A source stage fog record has invalid color bytes.")
+        colors.append(_vector3([channel / 255 for channel in rgba[:3]]))
+
+    near_rgb, far_rgb = colors
+    return (f"    highp float stageFogRamp = clamp((length(stageEye) - {near:.9e})"
+            f" / {far - near:.9e}, 0.0, 1.0);\n"
+            f"    highp float stageFogWeight = stageFogRamp * {density:.9e};\n"
+            f"    highp vec3 stageFogColor = mix({near_rgb}, {far_rgb}, stageFogWeight);\n"
+            "    SV_Target0.rgb = mix(SV_Target0.rgb, stageFogColor, stageFogWeight);\n").encode("ascii")
+
+
+def _emission_subprogram(raw, lighting=None, fog=b""):
     reader = EndianBinaryReader(raw, endian="<")
     variant = ShaderSubProgram(reader)
     code = variant.m_ProgramCode
@@ -114,7 +143,7 @@ def _emission_subprogram(raw, lighting=None):
         if any(token not in fragment for token in (b"samplerCube _Cube;", b"vec3 _WorldSpaceCameraPos;",
                                                    b"vec3 vs_TEXCOORD2;", b"vec3 vs_TEXCOORD3;")):
             raise ValueError("The Stage shader has an incompatible cube reflection variant.")
-        effect = _REFLECTION_COLOR + (lighting or b"") + effect
+        effect = _REFLECTION_COLOR + (lighting or b"") + effect + fog
     rewritten = vertex + found + fragment.replace(_MAIN_EXIT, effect + _MAIN_EXIT)
     return _replace_program_code(raw, reader, variant, rewritten)
 
@@ -136,7 +165,7 @@ def _replace_program_code(raw, reader, variant, rewritten):
     return updated
 
 
-def _rewrite_blob(raw, lighting=None):
+def _rewrite_blob(raw, lighting=None, fog=b""):
     if len(raw) < _DWORD.size:
         raise ValueError("The Stage shader program directory is truncated.")
     count, = _DWORD.unpack_from(raw)
@@ -151,7 +180,7 @@ def _rewrite_blob(raw, lighting=None):
             raise ValueError("The Stage shader has invalid program bounds.")
         output.extend(raw[cursor:offset])
         original = raw[offset:offset + length]
-        program = _emission_subprogram(original, lighting)
+        program = _emission_subprogram(original, lighting, fog)
         _ENTRY.pack_into(output, _DWORD.size + index * _ENTRY.size, len(output), len(program))
         output.extend(program)
         changed += program != original
@@ -162,7 +191,7 @@ def _rewrite_blob(raw, lighting=None):
     return bytes(output), changed
 
 
-def independent_stage_emission(shader, *, lights=None):
+def independent_stage_emission(shader, *, lights=None, fog=None):
     """Return a new local Shader tree that adds linear RGB emission.
 
     Bind materials using the emissive keyword and an explicit black
@@ -180,7 +209,8 @@ def independent_stage_emission(shader, *, lights=None):
             or not 0 < tree["decompressedLengths"][0] <= _MAX_BLOB_BYTES):
         raise ValueError("The Stage shader template has an incompatible GLES program layout.")
     blob = CompressionHelper.decompress_lz4(bytes(tree["compressedBlob"]), tree["decompressedLengths"][0])
-    updated, count = _rewrite_blob(blob, stage_light_source(lights) if lights is not None else None)
+    updated, count = _rewrite_blob(blob, stage_light_source(lights) if lights is not None else None,
+                                   stage_fog_source(fog))
     packed = CompressionHelper.compress_lz4(updated)
     tree.update(m_Name="Elichika/StageEmission", compressedBlob=packed,
                 compressedLengths=[len(packed)], decompressedLengths=[len(updated)])
@@ -206,7 +236,7 @@ def _current_tree(obj):
 
 
 def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *, reflections=None,
-                        lights=None, specular=None, specular_textures=None):
+                        lights=None, specular=None, specular_textures=None, fog=None):
     """Bind a local shader and mask to the supplied imported material objects."""
     if not emission_by_name:
         return 0
@@ -295,7 +325,7 @@ def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *
         saved.update(m_TexEnvs=list(envs.items()), m_Colors=list(colors.items()), m_Floats=list(floats.items()))
         updates.append((material, tree))
 
-    shader, programs = independent_stage_emission(template, lights=lights)
+    shader, programs = independent_stage_emission(template, lights=lights, fog=fog)
     if shader["m_NonModifiableTextures"] or any(ref["m_FileID"] != 0 for ref in shader["m_Dependencies"]):
         raise ValueError("The local emission shader contains unsupported external dependencies.")
     shader["m_Dependencies"] = [{**ref, "m_FileID": file_id} for ref in shader["m_Dependencies"]]
