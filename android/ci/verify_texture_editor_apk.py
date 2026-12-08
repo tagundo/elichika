@@ -25,7 +25,7 @@ STATIC_FILES = tuple("webtools/web/" + name for name in (
     "static/viewer-transplants.js", "static/viewer-rig.js", "static/panel-settings.js", "static/viewer-texture-tools.js",
     "static/viewer-texture-tools.css", "static/texture-panel-expand.js",
     "static/texture-panel-expand.css", "static/vendor/fflate-0.8.2/fflate.min.js",
-    "static/mv-studio.js", "static/mv-studio-scene.js", "static/mv-studio.css",
+    "static/mv-studio.js", "static/mv-studio-native.js", "static/mv-studio-scene.js", "static/mv-studio.css",
     "static/mv-studio-lighting.js", "static/mv-studio-penlight.js",
     "static/mv-studio-props.js", "static/mv-studio-split.js",
     "static/mv-studio-stage-material.js", "static/mv-studio-stage-coloring.js", "static/mv-studio-physics.js",
@@ -50,6 +50,7 @@ MODTOOLS_ROOT_MODULES = (
 MODULES = (
     "webtools/server", "webtools/i18n", "webtools/core/viewer_texture_tools",
     "mv_studio_live", "mv_studio_manage", "mv_studio_native_assets", "webtools/core/mv_studio",
+    "mv_song_pack", "mv_song_stage_review",
     "webtools/core/mv_studio_game", "webtools/core/mv_studio_timeline", "webtools/core/mv_studio_quality",
     "webtools/core/mv_studio_props", "webtools/core/mv_studio_split",
     "webtools/core/mv_studio_stage_materials", "webtools/core/mv_studio_stage_coloring",
