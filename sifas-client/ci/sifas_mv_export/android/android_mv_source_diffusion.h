@@ -56,7 +56,8 @@ struct Bindings {
     bool discovery_attempted = false, discovery_supported = false;
     bool renderer_attempted = false, renderer_supported = false;
     Method material_hide_flags, execute_commands;
-    Method depth_mode, orthographic, near_clip, far_clip, reversed_depth, depth_property_id, global_depth, rt_format;
+    Method depth_mode, orthographic, near_clip, far_clip, reversed_depth, graphics_device_type;
+    Method depth_property_id, global_depth, rt_format;
     int32_t depth_property = 0;
     bool depth_attempted = false, depth_supported = false;
 } api;

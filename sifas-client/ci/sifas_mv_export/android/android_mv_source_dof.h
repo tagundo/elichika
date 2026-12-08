@@ -8,13 +8,18 @@ bool bind_depth_api() {
     if (api.depth_attempted) return api.depth_supported;
     api.depth_attempted = true;
     void *camera = klass("UnityEngine", "Camera"), *shader = klass("UnityEngine", "Shader");
+    void *system = klass("UnityEngine", "SystemInfo");
+    // The stock Android GL IL2CPP metadata strips usesReversedZBuffer.
+    // Unity's OpenGLES3 device uses forward depth. Other APIs still need
+    // the engine's explicit depth-direction property.
+    if (!method(&api.reversed_depth, system, "get_usesReversedZBuffer", true, "System.Boolean", 0) &&
+        !method(&api.graphics_device_type, system, "get_graphicsDeviceType", true,
+                "UnityEngine.Rendering.GraphicsDeviceType", 0)) return false;
     const char *integer[] = {"System.Int32"}, *string[] = {"System.String"};
     if (!method(&api.depth_mode, camera, "get_depthTextureMode", false, "UnityEngine.DepthTextureMode", 0) ||
         !method(&api.orthographic, camera, "get_orthographic", false, "System.Boolean", 0) ||
         !method(&api.near_clip, camera, "get_nearClipPlane", false, "System.Single", 0) ||
         !method(&api.far_clip, camera, "get_farClipPlane", false, "System.Single", 0) ||
-        !method(&api.reversed_depth, klass("UnityEngine", "SystemInfo"), "get_usesReversedZBuffer",
-                true, "System.Boolean", 0) ||
         !method(&api.depth_property_id, shader, "PropertyToID", true, "System.Int32", 1, string) ||
         !method(&api.global_depth, shader, "GetGlobalTexture", true, "UnityEngine.Texture", 1, integer) ||
         !method(&api.rt_format, klass("UnityEngine", "RenderTexture"), "get_format",
@@ -22,6 +27,15 @@ bool bind_depth_api() {
     void *name[] = {e.string_new("_CameraDepthTexture")};
     api.depth_supported = name[0] && value(api.depth_property_id, nullptr, &api.depth_property, name);
     return api.depth_supported;
+}
+
+bool reversed_depth(uint8_t *reversed) {
+    if (api.reversed_depth.info) return value(api.reversed_depth, nullptr, reversed);
+    constexpr int32_t open_gles_3 = 11; // UnityEngine.Rendering.GraphicsDeviceType.OpenGLES3
+    int32_t graphics_device = -1;
+    if (!value(api.graphics_device_type, nullptr, &graphics_device) || graphics_device != open_gles_3) return false;
+    *reversed = 0;
+    return true;
 }
 
 bool projection(void *camera, float mode, Vector *values) {
@@ -33,7 +47,7 @@ bool projection(void *camera, float mode, Vector *values) {
         !value(api.orthographic, camera, &ortho) || ortho ||
         !value(api.near_clip, camera, &near) || !value(api.far_clip, camera, &far) ||
         !within(near, 0.00001f, 1000) || !within(far, near + 0.01f, 100000) ||
-        !value(api.reversed_depth, nullptr, &reversed)) return false;
+        !reversed_depth(&reversed)) return false;
     *values = {near, far, static_cast<float>(reversed), mode};
     return true;
 }
