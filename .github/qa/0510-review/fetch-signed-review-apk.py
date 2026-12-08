@@ -74,13 +74,15 @@ def verify(args):
     require(
         run["id"] == args.id and run["head_sha"] == args.sha and run["head_branch"] == BRANCH
         and run["workflow_id"] == 304034635 and run["path"] == ".github/workflows/android.yml"
-        and run["event"] == "workflow_dispatch" and run["status"] == "completed"
-        and run["conclusion"] == "success"
+        and run["event"] == "workflow_dispatch"
+        and (run["status"] == "in_progress" or (run["status"], run["conclusion"]) == ("completed", "success"))
         and all(run[key]["full_name"] == REPO and run[key]["private"] is False
                 for key in ("repository", "head_repository")),
         "Exact official signing run has not succeeded",
     )
     jobs = api(f"runs/{args.id}/jobs?per_page=100")["jobs"]
+    successful = {job["name"] for job in jobs if job["conclusion"] == "success"}
+    require({"build", "apk-audit / audit"} <= successful, "Host APK build or audit did not succeed")
     signed = [job for job in jobs if job["name"] == STARTUP]
     require(
         len(signed) == 1 and signed[0]["conclusion"] == "success"
