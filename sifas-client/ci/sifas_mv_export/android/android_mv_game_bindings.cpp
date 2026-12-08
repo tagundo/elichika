@@ -1953,7 +1953,7 @@ bool begin(const Request &begin_request) {
     // track initialization; a later full reset would clear the routed state.
     if(!create_render_targets())return false;
     if(!diffusion::prepare_export(director,rt,config.width,config.height))
-        return setup_rejected("Could not prepare the stage's original SIFAC diffusion for MP4 export");
+        return setup_rejected("Could not prepare the stage's SIFAC camera effects for MP4 export");
     const auto lighting=member_lighting::update(director,diffusion::prepared_model(director),true);
     if(lighting!=member_lighting::Status::absent&&lighting!=member_lighting::Status::ready)
         return setup_rejected("Could not bind the stage's performer lighting to the selected MV costumes");
@@ -2026,6 +2026,8 @@ void capture_frame(void *target, uint8_t active_splits, bool main_active) {
     // This callback runs at the next native frame boundary, after all core
     // post-FX/final-copy commands. Render the existing overlay camera now,
     // outside every camera callback, so stage layer 20 cannot be overwritten.
+    if(!diffusion::dof::capture_depth(active_splits != 0)){
+        fail("The original SIFAC depth-of-field export state was lost");return;}
     const bool full_split=active_splits&&!main_active;
     // The main camera never writes this frame during a full split. Preserve
     // the composed color while discarding old depth in the reused offscreen

@@ -58,12 +58,14 @@ struct {
  void *string_new(const char *name) { return const_cast<char *>(name); }
  void *object_new(void *owner) { assert(owner == &material_class && allocated < 12); return &copies[allocated++]; }
 } e;
+struct DepthPasses {};
 struct {
  Retained commands, camera, stock_commands, source, target[3];
  bool attached = false;
  float step_scale = 0;
  int32_t width = 0, height = 0;
  Retained material[4], authored[4];
+ DepthPasses dof{};
 } session;
 struct {
  Retained commands, material[4], target[3], output;
@@ -89,6 +91,8 @@ template<class T> T load(void *object, size_t offset) {
 bool field_object(void *object, const Field &) { return object != nullptr; }
 bool alive(void *object) { return object && object != retired; }
 void destroy(Retained &item) { if (item.get()) ++destroyed; item.reset(); }
+void release_depth(DepthPasses &) {}
+namespace dof { void release_capture() {} }
 bool invoke_void(int method, void *object, void **args = nullptr) {
  assert(object);
  if (method == api.remove_commands) {

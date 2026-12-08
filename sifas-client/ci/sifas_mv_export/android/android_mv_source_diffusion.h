@@ -18,6 +18,15 @@ constexpr char source_step[] = "_SifacDiffusionStepScale";
 constexpr char blur_texture[] = "_SifacBlurred";
 constexpr char source_tone[] = "_SifacDiffusionTone";
 constexpr char source_exponent[] = "_SifacDiffusionExponent";
+constexpr char dof_path[] = "ElichikaStageRig/ElichikaSifacDepthOfField";
+constexpr char dof_material_prefix[] = "ElichikaSifacDepthOfField_";
+constexpr char dof_shader_prefix[] = "Hidden/Elichika/SifacDepthOfField/";
+constexpr char dof_step[] = "_SifacDofStep";
+constexpr char dof_blur[] = "_SifacDofBlurred";
+constexpr char dof_depth[] = "_SifacDofDepth";
+constexpr char dof_camera_params[] = "_SifacDofCamera";
+constexpr char dof_near[] = "_SifacDofNear";
+constexpr char dof_far[] = "_SifacDofFar";
 constexpr int32_t after_everything = 20;
 constexpr int32_t camera_target = -1;
 constexpr int32_t current_active = 1;
@@ -31,6 +40,10 @@ struct Retained {
     bool retain(void *object) { release(&handle); handle = root(object); return handle != 0; }
     void reset() { release(&handle); }
 };
+struct DepthPasses {
+    Retained material[4], target[3], output;
+    Vector projection{};
+};
 struct Bindings {
     Method main_stage, stage_model, transform, transform_find;
     Method get_component, active_object, renderer_enabled, shared_materials, object_name;
@@ -43,6 +56,9 @@ struct Bindings {
     bool discovery_attempted = false, discovery_supported = false;
     bool renderer_attempted = false, renderer_supported = false;
     Method material_hide_flags, execute_commands;
+    Method depth_mode, orthographic, near_clip, far_clip, reversed_depth, depth_property_id, global_depth, rt_format;
+    int32_t depth_property = 0;
+    bool depth_attempted = false, depth_supported = false;
 } api;
 enum class CarrierStatus { waiting, absent, rejected, ready };
 struct Session {
@@ -54,11 +70,16 @@ struct Session {
     double retry_after = 0;
     CarrierStatus carrier_status = CarrierStatus::waiting;
     bool attached = false;
-    Retained authored[4];
+    Retained authored[4], dof_carrier, authored_dof[4];
+    DepthPasses dof;
+    double depth_retry_after = 0;
 } session;
 struct ExportPasses {
     Retained commands, material[4], target[3], output;
-    uint64_t frames = 0;
+    uint64_t frames = 0, depth_frames = 0;
+    DepthPasses dof;
+    Retained depth_snapshot, depth_copy, depth_commands;
+    int32_t width = 0, height = 0;
 } export_passes;
 
 // Original editor binds only this Unity camera subset. Standalone already
@@ -191,6 +212,13 @@ void destroy(Retained &object) {
     object.reset();
 }
 
+void release_depth(DepthPasses &passes) {
+    for (auto &texture : passes.target) destroy(texture);
+    for (auto &material : passes.material) destroy(material);
+    destroy(passes.output);
+    passes.projection = {};
+}
+
 bool stop_rendering() {
     void *buffer = session.commands.get(), *camera = session.camera.get();
     if (session.attached && alive(camera)) {
@@ -212,6 +240,7 @@ bool stop_rendering() {
     session.camera.reset();
     for (auto &texture : session.target) destroy(texture);
     for (auto &material : session.material) destroy(material);
+    release_depth(session.dof);
     session.width = session.height = 0;
     return true;
 }
@@ -219,6 +248,9 @@ bool stop_rendering() {
 bool clear_stage() {
     if (!stop_rendering()) return false;
     for (auto &material : session.authored) material.reset();
+    for (auto &material : session.authored_dof) material.reset();
+    session.dof_carrier.reset();
+    session.depth_retry_after = 0;
     session.carrier.reset();
     session.model.reset();
     session.stage.reset();
@@ -242,15 +274,20 @@ bool property(void *material, const char *name) {
     return args[0] && value(api.has_property, material, &has, args) && has;
 }
 
-bool validated_material(void *material, size_t pass) {
-    if (!alive(material) || !named(material, material_prefix, pass_names[pass])) return false;
+bool validated_material(void *material, size_t pass, bool depth) {
+    if (!alive(material) || !named(material, depth ? dof_material_prefix : material_prefix, pass_names[pass])) return false;
     void *shader = reference(api.material_shader, material);
     uint8_t supported = 0;
     int32_t pass_count = 0;
-    if (!alive(shader) || !named(shader, shader_prefix, pass_names[pass]) ||
+    if (!alive(shader) || !named(shader, depth ? dof_shader_prefix : shader_prefix, pass_names[pass]) ||
             !value(api.shader_supported, shader, &supported) || !supported ||
             !value(api.material_pass_count, material, &pass_count) || pass_count != 1 ||
             !property(material, main_texture)) return false;
+    if (depth) {
+        if (pass < 3) return property(material, dof_step);
+        return property(material, dof_blur) && property(material, dof_depth) &&
+            property(material, dof_camera_params) && property(material, dof_near) && property(material, dof_far);
+    }
     if (pass == 0) return property(material, downsample_step);
     if (pass < 3) return property(material, filter_step) && property(material, source_step);
     return property(material, blur_texture) && property(material, source_tone) && property(material, source_exponent);
@@ -275,7 +312,19 @@ bool read_controls(void *filter_x, void *filter_y, void *composite, bool *enable
     return true;
 }
 
-bool load_carrier(void *transform, bool *enabled) {
+bool depth_controls(void *composite) {
+    Vector near{}, far{};
+    void *near_args[] = {e.string_new(dof_near)}, *far_args[] = {e.string_new(dof_far)};
+    if (!near_args[0] || !far_args[0] || !value(api.get_vector, composite, &near, near_args) ||
+        !value(api.get_vector, composite, &far, far_args)) return false;
+    for (const Vector &range : {near, far}) {
+        if (!within(range.x, 0, 100000) || !within(range.y, range.x, 100000) ||
+            !within(range.z, 0, 1) || range.w != 0 || (range.z > 0 && range.y - range.x < 0.0001f)) return false;
+    }
+    return (near.z > 0 || far.z > 0) && (near.z == 0 || far.z == 0 || near.y <= far.x);
+}
+
+bool load_carrier(void *transform, bool *enabled, bool depth = false) {
     if (!renderer_api()) return false;
     void *carrier = reference(m.component_gameobject, transform);
     uint8_t active_object = 0, drawing = 1;
@@ -288,21 +337,28 @@ bool load_carrier(void *transform, bool *enabled) {
     void *array = reference(api.shared_materials, renderer);
     if (length(array, 4) != 4 || !material_array.retain(array)) return false;
     bool valid = true;
-    for (size_t pass = 0; valid && pass < 4; ++pass) valid = validated_material(element(array, pass), pass);
-    valid = valid && read_controls(element(array, 1), element(array, 2), element(array, 3), enabled);
+    for (size_t pass = 0; valid && pass < 4; ++pass) valid = validated_material(element(array, pass), pass, depth);
+    if (valid && depth) {
+        valid = depth_controls(element(array, 3));
+        *enabled = valid;
+    } else if (valid) {
+        valid = read_controls(element(array, 1), element(array, 2), element(array, 3), enabled);
+    }
     if (valid && !*enabled) { material_array.reset(); return true; }
-    for (size_t pass = 0; valid && pass < 4; ++pass) valid = session.authored[pass].retain(element(array, pass));
+    auto &materials = depth ? session.authored_dof : session.authored;
+    auto &root = depth ? session.dof_carrier : session.carrier;
+    for (size_t pass = 0; valid && pass < 4; ++pass) valid = materials[pass].retain(element(array, pass));
     material_array.reset();
-    valid = valid && session.carrier.retain(carrier);
-    if (!valid) for (auto &material : session.authored) material.reset();
+    valid = valid && root.retain(carrier);
+    if (!valid) for (auto &material : materials) material.reset();
     return valid;
 }
 
-bool clone_materials(Retained (&material)[4]) {
+bool clone_materials(Retained (&material)[4], Retained (&authored)[4] = session.authored) {
     // Unity can unload native Material objects across a viewport rebind. The
     // stage owns the originals. Each render attachment owns its private copies.
     for (size_t pass = 0; pass < 4; ++pass) {
-        void *source = session.authored[pass].get();
+        void *source = authored[pass].get();
         if (!alive(source)) return false;
         void *copy = e.object_new(api.material_copy.owner), *args[] = {source};
         if (!material[pass].retain(copy) || !invoke_void(api.material_copy, copy, args) || !alive(copy)) return false;
@@ -350,10 +406,11 @@ bool set_vector(void *material, const char *name, Vector vector) {
     return args[0] && invoke_void(api.set_vector, material, args);
 }
 
-bool create_target(Retained &retained, int32_t width, int32_t height, int32_t format, int32_t read_write) {
-    int32_t depth = 0, bilinear = 1, clamp = 1;
+bool create_target(Retained &retained, int32_t width, int32_t height, int32_t format, int32_t read_write,
+                   int32_t filter_mode = 1) {
+    int32_t depth = 0, clamp = 1;
     void *ctor[] = {&width, &height, &depth, &format, &read_write};
-    void *filter[] = {&bilinear}, *wrap[] = {&clamp};
+    void *filter[] = {&filter_mode}, *wrap[] = {&clamp};
     void *texture = e.object_new(m.rt_constructor.owner);
     uint8_t created = 0;
     return retained.retain(texture) && invoke_void(m.rt_constructor, texture, ctor) &&
@@ -367,9 +424,11 @@ bool blit(void *buffer, void *texture, RenderTargetIdentifier &destination, void
     return invoke_void(api.command_effect, buffer, args);
 }
 
+#include "android_mv_source_dof.h"
+
 bool record_passes(Retained &commands, Retained (&material)[4], Retained (&target)[3],
                    void *source, int32_t width, int32_t height, RenderTargetIdentifier &output,
-                   RenderTargetIdentifier *screen, const char *label) {
+                   RenderTargetIdentifier *screen, const char *label, DepthPasses *depth = nullptr) {
     if (width < 2 || height < 2 || !clone_materials(material)) return false;
     int32_t half_width = width / 2, half_height = height / 2;
     RenderTargetIdentifier destinations[3]{};
@@ -388,22 +447,29 @@ bool record_passes(Retained &commands, Retained (&material)[4], Retained (&targe
     void *buffer = e.object_new(api.command_create.owner);
     if (!commands.retain(buffer) || !invoke_void(api.command_create, buffer)) return false;
     void *name[] = {e.string_new(label)}, *select[] = {screen};
-    return name[0] && invoke_void(api.command_set_name, buffer, name) &&
-        blit(buffer, source, destinations[0], material[0].get()) &&
+    if (!name[0] || !invoke_void(api.command_set_name, buffer, name)) return false;
+    if (depth) {
+        if (!dof::record(buffer, source, width, height, *depth)) return false;
+        source = depth->output.get();
+    }
+    return blit(buffer, source, destinations[0], material[0].get()) &&
         blit(buffer, target[0].get(), destinations[1], material[1].get()) &&
         blit(buffer, target[1].get(), destinations[2], material[2].get()) &&
         (!screen || invoke_void(m.command_target, buffer, select)) &&
         blit(buffer, source, output, material[3].get());
 }
 
-bool attach(void *camera, void *source, void *original, int32_t width, int32_t height, uint64_t current_surface) {
+bool attach(void *camera, void *source, void *original, int32_t width, int32_t height, uint64_t current_surface,
+            const Vector *projection) {
     RenderTargetIdentifier screen{}, current{};
     int32_t screen_target = camera_target, active_target = current_active;
     void *for_screen[] = {&screen_target}, *for_current[] = {&active_target};
     if (!expected_order(camera, original) ||
         !value(m.builtin_identifier, nullptr, &screen, for_screen) || !value(m.builtin_identifier, nullptr, &current, for_current) ||
-        !record_passes(session.commands, session.material, session.target, source, width, height, current, &screen, command_name) ||
-        !session.camera.retain(camera) || !session.source.retain(source) || !session.stock_commands.retain(original)) return false;
+        !record_passes(session.commands, session.material, session.target, source, width, height, current, &screen,
+                       command_name, projection ? &session.dof : nullptr) ||
+        !session.camera.retain(camera) || !session.source.retain(source) || !session.stock_commands.retain(original) ||
+        (projection && !dof::update_projection(session.dof, *projection))) return false;
     int32_t event = after_everything;
     void *buffer = session.commands.get();
     void *args[] = {&event, buffer};
@@ -414,6 +480,9 @@ bool attach(void *camera, void *source, void *original, int32_t width, int32_t h
     session.width = width;
     session.height = height;
     session.surface = current_surface;
+    if (projection)
+        __android_log_print(ANDROID_LOG_INFO, "SIFAS-MV", "Original SIFAC depth of field attached %dx%d -> %dx%d",
+                            width, height, width / 4, height / 4);
     __android_log_print(ANDROID_LOG_INFO, "SIFAS-MV", "Original SIFAC diffusion attached %dx%d -> %dx%d",
                         width, height, width / 2, height / 2);
     return true;
@@ -447,6 +516,13 @@ CarrierStatus prepare_stage(void *live) {
         __android_log_print(ANDROID_LOG_WARN, "SIFAS-MV", "Original SIFAC diffusion carrier rejected");
     } else {
         session.carrier_status = enabled ? CarrierStatus::ready : CarrierStatus::absent;
+        if (enabled) {
+            void *depth_args[] = {e.string_new(dof_path)};
+            Result depth = depth_args[0] ? invoke(api.transform_find, root_transform, depth_args) : Result{};
+            bool has_depth = false;
+            if (depth.ok && depth.value && (!alive(depth.value) || !load_carrier(depth.value, &has_depth, true)))
+                __android_log_print(ANDROID_LOG_WARN, "SIFAS-MV", "Original SIFAC depth-of-field carrier rejected");
+        }
     }
     return session.carrier_status;
 }
@@ -469,7 +545,13 @@ bool prepare_export(void *live, void *source, int32_t width, int32_t height) {
     void *output[] = {export_passes.output.get()};
     if (!value(m.target_identifier, nullptr, &destination, output) ||
         !record_passes(export_passes.commands, export_passes.material, export_passes.target,
-                       source, width, height, destination, nullptr, export_command_name)) return false;
+                       source, width, height, destination, nullptr, export_command_name,
+                       session.dof_carrier.get() ? &export_passes.dof : nullptr)) return false;
+    if (export_passes.dof.output.get()) {
+        if (!dof::prepare_capture(width, height)) return false;
+        __android_log_print(ANDROID_LOG_INFO, "SIFAS-MV", "Original SIFAC depth of field prepared for MP4 %dx%d -> %dx%d",
+                            width, height, width / 4, height / 4);
+    }
     __android_log_print(ANDROID_LOG_INFO, "SIFAS-MV", "Original SIFAC diffusion prepared for MP4 %dx%d -> %dx%d",
                         width, height, width / 2, height / 2);
     return true;
@@ -494,6 +576,7 @@ bool apply_export(void **source) {
 void release_export() {
     if (void *buffer = export_passes.commands.get()) invoke_void(api.command_dispose, buffer);
     export_passes.commands.reset();
+    dof::release_capture();
     destroy(export_passes.output);
     for (auto &target : export_passes.target) destroy(target);
     for (auto &material : export_passes.material) destroy(material);
@@ -526,21 +609,42 @@ void update(void *live) {
         !value(m.rt_created, source, &created) || !created ||
         !value(m.texture_width, source, &width) || !value(m.texture_height, source, &height) ||
         width < 2 || height < 2 || width > 4096 || height > 4096) { stop_rendering(); return; }
-    uint64_t current_surface = surface_revision.load();
-    if (session.attached && session.surface == current_surface && session.camera.get() == camera &&
+    const bool depth_active = session.dof.output.get() != nullptr;
+    const uint64_t current_surface = surface_revision.load();
+    const bool same_binding = session.attached && session.surface == current_surface && session.camera.get() == camera &&
         session.source.get() == source && session.stock_commands.get() == original &&
-        session.width == width && session.height == height) {
+        session.width == width && session.height == height;
+    Vector projection = session.dof.projection;
+    bool use_depth = depth_active;
+    if (alive(session.dof_carrier.get())) {
+        // Observe the existing Unity depth attachment after setup and quality
+        // changes without reflecting costly depth metadata for every frame.
+        const double current_time = now();
+        if (!same_binding || current_time >= session.depth_retry_after) {
+            use_depth = dof::projection(camera, 1.f, &projection) && dof::main_depth(width, height);
+            session.depth_retry_after = current_time + (use_depth ? 0.5 : 1.);
+        }
+    } else {
+        use_depth = false;
+    }
+    if (same_binding && use_depth == depth_active) {
         bool buffers_valid = true;
         for (const auto &target : session.target)
             buffers_valid = buffers_valid && value(m.rt_created, target.get(), &created) && created;
         for (const auto &material : session.material) buffers_valid = buffers_valid && alive(material.get());
+        if (use_depth) buffers_valid = buffers_valid && dof::valid(session.dof) &&
+            dof::update_projection(session.dof, projection);
         if (buffers_valid) return;
     }
     if (!stop_rendering() || now() < session.retry_after) return;
-    if (!attach(camera, source, original, width, height, current_surface)) {
-        stop_rendering();
-        session.retry_after = now() + 1;
+    if (attach(camera, source, original, width, height, current_surface, use_depth ? &projection : nullptr)) return;
+    if (use_depth && stop_rendering()) {
+        __android_log_print(ANDROID_LOG_WARN, "SIFAS-MV", "Original SIFAC depth of field could not attach to the main camera");
+        session.depth_retry_after = now() + 2.;
+        if (attach(camera, source, original, width, height, current_surface, nullptr)) return;
     }
+    stop_rendering();
+    session.retry_after = now() + 1;
 }
 
 void sweep() {
