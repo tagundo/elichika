@@ -14,13 +14,14 @@ import verify_signed_stage_document_picker as picker
 
 
 TARGET = 66.8
+SECONDARY_TARGET = 8.6
 PACK_SHA256 = "17e75ca658504008ed5c1164709db99decd37dae10e05b0fe2077aed8c181aee"
 SUMMARY = "#mv-stage-review > summary"
-CHECKPOINT = '#mv-stage-review-fields li[data-mv-review-state="bound"] button[aria-label^="Reported monitor pattern · "]'
+CHECKPOINT = '#mv-stage-review-fields li[data-mv-review-state="bound"] button'
 PLAY_BUTTON = "#mv-play"
 
 
-def pinned_checkpoint(path, pins):
+def pinned_checkpoint(path, pins, *, secondary=False):
     ensure(pins["packageSha256"] == PACK_SHA256 and pins["sourceSongId"] == "0510" and pins["originalRoster"]
            == [[1, 6, 400063008]], "Use the annotated exact R13 Daring package and Original roster")
     package_reader = import_module("native-song-pins")
@@ -32,10 +33,12 @@ def pinned_checkpoint(path, pins):
     ensure(review["schema"] == 1 and review["stage"] == "st013"
            and f"static/{review['stagePack']}" == pins["stagePack"]
            and review["timelinePack"] == timeline["pack_name"], "The annotation does not bind the exact R13 native files")
-    rows = [row for row in review["effects"] if row["id"] == "efx88-3543"]
-    ensure(len(rows) == 1 and rows[0]["state"] == "bound" and rows[0]["start"] <= TARGET < rows[0]["end"],
+    target, effect_id, label = ((SECONDARY_TARGET, "efx88-450", "First active monitor cue") if secondary else
+                                (TARGET, "efx88-3543", "Reported monitor pattern"))
+    rows = [row for row in review["effects"] if row["id"] == effect_id]
+    ensure(len(rows) == 1 and rows[0]["state"] == "bound" and rows[0]["start"] <= target < rows[0]["end"],
            "The package lacks the reviewed EFX88 interval")
-    checkpoint = {"time": TARGET, "label": "Reported monitor pattern", "evidence": "gles3"}
+    checkpoint = {"time": target, "label": label, "evidence": "gles3"}
     ensure(checkpoint in rows[0]["checkpoints"], "The annotation lacks the exact EFX88 review checkpoint")
     compact = json.dumps(review, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     return {"stage": review["stage"], "stagePack": review["stagePack"], "timelinePack": review["timelinePack"],
@@ -120,11 +123,11 @@ def physical_tap(device, editor, worker, selector, *, expected_viewport=None, ma
                                      probe["top"] + (y - top) / css_scale[1]]}
 
 
-def acknowledge(log, previous):
+def acknowledge(log, previous, target=TARGET):
     for match in reversed(list(SEEK_ACK.finditer(log))):
         token, requested, director, audio = match.groups()
-        if (int(token) not in previous and abs(float(requested) - TARGET) <= .003
-                and abs(float(director) - TARGET) <= .006 and abs(int(audio) - 1000 * TARGET) <= 36):
+        if (int(token) not in previous and abs(float(requested) - target) <= .003
+                and abs(float(director) - target) <= .006 and abs(int(audio) - 1000 * target) <= 36):
             return {"token": int(token), "requestedSeconds": float(requested),
                     "directorSeconds": float(director), "audioMilliseconds": int(audio)}
     return None
@@ -142,6 +145,66 @@ def read_clicked(device, editor):
       return {click:window.__daringReviewQaTap || null};
     })()""")
     return reported.get("click")
+
+
+def capture_checkpoint(device, editor, worker, directory, checkpoint, read_native, receipt, *, suffix=""):
+    target = checkpoint["time"]
+    centiseconds = round(target * 100)
+    clock_label = f"{centiseconds // 6000}:{centiseconds // 100 % 60:02d}.{centiseconds % 100:02d}"
+    selector = CHECKPOINT + f"[aria-label^={json.dumps(checkpoint['label'] + ' · ', ensure_ascii=False)}]"
+    witness = wait_probe(device, editor, selector)
+    ensure(witness["effect"] == checkpoint["effect"] and clock_label in witness["label"]
+           and checkpoint["stage"] in (witness["stage"] or ""), "The displayed checklist differs from the exact R13 checkpoint")
+
+    viewport = viewport_for(device, editor, worker)
+    initial_clock = read_native()["clock"]
+    ensure(isinstance(initial_clock["directorTime"], (int, float))
+           and abs(initial_clock["directorTime"] - target) > .1,
+           "The Original worker requires a live director away from the review timestamp")
+    initial = visible_picture(device, editor, worker, viewport, directory)
+    receipt["before"] = save_frame(directory, initial, f"original-stage-before-review{suffix}.png")
+    receipt.update(beforeClock=initial_clock, viewport=list(viewport))
+    before_tokens = {int(row[1]) for row in SEEK_ACK.finditer(device.native_mv_log(worker))}
+    receipt["checkpointTap"] = physical_tap(device, editor, worker, selector, expected_viewport=viewport, mark=True)
+    clicked = wait_for("the trusted checklist click", lambda: read_clicked(device, editor), 10)
+    expected_x, expected_y = receipt["checkpointTap"]["expectedBrowserPoint"]
+    ensure(clicked.get("trusted") is True and abs(clicked["x"] - expected_x) < 8 and abs(clicked["y"] - expected_y) < 8,
+           "The browser did not receive the actual physical checkpoint tap")
+    receipt["checkpointTap"]["trusted"] = True
+    receipt["ack"] = wait_for("a fresh native seek acknowledgement for the checklist tap",
+                              lambda: acknowledge(device.native_mv_log(worker), before_tokens, target), 18)
+
+    def at_target():
+        clock = read_native()["clock"]
+        if (isinstance(clock["directorTime"], (int, float)) and abs(clock["directorTime"] - target) <= .006
+                and clock["frameCount"] > initial_clock["frameCount"]):
+            return clock
+        return None
+
+    receipt["captureAttempts"] = []
+    for _ in range(3):
+        before = wait_for(f"the Original director at {target:.3f} seconds", at_target, 15)
+        frame = visible_picture(device, editor, worker, viewport, directory)
+        ensure(device.worker_viewport(editor) == viewport and device.renderer_pid(editor) == worker,
+               "The worker viewport changed during the compositor capture")
+        after = at_target()
+        ensure(after is not None and after["frameCount"] >= before["frameCount"],
+               "The original director moved away from the target during the Android capture")
+        change = picture_change(initial, frame)
+        receipt["captureAttempts"].append({"before": before, "after": after, "changedPixelFraction": change})
+        if change >= .01:
+            name = f"original-stage-checklist-{round(target * 1000):06d}.png"
+            receipt.update(frame=save_frame(directory, frame, name), compositorChangedPixelFraction=change)
+            break
+        time.sleep(.35)
+    else:
+        receipt["failureSurface"] = save_frame(directory, frame, f"original-stage-frozen-after-review{suffix}.png")
+        receipt["surfaceDiagnostic"] = "Original worker acknowledged the jump and held the target clock, but three unforced compositor samples retained the pre-seek image."
+        raise RuntimeError("The Original Android surface stayed frozen after the checklist acknowledgement")
+    picker.observe(device, "the Stage remains paused after the checklist jump", label=PLAY, enabled=True, seconds=12)
+    playhead = web_probe(device, editor, PLAY_BUTTON).get("clock", "")
+    ensure(playhead.startswith(f"{clock_label} / "), "The visible Stage playhead does not report the acknowledged timestamp")
+    receipt["visiblePlayhead"] = playhead
 
 
 def inspect_review(device, editor, worker, root, args, pins, receipt):
@@ -163,61 +226,17 @@ def inspect_review(device, editor, worker, root, args, pins, receipt):
         summary = wait_probe(device, editor, SUMMARY)
         if not summary["reviewOpen"]:
             receipt["openChecklistTap"] = physical_tap(device, editor, worker, SUMMARY)
-        witness = wait_probe(device, editor, CHECKPOINT)
-        ensure(witness["effect"] == checkpoint["effect"] and "1:06.80" in witness["label"]
-               and "st013" in (witness["stage"] or ""), "The displayed checklist differs from the exact R13 checkpoint")
-
-        viewport = viewport_for(device, editor, worker)
-        initial_clock = read_native()["clock"]
-        ensure(isinstance(initial_clock["directorTime"], (int, float))
-               and abs(initial_clock["directorTime"] - TARGET) > .1,
-               "The Original worker requires a live director away from the review timestamp")
-        initial = visible_picture(device, editor, worker, viewport, args.frames)
-        receipt["before"] = save_frame(args.frames, initial, "original-stage-before-review.png")
-        receipt.update(beforeClock=initial_clock, viewport=list(viewport))
-        before_tokens = {int(row[1]) for row in SEEK_ACK.finditer(device.native_mv_log(worker))}
-        receipt["checkpointTap"] = physical_tap(device, editor, worker, CHECKPOINT, expected_viewport=viewport, mark=True)
-        clicked = wait_for("the trusted checklist click", lambda: read_clicked(device, editor), 10)
-        expected_x, expected_y = receipt["checkpointTap"]["expectedBrowserPoint"]
-        ensure(clicked.get("trusted") is True and abs(clicked["x"] - expected_x) < 8 and abs(clicked["y"] - expected_y) < 8,
-               "The browser did not receive the actual physical checkpoint tap")
-        receipt["checkpointTap"]["trusted"] = True
-        receipt["ack"] = wait_for("a fresh native seek acknowledgement for the checklist tap",
-                                  lambda: acknowledge(device.native_mv_log(worker), before_tokens), 18)
-
-        def at_target():
-            state = read_native()
-            clock = state["clock"]
-            if (isinstance(clock["directorTime"], (int, float)) and abs(clock["directorTime"] - TARGET) <= .006
-                    and clock["frameCount"] > initial_clock["frameCount"]):
-                return clock
-            return None
-
-        receipt["captureAttempts"] = []
-        for _ in range(3):
-            before = wait_for("the Original director at 66.8 seconds", at_target, 15)
-            frame = visible_picture(device, editor, worker, viewport, args.frames)
-            ensure(device.worker_viewport(editor) == viewport and device.renderer_pid(editor) == worker,
-                   "The worker viewport changed during the compositor capture")
-            after = at_target()
-            ensure(after is not None and after["frameCount"] >= before["frameCount"],
-                   "The original director moved away from the target during the Android capture")
-            change = picture_change(initial, frame)
-            receipt["captureAttempts"].append({"before": before, "after": after, "changedPixelFraction": change})
-            if change >= .01:
-                receipt.update(frame=save_frame(args.frames, frame, "original-stage-checklist-066800.png"),
-                               compositorChangedPixelFraction=change)
-                break
-            time.sleep(.35)
+        capture_checkpoint(device, editor, worker, args.frames, checkpoint, read_native, receipt)
+        # Keep the primary proof independently readable if this second real
+        # paused tap exposes a different failure on the reverse jump.
+        second = pinned_checkpoint(args.pack, pins, secondary=True)
+        additional = receipt["secondary"] = {"nativeCheckpoint": second}
+        try:
+            capture_checkpoint(device, editor, worker, args.frames, second, read_native, additional, suffix="-008600")
+        except (RuntimeError, TimeoutError) as error:
+            additional.update(status="FAIL", issue=str(error).splitlines()[0][:240])
         else:
-            receipt["failureSurface"] = save_frame(args.frames, frame, "original-stage-frozen-after-review.png")
-            receipt["surfaceDiagnostic"] = "Original worker acknowledged the jump and held the target clock, but three unforced compositor samples retained the pre-seek image."
-            raise RuntimeError("The Original Android surface stayed frozen after the checklist acknowledgement")
-        paused = picker.observe(device, "the Stage remains paused after the checklist jump", label=PLAY, enabled=True, seconds=12)
-        ensure(paused is not None, "The loaded Stage did not stay paused after its checklist seek")
-        playhead = web_probe(device, editor, PLAY_BUTTON).get("clock", "")
-        ensure(playhead.startswith("1:06.80 / "), "The visible Stage playhead does not report the acknowledged timestamp")
-        receipt["visiblePlayhead"] = playhead
+            additional["status"] = "PASS"
     device.require_same_apk_uid(editor, worker)
 
     stage_name = pins["stagePack"].removeprefix("static/").encode("ascii")

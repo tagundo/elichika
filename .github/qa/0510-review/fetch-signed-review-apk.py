@@ -15,6 +15,14 @@ SIGNER = "fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930"
 APK = "elichika-original-mv-release-apk"
 EVIDENCE = "native-arm64-original-mv-evidence"
 STARTUP = "original-mv-release-candidate / native-startup"
+PREVIOUS_INPUT_STEP = "Verify that the previous editor APK used the same app inputs"
+REUSED_CANDIDATE = (48078307559, "b93556c0c63979b7af59994804dedb73bcda3b49")
+HOST_RUN = 48070870067
+HOST_HEAD = "ec62767d6a098232dc564a9125b80571aeb51ead"
+HOST_NAME = "elichika-release-apk"
+HOST_ARTIFACT = 16174042552
+HOST_BYTES = 283058292
+HOST_DIGEST = "sha256:4ff08dc168a7dddcba368d52e8599de609fae9ce2fdff6d7195a17cd3f319a99"
 STEPS = {
     "Compose and sign the original MV runtime candidate",
     "Verify and launch the exact nondebuggable Android release candidate",
@@ -45,6 +53,68 @@ def receipt(archive, member):
     return json.loads(archive.read(info))
 
 
+def official_run(run, run_id, head):
+    return (run["id"] == run_id and run["head_sha"] == head and run["head_branch"] == BRANCH
+            and run["workflow_id"] == 304034635 and run["path"] == ".github/workflows/android.yml"
+            and run["event"] == "workflow_dispatch"
+            and all(run[key]["full_name"] == REPO and run[key]["private"] is False
+                    for key in ("repository", "head_repository")))
+
+
+def completed_job(jobs, name, head):
+    matches = [job for job in jobs if job["name"] == name]
+    require(len(matches) == 1 and matches[0]["head_sha"] == head and matches[0]["conclusion"] == "success",
+            f"Required build provenance job did not succeed: {name}")
+    return matches[0]
+
+
+def successful_steps(job):
+    return {step["name"] for step in job["steps"] if step["conclusion"] == "success"}
+
+
+def prove_host_download(job):
+    # The server's official download-artifact action records the actual input
+    # ID and digest. This binds the previous-host check to the audited bytes.
+    raw = subprocess.check_output(["gh", "api", f'repos/{REPO}/actions/jobs/{job["id"]}/logs'],
+                                  timeout=60, stderr=subprocess.DEVNULL)
+    marker = f" (ID: {HOST_ARTIFACT}, Size: {HOST_BYTES}, Expected Digest: {HOST_DIGEST})"
+    # GitHub can redact the repository's name inside the artifact name.
+    names = rb"(?:elichika|\*\*\*)-release-apk"
+    matches = re.findall(rb"(?m)^\S+ - " + names + re.escape(marker.encode("ascii")) + rb"\r?$", raw)
+    require(len(matches) == 1, "The job did not consume the exact retained host APK artifact")
+
+
+def verify_host_reuse(jobs, startup):
+    statuses = {job["name"]: job["conclusion"] for job in jobs}
+    require(statuses.get("build") == statuses.get("apk-audit") == "skipped"
+            and PREVIOUS_INPUT_STEP in successful_steps(startup),
+            "The signer did not successfully validate reuse of the existing editor host")
+
+    host_run = api(f"runs/{HOST_RUN}")
+    require(official_run(host_run, HOST_RUN, HOST_HEAD)
+            and (host_run["status"] == "in_progress"
+                 or (host_run["status"], host_run["conclusion"]) == ("completed", "success")),
+            "The exact previous official host source is unavailable or its workflow failed")
+    host_jobs = api(f"runs/{HOST_RUN}/jobs?per_page=100")["jobs"]
+    host_build = completed_job(host_jobs, "build", HOST_HEAD)
+    host_audit = completed_job(host_jobs, "apk-audit / audit", HOST_HEAD)
+    require("Upload release APK" in successful_steps(host_build)
+            and "Upload compact audit evidence" in successful_steps(host_audit),
+            "The previous official release APK or its independent audit was not retained")
+
+    artifact = api(f"artifacts/{HOST_ARTIFACT}")
+    upstream = artifact["workflow_run"]
+    require(artifact["id"] == HOST_ARTIFACT and artifact["name"] == HOST_NAME and artifact["expired"] is False
+            and artifact["digest"] == HOST_DIGEST and artifact["size_in_bytes"] == HOST_BYTES
+            and upstream["id"] == HOST_RUN and upstream["head_sha"] == HOST_HEAD,
+            "The existing host APK artifact does not match the pinned producer, size and digest")
+    prove_host_download(host_audit)
+    prove_host_download(startup)
+    return {"run": HOST_RUN, "head": HOST_HEAD, "name": HOST_NAME, "id": HOST_ARTIFACT,
+            "digest": HOST_DIGEST, "sizeInBytes": HOST_BYTES, "auditJob": host_audit["id"],
+            "currentCompatibilityStep": PREVIOUS_INPUT_STEP, "currentStartupJob": startup["id"]}
+
+
 def fetch_artifact(run, head, name, destination, limit):
     matches = [item for item in run["artifacts"] if item["name"] == name and item["expired"] is False]
     require(len(matches) == 1, "Missing or duplicate producer artifact")
@@ -72,23 +142,19 @@ def verify(args):
     require(args.id > 0 and re.fullmatch(r"[0-9a-f]{40}", args.sha), "Invalid producer run or source")
     run = api(f"runs/{args.id}")
     require(
-        run["id"] == args.id and run["head_sha"] == args.sha and run["head_branch"] == BRANCH
-        and run["workflow_id"] == 304034635 and run["path"] == ".github/workflows/android.yml"
-        and run["event"] == "workflow_dispatch"
-        and (run["status"] == "in_progress" or (run["status"], run["conclusion"]) == ("completed", "success"))
-        and all(run[key]["full_name"] == REPO and run[key]["private"] is False
-                for key in ("repository", "head_repository")),
+        official_run(run, args.id, args.sha)
+        and (run["status"] == "in_progress" or (run["status"], run["conclusion"]) == ("completed", "success")),
         "Exact official signing run has not succeeded",
     )
     jobs = api(f"runs/{args.id}/jobs?per_page=100")["jobs"]
-    successful = {job["name"] for job in jobs if job["conclusion"] == "success"}
-    require({"build", "apk-audit / audit"} <= successful, "Host APK build or audit did not succeed")
-    signed = [job for job in jobs if job["name"] == STARTUP]
-    require(
-        len(signed) == 1 and signed[0]["conclusion"] == "success"
-        and STEPS <= {step["name"] for step in signed[0]["steps"] if step["conclusion"] == "success"},
-        "Official signing, native smoke or exact artifact step did not succeed",
-    )
+    startup = completed_job(jobs, STARTUP, args.sha)
+    require(STEPS <= successful_steps(startup), "Official signing, native smoke or exact artifact step did not succeed")
+    reused_host = None
+    if (args.id, args.sha) == REUSED_CANDIDATE:
+        reused_host = verify_host_reuse(jobs, startup)
+    else:
+        completed_job(jobs, "build", args.sha)
+        completed_job(jobs, "apk-audit / audit", args.sha)
     artifacts = api(f"runs/{args.id}/artifacts?per_page=100")
     evidence = args.output / "signing-evidence.zip"
     apk_zip = args.output / "signed-apk.zip"
@@ -126,6 +192,7 @@ def verify(args):
     (args.output / "signed-input.json").write_text(json.dumps({
         "run": args.id, "head": args.sha, "apkSha256": apk_hash, "helperSha256": helper_hash,
         "certificateSha256": SIGNER, "artifacts": {APK: apk_artifact, EVIDENCE: evidence_artifact},
+        **({"reusedHost": reused_host} if reused_host else {}),
     }, indent=2) + "\n")
     evidence.unlink()
     apk_zip.unlink()
