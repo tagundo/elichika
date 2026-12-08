@@ -89,8 +89,8 @@
       "sha256": "22a02b5c38cae3ced7b6d2f52e1ac3e09ae20a888a39c57cf124f99f6a091968"
     },
     "android/android_mv_game_bindings.cpp": {
-      "bytes": 167524,
-      "sha256": "889c5adc180aa9eebfb72a92e4a7beebca871168ff1ce7642d93e1c8eff5bf29"
+      "bytes": 167661,
+      "sha256": "b88b7886b6c6ef71fb9b95bffbb61de8d3a763f62e91e2911c487a07e89f7227"
     },
     "android/android_mv_game_bindings.h": {
       "bytes": 5158,
@@ -125,8 +125,12 @@
       "sha256": "546b70e48581613d084e9f918967a13ecdbb2865046b01b441bce0da752a8a11"
     },
     "android/android_mv_source_diffusion.h": {
-      "bytes": 31719,
-      "sha256": "66c01bf5bc0139861596386df253e1d42f86cb70b819421a136aeeb890ffcba7"
+      "bytes": 37214,
+      "sha256": "1dcca04da06c1a6af886be0f35267ab4667c00a8301fd7504b21ea1c53cd616d"
+    },
+    "android/android_mv_source_dof.h": {
+      "bytes": 8545,
+      "sha256": "096e818c6c734bb685198d2ab7a2c9b7e2a942c2ab6384bcfea970c9fcf81969"
     },
     "android/audit_mv_game_bindings.py": {
       "bytes": 6180,
@@ -301,12 +305,12 @@
       "sha256": "e8ba5a5fb2f17c6685104a1a63e7f385d6b21d2ff77ccf38176e95871d961d33"
     },
     "android/test_mv_source_diffusion.py": {
-      "bytes": 12009,
-      "sha256": "867b06545c8f3201d1b52187a2c4f747e597151c4291cd5b9e144877d132583a"
+      "bytes": 12133,
+      "sha256": "ede23ae08003e87fa8258a907c6591e47fa4f0f29f74a2d55c236f04cba484d2"
     },
     "build_android_mv.py": {
-      "bytes": 22120,
-      "sha256": "ec819884b54e4f8c71316842746683e6f46153077ad0146d655f56a581cd0d02"
+      "bytes": 22159,
+      "sha256": "662ccd06f152db97d1e67f85c99685381a2e1dc34feb1c9946e0d51b6a4ddfb2"
     },
     "metadata/client_build_version.py": {
       "bytes": 4300,
