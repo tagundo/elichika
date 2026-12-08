@@ -1186,7 +1186,8 @@ struct Game {
         }
     }
 
-    bool seekPlayback(Ref director, Ref timeline, Ref music, double seconds, const PlaybackReading &before) {
+    bool seekPlayback(Ref director, Ref timeline, Ref music, double seconds, const PlaybackReading &before,
+                      bool editorSeek) {
         if (seconds > before.duration || !before.musicPlaying || before.audioTime < 0) return false;
         const Class actor = klass("LLAS.Scene.Live", "LiveDirectorBase");
         const Class synchronizerClass = klass("LLAS.Scene.Live", "LiveTimeSynchronizer");
@@ -1245,9 +1246,19 @@ struct Game {
         }
         if (!seekWasEnabled) call(setSeekMode, music, restoreArgs);
         const auto observed = readPlayback(timeline, music);
-        return observed.timelinePlaying == before.timelinePlaying && observed.musicPaused == before.musicPaused &&
-               std::abs(observed.position * 1000.0 - milliseconds) <= 120.0 &&
-               std::abs(static_cast<int64_t>(observed.audioTime) - milliseconds) <= 120;
+        const bool settled = observed.timelinePlaying == before.timelinePlaying && observed.musicPaused == before.musicPaused &&
+                             std::abs(observed.position * 1000.0 - milliseconds) <= 120.0 &&
+                             std::abs(static_cast<int64_t>(observed.audioTime) - milliseconds) <= 120;
+        if (!settled) return false;
+        if (editorSeek && wasPaused && observed.musicPaused) {
+            // A paused editor seek must present the evaluated scene instead of the stock pause capture.
+            // Release only the render hold; the director and soundtrack remain paused.
+            resumePausedRender(director);
+            const auto awake = readPlayback(timeline, music);
+            return !awake.timelinePlaying && awake.musicPaused && awake.musicPlaying == observed.musicPlaying &&
+                   awake.position == observed.position && awake.audioTime == observed.audioTime;
+        }
+        return true;
     }
 
     struct EditableOutput { Ref director = nullptr, track = nullptr; };
@@ -2055,7 +2066,7 @@ struct MvBootstrap {
                             result = MV_PLAYBACK_FAILED;
                             if (command->command == MV_PLAYBACK_SEEK) {
                                 if (command->seconds > before.duration) result = MV_PLAYBACK_REJECTED;
-                                else if (game->seekPlayback(director, timeline, music, command->seconds, before)) {
+                                else if (game->seekPlayback(director, timeline, music, command->seconds, before, editorTransport)) {
 #ifdef ELICHIKA_NATIVE_MV_FLOOR_RENDER_PROOF
                                     floorRenderSamples = 0;
 #endif
