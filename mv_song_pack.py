@@ -16,6 +16,7 @@ from adminui.addon_files import _rename_no_replace
 from database_maintenance import guard
 from live_install_core import encrypt_bytes
 from mv_song_catalog_delta import MAX_PREDECESSORS, apply_delta, installed_catalog_digest, validate_delta
+import mv_song_stage_review
 from mv_studio_native_assets import jacket_format
 
 
@@ -64,6 +65,7 @@ class Package:
     stage_id: int
     region: str
     profiles: dict
+    stage_reviews: dict
 
 
 def _require(condition, message):
@@ -223,7 +225,15 @@ def _read_package(archive):
     expected = members | EXTRA_FILES | (LEGACY_FILES if legacy else set())
     _require(set(archive.namelist()) <= expected and sum(expanded.values()) <= MAX_ARCHIVE,
              "Unexpected files or excessive payload size in the MV archive.")
-    return Package(name.strip(), live_id, asset_id, stage_id, "gl", profiles)
+    reviews = raw.get("stageReview", {})
+    _require(isinstance(reviews, dict) and reviews.keys() <= profiles.keys(),
+             "The SIFAC stage review has an unknown playback target.")
+    for review in reviews.values():
+        try:
+            mv_song_stage_review.encode(review)
+        except ValueError as error:
+            raise PackError(str(error)) from error
+    return Package(name.strip(), live_id, asset_id, stage_id, "gl", profiles, reviews)
 
 
 def describe(path, *, include_sha256=False):
@@ -290,6 +300,10 @@ def _catalog(archive, package, target, profile):
     packs = {Path(name).name for name in profile.files if PACK_PATH.fullmatch(name)}
     scope = {"live_id": package.live_id, "asset_id": package.asset_id, "pack_names": packs}
     identity = validate_delta(delta, **scope)
+    review = package.stage_reviews.get(target)
+    if review is not None:
+        _require({key: review[key] for key in ("stagePack", "timelinePack")} == identity.get("stageReviewPacks"),
+                 "The SIFAC stage review does not match this MV's stage and timeline.")
     jacket = identity.get("jacket")
     if jacket:
         content = profile.files[f"static/{jacket['pack']}"]
@@ -422,6 +436,27 @@ def _publish(root, staged, files):
         os.close(root_fd)
 
 
+def _publish_stage_review(root, workspace, package, target, profile):
+    review = package.stage_reviews.get(target)
+    if review is None:
+        return
+    raw = mv_song_stage_review.encode(review)
+    destination = _destination(root, mv_song_stage_review.relative_path(package.asset_id, profile.catalog.sha256))
+    if destination.is_file():
+        with destination.open("rb") as stream:
+            if stream.read(len(raw) + 1) == raw:
+                return
+    staged = workspace / "stage-review.json"
+    with staged.open("xb") as output:
+        output.write(raw)
+        output.flush()
+        os.fsync(output.fileno())
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    _destination(root, destination.relative_to(root))
+    os.replace(staged, destination)
+    _publish(root, (), [destination.relative_to(root)])
+
+
 def install_package(root, path, *, target=None, expected_sha256=None):
     """Install the selected archive while the calling application holds the server stopped."""
     root = Path(root).resolve(strict=True)
@@ -451,6 +486,7 @@ def install_package(root, path, *, target=None, expected_sha256=None):
             # Commit catalog references only after every asset is in place.
             # A retry reuses already-published assets after an interrupted install.
             _publish(root, staged, destinations.values())
+            _publish_stage_review(root, Path(directory), package, target, profile)
             changes = apply_delta(root, delta, **scope)
     return {"name": package.name, "liveId": package.live_id, "assetId": package.asset_id,
             "region": package.region, "platform": "android", "target": target,

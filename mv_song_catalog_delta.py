@@ -463,6 +463,7 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
     owned, packages = set(), {f"live:{asset_key}", f"music:{song_id}", *(f"live:{row['id']}" for row in stage_rows)}
     packages.update(suits.values())
     used_managed = set()
+    android_review_packs = set()
     for filename, tables in files.items():
         if filename == _MASTER:
             continue
@@ -517,6 +518,13 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
             _require(all(row.get("asset_path") in keys and row.get("asset_path") is not None
                          for suffix in ("", "_dependency") for row in tables.get(table + suffix, ())),
                      f"Unrelated {table} rows in {filename}.")
+        if filename.startswith("asset_a_"):
+            stages = [row.get("pack_name") for row in tables.get("stage", ())
+                      if row["asset_path"] in stage_keys]
+            primary = [row.get("pack_name") for row in tables.get("live_timeline", ())
+                       if row["asset_path"] == asset["timeline"]]
+            pair = (*stages, *primary)
+            android_review_packs.add(pair if len(stages) == len(primary) == 1 and all(map(_managed, pair)) else None)
         effects = tables.get("stage_effect", ())
         _require(len(effects) == int(managed_effect) and all(
             set(row) == {"asset_path", "pack_name", "head", "size", "key1", "key2"}
@@ -537,6 +545,9 @@ def _validated(delta, *, live_id=None, asset_id=None, pack_names=None):
              "The catalog does not bind exactly the managed files in the package.")
     identity = {"liveId": song_id, "assetId": asset_key, "musicId": music, "difficultyIds": sorted(difficulty_ids),
                 "pickerStageId": picker_stage, "packNames": sorted(owned), "catalogs": len(catalogs)}
+    if len(android_review_packs) == 1 and None not in android_review_packs:
+        (stage_pack, timeline_pack), = android_review_packs
+        identity["stageReviewPacks"] = {"stagePack": stage_pack, "timelinePack": timeline_pack}
     if chartless:
         identity["chartlessDifficultyIds"] = sorted(chartless)
     if jacket:

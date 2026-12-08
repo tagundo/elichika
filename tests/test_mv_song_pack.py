@@ -11,6 +11,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 import mv_song_pack as packs
+import mv_song_stage_review
 
 
 LIVE = 93000
@@ -31,7 +32,7 @@ def descriptor(data):
 
 
 def create_pack(path, *, targets=("editor", "standalone"), extra=None, corrupt=False, predecessors=None,
-                editor_motion=EDITOR_MOTION):
+                editor_motion=EDITOR_MOTION, stage_review=None):
     chart = encode({"live_difficulty_id": DIFFICULTY})
     catalog = encode({"mock": True})
     profiles = {}
@@ -55,7 +56,7 @@ def create_pack(path, *, targets=("editor", "standalone"), extra=None, corrupt=F
             members.update({f"catalog/{target}.previous.{descriptor(value)['sha256']}.json": value for value in previous})
     members["manifest.json"] = encode({"schema": packs.SCHEMA, "name": "Nico", "liveId": LIVE,
                                        "assetId": ASSET, "region": "gl", "nativeAssetPlatform": "android",
-                                       "targets": profiles})
+                                       "targets": profiles, **({"stageReview": stage_review} if stage_review else {})})
     if extra:
         members[extra] = b"unexpected"
     if corrupt:
@@ -77,6 +78,33 @@ class SongPackTest(unittest.TestCase):
         self.assertTrue(packs.is_song_pack(self.path))
         self.assertEqual(packs.describe(self.path), {"name": "Nico", "liveId": LIVE, "assetId": ASSET,
             "region": "gl", "platform": "android", "targets": ("editor", "standalone")})
+
+    def test_stage_review_only_surfaces_for_the_exact_installed_bundles(self):
+        names = {key: f"mvstudio_{index:016x}_{index:012x}"
+                 for index, key in enumerate(("stagePack", "timelinePack"))}
+        review = {"schema": 1, "stage": "st013", **names, "effects": [
+            {"id": "front-stars", "name": "Stars", "kind": "monitor", "start": 59.05, "end": 74.05,
+             "state": "bound", "checkpoints": [{"time": 66.8, "label": "Monitor overlap", "evidence": "gles3"}]}
+        ]}
+        create_pack(self.path, targets=("standalone",), stage_review={"standalone": review})
+        digest = descriptor(encode({"mock": True}))["sha256"]
+        installed = mv_song_stage_review.read_installed
+        with patch.object(packs, "apply_delta"), patch.object(packs, "validate_delta") as validate:
+            validate.return_value = {**IDENTITY, "stageReviewPacks": {**names, "stagePack": names["timelinePack"]}}
+            with self.assertRaisesRegex(packs.PackError, "does not match"):
+                packs.install_package(self.root, self.path, target="standalone")
+            validate.return_value["stageReviewPacks"] = names.copy()
+            first = packs.install_package(self.root, self.path, target="standalone")
+            sidecar = self.root / mv_song_stage_review.relative_path(ASSET, digest)
+            original_mtime = sidecar.stat().st_mtime_ns
+            second = packs.install_package(self.root, self.path, target="standalone")
+        self.assertEqual((first["filesAdded"], second["filesAdded"]), (4, 0))
+        self.assertEqual(sidecar.stat().st_mtime_ns, original_mtime)
+        with patch.object(mv_song_stage_review, "installed_catalog_digest", return_value=digest):
+            self.assertEqual(installed(self.root, LIVE, ASSET, names["stagePack"], names["timelinePack"]), review)
+            self.assertIsNone(installed(self.root, LIVE, ASSET, names["timelinePack"], names["stagePack"]))
+        with patch.object(mv_song_stage_review, "installed_catalog_digest", return_value="a" * 64):
+            self.assertIsNone(installed(self.root, LIVE, ASSET, names["stagePack"], names["timelinePack"]))
 
     def test_archive_rejects_unexpected_files_and_case_collisions(self):
         for entry in ("../outside", "install.py", "MANIFEST.JSON"):

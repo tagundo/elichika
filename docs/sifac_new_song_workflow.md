@@ -86,3 +86,26 @@ python qa/native-mv/server/build_mv_song_pack.py \
 음원과 카메라 57컷 및 입 모양 210개를 네이티브 자산으로 준비했습니다. 신곡 패키지
 조립과 설치는 별도 새 슬롯 fixture에서 검증했습니다. 0550의 완성 무대는 효과 연결과
 원본 엔진 재생 확인을 거쳐야 합니다.
+
+## 3D 무대의 SIFAC 변환 점검표
+
+완성한 GL Android 팩에 원본의 무대 큐와 검증 시점을 넣을 수 있습니다. 먼저 원본 PAC,
+BTLB와 곡 스코어로 점검표 초안을 만듭니다. `target`은 검토할 `editor` 또는 `standalone`
+프로필입니다.
+
+```sh
+SIFAC_TOOLS_DIR="$noesis/tools" python qa/native-mv/server/build_sifac_stage_review.py \
+  "$package" --target "$target" --stage "$stage_id" --modtools "$modtools" \
+  --stage-pac "$stage_pac" --stage-timeline "$stage_btlb" --score "$score" \
+  --duration "$duration" > "$stage_review"
+python qa/native-mv/server/add_sifac_stage_review.py \
+  "$package" "$stage_review" "$reviewed_package" --target "$target"
+```
+
+초안은 원본에서 읽은 큐를 표시합니다. 실제 변환 결과를 확인한 항목은 `state`를 `bound`로
+바꾸고 대상 본·재질 등을 `target`에 기록합니다. 추가 검증 시점은 항목의 시간 범위 안에서
+`checkpoints`에 넣습니다. GLES3 테스트 렌더와 실제 원본 엔진에서 확인한 프레임은 각각
+`gles3`, `native` 근거로 기록합니다. 기존 에셋과 카탈로그는 이 과정에서 그대로 보존됩니다.
+
+점검표를 포함한 팩을 설치하고 게임 MV에서 곡을 불러오면 3D 무대에 **SIFAC 변환 점검표**가
+표시됩니다. 효과의 시간 버튼을 누르면 지원되는 기기에서 원본 엔진의 해당 시각으로 이동합니다.
