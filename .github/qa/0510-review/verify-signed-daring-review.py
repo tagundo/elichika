@@ -1,4 +1,4 @@
-"""Verify the Daring!! 66.8 second cue on the signed Android Original Stage."""
+"""Capture reviewed Daring!! stage cues on the exact signed Android Original engine."""
 
 import argparse
 from functools import partial
@@ -18,6 +18,7 @@ import verify_signed_stage_document_picker as picker
 
 
 read_pins = import_module('native-song-pins').read_pins
+APK_SHA256 = 'cf8c81d6bb0cf93341ebc7823473fbca45896373e7d92bc17c27813d9ab3a536'
 
 
 def finish_install(port, job, *, stage_open, receipt, pins):
@@ -84,12 +85,17 @@ def main():
         parser.add_argument(f'--{name}', required=True, type=Path)
     for name in ('apk-sha256', 'pack-sha256', 'source-song', 'serial'):
         parser.add_argument(f'--{name}', required=True)
+    parser.add_argument('--stage-pack', required=True)
+    parser.add_argument('--stage-sha256', required=True)
+    parser.add_argument('--stage-bytes', type=int, required=True)
     args = parser.parse_args()
     report = {'status': 'IN_PROGRESS', 'phase': 'archive', 'apkSha256': args.apk_sha256, 'install': {}, 'playback': {}}
     device = pid = None
     try:
         signed = json.loads(args.signed_input.read_text())
-        ensure(args.apk_sha256 == signed['apkSha256'], 'The APK differs from the pinned official signing receipt')
+        ensure(args.apk_sha256 == signed['apkSha256'] == APK_SHA256 and signed['run'] == 48078307559
+               and signed['reusedHost']['run'] == 48070870067,
+               'The APK or its previously audited host differs from the pinned signed candidate')
         report['signedCandidate'] = signed
         observer_pins = json.loads(args.pins.read_text())
         pins = read_pins(args.pack, args.pack_sha256, args.source_song, 'standalone',
@@ -97,8 +103,13 @@ def main():
         ensure(0 < TARGET < pins['durationSeconds'], 'The review checkpoint is outside the exact soundtrack')
         ensure(pins == observer_pins and pins['profiles'] == ['standalone'],
                'The native observer or Stage file-open target differs from the exact single-profile archive')
+        stage_pack = f'static/{args.stage_pack}'
+        stage = {'bytes': args.stage_bytes, 'sha256': args.stage_sha256}
+        ensure(pins['stagePack'] == stage_pack and pins['files'].get(stage_pack) == stage,
+               'The package catalog does not bind the exact staged native stage bundle')
         report['target'] = {key: pins[key] for key in ('sourceSongId', 'liveId', 'assetId', 'nativeDifficultyId',
                            'memberId', 'suitId', 'stageMasterId', 'durationSeconds', 'catalogSha256', 'packageSha256', 'stagePack')}
+        report['target']['stageBundle'] = stage
         device = Device('adb', args.serial, isolated_editor=True)
 
         def booted():
@@ -141,9 +152,9 @@ def main():
             inspect_review(device, pid, worker, root, args, pins, report['playback'])
         ensure(package_uid(device, user) == uid and android_user(device) == user and device.pid() == pid,
                'The signed Android owner or account changed during playback')
-        report.update(status='PASS_0510_SIGNED_DARING_STAGE_REVIEW', phase='finished')
+        report.update(status='PASS_0510_SIGNED_DARING_RESTORATION_CAPTURE', phase='finished')
     except Exception as error:
-        report.update(status='FAIL_0510_SIGNED_DARING_STAGE_REVIEW', failureType=type(error).__name__, issue=str(error)[:300])
+        report.update(status='FAIL_0510_SIGNED_DARING_RESTORATION_CAPTURE', failureType=type(error).__name__, issue=str(error)[:300])
         if device and pid:
             report['lastNativeState'] = startup_diagnostics(device, pid)
         raise

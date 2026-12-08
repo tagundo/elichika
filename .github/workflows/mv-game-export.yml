@@ -1,14 +1,26 @@
-name: Verify Daring Stage checklist in signed Android Original
+name: Capture Daring restoration in signed Android Original
 
 on:
   workflow_dispatch:
     inputs:
-      build_run:
-        description: Exact completed official Android build run
+      package_sha256:
+        description: SHA-256 of the owner-authorized annotated .sifasmv fixture
         required: true
         type: string
-      build_head:
-        description: Reviewed source commit used by the official signing run
+      package_bytes:
+        description: Exact byte count of the sealed .sifasmv fixture
+        required: true
+        type: string
+      stage_pack:
+        description: Installed standalone stage pack name without a path prefix
+        required: true
+        type: string
+      stage_sha256:
+        description: SHA-256 of the installed stage payload as declared in the package
+        required: true
+        type: string
+      stage_bytes:
+        description: Exact byte count of the installed stage payload
         required: true
         type: string
 
@@ -19,20 +31,24 @@ jobs:
     if: >-
       github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/codex/verify-0510-daring-review-arm64'
+      github.ref == 'refs/heads/codex/verify-0510-daring-restoration-arm64'
     permissions:
       actions: read
       contents: write
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 32
     env:
-      BUILD_RUN: ${{ inputs.build_run }}
-      BUILD_HEAD: ${{ inputs.build_head }}
+      BUILD_RUN: '48078307559'
+      BUILD_HEAD: 'b93556c0c63979b7af59994804dedb73bcda3b49'
+      ORIGINAL_APK_SHA: 'cf8c81d6bb0cf93341ebc7823473fbca45896373e7d92bc17c27813d9ab3a536'
       APP_VERSION: '2026.12.08.3'
       APP_CODE: '2026120803'
       OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
-      PACK_SHA: '17e75ca658504008ed5c1164709db99decd37dae10e05b0fe2077aed8c181aee'
-      PACK_BYTES: '43931848'
+      PACK_SHA: ${{ inputs.package_sha256 }}
+      PACK_BYTES: ${{ inputs.package_bytes }}
+      STAGE_PACK: ${{ inputs.stage_pack }}
+      STAGE_SHA: ${{ inputs.stage_sha256 }}
+      STAGE_BYTES: ${{ inputs.stage_bytes }}
       REDROID: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -66,9 +82,13 @@ jobs:
           set -euo pipefail
           umask 077
           work="$RUNNER_TEMP/daring-review"
+          [[ "$PACK_SHA" =~ ^[0-9a-f]{64}$ && "$PACK_BYTES" =~ ^[1-9][0-9]{0,8}$ &&
+             "$STAGE_PACK" =~ ^mvstudio_[0-9a-f]{16}_[0-9a-f]{12}$ &&
+             "$STAGE_SHA" =~ ^[0-9a-f]{64}$ && "$STAGE_BYTES" =~ ^[1-9][0-9]{0,8}$ ]]
           mkdir "$work"
           python3 -B .github/qa/0510-review/fetch-signed-review-apk.py \
             --id "$BUILD_RUN" --sha "$BUILD_HEAD" --version "$APP_VERSION" --output "$work"
+          [[ $(cat "$work/apk.sha") == "$ORIGINAL_APK_SHA" ]]
 
       - name: Prepare a disposable rooted ARM64 Android device
         shell: bash
@@ -111,7 +131,7 @@ jobs:
           umask 077
           work="$RUNNER_TEMP/daring-review"
           [[ "$GITHUB_REPOSITORY" == 'tagundo/elichika' &&
-             "$GITHUB_REF" == 'refs/heads/codex/verify-0510-daring-review-arm64' &&
+             "$GITHUB_REF" == 'refs/heads/codex/verify-0510-daring-restoration-arm64' &&
              "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ &&
              "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
           relay="$GITHUB_WORKSPACE/sealed-relay/qa/native-mv/private-relay/sifac_ribbon_qa_relay.py"
@@ -123,7 +143,7 @@ jobs:
             exit 1
           fi
 
-      - name: Open the exact pack and verify the real 66.800-second checklist jump
+      - name: Open the exact pack and capture the reviewed Original checklist cues
         shell: bash
         run: |
           set -euo pipefail
@@ -150,13 +170,14 @@ jobs:
             "$work/venv/bin/python" -B "$scripts/verify-signed-daring-review.py" \
               --apk "$work/release.apk" --apk-sha256 "$(cat "$work/apk.sha")" \
               --pack "$work/song.sifasmv" --pack-sha256 "$PACK_SHA" --source-song 0510 --pins "$work/pins.json" \
+              --stage-pack "$STAGE_PACK" --stage-sha256 "$STAGE_SHA" --stage-bytes "$STAGE_BYTES" \
               --signed-input "$work/signed-input.json" --serial 127.0.0.1:5555 --report "$work/result.json" \
               --capture "$work/headers.log" --frames "$work/frames" --post-observer-server "$work/frida" \
               --post-observer-toolkit "$work/unity-main.py"
           } > "$work/verifier.log" 2>&1 || result=$?
           if [[ "$result" == 0 ]] &&
-             jq -e '.status == "PASS_0510_SIGNED_DARING_STAGE_REVIEW" and .phase == "finished"' "$work/result.json" >/dev/null; then
-            echo 'PASS_0510_SIGNED_DARING_STAGE_REVIEW'
+             jq -e '.status == "PASS_0510_SIGNED_DARING_RESTORATION_CAPTURE" and .phase == "finished"' "$work/result.json" >/dev/null; then
+            echo 'PASS_0510_SIGNED_DARING_RESTORATION_CAPTURE'
           else
             echo 'The Android checklist verification did not pass. Review the owner-sealed evidence.'
             exit 1
@@ -184,7 +205,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: ${{ always() && !cancelled() && steps.seal.outputs.present == 'true' }}
         with:
-          name: sealed-0510-android-stage-checklist
+          name: sealed-0510-android-daring-restoration
           path: ${{ runner.temp }}/daring-review/evidence.der
           if-no-files-found: error
           compression-level: 0
