@@ -1,5 +1,6 @@
 """Run the fresh-song installer against the original private 0540 ZIP if supplied."""
 
+from contextlib import closing
 from copy import deepcopy
 from hashlib import sha256
 import json
@@ -13,13 +14,61 @@ from zipfile import ZipFile
 
 import database_maintenance
 import mv_studio_manage
-from mv_song_catalog_delta import SCHEMA, apply_delta, validate_delta
+from mv_song_catalog_delta import (SCHEMA, _attach_mv_decks, _repair_mv_deck_costumes, _retired_deck_costumes,
+                                   apply_delta, validate_delta)
 from mv_song_pack import install_package
 
 
 _ZIP = os.getenv("ELICHIKA_TEST_MV_REGISTRATION_ZIP")
 _BASE = os.getenv("ELICHIKA_TEST_MV_REGISTRATION_ROOT")
 _OTHER_PACK = "mvstudio_0000000000000000_000000000000"
+
+
+class SavedMVDeckCostumeTests(unittest.TestCase):
+    def test_retired_costume_repair_changes_only_matching_mv_and_member(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            live, old, stock = 93001, 1000930011, 400063008
+            prev = {"m_suit": [{"id": old}], "m_live_member_mapping": [
+                {"position": 1, "member_master_id": 6, "suit_master_id": old}]}
+            current = {"m_live_member_mapping": [
+                {"position": 1, "member_master_id": 6, "suit_master_id": stock}]}
+            changes = _retired_deck_costumes(current, {"history": ({}, {"masterdata.db": prev}, {})})
+            self.assertEqual(changes, [(old, 6, stock)])
+            players, catalog = root / "userdata.db", root / "masterdata.db"
+            unchanged = [(1, live, "6", str(old)), (2, live, b"6", str(old).encode("ascii")),
+                         (3, live, "6", "300601"), (4, live, "9", str(old)),
+                         (5, 93002, "6", str(old))]
+            expected = [(1, live, "6", str(stock)), (2, live, b"6", str(stock).encode("ascii")), *unchanged[2:]]
+            with closing(sqlite3.connect(players)) as db, db:
+                for table in ("u_live_mv_deck", "u_live_mv_deck_custom"):
+                    db.execute(f"CREATE TABLE {table} (user_id INTEGER, live_master_id INTEGER, "
+                               "member_master_id_1 TEXT, suit_master_id_1 TEXT, PRIMARY KEY(user_id,live_master_id))")
+                    db.executemany(f"INSERT INTO {table} VALUES (?,?,?,?)", unchanged)
+            with closing(sqlite3.connect(catalog.as_uri(), uri=True)) as db:
+                db.execute("CREATE TABLE m_suit (id INTEGER PRIMARY KEY, member_m_id INTEGER)")
+                db.execute("INSERT INTO m_suit VALUES (?, 6)", (stock,))
+                db.commit()
+                tables = _attach_mv_decks(db, root)
+                db.execute("BEGIN IMMEDIATE")
+                self.assertEqual(_repair_mv_deck_costumes(db, live, tables, changes), 4)
+                db.rollback()
+                for table in tables:
+                    self.assertEqual(db.execute(f"SELECT * FROM mv_userdata.{table} ORDER BY user_id").fetchall(),
+                                     unchanged)
+                with db:
+                    self.assertEqual(_repair_mv_deck_costumes(db, live, tables, changes), 4)
+                for table in tables:
+                    self.assertEqual(db.execute(f"SELECT * FROM mv_userdata.{table} ORDER BY user_id").fetchall(),
+                                     expected)
+                self.assertEqual(_repair_mv_deck_costumes(db, live, tables, changes), 0)
+
+    def test_dangling_costume_replacement_needs_the_same_retained_performer(self):
+        old = {"m_suit": [{"id": 1000930011}], "m_live_member_mapping": [
+            {"position": 1, "member_master_id": 6, "suit_master_id": 1000930011}]}
+        new = {"m_live_member_mapping": [
+            {"position": 1, "member_master_id": 9, "suit_master_id": 400063008}]}
+        self.assertEqual(_retired_deck_costumes(new, {"history": ({}, {"masterdata.db": old}, {})}), [])
 
 
 class MemberCostumeRowLimitTests(unittest.TestCase):

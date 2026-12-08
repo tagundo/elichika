@@ -55,6 +55,8 @@ _STOCK_NAME = re.compile(r"[0-9a-z]{6}\Z")
 _PACKAGE_VERSION = re.compile(r"[0-9a-f]{40}\Z")
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _RECEIPTS = "_elichika_mv_song_pack_receipt"
+_MV_DECK_TABLES = ("u_live_mv_deck", "u_live_mv_deck_custom")
+_MV_DECK_SCHEMA = "mv_userdata"
 _LEGACY_RECEIPTS = {93000: {
     "96720cc24cffaa61cdcfec175583d6968fac2999f317b79a714b862a1913dda6",
     "09a18479aa94417f268a76e1d56c44cf9686366a38377bc1f9ef898fb30898f0",
@@ -748,6 +750,77 @@ def _replacement(connection, identity, catalogs, records, candidates, installed_
     return previous, previous_headers
 
 
+def _retired_deck_costumes(master, predecessors):
+    """Find same-slot, same-performer replacements for owned predecessor costumes."""
+    if not predecessors:
+        return []
+    active_suits = {row["id"] for row in master.get("m_suit", ())}
+    active_slots = {(row["position"], row["member_master_id"]): row.get("suit_master_id")
+                    for row in master.get("m_live_member_mapping", ())}
+    replacements = {}
+    for _, records, _ in predecessors.values():
+        previous = records[_MASTER]
+        retired = {row["id"] for row in previous.get("m_suit", ())} - active_suits
+        for row in previous.get("m_live_member_mapping", ()):
+            old, member = row.get("suit_master_id"), row["member_master_id"]
+            replacement = active_slots.get((row["position"], member))
+            if old in retired and _positive(replacement) and replacement != old:
+                replacements.setdefault((old, member), set()).add(replacement)
+    return [(old, member, next(iter(targets))) for (old, member), targets in sorted(replacements.items())
+            if len(targets) == 1]
+
+
+def _attach_mv_decks(connection, root):
+    userdata = Path(root).resolve(strict=True) / "userdata.db"
+    if not userdata.exists():
+        return ()
+    _require(userdata.is_file() and not userdata.is_symlink() and userdata.stat().st_nlink == 1,
+             "The writable MV player database is linked or invalid.")
+    connection.execute(f"ATTACH DATABASE ? AS {_MV_DECK_SCHEMA}", (userdata.as_uri() + "?mode=rw",))
+    mode, = connection.execute(f"PRAGMA {_MV_DECK_SCHEMA}.journal_mode").fetchone()
+    _require(mode in _ROLLBACK_JOURNALS, "Rollback journal required for the MV player database; close the server first.")
+    connection.execute(f"PRAGMA {_MV_DECK_SCHEMA}.synchronous=FULL")
+    definitions = _table_definitions(connection, _MV_DECK_SCHEMA)
+    return tuple(table for table in _MV_DECK_TABLES if table in definitions)
+
+
+def _deck_id_values(identifier):
+    # Elichika's Go runtime stores nullable integers as JSON. Existing imported
+    # databases may hold the same JSON number as text or as a byte sequence.
+    text = str(identifier)
+    return identifier, text, text.encode("ascii")
+
+
+def _repair_mv_deck_costumes(connection, song, tables, replacements):
+    repaired = 0
+    resolved = [(old, member, replacement) for old, member, replacement in replacements
+                if connection.execute("SELECT 1 FROM main.m_suit WHERE id=?", (old,)).fetchone() is None
+                and connection.execute("SELECT 1 FROM main.m_suit WHERE id=? AND member_m_id=?",
+                                       (replacement, member)).fetchone() is not None]
+    for table in tables:
+        target = f"{_MV_DECK_SCHEMA}.{_quote(table)}"
+        columns, _ = _columns(connection, _MV_DECK_SCHEMA, table)
+        _require("live_master_id" in columns, f"The MV player schema is missing the song in {table}.")
+        for slot in range(1, 13):
+            performer, costume = f"member_master_id_{slot}", f"suit_master_id_{slot}"
+            if performer not in columns or costume not in columns:
+                continue
+            performer, costume = _quote(performer), _quote(costume)
+            where = f"live_master_id=? AND {performer} IN (?,?,?) AND {costume} IN (?,?,?)"
+            for old, member, replacement in resolved:
+                values = (song, *_deck_id_values(member), *_deck_id_values(old))
+                if connection.execute(f"SELECT 1 FROM {target} WHERE {where} LIMIT 1", values).fetchone() is None:
+                    continue
+                trigger = connection.execute(f"SELECT 1 FROM {_MV_DECK_SCHEMA}.sqlite_schema "
+                                             "WHERE type='trigger' AND tbl_name=? LIMIT 1", (table,)).fetchone()
+                _require(trigger is None, f"Installed SQLite triggers would affect saved MV costumes in {table}.")
+                replaced = (f"CASE typeof({costume}) WHEN 'blob' THEN CAST(? AS BLOB) "
+                            "WHEN 'text' THEN CAST(? AS TEXT) ELSE ? END")
+                repaired += connection.execute(f"UPDATE {target} SET {costume}={replaced} WHERE {where}",
+                                               (replacement, replacement, replacement, *values)).rowcount
+    return repaired
+
+
 def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_id=None, pack_names=None,
                 catalog_sha256=None, previous=None, previous_sha256=None, predecessors=None,
                 stage_motion_sha256=None) -> dict:
@@ -785,6 +858,7 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
         chart = Path(root) / "assets/stages" / f"{identifier}.json"
         _require(not chart.exists() and not chart.is_symlink(),
                  f"A chart already exists for standalone MV difficulty {identifier}.")
+    replacements = _retired_deck_costumes(records[_MASTER], candidates)
     paths = {file: _catalog(root, file) for file in catalogs}
     _require(all(path.stat().st_nlink == 1 for path in paths.values()), "A writable GL catalog is hard-linked.")
     proof = {"catalogs": len(catalogs), "inserted": 0, "updated": 0, "deleted": 0,
@@ -799,6 +873,7 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
             mode, = connection.execute(f"PRAGMA {schema}.journal_mode").fetchone()
             _require(mode in _ROLLBACK_JOURNALS, f"Rollback journal required for {filename}; close the server first.")
             connection.execute(f"PRAGMA {schema}.synchronous=FULL")
+        deck_tables = _attach_mv_decks(connection, root) if replacements else ()
         connection.execute("PRAGMA trusted_schema=OFF")
         connection.execute("BEGIN IMMEDIATE")
         try:
@@ -809,6 +884,7 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
             current = connection.execute("SELECT 1 FROM m_live WHERE music_id=? AND live_id<>?", (music, song)).fetchone()
             _require(current is None, "The imported MV soundtrack ID is already used by another song.")
             prior, prior_headers = {}, {}
+            installed = None
             if catalog_sha256 is not None:
                 connection.execute(f"CREATE TABLE IF NOT EXISTS {_RECEIPTS} (live_id INTEGER PRIMARY KEY, digest TEXT NOT NULL)")
                 installed = _installed_digest(connection, song)
@@ -824,6 +900,10 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
                     _apply_table(connection, schemas[filename], filename, table, entry, proof, old)
                 if filename in main_headers or filename in prior_headers:
                     _refresh_main(connection, schemas[filename], proof)
+            if deck_tables and (prior or installed == catalog_sha256):
+                repaired = _repair_mv_deck_costumes(connection, song, deck_tables, replacements)
+                if repaired:
+                    proof["repairedDeckCostumes"] = repaired
             if catalog_sha256 is not None:
                 _save_receipt(connection, song, catalog_sha256, stage_motion_sha256)
             if dry_run:
