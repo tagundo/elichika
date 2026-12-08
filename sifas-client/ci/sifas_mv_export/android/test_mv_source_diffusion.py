@@ -295,6 +295,30 @@ class SourceDiffusionTest(unittest.TestCase):
         install = function(source_text, 'install_editor_diffusion')
         self.compile_and_run(WORKER_BINDER_HARNESS.replace('ACTUAL_FUNCTIONS', install))
 
+    def test_stock_gles_can_read_forward_depth_when_unity_strips_the_direction(self):
+        source_text = HEADER.with_name('android_mv_source_dof.h').read_text()
+        read_depth = function(source_text, 'reversed_depth')
+        self.compile_and_run(r'''
+#include <cassert>
+#include <cstdint>
+struct Method { bool info; };
+struct { Method reversed_depth, graphics_device_type; } api{{false}, {true}};
+int32_t device = 11;
+bool value(Method method, void *, int32_t *value) { *value = device; return method.info; }
+bool value(Method method, void *, uint8_t *value) { *value = 1; return method.info; }
+ACTUAL_FUNCTIONS
+int main() {
+ uint8_t reversed = 1;
+ assert(reversed_depth(&reversed) && reversed == 0);
+ device = 21; // Vulkan cannot inherit OpenGLES3's depth convention.
+ assert(!reversed_depth(&reversed));
+ api.reversed_depth.info = true;
+ assert(reversed_depth(&reversed) && reversed == 1);
+ api.reversed_depth.info = api.graphics_device_type.info = false;
+ assert(!reversed_depth(&reversed));
+}
+'''.replace('ACTUAL_FUNCTIONS', read_depth))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -18,13 +18,13 @@ permissions:
 
 jobs:
   candidate:
-    if: github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/susume-native-dof-standalone-qa'
+    if: github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/susume-native-dof-standalone-gl-fallback'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      BUILD_VERSION: '2026.12.08.1'
+      BUILD_VERSION: '2026.12.08.2'
       BASE_APK_SHA: cbb589db6c0cad6680c7c1b86d4d423ffa12218a625be480bbcced5d832f0924
-      HELPER_SHA: 7ee65cdfa74f0c6d0141f385da5b4edd60b7172bd4a6427859ba31dc38ff6050
+      HELPER_SHA: ff28cfebdc9f456c1985e53f9b27198aa543ea770ee285b1a5db8d909f208856
       EXPECTED_CERT: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
       PYTHONPATH: sifas-client/ci/sifas_mv_export/metadata
     steps:
@@ -83,7 +83,7 @@ jobs:
             --output "$work/base.apk"
           printf '%s  %s\n' "$BASE_APK_SHA" "$work/base.apk" "$HELPER_SHA" "$work/helper/libfovmod.so" | sha256sum --check
           jq -e --arg helper "$HELPER_SHA" '
-            .sha256 == $helper and .bytes == 447184 and .new_load_alignment == 65536 and .foreign_cpp_runtime == false
+            .sha256 == $helper and .bytes == 447264 and .new_load_alignment == 65536 and .foreign_cpp_runtime == false
           ' "$work/helper/source-diffusion-helper.json" >/dev/null
           "$apksigner" verify --print-certs "$work/base.apk" | awk -v expected="$EXPECTED_CERT" '
             /^Signer #[0-9]+ certificate SHA-256 digest:/ { count++; if (tolower($NF) != expected) exit 1 }
@@ -127,18 +127,19 @@ jobs:
           "$tools/zipalign" -c 4 "$candidate"
           "$tools/aapt" dump badging "$work/base.apk" > "$work/base.metadata"
           "$tools/aapt" dump badging "$candidate" > "$work/candidate.metadata"
-          grep -Fq "package: name='com.klab.lovelive.allstars.global' versionCode='2026120801' versionName='3.12.0-fovmod.2026.12.08.1'" "$work/candidate.metadata"
+          grep -Fq "package: name='com.klab.lovelive.allstars.global' versionCode='2026120802' versionName='3.12.0-fovmod.2026.12.08.2'" "$work/candidate.metadata"
           grep -Fq "launchable-activity: name='com.klab.lovelive.allstars.fovmod.FovSettingsActivity'" "$work/candidate.metadata"
           diff -u <(grep -E '^(launchable-activity|sdkVersion|targetSdkVersion):' "$work/base.metadata") \
             <(grep -E '^(launchable-activity|sdkVersion|targetSdkVersion):' "$work/candidate.metadata")
           python3 -B qa/native-mv/standalone/verify_apk_alignment.py --base "$work/base.apk" \
             --signed "$candidate" --helper-sha256 "$HELPER_SHA" --build "$BUILD_VERSION" > "$work/payload-proof.json"
           jq --arg certificate "$signer" --arg package com.klab.lovelive.allstars.global \
-            '. + {signerCertificateSha256: $certificate, package: $package, apkSignatureSchemes: [1, 2, 3], helperRunId: 47997136868, helperArtifactId: 16140020589, helperWorkflowRepo: "tagundo/SIFAS-Client", helperRebuiltFromSource: true}' \
+            '. + {signerCertificateSha256: $certificate, package: $package, apkSignatureSchemes: [1, 2, 3], helperRunId: 48004136023, helperArtifactId: 16141973663, helperWorkflowRepo: "tagundo/SIFAS-Client", helperRebuiltFromSource: true}' \
             "$work/payload-proof.json" > "$work/deliver/standalone-diffusion-proof.json"
+          printf '::notice title=Standalone GL APK SHA256::%s\n' "$(jq -er '.apkSha256' "$work/deliver/standalone-diffusion-proof.json")"
       - uses: actions/upload-artifact@v4
         with:
-          name: sifas-android-gl-diffusion-2026.12.08.1
+          name: sifas-android-gl-diffusion-2026.12.08.2
           path: ${{ runner.temp }}/mv-diffusion-standalone/deliver/
           if-no-files-found: error
           compression-level: 0
