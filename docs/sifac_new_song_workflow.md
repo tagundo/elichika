@@ -109,3 +109,18 @@ python qa/native-mv/server/add_sifac_stage_review.py \
 
 점검표를 포함한 팩을 설치하고 게임 MV에서 곡을 불러오면 3D 무대에 **SIFAC 변환 점검표**가
 표시됩니다. 효과의 시간 버튼을 누르면 지원되는 기기에서 원본 엔진의 해당 시각으로 이동합니다.
+
+## 전광판 샘플링 복원
+
+원본 이펙트 텍스처와 무대의 전광판 슬롯이 모두 점 샘플링을 쓰는 경우,
+가져온 Android 무대의 전광판 머티리얼을 원본 중간 렌더 타깃 크기에 맞춥니다.
+예를 들어 Daring의 사이버 무대는 960×540을 사용합니다.
+
+```sh
+python qa/native-mv/server/stage_monitor_sampling.py "$stage" "$revised_stage" \
+  --material mon_001_mt --material mon_002_mt --target 960 540
+```
+
+수정된 머티리얼은 중간 화면의 픽셀 중심에서 입자 합성을 계산하고,
+원본 아틀라스 셀 경계 안에서 가까운 텍셀을 읽습니다. 조립 전에 출력 보고서에서
+선택한 머티리얼의 GLES3 프로그램만 바뀌었는지 확인합니다.
