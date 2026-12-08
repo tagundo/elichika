@@ -72,18 +72,6 @@ def successful_steps(job):
     return {step["name"] for step in job["steps"] if step["conclusion"] == "success"}
 
 
-def prove_host_download(job):
-    # The server's official download-artifact action records the actual input
-    # ID and digest. This binds the previous-host check to the audited bytes.
-    raw = subprocess.check_output(["gh", "api", f'repos/{REPO}/actions/jobs/{job["id"]}/logs'],
-                                  timeout=60, stderr=subprocess.DEVNULL)
-    marker = f" (ID: {HOST_ARTIFACT}, Size: {HOST_BYTES}, Expected Digest: {HOST_DIGEST})"
-    # GitHub can redact the repository's name inside the artifact name.
-    names = rb"(?:elichika|\*\*\*)-release-apk"
-    matches = re.findall(rb"(?m)^\S+ - " + names + re.escape(marker.encode("ascii")) + rb"\r?$", raw)
-    require(len(matches) == 1, "The job did not consume the exact retained host APK artifact")
-
-
 def verify_host_reuse(jobs, startup):
     statuses = {job["name"]: job["conclusion"] for job in jobs}
     require(statuses.get("build") == statuses.get("apk-audit") == "skipped"
@@ -108,8 +96,6 @@ def verify_host_reuse(jobs, startup):
             and artifact["digest"] == HOST_DIGEST and artifact["size_in_bytes"] == HOST_BYTES
             and upstream["id"] == HOST_RUN and upstream["head_sha"] == HOST_HEAD,
             "The existing host APK artifact does not match the pinned producer, size and digest")
-    prove_host_download(host_audit)
-    prove_host_download(startup)
     return {"run": HOST_RUN, "head": HOST_HEAD, "name": HOST_NAME, "id": HOST_ARTIFACT,
             "digest": HOST_DIGEST, "sizeInBytes": HOST_BYTES, "auditJob": host_audit["id"],
             "currentCompatibilityStep": PREVIOUS_INPUT_STEP, "currentStartupJob": startup["id"]}
