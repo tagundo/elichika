@@ -1312,7 +1312,7 @@ def _studio_stage_files(database, repo_root):
     return [path for path in paths if path.is_file()]
 
 
-def _backup(repo_root, name, region, database, *, userdata=False):
+def _backup(repo_root, name, region, database, *, userdata=False, extra=()):
     """Snapshot the region's whole MV Studio state, so this backup restores alone and complete.
 
     The backup holds every database MV Studio writes for the region (masterdata, the
@@ -1321,7 +1321,8 @@ def _backup(repo_root, name, region, database, *, userdata=False):
     songs, all in the restorable database_backup layout. Restoring an older backup after later
     operations therefore never mixes databases from different moments. The hidden manifest
     lists the MV Studio packs these catalogs name; whichever later operation drops one of
-    them first gives this backup its own copy (see ``_quarantine``).
+    them first gives this backup its own copy (see ``_quarantine``). ``extra`` names more files
+    inside the runtime (an MV's motion and review files) that the backup keeps at the same place.
     """
     repo = Path(repo_root).resolve()
     databases = list(_paths(_regional_root(repo_root, region), region, True).values())
@@ -1329,6 +1330,7 @@ def _backup(repo_root, name, region, database, *, userdata=False):
     if userdata and user.is_file():
         databases.append(user)
     files = _studio_stage_files(database, repo_root)
+    files += [Path(path) for path in extra if Path(path) not in files]
     manifest = {"format": 1, "region": region, "packs": _studio_packs_named(database, region)}
     folder = _backup_root(repo_root) / name
     folder.mkdir(parents=True)
