@@ -9,6 +9,7 @@ package asset
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"elichika/assetdata"
 	"elichika/config"
 	"elichika/log"
@@ -16,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -24,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -100,9 +103,15 @@ func defaultSIFACStageURLAllowed(u *url.URL) bool {
 }
 
 // sifacStageClient shares httpClient's transport and timeouts. Every redirect must stay on the
-// allowlist; a refused redirect is final for that source (no retry). Signed queries are kept.
+// allowlist; a refused or unparseable redirect is final for that source (no retry). Signed queries
+// are kept.
 func sifacStageClient() *http.Client {
 	client := *httpClient
+	base := client.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	client.Transport = sifacStageRedirectTransport{base}
 	client.CheckRedirect = func(next *http.Request, previous []*http.Request) error {
 		if len(previous) >= 10 {
 			return noRetryError{errors.New("too many stage-source redirects")}
@@ -115,18 +124,65 @@ func sifacStageClient() *http.Client {
 	return &client
 }
 
+// sifacStageRedirectTransport refuses a redirect that net/http would follow but whose Location
+// net/url cannot parse. net/http fails such a redirect before CheckRedirect, with the whole
+// Location (signed query included) in an error that getWithRetry would retry.
+type sifacStageRedirectTransport struct{ base http.RoundTripper }
+
+func (t sifacStageRedirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	res, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	switch res.StatusCode {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+		if location := res.Header.Get("Location"); location != "" {
+			if _, err := req.URL.Parse(location); err != nil {
+				res.Body.Close()
+				return nil, noRetryError{errors.New("invalid redirect")}
+			}
+		}
+	}
+	return res, nil
+}
+
 // sifacStageReason reduces a transfer error to a reason without URLs (signed redirect queries
-// included) or response bodies.
+// included) or response bodies. The text inside a url.Error can quote a URL, so it becomes a fixed
+// reason; only this file's own refusals (noRetryError, a host name at most) keep their text.
 func sifacStageReason(err error) error {
 	var status *retryStatusError
 	if errors.As(err, &status) {
 		return fmt.Errorf("HTTP %d", status.code)
 	}
 	var request *url.Error
-	if errors.As(err, &request) {
-		return request.Err
+	if !errors.As(err, &request) {
+		return err
 	}
-	return err
+	var final noRetryError
+	var dns *net.DNSError
+	var certificate *tls.CertificateVerificationError
+	var record tls.RecordHeaderError
+	switch inner := request.Err; {
+	case errors.As(inner, &final):
+		return final.error
+	case errors.Is(inner, context.Canceled) || errors.Is(inner, context.DeadlineExceeded):
+		return inner // the caller checks its context with errors.Is
+	case request.Timeout():
+		return errors.New("timeout")
+	case strings.HasPrefix(inner.Error(), "failed to parse Location header"):
+		return errors.New("invalid redirect")
+	case errors.Is(inner, syscall.ECONNREFUSED):
+		return errors.New("connection refused")
+	case errors.Is(inner, syscall.ECONNRESET):
+		return errors.New("connection reset")
+	case errors.Is(inner, io.EOF) || errors.Is(inner, io.ErrUnexpectedEOF):
+		return errors.New("connection closed")
+	case errors.As(inner, &dns):
+		return errors.New("DNS lookup failed")
+	case errors.As(inner, &certificate) || errors.As(inner, &record) || strings.Contains(inner.Error(), "tls: "):
+		return errors.New("TLS error")
+	}
+	return errors.New("connection failed")
 }
 
 // sifacStageGet is getWithRetry plus one wait (at most sifacStageRateLimitWait) on HTTP 429.

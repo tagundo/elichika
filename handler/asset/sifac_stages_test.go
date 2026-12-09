@@ -607,7 +607,7 @@ func TestSIFACStageRedirectsStayOnAllowlistWithoutLeakingSignedURLs(t *testing.T
 	var logs bytes.Buffer
 	log.SetOutput(&logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-	env := newSIFACStageTestEnv(t, "android", 2)
+	env := newSIFACStageTestEnv(t, "android", 3)
 	mirror := newSIFACTestServer(env.serveFrom("/mirror/"))
 	defer mirror.Close()
 	env.allow(mirror.Server)
@@ -647,8 +647,74 @@ func TestSIFACStageRedirectsStayOnAllowlistWithoutLeakingSignedURLs(t *testing.T
 	if outsider.Load() != 0 {
 		t.Fatal("a disallowed redirect target was contacted")
 	}
-	if strings.Contains(err.Error(), "SECRET") || strings.Contains(logs.String(), "SECRET") || strings.Contains(logs.String(), "?sig") {
-		t.Fatalf("signed redirect URL leaked: %v\n%s", err, logs.String())
+
+	// A Location that net/url cannot parse fails inside net/http before CheckRedirect, with the
+	// whole Location (signed query included) in its error. It is final for that source (one
+	// request) and is reported without the URL, in the fill error and in the fill's log line.
+	unparseable := env.stages[2]
+	env.archive.set(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", env.archive.URL+"/bad%zzpath?sig=SECRET-UNPARSEABLE")
+		w.WriteHeader(http.StatusFound)
+	})
+	env.github.set(http.NotFound)
+	invalid := fetchSIFACStage(ctx, unparseable, packPath(unparseable.PackName), nil)
+	if invalid == nil || invalid.Error() != "every stage source failed (archive.org: invalid redirect; github: HTTP 404)" {
+		t.Fatalf("unparseable redirect error: %v", invalid)
+	}
+	env.expectCounts(4, 2)
+	if response := env.get("/static/" + unparseable.PackName); response.Code != http.StatusBadGateway {
+		t.Fatalf("unparseable redirect: status %d", response.Code)
+	}
+	env.expectCounts(5, 3)
+	env.expectStored(unparseable, false)
+	if !strings.Contains(logs.String(), "archive.org: invalid redirect") {
+		t.Fatalf("the fill did not log the reason:\n%s", logs.String())
+	}
+	for _, text := range []string{err.Error(), invalid.Error(), logs.String()} {
+		if strings.Contains(text, "SECRET") || strings.Contains(text, "?sig") {
+			t.Fatalf("signed redirect URL leaked: %v\n%v\n%s", err, invalid, logs.String())
+		}
+	}
+}
+
+// Transfer errors are reduced to fixed reasons: url.Error.Err can quote a URL, such as the whole
+// Location of a redirect that does not parse. Only the stage code's own redirect refusal, which
+// names a host and nothing else, keeps its text.
+func TestSIFACStageReasonQuotesNoURL(t *testing.T) {
+	const signed = "https://ia800.us.archive.org/0/items/x/y.bin?sig=SECRET"
+	request := func(err error) error { return &url.Error{Op: "Get", URL: signed, Err: err} }
+	refused := noRetryError{errors.New(`stage source redirected to a disallowed host "evil.example"`)}
+	for want, err := range map[string]error{
+		"HTTP 503":         &retryStatusError{503, signed},
+		refused.Error():    request(refused),
+		"invalid redirect": request(fmt.Errorf("failed to parse Location header %q: invalid URL escape \"%%zz\"", signed)),
+		"timeout":          request(&net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ETIMEDOUT)}),
+		"connection refused": request(&net.OpError{Op: "dial", Net: "tcp",
+			Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}),
+		"connection reset":  request(&net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}),
+		"connection closed": request(io.EOF),
+		"DNS lookup failed": request(&net.DNSError{Err: "no such host", Name: "ia800.us.archive.org", IsNotFound: true}),
+		"TLS error":         request(&tls.CertificateVerificationError{Err: errors.New("x509: certificate signed by unknown authority")}),
+		"connection failed": request(errors.New("a future net/http error that quotes " + signed)),
+	} {
+		got := sifacStageReason(err)
+		if got.Error() != want || strings.Contains(got.Error(), "SECRET") {
+			t.Errorf("reason %q, want %q", got, want)
+		}
+	}
+	// The caller tells cancellation apart with errors.Is, so a context error stays itself.
+	if got := sifacStageReason(request(context.Canceled)); !errors.Is(got, context.Canceled) {
+		t.Errorf("cancelled: %v", got)
+	}
+	// The same through the stage client: a port that refuses connections.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := listener.Addr().String()
+	listener.Close()
+	if _, err := sifacStageClient().Get("http://" + closed + "/x?sig=SECRET"); sifacStageReason(err).Error() != "connection refused" {
+		t.Errorf("closed port: %v", sifacStageReason(err))
 	}
 }
 
