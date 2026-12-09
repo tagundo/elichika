@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import stat
 from tempfile import TemporaryDirectory
 import zipfile
@@ -489,10 +490,21 @@ def _install_record(archive, path, package, target, profile, destinations, delta
             "target": target, "revision": _revision(delta), "files": files}
 
 
+def _recover_removals(root):
+    """Finish an MV removal that stopped before its clean-up, before files are published again."""
+    import mv_song_remove
+
+    try:
+        mv_song_remove.recover_interrupted(root, log=None)
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        pass  # The install does not depend on it; Remove MV finishes it next time.
+
+
 def install_package(root, path, *, target=None, expected_sha256=None):
     """Install the selected archive while the calling application holds the server stopped."""
     root = Path(root).resolve(strict=True)
     with _archive(path, expected_sha256) as archive, guard(root):
+        _recover_removals(root)
         reviewed_stat = os.fstat(archive.fp.fileno()) if expected_sha256 is not None else None
         package = _read_package(archive)
         target = _selected_target(root, archive, package, target)

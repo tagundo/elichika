@@ -178,13 +178,16 @@ class Song:
     """One version of a pack song: its catalog delta and the files the pack carries."""
 
     def __init__(self, live, *, revision=1, title="Test MV", stage=True, effect=True, suit=False, jacket=False,
-                 variants=None, music=None):
+                 variants=None, music=None, stage_of=None):
         self.live, self.asset, self.difficulty = live, live * 100 + 1, live * 1000 + 301
         self.revision, self.title = revision, title
         variants = variants or {}
         roles = ["timeline", "acb", "awb", "sabi_acb", "sabi_awb"]
         roles += ["stage"] * stage + ["effect"] * effect + ["jacket"] * jacket + ["suit"] * suit
         self.packs = {role: _name(live, role, variants.get(role, "a")) for role in roles}
+        stage_owner = stage_of or live  # another song's stage: the same rows and stage pack
+        if stage:
+            self.packs["stage"] = _name(stage_owner, "stage", variants.get("stage", "a"))
         self.payload = {}
         for role, pack in self.packs.items():
             self.payload[pack] = (encrypt_bytes(jacket_png()) if role == "jacket"
@@ -194,8 +197,8 @@ class Song:
         sheets = (f"music_{self.music}", f"music_{self.music}_SABI")
         self.timeline = _hex(8, live, "timeline", variants.get("timeline", "a"))
         self.timeline_dep = _hex(8, live, "timeline-dep", variants.get("timeline", "a"))
-        self.stage_id = 1_900_000_000 + live % 100_000 if stage else 1000601
-        self.stage_model = "mvstage_" + _hex(16, live, "stage", variants.get("stage", "a")) if stage else None
+        self.stage_id = 1_900_000_000 + stage_owner % 100_000 if stage else 1000601
+        self.stage_model = "mvstage_" + _hex(16, stage_owner, "stage", variants.get("stage", "a")) if stage else None
         self.effect = "mvstagefx_" + _hex(16, live, "effect", variants.get("effect", "a")) if effect else "e1"
         self.jacket = _hex(8, live, "jacket") if jacket else "`/"
         self.suit = 1_000_000_000 + live * 10 + 1 if suit else None

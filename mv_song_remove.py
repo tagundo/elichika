@@ -1,0 +1,1246 @@
+#!/usr/bin/env python3
+"""Remove an MV song that was installed from an MV file (.sifasmv): review, backup, removal, recovery.
+
+What belongs to the song is decided from, in order:
+
+1. the install record kept by mv_song_pack (``mv_song_ledger``) when its catalog is the one in the
+   game: every row and file of every version of the pack is known exactly;
+2. otherwise an MV file in the MV folders whose catalog (or one of its earlier versions) matches the
+   installed one (songs installed before the install record existed);
+3. otherwise the song's own rows in the game catalogs: rows keyed by the song's IDs, plus asset rows
+   that only this song uses and that point at MV files (``mvstudio_*``). Rows that look like
+   original game data (short asset keys, stock packs) are never removed this way.
+
+Rows another song still uses stay. Player data is updated in the same transaction: records of the
+song are deleted, and a deck, MV deck or home screen that uses one of the song's own costumes gets
+the original costume back (the costume the newest known version used for that member and slot, or
+the member's starting costume) when the player owns it; otherwise the removal is blocked.
+
+The removal runs under ``database_maintenance.guard`` with the game server stopped. A restorable
+backup (the MV Studio backup layout: every GL catalog, userdata.db, the song's chart, motion and
+review files) is taken inside the write transaction; MV files the game no longer names move into
+that backup. A hidden ``.mv-remove.json`` in the backup records the progress, so an interrupted
+removal is finished (or recognised as not done) the next time Remove MV or an MV install runs.
+
+Command line (stop the server first):
+
+  python3 mv_song_remove.py                       choose an MV and remove it
+  python3 mv_song_remove.py --list [--json]
+  python3 mv_song_remove.py --review LIVE_ID [--json]
+  python3 mv_song_remove.py --remove LIVE_ID --token TOKEN
+"""
+
+import argparse
+from contextlib import closing, contextmanager
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import sys
+
+import database_maintenance
+import mv_song_catalog_delta as catalog_delta
+import mv_song_ledger as ledger
+import mv_studio_manage as manage
+
+
+REGION = "gl"
+STATE_FILE = ".mv-remove.json"
+OPERATION = "packremove"
+MAX_PACK_FILES = 64
+SONGS = catalog_delta._SONGS
+RECEIPTS = catalog_delta._RECEIPTS
+ASSETS = tuple(manage._asset_schemas(REGION))
+DICTIONARIES = tuple(manage._dictionary_schemas(REGION))
+SCHEMAS = {"masterdata.db": "main"}
+for _language in manage.REGIONS[REGION]:
+    SCHEMAS[f"dictionary_{_language}_k.db"] = f"dictionary_{_language}"
+    for _platform in ("a", "i"):
+        SCHEMAS[f"asset_{_platform}_{_language}.db"] = f"asset_{_platform}_{_language}"
+_SLOTS = range(10)
+_LIVES = (93_000, 200_000)  # the song slots an MV file can install (mv_song_pack)
+_MV_SUITS = (1_000_000_000 + 93_000 * 10, 1_000_000_000 + 200_000 * 10 + 9)
+_SUIT_COLUMN = re.compile(r"(?:^|_)(?:suit|costume)(?:_master|_m)?_id(?:_[0-9]+)?\Z")
+_PACK = re.compile(r"mvstudio_[0-9a-f]{16}_[0-9a-f]{12}\Z")
+_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+_PACK_SUFFIXES = (".sifasmv", ".zip")
+
+SELECT = "Select an MV installed from an MV file."
+STOP_SERVER = "Stop the game server before removing an MV."
+GL_ONLY = "Remove MV works on GL game data. MVs installed from MV files are GL only."
+STALE = "The removal review is out of date. Review the song again before removing it."
+INCOMPLETE = "The GL game databases are incomplete."
+JOURNAL = "Close the database editor so the MV can be removed from all catalogs in one transaction."
+LINKED = "A GL game database is linked to another file. Remove MV cannot change it safely."
+CHANGED = "The game data changed during the removal. Review the MV again, then try again."
+NO_SPACE = "There is not enough free space for the backup. Free up some space, then try again."
+COSTUME_NOT_OWNED = ("A deck or the home screen uses this MV's costume, and the player does not have the original "
+                     "costume to put back. Change that costume in the game, then try again.")
+COSTUME_UNKNOWN = ("A player record uses this MV's costume in a place Remove MV cannot change. Change that costume "
+                   "in the game, then try again.")
+TRIGGERS = "The game database has a trigger that would also change other data. Remove MV cannot continue."
+FINISHED = "An MV removal that was interrupted has been finished."
+MESSAGES = (SELECT, STOP_SERVER, GL_ONLY, STALE, INCOMPLETE, JOURNAL, LINKED, CHANGED, NO_SPACE, COSTUME_NOT_OWNED,
+            COSTUME_UNKNOWN, TRIGGERS, FINISHED, manage.BLOCK_LIVE, manage.BLOCK_SHOWCASE,
+            manage.FILES_NOT_CLEANED, manage.BACKUPS_NOT_PRUNED)
+
+
+def _require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def _quote(name):
+    return '"' + str(name).replace('"', '""') + '"'
+
+
+def _marks(values):
+    return ",".join("?" for _ in values)
+
+
+def _say(log, message):
+    if log:
+        log(message)
+
+
+def _canonical(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _number(value):
+    """An ID as the Go server stores it: an integer, or a JSON number as text or bytes."""
+    if type(value) is int:
+        return value
+    if isinstance(value, bytes):
+        value = value.decode("ascii", "replace")
+    if isinstance(value, str) and re.fullmatch(r"-?[0-9]{1,19}", value.strip()):
+        return int(value.strip())
+    return None
+
+
+def _stored(identifier):
+    return identifier, str(identifier), str(identifier).encode("ascii")
+
+
+def _default_pack_dirs(root):
+    home = Path(os.path.expanduser("~"))
+    return [Path(root) / "assets/package/mvsong", home / "storage/downloads/sukusta/mvsong",
+            home / "storage/downloads/sukusta/addons"]
+
+
+# ---------------------------------------------------------------- database access
+
+@contextmanager
+def _open(root, *, write):
+    repo = Path(root).resolve(strict=True)
+    paths = manage._paths(repo / "assets/db" / REGION, REGION, True)
+    _require(all(path.is_file() for path in paths.values()), INCOMPLETE)
+    user = repo / "userdata.db"
+    mode = "rw" if write else "ro"
+    if write:
+        writable = [*paths.values(), *([user] if user.exists() else [])]
+        _require(all(path.is_file() and not path.is_symlink() and path.stat().st_nlink == 1 for path in writable),
+                 LINKED)
+    with closing(sqlite3.connect(paths["main"].as_uri() + f"?mode={mode}", uri=True, isolation_level=None,
+                                 timeout=15)) as db:
+        for name, path in paths.items():
+            if name != "main":
+                db.execute(f"ATTACH DATABASE ? AS {name}", (path.as_uri() + f"?mode={mode}",))
+        schemas = list(paths)
+        if user.is_file():
+            db.execute("ATTACH DATABASE ? AS userdata", (user.as_uri() + f"?mode={mode}",))
+            schemas.append("userdata")
+        if write:
+            for schema in schemas:
+                journal, = db.execute(f"PRAGMA {schema}.journal_mode").fetchone()
+                _require(journal in {"delete", "truncate", "persist"}, JOURNAL)
+                db.execute(f"PRAGMA {schema}.synchronous=FULL")
+        db.execute("PRAGMA trusted_schema=OFF")
+        yield db
+
+
+def _attached(db, schema):
+    return any(row[1] == schema for row in db.execute("PRAGMA database_list"))
+
+
+class _Rows:
+    """Rows chosen for deletion, by primary key, and whether a matching row stays."""
+
+    def __init__(self, db):
+        self.db = db
+        self.keys = {}
+        self._tables = {}
+        self._pk = {}
+        self._columns = {}
+
+    def tables(self, schema):
+        if schema not in self._tables:
+            self._tables[schema] = {row[0] for row in self.db.execute(
+                f"SELECT name FROM {schema}.sqlite_schema WHERE type='table'")}
+        return self._tables[schema]
+
+    def exists(self, schema, table):
+        return table in self.tables(schema)
+
+    def columns(self, schema, table):
+        if (schema, table) not in self._columns:
+            self._columns[(schema, table)] = [row[1] for row in self.db.execute(
+                f"PRAGMA {schema}.table_info({_quote(table)})")] if self.exists(schema, table) else []
+        return self._columns[(schema, table)]
+
+    def pk(self, schema, table):
+        if (schema, table) not in self._pk:
+            info = list(self.db.execute(f"PRAGMA {schema}.table_info({_quote(table)})"))
+            key = [row[1] for row in sorted((row for row in info if row[5]), key=lambda row: row[5])]
+            self._pk[(schema, table)] = key or ["rowid"]
+        return self._pk[(schema, table)]
+
+    def select(self, schema, table, where, params=()):
+        if not self.exists(schema, table):
+            return []
+        fields = ",".join(column if column == "rowid" else _quote(column) for column in self.pk(schema, table))
+        return [tuple(row) for row in self.db.execute(
+            f"SELECT {fields} FROM {schema}.{_quote(table)} WHERE {where}", tuple(params))]
+
+    def take(self, schema, table, where, params=()):
+        found = self.select(schema, table, where, params)
+        if found:
+            self.keys.setdefault((schema, table), set()).update(found)
+        return found
+
+    def gone(self, schema, table, key):
+        return key in self.keys.get((schema, table), ())
+
+    def remains(self, schema, table, where, params=()):
+        taken = self.keys.get((schema, table), set())
+        return any(key not in taken for key in self.select(schema, table, where, params))
+
+    def pack_columns(self, schema):
+        if ("pack", schema) not in self._columns:
+            self._columns[("pack", schema)] = manage._pack_columns(self.db, schema)
+        return self._columns[("pack", schema)]
+
+    def where_key(self, schema, table):
+        return " AND ".join(f"{column if column == 'rowid' else _quote(column)} IS ?"
+                            for column in self.pk(schema, table))
+
+    def values(self, schema, table, key, columns):
+        columns = [column for column in columns if column in self.columns(schema, table)]
+        if not columns:
+            return {}
+        row = self.db.execute(f"SELECT {','.join(map(_quote, columns))} FROM {schema}.{_quote(table)} "
+                              f"WHERE {self.where_key(schema, table)}", key).fetchone()
+        return dict(zip(columns, row)) if row is not None else {}
+
+
+def _library(pack):
+    """A SIFAC stage library pack: shared downloadable data that Remove MV never touches."""
+    return isinstance(pack, str) and pack.startswith("sifacstage_")
+
+
+def _row(db, query, params=()):
+    cursor = db.execute(query, params)
+    row = cursor.fetchone()
+    return dict(zip([item[0] for item in cursor.description], row)) if row is not None else None
+
+
+# ---------------------------------------------------------------- what the song owns
+
+def _read_pack_file(path, live_id, receipt):
+    import mv_song_pack
+
+    with mv_song_pack._archive(path) as archive:
+        package = mv_song_pack._read_package(archive)
+        if package.live_id != live_id:
+            return None
+        for target, profile in package.profiles.items():
+            names = [(f"catalog/{target}.json", profile.catalog),
+                     *mv_song_pack._previous_entries(target, profile.replaces)]
+            if receipt not in {descriptor.sha256 for _, descriptor in names}:
+                continue
+            catalogs = [(descriptor.sha256, mv_song_pack._read_catalog(archive, name, descriptor))
+                        for name, descriptor in names]
+            return {"file": Path(path).name, "name": package.name, "catalogs": catalogs}
+    return None
+
+
+def _pack_file_catalogs(live_id, receipt, directories):
+    """The catalogs of an MV file in the MV folders that installed the current version."""
+    seen, checked = set(), 0
+    for directory in directories or ():
+        try:
+            directory = Path(directory)
+            if not directory.is_dir():
+                continue
+            candidates = sorted(directory.iterdir())
+        except OSError:
+            continue
+        for path in candidates:
+            if checked >= MAX_PACK_FILES:
+                return None
+            try:
+                if (path.suffix.lower() not in _PACK_SUFFIXES or path.is_symlink() or not path.is_file()
+                        or path.resolve() in seen):
+                    continue
+                seen.add(path.resolve())
+                checked += 1
+                found = _read_pack_file(path, live_id, receipt)
+            except (OSError, ValueError, RecursionError):
+                continue
+            if found is not None:
+                return found
+    return None
+
+
+def _catalog_keys(delta):
+    """{(schema, table): {primary key: row}} of the rows a catalog adds."""
+    result = {}
+    for filename, tables in delta["catalogs"].items():
+        schema = SCHEMAS.get(filename)
+        for table, entry in tables.items():
+            columns, key = entry["columns"], entry["primaryKey"]
+            indexes = [columns.index(column) for column in key]
+            for old, new in entry["rows"]:
+                if old is None and new is not None:
+                    row = catalog_delta._decoded(new, len(columns))
+                    result.setdefault((schema, table), {})[tuple(row[index] for index in indexes)] = (
+                        key, dict(zip(columns, row)))
+    return result
+
+
+def _known(db, root, live_id, pack_dirs):
+    """Every catalog version of the song that is known, newest first, and how the song is identified."""
+    entries = ledger.entries(db, live_id)
+    try:
+        receipt = catalog_delta._installed_digest(db, live_id)
+    except ValueError:
+        receipt = None
+    catalogs, seen = [], set()
+
+    def add(digest, delta, state, revision, source):
+        if digest in seen or not isinstance(delta, dict):
+            return
+        try:
+            catalog_delta._validated(delta, live_id=live_id)
+        except (ValueError, KeyError, TypeError):
+            return
+        seen.add(digest)
+        catalogs.append({"digest": digest, "state": state, "revision": revision, "source": source,
+                         "rows": _catalog_keys(delta)})
+
+    for entry in entries:
+        add(entry["digest"], ledger.decode(entry["catalog"], entry["digest"]), entry["state"], entry["revision"],
+            "record")
+    installed = db.execute("SELECT 1 FROM main.m_live WHERE live_id=?", (live_id,)).fetchone() is not None
+    pack = None
+    if any(entry["digest"] == receipt and entry["state"] == "installed" for entry in entries) and receipt in seen:
+        mode = "record"
+    else:
+        pack = _pack_file_catalogs(live_id, receipt, pack_dirs) if receipt else None
+        if pack is not None:
+            for digest, delta in pack["catalogs"]:
+                add(digest, delta, "installed" if digest == receipt else "predecessor", None, "pack")
+            mode = "pack"
+        elif installed:
+            mode = "derived"
+        else:
+            mode = "incomplete" if entries else None
+    order = {"installed": 0, "pending": 1, "predecessor": 2}
+    catalogs.sort(key=lambda item: (order.get(item["state"], 3), -(item["revision"] or 0)))
+    return {"entries": entries, "receipt": receipt, "mode": mode, "installed": installed, "catalogs": catalogs,
+            "pack": pack}
+
+
+def _merged(catalogs):
+    rows = {}
+    for catalog in catalogs:
+        for table, keyed in catalog["rows"].items():
+            for key, value in keyed.items():
+                rows.setdefault(table, {}).setdefault(key, value)
+    return rows
+
+
+def _pack_used(rows, schema, pack, *, main_too=True):
+    """Whether a row that stays in this asset catalog still names the pack."""
+    for table, column in rows.pack_columns(schema):
+        where = f"{_quote(column)}=?"
+        if table == "m_asset_package_mapping" and not main_too:
+            where += " AND package_key<>'main'"
+        if rows.remains(schema, table, where, (pack,)):
+            return True
+    return False
+
+
+def _family(rows, owned, table, roots, column):
+    """An asset key and its dependency chain, where no remaining 3D asset or dependency uses it."""
+    dependencies = table + "_dependency"
+    for schema in ASSETS:
+        if not rows.exists(schema, table):
+            continue
+        queue, seen = [key for key in roots if isinstance(key, str)], set()
+        while queue:
+            key = queue.pop(0)
+            if key in seen:
+                continue
+            seen.add(key)
+            current = rows.values(schema, table, (key,), ["pack_name"])
+            # Original game keys are at most 4 characters; a SIFAC stage library pack is never touched.
+            if not current or _library(current.get("pack_name")) or not owned(schema, table, (key,), len(key) > 4):
+                continue
+            if rows.remains("main", "m_live_3d_asset", f"{_quote(column)}=?", (key,)) or rows.remains(
+                    schema, dependencies, "dependency=?", (key,)):
+                continue
+            children = ([row[0] for row in rows.db.execute(
+                f"SELECT dependency FROM {schema}.{dependencies} WHERE asset_path=?", (key,))]
+                if rows.exists(schema, dependencies) else [])
+            rows.take(schema, table, "asset_path=?", (key,))
+            rows.take(schema, dependencies, "asset_path=?", (key,))
+            queue.extend(children)
+
+
+def _costumes(rows, live_id, kept):
+    """{suit id: model} of the song's own costumes that nothing else uses."""
+    result = {}
+    base = 1_000_000_000 + live_id * 10
+    for position in _SLOTS:
+        suit, model = base + position, f"elichika_mv_suit_{live_id}_{position}"
+        row = rows.values("main", "m_suit", (suit,), ["model_asset_path", "suit_release_route", "suit_release_value"])
+        if not row or row["model_asset_path"] != model:
+            continue
+        refs = [("main", "m_live_member_mapping", "suit_master_id=?", (suit,)),
+                ("main", "m_suit", "model_asset_path=? AND id<>?", (model, suit))]
+        for table, columns in (("m_live_override_member_mapping", ("suit_master_id",)),
+                               ("m_live_difficulty_override_member_mapping", ("suit_master_id",)),
+                               ("m_suit_attach", ("suit_master_id", "original_suit_master_id")),
+                               ("m_suit_view", ("suit_master_id",))):
+            refs += [("main", table, f"{column}=?", (suit,)) for column in columns
+                     if column in rows.columns("main", table)]
+        if "model_asset_path" in rows.columns("main", "m_suit_view"):
+            refs.append(("main", "m_suit_view", "model_asset_path=?", (model,)))
+        refs += [(schema, "member_model_dependency", "dependency=?", (model,)) for schema in ASSETS]
+        if any(rows.remains(*ref) for ref in refs):
+            kept.append(f"suit:{suit}")
+            continue
+        rows.take("main", "m_suit", "id=?", (suit,))
+        result[suit] = model
+    return result
+
+
+def _plan_rows(rows, known, live_id):
+    strict = known["mode"] in ("record", "pack", "incomplete")
+    fresh = _merged(known["catalogs"])
+
+    def owned(schema, table, key, heuristic):
+        return key in fresh.get((schema, table), {}) if strict else heuristic
+
+    asset = live_id * 100 + 1
+    kept = []
+    db = rows.db
+    song = _row(db, "SELECT * FROM main.m_live WHERE live_id=?", (live_id,))
+    for table in (SONGS, RECEIPTS, ledger.INSTALLS):
+        rows.take("main", table, "live_id=?", (live_id,))
+    rows.take("main", "m_live", "live_id=?", (live_id,))
+    rows.take("main", "m_live_mv", "live_id=?", (live_id,))
+    rows.take("main", "m_live_visible_definition", "live_m_id=?", (live_id,))
+    difficulties = {row[0] for row in db.execute(
+        "SELECT live_difficulty_id FROM main.m_live_difficulty WHERE live_id=?", (live_id,))}
+    difficulties |= {key[0] for key in fresh.get(("main", "m_live_difficulty"), {})
+                     if type(key[0]) is int and key[0] // 1000 == live_id}
+    difficulties = sorted(difficulties)
+    consts = set()
+    if difficulties:
+        consts = {row[0] for row in db.execute(
+            f"SELECT difficulty_const_master_id FROM main.m_live_difficulty WHERE live_difficulty_id "
+            f"IN ({_marks(difficulties)})", difficulties)}
+        rows.take("main", "m_live_difficulty", f"live_id=? OR live_difficulty_id IN ({_marks(difficulties)})",
+                  (live_id, *difficulties))
+        for table, column in manage.DIFFICULTY_TABLES:
+            if column in rows.columns("main", table):
+                rows.take("main", table, f"{_quote(column)} IN ({_marks(difficulties)})", difficulties)
+    consts |= {key[0] for key in fresh.get(("main", "m_live_difficulty_const"), {})}
+    for const in sorted(consts, key=repr):
+        if not rows.remains("main", "m_live_difficulty", "difficulty_const_master_id=?", (const,)):
+            rows.take("main", "m_live_difficulty_const", "id=?", (const,))
+
+    asset_row = _row(db, "SELECT * FROM main.m_live_3d_asset WHERE id=?", (asset,))
+    asset_gone = asset_row is not None and not (
+        rows.remains("main", "m_live_mv", "live_3d_asset_master_id=?", (asset,))
+        or rows.remains("main", "m_live_difficulty", "live_3d_asset_master_id=?", (asset,)))
+    if asset_gone:
+        rows.take("main", "m_live_3d_asset", "id=?", (asset,))
+    elif asset_row is not None:
+        kept.append(f"asset:{asset}")
+    if not rows.remains("main", "m_live", "live_member_mapping_id=?", (live_id,)):
+        rows.take("main", "m_live_member_mapping", "mapping_id=?", (live_id,))
+    suits = _costumes(rows, live_id, kept)
+
+    keys = {f"elichika_mv_studio_{live_id}"}
+    if song is not None:
+        keys.update(song[column][2:] for column in ("name", "pronunciation", "copyright")
+                    if isinstance(song.get(column), str) and song[column].startswith("k.elichika_mv_studio_"))
+    for schema in DICTIONARIES:
+        keys.update(key[0] for key in fresh.get((schema, "m_dictionary"), {}))
+    for key in sorted(keys):
+        if rows.remains("main", "m_live", "? IN (name,pronunciation,copyright,original_deck_name,source)",
+                        ("k." + key,)):
+            kept.append(f"dictionary:{key}")
+            continue
+        for schema in DICTIONARIES:
+            rows.take(schema, "m_dictionary", "id=?", (key,))
+
+    # Shared catalog rows: only where nothing that stays uses them any more.
+    assets = [asset_row] if asset_gone else []
+    assets += [value for key, (_, value) in fresh.get(("main", "m_live_3d_asset"), {}).items()
+               if not rows.remains("main", "m_live_3d_asset", "id=?", key)]
+    packages = {f"music:{live_id}"} | ({f"live:{asset}"} if asset_gone or asset_row is None else set())
+    stages = {row["live_stage_master_id"] for row in assets} | {key[0] for key in fresh.get(("main", "m_live_stage"), {})}
+    models = set()
+    for stage in sorted(stages, key=repr):
+        row = rows.values("main", "m_live_stage", (stage,), ["stage_model_asset_path"])
+        model = row.get("stage_model_asset_path")
+        if not row:
+            continue
+        packs = [rows.values(schema, "stage", (model,), ["pack_name"]).get("pack_name") for schema in ASSETS]
+        if any(map(_library, packs)):
+            kept.append(f"stage:{stage}")
+            continue
+        if not owned("main", "m_live_stage", (stage,), isinstance(model, str) and len(model) > 4):
+            continue
+        if rows.remains("main", "m_live_3d_asset", "live_stage_master_id=?", (stage,)) or rows.remains(
+                "main", "m_live_mv", "live_stage_master_id=?", (stage,)):
+            kept.append(f"stage:{stage}")
+            continue
+        rows.take("main", "m_live_stage", "id=?", (stage,))
+        packages.add(f"live:{stage}")
+        models.add(model)
+    models |= {key[0] for schema in ASSETS for key in fresh.get((schema, "stage"), {})}
+    for model in sorted(models):
+        if not isinstance(model, str) or rows.remains("main", "m_live_stage", "stage_model_asset_path=?", (model,)):
+            continue
+        for schema in ASSETS:
+            pack = rows.values(schema, "stage", (model,), ["pack_name"]).get("pack_name")
+            if pack is not None and not _library(pack) and owned(schema, "stage", (model,), len(model) > 4):
+                rows.take(schema, "stage", "asset_path=?", (model,))
+                rows.take(schema, "stage_dependency", "asset_path=?", (model,))
+    timelines = [row["timeline"] for row in assets] + sorted(
+        {key[0] for schema in ASSETS for key in fresh.get((schema, "live_timeline"), {})})
+    _family(rows, owned, "live_timeline", timelines, "timeline")
+    props = [row.get("live_prop_skeleton_asset_path") for row in assets] + sorted(
+        {key[0] for schema in ASSETS for key in fresh.get((schema, "live_prop_skeleton"), {})})
+    _family(rows, owned, "live_prop_skeleton", props, "live_prop_skeleton_asset_path")
+    effects = {row["stage_effect_asset_path"] for row in assets} | {
+        key[0] for schema in ASSETS for key in fresh.get((schema, "stage_effect"), {})}
+    for effect in sorted(effect for effect in effects if isinstance(effect, str)):
+        if rows.remains("main", "m_live_3d_asset", "stage_effect_asset_path=?", (effect,)):
+            continue
+        for schema in ASSETS:
+            pack = rows.values(schema, "stage_effect", (effect,), ["pack_name"]).get("pack_name")
+            if pack is not None and not _library(pack) and owned(schema, "stage_effect", (effect,), bool(
+                    catalog_delta._STAGE_EFFECT_KEY.fullmatch(effect))):
+                rows.take(schema, "stage_effect", "asset_path=?", (effect,))
+
+    songs = ([song] if song is not None else []) + [value for _, value in fresh.get(("main", "m_live"), {}).values()]
+    jackets = {row.get("jacket_asset_path") for row in songs} | {
+        key[0] for schema in ASSETS for key in fresh.get((schema, "texture"), {})}
+    for jacket in sorted(key for key in jackets if isinstance(key, str)):
+        if rows.remains("main", "m_live", "? IN (jacket_asset_path,background_asset_path)", (jacket,)) or rows.remains(
+                "main", "m_jacket", "jacket_asset_path=?", (jacket,)):
+            continue
+        for schema in ASSETS:
+            pack = rows.values(schema, "texture", (jacket,), ["pack_name"]).get("pack_name")
+            if pack is not None and not _library(pack) and owned(schema, "texture", (jacket,), bool(
+                    catalog_delta._JACKET_KEY.fullmatch(jacket))):
+                rows.take(schema, "texture", "asset_path=?", (jacket,))
+    sheets = {row.get(column) for row in songs for column in ("bgm_path", "chorus_bgm_path")} | {
+        key[0] for schema in ASSETS for key in fresh.get((schema, "m_asset_sound"), {})}
+    for sheet in sorted(key for key in sheets if isinstance(key, str)):
+        if rows.remains("main", "m_live", "? IN (bgm_path,chorus_bgm_path)", (sheet,)):
+            continue
+        for schema in ASSETS:
+            row = rows.values(schema, "m_asset_sound", (sheet,), ["acb_pack_name", "awb_pack_name"])
+            managed = bool(row) and all(_PACK.fullmatch(value) for value in row.values() if value) and any(row.values())
+            if row and owned(schema, "m_asset_sound", (sheet,), managed):
+                rows.take(schema, "m_asset_sound", "sheet_name=?", (sheet,))
+
+    packages |= {f"suit:{suit}" for suit in suits}
+    for schema in ASSETS:
+        for package in sorted(packages):
+            rows.take(schema, "m_asset_package_mapping", "package_key=?", (package,))
+            rows.take(schema, "m_asset_package", "package_key=?", (package,))
+        for model in suits.values():
+            rows.take(schema, "member_model", "asset_path=?", (model,))
+            rows.take(schema, "member_model_dependency", "asset_path=?", (model,))
+    return {"difficulties": difficulties, "suits": suits, "kept": kept, "fresh": fresh, "owned": owned,
+            "assetGone": asset_gone}
+
+
+def _attributed(rows, known, fresh, live_id):
+    """The MV files (``mvstudio_*``) this song brought: from its catalogs, records and removed rows."""
+    packs = {key[0] for schema in ASSETS for key in fresh.get((schema, "m_asset_pack"), {})}
+    for entry in known["entries"]:
+        packs.update(Path(path).name for path in entry["files"] if path.startswith("static/"))
+    song = rows.db.execute(f"SELECT owned FROM main.{SONGS} WHERE live_id=?", (live_id,)).fetchone() if rows.exists(
+        "main", SONGS) and "owned" in rows.columns("main", SONGS) else None
+    if song is not None:
+        try:
+            owned = json.loads(song[0] or "{}")
+            packs.update(owned.get("packs") or {})
+        except (ValueError, TypeError, AttributeError):
+            pass
+    for (schema, table), keys in rows.keys.items():
+        if schema not in ASSETS:
+            continue
+        columns = [column for column in manage._PACK_COLUMNS if column in rows.columns(schema, table)]
+        for key in keys:
+            packs.update(value for value in rows.values(schema, table, key, columns).values() if isinstance(value, str))
+    return sorted(pack for pack in packs if isinstance(pack, str) and _PACK.fullmatch(pack))
+
+
+def _plan_packs(rows, packs, owned):
+    """Main-package mappings and pack rows of the song's MV files that nothing else names."""
+    for schema in ASSETS:
+        for pack in packs:
+            row = rows.values(schema, "m_asset_package_mapping", ("main", pack), ["category"])
+            if row and row["category"] in (6, 8) and owned(schema, "m_asset_package_mapping", ("main", pack), True) \
+                    and not _pack_used(rows, schema, pack, main_too=False):
+                rows.take(schema, "m_asset_package_mapping", "package_key='main' AND pack_name=?", (pack,))
+        for pack in packs:
+            if rows.values(schema, "m_asset_pack", (pack,), ["pack_name"]) and owned(
+                    schema, "m_asset_pack", (pack,), True) and not _pack_used(rows, schema, pack):
+                rows.take(schema, "m_asset_pack", "pack_name=?", (pack,))
+
+
+def _unclaimed(rows, packs):
+    """MV files (``mvstudio_*``) that only a pack row names, and that no installed MV claims.
+
+    These are left over from older installs whose versions are no longer known. They are shown in the
+    review and never removed: nothing proves which MV they came from.
+    """
+    found = set()
+    for schema in ASSETS:
+        for (pack,) in rows.db.execute(f"SELECT pack_name FROM {schema}.m_asset_pack") if rows.exists(
+                schema, "m_asset_pack") else ():
+            if isinstance(pack, str) and _PACK.fullmatch(pack) and pack not in packs \
+                    and not _pack_used(rows, schema, pack):
+                found.add(pack)
+    return sorted(found)
+
+
+def _plan_main(rows):
+    origins = ledger.origins(rows.db)
+    result = {}
+    for schema in ASSETS:
+        removed = {key for key in rows.keys.get((schema, "m_asset_package_mapping"), ()) if key[0] == "main"}
+        if not removed:
+            continue
+        remaining = [(name, size) for name, size in rows.db.execute(
+            f"SELECT pack_name, file_size FROM {schema}.m_asset_package_mapping WHERE package_key='main'")
+            if ("main", name) not in removed]
+        origin = origins.get(schema + ".db")
+        listing = ledger.listing(remaining)
+        if origin is not None and origin["listing"] == listing:
+            result[schema] = {"version": origin["version"], "pack_num": origin["pack_num"], "restored": True}
+        else:
+            result[schema] = {"version": listing, "pack_num": len(remaining), "restored": False}
+    return result
+
+
+def _plan_tables(rows):
+    """Bookkeeping tables that the removal leaves empty are dropped, as on a game that never had a pack."""
+    empty = []
+    for table in (SONGS, RECEIPTS, ledger.INSTALLS):
+        if rows.exists("main", table) and not rows.remains("main", table, "1"):
+            empty.append(table)
+    pack_songs = any(rows.exists("main", table) and rows.remains("main", table, "1")
+                     for table in (RECEIPTS, ledger.INSTALLS))
+    if rows.exists("main", ledger.ORIGINS) and not pack_songs:
+        empty.append(ledger.ORIGINS)
+    return empty
+
+
+# ---------------------------------------------------------------- player data
+
+def _user_tables(db):
+    if not _attached(db, "userdata"):
+        return {}
+    return {row[0]: [column[1] for column in db.execute(f"PRAGMA userdata.table_info({_quote(row[0])})")]
+            for row in db.execute("SELECT name FROM userdata.sqlite_schema WHERE type='table'")}
+
+
+def _replacement(db, rows, history, live_id, user, member, suit, removed, tables):
+    """The original costume a player gets back for one of the song's costumes, or None."""
+    position = suit - (1_000_000_000 + live_id * 10)
+    candidates = [row.get("suit_master_id") for row in history
+                  if row.get("position") == position and row.get("member_master_id") == member]
+    init = db.execute("SELECT suit_m_id FROM main.m_member_init WHERE member_m_id=?", (member,)).fetchone() \
+        if rows.exists("main", "m_member_init") else None
+    if init is not None:
+        candidates.append(init[0])
+    for candidate in candidates:
+        if (type(candidate) is not int or _MV_SUITS[0] <= candidate <= _MV_SUITS[1] or candidate in removed
+                or db.execute("SELECT 1 FROM main.m_suit WHERE id=? AND member_m_id=?",
+                              (candidate, member)).fetchone() is None):
+            continue
+        if "u_suit" not in tables or user is None or db.execute(
+                "SELECT 1 FROM userdata.u_suit WHERE user_id=? AND suit_master_id IN (?,?,?)",
+                (user, *_stored(candidate))).fetchone():
+            return candidate
+    return None
+
+
+def _plan_users(rows, live_id, difficulties, suits_removed, suit_members, history):
+    """Player rows to delete or reset, costume slots to change back, and what blocks the removal."""
+    db = rows.db
+    tables = _user_tables(db)
+    result = {"deletes": [], "updates": [], "costumes": [], "counts": {}, "blocked": [], "tables": sorted(tables)}
+    if not tables:
+        return result
+    scopes = {"live": [live_id], "difficulty": difficulties, "suit": sorted(suits_removed)}
+    for table, column, kind in manage._USER_DELETES:
+        values = [value for identifier in scopes[kind] for value in _stored(identifier)]
+        if values and column in tables.get(table, ()):
+            count = db.execute(f"SELECT COUNT(*) FROM userdata.{_quote(table)} WHERE {_quote(column)} IN "
+                               f"({_marks(values)})", values).fetchone()[0]
+            if count:
+                result["deletes"].append((table, f"{_quote(column)} IN ({_marks(values)})", values))
+                result["counts"][table] = result["counts"].get(table, 0) + count
+    ids = [value for identifier in difficulties for value in _stored(identifier)]
+    for column, value in manage._USER_STATUS:
+        if ids and column in tables.get("u_status", ()):
+            count = db.execute(f"SELECT COUNT(*) FROM userdata.u_status WHERE {_quote(column)} IN ({_marks(ids)})",
+                               ids).fetchone()[0]
+            if count:
+                result["updates"].append(("u_status", column, value, ids))
+                result["counts"][f"u_status.{column}"] = count
+    live = ids and "live_difficulty_id" in tables.get("u_start_live_request", ()) and db.execute(
+        f"SELECT 1 FROM userdata.u_start_live_request WHERE live_difficulty_id IN ({_marks(ids)})", ids).fetchone()
+    if ids and not live and "live_stage" in tables.get("u_live", ()):
+        for (stage,) in db.execute("SELECT live_stage FROM userdata.u_live"):
+            try:
+                value = json.loads(stage) if isinstance(stage, (str, bytes)) else None
+            except ValueError:
+                value = None
+            if isinstance(value, dict) and value.get("live_difficulty_id") in difficulties:
+                live = True
+                break
+    if live:
+        result["blocked"].append(manage.BLOCK_LIVE)
+    for table, columns in (("u_set_profile", ("voltage_live_difficulty_id", "commbo_live_difficulty_id")),
+                           ("u_steady_voltage_ranking", ("select_live_difficulty_id",))):
+        if ids and any(column in tables.get(table, ()) and db.execute(
+                f"SELECT 1 FROM userdata.{table} WHERE {column} IN ({_marks(ids)})", ids).fetchone()
+                for column in columns):
+            result["blocked"].append(manage.BLOCK_SHOWCASE)
+            break
+
+    values = [value for suit in sorted(suits_removed) for value in _stored(suit)]
+    changes = {}
+    for table, columns in sorted(tables.items()):
+        for column in columns:
+            if not values or not _SUIT_COLUMN.search(column):
+                continue
+            found = db.execute(f"SELECT 1 FROM userdata.{_quote(table)} WHERE {_quote(column)} IN ({_marks(values)}) "
+                               "LIMIT 1", values).fetchone()
+            if found is None or (table, column) == ("u_suit", "suit_master_id"):
+                continue
+            mv_deck = table in ("u_live_mv_deck", "u_live_mv_deck_custom")
+            slot = re.fullmatch(r"suit_master_id_([0-9]+)", column)
+            if mv_deck and slot:
+                context = f"member_master_id_{slot[1]}"
+            elif table == "u_live_deck" and slot:
+                context = f"card_master_id_{slot[1]}"
+            elif table == "u_member" and column == "suit_master_id":
+                context = "member_master_id"
+            else:
+                context = None
+            if context is None or context not in columns or "user_id" not in columns:
+                result["blocked"].append(COSTUME_UNKNOWN)
+                continue
+            scope = " AND live_master_id NOT IN (?,?,?)" if mv_deck and "live_master_id" in columns else ""
+            try:
+                found = db.execute(f"SELECT rowid, user_id, {_quote(context)}, {_quote(column)} FROM "
+                                   f"userdata.{_quote(table)} WHERE {_quote(column)} IN ({_marks(values)}){scope}",
+                                   (*values, *(_stored(live_id) if scope else ()))).fetchall()
+            except sqlite3.OperationalError:
+                result["blocked"].append(COSTUME_UNKNOWN)
+                continue
+            for rowid, user, owner, stored in found:
+                suit = _number(stored)
+                member = _number(owner)
+                if table == "u_live_deck":
+                    card = db.execute("SELECT member_m_id FROM main.m_card WHERE id=?", (member,)).fetchone() \
+                        if rows.exists("main", "m_card") and member is not None else None
+                    member = card[0] if card is not None else suit_members.get(suit)
+                if member is None or member != suit_members.get(suit, member):
+                    result["blocked"].append(COSTUME_UNKNOWN)
+                    continue
+                replacement = _replacement(db, rows, history, live_id, user, member, suit, suits_removed, tables)
+                if replacement is None:
+                    result["blocked"].append(COSTUME_NOT_OWNED)
+                    continue
+                result["updates"].append((table, column, replacement, (rowid, *_stored(suit))))
+                key = (table, suit, replacement)
+                changes[key] = changes.get(key, 0) + 1
+    result["costumes"] = [{"table": table, "from": old, "to": new, "count": count}
+                          for (table, old, new), count in sorted(changes.items())]
+    result["blocked"] = list(dict.fromkeys(result["blocked"]))
+    return result
+
+
+# ---------------------------------------------------------------- files
+
+def _file_entry(root, relative):
+    path = root / relative
+    try:
+        if path.is_symlink() or not path.is_file() or path.resolve() != path:
+            return None
+        with path.open("rb") as stream:
+            digest = sha256()
+            for block in iter(lambda: stream.read(1 << 20), b""):
+                digest.update(block)
+        return {"path": relative, "bytes": path.stat().st_size, "sha256": digest.hexdigest()}
+    except OSError:
+        return None
+
+
+def _plan_files(root, live_id, difficulties, entries):
+    """The song's chart, editor motion and stage review files (its MV packs are handled separately)."""
+    root = Path(root).resolve()
+    asset = live_id * 100 + 1
+    paths = {f"assets/stages/{identifier}.json" for identifier in difficulties}
+    paths.add(f"native-stage-motion/{asset}.bin")
+    for folder, suffix in ((f"native-stage-review/{asset}", ".json"), (f"native-stage-motion/{asset}", ".bin")):
+        directory = root / folder
+        if directory.is_dir() and not directory.is_symlink():
+            paths.update(f"{folder}/{child.name}" for child in directory.iterdir() if child.name.endswith(suffix))
+    for entry in entries:
+        paths.update(path for path in entry["files"] if not path.startswith("static/"))
+    found = [_file_entry(root, relative) for relative in sorted(paths)
+             if ".." not in Path(relative).parts and not relative.startswith("/")]
+    return [entry for entry in found if entry is not None]
+
+
+def _pack_paths(root, packs):
+    found = {}
+    for pack in packs:
+        for folder in manage._pack_roots(root):
+            path = folder / pack
+            if path.is_file() and not path.is_symlink():
+                found[pack] = path
+                break
+    return found
+
+
+# ---------------------------------------------------------------- review
+
+def _title(db, rows, live_id, known):
+    if rows.exists("main", SONGS):
+        row = db.execute(f"SELECT title FROM main.{SONGS} WHERE live_id=?", (live_id,)).fetchone()
+        if row is not None and isinstance(row[0], str) and row[0].strip():
+            return row[0]
+    for entry in known["entries"]:
+        if entry.get("pack_name"):
+            return entry["pack_name"]
+    if known.get("pack"):
+        return known["pack"]["name"]
+    return f"MV {live_id}"
+
+
+def _plan(db, root, live_id, pack_dirs):
+    _require(type(live_id) is int, SELECT)
+    _require(_LIVES[0] <= live_id <= _LIVES[1], SELECT)
+    rows = _Rows(db)
+    known = _known(db, root, live_id, pack_dirs)
+    # Only songs an MV file installed: a pack receipt or an install record must exist.
+    _require(known["mode"] is not None and (known["receipt"] is not None or known["entries"]), SELECT)
+    title = _title(db, rows, live_id, known)
+    plan = _plan_rows(rows, known, live_id)
+    fresh, owned = plan["fresh"], plan["owned"]
+    packs = _attributed(rows, known, fresh, live_id)
+    _plan_packs(rows, packs, owned)
+    main = _plan_main(rows)
+    drops = _plan_tables(rows)
+
+    base = 1_000_000_000 + live_id * 10
+    suit_members = {}
+    for key, (_, value) in fresh.get(("main", "m_suit"), {}).items():
+        suit_members.setdefault(key[0], value.get("member_m_id"))
+    for suit in (base + position for position in _SLOTS):
+        row = rows.values("main", "m_suit", (suit,), ["member_m_id"])
+        if row:
+            suit_members[suit] = row["member_m_id"]
+    kept_suits = {int(item.split(":")[1]) for item in plan["kept"] if item.startswith("suit:")}
+    removed = {base + position for position in _SLOTS} - kept_suits
+    history = [dict(zip(("position", "member_master_id", "suit_master_id"), row)) for row in db.execute(
+        "SELECT position, member_master_id, suit_master_id FROM main.m_live_member_mapping WHERE mapping_id=?",
+        (live_id,))]
+    for catalog in known["catalogs"]:
+        history += [value for _, value in catalog["rows"].get(("main", "m_live_member_mapping"), {}).values()]
+    users = _plan_users(rows, live_id, plan["difficulties"], removed, suit_members, history)
+
+    blocked = list(users["blocked"])
+    touched = {(schema, table) for schema, table in rows.keys} | {
+        ("userdata", item[0]) for item in users["deletes"] + users["updates"]}
+    if any(db.execute(f"SELECT 1 FROM {schema}.sqlite_schema WHERE type='trigger' AND tbl_name=? LIMIT 1",
+                      (table,)).fetchone() for schema, table in touched):
+        blocked.append(TRIGGERS)
+
+    files = _plan_files(root, live_id, plan["difficulties"], known["entries"])
+    present = _pack_paths(root, packs)
+    named = {pack for schema in ASSETS for pack in present if _pack_used(rows, schema, pack)
+             or rows.remains(schema, "m_asset_pack", "pack_name=?", (pack,))}
+    named |= manage._packs_named_region(root, "jp", set(present))
+    counts = {}
+    for (schema, table), keys in sorted(rows.keys.items()):
+        label = "masterdata" if schema == "main" else schema
+        counts.setdefault(label, {})[table] = len(keys)
+    summary = {
+        "liveId": live_id, "title": title, "kind": "pack" if known["installed"] else "incomplete",
+        "source": known["mode"], "packFile": known["pack"]["file"] if known.get("pack") else None,
+        "installedDigest": known["receipt"],
+        "versions": [{"digest": catalog["digest"], "state": catalog["state"], "revision": catalog["revision"]}
+                     for catalog in known["catalogs"]],
+        "difficulties": plan["difficulties"], "rows": counts,
+        "mainPackage": {schema: "restored" if value["restored"] else "recounted" for schema, value in main.items()},
+        "droppedTables": drops, "files": files,
+        "packs": {"move": sorted(set(present) - named), "kept": sorted(set(present) & named),
+                  "unclaimed": _unclaimed(rows, packs)},
+        "users": dict(sorted(users["counts"].items())), "costumes": users["costumes"], "kept": sorted(plan["kept"]),
+    }
+    review = {"summary": summary, "blocked": blocked}
+    token = sha256(_canonical(review).encode()).hexdigest()
+    return {"review_token": token, "summary": summary, "blocked": blocked}, {
+        "rows": rows, "main": main, "drops": drops, "users": users, "packs": packs, "present": present}
+
+
+# ---------------------------------------------------------------- public API
+
+def list_installed(root):
+    """MV songs installed from MV files, and installs that stopped before the song was added."""
+    with _open(root, write=False) as db:
+        rows = _Rows(db)
+        lives = set()
+        if rows.exists("main", RECEIPTS):
+            lives |= {row[0] for row in db.execute(f"SELECT live_id FROM main.{RECEIPTS}")}
+        entries = ledger.entries(db)
+        lives |= {entry["live_id"] for entry in entries}
+        result = []
+        for live_id in sorted(value for value in lives if type(value) is int):
+            mine = [entry for entry in entries if entry["live_id"] == live_id]
+            installed = db.execute("SELECT 1 FROM main.m_live WHERE live_id=?", (live_id,)).fetchone() is not None
+            known = {"entries": mine, "pack": None}
+            revision = next((entry["revision"] for entry in mine if entry["state"] == "installed"), None)
+            result.append({"liveId": live_id, "title": _title(db, rows, live_id, known),
+                           "kind": "pack" if installed else "incomplete", "revision": revision,
+                           "recorded": any(entry["state"] == "installed" for entry in mine)})
+        return result
+
+
+def _require_region(region):
+    _require(region == REGION, GL_ONLY)
+
+
+def plan(root, live_id, *, region=REGION, pack_dirs=None):
+    """What removing the song deletes, changes and moves, why it is blocked, and the token to remove it."""
+    _require_region(region)
+    directories = _default_pack_dirs(root) if pack_dirs is None else pack_dirs
+    with _open(root, write=False) as db:
+        return _plan(db, Path(root).resolve(), live_id, directories)[0]
+
+
+def _require_server_stopped():
+    import costume_management
+
+    try:
+        costume_management.assert_server_stopped()
+    except costume_management.ManagementError as error:
+        raise ValueError(STOP_SERVER) from error
+
+
+def _free_space(root, folder, files):
+    repo = Path(root).resolve()
+    need = sum(path.stat().st_size for path in manage._paths(repo / "assets/db" / REGION, REGION, True).values())
+    if (repo / "userdata.db").is_file():
+        need += (repo / "userdata.db").stat().st_size
+    need += sum(entry["bytes"] for entry in files)
+    probe = folder
+    while not probe.exists() and probe != probe.parent:
+        probe = probe.parent
+    _require(shutil.disk_usage(probe).free >= need + (16 << 20), NO_SPACE)
+
+
+def _write_state(folder, state):
+    path = Path(folder) / STATE_FILE
+    partial = path.with_name(STATE_FILE + ".partial")
+    with open(partial, "w", encoding="utf-8") as stream:
+        stream.write(json.dumps(state, sort_keys=True, separators=(",", ":")))
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(partial, path)
+    manage._fsync_dir(path.parent)
+
+
+def _apply(db, details):
+    rows = details["rows"]
+    for (schema, table), keys in sorted(rows.keys.items()):
+        where = rows.where_key(schema, table)
+        for key in sorted(keys, key=repr):
+            deleted = db.execute(f"DELETE FROM {schema}.{_quote(table)} WHERE {where}", key).rowcount
+            _require(deleted == 1, CHANGED)
+    for schema, header in sorted(details["main"].items()):
+        changed = db.execute(f"UPDATE {schema}.m_asset_package SET version=?, pack_num=? WHERE package_key='main'",
+                             (header["version"], header["pack_num"])).rowcount
+        _require(changed == 1, CHANGED)
+    for table in details["drops"]:
+        db.execute(f"DROP TABLE main.{_quote(table)}")
+    users = details["users"]
+    for table, where, values in users["deletes"]:
+        db.execute(f"DELETE FROM userdata.{_quote(table)} WHERE {where}", values)
+    for table, column, value, scope in users["updates"]:
+        target = f"userdata.{_quote(table)}"
+        if table == "u_status":
+            db.execute(f"UPDATE {target} SET {_quote(column)}=? WHERE {_quote(column)} IN ({_marks(scope)})",
+                       (value, *scope))
+            continue
+        typed = (f"CASE typeof({_quote(column)}) WHEN 'blob' THEN CAST(? AS BLOB) "
+                 "WHEN 'text' THEN CAST(? AS TEXT) ELSE ? END")
+        rowid, *stored = scope
+        changed = db.execute(f"UPDATE {target} SET {_quote(column)}={typed} WHERE rowid=? AND {_quote(column)} "
+                             f"IN (?,?,?)", (value, value, value, rowid, *stored)).rowcount
+        _require(changed == 1, CHANGED)
+
+
+def _delete_files(root, files, log):
+    """Delete the listed files where they still hold exactly the reviewed bytes. Returns (bytes, failed)."""
+    root = Path(root).resolve()
+    freed, failed, folders = 0, False, set()
+    for entry in files:
+        current = _file_entry(root, entry["path"])
+        if current is None or current["sha256"] != entry["sha256"]:
+            continue
+        try:
+            (root / entry["path"]).unlink()
+            freed += entry["bytes"]
+            folders.add((root / entry["path"]).parent)
+        except OSError:
+            failed = True
+    for folder in sorted(folders, key=lambda path: len(path.parts), reverse=True):
+        try:
+            manage._fsync_dir(folder)
+            if folder.name.isdigit() and folder.parent.name in ("native-stage-review", "native-stage-motion") \
+                    and not any(folder.iterdir()):
+                folder.rmdir()
+                manage._fsync_dir(folder.parent)
+        except OSError:
+            failed = True
+    return freed, failed
+
+
+def _finish(root, state, folder, warnings, *, delete_files=True):
+    freed, failed = _delete_files(root, state["files"], None) if delete_files else (0, False)
+    if failed:
+        warnings.append(manage.FILES_NOT_CLEANED)
+    sizes = {pack: path.stat().st_size for pack, path in _pack_paths(root, state["packs"]).items()}
+    moved = manage._after_commit(root, warnings, state["packs"], state["name"], folder, ())
+    return freed + sum(sizes.get(pack, 0) for pack in moved), moved
+
+
+def remove(root, live_id, *, review_token, region=REGION, pack_dirs=None, log=print):
+    """Remove a reviewed MV song. Once the catalogs committed nothing raises: a clean-up step that fails
+    adds a warning (FILES_NOT_CLEANED, BACKUPS_NOT_PRUNED) and is finished by recover_interrupted."""
+    _require_region(region)
+    _require(isinstance(review_token, str) and _DIGEST.fullmatch(review_token), STALE)
+    root = Path(root).resolve(strict=True)
+    directories = _default_pack_dirs(root) if pack_dirs is None else pack_dirs
+    with database_maintenance.guard(root):
+        _require_server_stopped()
+        recover_interrupted(root, log=log)
+        folder = None
+        try:
+            with _open(root, write=True) as db:
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    review, details = _plan(db, root, live_id, directories)
+                    _require(review["review_token"] == review_token, STALE)
+                    if review["blocked"]:
+                        raise ValueError(review["blocked"][0])
+                    files = review["summary"]["files"]
+                    _free_space(root, manage._backup_root(root), files)
+                    name = manage._operation_name(root, OPERATION, live_id)
+                    _say(log, "Backing up the game databases")
+                    folder = manage._backup(root, name, REGION, db, userdata=True,
+                                            extra=[root / entry["path"] for entry in files])
+                    _say(log, "Removing the MV from the game catalogs and player data")
+                    _apply(db, details)
+                    state = {"format": 1, "state": "prepared", "liveId": live_id, "name": name,
+                             "installedDigest": review["summary"]["installedDigest"], "files": files,
+                             "packs": details["packs"]}
+                    _write_state(folder, state)
+                    db.commit()
+                except BaseException:
+                    db.rollback()
+                    raise
+        except BaseException:
+            if folder is not None:
+                shutil.rmtree(folder, ignore_errors=True)
+            raise
+        state["state"] = "committed"
+        warnings = []
+        try:
+            _write_state(folder, state)
+        except OSError:
+            warnings.append(manage.FILES_NOT_CLEANED)
+        _say(log, "Removing the MV's files")
+        freed, moved = _finish(root, state, folder, warnings)
+        state["state"] = "done"
+        try:
+            _write_state(folder, state)
+        except OSError:
+            pass
+    return {"liveId": live_id, "title": review["summary"]["title"], "removed": True, "backup": str(folder),
+            "movedPacks": moved, "freedBytes": freed, "warnings": list(dict.fromkeys(warnings)),
+            "restartRequired": True}
+
+
+def _still_installed(root, live_id):
+    with _open(root, write=False) as db:
+        if db.execute("SELECT 1 FROM main.m_live WHERE live_id=?", (live_id,)).fetchone():
+            return True
+        rows = _Rows(db)
+        return any(rows.exists("main", table) and db.execute(
+            f"SELECT 1 FROM main.{table} WHERE live_id=? LIMIT 1", (live_id,)).fetchone()
+            for table in (RECEIPTS, ledger.INSTALLS))
+
+
+def recover_interrupted(root, log=print):
+    """Finish removals that committed but stopped before their files were cleaned up.
+
+    A removal whose transaction never committed (the song is still there) is marked abandoned; its
+    backup stays as an ordinary restorable backup. The caller holds the maintenance guard.
+    """
+    finished = []
+    for folder in manage._studio_backups(root):
+        path = folder / STATE_FILE
+        if not path.is_file() or path.is_symlink():
+            continue
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+            live_id = state["liveId"]
+            stage = state["state"]
+            _require(type(live_id) is int and isinstance(state["files"], list) and isinstance(state["packs"], list)
+                     and state.get("name") == folder.name, CHANGED)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if stage not in ("prepared", "committed"):
+            continue
+        installed = _still_installed(root, live_id)
+        if stage == "prepared" and installed:
+            state["state"] = "abandoned"
+            _write_state(folder, state)
+            continue
+        warnings = []
+        _finish(root, state, folder, warnings, delete_files=not installed)
+        state["state"] = "done"
+        _write_state(folder, state)
+        finished.append(live_id)
+        _say(log, FINISHED)
+    return finished
+
+
+# ---------------------------------------------------------------- command line
+
+def _print_review(review):
+    summary = review["summary"]
+    print(f"MV {summary['liveId']}: {summary['title']}")
+    print(f"  Found by: {summary['source']}" + (f" ({summary['packFile']})" if summary["packFile"] else ""))
+    for label, tables in summary["rows"].items():
+        print(f"  {label}: " + ", ".join(f"{table} {count}" for table, count in tables.items()))
+    for entry in summary["files"]:
+        print(f"  file: {entry['path']}")
+    for pack in summary["packs"]["move"]:
+        print(f"  moved to the backup: static/{pack}")
+    for pack in summary["packs"]["kept"]:
+        print(f"  kept, another MV uses it: static/{pack}")
+    for pack in summary["packs"].get("unclaimed", ()):
+        print(f"  left alone, no installed MV claims it: static/{pack}")
+    for item in summary["kept"]:
+        print(f"  kept: {item}")
+    for table, count in summary["users"].items():
+        print(f"  player rows: {table} {count}")
+    for change in summary["costumes"]:
+        print(f"  costume {change['from']} -> {change['to']} in {change['table']} ({change['count']})")
+    for reason in review["blocked"]:
+        print(f"  BLOCKED: {reason}")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Remove an MV installed from an MV file (.sifasmv).")
+    parser.add_argument("--root", default=".", help="Elichika folder (default: current folder)")
+    parser.add_argument("--list", action="store_true", help="list installed MVs")
+    parser.add_argument("--review", type=int, metavar="LIVE_ID", help="show what removing an MV changes")
+    parser.add_argument("--remove", type=int, metavar="LIVE_ID", help="remove an MV (needs --token from --review)")
+    parser.add_argument("--token", help="review token printed by --review")
+    parser.add_argument("--json", action="store_true", help="print JSON")
+    args = parser.parse_args(argv)
+    root = Path(args.root).resolve()
+    try:
+        if args.list:
+            songs = list_installed(root)
+            if args.json:
+                print(json.dumps(songs, ensure_ascii=False))
+            for song in [] if args.json else songs:
+                print(f"{song['liveId']}  {song['title']}" + ("  (incomplete install)" if song["kind"] == "incomplete"
+                                                               else ""))
+            return 0
+        if args.review is not None:
+            review = plan(root, args.review)
+            if args.json:
+                print(json.dumps(review, ensure_ascii=False))
+            else:
+                _print_review(review)
+                print(f"  token: {review['review_token']}")
+            return 0
+        if args.remove is not None:
+            if not args.token:
+                parser.error("--remove needs --token from --review")
+            result = remove(root, args.remove, review_token=args.token)
+            print(json.dumps(result, ensure_ascii=False) if args.json else f"Removed. Backup: {result['backup']}")
+            for warning in result["warnings"]:
+                print(f"Warning: {warning}")
+            return 0
+        songs = list_installed(root)
+        if not songs:
+            print("No MV installed from an MV file was found.")
+            return 0
+        for index, song in enumerate(songs, 1):
+            print(f"{index}) {song['liveId']}  {song['title']}"
+                  + ("  (incomplete install)" if song["kind"] == "incomplete" else ""))
+        choice = input("Number of the MV to remove (Enter to cancel): ").strip()
+        if not choice.isdigit() or not 1 <= int(choice) <= len(songs):
+            print("Cancelled.")
+            return 0
+        live_id = songs[int(choice) - 1]["liveId"]
+        review = plan(root, live_id)
+        _print_review(review)
+        if review["blocked"]:
+            return 1
+        if input(f"A backup is made first. Type {live_id} to remove this MV (Enter to cancel): ").strip() \
+                != str(live_id):
+            print("Cancelled.")
+            return 0
+        result = remove(root, live_id, review_token=review["review_token"])
+        print(f"Removed. Backup: {result['backup']}")
+        for warning in result["warnings"]:
+            print(f"Warning: {warning}")
+        print("Start the server again to use the change.")
+        return 0
+    except (ValueError, RuntimeError, OSError, sqlite3.Error) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
