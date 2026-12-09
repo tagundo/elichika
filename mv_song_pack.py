@@ -16,6 +16,7 @@ from adminui.addon_files import _rename_no_replace
 from database_maintenance import guard
 from live_install_core import encrypt_bytes
 from mv_song_catalog_delta import MAX_PREDECESSORS, apply_delta, installed_catalog_digest, validate_delta
+import mv_song_ledger
 import mv_song_stage_review
 from mv_studio_native_assets import jacket_format
 
@@ -289,10 +290,14 @@ def _copy_verified(archive, name, content, write):
     _require(digest.hexdigest() == content.sha256, f"An MV archive entry failed its hash check: {name}.")
 
 
-def _read_catalog(archive, name, descriptor):
+def _raw_catalog(archive, name, descriptor):
     data = bytearray()
     _copy_verified(archive, name, descriptor, data.extend)
-    return _json(data)
+    return bytes(data)
+
+
+def _read_catalog(archive, name, descriptor):
+    return _json(_raw_catalog(archive, name, descriptor))
 
 
 def _catalog(archive, package, target, profile):
@@ -457,6 +462,33 @@ def _publish_stage_review(root, workspace, package, target, profile):
     _publish(root, (), [destination.relative_to(root)])
 
 
+def _revision(delta):
+    try:
+        entry = delta["catalogs"]["masterdata.db"]["_elichika_mv_studio_song"]
+        revision = dict(zip(entry["columns"], entry["rows"][0][1])).get("revision")
+    except (KeyError, IndexError, TypeError):
+        return None
+    return revision if type(revision) is int else None
+
+
+def _install_record(archive, path, package, target, profile, destinations, delta, expected_sha256):
+    """What Remove MV needs later: the exact catalogs and every file this install publishes."""
+    if expected_sha256 is None:
+        archive.fp.seek(0)
+        expected_sha256 = file_digest(archive.fp, "sha256").hexdigest()
+    files = {destinations[relative]: [item.bytes, item.sha256] for relative, item in profile.files.items()}
+    review = package.stage_reviews.get(target)
+    if review is not None:
+        raw = mv_song_stage_review.encode(review)
+        relative = mv_song_stage_review.relative_path(package.asset_id, profile.catalog.sha256).as_posix()
+        files[relative] = [len(raw), sha256(raw).hexdigest()]
+    return {"catalog": _raw_catalog(archive, f"catalog/{target}.json", profile.catalog),
+            "predecessors": {descriptor.sha256: _raw_catalog(archive, name, descriptor)
+                             for name, descriptor in _previous_entries(target, profile.replaces)},
+            "pack_sha256": expected_sha256, "pack_file": Path(path).name[:400], "pack_name": package.name,
+            "target": target, "revision": _revision(delta), "files": files}
+
+
 def install_package(root, path, *, target=None, expected_sha256=None):
     """Install the selected archive while the calling application holds the server stopped."""
     root = Path(root).resolve(strict=True)
@@ -483,11 +515,14 @@ def install_package(root, path, *, target=None, expected_sha256=None):
                 _require((current.st_size, current.st_mtime_ns, current.st_ctime_ns) ==
                          (reviewed_stat.st_size, reviewed_stat.st_mtime_ns, reviewed_stat.st_ctime_ns),
                          "The selected MV package has changed. Open it again to review it.")
+            record = _install_record(archive, path, package, target, profile, destinations, delta, expected_sha256)
+            # Remembered before any file appears, so an install that stops halfway can still be removed.
+            mv_song_ledger.record_pending(root, package.live_id, profile.catalog.sha256, record)
             # Commit catalog references only after every asset is in place.
             # A retry reuses already-published assets after an interrupted install.
             _publish(root, staged, destinations.values())
             _publish_stage_review(root, Path(directory), package, target, profile)
-            changes = apply_delta(root, delta, **scope)
+            changes = apply_delta(root, delta, install_record=record, **scope)
     return {"name": package.name, "liveId": package.live_id, "assetId": package.asset_id,
             "region": package.region, "platform": "android", "target": target,
             "pickerStageId": picker_stage, "nativeDifficultyId": package.stage_id, "filesAdded": len(staged),
