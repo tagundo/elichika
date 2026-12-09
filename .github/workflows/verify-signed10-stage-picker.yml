@@ -1,4 +1,4 @@
-name: Read node scaling in signed Android Original (0510 / 0540 / 0550 / 0340)
+name: Read node scaling in signed Android Original (0510 / 0540 / 0550 / 0340 / 0340-edited)
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ on:
         description: Source song profile in .github/qa/0510-review/nodescale-profiles.json
         required: true
         type: choice
-        options: ['0510', '0540', '0550', '0340']
+        options: ['0510', '0540', '0550', '0340', '0340-edited']
       package_sha256:
         description: SHA-256 of the baseline (currently delivered) .sifasmv
         required: true
@@ -17,12 +17,12 @@ on:
         required: true
         type: string
       candidate_sha256:
-        description: SHA-256 of the candidate .sifasmv (empty for a single-pack profile)
+        description: SHA-256 of the candidate .sifasmv, or of the edited-suit archive for an edited profile (empty for a single-pack profile)
         required: false
         default: ''
         type: string
       candidate_bytes:
-        description: Exact byte count of the candidate .sifasmv (empty for a single-pack profile)
+        description: Exact byte count of the candidate .sifasmv or edited-suit archive (empty for a single-pack profile)
         required: false
         default: ''
         type: string
@@ -39,7 +39,7 @@ jobs:
       actions: read
       contents: write
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       BUILD_RUN: '48078307559'
       BUILD_HEAD: 'b93556c0c63979b7af59994804dedb73bcda3b49'
@@ -79,12 +79,20 @@ jobs:
           set -euo pipefail
           umask 077
           work="$RUNNER_TEMP/nodescale-review"
-          [[ "$SONG" =~ ^(0510|0540|0550|0340)$ && "$PACK_SHA" =~ ^[0-9a-f]{64}$ && "$PACK_BYTES" =~ ^[1-9][0-9]{0,8}$ ]]
+          [[ "$SONG" =~ ^(0510|0540|0550|0340|0340-edited)$ && "$PACK_SHA" =~ ^[0-9a-f]{64}$ && "$PACK_BYTES" =~ ^[1-9][0-9]{0,8}$ ]]
           mode=$(jq -er --arg song "$SONG" '.songs[$song].mode' .github/qa/0510-review/nodescale-profiles.json)
-          if [[ "$mode" == pair ]]; then
+          if [[ "$mode" == pair || "$mode" == edited ]]; then
             [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{64}$ && "$CANDIDATE_BYTES" =~ ^[1-9][0-9]{0,8}$ && "$CANDIDATE_SHA" != "$PACK_SHA" ]]
           else
             [[ -z "$CANDIDATE_SHA" && -z "$CANDIDATE_BYTES" ]]
+          fi
+          if [[ "$mode" == edited ]]; then
+            # The edited profile pins its baseline pack and its edited-suit archive.
+            jq -e --arg song "$SONG" --arg pack "$PACK_SHA" --argjson packBytes "$PACK_BYTES" \
+              --arg suits "$CANDIDATE_SHA" --argjson suitsBytes "$CANDIDATE_BYTES" \
+              '.songs[$song] | .baselinePackage.sha256 == $pack and .baselinePackage.bytes == $packBytes
+                and .suitsArchive.sha256 == $suits and .suitsArchive.bytes == $suitsBytes' \
+              .github/qa/0510-review/nodescale-profiles.json > /dev/null
           fi
           mkdir "$work"
           python3 -B .github/qa/0510-review/fetch-signed-review-apk.py \
@@ -135,8 +143,12 @@ jobs:
              "$GITHUB_REF" == 'refs/heads/ccr-5c391b05-pzx2eo' &&
              "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ &&
              "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
-          # f6d6c08b relay: 96 MiB limit (the 0340 pack is 81.3 MiB). Lane 01 = baseline, lane 02 = candidate.
+          # f6d6c08b relay: 96 MiB limit (the 0340 pack is 81.3 MiB). Lane 01 = baseline, lane 02 = candidate
+          # (pair profiles) or the edited-suit archive of Mod ZIPs (edited profiles).
           relay="$GITHUB_WORKSPACE/original-qa/qa/native-mv/private-relay/sifac_ribbon_qa_relay.py"
+          mode=$(jq -er --arg song "$SONG" '.songs[$song].mode' .github/qa/0510-review/nodescale-profiles.json)
+          second="$work/candidate.sifasmv"
+          if [[ "$mode" == edited ]]; then second="$work/suits.zip"; fi
           if ! "$work/venv/bin/python" -B "$relay" receive \
             --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "${GITHUB_RUN_ATTEMPT}01" \
             --commit "$GITHUB_SHA" --output "$work/baseline.sifasmv" --bytes "$PACK_BYTES" --sha256 "$PACK_SHA" \
@@ -146,9 +158,9 @@ jobs:
           fi
           if [[ -n "$CANDIDATE_SHA" ]] && ! "$work/venv/bin/python" -B "$relay" receive \
             --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "${GITHUB_RUN_ATTEMPT}02" \
-            --commit "$GITHUB_SHA" --output "$work/candidate.sifasmv" --bytes "$CANDIDATE_BYTES" --sha256 "$CANDIDATE_SHA" \
+            --commit "$GITHUB_SHA" --output "$second" --bytes "$CANDIDATE_BYTES" --sha256 "$CANDIDATE_SHA" \
             >> "$work/relay.log" 2>&1; then
-            echo 'The candidate was not received.'
+            echo 'The lane-02 input was not received.'
             exit 1
           fi
 
@@ -160,6 +172,8 @@ jobs:
           work="$RUNNER_TEMP/nodescale-review"
           scripts="$GITHUB_WORKSPACE/.github/qa/0510-review"
           profile=$(jq -ec --arg song "$SONG" '.songs[$song]' "$scripts/nodescale-profiles.json")
+          mode=$(jq -er .mode <<< "$profile")
+          source_song=$(jq -er .sourceSong <<< "$profile")
           duration=$(jq -er .durationSeconds <<< "$profile")
           mapfile -t members < <(jq -er '.members[]' <<< "$profile")
           guest=$(docker inspect --format '{{.State.Pid}}' nodescale-review-android)
@@ -178,14 +192,16 @@ jobs:
           result=0
           {
             "$work/venv/bin/python" -B "$scripts/native-song-pins.py" --pack "$work/baseline.sifasmv" \
-              --sha256 "$PACK_SHA" --source-song "$SONG" --target standalone --duration-seconds "$duration" \
+              --sha256 "$PACK_SHA" --source-song "$source_song" --target standalone --duration-seconds "$duration" \
               --members "${members[@]}" > "$work/pins.json" &&
-            if [[ -n "$CANDIDATE_SHA" ]]; then
+            if [[ "$mode" == pair ]]; then
               "$work/venv/bin/python" -B "$scripts/native-song-pins.py" --pack "$work/candidate.sifasmv" \
-                --sha256 "$CANDIDATE_SHA" --source-song "$SONG" --target standalone --duration-seconds "$duration" \
+                --sha256 "$CANDIDATE_SHA" --source-song "$source_song" --target standalone --duration-seconds "$duration" \
                 --members "${members[@]}" > "$work/candidate-pins.json" &&
               candidate=(--candidate "$work/candidate.sifasmv" --candidate-sha256 "$CANDIDATE_SHA"
                          --candidate-pins "$work/candidate-pins.json")
+            elif [[ "$mode" == edited ]]; then
+              candidate=(--suits "$work/suits.zip" --suits-sha256 "$CANDIDATE_SHA")
             fi &&
             "$work/venv/bin/python" -B "$scripts/verify-signed-nodescale.py" --song "$SONG" \
               --apk "$work/release.apk" --apk-sha256 "$(cat "$work/apk.sha")" \

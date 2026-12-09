@@ -136,6 +136,242 @@
    ],
    "heldSecondsSource": "SIFAS-Client 56305f21 verify-signed-native-song.py held marks (run 48008153191)",
    "bundleMoveScale": {}
+  },
+  "0340-edited": {
+   "sourceSong": "0340",
+   "durationSeconds": 128.20002083333333,
+   "members": [
+    4,
+    1,
+    3
+   ],
+   "roster": [
+    [
+     1,
+     4,
+     100041001
+    ],
+    [
+     2,
+     1,
+     100011001
+    ],
+    [
+     3,
+     3,
+     100031001
+    ]
+   ],
+   "mode": "edited",
+   "expectBaselineMove": "scaled",
+   "heldSeconds": [
+    32.14,
+    69.24,
+    108.31,
+    116.758
+   ],
+   "heldSecondsSource": "the 0340 profile cues (stock device run 48424647829 read the same four cues)",
+   "sweepSeconds": [
+    4.0,
+    12.0,
+    20.0,
+    28.0,
+    36.0,
+    44.0,
+    52.0,
+    60.0,
+    68.0,
+    76.0,
+    84.0,
+    92.0,
+    100.0,
+    108.0,
+    116.0,
+    124.0
+   ],
+   "sweepSecondsSource": "every 8 s from 4 s to 124 s (soundtrack 128.2 s): read-only seeks without capture, edited lineup only",
+   "baselinePackage": {
+    "sha256": "ce8af73e4a25b9371e34a372e695d18e161881e8c5a0a745e0c3f6fcea67bfa3",
+    "bytes": 85108751,
+    "source": "R19 Susume pack read stock by device run 48424647829"
+   },
+   "suitsArchive": {
+    "sha256": "cbebfc5927bff4fc395f6e0b30ab97671886044c90d270416891be072ef70fe4",
+    "bytes": 2536244,
+    "source": "three Mod ZIPs made by ModTools bc261923 viewer prepare (rigged) + edit/package, stored in this order"
+   },
+   "install": {
+    "tool": "install_costume",
+    "params": {
+     "auto_thumbnail": false,
+     "thumbnail_fit_full": false,
+     "backup": true,
+     "stop_server": true,
+     "restart_server": true
+    },
+    "source": "Install Costume (zip), the same costume installer as the viewer Add to game; ZIP thumbnail kept"
+   },
+   "costumes": [
+    {
+     "position": 1,
+     "memberId": 4,
+     "stockSuitId": 100041001,
+     "displayName": "QA-0340-Umi-nodescale",
+     "stockBundleSha256": "806eace5fdafaca0920f8a4dc265defec4dee85b0b5d2265adda23b11e3dfaaa",
+     "modZip": {
+      "name": "qa-0340-umi-nodescale.zip",
+      "sha256": "e75a59aaef3dd687864265521d209c75ae9cddfc245b21bc56e2a61d0fe8d11b",
+      "bytes": 827899
+     },
+     "costumeFile": {
+      "name": "v635e64f0998a1d67role1.unity",
+      "sha256": "46bebf57cd5a2f9f4744b6bf0f7451fe1f127db0c59ea7ebc2115255b9f3ed61",
+      "bytes": 822093
+     },
+     "thumbnailFile": {
+      "name": "v635e64f0998a1d67role2.png",
+      "sha256": "78d1f0738f8b6a497e32fe49762ec7f7511cd2f0eed4c9df933c7b163c9e9e60"
+     },
+     "heightScale": 0.9999998807907104,
+     "nodeScale": {
+      "Move": [
+       0.9,
+       0.9,
+       0.9
+      ],
+      "Head": [
+       1.2,
+       1.2,
+       1.2
+      ],
+      "BreastSize": [
+       1.2,
+       1.1,
+       1.2
+      ],
+      "HipsSize": [
+       1.3,
+       1.3,
+       1.3
+      ]
+     },
+     "addedEntries": [
+      "Move",
+      "Head",
+      "HipsSize"
+     ],
+     "updatedEntries": [
+      "BreastSize"
+     ],
+     "moveIndex": 1
+    },
+    {
+     "position": 2,
+     "memberId": 1,
+     "stockSuitId": 100011001,
+     "displayName": "QA-0340-Honoka-nodescale",
+     "stockBundleSha256": "881cb408ca18131e4fa8d789277a63d76e2a223622b2421b59ee9352fd9d4d24",
+     "modZip": {
+      "name": "qa-0340-honoka-nodescale.zip",
+      "sha256": "840c72ee7d7db4cf3750cff0610d309cda0648b9aa3535a8f30e8e4d2d40ddf4",
+      "bytes": 839536
+     },
+     "costumeFile": {
+      "name": "vd13f5b7a17762febrole1.unity",
+      "sha256": "2ba162b169b42ee598b4f6583ef3a6eb33ffc03d1b1a5b2fe1fc999d8b46e5fa",
+      "bytes": 834470
+     },
+     "thumbnailFile": {
+      "name": "vd13f5b7a17762febrole2.png",
+      "sha256": "dd2cee153c281fc4ffcbc7cf5f66061689676c7534a5dc2303c70c6fc9abab20"
+     },
+     "heightScale": 0.9841986298561096,
+     "nodeScale": {
+      "Move": [
+       1.1,
+       1.1,
+       1.1
+      ],
+      "Head": [
+       1.2,
+       1.2,
+       1.2
+      ],
+      "BreastSize": [
+       1.3,
+       1.15,
+       1.3
+      ],
+      "HipsSize": [
+       1.3,
+       1.3,
+       1.3
+      ]
+     },
+     "addedEntries": [
+      "HipsSize"
+     ],
+     "updatedEntries": [
+      "BreastSize",
+      "Head",
+      "Move"
+     ],
+     "moveIndex": 0
+    },
+    {
+     "position": 3,
+     "memberId": 3,
+     "stockSuitId": 100031001,
+     "displayName": "QA-0340-Kotori-nodescale",
+     "stockBundleSha256": "94f7d166dd38d2bae9da7d45a91eb7395be1c372a5113e0a4bf9e6de2733749f",
+     "modZip": {
+      "name": "qa-0340-kotori-nodescale.zip",
+      "sha256": "0a7a28cd62bf25ec15731b03813045756815c434d5d5645c3b2484e0a33c1d30",
+      "bytes": 868397
+     },
+     "costumeFile": {
+      "name": "vb8074c22cb0365d5role1.unity",
+      "sha256": "de37b29b124bcd5bcc1db267021c091598f568d3711dab2a687f2ddc3fb01fc4",
+      "bytes": 862973
+     },
+     "thumbnailFile": {
+      "name": "vb8074c22cb0365d5role2.png",
+      "sha256": "86ba8218b0ac398868ba3b01639562274186903d757c8333f0a47a123aad7ada"
+     },
+     "heightScale": 0.9999998807907104,
+     "nodeScale": {
+      "Move": [
+       1.05,
+       1.05,
+       1.05
+      ],
+      "Head": [
+       1.2,
+       1.2,
+       1.2
+      ],
+      "BreastSize": [
+       1.16,
+       1.08,
+       1.16
+      ],
+      "HipsSize": [
+       1.3,
+       1.3,
+       1.3
+      ]
+     },
+     "addedEntries": [
+      "Move",
+      "Head",
+      "BreastSize",
+      "HipsSize"
+     ],
+     "updatedEntries": [],
+     "moveIndex": 0
+    }
+   ],
+   "note": "Edited node scaling: the stock 0340 lineup is read first, then each performer is switched in the Stage to the installed edited costume and the same cues are read again. nodeScale values are absolute scaledValue requests (origin (1,1,1)); every gate compares float32."
   }
  }
 }
