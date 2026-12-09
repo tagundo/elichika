@@ -302,6 +302,7 @@ class MacTextureIOTests(unittest.TestCase):
                   "/api/viewer/edit/package": 32 * 1024 * 1024,
                   "/api/viewer/edit/restore": 64 * 1024 * 1024,
                   "/api/viewer/mesh/export": 32 * 1024 * 1024,
+                  "/api/viewer/mesh/uv-move": 32 * 1024 * 1024,
                   "/api/viewer/transplant/run": 32 * 1024 * 1024,
                   "/api/viewer/thumbnail/plan": 16 * 1024 * 1024,
                   "/api/viewer/thumbnail/render": 4 * 1024 * 1024,
@@ -319,6 +320,27 @@ class MacTextureIOTests(unittest.TestCase):
                                   ({"Transfer-Encoding": "chunked"}, 413)):
             with self.subTest(headers=headers):
                 self.assertEqual(self.request(path, {}, headers=headers)[0], expected)
+
+    def test_large_mesh_requests_reach_shared_validation(self):
+        # A large face selection plus the current body state can exceed the
+        # generic 1 MiB cap. Both mesh routes must hand such a request to the
+        # shared handler, which applies its own 32 MiB limit.
+        body_state = {"version": 1, "edits": []}
+        requests = {
+            "/api/viewer/mesh/export": {"token": "0" * 32, "bodyState": body_state,
+                "state": {"version": 1, "meshes": [{"mesh": {"source": 0},
+                    "uvMove": {"faces": list(range(400000))}}]}},
+            "/api/viewer/mesh/uv-move": {"token": "0" * 32, "mesh": {"source": 0},
+                "move": {"faces": list(range(400000))}, "bodyState": body_state},
+        }
+        for path, value in requests.items():
+            with self.subTest(path=path):
+                size = len(json.dumps(value).encode())
+                self.assertGreater(size, 1024 * 1024)
+                self.assertLess(size, 32 * 1024 * 1024)
+                status, raw = self.request(path, value)
+                self.assertEqual(status, 400, raw[:1024])
+                self.assertNotEqual(json.loads(raw).get("error"), "Invalid request length.")
 
 
 if __name__ == "__main__":
