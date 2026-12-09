@@ -257,8 +257,8 @@ class SIFACStageLibraryTests(unittest.TestCase):
         self.assertEqual((entries["archive_upload"], entries["github_upload"]), ([], ["relocate/" + name for name in files]))
         self.assertNotIn("ia upload", output)
         self.assertIn(f"gh release create sifac-stages-2 --repo tagundo/elichika --latest=false", output)
-        self.assertIn(f"{out}/relocate/*", output)
-        self.assertNotIn(f"{out}/files/*", output)
+        self.assertIn(f"{out.resolve()}/relocate/*", output)
+        self.assertNotIn(f"{out.resolve()}/files/*", output)
         self.assertEqual(subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=out, capture_output=True).returncode, 0)
         # (B) A new archive item plus a new stage: the new stage goes everywhere, relocated files to the item only.
         self.manifest.write_bytes(published)
@@ -272,8 +272,8 @@ class SIFACStageLibraryTests(unittest.TestCase):
         entries = json.loads((out / "entries.json").read_text())
         self.assertEqual(entries["archive_upload"], ["files/" + new[0]] + ["relocate/" + name for name in files])
         self.assertEqual(entries["github_upload"], ["files/" + new[0]])
-        self.assertIn(f"gh release upload sifac-stages --repo tagundo/elichika {out}/files/*\n", output)
-        self.assertIn(f"ia upload elichika-sifac-stages-2 {out}/files/* {out}/relocate/*", output)
+        self.assertIn(f"gh release upload sifac-stages --repo tagundo/elichika {out.resolve()}/files/*\n", output)
+        self.assertIn(f"ia upload elichika-sifac-stages-2 {out.resolve()}/files/* {out.resolve()}/relocate/*", output)
         # (C) Neither the item nor the tag changed: --relocate-files has nothing to do and is refused.
         self.manifest.write_bytes(published)
         out = self.root / "r7"
@@ -311,7 +311,7 @@ class SIFACStageLibraryTests(unittest.TestCase):
         code, output = self.run_main("add", "--out", second, "--manifest", self.manifest,
                                      "--stage", "st013", "013_cyber", self.pack("b", b"cyber"))
         self.assertEqual(code, 0, output)
-        self.assertIn(f"gh release upload sifac-stages --repo tagundo/elichika {second}/files/*", output)
+        self.assertIn(f"gh release upload sifac-stages --repo tagundo/elichika {second.resolve()}/files/*", output)
         self.assertNotIn("gh release create", output)
         self.assertNotIn("create item", output)
         self.assert_marked(self.upload_command(output), session)
@@ -360,6 +360,71 @@ class SIFACStageLibraryTests(unittest.TestCase):
             self.assertFalse(self.out.exists())
         self.add(("st011", "011_grandcastle", str(self.pack("a", b"castle"))), github_tag="sifac-stages-v2")
         self.assertEqual(library.load_manifest(self.manifest)["github_release_tag"], "sifac-stages-v2")
+
+    def test_printed_commands_work_with_a_spaced_relative_out(self):
+        """--out "my uploads/rN", relative to the folder add runs in: every printed command still
+        works when pasted as printed, from another folder, with each path as one argument."""
+        stub = self.root / "stub-bin"
+        stub.mkdir()
+        for tool in ("ia", "gh"):
+            (stub / tool).write_text(f'#!/bin/sh\nprintf "%s\\n" {tool} "$@"\n')
+            (stub / tool).chmod(0o755)
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        command = [sys.executable, "-I", str(ROOT / "sifac_stage_library.py"), "add", "--manifest", str(self.manifest)]
+
+        def add(out, *args):
+            added = subprocess.run(command + ["--out", out, *args], cwd=self.root, capture_output=True, text=True, timeout=60)
+            self.assertEqual(added.returncode, 0, added.stderr)
+            return added.stdout
+
+        def printed(output, start):
+            line = next(line for line in output.splitlines() if start in line)
+            return line[line.index(start):]
+
+        def run(shell_command):
+            done = subprocess.run(["bash", "-c", shell_command], cwd=elsewhere, capture_output=True, text=True, timeout=60,
+                                  env=dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}"))
+            self.assertEqual(done.returncode, 0, shell_command + "\n" + done.stdout + done.stderr)
+            return done.stdout.splitlines()
+
+        def files(out, folder):
+            return sorted(str(path) for path in (self.root / out / folder).iterdir())
+
+        first = "my uploads/r1"
+        output = add(first, "--archive-item", "elichika-sifac-stages", "--github-tag", "sifac-stages",
+                     "--stage", "st011", "011_grandcastle", str(self.pack("a", b"castle")),
+                     "--stage", "st013", "013_cyber", str(self.pack("b", b"cyber")))
+        self.assertIn(f"in '{self.root.resolve()}/my uploads/r1'", output)
+        self.assertEqual(run(printed(output, "cd ")), [f"files/{Path(name).name}: OK" for name in files(first, "files")])
+        session = library.load_manifest(self.manifest)["archive_session"]
+        arguments = run(printed(output, "ia upload "))
+        self.assertEqual([a for a in arguments if a.startswith(str(self.root))], files(first, "files"))
+        for argument in ("--metadata=elichikasession:" + session, "--metadata=description:" + library.ARCHIVE_DESCRIPTION,
+                         "--metadata=title:" + library.ARCHIVE_TITLE):
+            self.assertIn(argument, arguments)
+        arguments = run(printed(output, "gh release create "))
+        self.assertEqual([a for a in arguments if a.startswith(str(self.root))], files(first, "files"))
+        self.assertIn(library.RELEASE_TITLE, arguments)
+
+        # A new tag with relocated files and a new stage: gh release create gets both folders,
+        # the unchanged archive.org item only the new stage.
+        second = "my uploads/r2"
+        output = add(second, "--github-tag", "sifac-stages-2", "--relocate-files", f"{first}/files",
+                     "--stage", "st101", "101_aqours", str(self.pack("c", b"aqours")))
+        checked = run(printed(output, "cd "))
+        self.assertEqual((len(checked), all(line.endswith(": OK") for line in checked)), (3, True))
+        arguments = run(printed(output, "ia upload "))
+        self.assertEqual([a for a in arguments if a.startswith(str(self.root))], files(second, "files"))
+        self.assertIn("--metadata=elichikasession:" + session, arguments)
+        arguments = run(printed(output, "gh release create "))
+        self.assertEqual([a for a in arguments if a.startswith(str(self.root))], files(second, "files") + files(second, "relocate"))
+
+        # No host changed: gh release upload.
+        third = "my uploads/r3"
+        output = add(third, "--stage", "st102", "102_y", str(self.pack("d", b"y")))
+        arguments = run(printed(output, "gh release upload "))
+        self.assertEqual([a for a in arguments if a.startswith(str(self.root))], files(third, "files"))
 
     def test_check_only_present_files(self):
         self.published_library()
@@ -453,8 +518,8 @@ class SIFACStageLibraryTests(unittest.TestCase):
                                cwd=self.root, capture_output=True, text=True, timeout=60)
         self.assertEqual(added.returncode, 0, added.stderr)
         self.assertIn("added: st011", added.stdout)
-        self.assertIn(f"cd {self.out} && sha256sum -c SHA256SUMS", added.stdout)
-        self.assertIn("macOS: shasum -a 256 -c SHA256SUMS", added.stdout)
+        self.assertIn(f"cd {self.out.resolve()} && sha256sum -c SHA256SUMS", added.stdout)
+        self.assertIn(f"macOS: cd {self.out.resolve()} && shasum -a 256 -c SHA256SUMS", added.stdout)
         self.assertIn("new --out folder", added.stdout)
         checked = subprocess.run(command + ["check", "--manifest", str(self.manifest), "--files", str(self.out / "files")],
                                  cwd=self.root, capture_output=True, text=True, timeout=60)

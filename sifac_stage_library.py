@@ -25,6 +25,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import shutil
 import sys
 import tempfile
@@ -540,19 +541,28 @@ def check(manifest_path, files=None, only_present=False):
     return problems
 
 
+def _shell_path(out):
+    """OUT as printed in a command: absolute, so the commands work from any folder (step 1 changes
+    folder), and quoted for the shell, so a space or other special character stays one argument."""
+    return shlex.quote(str(Path(out).resolve()))
+
+
 def _globs(out, paths):
     """Shell globs for the folders that hold paths ("files/x.bin", "relocate/y.bin")."""
-    return " ".join(f"{out}/{folder}/*" for folder in ("files", "relocate") if any(p.startswith(folder + "/") for p in paths))
+    return " ".join(f"{_shell_path(out)}/{folder}/*" for folder in ("files", "relocate")
+                    if any(p.startswith(folder + "/") for p in paths))
 
 
 def next_steps(out, entries):
-    """The upload commands for this run, per host (docs/sifac_stage_library.ko.md)."""
+    """The upload commands for this run, per host (docs/sifac_stage_library.ko.md). Every command
+    can be pasted as printed, from any folder."""
     item, tag = entries["archive_item"], entries["github_release_tag"]
     relocating = any(entry["folder"] == "relocate" for entry in entries["upload"])
-    lines = [f"Next steps (docs/sifac_stage_library.ko.md). {out}/files holds this run's new or updated stage files, "
-             "for every host" + (f"; {out}/relocate holds existing stage files for the new host only" if relocating else "") + ":",
-             f"  1. cd {out} && sha256sum -c SHA256SUMS   (checks the copies against the pinned SHA-256)",
-             "     macOS: shasum -a 256 -c SHA256SUMS"]
+    shown = _shell_path(out)
+    lines = [f"Next steps (docs/sifac_stage_library.ko.md). {shown}/files holds this run's new or updated stage files, "
+             "for every host" + (f"; {shown}/relocate holds existing stage files for the new host only" if relocating else "") + ":",
+             f"  1. cd {shown} && sha256sum -c SHA256SUMS   # checks the copies against the pinned SHA-256",
+             f"     macOS: cd {shown} && shasum -a 256 -c SHA256SUMS"]
     step = 1
     if item:
         step += 1
@@ -631,7 +641,7 @@ def main(argv=None):
     for label in ("added", "updated", "unchanged", "relocated"):
         if entries[label]:
             print(f"{label}: {' '.join(entries[label])}")
-    print(f"{len(entries['upload'])} file(s) to upload in {args.out}")
+    print(f"{len(entries['upload'])} file(s) to upload in {_shell_path(args.out)}")
     if entries["upload"]:
         print(next_steps(args.out, entries), end="")
     return 0
