@@ -242,7 +242,8 @@ func (s *stallReader) Read(p []byte) (int, error) {
 var sifacStageTempWriter = func(tmp *os.File) io.Writer { return tmp }
 
 // sifacStageLocalError is a failure to write the pack folder, such as a full disk. Another source
-// cannot fix it, so the fill stops at once instead of downloading the stage again.
+// cannot fix it, so the fill stops at once instead of downloading the stage again, and the bulk
+// download stops instead of downloading every other stage only to fail the same way.
 type sifacStageLocalError struct{ error }
 
 func (e sifacStageLocalError) Unwrap() error { return e.error }
@@ -336,12 +337,12 @@ func fetchSIFACStage(ctx context.Context, stage assetdata.SIFACStage, dest strin
 	}
 	dir := filepath.Dir(dest)
 	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("cannot write the pack folder: %w", err)
+		return fmt.Errorf("cannot write the pack folder: %w", sifacStageLocalError{err})
 	}
 	// Same directory as dest, so the rename is atomic; the leading dot keeps it out of the index.
 	tmp, err := os.CreateTemp(dir, ".sifacstage-*.tmp")
 	if err != nil {
-		return fmt.Errorf("cannot write the pack folder: %w", err)
+		return fmt.Errorf("cannot write the pack folder: %w", sifacStageLocalError{err})
 	}
 	published := false
 	defer func() {
@@ -370,7 +371,7 @@ func fetchSIFACStage(ctx context.Context, stage assetdata.SIFACStage, dest strin
 			return ctx.Err()
 		}
 		if errors.As(err, new(sifacStageLocalError)) { // the pack folder, not the source, failed
-			return fmt.Errorf("store %s: %w", stage.PackName, err)
+			return fmt.Errorf("cannot write the pack folder: %w", err)
 		}
 		failures = append(failures, src.name+": "+err.Error())
 	}
@@ -551,7 +552,8 @@ func DownloadSIFACStages(workers int, ids []string) error {
 // DownloadSIFACStagesContext verifies every selected stage on disk by size and SHA-256 and
 // downloads the missing or different ones from the stage sources. ids == nil selects every stage;
 // selecting ids is the hook for fetching one stage (download_sifac_stages st011). Progress uses the
-// same bounded snapshot as the CDN bulk download. Superseded versions are kept on disk.
+// same bounded snapshot as the CDN bulk download. Superseded versions are kept on disk. A failure to
+// write the pack folder (a full disk) stops the run at once and is returned with its cause.
 func DownloadSIFACStagesContext(ctx context.Context, workers int, ids []string, progress func(DownloadProgress)) error {
 	library := sifacStageLibrary
 	if len(library.Stages) == 0 {
@@ -601,7 +603,14 @@ func DownloadSIFACStagesContext(ctx context.Context, workers int, ids []string, 
 	report(DownloadProgress{Stage: "downloading", TotalFiles: int64(total), TotalBytes: todoBytes})
 
 	var done, failed, fetched, bytesTotal int64
+	// The first local write error (a full disk, an unwritable pack folder) stops the whole run: each
+	// failed temp is removed, so every later stage would download about the free space again and
+	// fail the same way.
+	var stopOnce sync.Once
+	var stopped error
 	if total > 0 {
+		run, stopRun := context.WithCancel(ctx)
+		defer stopRun()
 		stop := make(chan struct{})
 		var reporter sync.WaitGroup
 		reporter.Add(1)
@@ -636,16 +645,22 @@ func DownloadSIFACStagesContext(ctx context.Context, workers int, ids []string, 
 			go func() {
 				defer group.Done()
 				for stage := range queue {
-					if ctx.Err() != nil {
+					if run.Err() != nil {
 						return
 					}
-					_, downloaded, err := ensureSIFACStageLocked(ctx, stage, &bytesTotal)
+					_, downloaded, err := ensureSIFACStageLocked(run, stage, &bytesTotal)
 					if err != nil {
-						if ctx.Err() != nil {
-							return
+						if run.Err() != nil {
+							return // cancelled, or stopped by another worker's local write error
 						}
 						atomic.AddInt64(&failed, 1)
 						log.Printf("download_sifac_stages: failed %s v%d: %v\n", stage.ID, stage.Version, err)
+						if errors.As(err, new(sifacStageLocalError)) {
+							stopOnce.Do(func() {
+								stopped = fmt.Errorf("SIFAC stage downloads stopped at %s v%d: %w", stage.ID, stage.Version, err)
+							})
+							stopRun()
+						}
 					} else if downloaded {
 						atomic.AddInt64(&fetched, 1)
 					}
@@ -656,7 +671,7 @@ func DownloadSIFACStagesContext(ctx context.Context, workers int, ids []string, 
 	enqueue:
 		for _, stage := range todo {
 			select {
-			case <-ctx.Done():
+			case <-run.Done():
 				break enqueue
 			case queue <- stage:
 			}
@@ -677,6 +692,9 @@ func DownloadSIFACStagesContext(ctx context.Context, workers int, ids []string, 
 		CompletedBytes: atomic.LoadInt64(&bytesTotal), TotalBytes: todoBytes})
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if stopped != nil {
+		return stopped
 	}
 	if failed != 0 {
 		return fmt.Errorf("%d of %d SIFAC stage downloads failed", failed, total)

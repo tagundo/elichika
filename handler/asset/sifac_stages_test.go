@@ -1132,6 +1132,54 @@ func TestDownloadSIFACStagesReportsFailure(t *testing.T) {
 	}
 }
 
+// A full disk stops the whole bulk download. Each failed temp is removed, which frees the space
+// again, so every later stage would download about the free space and fail the same way. No worker
+// starts another stage, and the error names the cause.
+func TestDownloadSIFACStagesStopsOnFullDisk(t *testing.T) {
+	for _, workers := range []int{1, 2} {
+		t.Run(fmt.Sprint(workers), func(t *testing.T) {
+			env := newSIFACStageTestEnv(t, "android", 6)
+			previous := sifacStageTempWriter
+			t.Cleanup(func() { sifacStageTempWriter = previous })
+			sifacStageTempWriter = func(tmp *os.File) io.Writer { return &fullDiskWriter{file: tmp, room: 1000} }
+			var final DownloadProgress
+			err := DownloadSIFACStagesContext(context.Background(), workers, nil, func(p DownloadProgress) { final = p })
+			if !errors.Is(err, syscall.ENOSPC) || !strings.Contains(err.Error(), "SIFAC stage downloads stopped at st0") ||
+				!strings.Contains(err.Error(), ": cannot write the pack folder: ") {
+				t.Fatalf("bulk error %v", err)
+			}
+			if requests := env.archive.count(); requests < 1 || requests > workers || env.github.count() != 0 || env.cdn.count() != 0 {
+				t.Fatalf("requests archive/github/cdn = %v with %d workers", env.counts(), workers)
+			}
+			if final.Stage != "failed" || final.TotalFiles != 6 || final.CompletedFiles > int64(workers) {
+				t.Fatalf("final progress %+v", final)
+			}
+			for _, stage := range env.stages {
+				env.expectStored(stage, false)
+			}
+		})
+	}
+}
+
+// A pack folder that cannot be created stops the bulk download before any network access, with
+// the cause in the error instead of "N of N SIFAC stage downloads failed".
+func TestDownloadSIFACStagesStopsOnUnwritableFolder(t *testing.T) {
+	env := newSIFACStageTestEnv(t, "android", 3)
+	blocker := filepath.Join(t.TempDir(), "file")
+	writePack(t, blocker, "not a directory")
+	dir := filepath.Join(blocker, "packs")
+	config.Conf.CdnCacheDir = &dir
+	var final DownloadProgress
+	err := DownloadSIFACStagesContext(context.Background(), 1, nil, func(p DownloadProgress) { final = p })
+	if !errors.Is(err, syscall.ENOTDIR) || !strings.Contains(err.Error(), "stopped at st011 v1: cannot write the pack folder: mkdir ") {
+		t.Fatalf("bulk error %v", err)
+	}
+	if final.Stage != "failed" || final.CompletedFiles != 1 || final.TotalFiles != 3 {
+		t.Fatalf("final progress %+v", final)
+	}
+	env.expectCounts(0, 0)
+}
+
 func TestDownloadSIFACStagesEmptyLibraryRefusesWithoutNetwork(t *testing.T) {
 	env := newSIFACStageTestEnv(t, "android", 1)
 	transport := &offlinePackTransport{}
