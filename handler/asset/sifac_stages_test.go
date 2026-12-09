@@ -127,6 +127,7 @@ func newSIFACStageTestEnv(t *testing.T, mode string, count int) *sifacStageTestE
 
 	previousArchive, previousGitHub, previousAllowed := sifacArchiveDownloadBase, sifacGitHubDownloadBase, sifacStageURLAllowed
 	previousLibrary, previousStall, previousBackoff, previousRateLimit := sifacStageLibrary, sifacStageStallTimeout, retryBackoff, sifacStageRateLimitWait
+	previousResponse, previousProgress := sifacStageResponseTimeout, sifacStageMinProgress
 	previousMode := gin.Mode()
 	sifacArchiveDownloadBase = env.archive.URL + "/download/"
 	sifacGitHubDownloadBase = env.github.URL + "/tagundo/elichika/releases/download/"
@@ -137,6 +138,11 @@ func newSIFACStageTestEnv(t *testing.T, mode string, count int) *sifacStageTestE
 	}
 	sifacStageLibrary = assetdata.SIFACStageLibrary{Schema: 1, ArchiveItem: "elichika-sifac-test", GitHubReleaseTag: "sifac-stages", Stages: env.stages}
 	sifacStageStallTimeout, retryBackoff, sifacStageRateLimitWait = 100*time.Millisecond, time.Millisecond, 50*time.Millisecond
+	// Any byte restarts the 100 ms window unless a test sets a floor; responses get 5 s.
+	sifacStageResponseTimeout, sifacStageMinProgress = 5*time.Second, 1
+	// The once-per-process startup sweep counts as done; its own test resets it.
+	sifacStageStartupSweep = sync.Once{}
+	sifacStageStartupSweep.Do(func() {})
 	gin.SetMode(gin.TestMode)
 	env.router = gin.New()
 	env.router.Use(gin.Recovery())
@@ -151,6 +157,7 @@ func newSIFACStageTestEnv(t *testing.T, mode string, count int) *sifacStageTestE
 		env.cdn.Close()
 		sifacArchiveDownloadBase, sifacGitHubDownloadBase, sifacStageURLAllowed = previousArchive, previousGitHub, previousAllowed
 		sifacStageLibrary, sifacStageStallTimeout, retryBackoff, sifacStageRateLimitWait = previousLibrary, previousStall, previousBackoff, previousRateLimit
+		sifacStageResponseTimeout, sifacStageMinProgress = previousResponse, previousProgress
 		config.NativePreview = previousPreview
 		gin.SetMode(previousMode)
 		sifacStageChecked.Range(func(key, _ any) bool { sifacStageChecked.Delete(key); return true })
@@ -234,20 +241,26 @@ func (env *sifacStageTestEnv) expectStored(stage assetdata.SIFACStage, stored bo
 func sifacTestSelf() string { return "http://127.0.0.1:8080/static" }
 
 // sifacTestCatalogEntries mis-registers stage names in the loaded catalogs: one as a slice of a
-// stock metapack and one as a metapack. The stage branches must still run first.
-func sifacTestCatalogEntries(t *testing.T) (sliced, metapack string) {
+// stock metapack, one as a metapack, and a stock pack as a slice of that stage-named metapack.
+// The stage branches must still run first, and no route may hand the stage name to the CDN.
+func sifacTestCatalogEntries(t *testing.T) (sliced, metapack, stockSlice string) {
 	previousPack, previousMeta, previousLocale := assetdata.Pack, assetdata.Metapack, assetdata.NameToLocale
 	t.Cleanup(func() {
 		assetdata.Pack, assetdata.Metapack, assetdata.NameToLocale = previousPack, previousMeta, previousLocale
 	})
 	sliced = assetdata.SIFACStagePackName("st099", 1, strings.Repeat("1", 64))
 	metapack = assetdata.SIFACStagePackName("st098", 1, strings.Repeat("2", 64))
+	stockSlice = "stockslice"
 	parent := &assetdata.MetapackType{MetapackName: "parentm", FileSize: 100}
-	parentName := parent.MetapackName
-	assetdata.Metapack = map[string]*assetdata.MetapackType{"parentm": parent, metapack: {MetapackName: metapack, FileSize: 10}}
-	assetdata.Pack = map[string]*assetdata.PackType{sliced: {PackName: sliced, FileSize: 10, MetapackName: &parentName, Metapack: parent, MetapackOffset: 5}}
-	assetdata.NameToLocale = map[string]string{"parentm": "en", sliced: "en", metapack: "en"}
-	return sliced, metapack
+	stageParent := &assetdata.MetapackType{MetapackName: metapack, FileSize: 100}
+	parentName, stageParentName := parent.MetapackName, stageParent.MetapackName
+	assetdata.Metapack = map[string]*assetdata.MetapackType{"parentm": parent, metapack: stageParent}
+	assetdata.Pack = map[string]*assetdata.PackType{
+		sliced:     {PackName: sliced, FileSize: 10, MetapackName: &parentName, Metapack: parent, MetapackOffset: 5},
+		stockSlice: {PackName: stockSlice, FileSize: 10, MetapackName: &stageParentName, Metapack: stageParent, MetapackOffset: 5},
+	}
+	assetdata.NameToLocale = map[string]string{"parentm": "en", sliced: "en", metapack: "en", stockSlice: "en"}
+	return sliced, metapack, stockSlice
 }
 
 func TestSIFACStagePackURLIsAlwaysElichika(t *testing.T) {
@@ -257,10 +270,19 @@ func TestSIFACStagePackURLIsAlwaysElichika(t *testing.T) {
 			missing, onDisk := env.stages[0], env.stages[1]
 			writePack(t, packPath(onDisk.PackName), string(env.data(onDisk)))
 			superseded := assetdata.SIFACStagePackName(missing.ID, 7, strings.Repeat("0", 64))
-			sliced, metapack := sifacTestCatalogEntries(t)
-			for _, name := range []string{missing.PackName, onDisk.PackName, superseded, strings.ToUpper(missing.PackName[:11]) + missing.PackName[11:], sliced, metapack} {
+			sliced, metapack, stockSlice := sifacTestCatalogEntries(t)
+			for _, name := range []string{missing.PackName, onDisk.PackName, superseded, strings.ToUpper(missing.PackName[:11]) + missing.PackName[11:], sliced, metapack, stockSlice} {
 				got, err := packDownloadURL(name, sifacTestSelf(), nil)
-				if err != nil || got != sifacTestSelf()+"/"+name {
+				if strings.HasPrefix(got, env.cdn.URL) {
+					t.Errorf("%s: sent to the CDN: %q", name, got)
+				}
+				if name == stockSlice {
+					// A stock pack sliced out of a stage-named metapack breaks the whole-file contract:
+					// refused, never <cdn>_api?file=<stage> (has_range_api) or a CDN redirect.
+					if !errors.Is(err, errSIFACStageSlice) || got != "" {
+						t.Errorf("%s: URL %q, %v", name, got, err)
+					}
+				} else if err != nil || got != sifacTestSelf()+"/"+name {
 					t.Errorf("%s: URL %q, %v", name, got, err)
 				}
 			}
@@ -401,6 +423,7 @@ func TestSIFACStageRejectsSizeOverrunAndShortBody(t *testing.T) {
 
 func TestSIFACStageSourceFailureReasons(t *testing.T) {
 	env := newSIFACStageTestEnv(t, "android", 1)
+	sifacStageResponseTimeout = 300 * time.Millisecond
 	stage := env.stages[0]
 	data := env.data(stage)
 	disallowed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
@@ -425,10 +448,13 @@ func TestSIFACStageSourceFailureReasons(t *testing.T) {
 			w.Write(data[10 : stage.Size-1])
 		},
 		"sha256 mismatch": func(w http.ResponseWriter, r *http.Request) { w.Write(make([]byte, stage.Size)) },
-		"no data for 0.1s": func(w http.ResponseWriter, r *http.Request) {
+		"under 1 bytes in 0.1s": func(w http.ResponseWriter, r *http.Request) {
 			w.Write(data[:10])
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
+		},
+		"no response within 0.3s": func(w http.ResponseWriter, r *http.Request) {
+			<-r.Context().Done() // never sends the response headers
 		},
 		fmt.Sprintf("stage source redirected to a disallowed host %q", address.Hostname()): func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, disallowed.URL+"/x?sig=SECRET", http.StatusFound)
@@ -489,6 +515,68 @@ func TestSIFACStageStalledSourceFallsBack(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > 5*time.Second {
 		t.Fatalf("stall detection took %v", elapsed)
+	}
+	env.expectCounts(1, 1)
+	env.expectStored(stage, true)
+}
+
+// A slow source that keeps the floor completes, however long the whole body takes: there is no
+// total deadline per source or per fill. Here the body takes about 8 stall windows and longer
+// than the response deadline.
+func TestSIFACStageSlowButSteadySourceCompletes(t *testing.T) {
+	env := newSIFACStageTestEnv(t, "android", 1)
+	stage := env.stages[0]
+	sifacStageResponseTimeout, sifacStageMinProgress = 200*time.Millisecond, 1000
+	env.archive.set(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", fmt.Sprint(stage.Size))
+		for offset := int64(0); offset < stage.Size; offset += 2000 {
+			w.Write(env.data(stage)[offset:min(offset+2000, stage.Size)])
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(40 * time.Millisecond):
+			}
+		}
+	})
+	started := time.Now()
+	response := env.get("/static/" + stage.PackName)
+	if response.Code != http.StatusOK || !bytes.Equal(response.Body.Bytes(), env.data(stage)) {
+		t.Fatalf("status %d", response.Code)
+	}
+	if elapsed := time.Since(started); elapsed < 600*time.Millisecond {
+		t.Fatalf("the slow body took only %v; the test does not exercise a long transfer", elapsed)
+	}
+	env.expectCounts(1, 0)
+	env.expectStored(stage, true)
+}
+
+// A source that never pauses for a whole window but stays under the floor is given up.
+func TestSIFACStageTrickleSourceFallsBack(t *testing.T) {
+	env := newSIFACStageTestEnv(t, "android", 1)
+	stage := env.stages[0]
+	sifacStageMinProgress = 1000
+	env.archive.set(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", fmt.Sprint(stage.Size))
+		for offset := int64(0); offset < stage.Size; offset += 10 {
+			w.Write(env.data(stage)[offset:min(offset+10, stage.Size)])
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+				return
+			case <-env.release:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	})
+	started := time.Now()
+	response := env.get("/static/" + stage.PackName)
+	if response.Code != http.StatusOK || !bytes.Equal(response.Body.Bytes(), env.data(stage)) {
+		t.Fatalf("status %d", response.Code)
+	}
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("the floor took %v", elapsed)
 	}
 	env.expectCounts(1, 1)
 	env.expectStored(stage, true)
@@ -773,8 +861,8 @@ func TestCDNBulkAndArchivePlanSkipSIFACStages(t *testing.T) {
 func TestSIFACStageMapAndVirtualRoutesRefuse(t *testing.T) {
 	env := newSIFACStageTestEnv(t, "pc", 1)
 	stage := env.stages[0]
-	sliced, metapack := sifacTestCatalogEntries(t)
-	for _, name := range []string{stage.PackName, sliced, metapack, "SIFACSTAGE_x"} {
+	sliced, metapack, stockSlice := sifacTestCatalogEntries(t)
+	for _, name := range []string{stage.PackName, sliced, metapack, stockSlice, "SIFACSTAGE_x"} {
 		for _, route := range []string{"/static_map/", "/static_virtual/"} {
 			if response := env.get(route + name); response.Code != http.StatusBadRequest {
 				t.Errorf("%s%s: status %d", route, name, response.Code)
@@ -940,6 +1028,49 @@ func TestDownloadSIFACStagesAndRequestShareOneDownload(t *testing.T) {
 	group.Wait()
 	if bulkErr != nil || response.Code != http.StatusOK || !bytes.Equal(response.Body.Bytes(), env.data(stage)) {
 		t.Fatalf("bulk %v, request status %d", bulkErr, response.Code)
+	}
+	env.expectCounts(1, 0)
+	env.expectStored(stage, true)
+}
+
+// A server killed mid-fill (pkill -9, or SIGTERM) leaves its temp file. The next server process
+// removes it before its own first fill, once, and keeps every other file.
+func TestSIFACStageStartupSweepRemovesAbandonedTemps(t *testing.T) {
+	env := newSIFACStageTestEnv(t, "android", 1)
+	stage := env.stages[0]
+	old := time.Now().Add(-2 * sifacStageTempStartupAge)
+	abandoned := filepath.Join(env.root, ".sifacstage-killed.tmp")
+	kept := []string{".sifacstage-live.tmp", ".tmp-cdn-download", "abc", ".sifacstage-x.part"}
+	for _, name := range append([]string{".sifacstage-killed.tmp"}, kept...) {
+		writePack(t, filepath.Join(env.root, name), "data")
+	}
+	for _, name := range []string{".sifacstage-killed.tmp", ".tmp-cdn-download", "abc", ".sifacstage-x.part"} {
+		if err := os.Chtimes(filepath.Join(env.root, name), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sifacStageStartupSweep = sync.Once{}
+	if response := env.get("/static/" + stage.PackName); response.Code != http.StatusOK {
+		t.Fatalf("status %d", response.Code)
+	}
+	if _, err := os.Stat(abandoned); !os.IsNotExist(err) {
+		t.Fatal("the abandoned temp file of a killed fill was kept")
+	}
+	for _, name := range kept {
+		if _, err := os.Stat(filepath.Join(env.root, name)); err != nil {
+			t.Fatalf("%s was removed: %v", name, err)
+		}
+	}
+	// Once per process: a later abandoned temp waits for the next start or the bulk command.
+	writePack(t, abandoned, "data")
+	os.Chtimes(abandoned, old, old)
+	SweepSIFACStageTempsAtStartup()
+	env.get("/static/" + stage.PackName)
+	if _, err := os.Stat(abandoned); err != nil {
+		t.Fatalf("the sweep ran twice: %v", err)
+	}
+	for _, name := range []string{abandoned, filepath.Join(env.root, ".sifacstage-live.tmp"), filepath.Join(env.root, ".sifacstage-x.part")} {
+		os.Remove(name)
 	}
 	env.expectCounts(1, 0)
 	env.expectStored(stage, true)

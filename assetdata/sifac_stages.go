@@ -13,7 +13,9 @@ package assetdata
 //     (Python); never hard-code a pack name. The "link" object is reserved for that step and is
 //     not interpreted by schema 1.
 //   - Name sifacstage_ packs only in GL Android catalogs, as whole files (metapack_name NULL).
-//     iOS catalogs keep the donor's stock pack: stage packs are Android Unity bundles.
+//     No pack may use a sifacstage_ name as its metapack: getPackUrl, /static_map and
+//     /static_virtual refuse such a row. iOS catalogs keep the donor's stock pack: stage packs
+//     are Android Unity bundles.
 //   - When a stage gets a new version, rebind every catalog row to the new pack_name and size
 //     before the server serves requests. Older names stay fetchable only while a build lists them.
 //   - Python tools that fetch catalog names from the CDN (llas_asset_extractor and the costume CDN

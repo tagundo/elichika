@@ -7,7 +7,7 @@ file against the size and SHA-256 pinned in the manifest. This script turns conv
 files into manifest entries plus an upload folder, and checks a manifest or a folder of files.
 It uses only the standard library and never touches the network.
 
-  python3 -I sifac_stage_library.py add --out DIR [--manifest PATH]
+  python3 -I sifac_stage_library.py add --out NEW_DIR [--manifest PATH]
           [--archive-item ITEM] [--github-tag TAG] [--relocate-files DIR]
           --stage ID SOURCE PACK_FILE [--stage ID SOURCE PACK_FILE ...]
   python3 -I sifac_stage_library.py check [--manifest PATH] [--files DIR]
@@ -24,6 +24,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 import tempfile
 from urllib.parse import quote
@@ -298,6 +299,41 @@ def _inside(path, root):
     return path == root or root in path.parents
 
 
+def _check_new_out(out):
+    """One upload folder per run: --out must not exist yet, or be an empty folder, so files/ holds
+    exactly this run's uploads (an earlier run's files would make `gh release upload` refuse)."""
+    if out.is_symlink() or (out.exists() and (not out.is_dir() or any(out.iterdir()))):
+        raise ValueError(f"--out {out} already exists and is not an empty folder; use a new folder for each run")
+
+
+def _stage_upload_folder(out, staged, entries):
+    """Build the upload folder next to OUT and rename it into place, so OUT appears complete or not
+    at all. Inputs are copied, never linked, and each copy is checked against its pin; SHA256SUMS
+    lists the pinned values, not whatever the files hold later."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix="." + out.name + ".", suffix=".tmp", dir=out.parent))
+    try:
+        files = staging / "files"
+        files.mkdir()
+        for name, (path, size, sha) in sorted(staged.items()):
+            destination = files / name
+            _durable_copy(Path(path), destination)
+            if sha256_file(destination) != (size, sha):
+                raise ValueError(f"{path} changed while it was copied; run add again")
+        _fsync_directory(files)
+        sums = "".join(f"{sha}  {name}\n" for name, (_, _, sha) in sorted(staged.items()))
+        _atomic_write(staging / "SHA256SUMS", sums.encode())
+        _atomic_write(staging / "entries.json", (json.dumps(entries, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+        _check_new_out(out)
+        if out.exists():
+            out.rmdir()
+        os.rename(staging, out)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    _fsync_directory(out.parent)
+
+
 def _hashed_input(path):
     path = Path(path)
     if not path.is_file():
@@ -311,8 +347,9 @@ def _hashed_input(path):
 
 
 def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate_files=None):
-    """Add or update stages. Writes DIR/files, DIR/SHA256SUMS and DIR/entries.json, then the
-    manifest last; any earlier error leaves the manifest byte-identical. Returns entries.json."""
+    """Add or update stages. Creates the new folder DIR with files/ (exactly this run's uploads),
+    SHA256SUMS and entries.json, then writes the manifest last; any earlier error leaves the
+    manifest byte-identical and DIR absent. Returns entries.json."""
     manifest_path, out = Path(manifest_path), Path(out)
     if _inside(out, REPOSITORY):
         raise ValueError(f"--out {out} is inside the repository; choose a folder outside it so stage files are never committed")
@@ -383,29 +420,8 @@ def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate
     result = {"schema": SCHEMA, "archive_item": item, "github_release_tag": tag,
               "stages": [current[stage_id] for stage_id in sorted(current)]}
     validate(result)
+    _check_new_out(out)
 
-    files = out / "files"
-    for name, (_, size, sha) in staged.items():
-        existing = files / name
-        if existing.is_symlink() or (existing.exists() and not existing.is_file()):
-            raise ValueError(f"{existing} is not a regular file")
-        if existing.exists() and sha256_file(existing) != (size, sha):
-            raise ValueError(f"{existing} already exists with different bytes")
-    files.mkdir(parents=True, exist_ok=True)
-    for name, (path, _, _) in sorted(staged.items()):
-        destination = files / name
-        if destination.exists():
-            continue
-        try:
-            os.link(path, destination)
-        except OSError:
-            _durable_copy(path, destination)
-    _fsync_directory(files)
-    sums = []
-    for entry in sorted(files.iterdir()):
-        if entry.is_file() and not entry.name.startswith("."):
-            sums.append(f"{sha256_file(entry)[1]}  {entry.name}\n")
-    _atomic_write(out / "SHA256SUMS", "".join(sums).encode())
     upload = []
     by_file = {stage["file"]: stage for stage in result["stages"]}
     for name in sorted(staged):
@@ -416,7 +432,7 @@ def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate
         upload.append(entry)
     entries = {"archive_item": item, "github_release_tag": tag, "added": added, "updated": updated,
                "unchanged": unchanged, "relocated": relocated, "upload": upload}
-    _atomic_write(out / "entries.json", (json.dumps(entries, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+    _stage_upload_folder(out, staged, entries)
 
     data = dump_manifest(result)
     if data != original:
@@ -448,11 +464,12 @@ def check(manifest_path, files=None):
     return problems
 
 
-NEXT_STEPS = """Next steps (docs/sifac_stage_library.ko.md):
-  1. cd {out}/files && sha256sum -c ../SHA256SUMS
+NEXT_STEPS = """Next steps (docs/sifac_stage_library.ko.md). {out}/files holds exactly this run's new files:
+  1. cd {out}/files && sha256sum -c ../SHA256SUMS   (checks the copies against the pinned SHA-256)
   2. archive.org item {item}: ia upload {item} {out}/files/* --metadata="mediatype:data"
   3. GitHub release {tag}: gh release upload {tag} --repo {repository} {out}/files/*
   4. python3 -I sifac_stage_library.py check, then commit assetdata/sifac_stage_library.json only
+Use a new --out folder for the next run.
 """
 
 
@@ -460,7 +477,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="SIFAC stage library maintainer helper (no network access).")
     commands = parser.add_subparsers(dest="command", required=True)
     add_command = commands.add_parser("add", help="add or update stages and build an upload folder")
-    add_command.add_argument("--out", required=True, type=Path, help="upload folder (outside the repository)")
+    add_command.add_argument("--out", required=True, type=Path,
+                             help="new upload folder for this run (outside the repository; must not exist or be empty)")
     add_command.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     add_command.add_argument("--archive-item")
     add_command.add_argument("--github-tag")

@@ -33,8 +33,8 @@ class SIFACStageLibraryTests(unittest.TestCase):
         path.write_bytes(data)
         return path
 
-    def add(self, *stages, **options):
-        return library.add(self.manifest, self.out, list(stages), **options)
+    def add(self, *stages, out=None, **options):
+        return library.add(self.manifest, out or self.out, list(stages), **options)
 
     def test_validation_cases_match_go(self):
         cases = json.loads(FIXTURE.read_text(encoding="utf-8"))
@@ -117,10 +117,11 @@ class SIFACStageLibraryTests(unittest.TestCase):
         data = os.urandom(3000)
         self.add(("st011", "011_grandcastle", str(self.pack("a", data))), archive_item="elichika-sifac-stages")
         before = self.manifest.read_bytes()
-        files = sorted((self.out / "files").iterdir())
-        entries = self.add(("st011", "011_grandcastle", str(self.pack("copy", data))))
+        second = self.root / "second"
+        entries = self.add(("st011", "011_grandcastle", str(self.pack("copy", data))), out=second)
         self.assertEqual(self.manifest.read_bytes(), before)
-        self.assertEqual(sorted((self.out / "files").iterdir()), files)
+        self.assertEqual(list((second / "files").iterdir()), [])
+        self.assertEqual((second / "SHA256SUMS").read_bytes(), b"")
         self.assertEqual((entries["unchanged"], entries["upload"]), (["st011"], []))
 
     def test_changed_bytes_bump_version_and_keep_link(self):
@@ -130,16 +131,18 @@ class SIFACStageLibraryTests(unittest.TestCase):
         manifest["stages"][0]["link"] = link
         self.manifest.write_bytes(library.dump_manifest(manifest))
         old = manifest["stages"][0]
-        entries = self.add(("st011", "011_grandcastle", str(self.pack("b", b"version two"))))
+        second = self.root / "second"
+        entries = self.add(("st011", "011_grandcastle", str(self.pack("b", b"version two"))), out=second)
         stage = library.load_manifest(self.manifest)["stages"][0]
         self.assertEqual(entries["updated"], ["st011"])
         self.assertEqual(stage["version"], 2)
         self.assertEqual(stage["link"], link)
         self.assertNotEqual(stage["pack_name"], old["pack_name"])
         self.assertTrue(stage["pack_name"].startswith("sifacstage_st011_v2_"))
-        # The old version's upload file stays; both are listed in SHA256SUMS.
-        self.assertTrue((self.out / "files" / old["file"]).is_file())
-        self.assertEqual(len((self.out / "SHA256SUMS").read_text().splitlines()), 2)
+        # The new run's folder holds only the new version, so `files/*` uploads only it.
+        self.assertEqual([path.name for path in (second / "files").iterdir()], [stage["file"]])
+        self.assertEqual((second / "SHA256SUMS").read_text(), f"{stage['sha256']}  {stage['file']}\n")
+        self.assertEqual((self.out / "files" / old["file"]).read_bytes(), b"version one")
 
     def test_rejects_bad_inputs(self):
         data = os.urandom(1000)
@@ -148,8 +151,6 @@ class SIFACStageLibraryTests(unittest.TestCase):
         sparse = self.root / "inputs" / "sparse"
         with open(sparse, "wb") as output:
             output.truncate(library.MAX_SIZE + 1)
-        conflict = library.pack_name("st013", 1, hashlib.sha256(b"new stage").hexdigest()) + ".bin"
-        (self.out / "files" / conflict).write_bytes(b"different bytes")
         bad = {
             "bad id": [("st11", "x", self.pack("b", b"1"))],
             "source mismatch": [("st011", "other_source", self.pack("c", b"2"))],
@@ -159,17 +160,26 @@ class SIFACStageLibraryTests(unittest.TestCase):
             "too large": [("st013", "s13", sparse)],
             "missing file": [("st013", "s13", self.root / "missing")],
             "bad source": [("st013", "a/b", self.pack("h", b"6"))],
-            "upload conflict": [("st013", "s13", self.pack("i", b"new stage"))],
         }
+        fresh = self.root / "fresh"
         for label, stages in bad.items():
             with self.subTest(label), self.assertRaises(ValueError):
-                self.add(*[(i, s, str(p)) for i, s, p in stages])
+                self.add(*[(i, s, str(p)) for i, s, p in stages], out=fresh)
             self.assertEqual(self.manifest.read_bytes(), before)
+            self.assertFalse(fresh.exists())
         for options in ({"archive_item": "Bad"}, {"archive_item": "ab"}, {"github_tag": "a/b"}, {"github_tag": "-x"},
                         {"archive_item": "", "github_tag": ""}):
             with self.subTest(options), self.assertRaises(ValueError):
-                self.add(**options)
+                self.add(out=fresh, **options)
             self.assertEqual(self.manifest.read_bytes(), before)
+            self.assertFalse(fresh.exists())
+        # A used upload folder (or a file) as --out: refused, nothing written anywhere.
+        not_a_folder = self.pack("not-a-folder", b"x")
+        for out in (self.out, not_a_folder):
+            with self.subTest(out=out), self.assertRaisesRegex(ValueError, "new folder"):
+                self.add(("st013", "s13", str(self.pack("i", b"new stage"))), out=out)
+            self.assertEqual(self.manifest.read_bytes(), before)
+        self.assertEqual(not_a_folder.read_bytes(), b"x")
         with self.assertRaises(ValueError):
             library.add(self.manifest, ROOT / "sifac-upload", [])
         self.assertFalse((ROOT / "sifac-upload").exists())
@@ -184,8 +194,8 @@ class SIFACStageLibraryTests(unittest.TestCase):
         self.add(("st011", "011_grandcastle", str(self.pack("a", first))),
                  ("st013", "013_cyber", str(self.pack("b", second))), archive_item="elichika-sifac-stages")
         before = self.manifest.read_bytes()
-        with self.assertRaises(ValueError):
-            self.add(github_tag="sifac-stages")
+        with self.assertRaisesRegex(ValueError, "relocate-files"):
+            self.add(github_tag="sifac-stages", out=self.root / "unused")
         self.assertEqual(self.manifest.read_bytes(), before)
         relocated_out = self.root / "relocated"
         entries = library.add(self.manifest, relocated_out, [], github_tag="sifac-stages", relocate_files=self.out / "files")
@@ -198,6 +208,45 @@ class SIFACStageLibraryTests(unittest.TestCase):
                                                                     ("st013", "013_cyber", str(self.pack("d", second)))],
                               archive_item="elichika-sifac-stages-2")
         self.assertEqual((entries["unchanged"], len(entries["upload"])), (["st011", "st013"], 2))
+
+    def test_upload_files_are_copies_checked_against_the_pin(self):
+        source = self.pack("a", os.urandom(6000))
+        pinned = source.read_bytes()
+        self.add(("st011", "011_grandcastle", str(source)), archive_item="elichika-sifac-stages")
+        stage = library.load_manifest(self.manifest)["stages"][0]
+        upload = self.out / "files" / stage["file"]
+        self.assertNotEqual(os.stat(source).st_ino, os.stat(upload).st_ino)
+        # Re-converting the source in place must not change the already-pinned upload file.
+        with open(source, "r+b") as output:
+            output.write(b"\0" * 100)
+        self.assertEqual(upload.read_bytes(), pinned)
+        self.assertEqual((self.out / "SHA256SUMS").read_text(), f"{stage['sha256']}  {stage['file']}\n")
+        self.assertEqual(library.check(self.manifest, self.out / "files"), [])
+
+    def test_copy_that_differs_from_the_pin_writes_nothing(self):
+        source = self.pack("a", os.urandom(6000))
+        self.add(("st011", "011_grandcastle", str(self.pack("first", os.urandom(100)))), archive_item="elichika-sifac-stages")
+        before = self.manifest.read_bytes()
+        original = library._durable_copy
+
+        def changed_while_copying(path, destination):
+            original(path, destination)
+            with open(destination, "r+b") as output:
+                output.write(b"changed")
+
+        library._durable_copy = changed_while_copying
+        self.addCleanup(setattr, library, "_durable_copy", original)
+        out = self.root / "second"
+        with self.assertRaisesRegex(ValueError, "changed while it was copied"):
+            self.add(("st013", "013_cyber", str(source)), out=out)
+        self.assertEqual(self.manifest.read_bytes(), before)
+        self.assertFalse(out.exists())
+        self.assertEqual([path.name for path in self.root.iterdir() if path.name.startswith(".second")], [])
+
+    def test_empty_existing_out_folder_is_used(self):
+        self.out.mkdir()
+        entries = self.add(("st011", "011_grandcastle", str(self.pack("a", b"stage"))), archive_item="elichika-sifac-stages")
+        self.assertEqual([path.name for path in (self.out / "files").iterdir()], [entries["upload"][0]["file"]])
 
     def test_check_files(self):
         data = os.urandom(1500)
@@ -228,6 +277,7 @@ class SIFACStageLibraryTests(unittest.TestCase):
         self.assertEqual(added.returncode, 0, added.stderr)
         self.assertIn("added: st011", added.stdout)
         self.assertIn("sha256sum -c ../SHA256SUMS", added.stdout)
+        self.assertIn("new --out folder", added.stdout)
         checked = subprocess.run(command + ["check", "--manifest", str(self.manifest), "--files", str(self.out / "files")],
                                  cwd=self.root, capture_output=True, text=True, timeout=60)
         self.assertEqual(checked.returncode, 0, checked.stdout)
@@ -241,6 +291,11 @@ class SIFACStageLibraryTests(unittest.TestCase):
                                  cwd=self.root, capture_output=True, text=True, timeout=60)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("invalid stage id", refused.stderr)
+        reused = subprocess.run(command + ["add", "--out", str(self.out), "--manifest", str(self.manifest),
+                                           "--stage", "st013", "013_cyber", str(self.pack("b", b"other"))],
+                                cwd=self.root, capture_output=True, text=True, timeout=60)
+        self.assertEqual(reused.returncode, 1)
+        self.assertIn("new folder", reused.stderr)
 
 
 if __name__ == "__main__":

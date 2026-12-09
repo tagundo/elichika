@@ -141,6 +141,7 @@ func main() {
 			return
 		}
 		go clientdb.PruneClientDBCache()
+		go asset.SweepSIFACStageTempsAtStartup()
 		if err := r.RunListener(listener); err != nil {
 			log.Panic(err)
 		}

@@ -48,7 +48,10 @@ class SIFACStageUITests(unittest.TestCase):
             self.assertIn(line, workflow)
 
     def test_server_command_and_ci_are_wired(self):
-        self.assertIn('os.Args[1] == "download_sifac_stages"', (ROOT / "main.go").read_text(encoding="utf-8"))
+        main = (ROOT / "main.go").read_text(encoding="utf-8")
+        self.assertIn('os.Args[1] == "download_sifac_stages"', main)
+        # Temp files of fills killed with the previous server are removed once it listens again.
+        self.assertIn("go asset.SweepSIFACStageTempsAtStartup()", main)
         self.assertIn("-p 'test_sifac_stage_*.py'", (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8"))
 
     @unittest.skipUnless(shutil.which("bash"), "bash is required")

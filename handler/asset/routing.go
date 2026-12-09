@@ -196,6 +196,11 @@ func packDownloadURL(pack, self string, request *http.Request) (string, error) {
 	if !validAssetPath(data.File, false) {
 		return "", fmt.Errorf("invalid asset metapack name")
 	}
+	if assetdata.IsSIFACStagePackName(data.File) {
+		// A catalog row that slices another pack out of a stage pack breaks the whole-file
+		// contract. Refuse it in every mode: no URL may name stage bytes to the source CDN.
+		return "", errSIFACStageSlice
+	}
 	local := selfServeStatic()
 	if !local {
 		_, local = localPath(data.File)

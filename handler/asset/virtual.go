@@ -19,7 +19,7 @@ import (
 func staticVirtual(ctx *gin.Context) {
 	file := ctx.Param("fileName")
 	downloadData := assetdata.GetDownloadData(file)
-	if assetdata.IsSIFACStagePackName(file) {
+	if assetdata.IsSIFACStagePackName(file) || assetdata.IsSIFACStagePackName(downloadData.File) {
 		// Stage packs are whole files served only by /static, never ranges from the source CDN.
 		ctx.Status(http.StatusBadRequest)
 		return

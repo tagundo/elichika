@@ -36,15 +36,25 @@ var (
 	sifacArchiveDownloadBase = "https://archive.org/download/"
 	sifacGitHubDownloadBase  = "https://github.com/" + sifacStageGitHubRepository + "/releases/download/"
 
-	sifacStageLibrary       = assetdata.PinnedSIFACStageLibrary()
-	sifacStageURLAllowed    = defaultSIFACStageURLAllowed
-	sifacStageSourceTimeout = 10 * time.Minute // one source attempt: every retry and the body
-	sifacStageFillTimeout   = 25 * time.Minute // one on-demand fill: every source
-	sifacStageStallTimeout  = 60 * time.Second // no body bytes for this long: give up on the source
-	sifacStageRateLimitWait = 60 * time.Second // longest wait for one Retry-After on HTTP 429
-	sifacStageTempMaxAge    = 24 * time.Hour   // abandoned temp files older than this are removed
+	sifacStageLibrary    = assetdata.PinnedSIFACStageLibrary()
+	sifacStageURLAllowed = defaultSIFACStageURLAllowed
+	// Liveness, not total time: a slow but steady transfer always completes. One source gets
+	// sifacStageResponseTimeout for its response headers (every retry, redirect and the one 429
+	// wait), then must deliver sifacStageMinProgress bytes (or the rest of the file) in every
+	// sifacStageStallTimeout window. With at most two sources this also bounds a detached fill.
+	sifacStageResponseTimeout = 5 * time.Minute
+	sifacStageStallTimeout    = 60 * time.Second
+	sifacStageMinProgress     = int64(64 << 10)
+	sifacStageRateLimitWait   = 60 * time.Second // longest wait for one Retry-After on HTTP 429
+	// Abandoned temp files older than this are removed by download_sifac_stages, which may run
+	// next to a server whose fills own younger temps.
+	sifacStageTempMaxAge = 24 * time.Hour
+	// At server start no fill of this process exists yet; a live fill of another process (a
+	// download_sifac_stages run) writes its temp at least every few minutes, see above.
+	sifacStageTempStartupAge = 30 * time.Minute
 
 	errSIFACStageNotFromCDN = errors.New("SIFAC stage packs are never fetched from the source CDN")
+	errSIFACStageSlice      = errors.New("a SIFAC stage pack is a whole file; no pack can be a slice of one")
 	// ErrNoSIFACStages is returned before any disk or network access when the build lists no stage.
 	ErrNoSIFACStages = errors.New("this build lists no SIFAC stages yet; nothing to download")
 )
@@ -134,24 +144,30 @@ func sifacStageGet(ctx context.Context, address string) (*http.Response, error) 
 	return getWithRetry(ctx, client, address)
 }
 
-// stallReader cancels the transfer when no body byte arrives for timeout.
+// stallReader cancels the transfer when fewer than minimum bytes arrive within one window. The
+// caller stops the timer when the body ends, so the last window only needs the rest of the file.
+// There is no total deadline: a slow but progressing transfer always completes.
 type stallReader struct {
-	reader  io.Reader
-	timer   *time.Timer
-	timeout time.Duration
-	fired   atomic.Bool
+	reader   io.Reader
+	timer    *time.Timer
+	window   time.Duration
+	minimum  int64
+	progress int64 // bytes since the last window started
+	fired    atomic.Bool
 }
 
-func newStallReader(reader io.Reader, timeout time.Duration, cancel context.CancelFunc) *stallReader {
-	stall := &stallReader{reader: reader, timeout: timeout}
-	stall.timer = time.AfterFunc(timeout, func() { stall.fired.Store(true); cancel() })
+func newStallReader(reader io.Reader, window time.Duration, minimum int64, cancel context.CancelFunc) *stallReader {
+	stall := &stallReader{reader: reader, window: window, minimum: max(1, minimum)}
+	stall.timer = time.AfterFunc(window, func() { stall.fired.Store(true); cancel() })
 	return stall
 }
 
 func (s *stallReader) Read(p []byte) (int, error) {
 	n, err := s.reader.Read(p)
-	if n > 0 && !s.fired.Load() {
-		s.timer.Reset(s.timeout)
+	s.progress += int64(n)
+	if s.progress >= s.minimum && !s.fired.Load() {
+		s.timer.Reset(s.window)
+		s.progress = 0
 	}
 	return n, err
 }
@@ -161,9 +177,20 @@ func fetchSIFACStageFrom(ctx context.Context, src sifacStageSource, stage assetd
 	if target, err := url.Parse(src.url); err != nil || !sifacStageURLAllowed(target) {
 		return errors.New("source URL is not an allowed stage host")
 	}
-	sourceContext, cancel := context.WithTimeout(ctx, sifacStageSourceTimeout)
+	sourceContext, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// The deadline covers the response headers only; the body is kept live by stallReader.
+	responseTimer := time.AfterFunc(sifacStageResponseTimeout, cancel)
 	res, err := sifacStageGet(sourceContext, src.url)
+	if !responseTimer.Stop() { // the deadline passed: the request context is (being) cancelled
+		if err == nil {
+			res.Body.Close()
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("no response within %gs", sifacStageResponseTimeout.Seconds())
+	}
 	if err != nil {
 		return sifacStageReason(err)
 	}
@@ -185,12 +212,12 @@ func fetchSIFACStageFrom(ctx context.Context, src sifacStageSource, stage assetd
 	if progress != nil {
 		writers = append(writers, countWriter{progress})
 	}
-	body := newStallReader(io.LimitReader(res.Body, stage.Size+1), sifacStageStallTimeout, cancel)
-	defer body.timer.Stop()
+	body := newStallReader(io.LimitReader(res.Body, stage.Size+1), sifacStageStallTimeout, sifacStageMinProgress, cancel)
 	n, err := io.Copy(io.MultiWriter(writers...), body)
+	body.timer.Stop()
 	if err != nil {
-		if body.fired.Load() {
-			return fmt.Errorf("no data for %gs", sifacStageStallTimeout.Seconds())
+		if ctx.Err() == nil && body.fired.Load() {
+			return fmt.Errorf("under %d bytes in %gs", body.minimum, sifacStageStallTimeout.Seconds())
 		}
 		return sifacStageReason(err)
 	}
@@ -345,7 +372,8 @@ func ensureSIFACStageLocked(ctx context.Context, stage assetdata.SIFACStage, pro
 }
 
 // One detached fill per stage. Waiting requests return when their client goes away; the fill keeps
-// running so the game's retry finds the file.
+// running so the game's retry finds the file. It has no total deadline of its own: every source
+// attempt is bounded by the response deadline and the progress floor (see sifacStageMinProgress).
 type sifacStageFill struct {
 	done chan struct{}
 	path string
@@ -366,9 +394,7 @@ func startSIFACStageFill(stage assetdata.SIFACStage) *sifacStageFill {
 	fill := &sifacStageFill{done: make(chan struct{})}
 	sifacStageFills[stage.PackName] = fill
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), sifacStageFillTimeout)
-		fill.path, _, fill.err = ensureSIFACStageLocked(ctx, stage, nil)
-		cancel()
+		fill.path, _, fill.err = ensureSIFACStageLocked(context.Background(), stage, nil)
 		if fill.err != nil {
 			log.Printf("sifac stage %s (%s v%d) %s: %v\n", stage.ID, stage.Source, stage.Version, stage.PackName, fill.err)
 		}
@@ -397,6 +423,7 @@ func ensureSIFACStage(ctx context.Context, stage assetdata.SIFACStage) (string, 
 
 // serveSIFACStage runs for every name in the reserved namespace, before any catalog lookup.
 func serveSIFACStage(ctx *gin.Context, name string) {
+	SweepSIFACStageTempsAtStartup()
 	stage, known := sifacStageLibrary.Find(name)
 	if !known {
 		// A superseded or unknown name: disk only. No network, never the CDN.
@@ -454,7 +481,7 @@ func DownloadSIFACStagesContext(ctx context.Context, workers int, ids []string, 
 		}
 	}
 	report(DownloadProgress{Stage: "preparing", TotalFiles: int64(len(selected))})
-	if removed := sweepSIFACStageTemps(); removed > 0 {
+	if removed := sweepSIFACStageTemps(sifacStageTempMaxAge); removed > 0 {
 		log.Printf("download_sifac_stages: removed %d abandoned temporary files\n", removed)
 	}
 	var todo []assetdata.SIFACStage
@@ -561,9 +588,23 @@ func DownloadSIFACStagesContext(ctx context.Context, workers int, ids []string, 
 	return nil
 }
 
-// sweepSIFACStageTemps removes this feature's own temp files left by a killed process. It lists
-// the top level of the pack folder only and never touches any other file.
-func sweepSIFACStageTemps() int {
+var sifacStageStartupSweep sync.Once
+
+// SweepSIFACStageTempsAtStartup removes the temp files of fills that an earlier server process
+// left behind (pkill -9, or SIGTERM, skips deferred cleanup). main calls it once the server
+// listens; serveSIFACStage also calls it (every entry point), so it finishes before the first fill
+// of this process starts.
+func SweepSIFACStageTempsAtStartup() {
+	sifacStageStartupSweep.Do(func() {
+		if removed := sweepSIFACStageTemps(sifacStageTempStartupAge); removed > 0 {
+			log.Printf("sifac stage: removed %d abandoned temporary files\n", removed)
+		}
+	})
+}
+
+// sweepSIFACStageTemps removes this feature's own temp files, not modified for minAge, left by a
+// killed process. It lists the top level of the pack folder only and never touches any other file.
+func sweepSIFACStageTemps(minAge time.Duration) int {
 	dir := cacheDir()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -575,7 +616,7 @@ func sweepSIFACStageTemps() int {
 		if !strings.HasPrefix(name, ".sifacstage-") || !strings.HasSuffix(name, ".tmp") || !entry.Type().IsRegular() {
 			continue
 		}
-		if info, err := entry.Info(); err != nil || time.Since(info.ModTime()) < sifacStageTempMaxAge {
+		if info, err := entry.Info(); err != nil || time.Since(info.ModTime()) < minAge {
 			continue
 		}
 		if os.Remove(filepath.Join(dir, name)) == nil {
