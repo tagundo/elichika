@@ -41,7 +41,10 @@ launch_check() { # label expected_helper
   local settings_alive=0
   a shell am start -W -n "$PKG/$SETTINGS" > "$EV/$label-settings-start.txt" 2>&1 || true
   sleep 5
-  if [[ -n "$(sh_ pidof "$PKG" || true)" ]] && sh_ dumpsys activity activities | grep -q "$SETTINGS"; then settings_alive=1; fi
+  # Capture first: grep -q closing a pipe early would fail the pipeline under pipefail.
+  local activities
+  activities=$(sh_ dumpsys activity activities || true)
+  if [[ -n "$(sh_ pidof "$PKG" || true)" && "$activities" == *"$PKG/$SETTINGS"* ]]; then settings_alive=1; fi
   a exec-out screencap -p > "$EV/$label-settings.png" || true
   a shell am force-stop "$PKG" || true
   sleep 1
@@ -56,13 +59,18 @@ launch_check() { # label expected_helper
     else
       [[ -z "$first_pid" ]] && first_pid=$pid
       [[ "$pid" == "$first_pid" ]] || alive=0
-      if a shell cat "/proc/$pid/maps" 2>/dev/null | grep -q 'libfovmod\.so'; then
+      local maps
+      maps=$(a shell cat "/proc/$pid/maps" 2>/dev/null || true)
+      if [[ "$maps" == *libfovmod.so* ]]; then
         mapped=1
-        a shell cat "/proc/$pid/maps" | grep 'libfovmod\.so' | awk '{print $6}' | sort -u > "$EV/$label-helper-maps.txt"
+        grep 'libfovmod\.so' <<<"$maps" | awk '{print $6}' | sort -u > "$EV/$label-helper-maps.txt"
       fi
     fi
     if [[ $t == 30 || $t == 90 ]]; then a exec-out screencap -p > "$EV/$label-$t.png" || true; fi
   done
+  local windows focus
+  windows=$(sh_ dumpsys window || true)
+  focus=$(grep -m1 'mCurrentFocus' <<<"$windows" | sed 's/^ *//' || true)
   a logcat -d -v threadtime > "$EV/$label-logcat.txt" || true
   a logcat -b crash -d > "$EV/$label-crash.txt" || true
   local crashes fatal tombs fov
@@ -74,11 +82,11 @@ launch_check() { # label expected_helper
   jq -n --arg label "$label" --arg code "$code" --arg name "$name" --arg helper "$helper" \
     --arg expected "$expected" --argjson alive "$alive" --argjson mapped "$mapped" \
     --argjson crashes "${crashes:-0}" --argjson fatal "${fatal:-0}" --argjson tombs "${tombs:-0}" \
-    --argjson fov "${fov:-0}" --arg samples "${samples[*]}" --argjson settings "$settings_alive" \
+    --argjson fov "${fov:-0}" --arg samples "${samples[*]}" --argjson settings "$settings_alive" --arg focus "$focus" \
     '{label: $label, versionCode: $code, versionName: $name, helperSha256: $helper,
       helperMatches: ($helper == $expected), aliveAllSamples: ($alive == 1), helperMapped: ($mapped == 1),
       crashBufferLines: $crashes, fatalLogLines: $fatal, tombstones: $tombs, fovmodLogLines: $fov,
-      settingsScreenOpened: ($settings == 1), pidSamples: $samples}' >> "$results"
+      settingsScreenOpened: ($settings == 1), focusAt90s: $focus, pidSamples: $samples}' >> "$results"
 }
 
 # 1. Public 2026.11.27.1 as the baseline a current player has installed.
