@@ -24,31 +24,55 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
 
 - 입력 파일은 게임에 보내는 그대로의(암호화된) 스테이지 팩 파일입니다 (파일당 256 MiB 이하).
 - `--out`은 저장소 밖에 있고, 아직 없거나 비어 있는 폴더여야 합니다. 이미 쓴 폴더는 거부합니다.
-  그래서 `"$OUT"/files/`에는 **이번에 올릴 파일만** 있습니다(`entries.json`의 `upload` 목록과 같음).
 - 입력 파일은 링크하지 않고 복사합니다. 복사본을 다시 해시해 매니페스트 값과 다르면 아무것도 쓰지 않고 멈춥니다.
   복사한 뒤 원본 파일을 다시 변환해도 업로드 파일은 바뀌지 않습니다.
 - 처음에는 `--archive-item`과 `--github-tag` 중 하나 이상이 필요합니다. 그다음부터는 생략하면 매니페스트 값을 그대로 씁니다.
 - 새 스테이지는 버전 1, 내용이 바뀐 스테이지는 버전이 1 올라가고
   새 이름 `sifacstage_<id>_v<버전>_<sha256 앞 16자>.bin`이 생깁니다. 그대로인 스테이지는 아무것도 바뀌지 않습니다.
-- 결과: `"$OUT"/files/`(올릴 파일), `SHA256SUMS`(매니페스트에 고정한 SHA-256), `entries.json`(확인용, 올리지 않음).
-- 확인: `cd "$OUT"/files && sha256sum -c ../SHA256SUMS` (모두 OK여야 올립니다)
+- 결과:
+  - `"$OUT"/files/`: 이번에 새로 추가되거나 바뀐 스테이지 파일. archive.org와 GitHub **모두에** 올립니다.
+  - `"$OUT"/relocate/`: 아이템이나 태그를 바꿀 때만 생깁니다(4절). 이미 올린 파일이며 **새 곳에만** 올립니다.
+  - `SHA256SUMS`: 매니페스트에 고정한 SHA-256 (`files/…`, `relocate/…` 경로).
+  - `entries.json`: 확인용, 올리지 않음. 곳별 업로드 목록 `archive_upload`, `github_upload`가 들어 있습니다.
+- 확인: `cd "$OUT" && sha256sum -c SHA256SUMS` (모두 OK여야 올립니다)
+- 명령이 끝나면 이번 실행에 맞는 업로드 명령을 곳별로 출력합니다. **출력된 명령을 그대로 쓰세요.**
 - 폴더는 다 만들어진 뒤에 한 번에 생기고, 매니페스트는 맨 마지막에 바뀝니다.
   중간에 실패하면 폴더도 생기지 않고 매니페스트도 그대로이므로 같은 명령을 다시 실행하면 됩니다.
 
 ## 2. archive.org에 올리기 (1순위)
 
-- 아이템 ID는 한 번 정하면 바꾸지 않습니다 (예: `elichika-sifac-stages`, 소문자·숫자·`_ . -`만).
-- 웹: https://archive.org/upload 에서 아이템을 만들고 `files/` 안의 파일을 폴더 없이 그대로 올립니다.
-- CLI: `python3 -m pip install internetarchive` → `ia configure` →
-  `ia upload elichika-sifac-stages "$OUT"/files/* --metadata="mediatype:data" --metadata="title:Elichika SIFAC stages"`
+- 아이템 ID는 한 번 정하면 바꾸지 않습니다. 소문자·숫자·`_ . -`만 쓰고 5~80자입니다 (예: `elichika-sifac-stages`).
+  저장소의 archive.org 업로드 도구(`tools/archive_inventory`)와 같은 규칙입니다.
+- 준비: `python3 -m pip install internetarchive` → `ia configure`
+- **아이템은 처음 올릴 때 CLI로 만듭니다.** `add`가 새 아이템이면 아래 모양의 명령을 출력합니다.
+
+  ```bash
+  ia upload elichika-sifac-stages "$OUT"/files/* --checksum --no-derive \
+    --metadata="mediatype:data" --metadata="collection:opensource_media" \
+    --metadata="title:Elichika SIFAC stage library" --metadata="description:… No new license is asserted." \
+    --metadata="elichikaaccount:tagundo" --metadata="elichikasession:<add가 만든 32자리 16진수>"
+  ```
+
+  `elichikaaccount`와 `elichikasession`은 저장소 업로드 도구가 확인하는 소유 표시입니다. 그 도구는 표시가 없는
+  기존 아이템을 이어받지 않으므로, 표시 없이 만든 아이템은 나중의 자동 업로드 작업이 쓸 수 없습니다.
+  `elichikasession` 값은 `entries.json`의 `archive_metadata`에도 남습니다.
+- 그다음부터: `ia upload elichika-sifac-stages "$OUT"/files/* --checksum --no-derive`
+  (`--checksum`은 이미 같은 내용으로 있는 파일을 건너뜁니다.)
+- 만든 뒤 아이템 페이지 주소가 정확히 `https://archive.org/details/<--archive-item 값>`인지 확인합니다.
+  다르면 Elichika는 archive.org에서 404를 받고 GitHub만 씁니다.
+- 웹 페이지는 **이미 있는 아이템에 파일을 더할 때만** 씁니다: `https://archive.org/upload/?identifier=<아이템>`
+  (아이템 페이지의 "Upload more files"와 같습니다). `https://archive.org/upload` 첫 화면은 항상 새 아이템을 만들고
+  제목에서 ID를 정하므로 쓰지 않습니다. 파일은 폴더 없이 그대로 올립니다.
 - 처리가 끝나면 `https://archive.org/download/<아이템>/<파일>`로 하나를 받아 SHA-256을 확인합니다.
 - 예전 버전 파일은 지우거나 덮어쓰지 마세요. 이전 앱 빌드가 계속 그 파일을 받습니다.
 
 ## 3. GitHub 릴리스에 올리기 (2순위)
 
 - 태그 하나(예: `sifac-stages`)를 계속 씁니다. 앱 릴리스가 Latest로 남도록 `--latest=false`를 붙입니다.
-- 처음: `gh release create sifac-stages --repo tagundo/elichika --title "SIFAC stage library" --notes "Elichika가 자동으로 받는 SIFAC 스테이지 팩" --latest=false "$OUT"/files/*`
+- 처음(또는 태그를 바꾼 뒤): `add`는 매니페스트의 이전 태그와 다르면 릴리스를 만드는 명령을 출력합니다.
+  `gh release create sifac-stages --repo tagundo/elichika --latest=false --title "SIFAC stage library" --notes "…" "$OUT"/files/*`
 - 이후: `gh release upload sifac-stages --repo tagundo/elichika "$OUT"/files/*`
+- `release not found`가 나오면 릴리스가 아직 없는 것이니 위 `gh release create` 형태로 올립니다.
 - `--clobber`는 쓰지 않습니다. 이름에 해시가 들어 있어 같은 이름은 같은 내용입니다. (파일당 2 GiB, 릴리스당 1000개 제한)
   이미 있는 이름이 하나라도 섞이면 `gh`가 전부 거부하므로, 예전 실행의 폴더를 다시 올리지 않습니다.
 - 저장소에서 릴리스 불변(immutable releases)을 켜면 이미 낸 릴리스에 파일을 더할 수 없습니다.
@@ -57,7 +81,7 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
 ## 4. 아이템이나 태그를 바꿀 때
 
 새 아이템이나 새 태그에는 현재 매니페스트의 모든 파일이 있어야 합니다. 현재 파일을 모두 한 폴더에 받아 두고
-`--relocate-files`로 넘기면 각 파일을 크기와 SHA-256으로 확인한 뒤 업로드 폴더에 함께 넣습니다.
+`--relocate-files`로 넘기면 각 파일을 크기와 SHA-256으로 확인한 뒤 `relocate/`에 넣습니다.
 
 ```bash
 OUT=~/sifac-upload/$(date +%Y%m%d-%H%M%S)
@@ -65,13 +89,19 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
   --github-tag sifac-stages-2 --relocate-files /경로/현재-스테이지-파일들
 ```
 
-(`--stage`를 함께 주면 새 스테이지도 같이 추가됩니다.) `files/`를 새 아이템이나 새 태그에 모두 올린 뒤 커밋합니다.
+- `relocate/`는 **바뀐 곳에만** 올립니다(위 예에서는 새 태그). 바뀌지 않은 곳에는 이미 있으므로 다시 올리지 않습니다.
+  GitHub은 이미 있는 이름이 섞이면 전부 거부하고, archive.org는 같은 이름을 덮어쓰며 예전 본을 history에 남깁니다.
+- `--stage`를 함께 주면 새 스테이지는 `files/`에 들어가고 양쪽 모두에 올립니다.
+- 아이템도 태그도 바뀌지 않았으면 `--relocate-files`는 거부됩니다.
+- `add`가 출력한 곳별 명령(또는 `entries.json`의 `archive_upload`, `github_upload`)을 그대로 따른 뒤 커밋합니다.
 
 ## 5. 매니페스트 확인과 커밋
 
 - `python3 -I sifac_stage_library.py check` (형식, 값, 정해진 모양까지 확인)
 - 손으로 고친 뒤 모양만 맞추려면: `python3 -I sifac_stage_library.py format`
-- 올린 파일을 다시 받아 확인: `python3 -I sifac_stage_library.py check --files <받은 폴더>`
+- 올린 파일을 다시 받아 확인: 이번에 올린 파일을 한 폴더에 받은 뒤
+  `python3 -I sifac_stage_library.py check --files <받은 폴더> --only-present`
+  (`--only-present`는 폴더에 있는 파일만 확인합니다. 빼면 현재 매니페스트의 **모든** 파일이 그 폴더에 있어야 합니다.)
 - archive.org와 GitHub 양쪽에 올린 **뒤에** `assetdata/sifac_stage_library.json`만 커밋합니다.
 
 ## 동작 요약

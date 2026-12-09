@@ -57,7 +57,8 @@ const (
 )
 
 var (
-	sifacArchiveItemPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{2,99}$`)
+	// The archive.org identifier rule of tools/archive_inventory, which creates and adopts items.
+	sifacArchiveItemPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{4,79}$`)
 	sifacReleaseTagPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
 	sifacStageIDPattern     = regexp.MustCompile(`^st[0-9]{3,4}$`)
 	sifacStageSourcePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)

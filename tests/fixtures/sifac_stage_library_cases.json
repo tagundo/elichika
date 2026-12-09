@@ -511,6 +511,46 @@
     }
   },
   {
+    "name": "archive_item_four_characters",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "abcd",
+      "github_release_tag": "sifac-stages",
+      "stages": []
+    }
+  },
+  {
+    "name": "archive_item_five_characters",
+    "valid": true,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "abcde",
+      "github_release_tag": "sifac-stages",
+      "stages": []
+    }
+  },
+  {
+    "name": "archive_item_80_characters",
+    "valid": true,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "github_release_tag": "sifac-stages",
+      "stages": []
+    }
+  },
+  {
+    "name": "archive_item_81_characters",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "github_release_tag": "sifac-stages",
+      "stages": []
+    }
+  },
+  {
     "name": "archive_item_slash",
     "valid": false,
     "manifest": {

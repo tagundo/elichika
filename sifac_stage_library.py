@@ -10,7 +10,7 @@ It uses only the standard library and never touches the network.
   python3 -I sifac_stage_library.py add --out NEW_DIR [--manifest PATH]
           [--archive-item ITEM] [--github-tag TAG] [--relocate-files DIR]
           --stage ID SOURCE PACK_FILE [--stage ID SOURCE PACK_FILE ...]
-  python3 -I sifac_stage_library.py check [--manifest PATH] [--files DIR]
+  python3 -I sifac_stage_library.py check [--manifest PATH] [--files DIR [--only-present]]
   python3 -I sifac_stage_library.py format [--manifest PATH]
 
 See docs/sifac_stage_library.ko.md. The validation rules match assetdata/sifac_stages.go; the
@@ -24,6 +24,7 @@ import math
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import sys
 import tempfile
@@ -34,6 +35,14 @@ DEFAULT_MANIFEST = REPOSITORY / "assetdata" / "sifac_stage_library.json"
 GITHUB_REPOSITORY = "tagundo/elichika"
 ARCHIVE_DOWNLOAD_BASE = "https://archive.org/download/"
 GITHUB_DOWNLOAD_BASE = "https://github.com/" + GITHUB_REPOSITORY + "/releases/download/"
+# Printed into the upload commands when this run creates the archive.org item or the GitHub release.
+ARCHIVE_ACCOUNT = "tagundo"
+ARCHIVE_TITLE = "Elichika SIFAC stage library"
+ARCHIVE_DESCRIPTION = ("Stage packs converted from SIFAC (School Idol Festival after school ACTIVITY) stage data "
+                       "for the Elichika server, https://github.com/tagundo/elichika. Elichika downloads each file on demand "
+                       "and checks its size and SHA-256 against assetdata/sifac_stage_library.json. No new license is asserted.")
+RELEASE_TITLE = "SIFAC stage library"
+RELEASE_NOTES = "SIFAC stage packs that Elichika downloads and checks automatically. Do not delete or replace these files."
 
 SCHEMA = 1
 MAX_SIZE = 256 << 20
@@ -43,7 +52,9 @@ MAX_LINK_BYTES = 64 << 10
 MAX_LINK_DEPTH = 32
 CHUNK = 1 << 20
 
-ITEM = re.compile(r"[a-z0-9][a-z0-9_.-]{2,99}")
+# The archive.org identifier rule of tools/archive_inventory (5 to 80 characters), so an item made
+# here can later be adopted by the repository's upload workflow.
+ITEM = re.compile(r"[a-z0-9][a-z0-9_.-]{4,79}")
 TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 STAGE_ID = re.compile(r"st[0-9]{3,4}")
 SOURCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
@@ -309,23 +320,28 @@ def _check_new_out(out):
         raise ValueError(f"--out {out} already exists and is not an empty folder; use a new folder for each run")
 
 
-def _stage_upload_folder(out, staged, entries):
+def _stage_upload_folder(out, folders, entries):
     """Build the upload folder next to OUT and rename it into place, so OUT appears complete or not
-    at all. Inputs are copied, never linked, and each copy is checked against its pin; SHA256SUMS
-    lists the pinned values, not whatever the files hold later."""
+    at all. folders maps "files" (always created) and "relocate" (only when used) to
+    {name: (path, size, sha)}. Inputs are copied, never linked, and each copy is checked against its
+    pin; SHA256SUMS lists the pinned values by path relative to OUT."""
     out.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix="." + out.name + ".", suffix=".tmp", dir=out.parent))
     try:
-        files = staging / "files"
-        files.mkdir()
-        for name, (path, size, sha) in sorted(staged.items()):
-            destination = files / name
-            _durable_copy(Path(path), destination)
-            if sha256_file(destination) != (size, sha):
-                raise ValueError(f"{path} changed while it was copied; run add again")
-        _fsync_directory(files)
-        sums = "".join(f"{sha}  {name}\n" for name, (_, _, sha) in sorted(staged.items()))
-        _atomic_write(staging / "SHA256SUMS", sums.encode())
+        sums = []
+        for folder, staged in folders.items():
+            if folder != "files" and not staged:
+                continue
+            directory = staging / folder
+            directory.mkdir()
+            for name, (path, size, sha) in sorted(staged.items()):
+                destination = directory / name
+                _durable_copy(Path(path), destination)
+                if sha256_file(destination) != (size, sha):
+                    raise ValueError(f"{path} changed while it was copied; run add again")
+                sums.append(f"{sha}  {folder}/{name}\n")
+            _fsync_directory(directory)
+        _atomic_write(staging / "SHA256SUMS", "".join(sums).encode())
         _atomic_write(staging / "entries.json", (json.dumps(entries, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
         _check_new_out(out)
         if out.exists():
@@ -350,9 +366,10 @@ def _hashed_input(path):
 
 
 def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate_files=None):
-    """Add or update stages. Creates the new folder DIR with files/ (exactly this run's uploads),
-    SHA256SUMS and entries.json, then writes the manifest last; any earlier error leaves the
-    manifest byte-identical and DIR absent. Returns entries.json."""
+    """Add or update stages. Creates the new folder DIR with files/ (this run's new or updated stage
+    files, for every host), relocate/ (existing files that a new archive item or GitHub tag lacks,
+    for that host only), SHA256SUMS and entries.json, then writes the manifest last; any earlier
+    error leaves the manifest byte-identical and DIR absent. Returns entries.json."""
     manifest_path, out = Path(manifest_path), Path(out)
     if _inside(out, REPOSITORY):
         raise ValueError(f"--out {out} is inside the repository; choose a folder outside it so stage files are never committed")
@@ -379,8 +396,18 @@ def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate
         inputs.append((stage_id, source, Path(path), size, sha))
 
     # Source URLs come from one item and one tag, so a new host needs every current file uploaded.
-    moved = bool((item and item != manifest["archive_item"]) or (tag and tag != manifest["github_release_tag"]))
-    added, updated, unchanged, staged = [], [], [], {}
+    # Those relocated files go to the new host only: the unchanged host already has them.
+    archive_moved = bool(item) and item != manifest["archive_item"]
+    github_moved = bool(tag) and tag != manifest["github_release_tag"]
+    moved = archive_moved or github_moved
+    if relocate_files is not None and not moved:
+        raise ValueError("--relocate-files is only for a new archive item or GitHub tag, and neither the archive item "
+                         "nor the GitHub tag changed")
+    # A host is created by this run's upload when it is new, or when no stage was ever published to it.
+    archive_new = bool(item) and (archive_moved or not manifest["stages"])
+    github_new = bool(tag) and (github_moved or not manifest["stages"])
+    added, updated, unchanged, relocated = [], [], [], []
+    staged, relocating = {}, {}
     sources_in_use = {stage["source"]: stage["id"] for stage in manifest["stages"]}
     for stage_id, source, path, size, sha in inputs:
         old = current.get(stage_id)
@@ -394,7 +421,8 @@ def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate
         elif old["sha256"] == sha:
             unchanged.append(stage_id)
             if moved:
-                staged[old["file"]] = (path, size, sha)
+                relocating[old["file"]] = (path, size, sha)
+                relocated.append(stage_id)
             continue
         else:
             version, link = old["version"] + 1, old.get("link")
@@ -406,8 +434,8 @@ def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate
                              "pack_name": name, "file": file_name(name), "size": size, "sha256": sha, "link": link}
         staged[file_name(name)] = (path, size, sha)
 
-    relocated = []
-    pending = [stage_id for stage_id in sorted(current) if current[stage_id]["file"] not in staged]
+    pending = [stage_id for stage_id in sorted(current)
+               if current[stage_id]["file"] not in staged and current[stage_id]["file"] not in relocating]
     if moved and pending and relocate_files is None:
         raise ValueError("a new archive item or GitHub tag needs every current stage file on the new host: "
                          "pass --relocate-files DIR (or --stage for each of " + " ".join(pending) + ")")
@@ -417,7 +445,7 @@ def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate
             path = Path(relocate_files) / stage["file"]
             if not path.is_file() or sha256_file(path) != (stage["size"], stage["sha256"]):
                 raise ValueError(f"{path}: missing, or not the pinned bytes of {stage_id} v{stage['version']}")
-            staged[stage["file"]] = (path, stage["size"], stage["sha256"])
+            relocating[stage["file"]] = (path, stage["size"], stage["sha256"])
             relocated.append(stage_id)
 
     result = {"schema": SCHEMA, "archive_item": item, "github_release_tag": tag,
@@ -425,17 +453,30 @@ def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate
     validate(result)
     _check_new_out(out)
 
-    upload = []
+    upload, archive_upload, github_upload = [], [], []
     by_file = {stage["file"]: stage for stage in result["stages"]}
-    for name in sorted(staged):
-        _, size, sha = staged[name]
-        entry = {"file": name, "size": size, "sha256": sha}
-        for host, address in source_urls(result, by_file[name]):
-            entry["archive_url" if host == "archive.org" else "github_url"] = address
-        upload.append(entry)
-    entries = {"archive_item": item, "github_release_tag": tag, "added": added, "updated": updated,
-               "unchanged": unchanged, "relocated": relocated, "upload": upload}
-    _stage_upload_folder(out, staged, entries)
+    for folder, files, hosts in (("files", staged, {"archive.org": bool(item), "github": bool(tag)}),
+                                 ("relocate", relocating, {"archive.org": archive_moved, "github": github_moved})):
+        for name in sorted(files):
+            _, size, sha = files[name]
+            entry = {"file": name, "folder": folder, "size": size, "sha256": sha}
+            for host, address in source_urls(result, by_file[name]):
+                if hosts[host]:
+                    entry["archive_url" if host == "archive.org" else "github_url"] = address
+                    (archive_upload if host == "archive.org" else github_upload).append(f"{folder}/{name}")
+            upload.append(entry)
+    # Ownership markers in the convention of tools/archive_inventory, which never adopts an
+    # unmarked existing item. The session nonce is kept here so the item can be recognized later.
+    archive_metadata = None
+    if archive_new:
+        archive_metadata = {"mediatype": "data", "collection": "opensource_media", "title": ARCHIVE_TITLE,
+                            "description": ARCHIVE_DESCRIPTION, "elichikaaccount": ARCHIVE_ACCOUNT,
+                            "elichikasession": secrets.token_hex(16)}
+    entries = {"archive_item": item, "github_release_tag": tag, "archive_item_new": archive_new,
+               "github_release_new": github_new, "added": added, "updated": updated, "unchanged": unchanged,
+               "relocated": relocated, "upload": upload, "archive_upload": archive_upload,
+               "github_upload": github_upload, "archive_metadata": archive_metadata}
+    _stage_upload_folder(out, {"files": staged, "relocate": relocating}, entries)
 
     data = dump_manifest(result)
     if data != original:
@@ -443,8 +484,10 @@ def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate
     return entries
 
 
-def check(manifest_path, files=None):
-    """Return a list of problems (empty when the manifest and, if given, the files are good)."""
+def check(manifest_path, files=None, only_present=False):
+    """Return a list of problems (empty when the manifest and, if given, the files are good).
+    With only_present, listed files missing from the folder are skipped (a folder downloaded back
+    after one run), but at least one listed file must be there."""
     try:
         data = Path(manifest_path).read_bytes()
         manifest = parse_manifest(data)
@@ -454,26 +497,66 @@ def check(manifest_path, files=None):
     if dump_manifest(manifest) != data:
         problems.append(f"{manifest_path}: not in canonical form; run: python3 -I sifac_stage_library.py format")
     if files is not None:
+        present = 0
         for stage in manifest["stages"]:
             path = Path(files) / stage["file"]
             if not path.is_file():
-                problems.append(f"{stage['id']}: {path} is missing")
+                if not only_present:
+                    problems.append(f"{stage['id']}: {path} is missing")
                 continue
+            present += 1
             size, sha = sha256_file(path)
             if size != stage["size"]:
                 problems.append(f"{stage['id']}: {path} has {size} bytes, pinned {stage['size']}")
             elif sha != stage["sha256"]:
                 problems.append(f"{stage['id']}: {path} does not match the pinned SHA-256")
+        if only_present and not present:
+            problems.append(f"{files}: holds no stage file that the manifest lists")
     return problems
 
 
-NEXT_STEPS = """Next steps (docs/sifac_stage_library.ko.md). {out}/files holds exactly this run's new files:
-  1. cd {out}/files && sha256sum -c ../SHA256SUMS   (checks the copies against the pinned SHA-256)
-  2. archive.org item {item}: ia upload {item} {out}/files/* --metadata="mediatype:data"
-  3. GitHub release {tag}: gh release upload {tag} --repo {repository} {out}/files/*
-  4. python3 -I sifac_stage_library.py check, then commit assetdata/sifac_stage_library.json only
-Use a new --out folder for the next run.
-"""
+def _globs(out, paths):
+    """Shell globs for the folders that hold paths ("files/x.bin", "relocate/y.bin")."""
+    return " ".join(f"{out}/{folder}/*" for folder in ("files", "relocate") if any(p.startswith(folder + "/") for p in paths))
+
+
+def next_steps(out, entries):
+    """The upload commands for this run, per host (docs/sifac_stage_library.ko.md)."""
+    item, tag = entries["archive_item"], entries["github_release_tag"]
+    relocating = any(entry["folder"] == "relocate" for entry in entries["upload"])
+    lines = [f"Next steps (docs/sifac_stage_library.ko.md). {out}/files holds this run's new or updated stage files, "
+             "for every host" + (f"; {out}/relocate holds existing stage files for the new host only" if relocating else "") + ":",
+             f"  1. cd {out} && sha256sum -c SHA256SUMS   (checks the copies against the pinned SHA-256)"]
+    step = 1
+    if item:
+        step += 1
+        paths = entries["archive_upload"]
+        if not paths:
+            lines.append(f"  {step}. archive.org item {item}: nothing to upload"
+                         + (" yet; the first upload creates it" if entries["archive_item_new"] else ""))
+        elif entries["archive_metadata"]:
+            metadata = " ".join(f'--metadata="{key}:{value}"' for key, value in entries["archive_metadata"].items())
+            lines.append(f"  {step}. archive.org: create item {item} with the Elichika ownership markers "
+                         "(the session nonce is also in entries.json):")
+            lines.append(f"     ia upload {item} {_globs(out, paths)} --checksum --no-derive {metadata}")
+        else:
+            lines.append(f"  {step}. archive.org item {item}: ia upload {item} {_globs(out, paths)} --checksum --no-derive")
+    if tag:
+        step += 1
+        paths = entries["github_upload"]
+        if not paths:
+            lines.append(f"  {step}. GitHub release {tag}: nothing to upload"
+                         + (" yet; the first upload creates it" if entries["github_release_new"] else ""))
+        elif entries["github_release_new"]:
+            lines.append(f"  {step}. GitHub: create release {tag}:")
+            lines.append(f"     gh release create {tag} --repo {GITHUB_REPOSITORY} --latest=false --title \"{RELEASE_TITLE}\" "
+                         f"--notes \"{RELEASE_NOTES}\" {_globs(out, paths)}")
+        else:
+            lines.append(f"  {step}. GitHub release {tag}: gh release upload {tag} --repo {GITHUB_REPOSITORY} {_globs(out, paths)}")
+    step += 1
+    lines.append(f"  {step}. python3 -I sifac_stage_library.py check, then commit assetdata/sifac_stage_library.json only")
+    lines.append("Use a new --out folder for the next run.")
+    return "\n".join(lines) + "\n"
 
 
 def main(argv=None):
@@ -490,12 +573,16 @@ def main(argv=None):
     check_command = commands.add_parser("check", help="validate the manifest and optionally a folder of stage files")
     check_command.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     check_command.add_argument("--files", type=Path)
+    check_command.add_argument("--only-present", action="store_true",
+                               help="with --files: check only the listed files the folder holds (at least one)")
     format_command = commands.add_parser("format", help="rewrite a valid manifest in canonical form")
     format_command.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     args = parser.parse_args(argv)
 
     if args.command == "check":
-        problems = check(args.manifest, args.files)
+        if args.only_present and args.files is None:
+            parser.error("--only-present needs --files")
+        problems = check(args.manifest, args.files, args.only_present)
         for problem in problems:
             print(problem)
         if not problems:
@@ -516,10 +603,9 @@ def main(argv=None):
     for label in ("added", "updated", "unchanged", "relocated"):
         if entries[label]:
             print(f"{label}: {' '.join(entries[label])}")
-    print(f"{len(entries['upload'])} file(s) to upload in {args.out / 'files'}")
+    print(f"{len(entries['upload'])} file(s) to upload in {args.out}")
     if entries["upload"]:
-        print(NEXT_STEPS.format(out=args.out, item=entries["archive_item"] or "<archive item>",
-                                tag=entries["github_release_tag"] or "<release tag>", repository=GITHUB_REPOSITORY), end="")
+        print(next_steps(args.out, entries), end="")
     return 0
 
 

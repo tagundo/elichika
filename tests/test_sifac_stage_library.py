@@ -1,8 +1,11 @@
 """SIFAC stage library helper: shared validation cases, canonical manifest and upload layout."""
+import contextlib
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -105,16 +108,19 @@ class SIFACStageLibraryTests(unittest.TestCase):
             self.assertIsNone(stage["link"])
             self.assertEqual((self.out / "files" / stage["file"]).read_bytes(), data)
         sums = (self.out / "SHA256SUMS").read_text().splitlines()
-        self.assertEqual(sums, [f"{s['sha256']}  {s['file']}" for s in sorted(manifest["stages"], key=lambda s: s["file"])])
+        self.assertEqual(sums, [f"{s['sha256']}  files/{s['file']}" for s in sorted(manifest["stages"], key=lambda s: s["file"])])
         self.assertEqual(entries["added"], ["st101", "st011"])
         upload = {entry["file"]: entry for entry in entries["upload"]}
         stage = manifest["stages"][0]
         self.assertEqual(upload[stage["file"]], {
-            "file": stage["file"], "size": stage["size"], "sha256": stage["sha256"],
+            "file": stage["file"], "folder": "files", "size": stage["size"], "sha256": stage["sha256"],
             "archive_url": f"https://archive.org/download/elichika-sifac-stages/{stage['file']}",
             "github_url": f"https://github.com/tagundo/elichika/releases/download/sifac-stages/{stage['file']}"})
         self.assertEqual(json.loads((self.out / "entries.json").read_text()), entries)
         self.assertEqual(library.check(self.manifest, self.out / "files"), [])
+        files = sorted("files/" + s["file"] for s in manifest["stages"])
+        self.assertEqual((entries["archive_upload"], entries["github_upload"]), (files, files))
+        self.assertFalse((self.out / "relocate").exists())
 
     def test_add_unchanged_is_noop(self):
         data = os.urandom(3000)
@@ -144,7 +150,7 @@ class SIFACStageLibraryTests(unittest.TestCase):
         self.assertTrue(stage["pack_name"].startswith("sifacstage_st011_v2_"))
         # The new run's folder holds only the new version, so `files/*` uploads only it.
         self.assertEqual([path.name for path in (second / "files").iterdir()], [stage["file"]])
-        self.assertEqual((second / "SHA256SUMS").read_text(), f"{stage['sha256']}  {stage['file']}\n")
+        self.assertEqual((second / "SHA256SUMS").read_text(), f"{stage['sha256']}  files/{stage['file']}\n")
         self.assertEqual((self.out / "files" / old["file"]).read_bytes(), b"version one")
 
     def test_rejects_bad_inputs(self):
@@ -204,13 +210,125 @@ class SIFACStageLibraryTests(unittest.TestCase):
         entries = library.add(self.manifest, relocated_out, [], github_tag="sifac-stages", relocate_files=self.out / "files")
         self.assertEqual(entries["relocated"], ["st011", "st013"])
         self.assertEqual(len(entries["upload"]), 2)
-        self.assertTrue(all("github_url" in entry for entry in entries["upload"]))
+        # The archive.org item already has both files: they go to the new GitHub release only.
+        self.assertTrue(all("github_url" in entry and "archive_url" not in entry for entry in entries["upload"]))
+        self.assertEqual(entries["archive_upload"], [])
+        self.assertEqual(entries["github_upload"], sorted("relocate/" + e["file"] for e in entries["upload"]))
+        self.assertEqual(list((relocated_out / "files").iterdir()), [])
         self.assertEqual(library.load_manifest(self.manifest)["github_release_tag"], "sifac-stages")
-        # Supplying the unchanged inputs again also stages them for the new host.
+        # Supplying the unchanged inputs again also relocates them, to the new item only.
         entries = library.add(self.manifest, self.root / "third", [("st011", "011_grandcastle", str(self.pack("c", first))),
                                                                     ("st013", "013_cyber", str(self.pack("d", second)))],
                               archive_item="elichika-sifac-stages-2")
-        self.assertEqual((entries["unchanged"], len(entries["upload"])), (["st011", "st013"], 2))
+        self.assertEqual((entries["unchanged"], entries["relocated"], len(entries["upload"])), (["st011", "st013"], ["st011", "st013"], 2))
+        self.assertEqual((len(entries["archive_upload"]), entries["github_upload"]), (2, []))
+
+    def run_main(self, *args):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            code = library.main([str(arg) for arg in args])
+        return code, output.getvalue()
+
+    def published_library(self):
+        """st011 v3, st013 v1 and st101 v1, already on item elichika-sifac-stages and tag sifac-stages."""
+        stages = [("st011", "011_grandcastle", self.pack("st011", b"castle")), ("st013", "013_cyber", self.pack("st013", b"cyber")),
+                  ("st101", "101_aqours", self.pack("st101", b"aqours"))]
+        current = self.root / "current"
+        self.add(*[(i, s, str(p)) for i, s, p in stages], out=current, archive_item="elichika-sifac-stages", github_tag="sifac-stages")
+        for version in (b"castle v2", b"castle v3"):
+            self.add(("st011", "011_grandcastle", str(self.pack("st011", version))), out=self.root / os.urandom(4).hex())
+        shutil.copy(self.root / "inputs" / "st011", current / "files" / library.load_manifest(self.manifest)["stages"][0]["file"])
+        return current / "files"
+
+    def test_relocation_goes_only_to_the_host_that_changed(self):
+        current = self.published_library()
+        published = self.manifest.read_bytes()
+        files = sorted(stage["file"] for stage in library.load_manifest(self.manifest)["stages"])
+        # (A) A new GitHub tag: the existing files go to the new release only, never back to archive.org.
+        out = self.root / "r5"
+        code, output = self.run_main("add", "--out", out, "--manifest", self.manifest, "--github-tag", "sifac-stages-2",
+                                     "--relocate-files", current)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(list((out / "files").iterdir()), [])
+        self.assertEqual(sorted(path.name for path in (out / "relocate").iterdir()), files)
+        entries = json.loads((out / "entries.json").read_text())
+        self.assertEqual((entries["archive_upload"], entries["github_upload"]), ([], ["relocate/" + name for name in files]))
+        self.assertNotIn("ia upload", output)
+        self.assertIn(f"gh release create sifac-stages-2 --repo tagundo/elichika --latest=false", output)
+        self.assertIn(f"{out}/relocate/*", output)
+        self.assertNotIn(f"{out}/files/*", output)
+        self.assertEqual(subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=out, capture_output=True).returncode, 0)
+        # (B) A new archive item plus a new stage: the new stage goes everywhere, relocated files to the item only.
+        self.manifest.write_bytes(published)
+        out = self.root / "r6"
+        code, output = self.run_main("add", "--out", out, "--manifest", self.manifest, "--archive-item", "elichika-sifac-stages-2",
+                                     "--relocate-files", current, "--stage", "st102", "102_y", self.pack("st102", b"new stage"))
+        self.assertEqual(code, 0, output)
+        new = [path.name for path in (out / "files").iterdir()]
+        self.assertEqual(len(new), 1)
+        self.assertTrue(new[0].startswith("sifacstage_st102_v1_"))
+        entries = json.loads((out / "entries.json").read_text())
+        self.assertEqual(entries["archive_upload"], ["files/" + new[0]] + ["relocate/" + name for name in files])
+        self.assertEqual(entries["github_upload"], ["files/" + new[0]])
+        self.assertIn(f"gh release upload sifac-stages --repo tagundo/elichika {out}/files/*\n", output)
+        self.assertIn(f"ia upload elichika-sifac-stages-2 {out}/files/* {out}/relocate/*", output)
+        # (C) Neither the item nor the tag changed: --relocate-files has nothing to do and is refused.
+        self.manifest.write_bytes(published)
+        out = self.root / "r7"
+        code, output = self.run_main("add", "--out", out, "--manifest", self.manifest, "--relocate-files", current)
+        self.assertEqual(code, 1)
+        self.assertIn("neither the archive item nor the GitHub tag changed", output)
+        self.assertFalse(out.exists())
+        self.assertEqual(self.manifest.read_bytes(), published)
+
+    def test_next_steps_create_the_release_and_the_marked_item_once(self):
+        first = self.root / "r1"
+        code, output = self.run_main("add", "--out", first, "--manifest", self.manifest, "--archive-item", "elichika-sifac-stages",
+                                     "--github-tag", "sifac-stages", "--stage", "st011", "011_grandcastle", self.pack("a", b"castle"))
+        self.assertEqual(code, 0, output)
+        entries = json.loads((first / "entries.json").read_text())
+        session = entries["archive_metadata"]["elichikasession"]
+        self.assertRegex(session, r"\A[0-9a-f]{32}\Z")
+        self.assertIn(f"gh release create sifac-stages --repo tagundo/elichika --latest=false --title ", output)
+        self.assertNotIn("gh release upload", output)
+        create = next(line for line in output.splitlines() if "ia upload elichika-sifac-stages " in line)
+        for flag in (f"{first}/files/*", "--checksum", "--no-derive", '--metadata="mediatype:data"',
+                     '--metadata="collection:opensource_media"', '--metadata="elichikaaccount:tagundo"',
+                     f'--metadata="elichikasession:{session}"', "No new license is asserted"):
+            self.assertIn(flag, create)
+        second = self.root / "r2"
+        code, output = self.run_main("add", "--out", second, "--manifest", self.manifest,
+                                     "--stage", "st013", "013_cyber", self.pack("b", b"cyber"))
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"gh release upload sifac-stages --repo tagundo/elichika {second}/files/*", output)
+        self.assertNotIn("gh release create", output)
+        self.assertIn(f"ia upload elichika-sifac-stages {second}/files/* --checksum --no-derive\n", output)
+        self.assertNotIn("elichikasession", output)
+        self.assertIsNone(json.loads((second / "entries.json").read_text())["archive_metadata"])
+
+    def test_check_only_present_files(self):
+        self.published_library()
+        out = self.root / "r8"
+        self.add(("st011", "011_grandcastle", str(self.pack("st011", b"castle v4"))), out=out)
+        # A folder downloaded back after one run holds only that run's files.
+        self.assertEqual(len(library.check(self.manifest, out / "files")), 2)
+        self.assertEqual(library.check(self.manifest, out / "files", only_present=True), [])
+        code, output = self.run_main("check", "--manifest", self.manifest, "--files", out / "files", "--only-present")
+        self.assertEqual(code, 0, output)
+        stage = library.load_manifest(self.manifest)["stages"][0]
+        (out / "files" / stage["file"]).write_bytes(b"castle v5")
+        self.assertIn("SHA-256", " ".join(library.check(self.manifest, out / "files", only_present=True)))
+        empty = self.root / "empty"
+        empty.mkdir()
+        self.assertEqual(len(library.check(self.manifest, empty, only_present=True)), 1)
+
+    def test_readme_matches_the_helper(self):
+        readme = (ROOT / "docs/sifac_stage_library.ko.md").read_text(encoding="utf-8")
+        for text in ('--metadata="collection:opensource_media"', '--metadata="elichikaaccount:tagundo"', "elichikasession",
+                     "--checksum --no-derive", "https://archive.org/upload/?identifier=", "https://archive.org/details/",
+                     "gh release create", "--latest=false", "relocate/", "--only-present", "cd \"$OUT\" && sha256sum -c SHA256SUMS"):
+            self.assertIn(text, readme)
+        self.assertNotIn("../SHA256SUMS", readme)
 
     def test_upload_files_are_copies_checked_against_the_pin(self):
         source = self.pack("a", os.urandom(6000))
@@ -223,7 +341,7 @@ class SIFACStageLibraryTests(unittest.TestCase):
         with open(source, "r+b") as output:
             output.write(b"\0" * 100)
         self.assertEqual(upload.read_bytes(), pinned)
-        self.assertEqual((self.out / "SHA256SUMS").read_text(), f"{stage['sha256']}  {stage['file']}\n")
+        self.assertEqual((self.out / "SHA256SUMS").read_text(), f"{stage['sha256']}  files/{stage['file']}\n")
         self.assertEqual(library.check(self.manifest, self.out / "files"), [])
 
     def test_copy_that_differs_from_the_pin_writes_nothing(self):
@@ -279,7 +397,7 @@ class SIFACStageLibraryTests(unittest.TestCase):
                                cwd=self.root, capture_output=True, text=True, timeout=60)
         self.assertEqual(added.returncode, 0, added.stderr)
         self.assertIn("added: st011", added.stdout)
-        self.assertIn("sha256sum -c ../SHA256SUMS", added.stdout)
+        self.assertIn(f"cd {self.out} && sha256sum -c SHA256SUMS", added.stdout)
         self.assertIn("new --out folder", added.stdout)
         checked = subprocess.run(command + ["check", "--manifest", str(self.manifest), "--files", str(self.out / "files")],
                                  cwd=self.root, capture_output=True, text=True, timeout=60)
