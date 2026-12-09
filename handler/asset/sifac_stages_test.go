@@ -128,16 +128,25 @@ func newSIFACStageTestEnv(t *testing.T, mode string, count int) *sifacStageTestE
 	config.Conf = &config.RuntimeConfig{CdnServer: &cdn, CdnCache: &cache, CdnCacheDir: &cacheDirValue, CdnPartialFileCapability: &capability}
 	env.root = cacheDir()
 
-	previousArchive, previousGitHub, previousAllowed := sifacArchiveDownloadBase, sifacGitHubDownloadBase, sifacStageURLAllowed
+	previousArchive, previousGitHub, previousAllowed := sifacArchiveDownloadBase, sifacGitHubDownloadBase, sifacStageURLRefusal
 	previousLibrary, previousStall, previousBackoff, previousRateLimit := sifacStageLibrary, sifacStageStallTimeout, retryBackoff, sifacStageRateLimitWait
 	previousResponse, previousProgress := sifacStageResponseTimeout, sifacStageMinProgress
 	previousMode := gin.Mode()
 	sifacArchiveDownloadBase = env.archive.URL + "/download/"
 	sifacGitHubDownloadBase = env.github.URL + "/tagundo/elichika/releases/download/"
-	sifacStageURLAllowed = func(u *url.URL) bool {
+	sifacStageURLRefusal = func(u *url.URL) string {
+		switch {
+		case u == nil || u.Scheme != "http":
+			return "scheme"
+		case u.User != nil:
+			return "userinfo"
+		}
 		env.allowedMu.Lock()
 		defer env.allowedMu.Unlock()
-		return u != nil && u.Scheme == "http" && u.User == nil && env.allowed[u.Host]
+		if !env.allowed[u.Host] {
+			return "host"
+		}
+		return ""
 	}
 	sifacStageLibrary = assetdata.SIFACStageLibrary{Schema: 1, ArchiveItem: "elichika-sifac-test", GitHubReleaseTag: "sifac-stages", Stages: env.stages}
 	sifacStageStallTimeout, retryBackoff, sifacStageRateLimitWait = 100*time.Millisecond, time.Millisecond, 50*time.Millisecond
@@ -158,7 +167,7 @@ func newSIFACStageTestEnv(t *testing.T, mode string, count int) *sifacStageTestE
 		env.archive.Close()
 		env.github.Close()
 		env.cdn.Close()
-		sifacArchiveDownloadBase, sifacGitHubDownloadBase, sifacStageURLAllowed = previousArchive, previousGitHub, previousAllowed
+		sifacArchiveDownloadBase, sifacGitHubDownloadBase, sifacStageURLRefusal = previousArchive, previousGitHub, previousAllowed
 		sifacStageLibrary, sifacStageStallTimeout, retryBackoff, sifacStageRateLimitWait = previousLibrary, previousStall, previousBackoff, previousRateLimit
 		sifacStageResponseTimeout, sifacStageMinProgress = previousResponse, previousProgress
 		config.NativePreview = previousPreview
@@ -679,7 +688,7 @@ func TestSIFACStageRedirectsStayOnAllowlistWithoutLeakingSignedURLs(t *testing.T
 
 // Transfer errors are reduced to fixed reasons: url.Error.Err can quote a URL, such as the whole
 // Location of a redirect that does not parse. Only the stage code's own redirect refusal, which
-// names a host and nothing else, keeps its text.
+// names a scheme, port or host and nothing else, keeps its text.
 func TestSIFACStageReasonQuotesNoURL(t *testing.T) {
 	const signed = "https://ia800.us.archive.org/0/items/x/y.bin?sig=SECRET"
 	request := func(err error) error { return &url.Error{Op: "Get", URL: signed, Err: err} }
@@ -718,44 +727,76 @@ func TestSIFACStageReasonQuotesNoURL(t *testing.T) {
 	}
 }
 
-func TestDefaultSIFACStageURLAllowed(t *testing.T) {
-	for address, want := range map[string]bool{
-		"https://archive.org/download/x/y.bin":                         true,
-		"https://ia800.us.archive.org/0/items/x/y.bin":                 true,
-		"https://ARCHIVE.ORG:443/download/x":                           true,
-		"https://github.com/tagundo/elichika/releases/download/t/x":    true,
-		"https://objects.githubusercontent.com/x?sig=1":                true,
-		"https://release-assets.githubusercontent.com/x?sig=1":         true,
-		"http://archive.org/download/x":                                false,
-		"https://archive.org:8443/download/x":                          false,
-		"https://u@archive.org/download/x":                             false,
-		"https://evilarchive.org/x":                                    false,
-		"https://archive.org.evil.com/x":                               false,
-		"https://raw.githubusercontent.com/x":                          false,
-		"https://llsifas.imsofucking.gay/static/x":                     false,
-		"https://github.com.evil.com/x":                                false,
-		"ftp://archive.org/x":                                          false,
-		"https:archive.org/x":                                          false,
-		"https://127.0.0.1/x":                                          false,
-		"https://example.org/redirect?to=https://archive.org/download": false,
+func TestDefaultSIFACStageURLRefusal(t *testing.T) {
+	for address, want := range map[string]string{
+		"https://archive.org/download/x/y.bin":                         "",
+		"https://ia800.us.archive.org/0/items/x/y.bin":                 "",
+		"https://ARCHIVE.ORG:443/download/x":                           "",
+		"https://github.com/tagundo/elichika/releases/download/t/x":    "",
+		"https://objects.githubusercontent.com/x?sig=1":                "",
+		"https://release-assets.githubusercontent.com/x?sig=1":         "",
+		"http://archive.org/download/x":                                "scheme",
+		"https://archive.org:8443/download/x":                          "port",
+		"https://u@archive.org/download/x":                             "userinfo",
+		"https://evilarchive.org/x":                                    "host",
+		"https://archive.org.evil.com/x":                               "host",
+		"https://raw.githubusercontent.com/x":                          "host",
+		"https://llsifas.imsofucking.gay/static/x":                     "host",
+		"https://github.com.evil.com/x":                                "host",
+		"ftp://archive.org/x":                                          "scheme",
+		"https:archive.org/x":                                          "host",
+		"https://127.0.0.1/x":                                          "host",
+		"https://example.org/redirect?to=https://archive.org/download": "host",
 		// strings.ToLower maps U+0130 to ASCII i, but net/http dials the IDNA form of the host
 		// (xn--archive-bie.org), which is not on the allowlist.
-		"https://arch%C4%B0ve.org/x":                   false,
-		"https://g%C4%B0thub.com/x":                    false,
-		"https://objects.g%C4%B0thubusercontent.com/x": false,
-		"https://x.arch%C4%B0ve.org/x":                 false,
-		"https://Karchive.org/x":                       false,
+		"https://arch%C4%B0ve.org/x":                   "host",
+		"https://g%C4%B0thub.com/x":                    "host",
+		"https://objects.g%C4%B0thubusercontent.com/x": "host",
+		"https://x.arch%C4%B0ve.org/x":                 "host",
+		"https://Karchive.org/x":                       "host",
 	} {
 		parsed, err := url.Parse(address)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := defaultSIFACStageURLAllowed(parsed); got != want {
-			t.Errorf("%s: allowed=%v", address, got)
+		if got := defaultSIFACStageURLRefusal(parsed); got != want {
+			t.Errorf("%s: refused part %q, want %q", address, got, want)
 		}
 	}
-	if defaultSIFACStageURLAllowed(nil) {
+	if defaultSIFACStageURLRefusal(nil) == "" {
 		t.Error("nil URL allowed")
+	}
+}
+
+// A refused redirect names the part that failed, on an allowed host too, and never quotes the URL,
+// its path, its query or its userinfo.
+func TestSIFACStageRedirectRefusalNamesThePart(t *testing.T) {
+	previous := sifacStageURLRefusal
+	t.Cleanup(func() { sifacStageURLRefusal = previous })
+	sifacStageURLRefusal = defaultSIFACStageURLRefusal
+	client := sifacStageClient()
+	for address, want := range map[string]string{
+		"http://ia800.us.archive.org/0/items/x/SECRET-PATH.bin?sig=SECRET":       `disallowed scheme "http"`,
+		"https://user:SECRET@ia800.us.archive.org/0/items/x/y.bin?sig=SECRET":    "disallowed userinfo",
+		"https://ia800.us.archive.org:8443/0/items/x/SECRET-PATH.bin?sig=SECRET": `disallowed port "8443"`,
+		"https://evil.example/SECRET-PATH.bin?sig=SECRET":                        `disallowed host "evil.example"`,
+	} {
+		request, err := http.NewRequest("GET", address, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = client.CheckRedirect(request, nil)
+		if !errors.As(err, new(noRetryError)) || err.Error() != "stage source redirected to a "+want {
+			t.Errorf("%s: %v", address, err)
+		}
+		if reason := sifacStageReason(&url.Error{Op: "Get", URL: address, Err: err}); reason.Error() != err.Error() ||
+			strings.Contains(reason.Error(), "SECRET") || strings.Contains(reason.Error(), "sig") {
+			t.Errorf("%s: reason %v", address, reason)
+		}
+	}
+	request, _ := http.NewRequest("GET", "https://ia800.us.archive.org/0/items/x/y.bin?sig=1", nil)
+	if err := client.CheckRedirect(request, nil); err != nil {
+		t.Errorf("allowed redirect refused: %v", err)
 	}
 }
 
@@ -787,7 +828,7 @@ func TestSIFACStageRedirectToUnicodeHostIsRefused(t *testing.T) {
 		},
 	}}
 	// The shipped allowlist and archive.org base; the test env restores both.
-	sifacStageURLAllowed, sifacArchiveDownloadBase = defaultSIFACStageURLAllowed, "https://archive.org/download/"
+	sifacStageURLRefusal, sifacArchiveDownloadBase = defaultSIFACStageURLRefusal, "https://archive.org/download/"
 	sifacStageLibrary.GitHubReleaseTag = ""
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -816,7 +857,7 @@ func TestSIFACStageSourceURLs(t *testing.T) {
 	}
 	for _, source := range sources {
 		parsed, _ := url.Parse(source.url)
-		if !defaultSIFACStageURLAllowed(parsed) {
+		if defaultSIFACStageURLRefusal(parsed) != "" {
 			t.Fatalf("production source not on the allowlist: %s", source.url)
 		}
 	}
@@ -1152,6 +1193,46 @@ func TestDownloadSIFACStagesStopsOnFullDisk(t *testing.T) {
 				t.Fatalf("requests archive/github/cdn = %v with %d workers", env.counts(), workers)
 			}
 			if final.Stage != "failed" || final.TotalFiles != 6 || final.CompletedFiles > int64(workers) {
+				t.Fatalf("final progress %+v", final)
+			}
+			for _, stage := range env.stages {
+				env.expectStored(stage, false)
+			}
+		})
+	}
+}
+
+// A full disk can also show at fsync, close or rename time (NFS, SMB, FUSE with a writeback cache
+// allocate space late). That is the pack folder failing too: the bulk download stops after the
+// first stage instead of downloading every other stage only to fail the same way.
+func TestDownloadSIFACStagesStopsOnFullDiskAtPublish(t *testing.T) {
+	full := func(op, path string) error { return &os.PathError{Op: op, Path: path, Err: syscall.ENOSPC} }
+	for name, fail := range map[string]func(){
+		"sync": func() { sifacStageSync = func(tmp *os.File) error { return full("sync", tmp.Name()) } },
+		"close": func() {
+			sifacStageClose = func(tmp *os.File) error { tmp.Close(); return full("close", tmp.Name()) }
+		},
+		"rename": func() {
+			sifacStageRename = func(from, to string) error {
+				return &os.LinkError{Op: "rename", Old: from, New: to, Err: syscall.ENOSPC}
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newSIFACStageTestEnv(t, "android", 6)
+			previousSync, previousClose, previousRename := sifacStageSync, sifacStageClose, sifacStageRename
+			t.Cleanup(func() {
+				sifacStageSync, sifacStageClose, sifacStageRename = previousSync, previousClose, previousRename
+			})
+			fail()
+			var final DownloadProgress
+			err := DownloadSIFACStagesContext(context.Background(), 1, nil, func(p DownloadProgress) { final = p })
+			if !errors.Is(err, syscall.ENOSPC) || !strings.Contains(err.Error(), "SIFAC stage downloads stopped at st011 v1: "+
+				"cannot write the pack folder: store "+env.stages[0].PackName+": "+name+" ") {
+				t.Fatalf("bulk error %v", err)
+			}
+			env.expectCounts(1, 0)
+			if final.Stage != "failed" || final.TotalFiles != 6 || final.CompletedFiles != 1 {
 				t.Fatalf("final progress %+v", final)
 			}
 			for _, stage := range env.stages {

@@ -40,8 +40,10 @@ var (
 	sifacArchiveDownloadBase = "https://archive.org/download/"
 	sifacGitHubDownloadBase  = "https://github.com/" + sifacStageGitHubRepository + "/releases/download/"
 
-	sifacStageLibrary    = assetdata.PinnedSIFACStageLibrary()
-	sifacStageURLAllowed = defaultSIFACStageURLAllowed
+	sifacStageLibrary = assetdata.PinnedSIFACStageLibrary()
+	// sifacStageURLRefusal names the part of a URL that the stage-host allowlist refuses, or
+	// returns "" for an allowed URL.
+	sifacStageURLRefusal = defaultSIFACStageURLRefusal
 	// Liveness, not total time: a slow but steady transfer always completes. One source gets
 	// sifacStageResponseTimeout for its response headers (every retry, redirect and the one 429
 	// wait), then must deliver sifacStageMinProgress bytes (or the rest of the file) in every
@@ -80,13 +82,21 @@ func sifacStageSources(lib assetdata.SIFACStageLibrary, stage assetdata.SIFACSta
 	return sources
 }
 
-// defaultSIFACStageURLAllowed accepts the stage hosts and the hosts they redirect downloads to.
-func defaultSIFACStageURLAllowed(u *url.URL) bool {
-	if u == nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" {
-		return false
+// defaultSIFACStageURLRefusal accepts the stage hosts and the hosts they redirect downloads to.
+// It returns the first refused part: "scheme" (not https), "userinfo", "port" (not 443) or "host".
+func defaultSIFACStageURLRefusal(u *url.URL) string {
+	switch {
+	case u == nil:
+		return "URL"
+	case u.Scheme != "https":
+		return "scheme"
+	case u.User != nil:
+		return "userinfo"
+	case u.Opaque != "": // "https:archive.org/x" has no host
+		return "host"
 	}
 	if port := u.Port(); port != "" && port != "443" {
-		return false
+		return "port"
 	}
 	host := u.Hostname()
 	// ASCII only: net/http dials the IDNA form of a Unicode host, while strings.ToLower maps
@@ -94,12 +104,30 @@ func defaultSIFACStageURLAllowed(u *url.URL) bool {
 	// An ASCII host is dialed exactly as checked here.
 	for index := 0; index < len(host); index++ {
 		if host[index] >= utf8.RuneSelf {
-			return false
+			return "host"
 		}
 	}
 	host = strings.ToLower(host)
-	return host == "archive.org" || strings.HasSuffix(host, ".archive.org") || host == "github.com" ||
-		host == "objects.githubusercontent.com" || host == "release-assets.githubusercontent.com"
+	if host == "archive.org" || strings.HasSuffix(host, ".archive.org") || host == "github.com" ||
+		host == "objects.githubusercontent.com" || host == "release-assets.githubusercontent.com" {
+		return ""
+	}
+	return "host"
+}
+
+// sifacStageRedirectRefused names the refused part of a redirect target, with the scheme, port or
+// host name it had. It never quotes the URL, its path, its query or its userinfo.
+func sifacStageRedirectRefused(u *url.URL, part string) error {
+	detail := part
+	switch part {
+	case "scheme":
+		detail = fmt.Sprintf("scheme %q", u.Scheme)
+	case "port":
+		detail = fmt.Sprintf("port %q", u.Port())
+	case "host":
+		detail = fmt.Sprintf("host %q", u.Hostname())
+	}
+	return noRetryError{fmt.Errorf("stage source redirected to a disallowed %s", detail)}
 }
 
 // sifacStageClient shares httpClient's transport and timeouts. Every redirect must stay on the
@@ -116,8 +144,8 @@ func sifacStageClient() *http.Client {
 		if len(previous) >= 10 {
 			return noRetryError{errors.New("too many stage-source redirects")}
 		}
-		if !sifacStageURLAllowed(next.URL) {
-			return noRetryError{fmt.Errorf("stage source redirected to a disallowed host %q", next.URL.Hostname())}
+		if part := sifacStageURLRefusal(next.URL); part != "" {
+			return sifacStageRedirectRefused(next.URL, part)
 		}
 		return nil
 	}
@@ -148,7 +176,8 @@ func (t sifacStageRedirectTransport) RoundTrip(req *http.Request) (*http.Respons
 
 // sifacStageReason reduces a transfer error to a reason without URLs (signed redirect queries
 // included) or response bodies. The text inside a url.Error can quote a URL, so it becomes a fixed
-// reason; only this file's own refusals (noRetryError, a host name at most) keep their text.
+// reason; only this file's own refusals (noRetryError: a scheme, port or host name at most) keep
+// their text.
 func sifacStageReason(err error) error {
 	var status *retryStatusError
 	if errors.As(err, &status) {
@@ -238,8 +267,15 @@ func (s *stallReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// sifacStageTempWriter is how a download writes its temp file. Tests replace it to simulate a full disk.
-var sifacStageTempWriter = func(tmp *os.File) io.Writer { return tmp }
+// How a download writes, syncs, closes and renames its temp file. Tests replace them to simulate a
+// full disk; a filesystem that allocates space late (NFS, SMB, FUSE with a writeback cache) can
+// report ENOSPC at fsync or close instead of at write.
+var (
+	sifacStageTempWriter = func(tmp *os.File) io.Writer { return tmp }
+	sifacStageSync       = (*os.File).Sync
+	sifacStageClose      = (*os.File).Close
+	sifacStageRename     = os.Rename
+)
 
 // sifacStageLocalError is a failure to write the pack folder, such as a full disk. Another source
 // cannot fix it, so the fill stops at once instead of downloading the stage again, and the bulk
@@ -264,7 +300,7 @@ func (w sifacStageLocalWriter) Write(p []byte) (int, error) {
 
 // fetchSIFACStageFrom downloads one source into tmp and checks the exact pinned size and SHA-256.
 func fetchSIFACStageFrom(ctx context.Context, src sifacStageSource, stage assetdata.SIFACStage, tmp *os.File, progress *int64) error {
-	if target, err := url.Parse(src.url); err != nil || !sifacStageURLAllowed(target) {
+	if target, err := url.Parse(src.url); err != nil || sifacStageURLRefusal(target) != "" {
 		return errors.New("source URL is not an allowed stage host")
 	}
 	sourceContext, cancel := context.WithCancel(ctx)
@@ -329,6 +365,7 @@ func fetchSIFACStageFrom(ctx context.Context, src sifacStageSource, stage assetd
 // fetchSIFACStage tries every stage source in order and publishes only verified bytes at dest.
 // The temp file is created first, so an unwritable pack folder fails before any network access, and
 // a write error during a download (a full disk) ends the fill without trying the next source.
+// A failure to sync, close or rename the verified temp file is a local error too.
 // On error nothing is published and no temp file remains. It never calls any CDN function.
 func fetchSIFACStage(ctx context.Context, stage assetdata.SIFACStage, dest string, progress *int64) error {
 	sources := sifacStageSources(sifacStageLibrary, stage)
@@ -360,7 +397,7 @@ func fetchSIFACStage(ctx context.Context, stage assetdata.SIFACStage, dest strin
 		err := fetchSIFACStageFrom(ctx, src, stage, tmp, progress)
 		if err == nil {
 			if err := publishSIFACStage(tmp, dest); err != nil {
-				return fmt.Errorf("store %s: %w", stage.PackName, err)
+				return fmt.Errorf("cannot write the pack folder: store %s: %w", stage.PackName, sifacStageLocalError{err})
 			}
 			published = true
 			rememberSIFACStage(dest, stage)
@@ -379,13 +416,13 @@ func fetchSIFACStage(ctx context.Context, stage assetdata.SIFACStage, dest strin
 }
 
 func publishSIFACStage(tmp *os.File, dest string) error {
-	if err := tmp.Sync(); err != nil {
+	if err := sifacStageSync(tmp); err != nil {
 		return err
 	}
-	if err := tmp.Close(); err != nil {
+	if err := sifacStageClose(tmp); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp.Name(), dest); err != nil {
+	if err := sifacStageRename(tmp.Name(), dest); err != nil {
 		return err
 	}
 	// Best effort: Android shared storage may refuse a directory fsync.
@@ -553,7 +590,8 @@ func DownloadSIFACStages(workers int, ids []string) error {
 // downloads the missing or different ones from the stage sources. ids == nil selects every stage;
 // selecting ids is the hook for fetching one stage (download_sifac_stages st011). Progress uses the
 // same bounded snapshot as the CDN bulk download. Superseded versions are kept on disk. A failure to
-// write the pack folder (a full disk) stops the run at once and is returned with its cause.
+// write the pack folder (a full disk at write, fsync, close or rename) stops the run at once and is
+// returned with its cause.
 func DownloadSIFACStagesContext(ctx context.Context, workers int, ids []string, progress func(DownloadProgress)) error {
 	library := sifacStageLibrary
 	if len(library.Stages) == 0 {
