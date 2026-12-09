@@ -1,0 +1,127 @@
+{
+ "schema": 1,
+ "note": "Held cues are cues already used by earlier device QA of each song. Move values are read from the suit bundle shipped in the pack (plaintext sha256 given); the device must report the same float32.",
+ "songs": {
+  "0510": {
+   "sourceSong": "0510",
+   "durationSeconds": 97.5,
+   "members": [
+    6
+   ],
+   "roster": [
+    [
+     1,
+     6,
+     400063008
+    ]
+   ],
+   "mode": "pair",
+   "expectBaselineMove": "origin",
+   "heldSeconds": [
+    8.6,
+    66.8,
+    74.2
+   ],
+   "heldSecondsSource": ".github/qa/0510-review/checklist_walkthrough.py TARGETS (R16/R17 device runs 48287678064, 48293963337)",
+   "bundleMoveScale": {
+    "400063008": {
+     "value": 1.0149999856948853,
+     "source": "stock Maki 400063008 suit bundle 35b7a621d8972dbad8c0a6372568902f6866da313ce90ac5e45d266b28182630 (sifac-0510-source/body/stock-maki-suit-pin.json), LiveCoreMemberNodeScaling scaleValues[Move].scaledValue"
+    }
+   }
+  },
+  "0540": {
+   "sourceSong": "0540",
+   "durationSeconds": 110.7,
+   "members": [
+    9
+   ],
+   "roster": [
+    [
+     1,
+     9,
+     1000930001
+    ]
+   ],
+   "mode": "pair",
+   "expectBaselineMove": "origin",
+   "heldSeconds": [
+    55.0,
+    57.3,
+    79.2
+   ],
+   "heldSecondsSource": "elichika f6d6c08b qa/native-mv/local-app/verify_signed_0540_no_donor_clouds.py STILLS",
+   "bundleMoveScale": {
+    "1000930001": {
+     "value": 0.9629999995231628,
+     "source": "elichika_mv_suit_93000_1 plaintext 955c92084d6b4718efae5c1248ddae48589f635da4a5a50e99d11c93c7dfb6db (R28 payload 751c9a85...), LiveCoreMemberNodeScaling scaleValues[Move].scaledValue"
+    }
+   }
+  },
+  "0550": {
+   "sourceSong": "0550",
+   "durationSeconds": 115.41984126984127,
+   "members": [
+    1
+   ],
+   "roster": [
+    [
+     1,
+     1,
+     1000930011
+    ]
+   ],
+   "mode": "pair",
+   "expectBaselineMove": "origin",
+   "heldSeconds": [
+    74.0,
+    79.2,
+    88.0,
+    100.0
+   ],
+   "heldSecondsSource": "SIFAS-Client 693f107f verify-0550-standalone-original.yml visualSampleSeconds (run 47799039993)",
+   "bundleMoveScale": {
+    "1000930011": {
+     "value": 0.9850000143051147,
+     "source": "elichika_mv_suit_93001_1 plaintext 5947ac8e7a822f55c0f02eb29edca9f03f3a4b03a9889ca65ee4d20f044e8001 (R5 payload f8996454...), LiveCoreMemberNodeScaling scaleValues[Move].scaledValue"
+    }
+   }
+  },
+  "0340": {
+   "sourceSong": "0340",
+   "durationSeconds": 128.20002083333333,
+   "members": [
+    4,
+    1,
+    3
+   ],
+   "roster": [
+    [
+     1,
+     4,
+     100041001
+    ],
+    [
+     2,
+     1,
+     100011001
+    ],
+    [
+     3,
+     3,
+     100031001
+    ]
+   ],
+   "mode": "single",
+   "expectBaselineMove": "scaled",
+   "heldSeconds": [
+    32.14,
+    69.24,
+    108.31,
+    116.758
+   ],
+   "heldSecondsSource": "SIFAS-Client 56305f21 verify-signed-native-song.py held marks (run 48008153191)",
+   "bundleMoveScale": {}
+  }
+ }
+}

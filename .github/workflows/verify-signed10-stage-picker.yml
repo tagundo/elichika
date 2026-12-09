@@ -1,0 +1,246 @@
+name: Read node scaling in signed Android Original (0510 / 0540 / 0550 / 0340)
+
+on:
+  workflow_dispatch:
+    inputs:
+      song:
+        description: Source song profile in .github/qa/0510-review/nodescale-profiles.json
+        required: true
+        type: choice
+        options: ['0510', '0540', '0550', '0340']
+      package_sha256:
+        description: SHA-256 of the baseline (currently delivered) .sifasmv
+        required: true
+        type: string
+      package_bytes:
+        description: Exact byte count of the baseline .sifasmv
+        required: true
+        type: string
+      candidate_sha256:
+        description: SHA-256 of the candidate .sifasmv (empty for a single-pack profile)
+        required: false
+        default: ''
+        type: string
+      candidate_bytes:
+        description: Exact byte count of the candidate .sifasmv (empty for a single-pack profile)
+        required: false
+        default: ''
+        type: string
+
+permissions: {}
+
+jobs:
+  original-nodescale:
+    if: >-
+      github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/ccr-5c391b05-pzx2eo'
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env:
+      BUILD_RUN: '48078307559'
+      BUILD_HEAD: 'b93556c0c63979b7af59994804dedb73bcda3b49'
+      ORIGINAL_APK_SHA: 'cf8c81d6bb0cf93341ebc7823473fbca45896373e7d92bc17c27813d9ab3a536'
+      APP_VERSION: '2026.12.08.3'
+      APP_CODE: '2026120803'
+      OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
+      SONG: ${{ inputs.song }}
+      PACK_SHA: ${{ inputs.package_sha256 }}
+      PACK_BYTES: ${{ inputs.package_bytes }}
+      CANDIDATE_SHA: ${{ inputs.candidate_sha256 }}
+      CANDIDATE_BYTES: ${{ inputs.candidate_bytes }}
+      REDROID: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/qa/0510-review
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: tagundo/elichika
+          ref: f6d6c08b552c7d8b036e8deb1c4ff39aacea9b5d
+          path: original-qa
+          sparse-checkout: |
+            qa/native-mv/local-app
+            qa/native-mv/private-relay
+            qa-mvdump
+          persist-credentials: false
+
+      - name: Authenticate the official signed APK and native helper
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/nodescale-review"
+          [[ "$SONG" =~ ^(0510|0540|0550|0340)$ && "$PACK_SHA" =~ ^[0-9a-f]{64}$ && "$PACK_BYTES" =~ ^[1-9][0-9]{0,8}$ ]]
+          mode=$(jq -er --arg song "$SONG" '.songs[$song].mode' .github/qa/0510-review/nodescale-profiles.json)
+          if [[ "$mode" == pair ]]; then
+            [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{64}$ && "$CANDIDATE_BYTES" =~ ^[1-9][0-9]{0,8}$ && "$CANDIDATE_SHA" != "$PACK_SHA" ]]
+          else
+            [[ -z "$CANDIDATE_SHA" && -z "$CANDIDATE_BYTES" ]]
+          fi
+          mkdir "$work"
+          python3 -B .github/qa/0510-review/fetch-signed-review-apk.py \
+            --id "$BUILD_RUN" --sha "$BUILD_HEAD" --version "$APP_VERSION" --output "$work"
+          [[ $(cat "$work/apk.sha") == "$ORIGINAL_APK_SHA" ]]
+
+      - name: Prepare a disposable rooted ARM64 Android device
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/nodescale-review"
+          test "$(uname -m)" = aarch64
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends adb apksigner aapt tcpdump python3-venv
+          signer=$(apksigner verify --print-certs "$work/release.apk" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' | sort -u)
+          [[ "$signer" == "$OFFICIAL_SIGNER" ]]
+          aapt dump badging "$work/release.apk" > "$work/apk-badging"
+          grep -Fq "package: name='com.tagundo.elichika' versionCode='$APP_CODE' versionName='$APP_VERSION'" "$work/apk-badging"
+          ! grep -q '^application-debuggable' "$work/apk-badging"
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          mkdir "$work/android-data"
+          docker run --detach --privileged --name nodescale-review-android --publish 127.0.0.1:5555:5555 \
+            --volume "$work/android-data:/data" "$REDROID" androidboot.use_memfd=true \
+            androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 androidboot.redroid_height=1200 \
+            androidboot.redroid_fps=30 ro.secure=0
+          python3 -m venv "$work/venv"
+          "$work/venv/bin/pip" install --disable-pip-version-check \
+            websockets==15.0.1 Pillow==11.0.0 frida==16.6.6 cryptography==46.0.5
+          curl -q -fsSL --retry 3 --max-time 60 'https://raw.githubusercontent.com/tagundo/elichika/c04501f6ad25184dd63deadd9e976e835756ad2c/qa/unity_main_tid.py' -o "$work/unity-main.py"
+          printf '%s  %s\n' 81b9238cbd4c214e1f39d5d8f9c9296a816a64c9e8574acbc58e7526c9e7432f "$work/unity-main.py" | sha256sum --check --status
+          curl -q -fsSL --retry 3 --max-time 60 'https://github.com/frida/frida/releases/download/16.6.6/frida-server-16.6.6-android-arm64.xz' -o "$work/frida.xz"
+          printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" | sha256sum --check --status
+          xz -dc "$work/frida.xz" > "$work/frida"
+
+      - name: Receive the exact packs via single-use sealed relay lanes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/nodescale-review"
+          [[ "$GITHUB_REPOSITORY" == 'tagundo/elichika' &&
+             "$GITHUB_REF" == 'refs/heads/ccr-5c391b05-pzx2eo' &&
+             "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ &&
+             "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          # f6d6c08b relay: 96 MiB limit (the 0340 pack is 81.3 MiB). Lane 01 = baseline, lane 02 = candidate.
+          relay="$GITHUB_WORKSPACE/original-qa/qa/native-mv/private-relay/sifac_ribbon_qa_relay.py"
+          if ! "$work/venv/bin/python" -B "$relay" receive \
+            --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "${GITHUB_RUN_ATTEMPT}01" \
+            --commit "$GITHUB_SHA" --output "$work/baseline.sifasmv" --bytes "$PACK_BYTES" --sha256 "$PACK_SHA" \
+            > "$work/relay.log" 2>&1; then
+            echo 'The baseline was not received.'
+            exit 1
+          fi
+          if [[ -n "$CANDIDATE_SHA" ]] && ! "$work/venv/bin/python" -B "$relay" receive \
+            --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "${GITHUB_RUN_ATTEMPT}02" \
+            --commit "$GITHUB_SHA" --output "$work/candidate.sifasmv" --bytes "$CANDIDATE_BYTES" --sha256 "$CANDIDATE_SHA" \
+            >> "$work/relay.log" 2>&1; then
+            echo 'The candidate was not received.'
+            exit 1
+          fi
+
+      - name: Open the exact packs and read node scaling at the held cues
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/nodescale-review"
+          scripts="$GITHUB_WORKSPACE/.github/qa/0510-review"
+          profile=$(jq -ec --arg song "$SONG" '.songs[$song]' "$scripts/nodescale-profiles.json")
+          duration=$(jq -er .durationSeconds <<< "$profile")
+          mapfile -t members < <(jq -er '.members[]' <<< "$profile")
+          guest=$(docker inspect --format '{{.State.Pid}}' nodescale-review-android)
+          sudo nsenter -t "$guest" -n timeout 1500 tcpdump -n -p -A -l -s 160 -i lo \
+            'ip and tcp dst port 8770 and tcp[((tcp[12] & 0xf0) >> 2):4] = 0x47455420' \
+            > "$work/headers.log" 2> "$work/observer.log" &
+          observer=$!
+          trap 'sudo kill "$observer" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 20); do
+            if grep -q 'listening on lo' "$work/observer.log"; then break; fi
+            sleep 1
+          done
+          grep -q 'listening on lo' "$work/observer.log"
+          export PYTHONPATH="$GITHUB_WORKSPACE/original-qa/qa/native-mv/local-app"
+          candidate=()
+          result=0
+          {
+            "$work/venv/bin/python" -B "$scripts/native-song-pins.py" --pack "$work/baseline.sifasmv" \
+              --sha256 "$PACK_SHA" --source-song "$SONG" --target standalone --duration-seconds "$duration" \
+              --members "${members[@]}" > "$work/pins.json" &&
+            if [[ -n "$CANDIDATE_SHA" ]]; then
+              "$work/venv/bin/python" -B "$scripts/native-song-pins.py" --pack "$work/candidate.sifasmv" \
+                --sha256 "$CANDIDATE_SHA" --source-song "$SONG" --target standalone --duration-seconds "$duration" \
+                --members "${members[@]}" > "$work/candidate-pins.json" &&
+              candidate=(--candidate "$work/candidate.sifasmv" --candidate-sha256 "$CANDIDATE_SHA"
+                         --candidate-pins "$work/candidate-pins.json")
+            fi &&
+            "$work/venv/bin/python" -B "$scripts/verify-signed-nodescale.py" --song "$SONG" \
+              --apk "$work/release.apk" --apk-sha256 "$(cat "$work/apk.sha")" \
+              --pack "$work/baseline.sifasmv" --pack-sha256 "$PACK_SHA" --pins "$work/pins.json" "${candidate[@]}" \
+              --signed-input "$work/signed-input.json" --serial 127.0.0.1:5555 --report "$work/result.json" \
+              --capture "$work/headers.log" --frames "$work/frames" --post-observer-server "$work/frida" \
+              --post-observer-toolkit "$work/unity-main.py"
+          } > "$work/verifier.log" 2>&1 || result=$?
+          if [[ "$result" == 0 ]] &&
+             jq -e --arg status "PASS_SIGNED_NODESCALE_$SONG" '.status == $status and .phase == "finished"' "$work/result.json" >/dev/null; then
+            echo "PASS_SIGNED_NODESCALE_$SONG"
+          else
+            echo 'The node-scaling readback did not pass. Review the owner-sealed evidence.'
+            exit 1
+          fi
+
+      - name: Seal test evidence for the owner recipient
+        id: seal
+        if: ${{ always() && !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/nodescale-review"
+          [[ -s "$work/verifier.log" || -e "$work/result.json" ]] || exit 0
+          cd "$work"
+          shopt -s nullglob
+          files=(verifier.log frames/*.png)
+          if [[ -f result.json ]]; then files+=(result.json); fi
+          python3 -m zipfile -c evidence.zip "${files[@]}"
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in evidence.zip -out evidence.der \
+            "$GITHUB_WORKSPACE/.github/qa/0510-review/recipient.pem"
+          unlink evidence.zip
+          echo 'present=true' >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() && !cancelled() && steps.seal.outputs.present == 'true' }}
+        with:
+          name: sealed-${{ inputs.song }}-android-nodescale
+          path: ${{ runner.temp }}/nodescale-review/evidence.der
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Retire the disposable device, scratch files and relay lanes
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker rm -f nodescale-review-android >/dev/null 2>&1 || true
+          if [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
+            for lane in 01 02; do
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/codex/0540-r7-qa-transfer-$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT}$lane" >/dev/null 2>&1 || true
+            done
+          fi
+          sudo rm -rf -- "$RUNNER_TEMP/nodescale-review"
