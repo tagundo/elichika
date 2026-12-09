@@ -93,7 +93,7 @@ class SIFACStageUITests(unittest.TestCase):
             stages.append({"id": stage_id, "source": f"stage{index}", "version": 1, "platform": "android",
                            "pack_name": name, "file": name + ".bin", "size": size, "sha256": sha,
                            "link": {"pack_name": "nested", "size": 1 << 30}})
-        listed = {"schema": 1, "archive_item": "elichika-sifac-stages",
+        listed = {"schema": 1, "archive_item": "elichika-sifac-stages", "archive_session": "0123456789abcdef0123456789abcdef",
                   "github_release_tag": "sifac-stages", "stages": stages}
         sifac_stage_library.validate(listed)
 

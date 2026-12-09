@@ -5,6 +5,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "",
+      "archive_session": "",
       "github_release_tag": "",
       "stages": []
     }
@@ -15,6 +16,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": []
     }
@@ -25,6 +27,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "",
       "stages": [
         {
@@ -47,6 +50,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "",
+      "archive_session": "",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -69,6 +73,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -91,6 +96,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -113,6 +119,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -134,6 +141,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -174,6 +182,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -207,6 +216,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -229,6 +239,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -310,12 +321,12 @@
   {
     "name": "link_surrogate_pair",
     "valid": true,
-    "text": "{\"schema\":1,\"archive_item\":\"elichika-sifac-stages\",\"github_release_tag\":\"\",\"stages\":[{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"emoji\":\"\\ud83c\\udfb5\"}}]}"
+    "text": "{\"schema\":1,\"archive_item\":\"elichika-sifac-stages\",\"archive_session\":\"0123456789abcdef0123456789abcdef\",\"github_release_tag\":\"\",\"stages\":[{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"emoji\":\"\\ud83c\\udfb5\"}}]}"
   },
   {
     "name": "whitespace_around_document",
     "valid": true,
-    "text": "\n  {\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": null}]}\n\n"
+    "text": "\n  {\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"archive_session\": \"0123456789abcdef0123456789abcdef\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": null}]}\n\n"
   },
   {
     "name": "top_level_array",
@@ -328,6 +339,7 @@
     "manifest": {
       "schema": 0,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -350,6 +362,7 @@
     "manifest": {
       "schema": 2,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -372,6 +385,7 @@
     "manifest": {
       "schema": "1",
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -394,6 +408,7 @@
     "manifest": {
       "Schema": 1,
       "archive_item": "",
+      "archive_session": "",
       "github_release_tag": "",
       "stages": []
     }
@@ -404,6 +419,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -427,6 +443,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages"
     }
   },
@@ -436,6 +453,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": null
     }
@@ -445,6 +463,7 @@
     "valid": false,
     "manifest": {
       "schema": 1,
+      "archive_session": "",
       "github_release_tag": "sifac-stages",
       "stages": []
     }
@@ -455,6 +474,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "stages": []
     }
   },
@@ -464,6 +484,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": null,
+      "archive_session": "",
       "github_release_tag": "sifac-stages",
       "stages": []
     }
@@ -474,6 +495,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "",
+      "archive_session": "",
       "github_release_tag": "",
       "stages": [
         {
@@ -496,6 +518,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "Elichika-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": []
     }
@@ -506,6 +529,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "ab",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": []
     }
@@ -516,6 +540,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "abcd",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": []
     }
@@ -526,6 +551,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "abcde",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": []
     }
@@ -536,6 +562,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": []
     }
@@ -546,6 +573,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": []
     }
@@ -556,6 +584,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika/stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": []
     }
@@ -566,6 +595,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika..stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": []
     }
@@ -576,8 +606,226 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-stages\n",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": []
+    }
+  },
+  {
+    "name": "archive_session_missing",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "elichika-sifac-stages",
+      "github_release_tag": "sifac-stages",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "archive_session_null",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "elichika-sifac-stages",
+      "archive_session": null,
+      "github_release_tag": "sifac-stages",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "archive_session_number",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "elichika-sifac-stages",
+      "archive_session": 123,
+      "github_release_tag": "sifac-stages",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "archive_session_uppercase",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789ABCDEF0123456789ABCDEF",
+      "github_release_tag": "sifac-stages",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "archive_session_31_characters",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcde",
+      "github_release_tag": "sifac-stages",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "archive_session_33_characters",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef0",
+      "github_release_tag": "sifac-stages",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "archive_session_trailing_newline",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef\n",
+      "github_release_tag": "sifac-stages",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "archive_item_without_session",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "elichika-sifac-stages",
+      "archive_session": "",
+      "github_release_tag": "sifac-stages",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "archive_item_without_session_or_stages",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "elichika-sifac-stages",
+      "archive_session": "",
+      "github_release_tag": "",
+      "stages": []
+    }
+  },
+  {
+    "name": "archive_session_without_item",
+    "valid": true,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "",
+      "archive_session": "0123456789abcdef0123456789abcdef",
+      "github_release_tag": "sifac-stages",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ]
     }
   },
   {
@@ -586,6 +834,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac/stages",
       "stages": []
     }
@@ -596,6 +845,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "-sifac",
       "stages": []
     }
@@ -606,6 +856,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac..stages",
       "stages": []
     }
@@ -616,24 +867,140 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages\n",
       "stages": []
     }
   },
   {
+    "name": "tag_starts_with_v",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
+      "github_release_tag": "v2026.12.10.1",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "tag_starts_with_capital_v",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
+      "github_release_tag": "V1",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "tag_v_alone",
+    "valid": false,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
+      "github_release_tag": "v",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "tag_v_inside",
+    "valid": true,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
+      "github_release_tag": "sifac-stages-v2",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "tag_starts_with_digit",
+    "valid": true,
+    "manifest": {
+      "schema": 1,
+      "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
+      "github_release_tag": "2026.12.10-sifac-stages",
+      "stages": [
+        {
+          "id": "st011",
+          "source": "011_grandcastle",
+          "version": 1,
+          "platform": "android",
+          "pack_name": "sifacstage_st011_v1_0901e60388a0805c",
+          "file": "sifacstage_st011_v1_0901e60388a0805c.bin",
+          "size": 32288941,
+          "sha256": "0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f",
+          "link": null
+        }
+      ]
+    }
+  },
+  {
     "name": "trailing_data",
     "valid": false,
-    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": []}{}"
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"archive_session\": \"0123456789abcdef0123456789abcdef\", \"github_release_tag\": \"sifac-stages\", \"stages\": []}{}"
   },
   {
     "name": "trailing_garbage",
     "valid": false,
-    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": []} x"
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"archive_session\": \"0123456789abcdef0123456789abcdef\", \"github_release_tag\": \"sifac-stages\", \"stages\": []} x"
   },
   {
     "name": "byte_order_mark",
     "valid": false,
-    "text": "﻿{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": []}"
+    "text": "﻿{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"archive_session\": \"0123456789abcdef0123456789abcdef\", \"github_release_tag\": \"sifac-stages\", \"stages\": []}"
   },
   {
     "name": "empty_document",
@@ -643,7 +1010,7 @@
   {
     "name": "duplicate_top_level_key",
     "valid": false,
-    "text": "{\"schema\":1,\"schema\":1,\"archive_item\":\"\",\"github_release_tag\":\"\",\"stages\":[]}"
+    "text": "{\"schema\":1,\"schema\":1,\"archive_item\":\"\",\"archive_session\":\"\",\"github_release_tag\":\"\",\"stages\":[]}"
   },
   {
     "name": "id_too_short",
@@ -651,6 +1018,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -673,6 +1041,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -695,6 +1064,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -717,6 +1087,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -750,6 +1121,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -783,6 +1155,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -805,6 +1178,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -827,6 +1201,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -849,6 +1224,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -871,6 +1247,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -893,6 +1270,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -915,6 +1293,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -937,6 +1316,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -959,6 +1339,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -978,12 +1359,12 @@
   {
     "name": "version_one_point_zero",
     "valid": false,
-    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1.0, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": null}]}"
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"archive_session\": \"0123456789abcdef0123456789abcdef\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1.0, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": null}]}"
   },
   {
     "name": "version_exponent",
     "valid": false,
-    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1e0, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": null}]}"
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"archive_session\": \"0123456789abcdef0123456789abcdef\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1e0, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": null}]}"
   },
   {
     "name": "size_0",
@@ -991,6 +1372,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1013,6 +1395,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1035,6 +1418,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1057,6 +1441,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1079,6 +1464,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1101,6 +1487,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1123,6 +1510,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1145,6 +1533,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1167,6 +1556,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1189,6 +1579,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1211,6 +1602,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1233,6 +1625,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1255,6 +1648,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1278,6 +1672,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1300,6 +1695,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1321,6 +1717,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         "st011"
@@ -1333,6 +1730,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1358,6 +1756,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1380,6 +1779,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1402,6 +1802,7 @@
     "manifest": {
       "schema": 1,
       "archive_item": "elichika-sifac-stages",
+      "archive_session": "0123456789abcdef0123456789abcdef",
       "github_release_tag": "sifac-stages",
       "stages": [
         {
@@ -1485,37 +1886,37 @@
   {
     "name": "link_nan",
     "valid": false,
-    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"x\": NaN}}]}"
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"archive_session\": \"0123456789abcdef0123456789abcdef\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"x\": NaN}}]}"
   },
   {
     "name": "link_infinity",
     "valid": false,
-    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"x\": Infinity}}]}"
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"archive_session\": \"0123456789abcdef0123456789abcdef\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"x\": Infinity}}]}"
   },
   {
     "name": "link_float_overflow",
     "valid": false,
-    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"x\": 1e400}}]}"
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"archive_session\": \"0123456789abcdef0123456789abcdef\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"x\": 1e400}}]}"
   },
   {
     "name": "link_duplicate_key",
     "valid": false,
-    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"x\": 1, \"x\": 2}}]}"
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"archive_session\": \"0123456789abcdef0123456789abcdef\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"x\": 1, \"x\": 2}}]}"
   },
   {
     "name": "link_lone_surrogate",
     "valid": false,
-    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"x\": \"\\udc00\"}}]}"
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"archive_session\": \"0123456789abcdef0123456789abcdef\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"x\": \"\\udc00\"}}]}"
   },
   {
     "name": "stage_duplicate_key",
     "valid": false,
-    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": null}]}"
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"archive_session\": \"0123456789abcdef0123456789abcdef\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": null}]}"
   },
   {
     "name": "link_64k_escaped_string_at_limit",
     "valid": true,
-    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"pad\":\"@X@@U@\"}}]}",
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"archive_session\": \"0123456789abcdef0123456789abcdef\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"pad\":\"@X@@U@\"}}]}",
     "repeat": [
       [
         "@U@",
@@ -1532,7 +1933,7 @@
   {
     "name": "link_64k_escaped_string_over_limit",
     "valid": false,
-    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"pad\":\"@X@@U@\"}}]}",
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"archive_session\": \"0123456789abcdef0123456789abcdef\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"pad\":\"@X@@U@\"}}]}",
     "repeat": [
       [
         "@U@",
@@ -1549,7 +1950,7 @@
   {
     "name": "link_64k_exponent_numbers_at_limit",
     "valid": true,
-    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"n\":[@N@1e9],\"pad\":\"@X@\"}}]}",
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"archive_session\": \"0123456789abcdef0123456789abcdef\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"n\":[@N@1e9],\"pad\":\"@X@\"}}]}",
     "repeat": [
       [
         "@N@",
@@ -1566,7 +1967,7 @@
   {
     "name": "link_64k_exponent_numbers_over_limit",
     "valid": false,
-    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"n\":[@N@1e9],\"pad\":\"@X@\"}}]}",
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"archive_session\": \"0123456789abcdef0123456789abcdef\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"n\":[@N@1e9],\"pad\":\"@X@\"}}]}",
     "repeat": [
       [
         "@N@",
@@ -1583,7 +1984,7 @@
   {
     "name": "link_64k_mixed_spellings_at_limit",
     "valid": true,
-    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": { \"z\" : -0 , \"f\" : [1.50, 1E5, 0.0001, 1e16, 1e-5, -0.0, 100.0, 2.5e-07, 123456789012345678901234567890, 1.7976931348623157e308], \"s\" : \"\\/ \\n \\t \\\" \\\\ \\u00e9 \\u001f \\ud83c\\udfb5 \\u2028 é\", \"t\" : true, \"u\" : null, \"v\" : false, \"\\u006b\" : [ ], \"pad\" : \"@X@\" }}]}",
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"archive_session\": \"0123456789abcdef0123456789abcdef\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": { \"z\" : -0 , \"f\" : [1.50, 1E5, 0.0001, 1e16, 1e-5, -0.0, 100.0, 2.5e-07, 123456789012345678901234567890, 1.7976931348623157e308], \"s\" : \"\\/ \\n \\t \\\" \\\\ \\u00e9 \\u001f \\ud83c\\udfb5 \\u2028 é\", \"t\" : true, \"u\" : null, \"v\" : false, \"\\u006b\" : [ ], \"pad\" : \"@X@\" }}]}",
     "repeat": [
       [
         "@X@",
@@ -1595,7 +1996,7 @@
   {
     "name": "link_64k_mixed_spellings_over_limit",
     "valid": false,
-    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": { \"z\" : -0 , \"f\" : [1.50, 1E5, 0.0001, 1e16, 1e-5, -0.0, 100.0, 2.5e-07, 123456789012345678901234567890, 1.7976931348623157e308], \"s\" : \"\\/ \\n \\t \\\" \\\\ \\u00e9 \\u001f \\ud83c\\udfb5 \\u2028 é\", \"t\" : true, \"u\" : null, \"v\" : false, \"\\u006b\" : [ ], \"pad\" : \"@X@\" }}]}",
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"archive_session\": \"0123456789abcdef0123456789abcdef\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": { \"z\" : -0 , \"f\" : [1.50, 1E5, 0.0001, 1e16, 1e-5, -0.0, 100.0, 2.5e-07, 123456789012345678901234567890, 1.7976931348623157e308], \"s\" : \"\\/ \\n \\t \\\" \\\\ \\u00e9 \\u001f \\ud83c\\udfb5 \\u2028 é\", \"t\" : true, \"u\" : null, \"v\" : false, \"\\u006b\" : [ ], \"pad\" : \"@X@\" }}]}",
     "repeat": [
       [
         "@X@",

@@ -75,6 +75,8 @@ func TestSIFACStageLibraryValidationCases(t *testing.T) {
 	}
 }
 
+const sifacTestSession = "0123456789abcdef0123456789abcdef"
+
 func sifacTestStage(id string, version int, sha string) string {
 	name := SIFACStagePackName(id, version, sha)
 	return fmt.Sprintf(`{"id":%q,"source":%q,"version":%d,"platform":"android","pack_name":%q,"file":%q,"size":1,"sha256":%q,"link":null}`,
@@ -88,7 +90,7 @@ func TestSIFACStageLibraryLimits(t *testing.T) {
 		stages = append(stages, sifacTestStage(fmt.Sprintf("st%04d", index), 1, sha))
 	}
 	manifest := func(count int) []byte {
-		return []byte(`{"schema":1,"archive_item":"elichika-sifac-stages","github_release_tag":"","stages":[` + strings.Join(stages[:count], ",") + `]}`)
+		return []byte(`{"schema":1,"archive_item":"elichika-sifac-stages","archive_session":"` + sifacTestSession + `","github_release_tag":"","stages":[` + strings.Join(stages[:count], ",") + `]}`)
 	}
 	if _, err := ParseSIFACStageLibrary(manifest(SIFACStageMaxStages)); err != nil {
 		t.Fatalf("%d stages rejected: %v", SIFACStageMaxStages, err)
@@ -100,7 +102,7 @@ func TestSIFACStageLibraryLimits(t *testing.T) {
 		// {"pad":"..."} is 10 bytes plus the padding when compact.
 		link := `{ "pad" : "` + strings.Repeat("x", size-10) + `" }`
 		stage := strings.Replace(sifacTestStage("st011", 1, sha), `"link":null`, `"link":`+link, 1)
-		return []byte(`{"schema":1,"archive_item":"elichika-sifac-stages","github_release_tag":"","stages":[` + stage + `]}`)
+		return []byte(`{"schema":1,"archive_item":"elichika-sifac-stages","archive_session":"` + sifacTestSession + `","github_release_tag":"","stages":[` + stage + `]}`)
 	}
 	library, err := ParseSIFACStageLibrary(withLink(SIFACStageMaxLinkBytes))
 	if err != nil {
@@ -173,7 +175,7 @@ func TestSIFACStagePackNameNamespace(t *testing.T) {
 	if got := SIFACStagePackName("st011", 3, sha); got != "sifacstage_st011_v3_0123456789abcdef" {
 		t.Fatalf("derived name %q", got)
 	}
-	library, err := ParseSIFACStageLibrary([]byte(`{"schema":1,"archive_item":"elichika-sifac-stages","github_release_tag":"","stages":[` +
+	library, err := ParseSIFACStageLibrary([]byte(`{"schema":1,"archive_item":"elichika-sifac-stages","archive_session":"` + sifacTestSession + `","github_release_tag":"","stages":[` +
 		sifacTestStage("st011", 3, sha) + `]}`))
 	if err != nil {
 		t.Fatal(err)

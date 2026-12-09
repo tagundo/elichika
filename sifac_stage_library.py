@@ -35,7 +35,8 @@ DEFAULT_MANIFEST = REPOSITORY / "assetdata" / "sifac_stage_library.json"
 GITHUB_REPOSITORY = "tagundo/elichika"
 ARCHIVE_DOWNLOAD_BASE = "https://archive.org/download/"
 GITHUB_DOWNLOAD_BASE = "https://github.com/" + GITHUB_REPOSITORY + "/releases/download/"
-# Printed into the upload commands when this run creates the archive.org item or the GitHub release.
+# Printed into every archive.org upload command (the ownership markers) and into the command that
+# creates the GitHub release.
 ARCHIVE_ACCOUNT = "tagundo"
 ARCHIVE_TITLE = "Elichika SIFAC stage library"
 ARCHIVE_DESCRIPTION = ("Stage packs converted from SIFAC (School Idol Festival after school ACTIVITY) stage data "
@@ -55,12 +56,14 @@ CHUNK = 1 << 20
 # The archive.org identifier rule of tools/archive_inventory (5 to 80 characters), so an item made
 # here can later be adopted by the repository's upload workflow.
 ITEM = re.compile(r"[a-z0-9][a-z0-9_.-]{4,79}")
+# The elichikasession marker of the archive.org item (secrets.token_hex(16)), pinned in the manifest.
+SESSION = re.compile(r"[0-9a-f]{32}")
 TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 STAGE_ID = re.compile(r"st[0-9]{3,4}")
 SOURCE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 
-LIBRARY_KEYS = ("schema", "archive_item", "github_release_tag", "stages")
+LIBRARY_KEYS = ("schema", "archive_item", "archive_session", "github_release_tag", "stages")
 STAGE_KEYS = ("id", "source", "version", "platform", "pack_name", "file", "size", "sha256")
 OPTIONAL_STAGE_KEYS = ("link",)
 
@@ -144,6 +147,11 @@ def _string(value, name):
     return value
 
 
+def _tag_starts_with_v(tag):
+    """A v* tag starts the APK and Docker release workflows (.github/workflows/android.yml, docker.yml)."""
+    return tag[:1] in ("v", "V")
+
+
 def _integer(value, name):
     if type(value) is not int:  # bool is not an integer here
         raise ValueError(f"{name} must be an integer")
@@ -214,9 +222,16 @@ def validate(manifest):
     item = _string(manifest["archive_item"], "archive_item")
     if item and (not ITEM.fullmatch(item) or ".." in item):
         raise ValueError(f"invalid archive_item {item!r}")
+    session = _string(manifest["archive_session"], "archive_session")
+    if session and not SESSION.fullmatch(session):
+        raise ValueError("archive_session must be 32 lowercase hex digits")
+    if item and not session:
+        raise ValueError("archive_item is set but archive_session is empty")
     tag = _string(manifest["github_release_tag"], "github_release_tag")
     if tag and (not TAG.fullmatch(tag) or ".." in tag):
         raise ValueError(f"invalid github_release_tag {tag!r}")
+    if _tag_starts_with_v(tag):
+        raise ValueError(f"github_release_tag {tag!r} starts with v, which starts the app release workflows")
     stages = manifest["stages"]
     if not isinstance(stages, list):
         raise ValueError("stages must be an array")
@@ -243,6 +258,7 @@ def dump_manifest(manifest):
     ordered = {
         "schema": manifest["schema"],
         "archive_item": manifest["archive_item"],
+        "archive_session": manifest["archive_session"],
         "github_release_tag": manifest["github_release_tag"],
         "stages": [dict([(key, stage[key]) for key in STAGE_KEYS] + [("link", stage.get("link"))])
                    for stage in manifest["stages"]],
@@ -382,6 +398,14 @@ def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate
         raise ValueError(f"invalid archive item {item!r}")
     if tag and (not TAG.fullmatch(tag) or ".." in tag):
         raise ValueError(f"invalid GitHub release tag {tag!r}")
+    if _tag_starts_with_v(tag):
+        raise ValueError(f"GitHub release tag {tag!r} starts with v; a v* tag starts the APK and Docker release "
+                         "workflows, so choose a tag such as sifac-stages")
+    # The elichikasession marker is made once, when the manifest first names an archive.org item,
+    # and kept from then on (also for a new item), so every upload command carries the same markers.
+    session = manifest["archive_session"]
+    if item and not session:
+        session = secrets.token_hex(16)
 
     inputs, seen = [], set()
     for stage_id, source, path in stages:
@@ -448,7 +472,7 @@ def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate
             relocating[stage["file"]] = (path, stage["size"], stage["sha256"])
             relocated.append(stage_id)
 
-    result = {"schema": SCHEMA, "archive_item": item, "github_release_tag": tag,
+    result = {"schema": SCHEMA, "archive_item": item, "archive_session": session, "github_release_tag": tag,
               "stages": [current[stage_id] for stage_id in sorted(current)]}
     validate(result)
     _check_new_out(out)
@@ -465,13 +489,14 @@ def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate
                     entry["archive_url" if host == "archive.org" else "github_url"] = address
                     (archive_upload if host == "archive.org" else github_upload).append(f"{folder}/{name}")
             upload.append(entry)
-    # Ownership markers in the convention of tools/archive_inventory, which never adopts an
-    # unmarked existing item. The session nonce is kept here so the item can be recognized later.
+    # Ownership markers in the convention of tools/archive_inventory. Every upload command carries
+    # them: the upload that creates the item stores them, and archive.org ignores metadata headers
+    # on an item that already exists. So the item is marked whichever run is uploaded first.
     archive_metadata = None
-    if archive_new:
+    if item:
         archive_metadata = {"mediatype": "data", "collection": "opensource_media", "title": ARCHIVE_TITLE,
                             "description": ARCHIVE_DESCRIPTION, "elichikaaccount": ARCHIVE_ACCOUNT,
-                            "elichikasession": secrets.token_hex(16)}
+                            "elichikasession": session}
     entries = {"archive_item": item, "github_release_tag": tag, "archive_item_new": archive_new,
                "github_release_new": github_new, "added": added, "updated": updated, "unchanged": unchanged,
                "relocated": relocated, "upload": upload, "archive_upload": archive_upload,
@@ -535,13 +560,15 @@ def next_steps(out, entries):
         if not paths:
             lines.append(f"  {step}. archive.org item {item}: nothing to upload"
                          + (" yet; the first upload creates it" if entries["archive_item_new"] else ""))
-        elif entries["archive_metadata"]:
-            metadata = " ".join(f'--metadata="{key}:{value}"' for key, value in entries["archive_metadata"].items())
-            lines.append(f"  {step}. archive.org: create item {item} with the Elichika ownership markers "
-                         "(the session nonce is also in entries.json):")
-            lines.append(f"     ia upload {item} {_globs(out, paths)} --checksum --no-derive {metadata}")
         else:
-            lines.append(f"  {step}. archive.org item {item}: ia upload {item} {_globs(out, paths)} --checksum --no-derive")
+            # Always with the markers: they mark the item if this upload creates it, and an existing
+            # item ignores them. elichikasession is archive_session in the manifest.
+            metadata = " ".join(f'--metadata="{key}:{value}"' for key, value in entries["archive_metadata"].items())
+            if entries["archive_item_new"]:
+                lines.append(f"  {step}. archive.org: create item {item} with the Elichika ownership markers:")
+            else:
+                lines.append(f"  {step}. archive.org item {item}, with the same ownership markers as every upload:")
+            lines.append(f"     ia upload {item} {_globs(out, paths)} --checksum --no-derive {metadata}")
     if tag:
         step += 1
         paths = entries["github_upload"]

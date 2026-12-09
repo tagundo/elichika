@@ -59,12 +59,14 @@ const (
 var (
 	// The archive.org identifier rule of tools/archive_inventory, which creates and adopts items.
 	sifacArchiveItemPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{4,79}$`)
-	sifacReleaseTagPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
-	sifacStageIDPattern     = regexp.MustCompile(`^st[0-9]{3,4}$`)
-	sifacStageSourcePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
-	sifacStageSHA256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// The elichikasession ownership marker of the archive.org item: 16 random bytes in hex.
+	sifacArchiveSessionPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	sifacReleaseTagPattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+	sifacStageIDPattern        = regexp.MustCompile(`^st[0-9]{3,4}$`)
+	sifacStageSourcePattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	sifacStageSHA256Pattern    = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-	sifacLibraryKeys = []string{"schema", "archive_item", "github_release_tag", "stages"}
+	sifacLibraryKeys = []string{"schema", "archive_item", "archive_session", "github_release_tag", "stages"}
 	sifacStageKeys   = []string{"id", "source", "version", "platform", "pack_name", "file", "size", "sha256"}
 )
 
@@ -81,8 +83,12 @@ type SIFACStage struct {
 }
 
 type SIFACStageLibrary struct {
-	Schema           int          `json:"schema"`
-	ArchiveItem      string       `json:"archive_item"`
+	Schema      int    `json:"schema"`
+	ArchiveItem string `json:"archive_item"`
+	// ArchiveSession is the elichikasession marker that sifac_stage_library.py prints into every
+	// archive.org upload of the item. It is required with ArchiveItem, so the upload workflow can
+	// recognize the maintainer's item by identifier, elichikaaccount and this pinned value.
+	ArchiveSession   string       `json:"archive_session"`
 	GitHubReleaseTag string       `json:"github_release_tag"`
 	Stages           []SIFACStage `json:"stages"`
 }
@@ -230,11 +236,24 @@ func ParseSIFACStageLibrary(data []byte) (SIFACStageLibrary, error) {
 	if library.ArchiveItem != "" && (!sifacArchiveItemPattern.MatchString(library.ArchiveItem) || strings.Contains(library.ArchiveItem, "..")) {
 		return library, fmt.Errorf("invalid archive_item %q", library.ArchiveItem)
 	}
+	if library.ArchiveSession, err = strictJSONString(fields["archive_session"], "archive_session"); err != nil {
+		return library, err
+	}
+	if library.ArchiveSession != "" && !sifacArchiveSessionPattern.MatchString(library.ArchiveSession) {
+		return library, errors.New("archive_session must be 32 lowercase hex digits")
+	}
+	if library.ArchiveItem != "" && library.ArchiveSession == "" {
+		return library, errors.New("archive_item is set but archive_session is empty")
+	}
 	if library.GitHubReleaseTag, err = strictJSONString(fields["github_release_tag"], "github_release_tag"); err != nil {
 		return library, err
 	}
 	if library.GitHubReleaseTag != "" && (!sifacReleaseTagPattern.MatchString(library.GitHubReleaseTag) || strings.Contains(library.GitHubReleaseTag, "..")) {
 		return library, fmt.Errorf("invalid github_release_tag %q", library.GitHubReleaseTag)
+	}
+	// A v* tag starts the APK and Docker release workflows (android.yml, docker.yml).
+	if strings.HasPrefix(library.GitHubReleaseTag, "v") || strings.HasPrefix(library.GitHubReleaseTag, "V") {
+		return library, fmt.Errorf("github_release_tag %q starts with v, which starts the app release workflows", library.GitHubReleaseTag)
 	}
 	rawStages := fields["stages"]
 	if len(rawStages) == 0 || rawStages[0] != '[' {

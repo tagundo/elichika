@@ -18,7 +18,8 @@ import sifac_stage_library as library  # noqa: E402
 
 FIXTURE = ROOT / "tests/fixtures/sifac_stage_library_cases.json"
 SHIPPED = ROOT / "assetdata/sifac_stage_library.json"
-EMPTY = b'{\n  "schema": 1,\n  "archive_item": "",\n  "github_release_tag": "",\n  "stages": []\n}\n'
+EMPTY = b'{\n  "schema": 1,\n  "archive_item": "",\n  "archive_session": "",\n  "github_release_tag": "",\n  "stages": []\n}\n'
+SESSION = "0123456789abcdef0123456789abcdef"
 
 
 class SIFACStageLibraryTests(unittest.TestCase):
@@ -71,7 +72,8 @@ class SIFACStageLibraryTests(unittest.TestCase):
             name = library.pack_name(f"st{index:04d}", 1, sha)
             stages.append({"id": f"st{index:04d}", "source": f"src_st{index:04d}", "version": 1, "platform": "android",
                            "pack_name": name, "file": name + ".bin", "size": 1, "sha256": sha, "link": None})
-        manifest = {"schema": 1, "archive_item": "elichika-sifac-stages", "github_release_tag": "", "stages": stages[:-1]}
+        manifest = {"schema": 1, "archive_item": "elichika-sifac-stages", "archive_session": SESSION, "github_release_tag": "",
+                    "stages": stages[:-1]}
         library.validate(manifest)
         manifest["stages"] = stages
         with self.assertRaises(ValueError):
@@ -177,7 +179,7 @@ class SIFACStageLibraryTests(unittest.TestCase):
             self.assertEqual(self.manifest.read_bytes(), before)
             self.assertFalse(fresh.exists())
         for options in ({"archive_item": "Bad"}, {"archive_item": "ab"}, {"github_tag": "a/b"}, {"github_tag": "-x"},
-                        {"archive_item": "", "github_tag": ""}):
+                        {"github_tag": "v2026.12.10.1"}, {"github_tag": "V1"}, {"archive_item": "", "github_tag": ""}):
             with self.subTest(options), self.assertRaises(ValueError):
                 self.add(out=fresh, **options)
             self.assertEqual(self.manifest.read_bytes(), before)
@@ -281,30 +283,83 @@ class SIFACStageLibraryTests(unittest.TestCase):
         self.assertFalse(out.exists())
         self.assertEqual(self.manifest.read_bytes(), published)
 
-    def test_next_steps_create_the_release_and_the_marked_item_once(self):
+    def upload_command(self, output, item="elichika-sifac-stages"):
+        return next(line for line in output.splitlines() if f"ia upload {item} " in line)
+
+    def assert_marked(self, command, session):
+        for flag in ("--checksum", "--no-derive", '--metadata="mediatype:data"', '--metadata="collection:opensource_media"',
+                     f'--metadata="title:{library.ARCHIVE_TITLE}"', f'--metadata="description:{library.ARCHIVE_DESCRIPTION}"',
+                     '--metadata="elichikaaccount:tagundo"', f'--metadata="elichikasession:{session}"'):
+            self.assertIn(flag, command)
+
+    def test_next_steps_create_the_release_once_and_mark_every_item_upload(self):
         first = self.root / "r1"
         code, output = self.run_main("add", "--out", first, "--manifest", self.manifest, "--archive-item", "elichika-sifac-stages",
                                      "--github-tag", "sifac-stages", "--stage", "st011", "011_grandcastle", self.pack("a", b"castle"))
         self.assertEqual(code, 0, output)
-        entries = json.loads((first / "entries.json").read_text())
-        session = entries["archive_metadata"]["elichikasession"]
+        session = library.load_manifest(self.manifest)["archive_session"]
         self.assertRegex(session, r"\A[0-9a-f]{32}\Z")
+        self.assertEqual(json.loads((first / "entries.json").read_text())["archive_metadata"]["elichikasession"], session)
         self.assertIn(f"gh release create sifac-stages --repo tagundo/elichika --latest=false --title ", output)
         self.assertNotIn("gh release upload", output)
-        create = next(line for line in output.splitlines() if "ia upload elichika-sifac-stages " in line)
-        for flag in (f"{first}/files/*", "--checksum", "--no-derive", '--metadata="mediatype:data"',
-                     '--metadata="collection:opensource_media"', '--metadata="elichikaaccount:tagundo"',
-                     f'--metadata="elichikasession:{session}"', "No new license is asserted"):
-            self.assertIn(flag, create)
+        self.assertIn("create item elichika-sifac-stages", output)
+        self.assert_marked(self.upload_command(output), session)
+        self.assertIn("No new license is asserted", self.upload_command(output))
+        # The second run, possibly uploaded first, carries the same markers: whichever upload
+        # creates the item marks it, and archive.org ignores them on an existing item.
         second = self.root / "r2"
         code, output = self.run_main("add", "--out", second, "--manifest", self.manifest,
                                      "--stage", "st013", "013_cyber", self.pack("b", b"cyber"))
         self.assertEqual(code, 0, output)
         self.assertIn(f"gh release upload sifac-stages --repo tagundo/elichika {second}/files/*", output)
         self.assertNotIn("gh release create", output)
-        self.assertIn(f"ia upload elichika-sifac-stages {second}/files/* --checksum --no-derive\n", output)
-        self.assertNotIn("elichikasession", output)
-        self.assertIsNone(json.loads((second / "entries.json").read_text())["archive_metadata"])
+        self.assertNotIn("create item", output)
+        self.assert_marked(self.upload_command(output), session)
+        self.assertEqual(json.loads((second / "entries.json").read_text())["archive_metadata"]["elichikasession"], session)
+        self.assertEqual(library.load_manifest(self.manifest)["archive_session"], session)
+        # The markers are printed inside double quotes, so they must hold nothing the shell expands.
+        for value in json.loads((second / "entries.json").read_text())["archive_metadata"].values():
+            self.assertFalse(set(value) & set('"$`\\!'), value)
+
+    def test_archive_session_is_made_once_and_pinned(self):
+        # GitHub only: no archive.org item, no session.
+        self.add(("st011", "011_grandcastle", str(self.pack("a", b"castle"))), github_tag="sifac-stages")
+        manifest = library.load_manifest(self.manifest)
+        self.assertEqual(manifest["archive_session"], "")
+        # Naming an item makes the session once; later runs and a new item keep it.
+        entries = self.add(out=self.root / "r2", archive_item="elichika-sifac-stages", relocate_files=self.out / "files")
+        session = library.load_manifest(self.manifest)["archive_session"]
+        self.assertRegex(session, r"\A[0-9a-f]{32}\Z")
+        self.assertEqual(entries["archive_metadata"]["elichikasession"], session)
+        entries = self.add(("st013", "013_cyber", str(self.pack("b", b"cyber"))), out=self.root / "r3")
+        self.assertEqual(entries["archive_metadata"]["elichikasession"], session)
+        entries = self.add(("st011", "011_grandcastle", str(self.root / "inputs" / "a")), ("st013", "013_cyber", str(self.root / "inputs" / "b")),
+                           out=self.root / "r4", archive_item="elichika-sifac-stages-2")
+        self.assertTrue(entries["archive_item_new"])
+        self.assertEqual((entries["archive_metadata"]["elichikasession"], library.load_manifest(self.manifest)["archive_session"]),
+                         (session, session))
+        self.assertIn(f'"archive_session": "{session}",\n  "github_release_tag"', self.manifest.read_text())
+        # Dropping the item keeps the session for a later item; the GitHub-only run prints no markers.
+        entries = self.add(("st101", "101_aqours", str(self.pack("c", b"aqours"))), out=self.root / "r5", archive_item="")
+        self.assertIsNone(entries["archive_metadata"])
+        self.assertEqual(library.load_manifest(self.manifest)["archive_session"], session)
+        # A hand-edited manifest that names an item without a session is refused.
+        manifest = library.load_manifest(self.manifest)
+        manifest.update(archive_item="elichika-sifac-stages", archive_session="")
+        with self.assertRaisesRegex(ValueError, "archive_session is empty"):
+            library.validate(manifest)
+
+    def test_v_tags_are_refused(self):
+        before = self.manifest.read_bytes()
+        for tag in ("v2026.12.10.1", "V1", "v"):
+            code, output = self.run_main("add", "--out", self.out, "--manifest", self.manifest, "--github-tag", tag,
+                                         "--stage", "st011", "011_grandcastle", self.pack("a", b"castle"))
+            self.assertEqual(code, 1, output)
+            self.assertIn("starts with v", output)
+            self.assertEqual(self.manifest.read_bytes(), before)
+            self.assertFalse(self.out.exists())
+        self.add(("st011", "011_grandcastle", str(self.pack("a", b"castle"))), github_tag="sifac-stages-v2")
+        self.assertEqual(library.load_manifest(self.manifest)["github_release_tag"], "sifac-stages-v2")
 
     def test_check_only_present_files(self):
         self.published_library()
