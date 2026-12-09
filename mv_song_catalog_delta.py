@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import sqlite3
 
+import mv_song_ledger
 import mv_studio_manage
 from mv_studio_native_assets import MAX_JACKET_BYTES
 
@@ -937,9 +938,16 @@ def _repair_mv_deck_costumes(connection, song, tables, replacements):
 
 def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_id=None, pack_names=None,
                 catalog_sha256=None, previous=None, previous_sha256=None, predecessors=None,
-                stage_motion_sha256=None) -> dict:
-    """Check and apply touched rows under the caller's stopped-server maintenance lock."""
+                stage_motion_sha256=None, install_record=None) -> dict:
+    """Check and apply touched rows under the caller's stopped-server maintenance lock.
+
+    ``install_record`` (from mv_song_pack) is kept with the receipt in the same transaction: the
+    exact catalog bytes, the versions it replaces and the files the install published, so
+    Remove MV can later take out exactly this song.
+    """
     _require(type(dry_run) is bool, "Choose a boolean SQLite dry-run mode.")
+    _require(install_record is None or catalog_sha256 is not None and isinstance(install_record, dict),
+             "Invalid MV install record.")
     identity, records, main_headers = _validated(delta, live_id=live_id, asset_id=asset_id, pack_names=pack_names)
     _require(catalog_sha256 is None or isinstance(catalog_sha256, str) and _SHA256.fullmatch(catalog_sha256),
              "Invalid MV catalog digest.")
@@ -1007,6 +1015,9 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
             for filename, tables in catalogs.items():
                 if filename.startswith("asset_"):
                     _installed_stock(connection, schemas[filename], filename, records[filename])
+                if install_record is not None and (filename in main_headers or filename in prior_headers):
+                    # The header before the first pack song changed it, to restore it on removal.
+                    mv_song_ledger.capture_main_origin(connection, schemas[filename], filename)
                 prior_tables = prior.get(filename, {})
                 for table in sorted(tables.keys() | prior_tables.keys()):
                     old = prior_tables.get(table)
@@ -1024,6 +1035,8 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
                     proof["repairedDeckCostumes"] = repaired
             if catalog_sha256 is not None:
                 _save_receipt(connection, song, catalog_sha256, stage_motion_sha256)
+            if install_record is not None:
+                mv_song_ledger.record_installed(connection, song, catalog_sha256, install_record)
             if dry_run:
                 connection.rollback()
             else:
