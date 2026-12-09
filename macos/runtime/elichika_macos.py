@@ -286,6 +286,7 @@ def secure_ui_handler(base, runtime, *, playcover=False):
                     "/api/viewer/edit/package": 32 * 1024 * 1024,
                     "/api/viewer/edit/restore": 64 * 1024 * 1024,
                     "/api/viewer/mesh/export": 32 * 1024 * 1024,
+                    "/api/viewer/mesh/uv-move": 32 * 1024 * 1024,
                     "/api/viewer/transplant/run": 32 * 1024 * 1024,
                     "/api/viewer/thumbnail/plan": 16 * 1024 * 1024,
                     "/api/viewer/thumbnail/render": 4 * 1024 * 1024,
