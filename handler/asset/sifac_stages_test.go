@@ -780,6 +780,9 @@ func TestSIFACStageRedirectRefusalNamesThePart(t *testing.T) {
 		"https://user:SECRET@ia800.us.archive.org/0/items/x/y.bin?sig=SECRET":    "disallowed userinfo",
 		"https://ia800.us.archive.org:8443/0/items/x/SECRET-PATH.bin?sig=SECRET": `disallowed port "8443"`,
 		"https://evil.example/SECRET-PATH.bin?sig=SECRET":                        `disallowed host "evil.example"`,
+		// An opaque or hostless https URL has no host to name.
+		"https:archive.org/SECRET-PATH.bin?sig=SECRET": "disallowed URL without a host",
+		"https:///SECRET-PATH.bin?sig=SECRET":          "disallowed URL without a host",
 	} {
 		request, err := http.NewRequest("GET", address, nil)
 		if err != nil {

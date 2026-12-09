@@ -125,7 +125,11 @@ func sifacStageRedirectRefused(u *url.URL, part string) error {
 	case "port":
 		detail = fmt.Sprintf("port %q", u.Port())
 	case "host":
-		detail = fmt.Sprintf("host %q", u.Hostname())
+		if u.Hostname() == "" { // "https:archive.org/x" (opaque) or "https:///x"
+			detail = "URL without a host"
+		} else {
+			detail = fmt.Sprintf("host %q", u.Hostname())
+		}
 	}
 	return noRetryError{fmt.Errorf("stage source redirected to a disallowed %s", detail)}
 }
