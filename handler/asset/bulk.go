@@ -136,13 +136,21 @@ func downloadMissingFilesWithTimeout(ctx context.Context, workers int, names map
 	}
 
 	todo := make([]string, 0, len(names))
+	skipped := 0
 	for name := range names {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if assetdata.IsSIFACStagePackName(name) {
+			skipped++
+			continue
+		}
 		if _, ok := localPath(name); !ok {
 			todo = append(todo, name)
 		}
+	}
+	if skipped > 0 {
+		log.Printf("download_packs: skipped %d SIFAC stage packs (use download_sifac_stages)\n", skipped)
 	}
 	total := len(todo)
 	log.Printf("download_packs: %d missing of %d; downloading %d at a time\n", total, len(names), workers)
@@ -253,6 +261,9 @@ queue:
 }
 
 func downloadSelectedPack(ctx context.Context, host, name string, progress *int64) error {
+	if assetdata.IsSIFACStagePackName(name) {
+		return errSIFACStageNotFromCDN
+	}
 	if pack, compact := assetdata.FindGLPreviewPack(name); compact {
 		data, err := prepareGLPreviewPackContext(ctx, pack, nil, true)
 		if err == nil {

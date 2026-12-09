@@ -45,6 +45,7 @@
 
     <string name="act_download_archive">Download missing game files (archive.org)</string>
     <string name="act_download_packs">Download missing…</string>
+    <string name="act_download_sifac_stages">Download all SIFAC stages (~1 GB)</string>
     <string name="act_cdn_cache">CDN cache on/off</string>
     <string name="act_import_addon">Import addon zip</string>
     <string name="act_rebuild_assets">Rebuild master data</string>
@@ -94,6 +95,7 @@
     <string name="region_jp">JP (Japan)</string>
     <string name="region_both">Both (GL + JP)</string>
     <string name="confirm_download_packs">Use the configured original CDN to download missing files for the selected region, game platform and game language, including required shared files. Selected and missing counts appear in the console after scanning. Wi-Fi is recommended.</string>
+    <string name="confirm_download_sifac_stages">Download all %1$d converted SIFAC stages (%2$s) from the Elichika stage library (archive.org, then GitHub if that fails). Each file is checked by size and SHA-256. Stages already present at their current version are skipped; only new or updated stages are downloaded. Files are kept in the shared packs folder and survive app updates. Wi-Fi is recommended.</string>
     <string name="confirm_stops_server">The running server will be stopped first.</string>
     <string name="reset_server_title">Reset server</string>
     <string name="reset_server_msg">This restores the ORIGINAL (vanilla) game data and removes EVERY installed or cloned mod costume / live / card. It ALSO resets ALL accounts back to a new-account state.\n\nLogins are kept, so the game client keeps working — it will just see a fresh server.\n\nKept: settings (config), downloaded game packs, and your files in Download/sukusta (mod zips, extracted/modded bundles, backups).\n\nThis CANNOT be undone. If you might want your data back, make a DB backup (Server content tab) and export your account (Account tab) first.</string>
@@ -190,6 +192,7 @@
     <string name="archive_download_bytes">%1$s / %2$s</string>
     <string name="archive_download_invalid_scope">Select an Archive scope to download.</string>
     <string name="archive_download_unavailable">The archive.org publication is still pending verification. Choose CDN under Download missing.</string>
+    <string name="sifac_stages_unavailable">This build lists no SIFAC stages yet. Nothing was downloaded and the server was not stopped.</string>
     <string name="archive_download_start">[archive] Preparing %1$s / %2$s / %3$s…</string>
     <string name="archive_download_done">[archive] Complete. Selected files have been verified; the server remains stopped.</string>
     <string name="archive_download_cancelled">[archive] Cancelled. Verified files are kept for the next download.</string>

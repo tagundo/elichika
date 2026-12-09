@@ -35,6 +35,17 @@
       "stop_server": true
     },
     {
+      "id": "download_sifac_stages",
+      "label_id": "act_download_sifac_stages",
+      "label": "Download all SIFAC stages (~1 GB)",
+      "group": "grp_downloads",
+      "type": "binary",
+      "args": [
+        "download_sifac_stages"
+      ],
+      "stop_server": true
+    },
+    {
       "id": "cdn_cache_toggle",
       "label_id": "act_cdn_cache",
       "label": "CDN cache on/off",

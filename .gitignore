@@ -26,6 +26,9 @@ template.go
 __pycache__/
 *.pyc
 !/clientdb/upgrades/jp_global_translations.json
+# The pinned SIFAC stage library (embedded with go:embed) and its shared Go/Python test cases.
+!/assetdata/sifac_stage_library.json
+!/tests/fixtures/sifac_stage_library_cases.json
 
 # Managed APK runtime state and private update backups.
 /.payload-upgrade/

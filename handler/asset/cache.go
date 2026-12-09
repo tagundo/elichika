@@ -16,6 +16,7 @@ import (
 	"elichika/config"
 	"elichika/log"
 
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -61,14 +62,36 @@ func cdnGetForRequest(url string, request *http.Request) (*http.Response, error)
 }
 
 func cdnGetWithContext(ctx context.Context, url string, request *http.Request) (*http.Response, error) {
+	return getWithRetry(ctx, cdnHTTPClient(request), url)
+}
+
+// retryBackoff is the delay unit between attempts (attempt n waits n units). Tests shorten it.
+var retryBackoff = 400 * time.Millisecond
+
+// retryStatusError is the last 5xx after every attempt. Its text is unchanged from the CDN path;
+// the SIFAC stage path reports only the status code.
+type retryStatusError struct {
+	code int
+	url  string
+}
+
+func (e *retryStatusError) Error() string { return fmt.Sprintf("status %d for %s", e.code, e.url) }
+
+// noRetryError marks a client error (such as a refused redirect) that another attempt cannot fix.
+type noRetryError struct{ error }
+
+func (e noRetryError) Unwrap() error { return e.error }
+
+// getWithRetry is the shared retry loop: up to 4 attempts with a growing backoff, retrying
+// connection errors and 5xx; a 4xx is returned at once so the caller can try another source.
+func getWithRetry(ctx context.Context, client *http.Client, url string) (*http.Response, error) {
 	var lastErr error
-	client := cdnHTTPClient(request)
 	for attempt := 0; attempt < 4; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if attempt > 0 {
-			timer := time.NewTimer(time.Duration(attempt) * 400 * time.Millisecond)
+			timer := time.NewTimer(time.Duration(attempt) * retryBackoff)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
@@ -82,12 +105,16 @@ func cdnGetWithContext(ctx context.Context, url string, request *http.Request) (
 		}
 		res, err := client.Do(req)
 		if err != nil {
+			var final noRetryError
+			if errors.As(err, &final) {
+				return nil, err
+			}
 			lastErr = err
 			continue
 		}
 		if res.StatusCode >= 500 {
 			res.Body.Close()
-			lastErr = fmt.Errorf("status %d for %s", res.StatusCode, url)
+			lastErr = &retryStatusError{res.StatusCode, url}
 			continue
 		}
 		return res, nil
@@ -110,7 +137,7 @@ func cdnGetRangeWithContext(ctx context.Context, url string, start, end int, req
 			return nil, err
 		}
 		if attempt > 0 {
-			timer := time.NewTimer(time.Duration(attempt) * 400 * time.Millisecond)
+			timer := time.NewTimer(time.Duration(attempt) * retryBackoff)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
@@ -391,6 +418,9 @@ func moveToCache(src, dst string) error {
 
 // downloadPack downloads a whole pack/metapack file from the upstream CDN into dest atomically.
 func downloadPack(fileName, dest string, request *http.Request) error {
+	if assetdata.IsSIFACStagePackName(fileName) {
+		return errSIFACStageNotFromCDN
+	}
 	url, err := sourceCDNURL(*config.Conf.CdnServer, fileName, request)
 	if err != nil {
 		return err

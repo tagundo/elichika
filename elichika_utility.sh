@@ -195,11 +195,30 @@ download_archive_menu() {
     run_game_download download_archive "$@"
 }
 
+# Converted SIFAC stages are separate files listed in
+# assetdata/sifac_stage_library.json; the server fetches them from the
+# maintainer's archive.org item (GitHub release as fallback), never the CDN.
+download_sifac_stages() {
+    local manifest=assetdata/sifac_stage_library.json count bytes
+    # The manifest is kept in canonical form (sifac_stage_library.py check),
+    # so stage fields sit at exactly six spaces; link contents are deeper.
+    if [ ! -f "$manifest" ] || ! grep -q '^      "pack_name": ' "$manifest"; then
+        echo "No SIFAC stages are listed in this build yet."
+        read -r -p "Press Enter to continue... " _dummy_sifac_stages
+        return
+    fi
+    count=$(grep -c '^      "pack_name": ' "$manifest")
+    bytes=$(awk '/^      "size": / { gsub(/[^0-9]/, ""); total += $0 } END { printf "%.0f", total }' "$manifest")
+    echo "$count SIFAC stages, about $((bytes / 1048576)) MB."
+    run_game_download download_sifac_stages
+}
+
 download_missing_menu() {
     clear
     echo "==== Download missing game files ===="
     echo "1. CDN"
     echo "2. archive.org"
+    echo "3. SIFAC stages (all, about 1 GB, from archive.org/GitHub)"
     echo "0. Back"
     echo ""
 
@@ -208,6 +227,7 @@ download_missing_menu() {
     case "${download_source:-1}" in
         1) download_missing_cdn ;;
         2) download_archive_menu --missing ;;
+        3) download_sifac_stages ;;
         0) return ;;
         *)
             echo "Invalid download source."
@@ -261,7 +281,7 @@ while true; do
     echo "5. Reset CDN to default (public server)"
     echo "6. CDN Cache: $cache_state (store game files locally & serve them)"
     echo "7. Download game files from archive.org"
-    echo "8. Download missing game files (CDN or archive.org)"
+    echo "8. Download missing game files (CDN, archive.org or SIFAC stages)"
     echo "9. Developer Menu"
     echo "10. Modding Menu"
     echo "0. Exit"

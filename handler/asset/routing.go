@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"unicode"
@@ -129,6 +130,10 @@ func sourceCDNURL(base, file string, request *http.Request) (string, error) {
 		!validAssetPath(file, true) {
 		return "", fmt.Errorf("configure a valid original-game source CDN")
 	}
+	// The backstop for every CDN code path: SIFAC stage packs come only from the stage library.
+	if assetdata.IsSIFACStagePackName(path.Base(file)) {
+		return "", errSIFACStageNotFromCDN
+	}
 	if request != nil {
 		self, err := clientAssetBase(request)
 		if err != nil {
@@ -180,6 +185,11 @@ func packDownloadURL(pack, self string, request *http.Request) (string, error) {
 		return "", fmt.Errorf("invalid asset pack name")
 	}
 	if _, compact := assetdata.FindGLPreviewPack(pack); compact {
+		return self + "/" + escapedAssetPath(pack), nil
+	}
+	if assetdata.IsSIFACStagePackName(pack) {
+		// Every config mode: Elichika serves stage packs itself (fetched from archive.org or
+		// GitHub, never from cdn_server), and the game is never redirected for one.
 		return self + "/" + escapedAssetPath(pack), nil
 	}
 	data := assetdata.GetDownloadData(pack)

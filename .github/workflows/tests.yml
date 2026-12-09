@@ -45,6 +45,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -p 'test_archive_profile_download*.py' -v
           python3 -m unittest discover -s tests -p test_archive_worker_fence.py -v
+          python3 -m unittest discover -s tests -p 'test_sifac_stage_*.py' -v
 
       - name: Check costume extraction and installer lifecycle
         run: |

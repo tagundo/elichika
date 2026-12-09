@@ -69,6 +69,10 @@ func staticWhole(ctx *gin.Context) {
 		serveGLPreviewPack(ctx, pack)
 		return
 	}
+	if assetdata.IsSIFACStagePackName(file) {
+		serveSIFACStage(ctx, file)
+		return
+	}
 
 	if p, ok := localPath(file); ok { // already cached, or migrated from static
 		ctx.File(p)

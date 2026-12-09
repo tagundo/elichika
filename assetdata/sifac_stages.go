@@ -1,0 +1,464 @@
+package assetdata
+
+// SIFAC stage library: converted SIFAC stage packs are separate data, one file per stage, each with
+// its own version. They never ship inside an app. The list of stages, with each file's exact size and
+// SHA-256, is pinned in sifac_stage_library.json and embedded into the binary: nothing at runtime
+// reads a manifest from disk, config or the network. handler/asset serves and fetches the files.
+//
+// Every pack name that starts with "sifacstage_" (in any letter case) belongs to this feature and
+// is never handed to the original-game CDN code, whether or not the manifest lists it.
+//
+// Contract for the song x stage link step (not implemented here):
+//   - Read stages through FindSIFACStage/Lookup (Go) or sifac_stage_library.load_manifest()
+//     (Python); never hard-code a pack name. The "link" object is reserved for that step and is
+//     not interpreted by schema 1.
+//   - Name sifacstage_ packs only in GL Android catalogs, as whole files (metapack_name NULL).
+//     iOS catalogs keep the donor's stock pack: stage packs are Android Unity bundles.
+//   - When a stage gets a new version, rebind every catalog row to the new pack_name and size
+//     before the server serves requests. Older names stay fetchable only while a build lists them.
+//   - Python tools that fetch catalog names from the CDN (llas_asset_extractor and the costume CDN
+//     tools) must skip sifacstage_ names once a catalog can contain them.
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"unicode"
+	"unicode/utf8"
+
+	"elichika/log"
+)
+
+//go:embed sifac_stage_library.json
+var sifacStageLibraryJSON []byte
+
+const (
+	SIFACStageManifestSchema = 1
+	SIFACStageMaxSize        = 256 << 20
+	SIFACStageMaxStages      = 512
+	SIFACStageMaxVersion     = 999999
+	// The reserved link object is measured as UTF-8 bytes of its compact form (the source text
+	// without insignificant whitespace). Python's canonical manifest compacts to the same bytes.
+	SIFACStageMaxLinkBytes = 64 << 10
+	SIFACStageMaxLinkDepth = 32
+	sifacStagePrefix       = "sifacstage_"
+)
+
+var (
+	sifacArchiveItemPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{2,99}$`)
+	sifacReleaseTagPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
+	sifacStageIDPattern     = regexp.MustCompile(`^st[0-9]{3,4}$`)
+	sifacStageSourcePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+	sifacStageSHA256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+	sifacLibraryKeys = []string{"schema", "archive_item", "github_release_tag", "stages"}
+	sifacStageKeys   = []string{"id", "source", "version", "platform", "pack_name", "file", "size", "sha256"}
+)
+
+type SIFACStage struct {
+	ID       string          `json:"id"`
+	Source   string          `json:"source"`
+	Version  int             `json:"version"`
+	Platform string          `json:"platform"`
+	PackName string          `json:"pack_name"`
+	File     string          `json:"file"`
+	Size     int64           `json:"size"`
+	SHA256   string          `json:"sha256"`
+	Link     json.RawMessage `json:"link,omitempty"`
+}
+
+type SIFACStageLibrary struct {
+	Schema           int          `json:"schema"`
+	ArchiveItem      string       `json:"archive_item"`
+	GitHubReleaseTag string       `json:"github_release_tag"`
+	Stages           []SIFACStage `json:"stages"`
+}
+
+// SIFACStagePackName derives the served pack name. A new version always gets a new name, because
+// the game checks packs by name and size only and skips names it already has.
+func SIFACStagePackName(id string, version int, sha256 string) string {
+	if len(sha256) > 16 {
+		sha256 = sha256[:16]
+	}
+	return sifacStagePrefix + id + "_v" + strconv.Itoa(version) + "_" + sha256
+}
+
+// ValidSIFACStageID reports whether id has the manifest's stage-id form (st011, st101, ...).
+func ValidSIFACStageID(id string) bool { return sifacStageIDPattern.MatchString(id) }
+
+// IsSIFACStagePackName reports whether name is in the reserved namespace. It is deliberately broad:
+// any letter case, including Unicode letters that case-insensitive filesystems treat as the same
+// ASCII letter (U+017F long s, U+0131 dotless i), so no alias of a stage file reaches the CDN code.
+func IsSIFACStagePackName(name string) bool {
+	rest := name
+	for _, want := range sifacStagePrefix {
+		got, size := utf8.DecodeRuneInString(rest)
+		if size == 0 || !sameLetterIgnoringCase(got, want) {
+			return false
+		}
+		rest = rest[size:]
+	}
+	return true
+}
+
+func sameLetterIgnoringCase(got, want rune) bool {
+	if got == want || unicode.ToUpper(got) == unicode.ToUpper(want) || unicode.ToLower(got) == unicode.ToLower(want) {
+		return true
+	}
+	for folded := unicode.SimpleFold(got); folded != got; folded = unicode.SimpleFold(folded) {
+		if folded == want {
+			return true
+		}
+	}
+	return false
+}
+
+// Find returns the stage whose current pack_name is exactly packName.
+func (l SIFACStageLibrary) Find(packName string) (SIFACStage, bool) {
+	for _, stage := range l.Stages {
+		if stage.PackName == packName {
+			return stage, true
+		}
+	}
+	return SIFACStage{}, false
+}
+
+// Lookup returns the stage with the given id.
+func (l SIFACStageLibrary) Lookup(id string) (SIFACStage, bool) {
+	for _, stage := range l.Stages {
+		if stage.ID == id {
+			return stage, true
+		}
+	}
+	return SIFACStage{}, false
+}
+
+var (
+	pinnedSIFACStageLibrary     SIFACStageLibrary
+	pinnedSIFACStageLibraryOnce sync.Once
+)
+
+// PinnedSIFACStageLibrary returns the manifest embedded in this build. An invalid manifest is logged
+// and treated as empty, so a server that does not use stages still starts; CI fails on it instead.
+func PinnedSIFACStageLibrary() SIFACStageLibrary {
+	pinnedSIFACStageLibraryOnce.Do(func() {
+		library, err := ParseSIFACStageLibrary(sifacStageLibraryJSON)
+		if err != nil {
+			log.Printf("sifac stage library: invalid pinned manifest: %v\n", err)
+			library = SIFACStageLibrary{Schema: SIFACStageManifestSchema}
+		}
+		pinnedSIFACStageLibrary = library
+	})
+	return pinnedSIFACStageLibrary
+}
+
+// FindSIFACStage looks packName up in the pinned manifest.
+func FindSIFACStage(packName string) (SIFACStage, bool) {
+	return PinnedSIFACStageLibrary().Find(packName)
+}
+
+// ParseSIFACStageLibrary decodes and validates a manifest. sifac_stage_library.py validate() applies
+// the same rules; tests/fixtures/sifac_stage_library_cases.json keeps the two identical.
+func ParseSIFACStageLibrary(data []byte) (SIFACStageLibrary, error) {
+	var library SIFACStageLibrary
+	if !utf8.Valid(data) {
+		return library, errors.New("manifest is not valid UTF-8")
+	}
+	if bytes.HasPrefix(data, []byte("\xef\xbb\xbf")) {
+		return library, errors.New("manifest starts with a byte order mark")
+	}
+	fields, err := strictJSONObject(data, sifacLibraryKeys, nil)
+	if err != nil {
+		return library, err
+	}
+	schema, err := strictJSONInt(fields["schema"], "schema")
+	if err != nil {
+		return library, err
+	}
+	if schema != SIFACStageManifestSchema {
+		return library, fmt.Errorf("unsupported schema %d", schema)
+	}
+	library.Schema = SIFACStageManifestSchema
+	if library.ArchiveItem, err = strictJSONString(fields["archive_item"], "archive_item"); err != nil {
+		return library, err
+	}
+	if library.ArchiveItem != "" && (!sifacArchiveItemPattern.MatchString(library.ArchiveItem) || strings.Contains(library.ArchiveItem, "..")) {
+		return library, fmt.Errorf("invalid archive_item %q", library.ArchiveItem)
+	}
+	if library.GitHubReleaseTag, err = strictJSONString(fields["github_release_tag"], "github_release_tag"); err != nil {
+		return library, err
+	}
+	if library.GitHubReleaseTag != "" && (!sifacReleaseTagPattern.MatchString(library.GitHubReleaseTag) || strings.Contains(library.GitHubReleaseTag, "..")) {
+		return library, fmt.Errorf("invalid github_release_tag %q", library.GitHubReleaseTag)
+	}
+	rawStages := fields["stages"]
+	if len(rawStages) == 0 || rawStages[0] != '[' {
+		return library, errors.New("stages must be an array")
+	}
+	var entries []json.RawMessage
+	if err := json.Unmarshal(rawStages, &entries); err != nil {
+		return library, fmt.Errorf("stages: %w", err)
+	}
+	if len(entries) > SIFACStageMaxStages {
+		return library, fmt.Errorf("too many stages (%d, at most %d)", len(entries), SIFACStageMaxStages)
+	}
+	if len(entries) != 0 && library.ArchiveItem == "" && library.GitHubReleaseTag == "" {
+		return library, errors.New("stages are listed but neither archive_item nor github_release_tag is set")
+	}
+	library.Stages = make([]SIFACStage, 0, len(entries))
+	ids, sources := map[string]bool{}, map[string]bool{}
+	for index, entry := range entries {
+		stage, err := parseSIFACStage(entry)
+		if err != nil {
+			return library, fmt.Errorf("stage %d: %w", index, err)
+		}
+		if ids[stage.ID] {
+			return library, fmt.Errorf("duplicate stage id %q", stage.ID)
+		}
+		if sources[stage.Source] {
+			return library, fmt.Errorf("duplicate stage source %q", stage.Source)
+		}
+		ids[stage.ID], sources[stage.Source] = true, true
+		library.Stages = append(library.Stages, stage)
+	}
+	return library, nil
+}
+
+func parseSIFACStage(raw json.RawMessage) (SIFACStage, error) {
+	var stage SIFACStage
+	fields, err := strictJSONObject(raw, sifacStageKeys, []string{"link"})
+	if err != nil {
+		return stage, err
+	}
+	if stage.ID, err = strictJSONString(fields["id"], "id"); err != nil {
+		return stage, err
+	}
+	if !ValidSIFACStageID(stage.ID) {
+		return stage, fmt.Errorf("invalid id %q", stage.ID)
+	}
+	if stage.Source, err = strictJSONString(fields["source"], "source"); err != nil {
+		return stage, err
+	}
+	if !sifacStageSourcePattern.MatchString(stage.Source) {
+		return stage, fmt.Errorf("invalid source %q", stage.Source)
+	}
+	version, err := strictJSONInt(fields["version"], "version")
+	if err != nil {
+		return stage, err
+	}
+	if version < 1 || version > SIFACStageMaxVersion {
+		return stage, fmt.Errorf("version %d is outside 1-%d", version, SIFACStageMaxVersion)
+	}
+	stage.Version = int(version)
+	if stage.Platform, err = strictJSONString(fields["platform"], "platform"); err != nil {
+		return stage, err
+	}
+	if stage.Platform != "android" {
+		return stage, fmt.Errorf("unsupported platform %q", stage.Platform)
+	}
+	if stage.Size, err = strictJSONInt(fields["size"], "size"); err != nil {
+		return stage, err
+	}
+	if stage.Size < 1 || stage.Size > SIFACStageMaxSize {
+		return stage, fmt.Errorf("size %d is outside 1-%d", stage.Size, SIFACStageMaxSize)
+	}
+	if stage.SHA256, err = strictJSONString(fields["sha256"], "sha256"); err != nil {
+		return stage, err
+	}
+	if !sifacStageSHA256Pattern.MatchString(stage.SHA256) {
+		return stage, errors.New("sha256 must be 64 lowercase hex digits")
+	}
+	if stage.PackName, err = strictJSONString(fields["pack_name"], "pack_name"); err != nil {
+		return stage, err
+	}
+	if want := SIFACStagePackName(stage.ID, stage.Version, stage.SHA256); stage.PackName != want {
+		return stage, fmt.Errorf("pack_name %q must be %q", stage.PackName, want)
+	}
+	if stage.File, err = strictJSONString(fields["file"], "file"); err != nil {
+		return stage, err
+	}
+	if stage.File != stage.PackName+".bin" {
+		return stage, fmt.Errorf("file %q must be %q", stage.File, stage.PackName+".bin")
+	}
+	if link, present := fields["link"]; present && string(link) != "null" {
+		if link[0] != '{' {
+			return stage, errors.New("link must be an object or null")
+		}
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, link); err != nil {
+			return stage, fmt.Errorf("link: %w", err)
+		}
+		if compact.Len() > SIFACStageMaxLinkBytes {
+			return stage, fmt.Errorf("link is larger than %d bytes", SIFACStageMaxLinkBytes)
+		}
+		if err := checkReservedJSON(compact.Bytes()); err != nil {
+			return stage, fmt.Errorf("link: %w", err)
+		}
+		stage.Link = json.RawMessage(compact.Bytes())
+	}
+	return stage, nil
+}
+
+// strictJSONObject decodes exactly one JSON object. Keys are matched exactly (encoding/json alone
+// would match them case-insensitively), every required key must be present, unknown and duplicate
+// keys are rejected, and nothing but whitespace may follow the object.
+func strictJSONObject(data []byte, required, optional []string) (map[string]json.RawMessage, error) {
+	allowed := make(map[string]bool, len(required)+len(optional))
+	for _, key := range required {
+		allowed[key] = true
+	}
+	for _, key := range optional {
+		allowed[key] = true
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	token, err := decoder.Token()
+	if err != nil {
+		return nil, err
+	}
+	if delim, ok := token.(json.Delim); !ok || delim != '{' {
+		return nil, errors.New("expected a JSON object")
+	}
+	fields := map[string]json.RawMessage{}
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, _ := token.(string)
+		if !allowed[key] {
+			return nil, fmt.Errorf("unknown field %q", key)
+		}
+		if _, duplicate := fields[key]; duplicate {
+			return nil, fmt.Errorf("duplicate field %q", key)
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return nil, err
+		}
+		fields[key] = value
+	}
+	if _, err := decoder.Token(); err != nil {
+		return nil, err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, errors.New("unexpected data after the JSON object")
+	}
+	for _, key := range required {
+		if _, present := fields[key]; !present {
+			return nil, fmt.Errorf("missing field %q", key)
+		}
+	}
+	return fields, nil
+}
+
+func strictJSONString(raw json.RawMessage, name string) (string, error) {
+	var value string
+	if len(raw) == 0 || raw[0] != '"' {
+		return "", fmt.Errorf("%s must be a string", name)
+	}
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return "", fmt.Errorf("%s: %w", name, err)
+	}
+	return value, nil
+}
+
+// strictJSONInt accepts only a JSON integer: no string, float, exponent, boolean or null.
+func strictJSONInt(raw json.RawMessage, name string) (int64, error) {
+	var value int64
+	if len(raw) == 0 || (raw[0] != '-' && (raw[0] < '0' || raw[0] > '9')) || bytes.ContainsAny(raw, ".eE") {
+		return 0, fmt.Errorf("%s must be an integer", name)
+	}
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return 0, fmt.Errorf("%s must be an integer", name)
+	}
+	return value, nil
+}
+
+// checkReservedJSON applies the rules Python's json module needs for the uninterpreted link object
+// to round-trip: no duplicate keys, at most SIFACStageMaxLinkDepth levels, finite numbers and no
+// unpaired UTF-16 surrogate escapes.
+func checkReservedJSON(data []byte) error {
+	if !pairedSurrogateEscapes(data) {
+		return errors.New("unpaired surrogate escape")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var walk func(depth int) error
+	walk = func(depth int) error {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		switch value := token.(type) {
+		case json.Number:
+			if _, err := strconv.ParseFloat(string(value), 64); err != nil {
+				return fmt.Errorf("number %s is out of range", value)
+			}
+		case json.Delim:
+			if depth >= SIFACStageMaxLinkDepth {
+				return fmt.Errorf("nested deeper than %d levels", SIFACStageMaxLinkDepth)
+			}
+			keys := map[string]bool{}
+			for decoder.More() {
+				if value == '{' {
+					key, err := decoder.Token()
+					if err != nil {
+						return err
+					}
+					if keys[key.(string)] {
+						return fmt.Errorf("duplicate key %q", key)
+					}
+					keys[key.(string)] = true
+				}
+				if err := walk(depth + 1); err != nil {
+					return err
+				}
+			}
+			if _, err := decoder.Token(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return walk(0)
+}
+
+func pairedSurrogateEscapes(data []byte) bool {
+	escape := func(at int) (rune, bool) {
+		if at+6 > len(data) || data[at] != '\\' || data[at+1] != 'u' {
+			return 0, false
+		}
+		value, err := strconv.ParseUint(string(data[at+2:at+6]), 16, 16)
+		return rune(value), err == nil
+	}
+	for index := 0; index < len(data); index++ {
+		if data[index] != '\\' {
+			continue
+		}
+		code, ok := escape(index)
+		if !ok {
+			index++ // an escaped quote or backslash
+			continue
+		}
+		switch {
+		case code >= 0xD800 && code < 0xDC00:
+			low, ok := escape(index + 6)
+			if !ok || low < 0xDC00 || low > 0xDFFF {
+				return false
+			}
+			index += 11
+		case code >= 0xDC00 && code <= 0xDFFF:
+			return false
+		default:
+			index += 5
+		}
+	}
+	return true
+}

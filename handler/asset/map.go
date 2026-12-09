@@ -18,7 +18,9 @@ func staticMap(ctx *gin.Context) {
 		return
 	}
 	downloadData := assetdata.GetDownloadData(file)
-	if downloadData.IsEntireFile || !validAssetPath(downloadData.File, false) {
+	// Stage packs are whole files served only by /static; never slice one out of a metapack.
+	if downloadData.IsEntireFile || !validAssetPath(downloadData.File, false) ||
+		assetdata.IsSIFACStagePackName(file) || assetdata.IsSIFACStagePackName(downloadData.File) {
 		ctx.Status(http.StatusBadRequest)
 		return
 	}

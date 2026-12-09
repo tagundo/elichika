@@ -19,6 +19,11 @@ import (
 func staticVirtual(ctx *gin.Context) {
 	file := ctx.Param("fileName")
 	downloadData := assetdata.GetDownloadData(file)
+	if assetdata.IsSIFACStagePackName(file) {
+		// Stage packs are whole files served only by /static, never ranges from the source CDN.
+		ctx.Status(http.StatusBadRequest)
+		return
+	}
 	if downloadData.IsEntireFile {
 		// The virtual endpoint only serves partial packs. A whole-file request here means a
 		// stale/unknown pack name; don't panic the request (the client can re-fetch it via the

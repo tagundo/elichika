@@ -1,0 +1,247 @@
+"""SIFAC stage library helper: shared validation cases, canonical manifest and upload layout."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import sifac_stage_library as library  # noqa: E402
+
+FIXTURE = ROOT / "tests/fixtures/sifac_stage_library_cases.json"
+SHIPPED = ROOT / "assetdata/sifac_stage_library.json"
+EMPTY = b'{\n  "schema": 1,\n  "archive_item": "",\n  "github_release_tag": "",\n  "stages": []\n}\n'
+
+
+class SIFACStageLibraryTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.manifest = self.root / "sifac_stage_library.json"
+        self.manifest.write_bytes(EMPTY)
+        self.out = self.root / "upload"
+
+    def pack(self, name, data):
+        path = self.root / "inputs" / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(data)
+        return path
+
+    def add(self, *stages, **options):
+        return library.add(self.manifest, self.out, list(stages), **options)
+
+    def test_validation_cases_match_go(self):
+        cases = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(cases), 40)
+        for case in cases:
+            with self.subTest(case["name"]):
+                if "text" in case:
+                    data = case["text"].encode("utf-8", "surrogatepass")
+                else:
+                    data = json.dumps(case["manifest"]).encode("utf-8")
+                try:
+                    library.parse_manifest(data)
+                    valid = True
+                except ValueError:
+                    valid = False
+                self.assertEqual(valid, case["valid"])
+                if "manifest" in case:
+                    try:
+                        library.validate(case["manifest"])
+                        self.assertTrue(case["valid"])
+                    except ValueError:
+                        self.assertFalse(case["valid"])
+
+    def test_limits_match_go(self):
+        sha = "ab" * 32
+        stages = []
+        for index in range(library.MAX_STAGES + 1):
+            name = library.pack_name(f"st{index:04d}", 1, sha)
+            stages.append({"id": f"st{index:04d}", "source": f"src_st{index:04d}", "version": 1, "platform": "android",
+                           "pack_name": name, "file": name + ".bin", "size": 1, "sha256": sha, "link": None})
+        manifest = {"schema": 1, "archive_item": "elichika-sifac-stages", "github_release_tag": "", "stages": stages[:-1]}
+        library.validate(manifest)
+        manifest["stages"] = stages
+        with self.assertRaises(ValueError):
+            library.validate(manifest)
+        manifest["stages"] = [dict(stages[0], link={"pad": "x" * (library.MAX_LINK_BYTES - 10)})]
+        library.validate(manifest)
+        manifest["stages"] = [dict(stages[0], link={"pad": "x" * (library.MAX_LINK_BYTES - 9)})]
+        with self.assertRaises(ValueError):
+            library.validate(manifest)
+        manifest["stages"] = [dict(stages[0], link={"x": 10 ** 400})]
+        with self.assertRaises(ValueError):
+            library.validate(manifest)
+
+    def test_shipped_manifest_is_valid_and_canonical(self):
+        data = SHIPPED.read_bytes()
+        self.assertEqual(library.dump_manifest(library.parse_manifest(data)), data)
+        self.assertEqual(library.check(SHIPPED), [])
+
+    def test_add_new_stages_writes_manifest_and_upload_layout(self):
+        first, second = os.urandom(4096), os.urandom(5000)
+        entries = self.add(("st101", "101_aqours", str(self.pack("b", second))),
+                           ("st011", "011_grandcastle", str(self.pack("a", first))),
+                           archive_item="elichika-sifac-stages", github_tag="sifac-stages")
+        manifest = library.load_manifest(self.manifest)
+        self.assertEqual([stage["id"] for stage in manifest["stages"]], ["st011", "st101"])
+        self.assertEqual(self.manifest.read_bytes(), library.dump_manifest(manifest))
+        for stage, data in zip(manifest["stages"], (first, second)):
+            sha = hashlib.sha256(data).hexdigest()
+            self.assertEqual(stage["version"], 1)
+            self.assertEqual(stage["sha256"], sha)
+            self.assertEqual(stage["size"], len(data))
+            self.assertEqual(stage["pack_name"], f"sifacstage_{stage['id']}_v1_{sha[:16]}")
+            self.assertEqual(stage["file"], stage["pack_name"] + ".bin")
+            self.assertIsNone(stage["link"])
+            self.assertEqual((self.out / "files" / stage["file"]).read_bytes(), data)
+        sums = (self.out / "SHA256SUMS").read_text().splitlines()
+        self.assertEqual(sums, [f"{s['sha256']}  {s['file']}" for s in sorted(manifest["stages"], key=lambda s: s["file"])])
+        self.assertEqual(entries["added"], ["st101", "st011"])
+        upload = {entry["file"]: entry for entry in entries["upload"]}
+        stage = manifest["stages"][0]
+        self.assertEqual(upload[stage["file"]], {
+            "file": stage["file"], "size": stage["size"], "sha256": stage["sha256"],
+            "archive_url": f"https://archive.org/download/elichika-sifac-stages/{stage['file']}",
+            "github_url": f"https://github.com/tagundo/elichika/releases/download/sifac-stages/{stage['file']}"})
+        self.assertEqual(json.loads((self.out / "entries.json").read_text()), entries)
+        self.assertEqual(library.check(self.manifest, self.out / "files"), [])
+
+    def test_add_unchanged_is_noop(self):
+        data = os.urandom(3000)
+        self.add(("st011", "011_grandcastle", str(self.pack("a", data))), archive_item="elichika-sifac-stages")
+        before = self.manifest.read_bytes()
+        files = sorted((self.out / "files").iterdir())
+        entries = self.add(("st011", "011_grandcastle", str(self.pack("copy", data))))
+        self.assertEqual(self.manifest.read_bytes(), before)
+        self.assertEqual(sorted((self.out / "files").iterdir()), files)
+        self.assertEqual((entries["unchanged"], entries["upload"]), (["st011"], []))
+
+    def test_changed_bytes_bump_version_and_keep_link(self):
+        self.add(("st011", "011_grandcastle", str(self.pack("a", b"version one"))), github_tag="sifac-stages")
+        manifest = library.load_manifest(self.manifest)
+        link = {"stage_master_id": 1900010011, "names": {"ja": "城", "en": "Castle"}, "op299_groups": [3, 4]}
+        manifest["stages"][0]["link"] = link
+        self.manifest.write_bytes(library.dump_manifest(manifest))
+        old = manifest["stages"][0]
+        entries = self.add(("st011", "011_grandcastle", str(self.pack("b", b"version two"))))
+        stage = library.load_manifest(self.manifest)["stages"][0]
+        self.assertEqual(entries["updated"], ["st011"])
+        self.assertEqual(stage["version"], 2)
+        self.assertEqual(stage["link"], link)
+        self.assertNotEqual(stage["pack_name"], old["pack_name"])
+        self.assertTrue(stage["pack_name"].startswith("sifacstage_st011_v2_"))
+        # The old version's upload file stays; both are listed in SHA256SUMS.
+        self.assertTrue((self.out / "files" / old["file"]).is_file())
+        self.assertEqual(len((self.out / "SHA256SUMS").read_text().splitlines()), 2)
+
+    def test_rejects_bad_inputs(self):
+        data = os.urandom(1000)
+        self.add(("st011", "011_grandcastle", str(self.pack("a", data))), archive_item="elichika-sifac-stages")
+        before = self.manifest.read_bytes()
+        sparse = self.root / "inputs" / "sparse"
+        with open(sparse, "wb") as output:
+            output.truncate(library.MAX_SIZE + 1)
+        conflict = library.pack_name("st013", 1, hashlib.sha256(b"new stage").hexdigest()) + ".bin"
+        (self.out / "files" / conflict).write_bytes(b"different bytes")
+        bad = {
+            "bad id": [("st11", "x", self.pack("b", b"1"))],
+            "source mismatch": [("st011", "other_source", self.pack("c", b"2"))],
+            "source in use": [("st013", "011_grandcastle", self.pack("d", b"3"))],
+            "duplicate id": [("st013", "s13", self.pack("e", b"4")), ("st013", "s13b", self.pack("f", b"5"))],
+            "empty file": [("st013", "s13", self.pack("g", b""))],
+            "too large": [("st013", "s13", sparse)],
+            "missing file": [("st013", "s13", self.root / "missing")],
+            "bad source": [("st013", "a/b", self.pack("h", b"6"))],
+            "upload conflict": [("st013", "s13", self.pack("i", b"new stage"))],
+        }
+        for label, stages in bad.items():
+            with self.subTest(label), self.assertRaises(ValueError):
+                self.add(*[(i, s, str(p)) for i, s, p in stages])
+            self.assertEqual(self.manifest.read_bytes(), before)
+        for options in ({"archive_item": "Bad"}, {"archive_item": "ab"}, {"github_tag": "a/b"}, {"github_tag": "-x"},
+                        {"archive_item": "", "github_tag": ""}):
+            with self.subTest(options), self.assertRaises(ValueError):
+                self.add(**options)
+            self.assertEqual(self.manifest.read_bytes(), before)
+        with self.assertRaises(ValueError):
+            library.add(self.manifest, ROOT / "sifac-upload", [])
+        self.assertFalse((ROOT / "sifac-upload").exists())
+        empty = self.root / "empty.json"
+        empty.write_bytes(EMPTY)
+        with self.assertRaises(ValueError):  # stages with no source configured
+            library.add(empty, self.out, [("st013", "s13", str(self.pack("j", b"7")))])
+        self.assertEqual(empty.read_bytes(), EMPTY)
+
+    def test_new_host_needs_every_current_file(self):
+        first, second = os.urandom(2000), os.urandom(2100)
+        self.add(("st011", "011_grandcastle", str(self.pack("a", first))),
+                 ("st013", "013_cyber", str(self.pack("b", second))), archive_item="elichika-sifac-stages")
+        before = self.manifest.read_bytes()
+        with self.assertRaises(ValueError):
+            self.add(github_tag="sifac-stages")
+        self.assertEqual(self.manifest.read_bytes(), before)
+        relocated_out = self.root / "relocated"
+        entries = library.add(self.manifest, relocated_out, [], github_tag="sifac-stages", relocate_files=self.out / "files")
+        self.assertEqual(entries["relocated"], ["st011", "st013"])
+        self.assertEqual(len(entries["upload"]), 2)
+        self.assertTrue(all("github_url" in entry for entry in entries["upload"]))
+        self.assertEqual(library.load_manifest(self.manifest)["github_release_tag"], "sifac-stages")
+        # Supplying the unchanged inputs again also stages them for the new host.
+        entries = library.add(self.manifest, self.root / "third", [("st011", "011_grandcastle", str(self.pack("c", first))),
+                                                                    ("st013", "013_cyber", str(self.pack("d", second)))],
+                              archive_item="elichika-sifac-stages-2")
+        self.assertEqual((entries["unchanged"], len(entries["upload"])), (["st011", "st013"], 2))
+
+    def test_check_files(self):
+        data = os.urandom(1500)
+        self.add(("st011", "011_grandcastle", str(self.pack("a", data))), archive_item="elichika-sifac-stages")
+        stage = library.load_manifest(self.manifest)["stages"][0]
+        folder = self.root / "downloaded"
+        folder.mkdir()
+        self.assertEqual(len(library.check(self.manifest, folder)), 1)
+        (folder / stage["file"]).write_bytes(data[:-1])
+        self.assertIn("bytes", library.check(self.manifest, folder)[0])
+        (folder / stage["file"]).write_bytes(bytes(len(data)))
+        self.assertIn("SHA-256", library.check(self.manifest, folder)[0])
+        (folder / stage["file"]).write_bytes(data)
+        self.assertEqual(library.check(self.manifest, folder), [])
+        self.manifest.write_bytes(self.manifest.read_bytes().replace(b'  "schema"', b'"schema"'))
+        self.assertIn("canonical", library.check(self.manifest)[0])
+        self.assertEqual(library.main(["format", "--manifest", str(self.manifest)]), 0)
+        self.assertEqual(library.check(self.manifest), [])
+
+    def test_cli_runs_isolated(self):
+        data = os.urandom(2048)
+        source = self.pack("a", data)
+        command = [sys.executable, "-I", str(ROOT / "sifac_stage_library.py")]
+        added = subprocess.run(command + ["add", "--out", str(self.out), "--manifest", str(self.manifest),
+                                          "--archive-item", "elichika-sifac-stages", "--github-tag", "sifac-stages",
+                                          "--stage", "st011", "011_grandcastle", str(source)],
+                               cwd=self.root, capture_output=True, text=True, timeout=60)
+        self.assertEqual(added.returncode, 0, added.stderr)
+        self.assertIn("added: st011", added.stdout)
+        self.assertIn("sha256sum -c ../SHA256SUMS", added.stdout)
+        checked = subprocess.run(command + ["check", "--manifest", str(self.manifest), "--files", str(self.out / "files")],
+                                 cwd=self.root, capture_output=True, text=True, timeout=60)
+        self.assertEqual(checked.returncode, 0, checked.stdout)
+        (self.out / "files" / library.load_manifest(self.manifest)["stages"][0]["file"]).unlink()
+        failed = subprocess.run(command + ["check", "--manifest", str(self.manifest), "--files", str(self.out / "files")],
+                                cwd=self.root, capture_output=True, text=True, timeout=60)
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("missing", failed.stdout)
+        refused = subprocess.run(command + ["add", "--out", str(self.out), "--manifest", str(self.manifest),
+                                            "--stage", "st11", "x", str(source)],
+                                 cwd=self.root, capture_output=True, text=True, timeout=60)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("invalid stage id", refused.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

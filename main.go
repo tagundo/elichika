@@ -54,6 +54,17 @@ func checkCli() bool {
 			os.Exit(1)
 		}
 	}
+	if os.Args[1] == "download_sifac_stages" {
+		// SIFAC stage library: archive.org first, then the GitHub release; never cdn_server.
+		workers, ids, err := asset.ParseSIFACStageOptions(os.Args[2:])
+		if err == nil {
+			err = asset.DownloadSIFACStages(workers, ids)
+		}
+		if err != nil {
+			log.Println("download_sifac_stages:", err)
+			os.Exit(1)
+		}
+	}
 	if os.Args[1] == "archive_required" {
 		if err := writeArchiveRequired(os.Stdout, os.Args[2:]); err != nil {
 			log.Println("archive_required:", err)

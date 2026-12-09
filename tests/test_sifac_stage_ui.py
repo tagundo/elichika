@@ -1,0 +1,96 @@
+"""The "download all SIFAC stages" option is wired the same way on every front end."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import sifac_stage_library  # noqa: E402
+
+ANDROID = ROOT / "android/app/src/main"
+STRINGS = ("act_download_sifac_stages", "confirm_download_sifac_stages", "sifac_stages_unavailable")
+
+
+class SIFACStageUITests(unittest.TestCase):
+    def test_android_action_runs_the_server_command(self):
+        actions = json.loads((ANDROID / "assets/actions.json").read_text(encoding="utf-8"))["actions"]
+        action = next(a for a in actions if a.get("id") == "download_sifac_stages")
+        self.assertEqual(action["group"], "grp_downloads")
+        self.assertEqual(action["type"], "binary")
+        self.assertEqual(action["args"], ["download_sifac_stages"])
+        self.assertIs(action["stop_server"], True)
+        self.assertEqual(action["label_id"], "act_download_sifac_stages")
+
+    def test_android_strings_exist_in_every_locale(self):
+        for folder in ("values", "values-ko", "values-ja"):
+            names = {e.get("name"): e.text for e in ET.parse(ANDROID / "res" / folder / "strings.xml").getroot()}
+            for key in STRINGS:
+                self.assertTrue(names.get(key), f"{folder}/strings.xml lacks {key}")
+            self.assertIn("%1$d", names["confirm_download_sifac_stages"])
+            self.assertIn("%2$s", names["confirm_download_sifac_stages"])
+
+    def test_android_confirmation_reads_the_copied_manifest(self):
+        source = (ANDROID / "java/com/tagundo/elichika/MainActivity.kt").read_text(encoding="utf-8")
+        self.assertIn('if (id == "download_sifac_stages") { confirmSifacStages(a); return }', source)
+        body = source.split("private fun confirmSifacStages(", 1)[1].split("private fun runBinary(", 1)[0]
+        self.assertIn('assets.open("sifac_stage_library.json")', body)
+        # An empty library is reported before anything can stop the server.
+        self.assertLess(body.index("sifac_stages_unavailable"), body.index("runBinary(a)"))
+        workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
+        for line in ("python3 -I sifac_stage_library.py check",
+                     "cp assetdata/sifac_stage_library.json android/app/src/main/assets/sifac_stage_library.json",
+                     "cmp assetdata/sifac_stage_library.json android/app/src/main/assets/sifac_stage_library.json"):
+            self.assertIn(line, workflow)
+
+    def test_server_command_and_ci_are_wired(self):
+        self.assertIn('os.Args[1] == "download_sifac_stages"', (ROOT / "main.go").read_text(encoding="utf-8"))
+        self.assertIn("-p 'test_sifac_stage_*.py'", (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8"))
+
+    @unittest.skipUnless(shutil.which("bash"), "bash is required")
+    def test_utility_script_option_skips_an_empty_library(self):
+        script = ROOT / "elichika_utility.sh"
+        subprocess.run(["bash", "-n", str(script)], check=True)
+        source = script.read_text(encoding="utf-8")
+        self.assertIn("3) download_sifac_stages ;;", source)
+        function = source.split("\ndownload_sifac_stages() {", 1)[1].split("\n}\n", 1)[0]
+        function = "download_sifac_stages() {" + function + "\n}\n"
+        self.assertIn("run_game_download download_sifac_stages", function)
+
+        sha = "ab" * 32
+        stages = []
+        for index, size in ((1, 3 << 20), (2, 5 << 20)):
+            stage_id = f"st{index:03d}"
+            name = sifac_stage_library.pack_name(stage_id, 1, sha)
+            stages.append({"id": stage_id, "source": f"stage{index}", "version": 1, "platform": "android",
+                           "pack_name": name, "file": name + ".bin", "size": size, "sha256": sha,
+                           "link": {"pack_name": "nested", "size": 1 << 30}})
+        listed = {"schema": 1, "archive_item": "elichika-sifac-stages",
+                  "github_release_tag": "sifac-stages", "stages": stages}
+        sifac_stage_library.validate(listed)
+
+        def run(manifest):
+            with tempfile.TemporaryDirectory() as directory:
+                if manifest is not None:
+                    (Path(directory) / "assetdata").mkdir()
+                    (Path(directory) / "assetdata/sifac_stage_library.json").write_bytes(manifest)
+                stub = 'run_game_download() { echo "RUN $*"; }\n' + function + "download_sifac_stages\n"
+                return subprocess.run(["bash", "-c", stub], cwd=directory, stdin=subprocess.DEVNULL,
+                                      capture_output=True, text=True, timeout=10).stdout
+
+        shipped = (ROOT / "assetdata/sifac_stage_library.json").read_bytes()
+        for manifest in (None, shipped):
+            output = run(manifest)
+            self.assertIn("No SIFAC stages are listed", output)
+            self.assertNotIn("RUN", output)
+        output = run(sifac_stage_library.dump_manifest(listed))
+        self.assertIn("2 SIFAC stages, about 8 MB.", output)
+        self.assertIn("RUN download_sifac_stages", output)
+
+
+if __name__ == "__main__":
+    unittest.main()
