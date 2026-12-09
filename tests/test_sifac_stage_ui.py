@@ -1,5 +1,6 @@
 """The "download all SIFAC stages" option is wired the same way on every front end."""
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -52,7 +53,20 @@ class SIFACStageUITests(unittest.TestCase):
         self.assertIn('os.Args[1] == "download_sifac_stages"', main)
         # Temp files of fills killed with the previous server are removed once it listens again.
         self.assertIn("go asset.SweepSIFACStageTempsAtStartup()", main)
-        self.assertIn("-p 'test_sifac_stage_*.py'", (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8"))
+
+    def test_ci_runs_these_tests_in_their_own_step(self):
+        # GitHub runs each `run:` block with bash -e, so a command after a failing one never runs.
+        # The SIFAC tests must be the only command of their step, ahead of the other test steps.
+        workflow = (ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8")
+        steps = re.split(r"\n(?=      - (?:name|uses):)", workflow)
+        owning = [index for index, step in enumerate(steps) if "test_sifac_stage_*.py" in step]
+        self.assertEqual(len(owning), 1, "the SIFAC tests must run in exactly one step")
+        step = steps[owning[0]]
+        commands = [line.strip() for line in step.split("run:", 1)[1].splitlines() if line.strip() not in ("", "|")]
+        self.assertEqual(commands, ["python3 -m unittest discover -s tests -p 'test_sifac_stage_*.py' -v"])
+        self.assertNotIn("if:", step)
+        first_test_step = next(index for index, text in enumerate(steps) if "run:" in text)
+        self.assertEqual(owning[0], first_test_step, "the SIFAC step must come before every other run step")
 
     @unittest.skipUnless(shutil.which("bash"), "bash is required")
     def test_utility_script_option_skips_an_empty_library(self):

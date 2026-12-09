@@ -29,6 +29,10 @@ jobs:
         with:
           python-version: "3.12"
 
+      # Standard library only. Its own step: bash -e stops a step at its first failing command.
+      - name: Check the SIFAC stage library helper and download options
+        run: python3 -m unittest discover -s tests -p 'test_sifac_stage_*.py' -v
+
       - name: Validate SQL migrations and animation mappings
         run: python3 assets/tests/validate_shooting_star.py
 
@@ -45,7 +49,6 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -p 'test_archive_profile_download*.py' -v
           python3 -m unittest discover -s tests -p test_archive_worker_fence.py -v
-          python3 -m unittest discover -s tests -p 'test_sifac_stage_*.py' -v
 
       - name: Check costume extraction and installer lifecycle
         run: |
