@@ -1,6 +1,10 @@
 name: Standalone GL native startup probe
 
 on:
+  # Verification-only trigger for this branch; not part of the delivered patch.
+  push:
+    branches: [claude/qa-gl-client-20261208.2]
+    paths: [.github/workflows/native-standalone-startup.yml]
   workflow_dispatch:
     inputs:
       settle_home:
@@ -50,7 +54,7 @@ jobs:
       - name: Verify native login and Light download on disposable Android
         shell: bash
         env:
-          SETTLE_HOME: ${{ inputs.settle_home }}
+          SETTLE_HOME: ${{ github.event_name == 'push' || inputs.settle_home }}
         run: |
           set -euo pipefail
           mode=--stock-download
