@@ -93,7 +93,8 @@
     <string name="region_jp">JP (일본)</string>
     <string name="region_both">둘 다 (GL + JP)</string>
     <string name="confirm_download_packs">설정된 원본 CDN에서 선택한 지역·게임 플랫폼·게임 언어에 필요한 누락 파일과 공용 파일을 받습니다. 검사 후 선택 범위와 누락 파일 수가 콘솔에 표시됩니다. Wi-Fi를 권장합니다.</string>
-    <string name="confirm_download_sifac_stages">변환된 SIFAC 스테이지 %1$d개 전체(%2$s)를 Elichika 스테이지 저장소(archive.org, 실패하면 GitHub)에서 받습니다. 각 파일은 크기와 SHA-256으로 확인합니다. 현재 버전이 이미 있는 스테이지는 건너뛰고, 새로 추가되거나 바뀐 스테이지만 받습니다. 파일은 공용 packs 폴더에 저장되어 앱을 업데이트해도 남습니다. Wi-Fi를 권장합니다.</string>
+    <string name="confirm_download_sifac_stages">변환된 SIFAC 스테이지 %1$d개를 확인하고, 없거나 바뀐 스테이지만 Elichika 스테이지 저장소(archive.org, 실패하면 GitHub)에서 받습니다(최대 %2$s). 각 파일은 크기와 SHA-256으로 확인합니다. 현재 버전이 이미 있는 스테이지는 건너뜁니다. 파일은 공용 packs 폴더에 저장되어 앱을 업데이트해도 남습니다. Wi-Fi를 권장합니다.</string>
+    <string name="confirm_download_sifac_stages_uncounted">이 빌드에 등록된 변환 SIFAC 스테이지를 모두 확인하고, 없거나 바뀐 스테이지만 Elichika 스테이지 저장소(archive.org, 실패하면 GitHub)에서 받습니다(최대 약 1GB). 각 파일은 크기와 SHA-256으로 확인합니다. 현재 버전이 이미 있는 스테이지는 건너뜁니다. 파일은 공용 packs 폴더에 저장되어 앱을 업데이트해도 남습니다. Wi-Fi를 권장합니다.</string>
     <string name="confirm_stops_server">실행 중인 서버가 먼저 중지됩니다.</string>
     <string name="reset_server_title">서버 초기화</string>
     <string name="reset_server_msg">원본(바닐라) 게임 데이터를 복원하여 설치·클론된 모든 모드 의상 / 라이브 / 카드를 제거합니다. 또한 모든 계정을 새 계정 상태로 초기화합니다.\n\n로그인 정보는 유지되므로 게임 클라이언트는 계속 접속됩니다 — 서버만 초기 상태로 돌아갑니다.\n\n유지되는 것: 설정(config), 다운로드한 게임 팩, Download/sukusta 안의 파일(모드 zip, 추출/수정 번들, 백업).\n\n되돌릴 수 없습니다. 데이터가 필요할 수 있다면 먼저 DB 백업(서버 콘텐츠 탭)과 계정 내보내기(유저 관리 탭)를 해두세요.</string>

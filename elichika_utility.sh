@@ -209,8 +209,14 @@ download_sifac_stages() {
     fi
     count=$(grep -c '^      "pack_name": ' "$manifest")
     bytes=$(awk '/^      "size": / { gsub(/[^0-9]/, ""); total += $0 } END { printf "%.0f", total }' "$manifest")
-    echo "$count SIFAC stages, about $((bytes / 1048576)) MB."
-    run_game_download download_sifac_stages
+    echo "$count SIFAC stages are listed ($((bytes / 1048576)) MB in total)."
+    echo "Only missing or changed stages are downloaded. The server is stopped first."
+    local answer
+    read -r -p "Download them now? [y/N]: " answer || return
+    case "$answer" in
+        y|Y|yes|YES|Yes) run_game_download download_sifac_stages ;;
+        *) echo "Cancelled." ;;
+    esac
 }
 
 download_missing_menu() {

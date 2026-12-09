@@ -14,7 +14,8 @@ sys.path.insert(0, str(ROOT))
 import sifac_stage_library  # noqa: E402
 
 ANDROID = ROOT / "android/app/src/main"
-STRINGS = ("act_download_sifac_stages", "confirm_download_sifac_stages", "sifac_stages_unavailable")
+STRINGS = ("act_download_sifac_stages", "confirm_download_sifac_stages", "confirm_download_sifac_stages_uncounted",
+           "sifac_stages_unavailable")
 
 
 class SIFACStageUITests(unittest.TestCase):
@@ -33,7 +34,9 @@ class SIFACStageUITests(unittest.TestCase):
             for key in STRINGS:
                 self.assertTrue(names.get(key), f"{folder}/strings.xml lacks {key}")
             self.assertIn("%1$d", names["confirm_download_sifac_stages"])
-            self.assertIn("%2$s", names["confirm_download_sifac_stages"])
+            # Only missing or changed stages are downloaded, so the listed total is an upper bound.
+            self.assertIn({"values": "up to %2$s", "values-ko": "최대 %2$s", "values-ja": "最大%2$s"}[folder],
+                          names["confirm_download_sifac_stages"])
 
     def test_android_confirmation_reads_the_copied_manifest(self):
         source = (ANDROID / "java/com/tagundo/elichika/MainActivity.kt").read_text(encoding="utf-8")
@@ -42,6 +45,10 @@ class SIFACStageUITests(unittest.TestCase):
         self.assertIn('assets.open("sifac_stage_library.json")', body)
         # An empty library is reported before anything can stop the server.
         self.assertLess(body.index("sifac_stages_unavailable"), body.index("runBinary(a)"))
+        # Only a copied manifest that lists nothing means "no stages": a local build without the copy
+        # asks without a count and lets the server command, whose embedded manifest decides, run.
+        self.assertIn("if (listed != null && (stages == null || stages.length() == 0))", body)
+        self.assertIn("R.string.confirm_download_sifac_stages_uncounted", body)
         workflow = (ROOT / ".github/workflows/android.yml").read_text(encoding="utf-8")
         for line in ("python3 -I sifac_stage_library.py check",
                      "cp assetdata/sifac_stage_library.json android/app/src/main/assets/sifac_stage_library.json",
@@ -90,13 +97,13 @@ class SIFACStageUITests(unittest.TestCase):
                   "github_release_tag": "sifac-stages", "stages": stages}
         sifac_stage_library.validate(listed)
 
-        def run(manifest):
+        def run(manifest, answer=""):
             with tempfile.TemporaryDirectory() as directory:
                 if manifest is not None:
                     (Path(directory) / "assetdata").mkdir()
                     (Path(directory) / "assetdata/sifac_stage_library.json").write_bytes(manifest)
                 stub = 'run_game_download() { echo "RUN $*"; }\n' + function + "download_sifac_stages\n"
-                return subprocess.run(["bash", "-c", stub], cwd=directory, stdin=subprocess.DEVNULL,
+                return subprocess.run(["bash", "-c", stub], cwd=directory, input=answer,
                                       capture_output=True, text=True, timeout=10).stdout
 
         shipped = (ROOT / "assetdata/sifac_stage_library.json").read_bytes()
@@ -104,9 +111,13 @@ class SIFACStageUITests(unittest.TestCase):
             output = run(manifest)
             self.assertIn("No SIFAC stages are listed", output)
             self.assertNotIn("RUN", output)
-        output = run(sifac_stage_library.dump_manifest(listed))
-        self.assertIn("2 SIFAC stages, about 8 MB.", output)
-        self.assertIn("RUN download_sifac_stages", output)
+        # The server is stopped and about 1 GB may follow, so the option asks first; only yes runs it.
+        for answer in ("", "\n", "n\n", "no\n", "x\n"):
+            output = run(sifac_stage_library.dump_manifest(listed), answer)
+            self.assertIn("2 SIFAC stages are listed (8 MB in total)", output)
+            self.assertNotIn("RUN", output, repr(answer))
+        for answer in ("y\n", "Y\n", "yes\n"):
+            self.assertIn("RUN download_sifac_stages", run(sifac_stage_library.dump_manifest(listed), answer), repr(answer))
 
 
 if __name__ == "__main__":

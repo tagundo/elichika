@@ -7,7 +7,8 @@
 
 원본 게임 CDN(`cdn_server`)에서는 절대 받지 않고, 게임을 CDN으로 보내지도 않습니다.
 스테이지 목록, 크기, SHA-256은 `assetdata/sifac_stage_library.json`(매니페스트)에 고정되어 바이너리에 들어갑니다.
-Android 빌드는 같은 매니페스트를 APK assets에도 복사해 확인 창에 개수와 크기를 보여 줍니다.
+Android 빌드는 같은 매니페스트를 APK assets에도 복사해 확인 창에 개수와 최대 크기를 보여 줍니다.
+(복사본이 없는 로컬 빌드는 개수 없이 확인 창만 보여 주고, 받을 목록은 서버의 매니페스트를 따릅니다.)
 매니페스트를 바꾼 뒤 새 빌드를 내야 사용자에게 반영됩니다.
 
 ## 1. 업로드 폴더 만들기
@@ -35,6 +36,7 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
   - `SHA256SUMS`: 매니페스트에 고정한 SHA-256 (`files/…`, `relocate/…` 경로).
   - `entries.json`: 확인용, 올리지 않음. 곳별 업로드 목록 `archive_upload`, `github_upload`가 들어 있습니다.
 - 확인: `cd "$OUT" && sha256sum -c SHA256SUMS` (모두 OK여야 올립니다)
+  macOS에는 `sha256sum`이 없을 수 있으니 `cd "$OUT" && shasum -a 256 -c SHA256SUMS`를 씁니다.
 - 명령이 끝나면 이번 실행에 맞는 업로드 명령을 곳별로 출력합니다. **출력된 명령을 그대로 쓰세요.**
 - 폴더는 다 만들어진 뒤에 한 번에 생기고, 매니페스트는 맨 마지막에 바뀝니다.
   중간에 실패하면 폴더도 생기지 않고 매니페스트도 그대로이므로 같은 명령을 다시 실행하면 됩니다.
@@ -116,3 +118,5 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
   팩 캐시 폴더의 파일 이름에는 `.bin`이 없습니다. `.bin`은 archive.org와 GitHub에 올리는 파일 이름에만 붙습니다.
 - 저장 위치는 팩 캐시 폴더입니다(Android: 공용 Download/sukusta/packs, PC: `cdn_cache_dir` 또는 `static/`).
   앱을 업데이트해도 남습니다. 파일을 지우면 필요할 때 다시 받습니다.
+- 관리 화면(adminui)의 "Clear Pack Cache"는 팩 캐시 폴더를 비우므로 받아 둔 스테이지 파일도 함께 지웁니다.
+  지운 스테이지는 게임이 요청할 때 다시 받고, 미리 받아 두려면 "SIFAC 스테이지 전체 받기"를 다시 실행합니다.

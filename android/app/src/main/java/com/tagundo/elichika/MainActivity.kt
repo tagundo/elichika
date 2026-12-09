@@ -1109,20 +1109,23 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * One extra data-download option: every SIFAC stage from the stage library (archive.org, then
-     * GitHub; never the CDN). The build copies the pinned manifest into the APK, so a build that
-     * lists no stage says so here instead of stopping the server for nothing.
+     * GitHub; never the CDN). The CI build copies the pinned manifest into the APK, so a build that
+     * lists no stage says so here instead of stopping the server for nothing. A local build without
+     * that copy asks without a count; the server command reads the manifest embedded in its binary.
      */
     private fun confirmSifacStages(a: JSONObject) {
-        val stages = runCatching {
-            JSONObject(assets.open("sifac_stage_library.json").bufferedReader().use { it.readText() }).getJSONArray("stages")
-        }.getOrNull()
-        if (stages == null || stages.length() == 0) {
+        val listed = runCatching { assets.open("sifac_stage_library.json").bufferedReader().use { it.readText() } }.getOrNull()
+        val stages = listed?.let { runCatching { JSONObject(it).getJSONArray("stages") }.getOrNull() }
+        if (listed != null && (stages == null || stages.length() == 0)) {
             Bus.log(getString(R.string.sifac_stages_unavailable))
             return
         }
-        val bytes = (0 until stages.length()).sumOf { stages.getJSONObject(it).optLong("size") }
-        var msg = getString(R.string.confirm_download_sifac_stages, stages.length(),
-            android.text.format.Formatter.formatFileSize(this, bytes))
+        // The size is an upper bound: stages already verified on disk are skipped.
+        var msg = if (stages == null) getString(R.string.confirm_download_sifac_stages_uncounted) else {
+            val bytes = (0 until stages.length()).sumOf { stages.getJSONObject(it).optLong("size") }
+            getString(R.string.confirm_download_sifac_stages, stages.length(),
+                android.text.format.Formatter.formatFileSize(this, bytes))
+        }
         if (Bus.serverRunning) msg += "\n\n" + getString(R.string.confirm_stops_server)
         appDialog()
             .setTitle(R.string.act_download_sifac_stages)

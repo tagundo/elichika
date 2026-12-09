@@ -326,7 +326,8 @@ class SIFACStageLibraryTests(unittest.TestCase):
         readme = (ROOT / "docs/sifac_stage_library.ko.md").read_text(encoding="utf-8")
         for text in ('--metadata="collection:opensource_media"', '--metadata="elichikaaccount:tagundo"', "elichikasession",
                      "--checksum --no-derive", "https://archive.org/upload/?identifier=", "https://archive.org/details/",
-                     "gh release create", "--latest=false", "relocate/", "--only-present", "cd \"$OUT\" && sha256sum -c SHA256SUMS"):
+                     "gh release create", "--latest=false", "relocate/", "--only-present", "cd \"$OUT\" && sha256sum -c SHA256SUMS",
+                     "shasum -a 256 -c SHA256SUMS", "Clear Pack Cache"):
             self.assertIn(text, readme)
         self.assertNotIn("../SHA256SUMS", readme)
 
@@ -398,6 +399,7 @@ class SIFACStageLibraryTests(unittest.TestCase):
         self.assertEqual(added.returncode, 0, added.stderr)
         self.assertIn("added: st011", added.stdout)
         self.assertIn(f"cd {self.out} && sha256sum -c SHA256SUMS", added.stdout)
+        self.assertIn("macOS: shasum -a 256 -c SHA256SUMS", added.stdout)
         self.assertIn("new --out folder", added.stdout)
         checked = subprocess.run(command + ["check", "--manifest", str(self.manifest), "--files", str(self.out / "files")],
                                  cwd=self.root, capture_output=True, text=True, timeout=60)

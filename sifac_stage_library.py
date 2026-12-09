@@ -526,7 +526,8 @@ def next_steps(out, entries):
     relocating = any(entry["folder"] == "relocate" for entry in entries["upload"])
     lines = [f"Next steps (docs/sifac_stage_library.ko.md). {out}/files holds this run's new or updated stage files, "
              "for every host" + (f"; {out}/relocate holds existing stage files for the new host only" if relocating else "") + ":",
-             f"  1. cd {out} && sha256sum -c SHA256SUMS   (checks the copies against the pinned SHA-256)"]
+             f"  1. cd {out} && sha256sum -c SHA256SUMS   (checks the copies against the pinned SHA-256)",
+             "     macOS: shasum -a 256 -c SHA256SUMS"]
     step = 1
     if item:
         step += 1
