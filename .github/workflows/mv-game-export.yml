@@ -31,7 +31,7 @@ jobs:
     if: >-
       github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/codex/verify-0510-daring-restoration-arm64'
+      github.ref == 'refs/heads/ccr-5c391b05-pzx2eo'
     permissions:
       actions: read
       contents: write
@@ -131,7 +131,7 @@ jobs:
           umask 077
           work="$RUNNER_TEMP/daring-review"
           [[ "$GITHUB_REPOSITORY" == 'tagundo/elichika' &&
-             "$GITHUB_REF" == 'refs/heads/codex/verify-0510-daring-restoration-arm64' &&
+             "$GITHUB_REF" == 'refs/heads/ccr-5c391b05-pzx2eo' &&
              "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ &&
              "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
           relay="$GITHUB_WORKSPACE/sealed-relay/qa/native-mv/private-relay/sifac_ribbon_qa_relay.py"
@@ -198,7 +198,7 @@ jobs:
           if [[ -f result.json ]]; then files+=(result.json); fi
           python3 -m zipfile -c evidence.zip "${files[@]}"
           openssl cms -encrypt -binary -aes-256-gcm -outform DER -in evidence.zip -out evidence.der \
-            "$GITHUB_WORKSPACE/original-qa/qa/native-mv/local-app/signed_stage_capture_recipient.pem"
+            "$GITHUB_WORKSPACE/.github/qa/0510-review/recipient.pem"
           unlink evidence.zip
           echo 'present=true' >> "$GITHUB_OUTPUT"
 

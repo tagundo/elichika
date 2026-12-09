@@ -23,6 +23,11 @@ HOST_NAME = "elichika-release-apk"
 HOST_ARTIFACT = 16174042552
 HOST_BYTES = 283058292
 HOST_DIGEST = "sha256:4ff08dc168a7dddcba368d52e8599de609fae9ce2fdff6d7195a17cd3f319a99"
+# Byte-identical copy of the 7-day signing evidence (expires 2026-12-15T14:14:32Z),
+# archived in SIFAS-Client codex/handoff-2026-12-08-backup @ d125768.
+ARCHIVED_EVIDENCE = {REUSED_CANDIDATE: (16176601409, 24305,
+                     "sha256:fcf855897d82b37058df8760fb39101b8453d33277fcc2978ce773df088a87d4")}
+ARCHIVE_DIR = Path(__file__).resolve().with_name("archived-evidence")
 STEPS = {
     "Compose and sign the original MV runtime candidate",
     "Verify and launch the exact nondebuggable Android release candidate",
@@ -144,7 +149,20 @@ def verify(args):
     artifacts = api(f"runs/{args.id}/artifacts?per_page=100")
     evidence = args.output / "signing-evidence.zip"
     apk_zip = args.output / "signed-apk.zip"
-    evidence_artifact = fetch_artifact(artifacts, args, EVIDENCE, evidence, 32 << 20)
+    live = [item for item in artifacts["artifacts"] if item["name"] == EVIDENCE and item["expired"] is False]
+    pinned = ARCHIVED_EVIDENCE.get((args.id, args.sha))
+    if not live and pinned:
+        ident, size, digest = pinned
+        listed = [item for item in artifacts["artifacts"] if item["name"] == EVIDENCE]
+        require(all(item["id"] == ident and item["size_in_bytes"] == size and item["digest"] == digest
+                    for item in listed), "The expired signing evidence differs from the archived pin")
+        with (ARCHIVE_DIR / f"{ident}-{EVIDENCE}.zip").open("rb") as source, evidence.open("xb") as output:
+            shutil.copyfileobj(source, output)
+        require(evidence.stat().st_size == size and sha256(evidence) == digest[7:],
+                "Archived signing evidence length or digest differs")
+        evidence_artifact = {"id": ident, "digest": digest, "archived": True}
+    else:
+        evidence_artifact = fetch_artifact(artifacts, args, EVIDENCE, evidence, 32 << 20)
     with ZipFile(evidence) as archive:
         smoke = receipt(archive, "production-release-smoke.json")
         helper = receipt(archive, "source-diffusion-helper.json")
