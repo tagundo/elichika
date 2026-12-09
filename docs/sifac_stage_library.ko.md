@@ -28,6 +28,8 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
 - 입력 파일은 링크하지 않고 복사합니다. 복사본을 다시 해시해 매니페스트 값과 다르면 아무것도 쓰지 않고 멈춥니다.
   복사한 뒤 원본 파일을 다시 변환해도 업로드 파일은 바뀌지 않습니다.
 - 처음에는 `--archive-item`과 `--github-tag` 중 하나 이상이 필요합니다. 그다음부터는 생략하면 매니페스트 값을 그대로 씁니다.
+- `--archive-item`을 처음 주면 `add`가 archive.org 소유 표시에 쓸 세션 값(32자리 16진수)을 한 번 만들어
+  매니페스트의 `archive_session`에 적습니다. 그 뒤로는 이 값을 계속 쓰며, 손으로 바꾸지 않습니다(2절).
 - 새 스테이지는 버전 1, 내용이 바뀐 스테이지는 버전이 1 올라가고
   새 이름 `sifacstage_<id>_v<버전>_<sha256 앞 16자>.bin`이 생깁니다. 그대로인 스테이지는 아무것도 바뀌지 않습니다.
 - 결과:
@@ -38,27 +40,42 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
 - 확인: `cd "$OUT" && sha256sum -c SHA256SUMS` (모두 OK여야 올립니다)
   macOS에는 `sha256sum`이 없을 수 있으니 `cd "$OUT" && shasum -a 256 -c SHA256SUMS`를 씁니다.
 - 명령이 끝나면 이번 실행에 맞는 업로드 명령을 곳별로 출력합니다. **출력된 명령을 그대로 쓰세요.**
+  폴더 경로는 절대 경로에 따옴표를 붙여 출력하므로, 경로에 공백이 있어도 어느 폴더에서든 그대로 붙여 넣으면 됩니다.
 - 폴더는 다 만들어진 뒤에 한 번에 생기고, 매니페스트는 맨 마지막에 바뀝니다.
   중간에 실패하면 폴더도 생기지 않고 매니페스트도 그대로이므로 같은 명령을 다시 실행하면 됩니다.
 
 ## 2. archive.org에 올리기 (1순위)
 
 - 아이템 ID는 한 번 정하면 바꾸지 않습니다. 소문자·숫자·`_ . -`만 쓰고 5~80자입니다 (예: `elichika-sifac-stages`).
-  저장소의 archive.org 업로드 도구(`tools/archive_inventory`)와 같은 규칙입니다.
-- 준비: `python3 -m pip install internetarchive` → `ia configure`
-- **아이템은 처음 올릴 때 CLI로 만듭니다.** `add`가 새 아이템이면 아래 모양의 명령을 출력합니다.
+  기존 archive.org 업로드 도구(`tools/archive_inventory`)와 같은 규칙입니다.
+- 준비 (이 컴퓨터에서 처음 한 번):
+  1. `python3 -m pip install internetarchive`
+     pip이 설치를 거부하면(Homebrew Python 등에서 `externally-managed-environment` 오류)
+     대신 `pipx install internetarchive`를 씁니다. pipx가 없으면 macOS에서는 `brew install pipx`로 설치합니다.
+  2. `ia configure`로 로그인합니다. **반드시 `tagundo` archive.org 계정**으로 로그인합니다.
+     저장소 비밀값 `ELICHIKA_ARCHIVE_ACCESS_KEY` / `ELICHIKA_ARCHIVE_SECRET_KEY`(S3 키)가 이 계정의 키입니다.
+     다른 계정으로 만든 아이템에는 나중의 자동 업로드 작업이 파일을 올릴 수 없습니다.
+     어느 계정인지는 `ia configure --whoami`로 확인할 수 있습니다(최신 버전).
+- **아이템은 처음 올릴 때 CLI로 만듭니다.** `add`는 archive.org에 올릴 파일이 있을 때마다 아래 모양의 명령을 출력합니다.
+  처음이든 아니든 같은 소유 표시가 붙습니다.
 
   ```bash
   ia upload elichika-sifac-stages "$OUT"/files/* --checksum --no-derive \
     --metadata="mediatype:data" --metadata="collection:opensource_media" \
     --metadata="title:Elichika SIFAC stage library" --metadata="description:… No new license is asserted." \
-    --metadata="elichikaaccount:tagundo" --metadata="elichikasession:<add가 만든 32자리 16진수>"
+    --metadata="elichikaaccount:tagundo" --metadata="elichikasession:<매니페스트의 archive_session 값>"
   ```
 
-  `elichikaaccount`와 `elichikasession`은 저장소 업로드 도구가 확인하는 소유 표시입니다. 그 도구는 표시가 없는
-  기존 아이템을 이어받지 않으므로, 표시 없이 만든 아이템은 나중의 자동 업로드 작업이 쓸 수 없습니다.
-  `elichikasession` 값은 `entries.json`의 `archive_metadata`에도 남습니다.
-- 그다음부터: `ia upload elichika-sifac-stages "$OUT"/files/* --checksum --no-derive`
+  `elichikaaccount`와 `elichikasession`은 이 아이템이 Elichika 메인테이너의 것임을 나타내는 소유 표시입니다.
+  `elichikasession` 값은 매니페스트의 `archive_session`에 들어 있어 매니페스트와 함께 커밋되고,
+  `add`가 출력하는 **모든** `ia upload` 명령에 같은 값으로 들어갑니다.
+  아이템을 만드는 업로드가 이 표시를 저장하고, 이미 있는 아이템에서는 archive.org가 표시를 무시하므로 매번 붙여도 안전합니다.
+  그래서 어느 실행의 폴더를 먼저 올려도 아이템은 표시와 함께 만들어집니다.
+- 기존 archive.org 업로드 도구(`tools/archive_inventory`, 이 브랜치에는 없음)는 다른 표시도 요구하므로
+  이 아이템을 그대로 이어받지 않습니다.
+  스테이지 파일용 자동 업로드 작업은 앞으로 따로 만들 예정이며, 그 작업은 아이템 ID, `elichikaaccount`(`tagundo`),
+  매니페스트에 고정된 `elichikasession` 세 가지가 모두 맞는 아이템에만 올리게 됩니다.
+- 그다음 실행도 출력된 명령을 그대로 씁니다. 모양은 위와 같고, 이번 실행의 파일만 올립니다.
   (`--checksum`은 이미 같은 내용으로 있는 파일을 건너뜁니다.)
 - 만든 뒤 아이템 페이지 주소가 정확히 `https://archive.org/details/<--archive-item 값>`인지 확인합니다.
   다르면 Elichika는 archive.org에서 404를 받고 GitHub만 씁니다.
@@ -70,7 +87,11 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
 
 ## 3. GitHub 릴리스에 올리기 (2순위)
 
+- 준비 (이 컴퓨터에서 처음 한 번): GitHub CLI `gh`를 설치하고(https://cli.github.com, macOS는 `brew install gh`)
+  `gh auth login`으로 `tagundo/elichika`에 릴리스를 올릴 수 있는 GitHub 계정으로 로그인합니다.
 - 태그 하나(예: `sifac-stages`)를 계속 씁니다. 앱 릴리스가 Latest로 남도록 `--latest=false`를 붙입니다.
+- 태그는 **절대 `v`(또는 `V`)로 시작하면 안 됩니다.** `v`로 시작하는 태그(예: `v2026.12.10.1`)는
+  앱(APK)과 Docker 이미지 배포 작업을 시작시킵니다. `add`와 `check`가 이런 태그를 거부합니다.
 - 처음(또는 태그를 바꾼 뒤): `add`는 매니페스트의 이전 태그와 다르면 릴리스를 만드는 명령을 출력합니다.
   `gh release create sifac-stages --repo tagundo/elichika --latest=false --title "SIFAC stage library" --notes "…" "$OUT"/files/*`
 - 이후: `gh release upload sifac-stages --repo tagundo/elichika "$OUT"/files/*`
@@ -85,16 +106,33 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
 새 아이템이나 새 태그에는 현재 매니페스트의 모든 파일이 있어야 합니다. 현재 파일을 모두 한 폴더에 받아 두고
 `--relocate-files`로 넘기면 각 파일을 크기와 SHA-256으로 확인한 뒤 `relocate/`에 넣습니다.
 
+현재 파일을 한 폴더에 모으는 방법 (둘 중 하나):
+
+- 예전 실행의 `OUT/files` 폴더들을 지우지 않고 두었다면, 그 안의 `.bin` 파일을 모두 한 폴더에 복사합니다.
+- archive.org 아이템에서 받습니다. 예전 버전 파일도 함께 받지만 괜찮습니다.
+
+  ```bash
+  mkdir -p ~/sifac-current && cd ~/sifac-current
+  ia download elichika-sifac-stages --no-directories --glob 'sifacstage_*'
+  ```
+
+  GitHub 릴리스에서 받으려면:
+  `gh release download sifac-stages --repo tagundo/elichika --dir ~/sifac-current --pattern 'sifacstage_*'`
+
+모은 뒤 저장소 폴더에서 `python3 -I sifac_stage_library.py check --files ~/sifac-current`를 실행합니다.
+OK가 나오면 현재 매니페스트의 모든 파일이 맞는 내용으로 들어 있는 것입니다.
+
 ```bash
 OUT=~/sifac-upload/$(date +%Y%m%d-%H%M%S)
 python3 -I sifac_stage_library.py add --out "$OUT" \
-  --github-tag sifac-stages-2 --relocate-files /경로/현재-스테이지-파일들
+  --github-tag sifac-stages-2 --relocate-files ~/sifac-current
 ```
 
 - `relocate/`는 **바뀐 곳에만** 올립니다(위 예에서는 새 태그). 바뀌지 않은 곳에는 이미 있으므로 다시 올리지 않습니다.
   GitHub은 이미 있는 이름이 섞이면 전부 거부하고, archive.org는 같은 이름을 덮어쓰며 예전 본을 history에 남깁니다.
 - `--stage`를 함께 주면 새 스테이지는 `files/`에 들어가고 양쪽 모두에 올립니다.
 - 아이템도 태그도 바뀌지 않았으면 `--relocate-files`는 거부됩니다.
+- 아이템을 바꿔도 `archive_session`은 그대로 쓰며, 새 아이템을 만드는 명령에도 같은 소유 표시가 붙습니다.
 - `add`가 출력한 곳별 명령(또는 `entries.json`의 `archive_upload`, `github_upload`)을 그대로 따른 뒤 커밋합니다.
 
 ## 5. 매니페스트 확인과 커밋
@@ -105,6 +143,7 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
   `python3 -I sifac_stage_library.py check --files <받은 폴더> --only-present`
   (`--only-present`는 폴더에 있는 파일만 확인합니다. 빼면 현재 매니페스트의 **모든** 파일이 그 폴더에 있어야 합니다.)
 - archive.org와 GitHub 양쪽에 올린 **뒤에** `assetdata/sifac_stage_library.json`만 커밋합니다.
+  소유 표시 값(`archive_session`)도 이 파일에 들어 있으므로 함께 커밋됩니다.
 
 ## 동작 요약
 

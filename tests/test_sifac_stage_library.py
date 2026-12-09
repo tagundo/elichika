@@ -447,9 +447,13 @@ class SIFACStageLibraryTests(unittest.TestCase):
         for text in ('--metadata="collection:opensource_media"', '--metadata="elichikaaccount:tagundo"', "elichikasession",
                      "--checksum --no-derive", "https://archive.org/upload/?identifier=", "https://archive.org/details/",
                      "gh release create", "--latest=false", "relocate/", "--only-present", "cd \"$OUT\" && sha256sum -c SHA256SUMS",
-                     "shasum -a 256 -c SHA256SUMS", "Clear Pack Cache"):
+                     "shasum -a 256 -c SHA256SUMS", "Clear Pack Cache", "archive_session", "pipx install internetarchive",
+                     "ELICHIKA_ARCHIVE_ACCESS_KEY", "ELICHIKA_ARCHIVE_SECRET_KEY", "gh auth login",
+                     "ia download elichika-sifac-stages --no-directories --glob 'sifacstage_*'", "`v`"):
             self.assertIn(text, readme)
         self.assertNotIn("../SHA256SUMS", readme)
+        # The existing repository upload tool does not adopt the stage item as it is.
+        self.assertNotIn("저장소 업로드 도구가 확인하는", readme)
 
     def test_upload_files_are_copies_checked_against_the_pin(self):
         source = self.pack("a", os.urandom(6000))
