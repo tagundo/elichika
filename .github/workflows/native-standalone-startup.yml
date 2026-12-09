@@ -45,8 +45,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/standalone-stock"
-          gh release download sifas-client-v2026.12.03.2 --repo tagundo/elichika \
-            --pattern LLAS_GL_FOVMOD_2026.11.27.1.apk --dir "$RUNNER_TEMP/standalone-stock"
+          gh release download sifas-client-v2026.12.08.2 --repo tagundo/elichika \
+            --pattern LLAS_GL_FOVMOD_2026.12.08.2.apk --dir "$RUNNER_TEMP/standalone-stock"
       - name: Verify native login and Light download on disposable Android
         shell: bash
         env:
@@ -56,7 +56,7 @@ jobs:
           mode=--stock-download
           if [[ "$SETTLE_HOME" == true ]]; then mode=--stock-home; fi
           bash qa/native-mv/standalone/run_registered_standalone.sh "$mode" \
-            "$RUNNER_TEMP/standalone-stock/LLAS_GL_FOVMOD_2026.11.27.1.apk" \
+            "$RUNNER_TEMP/standalone-stock/LLAS_GL_FOVMOD_2026.12.08.2.apk" \
             "$RUNNER_TEMP/sifas-stock-startup-metrics.json" python3
       - uses: actions/upload-artifact@v4
         if: always()

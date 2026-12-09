@@ -19,10 +19,12 @@ line numbers. Screenshots and raw reports stay on the runner.
 Run after the app-owned editor proof in the same private ARM64 job while the
 registration tree still exists. Use a second, empty Redroid data volume and
 publish its ADB endpoint only on host loopback, for example 127.0.0.1:5556.
-The standalone package is com.klab.lovelive.allstars.global. Use the GL APK
-already pinned and verified in the editor job from release
-sifas-client-v2026.12.03.2 (LLAS_GL_FOVMOD_2026.11.27.1.apk). Keep the exact
-release digest, signer and installed APK checks. Install only that APK.
+The standalone package is com.klab.lovelive.allstars.global. Use the public
+GL APK from release sifas-client-v2026.12.08.2
+(LLAS_GL_FOVMOD_2026.12.08.2.apk, SHA-256 abe3b771…6e6). The editor job keeps
+its own pinned GL 2026.11.27.1 runtime input for composing the editor; the
+standalone client is downloaded separately. Keep the exact release digest,
+signer and installed APK checks. Install only that APK.
 
 Reuse the ARM setup and initial native login from the workflow
 .github/workflows/mv-game-export.yml. The registered mode uses its existing

@@ -838,7 +838,11 @@ jobs:
           set -euo pipefail
           standalone_args=()
           if [[ "$VERIFY_SIFAC_STANDALONE" == true ]]; then
-            standalone_args=("$RUNNER_TEMP/mv/LLAS_GL_FOVMOD_2026.11.27.1.apk" "$RUNNER_TEMP/sifac-0540-standalone-metrics.json")
+            # The standalone check plays the public GL client. The editor keeps its own pinned runtime input.
+            mkdir -p "$RUNNER_TEMP/standalone-client"
+            gh release download sifas-client-v2026.12.08.2 --repo tagundo/elichika \
+              --pattern LLAS_GL_FOVMOD_2026.12.08.2.apk --dir "$RUNNER_TEMP/standalone-client"
+            standalone_args=("$RUNNER_TEMP/standalone-client/LLAS_GL_FOVMOD_2026.12.08.2.apk" "$RUNNER_TEMP/sifac-0540-standalone-metrics.json")
           fi
           bash qa/native-mv/local-app/run_registered_sifac_verify.sh \
             "$RUNNER_TEMP/mv/local.apk" 127.0.0.1:5555 "$RUNNER_TEMP/sifac-0540-metrics.json" "${standalone_args[@]}"

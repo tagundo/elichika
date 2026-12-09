@@ -72,7 +72,7 @@ git -C "$toolkit" checkout -q --detach "$toolkit_ref"
 "$qa_python" -B "$toolkit/qa/prepare_ocr_languages.py" --destination "$scratch/tessdata" --evidence "$evidence"
 
 progress package
-client_sha=cbb589db6c0cad6680c7c1b86d4d423ffa12218a625be480bbcced5d832f0924
+client_sha=abe3b7714483b47a393273aff57a922ca7b1ccf5ae218b9e2266c967b96576e6
 signer_sha=fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
 printf '%s  %s\n' "$client_sha" "$client" | sha256sum --check --status
 signer=$(apksigner verify --print-certs "$client" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}')
@@ -86,8 +86,8 @@ printf '%s  %s\n' "$observer_sha" "$scratch/frida.xz" | sha256sum --check --stat
 xz -dc "$scratch/frida.xz" > "$scratch/frida-server"
 source_sha=$(git -C "$root" rev-parse HEAD)
 jq --arg source "$source_sha" --arg sha "$client_sha" --argjson bytes "$(stat -c %s "$client")" \
-  '.server.source_commit = $source | .clients.GL += {release_id:467621731,asset_id:826843106,
-    name:"LLAS_GL_FOVMOD_2026.11.27.1.apk",bytes:$bytes,sha256:$sha}' \
+  '.server.source_commit = $source | .clients.GL += {release_id:475207933,asset_id:855448966,
+    name:"LLAS_GL_FOVMOD_2026.12.08.2.apk",bytes:$bytes,sha256:$sha}' \
   "$toolkit/qa/frozen-fixtures.json" > "$scratch/fixtures.json"
 
 progress server
