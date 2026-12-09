@@ -365,7 +365,10 @@ func fetchSIFACStageFrom(ctx context.Context, src sifacStageSource, stage assetd
 // fetchSIFACStage tries every stage source in order and publishes only verified bytes at dest.
 // The temp file is created first, so an unwritable pack folder fails before any network access, and
 // a write error during a download (a full disk) ends the fill without trying the next source.
-// A failure to sync, close or rename the verified temp file is a local error too.
+// A failure to sync, close or rename the verified temp file is a local error too: the temp file has
+// a random name, so the cause is the pack folder or its storage, not the stage. The one cause
+// specific to a stage, a folder sitting at dest (rename cannot replace it), fails that stage alone,
+// before any network access and without stopping a bulk download.
 // On error nothing is published and no temp file remains. It never calls any CDN function.
 func fetchSIFACStage(ctx context.Context, stage assetdata.SIFACStage, dest string, progress *int64) error {
 	sources := sifacStageSources(sifacStageLibrary, stage)
@@ -375,6 +378,9 @@ func fetchSIFACStage(ctx context.Context, stage assetdata.SIFACStage, dest strin
 	dir := filepath.Dir(dest)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("cannot write the pack folder: %w", sifacStageLocalError{err})
+	}
+	if info, err := os.Lstat(dest); err == nil && info.IsDir() {
+		return fmt.Errorf("cannot store %s: a folder is in its place: %s", stage.PackName, dest)
 	}
 	// Same directory as dest, so the rename is atomic; the leading dot keeps it out of the index.
 	tmp, err := os.CreateTemp(dir, ".sifacstage-*.tmp")
@@ -589,9 +595,10 @@ func DownloadSIFACStages(workers int, ids []string) error {
 // DownloadSIFACStagesContext verifies every selected stage on disk by size and SHA-256 and
 // downloads the missing or different ones from the stage sources. ids == nil selects every stage;
 // selecting ids is the hook for fetching one stage (download_sifac_stages st011). Progress uses the
-// same bounded snapshot as the CDN bulk download. Superseded versions are kept on disk. A failure to
-// write the pack folder (a full disk at write, fsync, close or rename) stops the run at once and is
-// returned with its cause.
+// same bounded snapshot as the CDN bulk download. Superseded versions are kept on disk. Any failure
+// to write the pack folder (create it or a temp file, or write, fsync, close or rename a temp file;
+// a full disk, for example) stops the run at once and is returned with its cause. A folder sitting
+// where one stage's file belongs fails that stage only, and the other stages still download.
 func DownloadSIFACStagesContext(ctx context.Context, workers int, ids []string, progress func(DownloadProgress)) error {
 	library := sifacStageLibrary
 	if len(library.Stages) == 0 {

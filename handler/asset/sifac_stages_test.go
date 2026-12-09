@@ -1242,6 +1242,41 @@ func TestDownloadSIFACStagesStopsOnFullDiskAtPublish(t *testing.T) {
 	}
 }
 
+// A folder sitting where one stage's file belongs is specific to that stage: rename(2) cannot replace
+// it, and every rerun would stop at the same place. That stage fails before any network access, on
+// demand and in a bulk download, and the bulk download still fetches every other stage.
+func TestSIFACStageFolderInPlaceOfOneStageFailsOnlyThatStage(t *testing.T) {
+	env := newSIFACStageTestEnv(t, "android", 3)
+	blocked := env.stages[1]
+	folder := packPath(blocked.PackName)
+	if err := os.MkdirAll(filepath.Join(folder, "inside"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if response := env.get("/static/" + blocked.PackName); response.Code != http.StatusBadGateway {
+		t.Fatalf("on demand: status %d", response.Code)
+	}
+	env.expectCounts(0, 0)
+	var final DownloadProgress
+	err := DownloadSIFACStagesContext(context.Background(), 1, nil, func(p DownloadProgress) { final = p })
+	if err == nil || err.Error() != "1 of 3 SIFAC stage downloads failed" || errors.As(err, new(sifacStageLocalError)) {
+		t.Fatalf("bulk error %v", err)
+	}
+	if final.Stage != "failed" || final.TotalFiles != 3 || final.CompletedFiles != 3 {
+		t.Fatalf("final progress %+v", final)
+	}
+	env.expectCounts(2, 0)
+	env.expectStored(env.stages[0], true)
+	env.expectStored(env.stages[2], true)
+	if info, err := os.Stat(filepath.Join(folder, "inside")); err != nil || !info.IsDir() {
+		t.Fatalf("the folder in place of %s was changed: %v", blocked.ID, err)
+	}
+	fill := fetchSIFACStage(context.Background(), blocked, folder, nil)
+	if fill == nil || fill.Error() != "cannot store "+blocked.PackName+": a folder is in its place: "+folder {
+		t.Fatalf("fill error %v", fill)
+	}
+	env.expectCounts(2, 0)
+}
+
 // A pack folder that cannot be created stops the bulk download before any network access, with
 // the cause in the error instead of "N of N SIFAC stage downloads failed".
 func TestDownloadSIFACStagesStopsOnUnwritableFolder(t *testing.T) {
