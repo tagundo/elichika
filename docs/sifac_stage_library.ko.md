@@ -13,6 +13,7 @@ Android 빌드는 같은 매니페스트를 APK assets에도 복사해 확인 �
 
 ## 1. 업로드 폴더 만들기
 
+`add`는 **저장소 폴더**(`sifac_stage_library.py`가 있는 폴더)에서 실행합니다.
 실행할 때마다 **새 폴더**를 씁니다. 아래 예는 시각으로 폴더 이름을 만듭니다.
 
 ```bash
@@ -25,11 +26,13 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
 
 - 입력 파일은 게임에 보내는 그대로의(암호화된) 스테이지 팩 파일입니다 (파일당 256 MiB 이하).
 - `--out`은 저장소 밖에 있고, 아직 없거나 비어 있는 폴더여야 합니다. 이미 쓴 폴더는 거부합니다.
-- 입력 파일은 링크하지 않고 복사합니다. 복사본을 다시 해시해 매니페스트 값과 다르면 아무것도 쓰지 않고 멈춥니다.
+- 입력 파일은 링크하지 않고 복사합니다. 복사본의 SHA-256 확인값(해시)을 다시 계산해 매니페스트 값과 다르면
+  아무것도 쓰지 않고 멈춥니다.
   복사한 뒤 원본 파일을 다시 변환해도 업로드 파일은 바뀌지 않습니다.
 - 처음에는 `--archive-item`과 `--github-tag` 중 하나 이상이 필요합니다. 그다음부터는 생략하면 매니페스트 값을 그대로 씁니다.
 - `--archive-item`을 처음 주면 `add`가 archive.org 소유 표시에 쓸 세션 값(32자리 16진수)을 한 번 만들어
   매니페스트의 `archive_session`에 적습니다. 그 뒤로는 이 값을 계속 쓰며, 손으로 바꾸지 않습니다(2절).
+  예외는 커밋하기 전에 매니페스트 변경을 잃어버렸을 때 하나뿐입니다(5절).
 - 새 스테이지는 버전 1, 내용이 바뀐 스테이지는 버전이 1 올라가고
   새 이름 `sifacstage_<id>_v<버전>_<sha256 앞 16자>.bin`이 생깁니다. 그대로인 스테이지는 아무것도 바뀌지 않습니다.
 - 결과:
@@ -51,7 +54,7 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
 ## 2. archive.org에 올리기 (1순위)
 
 - 아이템 ID는 한 번 정하면 바꾸지 않습니다. 소문자·숫자·`_ . -`만 쓰고 5~80자입니다 (예: `elichika-sifac-stages`).
-  기존 archive.org 업로드 도구(`tools/archive_inventory`)와 같은 규칙입니다.
+  기존 archive.org 업로드 도구(`tools/archive_inventory`, 이 브랜치에는 없음)와 같은 규칙입니다.
 - 준비 (이 컴퓨터에서 처음 한 번):
   1. `python3 -m pip install internetarchive`
      pip이 설치를 거부하면(Homebrew Python 등에서 `externally-managed-environment` 오류)
@@ -59,8 +62,11 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
   2. `ia configure`로 로그인합니다. **반드시 `tagundo` archive.org 계정**으로 로그인합니다.
      저장소 비밀값 `ELICHIKA_ARCHIVE_ACCESS_KEY` / `ELICHIKA_ARCHIVE_SECRET_KEY`(S3 키)가 이 계정의 키입니다.
      다른 계정으로 만든 아이템에는 나중의 자동 업로드 작업이 파일을 올릴 수 없습니다.
-     어느 계정인지는 `ia configure --whoami`로 확인할 수 있습니다(최신 버전).
-- **아이템은 처음 올릴 때 CLI로 만듭니다.** `add`는 archive.org에 올릴 파일이 있을 때마다 아래 모양의 명령을 출력합니다.
+     어느 계정으로 로그인했는지는 `ia configure --check`로 확인합니다(internetarchive 5.3.0 이상).
+     `The credentials for "…" are valid`의 따옴표 안 이름이 `tagundo` 계정의 것이어야 합니다.
+     더 자세한 계정 정보는 `ia configure --whoami`로 볼 수 있습니다.
+- **아이템은 처음 올릴 때 `ia` 명령으로 만듭니다**(웹 페이지로 만들지 않습니다).
+  `add`는 archive.org에 올릴 파일이 있을 때마다 아래 모양의 명령을 출력합니다.
   처음이든 아니든 같은 소유 표시가 붙습니다.
 
   ```bash
@@ -91,7 +97,7 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
 
 ## 3. GitHub 릴리스에 올리기 (2순위)
 
-- 준비 (이 컴퓨터에서 처음 한 번): GitHub CLI `gh`를 설치하고(https://cli.github.com, macOS는 `brew install gh`)
+- 준비 (이 컴퓨터에서 처음 한 번): GitHub 명령 `gh`를 설치하고(https://cli.github.com, macOS는 `brew install gh`)
   `gh auth login`으로 `tagundo/elichika`에 릴리스를 올릴 수 있는 GitHub 계정으로 로그인합니다.
 - 태그 하나(예: `sifac-stages`)를 계속 씁니다. 앱 릴리스가 Latest로 남도록 `--latest=false`를 붙입니다.
 - 태그는 **절대 `v`(또는 `V`)로 시작하면 안 됩니다.** `v`로 시작하는 태그(예: `v2026.12.10.1`)는
@@ -100,7 +106,8 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
   `gh release create sifac-stages --repo tagundo/elichika --latest=false --title "SIFAC stage library" --notes "…" "$OUT"/files/*`
 - 이후: `gh release upload sifac-stages --repo tagundo/elichika "$OUT"/files/*`
 - `release not found`가 나오면 릴리스가 아직 없는 것이니 위 `gh release create` 형태로 올립니다.
-- `--clobber`는 쓰지 않습니다. 이름에 해시가 들어 있어 같은 이름은 같은 내용입니다. (파일당 2 GiB, 릴리스당 1000개 제한)
+- `--clobber`는 쓰지 않습니다. 이름에 SHA-256 확인값(해시)의 앞 16자가 들어 있어 같은 이름은 같은 내용입니다.
+  (파일당 2 GiB, 릴리스당 1000개 제한)
   이미 있는 이름이 하나라도 섞이면 `gh`가 전부 거부하므로, 예전 실행의 폴더를 다시 올리지 않습니다.
 - 저장소에서 릴리스 불변(immutable releases)을 켜면 이미 낸 릴리스에 파일을 더할 수 없습니다.
   그때는 아래 방법으로 새 태그를 만들고 현재 파일을 모두 다시 올립니다.
@@ -133,13 +140,17 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
 ```
 
 - `relocate/`는 **바뀐 곳에만** 올립니다(위 예에서는 새 태그). 바뀌지 않은 곳에는 이미 있으므로 다시 올리지 않습니다.
-  GitHub은 이미 있는 이름이 섞이면 전부 거부하고, archive.org는 같은 이름을 덮어쓰며 예전 본을 history에 남깁니다.
+  GitHub은 이미 있는 이름이 섞이면 전부 거부하고, archive.org는 같은 이름을 덮어쓰며
+  예전 본을 아이템 안의 이전 판 보관 폴더(`history`)로 옮깁니다.
 - `--stage`를 함께 주면 새 스테이지는 `files/`에 들어가고 양쪽 모두에 올립니다.
 - 아이템도 태그도 바뀌지 않았으면 `--relocate-files`는 거부됩니다.
 - 아이템을 바꿔도 `archive_session`은 그대로 쓰며, 새 아이템을 만드는 명령에도 같은 소유 표시가 붙습니다.
 - `add`가 출력한 곳별 명령(또는 `entries.json`의 `archive_upload`, `github_upload`)을 그대로 따른 뒤 커밋합니다.
 
 ## 5. 매니페스트 확인과 커밋
+
+아래 명령은 모두 **저장소 폴더**에서 실행합니다. `add`가 출력한 마지막 단계의 명령(`cd <저장소 폴더> && …`)을
+붙여 넣었다면 이미 저장소 폴더에 있습니다.
 
 - `python3 -I sifac_stage_library.py check` (형식, 값, 정해진 모양까지 확인)
 - 손으로 고친 뒤 모양만 맞추려면: `python3 -I sifac_stage_library.py format`
@@ -148,6 +159,13 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
   (`--only-present`는 폴더에 있는 파일만 확인합니다. 빼면 현재 매니페스트의 **모든** 파일이 그 폴더에 있어야 합니다.)
 - archive.org와 GitHub 양쪽에 올린 **뒤에** `assetdata/sifac_stage_library.json`만 커밋합니다.
   소유 표시 값(`archive_session`)도 이 파일에 들어 있으므로 함께 커밋됩니다.
+- 커밋하기 전에 매니페스트 변경을 잃어버렸는데(작업 폴더를 되돌렸거나 다른 컴퓨터에서 작업하는 등)
+  archive.org 아이템은 이미 만들어졌다면, `add`를 다시 실행하기 **전에** 소유 표시 값을 되살립니다.
+  `https://archive.org/metadata/<아이템>`을 열어 `"metadata"` 안의 `"elichikasession"` 값을 찾고,
+  매니페스트의 `archive_session` 줄이 `"archive_session": "<그 값>",`이 되도록 고친 뒤
+  `python3 -I sifac_stage_library.py check`로 확인합니다. 손으로 고치는 경우는 이때뿐입니다.
+  그러지 않으면 `add`가 새 값을 만들어, 커밋된 값과 아이템의 표시가 달라지고
+  나중의 자동 업로드 작업이 그 아이템을 거부합니다.
 
 ## 동작 요약
 

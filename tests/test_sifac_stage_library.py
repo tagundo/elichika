@@ -494,12 +494,14 @@ class SIFACStageLibraryTests(unittest.TestCase):
                      "--checksum --no-derive", "https://archive.org/upload/?identifier=", "https://archive.org/details/",
                      "gh release create", "--latest=false", "relocate/", "--only-present", "(cd \"$OUT\" && sha256sum -c SHA256SUMS)",
                      "(cd \"$OUT\" && shasum -a 256 -c SHA256SUMS)", "Clear Pack Cache", "archive_session", "pipx install internetarchive",
-                     "ELICHIKA_ARCHIVE_ACCESS_KEY", "ELICHIKA_ARCHIVE_SECRET_KEY", "gh auth login",
-                     "(cd ~/sifac-current && ia download elichika-sifac-stages --no-directories --glob 'sifacstage_*')", "`v`"):
+                     "ELICHIKA_ARCHIVE_ACCESS_KEY", "ELICHIKA_ARCHIVE_SECRET_KEY", "gh auth login", "ia configure --check",
+                     "(cd ~/sifac-current && ia download elichika-sifac-stages --no-directories --glob 'sifacstage_*')", "`v`",
+                     "**저장소 폴더**(`sifac_stage_library.py`가 있는 폴더)에서 실행합니다", "아래 명령은 모두 **저장소 폴더**에서 실행합니다",
+                     "https://archive.org/metadata/<아이템>", "SHA-256 확인값(해시)"):
             self.assertIn(text, readme)
         self.assertNotIn("../SHA256SUMS", readme)
-        # Step 1 runs in a subshell, so the folder does not change.
-        for text in ('- 확인: `cd "$OUT"', 'macOS에는 `sha256sum`이 없을 수 있으니 `cd', "&& cd ~/sifac-current"):
+        # Step 1 runs in a subshell, so the folder does not change; no unexplained jargon.
+        for text in ('- 확인: `cd "$OUT"', 'macOS에는 `sha256sum`이 없을 수 있으니 `cd', "&& cd ~/sifac-current", "CLI로", "history에"):
             self.assertNotIn(text, readme)
         # The existing repository upload tool does not adopt the stage item as it is.
         self.assertNotIn("저장소 업로드 도구가 확인하는", readme)

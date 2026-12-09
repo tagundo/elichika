@@ -54,8 +54,9 @@ MAX_LINK_BYTES = 64 << 10
 MAX_LINK_DEPTH = 32
 CHUNK = 1 << 20
 
-# The archive.org identifier rule of tools/archive_inventory (5 to 80 characters), so an item made
-# here can later be adopted by the repository's upload workflow.
+# The same archive.org identifier rule as tools/archive_inventory (5 to 80 characters). That tool
+# does not adopt the stage item as it is; a future stage upload workflow checks the identifier,
+# elichikaaccount and the pinned elichikasession (archive_session).
 ITEM = re.compile(r"[a-z0-9][a-z0-9_.-]{4,79}")
 # The elichikasession marker of the archive.org item (secrets.token_hex(16)), pinned in the manifest.
 SESSION = re.compile(r"[0-9a-f]{32}")
