@@ -5,8 +5,9 @@ package assetdata
 // SHA-256, is pinned in sifac_stage_library.json and embedded into the binary: nothing at runtime
 // reads a manifest from disk, config or the network. handler/asset serves and fetches the files.
 //
-// Every pack name that starts with "sifacstage_" (in any letter case) belongs to this feature and
-// is never handed to the original-game CDN code, whether or not the manifest lists it.
+// Every pack name that starts with "sifacstage_" (in any letter case, or any spelling that a
+// case-folding filesystem stores as the same name; see IsSIFACStagePackName) belongs to this
+// feature and is never handed to the original-game CDN code, whether or not the manifest lists it.
 //
 // Contract for the song x stage link step (not implemented here):
 //   - Read stages through FindSIFACStage/Lookup (Go) or sifac_stage_library.load_manifest()
@@ -95,19 +96,51 @@ func SIFACStagePackName(id string, version int, sha256 string) string {
 // ValidSIFACStageID reports whether id has the manifest's stage-id form (st011, st101, ...).
 func ValidSIFACStageID(id string) bool { return sifacStageIDPattern.MatchString(id) }
 
-// IsSIFACStagePackName reports whether name is in the reserved namespace. It is deliberately broad:
-// any letter case, including Unicode letters that case-insensitive filesystems treat as the same
-// ASCII letter (U+017F long s, U+0131 dotless i), so no alias of a stage file reaches the CDN code.
+// IsSIFACStagePackName reports whether name is in the reserved namespace. It is deliberately broad,
+// so no alias of a stage file reaches the CDN code. Android 11+ shared storage on ext4/f2fs uses
+// Linux casefold, which compares names after full case folding (CaseFolding.txt C+F) with every
+// Default_Ignorable_Code_Point dropped. So the prefix matches in any letter case, with simple folds
+// such as U+017F long s, with the ligatures U+FB05 and U+FB06 for "st", and with default-ignorable
+// code points (U+115F, U+1160, U+3164 and U+FFA0 are letters that validAssetPath accepts) anywhere
+// in it. It also matches U+0131 dotless i, which Linux casefold does not fold (that folding is
+// Turkic-only): harmless over-breadth.
 func IsSIFACStagePackName(name string) bool {
-	rest := name
-	for _, want := range sifacStagePrefix {
-		got, size := utf8.DecodeRuneInString(rest)
-		if size == 0 || !sameLetterIgnoringCase(got, want) {
+	want := sifacStagePrefix
+	for _, got := range name {
+		if want == "" {
+			break
+		}
+		if sifacDefaultIgnorable(got) {
+			continue
+		}
+		if folded, ok := sifacFullCaseFolds[got]; ok {
+			if !strings.HasPrefix(want, folded) {
+				return false
+			}
+			want = want[len(folded):]
+			continue
+		}
+		next, size := utf8.DecodeRuneInString(want)
+		if !sameLetterIgnoringCase(got, next) {
 			return false
 		}
-		rest = rest[size:]
+		want = want[size:]
 	}
-	return true
+	return want == ""
+}
+
+// sifacFullCaseFolds lists every letter whose full case folding (status F) is more than one rune,
+// all of them ASCII letters of sifacStagePrefix. Only "st" occurs in the prefix today; the others
+// keep the check exact if the prefix ever changes.
+var sifacFullCaseFolds = map[rune]string{
+	'ß': "ss", 'ẞ': "ss", 'ﬀ': "ff", 'ﬁ': "fi", 'ﬃ': "ffi", 'ﬅ': "st", 'ﬆ': "st",
+}
+
+// sifacDefaultIgnorable covers Default_Ignorable_Code_Point, which Linux casefold drops: the
+// property is Other_Default_Ignorable_Code_Point plus format characters (Cf) and variation
+// selectors, minus a few Cf characters. Including those few only makes the namespace broader.
+func sifacDefaultIgnorable(r rune) bool {
+	return unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Cf, unicode.Variation_Selector)
 }
 
 func sameLetterIgnoringCase(got, want rune) bool {

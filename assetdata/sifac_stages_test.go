@@ -109,13 +109,19 @@ func TestSIFACStageLibraryLimits(t *testing.T) {
 
 func TestSIFACStagePackNameNamespace(t *testing.T) {
 	for _, name := range []string{"sifacstage_x", "sifacstage_", "SIFACSTAGE_st011_v1_0123456789abcdef", "SifacStage_x",
-		"ſifacstage_x", "sıfacstage_x", "sifacſtage_st011"} {
+		"ſifacstage_x", "sıfacstage_x", "sifacſtage_st011",
+		// Linux casefold (Android shared storage on ext4/f2fs) applies full case folding, so the
+		// ligatures U+FB06 and U+FB05 are "st", and it drops every default-ignorable code point.
+		"sifacﬆage_st011_v1_0123456789abcdef", "sifacﬅage_st011_v1_0123456789abcdef", "SIFACﬆAGE_x",
+		"sifacㅤstage_x", "ㅤsifacstage_x", "ﾠsifacstage_x", "ᅟsifacstage_x", "siᅠfacstage_x",
+		"sifac​stage_x", "sifacstage͏_x"} {
 		if !IsSIFACStagePackName(name) {
 			t.Errorf("%q is not treated as a stage name", name)
 		}
 	}
 	for _, name := range []string{"", "sifacstage", "mvstudio_0123456789abcdef_0123456789ab", "sifac_stage_x",
-		"xsifacstage_", " sifacstage_x", "sifacstage-x", "abc"} {
+		"xsifacstage_", " sifacstage_x", "sifacstage-x", "abc",
+		"sifacﬀage_x", "ﬆifacstage_x", "ßifacstage_x", "sifaċstage_x", "ㅤ", "sifacㅤ"} {
 		if IsSIFACStagePackName(name) {
 			t.Errorf("%q is treated as a stage name", name)
 		}

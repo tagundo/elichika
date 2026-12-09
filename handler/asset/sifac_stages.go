@@ -25,6 +25,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 )
@@ -84,7 +85,16 @@ func defaultSIFACStageURLAllowed(u *url.URL) bool {
 	if port := u.Port(); port != "" && port != "443" {
 		return false
 	}
-	host := strings.ToLower(u.Hostname())
+	host := u.Hostname()
+	// ASCII only: net/http dials the IDNA form of a Unicode host, while strings.ToLower maps
+	// U+0130 to ASCII i, so "archİve.org" would pass as archive.org but dial xn--archive-bie.org.
+	// An ASCII host is dialed exactly as checked here.
+	for index := 0; index < len(host); index++ {
+		if host[index] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	host = strings.ToLower(host)
 	return host == "archive.org" || strings.HasSuffix(host, ".archive.org") || host == "github.com" ||
 		host == "objects.githubusercontent.com" || host == "release-assets.githubusercontent.com"
 }
@@ -172,6 +182,29 @@ func (s *stallReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// sifacStageTempWriter is how a download writes its temp file. Tests replace it to simulate a full disk.
+var sifacStageTempWriter = func(tmp *os.File) io.Writer { return tmp }
+
+// sifacStageLocalError is a failure to write the pack folder, such as a full disk. Another source
+// cannot fix it, so the fill stops at once instead of downloading the stage again.
+type sifacStageLocalError struct{ error }
+
+func (e sifacStageLocalError) Unwrap() error { return e.error }
+
+// sifacStageLocalWriter marks every write error of the temp file as local.
+type sifacStageLocalWriter struct{ io.Writer }
+
+func (w sifacStageLocalWriter) Write(p []byte) (int, error) {
+	n, err := w.Writer.Write(p)
+	if err == nil && n < len(p) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		err = sifacStageLocalError{err}
+	}
+	return n, err
+}
+
 // fetchSIFACStageFrom downloads one source into tmp and checks the exact pinned size and SHA-256.
 func fetchSIFACStageFrom(ctx context.Context, src sifacStageSource, stage assetdata.SIFACStage, tmp *os.File, progress *int64) error {
 	if target, err := url.Parse(src.url); err != nil || !sifacStageURLAllowed(target) {
@@ -202,13 +235,13 @@ func fetchSIFACStageFrom(ctx context.Context, src sifacStageSource, stage assetd
 		return fmt.Errorf("size %d, pinned %d", res.ContentLength, stage.Size)
 	}
 	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
-		return err
+		return sifacStageLocalError{err}
 	}
 	if err := tmp.Truncate(0); err != nil {
-		return err
+		return sifacStageLocalError{err}
 	}
 	hash := sha256.New()
-	writers := []io.Writer{tmp, hash}
+	writers := []io.Writer{sifacStageLocalWriter{sifacStageTempWriter(tmp)}, hash}
 	if progress != nil {
 		writers = append(writers, countWriter{progress})
 	}
@@ -216,6 +249,10 @@ func fetchSIFACStageFrom(ctx context.Context, src sifacStageSource, stage assetd
 	n, err := io.Copy(io.MultiWriter(writers...), body)
 	body.timer.Stop()
 	if err != nil {
+		var local sifacStageLocalError
+		if errors.As(err, &local) {
+			return local
+		}
 		if ctx.Err() == nil && body.fired.Load() {
 			return fmt.Errorf("under %d bytes in %gs", body.minimum, sifacStageStallTimeout.Seconds())
 		}
@@ -233,7 +270,8 @@ func fetchSIFACStageFrom(ctx context.Context, src sifacStageSource, stage assetd
 }
 
 // fetchSIFACStage tries every stage source in order and publishes only verified bytes at dest.
-// The temp file is created first, so an unwritable pack folder fails before any network access.
+// The temp file is created first, so an unwritable pack folder fails before any network access, and
+// a write error during a download (a full disk) ends the fill without trying the next source.
 // On error nothing is published and no temp file remains. It never calls any CDN function.
 func fetchSIFACStage(ctx context.Context, stage assetdata.SIFACStage, dest string, progress *int64) error {
 	sources := sifacStageSources(sifacStageLibrary, stage)
@@ -274,6 +312,9 @@ func fetchSIFACStage(ctx context.Context, stage assetdata.SIFACStage, dest strin
 		}
 		if ctx.Err() != nil { // the whole fill was cancelled or timed out
 			return ctx.Err()
+		}
+		if errors.As(err, new(sifacStageLocalError)) { // the pack folder, not the source, failed
+			return fmt.Errorf("store %s: %w", stage.PackName, err)
 		}
 		failures = append(failures, src.name+": "+err.Error())
 	}

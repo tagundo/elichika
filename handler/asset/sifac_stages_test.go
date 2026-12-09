@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"elichika/assetdata"
 	"elichika/config"
 	"elichika/log"
@@ -12,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -21,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -240,6 +243,22 @@ func (env *sifacStageTestEnv) expectStored(stage assetdata.SIFACStage, stored bo
 
 func sifacTestSelf() string { return "http://127.0.0.1:8080/static" }
 
+// sifacCaseFoldAliases returns names that Linux casefold (Android 11+ shared storage on ext4/f2fs:
+// full C+F case folding, default-ignorable code points dropped) stores as the same file as name.
+// validAssetPath accepts every one of them.
+func sifacCaseFoldAliases(name string) []string {
+	rest := strings.TrimPrefix(name, "sifacstage_")
+	return []string{
+		"sifacﬆage_" + rest,   // LATIN SMALL LIGATURE ST folds to "st"
+		"sifacﬅage_" + rest,   // LATIN SMALL LIGATURE LONG S T folds to "st"
+		"sifacㅤstage_" + rest, // HANGUL FILLER (Lo, default ignorable)
+		"ㅤ" + name,
+		"ﾠ" + name,            // HALFWIDTH HANGUL FILLER
+		"ᅟ" + name,            // HANGUL CHOSEONG FILLER
+		"siᅠfacstage_" + rest, // HANGUL JUNGSEONG FILLER
+	}
+}
+
 // sifacTestCatalogEntries mis-registers stage names in the loaded catalogs: one as a slice of a
 // stock metapack, one as a metapack, and a stock pack as a slice of that stage-named metapack.
 // The stage branches must still run first, and no route may hand the stage name to the CDN.
@@ -271,7 +290,9 @@ func TestSIFACStagePackURLIsAlwaysElichika(t *testing.T) {
 			writePack(t, packPath(onDisk.PackName), string(env.data(onDisk)))
 			superseded := assetdata.SIFACStagePackName(missing.ID, 7, strings.Repeat("0", 64))
 			sliced, metapack, stockSlice := sifacTestCatalogEntries(t)
-			for _, name := range []string{missing.PackName, onDisk.PackName, superseded, strings.ToUpper(missing.PackName[:11]) + missing.PackName[11:], sliced, metapack, stockSlice} {
+			names := []string{missing.PackName, onDisk.PackName, superseded, strings.ToUpper(missing.PackName[:11]) + missing.PackName[11:], sliced, metapack, stockSlice}
+			names = append(names, sifacCaseFoldAliases(missing.PackName)...)
+			for _, name := range names {
 				got, err := packDownloadURL(name, sifacTestSelf(), nil)
 				if strings.HasPrefix(got, env.cdn.URL) {
 					t.Errorf("%s: sent to the CDN: %q", name, got)
@@ -282,7 +303,7 @@ func TestSIFACStagePackURLIsAlwaysElichika(t *testing.T) {
 					if !errors.Is(err, errSIFACStageSlice) || got != "" {
 						t.Errorf("%s: URL %q, %v", name, got, err)
 					}
-				} else if err != nil || got != sifacTestSelf()+"/"+name {
+				} else if err != nil || got != sifacTestSelf()+"/"+escapedAssetPath(name) {
 					t.Errorf("%s: URL %q, %v", name, got, err)
 				}
 			}
@@ -651,6 +672,13 @@ func TestDefaultSIFACStageURLAllowed(t *testing.T) {
 		"https:archive.org/x":                                          false,
 		"https://127.0.0.1/x":                                          false,
 		"https://example.org/redirect?to=https://archive.org/download": false,
+		// strings.ToLower maps U+0130 to ASCII i, but net/http dials the IDNA form of the host
+		// (xn--archive-bie.org), which is not on the allowlist.
+		"https://arch%C4%B0ve.org/x":                   false,
+		"https://g%C4%B0thub.com/x":                    false,
+		"https://objects.g%C4%B0thubusercontent.com/x": false,
+		"https://x.arch%C4%B0ve.org/x":                 false,
+		"https://Karchive.org/x":                       false,
 	} {
 		parsed, err := url.Parse(address)
 		if err != nil {
@@ -663,6 +691,50 @@ func TestDefaultSIFACStageURLAllowed(t *testing.T) {
 	if defaultSIFACStageURLAllowed(nil) {
 		t.Error("nil URL allowed")
 	}
+}
+
+// The shipped allowlist on a real redirect chain: archive.org redirects to "archİve.org", which
+// net/http would dial as xn--archive-bie.org. The redirect is refused before any connection.
+func TestSIFACStageRedirectToUnicodeHostIsRefused(t *testing.T) {
+	env := newSIFACStageTestEnv(t, "android", 1)
+	stage := env.stages[0]
+	var mu sync.Mutex
+	var dialed []string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host == "archive.org" {
+			http.Redirect(w, r, "https://arch%C4%B0ve.org/download/elichika-sifac-test/"+stage.File, http.StatusFound)
+			return
+		}
+		w.Write(env.data(stage))
+	}))
+	defer server.Close()
+	previousClient := httpClient
+	t.Cleanup(func() { httpClient = previousClient })
+	// Every connection goes to the local TLS server; the dialed names are recorded.
+	httpClient = &http.Client{Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			mu.Lock()
+			dialed = append(dialed, address)
+			mu.Unlock()
+			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, server.Listener.Addr().String())
+		},
+	}}
+	// The shipped allowlist and archive.org base; the test env restores both.
+	sifacStageURLAllowed, sifacArchiveDownloadBase = defaultSIFACStageURLAllowed, "https://archive.org/download/"
+	sifacStageLibrary.GitHubReleaseTag = ""
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := fetchSIFACStage(ctx, stage, packPath(stage.PackName), nil)
+	if err == nil || !strings.Contains(err.Error(), "stage source redirected to a disallowed host") {
+		t.Fatalf("fetch error %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if fmt.Sprint(dialed) != "[archive.org:443]" {
+		t.Fatalf("dialed %q", dialed)
+	}
+	env.expectStored(stage, false)
 }
 
 func TestSIFACStageSourceURLs(t *testing.T) {
@@ -790,6 +862,43 @@ func TestSIFACStageUnwritableFolderFailsBeforeNetwork(t *testing.T) {
 	env.expectCounts(0, 0)
 }
 
+// fullDiskWriter accepts room bytes, then fails like a write to a full disk.
+type fullDiskWriter struct {
+	file *os.File
+	room int
+}
+
+func (w *fullDiskWriter) Write(p []byte) (int, error) {
+	if len(p) <= w.room {
+		w.room -= len(p)
+		return w.file.Write(p)
+	}
+	n, _ := w.file.Write(p[:w.room])
+	w.room = 0
+	return n, &os.PathError{Op: "write", Path: w.file.Name(), Err: syscall.ENOSPC}
+}
+
+// A failure to write the pack folder (a full disk) ends the fill at once: another source cannot
+// fix it, and trying one would download the stage again only to fail the same way.
+func TestSIFACStageLocalWriteErrorDoesNotTryTheNextSource(t *testing.T) {
+	env := newSIFACStageTestEnv(t, "android", 1)
+	stage := env.stages[0]
+	previous := sifacStageTempWriter
+	t.Cleanup(func() { sifacStageTempWriter = previous })
+	sifacStageTempWriter = func(tmp *os.File) io.Writer { return &fullDiskWriter{file: tmp, room: 1000} }
+	if response := env.get("/static/" + env.stages[0].PackName); response.Code != http.StatusBadGateway {
+		t.Fatalf("status %d", response.Code)
+	}
+	env.expectCounts(1, 0)
+	env.expectStored(stage, false)
+	err := fetchSIFACStage(context.Background(), stage, packPath(stage.PackName), nil)
+	if !errors.Is(err, syscall.ENOSPC) || !strings.Contains(err.Error(), "no space left on device") {
+		t.Fatalf("fill error %v", err)
+	}
+	env.expectCounts(2, 0)
+	env.expectStored(stage, false)
+}
+
 func TestSIFACStageNamespaceNeverReachesNetwork(t *testing.T) {
 	for _, mode := range []string{"pc", "android", "selfhost"} {
 		t.Run(mode, func(t *testing.T) {
@@ -799,9 +908,14 @@ func TestSIFACStageNamespaceNeverReachesNetwork(t *testing.T) {
 			if response := env.get("/static/" + unlisted); response.Code != http.StatusOK || response.Body.String() != "older version kept on disk" {
 				t.Fatalf("unlisted on disk: status %d", response.Code)
 			}
-			for _, name := range []string{"sifacstage_st013_v9_" + strings.Repeat("4", 16), "SIFACSTAGE_missing", "ſifacstage_missing"} {
+			names := []string{"sifacstage_st013_v9_" + strings.Repeat("4", 16), "SIFACSTAGE_missing", "ſifacstage_missing"}
+			// Aliases of the listed stage are unknown names in the reserved namespace: disk only.
+			for _, name := range append(names, sifacCaseFoldAliases(env.stages[0].PackName)...) {
 				if response := env.get("/static/" + url.PathEscape(name)); response.Code != http.StatusNotFound {
 					t.Fatalf("%s: status %d", name, response.Code)
+				}
+				if _, err := os.Stat(packPath(name)); !os.IsNotExist(err) {
+					t.Fatalf("%s: a file was stored under the alias: %v", name, err)
 				}
 			}
 			env.expectCounts(0, 0)
@@ -812,7 +926,8 @@ func TestSIFACStageNamespaceNeverReachesNetwork(t *testing.T) {
 func TestSourceCDNURLRefusesSIFACStageNames(t *testing.T) {
 	env := newSIFACStageTestEnv(t, "android", 1)
 	stage := env.stages[0]
-	for _, name := range []string{stage.PackName, "x/" + stage.PackName, "SifacStage_x", "ſifacstage_x", "nested/dir/SIFACSTAGE_y"} {
+	names := []string{stage.PackName, "x/" + stage.PackName, "SifacStage_x", "ſifacstage_x", "nested/dir/SIFACSTAGE_y"}
+	for _, name := range append(names, sifacCaseFoldAliases(stage.PackName)...) {
 		if _, err := sourceCDNURL(*config.Conf.CdnServer, name, nil); !errors.Is(err, errSIFACStageNotFromCDN) {
 			t.Errorf("%s: %v", name, err)
 		}
