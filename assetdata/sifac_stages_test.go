@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -49,6 +50,8 @@ func TestSIFACStageLibraryValidationCases(t *testing.T) {
 		Valid    bool            `json:"valid"`
 		Manifest json.RawMessage `json:"manifest"`
 		Text     *string         `json:"text"`
+		// Repeat expands [mark, unit, count] in text, so 64 KiB boundary cases stay small.
+		Repeat [][3]any `json:"repeat"`
 	}
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
@@ -59,7 +62,11 @@ func TestSIFACStageLibraryValidationCases(t *testing.T) {
 	for _, testCase := range cases {
 		data := []byte(testCase.Manifest)
 		if testCase.Text != nil {
-			data = []byte(*testCase.Text)
+			text := *testCase.Text
+			for _, repeat := range testCase.Repeat {
+				text = strings.ReplaceAll(text, repeat[0].(string), strings.Repeat(repeat[1].(string), int(repeat[2].(float64))))
+			}
+			data = []byte(text)
 		}
 		_, err := ParseSIFACStageLibrary(data)
 		if (err == nil) != testCase.Valid {
@@ -104,6 +111,42 @@ func TestSIFACStageLibraryLimits(t *testing.T) {
 	}
 	if _, err := ParseSIFACStageLibrary(withLink(SIFACStageMaxLinkBytes + 1)); err == nil {
 		t.Fatal("an oversized link was accepted")
+	}
+}
+
+// The link limit is measured in Python's canonical spelling, so Go must reproduce json.dumps'
+// numbers and strings exactly. Expected values are Python 3 output.
+func TestSIFACLinkCanonicalSpelling(t *testing.T) {
+	for text, want := range map[string]string{
+		"1.25": "1.25", "1e9": "1000000000.0", "1e16": "1e+16", "1E15": "1000000000000000.0", "1e-5": "1e-05",
+		"0.0001": "0.0001", "-0.0": "-0.0", "0e0": "0.0", "100.00": "100.0", "2.5e-7": "2.5e-07",
+		"1.7976931348623157e308": "1.7976931348623157e+308", "5e-324": "5e-324", "0.10": "0.1",
+		"0.33333333333333333333": "0.3333333333333333", "1e22": "1e+22", "123456789012345678.0": "1.2345678901234568e+17",
+		"-1.5e-10": "-1.5e-10", "9999999999999998.0": "9999999999999998.0",
+		// Integers keep their digits; only -0 loses its sign.
+		"-0": "0", "0": "0", "-10": "-10", "123456789012345678901234567890": "123456789012345678901234567890",
+	} {
+		if got, err := canonicalJSONNumberSize(text); err != nil || got != len(want) {
+			t.Errorf("%s: size %d (%v), Python writes %s", text, got, err, want)
+		}
+		if strings.ContainsAny(text, ".eE") {
+			value, _ := strconv.ParseFloat(text, 64)
+			if got := pythonFloatRepr(value); got != want {
+				t.Errorf("%s: %s, Python writes %s", text, got, want)
+			}
+		}
+	}
+	for _, text := range []string{"1e309", "-1e400", "1" + strings.Repeat("0", 309)} {
+		if _, err := canonicalJSONNumberSize(text); err == nil {
+			t.Errorf("%s accepted", text)
+		}
+	}
+	// json.dumps(s, ensure_ascii=False) lengths, quotes included.
+	for value, want := range map[string]int{"": 2, "abc": 5, "/": 3, "\"\\\b\f\n\r\t": 16, "\x00\x1f": 14,
+		"\x7f": 3, "é": 4, " ": 5, "🎵": 6} {
+		if got := canonicalJSONStringSize(value); got != want {
+			t.Errorf("%q: %d, Python writes %d bytes", value, got, want)
+		}
 	}
 }
 

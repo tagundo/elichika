@@ -47,8 +47,10 @@ const (
 	SIFACStageMaxSize        = 256 << 20
 	SIFACStageMaxStages      = 512
 	SIFACStageMaxVersion     = 999999
-	// The reserved link object is measured as UTF-8 bytes of its compact form (the source text
-	// without insignificant whitespace). Python's canonical manifest compacts to the same bytes.
+	// The reserved link object is measured in its canonical form: the UTF-8 length of Python's
+	// json.dumps(link, separators=(",", ":"), ensure_ascii=False), which reservedJSONSize computes
+	// from the decoded values. Escapes, number spellings and whitespace in the source do not
+	// count, so Go and sifac_stage_library.py accept exactly the same manifests.
 	SIFACStageMaxLinkBytes = 64 << 10
 	SIFACStageMaxLinkDepth = 32
 	sifacStagePrefix       = "sifacstage_"
@@ -330,11 +332,12 @@ func parseSIFACStage(raw json.RawMessage) (SIFACStage, error) {
 		if err := json.Compact(&compact, link); err != nil {
 			return stage, fmt.Errorf("link: %w", err)
 		}
-		if compact.Len() > SIFACStageMaxLinkBytes {
-			return stage, fmt.Errorf("link is larger than %d bytes", SIFACStageMaxLinkBytes)
-		}
-		if err := checkReservedJSON(compact.Bytes()); err != nil {
+		size, err := checkReservedJSON(compact.Bytes())
+		if err != nil {
 			return stage, fmt.Errorf("link: %w", err)
+		}
+		if size > SIFACStageMaxLinkBytes {
+			return stage, fmt.Errorf("link is larger than %d bytes", SIFACStageMaxLinkBytes)
 		}
 		stage.Link = json.RawMessage(compact.Bytes())
 	}
@@ -418,51 +421,118 @@ func strictJSONInt(raw json.RawMessage, name string) (int64, error) {
 
 // checkReservedJSON applies the rules Python's json module needs for the uninterpreted link object
 // to round-trip: no duplicate keys, at most SIFACStageMaxLinkDepth levels, finite numbers and no
-// unpaired UTF-16 surrogate escapes.
-func checkReservedJSON(data []byte) error {
+// unpaired UTF-16 surrogate escapes. It returns the canonical size (see SIFACStageMaxLinkBytes).
+func checkReservedJSON(data []byte) (int, error) {
 	if !pairedSurrogateEscapes(data) {
-		return errors.New("unpaired surrogate escape")
+		return 0, errors.New("unpaired surrogate escape")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
-	var walk func(depth int) error
-	walk = func(depth int) error {
+	var walk func(depth int) (int, error)
+	walk = func(depth int) (int, error) {
 		token, err := decoder.Token()
 		if err != nil {
-			return err
+			return 0, err
 		}
 		switch value := token.(type) {
 		case json.Number:
-			if _, err := strconv.ParseFloat(string(value), 64); err != nil {
-				return fmt.Errorf("number %s is out of range", value)
+			return canonicalJSONNumberSize(string(value))
+		case string:
+			return canonicalJSONStringSize(value), nil
+		case bool:
+			if value {
+				return len("true"), nil
 			}
+			return len("false"), nil
+		case nil:
+			return len("null"), nil
 		case json.Delim:
 			if depth >= SIFACStageMaxLinkDepth {
-				return fmt.Errorf("nested deeper than %d levels", SIFACStageMaxLinkDepth)
+				return 0, fmt.Errorf("nested deeper than %d levels", SIFACStageMaxLinkDepth)
 			}
+			size, members := 2, 0 // the brackets
 			keys := map[string]bool{}
 			for decoder.More() {
+				if members > 0 {
+					size++ // ","
+				}
+				members++
 				if value == '{' {
 					key, err := decoder.Token()
 					if err != nil {
-						return err
+						return 0, err
 					}
 					if keys[key.(string)] {
-						return fmt.Errorf("duplicate key %q", key)
+						return 0, fmt.Errorf("duplicate key %q", key)
 					}
 					keys[key.(string)] = true
+					size += canonicalJSONStringSize(key.(string)) + 1 // ":"
 				}
-				if err := walk(depth + 1); err != nil {
-					return err
+				member, err := walk(depth + 1)
+				if err != nil {
+					return 0, err
 				}
+				size += member
 			}
 			if _, err := decoder.Token(); err != nil {
-				return err
+				return 0, err
 			}
+			return size, nil
 		}
-		return nil
+		return 0, fmt.Errorf("unexpected JSON token %v", token)
 	}
 	return walk(0)
+}
+
+// canonicalJSONStringSize is the length of a decoded string as Python's json.dumps writes it with
+// ensure_ascii=False: quotes, two-character escapes for '"', '\\', \b, \f, \n, \r and \t, \u00XX
+// for the other control characters and raw UTF-8 for everything else.
+func canonicalJSONStringSize(value string) int {
+	size := 2
+	for _, r := range value {
+		switch {
+		case r == '"' || r == '\\' || r == '\b' || r == '\f' || r == '\n' || r == '\r' || r == '\t':
+			size += 2
+		case r < 0x20:
+			size += 6
+		default:
+			size += utf8.RuneLen(r)
+		}
+	}
+	return size
+}
+
+// canonicalJSONNumberSize is the length of a JSON number as Python writes it after json.loads.
+// An integer keeps its digits (only -0 becomes 0); any number with a fraction or an exponent is a
+// float, written as repr(float).
+func canonicalJSONNumberSize(text string) (int, error) {
+	value, err := strconv.ParseFloat(text, 64)
+	if err != nil {
+		return 0, fmt.Errorf("number %s is out of range", text)
+	}
+	if !strings.ContainsAny(text, ".eE") {
+		if strings.TrimLeft(text, "-0") == "" {
+			return 1, nil
+		}
+		return len(text), nil
+	}
+	return len(pythonFloatRepr(value)), nil
+}
+
+// pythonFloatRepr is Python's repr(float): the shortest round-trip digits, in fixed notation with
+// at least one fractional digit when the decimal exponent is from -4 to 15, otherwise in
+// exponent notation with a sign and at least two exponent digits (1e+16, 1.5e-05).
+func pythonFloatRepr(value float64) string {
+	exponent := strconv.FormatFloat(value, 'e', -1, 64)
+	power, _ := strconv.Atoi(exponent[strings.IndexByte(exponent, 'e')+1:])
+	if power < -4 || power >= 16 {
+		return exponent
+	}
+	fixed := strconv.FormatFloat(value, 'f', -1, 64)
+	if !strings.Contains(fixed, ".") {
+		fixed += ".0"
+	}
+	return fixed
 }
 
 func pairedSurrogateEscapes(data []byte) bool {

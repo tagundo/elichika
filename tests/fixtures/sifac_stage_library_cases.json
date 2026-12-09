@@ -1471,5 +1471,97 @@
     "name": "stage_duplicate_key",
     "valid": false,
     "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": null}]}"
+  },
+  {
+    "name": "link_64k_escaped_string_at_limit",
+    "valid": true,
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"pad\":\"@X@@U@\"}}]}",
+    "repeat": [
+      [
+        "@U@",
+        "\\u0041",
+        2000
+      ],
+      [
+        "@X@",
+        "x",
+        63526
+      ]
+    ]
+  },
+  {
+    "name": "link_64k_escaped_string_over_limit",
+    "valid": false,
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"pad\":\"@X@@U@\"}}]}",
+    "repeat": [
+      [
+        "@U@",
+        "\\u0041",
+        2000
+      ],
+      [
+        "@X@",
+        "x",
+        63527
+      ]
+    ]
+  },
+  {
+    "name": "link_64k_exponent_numbers_at_limit",
+    "valid": true,
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"n\":[@N@1e9],\"pad\":\"@X@\"}}]}",
+    "repeat": [
+      [
+        "@N@",
+        "1e9,",
+        1500
+      ],
+      [
+        "@X@",
+        "x",
+        46007
+      ]
+    ]
+  },
+  {
+    "name": "link_64k_exponent_numbers_over_limit",
+    "valid": false,
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": {\"n\":[@N@1e9],\"pad\":\"@X@\"}}]}",
+    "repeat": [
+      [
+        "@N@",
+        "1e9,",
+        1500
+      ],
+      [
+        "@X@",
+        "x",
+        46008
+      ]
+    ]
+  },
+  {
+    "name": "link_64k_mixed_spellings_at_limit",
+    "valid": true,
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": { \"z\" : -0 , \"f\" : [1.50, 1E5, 0.0001, 1e16, 1e-5, -0.0, 100.0, 2.5e-07, 123456789012345678901234567890, 1.7976931348623157e308], \"s\" : \"\\/ \\n \\t \\\" \\\\ \\u00e9 \\u001f \\ud83c\\udfb5 \\u2028 é\", \"t\" : true, \"u\" : null, \"v\" : false, \"\\u006b\" : [ ], \"pad\" : \"@X@\" }}]}",
+    "repeat": [
+      [
+        "@X@",
+        "x",
+        65331
+      ]
+    ]
+  },
+  {
+    "name": "link_64k_mixed_spellings_over_limit",
+    "valid": false,
+    "text": "{\"schema\": 1, \"archive_item\": \"elichika-sifac-stages\", \"github_release_tag\": \"sifac-stages\", \"stages\": [{\"id\": \"st011\", \"source\": \"011_grandcastle\", \"version\": 1, \"platform\": \"android\", \"pack_name\": \"sifacstage_st011_v1_0901e60388a0805c\", \"file\": \"sifacstage_st011_v1_0901e60388a0805c.bin\", \"size\": 32288941, \"sha256\": \"0901e60388a0805cdf398f94ce22e20f5d8ff5a4fac63d108f2d69e431e3177f\", \"link\": { \"z\" : -0 , \"f\" : [1.50, 1E5, 0.0001, 1e16, 1e-5, -0.0, 100.0, 2.5e-07, 123456789012345678901234567890, 1.7976931348623157e308], \"s\" : \"\\/ \\n \\t \\\" \\\\ \\u00e9 \\u001f \\ud83c\\udfb5 \\u2028 é\", \"t\" : true, \"u\" : null, \"v\" : false, \"\\u006b\" : [ ], \"pad\" : \"@X@\" }}]}",
+    "repeat": [
+      [
+        "@X@",
+        "x",
+        65332
+      ]
+    ]
   }
 ]

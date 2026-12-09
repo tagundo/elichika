@@ -42,7 +42,10 @@ class SIFACStageLibraryTests(unittest.TestCase):
         for case in cases:
             with self.subTest(case["name"]):
                 if "text" in case:
-                    data = case["text"].encode("utf-8", "surrogatepass")
+                    text = case["text"]
+                    for mark, unit, count in case.get("repeat", []):  # keeps 64 KiB boundary cases small
+                        text = text.replace(mark, unit * count)
+                    data = text.encode("utf-8", "surrogatepass")
                 else:
                     data = json.dumps(case["manifest"]).encode("utf-8")
                 try:

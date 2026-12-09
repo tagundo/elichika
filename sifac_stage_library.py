@@ -140,6 +140,9 @@ def _integer(value, name):
 
 
 def _check_link(link):
+    # The limit applies to the canonical form below, never the source text: escapes, number
+    # spellings and whitespace do not count. assetdata/sifac_stages.go computes the same length
+    # from the decoded values (checkReservedJSON; repr(float) for numbers with a fraction or exponent).
     try:
         compact = json.dumps(link, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
     except (UnicodeEncodeError, ValueError, TypeError) as error:
