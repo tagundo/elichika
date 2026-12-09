@@ -396,7 +396,7 @@ class SIFACStageLibraryTests(unittest.TestCase):
                      "--stage", "st011", "011_grandcastle", str(self.pack("a", b"castle")),
                      "--stage", "st013", "013_cyber", str(self.pack("b", b"cyber")))
         self.assertIn(f"in '{self.root.resolve()}/my uploads/r1'", output)
-        self.assertEqual(run(printed(output, "cd ")), [f"files/{Path(name).name}: OK" for name in files(first, "files")])
+        self.assertEqual(run(printed(output, "(cd ")), [f"files/{Path(name).name}: OK" for name in files(first, "files")])
         session = library.load_manifest(self.manifest)["archive_session"]
         arguments = run(printed(output, "ia upload "))
         self.assertEqual([a for a in arguments if a.startswith(str(self.root))], files(first, "files"))
@@ -412,7 +412,7 @@ class SIFACStageLibraryTests(unittest.TestCase):
         second = "my uploads/r2"
         output = add(second, "--github-tag", "sifac-stages-2", "--relocate-files", f"{first}/files",
                      "--stage", "st101", "101_aqours", str(self.pack("c", b"aqours")))
-        checked = run(printed(output, "cd "))
+        checked = run(printed(output, "(cd "))
         self.assertEqual((len(checked), all(line.endswith(": OK") for line in checked)), (3, True))
         arguments = run(printed(output, "ia upload "))
         self.assertEqual([a for a in arguments if a.startswith(str(self.root))], files(second, "files"))
@@ -425,6 +425,52 @@ class SIFACStageLibraryTests(unittest.TestCase):
         output = add(third, "--stage", "st102", "102_y", str(self.pack("d", b"y")))
         arguments = run(printed(output, "gh release upload "))
         self.assertEqual([a for a in arguments if a.startswith(str(self.root))], files(third, "files"))
+
+    def test_printed_steps_run_in_order_in_one_shell(self):
+        """A maintainer pastes every printed command, in the order printed, into one interactive shell
+        that started in another folder. Interactive comments are off, as in zsh (the macOS default
+        shell). Every command succeeds, step 1 leaves the folder unchanged, and the last step checks
+        the manifest from the repository folder, where it is committed."""
+        stub = self.root / "stub-bin"
+        stub.mkdir()
+        for tool in ("ia", "gh"):
+            (stub / tool).write_text(f'#!/bin/sh\nprintf "%s\\n" {tool} "$@"\n')
+            (stub / tool).chmod(0o755)
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        added = subprocess.run([sys.executable, "-I", str(ROOT / "sifac_stage_library.py"), "add", "--manifest", str(self.manifest),
+                                "--out", "my uploads/r1", "--archive-item", "elichika-sifac-stages", "--github-tag", "sifac-stages",
+                                "--stage", "st011", "011_grandcastle", str(self.pack("a", b"castle")),
+                                "--stage", "st013", "013_cyber", str(self.pack("b", b"cyber"))],
+                               cwd=self.root, capture_output=True, text=True, timeout=60)
+        self.assertEqual(added.returncode, 0, added.stderr)
+        # A command is an indented line that is not a label; a label ends with ":" or ".".
+        commands = [line.strip() for line in added.stdout.splitlines()
+                    if line.startswith("     ") and not line.rstrip().endswith((":", "."))]
+        self.assertEqual([command.split()[0] for command in commands], ["(cd", "(cd", "ia", "gh", "cd"], added.stdout)
+        for command in commands:
+            self.assertNotIn("#", command)
+        if shutil.which("shasum") is None:
+            commands = [command for command in commands if "shasum" not in command]
+        script = ["set +o history", "shopt -u interactive_comments"]
+        for command in commands:
+            script += [command, 'status=$?; [ "$status" -eq 0 ] || exit "$status"', 'printf "PWD=%s\\n" "$(pwd -P)"']
+        done = subprocess.run(["bash", "--noprofile", "--norc", "-i"], input="\n".join(script) + "\nexit 0\n",
+                              cwd=elsewhere, capture_output=True, text=True, timeout=60,
+                              env=dict(os.environ, PATH=f"{stub}{os.pathsep}{os.environ['PATH']}",
+                                       HISTFILE=str(self.root / "history")))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        lines = done.stdout.splitlines()
+        folders = [line[len("PWD="):] for line in lines if line.startswith("PWD=")]
+        self.assertEqual(folders, [str(elsewhere.resolve())] * (len(commands) - 1) + [str(ROOT)], done.stdout)
+        out = (self.root / "my uploads/r1").resolve()
+        stage_files = sorted(str(path) for path in (out / "files").iterdir())
+        checks = sum("SHA256SUMS" in command for command in commands)
+        self.assertEqual([line for line in lines if line.startswith("files/")],
+                         [f"files/{Path(name).name}: OK" for name in stage_files] * checks, done.stdout)
+        # ia upload and gh release create each got every file of this run as one argument.
+        self.assertEqual([line for line in lines if line.startswith(str(out))], stage_files * 2, done.stdout)
+        self.assertIn(f"{self.manifest.resolve()}: OK", lines)
 
     def test_check_only_present_files(self):
         self.published_library()
@@ -446,12 +492,15 @@ class SIFACStageLibraryTests(unittest.TestCase):
         readme = (ROOT / "docs/sifac_stage_library.ko.md").read_text(encoding="utf-8")
         for text in ('--metadata="collection:opensource_media"', '--metadata="elichikaaccount:tagundo"', "elichikasession",
                      "--checksum --no-derive", "https://archive.org/upload/?identifier=", "https://archive.org/details/",
-                     "gh release create", "--latest=false", "relocate/", "--only-present", "cd \"$OUT\" && sha256sum -c SHA256SUMS",
-                     "shasum -a 256 -c SHA256SUMS", "Clear Pack Cache", "archive_session", "pipx install internetarchive",
+                     "gh release create", "--latest=false", "relocate/", "--only-present", "(cd \"$OUT\" && sha256sum -c SHA256SUMS)",
+                     "(cd \"$OUT\" && shasum -a 256 -c SHA256SUMS)", "Clear Pack Cache", "archive_session", "pipx install internetarchive",
                      "ELICHIKA_ARCHIVE_ACCESS_KEY", "ELICHIKA_ARCHIVE_SECRET_KEY", "gh auth login",
-                     "ia download elichika-sifac-stages --no-directories --glob 'sifacstage_*'", "`v`"):
+                     "(cd ~/sifac-current && ia download elichika-sifac-stages --no-directories --glob 'sifacstage_*')", "`v`"):
             self.assertIn(text, readme)
         self.assertNotIn("../SHA256SUMS", readme)
+        # Step 1 runs in a subshell, so the folder does not change.
+        for text in ('- 확인: `cd "$OUT"', 'macOS에는 `sha256sum`이 없을 수 있으니 `cd', "&& cd ~/sifac-current"):
+            self.assertNotIn(text, readme)
         # The existing repository upload tool does not adopt the stage item as it is.
         self.assertNotIn("저장소 업로드 도구가 확인하는", readme)
 
@@ -522,8 +571,8 @@ class SIFACStageLibraryTests(unittest.TestCase):
                                cwd=self.root, capture_output=True, text=True, timeout=60)
         self.assertEqual(added.returncode, 0, added.stderr)
         self.assertIn("added: st011", added.stdout)
-        self.assertIn(f"cd {self.out.resolve()} && sha256sum -c SHA256SUMS", added.stdout)
-        self.assertIn(f"macOS: cd {self.out.resolve()} && shasum -a 256 -c SHA256SUMS", added.stdout)
+        self.assertIn(f"\n       (cd {self.out.resolve()} && sha256sum -c SHA256SUMS)\n", added.stdout)
+        self.assertIn(f"\n       (cd {self.out.resolve()} && shasum -a 256 -c SHA256SUMS)\n", added.stdout)
         self.assertIn("new --out folder", added.stdout)
         checked = subprocess.run(command + ["check", "--manifest", str(self.manifest), "--files", str(self.out / "files")],
                                  cwd=self.root, capture_output=True, text=True, timeout=60)

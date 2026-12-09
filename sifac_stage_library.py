@@ -553,16 +553,23 @@ def _globs(out, paths):
                     if any(p.startswith(folder + "/") for p in paths))
 
 
-def next_steps(out, entries):
-    """The upload commands for this run, per host (docs/sifac_stage_library.ko.md). Every command
-    can be pasted as printed, from any folder."""
+def next_steps(out, entries, manifest=DEFAULT_MANIFEST):
+    """The upload commands for this run, per host (docs/sifac_stage_library.ko.md). Each command
+    is on a line of its own, after its label, and can be pasted as printed in bash, zsh or Git Bash,
+    from any folder and in the order printed: paths are absolute and quoted, step 1 runs in a
+    subshell so the current folder does not change, and no command carries a # comment (zsh passes
+    one on as arguments unless interactive comments are on). The last step changes to the
+    repository folder, where the manifest is checked and committed."""
     item, tag = entries["archive_item"], entries["github_release_tag"]
     relocating = any(entry["folder"] == "relocate" for entry in entries["upload"])
     shown = _shell_path(out)
     lines = [f"Next steps (docs/sifac_stage_library.ko.md). {shown}/files holds this run's new or updated stage files, "
              "for every host" + (f"; {shown}/relocate holds existing stage files for the new host only" if relocating else "") + ":",
-             f"  1. cd {shown} && sha256sum -c SHA256SUMS   # checks the copies against the pinned SHA-256",
-             f"     macOS: cd {shown} && shasum -a 256 -c SHA256SUMS"]
+             "  1. Check the copies against the pinned SHA-256; every line must end in OK.",
+             "     Linux, Windows Git Bash:",
+             f"       (cd {shown} && sha256sum -c SHA256SUMS)",
+             "     macOS:",
+             f"       (cd {shown} && shasum -a 256 -c SHA256SUMS)"]
     step = 1
     if item:
         step += 1
@@ -590,9 +597,18 @@ def next_steps(out, entries):
             lines.append(f"     gh release create {tag} --repo {GITHUB_REPOSITORY} --latest=false --title \"{RELEASE_TITLE}\" "
                          f"--notes \"{RELEASE_NOTES}\" {_globs(out, paths)}")
         else:
-            lines.append(f"  {step}. GitHub release {tag}: gh release upload {tag} --repo {GITHUB_REPOSITORY} {_globs(out, paths)}")
+            lines.append(f"  {step}. GitHub release {tag}: add this run's files:")
+            lines.append(f"     gh release upload {tag} --repo {GITHUB_REPOSITORY} {_globs(out, paths)}")
     step += 1
-    lines.append(f"  {step}. python3 -I sifac_stage_library.py check, then commit assetdata/sifac_stage_library.json only")
+    manifest = Path(manifest).resolve()
+    if manifest == DEFAULT_MANIFEST:
+        lines.append(f"  {step}. After every upload above has finished, check the manifest in the repository folder, "
+                     "then commit assetdata/sifac_stage_library.json only:")
+        lines.append(f"     cd {shlex.quote(str(REPOSITORY))} && python3 -I sifac_stage_library.py check")
+    else:
+        lines.append(f"  {step}. After every upload above has finished, check the manifest, then commit it only:")
+        lines.append(f"     cd {shlex.quote(str(REPOSITORY))} && python3 -I sifac_stage_library.py check "
+                     f"--manifest {shlex.quote(str(manifest))}")
     lines.append("Use a new --out folder for the next run.")
     return "\n".join(lines) + "\n"
 
@@ -643,7 +659,7 @@ def main(argv=None):
             print(f"{label}: {' '.join(entries[label])}")
     print(f"{len(entries['upload'])} file(s) to upload in {_shell_path(args.out)}")
     if entries["upload"]:
-        print(next_steps(args.out, entries), end="")
+        print(next_steps(args.out, entries, args.manifest), end="")
     return 0
 
 

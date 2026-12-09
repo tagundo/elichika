@@ -37,10 +37,14 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
   - `"$OUT"/relocate/`: 아이템이나 태그를 바꿀 때만 생깁니다(4절). 이미 올린 파일이며 **새 곳에만** 올립니다.
   - `SHA256SUMS`: 매니페스트에 고정한 SHA-256 (`files/…`, `relocate/…` 경로).
   - `entries.json`: 확인용, 올리지 않음. 곳별 업로드 목록 `archive_upload`, `github_upload`가 들어 있습니다.
-- 확인: `cd "$OUT" && sha256sum -c SHA256SUMS` (모두 OK여야 올립니다)
-  macOS에는 `sha256sum`이 없을 수 있으니 `cd "$OUT" && shasum -a 256 -c SHA256SUMS`를 씁니다.
+- 확인: `(cd "$OUT" && sha256sum -c SHA256SUMS)` (모든 줄이 OK여야 올립니다)
+  macOS에는 `sha256sum`이 없을 수 있으니 `(cd "$OUT" && shasum -a 256 -c SHA256SUMS)`를 씁니다.
+  괄호로 감싸므로 확인한 뒤에도 지금 있는 폴더(저장소 폴더)가 바뀌지 않습니다.
 - 명령이 끝나면 이번 실행에 맞는 업로드 명령을 곳별로 출력합니다. **출력된 명령을 그대로 쓰세요.**
-  폴더 경로는 절대 경로에 따옴표를 붙여 출력하므로, 경로에 공백이 있어도 어느 폴더에서든 그대로 붙여 넣으면 됩니다.
+  설명 줄 아래에 명령이 한 줄씩 있습니다. 설명 줄은 빼고 명령 줄만 출력된 순서대로 붙여 넣습니다
+  (bash, zsh, Windows Git Bash 모두 같습니다).
+  폴더 경로는 절대 경로에 따옴표를 붙여 출력하므로 경로에 공백이 있어도 됩니다.
+  마지막 단계의 명령은 저장소 폴더로 이동해 매니페스트를 확인하므로, 그 자리에서 바로 커밋할 수 있습니다.
 - 폴더는 다 만들어진 뒤에 한 번에 생기고, 매니페스트는 맨 마지막에 바뀝니다.
   중간에 실패하면 폴더도 생기지 않고 매니페스트도 그대로이므로 같은 명령을 다시 실행하면 됩니다.
 
@@ -112,8 +116,8 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
 - archive.org 아이템에서 받습니다. 예전 버전 파일도 함께 받지만 괜찮습니다.
 
   ```bash
-  mkdir -p ~/sifac-current && cd ~/sifac-current
-  ia download elichika-sifac-stages --no-directories --glob 'sifacstage_*'
+  mkdir -p ~/sifac-current
+  (cd ~/sifac-current && ia download elichika-sifac-stages --no-directories --glob 'sifacstage_*')
   ```
 
   GitHub 릴리스에서 받으려면:
