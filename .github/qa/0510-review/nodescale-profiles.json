@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "note": "Held cues are cues already used by earlier device QA of each song. Move values are read from the suit bundle shipped in the pack (plaintext sha256 given); the device must report the same float32.",
+ "note": "Held cues: heldSecondsSource names the cues already used by earlier device QA of each song; addedCueSources gives the source and purpose of every cue added from the payloads themselves. Move values are read from the suit bundle shipped in the pack (plaintext sha256 given); the device must report the same float32.",
  "songs": {
   "0510": {
    "sourceSong": "0510",
@@ -48,6 +48,7 @@
    "heldSeconds": [
     55.0,
     57.3,
+    65.783,
     79.2
    ],
    "heldSecondsSource": "elichika f6d6c08b qa/native-mv/local-app/verify_signed_0540_no_donor_clouds.py STILLS",
@@ -56,6 +57,9 @@
      "value": 0.9629999995231628,
      "source": "elichika_mv_suit_93000_1 plaintext 955c92084d6b4718efae5c1248ddae48589f635da4a5a50e99d11c93c7dfb6db (R28 payload 751c9a85...), LiveCoreMemberNodeScaling scaleValues[Move].scaledValue"
     }
+   },
+   "addedCueSources": {
+    "65.783": "Max Hips_Position XZ reach: R28 body ch0212_so2035 (pathId 6826311605069373343, plaintext 63bec6df261c2ff2eea1199a67b2c8bc39bc5d73d3f240378b89a4c8f08580bb) dense curves 0 and 2 at 60 Hz peak at frame 3947 (1.3589 m) = 3947/60 s; the MemberMotion clip starts at 0 with clipIn 0 (timeline plaintext 4648c8a71b9ddb764b5518cf9f8fe96f6bd6de23c82270e4ced372c13f4c89fd). Diagnostic: candidate hips world XZ within 1 mm of the baseline."
    }
   },
   "0550": {
@@ -74,6 +78,10 @@
    "mode": "pair",
    "expectBaselineMove": "origin",
    "heldSeconds": [
+    47.233,
+    61.081,
+    61.131,
+    61.181,
     74.0,
     79.2,
     88.0,
@@ -85,6 +93,12 @@
      "value": 0.9850000143051147,
      "source": "elichika_mv_suit_93001_1 plaintext 5947ac8e7a822f55c0f02eb29edca9f03f3a4b03a9889ca65ee4d20f044e8001 (R5 payload f8996454...), LiveCoreMemberNodeScaling scaleValues[Move].scaledValue"
     }
+   },
+   "addedCueSources": {
+    "47.233": "Max Hips_Position XZ reach: R5 body ch0212_so2035 (pathId 6826311605069373343, plaintext 232a016c31fe89d39361ce07a1830c07fcf6fb2559eaee87e3a0f60adcdeee96) dense curves 0 and 2 at 60 Hz peak at frame 2834 (3.9419 m) = 2834/60 s; the MemberMotion clip starts at 0 with clipIn 0 (timeline plaintext d14cf9f62373fa5ce2819b1bb9484aaeeff6ec5fecfcf7ff5c94f984056ef582). Diagnostic: candidate hips world XZ within 1 mm of the baseline.",
+    "61.081": "N6 repeated-vowel seam: R5 LipSync track 7931723827844159916 clip 97 (60.914 s) ends exactly where clip 98 starts (61.130667 s), both shape A (lyrics BTLB fe9658a1, performer 1, lead 3664 ms: 3.664 + 3448/60 s). Cues are the seam and 50 ms either side, rounded to 1 ms. PNG diagnostic only (no Honoka face-weight readback).",
+    "61.131": "N6 repeated-vowel seam: R5 LipSync track 7931723827844159916 clip 97 (60.914 s) ends exactly where clip 98 starts (61.130667 s), both shape A (lyrics BTLB fe9658a1, performer 1, lead 3664 ms: 3.664 + 3448/60 s). Cues are the seam and 50 ms either side, rounded to 1 ms. PNG diagnostic only (no Honoka face-weight readback).",
+    "61.181": "N6 repeated-vowel seam: R5 LipSync track 7931723827844159916 clip 97 (60.914 s) ends exactly where clip 98 starts (61.130667 s), both shape A (lyrics BTLB fe9658a1, performer 1, lead 3664 ms: 3.664 + 3448/60 s). Cues are the seam and 50 ms either side, rounded to 1 ms. PNG diagnostic only (no Honoka face-weight readback)."
    }
   },
   "0340": {
