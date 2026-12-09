@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Launch smoke test for the GL FOVMOD client update.
-# usage: launch-check.sh SERIAL PKG OLD_APK NEW_APK NEW_CODE OLD_HELPER_SHA NEW_HELPER_SHA EVIDENCE_DIR
+# usage: launch-check.sh SERIAL PKG OLD_APK NEW_APK NEW_CODE OLD_HELPER_SHA NEW_HELPER_SHA EVIDENCE_DIR GAME_ACTIVITY SETTINGS_ACTIVITY
 # Exit 0: the update and the fresh install both launched, stayed alive and run the new helper.
 # Exit 1: the new APK failed where the public APK did not.
 # Exit 2: inconclusive, because the public APK did not stay alive on this device either.
 set -euo pipefail
-S=$1 PKG=$2 OLD_APK=$3 NEW_APK=$4 NEW_CODE=$5 OLD_HELPER=$6 NEW_HELPER=$7 EV=$8
+S=$1 PKG=$2 OLD_APK=$3 NEW_APK=$4 NEW_CODE=$5 OLD_HELPER=$6 NEW_HELPER=$7 EV=$8 GAME=$9 SETTINGS=${10}
 SAMPLES=(10 20 30 45 60 75 90)
 mkdir -p "$EV"
 results="$EV/results.jsonl"; : > "$results"
@@ -37,7 +37,15 @@ launch_check() { # label expected_helper
   helper=$(installed_helper_sha)
   code=$(package_field versionCode)
   name=$(package_field versionName)
-  a shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 > "$EV/$label-monkey.txt" 2>&1 || true
+  # The launcher entry is the FoV settings screen; open it briefly, then start the game itself.
+  local settings_alive=0
+  a shell am start -W -n "$PKG/$SETTINGS" > "$EV/$label-settings-start.txt" 2>&1 || true
+  sleep 5
+  if [[ -n "$(sh_ pidof "$PKG" || true)" ]] && sh_ dumpsys activity activities | grep -q "$SETTINGS"; then settings_alive=1; fi
+  a exec-out screencap -p > "$EV/$label-settings.png" || true
+  a shell am force-stop "$PKG" || true
+  sleep 1
+  a shell am start -W -n "$PKG/$GAME" > "$EV/$label-game-start.txt" 2>&1 || true
   start=$(date +%s)
   for t in "${SAMPLES[@]}"; do
     while (( $(date +%s) - start < t )); do sleep 1; done
@@ -66,11 +74,11 @@ launch_check() { # label expected_helper
   jq -n --arg label "$label" --arg code "$code" --arg name "$name" --arg helper "$helper" \
     --arg expected "$expected" --argjson alive "$alive" --argjson mapped "$mapped" \
     --argjson crashes "${crashes:-0}" --argjson fatal "${fatal:-0}" --argjson tombs "${tombs:-0}" \
-    --argjson fov "${fov:-0}" --arg samples "${samples[*]}" \
+    --argjson fov "${fov:-0}" --arg samples "${samples[*]}" --argjson settings "$settings_alive" \
     '{label: $label, versionCode: $code, versionName: $name, helperSha256: $helper,
       helperMatches: ($helper == $expected), aliveAllSamples: ($alive == 1), helperMapped: ($mapped == 1),
       crashBufferLines: $crashes, fatalLogLines: $fatal, tombstones: $tombs, fovmodLogLines: $fov,
-      pidSamples: $samples}' >> "$results"
+      settingsScreenOpened: ($settings == 1), pidSamples: $samples}' >> "$results"
 }
 
 # 1. Public 2026.11.27.1 as the baseline a current player has installed.
@@ -91,7 +99,7 @@ a install "$NEW_APK" > "$EV/install-fresh.txt" 2>&1
 launch_check fresh-2026.12.08.2 "$NEW_HELPER"
 
 jq -s --argjson update_ok "$update_ok" '
-  def ok: .aliveAllSamples and .helperMatches and .crashBufferLines == 0 and .fatalLogLines == 0 and .tombstones == 0;
+  def ok: .settingsScreenOpened and .aliveAllSamples and .helperMatches and .crashBufferLines == 0 and .fatalLogLines == 0 and .tombstones == 0;
   (.[0]) as $base | (.[1]) as $upd | (.[2]) as $fresh |
   {inPlaceUpdateAccepted: ($update_ok == 1), runs: .,
    baselineHealthy: ($base | ok),

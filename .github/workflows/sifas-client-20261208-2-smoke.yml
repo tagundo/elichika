@@ -38,6 +38,8 @@ jobs:
       OLD_URL: https://github.com/tagundo/elichika/releases/download/sifas-client-v2026.12.03.2/LLAS_GL_FOVMOD_2026.11.27.1.apk
       SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
       PKG: com.klab.lovelive.allstars.global
+      GAME_ACTIVITY: com.klab.lovelive.allstars.global.GlobalUnsafeMainActivity
+      SETTINGS_ACTIVITY: com.klab.lovelive.allstars.fovmod.FovSettingsActivity
       REDROID: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
       RECIPIENT_SHA256: 69958d51e8bbc20f0682aac3433df56d98f0073080962e687c146b8517a03010
     steps:
@@ -130,7 +132,7 @@ jobs:
           w="$RUNNER_TEMP/w"; cd "$w"
           bash "$GITHUB_WORKSPACE/.github/qa/sifas-client-20261208-2/launch-check.sh" \
             127.0.0.1:5555 "$PKG" "$OLD_APK" "$NEW_APK" "$NEW_CODE" "$(cat old-helper.sha)" "$(cat new-helper.sha)" \
-            "$w/evidence"
+            "$w/evidence" "$GAME_ACTIVITY" "$SETTINGS_ACTIVITY"
 
       - name: Write the plain verdict
         if: ${{ always() && !cancelled() }}
