@@ -1,0 +1,173 @@
+name: Smoke-test SIFAS GL client 2026.12.08.2 before publication
+
+# Installs the exact signed GL FOVMOD 2026.12.08.2 candidate on a disposable
+# ARM64 Android device: first as an in-place update over the public
+# 2026.11.27.1 APK, then as a fresh install. Each launch must keep the game
+# process alive for 90 seconds without a crash, and the installed native helper
+# must be the exact libfovmod.so from the candidate APK.
+
+on:
+  push:
+    branches: [claude/sifas-client-publish-20261208.2]
+    paths: [.github/workflows/sifas-client-20261208-2-smoke.yml]
+
+permissions: {}
+
+concurrency:
+  group: sifas-client-20261208-2-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/claude/sifas-client-publish-20261208.2'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      contents: read
+    env:
+      NEW_ARTIFACT_ID: '16142652151'
+      NEW_ARTIFACT_RUN: '48004496122'
+      NEW_ARTIFACT_ZIP_SHA: f9130d2768b8461a62c8a9b03d7f7ce4ebeabe7209c005a39207b6607d9006cc
+      NEW_APK: LLAS_GL_FOVMOD_2026.12.08.2.apk
+      NEW_APK_SHA: abe3b7714483b47a393273aff57a922ca7b1ccf5ae218b9e2266c967b96576e6
+      NEW_CODE: '2026120802'
+      NEW_NAME: 3.12.0-fovmod.2026.12.08.2
+      OLD_APK: LLAS_GL_FOVMOD_2026.11.27.1.apk
+      OLD_APK_SHA: cbb589db6c0cad6680c7c1b86d4d423ffa12218a625be480bbcced5d832f0924
+      OLD_URL: https://github.com/tagundo/elichika/releases/download/sifas-client-v2026.12.03.2/LLAS_GL_FOVMOD_2026.11.27.1.apk
+      SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
+      PKG: com.klab.lovelive.allstars.global
+      REDROID: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
+      RECIPIENT_SHA256: 69958d51e8bbc20f0682aac3433df56d98f0073080962e687c146b8517a03010
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/qa/sifas-client-20261208-2
+          sparse-checkout-cone-mode: false
+
+      - name: Fetch and pin both signed APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP/w"; mkdir -p "$w/evidence"; cd "$w"
+          meta=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$NEW_ARTIFACT_ID")
+          jq -e --arg d "sha256:$NEW_ARTIFACT_ZIP_SHA" --arg r "$NEW_ARTIFACT_RUN" \
+            '.expired == false and .digest == $d and (.workflow_run.id|tostring) == $r' <<<"$meta" >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$NEW_ARTIFACT_ID/zip" > new.zip
+          printf '%s  %s\n' "$NEW_ARTIFACT_ZIP_SHA" new.zip | sha256sum --check
+          unzip -q new.zip "$NEW_APK"
+          printf '%s  %s\n' "$NEW_APK_SHA" "$NEW_APK" | sha256sum --check
+          curl -q -fsSL --retry 3 --max-time 300 -o "$OLD_APK" "$OLD_URL"
+          printf '%s  %s\n' "$OLD_APK_SHA" "$OLD_APK" | sha256sum --check
+
+      - name: Verify signer, identity and the exact changed members
+        shell: bash
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP/w"; cd "$w"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends adb apksigner aapt
+          for apk in "$OLD_APK" "$NEW_APK"; do
+            signer=$(apksigner verify --print-certs "$apk" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' | sort -u)
+            [[ "$signer" == "$SIGNER" ]]
+            apksigner verify --verbose "$apk" | grep -E '^Verified using v[0-9] scheme' > "evidence/$apk.schemes.txt"
+            aapt dump badging "$apk" | grep -E "^(package|sdkVersion|targetSdkVersion|launchable-activity|native-code):" > "evidence/$apk.badging.txt"
+            ! aapt dump badging "$apk" | grep -q '^application-debuggable'
+          done
+          grep -Fq "package: name='$PKG' versionCode='$NEW_CODE' versionName='$NEW_NAME'" "evidence/$NEW_APK.badging.txt"
+          old_code=$(sed -n "s/^package: name='$PKG' versionCode='\([0-9]*\)'.*/\1/p" "evidence/$OLD_APK.badging.txt")
+          [[ "$old_code" =~ ^[0-9]+$ && "$NEW_CODE" -gt "$old_code" ]]
+          echo "$old_code" > evidence/old-version-code.txt
+          python3 -I -B - "$OLD_APK" "$NEW_APK" > evidence/changed-members.json <<'PY'
+          import json, sys, zipfile
+          old, new = (zipfile.ZipFile(p) for p in sys.argv[1:3])
+          o = {i.filename: (i.CRC, i.file_size) for i in old.infolist()}
+          n = {i.filename: (i.CRC, i.file_size) for i in new.infolist()}
+          changed = sorted(k for k in o.keys() | n.keys() if o.get(k) != n.get(k))
+          signing = [k for k in changed if k.startswith("META-INF/")]
+          content = [k for k in changed if not k.startswith("META-INF/")]
+          assert content == ["AndroidManifest.xml", "lib/arm64-v8a/libfovmod.so"], content
+          same = sum(1 for k in o.keys() & n.keys() if o[k] == n[k])
+          print(json.dumps({"changed_content": content, "changed_signing": signing, "unchanged": same}, indent=2))
+          PY
+          unzip -p "$NEW_APK" lib/arm64-v8a/libfovmod.so | sha256sum | cut -d ' ' -f 1 > new-helper.sha
+          unzip -p "$OLD_APK" lib/arm64-v8a/libfovmod.so | sha256sum | cut -d ' ' -f 1 > old-helper.sha
+          cp new-helper.sha old-helper.sha evidence/
+
+      - name: Start a disposable rooted ARM64 Android device
+        shell: bash
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP/w"
+          test "$(uname -m)" = aarch64
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          mkdir "$w/android-data"
+          docker run --detach --privileged --name gl-client-smoke --publish 127.0.0.1:5555:5555 \
+            --volume "$w/android-data:/data" "$REDROID" androidboot.use_memfd=true \
+            androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1280 androidboot.redroid_height=720 \
+            androidboot.redroid_fps=15 ro.secure=0
+          ready=0
+          for _ in $(seq 1 120); do
+            adb connect 127.0.0.1:5555 >/dev/null || true
+            if [ "$(adb -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then ready=1; break; fi
+            sleep 2
+          done
+          test "$ready" = 1
+          test "$(adb -s 127.0.0.1:5555 shell getprop ro.product.cpu.abi | tr -d '\r')" = arm64-v8a
+          adb -s 127.0.0.1:5555 shell settings --user 0 put secure immersive_mode_confirmations confirmed
+
+      - name: Update over 2026.11.27.1, fresh install, and launch each
+        shell: bash
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP/w"; cd "$w"
+          bash "$GITHUB_WORKSPACE/.github/qa/sifas-client-20261208-2/launch-check.sh" \
+            127.0.0.1:5555 "$PKG" "$OLD_APK" "$NEW_APK" "$NEW_CODE" "$(cat old-helper.sha)" "$(cat new-helper.sha)" \
+            "$w/evidence"
+
+      - name: Write the plain verdict
+        if: ${{ always() && !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP/w"; mkdir -p "$w/summary"
+          if [[ -f "$w/evidence/summary.json" ]]; then cp "$w/evidence/summary.json" "$w/summary/"; fi
+          for f in changed-members.json old-version-code.txt new-helper.sha old-helper.sha; do
+            [[ -f "$w/evidence/$f" ]] && cp "$w/evidence/$f" "$w/summary/" || true
+          done
+
+      - name: Seal device evidence for the QA recipient
+        if: ${{ always() && !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          w="$RUNNER_TEMP/w"
+          pem="$GITHUB_WORKSPACE/.github/qa/sifas-client-20261208-2/recipient.pem"
+          fp=$(openssl x509 -in "$pem" -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f')
+          [[ "$fp" == "$RECIPIENT_SHA256" ]]
+          [[ -d "$w/evidence" ]] || exit 0
+          (cd "$w/evidence" && python3 -m zipfile -c "$w/evidence.zip" .)
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$w/evidence.zip" -out "$w/summary/evidence.der" "$pem"
+          rm -f "$w/evidence.zip"
+
+      - name: Keep the verdict and sealed evidence
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sifas-client-20261208-2-smoke
+          path: ${{ runner.temp }}/w/summary
+          if-no-files-found: warn
+          retention-days: 2
+
+      - name: Stop the disposable device
+        if: always()
+        shell: bash
+        run: docker rm -f gl-client-smoke >/dev/null 2>&1 || true
