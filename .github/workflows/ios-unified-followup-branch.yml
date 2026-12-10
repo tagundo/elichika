@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - codex/ios-unified-followup-20261204.1
+      - codex/ios-unified-20261210
       - codex/original-mv-editor-unified-ios
       - codex/mv-apple-release-candidate
       - codex/mv-apple-viewport-candidate
