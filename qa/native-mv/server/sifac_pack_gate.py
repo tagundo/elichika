@@ -8,8 +8,12 @@ temporary directory is removed, and no pack is published. The checks are:
   reference (the pack a revision was built from) or the source root motion, each member body
   clip's world travel must equal it frame by frame, so a division hidden on Reference/Move fails.
 - stage carrier + owned suits: a pack whose stage carries the shared performer lighting
-  (ElichikaPerformerLighting) must not also own a cloned costume. This is the same check as
-  the Susume composer's require(not owned.get("suits")).
+  (ElichikaPerformerLighting) must not also own a cloned costume with its own shader (the
+  Susume composer's require(not owned.get("suits")); both would light the member). The one
+  exception is a retired slot costume kept only so saved decks never point at a missing suit:
+  every member_model row of that suit uses either a stock pack or a payload of this pack with
+  no Shader object (each material keeps its external stock AS/Member shader), so only the
+  carrier can light it.
 """
 
 from hashlib import sha256
@@ -43,6 +47,59 @@ def owned_suits(path):
     return owned
 
 
+def _after_rows(tables, name):
+    table = tables.get(name)
+    if not table:
+        return []
+    return [dict(zip(table["columns"], after)) for _, after in table["rows"] if after is not None]
+
+
+def suit_model_packs(path):
+    """{target: {m_suit id: sorted pack names of its member_model rows in every asset catalog}}."""
+    found = {}
+    with ZipFile(path) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        for target in sorted(manifest.get("targets", {})):
+            catalogs = json.loads(archive.read(f"catalog/{target}.json")).get("catalogs", {})
+            paths = {row.get("id"): row.get("model_asset_path")
+                     for row in _after_rows(catalogs.get("masterdata.db", {}), "m_suit")}
+            if not paths:
+                continue
+            packs = {suit: set() for suit in paths}
+            for name, tables in catalogs.items():
+                if name.startswith("asset_"):
+                    for row in _after_rows(tables, "member_model"):
+                        for suit, model in paths.items():
+                            if model is not None and row.get("asset_path") == model:
+                                packs[suit].add(row.get("pack_name"))
+            found[target] = {suit: sorted(value, key=str) for suit, value in packs.items()}
+    return found
+
+
+def _shader_names(plain):
+    import UnityPy
+
+    return sorted(obj.read_typetree()["m_ParsedForm"]["m_Name"] for obj in UnityPy.load(plain).objects
+                  if obj.type.name == "Shader")
+
+
+def costume_shaders(path, payloads):
+    """{m_suit id: why} for each owned costume whose model can light itself: a shipped model with Shader
+    objects, or a costume without any member_model row. Stock packs (not shipped) carry no private shader."""
+    private = {}
+    for target, suits in suit_model_packs(path).items():
+        for suit, packs in suits.items():
+            if not packs:
+                private[suit] = "no member_model row"
+                continue
+            for pack in packs:
+                plain = payloads.get(f"static/{pack}")
+                names = _shader_names(plain) if plain is not None else []
+                if names:
+                    private[suit] = f"{pack} ships {names[0]}" + (f" and {len(names) - 1} more" if len(names) > 1 else "")
+    return dict(sorted(private.items()))
+
+
 def stage_carriers(payloads):
     """Payload names whose Unity bundle holds the shared performer-lighting carrier."""
     import UnityPy
@@ -68,7 +125,9 @@ def require_song_pack_gate(staged, *, reference=None, source_travel=None, allow=
         violations, info = gate(staged, reference=reference, source_travel=source_travel, allow=allow,
                                 require_proof=require_proof)
         suits = owned_suits(staged)
-        carriers = stage_carriers(pack_payloads(staged)) if suits else []
+        payloads = pack_payloads(staged) if suits else {}
+        carriers = stage_carriers(payloads) if suits else []
+        private = costume_shaders(staged, payloads) if carriers else {}
     except Stop as error:
         raise ValueError(f"The node-scaling gate stopped on the pack: {error}") from None
     except Exception as error:
@@ -76,9 +135,9 @@ def require_song_pack_gate(staged, *, reference=None, source_travel=None, allow=
     if violations:
         raise ValueError(f"The pack breaks costume node scaling ({len(violations)} violation(s)): "
                          + _describe(violations))
-    if carriers:
+    if private:
         raise ValueError("The package embeds the stage performer-lighting carrier and unexpectedly owns a cloned "
-                         f"costume: {suits}.")
+                         f"costume: {suits} ({'; '.join(f'{suit}: {why}' for suit, why in private.items())}).")
     evaluated = isinstance(info.get("R5a"), list)
     receipt = {"gateSha256": gate_sha256(), "violations": 0, "packSha256": info["sha256"],
                "bodyClips": len(info.get("bodyClips", ())),
@@ -88,4 +147,7 @@ def require_song_pack_gate(staged, *, reference=None, source_travel=None, allow=
         receipt["referenceSha256"] = info.get("reference", {}).get("sha256")
     if suits:
         receipt["ownedSuits"] = suits
+    if carriers:
+        # Reached only when no owned costume ships its own shader (retired slot costumes kept for saved decks).
+        receipt["stockMaterialSuitsBesideCarrier"] = suits
     return receipt

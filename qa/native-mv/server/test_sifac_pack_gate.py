@@ -7,7 +7,7 @@ import unittest
 from zipfile import ZipFile
 
 from live_install_core import encrypt_bytes
-from sifac_pack_gate import CARRIER, owned_suits, require_song_pack_gate
+from sifac_pack_gate import CARRIER, owned_suits, require_song_pack_gate, suit_model_packs
 
 
 SUIT = 1_000_930_011
@@ -71,6 +71,66 @@ class SongPackGateTest(unittest.TestCase):
                          ["violations"], 0)
         with self.assertRaisesRegex(ValueError, "carrier and unexpectedly owns a cloned costume"):
             require_song_pack_gate(_write_pack(self.root / "clone.sifasmv", [encrypt_bytes(carrier)], suits=(SUIT,)))
+
+
+class RetainedCostumeTest(unittest.TestCase):
+    """A carrier beside an owned costume passes only when no costume model can light itself."""
+
+    MODEL = "elichika_mv_suit_93000_1"
+
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def _pack(self, name, model_payload, *, model_row=True):
+        payloads = {"static/mvstudio_carrier": encrypt_bytes(b"UnityFS\0carrier"),
+                    "static/mvstudio_model": encrypt_bytes(b"UnityFS\0" + model_payload)}
+        master = {"m_suit": {"columns": ["id", "model_asset_path"], "rows": [[None, [SUIT, self.MODEL]]]}}
+        catalog = {"catalogs": {"masterdata.db": master}}
+        if model_row:
+            for locale in ("en", "ko", "zh"):
+                catalog["catalogs"][f"asset_a_{locale}.db"] = {"member_model": {
+                    "columns": ["asset_path", "pack_name"], "rows": [[None, [self.MODEL, "mvstudio_model"]]]}}
+            catalog["catalogs"]["asset_i_en.db"] = {"member_model": {
+                "columns": ["asset_path", "pack_name"], "rows": [[None, [self.MODEL, "jc09zn"]]]}}
+        raw = json.dumps(catalog).encode()
+        path = self.root / name
+        files = {}
+        with ZipFile(path, "x") as archive:
+            archive.writestr("catalog/standalone.json", raw)
+            for static, data in payloads.items():
+                digest = sha256(data).hexdigest()
+                files[static] = {"sha256": digest, "bytes": len(data)}
+                archive.writestr("payload/" + digest, data)
+            archive.writestr("manifest.json", json.dumps({"targets": {"standalone": {
+                "catalog": {"sha256": sha256(raw).hexdigest(), "bytes": len(raw)}, "files": files}}}))
+        return path
+
+    def _gate(self, path):
+        from unittest.mock import patch
+
+        def shaders(plain):
+            return ["Hidden/Elichika/Member/s9300001/Main"] if b"shader" in plain else []
+
+        with patch("sifac_pack_gate.gate", return_value=([], {"sha256": "0" * 64})), \
+                patch("sifac_pack_gate.stage_carriers", return_value=["static/mvstudio_carrier"]), \
+                patch("sifac_pack_gate._shader_names", side_effect=shaders):
+            return require_song_pack_gate(path)
+
+    def test_stock_material_costume_beside_the_carrier_passes(self):
+        path = self._pack("retained.sifasmv", b"stock materials")
+        self.assertEqual(suit_model_packs(path), {"standalone": {SUIT: ["jc09zn", "mvstudio_model"]}})
+        receipt = self._gate(path)
+        self.assertEqual(receipt["stockMaterialSuitsBesideCarrier"], {"standalone": [SUIT]})
+
+    def test_costume_with_its_own_shader_beside_the_carrier_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "carrier and unexpectedly owns a cloned costume.*mvstudio_model ships"):
+            self._gate(self._pack("clone.sifasmv", b"shader"))
+
+    def test_costume_without_a_model_row_beside_the_carrier_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "carrier and unexpectedly owns a cloned costume.*no member_model row"):
+            self._gate(self._pack("bare.sifasmv", b"stock materials", model_row=False))
 
 
 if __name__ == "__main__":
