@@ -25,7 +25,7 @@ _OTHER_PACK = "mvstudio_0000000000000000_000000000000"
 
 
 class SavedMVDeckCostumeTests(unittest.TestCase):
-    def test_retired_costume_repair_changes_only_matching_mv_and_member(self):
+    def test_retired_costume_repair_changes_every_mv_deck_of_the_member(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
             live, old, stock = 93001, 1000930011, 400063008
@@ -36,10 +36,12 @@ class SavedMVDeckCostumeTests(unittest.TestCase):
             changes = _retired_deck_costumes(current, {"history": ({}, {"masterdata.db": prev}, {})})
             self.assertEqual(changes, [(old, 6, stock)])
             players, catalog = root / "userdata.db", root / "masterdata.db"
+            # Another song's deck (row 5) is repaired too: the retired costume is gone from every song.
             unchanged = [(1, live, "6", str(old)), (2, live, b"6", str(old).encode("ascii")),
                          (3, live, "6", "300601"), (4, live, "9", str(old)),
                          (5, 93002, "6", str(old))]
-            expected = [(1, live, "6", str(stock)), (2, live, b"6", str(stock).encode("ascii")), *unchanged[2:]]
+            expected = [(1, live, "6", str(stock)), (2, live, b"6", str(stock).encode("ascii")), *unchanged[2:4],
+                        (5, 93002, "6", str(stock))]
             with closing(sqlite3.connect(players)) as db, db:
                 for table in ("u_live_mv_deck", "u_live_mv_deck_custom"):
                     db.execute(f"CREATE TABLE {table} (user_id INTEGER, live_master_id INTEGER, "
@@ -51,17 +53,99 @@ class SavedMVDeckCostumeTests(unittest.TestCase):
                 db.commit()
                 tables = _attach_mv_decks(db, root)
                 db.execute("BEGIN IMMEDIATE")
-                self.assertEqual(_repair_mv_deck_costumes(db, live, tables, changes), 4)
+                self.assertEqual(_repair_mv_deck_costumes(db, live, tables, changes), 6)
                 db.rollback()
                 for table in tables:
                     self.assertEqual(db.execute(f"SELECT * FROM mv_userdata.{table} ORDER BY user_id").fetchall(),
                                      unchanged)
                 with db:
-                    self.assertEqual(_repair_mv_deck_costumes(db, live, tables, changes), 4)
+                    self.assertEqual(_repair_mv_deck_costumes(db, live, tables, changes), 6)
                 for table in tables:
                     self.assertEqual(db.execute(f"SELECT * FROM mv_userdata.{table} ORDER BY user_id").fetchall(),
                                      expected)
                 self.assertEqual(_repair_mv_deck_costumes(db, live, tables, changes), 0)
+
+    def _player_root(self, directory, live, old, stock, first, card):
+        """A catalog and a Go-format player database where players 1 and 2 saved the retired costume."""
+        root = Path(directory)
+        member = ", ".join(f"member_master_id_{i} TEXT" for i in range(1, 13))
+        suit = ", ".join(f"suit_master_id_{i} TEXT" for i in range(1, 13))
+        cards = ", ".join(f"card_master_id_{i} TEXT, suit_master_id_{i} TEXT" for i in range(1, 10))
+        with closing(sqlite3.connect(root / "userdata.db")) as db, db:
+            for table in ("u_live_mv_deck", "u_live_mv_deck_custom"):
+                db.execute(f"CREATE TABLE {table} (user_id INTEGER, live_master_id INTEGER, {member}, {suit}, "
+                           "PRIMARY KEY(user_id, live_master_id))")
+            db.execute(f"CREATE TABLE u_live_deck (user_id INTEGER, user_live_deck_id INTEGER, {cards}, "
+                       "PRIMARY KEY(user_id, user_live_deck_id))")
+            db.execute("CREATE TABLE u_member (user_id INTEGER, member_master_id INTEGER, suit_master_id INTEGER, "
+                       "PRIMARY KEY(user_id, member_master_id))")
+            db.execute("CREATE TABLE u_last_play_live_difficulty_deck (user_id INTEGER, live_difficulty_id INTEGER, "
+                       "card_with_suit_dict TEXT, PRIMARY KEY(user_id, live_difficulty_id))")
+            db.execute("CREATE TABLE u_suit (user_id INTEGER, suit_master_id INTEGER, PRIMARY KEY(user_id, suit_master_id))")
+            for user in (1, 2):
+                db.execute("INSERT INTO u_live_mv_deck (user_id, live_master_id, member_master_id_3, suit_master_id_3) "
+                           "VALUES (?,?,?,?)", (user, 1001, "6", str(old)))
+                db.execute("INSERT INTO u_live_deck (user_id, user_live_deck_id, card_master_id_2, suit_master_id_2, "
+                           "card_master_id_4, suit_master_id_4) VALUES (?,1,?,?,?,?)",
+                           (user, str(card), str(old), "100011001", "100011001"))
+                db.execute("INSERT INTO u_member VALUES (?,6,?)", (user, old))
+                db.execute("INSERT INTO u_last_play_live_difficulty_deck VALUES (?,?,?)",
+                           (user, 10011301, json.dumps([card, old, 100011001, 100011001], separators=(",", ":"))))
+                db.execute("INSERT INTO u_suit VALUES (?,?)", (user, old))
+            db.executemany("INSERT INTO u_suit VALUES (?,?)", [(1, stock), (2, first)])
+        with closing(sqlite3.connect(root / "masterdata.db")) as db, db:
+            db.execute("CREATE TABLE m_suit (id INTEGER PRIMARY KEY, member_m_id INTEGER)")
+            db.executemany("INSERT INTO m_suit VALUES (?, 6)", [(stock,), (first,)])
+            db.execute("CREATE TABLE m_member_init (member_m_id INTEGER PRIMARY KEY, suit_m_id INTEGER)")
+            db.execute("INSERT INTO m_member_init VALUES (6, ?)", (first,))
+            db.execute("CREATE TABLE m_card (id INTEGER PRIMARY KEY, member_m_id INTEGER)")
+            db.executemany("INSERT INTO m_card VALUES (?,?)", [(card, 6), (100011001, 1)])
+        return root
+
+    def test_retired_costume_repair_covers_every_saved_costume_and_ownership(self):
+        live, old, stock, first, card = 93001, 1000930011, 400063008, 100061001, 100062001
+        changes = [(old, 6, stock)]
+        with TemporaryDirectory() as directory:
+            root = self._player_root(directory, live, old, stock, first, card)
+            with closing(sqlite3.connect((root / "masterdata.db").as_uri(), uri=True)) as db:
+                tables = _attach_mv_decks(db, root)
+                self.assertEqual(set(tables), {"u_live_mv_deck", "u_live_mv_deck_custom", "u_live_deck", "u_member",
+                                               "u_last_play_live_difficulty_deck", "u_suit"})
+                with db:
+                    # 2 players x (MV deck, live deck, HOME, last-play pair, ownership)
+                    self.assertEqual(_repair_mv_deck_costumes(db, live, tables, changes), 10)
+                # Player 1 owns the original costume; player 2 only the member's first costume.
+                for user, expected in ((1, stock), (2, first)):
+                    query = lambda sql: db.execute(sql, (user,)).fetchall()
+                    self.assertEqual(query("SELECT suit_master_id_3 FROM mv_userdata.u_live_mv_deck WHERE user_id=?"),
+                                     [(str(expected),)])
+                    self.assertEqual(query("SELECT card_master_id_2, suit_master_id_2, suit_master_id_4 "
+                                           "FROM mv_userdata.u_live_deck WHERE user_id=?"),
+                                     [(str(card), str(expected), "100011001")])
+                    self.assertEqual(query("SELECT suit_master_id FROM mv_userdata.u_member WHERE user_id=?"),
+                                     [(expected,)])
+                    self.assertEqual(query("SELECT card_with_suit_dict FROM mv_userdata.u_last_play_live_difficulty_deck "
+                                           "WHERE user_id=?"),
+                                     [(json.dumps([card, expected, 100011001, 100011001], separators=(",", ":")),)])
+                    self.assertEqual(query("SELECT suit_master_id FROM mv_userdata.u_suit WHERE user_id=? "
+                                           "ORDER BY suit_master_id"), [(expected,)])
+                self.assertEqual(_repair_mv_deck_costumes(db, live, tables, changes), 0)
+
+    def test_retired_costume_repair_stops_when_a_player_owns_no_replacement(self):
+        live, old, stock, first, card = 93001, 1000930011, 400063008, 100061001, 100062001
+        with TemporaryDirectory() as directory:
+            root = self._player_root(directory, live, old, stock, first, card)
+            with closing(sqlite3.connect(root / "userdata.db")) as db, db:
+                db.execute("DELETE FROM u_suit WHERE user_id=2 AND suit_master_id=?", (first,))
+            with closing(sqlite3.connect(root / "userdata.db")) as db:
+                before = db.execute("SELECT * FROM u_live_deck ORDER BY user_id").fetchall()
+            with closing(sqlite3.connect((root / "masterdata.db").as_uri(), uri=True)) as db:
+                tables = _attach_mv_decks(db, root)
+                db.execute("BEGIN IMMEDIATE")
+                with self.assertRaisesRegex(ValueError, "owns neither the original costume"):
+                    _repair_mv_deck_costumes(db, live, tables, [(old, 6, stock)])
+                db.rollback()
+                self.assertEqual(db.execute("SELECT * FROM mv_userdata.u_live_deck ORDER BY user_id").fetchall(), before)
 
     def test_dangling_costume_replacement_needs_the_same_retained_performer(self):
         old = {"m_suit": [{"id": 1000930011}], "m_live_member_mapping": [

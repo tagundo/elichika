@@ -621,6 +621,10 @@ _MV_TIMELINE_PACK_STRINGS = {
     "The selected MV has no verified before-mod catalog.": [
         "선택한 MV에는 확인된 편집 전 카탈로그가 없습니다.", "選択したMVには検証済みの編集前カタログがありません。"],
     "This MV timeline pack needs a newer Elichika.": ["이 MV 타임라인 팩을 설치하려면 더 새로운 Elichika가 필요합니다.", "このMVタイムラインパックにはより新しいElichikaが必要です。"],
+    "This MV needs a newer Elichika.": ["이 MV를 설치하려면 더 새로운 Elichika가 필요합니다.", "このMVにはより新しいElichikaが必要です。"],
+    "A player owns neither the original costume nor the member's first costume, so a costume this MV update retires cannot be replaced.": [
+        "플레이어가 원래 의상도 멤버의 첫 의상도 갖고 있지 않아, 이 MV 업데이트로 없어지는 의상을 바꿀 수 없습니다.",
+        "プレイヤーが元の衣装もメンバーの最初の衣装も持っていないため、このMV更新でなくなる衣装を置き換えられません。"],
     "The live timeline zip has no readable livetimeline.txt or timeline file.": ["라이브 타임라인 zip에 읽을 수 있는 livetimeline.txt나 타임라인 파일이 없습니다.", "ライブタイムラインzipに読み取れるlivetimeline.txtまたはタイムラインファイルがありません。"],
     "The pack's source MV is not in this region's game data.": ["팩의 원본 MV가 이 지역의 게임 데이터에 없습니다.", "パックの元MVがこの地域のゲームデータにありません。"],
     "Choose the 3D MV of this region that the timeline was made from.": ["이 타임라인을 만든 이 지역의 3D MV를 선택하세요.", "このタイムラインの作成元となったこの地域の3D MVを選択してください。"],

@@ -56,6 +56,11 @@ _PACKAGE_VERSION = re.compile(r"[0-9a-f]{40}\Z")
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _RECEIPTS = "_elichika_mv_song_pack_receipt"
 _MV_DECK_TABLES = ("u_live_mv_deck", "u_live_mv_deck_custom")
+# Every player table that saves a costume ID (userdata/database/init.go): MV decks of all songs,
+# live decks, HOME costumes, last-play decks ([card, costume, ...] JSON) and ownership.
+_PLAYER_COSTUME_TABLES = (*_MV_DECK_TABLES, "u_live_deck", "u_member", "u_last_play_live_difficulty_deck", "u_suit")
+_RETIRED_COSTUME_NOT_OWNED = ("A player owns neither the original costume nor the member's first costume, so a costume "
+                              "this MV update retires cannot be replaced.")
 _MV_DECK_SCHEMA = "mv_userdata"
 _LEGACY_RECEIPTS = {93000: {
     "96720cc24cffaa61cdcfec175583d6968fac2999f317b79a714b862a1913dda6",
@@ -782,9 +787,10 @@ def _retired_deck_costumes(master, predecessors):
 
 
 def _attach_mv_decks(connection, root):
+    """Attach the player database; return {table: columns} of its tables that save costume IDs."""
     userdata = Path(root).resolve(strict=True) / "userdata.db"
     if not userdata.exists():
-        return ()
+        return {}
     _require(userdata.is_file() and not userdata.is_symlink() and userdata.stat().st_nlink == 1,
              "The writable MV player database is linked or invalid.")
     connection.execute(f"ATTACH DATABASE ? AS {_MV_DECK_SCHEMA}", (userdata.as_uri() + "?mode=rw",))
@@ -792,7 +798,8 @@ def _attach_mv_decks(connection, root):
     _require(mode in _ROLLBACK_JOURNALS, "Rollback journal required for the MV player database; close the server first.")
     connection.execute(f"PRAGMA {_MV_DECK_SCHEMA}.synchronous=FULL")
     definitions = _table_definitions(connection, _MV_DECK_SCHEMA)
-    return tuple(table for table in _MV_DECK_TABLES if table in definitions)
+    return {table: _columns(connection, _MV_DECK_SCHEMA, table)[0]
+            for table in _PLAYER_COSTUME_TABLES if table in definitions}
 
 
 def _deck_id_values(identifier):
@@ -802,33 +809,129 @@ def _deck_id_values(identifier):
     return identifier, text, text.encode("ascii")
 
 
+def _deck_number(value):
+    """A saved ID (integer, JSON text or bytes) as an integer, or None."""
+    if isinstance(value, bytes):
+        value = value.decode("ascii", "replace")
+    if isinstance(value, str):
+        value = value.strip()
+        return int(value) if re.fullmatch(r"-?[0-9]{1,10}", value) else None
+    return value if type(value) is int else None
+
+
 def _repair_mv_deck_costumes(connection, song, tables, replacements):
+    """Give every saved use of a costume this update retires the original costume back.
+
+    ``replacements`` holds (retired costume, its member, the costume the new mapping puts in the same
+    slot) from _retired_deck_costumes. Once the catalog no longer has the retired costume, MV decks of
+    every song (not only ``song``), live decks, HOME costumes and last-play decks that save it for its
+    member get, per player, that original costume when the player owns it, else the member's first
+    costume when owned; the install stops when a player owns neither. The retired costume's ownership
+    rows go last. Returns the number of changed values and removed ownership rows.
+    """
+    retired = {old: (member, replacement) for old, member, replacement in replacements
+               if connection.execute("SELECT 1 FROM main.m_suit WHERE id=?", (old,)).fetchone() is None}
+    if not retired or not tables:
+        return 0
+    master = _table_definitions(connection, "main")
+    owned = None
+    if "user_id" in tables.get("u_suit", ()):
+        owned = f"SELECT 1 FROM {_MV_DECK_SCHEMA}.u_suit WHERE user_id IS ? AND suit_master_id IN (?,?,?) LIMIT 1"
+    chosen, cards = {}, {}
+
+    def replacement_for(user, old):
+        if (user, old) not in chosen:
+            member, original = retired[old]
+            options = [original]
+            if "m_member_init" in master:
+                first = connection.execute("SELECT suit_m_id FROM main.m_member_init WHERE member_m_id=?",
+                                           (member,)).fetchone()
+                options += list(first or ())
+            choice = next((option for option in options if type(option) is int and option > 0
+                           and option not in retired
+                           and connection.execute("SELECT 1 FROM main.m_suit WHERE id=? AND member_m_id=?",
+                                                  (option, member)).fetchone() is not None
+                           and (owned is None or user is None
+                                or connection.execute(owned, (user, *_deck_id_values(option))).fetchone())), None)
+            _require(choice is not None, _RETIRED_COSTUME_NOT_OWNED)
+            chosen[(user, old)] = choice
+        return chosen[(user, old)]
+
+    def card_member(card):
+        if card not in cards:
+            found = connection.execute("SELECT member_m_id FROM main.m_card WHERE id=?", (card,)).fetchone() \
+                if card is not None and "m_card" in master else None
+            cards[card] = found[0] if found else None
+        return cards[card]
+
+    def writable(table):
+        trigger = connection.execute(f"SELECT 1 FROM {_MV_DECK_SCHEMA}.sqlite_schema "
+                                     "WHERE type='trigger' AND tbl_name=? LIMIT 1", (table,)).fetchone()
+        _require(trigger is None, f"Installed SQLite triggers would affect saved MV costumes in {table}.")
+        return f"{_MV_DECK_SCHEMA}.{_quote(table)}"
+
+    stored = [value for old in sorted(retired) for value in _deck_id_values(old)]
+    marks = ",".join("?" * len(stored))
+    # (table, costume column, owner column, owner kind) for each saved costume slot.
+    slots = [(table, f"suit_master_id_{slot}", f"member_master_id_{slot}", "member")
+             for table in _MV_DECK_TABLES for slot in range(1, 13)]
+    slots += [("u_live_deck", f"suit_master_id_{slot}", f"card_master_id_{slot}", "card") for slot in range(1, 10)]
+    slots.append(("u_member", "suit_master_id", "member_master_id", "member"))
     repaired = 0
-    resolved = [(old, member, replacement) for old, member, replacement in replacements
-                if connection.execute("SELECT 1 FROM main.m_suit WHERE id=?", (old,)).fetchone() is None
-                and connection.execute("SELECT 1 FROM main.m_suit WHERE id=? AND member_m_id=?",
-                                       (replacement, member)).fetchone() is not None]
-    for table in tables:
-        target = f"{_MV_DECK_SCHEMA}.{_quote(table)}"
-        columns, _ = _columns(connection, _MV_DECK_SCHEMA, table)
-        _require("live_master_id" in columns, f"The MV player schema is missing the song in {table}.")
-        for slot in range(1, 13):
-            performer, costume = f"member_master_id_{slot}", f"suit_master_id_{slot}"
-            if performer not in columns or costume not in columns:
-                continue
-            performer, costume = _quote(performer), _quote(costume)
-            where = f"live_master_id=? AND {performer} IN (?,?,?) AND {costume} IN (?,?,?)"
-            for old, member, replacement in resolved:
-                values = (song, *_deck_id_values(member), *_deck_id_values(old))
-                if connection.execute(f"SELECT 1 FROM {target} WHERE {where} LIMIT 1", values).fetchone() is None:
+    for table, costume, owner, kind in slots:
+        columns = tables.get(table, ())
+        if costume not in columns or owner not in columns:
+            continue
+        user = "user_id" if "user_id" in columns else "NULL"
+        costume, owner = _quote(costume), _quote(owner)
+        found = connection.execute(f"SELECT DISTINCT {user}, {owner}, {costume} FROM {_MV_DECK_SCHEMA}.{_quote(table)} "
+                                   f"WHERE {costume} IN ({marks})", stored).fetchall()
+        for player, saved_owner, saved in found:
+            old, holder = _deck_number(saved), _deck_number(saved_owner)
+            member = card_member(holder) if kind == "card" else holder
+            if old not in retired or member != retired[old][0]:
+                continue  # another member's slot cannot hold this costume in the game; left as saved
+            replacement = replacement_for(player, old)
+            replaced = (f"CASE typeof({costume}) WHEN 'blob' THEN CAST(? AS BLOB) "
+                        "WHEN 'text' THEN CAST(? AS TEXT) ELSE ? END")
+            scope = "user_id IS ? AND " if user == "user_id" else ""
+            repaired += connection.execute(
+                f"UPDATE {writable(table)} SET {costume}={replaced} WHERE {scope}{owner} IS ? AND {costume} IS ?",
+                (replacement, replacement, replacement, *((player,) if scope else ()), saved_owner, saved)).rowcount
+    pairs = "card_with_suit_dict"
+    if pairs in tables.get("u_last_play_live_difficulty_deck", ()):
+        user = "user_id" if "user_id" in tables["u_last_play_live_difficulty_deck"] else "NULL"
+        for old in sorted(retired):
+            found = connection.execute(
+                f"SELECT DISTINCT {user}, {pairs} FROM {_MV_DECK_SCHEMA}.u_last_play_live_difficulty_deck "
+                f"WHERE typeof({pairs}) IN ('text','blob') AND instr(CAST({pairs} AS TEXT), ?) > 0",
+                (str(old),)).fetchall()
+            for player, raw in found:
+                try:
+                    value = json.loads(raw.decode("utf-8") if isinstance(raw, bytes) else raw)
+                except ValueError:
                     continue
-                trigger = connection.execute(f"SELECT 1 FROM {_MV_DECK_SCHEMA}.sqlite_schema "
-                                             "WHERE type='trigger' AND tbl_name=? LIMIT 1", (table,)).fetchone()
-                _require(trigger is None, f"Installed SQLite triggers would affect saved MV costumes in {table}.")
-                replaced = (f"CASE typeof({costume}) WHEN 'blob' THEN CAST(? AS BLOB) "
-                            "WHEN 'text' THEN CAST(? AS TEXT) ELSE ? END")
-                repaired += connection.execute(f"UPDATE {target} SET {costume}={replaced} WHERE {where}",
-                                               (replacement, replacement, replacement, *values)).rowcount
+                if not isinstance(value, list) or len(value) % 2:
+                    continue
+                changed = 0
+                for index in range(1, len(value), 2):
+                    if value[index] == old and type(value[index]) is int \
+                            and card_member(_deck_number(value[index - 1])) == retired[old][0]:
+                        value[index] = replacement_for(player, old)
+                        changed += 1
+                if not changed:
+                    continue
+                text = json.dumps(value, separators=(",", ":"))
+                scope = "user_id IS ? AND " if user == "user_id" else ""
+                written = connection.execute(
+                    f"UPDATE {writable('u_last_play_live_difficulty_deck')} SET {pairs}=? WHERE {scope}{pairs} IS ?",
+                    (text.encode("utf-8") if isinstance(raw, bytes) else text, *((player,) if scope else ()), raw))
+                repaired += changed * written.rowcount
+    ownership = f"FROM {_MV_DECK_SCHEMA}.u_suit WHERE suit_master_id IN ({marks})"
+    if "suit_master_id" in tables.get("u_suit", ()) and connection.execute(f"SELECT 1 {ownership} LIMIT 1",
+                                                                          stored).fetchone():
+        writable("u_suit")
+        repaired += connection.execute(f"DELETE {ownership}", stored).rowcount
     return repaired
 
 

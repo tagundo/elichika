@@ -16,20 +16,28 @@ from sifac_pack_gate import (ANCHORS_PATH, CARRIER, load_anchors, owned_suits, r
 SUIT = 1_000_930_011
 
 
-def _write_pack(path, payloads, *, suits=()):
+def _catalog(suits):
     catalog = {"catalogs": {"masterdata.db": {}}}
     if suits:
         catalog["catalogs"]["masterdata.db"]["m_suit"] = {"columns": ["id"], "rows": [[[suit], [suit]] for suit in suits]}
-    raw = json.dumps(catalog).encode()
+    return json.dumps(catalog).encode()
+
+
+def _write_pack(path, payloads, *, suits=(), previous=None, requires=None):
+    raw = _catalog(suits)
+    profile = {"catalog": {"sha256": sha256(raw).hexdigest(), "bytes": len(raw)}}
+    if requires is not None:
+        profile["requires"] = requires
     files = {}
     with ZipFile(path, "x") as archive:
         archive.writestr("catalog/standalone.json", raw)
+        if previous is not None:
+            archive.writestr("catalog/standalone.previous.json", _catalog(previous))
         for index, data in enumerate(payloads):
             digest = sha256(data).hexdigest()
             files[f"static/mvstudio_{digest[:16]}_{index:012x}"] = {"sha256": digest, "bytes": len(data)}
             archive.writestr("payload/" + digest, data)
-        archive.writestr("manifest.json", json.dumps({"targets": {"standalone": {
-            "catalog": {"sha256": sha256(raw).hexdigest(), "bytes": len(raw)}, "files": files}}}))
+        archive.writestr("manifest.json", json.dumps({"targets": {"standalone": {**profile, "files": files}}}))
     return path
 
 
@@ -96,6 +104,27 @@ class OwnedCostumeBesideCarrierTest(unittest.TestCase):
         with patch("sifac_pack_gate.gate", return_value=([], {"sha256": "0" * 64})), \
                 patch("sifac_pack_gate.stage_carriers", return_value=[]):
             self.assertEqual(require_song_pack_gate(path)["ownedSuits"], {"standalone": [SUIT]})
+
+
+class RetiredCostumeTest(unittest.TestCase):
+    """An update that drops a costume must make older installers (which cannot repair saved decks) refuse it."""
+
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def test_a_retired_costume_needs_the_repair_requirement(self):
+        clean = patch("sifac_pack_gate.gate", return_value=([], {"sha256": "0" * 64}))
+        with clean:
+            path = _write_pack(self.root / "undeclared.sifasmv", [], previous=(SUIT,))
+            with self.assertRaisesRegex(ValueError, "retires costumes but does not require.*1000930011"):
+                require_song_pack_gate(path)
+            path = _write_pack(self.root / "declared.sifasmv", [], previous=(SUIT,),
+                               requires=["retired-costume-repair/1"])
+            self.assertEqual(require_song_pack_gate(path)["retiredSuits"], {"standalone": [SUIT]})
+            path = _write_pack(self.root / "kept.sifasmv", [], suits=(SUIT,), previous=(SUIT,))
+            self.assertNotIn("retiredSuits", require_song_pack_gate(path))
 
 
 def _clip(digest, payload="static/body"):

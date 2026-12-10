@@ -33,6 +33,10 @@ ANCHORS_PATH = Path(__file__).resolve().parent / "data" / "sifac_body_travel_anc
 ANCHORS_SCHEMA = "elichika.sifac-body-travel-anchors/1"
 CARRIER_SUIT_REFUSAL = ("The package embeds the stage performer-lighting carrier and unexpectedly owns a cloned "
                         "costume")
+# An update that drops a costume a previous version owned needs the installer that repairs every saved use
+# of it (mv_song_pack.CAPABILITIES); older installers refuse a target that requires it.
+RETIRED_REPAIR = "retired-costume-repair/1"
+RETIRED_REFUSAL = "The update retires costumes but does not require the installer's retired-costume repair"
 UNPROVEN = ("The pack's member body travel is not proven undivided")
 _SHOWN = 8
 
@@ -88,20 +92,41 @@ def travel_proofs(staged_clips, anchors, *, reference_clips=None, source_names=(
     return proofs, unproven
 
 
+def _catalog_suits(raw):
+    suits = json.loads(raw).get("catalogs", {}).get("masterdata.db", {}).get("m_suit")
+    if not suits or not suits.get("rows"):
+        return set()
+    column = suits["columns"].index("id")
+    return {row[column] for _, row in suits["rows"] if row is not None}
+
+
 def owned_suits(path):
     """{target: sorted m_suit ids} for every playback target whose catalog adds costumes."""
     owned = {}
     with ZipFile(path) as archive:
         manifest = json.loads(archive.read("manifest.json"))
         for target in sorted(manifest.get("targets", {})):
-            catalog = json.loads(archive.read(f"catalog/{target}.json"))
-            suits = catalog.get("catalogs", {}).get("masterdata.db", {}).get("m_suit")
-            if suits and suits.get("rows"):
-                column = suits["columns"].index("id")
-                owned[target] = sorted(row[column] for _, row in suits["rows"] if row is not None)
-                if not owned[target]:
-                    del owned[target]
+            suits = _catalog_suits(archive.read(f"catalog/{target}.json"))
+            if suits:
+                owned[target] = sorted(suits)
     return owned
+
+
+def retired_suits(path):
+    """{target: (sorted m_suit ids a predecessor catalog owned and this one drops, declared requirements)}."""
+    retired = {}
+    with ZipFile(path) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        names = archive.namelist()
+        for target, profile in sorted(manifest.get("targets", {}).items()):
+            current = _catalog_suits(archive.read(f"catalog/{target}.json"))
+            previous = set()
+            for name in names:
+                if name.startswith(f"catalog/{target}.previous") and name.endswith(".json"):
+                    previous |= _catalog_suits(archive.read(name))
+            if previous - current:
+                retired[target] = sorted(previous - current), list(profile.get("requires", ()))
+    return retired
 
 
 def stage_carriers(payloads):
@@ -139,6 +164,7 @@ def require_song_pack_gate(staged, *, reference=None, source_travel=None, allow=
         reference_clips = body_clips(pack_payloads(reference)) if reference is not None and staged_clips else None
         suits = owned_suits(staged)
         carriers = stage_carriers(payloads) if suits else []
+        retired = retired_suits(staged)
     except Stop as error:
         raise ValueError(f"The node-scaling gate stopped on the pack: {error}") from None
     except Exception as error:
@@ -155,6 +181,10 @@ def require_song_pack_gate(staged, *, reference=None, source_travel=None, allow=
     if carriers:
         raise ValueError(f"{CARRIER_SUIT_REFUSAL}: {suits}. Members wear their own costumes, so the pack must not "
                          "own m_suit rows.")
+    undeclared = {target: ids for target, (ids, requires) in retired.items() if RETIRED_REPAIR not in requires}
+    if undeclared:
+        raise ValueError(f"{RETIRED_REFUSAL}: {undeclared}. Add \"requires\": [\"{RETIRED_REPAIR}\"] to each target, so "
+                         "an installer that cannot give players the original costume back refuses the pack.")
     kinds = sorted(set(proofs.values()))
     receipt = {"gateSha256": gate_sha256(), "violations": 0, "packSha256": info["sha256"],
                "bodyClips": len(staged_clips),
@@ -168,4 +198,6 @@ def require_song_pack_gate(staged, *, reference=None, source_travel=None, allow=
         receipt["referenceSha256"] = info.get("reference", {}).get("sha256")
     if suits:
         receipt["ownedSuits"] = suits
+    if retired:
+        receipt["retiredSuits"] = {target: ids for target, (ids, _) in retired.items()}
     return receipt

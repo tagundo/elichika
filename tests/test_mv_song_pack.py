@@ -32,7 +32,7 @@ def descriptor(data):
 
 
 def create_pack(path, *, targets=("editor", "standalone"), extra=None, corrupt=False, predecessors=None,
-                editor_motion=EDITOR_MOTION, stage_review=None):
+                editor_motion=EDITOR_MOTION, stage_review=None, requires=None):
     chart = encode({"live_difficulty_id": DIFFICULTY})
     catalog = encode({"mock": True})
     profiles = {}
@@ -45,6 +45,8 @@ def create_pack(path, *, targets=("editor", "standalone"), extra=None, corrupt=F
             assets[MOTION] = editor_motion
         files = {key: descriptor(value) for key, value in assets.items()}
         profiles[target] = {"files": files, "catalog": descriptor(catalog)}
+        if requires is not None:
+            profiles[target]["requires"] = requires
         members[f"catalog/{target}.json"] = catalog
         members.update({"payload/" + files[key]["sha256"]: value for key, value in assets.items()})
         previous = (predecessors or {}).get(target, ())
@@ -111,6 +113,18 @@ class SongPackTest(unittest.TestCase):
             with self.subTest(entry=entry):
                 create_pack(self.path, extra=entry)
                 with self.assertRaises(packs.PackError):
+                    packs.describe(self.path)
+
+    def test_target_requirements_need_a_known_installer_capability(self):
+        create_pack(self.path, requires=["retired-costume-repair/1"])
+        self.assertEqual(packs.describe(self.path)["targets"], ("editor", "standalone"))
+        create_pack(self.path, requires=["retired-costume-repair/2"])
+        with self.assertRaisesRegex(packs.PackError, "needs a newer Elichika"):
+            packs.describe(self.path)
+        for requires in ([], "retired-costume-repair/1", [1], ["retired-costume-repair/1"] * 2):
+            with self.subTest(requires=requires):
+                create_pack(self.path, requires=requires)
+                with self.assertRaisesRegex(packs.PackError, "target is incomplete"):
                     packs.describe(self.path)
 
     def test_chartless_aliases_require_standalone_and_cannot_claim_the_chart_file(self):

@@ -38,6 +38,13 @@ EXTRA_FILES = {
     "receipts/standalone-catalog.json", "receipts/standalone-prop.json",
 }
 LEGACY_FILES = {"install.py", "database_maintenance.py", "stage_0540_catalog_delta.py", "LICENSE-Elichika.txt"}
+# What a target can require of the installer ("requires" in its profile). An installer without one of
+# these refuses the package: older ones reject any unknown profile key ("The MV target is incomplete.").
+# retired-costume-repair/1: the update retires a costume, and every saved use of it in every song's MV
+# deck, live deck, HOME costume and last-play deck must get the original costume back
+# (mv_song_catalog_delta._repair_mv_deck_costumes).
+CAPABILITIES = frozenset({"retired-costume-repair/1"})
+NEWER = "This MV needs a newer Elichika."
 
 
 class PackError(ValueError):
@@ -185,8 +192,15 @@ def _read_package(archive):
     members = {"manifest.json"}
     expanded = {}
     for target, profile in targets.items():
-        _require(isinstance(profile, dict) and {"catalog", "files"} <= set(profile) <= {"catalog", "files", "replaces"},
+        _require(isinstance(profile, dict)
+                 and {"catalog", "files"} <= set(profile) <= {"catalog", "files", "replaces", "requires"},
                  "The MV target is incomplete.")
+        if "requires" in profile:
+            requires = profile["requires"]
+            _require(isinstance(requires, list) and 0 < len(requires) <= 16
+                     and all(isinstance(item, str) and 0 < len(item) <= 64 for item in requires)
+                     and len(set(requires)) == len(requires), "The MV target is incomplete.")
+            _require(set(requires) <= CAPABILITIES, NEWER)
         catalog = _content(profile["catalog"], MAX_JSON)
         catalog_path = f"catalog/{target}.json"
         _require(_entry(archive, catalog_path, MAX_JSON).file_size == catalog.bytes, "The MV catalog size differs.")
