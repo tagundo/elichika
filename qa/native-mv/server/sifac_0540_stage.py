@@ -43,10 +43,10 @@ def write_standalone_stage(output, stock, stage, materials, source_receipt, opti
                 "The editor and standalone source render states diverged.")
     if order is not None:
         data, order_receipt = order(data)
-        plan = ("rule", "groups", "unorderedGroups", "depthState")
+        plan = ("rule", "materials", "otherLists", "absent", "depthState")
         require({key: order_receipt.get(key) for key in plan}
-                == {key: source_receipt["coplanarLayerOrder"].get(key) for key in plan},
-                "The editor and standalone coplanar layer orders diverged.")
+                == {key: source_receipt["sourceDrawOrder"].get(key) for key in plan},
+                "The editor and standalone source draw orders diverged.")
     geometry = {key: receipt[key] for key in GEOMETRY_COUNTS}
     require(geometry == {key: source_receipt[key] for key in GEOMETRY_COUNTS},
             "Splitting the standalone material renderers changed the source geometry inventory.")
@@ -84,7 +84,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                   include_spotlight_shafts=False, standalone_spotlight_shafts=False, include_cracker_particles=False,
                   stage_pac=None, stage_timeline_path=None, score_path=None, duration=DURATION,
                   controller_palette=(9, 9), skip_empty_laser_rig=False, source_render_states=False,
-                  coplanar_layer_order=False, byte_quantized_ramps=False):
+                  source_draw_order=False, byte_quantized_ramps=False):
     """Compose the editor stage and its motion document.
 
     ``skip_empty_laser_rig`` (default off = the previous behaviour): when the song resolves no source laser
@@ -97,9 +97,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     exact source rule on a StageEmission copy. The receipt lists every material, including the unchanged ones
     and their reasons.
 
-    ``coplanar_layer_order`` (default off = the previous behaviour): give each group of opaque source materials
-    that lie on one identical plane the render queues ``2000 + rank`` of their ascending MAD priority
-    (``stage_material_order``). No depth offset and no geometry change; the receipt lists every group.
+    ``source_draw_order`` (default off = the previous behaviour): give every list-1 source material the render
+    queue ``2000 + (MAD w7 byte 0 - 128)`` when w2 & 0x20, else 2000 (``stage_material_order``, A7 v2). No depth
+    offset and no geometry change.
 
     ``byte_quantized_ramps`` (default off = the previous behaviour, which rejects such a ramp): a packed colour
     channel (code 6/9) that interpolates between two distinct stored bytes becomes one held key per changed
@@ -163,7 +163,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     editor_stage, shafts = (shaft_stage, shaft_inputs) if include_spotlight_shafts else (stage, None)
     blend = order = None
     render_states = (sifac_stage_source.read_material_render_states(pac, expected_sha256=stage["sha256"])
-                     if source_render_states or coplanar_layer_order else None)
+                     if source_render_states or source_draw_order else None)
     if source_render_states:
         from functools import partial
         from stage_material_blend import bind_source_render_states, plan_source_render_states
@@ -175,17 +175,17 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
             transparent = options["laser_shader"] or _template(laser_shader, "Shader", "AS/General/Transparent")
         blend = partial(bind_source_render_states, plan=plan, emission_sources=stage["sourceMaterialEmission"],
                         transparent_template=transparent)
-    if coplanar_layer_order:
+    if source_draw_order:
         from functools import partial
-        from stage_material_order import bind_coplanar_layer_order, plan_coplanar_layer_order
+        from stage_material_order import bind_source_draw_order, plan_source_draw_order
 
-        order = partial(bind_coplanar_layer_order,
-                        plan=plan_coplanar_layer_order(render_states, editor_stage["hierarchy"]))
+        order = partial(bind_source_draw_order, plan=plan_source_draw_order(
+            render_states, [row["name"] for row in stage["hierarchy"]["materials"]]))
     data, receipt = replace_sifac_stage(stock, editor_stage, shafts=shafts, **options)
     if blend is not None:
         data, receipt["sourceRenderStates"] = blend(data)
     if order is not None:
-        data, receipt["coplanarLayerOrder"] = order(data)
+        data, receipt["sourceDrawOrder"] = order(data)
     cracker_clock = receipt.pop("crackerClock", None)
     if standalone_output is not None:
         standalone_stage, standalone_shafts = (shaft_stage, shaft_inputs) if standalone_spotlight_shafts else (stage, None)
@@ -198,7 +198,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                                                   {**standalone_geometry,
                                                    **({"sourceRenderStates": receipt["sourceRenderStates"]}
                                                       if blend is not None else {}),
-                                                   **({"coplanarLayerOrder": receipt["coplanarLayerOrder"]}
+                                                   **({"sourceDrawOrder": receipt["sourceDrawOrder"]}
                                                       if order is not None else {})},
                                                   options, shafts=standalone_shafts, blend=blend, order=order)
         require(standalone_clock == cracker_clock, "The editor and standalone particle clocks diverged.")
@@ -251,8 +251,8 @@ def main():
                         help="Attach no laser material, texture or motion when the song resolves no source emitter.")
     parser.add_argument("--source-render-states", action="store_true",
                         help="Realize the decoded MAD render state of each source material (builtin unlit, cutout).")
-    parser.add_argument("--coplanar-layer-order", action="store_true",
-                        help="Order coplanar opaque source materials by their MAD priority (render queue 2000 + rank).")
+    parser.add_argument("--source-draw-order", action="store_true",
+                        help="Give every list-1 source material the render queue 2000 + (MAD priority - 128).")
     parser.add_argument("--byte-quantized-ramps", action="store_true",
                         help="Hold packed colour ramps (code 6/9) at their stored byte for every 60 fps lane frame.")
     args = parser.parse_args()
@@ -271,7 +271,7 @@ def main():
                                           controller_palette=args.controller_palette or (9, 9),
                                           skip_empty_laser_rig=args.skip_empty_laser_rig,
                                           source_render_states=args.source_render_states,
-                                          coplanar_layer_order=args.coplanar_layer_order,
+                                          source_draw_order=args.source_draw_order,
                                           byte_quantized_ramps=args.byte_quantized_ramps)
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
