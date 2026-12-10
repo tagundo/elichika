@@ -6,7 +6,8 @@ These tools run their whole flow at module top level with input() prompts and
 exit(). Rather than refactor them, we drive them as-is:
 
   * the chosen file is taken from the shared drop folder
-    (~/storage/downloads/sukusta/addons, where the in-app file picker drops it)
+    (~/storage/downloads/sukusta/addons, where the in-app file picker drops it;
+    on Android, Add files keeps it in the app's private assets/package/<folder>)
     and copied into every folder the installer might scan (the path differs by
     is_termux());
   * os.listdir / os.walk are patched, scoped to those scan folders, to show only
@@ -64,6 +65,27 @@ def _dirs(spec):
     return [resolve_library_alias(s) for s in spec["scans"]]
 
 
+def running_on_android():
+    """Chaquopy's Python 3.13 reports 'android'; older builds only add getandroidapilevel."""
+    return sys.platform == "android" or hasattr(sys, "getandroidapilevel")
+
+
+def private_upload_dir(key):
+    """Android's Add files folder for one installer: <runtime>/assets/package/<folder>.
+
+    Shared Download/sukusta is MediaProvider FUSE on Android 11-15. It refuses
+    every rename flag (EINVAL) and has no hard links, so an upload cannot be
+    published there without the risk of replacing a file. This folder is on the
+    app's own filesystem, where an exclusive rename works. Except for tower's,
+    it is already one of the installer's scan folders; _candidate_dirs adds it
+    on Android so every tool lists and finds the uploaded file.
+    """
+    from adminui.jobs import MANAGER
+
+    runtime = os.path.realpath(MANAGER._runtime_root)
+    return os.path.join(runtime, "assets", "package", INSTALLERS[key]["folder"])
+
+
 def _candidate_dirs(key):
     """Every folder a chosen file might already sit in: the shared addons drop
     folder plus the installer's own per-type folders (suit / live / ...)."""
@@ -72,16 +94,14 @@ def _candidate_dirs(key):
     drop = (library_path("addons") if configured_root() is not None
             else os.path.abspath(os.path.expanduser(DROP_DIR)))
     folders = [drop] + _dirs(INSTALLERS[key])
-    if key == "mvsong" and (sys.platform == "android" or hasattr(sys, "getandroidapilevel")):
-        from adminui.jobs import MANAGER
-
-        # Keep uploads on the app's internal filesystem. Android's shared
-        # Downloads filesystem cannot always publish with an exclusive rename.
-        runtime = os.path.realpath(MANAGER._runtime_root)
-        internal = os.path.join(runtime, "assets", "package", "mvsong")
-        if os.path.realpath(internal) != internal:
-            raise ValueError("The private MV upload folder cannot be a symbolic link.")
-        folders = [internal] + [path for path in folders if os.path.abspath(path) != internal]
+    if running_on_android():
+        # Add files publishes here on Android. Every installer but tower
+        # already scans this folder, so it keeps its place in the scan order;
+        # tower's goes last. An upload never takes a name that exists in any
+        # of these folders, so it cannot change what a name resolves to.
+        private = private_upload_dir(key)
+        if all(os.path.abspath(path) != private for path in folders):
+            folders.append(private)
     return folders
 
 

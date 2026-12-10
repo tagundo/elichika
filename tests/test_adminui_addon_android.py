@@ -1,0 +1,397 @@
+"""Add files on Android, where the shared Download/sukusta folder is MediaProvider FUSE.
+
+Android 11-15 MediaProvider (FuseDaemon.cpp do_rename) answers EINVAL to any
+rename flag and has no hard links. These tests run the real AdminUI handler
+with the Android flag set and with renameat2 failing like that under the shared
+library. Each installer's upload must be published on the app's private
+filesystem, appear in that tool's own file list, and reach its installer
+exactly as a file dropped into Download/sukusta by hand does.
+"""
+import ctypes
+import errno
+from email.message import Message
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import types
+import unittest
+from unittest.mock import patch
+from urllib.parse import quote, urlencode
+from http.client import HTTPConnection
+import zipfile
+
+import sukusta_paths as paths
+from adminui import addon_files as upload, serverctl
+from adminui.jobs import JobManager
+from adminui.server import Handler, ThreadingHTTPServer
+from adminui.tools import installers, mv_timeline, registry
+
+
+def _zip(text):
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        archive.writestr("readme.txt", text)
+    return stream.getvalue()
+
+
+# tool id -> (installer key, chosen filename). Every Add files tool in the UI.
+TOOLS = {
+    "install_costume": ("costume", "dress.zip"),
+    "install_live": ("live", "song.zip"),
+    "install_card": ("card", "card.zip"),
+    "install_tower": ("tower", "tower.zip"),
+    "install_camera": ("camera", "camera.zip"),
+    "install_db": ("db", "patch.sql"),
+    "install_mv_timeline_pack": ("mvpack", "timeline.sifasmv"),
+    "install_mv_song_pack": ("mvsong", "song.sifasmv"),
+}
+LEGACY = ("costume", "live", "card", "tower", "camera", "db")
+RENAME_NOREPLACE = 1
+SAVE_FAILED = "The chosen file could not be saved in the add-on drop folder."
+
+
+def body(key, text="uploaded"):
+    return f"-- {text}\n".encode() if key == "db" else _zip(f"{key} {text}")
+
+
+def _kernel_renameat2():
+    try:
+        function = ctypes.CDLL(None, use_errno=True).renameat2
+    except AttributeError:
+        return None
+    function.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    function.restype = ctypes.c_int
+    return function
+
+
+KERNEL_RENAMEAT2 = _kernel_renameat2() if os.path.isdir("/proc/self/fd") else None
+REAL_CDLL = ctypes.CDLL
+
+
+class MediaProviderFuse:
+    """ctypes.CDLL(None) whose renameat2 fails like MediaProvider below the shared library.
+
+    The app's private filesystem keeps the kernel's real RENAME_NOREPLACE, so a
+    competing file there still makes the call fail with EEXIST.
+    """
+
+    def __init__(self, shared_root, *, private_too=False):
+        self.calls = []
+
+        def renameat2(old_fd, old, new_fd, new, flags):
+            folder = Path(os.readlink(f"/proc/self/fd/{old_fd}"))
+            shared = folder == shared_root or shared_root in folder.parents
+            self.calls.append({"folder": folder, "name": os.fsdecode(new), "flags": int(flags), "shared": shared})
+            if flags and (shared or private_too):
+                ctypes.set_errno(errno.EINVAL)  # FuseDaemon do_rename: if (flags != 0) return EINVAL;
+                return -1
+            return KERNEL_RENAMEAT2(old_fd, old, new_fd, new, flags)
+
+        self.libc = types.SimpleNamespace(renameat2=renameat2)
+
+    def cdll(self, name, *args, **kwargs):
+        return self.libc if name is None else REAL_CDLL(name, *args, **kwargs)
+
+
+class Job:
+    def __init__(self):
+        self.logs = []
+
+    def log(self, line):
+        self.logs.append(line)
+
+    def progress(self, done, total):
+        pass
+
+    def should_stop(self):
+        return False
+
+
+@unittest.skipIf(KERNEL_RENAMEAT2 is None, "needs Linux renameat2 and /proc/self/fd to model the app's private filesystem")
+class AndroidAddFilesTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="elichika-android-upload-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        # PyServers.kt: SUKUSTA_DIR is shared Download/sukusta; the server's cwd is the app files dir.
+        self.library = self.root / "storage/emulated/0/Download/sukusta"
+        self.runtime = self.root / "data/data/com.tagundo.elichika/files"
+        self.library.mkdir(parents=True)
+        self.runtime.mkdir(parents=True)
+        previous = Path.cwd()
+        os.chdir(self.runtime)
+        self.addCleanup(os.chdir, previous)
+        environment = {key: value for key, value in os.environ.items()
+                       if key not in ("PREFIX", paths.CLI_MODE_ENV)}
+        environment.update({"SUKUSTA_DIR": str(self.library), "HOME": str(self.runtime)})
+        for context in (patch.dict(os.environ, environment, clear=True),
+                        patch("adminui.jobs.MANAGER", JobManager(self.runtime)),
+                        patch.object(sys, "getandroidapilevel", lambda: 34, create=True),
+                        patch.object(upload, "_BATCHES", upload.BatchTickets()),
+                        patch.object(mv_timeline, "_song_pack_module",
+                                     lambda: types.SimpleNamespace(is_song_pack=lambda path: Path(path).name.startswith("song")))):
+            context.start()
+            self.addCleanup(context.stop)
+        previous_controller = serverctl._controller
+        serverctl.register_controller(None)
+        self.addCleanup(serverctl.register_controller, previous_controller)
+        self.fuse = MediaProviderFuse(self.library)
+        self.use_fuse(self.fuse)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def use_fuse(self, fuse):
+        context = patch.object(ctypes, "CDLL", fuse.cdll)
+        context.start()
+        self.addCleanup(context.stop)
+
+    def private(self, key):
+        return self.runtime / "assets/package" / installers.INSTALLERS[key]["folder"]
+
+    def call(self, method, path, data=None, headers=None):
+        port = self.server.server_address[1]
+        connection = HTTPConnection("127.0.0.1", port, timeout=20)
+        try:
+            connection.request(method, path, body=data, headers={"Origin": f"http://127.0.0.1:{port}", **(headers or {})})
+            reply = connection.getresponse()
+            return reply.status, json.loads(reply.read())
+        finally:
+            connection.close()
+
+    def add_file(self, tool, name, data):
+        """The two requests app.js sends for one chosen file."""
+        status, batch = self.call("POST", f"/api/addon-files/{tool}/batch?lang=en",
+                                  json.dumps({"files": [{"name": name, "size": len(data)}]}).encode(),
+                                  {"Content-Type": "application/json"})
+        self.assertEqual(status, 200, batch)
+        query = urlencode({"name": name, "batch": batch["token"], "index": 0, "lang": "en"})
+        return self.call("POST", f"/api/addon-files/{tool}?{query}", data,
+                         {"Content-Type": "application/octet-stream", "Content-Length": str(len(data))})
+
+    def listed(self, tool):
+        status, reply = self.call("GET", f"/api/options/{tool}?lang=en")
+        self.assertEqual(status, 200)
+        self.assertNotIn("error", reply)
+        return [option["value"] for option in reply["options"]]
+
+    def leftovers(self):
+        return sorted(str(path.relative_to(self.root)) for path in self.root.rglob(".upload-*"))
+
+    def installer_input(self, tool, key, name):
+        """Run the tool's own runner and return what its installer reads."""
+        job = Job()
+        if key == "mvpack":
+            read, real = [], mv_timeline._pack_file
+
+            def recorded(chosen):
+                result = real(chosen)
+                read.append(result[0])
+                return result
+            with patch.object(mv_timeline, "_pack_file", recorded), \
+                    patch.object(mv_timeline, "_modtools", return_value=(None,) * 5), \
+                    self.assertRaises(ValueError):  # the fixture bytes are not a real timeline
+                registry.get_tool(tool)["run"](job, {"addon": [name]})
+            return read
+        if key == "mvsong":
+            chosen = []
+            with patch.object(mv_timeline, "install_song_path",
+                              lambda job, path, **_: chosen.append(Path(path).read_bytes())):
+                registry.get_tool(tool)["run"](job, {"addon": name})
+            return chosen
+        spec, seen = installers.INSTALLERS[key], []
+
+        def legacy_installer(module):
+            # On Android the legacy script reads only its own library folder (SUKUSTA_DIR).
+            folder = Path(paths.installer_scan_path(spec["folder"], "unused"))
+            seen.append((module, str(folder.relative_to(self.root)), os.listdir(folder),
+                         [(folder / item).read_bytes() for item in os.listdir(folder)]))
+            return types.SimpleNamespace(mod_installed=True, batch_proccess_list=[name], installed_count=1)
+        with patch.object(installers, "_reload", legacy_installer):
+            summary = registry.get_tool(tool)["run"](job, {"addon": [name], "backup": False, "stop_server": False})
+        self.assertIn("installed 1/1", summary)
+        return seen
+
+    def test_every_add_files_tool_publishes_privately_lists_and_installs_the_upload(self):
+        for tool, (key, name) in TOOLS.items():
+            with self.subTest(tool=tool):
+                data = body(key)
+                start = len(self.fuse.calls)
+                status, reply = self.add_file(tool, name, data)
+                self.assertEqual((status, reply), (200, {"file": {"value": name, "label": name}}))
+                published = self.private(key) / name
+                self.assertEqual(published.read_bytes(), data)
+                self.assertEqual(installers._locate(key, name), str(published))
+                self.assertEqual(list(self.library.rglob(name)), [])
+                self.assertEqual(self.leftovers(), [])
+                # One exclusive rename, on the private filesystem; shared storage is never asked.
+                self.assertEqual([(call["flags"], call["shared"], call["folder"]) for call in self.fuse.calls[start:]],
+                                 [(RENAME_NOREPLACE, False, self.private(key))])
+                self.assertIn(name, self.listed(tool))
+                observed = self.installer_input(tool, key, name)
+                if key in LEGACY:
+                    self.assertEqual(observed, [(installers.INSTALLERS[key]["module"],
+                                                 str((self.library / installers.INSTALLERS[key]["folder"]).relative_to(self.root)),
+                                                 [name], [data])])
+                else:
+                    self.assertEqual(observed, [data])
+
+    def test_upload_reaches_each_installer_exactly_like_a_hand_dropped_file(self):
+        for tool, (key, name) in TOOLS.items():
+            with self.subTest(tool=tool):
+                data = body(key, "same bytes")
+                stem, extension = os.path.splitext(name)
+                dropped = self.library / "addons" / (stem + "-by-hand" + extension)
+                dropped.parent.mkdir(exist_ok=True)
+                dropped.write_bytes(data)
+                self.assertIn(dropped.name, self.listed(tool))
+                by_hand = self.installer_input(tool, key, dropped.name)
+                status, reply = self.add_file(tool, stem + "-added" + extension, data)
+                self.assertEqual(status, 200, reply)
+                added = self.installer_input(tool, key, reply["file"]["value"])
+                rename = {dropped.name: reply["file"]["value"]}
+                if key in LEGACY:
+                    by_hand = [(module, folder, [rename.get(item, item) for item in listing], contents)
+                               for module, folder, listing, contents in by_hand]
+                self.assertEqual(added, by_hand)
+
+    def test_existing_and_hand_dropped_names_are_never_replaced(self):
+        for tool, (key, name) in TOOLS.items():
+            with self.subTest(tool=tool):
+                shared = self.library / installers.INSTALLERS[key]["folder"] / name
+                older = self.private(key) / name
+                for path, text in ((shared, b"dropped by hand"), (older, b"older private copy")):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(text)
+                resolved = installers._locate(key, name)
+                data = body(key, "new upload")
+                status, reply = self.add_file(tool, name, data)
+                self.assertEqual(status, 200, reply)
+                chosen = reply["file"]["value"]
+                self.assertNotEqual(chosen, name)
+                self.assertEqual(reply["file"]["label"], name)
+                self.assertEqual(os.path.splitext(chosen)[1], os.path.splitext(name)[1])
+                self.assertEqual(shared.read_bytes(), b"dropped by hand")
+                self.assertEqual(older.read_bytes(), b"older private copy")
+                self.assertEqual((self.private(key) / chosen).read_bytes(), data)
+                # The existing name still resolves to the same file as before the upload.
+                self.assertEqual(installers._locate(key, name), resolved)
+                self.assertEqual(installers._locate(key, chosen), str(self.private(key) / chosen))
+                self.assertTrue({name, chosen} <= set(self.listed(tool)))
+                self.assertEqual(self.leftovers(), [])
+
+    def test_file_created_during_publication_is_never_overwritten(self):
+        real, competing = upload._rename_no_replace, []
+
+        def race(root_fd, source, destination):
+            if not competing:
+                competing.append(destination)
+                descriptor = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=root_fd)
+                os.write(descriptor, b"other writer")
+                os.close(descriptor)
+            return real(root_fd, source, destination)
+        for tool, (key, name) in TOOLS.items():
+            with self.subTest(tool=tool):
+                competing.clear()
+                data = body(key)
+                with patch.object(upload, "_rename_no_replace", race):
+                    status, reply = self.add_file(tool, name, data)
+                self.assertEqual(status, 200, reply)
+                self.assertEqual(competing, [name])
+                self.assertNotEqual(reply["file"]["value"], name)
+                self.assertEqual((self.private(key) / name).read_bytes(), b"other writer")
+                self.assertEqual((self.private(key) / reply["file"]["value"]).read_bytes(), data)
+                self.assertEqual(self.leftovers(), [])
+
+    def test_failed_uploads_leave_no_partial_or_temporary_file(self):
+        def files():
+            return sorted(str(path.relative_to(self.root)) for path in self.root.rglob("*") if path.is_file())
+        for tool, (key, name) in TOOLS.items():
+            with self.subTest(tool=tool, fault="private rename refused"):
+                before = files()
+                fuse = MediaProviderFuse(self.library, private_too=True)
+                with patch.object(ctypes, "CDLL", fuse.cdll), patch.object(upload.os, "link") as link:
+                    status, reply = self.add_file(tool, name, body(key))
+                self.assertEqual((status, reply), (400, {"error": SAVE_FAILED}))
+                link.assert_not_called()  # Android never falls back to hard links.
+                self.assertEqual([call["shared"] for call in fuse.calls], [False])
+                self.assertEqual(files(), before)
+            with self.subTest(tool=tool, fault="disk full"):
+                with patch.object(upload.os, "fsync", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+                    status, reply = self.add_file(tool, name, body(key))
+                self.assertEqual(status, 507, reply)
+                self.assertEqual(files(), before)
+            with self.subTest(tool=tool, fault="short body"):
+                data = body(key)
+                token = upload._BATCHES.issue(tool, [(name, len(data) + 1)])
+                handler = types.SimpleNamespace(
+                    path=f"/api/addon-files/{tool}?name={quote(name)}&batch={token}&index=0",
+                    headers=Message(), rfile=io.BytesIO(data), connection=None, close_connection=False)
+                for header, value in (("Host", "127.0.0.1:8770"), ("Content-Type", "application/octet-stream"),
+                                      ("Content-Length", str(len(data) + 1))):
+                    handler.headers[header] = value
+                with self.assertRaisesRegex(upload.UploadError, "ended before its declared size"):
+                    upload.receive_upload(handler, tool)
+                self.assertEqual(files(), before)
+
+    def test_symbolic_link_private_folder_is_refused_without_writing_through_it(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        self.private("costume").parent.mkdir(parents=True)
+        self.private("costume").symlink_to(outside, target_is_directory=True)
+        status, reply = self.add_file("install_costume", "dress.zip", body("costume"))
+        self.assertEqual((status, reply), (400, {"error": "The add-on drop folder cannot be a symbolic link."}))
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assertEqual(list(self.library.rglob("dress.zip")), [])
+
+
+class DesktopAddFilesTests(unittest.TestCase):
+    """Without Android, uploads keep using the shared drop folder and nothing else changes."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="elichika-desktop-upload-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.library, self.runtime = self.root / "library", self.root / "runtime"
+        self.runtime.mkdir()
+        previous = Path.cwd()
+        os.chdir(self.runtime)
+        self.addCleanup(os.chdir, previous)
+        for context in (patch.dict(os.environ, {"SUKUSTA_DIR": str(self.library)}),
+                        patch("adminui.jobs.MANAGER", JobManager(self.runtime)),
+                        patch.object(upload, "_BATCHES", upload.BatchTickets())):
+            context.start()
+            self.addCleanup(context.stop)
+        if hasattr(sys, "getandroidapilevel"):
+            self.skipTest("this interpreter is Android")
+
+    def test_desktop_macos_and_ios_keep_the_shared_drop_folder(self):
+        for platform in ("linux", "darwin", "ios", "win32"):
+            with self.subTest(platform=platform), patch.object(sys, "platform", platform):
+                self.assertFalse(installers.running_on_android())
+                for key, spec in installers.INSTALLERS.items():
+                    folders = installers._candidate_dirs(key)
+                    self.assertEqual(folders, [str(self.library / "addons")] + installers._dirs(spec))
+                    candidates = [Path(path).absolute() for path in folders]
+                    self.assertEqual(upload._publication_folder(key, candidates), self.library / "addons")
+
+    def test_desktop_upload_is_published_in_the_shared_drop_folder(self):
+        for tool, (key, name) in TOOLS.items():
+            with self.subTest(tool=tool):
+                data = body(key)
+                stored = upload.store_upload(key, name, io.BytesIO(data), len(data))
+                self.assertEqual(stored, {"file": {"value": name, "label": name}})
+                self.assertEqual((self.library / "addons" / name).read_bytes(), data)
+                self.assertEqual(installers._locate(key, name), str(self.library / "addons" / name))
+        self.assertFalse((self.runtime / "assets").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
