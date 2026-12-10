@@ -19,6 +19,8 @@ from webtools.core import sifac_native_laser, sifac_native_stage, sifac_stage_em
 from webtools.core import sifac_stage_material_motion, sifac_stage_program, sifac_stage_source
 from webtools.core.model_animation import _evaluate, _streamed
 
+import numpy as np
+
 
 def f32(value):
     return unpack("<f", pack("<f", value))[0]
@@ -31,10 +33,13 @@ RAMP = {"code": 6, "frames": [0., 2., 4., 6., 8., 10., 12., 18., 24.],
         "values": [[0.], [.47024300694465637], [1.849061], [63.298343], [254.999], [255.], [255.], [8.086150], [0.]]}
 
 
-def program(events, channel=RAMP, end_frame=24.):
-    take = {"name": "ray", "fps": 60., "endFrame": end_frame, "tracks": [{"material": "ray", "channels": [channel]}]}
+def program(events, channel=RAMP, end_frame=24., *, channels=None, lane_values=None):
+    take = {"name": "ray", "fps": 60., "endFrame": end_frame,
+            "tracks": [{"material": "ray", "channels": channels or [channel]}]}
     lanes = [{"id": f"ray:{order}", "start": start, "duration": duration,
-              "values": {"animationTake": "ray", "clipIn": clip_in, "repeat": repeat, "sourceCueOrder": [order, 0]},
+              "values": {"animationTake": "ray", "clipIn": clip_in, "repeat": repeat, "sourceCueOrder": [order, 0],
+                         **((lane_values or {}) and {key: value(start) if callable(value) else value
+                                                     for key, value in lane_values.items()})},
               "stageSourceCue": {"kind": 1, "loopMode": 3 if repeat else 0, "unknownIds": [-1, 3, -1],
                                  "materialPalette": {"selectorMode": 1, "applyMode": 0}}}
              for order, (start, duration, clip_in, repeat) in enumerate(events)]
@@ -110,10 +115,11 @@ class StreamedByteRampTest(unittest.TestCase):
 class PrepareStageByteRampTest(unittest.TestCase):
     """prepare_stage with stand-ins: the option reaches the compiler only when asked."""
 
-    def run_prepare(self, compile_curves, **options):
+    def run_prepare(self, compile_curves, surface=None, **options):
         stage = {"sha256": "0" * 64, "hierarchy": {"nodes": [], "materials": []}, "textures": [],
                  "sourceCues": [], "motionTakes": [], "materialTakes": [], "sourceMaterialEmission": {}}
-        surface = program([(1., .3, 0., False)])
+        surface = surface or program([(1., .3, 0., False)])
+        self.mocks = {}
         with TemporaryDirectory() as folder, ExitStack() as stack:
             root = Path(folder)
             (root / "common").mkdir()
@@ -128,9 +134,12 @@ class PrepareStageByteRampTest(unittest.TestCase):
             stub(sifac_stage_source, "decoder_modules", [None])
             stub(sifac_stage_source, "_arc", {"data.pac": b"", "gimmick_data.gmk": b"gmk", "laser_data.lsb": b"lsb"})
             stub(sifac_stage_program, "score_clock", (3750, []))
-            stub(sifac_stage_program, "compile_cues", [])
+            self.mocks["cues"] = stub(sifac_stage_program, "compile_cues",
+                                      side_effect=lambda *args, **kwargs: [] if "loop0" not in kwargs else SOURCE_LANES)
             stub(sifac_stage_emission, "parse_image_color_palette", [])
-            stub(sifac_stage_emission, "compile_program", surface)
+            self.mocks["program"] = stub(sifac_stage_emission, "compile_program", surface)
+            import stage_scene_takes
+            stub(stage_scene_takes, "read_take_sources", {})
             stub(sifac_native_stage, "build_motion_curves", [])
             stack.enter_context(patch.object(sifac_stage_material_motion, "compile_native_material_curves",
                                              compile_curves))
@@ -166,6 +175,77 @@ class PrepareStageByteRampTest(unittest.TestCase):
             "channels": [{"take": "ray", "material": "ray", "code": 6, "property": "_TintColor.a", "sourceKeys": 9,
                           "rampSegments": 6, "events": ["ray:0"], "keys": len(curve["keys"])}]})
         self.assertEqual(receipt["materialCurves"], 1)
+
+    def test_material_lane_ends_follow_the_source_lanes(self):
+        compile_curves = sifac_stage_material_motion.compile_native_material_curves
+        for options in ({"material_lane_ends": True},
+                        {"material_lane_ends": True, "time_varying_takes": True, "l0_lane_ends": True},
+                        {"material_lane_ends": True, "byte_quantized_ramps": True}):
+            with self.assertRaisesRegex(ValueError, "Material lane ends need"):
+                self.run_prepare(compile_curves, **options)
+        surface = program([(1., .5, 0., False)], channels=[ONE_KEY], end_frame=60., lane_values=LANE_VALUES)
+        _, motion, receipt = self.run_prepare(compile_curves, surface, material_lane_ends=True,
+                                              time_varying_takes=True, l0_lane_ends=True, byte_quantized_ramps=True)
+        self.assertIs(self.mocks["program"].call_args.args[2], SOURCE_LANES)  # the loop0="clip_end" lanes
+        curve, = motion["materialCurves"]
+        self.assertEqual((curve["material"], curve["property"]), ("ray", "_TintColor.a"))
+        self.assertEqual(receipt["sourceLaneEnds"]["rule"], sifac_stage_material_motion.SOURCE_LANE_RULE)
+        fade, = receipt["sourceLaneEnds"]["fades"]
+        self.assertEqual((fade["event"], fade["form"], fade["fadeStart"]), ("ray:0", "compounding, then held",
+                                                                             1. + 15 / 60))
+        _, _, receipt = self.run_prepare(compile_curves, surface=None, time_varying_takes=True, l0_lane_ends=True,
+                                         byte_quantized_ramps=True)
+        self.assertEqual(self.mocks["program"].call_args.args[2], [])  # off: the window lanes, as before
+        self.assertNotIn("sourceLaneEnds", receipt)
+
+
+# A3-lanes fixtures: a one-key (godray-like) Mod.a and a UV scroll on a 1 s take; the window expires 0.234 s
+# (14.04 lane frames -> k_exp = 15) into a 0.5 s lane.
+SOURCE_LANES = [{"id": "source-lanes", "events": []}]
+ONE_KEY = {"code": 6, "frames": [0.], "values": [[255.]]}
+SCROLL = {"code": 4, "frames": [0., 60.], "values": [[0.], [-1.]]}
+LANE_VALUES = {"laneEnd": "clip_end", "windowMilliseconds": 200 + 34, "windowStop": lambda start: start + .234,
+               "fadeOutFrames": 8}
+
+
+def eboot_fade(byte, step, count=8):
+    """Independent float32 evaluation of the eboot cue fade multiply (0x22dd5a..0x22dd78)."""
+    weight = np.float32(1) - np.float32(step) / np.float32(count)
+    return math.trunc(float(np.float32(np.float32(np.float32(byte) / np.float32(255.)) * weight) * np.float32(255.)))
+
+
+class StreamedLaneEndTest(unittest.TestCase):
+    """A3-lanes through the streamed Unity clip: the B1 cue fade and the take-end hold, one byte per lane frame."""
+
+    def test_one_key_alpha_compounds_and_keyed_alpha_returns_to_the_clip(self):
+        for channels, keyed in (([ONE_KEY, SCROLL], False), ([RAMP], True)):
+            end_frame = 60. if not keyed else 24.
+            surface = program([(1., .5, 0., False)], channels=channels, end_frame=end_frame, lane_values=LANE_VALUES)
+            curves = sifac_stage_material_motion.compile_native_material_curves(
+                surface, duration=2., byte_quantized_ramps=True, source_lane_ends=True)
+            alpha, = [curve for curve in curves if curve["property"] == "_TintColor.a"]
+            decoded, = stream([alpha], 2.)
+            clip, current = [], None
+            for frame in range(30):
+                byte = 255 if not keyed else reference_byte(RAMP, min(Fraction(frame, 60), Fraction(24, 60)))
+                step = frame - 15
+                if keyed and 0 <= step <= 8:
+                    byte = eboot_fade(byte, step)
+                elif not keyed and step >= 0:
+                    if step <= 8:
+                        current = eboot_fade(byte if current is None else current, step)
+                    byte = current
+                clip.append(byte)
+            for frame, byte in enumerate(clip):
+                for stamp in (f32(1. + frame / 60), f32(1. + (frame + .5) / 60)):
+                    self.assertEqual(f32(_evaluate(decoded, stamp)), f32(byte / 255), (keyed, frame))
+            if not keyed:
+                self.assertEqual(clip[15:24], [255, 223, 167, 104, 52, 19, 4, 0, 0])
+                self.assertEqual(set(clip[24:]), {0})
+            else:
+                self.assertEqual(clip[24:], [reference_byte(RAMP, Fraction(24, 60))] * 6)  # take-end hold
+            for stamp in (.5, 1.5, 1.9):
+                self.assertEqual(_evaluate(decoded, f32(stamp)), 1., stamp)  # rest outside the lane
 
 
 _INPUTS = os.environ.get("ELICHIKA_TEST_ST011_INPUTS")
@@ -225,6 +305,98 @@ class St011ByteRampTest(unittest.TestCase):
                                  (start, frame))
                 frames += 1
         self.assertEqual(frames, 1014 + 900 + 1200)
+
+
+    def test_lane_ends_and_cue_fades_through_the_streamed_clip(self):
+        """A3-lanes on st011 x 0510: grass_ray / godray Mod.a and UV follow the DECISIONS 2.3 lanes and the B1 fade."""
+        from collections import Counter
+
+        root = Path(_INPUTS)
+        owner = sifac_native_stage._owner
+
+        def heaviest(mesh, joints):
+            try:
+                return owner(mesh, joints)
+            except ValueError:
+                totals = Counter()
+                for influences in mesh.skin:
+                    for joint, weight in influences:
+                        totals[joint] += weight
+                return max(totals, key=totals.get)
+
+        with patch.object(sifac_native_stage, "_owner", heaviest):
+            stage = sifac_stage_source.load_native(root / "st011.pac")
+        lead, tempos = sifac_stage_program.score_clock(root / "score_0510_00_daring_ch1.scd")
+        lengths = {**{take.name: take.end_frame / take.fps for take in stage["motionTakes"]},
+                   **{take["name"]: take["endFrame"] / take["fps"] for take in stage["materialTakes"]}}
+        tracks = sifac_stage_program.compile_cues(
+            (root / "scene_stage_0510_00.btlb").read_bytes(), stage["sourceCues"], audio_lead=lead, tempos=tempos,
+            source_id="sifac-stage", duration=97.5, take_names=set(lengths), loop0="clip_end",
+            loop2="finish_cycle_hold", take_lengths=lengths)
+        surface = sifac_stage_emission.compile_program(
+            stage["sourceMaterialEmission"], stage["materialTakes"], tracks,
+            palette=sifac_stage_emission.parse_image_color_palette((root / "character_params.bin").read_bytes()),
+            controller_palette=[6, 6], scene_mode=0)
+        lanes = {(event["take"], round(event["start"], 6), round(event["start"] + event["duration"], 6))
+                 for event in surface["events"]}
+        self.assertEqual(lanes, {("grass_ray", 7.5, 27.5), ("grass_ray", 59.05, 74.05), ("grass_ray", 74.05, 97.5),
+                                 ("godray", 7.5, 27.5), ("godray", 59.05, 79.05)})
+        curves = sifac_stage_material_motion.compile_native_material_curves(
+            surface, duration=97.5, byte_quantized_ramps=True, source_lane_ends=True)
+        fades = sifac_stage_material_motion.source_lane_fades(surface, duration=97.5)
+        self.assertEqual([(row["take"], row["material"], round(row["fadeStart"], 6), row["sourceKeys"], row["form"])
+                          for row in fades],
+                         [("grass_ray", "stendgrass_ray_mt", 24.4, 118, "clip byte x w"),
+                          ("godray", "godray01_mt", 24.4, 1, "compounding, then held"),
+                          ("godray", "godray01_mt", 74.1, 1, "compounding, then held")])
+        by_key = {(curve["material"], curve["property"]): curve for curve in curves}
+
+        def channel_of(take_name, material, code):
+            channel, = [channel for take in stage["materialTakes"] if take["name"] == take_name
+                        for track in take["tracks"] if track["material"] == material
+                        for channel in track["channels"] if channel["code"] == code]
+            return channel
+
+        def check(material, take_name, lanes, fades, held=()):
+            decoded, = stream([by_key[material, "_TintColor.a"]], 97.5)
+            rest = stage["sourceMaterialEmission"][material]["vModifierRgba"][3]
+            channel = channel_of(take_name, material, 6)
+            keyed = len(channel["frames"]) >= 2
+            starts = {start for start, _ in lanes}
+            frames = 0
+            for start, stop, first_fade in zip(*zip(*lanes), fades):
+                current = None
+                for frame in range(round((stop - start) * 60) + 1):
+                    stamp = f32(start + frame / 60)
+                    if stamp >= f32(stop):
+                        break
+                    byte = reference_byte(channel, min(Fraction(frame, 60), Fraction(20)))
+                    step = frame - first_fade if first_fade is not None else -1
+                    if keyed and 0 <= step <= 8:
+                        byte = eboot_fade(byte, step)
+                    elif not keyed and step >= 0:
+                        if step <= 8:
+                            current = eboot_fade(byte if current is None else current, step)
+                        byte = current
+                    self.assertEqual(f32(_evaluate(decoded, stamp)), f32(byte / 255), (material, start, frame))
+                    frames += 1
+                if stop < 97.5 and stop not in starts:  # stop(1) restores the material (no re-trigger)
+                    self.assertEqual(_evaluate(decoded, f32(stop)), f32(rest), (material, stop))
+            return frames
+
+        grass = check("stendgrass_ray_mt", "grass_ray", [(7.5, 27.5), (59.05, 74.05), (74.05, 97.5)],
+                      [1014, None, None])
+        self.assertEqual(grass, 1200 + 900 + 1407)
+        godray = check("godray01_mt", "godray", [(7.5, 27.5), (59.05, 79.05)], [1014, 903])
+        self.assertEqual(godray, 1200 + 1200)
+        decoded, = stream([by_key["godray01_mt", "_TintColor.a"]], 97.5)
+        self.assertEqual([round(_evaluate(decoded, f32(7.5 + frame / 60)) * 255) for frame in range(1012, 1024)],
+                         [255, 255, 255, 223, 167, 104, 52, 19, 4, 0, 0, 0])
+        for stamp, value in ((27.49, 0.), (40., 1.), (74.0, 1.), (74.1, 1.), (74.25, 0.), (79.0, 0.), (80., 1.)):
+            self.assertEqual(_evaluate(decoded, f32(stamp)), value, stamp)
+        # UV plays to the take end, then the grass_ray lane 3 holds -1.0 from 94.05 to 97.5
+        keys = by_key["stendgrass_ray_mt", "_MainTex.offset.x"]["keys"]
+        self.assertEqual([(key[0], key[1], key[3]) for key in keys[-2:]], [(f32(94.05), -1., 0.), (97.5, -1., 0.)])
 
 
 if __name__ == "__main__":

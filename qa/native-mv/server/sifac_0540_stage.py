@@ -105,7 +105,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                   stage_pac=None, stage_timeline_path=None, score_path=None, duration=DURATION,
                   controller_palette=(9, 9), skip_empty_laser_rig=False, source_render_states=False,
                   source_draw_order=False, byte_quantized_ramps=False, time_varying_takes=False,
-                  restore_rest_on_removal=False, l0_lane_ends=False, loop2="lane"):
+                  restore_rest_on_removal=False, l0_lane_ends=False, loop2="lane", material_lane_ends=False):
     """Compose the editor stage and its motion document.
 
     ``skip_empty_laser_rig`` (default off = the previous behaviour): when the song resolves no source laser
@@ -143,6 +143,12 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     ``time_varying_takes``): ``"finish_cycle_hold"`` gives the transform lanes the loop-mode 2 takes of
     ``compile_cues(loop2="finish_cycle_hold")`` (DECISIONS 2.2, A8: loop in the window, finish the cycle, hold the
     end pose; the phase carries across activations).
+
+    ``material_lane_ends`` (default off = the previous behaviour; only together with ``l0_lane_ends`` and
+    ``byte_quantized_ramps``): the material program follows the same source lanes, compiled with
+    ``compile_native_material_curves(source_lane_ends=True)`` (A3-lanes, ``SOURCE_LANE_RULE``: every channel plays
+    to the take end and holds to the lane end; Mod.a takes the B1 cue fade from window expiry). The receipt gains
+    ``sourceLaneEnds`` with every fade.
     """
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
@@ -152,6 +158,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     require(time_varying_takes or not l0_lane_ends, "Loop-mode 0 lane ends apply only to time-varying takes.")
     require(loop2 in sifac_stage_program.LOOP2_RULES, "Choose a supported SIFAC loop-mode 2 lane rule.")
     require(time_varying_takes or loop2 == "lane", "Loop-mode 2 take lanes apply only to time-varying takes.")
+    require(not material_lane_ends or (l0_lane_ends and byte_quantized_ramps),
+            "Material lane ends need the loop-mode 0 lane ends and byte-quantized ramps.")
     pac = stage_pac or source_dir / "stage/st001.pac"
     stage = sifac_stage_source.load_native(pac)
     stage_timeline = (stage_timeline_path or source_dir / "scene_stage_0540_00.btlb").read_bytes()
@@ -172,7 +180,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
             stage_timeline, stage["sourceCues"], audio_lead=lead, tempos=tempos, source_id="sifac-stage",
             duration=duration, take_names={take.name for take in stage["motionTakes"]} |
             {take["name"] for take in stage["materialTakes"]}, take_lengths=_take_lengths(stage), **lane_rules)
-    surface = sifac_stage_emission.compile_program(stage["sourceMaterialEmission"], stage["materialTakes"], tracks,
+    surface = sifac_stage_emission.compile_program(stage["sourceMaterialEmission"], stage["materialTakes"],
+                                                  take_tracks if material_lane_ends else tracks,
                                                   palette=palette, controller_palette=list(controller_palette), scene_mode=0)
     ordinary_stage = {**stage, "sourceSpotlightRotations": {}}
     take_options = None
@@ -185,7 +194,12 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     transforms, takes_receipt = _transform_curves(stage if include_spotlight_shafts else ordinary_stage, take_tracks,
                                                   duration, take_options)
     materials = sifac_stage_material_motion.compile_native_material_curves(
-        surface, duration=duration, **({"byte_quantized_ramps": True} if byte_quantized_ramps else {}))
+        surface, duration=duration, **({"byte_quantized_ramps": True} if byte_quantized_ramps else {}),
+        **({"source_lane_ends": True} if material_lane_ends else {}))
+    lane_ends = None
+    if material_lane_ends:
+        lane_ends = {"rule": sifac_stage_material_motion.SOURCE_LANE_RULE,
+                     "fades": sifac_stage_material_motion.source_lane_fades(surface, duration=duration)}
     byte_ramps = None
     if byte_quantized_ramps:
         channels = sifac_stage_material_motion.byte_ramp_channels(surface)
@@ -285,6 +299,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                           "sourceEffectPlan": describe_effects(stage_timeline, tracks),
                           **({"laserRigSkipped": True} if empty_lasers else {}),
                           **({"byteQuantizedRamps": byte_ramps} if byte_ramps is not None else {}),
+                          **({"sourceLaneEnds": lane_ends} if lane_ends is not None else {}),
                           **({"timeVaryingTakes": takes_receipt} if takes_receipt is not None else {})}
 
 
@@ -324,6 +339,9 @@ def main():
     parser.add_argument("--loop2", choices=("lane", "finish_cycle_hold"), default="lane",
                         help="With --time-varying-takes: finish_cycle_hold plays loop-mode 2 takes (loop in the window, "
                              "finish the cycle, hold the end pose; DECISIONS 2.2).")
+    parser.add_argument("--material-lane-ends", action="store_true",
+                        help="With --l0-lane-ends and --byte-quantized-ramps: material curves follow the same lanes "
+                             "(play to the take end, hold, cue fade of Mod.a).")
     args = parser.parse_args()
     timing = (args.stage_timeline, args.score, args.duration)
     require(all(value is None for value in timing) or all(value is not None for value in timing),
@@ -344,7 +362,8 @@ def main():
                                           byte_quantized_ramps=args.byte_quantized_ramps,
                                           time_varying_takes=args.time_varying_takes,
                                           restore_rest_on_removal=args.restore_rest_on_removal,
-                                          l0_lane_ends=args.l0_lane_ends, loop2=args.loop2)
+                                          l0_lane_ends=args.l0_lane_ends, loop2=args.loop2,
+                                          material_lane_ends=args.material_lane_ends)
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
     (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")
