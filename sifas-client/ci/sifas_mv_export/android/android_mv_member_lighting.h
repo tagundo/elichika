@@ -355,7 +355,7 @@ Status reject() {
 }
 
 Status update(void *live, void *stage, bool force = false) {
-    if (region != 1) return Status::absent;
+    if (region != 1 && region != 2) return Status::absent;
     if (!stage) {
         if (session.owner.handle) clear();
         return Status::pending;

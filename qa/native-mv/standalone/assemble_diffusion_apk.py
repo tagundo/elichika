@@ -1,4 +1,4 @@
-"""Update the exact GL APK helper and its Android build identity."""
+"""Update the exact GL or JP client APK helper and its Android build identity."""
 
 import argparse
 from copy import copy
@@ -14,10 +14,14 @@ from client_build_version import BuildVersion
 from client_metadata import android_manifest_versions, update_android_manifest
 
 
-BASE_APK_SHA = "cbb589db6c0cad6680c7c1b86d4d423ffa12218a625be480bbcced5d832f0924"
+# The exact published, officially signed client APK that each edition updates.
+EDITIONS = {
+    "GL": ("cbb589db6c0cad6680c7c1b86d4d423ffa12218a625be480bbcced5d832f0924", "2026.11.27.1"),
+    "JP": ("ed25b874a684ed3122c065b50ce972d61746632a5102cd5e9ad10ea894174770", "2026.12.03.2"),
+}
+BASE_APK_SHA, BASE_VERSION = EDITIONS["GL"]
 HELPER = "lib/arm64-v8a/libfovmod.so"
 MANIFEST = "AndroidManifest.xml"
-BASE_VERSION = "2026.11.27.1"
 _SIGNATURE = re.compile(r"\AMETA-INF/(?:MANIFEST\.MF|[^/]+\.(?:SF|RSA|DSA|EC))\Z", re.IGNORECASE)
 _BLOCK = 128 * 1024
 
@@ -52,14 +56,14 @@ def align_stored(target, donor):
     return entry
 
 
-def release_manifest(archive, build):
+def release_manifest(archive, build, edition="GL"):
     entry = archive.getinfo(MANIFEST)
-    require(0 < entry.file_size <= 256 * 1024, "The original GL manifest has an unsupported size.")
+    require(0 < entry.file_size <= 256 * 1024, f"The original {edition} manifest has an unsupported size.")
     original = archive.read(entry)
-    base_build = BuildVersion.parse(BASE_VERSION)
+    base_build = BuildVersion.parse(EDITIONS[edition][1])
     require(build > base_build and android_manifest_versions(original) == {
         "versionCode": base_build.android_version_code, "versionName": base_build.android_version_name,
-    }, "Expected a version increase from the exact published GL build.")
+    }, f"Expected a version increase from the exact published {edition} build.")
     return update_android_manifest(original, build)
 
 
@@ -82,8 +86,9 @@ def helper_alignment(data):
     return min(alignments)
 
 
-def repack(base, helper, output, helper_sha, build):
-    require(digest(base) == BASE_APK_SHA, "The original signed GL client APK differs from the verified build.")
+def repack(base, helper, output, helper_sha, build, edition="GL"):
+    base_sha = EDITIONS[edition][0]
+    require(digest(base) == base_sha, f"The original signed {edition} client APK differs from the verified build.")
     require(helper.is_file() and not helper.is_symlink() and 64 <= helper.stat().st_size <= 2 * 1024 * 1024,
             "The selected helper is not an Android ELF input.")
     helper_bytes = helper.read_bytes()
@@ -94,7 +99,7 @@ def repack(base, helper, output, helper_sha, build):
         names = [entry.filename for entry in expected]
         require(len(names) == len(set(names)) and {HELPER, MANIFEST} <= set(names),
                 "The APK has duplicate or missing member names.")
-        manifest = release_manifest(source, build)
+        manifest = release_manifest(source, build, edition)
         with ZipFile(output, "x") as target:
             for entry in expected:
                 aligned = align_stored(target, entry)
@@ -109,7 +114,7 @@ def repack(base, helper, output, helper_sha, build):
                     rebuilt.read(MANIFEST) == manifest, "The repack changed its expected manifest, layout or helper.")
             require(all(member_digest(source, name) == member_digest(rebuilt, name)
                         for name in names if name not in (HELPER, MANIFEST)), "An original game resource changed during repack.")
-    return {"baseSha256": BASE_APK_SHA, "helperSha256": helper_sha, "outputSha256": digest(output),
+    return {"edition": edition, "baseSha256": base_sha, "helperSha256": helper_sha, "outputSha256": digest(output),
             "unchangedMembers": len(names) - 2, "helperElfLoadAlignment": native_alignment,
             **android_manifest_versions(manifest)}
 
@@ -121,9 +126,10 @@ def main():
     parser.add_argument("--helper-sha256", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--build", type=BuildVersion.parse, required=True)
+    parser.add_argument("--edition", choices=sorted(EDITIONS), default="GL")
     args = parser.parse_args()
     require(re.fullmatch(r"[a-f0-9]{64}", args.helper_sha256) is not None, "A complete helper SHA-256 is required.")
-    print(json.dumps(repack(args.base, args.helper, args.output, args.helper_sha256, args.build), indent=2))
+    print(json.dumps(repack(args.base, args.helper, args.output, args.helper_sha256, args.build, args.edition), indent=2))
 
 
 if __name__ == "__main__":

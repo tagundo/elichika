@@ -127,6 +127,13 @@ int main() {
     assert(same_keywords(&original, &reordered));
     assert(!same_keywords(&original, &empty));
     assert(update(&live, &scene) == Status::absent && writes == 0);
+    const int supported = region;
+    has_carrier = true;
+    for (int unsupported : {0, 3}) {
+        region = unsupported;
+        assert(update(&live, &scene) == Status::absent && writes == 0);
+    }
+    region = supported;
 
     clear();
     has_carrier = true;
@@ -156,7 +163,12 @@ class MemberLightingTest(unittest.TestCase):
         source = HEADER.read_text()
         methods = "\n".join(harness.function(source, name) for name in FUNCTIONS)
         prefix = "#include <string>\n"
-        harness.SourceDiffusionTest().compile_and_run(prefix + HARNESS.replace("ACTUAL_FUNCTIONS", methods))
+        # GL is region 1 and JP is region 2; both clients bind the same named game APIs.
+        for region in (1, 2):
+            with self.subTest(region=region):
+                program = HARNESS.replace("int region = 1,", f"int region = {region},", 1)
+                self.assertIn(f"int region = {region},", program)
+                harness.SourceDiffusionTest().compile_and_run(prefix + program.replace("ACTUAL_FUNCTIONS", methods))
 
 
 if __name__ == "__main__":

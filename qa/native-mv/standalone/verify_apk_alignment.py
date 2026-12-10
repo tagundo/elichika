@@ -6,20 +6,21 @@ from pathlib import Path
 from struct import unpack
 from zipfile import ZIP_STORED, ZipFile
 
-from assemble_diffusion_apk import (BASE_APK_SHA, HELPER, MANIFEST, _SIGNATURE, digest, helper_alignment,
+from assemble_diffusion_apk import (EDITIONS, HELPER, MANIFEST, _SIGNATURE, digest, helper_alignment,
                                     member_digest, release_manifest)
 from client_build_version import BuildVersion
 from client_metadata import android_manifest_versions
 
 
-def verify_apks(base, signed, helper_sha, build):
-    if digest(base) != BASE_APK_SHA:
+def verify_apks(base, signed, helper_sha, build, edition="GL"):
+    base_sha = EDITIONS[edition][0]
+    if digest(base) != base_sha:
         raise ValueError("The official base APK differs from its reviewed digest.")
     with ZipFile(base) as donor, ZipFile(signed) as candidate, signed.open("rb") as raw:
         names = [entry.filename for entry in donor.infolist() if not _SIGNATURE.fullmatch(entry.filename)]
         entries = [entry for entry in candidate.infolist() if not _SIGNATURE.fullmatch(entry.filename)]
         replacements = [entry.filename for entry in entries]
-        manifest = release_manifest(donor, build)
+        manifest = release_manifest(donor, build, edition)
         if (names != replacements or len(candidate.namelist()) != len(set(candidate.namelist())) or
             member_digest(candidate, HELPER) != helper_sha or candidate.read(MANIFEST) != manifest):
             raise ValueError("The candidate membership, manifest or native helper changed after signing.")
@@ -45,7 +46,7 @@ def verify_apks(base, signed, helper_sha, build):
         with candidate.open(HELPER) as helper:
             native_alignment = helper_alignment(helper.read(2 * 1024 * 1024 + 1))
         helper_stored = candidate.getinfo(HELPER).compress_type == ZIP_STORED
-    return {"baseSha256": BASE_APK_SHA, "helperSha256": helper_sha, "apkSha256": digest(signed),
+    return {"edition": edition, "baseSha256": base_sha, "helperSha256": helper_sha, "apkSha256": digest(signed),
             "unchangedMembers": len(names) - 2, "changedMembers": [MANIFEST, HELPER],
             "pageAlignedStoredNativeMembers": native_stored, "helperElfLoadAlignment": native_alignment,
             "helperZipStored": helper_stored, **android_manifest_versions(manifest)}
@@ -57,5 +58,7 @@ if __name__ == "__main__":
     parser.add_argument("--signed", type=Path, required=True)
     parser.add_argument("--helper-sha256", required=True)
     parser.add_argument("--build", type=BuildVersion.parse, required=True)
+    parser.add_argument("--edition", choices=sorted(EDITIONS), default="GL")
     options = parser.parse_args()
-    print(json.dumps(verify_apks(options.base, options.signed, options.helper_sha256, options.build), indent=2))
+    print(json.dumps(verify_apks(options.base, options.signed, options.helper_sha256, options.build, options.edition),
+                     indent=2))

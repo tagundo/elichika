@@ -97,8 +97,8 @@
       "sha256": "c66050c40b257ba509c1857c59dca4417d612326134c887da00cc923d428cccb"
     },
     "android/android_mv_member_lighting.h": {
-      "bytes": 18878,
-      "sha256": "52c2afbc566f7f7d2695cc1585541a5cf4629d69e9343b08a444d648dd95818a"
+      "bytes": 18893,
+      "sha256": "a29a855393e148522efe79f8f52c948a9a4fa135aa86013eff1a2fa93a38d278"
     },
     "android/android_mv_patch_plan.json": {
       "bytes": 78646,
@@ -125,8 +125,8 @@
       "sha256": "546b70e48581613d084e9f918967a13ecdbb2865046b01b441bce0da752a8a11"
     },
     "android/android_mv_source_diffusion.h": {
-      "bytes": 37247,
-      "sha256": "a27d47a46ff6cad9bafe766c2a15209d73fc4e545d503dc9bda569c479d8d31b"
+      "bytes": 37262,
+      "sha256": "63d9640feb7c19899f588e21af29f21e07dd9521fc9415971509a3c095baa59c"
     },
     "android/android_mv_source_dof.h": {
       "bytes": 9309,
@@ -289,8 +289,8 @@
       "sha256": "a47c80e2d7c4458c56071f138ed7cfe3730ea89d46b81cc2321e38e9924c3b74"
     },
     "android/test_mv_member_lighting.py": {
-      "bytes": 7224,
-      "sha256": "be207d70c7f6e70323a8b4a1b881e56f9e1f42b1ac3c0bd64d0435c0db7478ca"
+      "bytes": 7781,
+      "sha256": "50c0ca39e37f49a10cf0c673165dd113f62846eebef8ab768873a04f335fe9df"
     },
     "android/test_mv_particle_culling.cpp": {
       "bytes": 1932,

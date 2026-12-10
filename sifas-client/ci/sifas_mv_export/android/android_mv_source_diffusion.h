@@ -490,7 +490,7 @@ bool attach(void *camera, void *source, void *original, int32_t width, int32_t h
 }
 
 CarrierStatus prepare_stage(void *live) {
-    if (region != 1) return CarrierStatus::absent;
+    if (region != 1 && region != 2) return CarrierStatus::absent;
     if (!discovery_api()) return CarrierStatus::rejected;
     if (!alive(live) || !field_object(live, api.director_ready)) return CarrierStatus::waiting;
     if (!load<uint8_t>(live, api.director_ready.offset)) {
