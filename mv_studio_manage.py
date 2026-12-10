@@ -355,6 +355,127 @@ def _asset_id(live_id):
     return live_id * 100 + 1
 
 
+# ---------------------------------------------------------------- chartless difficulty aliases
+
+# The stock music select keeps one entry per difficulty type and assumes that types 10, 20 and 30 exist
+# (only the extra types 35 and 37 may be missing). An MV-only song has just its type-30 chart, so a player
+# whose last difficulty was Beginner or Intermediate stays on "Now Loading" after the MV Play tap
+# (KeyNotFoundException in LiveMusicSelectController.get_DecidedDifficultyId). Every MV-only song therefore
+# lists Beginner and Intermediate aliases of its Advanced row: the same row under live*1000+101 and +201,
+# with no skip, no autoplay requirement and not counted. An alias has no chart file and no chart constant of
+# its own, so the server never starts or skips gameplay on it. clientdb/upgrades/mv_difficulty_aliases.go
+# applies the same rule to every MV-only song at each server start.
+ALIAS_TYPES = (10, 20)
+_ALIAS_OVERRIDES = {"skip_master_id": None, "autoplay_requirement_id": None, "is_count_target": 0}
+
+
+def difficulty_alias_ids(live_id):
+    """{alias difficulty id: difficulty type} of one song."""
+    return {_difficulty_id(live_id, kind): kind for kind in ALIAS_TYPES}
+
+
+def difficulty_aliases(advanced):
+    """The alias rows of one song's Advanced row (a column -> value mapping), keyed by alias id."""
+    live_id = advanced.get("live_id")
+    if not (type(live_id) is int and 0 < live_id and _difficulty_id(live_id) <= _INT32
+            and advanced.get("live_difficulty_id") == _difficulty_id(live_id)
+            and advanced.get("live_difficulty_type") == PLACEHOLDER_TYPE and _ALIAS_OVERRIDES.keys() <= advanced.keys()):
+        raise ValueError("The difficulty aliases require the song's Advanced chart.")
+    return {identifier: {**advanced, "live_difficulty_id": identifier, "live_difficulty_type": kind, **_ALIAS_OVERRIDES}
+            for identifier, kind in difficulty_alias_ids(live_id).items()}
+
+
+def _alias_select(columns):
+    """SELECT expressions that turn the Advanced row into an alias, and the positions of its two parameters."""
+    expressions, parameters = [], []
+    for column in columns:
+        if column in ("live_difficulty_id", "live_difficulty_type"):
+            expressions.append("?")
+            parameters.append(column)
+        elif column in _ALIAS_OVERRIDES:
+            expressions.append("NULL" if _ALIAS_OVERRIDES[column] is None else str(_ALIAS_OVERRIDES[column]))
+        else:
+            expressions.append(_quote(column))
+    return ",".join(expressions), parameters
+
+
+def _alias_slot(database, schema, stages, live_id, identifier, kind, constants):
+    """'free', 'alias' (this song's chartless row of that type) or None when the id is not the alias's to use."""
+    chart = stages / f"{identifier}.json"
+    if chart.exists() or chart.is_symlink():
+        return None
+    if constants and database.execute(f"SELECT 1 FROM {schema}.m_live_difficulty_const WHERE id=?",
+                                      (identifier,)).fetchone():
+        return None
+    row = database.execute(f"SELECT live_id,live_difficulty_type FROM {schema}.m_live_difficulty "
+                           "WHERE live_difficulty_id=?", (identifier,)).fetchone()
+    if row is None:
+        return "free"
+    return "alias" if tuple(row) == (live_id, kind) else None
+
+
+def difficulty_alias_rows(database, repo_root, live_id, *, schema="main"):
+    """{alias id: type} of the chartless aliases that one song has now."""
+    if not _table_exists(database, schema, "m_live_difficulty"):
+        return {}
+    constants = _table_exists(database, schema, "m_live_difficulty_const")
+    stages = _stages_dir(repo_root)
+    return {identifier: kind for identifier, kind in difficulty_alias_ids(live_id).items()
+            if _alias_slot(database, schema, stages, live_id, identifier, kind, constants) == "alias"}
+
+
+def sync_difficulty_aliases(database, repo_root, live_ids=None, *, schema="main"):
+    """Write the chartless aliases of MV-only songs inside the caller's transaction; return the rows written.
+
+    Songs are the rows of the MV-only song table (``live_ids`` narrows them). A song needs its type-30 row at
+    live*1000+301. A type that has another row of the song (a real chart) gets no alias, and an alias id with a
+    chart file, a chart constant or another row is left alone. An existing alias is rewritten only when its
+    Advanced row changed, so a repeated run writes nothing.
+    """
+    if not (_table_exists(database, schema, SONGS) and _table_exists(database, schema, "m_live_difficulty")):
+        return 0
+    columns = _columns(database, schema, "m_live_difficulty")
+    if not {"live_difficulty_id", "live_id", "live_difficulty_type", *_ALIAS_OVERRIDES} <= set(columns):
+        return 0
+    constants = _table_exists(database, schema, "m_live_difficulty_const")
+    stages = _stages_dir(repo_root)
+    table = f"{schema}.m_live_difficulty"
+    names = ",".join(map(_quote, columns))
+    select, parameters = _alias_select(columns)
+    registered = [row[0] for row in database.execute(f"SELECT live_id FROM {schema}.{SONGS} ORDER BY live_id")]
+    if live_ids is not None:
+        wanted = set(live_ids)
+        registered = [value for value in registered if value in wanted]
+    written = 0
+    for live_id in registered:
+        if type(live_id) is not int or not 0 < live_id or _difficulty_id(live_id) > _INT32:
+            continue
+        advanced = _difficulty_id(live_id)
+        if not database.execute(f"SELECT 1 FROM {table} WHERE live_difficulty_id=? AND live_id=? AND "
+                                "live_difficulty_type=?", (advanced, live_id, PLACEHOLDER_TYPE)).fetchone():
+            continue
+        for identifier, kind in difficulty_alias_ids(live_id).items():
+            if database.execute(f"SELECT 1 FROM {table} WHERE live_id=? AND live_difficulty_type=? AND "
+                                "live_difficulty_id<>?", (live_id, kind, identifier)).fetchone():
+                continue
+            slot = _alias_slot(database, schema, stages, live_id, identifier, kind, constants)
+            if slot is None:
+                continue
+            values = [identifier if name == "live_difficulty_id" else kind for name in parameters]
+            if slot == "alias":
+                changed, = database.execute(
+                    f"SELECT EXISTS(SELECT {select} FROM {table} WHERE live_difficulty_id=? "
+                    f"EXCEPT SELECT {names} FROM {table} WHERE live_difficulty_id=?)",
+                    (*values, advanced, identifier)).fetchone()
+                if not changed:
+                    continue
+                database.execute(f"DELETE FROM {table} WHERE live_difficulty_id=?", (identifier,))
+            database.execute(f"INSERT INTO {table} ({names}) SELECT {select} FROM {table} WHERE live_difficulty_id=?",
+                             (*values, advanced))
+            written += 1
+    return written
+
+
 def _song_ids(database):
     if not _table_exists(database, "main", SONGS):
         return set()
@@ -2195,6 +2316,7 @@ MESSAGES = native.MESSAGES + (
     "The selected music ID or cue already belongs to a song in this region.",
     "The chart template has more stage effects than MV Studio can copy.",
     "The song's placeholder chart ID is already in use.",
+    "The difficulty aliases require the song's Advanced chart.",
     "No playable Advanced chart was found to use as this song's placeholder.",
     "The placeholder chart template could not be read.",
     "Choose the base MV.",

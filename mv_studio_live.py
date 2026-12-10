@@ -39,9 +39,10 @@ def _positive(value, message):
     return manage._positive(value, message)
 
 
-def _song(database, live_id):
+def _song(database, live_id, repo_root):
     """Legacy result shape for the chart and registration endpoints."""
     song = manage._load_song(database, live_id)
+    aliases = manage.difficulty_alias_rows(database, repo_root, live_id)
     difficulties = [{**dict(value), "placeholder": bool(song["flags"].get(value[0], {}).get("placeholder"))}
                     for value in database.execute(
         "SELECT live_difficulty_id, live_difficulty_type FROM m_live_difficulty WHERE live_id=? "
@@ -50,7 +51,9 @@ def _song(database, live_id):
         "SELECT live_stage_master_id, position, live_3d_asset_master_id FROM m_live_mv WHERE live_id=? ORDER BY position",
         (live_id,))]
     return {"live_id": live_id, "source_live_id": song["template_live_id"], "asset_3d_id": song["asset_id"],
-            "title": song["title"], "mv_only": not any(not item["placeholder"] for item in difficulties),
+            "title": song["title"],
+            "mv_only": not any(not item["placeholder"] and item["live_difficulty_id"] not in aliases
+                               for item in difficulties),
             "difficulties": difficulties, "stages": stages}
 
 
@@ -58,14 +61,17 @@ def list_mv_studio_songs(repo_root, *, region):
     with manage._read_master(repo_root, region, catalogs=False) as database:
         if not manage._table_exists(database, "main", _SONGS):
             return []
-        return [_song(database, row[0]) for row in database.execute(f"SELECT live_id FROM {_SONGS} ORDER BY live_id")]
+        return [_song(database, row[0], repo_root)
+                for row in database.execute(f"SELECT live_id FROM {_SONGS} ORDER BY live_id")]
 
 
 def chart_templates(repo_root, *, region, live_id):
     _positive(live_id, "Select a song registered by MV Studio.")
     with manage._read_master(repo_root, region, catalogs=False) as database:
-        song = _song(database, live_id)
-        installed = {chart["live_difficulty_type"] for chart in song["difficulties"] if not chart["placeholder"]}
+        song = _song(database, live_id, repo_root)
+        aliases = manage.difficulty_alias_rows(database, repo_root, live_id)
+        installed = {chart["live_difficulty_type"] for chart in song["difficulties"]
+                     if not chart["placeholder"] and chart["live_difficulty_id"] not in aliases}
         present = {chart["live_difficulty_type"] for chart in song["difficulties"]}
         songs = manage._song_ids(database)
         rows = database.execute(
@@ -108,7 +114,7 @@ def register_mv_only(repo_root, *, region, source_live_id, title, live_id=None, 
                               template_asset_id=asset_3d_id, title=title, timelines=timelines or None,
                               audio=audio, log=None)
     with manage._read_master(repo_root, region, catalogs=False) as database:
-        return _song(database, result["liveId"])
+        return _song(database, result["liveId"], repo_root)
 
 
 _NOTES = ("id", "call_time", "note_type", "note_position", "gimmick_id", "note_action", "wave_id",
@@ -215,7 +221,10 @@ def attach_live_charts(repo_root, *, region, live_id, charts, backup=True):
                                     "WHERE live_id=?", (live_id,)).fetchall()
             placeholders = {row["live_difficulty_type"]: row["live_difficulty_id"] for row in rows
                             if song["flags"].get(row["live_difficulty_id"], {}).get("placeholder")}
-            active = {row["live_difficulty_type"] for row in rows} - placeholders.keys()
+            # A chartless Beginner or Intermediate alias gives its id to the real chart of that type.
+            aliases = manage.difficulty_alias_rows(database, repo_root, live_id)
+            active = {row["live_difficulty_type"] for row in rows if row["live_difficulty_id"] not in aliases}
+            active -= placeholders.keys()
             if active & validated.keys():
                 raise ValueError("A chart is already installed for that difficulty.")
             if 30 not in active | placeholders.keys() | validated.keys():
@@ -225,6 +234,10 @@ def attach_live_charts(repo_root, *, region, live_id, charts, backup=True):
                 folder = manage._backup(repo_root, manage._operation_name(repo_root, "charts", live_id), region,
                                         database)
             stages.mkdir(parents=True, exist_ok=True)
+            replaced = [identifier for identifier, kind in aliases.items() if kind in validated]
+            if replaced:
+                database.execute(f"DELETE FROM m_live_difficulty WHERE live_difficulty_id IN ({manage._marks(replaced)})",
+                                 tuple(replaced))
             flags = dict(song["flags"])
             for difficulty, (data, template_id) in sorted(validated.items()):
                 template = database.execute("SELECT * FROM m_live_difficulty WHERE live_difficulty_id=? AND "
@@ -277,7 +290,7 @@ def attach_live_charts(repo_root, *, region, live_id, charts, backup=True):
                     revision=song["revision"] + 1, content=song["content"], flags=flags,
                     fingerprints=song["fingerprints"])
             manage._fsync_dir(stages)
-            result = _song(database, live_id)
+            result = _song(database, live_id, repo_root)
     except BaseException:
         for filename in created:
             filename.unlink(missing_ok=True)

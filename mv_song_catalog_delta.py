@@ -67,7 +67,9 @@ _PACK_TABLES = ("live_timeline", "stage", "stage_effect", "live_prop_skeleton", 
                 "member_model", "texture")
 _CHARTLESS_MV = (93000, 9300001)
 _CHARTLESS_ADVANCED = 93000301
-_CHARTLESS_TYPES = {93000101: 10, 93000201: 20}
+# Only the 0540 package may carry its aliases. Every other MV-only song gets them from
+# mv_studio_manage.sync_difficulty_aliases when it is installed and at each server start.
+_CHARTLESS_TYPES = mv_studio_manage.difficulty_alias_ids(_CHARTLESS_MV[0])
 
 
 def _require(condition, message):
@@ -295,16 +297,14 @@ def _pack_references(tables):
 
 
 def standalone_difficulty_aliases(advanced):
-    """Clone the Advanced row for the two stock 0540 MV selector slots."""
+    """Clone the Advanced row for the two stock 0540 MV selector slots (mv_studio_manage.difficulty_aliases)."""
     expected = {"live_id": _CHARTLESS_MV[0], "live_3d_asset_master_id": _CHARTLESS_MV[1],
                 "live_difficulty_id": _CHARTLESS_ADVANCED, "live_difficulty_type": 30,
                 "difficulty_const_master_id": _CHARTLESS_ADVANCED}
     _require(all(advanced.get(key) == value for key, value in expected.items()) and
              {"skip_master_id", "autoplay_requirement_id", "is_count_target"} <= advanced.keys(),
              "The standalone 0540 difficulty aliases require the original Advanced chart.")
-    return {identifier: {**advanced, "live_difficulty_id": identifier, "live_difficulty_type": difficulty,
-                         "skip_master_id": None, "autoplay_requirement_id": None, "is_count_target": 0}
-            for identifier, difficulty in _CHARTLESS_TYPES.items()}
+    return mv_studio_manage.difficulty_aliases(advanced)
 
 
 def _chartless_difficulties(song_id, asset_id, difficulties):
@@ -911,6 +911,10 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
                     _apply_table(connection, schemas[filename], filename, table, entry, proof, old)
                 if filename in main_headers or filename in prior_headers:
                     _refresh_main(connection, schemas[filename], proof)
+            # Old packages carry no Beginner and Intermediate aliases; an update can change the Advanced row.
+            aliases_written = mv_studio_manage.sync_difficulty_aliases(connection, root, (song,))
+            if aliases_written:
+                proof["difficultyAliases"] = aliases_written
             if deck_tables and (prior or installed == catalog_sha256):
                 repaired = _repair_mv_deck_costumes(connection, song, deck_tables, replacements)
                 if repaired:
