@@ -29,13 +29,16 @@ struct Slot {
     Retained material, original_shader, original_keywords;
     int32_t texture_id = 0, queue = 0;
     bool changed = false;
+    uint16_t members = 0; // Bit i: models[i] draws this material on its body.
 };
+static_assert(max_members <= 16, "Slot::members has one bit per member");
 
 struct {
     Retained owner, stage, shader;
     Retained models[max_members];
     Slot slots[max_materials];
     size_t count = 0;
+    uint16_t skipped = 0; // Bit i: models[i] keeps the game's own materials.
     double refresh_after = 0;
     Status status = Status::pending;
     char light_key[32]{};
@@ -209,22 +212,57 @@ bool texture_id(void *material, int32_t *id) {
     return texture.ok && (!texture.value || value(api.id, texture.value, id));
 }
 
+// Puts the game's shader, render queue and keywords back on a changed material.
+// A failed restore stays marked changed, so clear_slots() tries it again.
+bool restore(Slot &slot) {
+    void *material = slot.material.get(), *stock = slot.original_shader.get();
+    if (slot.changed && alive(material) && alive(stock) && reference(api.shader, material) == session.shader.get()) {
+        void *args[] = {stock};
+        if (!invoke_void(api.set_shader, material, args) || !restore_state(slot, material)) return false;
+    }
+    slot.changed = false;
+    return true;
+}
+
 void clear_slots() {
-    void *replacement = session.shader.get();
     bool restored = true;
     while (session.count) {
         Slot &slot = session.slots[--session.count];
-        void *material = slot.material.get(), *stock = slot.original_shader.get();
-        if (slot.changed && alive(material) && alive(stock) && reference(api.shader, material) == replacement) {
-            void *args[] = {stock};
-            if (!invoke_void(api.set_shader, material, args) || !restore_state(slot, material)) restored = false;
-        }
+        if (!restore(slot)) restored = false;
         slot.material.reset();
         slot.original_shader.reset();
         slot.original_keywords.reset();
         slot.changed = false;
+        slot.members = 0;
     }
     for (auto &model : session.models) model.reset();
+    session.skipped = 0;
+    if (!restored)
+        __android_log_print(ANDROID_LOG_WARN, "SIFAS-MV", "Could not restore all original MV performer shaders");
+}
+
+// Leaves these members exactly as the game drew them and undoes any material
+// already changed for them. A material that one of them shares with another
+// performer takes that performer along, so no member is ever half-lit.
+void skip(uint16_t members, const char *reason) {
+    bool restored = true;
+    uint16_t pending = static_cast<uint16_t>(members & ~session.skipped);
+    while (pending) {
+        for (size_t i = 0; i < max_members; ++i)
+            if (pending & (1u << i))
+                __android_log_print(ANDROID_LOG_WARN, "SIFAS-MV",
+                                    "Original MV stage performer lighting skipped member %zu: %s", i, reason);
+        session.skipped = static_cast<uint16_t>(session.skipped | pending);
+        uint16_t shared = 0;
+        for (size_t i = 0; i < session.count; ++i) {
+            Slot &slot = session.slots[i];
+            if (!(slot.members & pending)) continue;
+            shared = static_cast<uint16_t>(shared | slot.members);
+            if (!restore(slot)) restored = false;
+        }
+        pending = static_cast<uint16_t>(shared & ~session.skipped);
+        reason = "it shares a material with a skipped member";
+    }
     if (!restored)
         __android_log_print(ANDROID_LOG_WARN, "SIFAS-MV", "Could not restore all original MV performer shaders");
 }
@@ -239,15 +277,21 @@ void clear() {
     session.light_key[0] = '\0';
 }
 
-bool add(void *material, void *shader) {
+enum class Added { ok, full, failed };
+
+Added add(void *material, void *shader, uint16_t member) {
     for (size_t i = 0; i < session.count; ++i)
-        if (session.slots[i].material.get() == material) return true;
-    if (session.count == max_materials) return false;
+        if (session.slots[i].material.get() == material) {
+            session.slots[i].members = static_cast<uint16_t>(session.slots[i].members | member);
+            return Added::ok;
+        }
+    if (session.count == max_materials) return Added::full;
     Slot &slot = session.slots[session.count++];
+    slot.members = member;
     void *keywords = reference(api.keywords, material);
     return keywords && length(keywords, 128) <= 128 && slot.original_keywords.retain(keywords) &&
         slot.material.retain(material) && slot.original_shader.retain(shader) &&
-        value(api.queue, material, &slot.queue) && texture_id(material, &slot.texture_id);
+        value(api.queue, material, &slot.queue) && texture_id(material, &slot.texture_id) ? Added::ok : Added::failed;
 }
 
 bool apply(Slot &slot) {
@@ -295,16 +339,25 @@ bool attached_prop(void *draw, void *model_transform, bool *attached) {
     return parent == model_transform;
 }
 
-bool collect(void *const (&models)[max_members]) {
+// A member whose materials cannot all be lit keeps the game's own materials.
+// Every other member is lit as before, in the same material order.
+void collect(void *const (&models)[max_members]) {
     void *mesh_props[max_materials]{};
+    uint16_t prop_members[max_materials]{};
     size_t prop_count = 0;
-    for (void *model : models) {
+    for (size_t index = 0; index < max_members; ++index) {
+        void *model = models[index];
         if (!model) continue;
+        const uint16_t member = static_cast<uint16_t>(1u << index);
         void *model_transform = reference(api.model_transform, model);
         ScopedRef draw_root;
         void *draws = components(model, api.renderer_type);
         uint32_t draw_count = length(draws, 256);
-        if (!alive(model_transform) || !draws || draw_count > 256 || !draw_root.retain(draws)) return false;
+        if (!alive(model_transform) || !draws || draw_count > 256 || !draw_root.retain(draws)) {
+            skip(member, "its renderers could not be read");
+            continue;
+        }
+        const char *problem = nullptr;
         bool compatible = false;
         for (uint32_t i = 0; i < draw_count; ++i) {
             void *draw = element(draws, i);
@@ -312,9 +365,14 @@ bool collect(void *const (&models)[max_members]) {
             ScopedRef material_root;
             void *materials = reference(api.shared, draw);
             uint32_t count = length(materials, 64);
-            if (!materials || count > 64 || !material_root.retain(materials)) return false;
             bool prop = false;
-            if (!attached_prop(draw, model_transform, &prop)) return false;
+            // Keep reading the other renderers: materials they share with
+            // other members or with hand props must still be known.
+            if (!materials || count > 64 || !material_root.retain(materials) ||
+                !attached_prop(draw, model_transform, &prop)) {
+                if (!problem) problem = "a renderer's materials could not be read";
+                continue;
+            }
             for (uint32_t j = 0; j < count; ++j) {
                 void *material = element(materials, j);
                 if (!alive(material)) continue;
@@ -330,21 +388,33 @@ bool collect(void *const (&models)[max_members]) {
                     continue;
                 }
                 if (prop) {
-                    if (prop_count >= max_materials) return false;
-                    mesh_props[prop_count++] = material;
-                } else if (!add(material, shader)) {
-                    return false;
-                } else {
-                    compatible = true;
+                    if (prop_count < max_materials) {
+                        mesh_props[prop_count] = material;
+                        prop_members[prop_count++] = member;
+                    } else if (!problem) {
+                        problem = "it has more hand-prop materials than can be checked";
+                    }
+                    continue;
                 }
+                const Added added = add(material, shader, member);
+                if (added == Added::ok) compatible = true;
+                else if (!problem)
+                    problem = added == Added::full ? "the performer material limit is reached"
+                                                   : "one of its materials could not be recorded";
             }
         }
-        if (!compatible) return false;
+        if (problem || !compatible) skip(member, problem ? problem : "no material uses AS/Member or this stage's light");
     }
+    // A member scanned later can share a material with a member skipped earlier.
+    for (size_t i = 0; i < session.count; ++i)
+        if (session.slots[i].members & session.skipped)
+            skip(session.slots[i].members, "it shares a material with a skipped member");
+    // Lighting a body material that a hand prop also draws would light the prop.
     for (size_t i = 0; i < session.count; ++i)
         for (size_t j = 0; j < prop_count; ++j)
-            if (session.slots[i].material.get() == mesh_props[j]) return false;
-    return true;
+            if (session.slots[i].material.get() == mesh_props[j])
+                skip(static_cast<uint16_t>(session.slots[i].members | prop_members[j]),
+                     "a hand prop shares a material with a performer body");
 }
 
 Status reject() {
@@ -382,14 +452,25 @@ Status update(void *live, void *stage, bool force = false) {
     // A costume prefab can be replaced under the same live director. Only
     // re-scan renderer materials when the actual model identities change.
     clear_slots();
-    if (!collect(models)) return reject();
+    collect(models);
     for (size_t i = 0; i < max_members; ++i)
-        if (models[i] && !session.models[i].retain(models[i])) return reject();
-    for (size_t i = 0; i < session.count; ++i)
-        if (!apply(session.slots[i])) return reject();
+        if (models[i] && !session.models[i].retain(models[i])) {
+            // Without the identities the cast cannot be compared; nothing is
+            // changed yet. Try again at the next refresh instead of latching.
+            clear_slots();
+            __android_log_print(ANDROID_LOG_WARN, "SIFAS-MV", "Original MV stage performer lighting could not retain the cast");
+            return session.status = Status::pending;
+        }
+    for (size_t i = 0; i < session.count; ++i) {
+        Slot &slot = session.slots[i];
+        if (!(slot.members & session.skipped) && !apply(slot))
+            skip(slot.members, "the stage shader could not be applied to one of its materials");
+    }
+    size_t lit = 0;
+    for (size_t i = 0; i < session.count; ++i) lit += !(session.slots[i].members & session.skipped);
     session.status = Status::ready;
     __android_log_print(ANDROID_LOG_INFO, "SIFAS-MV", "Original MV stage performer lighting bound to %zu materials",
-                        session.count);
+                        lit);
     return session.status;
 }
 
