@@ -984,6 +984,9 @@ class MainActivity : AppCompatActivity() {
         var normalGrid: ConsoleActionGrid? = null
         val advancedGrid = actionGrid(advRow)
         for (a in loadActions()) {
+            // A build whose stage library lists no stage hides the option instead of offering a
+            // download that has nothing to fetch.
+            if (a.optString("id") == "download_sifac_stages" && sifacStagesListed() == 0) continue
             val advanced = a.optBoolean("advanced", false)
             // Headers remain separate while each group's existing buttons reflow
             // from one to three columns as the actual content width changes.
@@ -1113,6 +1116,13 @@ class MainActivity : AppCompatActivity() {
      * lists no stage says so here instead of stopping the server for nothing. A local build without
      * that copy asks without a count; the server command reads the manifest embedded in its binary.
      */
+    /** Stages the CI-copied manifest lists; null when a local build has no copy (the server decides). */
+    private fun sifacStagesListed(): Int? {
+        val listed = runCatching { assets.open("sifac_stage_library.json").bufferedReader().use { it.readText() } }.getOrNull()
+            ?: return null
+        return runCatching { JSONObject(listed).getJSONArray("stages").length() }.getOrDefault(0)
+    }
+
     private fun confirmSifacStages(a: JSONObject) {
         val listed = runCatching { assets.open("sifac_stage_library.json").bufferedReader().use { it.readText() } }.getOrNull()
         val stages = listed?.let { runCatching { JSONObject(it).getJSONArray("stages") }.getOrNull() }

@@ -55,6 +55,27 @@ class SIFACStageUITests(unittest.TestCase):
                      "cmp assetdata/sifac_stage_library.json android/app/src/main/assets/sifac_stage_library.json"):
             self.assertIn(line, workflow)
 
+    def test_an_empty_library_hides_the_option(self):
+        # An option that offers stages the build does not list misleads; so does a guessed size.
+        source = (ANDROID / "java/com/tagundo/elichika/MainActivity.kt").read_text(encoding="utf-8")
+        loop = source.split("for (a in loadActions()) {", 1)[1].split("val b = Button(this)", 1)[0]
+        self.assertIn('if (a.optString("id") == "download_sifac_stages" && sifacStagesListed() == 0) continue', loop)
+        helper = source.split("private fun sifacStagesListed(): Int? {", 1)[1].split("\n    }\n", 1)[0]
+        self.assertIn('assets.open("sifac_stage_library.json")', helper)
+        self.assertIn("?: return null", helper)
+        actions = json.loads((ANDROID / "assets/actions.json").read_text(encoding="utf-8"))["actions"]
+        labels = [a["label"] for a in actions if a.get("id") == "download_sifac_stages"]
+        for folder in ("values", "values-ko", "values-ja"):
+            names = {e.get("name"): e.text for e in ET.parse(ANDROID / "res" / folder / "strings.xml").getroot()}
+            labels.append(names["act_download_sifac_stages"])
+        self.assertEqual(len(labels), 4)
+        for label in labels:
+            self.assertNotRegex(label, r"\d\s*GB", label)
+        menu = (ROOT / "elichika_utility.sh").read_text(encoding="utf-8").split("download_missing_menu() {", 1)[1]
+        self.assertIn("    if grep -q '^      \"pack_name\": ' assetdata/sifac_stage_library.json 2>/dev/null; then\n"
+                      "        echo \"3. SIFAC stages (all listed, from archive.org/GitHub)\"\n"
+                      "    fi\n", menu)
+
     def test_server_command_and_ci_are_wired(self):
         main = (ROOT / "main.go").read_text(encoding="utf-8")
         self.assertIn('os.Args[1] == "download_sifac_stages"', main)

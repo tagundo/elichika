@@ -45,7 +45,7 @@
 
     <string name="act_download_archive">Download missing game files (archive.org)</string>
     <string name="act_download_packs">Download missing…</string>
-    <string name="act_download_sifac_stages">Download all SIFAC stages (~1 GB)</string>
+    <string name="act_download_sifac_stages">Download all SIFAC stages</string>
     <string name="act_cdn_cache">CDN cache on/off</string>
     <string name="act_import_addon">Import addon zip</string>
     <string name="act_rebuild_assets">Rebuild master data</string>

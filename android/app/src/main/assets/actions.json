@@ -37,7 +37,7 @@
     {
       "id": "download_sifac_stages",
       "label_id": "act_download_sifac_stages",
-      "label": "Download all SIFAC stages (~1 GB)",
+      "label": "Download all SIFAC stages",
       "group": "grp_downloads",
       "type": "binary",
       "args": [
