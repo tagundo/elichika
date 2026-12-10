@@ -1,0 +1,627 @@
+"""port_song: build one SIFAC song as a SIFAS MV base port (.sifasmv), end to end, from source bytes only.
+
+usage: python3 -I -B port_song.py CONFIG.json WORK_DIR [--until STEP] [--force STEP ...] [--repro-against OTHER_WORK]
+
+Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WORK/timing.jsonl with start/end UTC):
+  P0  source      s_music_datas row (cast, clock, group), refusals, song PAC hashes against the inventory, flatten the
+                  song PACs into WORK/src (untrusted bytes: parsed only, never executed)
+  P2  stock       template rule (sifac_port_stock.template_for), default suit per slot member, verified stock packs
+                  (template Timeline, template bodies, suit models), retarget skeleton per member
+  P6  audio       prepare_sifac_song_audio (template cue = the matched SIFAS song's sheet, else the template live's)
+  P3  motion      per member: Blender sifac_anim_retarget (--start = clock, audio extent, source stage placement) then
+                  sifac_anim_to_bundle (the converter's node-scaling gate); the 250 MB .anim is hashed and deleted
+  P7  timeline    solo: prepare_sifac_solo_timeline (camera, lips, duration), then the MemberScale detach
+  P1  stage       the selected stage library's compose command on this song's BTLB / score / Timeline / camera / clock
+  P9  register    a fresh GL fixture with the song registered (sifac_port_register.build_fixture)
+  P10 pack        build_mv_song_pack.build_package (--stage-pac --shared-directional, node-scaling proof required)
+  P12 ledger      sifac_port_rows + sifac_port_ledger (every enumerated source record has one state and a reason)
+  P11 gates       G-NS (pinned fixed gate), G-SM, G-LIGHT, G-LEDGER, G-SIZE, G-INSTALL -> WORK/gates.json
+A step whose receipt matches its inputs digest and whose outputs still hash the same is skipped (resume).
+--repro-against OTHER_WORK (G-REPRO) compares this run's pack and ledger with another clean run of the same config
+and writes WORK/repro.json.
+Group songs (more than one slot) stop at P7: the group Timeline route (noesis sifac_port_timeline --plan) is not wired.
+"""
+
+import argparse
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+SCHEMA = "sifac-port-song/1"
+STEPS = ("P0", "P2", "P6", "P3", "P7", "P1", "P9", "P10", "P12", "P11")
+
+
+class PortError(RuntimeError):
+    pass
+
+
+def check(condition, message):
+    if not condition:
+        raise PortError(message)
+
+
+def utc():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def file_sha256(path):
+    digest = sha256()
+    with open(path, "rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str)
+
+
+class Run:
+    def __init__(self, config, work, force=()):
+        self.config, self.work, self.force = config, Path(work), set(force)
+        self.work.mkdir(parents=True, exist_ok=True)
+        (self.work / "steps").mkdir(exist_ok=True)
+        self.timing = self.work / "timing.jsonl"
+        self.state = {}
+
+    def path(self, *parts):
+        return self.work.joinpath(*parts)
+
+    def disk_guard(self):
+        free = shutil.disk_usage(self.work).free
+        floor = int(self.config.get("diskFloorBytes", 3 << 30))
+        check(free >= floor, f"Free disk {free >> 20} MiB is below the floor {floor >> 20} MiB; clean up first.")
+        return free
+
+    def step(self, name, inputs, outputs, function):
+        """Run (or resume) one step. inputs: {label: path or value}; outputs: [paths relative to WORK]."""
+        digest_inputs = {key: (file_sha256(value) if isinstance(value, Path) and value.is_file() else
+                               str(value)) for key, value in sorted(inputs.items())}
+        inputs_sha = sha256(canonical(digest_inputs).encode()).hexdigest()
+        receipt_path = self.path("steps", f"{name}.json")
+        if name not in self.force and receipt_path.is_file():
+            receipt = json.loads(receipt_path.read_text())
+            if receipt.get("inputsSha256") == inputs_sha and all(
+                    self.path(rel).is_file() and file_sha256(self.path(rel)) == sha
+                    for rel, sha in receipt.get("outputs", {}).items()):
+                self.state[name] = receipt.get("result")
+                self._log(name, None, None, 0, "resumed", inputs_sha, receipt.get("outputs"))
+                return receipt.get("result")
+        free = self.disk_guard()
+        start, clock = utc(), time.monotonic()
+        try:
+            result = function()
+            rc = 0
+        except Exception as error:
+            self._log(name, start, utc(), time.monotonic() - clock, f"failed: {type(error).__name__}: {error}",
+                      inputs_sha, None)
+            raise
+        end, seconds = utc(), time.monotonic() - clock
+        produced = {rel: file_sha256(self.path(rel)) for rel in outputs if self.path(rel).is_file()}
+        missing = [rel for rel in outputs if rel not in produced]
+        check(not missing, f"{name} did not produce {missing}")
+        receipt = {"schema": SCHEMA, "step": name, "startUtc": start, "endUtc": end, "seconds": round(seconds, 3),
+                   "rc": rc, "inputs": digest_inputs, "inputsSha256": inputs_sha, "outputs": produced,
+                   "diskFreeBytesBefore": free, "result": result}
+        receipt_path.write_text(json.dumps(receipt, indent=1, ensure_ascii=False, default=str) + "\n")
+        self.state[name] = result
+        self._log(name, start, end, seconds, rc, inputs_sha, produced)
+        return result
+
+    def _log(self, name, start, end, seconds, rc, inputs_sha, outputs):
+        line = {"step": name, "start_utc": start, "end_utc": end, "seconds": round(seconds or 0, 3), "rc": rc,
+                "inputs_sha": inputs_sha, "outputs_sha": outputs}
+        with self.timing.open("a") as stream:
+            stream.write(json.dumps(line) + "\n")
+
+
+def tool_paths(config):
+    t = config["tools"]
+    return [t["elichikaServer"], t["elichika"], t["modtools"], t["noesisTools"]]
+
+
+@contextmanager
+def tool_environment(config):
+    previous = list(sys.path), os.environ.get("SIFAC_TOOLS_DIR")
+    sys.path[:0] = tool_paths(config)
+    os.environ["SIFAC_TOOLS_DIR"] = config["tools"]["noesisTools"]
+    try:
+        yield
+    finally:
+        sys.path[:] = previous[0]
+        if previous[1] is None:
+            os.environ.pop("SIFAC_TOOLS_DIR", None)
+        else:
+            os.environ["SIFAC_TOOLS_DIR"] = previous[1]
+
+
+def run_trusted(config, paths, script, args, log, timeout=3600):
+    """Run a trusted tool script under `python -I -B` with an explicit sys.path (no cwd or script-dir import)."""
+    bootstrap = ("import runpy, sys; sys.path[:0] = sys.argv[1].split(':'); script = sys.argv[2]; "
+                 "sys.argv = [script] + sys.argv[3:]; runpy.run_path(script, run_name='__main__')")
+    command = [config.get("python", sys.executable), "-I", "-B", "-c", bootstrap, ":".join(map(str, paths)),
+               str(script), *map(str, args)]
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "SIFAC_TOOLS_DIR": config["tools"]["noesisTools"],
+           "PYTHONHASHSEED": "0", "HOME": os.environ.get("HOME", "/root")}
+    with open(log, "w") as stream:
+        done = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, cwd="/", env=env, timeout=timeout)
+    check(done.returncode == 0, f"{Path(script).name} failed (rc {done.returncode}); see {log}")
+    return Path(log).read_text()
+
+
+# ------------------------------------------------------------------------------------------------------------ steps
+
+def p0_source(run):
+    import sifac_port_source as source
+
+    c = run.config
+    song = c["song"]
+    music = source.music_row(Path(c["inputs"]["liveDatas"]).read_bytes(), int(song))
+    inventory = json.loads(Path(c["inputs"]["songsJson"]).read_text())
+    record = next(item for item in inventory["songs"] if item["id"] == song) if isinstance(inventory.get("songs"),
+                                                                                           list) else \
+        inventory["songs"][song]
+    refusals = source.refusals(song, music, record)
+    check(not refusals, f"{song}: refused: {refusals}")
+    hashes = {}
+    for label, item in record["folder_files"].items():
+        path = Path(c["inputs"]["p0"]) / f"{label}.pac"
+        check(file_sha256(path) == item["sha256"], f"{path.name} differs from the inventory sha256")
+        hashes[path.name] = item["sha256"]
+    for name in c["inputs"]["p0Files"]:
+        hashes[name] = file_sha256(Path(c["inputs"]["p0"]) / name)
+    src = run.path("src")
+    if src.exists():
+        shutil.rmtree(src)
+    src.mkdir()
+    from webtools.core import sifac_stage_source
+
+    native_archive = sifac_stage_source.decoder_modules()[0]
+    entries, written = [], {}
+    for label in sorted(record["folder_files"]):
+        data = (Path(c["inputs"]["p0"]) / f"{label}.pac").read_bytes()
+        for name, value in source.pac_entries(data, native_archive, sifac_stage_source._arc):
+            entries.append(f"{label}.pac/{name}")
+            leaf = source.safe_name(name)
+            if leaf.endswith(".scd") and "_00_" not in leaf and "lyrics" not in leaf and "score_scene" not in leaf:
+                continue
+            with open(src / leaf, "xb") as stream:
+                stream.write(value)
+            written[leaf] = sha256(value).hexdigest()
+    (run.path("src-index.json")).write_text(json.dumps({"entries": entries, "written": written}, indent=1) + "\n")
+    return {"music": music, "inputs": hashes, "entries": len(entries), "written": len(written),
+            "title": record["title"]["en"], "members": record.get("members")}
+
+
+def p2_stock(run):
+    import sifac_port_stock as stock
+
+    c = run.config
+    music = run.state["P0"]["music"]
+    gl = stock.gl_root(c["stock"])
+    candidates = stock.template_candidates(gl / "masterdata.db")
+    members = [__import__("sifac_port_source").sifas_member(chara) for chara in music["slots"]]
+    sifas_group = {0: 1, 1: 2}.get(music["group"])
+    template = stock.template_for(candidates, len(members), sifas_group)
+    bodies = stock.template_body(gl / "masterdata.db", gl / "asset_a_en.db", template)
+    check(len(bodies) == len(members), f"The template has {len(bodies)} body dependencies for {len(members)} slots.")
+    cache = run.path("cache")
+    cache.mkdir(exist_ok=True)
+    fetched = {}
+    data, info = stock.fetch(c["stock"], "live_timeline", template["timeline"], "timeline",
+                             pack_roots=c.get("packRoots", ()))
+    (cache / "timeline.unity3d").write_bytes(data)
+    fetched["timeline"] = info
+    for position, key in enumerate(bodies, 1):
+        data, info = stock.fetch(c["stock"], "live_timeline", key, "body", pack_roots=c.get("packRoots", ()))
+        (cache / f"body{position}.unity3d").write_bytes(data)
+        clip_id, clip, paths, cab = stock.body_clip(data)
+        fetched[f"body{position}"] = {**info, "clip": clip, "clipPathId": clip_id, "cab": cab}
+    roster, skeletons = [], {}
+    for position, member in enumerate(members, 1):
+        suit = stock.default_suit(gl / "masterdata.db", member)
+        roster.append([position, member, suit["suit"]])
+        if member in skeletons:
+            continue
+        data, info = stock.fetch(c["stock"], "member_model", suit["model"], "model", pack_roots=c.get("packRoots", ()))
+        skeleton, avatar_paths, avatar = stock.member_skeleton(data, c["tools"]["coreSkeleton"])
+        (cache / f"skeleton-{member}.json").write_text(json.dumps(skeleton) + "\n")
+        body_paths = stock.body_clip((cache / f"body{position}.unity3d").read_bytes())[2]
+        check(body_paths <= avatar_paths, f"The template body binds paths member {member}'s Avatar does not have.")
+        skeletons[member] = {"model": info, "avatar": avatar, "bones": len(skeleton["bones"])}
+    sound_live = c.get("sifasMatchLive") or template["liveId"]
+    sheet, _ = stock.live_sounds(gl / "masterdata.db", sound_live)
+    (acb, awb), sound = stock.fetch_sound(c["stock"], sheet, pack_roots=c.get("packRoots", ()))
+    (cache / "audio-template.acb").write_bytes(acb)
+    (cache / "audio-template.awb").write_bytes(awb)
+    return {"template": template, "bodies": bodies, "roster": roster, "fetched": fetched, "skeletons": skeletons,
+            "audioTemplate": {"live": sound_live, **sound}}
+
+
+def p3_motion(run):
+    c = run.config
+    p0, p2 = run.state["P0"], run.state["P2"]
+    music = p0["music"]
+    noesis = Path(c["tools"]["noesisTools"])
+    out = run.path("p3")
+    out.mkdir(exist_ok=True)
+    p6 = run.state["P6"]
+    results = []
+    for position, member, _ in p2["roster"]:
+        chara = music["slots"][position - 1]
+        motion = next(Path(run.path("src")).glob(f"mot_{chara:02d}_*_{c['song']}_*.bmarc"))
+        rest = Path(c["inputs"]["p0"]) / c["inputs"]["restModels"][str(chara)]
+        clip = p2["fetched"][f"body{position}"]["clip"]
+        anim = out / f"body{position}.anim"
+        blender = c.get("blender")
+        check(blender and Path(blender).is_file(), "P3 needs the Blender 4.3.2 host (config 'blender'); gap G6.")
+        command = [blender, "--background", "--factory-startup", "--python-exit-code", "1", "--python",
+                   str(noesis / "sifac_anim_retarget.py"), "--", "--sifac", str(motion), "--source-rest", str(rest),
+                   "--skeleton", str(run.path("cache", f"skeleton-{member}.json")), "--format", "anim",
+                   "--out", str(anim), "--name", clip, "--start", str(int(music["sourceFrameAtAudioZero"])),
+                   "--audio-samples", str(p6["sourceFrames"]), "--audio-rate", str(p6["sourceRate"]),
+                   "--source-stage-placement"]
+        with open(out / f"retarget{position}.log", "w") as log:
+            done = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, cwd="/", timeout=3600)
+        check(done.returncode == 0, f"retarget of slot {position} failed")
+        run_trusted(c, [noesis], noesis / "sifac_anim_to_bundle.py",
+                    ["--template", run.path("cache", f"body{position}.unity3d"), "--anim", anim,
+                     "--out", out / f"body{position}.unity3d", "--target", clip], out / f"inject{position}.log")
+        anim_sha = file_sha256(anim)
+        anim.unlink()  # 250 MB intermediate: hashed, then deleted (disk)
+        results.append({"position": position, "clip": clip, "animSha256": anim_sha,
+                        "body": file_sha256(out / f"body{position}.unity3d")})
+    return {"bodies": results}
+
+
+def p6_audio(run):
+    c = run.config
+    server = Path(c["tools"]["elichikaServer"])
+    target = run.path("p6")
+    if target.exists():
+        shutil.rmtree(target)
+    log = run_trusted(c, [server], server / "prepare_sifac_song_audio.py",
+                      ["--awb", Path(c["inputs"]["p0"]) / c["inputs"]["awb"], "--score", run.path("src", c["score"]),
+                       "--template-acb", run.path("cache/audio-template.acb"),
+                       "--template-awb", run.path("cache/audio-template.awb"), "--modtools", c["tools"]["modtools"],
+                       "--output", target, "--music-id", str(90000 + int(c["song"]))],
+                      run.path("p6.log"))
+    return json.loads(log.strip().splitlines()[-1])
+
+
+def p7_timeline(run):
+    c = run.config
+    p2, p6 = run.state["P2"], run.state["P6"]
+    check(len(p2["roster"]) == 1, "Group songs need the noesis sifac_port_timeline plan route (not wired here).")
+    server = Path(c["tools"]["elichikaServer"])
+    raw = run.path("p7-timeline.raw.unity3d")
+    raw.unlink(missing_ok=True)
+    log = run_trusted(c, [server], server / "prepare_sifac_solo_timeline.py",
+                      ["--template", run.path("cache/timeline.unity3d"), "--body", run.path("p3/body1.unity3d"),
+                       "--camera", run.path("src", c["camera"]), "--score", run.path("src", c["score"]),
+                       "--lyrics", run.path("src", c["lyrics"]), "--modtools", c["tools"]["modtools"],
+                       "--noesis-tools", c["tools"]["noesisTools"], "--output", raw,
+                       "--source-start", str(int(run.state["P0"]["music"]["sourceFrameAtAudioZero"])),
+                       "--duration", repr(p6["durationSeconds"]),
+                       "--performer-id", str(run.state["P0"]["music"]["slots"][0])], run.path("p7.log"))
+    receipt = json.loads(log.strip().splitlines()[-1])
+    from sifac_port_timeline import _detach_member_scale
+
+    detached, info = _detach_member_scale(raw.read_bytes())
+    out = run.path("p7-timeline.unity3d")
+    out.unlink(missing_ok=True)
+    out.write_bytes(detached)
+    raw.unlink()
+    return {"solo": receipt, "memberScale": info, "sha256": sha256(detached).hexdigest()}
+
+
+def p1_stage(run):
+    c = run.config
+    stage = c["stage"]
+    out = run.path("p1")
+    if out.exists():
+        shutil.rmtree(out)
+    p0, p6 = run.state["P0"], run.state["P6"]
+    command = [stage["compose"], run.path("src", c["stageBtlb"]), run.path("src", c["score"]),
+               run.path("p7-timeline.unity3d"), run.path("cache/body1.unity3d"), repr(p6["durationSeconds"]),
+               run.path("src", c["camera"]), str(int(p0["music"]["sourceFrameAtAudioZero"])),
+               *map(str, stage["palette"]), out]
+    with open(run.path("p1.log"), "w") as log:
+        done = subprocess.run(list(map(str, command)), stdout=log, stderr=subprocess.STDOUT, cwd="/", timeout=7200)
+    check(done.returncode == 0, "The stage compose failed; see p1.log and p1/compose.log")
+    report = json.loads((out / "compose/report.json").read_text())
+    check(report.get("complete") is True, "The stage compose report is incomplete.")
+    for name in ("standalone.unity3d", "stage.unity3d"):
+        (out / "compose" / name).unlink(missing_ok=True)  # intermediates: hashed in bundles.sha256
+    for name in ("r4-stage.unity3d", "r5-stage.unity3d"):
+        (out / "layers" / name).unlink(missing_ok=True)
+    return {"cues": len(report["cues"]["events"]), "motion": report["motion"]["sha256"],
+            "scene": report["scene"]["scene"], "bindings": {k: report["bindings"][k] for k in
+                                                            ("transformBindings", "materialBindings",
+                                                             "nodeAlphaBindings")},
+            "bundles": (out / "bundles.sha256").read_text().split("\n")}
+
+
+def p9_register(run):
+    import sifac_port_register as register
+
+    c = run.config
+    p0, p2 = run.state["P0"], run.state["P2"]
+    live_id = register.song_live_id(int(c["song"]))
+    target = run.path("p9-fixture")
+    if target.exists():
+        shutil.rmtree(target)
+    sheet = f"music_{90000 + int(c['song']):04d}"
+    audio = {"music": tuple(run.path("p6", f"{sheet}.{kind}").read_bytes() for kind in ("acb", "awb"))}
+    receipt = register.build_fixture(
+        c["stock"], Path(c["stock"]) / "assets/stages", target, live_id=live_id,
+        title=f"{p0['title']} (SIFAC {c['song']})", template=p2["template"],
+        timeline=run.path("p1/compose/timeline.unity3d").read_bytes(),
+        stock_timeline=run.path("cache/timeline.unity3d").read_bytes(), audio=audio,
+        roster=[tuple(item) for item in p2["roster"]],
+        bodies=[run.path("p3", f"body{position}.unity3d").read_bytes() for position, _, _ in p2["roster"]],
+        body_keys=p2["bodies"], stage=run.path("p1/layers/r6-stage.unity3d").read_bytes(),
+        stage_stock=Path(c["stage"]["stockStage"]).read_bytes(), picker_stage=c["stage"]["pickerStage"],
+        profile_live=c.get("sifasMatchLive"), updated_at=int(c["buildEpoch"]),
+        seed="sifac-port/" + sha256(canonical([c["song"], run.state["P0"]["inputs"]]).encode()).hexdigest())
+    return receipt
+
+
+def p10_pack(run):
+    from build_mv_song_pack import build_package
+    from sifac_port_gates import source_travel_document
+
+    c = run.config
+    p3 = run.state["P3"]
+    clips = {}
+    for item in p3["bodies"]:
+        frames = _dense_frames(run.path("p3", f"body{item['position']}.unity3d"))
+        clips[item["clip"]] = (run.path("p3", f"body{item['position']}.source-root.json"), frames)
+    travel = source_travel_document(clips)
+    run.path("source-travel.json").write_text(json.dumps(travel) + "\n")
+    out = run.path("pack")
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir()
+    name = f"SIFAC-{c['song']}-{c['titleSlug']}-B{c['baseRevision']}.sifasmv"
+    result = build_package(c["stock"], {"standalone": run.path("p9-fixture")}, run.state["P9"]["liveId"], out / name,
+                           stage_pac=Path(c["stage"]["pac"]), shared_directional=True,
+                           duration=run.state["P6"]["durationSeconds"], nodescale_source_travel=travel["clips"],
+                           nodescale_require_proof=True)
+    run.path("pack-result.json").write_text(json.dumps(result, indent=1, default=str) + "\n")
+    return {"pack": f"pack/{name}", "sha256": result["sha256"], "bytes": (out / name).stat().st_size,
+            "nodeScaling": result.get("nodeScaling"), "lighting": result.get("performerLighting", {}).get("targets")}
+
+
+def _dense_frames(path):
+    import UnityPy
+
+    asset, = UnityPy.load(Path(path).read_bytes()).assets
+    clip, = [obj for obj in asset.objects.values() if obj.type.name == "AnimationClip"]
+    dense = clip.read_typetree()["m_MuscleClip"]["m_Clip"]["data"]["m_DenseClip"]
+    return dense["m_FrameCount"]
+
+
+def p12_ledger(run):
+    import btl_parse
+    import sifac_port_ledger as ledger
+    import sifac_port_rows as rows_module
+    from sifac_port_rows import donor_rows, timeline_tracks
+    from sifac_port_ledger import row
+
+    c = run.config
+    song = c["song"]
+    index = json.loads(run.path("src-index.json").read_text())
+    p0, p2, p6, p7, p9 = (run.state[key] for key in ("P0", "P2", "P6", "P7", "P9"))
+    used = {
+        c["stageBtlb"]: ("compose_generic_stage (per-event rows below)", None),
+        c["score"]: ("prepare_sifac_song_audio + compose cue clock", {"scoreLeadMs": p6["scoreLeadMs"]}),
+        c["lyrics"]: ("sifac_native_lips via prepare_sifac_solo_timeline", {"phonemeCues": p7["solo"]["phonemeCues"]}),
+        c["camera"]: ("mv_studio_sifac_camera via prepare_sifac_solo_timeline", {"shots": p7["solo"]["cameraShots"]}),
+    }
+    for position, _, _ in p2["roster"]:
+        chara = p0["music"]["slots"][position - 1]
+        for entry in index["entries"]:
+            leaf = entry.rsplit("/", 1)[-1]
+            if leaf.startswith(f"mot_{chara:02d}_") and leaf.endswith(".bmarc"):
+                used[leaf] = ("sifac_anim_retarget + sifac_anim_to_bundle", {"slot": position})
+    enumerated, all_rows = [], []
+    entry_rows = rows_module.entry_rows(song, index["entries"], used=used)
+    all_rows += entry_rows
+    for name in sorted(p0["inputs"]):
+        record = f"song:{song}/input/{name}"
+        if name.endswith(".awb"):
+            all_rows.append(row(record, "audio", "converted", handler="prepare_sifac_song_audio",
+                                target={k: p6[k] for k in ("songSamples", "sampleRate", "snrDb")}))
+        elif name.startswith("mod_"):
+            all_rows.append(row(record, "rest-pose", "converted", handler="sifac_anim_retarget --source-rest"))
+        else:
+            all_rows.append(row(record, "pac", "converted", handler="P0 flatten (entries below)"))
+    all_rows += rows_module.music_rows(song, p0["music"])
+    stage_ledger_path = Path(c["stage"]["ledger"])
+    stage_ledger_sha = file_sha256(stage_ledger_path)
+    check(stage_ledger_sha == c["stage"]["ledgerSha256"], "The stage library ledger differs from its pin.")
+    stage_ledger = json.loads(stage_ledger_path.read_text())
+    btlb = btl_parse.parse_btlb(run.path("src", c["stageBtlb"]).read_bytes(), "stage")
+    report = json.loads(run.path("p1/compose/report.json").read_text())
+    all_rows += rows_module.stage_event_rows(song, btlb["events"], btlb["tracks"], stage_ledger=stage_ledger,
+                                             stage_ledger_sha256=stage_ledger_sha, cues=report["cues"]["events"],
+                                             audio_lead_ms=report["cues"]["audioLead"])
+    all_rows += rows_module.stage_library_rows(c["stage"]["id"], stage_ledger, stage_ledger_sha)
+    for position, member, suit in p2["roster"]:
+        all_rows.append(row(f"song:{song}/slot{position}/costume", "member.costume", "approximated",
+                            reason=f"SIFAS has no SIFAC arcade costume; the member's default 3D suit {suit} "
+                                   "(highest m_suit display_order) plays, and any owned suit can be chosen in the deck."))
+    profile = p9.get("profile")
+    all_rows.append(row(f"song:{song}/jacket", "jacket", "approximated" if profile else "input-missing",
+                        reason=(f"The SIFAS stock jacket {profile['jacket_asset_path']!r} of the same song (live "
+                                f"{p9['profileLive']}) is reused as is (G8a)." if profile else
+                                "PS4 jacket image not supplied (G8b); the template's jacket stands in.")))
+    lip = p7["solo"].get("lipCalibration")
+    all_rows.append(row(f"song:{song}/lips/calibration", "lips.weights", "approximated",
+                        reason="Uncalibrated source cue weights (1.0): no same-song stock reference and no "
+                               "cross-song profile for this member." if lip is None else json.dumps(lip)))
+    # The enumeration comes from the readers, not from the rows: a reader record with no row is UNMAPPED.
+    enumerated = sorted({f"song:{song}/pac/{entry}" for entry in index["entries"]} |
+                        {f"song:{song}/input/{name}" for name in p0["inputs"]} |
+                        {f"song:{song}/music/{field}" for field in rows_module.MUSIC_FIELDS} |
+                        set(rows_module.stage_event_identities(song, btlb["events"], btlb["tracks"])) |
+                        {f"song:{song}/slot{position}/costume" for position, _, _ in p2["roster"]} |
+                        {f"song:{song}/jacket", f"song:{song}/lips/calibration"})
+    pack_timeline = _pack_timeline(run)
+    donors = donor_rows(timeline_tracks(pack_timeline))
+    document = ledger.document(song, all_rows, enumerated, donors=donors)
+    run.path("ledger.json").write_text(json.dumps(document, indent=1, ensure_ascii=False) + "\n")
+    return {"summary": document["summary"], "sha256": document["sha256"], "findings": document["findings"][:20],
+            "deliveryNote": ledger.delivery_note_rows(document)}
+
+
+def _pack_timeline(run):
+    """The plaintext main Timeline the pack ships (decrypted from the pack's own payload)."""
+    import nodescale_safe
+
+    pack = run.path(run.state["P10"]["pack"])
+    block = _pack_catalog(pack)["catalogs"]["asset_a_en.db"]["live_timeline"]
+    columns = block["columns"]
+    key = run.state["P9"]["timelineKey"]
+    names = [values[columns.index("pack_name")] for _, values in block["rows"]
+             if values[columns.index("asset_path")] == key]
+    check(len(names) == 1, f"The pack catalog does not name exactly one main Timeline pack for {key!r}.")
+    return nodescale_safe.pack_payloads(pack)["static/" + names[0]]
+
+
+def p11_gates(run):
+    import sifac_port_gates as gates
+
+    c = run.config
+    pack = run.path(run.state["P10"]["pack"])
+    results = []
+    results.append(gates.gate_nodescale(pack, c["tools"]["nodescaleGate"], run.path("source-travel.json"),
+                                        run.path(".")))
+    roles = _payload_roles(run, pack)
+    results.append(gates.gate_same_member(pack, roles))
+    catalog = _pack_catalog(pack)
+    results.append(gates.gate_lighting(json.loads(run.path("pack-result.json").read_text()), catalog))
+    results.append(gates.gate_ledger(json.loads(run.path("ledger.json").read_text())))
+    results.append(gates.gate_size(pack))
+    if c.get("installScenarios", True):
+        results.append(gates.gate_install(c["stock"], pack, run.state["P9"]["liveId"], run.path("."),
+                                          previous=[Path(p) for p in c.get("previousPacks", ())]))
+    document = {"schema": "sifac-port-gates/1", "song": c["song"], "pack": run.state["P10"]["pack"],
+                "packSha256": run.state["P10"]["sha256"], "pass": all(item["pass"] for item in results),
+                "gates": results}
+    run.path("gates.json").write_text(json.dumps(document, indent=1, default=str) + "\n")
+    return {"pass": document["pass"], "gates": {item["gate"]: item["pass"] for item in results}}
+
+
+def _pack_catalog(pack):
+    import zipfile
+
+    with zipfile.ZipFile(pack) as archive:
+        return json.loads(archive.read("catalog/standalone.json"))
+
+
+def _payload_roles(run, pack):
+    """{payload sha256 (plaintext key used by nodescale_safe.pack_payloads): role} from the pack catalog tables."""
+    import nodescale_safe
+
+    payloads = nodescale_safe.pack_payloads(pack)
+    catalog = _pack_catalog(pack)
+    tables = catalog["catalogs"]["asset_a_en.db"]
+    packs = {}
+    for table, role in (("live_timeline", "timeline"), ("stage", "stage"), ("member_model", "member_model"),
+                        ("live_prop_skeleton", "prop")):
+        block = tables.get(table)
+        if not block:
+            continue
+        columns = block["columns"]
+        for _, values in block["rows"]:
+            packs[values[columns.index("pack_name")]] = role
+    body_keys = set(run.state["P9"]["bodyPacks"])
+    roles = {}
+    for name in payloads:
+        stem = Path(name).name
+        role = "body" if stem in body_keys else packs.get(stem, "other")
+        roles[name] = role
+    return roles
+
+
+def gate_repro_runs(run, other):
+    """G-REPRO over two clean runs: the same pack bytes and the same ledger."""
+    import sifac_port_gates as gates
+
+    check("P10" in run.state and "P12" in run.state, "G-REPRO needs P10 and P12 in this run.")
+    theirs = {name: json.loads((other / "steps" / f"{name}.json").read_text())["result"] for name in ("P10", "P12")}
+    pack = gates.gate_repro(run.path(run.state["P10"]["pack"]), other / theirs["P10"]["pack"])
+    ledger_same = run.state["P12"]["sha256"] == theirs["P12"]["sha256"]
+    return {"gate": "G-REPRO", "pass": pack["pass"] and ledger_same, "pack": pack,
+            "ledger": {"this": run.state["P12"]["sha256"], "other": theirs["P12"]["sha256"]},
+            "runs": [str(run.work), str(other)]}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("config", type=Path)
+    parser.add_argument("work", type=Path)
+    parser.add_argument("--until", choices=STEPS)
+    parser.add_argument("--force", action="append", choices=STEPS, default=[])
+    parser.add_argument("--repro-against", type=Path, metavar="OTHER_WORK",
+                        help="G-REPRO: compare this run's pack and ledger with another clean run of the same config")
+    args = parser.parse_args(argv)
+    config = json.loads(args.config.read_text())
+    # Tools run with cwd=/ (run_trusted), so every path the driver passes on must be absolute.
+    run = Run(config, args.work.resolve(), args.force)
+    c = config
+    src = lambda name: run.path("src", name)  # noqa: E731
+    p0 = Path(c["inputs"]["p0"])
+    plan = [
+        ("P0", lambda: {"liveDatas": Path(c["inputs"]["liveDatas"]), "songs": Path(c["inputs"]["songsJson"]),
+                        **{n: p0 / n for n in sorted(os.listdir(p0))}}, lambda: [], p0_source),
+        ("P2", lambda: {"stock": file_sha256(Path(c["stock"]) / "assets/db/gl/masterdata.db"),
+                        "P0": canonical(run.state["P0"]["music"])},
+         lambda: ["cache/timeline.unity3d", "cache/body1.unity3d", "cache/audio-template.acb"], p2_stock),
+        ("P6", lambda: {"awb": p0 / c["inputs"]["awb"], "score": src(c["score"]),
+                        "template": run.path("cache/audio-template.acb")}, lambda: [], p6_audio),
+        ("P3", lambda: {"P2": canonical(run.state["P2"]["roster"]), "clock": run.state["P0"]["music"]
+                        ["sourceFrameAtAudioZero"], "extent": canonical([run.state["P6"][k] for k in
+                                                                         ("sourceFrames", "sourceRate")])},
+         lambda: [f"p3/body{n}.unity3d" for n in range(1, len(run.state["P0"]["music"]["slots"]) + 1)], p3_motion),
+        ("P7", lambda: {"template": run.path("cache/timeline.unity3d"), "body": run.path("p3/body1.unity3d"),
+                        "camera": src(c["camera"]), "lyrics": src(c["lyrics"]), "P6": canonical(run.state["P6"])},
+         lambda: ["p7-timeline.unity3d"], p7_timeline),
+        ("P1", lambda: {"btlb": src(c["stageBtlb"]), "timeline": run.path("p7-timeline.unity3d"),
+                        "stage": canonical(c["stage"])},
+         lambda: ["p1/compose/timeline.unity3d", "p1/layers/r6-stage.unity3d"], p1_stage),
+        ("P9", lambda: {"timeline": run.path("p1/compose/timeline.unity3d"), "stage": run.path("p1/layers/r6-stage.unity3d"),
+                        "bodies": canonical(run.state["P3"]), "epoch": c["buildEpoch"]},
+         lambda: ["p9-fixture/registration.json"], p9_register),
+        ("P10", lambda: {"fixture": run.path("p9-fixture/registration.json"), "pac": Path(c["stage"]["pac"])},
+         lambda: [], p10_pack),
+        ("P12", lambda: {"pack": canonical(run.state["P10"]), "stageLedger": Path(c["stage"]["ledger"])},
+         lambda: ["ledger.json"], p12_ledger),
+        ("P11", lambda: {"pack": canonical(run.state["P10"]), "ledger": run.path("ledger.json")},
+         lambda: ["gates.json"], p11_gates),
+    ]
+    with tool_environment(config):
+        for name, inputs, outputs, function in plan:
+            run.step(name, inputs(), outputs(), lambda function=function: function(run))
+            if name == args.until:
+                break
+        repro = None
+        if args.repro_against is not None:
+            repro = gate_repro_runs(run, args.repro_against.resolve())
+            run.path("repro.json").write_text(json.dumps(repro, indent=1) + "\n")
+    summary = {"song": c["song"], "work": str(run.work), "steps": {k: ("ok") for k in run.state},
+               "pack": run.state.get("P10"), "gates": run.state.get("P11"), "repro": repro}
+    print(json.dumps(summary, indent=1, default=str))
+
+
+if __name__ == "__main__":
+    main()
