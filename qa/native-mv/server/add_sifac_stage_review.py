@@ -32,6 +32,7 @@ def add_review(source, output, target, review, *, expected_sha256=None):
                         with original.open(entry) as body, revised.open(_entry(entry.filename), "w") as destination:
                             copyfileobj(body, destination, pack.CHUNK)
             _verify_written(staged)
+            # Same travel as the source pack, and that travel proven against the SIFAC source (travel anchors).
             require_song_pack_gate(staged, reference=source)
             staged.chmod(0o600)
             if os.name == "nt":

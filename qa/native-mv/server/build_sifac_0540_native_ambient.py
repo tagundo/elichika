@@ -291,7 +291,8 @@ def _write_revision(archive_path, output, source, rewrite, allowed_asset_tables,
                     profiles[target]["added"] = added_receipt
             updated.writestr(_entry("manifest.json"), _json(manifest))
         _verify_written(staged)
-        # The revision's body travel must equal the pack it was built from (no hidden division).
+        # The revision's body travel must equal the pack it was built from, and that travel must be proven
+        # against the source (a travel anchor): an input that already hides a division is refused.
         node_scaling = require_song_pack_gate(staged, reference=archive_path)
         staged.chmod(0o600)
         if os.name == "nt":

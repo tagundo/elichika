@@ -330,7 +330,8 @@ def build(archive, output, timelines, body, prop=None, *, stages=None, legacy_ar
             from build_mv_song_pack import _verify_written
 
             _verify_written(package)
-        # The revision's body travel must equal the pack it was built from (no hidden division).
+        # The revision's body travel must equal the pack it was built from, and that travel must be proven
+        # against the source (a travel anchor): an input that already hides a division is refused.
         require_song_pack_gate(package, reference=archive)
         package.chmod(0o600)
         os.link(package, output)

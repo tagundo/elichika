@@ -70,6 +70,7 @@ python qa/native-mv/server/build_mv_song_pack.py \
   --stock "$stock_root" --editor "$editor_fixture" --standalone "$standalone_fixture" \
   --stage-pac "$stage_pac" --modtools "$modtools" --noesis-tools "$noesis/tools" \
   --shared-directional --duration "$duration" \
+  --nodescale-source-travel "$source_travel_json" \
   --live-id "$allocated_live_id" --output "$destination.sifasmv"
 ```
 
@@ -82,11 +83,23 @@ python qa/native-mv/server/build_mv_song_pack.py \
 게이트는 `qa/native-mv/server/nodescale_safe.py`이고, `sifac_pack_gate.py`가 모든 팩 작성
 경로에서 호출합니다. 위반이 하나라도 있으면 빌드가 실패하고 결과 파일은 남지 않습니다.
 몸 클립의 이동은 `Reference/Move`에 있어야 하고, `Hips_Position`의 X/Z는 상수여야 합니다.
-한 캐릭터의 Move 값으로 나눈 이동도 실패합니다. 이 검사에는 원본 루트 모션이 필요하므로
-`--nodescale-source-travel`(변환 원본의 루트 모션 JSON)이나 `--nodescale-reference`(나누지
-않은 원본 팩)를 넘깁니다. `--nodescale-require-proof`를 주면 증명이 없는 몸 클립도
-실패합니다. 기존 팩에서 만드는 개정판과 점검표 추가는 입력 팩과 비교합니다.
-무대 캐리어로 공연자 조명을 넣은 팩이 의상(suit)을 소유해도 실패합니다.
+한 캐릭터의 Move 값으로 나눈 이동도 실패합니다. 모든 몸 클립은 나누지 않은 이동이라는 증명이
+있어야 하고, 증명이 없으면 빌드가 실패합니다(기본값). 증명은 다음 중 하나입니다.
+
+- `--nodescale-source-travel`: 변환 원본의 루트 모션 JSON `{"clips": {"<클립 이름>": [[x, y, z], ...]}}`.
+  noesis `sifac_anim_retarget`가 각 `.anim` 옆에 쓰는 `CLIP.source-root.json`을
+  `sifac_anim_to_bundle.source_travel_on_grid(read_source_root(...), 프레임 수)`로 클립의 60 Hz
+  프레임 격자에 옮긴 값입니다.
+- `--nodescale-reference`: 비교할 팩. 그 팩의 몸 클립이 이동 앵커
+  (`qa/native-mv/server/data/sifac_body_travel_anchors.json`, 원본과 대조해 증명된 몸 클립)일
+  때만 증명이 됩니다.
+- 몸 클립 자체가 이동 앵커와 바이트 단위로 같은 경우.
+
+기존 팩에서 만드는 개정판과 점검표 추가는 입력 팩과 비교하고, 그 입력 팩의 몸 클립도 이동
+앵커여야 합니다. 입력 팩에 이미 나눗셈이 숨어 있으면 출력과 입력이 같아도 실패합니다.
+새로 증명한 몸 클립(새 곡, 새 개정판)은 증명 근거와 함께 앵커 목록에 추가합니다.
+무대 캐리어로 공연자 조명을 넣은 팩은 의상(suit)을 하나도 소유할 수 없습니다. 멤버는 자기
+의상을 입고, 그 의상의 node scaling이 그대로 적용됩니다.
 `--balanced-directional`은 곡 전용 의상 복제를 만들므로 `--test-only-slot-costume-clones`를
 함께 줄 때만 시험용으로 동작합니다.
 

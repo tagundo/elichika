@@ -138,8 +138,8 @@ class FreshPackTest(unittest.TestCase):
                      "detail": "Hips_Position X is not constant (range [-1.0, 1.0]); travel scales with Move"}
         with patch("sifac_pack_gate.gate", return_value=([violation], {"sha256": "0" * 64})) as gate:
             with self.assertRaisesRegex(ValueError, "breaks costume node scaling.*R2 static/body"):
-                build_package(self.stock, self.profiles, LIVE, self.output, nodescale_require_proof=True)
-        self.assertTrue(gate.call_args.kwargs["require_proof"])
+                build_package(self.stock, self.profiles, LIVE, self.output)
+        self.assertIsNone(gate.call_args.kwargs["reference"])
         self.assertFalse(self.output.exists())
         self.assertEqual(sorted(path.name for path in self.root.iterdir()), ["editor", "standalone", "stock"])
 
@@ -194,8 +194,8 @@ class FreshPackTest(unittest.TestCase):
             _fixture(self.stock, root, editor=False, timeline=encrypt_bytes(data))
             cases[name] = {"standalone": root}
         self.assertEqual(receipt["clips"][0]["moveLane"].split(" ")[0], "inserted")
-        with self.assertRaisesRegex(ValueError, "R5a-unproven|cannot prove"):
-            build_package(self.stock, cases["moved"], LIVE, self.output, nodescale_require_proof=True)
+        with self.assertRaisesRegex(ValueError, "not proven undivided: ch"):
+            build_package(self.stock, cases["moved"], LIVE, self.output)  # the travel proof is on by default
         with self.assertRaisesRegex(ValueError, r"source root motion / 1\.01499.* = suit Move \[1\.01"):
             build_package(self.stock, cases["divided"], LIVE, self.output, nodescale_source_travel=source)
         self.assertFalse(self.output.exists())

@@ -1,9 +1,12 @@
 from hashlib import sha256
+import os
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 from add_sifac_stage_review import add_review
 from build_mv_song_pack import build_package
+from live_install_core import encrypt_bytes
 import test_build_mv_song_pack as fresh
 
 
@@ -42,6 +45,40 @@ class StageReviewGateTest(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertEqual(sorted(path.name for path in self.root.glob("*.sifasmv")), ["source.sifasmv"])
         self.assertEqual(list(self.root.glob(".sifac-stage-review-*")), [])
+
+
+@unittest.skipUnless(os.environ.get("NODESCALE_ANCHORED_BODY"),
+                     "set NODESCALE_ANCHORED_BODY=a plaintext UnityFS body bundle whose clip is a travel anchor")
+class AnchoredInputTest(unittest.TestCase):
+    """A review of an input that already hides a Move-lane division publishes nothing (it equals its input)."""
+
+    def setUp(self):
+        fixture = fresh.FreshPackTest("test_fresh_pack_installs_both_profiles_and_deduplicates_bytes")
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.root, self.stock = fixture.root, fixture.stock
+
+    def test_only_an_anchored_input_can_be_reviewed(self):
+        from test_sifac_pack_gate import divide_move_lane
+
+        body = Path(os.environ["NODESCALE_ANCHORED_BODY"]).read_bytes()
+        for name, data in (("anchored", body), ("divided", divide_move_lane(body, 0.963))):
+            timeline = encrypt_bytes(data)
+            fixture = self.root / f"fixture-{name}"
+            fresh._fixture(self.stock, fixture, editor=False, timeline=timeline)
+            source = self.root / f"{name}.sifasmv"
+            # A divided pack made outside the gated writers (the refuted mutant), so the review is the only gate.
+            build_package(self.stock, {"standalone": fixture}, fresh.LIVE, source,
+                          nodescale_require_proof=name == "anchored")
+            output = self.root / f"{name}-reviewed.sifasmv"
+            review = {**REVIEW, "timelinePack": _pack(timeline)}
+            if name == "anchored":
+                add_review(source, output, "standalone", review)
+                self.assertTrue(output.is_file())
+                continue
+            with self.assertRaisesRegex(ValueError, "not proven undivided: ch"):
+                add_review(source, output, "standalone", review)
+            self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":

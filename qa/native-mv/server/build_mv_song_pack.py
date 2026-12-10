@@ -137,13 +137,14 @@ def _verify_written(path):
 def build_package(stock, fixtures, live_id, output, *, member_costumes=(), stage_pac=None, duration=None,
                   pack_roots=(), directional_as_ambient=False, balanced_directional=False, shared_directional=False,
                   allow_test_slot_costume_clones=False, nodescale_reference=None, nodescale_source_travel=None,
-                  nodescale_require_proof=False):
+                  nodescale_require_proof=True):
     """Publish a fresh MV, using both native performer lights from a selected SIFAC stage.
 
-    The staged pack gets its delivery name only after sifac_pack_gate passes (node scaling R1-R5, and
-    no owned costume next to the stage carrier). nodescale_reference (an undivided source pack) or
-    nodescale_source_travel ({clip name: source root motion samples}) prove each body clip's travel;
-    nodescale_require_proof fails a body clip that has neither.
+    The staged pack gets its delivery name only after sifac_pack_gate passes (node scaling R1-R5, a
+    travel proof for every member body clip, and no owned costume next to the stage carrier). The proof
+    is nodescale_source_travel ({clip name: source root motion samples}), a nodescale_reference pack
+    whose body clips are travel anchors, or a body clip that is itself an anchor. A body clip without a
+    proof fails; nodescale_require_proof=False exists for tests only.
     """
     if not fixtures or set(fixtures) - set(pack.TARGETS):
         raise ValueError("Choose an editor fixture, a standalone fixture, or both.")
@@ -242,12 +243,13 @@ def main():
     parser.add_argument("--test-only-slot-costume-clones", action="store_true",
                         help="Allow --balanced-directional to create per-song costumes. Never for a release pack.")
     parser.add_argument("--nodescale-reference", type=Path,
-                        help="Undivided source pack whose body travel each body clip must equal (node-scaling gate).")
+                        help="Pack whose body travel each body clip must equal (node-scaling gate). It proves the "
+                             "travel only where its body clip is a travel anchor (data/sifac_body_travel_anchors.json).")
     parser.add_argument("--nodescale-source-travel", type=Path,
                         help='JSON {"clips": {"<clip name>": [[x, y, z], ...]}}: the source root motion each body '
                              "clip was baked from (node-scaling gate).")
     parser.add_argument("--nodescale-require-proof", action="store_true",
-                        help="Fail a body clip whose travel has no reference or source root motion.")
+                        help="Kept for older scripts: every build already fails a body clip without a travel proof.")
     args = parser.parse_args()
     fixtures = {target: getattr(args, target) for target in pack.TARGETS if getattr(args, target) is not None}
     try:
@@ -269,8 +271,7 @@ def main():
                                balanced_directional=args.balanced_directional,
                                shared_directional=args.shared_directional,
                                allow_test_slot_costume_clones=args.test_only_slot_costume_clones,
-                               nodescale_reference=args.nodescale_reference, nodescale_source_travel=source_travel,
-                               nodescale_require_proof=args.nodescale_require_proof)
+                               nodescale_reference=args.nodescale_reference, nodescale_source_travel=source_travel)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(result, ensure_ascii=False))
