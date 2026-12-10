@@ -175,6 +175,7 @@ class _Rows:
         self._tables = {}
         self._pk = {}
         self._columns = {}
+        self._naming = {}
 
     def tables(self, schema):
         if schema not in self._tables:
@@ -222,6 +223,41 @@ class _Rows:
         if ("pack", schema) not in self._columns:
             self._columns[("pack", schema)] = manage._pack_columns(self.db, schema)
         return self._columns[("pack", schema)]
+
+    def read_pack_names(self, schema, packs):
+        """Read, one query per pack column, which rows name these MV files (the catalogs only get read).
+
+        A pack column scan per MV file made a review take seconds. A column whose rows come back under
+        another spelling (a case-blind collation) is left to the per-file query.
+        """
+        packs = sorted({pack for pack in packs if isinstance(pack, str) and _PACK.fullmatch(pack)})
+        for table, column in self.pack_columns(schema):
+            mapping = table == "m_asset_package_mapping"
+            naming = self._naming.setdefault((schema, table, column), {})
+            if naming is None or (mapping and "package_key" not in self.columns(schema, table)):
+                continue
+            todo = [pack for pack in packs if pack not in naming]
+            key = self.pk(schema, table)
+            fields = ",".join(name if name == "rowid" else _quote(name) for name in key)
+            extra = ",package_key" if mapping else ""
+            for start in range(0, len(todo), 500):
+                chunk = todo[start:start + 500]
+                found = {pack: [] for pack in chunk}
+                query = (f"SELECT {fields},{_quote(column)}{extra} FROM {schema}.{_quote(table)} "
+                         f"WHERE {_quote(column)} IN ({','.join('?' * len(chunk))})")
+                for row in self.db.execute(query, chunk):
+                    name = row[len(key)]
+                    if name not in found:
+                        self._naming[(schema, table, column)] = None
+                        break
+                    found[name].append((tuple(row[:len(key)]), row[len(key) + 1] if mapping else None))
+                if self._naming[(schema, table, column)] is None:
+                    break
+                naming.update(found)
+
+    def naming(self, schema, table, column, pack):
+        """[(key, package_key)] of the rows naming the pack, if read by read_pack_names; else None."""
+        return (self._naming.get((schema, table, column)) or {}).get(pack)
 
     def where_key(self, schema, table):
         return " AND ".join(f"{column if column == 'rowid' else _quote(column)} IS ?"
@@ -398,9 +434,16 @@ def _merged(catalogs):
 def _pack_used(rows, schema, pack, *, main_too=True):
     """Whether a row that stays in this asset catalog still names the pack."""
     for table, column in rows.pack_columns(schema):
-        where = f"{_quote(column)}=?"
-        if table == "m_asset_package_mapping" and not main_too:
-            where += " AND package_key<>'main'"
+        skip_main = table == "m_asset_package_mapping" and not main_too
+        naming = rows.naming(schema, table, column, pack)
+        if naming is not None:
+            taken = rows.keys.get((schema, table), ())
+            # As SQL's package_key<>'main': a NULL package key does not count either.
+            if any(key not in taken and (not skip_main or (package is not None and package != "main"))
+                   for key, package in naming):
+                return True
+            continue
+        where = f"{_quote(column)}=?" + (" AND package_key<>'main'" if skip_main else "")
         if rows.remains(schema, table, where, (pack,)):
             return True
     return False
@@ -894,6 +937,10 @@ def _plan(db, root, live_id, pack_dirs):
     plan = _plan_rows(rows, known, live_id)
     fresh, owned = plan["fresh"], plan["owned"]
     packs = _attributed(rows, known, fresh, live_id)
+    for schema in ASSETS:
+        if rows.exists(schema, "m_asset_pack"):
+            rows.read_pack_names(schema, set(packs) | {pack for (pack,) in db.execute(
+                f"SELECT pack_name FROM {schema}.m_asset_pack") if isinstance(pack, str) and _PACK.fullmatch(pack)})
     _plan_packs(rows, packs, owned)
     main = _plan_main(rows)
     drops = _plan_tables(rows)

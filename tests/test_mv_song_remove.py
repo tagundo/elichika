@@ -489,6 +489,38 @@ class IncompleteAndBlockedTests(RemoveTestCase):
                 remover.plan(self.root, live_id, pack_dirs=[])
 
 
+class PackLookupTests(RemoveTestCase):
+    """The review reads which rows name each MV file once per column; the answers must not change."""
+
+    def test_reading_mv_file_use_once_gives_the_same_review_as_one_query_per_file(self):
+        first, second = Song(93004, suit=True), Song(93005, stage_of=93004)
+        install(self.root, self.pack(first))
+        install(self.root, self.pack(second))
+        upper = first.packs["timeline"].upper()
+        for name in remover.ASSETS:
+            with closing(sqlite3.connect(self.root / GL / f"{name}.db")) as db, db:
+                # A case-blind column: the one-pass read must fall back to the per-file query.
+                db.execute("CREATE TABLE m_case_blind(id INTEGER PRIMARY KEY, pack_name TEXT COLLATE NOCASE)")
+                db.execute("INSERT INTO m_case_blind VALUES (1, ?)", (upper,))
+        with patch.object(remover._Rows, "read_pack_names", lambda *args: None):
+            per_file = {live_id: remover.plan(self.root, live_id) for live_id in (93004, 93005)}
+        once = {live_id: remover.plan(self.root, live_id) for live_id in (93004, 93005)}
+        self.assertEqual(once, per_file)
+        self.assertIn(first.packs["timeline"], once[93004]["summary"]["packs"]["kept"])
+        with remover._open(self.root, write=False) as db:
+            rows = remover._Rows(db)
+            rows.read_pack_names("asset_a_en", [*first.packs.values(), *second.packs.values()])
+            self.assertIsNone(rows.naming("asset_a_en", "m_case_blind", "pack_name", first.packs["timeline"]))
+            self.assertEqual(rows.naming("asset_a_en", "m_asset_package_mapping", "pack_name", first.packs["sabi_acb"]),
+                             [(("main", first.packs["sabi_acb"]), "main")])
+            for pack in {*first.packs.values(), *second.packs.values()}:
+                for main_too in (True, False):
+                    with patch.object(rows, "naming", lambda *args: None):
+                        expected = remover._pack_used(rows, "asset_a_en", pack, main_too=main_too)
+                    self.assertEqual(remover._pack_used(rows, "asset_a_en", pack, main_too=main_too), expected,
+                                     (pack, main_too))
+
+
 class RecoveryTests(RemoveTestCase):
     def interrupted(self, song, *, after_commit):
         install(self.root, self.pack(song))
