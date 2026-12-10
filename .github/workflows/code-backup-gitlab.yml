@@ -1,9 +1,10 @@
 name: Code backup to GitLab
 
-# Copies every branch and tag of tagundo/elichika and tagundo/SIFAS-MODDING-HELPING-TOOLS to
-# private GitLab projects of the owner of the GITLAB_TOKEN secret (same project names), once a
-# day. The first run creates the GitLab projects; GitLab makes a project created by a push
-# private.
+# Copies every branch and tag of the public tagundo repositories listed below to GitLab
+# projects of the owner of the GITLAB_TOKEN secret (same project names), once a day. A project
+# that does not exist yet is created by the push, and GitLab makes such a project private. A
+# project that already exists keeps its visibility. Private GitHub repositories are not listed:
+# this job clones without a GitHub token.
 #
 # GITLAB_TOKEN: a GitLab personal access token with the write_repository and read_user scopes.
 # It expires on the date set when it was made. After that the run fails and GitHub sends a
@@ -35,9 +36,21 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 4
       matrix:
-        repo: [elichika, SIFAS-MODDING-HELPING-TOOLS]
+        repo:
+          - elichika
+          - SIFAS-MODDING-HELPING-TOOLS
+          - rea
+          - jadx
+          - giran
+          - harasho
+          - cuddly-garbanzo
+          - lemon
+          - mitmproxy
+          - noesis-llsifac
+          - oom
+          - zura
     steps:
       - name: Copy ${{ matrix.repo }} to GitLab
         env:
