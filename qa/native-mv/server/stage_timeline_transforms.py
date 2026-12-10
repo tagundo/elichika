@@ -252,13 +252,20 @@ def write_timeline(raw, motion, target_path):
 
 
 def install(stage, timeline, animator, document, *, generated_curves=(), activation=None,
-            material_targets=None, laser_skin_template=None, skip_empty_laser_rig=False):
+            material_targets=None, laser_skin_template=None, skip_empty_laser_rig=False, node_alpha=False):
     """Bind the stage motion document to the stage rig and the Timeline.
 
     ``skip_empty_laser_rig`` (default off = the previous behaviour): a supplied ``laser_skin_template`` is not
     used when the document schedules no source laser emitter, so no laser skin is prepared. Off, such a
     document is rejected as before.
+
+    ``node_alpha`` (default off = the previous behaviour, which rejects a document with ``nodeAlphaCurves``): bind
+    each ``nodeAlphaCurves`` curve (``prepare_stage(node_near_fade=...)``) as the float ``_NodeAlpha`` of its
+    renderer (``stage_node_fade.node_alpha_channels``), after the transform, activation and material channels.
+    The receipt gains ``nodeAlphaBindings``.
     """
+    require(node_alpha or "nodeAlphaCurves" not in document,
+            "The motion document has node alpha curves; install them with node_alpha=True.")
     empty_lasers = False
     if skip_empty_laser_rig and laser_skin_template is not None:
         from stage_timeline_laser import source_emitters
@@ -284,6 +291,13 @@ def install(stage, timeline, animator, document, *, generated_curves=(), activat
         material_receipt = {"materialBindings": len(channels), "materialDraws": sum(map(len, targets.values())),
                             "stageGeometry": geometry}
     protected = {path for paths in targets.values() for path in paths}
+    if node_alpha:
+        from stage_node_fade import node_alpha_channels
+
+        node_channels = node_alpha_channels(rig.assets_file, transforms, document, channels)
+        protected |= {curve["path"] for curve in document["nodeAlphaCurves"]}
+        material_receipt["nodeAlphaBindings"] = len(node_channels)
+        channels = [*channels, *node_channels]
     if laser_skin_template is not None:
         from stage_timeline_laser import prepare_rig, verify_rig
 

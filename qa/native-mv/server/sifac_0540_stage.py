@@ -110,7 +110,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                   controller_palette=(9, 9), skip_empty_laser_rig=False, source_render_states=False,
                   source_draw_order=False, byte_quantized_ramps=False, time_varying_takes=False,
                   restore_rest_on_removal=False, l0_lane_ends=False, loop2="lane", material_lane_ends=False,
-                  skinned_draws=False, skin_template=None):
+                  skinned_draws=False, skin_template=None, node_near_fade=None):
     """Compose the editor stage and its motion document.
 
     ``skip_empty_laser_rig`` (default off = the previous behaviour): when the song resolves no source laser
@@ -163,6 +163,15 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     install each as a SkinnedMeshRenderer on its identity carrier node after the rigid hierarchy
     (``stage_scene_skin``, A1): BML joints as bones, the authored MTXP inverse binds and 1-weight bone weights.
     The rigid geometry counts are unchanged; the receipt gains ``skinnedDraws``.
+
+    ``node_near_fade`` (default None = the previous behaviour; only together with ``source_render_states``):
+    ``{"camera": <BSCM path>, "cameraStartFrame": <camera frame of song frame 0>}``. Every source node whose MAD row
+    sets the near-camera fade (w2 & 4, node flag 0x800) gets the eboot rule simulated on that camera at 60 Hz
+    (``webtools.core.sifac_stage_node_fade``, R18 D1c c14) and baked into one linear ``_NodeAlpha`` material curve
+    on its renderer (``stage_node_fade``; motion ``nodeAlphaCurves``, installed by ``install(node_alpha=True)``).
+    The builtin unlit program multiplies ``_NodeAlpha`` into the alpha; the cue-fade curves are unchanged. The
+    transform, material and node alpha keys together must stay below ``MAX_KEYS`` (no decimation). The receipt
+    gains ``nodeNearFades``.
     """
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
@@ -175,6 +184,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     require(not material_lane_ends or (l0_lane_ends and byte_quantized_ramps),
             "Material lane ends need the loop-mode 0 lane ends and byte-quantized ramps.")
     require(skinned_draws == (skin_template is not None), "Skinned draws need exactly one Android skin template.")
+    require(node_near_fade is None or source_render_states and isinstance(node_near_fade, dict)
+            and set(node_near_fade) == {"camera", "cameraStartFrame"},
+            "The near-camera node fade needs the source render states and an MV camera with its start frame.")
     pac = stage_pac or source_dir / "stage/st001.pac"
     stage = sifac_stage_source.load_native(pac, **({"skinned_draws": True} if skinned_draws else {}))
     skin = None
@@ -258,6 +270,22 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                                  if include_spotlight_shafts or standalone_spotlight_shafts else (stage, None))
     editor_stage, shafts = (shaft_stage, shaft_inputs) if include_spotlight_shafts else (stage, None)
     blend = order = None
+    near_fades = None
+    if node_near_fade is not None:
+        from stage_node_fade import node_alpha_curves
+        from webtools.core import sifac_stage_node_fade
+
+        members = sifac_stage_source.read_model_members(pac, expected_sha256=stage["sha256"])
+        camera = node_near_fade["camera"].read_bytes()
+        compiled = sifac_stage_node_fade.compile_near_fades(
+            members["bml"], members["mad"] or b"", camera, camera_start_frame=node_near_fade["cameraStartFrame"],
+            frames=sifac_stage_node_fade.song_frames(duration))
+        node_curves, node_rows = node_alpha_curves(compiled, stage["hierarchy"], duration, transforms)
+        near_fades = {"rule": compiled["rule"], "rate": compiled["rate"], "initialAlpha": compiled["initialAlpha"],
+                      "model": members["model"], "bmlSha256": sha256(members["bml"]).hexdigest(),
+                      "madSha256": sha256(members["mad"]).hexdigest(), "cameraSha256": sha256(camera).hexdigest(),
+                      "cameraKeys": compiled["cameraKeys"], "cameraStartFrame": compiled["cameraStartFrame"],
+                      "frames": compiled["frames"], "nodes": node_rows, "inert": compiled["inert"]}
     render_states = (sifac_stage_source.read_material_render_states(pac, expected_sha256=stage["sha256"])
                      if source_render_states or source_draw_order else None)
     if source_render_states:
@@ -270,7 +298,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         if builtin:
             transparent = options["laser_shader"] or _template(laser_shader, "Shader", "AS/General/Transparent")
         blend = partial(bind_source_render_states, plan=plan, emission_sources=stage["sourceMaterialEmission"],
-                        transparent_template=transparent)
+                        transparent_template=transparent,
+                        **({"node_alpha": frozenset(row["material"] for row in near_fades["nodes"])}
+                           if near_fades is not None and near_fades["nodes"] else {}))
     if source_draw_order:
         from functools import partial
         from stage_material_order import bind_source_draw_order, plan_source_draw_order
@@ -311,7 +341,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
             if standalone_clock is not None:
                 standalone_transforms = [*standalone_transforms, standalone_clock]
             standalone_motion = {"duration": duration, **({} if empty_lasers else {"laserMotion": lasers}),
-                                 "materialCurves": materials, "curves": standalone_transforms}
+                                 "materialCurves": materials, "curves": standalone_transforms,
+                                 **({"nodeAlphaCurves": node_curves} if near_fades is not None else {})}
             (standalone_output / "motion.json").write_text(json.dumps(standalone_motion, separators=(",", ":")),
                                                           encoding="utf-8")
     if cracker_clock is not None:
@@ -324,6 +355,15 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         alpha_curves = shaft_alpha_curves(shafts["materialGates"], duration)
         motion["materialCurves"] = materials + alpha_curves
         receipt["shaftStart"] = min(key[0] for curve in alpha_curves for key in curve["keys"] if key[1] == 1.)
+    if near_fades is not None:
+        from stage_node_fade import NOT_MODELLED, SCHEMA, total_keys
+
+        motion["nodeAlphaCurves"] = node_curves
+        budget = total_keys(motion)
+        require(budget["total"] < budget["maxKeys"],
+                f"The stage clip would hold {budget['total']} keys, not below {budget['maxKeys']}; the node alpha "
+                "curves are not decimated.")
+        receipt["nodeNearFades"] = {"schema": SCHEMA, **near_fades, "keyBudget": budget, "notModelled": list(NOT_MODELLED)}
     return data, motion, {**receipt, "laserEmitters": len(lasers["emitters"]),
                           "laserTextureSha256": None if texture is None else texture["sourceSha256"],
                           "materialCurves": len(motion["materialCurves"]), "transformCurves": len(transforms),
@@ -378,7 +418,14 @@ def main():
                              "SkinnedMeshRenderers with the authored BML inverse binds (needs --skin-template).")
     parser.add_argument("--skin-template", type=Path,
                         help="Android bundle with a stock SkinnedMeshRenderer for --skinned-draws.")
+    parser.add_argument("--node-near-fade-camera", type=Path,
+                        help="With --source-render-states: bake the source near-camera node fade on this MV BSCM camera "
+                             "(needs --node-near-fade-camera-start).")
+    parser.add_argument("--node-near-fade-camera-start", type=int,
+                        help="The camera frame of song frame 0 for --node-near-fade-camera.")
     args = parser.parse_args()
+    require((args.node_near_fade_camera is None) == (args.node_near_fade_camera_start is None),
+            "Supply the near-fade camera and its start frame together.")
     timing = (args.stage_timeline, args.score, args.duration)
     require(all(value is None for value in timing) or all(value is not None for value in timing),
             "Supply the new song's stage commands, score and playback duration together.")
@@ -401,7 +448,10 @@ def main():
                                           l0_lane_ends=args.l0_lane_ends, loop2=args.loop2,
                                           material_lane_ends=args.material_lane_ends,
                                           **({"skinned_draws": args.skinned_draws, "skin_template": args.skin_template}
-                                             if args.skinned_draws or args.skin_template is not None else {}))
+                                             if args.skinned_draws or args.skin_template is not None else {}),
+                                          **({"node_near_fade": {"camera": args.node_near_fade_camera,
+                                                                 "cameraStartFrame": args.node_near_fade_camera_start}}
+                                             if args.node_near_fade_camera is not None else {}))
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
     (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")

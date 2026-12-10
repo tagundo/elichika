@@ -33,6 +33,13 @@ draw in queue 2000 (not AlphaTest 2450). Render queues follow DECISIONS section 
 ``2000 + (w7 byte 0 - 128)`` when w2 & 0x20, else 2000; list 2 is 3000. Culling is the generic default
 (Back, the stage shader's), C16: no MAD bit selects it.
 
+``node_alpha`` (default empty = the previous behaviour; adapter A11, gap C14): the materials whose renderers carry
+a SIFAC near-camera node alpha curve. The builtin unlit program then declares a float ``_NodeAlpha`` (default 1)
+and multiplies it into the fragment alpha, ``a = sat(T.a * C.a * _NodeAlpha)`` (R18 D1c c14: Mod = pass x node x
+material, the node byte +0x47 enters Mod.a), and every material bound to it saves ``_NodeAlpha = 1``; the cue-fade
+``_TintColor`` stays as it is. Only a blended, non-depth-writing, non-alpha-tested builtin unlit material can take
+it, with a blend that leaves the target unchanged at alpha 0 (where the source skips the draw).
+
 For an alpha-tested program-less material the plan also records ``alphaTestCoverage``: whether the source test
 can keep any fragment at all (``program_less_alpha_coverage``). The builtin program tests ``a = sat(T.a * C.a)``
 with every factor of C.a at most 1, so when no level up to that of the texture's largest alpha passes, the source
@@ -76,6 +83,10 @@ UNITY_BLEND_OP = {"add": 0, "subtract": 1, "reverseSubtract": 2, "min": 3, "max"
 STATE_PROPERTIES = ("_SrcBlend", "_DstBlend", "_SrcBlendAlpha", "_DstBlendAlpha", "_BlendOp", "_BlendOpAlpha",
                     "_ZTest", "_ZWrite", "_Cull")
 ALPHA_TEST_PROPERTIES = ("_AlphaTestCompare", "_AlphaTestReference")
+NODE_ALPHA = "_NodeAlpha"
+NODE_ALPHA_RULE = ("SIFAC node alpha (R18 D1c c14, eboot 0x46c7eb): Mod = pass x node(+0x44) x material(+0x58); the "
+                   "near-camera fade steps the node byte +0x47, so the builtin unlit alpha is sat(T.a * C.a * "
+                   "_NodeAlpha) with C = vertex colour * _TintColor; _NodeAlpha = node alpha / 255, 1 when unfaded")
 CULL_NOTE = "generic default (Back, the stage shader's culling); no MAD render bit selects culling (C16)"
 RULE = ("MAD render state (R18 D1 DECISIONS 1.3/1.5): preset = w7 byte 1 only when w2 & 2 (else 1 = off); "
         "program-less rows -> builtin unlit program rgb = (sat(T*C) + E.rgb) * E.a, a = sat(T.a*C.a); "
@@ -306,14 +317,17 @@ def _rewrite_programs(raw, rewrite):
     return bytes(output), changed
 
 
-def builtin_fragment(version, inputs, *, vertex_color, alpha_test):
+def builtin_fragment(version, inputs, *, vertex_color, alpha_test, node_alpha=False):
     """Return the FRAGMENT section of the SIFAC builtin unlit program (DECISIONS 1.2, fsh 0x1/0x101/0x800001).
 
     Everything is highp (the source evaluates in float32); ``inputs`` are the template's varying declarations.
+    ``node_alpha`` (default off) multiplies the fragment alpha by the float ``_NodeAlpha`` (``NODE_ALPHA_RULE``).
     """
     color = "vs_COLOR0 * _TintColor" if vertex_color else "_TintColor"
     lines = [b"", version, b"", b"precision highp float;", b"precision highp int;",
              b"uniform \thighp vec4 _TintColor;", b"uniform \thighp vec4 _EmissiveColor;"]
+    if node_alpha:
+        lines.append(b"uniform \thighp float " + NODE_ALPHA.encode("ascii") + b";")
     if alpha_test:
         lines.append(ALPHA_TEST_SOURCE.rstrip(b"\n"))
     lines += [b"uniform highp sampler2D _MainTex;", *(line.replace(b" mediump ", b" highp ") for line in inputs),
@@ -321,7 +335,8 @@ def builtin_fragment(version, inputs, *, vertex_color, alpha_test):
               b"void main()", b"{",
               b"    highp vec4 sifacTexel = texture(_MainTex, vs_TEXCOORD0.xy);",
               b"    highp vec4 sifacColor = " + color.encode("ascii") + b";",
-              b"    highp float sifacAlpha = clamp(sifacTexel.w * sifacColor.w, 0.0, 1.0);"]
+              b"    highp float sifacAlpha = clamp(sifacTexel.w * sifacColor.w"
+              + (b" * " + NODE_ALPHA.encode("ascii") if node_alpha else b"") + b", 0.0, 1.0);"]
     if alpha_test:
         lines.append(b"    if (!sifacAlphaTest(sifacAlpha)) {discard;}")
     lines += [b"    SV_Target0.xyz = (clamp(sifacTexel.xyz * sifacColor.xyz, 0.0, 1.0) + _EmissiveColor.xyz)"
@@ -330,7 +345,7 @@ def builtin_fragment(version, inputs, *, vertex_color, alpha_test):
     return b"\n".join(lines)
 
 
-def _builtin_program(raw, alpha_test):
+def _builtin_program(raw, alpha_test, node_alpha=False):
     reader = EndianBinaryReader(raw, endian="<")
     variant = ShaderSubProgram(reader)
     code = variant.m_ProgramCode
@@ -352,7 +367,8 @@ def _builtin_program(raw, alpha_test):
     vertex = vertex.replace(b"in mediump vec4 in_COLOR0;", b"in highp vec4 in_COLOR0;").replace(
         b"out mediump vec4 vs_COLOR0;", b"out highp vec4 vs_COLOR0;")
     rewritten = vertex + found + builtin_fragment(version.group(1), [line for line, _ in inputs],
-                                                  vertex_color=vertex_color, alpha_test=alpha_test)
+                                                  vertex_color=vertex_color, alpha_test=alpha_test,
+                                                  **({"node_alpha": True} if node_alpha else {}))
     return _replace_program_code(raw, reader, variant, rewritten)
 
 
@@ -363,8 +379,13 @@ def _property(template, name, description, type_, default):
     return prop
 
 
-def builtin_shader_tree(template, *, alpha_test):
-    """Return the local SIFAC builtin unlit Shader tree compiled into a copy of the AS/General/Transparent template."""
+def builtin_shader_tree(template, *, alpha_test, node_alpha=False):
+    """Return the local SIFAC builtin unlit Shader tree compiled into a copy of the AS/General/Transparent template.
+
+    ``node_alpha`` (default off; not with ``alpha_test``) adds the float property ``_NodeAlpha`` (default 1) that
+    multiplies the fragment alpha.
+    """
+    require(not (alpha_test and node_alpha), "The node alpha applies only to the blended builtin unlit program.")
     shader = template.read_typetree(check_read=True)
     parsed = shader["m_ParsedForm"]
     require(parsed["m_Name"] == TEMPLATE and shader["platforms"] == [9] and shader["offsets"] == [0]
@@ -378,7 +399,8 @@ def builtin_shader_tree(template, *, alpha_test):
             and passes[0]["m_State"]["rtBlend0"]["srcBlend"]["name"] == "_BlendSrc",
             "The transparent template has an incompatible render pass.")
     blob = CompressionHelper.decompress_lz4(bytes(shader["compressedBlob"]), shader["decompressedLengths"][0])
-    updated, programs = _rewrite_programs(blob, lambda raw: _builtin_program(raw, alpha_test))
+    updated, programs = _rewrite_programs(blob, (lambda raw: _builtin_program(raw, alpha_test, True)) if node_alpha
+                                          else (lambda raw: _builtin_program(raw, alpha_test)))
     packed = CompressionHelper.compress_lz4(updated)
     name = BUILTIN_CUTOUT if alpha_test else BUILTIN
     shader.update(m_Name=name, m_Dependencies=[], compressedBlob=list(packed), compressedLengths=[len(packed)],
@@ -403,6 +425,8 @@ def builtin_shader_tree(template, *, alpha_test):
     if alpha_test:
         floats += [_property(props["_BlendSrc"], "_AlphaTestCompare", "AlphaTestCompare", 2, 6.),
                    _property(props["_BlendSrc"], "_AlphaTestReference", "AlphaTestReference", 2, 127.)]
+    if node_alpha:
+        floats.append(_property(props["_BlendSrc"], NODE_ALPHA, "NodeAlpha", 2, 1.))
     emission = _property(props["_TintColor"], "_EmissiveColor", "Emission Color", 0, (0., 0., 0., 1.))
     stencil = [prop for key, prop in props.items() if key.startswith("_Stencil")]
     parsed["m_PropInfo"]["m_Props"] = [props["_MainTex"], props["_TintColor"], emission, *floats, *stencil]
@@ -477,11 +501,44 @@ def _render_type(row):
     return "Transparent" if row["blend"]["enabled"] else "Opaque"
 
 
-def bind_source_render_states(raw, plan, emission_sources, transparent_template):
-    """Return the stage bytes and a receipt; the bytes are ``raw`` itself when no material is bound."""
+def node_alpha_refusal(row):
+    """Why a planned material cannot take the node alpha (None when it can).
+
+    At node alpha 0 the source skips the draw (entry+0xac bit 2, eboot 0x46c0a9 / 0x45c850); a fragment with alpha 0
+    leaves the target unchanged only with an additive colour blend whose source factor is SrcAlpha and whose
+    destination factors keep the target, no depth write and no alpha test.
+    """
+    blend = row.get("blend") or {}
+    if row.get("realization") != "builtinUnlit":
+        return f"realization {row.get('realization')} is not the blended builtin unlit program"
+    if not blend.get("enabled"):
+        return "blending is off"
+    (op, src, dst), (op_alpha, _, dst_alpha) = blend["colour"], blend["alpha"]
+    if (op, op_alpha) != ("add", "add") or src != "srcAlpha" or {dst, dst_alpha} - {"one", "oneMinusSrcAlpha"}:
+        return f"blend {blend['colour']} / {blend['alpha']} does not keep the target at alpha 0"
+    if row["depthWrite"] or row["alphaTest"]["enabled"]:
+        return "a depth-writing or alpha-tested draw differs from a skipped draw at alpha 0"
+    return None
+
+
+def bind_source_render_states(raw, plan, emission_sources, transparent_template, *, node_alpha=frozenset()):
+    """Return the stage bytes and a receipt; the bytes are ``raw`` itself when no material is bound.
+
+    ``node_alpha`` (default empty = the previous behaviour): the materials that take a node alpha curve; the
+    builtin unlit program gains ``_NodeAlpha`` and the receipt gains ``nodeAlpha`` (see the module notes).
+    """
     rows = plan["materials"]
     bound = {name: row for name, row in rows.items() if row["realization"] in BOUND}
     receipt = {key: plan[key] for key in ("schema", "rule", "cull", "materials")}
+    node_alpha = frozenset(node_alpha)
+    for name in sorted(node_alpha):
+        refusal = node_alpha_refusal(rows.get(name, {}))
+        require(refusal is None, f"The node alpha material '{name}' cannot be realized: {refusal}.")
+    if node_alpha:
+        receipt["nodeAlpha"] = {"rule": NODE_ALPHA_RULE, "property": NODE_ALPHA, "shader": BUILTIN,
+                                "materials": sorted(node_alpha),
+                                "savedDefault": sorted(name for name, row in bound.items()
+                                                       if row["realization"] == "builtinUnlit")}
     if not bound:
         return raw, receipt
     expected_scene = scene_identity(raw)
@@ -524,6 +581,8 @@ def bind_source_render_states(raw, plan, emission_sources, transparent_template)
             require("_TintColor" in colors and "_MainTex" in dict(saved["m_TexEnvs"]),
                     "A program-less stage material lacks its tint colour or main texture.")
             floats.update(_material_floats(row))
+            if node_alpha and row["realization"] == "builtinUnlit":
+                floats[NODE_ALPHA] = 1.
             tree["m_ShaderKeywords"] = VERTEX_COLOR_KEYWORD
         if row["alphaTest"]["enabled"]:
             floats.update(_AlphaTestCompare=float(row["alphaTest"]["compare"]),
@@ -542,7 +601,9 @@ def bind_source_render_states(raw, plan, emission_sources, transparent_template)
             tree, count = emission_cutout_tree(emission)
             _append(shared, emission, path, tree, emission.type_id)
         else:
-            tree, count = builtin_shader_tree(transparent_template, alpha_test=label == BUILTIN_CUTOUT)
+            cutout = label == BUILTIN_CUTOUT
+            tree, count = builtin_shader_tree(transparent_template, alpha_test=cutout,
+                                              **({"node_alpha": True} if node_alpha and not cutout else {}))
             if template_type is None:
                 shared.types.append(transparent_template.serialized_type)
                 template_type = len(shared.types) - 1
