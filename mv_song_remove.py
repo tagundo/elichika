@@ -22,11 +22,19 @@ song are deleted, and a deck, MV deck or home screen that uses one of the song's
 the original costume back (the costume the newest known version used for that member and slot, or
 the member's starting costume) when the player owns it; otherwise the removal is blocked.
 
-The removal runs under ``database_maintenance.guard`` with the game server stopped. A restorable
+The removal runs under ``database_maintenance.guard`` with the game server stopped (checked through
+the app's server controller, /proc, or the process list where there is no /proc). A restorable
 backup (the MV Studio backup layout: every GL catalog, userdata.db, the song's chart, motion and
-review files) is taken inside the write transaction; MV files the game no longer names move into
-that backup. A hidden ``.mv-remove.json`` in the backup records the progress, so an interrupted
-removal is finished (or recognised as not done) the next time Remove MV or an MV install runs.
+review files) is written under a hidden name inside the write transaction and renamed when
+complete. The same transaction records the clean-up still to do in masterdata (``PENDING``): the
+MV files the game no longer names move into the backup, and the song's files are deleted after
+every kept backup that names them has its own copy. A clean-up that stops or fails is finished by
+the next Remove MV or MV install of this runtime; nothing outside the song's own file names is ever
+deleted from that record.
+
+Known limit: when the song was installed by an Elichika without install records (or next to such
+songs), the stock ``main`` package header of the asset catalogs is not known, so it is recounted
+from the remaining files instead of restored; the game reads it the same way.
 
 Command line (stop the server first):
 

@@ -106,15 +106,20 @@ Options: `--host 0.0.0.0` (LAN), `--port 8772`, `--no-browser`.
 (`.sifasmv`), installs that stopped halfway, and songs made in MV Studio. Original game songs are
 never listed.
 
-- **Review removal** changes nothing. It shows the game rows, chart, motion and review files and MV
-  files that go, the player data that changes (records of the song; decks and the home screen that
-  use one of its costumes get the original costume back), and what stays: rows another MV still
-  uses, SIFAC stage library files, and MV files no installed MV claims. A review is blocked while a
-  live or a profile showcase uses the song, or when a player does not own the original costume.
+- **Review removal** changes nothing. It shows the game rows (counted, and by key under *Removed
+  rows*), chart, motion and review files and MV files that go, the player data that changes (records
+  of the song; decks and the home screen that use one of its costumes get the original costume
+  back), and what stays: rows another MV still uses, SIFAC stage library files, and MV files no
+  installed MV claims. A review is blocked while a live or a profile showcase uses the song, or
+  when a player does not own the original costume.
 - **Remove this MV** asks once more, then stops the server, makes a restorable backup (every GL
   catalog, `userdata.db`, the song's files; its MV files move into the backup), removes the song in
-  one transaction and, in the app, starts the server again. *Restore Database* brings it back.
-- What an MV file installed is taken from the install record that Install MV keeps; for older
-  installs, from the same MV file in the MV folders, or worked out from the song ID. MV Studio songs
-  go through MV Studio's own removal.
+  one transaction and, in the app, starts the server again if it was running. *Restore Database*
+  brings it back; every kept backup keeps its own copy of the files a later removal deletes.
+- What an MV file installed is taken from the install record that Install MV keeps, without the
+  rows the install found already in the game; for older installs, from the same MV file in the MV
+  folders, or worked out from the song ID. Rows that look like original game data are never removed.
+  MV Studio songs go through MV Studio's own removal.
+- If moving or deleting a file fails after the removal, the MV is still removed; the clean-up is
+  finished the next time Remove MV or Install MV runs.
 - Without the panel: Developer Menu → *Remove an installed MV* (`python3 mv_song_remove.py`).
