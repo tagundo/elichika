@@ -23,12 +23,17 @@ constexpr char stage_shader_prefix[] = "Elichika/Member/stage_";
 enum class Status { pending, absent, ready, rejected };
 enum class Added { ok, full, failed };
 void *refuse_retain = nullptr; // A GC handle that cannot be allocated.
+void *refuse_retain_once = nullptr; // The same, for one attempt only.
 struct Retained {
     void *object = nullptr;
     bool handle = false;
     void *get() const { return object; }
     bool retain(void *value) {
         if (value && value == refuse_retain) return false;
+        if (value && value == refuse_retain_once) {
+            refuse_retain_once = nullptr;
+            return false;
+        }
         handle = value != nullptr;
         object = value;
         return handle;
@@ -44,7 +49,7 @@ struct Slot {
 };
 enum Kind { KScene, KMarker, KShader, KMaterial, KRenderer, KTransform, KModel };
 struct Object { Kind kind; };
-struct Array { size_t size; const void *items[8]; };
+struct Array { size_t size; const void *items[72]; };
 struct Shader : Object { const char *name; };
 struct Material : Object { const char *label; void *shader; Array *keywords; int32_t queue; int32_t *texture; };
 struct Transform : Object { const char *name; Transform *parent; };
@@ -89,7 +94,7 @@ Shader other_song{{KShader}, "Elichika/Member/s9300001_0001_fedcba9876543210_ton
 Shader edited{{KShader}, "Custom/ToolEditedToon"};
 Array original{2, {u"CHEEK", u"RIM"}}, empty{0, {}};
 bool has_carrier = true, carrier_ok = true, cast_ok = true;
-Material *fail_on = nullptr;
+Material *fail_on = nullptr, *fail_restore = nullptr, *keywords_null_once = nullptr;
 Model *cast[max_members]{};
 std::vector<std::string> writes, logs;
 double clock_value = 0;
@@ -112,7 +117,12 @@ void *element(void *arr, uint32_t index) { return const_cast<void *>(static_cast
 Result invoke(Op method, void *self, void **args = nullptr) {
     switch (method) {
         case GetShader: return {true, static_cast<Material *>(self)->shader};
-        case Keywords: return {true, static_cast<Material *>(self)->keywords};
+        case Keywords:
+            if (self == keywords_null_once) {
+                keywords_null_once = nullptr;
+                return {true, nullptr};
+            }
+            return {true, static_cast<Material *>(self)->keywords};
         case Texture: return {true, static_cast<Material *>(self)->texture};
         case TransformOf:
             if (static_cast<Object *>(self)->kind == KRenderer) return {true, static_cast<Renderer *>(self)->transform};
@@ -137,7 +147,7 @@ bool invoke_void(Op method, void *self, void **args) {
     if (method == SetShader) {
         const bool to_stage = args[0] == &stage_shader;
         writes.push_back(std::string(to_stage ? "stage " : "stock ") + material.label);
-        if (to_stage && &material == fail_on) return false;
+        if (&material == (to_stage ? fail_on : fail_restore)) return false;
         material.shader = args[0];
         material.queue = 4000;
         material.keywords = &empty;
@@ -200,8 +210,8 @@ void reset_cast() {
     for (auto &member : cast) member = nullptr;
     writes.clear();
     logs.clear();
-    fail_on = nullptr;
-    refuse_retain = nullptr;
+    fail_on = fail_restore = keywords_null_once = nullptr;
+    refuse_retain = refuse_retain_once = nullptr;
     clock_value += 10;
 }
 
@@ -324,29 +334,122 @@ int main() {
         "W Original MV stage performer lighting skipped member 1: one of its materials could not be recorded"}));
     assert(logs.back() == "I Original MV stage performer lighting bound to 2 materials");
 
-    // Unreadable renderers skip their member. A member scanned later that
-    // shares a material with it is skipped too, so the shared one stays stock.
+    // A material whose keywords cannot be read once, or whose handle cannot
+    // be allocated once, still marks the member that draws it, so a member
+    // scanned later that draws it too stays unlit with it.
     reset_cast();
-    Material *h0 = material("h0");
-    cast[0] = model({{a1}, {h0}});
-    static_cast<Renderer *>(element(cast[0]->renderers, 0))->materials = nullptr;
-    cast[1] = model({{b0}});
-    cast[2] = model({{h0}});
-    cast[11] = new Model{{KModel}, new Transform{{KTransform}, "Model", nullptr}, nullptr};
+    Material *x0 = material("x0"), *x1 = material("x1");
+    cast[0] = model({{x0, x1}});
+    cast[1] = model({{x0}});
+    cast[2] = model({{b0}});
+    keywords_null_once = x0;
     assert(update(&live, &scene) == Status::ready);
     assert((writes == std::vector<std::string>{"stage b0"}));
-    assert(untouched(a1) && untouched(h0) && lit(b0));
+    assert(untouched(x0) && untouched(x1) && lit(b0));
+    assert(session.count == 3 && session.slots[0].members == 3); // member 1 joined the slot of x0
+    assert((warnings() == std::vector<std::string>{
+        "W Original MV stage performer lighting skipped member 0: one of its materials could not be recorded",
+        "W Original MV stage performer lighting skipped member 1: it shares a material with a skipped member"}));
+    assert(logs.back() == "I Original MV stage performer lighting bound to 1 materials");
+    reset_cast();
+    cast[0] = model({{x0, x1}});
+    cast[1] = model({{x0}});
+    cast[2] = model({{b0}});
+    refuse_retain_once = x0;
+    assert(update(&live, &scene) == Status::ready);
+    assert((writes == std::vector<std::string>{"stage b0"}));
+    assert(untouched(x0) && untouched(x1) && lit(b0));
+    assert((warnings() == std::vector<std::string>{
+        "W Original MV stage performer lighting skipped member 0: one of its materials could not be recorded",
+        "W Original MV stage performer lighting skipped member 1: it shares a material with a skipped member"}));
+
+    // A renderer that cannot be checked (more than 64 materials, or not under
+    // the model) is not lit, but its materials are still noted: a member that
+    // draws one of them stays unlit as well, and everyone else is lit.
+    reset_cast();
+    Material *h0 = material("h0"), *h1 = material("h1");
+    cast[0] = model({{a1}, {h0}});
+    static_cast<Renderer *>(element(cast[0]->renderers, 1))->materials->size = 65;
+    cast[1] = model({{b0}});
+    cast[2] = model({{h0}});
+    cast[3] = model({{h1}});
+    static_cast<Renderer *>(element(cast[3]->renderers, 0))->transform->parent = nullptr;
+    cast[4] = model({{a0, h1}});
+    assert(update(&live, &scene) == Status::ready);
+    assert((writes == std::vector<std::string>{"stage b0"}));
+    assert(untouched(a1) && untouched(h0) && untouched(h1) && untouched(a0) && lit(b0));
+    assert((warnings() == std::vector<std::string>{
+        "W Original MV stage performer lighting skipped member 0: a renderer has more materials than can be checked",
+        "W Original MV stage performer lighting skipped member 3: a renderer's place in the model could not be read",
+        "W Original MV stage performer lighting skipped member 2: it shares a material with a skipped member",
+        "W Original MV stage performer lighting skipped member 4: it shares a material with a skipped member"}));
+    assert(logs.back() == "I Original MV stage performer lighting bound to 1 materials");
+
+    // Materials that cannot be read at all could be shared with anyone, so
+    // nobody is lit for this cast. A new cast is collected again.
+    reset_cast();
+    Material *h2 = material("h2");
+    cast[0] = model({{a1}, {h2}});
+    static_cast<Renderer *>(element(cast[0]->renderers, 0))->materials = nullptr;
+    cast[1] = model({{b0}});
+    cast[11] = new Model{{KModel}, new Transform{{KTransform}, "Model", nullptr}, nullptr};
+    assert(update(&live, &scene) == Status::ready && writes.empty());
+    assert(untouched(a1) && untouched(h2) && untouched(b0));
     assert((warnings() == std::vector<std::string>{
         "W Original MV stage performer lighting skipped member 0: a renderer's materials could not be read",
         "W Original MV stage performer lighting skipped member 11: its renderers could not be read",
-        "W Original MV stage performer lighting skipped member 2: it shares a material with a skipped member"}));
-    assert(logs.back() == "I Original MV stage performer lighting bound to 1 materials");
+        "W Original MV stage performer lighting skipped member 1: another member's materials could not all be read"}));
+    assert(logs.back() == "I Original MV stage performer lighting bound to 0 materials");
+    cast[0] = model({{a1}, {h2}});
+    cast[11] = nullptr;
+    clock_value += 1;
+    assert(update(&live, &scene) == Status::ready && lit(a1) && lit(h2) && lit(b0));
 
-    // The cast cannot be retained: nothing is changed and the next refresh
-    // tries again instead of latching.
+    // The game's shader cannot be put back on a skipped member's material:
+    // it is counted as lit, warned about, and put back at the next refresh.
+    reset_cast();
+    cast[0] = model({{a0}});
+    cast[1] = model({{f0, f1}});
+    fail_on = f1;
+    fail_restore = f0;
+    assert(update(&live, &scene) == Status::ready);
+    assert((writes == std::vector<std::string>{"stage a0", "stage f0", "stage f1", "stock f0"}));
+    assert(lit(a0) && f0->shader == &stage_shader && untouched(f1));
+    assert((warnings() == std::vector<std::string>{
+        "W Original MV stage performer lighting skipped member 1: the stage shader could not be applied to one of its materials",
+        "W Could not restore all original MV performer shaders"}));
+    assert(logs.back() == "I Original MV stage performer lighting bound to 2 materials");
+    fail_restore = nullptr;
+    clock_value += 1;
+    writes.clear();
+    logs.clear();
+    assert(update(&live, &scene) == Status::ready);
+    assert((writes == std::vector<std::string>{"stock f0"}) && logs.empty());
+    assert(lit(a0) && untouched(f0) && untouched(f1));
+    clock_value += 1;
+    writes.clear();
+    assert(update(&live, &scene) == Status::ready && writes.empty());
+
+    // A hand prop that draws a skipped member's body material: that material
+    // is not lit anyway, so the prop holder is still lit.
+    reset_cast();
+    Material *z0 = material("z0");
+    z0->keywords = nullptr;
+    cast[0] = model({{x0, z0}});
+    cast[1] = model({{b0}}, {{x0}});
+    assert(update(&live, &scene) == Status::ready);
+    assert((writes == std::vector<std::string>{"stage b0"}));
+    assert(untouched(x0) && lit(b0));
+    assert((warnings() == std::vector<std::string>{
+        "W Original MV stage performer lighting skipped member 0: one of its materials could not be recorded"}));
+
+    // The cast cannot be retained: nothing is changed, nothing is collected
+    // (so no member warning), and the next refresh tries again instead of
+    // latching.
     reset_cast();
     cast[0] = model({{a0}});
     cast[1] = model({{b0}});
+    cast[2] = model({{d0}});
     refuse_retain = cast[1];
     assert(update(&live, &scene) == Status::pending && writes.empty() && !session.count);
     assert(untouched(a0) && untouched(b0));
@@ -399,6 +502,35 @@ int main() {
         "W Original MV stage performer lighting skipped member 1: the performer material limit is reached",
         "W Original MV stage performer lighting skipped member 3: the performer material limit is reached"}));
     assert(logs.back() == "I Original MV stage performer lighting bound to 2 materials");
+
+    // An earlier member that shares a material with the member that overflows
+    // is skipped with it, or that member would be half-lit.
+    reset_cast();
+    cast[0] = model({{a0, a1}});
+    cast[1] = model({{b0}});
+    cast[2] = model({{a1, g0, g1, g2}});
+    assert(update(&live, &scene) == Status::ready);
+    assert((writes == std::vector<std::string>{"stage b0"}));
+    assert(untouched(a0) && untouched(a1) && untouched(g0) && lit(b0));
+    assert((warnings() == std::vector<std::string>{
+        "W Original MV stage performer lighting skipped member 2: the performer material limit is reached",
+        "W Original MV stage performer lighting skipped member 0: it shares a material with a skipped member"}));
+
+    // More hand-prop materials than can be noted: one of them could be a body
+    // material of anyone, so nobody is lit for this cast.
+    reset_cast();
+    Material *p0 = material("p0"), *p1 = material("p1"), *p2 = material("p2"), *p3 = material("p3");
+    Material *p4 = material("p4");
+    cast[0] = model({{a0}}, {{p0, p1, p2}, {p3, p4}});
+    cast[1] = model({{p4}});
+    cast[2] = model({{b0}});
+    assert(update(&live, &scene) == Status::ready && writes.empty());
+    assert(untouched(a0) && untouched(p4) && untouched(b0));
+    assert((warnings() == std::vector<std::string>{
+        "W Original MV stage performer lighting skipped member 0: it has more hand-prop materials than can be checked",
+        "W Original MV stage performer lighting skipped member 1: another member's materials could not all be read",
+        "W Original MV stage performer lighting skipped member 2: another member's materials could not all be read"}));
+    assert(logs.back() == "I Original MV stage performer lighting bound to 0 materials");
 #endif
 }
 """
@@ -414,7 +546,7 @@ class MemberLightingTest(unittest.TestCase):
     def test_members_are_lit_or_left_untouched_one_by_one(self):
         self.run_harness(512)
 
-    def test_material_limit_skips_only_the_member_that_overflows(self):
+    def test_full_tables_skip_members_without_half_lighting(self):
         self.run_harness(4)
 
     def test_harness_structs_match_the_header(self):
