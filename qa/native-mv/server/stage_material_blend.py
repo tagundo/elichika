@@ -40,6 +40,15 @@ material, the node byte +0x47 enters Mod.a), and every material bound to it save
 ``_TintColor`` stays as it is. Only a blended, non-depth-writing, non-alpha-tested builtin unlit material can take
 it, with a blend that leaves the target unchanged at alpha 0 (where the source skips the draw).
 
+``cull_rule`` (default ``"generic"`` = the previous behaviour: every material keeps the generic Back culling, C16;
+adapter A12a): ``"mesh_5e"`` takes the source per-draw cull (R18 D1c uv C16; ``webtools.core.sifac_stage_cull``):
+a draw is culled Back when its BML MESH payload byte +0x5e is 0 and drawn without culling otherwise, and every draw
+of one material must agree. The plan then records each material's ``cull`` and ``cullSource``. A builtin unlit
+material that the source does not cull saves ``_Cull = 0`` (Off); a StageEmission material that the source does not
+cull is bound to ``Elichika/StageEmissionTwoSided``, a copy of the local StageEmission with the same programs and
+ParsedForm whose passes cull nothing (``emission_two_sided_tree``). Any other material the source does not cull
+(a programmed cutout, a material off the stage emission shader, an unresolved row) is refused.
+
 For an alpha-tested program-less material the plan also records ``alphaTestCoverage``: whether the source test
 can keep any fragment at all (``program_less_alpha_coverage``). The builtin program tests ``a = sat(T.a * C.a)``
 with every factor of C.a at most 1, so when no level up to that of the texture's largest alpha passes, the source
@@ -70,10 +79,13 @@ BUILTIN = "Elichika/SIFACBuiltinUnlit"
 BUILTIN_CUTOUT = "Elichika/SIFACBuiltinUnlitCutout"
 EMISSION = "Elichika/StageEmission"
 EMISSION_CUTOUT = "Elichika/StageEmissionCutout"
+EMISSION_TWO_SIDED = "Elichika/StageEmissionTwoSided"
 TEMPLATE = "AS/General/Transparent"
 BOUND = {"builtinUnlit": BUILTIN, "builtinUnlitCutout": BUILTIN_CUTOUT, "emissionCutout": EMISSION_CUTOUT}
 BASE_QUEUE, TRANSPARENT_QUEUE, DEFAULT_PRIORITY = 2000, 3000, 128
 LEQUAL, ALWAYS, CULL_BACK = 4., 8., 2.
+CULL_OFF = 0.
+CULL_RULES = ("generic", "mesh_5e")
 VERTEX_COLOR_KEYWORD = "_VERTEX_COLOR_ON"
 ALPHA_TEST_KEYWORD = "_ALPHATEST_ON"
 # GCN blend factor and combine names (ModTools MAD_BLEND_FACTOR / MAD_BLEND_COMBINE) -> Unity BlendMode / BlendOp.
@@ -88,6 +100,9 @@ NODE_ALPHA_RULE = ("SIFAC node alpha (R18 D1c c14, eboot 0x46c7eb): Mod = pass x
                    "near-camera fade steps the node byte +0x47, so the builtin unlit alpha is sat(T.a * C.a * "
                    "_NodeAlpha) with C = vertex colour * _TintColor; _NodeAlpha = node alpha / 255, 1 when unfaded")
 CULL_NOTE = "generic default (Back, the stage shader's culling); no MAD render bit selects culling (C16)"
+CULL_MESH_NOTE = ("source per-draw cull (R18 D1c uv C16, eboot 0x4700f0 / 0x47b380): BML MESH payload byte +0x5e == 0 "
+                  "-> Back, otherwise no culling, one value per material; builtin unlit materials take _Cull, "
+                  "StageEmission materials drawn without culling use " + EMISSION_TWO_SIDED)
 RULE = ("MAD render state (R18 D1 DECISIONS 1.3/1.5): preset = w7 byte 1 only when w2 & 2 (else 1 = off); "
         "program-less rows -> builtin unlit program rgb = (sat(T*C) + E.rgb) * E.a, a = sat(T.a*C.a); "
         "alpha test (w3 & 8 && w4 & 8) keeps floor(sat(a)*255.5) CMP ref, ZWrite On, alpha-to-mask; "
@@ -209,9 +224,34 @@ def _discarded_note(coverage, alpha_test):
             "material, which keeps the exact source clip (DECISIONS 1.5d), draws 0 px (R18 D1b)")
 
 
-def plan_source_render_states(render_states, stage, curves=()):
-    """Return the realization plan of every decoded MAD row (pure; the editor and standalone stages share it)."""
+def _plan_cull(rows, emission, draw_cull):
+    """Give every drawn material its source cull (``cull_rule="mesh_5e"``); refuse what the bind cannot realize."""
+    sources = draw_cull["materials"]
+    for name, row in rows.items():
+        if row["realization"] == "absent":
+            continue
+        source = sources.get(name)
+        require(source is not None and source.get("cull") in ("back", "none"),
+                f"The stage material '{name}' has no source draw cull.")
+        row["cull"] = source["cull"]
+        row["cullSource"] = {"mesh5e": source["mesh5e"], "draws": source["draws"]}
+        if source["cull"] == "none":
+            realization = row["realization"]
+            require(realization in ("builtinUnlit", "builtinUnlitCutout")
+                    or (realization == "emission" and name in emission),
+                    f"The source draws '{name}' without culling, which its realization {realization} cannot express.")
+
+
+def plan_source_render_states(render_states, stage, curves=(), *, cull_rule="generic", draw_cull=None):
+    """Return the realization plan of every decoded MAD row (pure; the editor and standalone stages share it).
+
+    ``cull_rule`` / ``draw_cull`` (default ``"generic"`` / None = the previous behaviour): ``"mesh_5e"`` with the
+    ``sifac_stage_cull.read_draw_cull`` result of the stage BML (module notes).
+    """
     from webtools.core.sifac_stage_emission import decode_mad_render_state
+
+    require(cull_rule in CULL_RULES and (draw_cull is None) == (cull_rule == "generic"),
+            "Choose a supported cull rule; the source cull rule needs the decoded source draw cull.")
 
     names = {row["name"] for row in stage["hierarchy"]["materials"]}
     emission = emission_material_names(stage["sourceMaterialEmission"])
@@ -270,6 +310,10 @@ def plan_source_render_states(render_states, stage, curves=()):
                 else:
                     reasons.append("a blend preset on a programmed material is not applied")
         row["realization"] = "unresolved" if reasons else realization
+    if cull_rule == "mesh_5e":
+        _plan_cull(rows, emission, draw_cull)
+        return {"schema": SCHEMA, "rule": RULE.replace("cull = generic default", "cull = BML MESH +0x5e per draw"),
+                "cull": CULL_MESH_NOTE, "cullRule": cull_rule, "materials": rows}
     return {"schema": SCHEMA, "rule": RULE, "cull": CULL_NOTE, "materials": rows}
 
 
@@ -481,6 +525,24 @@ def emission_cutout_tree(source):
     return tree, programs
 
 
+def emission_two_sided_tree(source):
+    """Return a copy of the local StageEmission that culls nothing: the same program blob and ParsedForm, with every
+    pass culling Off (fixed value 0) instead of Back, under the name ``EMISSION_TWO_SIDED``."""
+    tree = _current_tree(source)
+    parsed = tree["m_ParsedForm"]
+    require(parsed["m_Name"] == EMISSION and tree["platforms"] == [9] and tree["offsets"] == [0]
+            and tree["compressedLengths"] == [len(tree["compressedBlob"])] and len(tree["decompressedLengths"]) == 1,
+            "Choose the stage's local StageEmission shader.")
+    passes = [item for group in parsed["m_SubShaders"] for item in group["m_Passes"]]
+    require(passes and all(item["m_State"]["culling"] == _float_value(CULL_BACK) for item in passes),
+            "The stage shader needs fixed Back culling on every pass.")
+    for item in passes:
+        item["m_State"]["culling"] = _float_value(CULL_OFF)
+    tree["m_Name"] = EMISSION_TWO_SIDED
+    parsed["m_Name"] = EMISSION_TWO_SIDED
+    return tree, 0
+
+
 def _color(values, label):
     require(isinstance(values, (list, tuple)) and len(values) == 4
             and all(type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1 for value in values),
@@ -491,8 +553,16 @@ def _color(values, label):
 def _material_floats(row):
     floats = unity_blend_state(row["blend"])
     floats.update(_ZTest=LEQUAL if row["depthTest"] else ALWAYS, _ZWrite=1. if row["depthWrite"] else 0.,
-                  _Cull=CULL_BACK)
+                  _Cull=CULL_OFF if row.get("cull") == "none" else CULL_BACK)
     return floats
+
+
+def _kind(row):
+    """The binding kind of a plan row: its realization, or ``emissionTwoSided`` for a StageEmission material that the
+    source draws without culling (``cull_rule="mesh_5e"``)."""
+    if row["realization"] == "emission" and row.get("cull") == "none":
+        return "emissionTwoSided"
+    return row["realization"]
 
 
 def _render_type(row):
@@ -528,8 +598,11 @@ def bind_source_render_states(raw, plan, emission_sources, transparent_template,
     builtin unlit program gains ``_NodeAlpha`` and the receipt gains ``nodeAlpha`` (see the module notes).
     """
     rows = plan["materials"]
-    bound = {name: row for name, row in rows.items() if row["realization"] in BOUND}
+    shader_of = {**BOUND, "emissionTwoSided": EMISSION_TWO_SIDED}
+    bound = {name: row for name, row in rows.items() if _kind(row) in shader_of}
     receipt = {key: plan[key] for key in ("schema", "rule", "cull", "materials")}
+    if "cullRule" in plan:
+        receipt["cullRule"] = plan["cullRule"]
     node_alpha = frozenset(node_alpha)
     for name in sorted(node_alpha):
         refusal = node_alpha_refusal(rows.get(name, {}))
@@ -552,21 +625,29 @@ def bind_source_render_states(raw, plan, emission_sources, transparent_template,
     files = {obj.assets_file.name for obj in materials.values()}
     require(len(files) == 1, "The source render-state materials are not in one shared stage file.")
     shared = next(iter(materials.values())).assets_file
-    kinds = {row["realization"] for row in bound.values()}
+    kinds = {_kind(row) for row in bound.values()}
     next_id = max(shared.objects) + 1
-    shader_ids = {BOUND[kind]: next_id + index for index, kind in enumerate(sorted(kinds))}
+    shader_ids = {shader_of[kind]: next_id + index for index, kind in enumerate(sorted(kinds))}
     keys = {(shared.name, obj.path_id) for obj in materials.values()}
     original = _fingerprint(env, keys)
 
     emission = None
-    if "emissionCutout" in kinds:
+    if kinds & {"emissionCutout", "emissionTwoSided"}:
         sources = [obj for obj in shared.objects.values() if obj.type.name == "Shader" and obj.peek_name() == EMISSION]
-        require(len(sources) == 1, "Alpha-tested programmed materials need the stage's one local StageEmission shader.")
+        require(len(sources) == 1, "Alpha-tested or two-sided programmed materials need the stage's one local "
+                                   "StageEmission shader.")
         emission, = sources
     expected = {}
     for name, obj in sorted(materials.items()):
         row = bound[name]
         tree = _current_tree(obj)
+        if _kind(row) == "emissionTwoSided":
+            require(tree["m_Shader"] == {"m_FileID": 0, "m_PathID": emission.path_id},
+                    "A two-sided programmed material is not on the stage emission shader.")
+            tree["m_Shader"] = {"m_FileID": 0, "m_PathID": shader_ids[EMISSION_TWO_SIDED]}
+            obj.save_typetree(tree)
+            expected[name] = tree
+            continue
         saved = tree["m_SavedProperties"]
         colors, floats = dict(saved["m_Colors"]), dict(saved["m_Floats"])
         if row["realization"] == "emissionCutout":
@@ -588,7 +669,7 @@ def bind_source_render_states(raw, plan, emission_sources, transparent_template,
             floats.update(_AlphaTestCompare=float(row["alphaTest"]["compare"]),
                           _AlphaTestReference=float(row["alphaTest"]["reference"]))
         saved.update(m_Colors=list(colors.items()), m_Floats=list(floats.items()))
-        tree["m_Shader"] = {"m_FileID": 0, "m_PathID": shader_ids[BOUND[row["realization"]]]}
+        tree["m_Shader"] = {"m_FileID": 0, "m_PathID": shader_ids[shader_of[row["realization"]]]}
         tree["m_CustomRenderQueue"] = row["queue"]
         tree["stringTagMap"] = list({**dict(tree["stringTagMap"]), "RenderType": _render_type(row)}.items())
         obj.save_typetree(tree)
@@ -597,8 +678,8 @@ def bind_source_render_states(raw, plan, emission_sources, transparent_template,
     shaders, programs = {}, {}
     template_type = None
     for label, path in sorted(shader_ids.items(), key=lambda item: item[1]):
-        if label == EMISSION_CUTOUT:
-            tree, count = emission_cutout_tree(emission)
+        if label in (EMISSION_CUTOUT, EMISSION_TWO_SIDED):
+            tree, count = (emission_cutout_tree if label == EMISSION_CUTOUT else emission_two_sided_tree)(emission)
             _append(shared, emission, path, tree, emission.type_id)
         else:
             cutout = label == BUILTIN_CUTOUT

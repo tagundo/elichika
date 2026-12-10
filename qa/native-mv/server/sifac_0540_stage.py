@@ -110,7 +110,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                   controller_palette=(9, 9), skip_empty_laser_rig=False, source_render_states=False,
                   source_draw_order=False, byte_quantized_ramps=False, time_varying_takes=False,
                   restore_rest_on_removal=False, l0_lane_ends=False, loop2="lane", material_lane_ends=False,
-                  skinned_draws=False, skin_template=None, node_near_fade=None):
+                  skinned_draws=False, skin_template=None, node_near_fade=None, cull_rule="generic"):
     """Compose the editor stage and its motion document.
 
     ``skip_empty_laser_rig`` (default off = the previous behaviour): when the song resolves no source laser
@@ -172,6 +172,13 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     The builtin unlit program multiplies ``_NodeAlpha`` into the alpha; the cue-fade curves are unchanged. The
     transform, material and node alpha keys together must stay below ``MAX_KEYS`` (no decimation). The receipt
     gains ``nodeNearFades``.
+
+    ``cull_rule`` (default ``"generic"`` = the previous behaviour, Back culling for every material; only together with
+    ``source_render_states``): ``"mesh_5e"`` reads the source per-draw cull from the stage BML
+    (``webtools.core.sifac_stage_cull``, R18 D1c uv C16: BML MESH payload byte +0x5e == 0 -> Back, otherwise none)
+    and realizes it per material (``stage_material_blend``, A12a): builtin unlit materials save ``_Cull`` 0 and
+    StageEmission materials move to the two-sided StageEmission copy. ``sourceRenderStates`` then records the rule
+    and every material's ``cull`` and ``cullSource``.
     """
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
@@ -187,6 +194,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     require(node_near_fade is None or source_render_states and isinstance(node_near_fade, dict)
             and set(node_near_fade) == {"camera", "cameraStartFrame"},
             "The near-camera node fade needs the source render states and an MV camera with its start frame.")
+    require(cull_rule in ("generic", "mesh_5e") and (cull_rule == "generic" or source_render_states),
+            "The source cull rule needs the source render states.")
     pac = stage_pac or source_dir / "stage/st001.pac"
     stage = sifac_stage_source.load_native(pac, **({"skinned_draws": True} if skinned_draws else {}))
     skin = None
@@ -292,7 +301,13 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         from functools import partial
         from stage_material_blend import bind_source_render_states, plan_source_render_states
 
-        plan = plan_source_render_states(render_states, stage, materials)
+        cull = {}
+        if cull_rule != "generic":
+            from webtools.core import sifac_stage_cull
+
+            members = sifac_stage_source.read_model_members(pac, expected_sha256=stage["sha256"])
+            cull = {"cull_rule": cull_rule, "draw_cull": sifac_stage_cull.read_draw_cull(members["bml"])}
+        plan = plan_source_render_states(render_states, stage, materials, **cull)
         builtin = any(row["realization"].startswith("builtin") for row in plan["materials"].values())
         transparent = None
         if builtin:
@@ -423,6 +438,9 @@ def main():
                              "(needs --node-near-fade-camera-start).")
     parser.add_argument("--node-near-fade-camera-start", type=int,
                         help="The camera frame of song frame 0 for --node-near-fade-camera.")
+    parser.add_argument("--cull-rule", choices=("generic", "mesh_5e"), default="generic",
+                        help="With --source-render-states: mesh_5e culls each material as the source draws it (BML "
+                             "MESH +0x5e == 0 -> Back, otherwise none); generic keeps Back everywhere.")
     args = parser.parse_args()
     require((args.node_near_fade_camera is None) == (args.node_near_fade_camera_start is None),
             "Supply the near-fade camera and its start frame together.")
@@ -451,7 +469,8 @@ def main():
                                              if args.skinned_draws or args.skin_template is not None else {}),
                                           **({"node_near_fade": {"camera": args.node_near_fade_camera,
                                                                  "cameraStartFrame": args.node_near_fade_camera_start}}
-                                             if args.node_near_fade_camera is not None else {}))
+                                             if args.node_near_fade_camera is not None else {}),
+                                          **({"cull_rule": args.cull_rule} if args.cull_rule != "generic" else {}))
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
     (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")
