@@ -7,7 +7,7 @@ on:
         description: Source song profile in .github/qa/0510-review/nodescale-profiles.json
         required: true
         type: choice
-        options: ['0510', '0540', '0550', '0340', '0340-edited', '0340-same-member']
+        options: ['0510', '0540', '0550', '0340', '0340-edited', '0340-same-member', '0340-same-member-stock']
       package_sha256:
         description: SHA-256 of the baseline (currently delivered) .sifasmv
         required: true
@@ -34,7 +34,7 @@ jobs:
     if: >-
       github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/ccr-5c391b05-pzx2eo' && inputs.song != '0340-same-member'
+      github.ref == 'refs/heads/ccr-5c391b05-pzx2eo' && !startsWith(inputs.song, '0340-same-member')
     permissions:
       actions: read
       contents: write
@@ -269,7 +269,7 @@ jobs:
     if: >-
       github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/ccr-5c391b05-pzx2eo' && inputs.song == '0340-same-member'
+      github.ref == 'refs/heads/ccr-5c391b05-pzx2eo' && startsWith(inputs.song, '0340-same-member')
     permissions:
       actions: read
       contents: write
@@ -278,7 +278,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [susume-dup, stock-dup, susume-custom, susume-original]
+        # 0340-same-member-stock runs control A alone (no pack, no relay lane).
+        scenario: ${{ fromJSON(inputs.song == '0340-same-member-stock' && '["stock-dup"]' || '["susume-dup", "stock-dup", "susume-custom", "susume-original"]') }}
     env:
       SCENARIO: ${{ matrix.scenario }}
       PACK_SHA: ${{ inputs.package_sha256 }}
