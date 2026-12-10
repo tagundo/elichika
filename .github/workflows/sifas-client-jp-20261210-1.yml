@@ -1,0 +1,315 @@
+name: Build and smoke-test SIFAS JP client 2026.12.10.1
+
+# Rebuilds the ARM64 helper from the reviewed source (SIFAC performer lighting,
+# diffusion and depth of field now enabled for JP), puts it into the exact
+# public JP FOVMOD 2026.12.03.2 APK, signs it with the Elichika update key and
+# then installs it on a disposable ARM64 Android device: first as an in-place
+# update over 2026.12.03.2, then as a fresh install. Nothing is published here.
+
+on:
+  push:
+    branches: [claude/sifas-client-jp-20261210.1]
+    paths:
+      - .github/workflows/sifas-client-jp-20261210-1.yml
+      - .github/qa/sifas-client-jp-20261210-1/**
+
+permissions: {}
+
+concurrency:
+  group: sifas-client-jp-20261210-1
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/claude/sifas-client-jp-20261210.1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      apk_sha: ${{ steps.sign.outputs.apk_sha }}
+      helper_sha: ${{ steps.helper.outputs.helper_sha }}
+    env:
+      BUILD_VERSION: '2026.12.10.1'
+      BASE_APK_SHA: ed25b874a684ed3122c065b50ce972d61746632a5102cd5e9ad10ea894174770
+      BASE_URL: https://github.com/tagundo/elichika/releases/download/sifas-client-v2026.12.03.2/LLAS_JP_FOVMOD_2026.12.03.2.apk
+      EXPECTED_CERT: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
+      PYTHONPATH: sifas-client/ci/sifas_mv_export/metadata
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /qa/native-mv/standalone/assemble_diffusion_apk.py
+            /qa/native-mv/standalone/verify_apk_alignment.py
+            /sifas-client/ci/sifas_mv_export/
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '11076708'
+          packages: 'build-tools;34.0.0'
+      - name: Test and rebuild the ARM64 helper from source
+        id: helper
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/jp-client"
+          mkdir -p "$work"/{helper,native}
+          export ANDROID_SDK_ROOT="${ANDROID_HOME:?The hosted Android SDK is required}"
+          ndk="$ANDROID_SDK_ROOT/ndk/28.2.13676358"
+          if [[ ! -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android21-clang++" ]]; then
+            "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358'
+          fi
+          export JP_WORK="$work"
+          export PYTHONPATH="$GITHUB_WORKSPACE/sifas-client/ci/sifas_mv_export"
+          python3 -B "$PYTHONPATH/android/test_mv_source_diffusion.py"
+          python3 -B "$PYTHONPATH/android/test_mv_member_lighting.py"
+          python3 -B - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+          from shutil import copyfile
+          import build_android_mv
+
+          work = Path(os.environ["JP_WORK"])
+          source_lock = build_android_mv.verify_source_lock()
+          helper, proof = build_android_mv.compile_helper(Path(os.environ["ANDROID_SDK_ROOT"]), work / "native")
+          copyfile(helper, work / "helper" / helper.name)
+          proof["sourceLockFiles"] = len(source_lock["files"])
+          (work / "helper" / "source-helper.json").write_text(json.dumps(proof, indent=2) + "\n")
+          PYTHON
+          jq -e '.new_load_alignment == 65536 and .foreign_cpp_runtime == false' "$work/helper/source-helper.json" >/dev/null
+          helper_sha=$(sha256sum "$work/helper/libfovmod.so" | cut -d ' ' -f 1)
+          [[ "$helper_sha" == "$(jq -r .sha256 "$work/helper/source-helper.json")" ]]
+          strings -n 8 "$work/helper/libfovmod.so" | grep -Fq 'ElichikaStageRig/ElichikaSifacDiffusion'
+          echo "helper_sha=$helper_sha" >> "$GITHUB_OUTPUT"
+          printf '::notice title=JP helper SHA256::%s\n' "$helper_sha"
+      - name: Repack the exact published JP client
+        env:
+          HELPER_SHA: ${{ steps.helper.outputs.helper_sha }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/jp-client"
+          apksigner="$ANDROID_SDK_ROOT/build-tools/34.0.0/apksigner"
+          curl --fail --silent --show-error --location --retry 3 "$BASE_URL" --output "$work/base.apk"
+          printf '%s  %s\n' "$BASE_APK_SHA" "$work/base.apk" | sha256sum --check
+          "$apksigner" verify --print-certs "$work/base.apk" | awk -v expected="$EXPECTED_CERT" '
+            /^Signer #[0-9]+ certificate SHA-256 digest:/ { count++; if (tolower($NF) != expected) exit 1 }
+            END { if (count != 1) exit 1 }
+          '
+          python3 -B qa/native-mv/standalone/assemble_diffusion_apk.py --edition JP --base "$work/base.apk" \
+            --helper "$work/helper/libfovmod.so" --helper-sha256 "$HELPER_SHA" \
+            --build "$BUILD_VERSION" --output "$work/unsigned.apk" > "$work/repack.json"
+      - name: Sign with the Elichika update key and verify the exact APK
+        id: sign
+        env:
+          HELPER_SHA: ${{ steps.helper.outputs.helper_sha }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/jp-client"
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          mkdir -p "$work/deliver"
+          candidate="$work/deliver/LLAS_JP_FOVMOD_$BUILD_VERSION.apk"
+          : "${RELEASE_KEYSTORE_BASE64:?missing update key}" "${RELEASE_STORE_PASSWORD:?missing store password}"
+          : "${RELEASE_KEY_ALIAS:?missing key alias}" "${RELEASE_KEY_PASSWORD:?missing key password}"
+          keystore=$(mktemp "$RUNNER_TEMP/jp-client-signing.XXXXXXXX")
+          trap 'unlink "$keystore"' EXIT
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          unset RELEASE_KEYSTORE_BASE64
+          "$tools/zipalign" -c 4 "$work/unsigned.apk"
+          "$tools/apksigner" sign --ks "$keystore" --ks-pass env:RELEASE_STORE_PASSWORD \
+            --ks-key-alias "$RELEASE_KEY_ALIAS" --key-pass env:RELEASE_KEY_PASSWORD \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --v4-signing-enabled false --out "$candidate" "$work/unsigned.apk"
+          "$tools/apksigner" verify --verbose --print-certs "$candidate" > "$work/certificates.txt"
+          signer=$(awk -v expected="$EXPECTED_CERT" '
+            /^Signer #[0-9]+ certificate SHA-256 digest:/ { count++; if (tolower($NF) != expected) exit 1; print tolower($NF) }
+            END { if (count != 1) exit 1 }
+          ' "$work/certificates.txt")
+          for scheme in v1 v2 v3; do
+            grep -Eq "^Verified using $scheme scheme .*: true$" "$work/certificates.txt"
+          done
+          "$tools/zipalign" -c 4 "$candidate"
+          "$tools/aapt" dump badging "$work/base.apk" > "$work/base.metadata"
+          "$tools/aapt" dump badging "$candidate" > "$work/candidate.metadata"
+          grep -Fq "package: name='com.klab.lovelive.allstars' versionCode='2026121001' versionName='3.12.0-fovmod.2026.12.10.1'" "$work/candidate.metadata"
+          grep -Fq "launchable-activity: name='com.klab.lovelive.allstars.fovmod.FovSettingsActivity'" "$work/candidate.metadata"
+          diff -u <(grep -E '^(launchable-activity|sdkVersion|targetSdkVersion):' "$work/base.metadata") \
+            <(grep -E '^(launchable-activity|sdkVersion|targetSdkVersion):' "$work/candidate.metadata")
+          python3 -B qa/native-mv/standalone/verify_apk_alignment.py --edition JP --base "$work/base.apk" \
+            --signed "$candidate" --helper-sha256 "$HELPER_SHA" --build "$BUILD_VERSION" > "$work/payload-proof.json"
+          jq --arg certificate "$signer" --arg package com.klab.lovelive.allstars --arg source "$GITHUB_SHA" \
+            '. + {signerCertificateSha256: $certificate, package: $package, apkSignatureSchemes: [1, 2, 3], helperRebuiltFromSource: $source}' \
+            "$work/payload-proof.json" > "$work/deliver/jp-client-proof.json"
+          cp "$work/helper/source-helper.json" "$work/deliver/"
+          apk_sha=$(jq -er '.apkSha256' "$work/deliver/jp-client-proof.json")
+          echo "apk_sha=$apk_sha" >> "$GITHUB_OUTPUT"
+          printf '::notice title=JP APK SHA256::%s\n' "$apk_sha"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sifas-android-jp-fovmod-2026.12.10.1
+          path: ${{ runner.temp }}/jp-client/deliver/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  smoke:
+    needs: build
+    if: github.repository == 'tagundo/elichika' && github.ref == 'refs/heads/claude/sifas-client-jp-20261210.1'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      contents: read
+    env:
+      NEW_APK: LLAS_JP_FOVMOD_2026.12.10.1.apk
+      NEW_APK_SHA: ${{ needs.build.outputs.apk_sha }}
+      NEW_CODE: '2026121001'
+      NEW_NAME: 3.12.0-fovmod.2026.12.10.1
+      OLD_APK: LLAS_JP_FOVMOD_2026.12.03.2.apk
+      OLD_APK_SHA: ed25b874a684ed3122c065b50ce972d61746632a5102cd5e9ad10ea894174770
+      OLD_URL: https://github.com/tagundo/elichika/releases/download/sifas-client-v2026.12.03.2/LLAS_JP_FOVMOD_2026.12.03.2.apk
+      SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
+      PKG: com.klab.lovelive.allstars
+      GAME_ACTIVITY: com.klab.lovelive.allstars.MainActivity
+      SETTINGS_ACTIVITY: com.klab.lovelive.allstars.fovmod.FovSettingsActivity
+      REDROID: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
+      RECIPIENT_SHA256: 69958d51e8bbc20f0682aac3433df56d98f0073080962e687c146b8517a03010
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/qa/sifas-client-jp-20261210-1
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: sifas-android-jp-fovmod-2026.12.10.1
+          path: ${{ runner.temp }}/candidate
+
+      - name: Pin both signed APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP/w"; mkdir -p "$w/evidence"; cd "$w"
+          [[ "$NEW_APK_SHA" =~ ^[0-9a-f]{64}$ ]]
+          cp "$RUNNER_TEMP/candidate/$NEW_APK" "$NEW_APK"
+          printf '%s  %s\n' "$NEW_APK_SHA" "$NEW_APK" | sha256sum --check
+          curl -q -fsSL --retry 3 --max-time 300 -o "$OLD_APK" "$OLD_URL"
+          printf '%s  %s\n' "$OLD_APK_SHA" "$OLD_APK" | sha256sum --check
+
+      - name: Verify signer, identity and the exact changed members
+        shell: bash
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP/w"; cd "$w"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends adb apksigner aapt
+          for apk in "$OLD_APK" "$NEW_APK"; do
+            signer=$(apksigner verify --print-certs "$apk" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' | sort -u)
+            [[ "$signer" == "$SIGNER" ]]
+            apksigner verify --verbose "$apk" | grep -E '^Verified using v[0-9] scheme' > "evidence/$apk.schemes.txt"
+            aapt dump badging "$apk" | grep -E "^(package|sdkVersion|targetSdkVersion|launchable-activity|native-code):" > "evidence/$apk.badging.txt"
+            ! aapt dump badging "$apk" | grep -q '^application-debuggable'
+          done
+          grep -Fq "package: name='$PKG' versionCode='$NEW_CODE' versionName='$NEW_NAME'" "evidence/$NEW_APK.badging.txt"
+          old_code=$(sed -n "s/^package: name='$PKG' versionCode='\([0-9]*\)'.*/\1/p" "evidence/$OLD_APK.badging.txt")
+          [[ "$old_code" =~ ^[0-9]+$ && "$NEW_CODE" -gt "$old_code" ]]
+          echo "$old_code" > evidence/old-version-code.txt
+          python3 -I -B - "$OLD_APK" "$NEW_APK" > evidence/changed-members.json <<'PY'
+          import json, sys, zipfile
+          old, new = (zipfile.ZipFile(p) for p in sys.argv[1:3])
+          o = {i.filename: (i.CRC, i.file_size) for i in old.infolist()}
+          n = {i.filename: (i.CRC, i.file_size) for i in new.infolist()}
+          changed = sorted(k for k in o.keys() | n.keys() if o.get(k) != n.get(k))
+          signing = [k for k in changed if k.startswith("META-INF/")]
+          content = [k for k in changed if not k.startswith("META-INF/")]
+          assert content == ["AndroidManifest.xml", "lib/arm64-v8a/libfovmod.so"], content
+          same = sum(1 for k in o.keys() & n.keys() if o[k] == n[k])
+          print(json.dumps({"changed_content": content, "changed_signing": signing, "unchanged": same}, indent=2))
+          PY
+          unzip -p "$NEW_APK" lib/arm64-v8a/libfovmod.so | sha256sum | cut -d ' ' -f 1 > new-helper.sha
+          unzip -p "$OLD_APK" lib/arm64-v8a/libfovmod.so | sha256sum | cut -d ' ' -f 1 > old-helper.sha
+          cp new-helper.sha old-helper.sha evidence/
+
+      - name: Start a disposable rooted ARM64 Android device
+        shell: bash
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP/w"
+          test "$(uname -m)" = aarch64
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          mkdir "$w/android-data"
+          docker run --detach --privileged --name jp-client-smoke --publish 127.0.0.1:5555:5555 \
+            --volume "$w/android-data:/data" "$REDROID" androidboot.use_memfd=true \
+            androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1280 androidboot.redroid_height=720 \
+            androidboot.redroid_fps=15 ro.secure=0
+          ready=0
+          for _ in $(seq 1 120); do
+            adb connect 127.0.0.1:5555 >/dev/null || true
+            if [ "$(adb -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then ready=1; break; fi
+            sleep 2
+          done
+          test "$ready" = 1
+          test "$(adb -s 127.0.0.1:5555 shell getprop ro.product.cpu.abi | tr -d '\r')" = arm64-v8a
+          adb -s 127.0.0.1:5555 shell settings --user 0 put secure immersive_mode_confirmations confirmed
+
+      - name: Update over 2026.12.03.2, fresh install, and launch each
+        shell: bash
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP/w"; cd "$w"
+          bash "$GITHUB_WORKSPACE/.github/qa/sifas-client-jp-20261210-1/launch-check.sh" \
+            127.0.0.1:5555 "$PKG" "$OLD_APK" "$NEW_APK" "$NEW_CODE" "$(cat old-helper.sha)" "$(cat new-helper.sha)" \
+            "$w/evidence" "$GAME_ACTIVITY" "$SETTINGS_ACTIVITY"
+
+      - name: Write the plain verdict
+        if: ${{ always() && !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          w="$RUNNER_TEMP/w"; mkdir -p "$w/summary"
+          if [[ -f "$w/evidence/summary.json" ]]; then cp "$w/evidence/summary.json" "$w/summary/"; fi
+          for f in changed-members.json old-version-code.txt new-helper.sha old-helper.sha; do
+            [[ -f "$w/evidence/$f" ]] && cp "$w/evidence/$f" "$w/summary/" || true
+          done
+
+      - name: Seal device evidence for the QA recipient
+        if: ${{ always() && !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          w="$RUNNER_TEMP/w"
+          pem="$GITHUB_WORKSPACE/.github/qa/sifas-client-jp-20261210-1/recipient.pem"
+          fp=$(openssl x509 -in "$pem" -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f')
+          [[ "$fp" == "$RECIPIENT_SHA256" ]]
+          [[ -d "$w/evidence" ]] || exit 0
+          (cd "$w/evidence" && python3 -m zipfile -c "$w/evidence.zip" .)
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$w/evidence.zip" -out "$w/summary/evidence.der" "$pem"
+          rm -f "$w/evidence.zip"
+
+      - name: Keep the verdict and sealed evidence
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sifas-client-jp-20261210-1-smoke
+          path: ${{ runner.temp }}/w/summary
+          if-no-files-found: warn
+          retention-days: 3
+
+      - name: Stop the disposable device
+        if: always()
+        shell: bash
+        run: docker rm -f jp-client-smoke >/dev/null 2>&1 || true
