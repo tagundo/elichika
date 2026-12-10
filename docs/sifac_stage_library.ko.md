@@ -61,7 +61,7 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
      대신 `pipx install internetarchive`를 씁니다. pipx가 없으면 macOS에서는 `brew install pipx`로 설치합니다.
   2. `ia configure`로 로그인합니다. **반드시 `tagundo` archive.org 계정**으로 로그인합니다.
      저장소 비밀값 `ELICHIKA_ARCHIVE_ACCESS_KEY` / `ELICHIKA_ARCHIVE_SECRET_KEY`(S3 키)가 이 계정의 키입니다.
-     다른 계정으로 만든 아이템에는 나중의 자동 업로드 작업이 파일을 올릴 수 없습니다.
+     다른 계정으로 만든 아이템에는 자동 업로드 작업(6절)이 파일을 올릴 수 없습니다.
      어느 계정으로 로그인했는지는 `ia configure --check`로 확인합니다(internetarchive 5.3.0 이상).
      `The credentials for "…" are valid`의 따옴표 안 이름이 `tagundo` 계정의 것이어야 합니다.
      더 자세한 계정 정보는 `ia configure --whoami`로 볼 수 있습니다.
@@ -83,8 +83,8 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
   그래서 어느 실행의 폴더를 먼저 올려도 아이템은 표시와 함께 만들어집니다.
 - 기존 archive.org 업로드 도구(`tools/archive_inventory`, 이 브랜치에는 없음)는 다른 표시도 요구하므로
   이 아이템을 그대로 이어받지 않습니다.
-  스테이지 파일용 자동 업로드 작업은 앞으로 따로 만들 예정이며, 그 작업은 아이템 ID, `elichikaaccount`(`tagundo`),
-  매니페스트에 고정된 `elichikasession` 세 가지가 모두 맞는 아이템에만 올리게 됩니다.
+  스테이지 파일용 자동 업로드 작업(6절)은 아이템 ID, `elichikaaccount`(`tagundo`),
+  매니페스트에 고정된 `elichikasession` 세 가지가 모두 맞는 아이템에만 올립니다.
 - 그다음 실행도 출력된 명령을 그대로 씁니다. 모양은 위와 같고, 이번 실행의 파일만 올립니다.
   (`--checksum`은 이미 같은 내용으로 있는 파일을 건너뜁니다.)
 - 만든 뒤 아이템 페이지 주소가 정확히 `https://archive.org/details/<--archive-item 값>`인지 확인합니다.
@@ -158,6 +158,7 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
   `python3 -I sifac_stage_library.py check --files <받은 폴더> --only-present`
   (`--only-present`는 폴더에 있는 파일만 확인합니다. 빼면 현재 매니페스트의 **모든** 파일이 그 폴더에 있어야 합니다.)
 - archive.org와 GitHub 양쪽에 올린 **뒤에** `assetdata/sifac_stage_library.json`만 커밋합니다.
+  GitHub Actions로 archive.org에 올릴 때(6절)만 순서가 다릅니다. GitHub에 올린 뒤, 작업을 실행하기 **전에** 커밋해 push합니다.
   소유 표시 값(`archive_session`)도 이 파일에 들어 있으므로 함께 커밋됩니다.
 - 커밋하기 전에 매니페스트 변경을 잃어버렸는데(작업 폴더를 되돌렸거나 다른 컴퓨터에서 작업하는 등)
   archive.org 아이템은 이미 만들어졌다면, `add`를 다시 실행하기 **전에** 소유 표시 값을 되살립니다.
@@ -165,7 +166,73 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
   매니페스트의 `archive_session` 줄이 `"archive_session": "<그 값>",`이 되도록 고친 뒤
   `python3 -I sifac_stage_library.py check`로 확인합니다. 손으로 고치는 경우는 이때뿐입니다.
   그러지 않으면 `add`가 새 값을 만들어, 커밋된 값과 아이템의 표시가 달라지고
-  나중의 자동 업로드 작업이 그 아이템을 거부합니다.
+  자동 업로드 작업(6절)이 그 아이템을 거부합니다.
+
+## 6. GitHub Actions로 archive.org에 올리기
+
+2절처럼 이 컴퓨터에서 `ia`로 올리는 대신, GitHub Actions 작업 `.github/workflows/sifac-stage-library-upload.yml`로
+archive.org에 올릴 수 있습니다. archive.org 키(`ELICHIKA_ARCHIVE_ACCESS_KEY`, `ELICHIKA_ARCHIVE_SECRET_KEY`)는
+GitHub 저장소 비밀값에만 있으므로 이 컴퓨터에서 `ia configure`로 로그인할 필요가 없습니다.
+작업은 사람이 직접 시작할 때만 돌고, GitHub에는 아무것도 쓰지 않습니다.
+
+작업이 하는 일:
+
+1. 실행한 커밋의 매니페스트를 읽습니다.
+2. GitHub 릴리스에서 현재 스테이지 파일을 모두 받아 크기와 SHA-256을 확인합니다. 그래서 **GitHub에 먼저** 올려야 합니다.
+3. archive.org 아이템과 비교해 아이템에 없는 파일만 `ia`로 올립니다. 2절과 같은 소유 표시를 붙입니다.
+4. archive.org가 파일을 목록에 올릴 때까지 기다린 뒤, Elichika가 쓰는 주소에서 다시 받아 크기와 SHA-256을 확인합니다.
+
+순서 (모두 저장소 폴더에서):
+
+1. 1절처럼 `add`로 업로드 폴더를 만들고 `(cd "$OUT" && sha256sum -c SHA256SUMS)`로 확인합니다.
+2. `add`가 출력한 명령 중 **GitHub 명령(`gh release create` 또는 `gh release upload`)만** 실행합니다.
+   `ia upload` 명령은 건너뜁니다. 이 작업이 대신 올립니다.
+3. `python3 -I sifac_stage_library.py check`가 OK인지 보고 `assetdata/sifac_stage_library.json`만 커밋해 push합니다.
+   push가 거부되면 `git pull --rebase`로 다른 사람의 커밋을 받은 뒤 다시 push합니다.
+4. `sha256sum assetdata/sifac_stage_library.json`(macOS: `shasum -a 256 assetdata/sifac_stage_library.json`)이
+   출력하는 앞의 64글자가 `manifest_sha256` 값입니다.
+5. 시험 실행: 확인만 하고 아무것도 올리지 않습니다. `<브랜치>`는 3에서 push한 브랜치입니다.
+
+   ```bash
+   gh workflow run sifac-stage-library-upload.yml --repo tagundo/elichika --ref <브랜치> \
+     -f branch=<브랜치> -f manifest_sha256=<4의 값> -f dry_run=true
+   ```
+
+   실행 기록에 파일마다 `upload`(올릴 파일) 또는 `skip`(이미 있음)이 나옵니다.
+   아이템이 아직 없으면 `the first upload creates it`가 나옵니다.
+6. 같은 명령을 `-f dry_run=false`로 다시 실행하면 실제로 올립니다.
+7. 끝나면 `https://archive.org/details/elichika-sifac-stages`가 열리는지 봅니다(2절).
+8. `$OUT` 폴더는 지우지 않고 둡니다. 아이템이나 태그를 바꿀 때 씁니다(4절).
+
+입력값 세 가지:
+
+- `branch`: `--ref`(웹에서는 "Use workflow from")로 고른 브랜치 이름과 같아야 합니다.
+- `manifest_sha256`: 내가 확인한 매니페스트의 SHA-256입니다. 실행한 커밋의 매니페스트와 다르면 거부합니다.
+- `dry_run`: 기본값은 `true`(시험 실행)입니다. `false`일 때만 올립니다.
+
+작업이 거부하는 경우 (아무것도 올리지 않고 실패합니다):
+
+- 태그나 다른 브랜치에서 실행했거나 `branch` 값이 다를 때
+- `manifest_sha256`이 다르거나 매니페스트가 `check`를 통과하지 못할 때
+- 매니페스트의 archive.org 아이템, `archive_session`, GitHub 태그 중 하나라도 비어 있거나 스테이지가 하나도 없을 때
+- 실행한 뒤 그 브랜치의 매니페스트가 바뀌었을 때 (매니페스트가 아닌 파일만 바뀐 push는 괜찮습니다)
+- GitHub 릴리스에 파일이 없거나(초안 릴리스는 공개되지 않아 없는 것과 같습니다) 크기나 SHA-256이 다를 때
+- 매니페스트에 없는 파일이 끼어 있을 때
+- archive.org 아이템의 소유 표시(아이템 ID, `elichikaaccount`, `elichikasession`)가 다르거나 아이템이 내려졌을 때
+- archive.org에 같은 이름의 파일이 다른 내용으로 있을 때 (덮어쓰지 않습니다)
+- 저장소 비밀값 두 개 중 하나라도 비어 있을 때
+
+다시 실행하기:
+
+- 몇 번을 다시 실행해도 안전합니다. archive.org에 같은 이름, 같은 크기, 같은 md5(archive.org가 보여 주는 확인값)로
+  이미 있는 파일은 건너뜁니다.
+- 올릴 파일이 없으면 기록에 `nothing to upload`가 나오고 `ia`를 실행하지 않습니다. 다시 받아 확인하는 단계만 돕니다.
+- archive.org는 올린 파일을 처리하는 데 시간이 걸립니다. 작업은 최대 60분 기다리고, 그래도 목록에 없으면
+  `re-run the workflow later`를 남기고 실패합니다. 아이템 페이지에 파일이 보인 뒤 다시 실행하면 확인만 하고 끝납니다.
+  처리가 끝나기 전에 다시 실행하면 같은 파일을 한 번 더 올릴 수 있습니다. 내용이 같아 앱에는 영향이 없고,
+  아이템 안의 이전 판 보관 폴더에 같은 본이 하나 더 남을 뿐입니다.
+- 작업이 끝날 때까지 그 커밋으로 만든 빌드는 archive.org에서 받지 못하고 GitHub에서 받습니다.
+  이 사이에는 앱 릴리스를 내지 않는 것이 좋습니다.
 
 ## 동작 요약
 

@@ -1,0 +1,13 @@
+# The archive.org tool `ia` for .github/workflows/sifac-stage-library-upload.yml only.
+# Every package is a pure-Python wheel, pinned by version and SHA-256 (checked against PyPI), with
+# all dependencies for Python 3.12 on Linux. Install into a new venv with:
+#   python -m pip install --require-hashes --only-binary=:all: -r ci/sifac_stage_upload.requirements.txt
+internetarchive==5.13.0 --hash=sha256:0d3aefd063fef69642301e6bc3caf5853e2bbb5a4238bb7babaf6c1ce3867869
+certifi==2026.11.20 --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
+charset-normalizer==3.5.3 --hash=sha256:96e268b0cbda016ac519513294fcd17032264085b600abaac58b93049477e132
+idna==3.21 --hash=sha256:387ab0bbea1ee7a196ea5b24eb007bad0242cc3127fe96713939942bc9e720d7
+jsonpatch==1.48 --hash=sha256:389f25f006940b7bc939c33ca0f6cf8875527dc70599520652a269040ce40b63
+jsonpointer==3.12 --hash=sha256:89f391335ee2719ae72149e1bf30a4d4c7c5d92f15a3f53faa8d20cc7c6c7f19
+requests==2.34.2 --hash=sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0
+tqdm==4.70.1 --hash=sha256:c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73
+urllib3==2.8.0 --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3

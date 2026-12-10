@@ -1,0 +1,506 @@
+#!/usr/bin/env python3
+"""Copy the SIFAC stage library from the GitHub release to the archive.org item.
+
+Run by .github/workflows/sifac-stage-library-upload.yml (docs/sifac_stage_library.ko.md section 6).
+The maintainer has already put every current stage file on the GitHub release (the second host).
+The job reads assetdata/sifac_stage_library.json at the dispatched commit, downloads those exact
+files from the public release, checks each against the pinned size and SHA-256, compares them with
+the archive.org item, uploads only the files the item lacks with `ia`, then downloads every file
+back from archive.org and checks it again.
+
+  python3 -I ci/sifac_stage_upload.py preflight --manifest PATH --plan PLAN.json
+  python3 -I ci/sifac_stage_upload.py fetch --plan PLAN.json --dir NEW_DIR
+  python3 -I ci/sifac_stage_upload.py reconcile --plan PLAN.json --dir DIR --out UPLOAD.json
+  python3 -I ci/sifac_stage_upload.py upload --plan PLAN.json --dir DIR --upload UPLOAD.json --ia PATH
+  python3 -I ci/sifac_stage_upload.py confirm --plan PLAN.json --dir DIR
+
+Standard library only. preflight reads the dispatch from GITHUB_EVENT_NAME, GITHUB_REF_TYPE,
+GITHUB_REF_NAME, GITHUB_SHA, DISPATCH_BRANCH and REVIEWED_MANIFEST_SHA256. Only `upload` needs the
+archive.org keys (IA_ACCESS_KEY_ID, IA_SECRET_ACCESS_KEY): it checks that both are set, never
+prints them and never puts them in a command line; `ia` reads them from its environment.
+It never writes to GitHub and never overwrites or deletes a file on archive.org.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from urllib.parse import quote, urlsplit
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+# Under `python3 -I` the script's folder is not on sys.path. The repository root goes last, so it
+# can never hide a standard library module.
+if str(REPOSITORY) not in sys.path:
+    sys.path.append(str(REPOSITORY))
+
+import sifac_stage_library as library  # noqa: E402
+
+MANIFEST_PATH = "assetdata/sifac_stage_library.json"
+TIP_REF = "refs/sifac-stage-upload/tip"
+METADATA_BASE = "https://archive.org/metadata/"
+# Taken from the command `add` prints (--checksum --no-derive and the archive_metadata pairs), plus
+# --verify (Content-MD5, so archive.org rejects a damaged body) and retries for 503 SlowDown.
+IA_FLAGS = ("--checksum", "--no-derive", "--verify", "--retries", "5", "--sleep", "60")
+KEY_VARIABLES = ("IA_ACCESS_KEY_ID", "IA_SECRET_ACCESS_KEY")
+TIMEOUT = 120
+METADATA_LIMIT = 64 << 20
+CONFIRM_INTERVAL = 30
+CONFIRM_TIMEOUT = 60 * 60
+
+
+class Refused(Exception):
+    """The job stops here; the message names the reason and never holds a secret."""
+
+
+def _sha256_hex(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def hash_file(path):
+    """Return (size, sha256, md5) of a file, streamed in 1 MiB chunks."""
+    sha, md5, size = hashlib.sha256(), hashlib.md5(usedforsecurity=False), 0
+    with open(path, "rb") as source:
+        while chunk := source.read(library.CHUNK):
+            sha.update(chunk)
+            md5.update(chunk)
+            size += len(chunk)
+    return size, sha.hexdigest(), md5.hexdigest()
+
+
+def url_refusal(url):
+    """The part of a URL that the stage-host allowlist refuses, or "" for an allowed URL. The same
+    hosts as handler/asset/sifac_stages.go (defaultSIFACStageURLRefusal)."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return "URL"
+    if parts.scheme != "https":
+        return "scheme"
+    if parts.username is not None or parts.password is not None:
+        return "userinfo"
+    if port not in (None, 443):
+        return "port"
+    host = parts.hostname or ""
+    if not host.isascii():
+        return "host"
+    host = host.lower()
+    if host in ("archive.org", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com") \
+            or host.endswith(".archive.org"):
+        return ""
+    return "host"
+
+
+class _StageRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        refusal = url_refusal(newurl)
+        if refusal:
+            raise Refused(f"{req.full_url}: redirect to a refused {refusal}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def default_opener():
+    return urllib.request.build_opener(_StageRedirects)
+
+
+def _status(response):
+    status = getattr(response, "status", None)
+    return response.getcode() if status is None else status
+
+
+def _open(opener, url):
+    refusal = url_refusal(url)
+    if refusal:
+        raise Refused(f"{url}: refused {refusal}")
+    response = opener.open(urllib.request.Request(url), timeout=TIMEOUT)
+    final = response.geturl()
+    if url_refusal(final):
+        response.close()
+        raise Refused(f"{url}: answered from a refused URL")
+    return response
+
+
+def get_json(opener, url):
+    try:
+        with _open(opener, url) as response:
+            if _status(response) != 200:
+                raise Refused(f"{url}: HTTP {_status(response)}")
+            data = response.read(METADATA_LIMIT + 1)
+    except urllib.error.HTTPError as error:
+        raise Refused(f"{url}: HTTP {error.code}") from None
+    except (urllib.error.URLError, OSError) as error:
+        raise Refused(f"{url}: {getattr(error, 'reason', error)}") from None
+    if len(data) > METADATA_LIMIT:
+        raise Refused(f"{url}: answer is larger than {METADATA_LIMIT} bytes")
+    try:
+        return json.loads(data)
+    except ValueError:
+        raise Refused(f"{url}: answer is not JSON") from None
+
+
+def download(opener, url, stage, destination=None, missing_hint=""):
+    """GET url and require HTTP 200, the pinned size (Content-Length when given, and the body) and
+    the pinned SHA-256, reading at most size + 1 bytes, as Elichika does. With destination, the
+    bytes go to a temp file next to it, renamed into place only when they match.
+    Returns the md5 of the body (archive.org lists md5, not SHA-256)."""
+    name, size = stage["file"], stage["size"]
+    sha, md5, count = hashlib.sha256(), hashlib.md5(usedforsecurity=False), 0
+    temporary = output = None
+    try:
+        try:
+            with _open(opener, url) as response:
+                if _status(response) != 200:
+                    raise Refused(f"{name}: HTTP {_status(response)} from {url}")
+                length = response.headers.get("Content-Length")
+                if length is not None and length.strip() != str(size):
+                    raise Refused(f"{name}: {url} announces {length.strip()} bytes, pinned {size}")
+                if destination is not None:
+                    descriptor, temporary = tempfile.mkstemp(prefix="." + name + ".", suffix=".tmp",
+                                                             dir=Path(destination).parent)
+                    output = os.fdopen(descriptor, "wb")
+                while count <= size:
+                    chunk = response.read(min(library.CHUNK, size + 1 - count))
+                    if not chunk:
+                        break
+                    count += len(chunk)
+                    sha.update(chunk)
+                    md5.update(chunk)
+                    if output is not None:
+                        output.write(chunk)
+        except urllib.error.HTTPError as error:
+            hint = missing_hint if error.code == 404 else ""
+            raise Refused(f"{name}: HTTP {error.code} from {url}{hint}") from None
+        except (urllib.error.URLError, OSError) as error:
+            raise Refused(f"{name}: {url}: {getattr(error, 'reason', error)}") from None
+        finally:
+            if output is not None:
+                output.close()
+        if count > size:
+            raise Refused(f"{name}: {url} sends more than the pinned {size} bytes")
+        if count < size:
+            raise Refused(f"{name}: short body from {url}: {count} of {size} bytes")
+        if sha.hexdigest() != stage["sha256"]:
+            raise Refused(f"{name}: {url} does not send the pinned SHA-256")
+        if temporary is not None:
+            os.replace(temporary, destination)
+            temporary = None
+        return md5.hexdigest()
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+
+
+def _load_json(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def _write_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    library._atomic_write(path, (json.dumps(value, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+
+
+def _git(repo, *args, run=subprocess.run):
+    done = run(["git", *args], cwd=repo, stdin=subprocess.DEVNULL, capture_output=True)
+    if done.returncode != 0:
+        detail = done.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise Refused(f"git {args[0]} failed" + (f": {detail[-1]}" if detail else ""))
+    return done.stdout
+
+
+def read_tip_manifest(repo, branch, run=subprocess.run):
+    """The manifest at the current tip of origin's branch (fetched now, without credentials)."""
+    _git(repo, "fetch", "--no-tags", "--depth=1", "origin", f"+refs/heads/{branch}:{TIP_REF}", run=run)
+    return _git(repo, "cat-file", "blob", f"{TIP_REF}:{MANIFEST_PATH}", run=run)
+
+
+def preflight(manifest_path, plan_path, environ, repo=".", run=subprocess.run):
+    """Refuse unless the dispatch and the committed manifest are what the maintainer reviewed, then
+    write the plan: item, session, tag, metadata and every current stage file with both URLs."""
+    event, ref_type = environ.get("GITHUB_EVENT_NAME", ""), environ.get("GITHUB_REF_TYPE", "")
+    ref_name, commit = environ.get("GITHUB_REF_NAME", ""), environ.get("GITHUB_SHA", "")
+    branch, wanted = environ.get("DISPATCH_BRANCH", ""), environ.get("REVIEWED_MANIFEST_SHA256", "").strip()
+    if event != "workflow_dispatch":
+        raise Refused(f"this job runs only when dispatched by hand, not on {event or 'an unknown event'}")
+    if ref_type != "branch":
+        raise Refused(f"dispatched on a {ref_type or 'ref'}, not a branch")
+    if not branch or branch != ref_name:
+        raise Refused(f"the branch input {branch!r} is not the branch this run was dispatched on ({ref_name!r})")
+    if not library.SHA256.fullmatch(wanted):
+        raise Refused("the manifest_sha256 input must be 64 lowercase hex digits (sha256sum of the manifest)")
+    data = Path(manifest_path).read_bytes()
+    if _sha256_hex(data) != wanted:
+        raise Refused(f"{MANIFEST_PATH} at {commit or 'this commit'} is not the reviewed manifest: its SHA-256 differs "
+                      "from the manifest_sha256 input")
+    problems = library.check(manifest_path)
+    if problems:
+        raise Refused("; ".join(problems))
+    manifest = library.parse_manifest(data)
+    item, session, tag = manifest["archive_item"], manifest["archive_session"], manifest["github_release_tag"]
+    if not item or not session:
+        raise Refused("the manifest names no archive.org item (archive_item and archive_session must be set)")
+    if not tag:
+        raise Refused("the manifest names no GitHub release (github_release_tag); this job copies the files from it")
+    if not manifest["stages"]:
+        raise Refused("the manifest lists no stage")
+    head = _git(repo, "rev-parse", "HEAD", run=run).decode().strip()
+    if head != commit:
+        raise Refused(f"the checkout is at {head}, not the dispatched commit {commit}")
+    if read_tip_manifest(repo, branch, run=run) != data:
+        raise Refused(f"{MANIFEST_PATH} changed on {branch} after this run was dispatched; review it and dispatch again")
+    stages = []
+    for stage in manifest["stages"]:
+        urls = dict(library.source_urls(manifest, stage))
+        stages.append({"id": stage["id"], "version": stage["version"], "file": stage["file"], "size": stage["size"],
+                       "sha256": stage["sha256"], "archive_url": urls["archive.org"], "github_url": urls["github"]})
+    plan = {"commit": commit, "branch": branch, "item": item, "session": session, "tag": tag,
+            "metadata": library.archive_metadata(session), "stages": stages}
+    _write_json(plan_path, plan)
+    print(f"manifest at {commit}: {len(stages)} stage file(s); archive.org item {item}, GitHub release {tag}")
+    for stage in stages:
+        print(f"  {stage['id']} v{stage['version']}  {stage['file']}  {stage['size']}  {stage['sha256']}")
+    return plan
+
+
+def load_plan(path):
+    plan = _load_json(path)
+    names = [stage["file"] for stage in plan["stages"]]
+    if not names or len(set(names)) != len(names):
+        raise Refused(f"{path}: the plan lists no file or a file twice")
+    for name in names:
+        if Path(name).name != name or name.startswith("."):
+            raise Refused(f"{path}: {name!r} is not a plain file name")
+    return plan
+
+
+def verify_folder(plan, directory):
+    """The folder holds exactly the plan's files, as regular files with the pinned size and SHA-256.
+    Returns {name: md5}."""
+    directory = Path(directory)
+    if directory.is_symlink() or not directory.is_dir():
+        raise Refused(f"{directory} is not a folder")
+    wanted = {stage["file"]: stage for stage in plan["stages"]}
+    present = {entry.name: entry for entry in os.scandir(directory)}
+    extra = sorted(set(present) - set(wanted))
+    if extra:
+        raise Refused(f"{directory} holds files that the manifest does not list: {' '.join(extra)}")
+    md5s = {}
+    for name, stage in wanted.items():
+        entry = present.get(name)
+        if entry is None:
+            raise Refused(f"{name} is missing from {directory}")
+        if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
+            raise Refused(f"{name} in {directory} is not a regular file")
+        size, sha, md5 = hash_file(entry.path)
+        if (size, sha) != (stage["size"], stage["sha256"]):
+            raise Refused(f"{name} in {directory} does not have the pinned size and SHA-256")
+        md5s[name] = md5
+    return md5s
+
+
+def fetch(plan, directory, opener):
+    """Download every plan file from the public GitHub release into a new, empty folder."""
+    directory = Path(directory)
+    if directory.is_symlink() or (directory.exists() and (not directory.is_dir() or any(directory.iterdir()))):
+        raise Refused(f"{directory} already exists and is not an empty folder")
+    directory.mkdir(parents=True, exist_ok=True)
+    hint = (f". Put it on the GitHub release {plan['tag']} first, with the gh command that "
+            "sifac_stage_library.py add printed (docs/sifac_stage_library.ko.md section 3); a draft release is not public")
+    for stage in plan["stages"]:
+        download(opener, stage["github_url"], stage, directory / stage["file"], missing_hint=hint)
+        print(f"{stage['file']}: GitHub release {plan['tag']} serves the pinned {stage['size']} bytes")
+    return verify_folder(plan, directory)
+
+
+def scalar(value):
+    """archive.org metadata values can be one-element lists (tools/archive_inventory)."""
+    return value[0] if isinstance(value, list) and len(value) == 1 else value
+
+
+def remote_files(remote, plan):
+    """None for an item that does not exist yet ({}), else {name: file entry} of an item that carries
+    this library's ownership markers. The metadata is never printed: it holds the uploader's email."""
+    if remote == {}:
+        return None
+    if not isinstance(remote, dict):
+        raise Refused("archive.org answered the metadata request with something that is not an object")
+    if remote.get("is_dark"):
+        raise Refused(f"archive.org item {plan['item']} is dark (taken down); nothing is uploaded")
+    meta = remote.get("metadata")
+    if not isinstance(meta, dict):
+        raise Refused(f"archive.org gave no metadata for item {plan['item']}; try again later")
+    for key, want in (("identifier", plan["item"]), ("elichikaaccount", library.ARCHIVE_ACCOUNT),
+                      ("elichikasession", plan["session"])):
+        if scalar(meta.get(key)) != want:
+            raise Refused(f"archive.org item {plan['item']} is not this library's item: its {key} does not match "
+                          "(docs/sifac_stage_library.ko.md section 5 recovers a lost archive_session)")
+    files = {}
+    for entry in remote.get("files") or []:
+        name = entry.get("name") if isinstance(entry, dict) else None
+        if not isinstance(name, str):
+            continue
+        if name in files:
+            raise Refused(f"archive.org lists {name} twice in item {plan['item']}")
+        files[name] = entry
+    return files
+
+
+def _same(entry, stage, md5):
+    return str(entry.get("size")) == str(stage["size"]) and entry.get("md5") == md5
+
+
+def reconcile(plan, directory, upload_path, opener, github_output=None):
+    """Compare the local files with the archive.org item: skip a file the item already has with the
+    same size and md5, upload a missing one, and refuse a file of the same name with other bytes."""
+    md5s = verify_folder(plan, directory)
+    remote = remote_files(get_json(opener, METADATA_BASE + quote(plan["item"], safe="")), plan)
+    upload, skip = [], []
+    if remote is None:
+        print(f"archive.org item {plan['item']}: does not exist yet; the first upload creates it")
+    else:
+        print(f"archive.org item {plan['item']}: exists, ownership markers match")
+    for stage in plan["stages"]:
+        name = stage["file"]
+        entry = (remote or {}).get(name)
+        if entry is None:
+            upload.append(name)
+            action = "upload"
+        elif _same(entry, stage, md5s[name]):
+            skip.append(name)
+            action = "skip"
+        else:
+            raise Refused(f"archive.org item {plan['item']} already has {name} with other bytes; nothing is overwritten")
+        print(f"  {name}  {stage['size']}  {stage['sha256']}  {action}")
+    result = {"item": plan["item"], "item_new": remote is None, "upload": upload, "skip": skip}
+    _write_json(upload_path, result)
+    print(f"{len(upload)} file(s) to upload, {len(skip)} already on archive.org" + ("" if upload else "; nothing to upload"))
+    if github_output:
+        with open(github_output, "a", encoding="utf-8") as output:
+            output.write(f"upload_count={len(upload)}\n")
+    return result
+
+
+def upload_argv(ia, plan, directory, names):
+    return [str(ia), "upload", plan["item"], *[str(Path(directory) / name) for name in names], *IA_FLAGS,
+            *[f"--metadata={key}:{value}" for key, value in plan["metadata"].items()]]
+
+
+def upload(plan, directory, upload_path, ia, environ, run=subprocess.run):
+    """Run `ia upload` for the files reconcile found missing. The keys stay in the environment."""
+    for name in KEY_VARIABLES:
+        if not environ.get(name):
+            raise Refused(f"{name} is empty: the repository secrets ELICHIKA_ARCHIVE_ACCESS_KEY and "
+                          "ELICHIKA_ARCHIVE_SECRET_KEY must both be set")
+    names = _load_json(upload_path)["upload"]
+    planned = [stage["file"] for stage in plan["stages"]]
+    if len(set(names)) != len(names) or not set(names) <= set(planned):
+        raise Refused(f"{upload_path} lists a file that the plan does not")
+    verify_folder(plan, directory)
+    if not names:
+        print("nothing to upload")
+        return None
+    argv = upload_argv(ia, plan, Path(directory).resolve(), names)
+    print(f"ia upload {plan['item']}: {len(names)} file(s)")
+    done = run(argv, stdin=subprocess.DEVNULL, env=dict(environ))
+    if done.returncode != 0:
+        raise Refused(f"ia upload exited with {done.returncode}; files already uploaded are skipped on the next run")
+    return argv
+
+
+def listing_state(remote, plan, md5s):
+    """("ready", "") once the item carries the markers and lists every plan file with the pinned
+    size and the local md5, ("wait", reason) while archive.org is still processing."""
+    if remote == {}:
+        return "wait", f"item {plan['item']} is not listed yet"
+    if not isinstance(remote, dict) or remote.get("is_dark"):
+        raise Refused(f"archive.org item {plan['item']} is unavailable or dark")
+    meta = remote.get("metadata")
+    if not isinstance(meta, dict):
+        return "wait", f"item {plan['item']} has no metadata yet"
+    for key, want in (("identifier", plan["item"]), ("elichikaaccount", library.ARCHIVE_ACCOUNT),
+                      ("elichikasession", plan["session"])):
+        value = scalar(meta.get(key))
+        if value is None:
+            return "wait", f"item {plan['item']} does not list its {key} yet"
+        if value != want:
+            raise Refused(f"archive.org item {plan['item']} is not this library's item: its {key} does not match")
+    files = remote_files(remote, plan)
+    for stage in plan["stages"]:
+        entry = files.get(stage["file"])
+        if entry is None:
+            return "wait", f"{stage['file']} is not listed yet"
+        if not _same(entry, stage, md5s[stage["file"]]):
+            raise Refused(f"archive.org lists {stage['file']} with other bytes than the pinned file")
+    return "ready", ""
+
+
+def confirm(plan, directory, opener, sleep=time.sleep, clock=time.monotonic,
+            interval=CONFIRM_INTERVAL, timeout=CONFIRM_TIMEOUT):
+    """Wait until archive.org lists every plan file, then download each from the URL Elichika uses
+    and check its size and SHA-256."""
+    md5s = verify_folder(plan, directory)
+    url = METADATA_BASE + quote(plan["item"], safe="")
+    deadline = clock() + timeout
+    while True:
+        state, reason = listing_state(get_json(opener, url), plan, md5s)
+        if state == "ready":
+            break
+        if clock() >= deadline:
+            raise Refused(f"uploaded, but archive.org is still processing ({reason}); re-run the workflow later")
+        print(f"waiting for archive.org: {reason}")
+        sleep(interval)
+    print(f"archive.org item {plan['item']} lists every stage file with the ownership markers")
+    for stage in plan["stages"]:
+        download(opener, stage["archive_url"], stage)
+        print(f"{stage['file']}: archive.org serves the pinned {stage['size']} bytes")
+
+
+def main(argv=None, environ=None, opener=None):
+    environ = os.environ if environ is None else environ
+    parser = argparse.ArgumentParser(description="Copy the SIFAC stage library from the GitHub release to archive.org.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    command = commands.add_parser("preflight")
+    command.add_argument("--manifest", type=Path, default=REPOSITORY / MANIFEST_PATH)
+    command.add_argument("--plan", type=Path, required=True)
+    for name in ("fetch", "reconcile", "upload", "confirm"):
+        command = commands.add_parser(name)
+        command.add_argument("--plan", type=Path, required=True)
+        command.add_argument("--dir", type=Path, required=True)
+        if name == "reconcile":
+            command.add_argument("--out", type=Path, required=True)
+        if name == "upload":
+            command.add_argument("--upload", type=Path, required=True)
+            command.add_argument("--ia", type=Path, required=True)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "preflight":
+            preflight(args.manifest, args.plan, environ, repo=REPOSITORY)
+            return 0
+        plan = load_plan(args.plan)
+        opener = opener or default_opener()
+        if args.command == "fetch":
+            fetch(plan, args.dir, opener)
+        elif args.command == "reconcile":
+            reconcile(plan, args.dir, args.out, opener, github_output=environ.get("GITHUB_OUTPUT"))
+        elif args.command == "upload":
+            upload(plan, args.dir, args.upload, args.ia, environ)
+        else:
+            confirm(plan, args.dir, opener)
+    except (Refused, OSError, ValueError, KeyError) as error:
+        print(f"sifac_stage_upload {args.command}: refused: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
