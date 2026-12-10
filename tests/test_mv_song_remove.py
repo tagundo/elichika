@@ -609,6 +609,42 @@ class IncompleteAndBlockedTests(RemoveTestCase):
         self.assertEqual(self.database_bytes(), before)
         self.assertEqual(self.backups(), [])
 
+    def test_without_proc_or_app_the_process_list_decides(self):
+        """macOS or Windows terminal (Developer Menu 14) with no /proc and no app controller."""
+        import subprocess
+        from adminui import serverctl
+
+        install(self.root, self.pack(Song(93004)))
+        review = remover.plan(self.root, 93004, pack_dirs=[])
+        before = self.database_bytes()
+        refuse = patch.object(costume_management, "assert_server_stopped",
+                              side_effect=AssertionError("no /proc: the costume check cannot decide"))
+        no_proc = patch.object(remover, "_PROC", str(self.base / "no-proc"))
+
+        def listing_of(stdout, code=0):
+            return patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], code, stdout, ""))
+
+        cases = [
+            (False, listing_of("/sbin/launchd\n/Users/me/sukusta/elichika\n/usr/bin/python3\n"), remover.STOP_SERVER),
+            (True, listing_of('"System","4","Services","0","1,234 K"\n"elichika.exe","4242","Console","1","9 K"\n'),
+             remover.STOP_SERVER),
+            (False, patch.object(subprocess, "run", side_effect=FileNotFoundError("ps")), remover.SERVER_UNKNOWN),
+            (True, listing_of("", 1), remover.SERVER_UNKNOWN),
+        ]
+        for windows, listed, message in cases:
+            with self.subTest(windows=windows, message=message), refuse, no_proc, listed, \
+                    patch.object(remover, "_WINDOWS", windows), patch.object(serverctl, "_controller", None):
+                with self.assertRaises(ValueError) as caught:
+                    remover.remove(self.root, 93004, review_token=review["review_token"], pack_dirs=[], log=None)
+                self.assertEqual(str(caught.exception), message)
+        self.assertEqual(self.database_bytes(), before)
+        self.assertEqual(self.backups(), [])
+        with refuse, no_proc, patch.object(serverctl, "_controller", None), \
+                listing_of("/sbin/launchd\n/Applications/Elichika Tools.app/Contents/MacOS/python3\n"):
+            remover.remove(self.root, 93004, review_token=review["review_token"], pack_dirs=[], log=None)
+        self.catalogs_equal_stock()
+        self.assertIn(remover.SERVER_UNKNOWN, remover.MESSAGES)
+
     def test_a_failure_after_the_deletes_rolls_everything_back_and_leaves_no_backup(self):
         song = Song(93004, suit=True)
         install(self.root, self.pack(song))

@@ -826,6 +826,9 @@ _MV_REMOVE_STRINGS = {
     # mv_song_remove
     "Select an MV installed from an MV file.": ["MV 파일로 설치한 MV를 고르세요.", "MVファイルからインストールしたMVを選んでください。"],
     "Stop the game server before removing an MV.": ["MV를 삭제하기 전에 게임 서버를 멈추세요.", "MVを削除する前にゲームサーバーを停止してください。"],
+    "Remove MV could not check whether the game server is running, so nothing was removed.": [
+        "게임 서버가 실행 중인지 확인할 수 없어서 아무것도 삭제하지 않았습니다.",
+        "ゲームサーバーが動いているか確認できなかったため、何も削除していません。"],
     "Remove MV works on GL game data. MVs installed from MV files are GL only.": [
         "MV 삭제는 GL 게임 데이터에서만 됩니다. MV 파일로 설치한 MV는 GL에만 있습니다.",
         "MVの削除はGLのゲームデータで行います。MVファイルからインストールしたMVはGLだけにあります。"],

@@ -82,6 +82,7 @@ _REMOVAL_NAME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{
 
 SELECT = "Select an MV installed from an MV file."
 STOP_SERVER = "Stop the game server before removing an MV."
+SERVER_UNKNOWN = "Remove MV could not check whether the game server is running, so nothing was removed."
 GL_ONLY = "Remove MV works on GL game data. MVs installed from MV files are GL only."
 STALE = "The removal review is out of date. Review the song again before removing it."
 INCOMPLETE = "The GL game databases are incomplete."
@@ -97,9 +98,9 @@ TRIGGERS = "The game database has a trigger that would also change other data. R
 FINISHED = "An MV removal that was interrupted has been finished."
 CLEANUP_PENDING = ("The MV was removed, but some of its files could not be deleted yet. The game does not use "
                    "them. They are deleted the next time you remove or install an MV.")
-MESSAGES = (SELECT, STOP_SERVER, GL_ONLY, STALE, INCOMPLETE, JOURNAL, LINKED, CHANGED, NO_SPACE, COSTUME_NOT_OWNED,
-            COSTUME_UNKNOWN, TRIGGERS, FINISHED, CLEANUP_PENDING, manage.BLOCK_LIVE, manage.BLOCK_SHOWCASE,
-            manage.BACKUPS_NOT_PRUNED)
+MESSAGES = (SELECT, STOP_SERVER, SERVER_UNKNOWN, GL_ONLY, STALE, INCOMPLETE, JOURNAL, LINKED, CHANGED, NO_SPACE,
+            COSTUME_NOT_OWNED, COSTUME_UNKNOWN, TRIGGERS, FINISHED, CLEANUP_PENDING, manage.BLOCK_LIVE,
+            manage.BLOCK_SHOWCASE, manage.BACKUPS_NOT_PRUNED)
 
 
 def _require(condition, message):
@@ -1119,9 +1120,45 @@ def plan(root, live_id, *, region=REGION, pack_dirs=None):
         return _plan(db, Path(root).resolve(), live_id, directories)[0]
 
 
+_SERVER_NAMES = frozenset({"elichika", "elichika.exe", "libelichika.so"})
+_PROC = "/proc"
+_WINDOWS = os.name == "nt"
+
+
+def _process_names():
+    """The executable names of the running processes on a host without /proc (macOS, Windows), or None
+    when they cannot be listed."""
+    import subprocess
+
+    if _WINDOWS:
+        command = ["tasklist", "/FO", "CSV", "/NH"]
+    else:
+        command = ["ps", "-A", "-o", "comm="]
+    try:
+        listed = subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if listed.returncode != 0:
+        return None
+    names = set()
+    for line in listed.stdout.splitlines():
+        line = line.strip()
+        if _WINDOWS:
+            line = line.split('","', 1)[0].strip('"')
+        if line:
+            names.add(re.split(r"[\\/]", line)[-1].lower())
+    return names or None
+
+
 def _require_server_stopped():
     import costume_management
+    from adminui import serverctl
 
+    if getattr(serverctl, "_controller", None) is None and not Path(_PROC).is_dir():
+        names = _process_names()
+        _require(names is not None, SERVER_UNKNOWN)
+        _require(not names & _SERVER_NAMES, STOP_SERVER)
+        return
     try:
         costume_management.assert_server_stopped()
     except costume_management.ManagementError as error:
