@@ -7,6 +7,7 @@ panel (web/ui/mv-remove.js) shows the review, asks for confirmation and sends th
 import json
 from pathlib import Path
 import re
+import sqlite3
 
 from adminui import i18n, serverctl
 from adminui.serverctl import installation_server
@@ -64,9 +65,11 @@ def options(params=None):
     root = _root()
     out = []
     try:
-        installed = remover.list_installed(root)
-    except ValueError as error:
-        raise ValueError(i18n.tr(str(error), lang)) from error
+        installed, failed = remover.list_installed(root), None
+    except (ValueError, OSError, sqlite3.Error) as error:
+        # A runtime without GL data (or with a GL catalog that cannot be read) still lists the songs
+        # made in MV Studio, which are removed through their own catalogs.
+        installed, failed = [], error
     for song in installed:
         if song["kind"] == "incomplete":
             out.append({"value": f"incomplete:{song['liveId']}", "kind": "incomplete",
@@ -87,6 +90,8 @@ def options(params=None):
             out.append({"value": f"studio:{region}:{song['liveId']}", "kind": "studio",
                         "label": _label([song["title"], f"{region.upper()} {song['liveId']}",
                                          i18n.tr("made in MV Studio", lang)])})
+    if failed is not None and not out and str(failed) != remover.INCOMPLETE:
+        raise ValueError(i18n.tr(str(failed), lang)) from failed
     return out
 
 
@@ -114,12 +119,13 @@ def _view(kind, region, review):
                 "files": [f"assets/stages/{name}" for name in summary.get("stageFiles") or []],
                 "packs": {"move": packs.get("quarantine") or [], "kept": packs.get("kept") or [], "unclaimed": []},
                 "users": {table: _count(count) for table, count in users.items()} if isinstance(users, dict) else {},
-                "costumes": [], "kept": summary.get("kept") or [], "library": [], "versions": 0}
+                "costumes": [], "kept": summary.get("kept") or [], "library": [], "versions": 0, "rowKeys": {}}
     return {"title": summary["title"], "liveId": summary["liveId"], "region": region, "kind": summary["kind"],
             "source": summary["source"], "packFile": summary.get("packFile"), "rows": summary["rows"],
             "files": [entry["path"] for entry in summary["files"]], "packs": summary["packs"],
             "users": summary["users"], "costumes": summary["costumes"], "kept": summary["kept"],
-            "library": summary.get("library", []), "versions": len(summary.get("versions") or [])}
+            "library": summary.get("library", []), "versions": len(summary.get("versions") or []),
+            "rowKeys": summary.get("rowKeys") or {}}
 
 
 def _translated(run):
@@ -178,7 +184,7 @@ def run(job, params):
         raise ValueError(review["blocked"][0])
     managed = serverctl._controller is not None
     job.progress(0, 1)
-    with installation_server(job.log, stop=True, restart=managed):
+    with installation_server(job.log, stop=True, restart=managed) as server:
         if kind == "studio":
             result = manage.remove_mv_song(root, region=region, live_id=live_id, review_token=token, log=job.log)
             freed, moved = None, result.get("quarantined") or []
@@ -195,6 +201,9 @@ def run(job, params):
                         "installation": value, "kind": kind, "region": region, "live_id": live_id,
                         "backup": result.get("backup"), "freed_bytes": freed, "moved_packs": len(moved),
                         "warnings": warnings, "restart_required": True}, ensure_ascii=False, sort_keys=True))
-    if managed:
+    if managed and (server.restarted or server.restart_pending):
         return i18n.tr("MV removed. Reconnect the game from its title screen.", lang)
+    if managed:
+        # The server was not running before, or its restart was cancelled: it stays stopped.
+        return i18n.tr("MV removed. Start the server, then connect the game.", lang)
     return i18n.tr("MV removed. Restart the server, then reconnect the game.", lang)

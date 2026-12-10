@@ -33,7 +33,7 @@
     const details = node("div", "removal-review mv-remove-review"); details.id = "mv-remove-details"; form.appendChild(details);
     const operationLog = node("details", "removal-log mv-remove-log"), log = node("pre"); operationLog.append(node("summary", "", T("Show the log")), log); form.appendChild(operationLog);
 
-    let busy = false, loading = false, serial = 0, events = null, current = null;
+    let busy = false, loading = false, serial = 0, current = null;
     function controls() {
       const blocked = busy || loading || (options.isBusy && options.isBusy() && !busy);
       select.disabled = blocked; reload.disabled = blocked; review.disabled = blocked || !select.value;
@@ -72,7 +72,9 @@
           if (!response.ok || job.error || !job.job_id) throw new Error(job.error || T("The removal did not complete. Check the log."));
         } catch (error) { reject(error); return; }
         const records = [];
-        events = new EventSource("/api/jobs/" + encodeURIComponent(job.job_id) + "/events");
+        // The stream stays open until the job is done, even when the panel is left (another tool, another
+        // language): the caller then still clears the busy state that blocks every other tool.
+        const events = new EventSource("/api/jobs/" + encodeURIComponent(job.job_id) + "/events");
         events.onmessage = event => {
           let value; try { value = JSON.parse(event.data); } catch (_) { return; }
           if (value.type === "log") {
@@ -80,12 +82,12 @@
             const item = record(value.line);
             if (item && typeof item.event === "string" && item.installation === params.installation) records.push(item);
           } else if (value.type === "done") {
-            events.close(); events = null;
-            resolve({ status: value.status, summary: value.summary || "", records });
+            events.close();
+            resolve({ status: value.status, summary: T(value.summary || ""), records });
           }
         };
         events.onerror = () => {
-          if (events && events.readyState === EventSource.CLOSED) { events.close(); events = null; reject(new Error(T("The removal did not complete. Check the log."))); }
+          if (events.readyState === EventSource.CLOSED) { events.close(); reject(new Error(T("The removal did not complete. Check the log."))); }
           else if (form.isConnected) status.textContent = T("The connection was interrupted. Waiting for the result…");
         };
       });
@@ -100,6 +102,24 @@
     function tables(rows) {
       return Object.entries(rows || {}).map(([label, counts]) => label + ": " + Object.entries(counts).map(([table, count]) => table + " " + count).join(", "));
     }
+    function rowKeys(keys) {
+      // Which rows are removed, by key, folded away: the counts above are what most people read.
+      const lines = [];
+      for (const [label, byTable] of Object.entries(keys || {})) {
+        for (const [table, listed] of Object.entries(byTable || {})) {
+          if (!Array.isArray(listed) || !listed.length) continue;
+          lines.push(label + " · " + table + ": " + listed.slice(0, 50).join(", ") + (listed.length > 50 ? ", … (+" + (listed.length - 50) + ")" : ""));
+        }
+      }
+      if (!lines.length) return null;
+      const box = node("details", "mv-remove-keys"); box.appendChild(node("summary", "", T("Removed rows")));
+      const list = node("ul"); for (const line of lines) list.appendChild(node("li", "", line)); box.appendChild(list);
+      return box;
+    }
+    function size(bytes) {
+      if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + " MB";
+      return Math.max(1, Math.round(bytes / 1024)) + " KB";
+    }
     function show(item) {
       details.replaceChildren();
       const view = item.summary;
@@ -111,6 +131,7 @@
       const library = new Set(view.library || []);
       const parts = [
         section(T("Game data"), tables(view.rows)),
+        rowKeys(view.rowKeys),
         section(T("Files"), view.files || []),
         section(T("MV files moved to the backup"), (view.packs.move || []).map(pack => "static/" + pack)),
         section(T("Player data"), Object.entries(view.users || {}).map(([table, count]) => table + " " + count)
@@ -129,7 +150,7 @@
         const list = node("ul"); for (const reason of item.blocked) list.appendChild(node("li", "", reason)); box.appendChild(list);
         details.appendChild(box);
       }
-      details.appendChild(node("p", "mv-remove-note", T("The game data and player data are backed up first.") + " " + T("Nothing else is changed.")));
+      details.appendChild(node("p", "mv-remove-note", T("The game data and player data are backed up first. Nothing else is changed.")));
       const confirm = node("button", "run-btn danger", T("Remove this MV")); confirm.type = "button"; confirm.id = "mv-remove-confirm";
       confirm.addEventListener("click", () => ask(item));
       details.appendChild(confirm);
@@ -141,7 +162,7 @@
       if (busy || !current || current !== item || item.blocked.length) return;
       const dialog = node("dialog", "original-confirm mv-remove-dialog"); dialog.id = "mv-remove-dialog";
       dialog.appendChild(node("p", "", T("Remove “{title}”? A backup is kept, so you can restore it later.").replace("{title}", item.summary.title)));
-      const buttons = node("div", "original-confirm-actions"), cancel = node("button", "", T("Cancel")), remove = node("button", "danger", T("Remove"));
+      const buttons = node("div", "original-confirm-actions"), cancel = node("button", "", T("Cancel")), remove = node("button", "danger", T("Remove this MV"));
       cancel.type = remove.type = "button"; cancel.id = "mv-remove-dialog-cancel"; remove.id = "mv-remove-dialog-remove";
       buttons.append(cancel, remove); dialog.appendChild(buttons); form.appendChild(dialog);
       const close = () => { if (dialog.open) dialog.close(); dialog.remove(); };
@@ -181,12 +202,12 @@
         box.appendChild(node("p", "", result.summary));
         if (result.status === "done" && done) {
           if (done.backup) box.appendChild(node("p", "", T("Backup: ") + done.backup));
-          if (typeof done.freed_bytes === "number" && done.freed_bytes > 0) box.appendChild(node("p", "", T("Space freed: ") + (done.freed_bytes / 1048576).toFixed(1) + " MB"));
+          if (typeof done.freed_bytes === "number" && done.freed_bytes > 0) box.appendChild(node("p", "", T("Space freed: ") + size(done.freed_bytes)));
           for (const warning of done.warnings || []) box.appendChild(node("p", "mv-remove-warning", warning));
         } else operationLog.open = true;
         details.appendChild(box); status.textContent = "";
       } catch (error) { if (form.isConnected) { status.textContent = String(error.message || error); operationLog.open = true; } }
-      finally { setBusy(false); await load(); }
+      finally { setBusy(false); if (form.isConnected) await load(); }
     }
 
     select.addEventListener("change", () => { current = null; details.replaceChildren(); controls(); });
@@ -201,7 +222,7 @@
     const api = {
       reload: load,
       getState: () => ({ busy, loading, installation: select.value, reviewed: current ? current.installation : null }),
-      dispose: () => { serial += 1; if (events) { events.close(); events = null; } global.removeEventListener("elichika-admin-running-changed", runningChanged); },
+      dispose: () => { serial += 1; global.removeEventListener("elichika-admin-running-changed", runningChanged); },
     };
     mounted.set(panel, api);
     return api;

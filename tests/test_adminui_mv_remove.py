@@ -157,7 +157,8 @@ class RemoveMvToolTests(unittest.TestCase):
             self.assertRegex(review["review_token"], r"\A[0-9a-f]{64}\Z")
             self.assertEqual(set(review["summary"]), {"title", "liveId", "region", "kind", "source", "packFile", "rows",
                                                       "files", "packs", "users", "costumes", "kept", "library",
-                                                      "versions"})
+                                                      "versions", "rowKeys"})
+            self.assertIn("93004", review["summary"]["rowKeys"]["masterdata"]["m_live"])
             self.assertEqual(review["summary"]["source"], "record")
             self.assertIn(f"native-stage-review/{song.asset}/{song.digest}.json", review["summary"]["files"])
             self.assertEqual(self.databases(), before, "a review changes nothing")
@@ -191,6 +192,42 @@ class RemoveMvToolTests(unittest.TestCase):
         done, _ = self.run_job({"installation": "pack:93004", "action": "preview"})
         self.assertEqual(done["status"], "error")
         self.assertIn("설치되어 있지 않은 MV입니다.", done["summary"])
+
+    def test_an_app_server_that_was_stopped_stays_stopped_and_the_result_says_so(self):
+        install(self.root, write_pack(self.base / "packs/Daring.sifasmv", Song(93004)))
+        operations = []
+        controller = Controller(operations)
+        controller.running = False
+        with patch.object(serverctl, "_controller", controller):
+            _, records = self.run_job({"installation": "pack:93004", "action": "preview"})
+            token = next(value for value in records if value.get("event") == "mv-remove-review")["review_token"]
+            done, _ = self.run_job({"installation": "pack:93004", "action": "remove", "review_token": token})
+        self.assertEqual(done["status"], "done", done)
+        self.assertTrue(done["summary"].startswith("MV를 삭제했습니다. 서버를 시작한 뒤 게임에 접속하세요."), done)
+        self.assertNotIn("request restart", operations)
+        self.assertFalse(controller.running)
+
+    def test_options_still_list_mv_studio_songs_when_the_gl_data_cannot_be_read(self):
+        studio = [_studio_song(96000)]
+        for failure in (mv_song_remove.INCOMPLETE, sqlite3.DatabaseError("file is not a database"),
+                        OSError("I/O error")):
+            with self.subTest(failure=str(failure)):
+                error = ValueError(failure) if isinstance(failure, str) else failure
+                with patch.object(mv_song_remove, "list_installed", side_effect=error), \
+                        patch.object(mv_studio_manage, "list_mv_songs",
+                                     side_effect=lambda root, region: studio if region == "jp" else []):
+                    response = json.loads(self.request(f"/api/options/{TOOL}?lang=ko"))
+                self.assertEqual(([option["value"] for option in response["options"]], response.get("error")),
+                                 (["studio:jp:96000"], None))
+        with patch.object(mv_song_remove, "list_installed", side_effect=ValueError(mv_song_remove.INCOMPLETE)), \
+                patch.object(mv_studio_manage, "list_mv_songs", return_value=[]):
+            response = json.loads(self.request(f"/api/options/{TOOL}?lang=ko"))
+        self.assertEqual((response["options"], response.get("error")), ([], None))
+        with patch.object(mv_song_remove, "list_installed", side_effect=ValueError(mv_song_remove.LOCKED)), \
+                patch.object(mv_studio_manage, "list_mv_songs", return_value=[]):
+            response = json.loads(self.request(f"/api/options/{TOOL}?lang=ko"))
+        self.assertEqual(response["error"], i18n.tr(mv_song_remove.LOCKED, "ko"))
+        self.assertNotEqual(response["error"], mv_song_remove.LOCKED)
 
     def test_a_standalone_server_is_not_restarted(self):
         song = Song(93004)
@@ -240,8 +277,11 @@ class RemoveMvToolTests(unittest.TestCase):
 
 class TextTests(unittest.TestCase):
     def test_every_remove_mv_text_has_korean_and_japanese(self):
+        import database_maintenance
+
         texts = set(mv_song_remove.MESSAGES) | {mv_remove.SELECT, mv_remove.NOT_INSTALLED, mv_remove.REVIEW_FIRST,
-                                                 mv_studio_manage.PACK_SONG}
+                                                 mv_studio_manage.PACK_SONG, str(database_maintenance.BusyError()),
+                                                 str(database_maintenance.LockError())}
         tool = registry.get_tool(TOOL)
         texts |= {tool["label"], tool["description"], tool["run_label"], tool["fields"][0]["label"]}
         source = (REPO / "adminui/tools/mv_remove.py").read_text(encoding="utf-8")

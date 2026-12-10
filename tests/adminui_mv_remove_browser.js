@@ -3,7 +3,8 @@
  * The real index/CSS/app/panel and the Korean translation table are served over localhost; only the
  * tool list, the installed-MV options and the job events are fixtures. The panel must review first,
  * show what is removed and kept, ask in an in-page dialog, send the reviewed token only after Remove,
- * and never offer removal for a blocked review or a changed selection. No game database is touched.
+ * and never offer removal for a blocked review or a changed selection. Leaving the panel while its job
+ * runs (another tool, another language) must not leave the whole tab busy. No game database is touched.
  */
 'use strict';
 const assert = require('node:assert/strict');
@@ -43,6 +44,8 @@ const view = {
   users: { u_live_difficulty: 1, u_suit: 1 },
   costumes: [{ table: 'u_member', from: 1000930041, to: 400063008, count: 1 }],
   kept: ['stage:1900093004', 'suit:1000930042'], library: ['stage:1900093004'], versions: 2,
+  rowKeys: { masterdata: { m_live: ['93004'], m_live_difficulty: ['93004301', '93004302', '93004303'] },
+    asset_a_en: { m_asset_pack: ['mvstudio_0123456789abcdef_0123456789ab'] } },
 };
 const body = req => new Promise((resolve, reject) => {
   let value = '';
@@ -52,16 +55,18 @@ const body = req => new Promise((resolve, reject) => {
 const json = (res, value) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value)); };
 const tools = () => [{ id: 'remove_mv_song', label: T('Remove MV'), run_label: T('Review removal'),
   description: T('Remove an installed MV and everything its installation added. Original game songs are not changed. A backup is kept.'),
-  fields: [{ name: 'installation', label: T('Installed MV'), type: 'dynamic_select', required: true }] }];
+  fields: [{ name: 'installation', label: T('Installed MV'), type: 'dynamic_select', required: true }] },
+{ id: 'other_tool', label: 'Other tool', description: 'A plain tool', fields: [{ name: 'choice', label: 'Choice', type: 'select', options: ['a', 'b'], default: 'a' }] }];
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://fixture.invalid');
     if (staticFiles[url.pathname]) {
       res.writeHead(200, { 'Content-Type': url.pathname.endsWith('.js') ? 'text/javascript' : url.pathname.endsWith('.css') ? 'text/css' : 'text/html' });
       res.end(files.get(staticFiles[url.pathname]));
-    } else if (url.pathname === '/api/i18n') json(res, { lang: 'ko', languages: [['ko', '한국어']], strings });
+    } else if (url.pathname === '/api/i18n') json(res, { lang: 'ko', languages: [['ko', '한국어'], ['en', 'English']], strings });
     else if (url.pathname === '/api/tools') json(res, { tools: tools() });
     else if (url.pathname === '/api/options/remove_mv_song') { optionRequests += 1; json(res, { options: installed }); }
+    else if (url.pathname.startsWith('/api/options/')) json(res, { options: [] });
     else if (req.method === 'POST' && url.pathname.startsWith('/api/run/')) {
       const params = await body(req), id = String(++nextJob);
       const item = { id, tool: url.pathname.split('/').at(-1), lang: url.searchParams.get('lang'), params, stream: null };
@@ -125,9 +130,16 @@ async function test(name, callback) { await callback(); report.cases.push({ name
         'assets/stages/93004301.json', 'static/mvstudio_0123456789abcdef_0123456789ab', T('Player data'), 'u_suit 1',
         T('Costumes from this MV in other decks change to {costume}.').replace('{costume}', '400063008'),
         T('What is kept'), T('Kept because another MV uses it.'), 'suit:1000930042', 'static/mvstudio_fedcba9876543210_ba9876543210',
-        T('SIFAC stage library files are shared, so they are not removed.'), T('The game data and player data are backed up first.')]) {
+        T('SIFAC stage library files are shared, so they are not removed.'), T('Removed rows'),
+        T('The game data and player data are backed up first. Nothing else is changed.')]) {
         assert.ok(text.includes(expected), 'the review shows: ' + expected);
       }
+      // Which rows go is listed by key, folded away under the counts.
+      assert.equal(await page.locator('.mv-remove-keys').getAttribute('open'), null);
+      await page.locator('.mv-remove-keys summary').click();
+      const keys = await page.locator('.mv-remove-keys').textContent();
+      assert.ok(keys.includes('masterdata · m_live_difficulty: 93004301, 93004302, 93004303'), keys);
+      assert.ok(keys.includes('asset_a_en · m_asset_pack: mvstudio_0123456789abcdef_0123456789ab'), keys);
       // The library stage is listed once, under the library, not as "another MV uses it".
       assert.equal(text.split('stage:1900093004').length - 1, 1);
       assert.equal(await page.locator('#mv-remove-confirm').isDisabled(), false);
@@ -139,6 +151,7 @@ async function test(name, callback) { await callback(); report.cases.push({ name
       await dialog.waitFor();
       assert.equal((await dialog.locator('p').textContent()), T('Remove “{title}”? A backup is kept, so you can restore it later.').replace('{title}', 'Daring!!'));
       assert.equal(await page.evaluate(() => document.activeElement.id), 'mv-remove-dialog-cancel', 'Cancel has the focus');
+      assert.equal(await page.locator('#mv-remove-dialog-remove').textContent(), T('Remove this MV'));
       await page.locator('#mv-remove-dialog-cancel').click();
       await pause(100);
       assert.equal(await page.locator('#mv-remove-dialog').count(), 0);
@@ -194,6 +207,57 @@ async function test(name, callback) { await callback(); report.cases.push({ name
       await page.waitForFunction(text => document.querySelector('#mv-remove-status').textContent === text,
         T('This MV is not installed. It may have been removed already.'));
       assert.equal(await page.locator('#mv-remove-confirm').count(), 0);
+      await context.close();
+    });
+    await test('leaving-the-panel-while-its-job-runs-does-not-keep-the-tab-busy', async () => {
+      for (const leave of ['another-tool', 'another-language']) {
+        const { context, page } = await newPage(browser, { width: 1280, height: 800 });
+        await page.selectOption('#mv-remove-installation', 'pack:93000');
+        const review = await job(page, () => page.locator('#mv-remove-review').click());
+        assert.equal(await page.evaluate(() => state.running), true);
+        if (leave === 'another-tool') {
+          await page.locator('#tool-list button[data-id="other_tool"]').click();
+          await page.locator('#tool-form .run-btn').waitFor();
+          assert.equal(await page.locator('#tool-form .run-btn').isDisabled(), true, 'no other job while the review runs');
+        } else {
+          await page.evaluate(() => changeLang('en'));
+          await page.locator('#mv-remove-review').waitFor();
+          assert.equal(await page.locator('#mv-remove-review').isDisabled(), true, 'the new panel waits for the job');
+        }
+        await pause(200);
+        assert.ok(review.stream, 'the job stream stays open after the panel is left');
+        reviewed(review);
+        await page.waitForFunction(() => state.running === false);
+        if (leave === 'another-tool') {
+          await page.waitForFunction(() => !document.querySelector('#tool-form .run-btn').disabled);
+          await page.locator('#tool-list button[data-id="remove_mv_song"]').click();
+          await page.locator('#mv-remove-installation option').first().waitFor({ state: 'attached' });
+        }
+        await page.waitForFunction(() => !document.querySelector('#mv-remove-review').disabled
+          && !document.querySelector('#mv-remove-installation').disabled);
+        await context.close();
+      }
+    });
+    await test('busy-and-small-results-read-in-the-panel-language', async () => {
+      const { context, page } = await newPage(browser, { width: 1280, height: 800 });
+      await page.selectOption('#mv-remove-installation', 'pack:93000');
+      const busy = await job(page, () => page.locator('#mv-remove-review').click());
+      emit(busy, { type: 'done', status: 'error', summary: 'Database maintenance is busy. Retry after the current operation finishes.' });
+      const text = T('Database maintenance is busy. Retry after the current operation finishes.');
+      assert.notEqual(text, 'Database maintenance is busy. Retry after the current operation finishes.');
+      await page.waitForFunction(value => document.querySelector('#mv-remove-status').textContent === value, text);
+      const review = await job(page, () => page.locator('#mv-remove-review').click());
+      reviewed(review);
+      await page.locator('#mv-remove-confirm').click();
+      const removal = await job(page, () => page.locator('#mv-remove-dialog-remove').click());
+      emit(removal, { type: 'log', line: '[+  1.0s] ' + JSON.stringify({ event: 'mv-remove-complete', status: 'removed', action_performed: true,
+        installation: 'pack:93000', kind: 'pack', region: 'gl', live_id: 93000, backup: '/backup_db/b', freed_bytes: 30000,
+        moved_packs: 0, warnings: [], restart_required: true }) });
+      emit(removal, { type: 'done', status: 'done', summary: T('MV removed. Start the server, then connect the game.') });
+      await page.locator('#mv-remove-result').waitFor();
+      const result = await page.locator('#mv-remove-result').textContent();
+      assert.ok(result.includes(T('Space freed: ') + '29 KB'), result);
+      assert.ok(result.includes(T('MV removed. Start the server, then connect the game.')), result);
       await context.close();
     });
     for (const [name, buffer] of files) assert.ok(fs.readFileSync(path.join(ROOT, name)).equals(buffer), 'UI source changed during run: ' + name);

@@ -764,7 +764,7 @@ _MV_REMOVE_STRINGS = {
     "installation did not finish": ["설치가 끝나지 않음", "インストールが完了していません"],
     "Select an installed MV.": ["설치된 MV를 고르세요.", "インストール済みのMVを選んでください。"],
     "This MV is not installed. It may have been removed already.": [
-        "설치되어 있지 않은 MV입니다. 이미 삭제했을 수 있습니다.", "インストールされていないMVです。すでに削除したかもしれません。"],
+        "설치되어 있지 않은 MV입니다. 이미 삭제되었을 수 있습니다.", "インストールされていないMVです。すでに削除されているかもしれません。"],
     "Review the removal first.": ["먼저 삭제 내용을 확인하세요.", "先に削除内容を確認してください。"],
     "Choose preview or remove": ["확인 또는 삭제를 고르세요.", "確認か削除を選んでください。"],
     "Removal blocked: ": ["삭제할 수 없습니다: ", "削除できません: "],
@@ -774,6 +774,9 @@ _MV_REMOVE_STRINGS = {
         "MV 삭제가 끝났다는 결과를 받지 못했습니다.", "MVの削除が完了したという結果を受け取れませんでした。"],
     "MV removed. Reconnect the game from its title screen.": [
         "MV를 삭제했습니다. 게임을 제목 화면에서 다시 연결하세요.", "MVを削除しました。ゲームをタイトル画面から再接続してください。"],
+    "MV removed. Start the server, then connect the game.": [
+        "MV를 삭제했습니다. 서버를 시작한 뒤 게임에 접속하세요.",
+        "MVを削除しました。サーバーを起動してから、ゲームに接続してください。"],
     "MV removed. Restart the server, then reconnect the game.": [
         "MV를 삭제했습니다. 서버를 다시 시작한 뒤 게임에 다시 접속하세요.",
         "MVを削除しました。サーバーを再起動してから、ゲームに再接続してください。"],
@@ -797,8 +800,8 @@ _MV_REMOVE_STRINGS = {
     "What is kept": ["남겨 두는 것", "残すもの"],
     "Kept because another MV uses it.": ["다른 MV가 쓰고 있어서 남겨 둡니다.", "ほかのMVが使っているので残します。"],
     "SIFAC stage library files are shared, so they are not removed.": [
-        "SIFAC 무대 라이브러리 파일은 함께 쓰는 파일이라 삭제하지 않습니다.",
-        "SIFACステージライブラリのファイルは共有なので削除しません。"],
+        "SIFAC 스테이지 파일은 여러 MV가 함께 쓰는 파일이라 삭제하지 않습니다.",
+        "SIFACステージのファイルはほかのMVと共有なので削除しません。"],
     "MV files left alone because it is not known which MV they came from": [
         "어느 MV의 것인지 알 수 없어서 그대로 두는 MV 파일", "どのMVのものか分からないため、そのまま残すMVファイル"],
     "No install record was found for this MV, so what it added was worked out from its song ID.": [
@@ -809,11 +812,12 @@ _MV_REMOVE_STRINGS = {
     "This installation did not finish. Only what it added is removed.": [
         "끝나지 않은 설치입니다. 이 설치가 추가한 것만 삭제합니다.",
         "完了していないインストールです。このインストールで追加したものだけを削除します。"],
-    "The game data and player data are backed up first.": [
-        "먼저 게임 데이터와 플레이어 데이터를 백업합니다.", "先にゲームデータとプレイヤーデータをバックアップします。"],
-    "Nothing else is changed.": ["다른 것은 바뀌지 않습니다.", "ほかには何も変わりません。"],
+    "The game data and player data are backed up first. Nothing else is changed.": [
+        "먼저 게임 데이터와 플레이어 데이터를 백업합니다. 다른 것은 바뀌지 않습니다.",
+        "先にゲームデータとプレイヤーデータをバックアップします。ほかには何も変わりません。"],
     "Backup: ": ["백업: ", "バックアップ: "],
     "Space freed: ": ["확보한 공간: ", "空いた容量: "],
+    "Removed rows": ["삭제하는 행", "削除する行"],
     "Show the log": ["로그 보기", "ログを表示"],
     "The removal did not complete. Check the log.": [
         "삭제가 끝나지 않았습니다. 로그를 확인하세요.", "削除が完了しませんでした。ログを確認してください。"],
@@ -836,7 +840,7 @@ _MV_REMOVE_STRINGS = {
         "모든 카탈로그에서 MV를 한 번에 삭제할 수 있도록 데이터베이스 편집기를 닫으세요.",
         "すべてのカタログからMVを一度に削除できるよう、データベースエディターを閉じてください。"],
     "A GL game database is linked to another file. Remove MV cannot change it safely.": [
-        "GL 게임 데이터베이스가 다른 파일에 연결되어 있어서 MV 삭제가 안전하게 바꿀 수 없습니다.",
+        "GL 게임 데이터베이스가 다른 파일에 연결되어 있어서 안전하게 바꿀 수 없습니다.",
         "GLのゲームデータベースが別のファイルにリンクされているため、MVの削除で安全に変更できません。"],
     "The game data changed during the removal. Review the MV again, then try again.": [
         "삭제하는 동안 게임 데이터가 바뀌었습니다. MV를 다시 확인한 뒤 다시 시도하세요.",
@@ -851,7 +855,7 @@ _MV_REMOVE_STRINGS = {
         "덱이나 홈 화면에서 이 MV의 의상을 쓰고 있는데, 대신 넣을 원래 의상이 없습니다. 게임에서 그 의상을 바꾼 뒤 다시 시도하세요.",
         "デッキかホーム画面でこのMVの衣装を使っていますが、代わりに戻す元の衣装を持っていません。ゲームでその衣装を変えてから、やり直してください。"],
     "A player record uses this MV's costume in a place Remove MV cannot change. Change that costume in the game, then try again.": [
-        "MV 삭제가 바꿀 수 없는 곳에서 이 MV의 의상을 쓰고 있습니다. 게임에서 그 의상을 바꾼 뒤 다시 시도하세요.",
+        "MV 삭제로는 바꿀 수 없는 곳에서 이 MV의 의상을 쓰고 있습니다. 게임에서 그 의상을 바꾼 뒤 다시 시도하세요.",
         "MVの削除では変更できない場所でこのMVの衣装を使っています。ゲームでその衣装を変えてから、やり直してください。"],
     "The game database has a trigger that would also change other data. Remove MV cannot continue.": [
         "게임 데이터베이스에 다른 데이터까지 바꾸는 트리거가 있어서 MV 삭제를 계속할 수 없습니다.",
@@ -861,6 +865,13 @@ _MV_REMOVE_STRINGS = {
     "The MV was removed, but some of its files could not be deleted yet. The game does not use them. They are deleted the next time you remove or install an MV.": [
         "MV는 삭제했지만 일부 파일은 아직 지우지 못했습니다. 게임은 이 파일을 쓰지 않습니다. 다음에 MV를 삭제하거나 설치할 때 지웁니다.",
         "MVは削除しましたが、一部のファイルはまだ削除できていません。ゲームはこれらのファイルを使いません。次にMVを削除またはインストールするときに削除します。"],
+    # database_maintenance (every tool that changes the game databases)
+    "Database maintenance is busy. Retry after the current operation finishes.": [
+        "다른 데이터베이스 작업이 진행 중입니다. 지금 작업이 끝난 뒤 다시 시도하세요.",
+        "ほかのデータベース作業が進行中です。今の作業が終わってから、やり直してください。"],
+    "Database maintenance could not start safely. Retry after checking the runtime.": [
+        "데이터베이스 작업을 안전하게 시작하지 못했습니다. 실행 폴더를 확인한 뒤 다시 시도하세요.",
+        "データベース作業を安全に開始できませんでした。実行フォルダーを確認してから、やり直してください。"],
     # mv_studio_manage (shared with Remove MV)
     "This MV was installed from an MV file. Remove it with Remove MV in the Server content tab.": [
         "MV 파일로 설치한 MV입니다. ‘서버 콘텐츠’ 탭의 ‘MV 삭제’에서 삭제하세요.",
@@ -878,7 +889,7 @@ _MV_REMOVE_STRINGS = {
         "곡은 삭제했지만 이 곡의 플레이 기록은 정리하지 못했습니다. 게임은 없는 곡의 기록을 무시합니다.",
         "楽曲は削除しましたが、この楽曲のプレイ記録は整理できませんでした。ゲームはない楽曲の記録を無視します。"],
     "The change was saved, but some files it no longer needs could not be moved or deleted. The game does not use them.": [
-        "변경은 저장했지만, 더 필요 없는 파일 일부를 옮기거나 지우지 못했습니다. 게임은 그 파일을 쓰지 않습니다.",
+        "변경은 저장했지만, 더는 필요 없는 파일 일부를 옮기거나 지우지 못했습니다. 게임은 그 파일을 쓰지 않습니다.",
         "変更は保存しましたが、不要になったファイルの一部を移動または削除できませんでした。ゲームはそれらのファイルを使いません。"],
     "The change was saved, but older MV Studio backups could not be deleted.": [
         "변경은 저장했지만, 오래된 MV Studio 백업을 지우지 못했습니다.",
