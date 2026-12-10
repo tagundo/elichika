@@ -16,6 +16,8 @@ signed APK (signedApk). After the costume install the predecessor pack (lane 03)
 File Open route and played, a player who saved the predecessor's retired slot costume everywhere a costume is saved is
 written into the stopped game server's userdata.db (nodescale_upgrade), and the profile's pack is installed over it as
 an upgrade. Its installer must give that player the stock costume back in every saved slot before the reads.
+
+Each worker's Original performer lighting summary (original_lighting) is reported per trial; it does not gate.
 """
 
 import argparse
@@ -150,6 +152,32 @@ def performer_lighting(device):
                                                  required=False).splitlines() if 'performer lighting' in line]
     bound = [int(match.group(1)) for match in map(re.compile(r'bound to (\d+) materials').search, lines) if match]
     return {'lines': lines[-12:], 'boundMaterials': bound, 'couldNotBind': sum('could not bind' in line for line in lines)}
+
+
+ORIGINAL_LIGHTING = re.compile(r'Original performer lighting materials=(\d+) members=([0-9:,]*)')
+ORIGINAL_COSTUMES = re.compile(r'Original MV costumes deck=(\d+) members=([0-9:,]*)')
+
+
+def original_lighting(device, worker, seconds=20):
+    """Reported only: the Original route's own performer lighting (runtime-adapter mv_performer_lighting.inc). This
+    worker's "original MV stage 3 ... advanced while playing" line carries "Original performer lighting materials=N
+    members=M:K,..." when the pack's stage lighting carrier rebound N performer materials (K per member); an empty bind or
+    any bind error fails the whole bootstrap instead (mv_bootstrap.cpp), and no such text means the stage has no carrier."""
+    deadline, line = time.monotonic() + seconds, None
+    while line is None and time.monotonic() < deadline:
+        lines = [row.strip() for row in device.run('logcat', '-d', '-b', 'main', f'--pid={worker}', '-v', 'brief', '-s',
+                                                   'ElichikaNativeMV:I', timeout=12, required=False).splitlines()
+                 if 'original MV stage 3 ' in row and 'advanced while playing' in row]
+        line = lines[-1] if lines else None
+        if line is None:
+            time.sleep(1)
+    lighting = ORIGINAL_LIGHTING.search(line or '')
+    cast = ORIGINAL_COSTUMES.search(line or '')
+    pairs = lambda text: [[int(value) for value in pair.split(':')] for pair in text.split(',') if pair]
+    return {'workerPid': worker, 'stageLine': (line or '')[:400] or None,
+            'materials': int(lighting.group(1)) if lighting else None,
+            'members': pairs(lighting.group(2)) if lighting else None,
+            'costumes': {'deck': int(cast.group(1)), 'members': pairs(cast.group(2))} if cast else None}
 
 
 def main():
@@ -295,6 +323,7 @@ def main():
                                             lambda: daring.worker_ready(device, pid, pins[tag]['liveId']), 175)
                 device.require_same_apk_uid(pid, worker)
                 trial['workerPid'] = worker
+                trial['performerLighting'] = original_lighting(device, worker)
                 if tag == 'predecessor':
                     # The predecessor plays with its own slot costume; then a player who saved that costume is written
                     # into the stopped game server's data, and the profile's pack is installed over it as an upgrade.
@@ -310,6 +339,11 @@ def main():
                     report['upgrade']['check'] = upgrade.check(report['upgrade'], profile)
                     ensure(report['upgrade']['check']['pass'], '; '.join(report['upgrade']['check']['issues'])[:300])
                     args.report.write_text(json.dumps(report, allow_nan=False))
+                    report['phase'] = f'native-{tag}'
+                # worker_ready answers at the first viewport line; the editor can still move the preview after the
+                # first frame (run 48470537130: y=170 h=534, then y=212 h=492), so read the cues on a settled viewport.
+                viewport = settled_viewport(device, pid, worker)
+                trial['viewport'] = list(viewport)
                 samples = report['samples'][tag] = {}
                 with observe_native(device, worker, args.apk, args.post_observer_toolkit,
                                     args.post_observer_server) as read_native:
@@ -334,7 +368,8 @@ def main():
                                  editedWitness=lineup_witness(device, worker, {row['memberId']: row['suitId'] for row in installed}))
                 report['costumes']['witness'] = {'baseline': selection['baselineWitness'],
                                                  'edited': selection['editedWitness']}
-                report['trials']['edited'] = {'workerPid': worker}
+                report['trials']['edited'] = {'workerPid': worker,
+                                              'performerLighting': original_lighting(device, worker)}
                 report['phase'] = 'native-edited'
                 held = report['samples']['edited'] = {}
                 sweep = report['samples']['sweep'] = {}
