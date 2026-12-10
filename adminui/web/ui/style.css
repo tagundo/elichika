@@ -103,6 +103,15 @@ main { padding: 14px; display: grid; grid-template-columns: 220px minmax(0, 1fr)
   border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; font-size: 14px; }
 .original-confirm-actions .danger { background: #ad3444; color: #fff; }
 .run-btn.danger { background: #ad3444; }
+.mv-remove-actions { display: flex; gap: 10px; align-items: flex-end; }
+.mv-remove-actions .run-btn { flex: 1 1 auto; }
+.mv-remove-actions button:not(.run-btn) { min-height: 44px; padding: 8px 14px; border: 1px solid var(--line);
+  border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; }
+.mv-remove-review:empty { display: none; }
+.mv-remove-review h4 { margin: 10px 0 4px; font-size: 14px; }
+.mv-remove-review ul { max-height: 180px; overflow: auto; padding-left: 24px; margin: 0; overflow-wrap: anywhere; }
+.mv-remove-blocked { margin-top: 10px; border-left: 3px solid #ad3444; padding-left: 10px; font-weight: 600; }
+.mv-remove-warning { color: #ad3444; }
 
 .run-btn { margin-top: 8px; background: var(--accent2); color: #fff; border: 0; border-radius: 10px;
   padding: 12px 20px; font-size: 16px; cursor: pointer; width: 100%; }

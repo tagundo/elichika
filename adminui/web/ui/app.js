@@ -128,12 +128,17 @@ function renderForm() {
   const tool = state.currentTool;
   const panel = $("#tool-panel");
   if (window.GameQualitySettings) window.GameQualitySettings.unmount(panel);
+  if (window.MvRemovePanel) window.MvRemovePanel.unmount(panel);
   panel.innerHTML = "";
   panel.appendChild(el("h2", { text: tool.label }));
   panel.appendChild(el("p", { class: "desc", text: tool.description || "" }));
 
   if (tool.id === "game_quality" && window.GameQualitySettings) {
     window.GameQualitySettings.mount(panel, { language: state.lang, onBusy: setRunning, isBusy: () => state.running });
+    return;
+  }
+  if (tool.id === "remove_mv_song" && window.MvRemovePanel) {
+    window.MvRemovePanel.mount(panel, { T, withLang, onBusy: setRunning, isBusy: () => state.running });
     return;
   }
 

@@ -89,7 +89,8 @@ class ExactRemovalTests(RemoveTestCase):
         song = Song(93004, suit=True, jacket=True)
         install(self.root, self.pack(song, review=True))
         self.assertEqual(remover.list_installed(self.root), [
-            {"liveId": 93004, "title": "Test MV", "kind": "pack", "revision": 1, "recorded": True}])
+            {"liveId": 93004, "title": "Test MV", "kind": "pack", "revision": 1, "packFile": "93004-1.sifasmv",
+         "recorded": True}])
         review, result = self.remove(93004)
         summary = review["summary"]
         self.assertEqual((summary["source"], summary["kind"], summary["installedDigest"]),
