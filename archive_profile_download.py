@@ -13,6 +13,7 @@ from dataclasses import dataclass
 import errno
 import hashlib
 from http.client import HTTPException
+import http.client
 from itertools import chain
 import json
 import os
@@ -35,8 +36,8 @@ METADATA_DIR = ".elichika-archive-index"
 MAX_OBJECT = 141834336
 TOTAL_OBJECTS = 42830
 MAX_REQUIRED_NAMES = 100000
-DEFAULT_WORKERS = 2
-MAX_WORKERS = 4
+DEFAULT_WORKERS = 8
+MAX_WORKERS = 32
 PROFILES = tuple(f"gl/{p}/{lang}" for p in ("android", "ios") for lang in ("en", "ko", "zh")) + ("jp/android/ja", "jp/ios/ja")
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\Z")
 ITEM = re.compile(r"[a-z0-9][a-z0-9_.-]{2,99}\Z")
@@ -110,6 +111,176 @@ class PublicHTTP:
 
     def open_range(self, url, first, last):
         return self._open(url, {"Range": f"bytes={first}-{last}"})
+
+
+_REDIRECTS = (301, 302, 303, 307, 308)
+_DOWNLOAD = "https://archive.org/download/"
+
+
+def _archive_host(url):
+    parsed = urllib.parse.urlsplit(url)
+    host = parsed.hostname or ""
+    require(parsed.scheme == "https" and (host == "archive.org" or host.endswith(".archive.org")) and
+            parsed.port in (None, 443) and parsed.username is None and parsed.password is None,
+            "archive.org redirected outside its public HTTPS hosts.")
+    return host
+
+
+class _KeptResponse:
+    """A response on a kept-alive connection. The connection goes back to its thread's pool only after the
+    body was read to the end; any other close drops it (and the item's remembered data node)."""
+
+    def __init__(self, owner, host, connection, response, forget):
+        self._owner, self._host, self._connection, self._response, self._forget = owner, host, connection, response, forget
+        self.status, self.headers, self._complete = response.status, response.headers, False
+
+    def read(self, amount=-1):
+        block = self._response.read() if amount is None or amount < 0 else self._response.read(amount)
+        if not block or self._response.isclosed():
+            self._complete = True
+        return block
+
+    def close(self):
+        if self._connection is None:
+            return
+        connection, self._connection = self._connection, None
+        if self._complete and self._response.isclosed():
+            self._owner._release(self._host, connection, self._response)
+        else:
+            connection.close()
+            self._forget()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+
+class KeepAliveHTTP:
+    """archive.org over kept-alive HTTPS connections.
+
+    archive.org answers /download/ITEM/PATH with a redirect to the data node that holds the item, so the
+    plain opener paid two new TLS connections per file: with tens of thousands of small files that latency,
+    not bandwidth, set the speed. The node prefix of each item is remembered and later files of the item go
+    straight to it, over a connection each worker thread keeps open. A node that fails or answers an error is
+    forgotten and the same request is made once more through archive.org. Every host, redirect or not, must
+    be archive.org or *.archive.org on port 443. HTTP 429/503 pauses every worker for its Retry-After.
+    """
+
+    MAX_REDIRECTS = 5
+
+    def __init__(self, connect=None, timeout=20, sleep=time.sleep, clock=time.monotonic):
+        self._connect = connect or (lambda host: http.client.HTTPSConnection(host, 443, timeout=timeout))
+        self._local, self._lock, self._nodes = threading.local(), threading.Lock(), {}
+        self._sleep, self._clock, self._pause_until = sleep, clock, 0.0
+
+    def open(self, url):
+        return self._open(url, {})
+
+    def open_range(self, url, first, last):
+        return self._open(url, {"Range": f"bytes={first}-{last}"})
+
+    def _pool(self):
+        pool = getattr(self._local, "pool", None)
+        if pool is None:
+            pool = self._local.pool = {}
+        return pool
+
+    def _release(self, host, connection, response):
+        if response.will_close:
+            connection.close()
+        else:
+            old = self._pool().pop(host, None)
+            if old is not None and old is not connection:
+                old.close()
+            self._pool()[host] = connection
+
+    def _send(self, url, headers):
+        host = _archive_host(url)
+        parsed = urllib.parse.urlsplit(url)
+        path = parsed.path + ("?" + parsed.query if parsed.query else "")
+        connection = self._pool().pop(host, None)
+        reused = connection is not None
+        while True:
+            if connection is None:
+                connection = self._connect(host)
+            try:
+                connection.request("GET", path, headers=headers)
+                return host, connection, connection.getresponse()
+            except (OSError, HTTPException):
+                connection.close()
+                connection = None
+                if not reused:
+                    raise
+                reused = False  # The server closed an idle kept-alive connection: once more on a new one.
+
+    def _wait(self):
+        while True:
+            with self._lock:
+                left = self._pause_until - self._clock()
+            if left <= 0:
+                return
+            self._sleep(min(left, 1.0))
+
+    def _throttle(self, retry_after):
+        pause = min(30, int(retry_after)) if isinstance(retry_after, str) and retry_after.isdigit() else 5
+        with self._lock:
+            self._pause_until = max(self._pause_until, self._clock() + pause)
+
+    def _forget(self, item, node=None):
+        with self._lock:
+            if item in self._nodes and node in (None, self._nodes[item]):
+                del self._nodes[item]
+
+    def _learn(self, item, rest, target):
+        parsed = urllib.parse.urlsplit(target)
+        suffix = "/items/" + item + "/" + rest
+        if parsed.hostname != "archive.org" and not parsed.query and parsed.path.endswith(suffix):
+            with self._lock:
+                self._nodes[item] = target[:len(target) - len(rest)]
+
+    def _open(self, url, headers):
+        check_public_url(url)
+        headers = {"Accept-Encoding": "identity", "User-Agent": "Elichika-asset-download/1", **headers}
+        item, rest = url[len(_DOWNLOAD):].split("/", 1)
+        with self._lock:
+            node = self._nodes.get(item)
+        routes = [node + rest, url] if node else [url]
+        for index, start in enumerate(routes):
+            direct = start != url
+            try:
+                return self._follow(start, headers, item, rest, lambda: self._forget(item))
+            except (OSError, HTTPException, urllib.error.HTTPError, DownloadError):
+                if not direct:
+                    raise
+                self._forget(item, node)  # A moved or failing node: ask archive.org again.
+
+    def _follow(self, target, headers, item, rest, forget):
+        for _ in range(self.MAX_REDIRECTS + 1):
+            self._wait()
+            host, connection, response = self._send(target, headers)
+            if response.status in _REDIRECTS:
+                location = response.headers.get("Location", "")
+                response.read()
+                self._release(host, connection, response)
+                target = urllib.parse.urljoin(target, location)
+                _archive_host(target)
+                self._learn(item, rest, target)
+                continue
+            if response.status >= 400:
+                connection.close()
+                if response.status in (429, 503):
+                    self._throttle(response.headers.get("Retry-After", ""))
+                raise urllib.error.HTTPError(target, response.status, response.reason, response.headers, None)
+            return _KeptResponse(self, host, connection, response, forget)
+        raise DownloadError("archive.org redirected too many times.")
+
+
+def public_http():
+    """Kept-alive connections, unless HTTPS goes through a proxy (only urllib's opener uses it)."""
+    return PublicHTTP() if urllib.request.getproxies().get("https") else KeepAliveHTTP()
 
 
 @dataclass(frozen=True)
@@ -751,10 +922,10 @@ def _download(source, packs, *, region="gl", platform="android", language="all",
     selected = select_profiles(region, platform, language)
     required = required_names if isinstance(required_names, RequiredFiles) else None
     required_names = required.names if required is not None else (None if required_names is None else validate_required_names(required_names))
-    require(type(workers) is int and 1 <= workers <= MAX_WORKERS, "Download workers must be between one and four.")
+    require(type(workers) is int and 1 <= workers <= MAX_WORKERS, "Download workers must be between 1 and 32.")
     report = Progress(progress, cancelled or (lambda: False))
     report.update(force=True)
-    http = http or PublicHTTP()
+    http = http or public_http()
     packs = Path(packs).absolute()
     static_packs = Path(static_packs).absolute() if static_packs is not None else None
     if static_packs == packs:

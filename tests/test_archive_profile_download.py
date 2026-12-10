@@ -614,5 +614,131 @@ class Tests(unittest.TestCase):
         self.assertLess(len(iterations), 1000)
 
 
+class _Headers(dict):
+    def get(self, key, default=None):
+        return super().get(key.lower(), default)
+
+
+class _Response:
+    def __init__(self, status, body=b"", headers=None):
+        self.status, self.reason, self._body = status, "x", io.BytesIO(body)
+        self.headers, self.will_close, self._size = _Headers({k.lower(): v for k, v in (headers or {}).items()}), False, len(body)
+
+    def read(self, amount=-1):
+        return self._body.read() if amount is None or amount < 0 else self._body.read(amount)
+
+    def isclosed(self):
+        return self._body.tell() == self._size
+
+
+class _Archive:
+    """archive.org redirects /download/ITEM/PATH to a data node; nodes serve the files."""
+
+    def __init__(self, node="ia800100.us.archive.org"):
+        self.node, self.requests, self.connects, self.files, self.lock = node, [], [], {}, threading.Lock()
+        self.status = {}
+
+    def connect(self, host):
+        archive = self
+        with self.lock:
+            self.connects.append(host)
+
+        class Connection:
+            closed, pending = False, None
+
+            def request(self, method, path, headers):
+                with archive.lock:
+                    archive.requests.append((host, path, headers.get("Range")))
+                self.pending = (path, headers)
+
+            def getresponse(self):
+                path, headers = self.pending
+                if host == "archive.org":
+                    if host in archive.status:
+                        return _Response(archive.status[host], headers={"Retry-After": "3"})
+                    item_path = path[len("/download/"):]
+                    return _Response(302, headers={"Location": f"https://{archive.node}/7/items/{item_path}"})
+                if host in archive.status:
+                    return _Response(archive.status[host])
+                if host != archive.node:
+                    return _Response(404)
+                return _Response(200, archive.files[path.split("/items/", 1)[1]])
+
+            def close(self):
+                self.closed = True
+
+        return Connection()
+
+
+class KeepAliveTests(unittest.TestCase):
+    def setUp(self):
+        self.archive = _Archive()
+        self.archive.files = {"item1/a.bin": b"A" * 300, "item1/b.bin": b"B" * 70}
+        self.slept = []
+        self.http = a.KeepAliveHTTP(connect=self.archive.connect, sleep=self.slept.append)
+
+    def get(self, url):
+        with self.http.open(url) as response:
+            self.assertEqual(response.status, 200)
+            return response.read()
+
+    def test_later_files_of_an_item_go_straight_to_its_node_on_one_connection(self):
+        self.assertEqual(self.get(a.archive_url("item1", "a.bin")), b"A" * 300)
+        self.assertEqual(self.get(a.archive_url("item1", "b.bin")), b"B" * 70)
+        hosts = [host for host, _, _ in self.archive.requests]
+        self.assertEqual(hosts, ["archive.org", self.archive.node, self.archive.node])
+        self.assertEqual(sorted(self.archive.connects), sorted(["archive.org", self.archive.node]))
+
+    def test_a_range_request_keeps_its_range_through_the_redirect(self):
+        with self.http.open_range(a.archive_url("item1", "a.bin"), 10, 19) as response:
+            response.read()
+        self.assertEqual([r for _, _, r in self.archive.requests], ["bytes=10-19", "bytes=10-19"])
+
+    def test_a_node_that_stops_serving_the_item_is_forgotten_and_archive_org_is_asked_again(self):
+        self.get(a.archive_url("item1", "a.bin"))
+        self.archive.status[self.archive.node] = 404
+        old = self.archive.node
+        self.archive.node = "ia900200.us.archive.org"
+        self.assertEqual(self.get(a.archive_url("item1", "b.bin")), b"B" * 70)
+        self.assertEqual([h for h, _, _ in self.archive.requests][-3:], [old, "archive.org", self.archive.node])
+
+    def test_a_redirect_outside_archive_org_is_refused(self):
+        self.archive.node = "evil.example.com"
+        with self.assertRaisesRegex(a.DownloadError, "outside its public HTTPS hosts"):
+            self.http.open(a.archive_url("item1", "a.bin"))
+
+    def test_throttling_pauses_every_later_request(self):
+        self.archive.status["archive.org"] = 429
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.http.open(a.archive_url("item1", "a.bin"))
+        self.assertEqual(caught.exception.code, 429)
+        self.assertEqual(caught.exception.headers.get("Retry-After"), "3")
+        del self.archive.status["archive.org"]
+        self.get(a.archive_url("item1", "a.bin"))
+        self.assertTrue(self.slept)
+
+    def test_an_unfinished_response_drops_its_connection(self):
+        with self.http.open(a.archive_url("item1", "a.bin")) as response:
+            response.read(5)
+        self.get(a.archive_url("item1", "b.bin"))
+        # The node was forgotten with the dropped connection: archive.org is asked again, on new connections.
+        self.assertEqual([h for h, _, _ in self.archive.requests][-2:], ["archive.org", self.archive.node])
+        self.assertEqual(self.archive.connects.count(self.archive.node), 2)
+
+    def test_fetch_verifies_a_file_read_over_kept_alive_connections(self):
+        body = self.archive.files["item1/a.bin"]
+        report = a.Progress(None, lambda: False)
+        with tempfile.TemporaryFile() as output:
+            count = a.fetch(self.http, a.archive_url("item1", "a.bin"), output, len(body), report, size=len(body),
+                            sha256=hashlib.sha256(body).hexdigest(), label="a.bin")
+        self.assertEqual(count, len(body))
+
+    def test_the_default_client_keeps_connections_unless_a_proxy_is_set(self):
+        with mock.patch.object(a.urllib.request, "getproxies", return_value={}):
+            self.assertIsInstance(a.public_http(), a.KeepAliveHTTP)
+        with mock.patch.object(a.urllib.request, "getproxies", return_value={"https": "http://proxy:3128"}):
+            self.assertIsInstance(a.public_http(), a.PublicHTTP)
+
+
 if __name__ == "__main__":
     unittest.main()

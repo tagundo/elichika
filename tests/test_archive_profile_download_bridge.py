@@ -65,18 +65,18 @@ class BridgeTests(unittest.TestCase):
             data, library = Path(root, "data"), Path(root, "external library")
             data.mkdir()
             config = data / "config.json"
-            self.assertEqual(bridge.resolve_download_settings(data, library), (data / "static", 2))
+            self.assertEqual(bridge.resolve_download_settings(data, library), (data / "static", 8))
             for mapping in ({}, {"cdn_cache_dir": ""}, {"cdn_cache_dir": None}):
                 with self.subTest(mapping=mapping):
                     config.write_text(json.dumps(mapping))
-                    self.assertEqual(bridge.resolve_download_settings(data, library), (data / "static", 2))
+                    self.assertEqual(bridge.resolve_download_settings(data, library), (data / "static", 8))
             for value, expected in [(str(library / "packs"), library / "packs"),
                                     (str(library / "custom-packs"), library / "custom-packs"),
                                     ("~/storage/downloads/sukusta/packs", library / "packs"),
                                     ("relative-packs", data / "relative-packs")]:
                 config.write_text(json.dumps({"cdn_cache_dir": value}))
-                self.assertEqual(bridge.resolve_download_settings(data, library), (expected, 2))
-            for raw, expected in ((32, 4), (8, 4), (3, 3), (1, 1), (0, 1), (True, 2), (None, 2)):
+                self.assertEqual(bridge.resolve_download_settings(data, library), (expected, 8))
+            for raw, expected in ((64, 32), (32, 32), (8, 8), (3, 3), (1, 1), (0, 1), (True, 8), (None, 8)):
                 with self.subTest(connections=raw):
                     config.write_text(json.dumps({"archive_connections": raw}))
                     self.assertEqual(bridge.resolve_download_settings(data, library), (data / "static", expected))
