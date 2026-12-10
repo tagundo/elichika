@@ -646,11 +646,36 @@ def retain_failure(evidence, label, identifier, process, watchdog, error, reply_
     # A native error receipt is preserved, never converted into readiness.
     if reply_file.is_file() and not reply_file.is_symlink() and reply_file.stat().st_size <= 1024*1024:
         try:
-            write_json(evidence / (label + '-native-failure.json'), json.loads(reply_file.read_text()))
+            native = json.loads(reply_file.read_text())
+            write_json(evidence / (label + '-native-failure.json'), native)
+            diagnostics['native_payload_deadline_confirmed'] = (
+                isinstance(native, dict) and native.get('probe_kind') == 'native-simulator-real-backend-fake-game'
+                and native.get('phase') == 'error' and native.get('probe_pass') is False
+                and native.get('real_backend_ready') is False
+                and native.get('error') == 'Probe deadline exceeded in native_start.')
             diagnostics['native_failure_receipt_retained'] = True
         except (ValueError, OSError):
             diagnostics['native_failure_receipt_retained'] = False
     write_json(evidence / (label + '-failure.json'), diagnostics)
+    return diagnostics
+
+
+def retryable_cold_payload_timeout(failure, launch_number, *, require_parity_ui, retry_used):
+    """Use one new device only for a corroborated pre-backend cold-start deadline."""
+    if not require_parity_ui or retry_used or launch_number != 1:
+        return False
+    progress = failure['watchdog'].get('last_progress') or {}
+    deadline = STAGE_SECONDS['native_start']
+    no_listeners = all(failure['owned_loopback_ports_listening'].get(str(port)) is False for port in PORTS)
+    return (failure['error_type'] == 'ValueError'
+            and failure['error'] in {'Simulator probe stage exceeded its fixed budget: native_start',
+                                     'Native Simulator progress reported failure in stage: native_start'}
+            and failure.get('native_payload_deadline_confirmed') is True
+            and failure.get('startup_diagnostics', {}).get('process_identity_verified') is True
+            and no_listeners and progress.get('stage') == 'native_start'
+            and progress.get('detail') in ('payload_copy', 'payload_validate', 'payload_merge')
+            and progress.get('stage_budget_seconds') == deadline
+            and deadline - 5 <= progress.get('stage_elapsed_seconds', 0) <= deadline)
 
 
 def retain_client_db_worker_samples(stderr_log, report_path):
@@ -766,18 +791,29 @@ def execute(app, evidence, *, core_only, require_parity_ui=False):
     before = inventory(app)
     runtime, devices = choose_runtime_and_types(ipad_first=require_parity_ui,
                                                selection_path=evidence / 'runtime-selection.json')
-    results, gui_requests = [], []
-    for model in devices:
+    results, gui_requests, cold_payload_retries = [], [], []
+    pending = [(model, False) for model in devices]
+    owned_identifiers = set()
+    while pending:
+        model, fresh_retry = pending.pop(0)
+        model_label = model['name'].replace('/', '-') + ('-fresh-device-retry' if fresh_retry else '')
         identifier = None
+        retry = None
         try:
             name = 'Elichika-owned-probe-' + str(uuid.uuid4())
             created = run(['xcrun', 'simctl', 'create', name, model['identifier'], runtime['identifier']], capture=True).strip()
-            require(exact_owned_uuid(created), 'Invalid owned Simulator identity')
+            require(exact_owned_uuid(created) and created not in owned_identifiers,
+                    'Invalid owned Simulator identity')
             identifier = created
+            owned_identifiers.add(identifier)
+            if fresh_retry:
+                cold_payload_retries[-1]['fresh_device_uuid'] = identifier
+                write_json(evidence / 'cold-payload-retry.json',
+                           {'diagnostic_only_not_readiness': True, 'retry': cold_payload_retries[-1]})
             run(['xcrun', 'simctl', 'boot', identifier])
             run(['xcrun', 'simctl', 'bootstatus', identifier, '-b'])
             gui_requests.append(request_simulator_gui(
-                identifier, evidence / (model['name'].replace('/', '-') + '-optional-gui-request.json')))
+                identifier, evidence / (model_label + '-optional-gui-request.json')))
             run(['xcrun', 'simctl', 'install', identifier, app])
             installed = Path(run(['xcrun', 'simctl', 'get_app_container', identifier, BUNDLE, 'app'], capture=True).strip())
             require(inventory(installed) == before, 'Simulator installation changed signed bundle bytes')
@@ -794,7 +830,7 @@ def execute(app, evidence, *, core_only, require_parity_ui=False):
                 reply_file.unlink(missing_ok=True)
                 progress_file = sandbox / 'Documents/elichika-simulator-progress.json'
                 progress_file.unlink(missing_ok=True)
-                label = model['name'].replace('/', '-') + '-launch-' + str(launch_number)
+                label = model_label + '-launch-' + str(launch_number)
                 log = evidence / (label + '-launch.txt')
                 stdout_log = evidence / (label + '-stdout.txt')
                 stderr_log = evidence / (label + '-stderr.txt')
@@ -822,7 +858,7 @@ def execute(app, evidence, *, core_only, require_parity_ui=False):
                         write_json(evidence / (label + '-progress.json'), watchdog.snapshot(time.monotonic()))
                         require(reply_file.stat().st_size <= 1024*1024, 'Probe receipt exceeds bound')
                         raw_reply = json.loads(reply_file.read_text())
-                        write_json(evidence / (model['name'].replace('/', '-') + '-launch-' + str(launch_number) + '-native.json'), raw_reply)
+                        write_json(evidence / (label + '-native.json'), raw_reply)
                         reply = validate_reply(raw_reply, core_only, launch_number=launch_number,
                                                require_parity_ui=require_parity_ui)
                         require(port_open(8080), 'Probe health claimed ready without an actual game listener')
@@ -859,9 +895,16 @@ def execute(app, evidence, *, core_only, require_parity_ui=False):
                         watchdog.remaining(time.monotonic())
                     except Exception as error:
                         output.flush()
-                        retain_failure(evidence, label, identifier, process, watchdog, error, reply_file,
-                                       installed=installed, launch_wall=launch_wall, console_log=log)
-                        raise
+                        failure = retain_failure(evidence, label, identifier, process, watchdog, error, reply_file,
+                                                 installed=installed, launch_wall=launch_wall, console_log=log)
+                        if not retryable_cold_payload_timeout(failure, launch_number,
+                                require_parity_ui=require_parity_ui, retry_used=bool(cold_payload_retries)):
+                            raise
+                        retry = {'model': model['name'], 'failed_device_uuid': identifier,
+                                 'failed_launch': label, 'stage': 'native_start',
+                                 'detail': failure['watchdog']['last_progress']['detail'],
+                                 'stage_budget_seconds': STAGE_SECONDS['native_start']}
+                        break
                     finally:
                         cleanup_owned_probe(identifier, process, terminate_only=True)
                         retain_client_db_worker_samples(stderr_log, evidence / (label + '-client-db-workers.json'))
@@ -869,6 +912,11 @@ def execute(app, evidence, *, core_only, require_parity_ui=False):
         finally:
             if identifier:
                 cleanup_owned_probe(identifier)
+        if retry:
+            await_closed()
+            cold_payload_retries.append(retry)
+            write_json(evidence / 'cold-payload-retry.json', {'diagnostic_only_not_readiness': True, 'retry': retry})
+            pending.insert(0, (model, True))
     require(len(results) == 4, 'Both iPhone and iPad must pass two launches')
     require(inventory(app) == before, 'Runtime changed source application bundle bytes')
     report = {'schema': 1, 'status': 'PASS_REAL_BACKEND_SIMULATOR_PROBE', 'core_only': core_only,
@@ -877,6 +925,7 @@ def execute(app, evidence, *, core_only, require_parity_ui=False):
               'signed_bundle_readonly_and_unchanged': True, 'actual_SIFAS_game_executed': False,
               'physical_iPhone_iPad_execution': False, 'probe_not_a_device_IPA_input': True}
     report['optional_simulator_gui_requests'] = gui_requests
+    report['cold_payload_retries'] = cold_payload_retries
     report['actual_execution_order'] = [{'model': row['model'], 'launch_number': row['launch_number']}
                                         for row in results]
     write_json(evidence / 'result.json', report)

@@ -7,6 +7,8 @@ on:
       - codex/original-mv-editor-unified-ios
       - codex/mv-apple-release-candidate
       - codex/mv-apple-viewport-candidate
+      - codex/mv-installed-ribbon-ipa
+      - codex/mv-installed-ribbon-ipa-dec6
 
 permissions:
   contents: read
@@ -17,7 +19,7 @@ jobs:
     uses: ./.github/workflows/ios-unified.yml
     with:
       mode: full-candidate
-      version: ${{ github.ref_name == 'codex/ios-unified-followup-20261204.1' && '2026.12.04.1' || github.ref_name == 'codex/mv-apple-viewport-candidate' && '2026.12.05.3' || '' }}
+      version: ${{ github.ref_name == 'codex/ios-unified-followup-20261204.1' && '2026.12.04.1' || github.ref_name == 'codex/mv-apple-viewport-candidate' && '2026.12.05.3' || github.ref_name == 'codex/mv-installed-ribbon-ipa' && '2026.12.05.10' || github.ref_name == 'codex/mv-installed-ribbon-ipa-dec6' && '2026.12.06.1' || '' }}
       reuse_inline_payload: ${{ github.ref_name == 'codex/original-mv-editor-unified-ios' }}
   inline-viewport:
     if: github.ref_name == 'codex/mv-apple-viewport-candidate'

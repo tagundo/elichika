@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 from run_simulator import (BUNDLE, ENVIRONMENT_SECONDS, SYSTEM_BUNDLE, cleanup_owned_probe,
                            choose_runtime_and_types, execute, execute_environment_only,
                            main as simulator_main, prepare_simulator_environment, probe_launch_command,
-                           request_simulator_gui)
+                           request_simulator_gui, retryable_cold_payload_timeout)
 from probe_watchdog import ABSOLUTE_SECONDS, FIRST_PROGRESS_SECONDS
 
 DEVICE = '12345678-1234-1234-1234-123456789abc'
@@ -85,6 +85,94 @@ class OwnedLaunchTests(unittest.TestCase):
                         code.index('cleanup_owned_probe(identifier, process, terminate_only=True)'))
         self.assertEqual(FIRST_PROGRESS_SECONDS, 60)
         self.assertEqual(ABSOLUTE_SECONDS, 600)
+
+
+class ColdPayloadRetryTests(unittest.TestCase):
+    @staticmethod
+    def recorded_timeout():
+        return {
+            'error_type': 'ValueError',
+            'error': 'Simulator probe stage exceeded its fixed budget: native_start',
+            'native_payload_deadline_confirmed': True,
+            'startup_diagnostics': {'process_identity_verified': True},
+            'owned_loopback_ports_listening': {'8080': False, '8770': False, '8772': False},
+            'watchdog': {'last_progress': {'stage': 'native_start', 'detail': 'payload_merge',
+                                          'stage_budget_seconds': 240, 'stage_elapsed_seconds': 238.964}},
+        }
+
+    def test_one_owned_cold_payload_timeout_can_get_a_fresh_attempt(self):
+        self.assertTrue(retryable_cold_payload_timeout(self.recorded_timeout(), 1,
+            require_parity_ui=True, retry_used=False))
+        for number, parity, used in ((2, True, False), (1, False, False), (1, True, True)):
+            self.assertFalse(retryable_cold_payload_timeout(self.recorded_timeout(), number,
+                require_parity_ui=parity, retry_used=used))
+
+    def test_distinct_runtime_and_ambiguous_failures_are_not_retried(self):
+        altered = {
+            'TLS or another native stage': {'error': 'Native Simulator progress reported failure in stage: go_restart'},
+            'no native corroboration': {'native_payload_deadline_confirmed': False},
+            'unverified app process': {'startup_diagnostics': {'process_identity_verified': False}},
+            'backend already listening': {'owned_loopback_ports_listening': {'8080': True, '8770': False, '8772': False}},
+            'stale worker phase': {'watchdog': {'last_progress': {'stage': 'native_start', 'detail': 'payload_merge',
+                                                                  'stage_budget_seconds': 240, 'stage_elapsed_seconds': 16}}},
+            'ongoing other native work': {'watchdog': {'last_progress': {'stage': 'native_start', 'detail': 'go_start',
+                                                                        'stage_budget_seconds': 240, 'stage_elapsed_seconds': 239}}},
+        }
+        for label, differs in altered.items():
+            with self.subTest(label=label):
+                self.assertFalse(retryable_cold_payload_timeout({**self.recorded_timeout(), **differs}, 1,
+                    require_parity_ui=True, retry_used=False))
+
+    def test_retry_recreates_same_model_only_after_owned_cleanup(self):
+        other = '87654321-4321-4321-8321-cba987654321'
+        model = {'name': 'iPhone 16 Pro', 'identifier': 'iphone-pro'}
+        runtime = {'identifier': 'ios-26-5'}
+        operations = []
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            app = root / 'probe.app'; app.mkdir()
+            sandbox = root / 'sandbox'; sandbox.mkdir()
+            evidence = root / 'evidence'
+            devices = iter((DEVICE, other))
+
+            def command(args, **kwargs):
+                operation = args[2]
+                if operation == 'create':
+                    created = next(devices)
+                    operations.append(('create', created, args[-2], args[-1]))
+                    return created
+                if operation == 'install' and args[3] == other:
+                    raise RuntimeError('reached fresh install on the exact same model')
+                if operation == 'get_app_container':
+                    return str(app if args[-1] == 'app' else sandbox)
+                return ''
+
+            def cleanup(identifier, *args, terminate_only=False):
+                operations.append(('terminate' if terminate_only else 'delete', identifier))
+
+            process = Mock(); process.poll.return_value = None
+            with patch('run_simulator.port_open', return_value=False), \
+                 patch('run_simulator.inventory', return_value={}), \
+                 patch('run_simulator.choose_runtime_and_types', return_value=(runtime, [model])), \
+                 patch('run_simulator.run', side_effect=command), \
+                 patch('run_simulator.request_simulator_gui', return_value={}), \
+                 patch('run_simulator.cleanup_owned_probe', side_effect=cleanup), \
+                 patch('run_simulator.await_closed', side_effect=lambda: operations.append(('closed',))), \
+                 patch('run_simulator.launch_owned', return_value=process), \
+                 patch('run_simulator.retain_failure', return_value=self.recorded_timeout()), \
+                 patch('run_simulator.ProbeWatchdog') as watchdog:
+                watchdog.return_value.check.side_effect = ValueError(self.recorded_timeout()['error'])
+                with self.assertRaisesRegex(RuntimeError, 'reached fresh install'):
+                    execute(app, evidence, core_only=False, require_parity_ui=True)
+            self.assertEqual(operations, [
+                ('create', DEVICE, 'iphone-pro', 'ios-26-5'), ('terminate', DEVICE), ('delete', DEVICE),
+                ('closed',), ('create', other, 'iphone-pro', 'ios-26-5'), ('delete', other),
+            ])
+            receipt = json.loads((evidence / 'cold-payload-retry.json').read_text())
+            self.assertTrue(receipt['diagnostic_only_not_readiness'])
+            self.assertEqual(receipt['retry']['failed_device_uuid'], DEVICE)
+            self.assertEqual(receipt['retry']['fresh_device_uuid'], other)
+            self.assertFalse((evidence / 'result.json').exists())
 
 
 class SimulatorEnvironmentTests(unittest.TestCase):
