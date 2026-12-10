@@ -1,4 +1,4 @@
-name: Read node scaling in signed Android Original (0510 / 0540 / 0550 / 0340 / 0340-edited) and same-member MV in the GL client
+name: Read node scaling in signed Android Original (0510 / 0540 / 0550 / 0340 / 0340-edited), same-member MV and member lighting in the GL client
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ on:
         description: Source song profile in .github/qa/0510-review/nodescale-profiles.json
         required: true
         type: choice
-        options: ['0510', '0540', '0550', '0340', '0340-edited', '0340-same-member', '0340-same-member-stock']
+        options: ['0510', '0540', '0550', '0340', '0340-edited', '0340-same-member', '0340-same-member-stock', '0340-lighting']
       package_sha256:
         description: SHA-256 of the baseline (currently delivered) .sifasmv
         required: true
@@ -34,7 +34,8 @@ jobs:
     if: >-
       github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/ccr-5c391b05-pzx2eo' && !startsWith(inputs.song, '0340-same-member')
+      github.ref == 'refs/heads/ccr-5c391b05-pzx2eo' && !startsWith(inputs.song, '0340-same-member') &&
+      inputs.song != '0340-lighting'
     permissions:
       actions: read
       contents: write
@@ -437,3 +438,277 @@ jobs:
             gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/codex/0540-r7-qa-transfer-$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT}$lane" >/dev/null 2>&1 || true
           fi
           sudo rm -rf -- "$RUNNER_TEMP/same-member-input" "$RUNNER_TEMP/same-member-out" "$RUNNER_TEMP/same-member-evidence.der"
+
+  # Stage performer lighting with one unlightable costume (per-member skip, cherry-picked from dc0e24b9 and
+  # d4ecb9c1). Two GL clients: "release" is the published 2026.12.08.2 APK; "fixed" is the same APK with only
+  # libfovmod.so rebuilt from this commit. The base commit's helper must equal the release helper byte for byte.
+  # Inputs: package = Susume R19 candidate, candidate = 0550 R5 (its song-scoped clone suit 1000930011).
+  lighting-build:
+    if: >-
+      github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/ccr-5c391b05-pzx2eo' && inputs.song == '0340-lighting'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 60
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '11076708'
+          packages: 'build-tools;34.0.0 ndk;28.2.13676358'
+      - name: Run the member-lighting host test
+        shell: bash
+        working-directory: sifas-client/ci/sifas_mv_export/android
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest -v test_mv_member_lighting
+      - name: Build both helpers and the fixed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pins=.github/qa/member-lighting/scenarios.json
+          [[ "$GITHUB_REF" == 'refs/heads/ccr-5c391b05-pzx2eo' && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          mkdir "$RUNNER_TEMP/release"
+          gh release download "$(jq -er .client.release "$pins")" --repo tagundo/elichika \
+            --pattern "$(jq -er .client.name "$pins")" --dir "$RUNNER_TEMP/release"
+          release="$RUNNER_TEMP/release/$(jq -er .client.name "$pins")"
+          printf '%s  %s\n' "$(jq -er .client.sha256 "$pins")" "$release" | sha256sum --check
+          out="$RUNNER_TEMP/lighting-clients"
+          python3 -B .github/qa/member-lighting/build_clients.py --repo "$GITHUB_WORKSPACE" --sdk "$ANDROID_SDK_ROOT" \
+            --release-apk "$release" --scenarios "$pins" --work "$RUNNER_TEMP/lighting-build" --out "$out"
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          name="LLAS_GL_FOVMOD_2026.12.08.2-member-lighting-${GITHUB_SHA::12}.apk"
+          "$tools/zipalign" -p -f 4 "$out/fixed-unaligned.apk" "$out/aligned.apk"
+          "$tools/zipalign" -c 4 "$out/aligned.apk"
+          rm "$out/fixed-unaligned.apk"
+          # A one-run signing key: the fixed APK is a disposable QA client, never a release.
+          keystore="$RUNNER_TEMP/lighting-build/one-run.p12"
+          QA_KS_PASS=$(openssl rand -hex 24)
+          export QA_KS_PASS
+          keytool -genkeypair -noprompt -keystore "$keystore" -storetype PKCS12 -storepass:env QA_KS_PASS \
+            -alias qa -keyalg RSA -keysize 2048 -validity 3 -dname "CN=Elichika member-lighting QA run $GITHUB_RUN_ID"
+          "$tools/apksigner" sign --ks "$keystore" --ks-pass env:QA_KS_PASS --ks-key-alias qa \
+            --v4-signing-enabled false --out "$out/$name" "$out/aligned.apk"
+          unlink "$keystore"
+          unset QA_KS_PASS
+          rm "$out/aligned.apk"
+          signer=$("$tools/apksigner" verify --print-certs "$out/$name" |
+            awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' | sort -u)
+          [[ "$signer" =~ ^[0-9a-f]{64}$ && "$signer" != "$(jq -er .client.signer "$pins")" ]]
+          jq --arg name "$name" --arg sha "$(sha256sum "$out/$name" | cut -d' ' -f1)" --arg signer "$signer" \
+            '.fixed += {apk: $name, apkSha256: $sha, signer: $signer}' "$out/clients.json" > "$out/clients.next"
+          mv "$out/clients.next" "$out/clients.json"
+          cat "$out/clients.json"
+          ls -l "$out"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: member-lighting-clients
+          path: ${{ runner.temp }}/lighting-clients/
+          if-no-files-found: error
+          retention-days: 1
+
+  lighting-device:
+    needs: lighting-build
+    if: >-
+      github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/ccr-5c391b05-pzx2eo' && inputs.song == '0340-lighting'
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        client: [release, fixed]
+        deck: [mixed, stock]
+    env:
+      CLIENT: ${{ matrix.client }}
+      DECK: ${{ matrix.deck }}
+      PACK_SHA: ${{ inputs.package_sha256 }}
+      PACK_BYTES: ${{ inputs.package_bytes }}
+      CANDIDATE_SHA: ${{ inputs.candidate_sha256 }}
+      CANDIDATE_BYTES: ${{ inputs.candidate_bytes }}
+      REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/qa/member-lighting
+            .github/qa/0510-review/recipient.pem
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: tagundo/elichika
+          ref: f6d6c08b552c7d8b036e8deb1c4ff39aacea9b5d
+          path: relay-qa
+          sparse-checkout: qa/native-mv/private-relay
+          persist-credentials: false
+
+      - name: Receive the pinned packs via this job's single-use sealed relay lanes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pins=.github/qa/member-lighting/scenarios.json
+          work="$RUNNER_TEMP/lighting-input"
+          mkdir "$work"
+          [[ "$GITHUB_REPOSITORY" == 'tagundo/elichika' && "$GITHUB_REF" == 'refs/heads/ccr-5c391b05-pzx2eo' &&
+             "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ &&
+             "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$PACK_SHA" == $(jq -er .pack.sha256 "$pins") && "$PACK_BYTES" == $(jq -er .pack.bytes "$pins") ]]
+          [[ "$CANDIDATE_SHA" == $(jq -er .clonePack.sha256 "$pins") &&
+             "$CANDIDATE_BYTES" == $(jq -er .clonePack.bytes "$pins") ]]
+          python3 -m venv "$work/relay"
+          "$work/relay/bin/pip" install --disable-pip-version-check -q cryptography==46.0.5
+          receive() {
+            local lane=$1 output=$2 bytes=$3 sha=$4
+            # f6d6c08b relay (96 MiB limit), lane <attempt><lane>.
+            if ! "$work/relay/bin/python" -B relay-qa/qa/native-mv/private-relay/sifac_ribbon_qa_relay.py receive \
+              --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "${GITHUB_RUN_ATTEMPT}${lane}" \
+              --commit "$GITHUB_SHA" --output "$output" --bytes "$bytes" --sha256 "$sha" > "$work/relay-$lane.log" 2>&1; then
+              echo "Lane ${GITHUB_RUN_ATTEMPT}${lane} delivered nothing."
+              exit 1
+            fi
+            printf '%s  %s\n' "$sha" "$output" | sha256sum --check --status
+            echo "received $(basename "$output") on lane ${GITHUB_RUN_ATTEMPT}${lane}"
+          }
+          key="$CLIENT-$DECK"
+          receive "$(jq -er --arg k "$key" '.lanes[$k].pack' "$pins")" "$work/pack.sifasmv" "$PACK_BYTES" "$PACK_SHA"
+          clone_lane=$(jq -r --arg k "$key" '.lanes[$k].clonePack // empty' "$pins")
+          if [[ -n "$clone_lane" ]]; then
+            receive "$clone_lane" "$work/clone.sifasmv" "$CANDIDATE_BYTES" "$CANDIDATE_SHA"
+          fi
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: tagundo/elichika
+          ref: c6b459dd17e414774028defcac389cfe0b941c13
+          path: standalone-qa
+          sparse-checkout: |
+            qa/native-mv/standalone
+            qa-mv
+            qa-mvdump
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: tagundo/elichika
+          ref: b93556c0c63979b7af59994804dedb73bcda3b49
+          path: same-member-server
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.12'
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: member-lighting-clients
+          path: ${{ runner.temp }}/lighting-clients
+
+      - name: Prepare native ARM64 Android, the server submodules and the client
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pins=.github/qa/member-lighting/scenarios.json
+          clients="$RUNNER_TEMP/lighting-clients"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends adb apksigner aapt python3-venv unzip
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          git -C same-member-server submodule update --init --recursive --depth 1 assets modtools
+          [[ $(jq -er .commit "$clients/clients.json") == "$GITHUB_SHA" ]]
+          if [[ "$CLIENT" == release ]]; then
+            gh release download "$(jq -er .client.release "$pins")" --repo tagundo/elichika \
+              --pattern "$(jq -er .client.name "$pins")" --dir "$clients"
+            printf '%s\n%s\n' "$clients/$(jq -er .client.name "$pins")" "$(jq -er .client.signer "$pins")" > "$RUNNER_TEMP/client.txt"
+          else
+            printf '%s\n%s\n' "$clients/$(jq -er .fixed.apk "$clients/clients.json")" \
+              "$(jq -er .fixed.signer "$clients/clients.json")" > "$RUNNER_TEMP/client.txt"
+          fi
+          cat "$RUNNER_TEMP/client.txt"
+
+      - name: Play Susume and read the performer lighting (${{ matrix.client }} client, ${{ matrix.deck }} deck)
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/lighting-input"
+          clone=-
+          if [[ -f "$work/clone.sifasmv" ]]; then clone="$work/clone.sifasmv"; fi
+          trap 'unlink "$work/pack.sifasmv" 2>/dev/null || true; if [[ "$clone" != - ]]; then unlink "$clone" 2>/dev/null || true; fi' EXIT
+          bash .github/qa/member-lighting/run_member_lighting.sh "$CLIENT" "$DECK" "$(sed -n 1p "$RUNNER_TEMP/client.txt")" \
+            "$(sed -n 2p "$RUNNER_TEMP/client.txt")" "$RUNNER_TEMP/lighting-clients/clients.json" "$work/pack.sifasmv" \
+            "$clone" "$RUNNER_TEMP/member-lighting-out" "$GITHUB_WORKSPACE/same-member-server" "$GITHUB_WORKSPACE/standalone-qa"
+
+      - name: Seal the evidence for the owner recipient
+        id: seal
+        if: ${{ always() && !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          out="$RUNNER_TEMP/member-lighting-out"
+          [[ -d "$out" ]] || exit 0
+          cp "$RUNNER_TEMP/lighting-clients/clients.json" "$out/clients.json"
+          cd "$out"
+          if [[ -d navigation-evidence ]]; then
+            find navigation-evidence -name '*.png' -printf '%T@ %p\n' | sort -rn | tail -n +41 | cut -d' ' -f2- |
+              while IFS= read -r old; do rm -f -- "$old"; done
+          fi
+          python3 -m zipfile -c "$RUNNER_TEMP/member-lighting-evidence.zip" .
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/member-lighting-evidence.zip" \
+            -out "$RUNNER_TEMP/member-lighting-evidence.der" "$GITHUB_WORKSPACE/.github/qa/0510-review/recipient.pem"
+          unlink "$RUNNER_TEMP/member-lighting-evidence.zip"
+          ls -l "$RUNNER_TEMP/member-lighting-evidence.der"
+          echo 'present=true' >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() && !cancelled() && steps.seal.outputs.present == 'true' }}
+        with:
+          name: sealed-member-lighting-${{ matrix.client }}-${{ matrix.deck }}
+          path: ${{ runner.temp }}/member-lighting-evidence.der
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+      - name: Retire the disposable device, scratch files and relay lanes
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker rm -f member-lighting-gl >/dev/null 2>&1 || true
+          pins=.github/qa/member-lighting/scenarios.json
+          if [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
+            for lane in $(jq -r --arg k "$CLIENT-$DECK" '.lanes[$k] | .[]' "$pins" 2>/dev/null || true); do
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/codex/0540-r7-qa-transfer-$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT}$lane" >/dev/null 2>&1 || true
+            done
+          fi
+          sudo rm -rf -- "$RUNNER_TEMP/lighting-input" "$RUNNER_TEMP/member-lighting-out" "$RUNNER_TEMP/member-lighting-evidence.der" "$RUNNER_TEMP/lighting-clients"
