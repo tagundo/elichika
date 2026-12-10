@@ -67,23 +67,26 @@ jobs:
           echo "Dry run: nothing was uploaded. Dispatch again with dry_run=false to upload the files marked upload."
 
       - name: Install the pinned archive.org tool
-        if: ${{ !inputs.dry_run && steps.reconcile.outputs.upload_count != '0' }}
+        if: ${{ !inputs.dry_run }}
         run: |
           python3 -m venv "$RUNNER_TEMP/ia-venv"
           "$RUNNER_TEMP/ia-venv/bin/python" -m pip install --disable-pip-version-check --no-input --require-hashes \
             --only-binary=:all: -r ci/sifac_stage_upload.requirements.txt
 
       # The only step with the keys. ia reads them from these two variables; they are never echoed
-      # and never on a command line.
-      - name: Upload the missing files to archive.org
-        if: ${{ !inputs.dry_run && steps.reconcile.outputs.upload_count != '0' }}
+      # and never on a command line. It runs even with nothing to upload: it checks that the account
+      # of the keys created the item (the ownership markers are public and can be copied).
+      - name: Check the item owner and upload the missing files to archive.org
+        if: ${{ !inputs.dry_run }}
         env:
           IA_ACCESS_KEY_ID: ${{ secrets.ELICHIKA_ARCHIVE_ACCESS_KEY }}
           IA_SECRET_ACCESS_KEY: ${{ secrets.ELICHIKA_ARCHIVE_SECRET_KEY }}
         run: >-
           python3 -I ci/sifac_stage_upload.py upload --plan "$RUNNER_TEMP/plan.json" --dir "$RUNNER_TEMP/stage-files"
-          --upload "$RUNNER_TEMP/upload.json" --ia "$RUNNER_TEMP/ia-venv/bin/ia"
+          --upload "$RUNNER_TEMP/upload.json" --ia "$RUNNER_TEMP/ia-venv/bin/ia" --account-out "$RUNNER_TEMP/account.json"
 
       - name: Confirm archive.org serves the pinned bytes
         if: ${{ !inputs.dry_run }}
-        run: python3 -I ci/sifac_stage_upload.py confirm --plan "$RUNNER_TEMP/plan.json" --dir "$RUNNER_TEMP/stage-files"
+        run: >-
+          python3 -I ci/sifac_stage_upload.py confirm --plan "$RUNNER_TEMP/plan.json" --dir "$RUNNER_TEMP/stage-files"
+          --account "$RUNNER_TEMP/account.json"

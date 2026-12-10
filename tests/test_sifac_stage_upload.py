@@ -37,6 +37,7 @@ BRANCH = "codex/stage-test"
 ITEM = "elichika-sifac-stages"
 TAG = "sifac-stages"
 ACCESS, SECRET = "test-access-value-3f9a", "test-secret-value-7c21"
+EMAIL = "Maintainer@Example.invalid"  # the account of the keys; archive.org lists it as the uploader
 GIT_ENV = {"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "test@invalid", "GIT_COMMITTER_NAME": "Test",
            "GIT_COMMITTER_EMAIL": "test@invalid", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
 
@@ -69,11 +70,12 @@ class FakeOpener:
     an HTTP error code (int), a dict (JSON), bytes (with a matching Content-Length) or a FakeResponse."""
 
     def __init__(self, routes):
-        self.routes, self.calls = routes, []
+        self.routes, self.calls, self.requests = routes, [], []
 
     def open(self, request, timeout=None):
         url = request.full_url
         self.calls.append(url)
+        self.requests.append(request)
         answer = self.routes[url]
         if isinstance(answer, list):
             answer = answer.pop(0) if len(answer) > 1 else answer[0]
@@ -137,7 +139,7 @@ class StageUploadTests(unittest.TestCase):
 
     def remote(self, files=(), **markers):
         metadata = {"identifier": [ITEM], "elichikaaccount": ["tagundo"], "elichikasession": [self.session],
-                    "uploader": "maintainer@example.invalid", "mediatype": "data"}
+                    "uploader": EMAIL.lower(), "mediatype": "data"}
         metadata.update(markers)
         return {"created": 1, "is_dark": False, "metadata": metadata,
                 "files": [{"name": "elichika-sifac-stages_meta.xml", "source": "metadata", "size": "900", "md5": "0" * 32},
@@ -427,11 +429,31 @@ class StageUploadTests(unittest.TestCase):
         self.quiet(job.reconcile, plan, folder, self.root / "upload.json", FakeOpener({self.metadata_url(): remote or {}}))
         return folder
 
+    def whoami(self, email=EMAIL):
+        return {"success": True, "value": {"username": email}}
+
+    def run_upload(self, plan, folder, ia, metadata, whoami=None, environ=None, upload_path=None):
+        """upload() with a fake archive.org: metadata is the answer (or the list of answers in turn)
+        of the item metadata API, whoami the answer of the account check."""
+        opener = FakeOpener({self.metadata_url(): metadata})
+        auth_opener = FakeOpener({job.WHOAMI_URL: self.whoami() if whoami is None else whoami})
+        account_path = self.root / "account.json"
+        result, output = self.quiet(job.upload, plan, folder, upload_path or self.root / "upload.json", ia,
+                                    self.keys() if environ is None else environ, account_path,
+                                    opener=opener, auth_opener=auth_opener)
+        return result, output, opener, auth_opener, account_path
+
+    def assert_no_secret(self, *texts):
+        for text in texts:
+            for value in (ACCESS, SECRET, EMAIL, EMAIL.lower()):
+                self.assertNotIn(value, text)
+
     def test_upload_runs_ia_with_the_printed_markers_and_no_keys_in_argv(self):
         plan = self.plan()
         folder = self.reconciled(plan)
         ia, record = self.fake_ia()
-        argv, output = self.quiet(job.upload, plan, folder, self.root / "upload.json", ia, self.keys())
+        listed = [self.listed(stage["file"]) for stage in plan["stages"]]
+        argv, output, opener, auth_opener, account_path = self.run_upload(plan, folder, ia, [{}, self.remote(listed)])
         recorded = json.loads(record.read_text())
         files = [str(folder.resolve() / stage["file"]) for stage in plan["stages"]]
         metadata = [f"--metadata={key}:{value}" for key, value in library.archive_metadata(self.session).items()]
@@ -444,9 +466,18 @@ class StageUploadTests(unittest.TestCase):
         self.assertEqual(printed[:3], ["ia", "upload", ITEM])
         self.assertEqual([a for a in printed if a.startswith("--metadata=")], metadata)
         self.assertEqual([a for a in printed if a.startswith("--") and not a.startswith("--metadata=")], ["--checksum", "--no-derive"])
-        for text in (record.read_text(), output, " ".join(argv)):
-            self.assertNotIn(ACCESS, text)
-            self.assertNotIn(SECRET, text)
+        # The account check asks archive.org the way `ia configure --check` does, once, before ia.
+        (request,) = auth_opener.requests
+        self.assertEqual(request.full_url, "https://archive.org/services/user.php?op=whoami")
+        self.assertEqual(request.get_header("Authorization"), f"LOW {ACCESS}:{SECRET}")
+        # The item is read before ia (new) and after it (now ours).
+        self.assertEqual(opener.calls, [self.metadata_url(), self.metadata_url()])
+        self.assertTrue(all(request.get_header("Authorization") is None for request in opener.requests))
+        self.assertIn("does not exist yet; this upload creates it", output)
+        # Only a digest of the account email is kept for confirm.
+        self.assertEqual(json.loads(account_path.read_text()), {"account_sha256": job.account_digest(EMAIL)})
+        self.assertEqual(job.load_account(account_path), hashlib.sha256(EMAIL.lower().encode()).hexdigest())
+        self.assert_no_secret(record.read_text(), output, " ".join(argv), account_path.read_text())
 
     def test_upload_refusals(self):
         plan = self.plan()
@@ -454,36 +485,104 @@ class StageUploadTests(unittest.TestCase):
         ia, record = self.fake_ia()
         for name in job.KEY_VARIABLES:
             with self.subTest(name), self.assertRaisesRegex(job.Refused, f"{name} is empty"):
-                self.quiet(job.upload, plan, folder, self.root / "upload.json", ia, self.keys(**{name: ""}))
+                self.run_upload(plan, folder, ia, {}, environ=self.keys(**{name: ""}))
         environ = self.keys()
         del environ["IA_SECRET_ACCESS_KEY"]
         with self.assertRaisesRegex(job.Refused, "IA_SECRET_ACCESS_KEY is empty"):
-            self.quiet(job.upload, plan, folder, self.root / "upload.json", ia, environ)
+            self.run_upload(plan, folder, ia, {}, environ=environ)
         self.assertFalse(record.exists())
         # A file the plan does not list, or an extra file in the folder: refused before ia runs.
         listed = json.loads((self.root / "upload.json").read_text())
         (self.root / "bad-upload.json").write_text(json.dumps(dict(listed, upload=listed["upload"] + ["other.bin"])))
         with self.assertRaisesRegex(job.Refused, "does not"):
-            self.quiet(job.upload, plan, folder, self.root / "bad-upload.json", ia, self.keys())
+            self.run_upload(plan, folder, ia, {}, upload_path=self.root / "bad-upload.json")
         (folder / "other.bin").write_bytes(b"x")
         with self.assertRaisesRegex(job.Refused, "does not list: other.bin"):
-            self.quiet(job.upload, plan, folder, self.root / "upload.json", ia, self.keys())
+            self.run_upload(plan, folder, ia, {})
         (folder / "other.bin").unlink()
         self.assertFalse(record.exists())
         # ia failing fails the job.
         failing, failing_record = self.fake_ia(exit_code=1)
         with self.assertRaisesRegex(job.Refused, "ia upload exited with 1"):
-            self.quiet(job.upload, plan, folder, self.root / "upload.json", failing, self.keys())
+            self.run_upload(plan, folder, failing, {})
         self.assertTrue(failing_record.exists())
 
-    def test_upload_with_nothing_missing_does_not_run_ia(self):
+    def test_upload_refuses_keys_archive_org_does_not_accept(self):
+        plan = self.plan()
+        folder = self.reconciled(plan)
+        ia, record = self.fake_ia()
+        answers = {
+            "rejected keys": 401,
+            "server error": 503,
+            "success false": {"success": False, "error": "bad keys"},
+            "success not true": {"success": "yes", "value": {"username": EMAIL}},
+            "no username": {"success": True, "value": {}},
+            "empty username": {"success": True, "value": {"username": " "}},
+            "not an object": json.dumps([EMAIL]).encode(),  # bytes: a list here means answers in turn
+            "not JSON": b"<html>",
+        }
+        for label, answer in answers.items():
+            with self.subTest(label), self.assertRaisesRegex(job.Refused, "account check: HTTP|did not accept the keys"):
+                self.run_upload(plan, folder, ia, {}, whoami=answer)
+        self.assertFalse(record.exists())
+        self.assertFalse((self.root / "account.json").exists())
+        # The keys never follow a redirect.
+        handler = job._NoRedirects()
+        request = urllib.request.Request(job.WHOAMI_URL, headers={"Authorization": f"LOW {ACCESS}:{SECRET}"})
+        with self.assertRaisesRegex(job.Refused, "answered with a redirect") as caught:
+            handler.redirect_request(request, None, 302, "Found", {}, "https://ia.archive.org/whoami")
+        self.assert_no_secret(str(caught.exception))
+        self.assertTrue(any(isinstance(h, job._NoRedirects) for h in job.no_redirect_opener().handlers))
+
+    def test_upload_refuses_an_item_another_account_made(self):
+        """Someone copies the public markers (item ID, elichikaaccount, the committed session) into an
+        item of their own, and the stage files from the public GitHub release into it. Reconcile then
+        finds nothing to upload; the upload step must still fail."""
+        plan = self.plan()
+        listed = [self.listed(stage["file"]) for stage in plan["stages"]]
+        squatted = self.remote(listed, uploader="someone@example.invalid")
+        folder = self.reconciled(plan, squatted)
+        self.assertEqual(json.loads((self.root / "upload.json").read_text())["upload"], [])
+        ia, record = self.fake_ia()
+        for label, remote in (("other uploader", squatted), ("no uploader", self.remote(listed, uploader=None)),
+                              ("list uploader", self.remote(listed, uploader=["someone@example.invalid"]))):
+            with self.subTest(label), self.assertRaisesRegex(job.Refused, "not created by the archive.org account of the keys") as caught:
+                self.run_upload(plan, folder, ia, remote)
+            self.assert_no_secret(str(caught.exception))
+            self.assertNotIn("someone@", str(caught.exception))
+        self.assertFalse(record.exists())
+        # The same account with other letter case is the same account.
+        _, output, *_ = self.run_upload(plan, folder, ia, self.remote(listed, uploader=EMAIL.upper()))
+        self.assertIn("created by the account of the keys", output)
+        self.assertIn("nothing to upload", output)
+        self.assertFalse(record.exists())
+
+    def test_upload_refuses_an_item_made_by_another_account_during_the_upload(self):
+        """The item does not exist at the check, then another account creates it with the same files
+        before ia runs: ia --checksum skips them and exits 0, so the check after ia must fail."""
+        plan = self.plan()
+        folder = self.reconciled(plan)
+        ia, record = self.fake_ia()
+        listed = [self.listed(stage["file"]) for stage in plan["stages"]]
+        with self.assertRaisesRegex(job.Refused, "not created by the archive.org account of the keys"):
+            self.run_upload(plan, folder, ia, [{}, self.remote(listed, uploader="someone@example.invalid")])
+        self.assertTrue(record.exists())
+        # Still processing after ia ({}): confirm does the check.
+        record.unlink()
+        argv, *_ = self.run_upload(plan, folder, ia, [{}, {}])
+        self.assertIsNotNone(argv)
+
+    def test_upload_with_nothing_missing_still_checks_the_owner_and_does_not_run_ia(self):
         plan = self.plan()
         remote = self.remote([self.listed(stage["file"]) for stage in plan["stages"]])
         folder = self.reconciled(plan, remote)
         ia, record = self.fake_ia()
-        argv, output = self.quiet(job.upload, plan, folder, self.root / "upload.json", ia, self.keys())
+        argv, output, opener, auth_opener, account_path = self.run_upload(plan, folder, ia, remote)
         self.assertIsNone(argv)
+        self.assertIn("created by the account of the keys", output)
         self.assertIn("nothing to upload", output)
+        self.assertEqual((len(auth_opener.calls), len(opener.calls)), (1, 1))
+        self.assertEqual(job.load_account(account_path), job.account_digest(EMAIL))
         self.assertFalse(record.exists())
 
     # -- confirm ---------------------------------------------------------------------------------
@@ -500,7 +599,7 @@ class StageUploadTests(unittest.TestCase):
         answers = [{}, self.remote(listed[:1]), self.remote(listed)]
         opener = FakeOpener(self.archive_routes(plan, answers))
         sleeps = []
-        _, output = self.quiet(job.confirm, plan, folder, opener, sleep=sleeps.append, clock=lambda: 0)
+        _, output = self.quiet(job.confirm, plan, folder, opener, job.account_digest(EMAIL), sleep=sleeps.append, clock=lambda: 0)
         self.assertEqual(sleeps, [job.CONFIRM_INTERVAL, job.CONFIRM_INTERVAL])
         self.assertEqual(opener.calls[-2:], [stage["archive_url"] for stage in plan["stages"]])
         self.assertTrue(all(url.startswith(f"https://archive.org/download/{ITEM}/") for url in opener.calls[-2:]))
@@ -516,19 +615,28 @@ class StageUploadTests(unittest.TestCase):
         first = plan["stages"][0]
         routes[first["archive_url"]] = bytes(first["size"])
         with self.assertRaisesRegex(job.Refused, "SHA-256"):
-            self.quiet(job.confirm, plan, folder, FakeOpener(routes), sleep=lambda _: None, clock=lambda: 0)
+            self.quiet(job.confirm, plan, folder, FakeOpener(routes), job.account_digest(EMAIL), sleep=lambda _: None, clock=lambda: 0)
         # Still not listed after the time limit.
         clock = iter(range(0, 10 ** 6, 600))
         with self.assertRaisesRegex(job.Refused, "still processing.*re-run the workflow later"):
             self.quiet(job.confirm, plan, folder, FakeOpener(self.archive_routes(plan, [self.remote(listed[:1])])),
-                       sleep=lambda _: None, clock=lambda: next(clock))
-        # Listed with other bytes, or a foreign marker: fails at once.
+                       job.account_digest(EMAIL), sleep=lambda _: None, clock=lambda: next(clock))
+        # Listed with other bytes, a foreign marker or another uploader (an item someone else made
+        # with copied markers and the files from the public GitHub release): fails at once.
         other = dict(listed[0], md5="f" * 32)
         for remote, message in ((self.remote([other, listed[1]]), "other bytes"),
-                                (self.remote(listed, elichikasession="f" * 32), "elichikasession does not match")):
+                                (self.remote(listed, elichikasession="f" * 32), "elichikasession does not match"),
+                                (self.remote(listed, uploader="someone@example.invalid"), "not created by the archive.org account"),
+                                (self.remote(listed, uploader=["someone@example.invalid"]), "not created by the archive.org account")):
             with self.assertRaisesRegex(job.Refused, message):
                 self.quiet(job.confirm, plan, folder, FakeOpener(self.archive_routes(plan, [remote])),
-                           sleep=lambda _: self.fail("must not wait"), clock=lambda: 0)
+                           job.account_digest(EMAIL), sleep=lambda _: self.fail("must not wait"), clock=lambda: 0)
+        # An item that lists no uploader yet is still being processed.
+        sleeps = []
+        answers = [self.remote(listed, uploader=None), self.remote(listed)]
+        self.quiet(job.confirm, plan, folder, FakeOpener(self.archive_routes(plan, answers)), job.account_digest(EMAIL),
+                   sleep=sleeps.append, clock=lambda: 0)
+        self.assertEqual(sleeps, [job.CONFIRM_INTERVAL])
 
     def test_main_reports_a_refusal_with_exit_code_1(self):
         plan = self.plan()

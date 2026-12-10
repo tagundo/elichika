@@ -11,13 +11,18 @@ back from archive.org and checks it again.
   python3 -I ci/sifac_stage_upload.py preflight --manifest PATH --plan PLAN.json
   python3 -I ci/sifac_stage_upload.py fetch --plan PLAN.json --dir NEW_DIR
   python3 -I ci/sifac_stage_upload.py reconcile --plan PLAN.json --dir DIR --out UPLOAD.json
-  python3 -I ci/sifac_stage_upload.py upload --plan PLAN.json --dir DIR --upload UPLOAD.json --ia PATH
-  python3 -I ci/sifac_stage_upload.py confirm --plan PLAN.json --dir DIR
+  python3 -I ci/sifac_stage_upload.py upload --plan PLAN.json --dir DIR --upload UPLOAD.json --ia PATH --account-out ACCOUNT.json
+  python3 -I ci/sifac_stage_upload.py confirm --plan PLAN.json --dir DIR --account ACCOUNT.json
 
 Standard library only. preflight reads the dispatch from GITHUB_EVENT_NAME, GITHUB_REF_TYPE,
 GITHUB_REF_NAME, GITHUB_SHA, DISPATCH_BRANCH and REVIEWED_MANIFEST_SHA256. Only `upload` needs the
 archive.org keys (IA_ACCESS_KEY_ID, IA_SECRET_ACCESS_KEY): it checks that both are set, never
 prints them and never puts them in a command line; `ia` reads them from its environment.
+`upload` also asks archive.org which account the keys belong to, and refuses an existing item that
+another account created, even when there is nothing to upload: the ownership markers are public
+values, so anyone can copy them into an item of their own. It keeps only a SHA-256 of that
+account's login email (ACCOUNT.json), which `confirm` checks against the item's uploader.
+The email itself is never printed or written.
 It never writes to GitHub and never overwrites or deletes a file on archive.org.
 """
 
@@ -45,6 +50,10 @@ import sifac_stage_library as library  # noqa: E402
 MANIFEST_PATH = "assetdata/sifac_stage_library.json"
 TIP_REF = "refs/sifac-stage-upload/tip"
 METADATA_BASE = "https://archive.org/metadata/"
+# What `ia configure --check` asks (internetarchive 5.13.0 ArchiveSession.whoami): the login email
+# of the account that owns the S3 keys, sent as "Authorization: LOW access:secret".
+WHOAMI_URL = "https://archive.org/services/user.php?op=whoami"
+WHOAMI_LIMIT = 1 << 20
 # Taken from the command `add` prints (--checksum --no-derive and the archive_metadata pairs), plus
 # --verify (Content-MD5, so archive.org rejects a damaged body) and retries for 503 SlowDown.
 IA_FLAGS = ("--checksum", "--no-derive", "--verify", "--retries", "5", "--sleep", "60")
@@ -108,6 +117,17 @@ class _StageRedirects(urllib.request.HTTPRedirectHandler):
 
 def default_opener():
     return urllib.request.build_opener(_StageRedirects)
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """For requests that carry a key: urllib would copy the Authorization header to the new URL."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise Refused(f"{urlsplit(req.full_url).hostname} answered with a redirect; the request is not sent on")
+
+
+def no_redirect_opener():
+    return urllib.request.build_opener(_NoRedirects)
 
 
 def _status(response):
@@ -355,6 +375,49 @@ def remote_files(remote, plan):
     return files
 
 
+def account_digest(email):
+    """SHA-256 of an archive.org login email, compared without letter case. Only this digest is
+    kept, so the email never reaches a file or the job log."""
+    return _sha256_hex(email.strip().lower().encode("utf-8"))
+
+
+def archive_account(environ, opener):
+    """The digest of the login email of the account that owns the keys in IA_ACCESS_KEY_ID and
+    IA_SECRET_ACCESS_KEY. No redirect is followed, so the keys go to archive.org only."""
+    request = urllib.request.Request(WHOAMI_URL, headers={
+        "Authorization": f"LOW {environ[KEY_VARIABLES[0]]}:{environ[KEY_VARIABLES[1]]}"})
+    try:
+        with opener.open(request, timeout=TIMEOUT) as response:
+            if _status(response) != 200:
+                raise Refused(f"archive.org account check: HTTP {_status(response)}")
+            data = response.read(WHOAMI_LIMIT + 1)
+    except urllib.error.HTTPError as error:
+        raise Refused(f"archive.org account check: HTTP {error.code}") from None
+    except (urllib.error.URLError, OSError) as error:
+        raise Refused(f"archive.org account check: {getattr(error, 'reason', error)}") from None
+    try:
+        answer = json.loads(data) if len(data) <= WHOAMI_LIMIT else None
+    except ValueError:
+        answer = None
+    value = answer.get("value") if isinstance(answer, dict) and answer.get("success") is True else None
+    email = value.get("username") if isinstance(value, dict) else None
+    if not isinstance(email, str) or not email.strip():
+        raise Refused("archive.org did not accept the keys: ELICHIKA_ARCHIVE_ACCESS_KEY and ELICHIKA_ARCHIVE_SECRET_KEY "
+                      "must be the S3 keys of the tagundo archive.org account")
+    return account_digest(email)
+
+
+def owned_files(remote, plan, account):
+    """remote_files() of an existing item that also was created by the account of the keys (its
+    uploader). Markers alone are not proof: they are public, so another account can copy them."""
+    files = remote_files(remote, plan)
+    uploader = scalar(remote["metadata"].get("uploader"))
+    if not isinstance(uploader, str) or account_digest(uploader) != account:
+        raise Refused(f"archive.org item {plan['item']} was not created by the archive.org account of the keys; "
+                      "nothing is uploaded (docs/sifac_stage_library.ko.md section 6)")
+    return files
+
+
 def _same(entry, stage, md5):
     return str(entry.get("size")) == str(stage["size"]) and entry.get("md5") == md5
 
@@ -368,7 +431,8 @@ def reconcile(plan, directory, upload_path, opener, github_output=None):
     if remote is None:
         print(f"archive.org item {plan['item']}: does not exist yet; the first upload creates it")
     else:
-        print(f"archive.org item {plan['item']}: exists, ownership markers match")
+        print(f"archive.org item {plan['item']}: exists, ownership markers match "
+              "(the upload step also checks that the account of the keys created it)")
     for stage in plan["stages"]:
         name = stage["file"]
         entry = (remote or {}).get(name)
@@ -395,17 +459,29 @@ def upload_argv(ia, plan, directory, names):
             *[f"--metadata={key}:{value}" for key, value in plan["metadata"].items()]]
 
 
-def upload(plan, directory, upload_path, ia, environ, run=subprocess.run):
-    """Run `ia upload` for the files reconcile found missing. The keys stay in the environment."""
+def upload(plan, directory, upload_path, ia, environ, account_path, run=subprocess.run, opener=None, auth_opener=None):
+    """Check that an existing item was created by the account of the keys (always, even with
+    nothing to upload), then run `ia upload` for the files reconcile found missing and check the
+    owner again. The keys stay in the environment. Writes the account digest for `confirm`."""
     for name in KEY_VARIABLES:
         if not environ.get(name):
-            raise Refused(f"{name} is empty: the repository secrets ELICHIKA_ARCHIVE_ACCESS_KEY and "
+            raise Refused(f"{name} is empty: the secrets ELICHIKA_ARCHIVE_ACCESS_KEY and "
                           "ELICHIKA_ARCHIVE_SECRET_KEY must both be set")
     names = _load_json(upload_path)["upload"]
     planned = [stage["file"] for stage in plan["stages"]]
     if len(set(names)) != len(names) or not set(names) <= set(planned):
         raise Refused(f"{upload_path} lists a file that the plan does not")
     verify_folder(plan, directory)
+    opener = opener or default_opener()
+    account = archive_account(environ, auth_opener or no_redirect_opener())
+    _write_json(account_path, {"account_sha256": account})
+    url = METADATA_BASE + quote(plan["item"], safe="")
+    remote = get_json(opener, url)
+    if remote == {}:
+        print(f"archive.org item {plan['item']}: does not exist yet; this upload creates it with the account of the keys")
+    else:
+        owned_files(remote, plan, account)
+        print(f"archive.org item {plan['item']}: created by the account of the keys")
     if not names:
         print("nothing to upload")
         return None
@@ -414,12 +490,25 @@ def upload(plan, directory, upload_path, ia, environ, run=subprocess.run):
     done = run(argv, stdin=subprocess.DEVNULL, env=dict(environ))
     if done.returncode != 0:
         raise Refused(f"ia upload exited with {done.returncode}; files already uploaded are skipped on the next run")
+    # An item made by another account between the check above and ia (ia --checksum skips files
+    # that it already lists with the same md5, and exits 0) is caught here or by confirm.
+    remote = get_json(opener, url)
+    if remote != {}:
+        owned_files(remote, plan, account)
     return argv
 
 
-def listing_state(remote, plan, md5s):
-    """("ready", "") once the item carries the markers and lists every plan file with the pinned
-    size and the local md5, ("wait", reason) while archive.org is still processing."""
+def load_account(path):
+    account = _load_json(path).get("account_sha256")
+    if not isinstance(account, str) or not library.SHA256.fullmatch(account):
+        raise Refused(f"{path} holds no account digest; the upload step writes it")
+    return account
+
+
+def listing_state(remote, plan, md5s, account):
+    """("ready", "") once the item carries the markers, was created by the account of the keys and
+    lists every plan file with the pinned size and the local md5, ("wait", reason) while
+    archive.org is still processing."""
     if remote == {}:
         return "wait", f"item {plan['item']} is not listed yet"
     if not isinstance(remote, dict) or remote.get("is_dark"):
@@ -434,7 +523,9 @@ def listing_state(remote, plan, md5s):
             return "wait", f"item {plan['item']} does not list its {key} yet"
         if value != want:
             raise Refused(f"archive.org item {plan['item']} is not this library's item: its {key} does not match")
-    files = remote_files(remote, plan)
+    if scalar(meta.get("uploader")) is None:
+        return "wait", f"item {plan['item']} does not list its uploader yet"
+    files = owned_files(remote, plan, account)
     for stage in plan["stages"]:
         entry = files.get(stage["file"])
         if entry is None:
@@ -444,22 +535,22 @@ def listing_state(remote, plan, md5s):
     return "ready", ""
 
 
-def confirm(plan, directory, opener, sleep=time.sleep, clock=time.monotonic,
+def confirm(plan, directory, opener, account, sleep=time.sleep, clock=time.monotonic,
             interval=CONFIRM_INTERVAL, timeout=CONFIRM_TIMEOUT):
-    """Wait until archive.org lists every plan file, then download each from the URL Elichika uses
-    and check its size and SHA-256."""
+    """Wait until archive.org lists every plan file in an item that the account of the keys
+    created, then download each from the URL Elichika uses and check its size and SHA-256."""
     md5s = verify_folder(plan, directory)
     url = METADATA_BASE + quote(plan["item"], safe="")
     deadline = clock() + timeout
     while True:
-        state, reason = listing_state(get_json(opener, url), plan, md5s)
+        state, reason = listing_state(get_json(opener, url), plan, md5s, account)
         if state == "ready":
             break
         if clock() >= deadline:
             raise Refused(f"uploaded, but archive.org is still processing ({reason}); re-run the workflow later")
         print(f"waiting for archive.org: {reason}")
         sleep(interval)
-    print(f"archive.org item {plan['item']} lists every stage file with the ownership markers")
+    print(f"archive.org item {plan['item']} lists every stage file, with the ownership markers and the account of the keys")
     for stage in plan["stages"]:
         download(opener, stage["archive_url"], stage)
         print(f"{stage['file']}: archive.org serves the pinned {stage['size']} bytes")
@@ -481,6 +572,9 @@ def main(argv=None, environ=None, opener=None):
         if name == "upload":
             command.add_argument("--upload", type=Path, required=True)
             command.add_argument("--ia", type=Path, required=True)
+            command.add_argument("--account-out", type=Path, required=True)
+        if name == "confirm":
+            command.add_argument("--account", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "preflight":
@@ -493,9 +587,9 @@ def main(argv=None, environ=None, opener=None):
         elif args.command == "reconcile":
             reconcile(plan, args.dir, args.out, opener, github_output=environ.get("GITHUB_OUTPUT"))
         elif args.command == "upload":
-            upload(plan, args.dir, args.upload, args.ia, environ)
+            upload(plan, args.dir, args.upload, args.ia, environ, args.account_out, opener=opener)
         else:
-            confirm(plan, args.dir, opener)
+            confirm(plan, args.dir, opener, load_account(args.account))
     except (Refused, OSError, ValueError, KeyError) as error:
         print(f"sifac_stage_upload {args.command}: refused: {error}", file=sys.stderr)
         return 1
