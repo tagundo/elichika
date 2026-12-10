@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import stat
 import sys
 import threading
 import time
@@ -36,6 +37,11 @@ TOOL_KEYS = {"install_costume": "costume", "install_live": "live", "install_card
              "install_mv_timeline_pack": "mvpack", "install_mv_song_pack": "mvsong"}
 _PUBLISH_LOCK = threading.Lock()
 _LOG = logging.getLogger(__name__)
+# Partial uploads in the Android private folder (see _remove_stale_temporaries).
+_TEMPORARY = re.compile(r"\.upload-[0-9a-f]{32}\.tmp")
+STALE_TEMPORARY = 2 * UPLOAD_TIMEOUT
+_WRITING = set()
+_WRITING_LOCK = threading.Lock()
 
 
 class UploadError(ValueError):
@@ -301,9 +307,34 @@ def _publication_folder(candidates):
     return folder
 
 
+def _remove_stale_temporaries(root_fd, folder):
+    """Remove partial uploads that a killed process left in Android's private folder.
+
+    store_upload removes its temporary file in a finally block, which does not
+    run when Android kills the process during an upload (for example the
+    low-memory killer while the app is in the background). The user cannot see
+    or delete files in this folder. A temporary file that no upload in this
+    process is writing, and that has not changed for twice the upload time
+    limit, cannot belong to a live upload.
+    """
+    now = time.time()
+    for entry in os.listdir(root_fd):
+        if not _TEMPORARY.fullmatch(entry):
+            continue
+        with _WRITING_LOCK:
+            if (folder, entry) in _WRITING:
+                continue
+        try:
+            info = os.stat(entry, dir_fd=root_fd, follow_symlinks=False)
+            if stat.S_ISREG(info.st_mode) and now - info.st_mtime > STALE_TEMPORARY:
+                os.unlink(entry, dir_fd=root_fd)
+        except FileNotFoundError:
+            pass
+
+
 def store_upload(key, name, source, length, *, set_timeout=None, deadline=None):
     """Stream one validated request and return the canonical installer choice."""
-    from adminui.tools.installers import INSTALLERS, _candidate_dirs
+    from adminui.tools.installers import INSTALLERS, _candidate_dirs, running_on_android
     require(key in INSTALLERS and type(length) is int and 0 < length <= MAX_UPLOAD, "Invalid add-on upload request.")
     _name(name, INSTALLERS[key]["ext"])
     candidates = [Path(path).absolute() for path in _candidate_dirs(key)]
@@ -315,7 +346,15 @@ def store_upload(key, name, source, length, *, set_timeout=None, deadline=None):
     temporary = ".upload-" + uuid.uuid4().hex + ".tmp"
     temporary_identity = None
     deadline = time.monotonic() + UPLOAD_TIMEOUT if deadline is None else deadline
+    writing = (str(drop), temporary)
+    with _WRITING_LOCK:
+        _WRITING.add(writing)
     try:
+        if running_on_android():
+            try:
+                _remove_stale_temporaries(root_fd, str(drop))
+            except OSError:
+                pass  # Cleanup never blocks an upload.
         space = os.fstatvfs(root_fd)
         require(space.f_bavail * space.f_frsize >= length + SPACE_RESERVE,
                 "There is not enough free space for this file plus the 64 MiB safety reserve.", 507)
@@ -351,6 +390,8 @@ def store_upload(key, name, source, length, *, set_timeout=None, deadline=None):
             pass
         finally:
             os.close(root_fd)
+            with _WRITING_LOCK:
+                _WRITING.discard(writing)
 
 
 def receive_upload(handler, tool_id):

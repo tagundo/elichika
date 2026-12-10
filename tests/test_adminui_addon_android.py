@@ -9,6 +9,7 @@ its installer exactly as a file dropped into Download/sukusta by hand does. The
 name Add files returns must keep installing the uploaded bytes, and the upload
 must survive payload updates and Reset Server like a hand-dropped file.
 """
+from contextlib import closing
 import ctypes
 import errno
 from email.message import Message
@@ -16,7 +17,9 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
@@ -26,6 +29,7 @@ import uuid
 from unittest.mock import patch
 from urllib.parse import quote, urlencode
 from http.client import HTTPConnection
+import time
 import zipfile
 
 import payload_db_upgrade as payload
@@ -57,6 +61,28 @@ TOOLS = {
 LEGACY = ("costume", "live", "card", "tower", "camera", "db")
 RENAME_NOREPLACE = 1
 SAVE_FAILED = "The chosen file could not be saved in the add-on drop folder."
+REPOSITORY = Path(__file__).resolve().parents[1]
+# One Android Add files upload whose request body stalls after its first block.
+STALLED_UPLOAD = """
+import os, sys, time
+runtime, library = sys.argv[1:3]
+os.chdir(runtime)
+os.environ["SUKUSTA_DIR"] = library
+sys.getandroidapilevel = lambda: 34
+import adminui.jobs
+from adminui import addon_files
+adminui.jobs.MANAGER = adminui.jobs.JobManager(runtime)
+
+class Stalls:
+    sent = False
+
+    def read(self, size):
+        if self.sent:
+            time.sleep(600)
+        self.sent = True
+        return b"x" * min(size, 4096)
+addon_files.store_upload("costume", "dress.zip", Stalls(), 64 * 1024 * 1024)
+"""
 
 
 def body(key, text="uploaded"):
@@ -65,7 +91,7 @@ def body(key, text="uploaded"):
 
 def _database(path, statements):
     path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection:
         connection.executescript(statements)
 
 
@@ -363,7 +389,7 @@ class AndroidAddFilesTests(unittest.TestCase):
         with patch.object(payload, "_replace", replace):
             self.assertEqual(payload.commit_upgrade(str(self.runtime), prepared["transaction_id"])["status"], "COMMITTED")
         self.assertIn("during-commit.zip", expected)
-        with sqlite3.connect(self.runtime / "assets/db/gl/masterdata.db") as connection:
+        with closing(sqlite3.connect(self.runtime / "assets/db/gl/masterdata.db")) as connection:
             self.assertEqual(connection.execute("SELECT name FROM m_content").fetchall(), [("official",)])
         self.assertFalse(installed_copy.exists())  # Reset Server replaced the game data...
         self.assertEqual(set(self.listed("install_costume")), set(expected))  # ...not the uploads
@@ -471,6 +497,40 @@ class AndroidAddFilesTests(unittest.TestCase):
         self.assertIn("install_live", logs.output[0])
         self.assertIn("ENOSPC (errno 28, No space left on device)", logs.output[0])
 
+    def test_partial_upload_of_a_killed_process_is_removed_by_the_next_upload(self):
+        with subprocess.Popen([sys.executable, "-c", STALLED_UPLOAD, str(self.runtime), str(self.library)],
+                              env={**os.environ, "PYTHONPATH": str(REPOSITORY)},
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as child:
+            try:
+                for _ in range(400):
+                    partial = list(self.uploads.glob(".upload-*.tmp")) if self.uploads.is_dir() else []
+                    if partial or child.poll() is not None:
+                        break
+                    time.sleep(0.05)
+                self.assertIsNone(child.poll(), child.stderr.read() if child.poll() is not None else "")
+                self.assertEqual(len(partial), 1)
+            finally:
+                child.send_signal(signal.SIGKILL)  # the low-memory killer: no finally block runs
+        self.assertEqual(child.returncode, -signal.SIGKILL)
+        self.assertTrue(partial[0].exists())
+        stale = time.time() - upload.STALE_TEMPORARY - 60
+        os.utime(partial[0], (stale, stale))
+        # Another process's live upload, a file this process is writing, and
+        # files that only look similar are kept.
+        live = self.uploads / (".upload-" + "a" * 32 + ".tmp")
+        writing = self.uploads / (".upload-" + "b" * 32 + ".tmp")
+        others = [self.uploads / name for name in (".upload-notours.tmp", "dress.zip.tmp", ".upload-" + "c" * 32 + ".zip")]
+        for path in [live, writing] + others:
+            path.write_bytes(b"keep")
+        for path in [writing] + others:
+            os.utime(path, (stale, stale))
+        with patch.object(upload, "_WRITING", {(str(self.uploads), writing.name)}):
+            status, reply = self.add_file("install_costume", "dress.zip", body("costume"))
+        self.assertEqual((status, reply), (200, {"file": {"value": "dress.zip", "label": "dress.zip"}}))
+        self.assertFalse(partial[0].exists())
+        self.assertEqual(sorted(path.name for path in self.uploads.iterdir()),
+                         sorted(["dress.zip", live.name, writing.name] + [path.name for path in others]))
+
     def test_symbolic_link_private_folder_is_refused_without_writing_through_it(self):
         outside = self.root / "outside"
         outside.mkdir()
@@ -510,6 +570,16 @@ class DesktopAddFilesTests(unittest.TestCase):
                     self.assertEqual(folders, [str(self.library / "addons")] + installers._dirs(spec))
                     candidates = [Path(path).absolute() for path in folders]
                     self.assertEqual(upload._publication_folder(candidates), self.library / "addons")
+
+    def test_desktop_leaves_temporary_files_in_the_visible_drop_folder_alone(self):
+        stale = self.library / "addons" / (".upload-" + "d" * 32 + ".tmp")
+        stale.parent.mkdir(parents=True)
+        stale.write_bytes(b"partial")
+        old = time.time() - upload.STALE_TEMPORARY - 60
+        os.utime(stale, (old, old))
+        data = body("costume")
+        upload.store_upload("costume", "dress.zip", io.BytesIO(data), len(data))
+        self.assertEqual(stale.read_bytes(), b"partial")
 
     def test_desktop_upload_is_published_in_the_shared_drop_folder(self):
         for tool, (key, name) in TOOLS.items():
