@@ -334,12 +334,23 @@ def _remove_stale_temporaries(root_fd, folder):
 
 def store_upload(key, name, source, length, *, set_timeout=None, deadline=None):
     """Stream one validated request and return the canonical installer choice."""
-    from adminui.tools.installers import INSTALLERS, _candidate_dirs, running_on_android
+    from adminui.tools.installers import INSTALLERS, _candidate_dirs
     require(key in INSTALLERS and type(length) is int and 0 < length <= MAX_UPLOAD, "Invalid add-on upload request.")
     _name(name, INSTALLERS[key]["ext"])
     candidates = [Path(path).absolute() for path in _candidate_dirs(key)]
     require(candidates, "The add-on drop folder is unavailable.")
     drop = _publication_folder(candidates)
+    try:
+        return _save(drop, candidates, name, source, length, set_timeout, deadline)
+    except OSError as error:
+        # receive_upload logs which folder failed (shared or app-private); the reply never names it.
+        error.addon_folder = str(drop)
+        raise
+
+
+def _save(drop, candidates, name, source, length, set_timeout, deadline):
+    """Write one upload privately in drop, then publish it there under a free name."""
+    from adminui.tools.installers import running_on_android
     require(not drop.is_symlink(), "The add-on drop folder cannot be a symbolic link.")
     drop.mkdir(parents=True, exist_ok=True)
     root_fd = os.open(drop, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -415,7 +426,8 @@ def receive_upload(handler, tool_id):
         raise UploadError("The add-on upload timed out or disconnected; choose the file again.", 408) from None
     except OSError as error:
         # The reply stays general; the server log keeps the cause for diagnosis.
-        _LOG.warning("Add files could not save the %s upload: %s (errno %s, %s) at %r", tool_id,
+        _LOG.warning("Add files could not save the %s upload in %s: %s (errno %s, %s) at %r", tool_id,
+                     getattr(error, "addon_folder", "an unknown folder"),
                      errno.errorcode.get(error.errno, "unknown error"), error.errno, error.strerror, error.filename)
         if error.errno == errno.ENOSPC:
             raise UploadError("There is not enough free space in the add-on drop folder.", 507) from None

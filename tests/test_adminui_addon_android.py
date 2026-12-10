@@ -489,13 +489,14 @@ class AndroidAddFilesTests(unittest.TestCase):
         self.assertEqual((status, reply), (400, {"error": SAVE_FAILED}))
         self.assertEqual(len(logs.output), 1)
         self.assertIn("install_costume", logs.output[0])
-        self.assertIn("EINVAL (errno 22, " + os.strerror(errno.EINVAL) + ") at 'dress.zip'", logs.output[0])
+        self.assertIn(f"in {self.uploads}: EINVAL (errno 22, " + os.strerror(errno.EINVAL) + ") at 'dress.zip'",
+                      logs.output[0])
         with patch.object(upload.os, "fsync", side_effect=OSError(errno.ENOSPC, "No space left on device")), \
                 self.assertLogs("adminui.addon_files", "WARNING") as logs:
             status, reply = self.add_file("install_live", "song.zip", body("live"))
         self.assertEqual((status, reply), (507, {"error": "There is not enough free space in the add-on drop folder."}))
         self.assertIn("install_live", logs.output[0])
-        self.assertIn("ENOSPC (errno 28, No space left on device)", logs.output[0])
+        self.assertIn(f"in {self.uploads}: ENOSPC (errno 28, No space left on device)", logs.output[0])
 
     def test_partial_upload_of_a_killed_process_is_removed_by_the_next_upload(self):
         with subprocess.Popen([sys.executable, "-c", STALLED_UPLOAD, str(self.runtime), str(self.library)],
