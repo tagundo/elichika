@@ -15,10 +15,22 @@ from database_maintenance import BusyError, guard
 from adminui.serverctl import whole_job_server
 
 
+def _phrase(text, lang):
+    """The job manager's own words in the job's language (tools translate their own summaries)."""
+    if not lang:
+        return text
+    try:
+        from adminui import i18n
+    except ImportError:
+        return text
+    return i18n.tr(text, lang)
+
+
 class Job:
-    def __init__(self, job_id: str, tool_id: str):
+    def __init__(self, job_id: str, tool_id: str, lang=None):
         self.id = job_id
         self.tool_id = tool_id
+        self.lang = lang
         self.status = "queued"
         self.cancel_event = threading.Event()
         self._events = []
@@ -107,9 +119,9 @@ class JobManager:
                 raise BusyError()
             self._runtime_root = runtime_root
 
-    def create(self, tool_id: str) -> Job:
+    def create(self, tool_id: str, lang=None) -> Job:
         job_id = uuid.uuid4().hex[:12]
-        job = Job(job_id, tool_id)
+        job = Job(job_id, tool_id, lang)
         with self._lock:
             self._jobs[job_id] = job
         return job
@@ -143,8 +155,9 @@ class JobManager:
                 # Java finish/restart runs after the DB guard is released, so
                 # another preparation thread can take its nonblocking lease.
                 if lifecycle.restart_pending:
-                    summary += "; server restarted" if lifecycle.restarted else "; server restart cancelled"
-                took = f"(took {job.elapsed():.1f}s)"
+                    summary += _phrase("; server restarted" if lifecycle.restarted else "; server restart cancelled",
+                                       job.lang)
+                took = _phrase("(took {seconds}s)", job.lang).replace("{seconds}", f"{job.elapsed():.1f}")
                 summary = f"{summary} {took}".strip() if summary else took
                 if job.cancel_event.is_set():
                     job.status = "cancelled"

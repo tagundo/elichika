@@ -210,7 +210,7 @@ class Handler(BaseHTTPRequestHandler):
         # names / output filenames), matching how options requests carry ?lang=.
         # A form field named "lang" (none today) would take precedence.
         params.setdefault("lang", self._lang())
-        job = MANAGER.create(tool_id)
+        job = MANAGER.create(tool_id, lang=params.get("lang"))
         run_fn = tool["run"]
         MANAGER.run_async(job, lambda j: run_fn(j, params))
         return self._send_json({"job_id": job.id})
