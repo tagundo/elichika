@@ -60,7 +60,8 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
      pip이 설치를 거부하면(Homebrew Python 등에서 `externally-managed-environment` 오류)
      대신 `pipx install internetarchive`를 씁니다. pipx가 없으면 macOS에서는 `brew install pipx`로 설치합니다.
   2. `ia configure`로 로그인합니다. **반드시 `tagundo` archive.org 계정**으로 로그인합니다.
-     저장소 비밀값 `ELICHIKA_ARCHIVE_ACCESS_KEY` / `ELICHIKA_ARCHIVE_SECRET_KEY`(S3 키)가 이 계정의 키입니다.
+     GitHub 환경 `sifac-stage-archive`의 비밀값 `ELICHIKA_ARCHIVE_ACCESS_KEY` / `ELICHIKA_ARCHIVE_SECRET_KEY`(S3 키)가
+     이 계정의 키입니다(6절).
      다른 계정으로 만든 아이템에는 자동 업로드 작업(6절)이 파일을 올릴 수 없습니다.
      어느 계정으로 로그인했는지는 `ia configure --check`로 확인합니다(internetarchive 5.3.0 이상).
      `The credentials for "…" are valid`의 따옴표 안 이름이 `tagundo` 계정의 것이어야 합니다.
@@ -172,8 +173,28 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
 
 2절처럼 이 컴퓨터에서 `ia`로 올리는 대신, GitHub Actions 작업 `.github/workflows/sifac-stage-library-upload.yml`로
 archive.org에 올릴 수 있습니다. archive.org 키(`ELICHIKA_ARCHIVE_ACCESS_KEY`, `ELICHIKA_ARCHIVE_SECRET_KEY`)는
-GitHub 저장소 비밀값에만 있으므로 이 컴퓨터에서 `ia configure`로 로그인할 필요가 없습니다.
+GitHub 환경 `sifac-stage-archive`의 비밀값에만 두므로 이 컴퓨터에서 `ia configure`로 로그인할 필요가 없습니다.
 작업은 사람이 직접 시작할 때만 돌고, GitHub에는 아무것도 쓰지 않습니다.
+
+작업은 두 단계(job)입니다.
+
+- `plan`: 키 없이 확인만 합니다. 시험 실행(`dry_run=true`)은 여기서 끝납니다.
+- `upload`: 키를 쓰는 유일한 단계입니다. 환경 `sifac-stage-archive`에서 **검토자가 승인해야** 시작합니다.
+  그래서 실행 명령만으로는(사람이든, 작업을 실행할 수 있는 토큰이나 자동화 도구든) 아무것도 올라가지 않습니다.
+  st011 스테이지 기기 확인이 끝나기 전에는 승인하지 않습니다. 승인은 사람이 직접 하고, 자동화 도구에 맡기지 않습니다.
+
+처음 한 번 준비 (GitHub 웹, 저장소 관리자):
+
+1. Settings → Environments → New environment에서 이름을 정확히 `sifac-stage-archive`로 만듭니다.
+2. Required reviewers를 켜고 메인테이너 계정(`tagundo`)을 넣습니다.
+3. Deployment branches and tags를 Selected branches and tags로 바꾸고, 작업을 실행할 브랜치
+   (지금은 `codex/sifac-monitor-source-sampling`)만 넣습니다.
+4. 같은 화면의 Environment secrets에 `ELICHIKA_ARCHIVE_ACCESS_KEY`, `ELICHIKA_ARCHIVE_SECRET_KEY`를 넣습니다.
+5. Settings → Secrets and variables → Actions의 Repository secrets에 같은 이름의 값이 있으면 지웁니다.
+   저장소 비밀값은 어느 브랜치의 어느 작업이든 읽을 수 있기 때문입니다.
+
+`upload` 단계는 키를 쓰기 전에 이 환경을 확인합니다. 검토자 규칙이나 브랜치 제한이 없으면(환경이 없으면 GitHub가
+규칙 없이 새로 만듭니다) 아무것도 올리지 않고 실패합니다.
 
 작업이 하는 일:
 
@@ -201,7 +222,9 @@ GitHub 저장소 비밀값에만 있으므로 이 컴퓨터에서 `ia configure`
 
    실행 기록에 파일마다 `upload`(올릴 파일) 또는 `skip`(이미 있음)이 나옵니다.
    아이템이 아직 없으면 `the first upload creates it`가 나옵니다.
-6. 같은 명령을 `-f dry_run=false`로 다시 실행하면 실제로 올립니다.
+6. 같은 명령을 `-f dry_run=false`로 다시 실행합니다. `plan` 단계가 끝나면 `upload` 단계가 승인을 기다립니다.
+   실행 페이지의 Review deployments에서 `sifac-stage-archive`를 고르고 Approve and deploy를 누르면 실제로 올립니다.
+   `plan` 단계 기록의 `upload` / `skip` 목록을 보고 승인합니다.
 7. 끝나면 `https://archive.org/details/elichika-sifac-stages`가 열리는지 봅니다(2절).
 8. `$OUT` 폴더는 지우지 않고 둡니다. 아이템이나 태그를 바꿀 때 씁니다(4절).
 
@@ -223,7 +246,8 @@ GitHub 저장소 비밀값에만 있으므로 이 컴퓨터에서 `ia configure`
 - archive.org 아이템을 키의 계정이 아닌 다른 계정이 만들었을 때 (아래 "계정 확인")
 - archive.org가 키를 받아들이지 않을 때
 - archive.org에 같은 이름의 파일이 다른 내용으로 있을 때 (덮어쓰지 않습니다)
-- 저장소 비밀값 두 개 중 하나라도 비어 있을 때
+- 환경 `sifac-stage-archive`에 검토자 규칙이나 브랜치 제한이 없을 때 (키를 쓰기 전에 멈춥니다)
+- 환경 비밀값 두 개 중 하나라도 비어 있을 때
 
 계정 확인:
 

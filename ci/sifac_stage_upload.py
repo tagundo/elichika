@@ -8,6 +8,7 @@ files from the public release, checks each against the pinned size and SHA-256, 
 the archive.org item, uploads only the files the item lacks with `ia`, then downloads every file
 back from archive.org and checks it again.
 
+  python3 -I ci/sifac_stage_upload.py environment --name ENVIRONMENT
   python3 -I ci/sifac_stage_upload.py preflight --manifest PATH --plan PLAN.json
   python3 -I ci/sifac_stage_upload.py fetch --plan PLAN.json --dir NEW_DIR
   python3 -I ci/sifac_stage_upload.py reconcile --plan PLAN.json --dir DIR --out UPLOAD.json
@@ -23,6 +24,9 @@ another account created, even when there is nothing to upload: the ownership mar
 values, so anyone can copy them into an item of their own. It keeps only a SHA-256 of that
 account's login email (ACCOUNT.json), which `confirm` checks against the item's uploader.
 The email itself is never printed or written.
+`environment` (first step of the upload job) reads GITHUB_REPOSITORY and GITHUB_TOKEN and refuses
+unless the GitHub environment that holds the keys needs a reviewer's approval and lets only chosen
+branches use it: GitHub creates a missing environment without any rule when a job names it.
 It never writes to GitHub and never overwrites or deletes a file on archive.org.
 """
 
@@ -31,6 +35,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -53,7 +58,9 @@ METADATA_BASE = "https://archive.org/metadata/"
 # What `ia configure --check` asks (internetarchive 5.13.0 ArchiveSession.whoami): the login email
 # of the account that owns the S3 keys, sent as "Authorization: LOW access:secret".
 WHOAMI_URL = "https://archive.org/services/user.php?op=whoami"
-WHOAMI_LIMIT = 1 << 20
+ANSWER_LIMIT = 1 << 20  # the account check and the environment check answer small JSON objects
+GITHUB_API = "https://api.github.com"
+REPOSITORY_NAME = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 # Taken from the command `add` prints (--checksum --no-derive and the archive_metadata pairs), plus
 # --verify (Content-MD5, so archive.org rejects a damaged body) and retries for 503 SlowDown.
 IA_FLAGS = ("--checksum", "--no-derive", "--verify", "--retries", "5", "--sleep", "60")
@@ -218,6 +225,48 @@ def download(opener, url, stage, destination=None, missing_hint=""):
                 os.unlink(temporary)
             except FileNotFoundError:
                 pass
+
+
+def check_environment(repository, name, token, opener):
+    """Refuse unless GitHub environment `name` needs a reviewer's approval (a required_reviewers
+    rule) and lets only chosen branches deploy (a deployment branch policy). The job that names the
+    environment starts only after that approval, so a dispatch alone, by a person or by a token
+    that can run workflows, cannot use the keys. The token goes to api.github.com only."""
+    if not REPOSITORY_NAME.fullmatch(repository or ""):
+        raise Refused(f"GITHUB_REPOSITORY {repository!r} is not owner/name")
+    if not token:
+        raise Refused("GITHUB_TOKEN is empty: the step must pass github.token")
+    url = f"{GITHUB_API}/repos/{repository}/environments/{quote(name, safe='')}"
+    request = urllib.request.Request(url, headers={
+        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "sifac-stage-upload"})
+    try:
+        with opener.open(request, timeout=TIMEOUT) as response:
+            if _status(response) != 200:
+                raise Refused(f"GitHub environment {name}: HTTP {_status(response)}")
+            data = response.read(ANSWER_LIMIT + 1)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            raise Refused(f"GitHub environment {name} does not exist (docs/sifac_stage_library.ko.md section 6)") from None
+        raise Refused(f"GitHub environment {name}: HTTP {error.code} (the job needs permission actions: read)") from None
+    except (urllib.error.URLError, OSError) as error:
+        raise Refused(f"GitHub environment {name}: {getattr(error, 'reason', error)}") from None
+    try:
+        answer = json.loads(data) if len(data) <= ANSWER_LIMIT else None
+    except ValueError:
+        answer = None
+    if not isinstance(answer, dict):
+        raise Refused(f"GitHub environment {name}: the answer is not an object")
+    rules = answer.get("protection_rules")
+    rules = rules if isinstance(rules, list) else []
+    if not any(isinstance(rule, dict) and rule.get("type") == "required_reviewers" for rule in rules):
+        raise Refused(f"GitHub environment {name} does not need a reviewer's approval; add a required reviewer "
+                      "(docs/sifac_stage_library.ko.md section 6). Nothing was uploaded and the keys were not used")
+    policy = answer.get("deployment_branch_policy")
+    if not isinstance(policy, dict) or not (policy.get("protected_branches") is True or policy.get("custom_branch_policies") is True):
+        raise Refused(f"GitHub environment {name} lets every branch use it; choose the branches "
+                      "(docs/sifac_stage_library.ko.md section 6). Nothing was uploaded and the keys were not used")
+    print(f"GitHub environment {name}: needs a reviewer's approval and allows only chosen branches")
 
 
 def _load_json(path):
@@ -390,13 +439,13 @@ def archive_account(environ, opener):
         with opener.open(request, timeout=TIMEOUT) as response:
             if _status(response) != 200:
                 raise Refused(f"archive.org account check: HTTP {_status(response)}")
-            data = response.read(WHOAMI_LIMIT + 1)
+            data = response.read(ANSWER_LIMIT + 1)
     except urllib.error.HTTPError as error:
         raise Refused(f"archive.org account check: HTTP {error.code}") from None
     except (urllib.error.URLError, OSError) as error:
         raise Refused(f"archive.org account check: {getattr(error, 'reason', error)}") from None
     try:
-        answer = json.loads(data) if len(data) <= WHOAMI_LIMIT else None
+        answer = json.loads(data) if len(data) <= ANSWER_LIMIT else None
     except ValueError:
         answer = None
     value = answer.get("value") if isinstance(answer, dict) and answer.get("success") is True else None
@@ -466,7 +515,7 @@ def upload(plan, directory, upload_path, ia, environ, account_path, run=subproce
     for name in KEY_VARIABLES:
         if not environ.get(name):
             raise Refused(f"{name} is empty: the secrets ELICHIKA_ARCHIVE_ACCESS_KEY and "
-                          "ELICHIKA_ARCHIVE_SECRET_KEY must both be set")
+                          "ELICHIKA_ARCHIVE_SECRET_KEY of the sifac-stage-archive environment must both be set")
     names = _load_json(upload_path)["upload"]
     planned = [stage["file"] for stage in plan["stages"]]
     if len(set(names)) != len(names) or not set(names) <= set(planned):
@@ -560,6 +609,8 @@ def main(argv=None, environ=None, opener=None):
     environ = os.environ if environ is None else environ
     parser = argparse.ArgumentParser(description="Copy the SIFAC stage library from the GitHub release to archive.org.")
     commands = parser.add_subparsers(dest="command", required=True)
+    command = commands.add_parser("environment")
+    command.add_argument("--name", required=True)
     command = commands.add_parser("preflight")
     command.add_argument("--manifest", type=Path, default=REPOSITORY / MANIFEST_PATH)
     command.add_argument("--plan", type=Path, required=True)
@@ -577,6 +628,10 @@ def main(argv=None, environ=None, opener=None):
             command.add_argument("--account", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
+        if args.command == "environment":
+            check_environment(environ.get("GITHUB_REPOSITORY", ""), args.name, environ.get("GITHUB_TOKEN", ""),
+                              opener or no_redirect_opener())
+            return 0
         if args.command == "preflight":
             preflight(args.manifest, args.plan, environ, repo=REPOSITORY)
             return 0

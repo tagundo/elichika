@@ -652,7 +652,69 @@ class StageUploadTests(unittest.TestCase):
         self.assertIn("sifac_stage_upload fetch: refused:", output.getvalue())
         self.assertIn(f"GitHub release {TAG}", output.getvalue())
 
+    # -- environment ---------------------------------------------------------------------------
+
+    def environment_answer(self, reviewers=True, policy="custom"):
+        rules = [{"id": 1, "node_id": "x", "type": "wait_timer", "wait_timer": 0}]
+        if reviewers:
+            rules.append({"id": 2, "node_id": "y", "type": "required_reviewers", "prevent_self_review": False,
+                          "reviewers": [{"type": "User", "reviewer": {"login": "tagundo"}}]})
+        if policy:
+            rules.append({"id": 3, "node_id": "z", "type": "branch_policy"})
+        branch_policy = {"custom": {"protected_branches": False, "custom_branch_policies": True},
+                         "protected": {"protected_branches": True, "custom_branch_policies": False},
+                         "all": None, "none-set": {"protected_branches": False, "custom_branch_policies": False}}[policy or "all"]
+        return {"id": 9, "name": "sifac-stage-archive", "protection_rules": rules, "deployment_branch_policy": branch_policy}
+
+    ENVIRONMENT_URL = "https://api.github.com/repos/tagundo/elichika/environments/sifac-stage-archive"
+    TOKEN = "test-github-token-91ad"
+
+    def test_environment_needs_a_reviewer_and_chosen_branches(self):
+        for policy in ("custom", "protected"):
+            opener = FakeOpener({self.ENVIRONMENT_URL: self.environment_answer(policy=policy)})
+            _, output = self.quiet(job.check_environment, "tagundo/elichika", "sifac-stage-archive", self.TOKEN, opener)
+            self.assertIn("needs a reviewer's approval and allows only chosen branches", output)
+            (request,) = opener.requests
+            self.assertEqual(request.get_header("Authorization"), f"Bearer {self.TOKEN}")
+            self.assertEqual(request.full_url, self.ENVIRONMENT_URL)
+            self.assertNotIn(self.TOKEN, output)
+        cases = {
+            "no reviewer": (self.environment_answer(reviewers=False), "does not need a reviewer"),
+            "every branch": (self.environment_answer(policy=None), "lets every branch"),
+            "no branch flag": (self.environment_answer(policy="none-set"), "lets every branch"),
+            "no rules": ({"name": "sifac-stage-archive", "protection_rules": [], "deployment_branch_policy": None},
+                         "does not need a reviewer"),
+            "rules not a list": ({"protection_rules": {"type": "required_reviewers"}}, "does not need a reviewer"),
+            "missing (auto-created later)": (404, "does not exist"),
+            "no permission": (403, "HTTP 403.*actions: read"),
+            "not an object": (json.dumps([]).encode(), "not an object"),
+            "not JSON": (b"<html>", "not an object"),
+        }
+        for label, (answer, message) in cases.items():
+            with self.subTest(label), self.assertRaisesRegex(job.Refused, message) as caught:
+                self.quiet(job.check_environment, "tagundo/elichika", "sifac-stage-archive", self.TOKEN,
+                           FakeOpener({self.ENVIRONMENT_URL: answer}))
+            self.assertNotIn(self.TOKEN, str(caught.exception))
+        for repository, token, message in (("tagundo/elichika/x", self.TOKEN, "not owner/name"), ("", self.TOKEN, "not owner/name"),
+                                           ("tagundo/elichika", "", "GITHUB_TOKEN is empty")):
+            with self.subTest(repository=repository, token=bool(token)), self.assertRaisesRegex(job.Refused, message):
+                job.check_environment(repository, "sifac-stage-archive", token, FakeOpener({}))
+
+    def test_environment_command_reads_the_job_variables(self):
+        opener = FakeOpener({self.ENVIRONMENT_URL: self.environment_answer(reviewers=False)})
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            code = job.main(["environment", "--name", "sifac-stage-archive"],
+                            environ={"GITHUB_REPOSITORY": "tagundo/elichika", "GITHUB_TOKEN": self.TOKEN}, opener=opener)
+        self.assertEqual(code, 1)
+        self.assertIn("sifac_stage_upload environment: refused: GitHub environment sifac-stage-archive does not need a reviewer",
+                      output.getvalue())
+        self.assertNotIn(self.TOKEN, output.getvalue())
+
     # -- workflow and requirements ---------------------------------------------------------------
+
+    SPARSE = ["/assetdata/sifac_stage_library.json", "/ci/sifac_stage_upload.py",
+              "/ci/sifac_stage_upload.requirements.txt", "/sifac_stage_library.py"]
 
     def test_workflow_text(self):
         text = WORKFLOW.read_text(encoding="utf-8")
@@ -660,12 +722,11 @@ class StageUploadTests(unittest.TestCase):
             if re.match(r"\s*-?\s*uses:", line):
                 self.assertRegex(line, r"uses:\s*[\w.-]+/[\w.-]+@[0-9a-f]{40}(\s|$)", line)
         self.assertNotIn("set -x", text)
-        # The sparse checkout holds exactly the job's files. Each must exist and be tracked: an ignored
-        # file (.gitignore has *.txt and *.json) would be missing from the checkout.
+        # Each job's sparse checkout holds exactly the job's files. Each must exist and be tracked: an
+        # ignored file (.gitignore has *.txt and *.json) would be missing from the checkout.
         sparse = re.findall(r"^\s+(/[\w./-]+)$", text, re.M)
-        self.assertEqual(sorted(sparse), ["/assetdata/sifac_stage_library.json", "/ci/sifac_stage_upload.py",
-                                          "/ci/sifac_stage_upload.requirements.txt", "/sifac_stage_library.py"])
-        for path in sparse:
+        self.assertEqual(sorted(sparse), sorted(self.SPARSE * 2))
+        for path in set(sparse):
             self.assertTrue((ROOT / path[1:]).is_file(), path)
             ignored = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "-q", path[1:]], capture_output=True)
             self.assertNotEqual(ignored.returncode, 0, f"{path} is ignored by .gitignore")
@@ -673,6 +734,8 @@ class StageUploadTests(unittest.TestCase):
         secret_lines = [line.strip() for line in text.splitlines() if "secrets." in line]
         self.assertEqual(secret_lines, ["IA_ACCESS_KEY_ID: ${{ secrets.ELICHIKA_ARCHIVE_ACCESS_KEY }}",
                                         "IA_SECRET_ACCESS_KEY: ${{ secrets.ELICHIKA_ARCHIVE_SECRET_KEY }}"])
+        self.assertNotIn("secrets: inherit", text)
+        self.assertNotIn("toJSON(secrets)", text)
 
     @unittest.skipIf(yaml is None, "PyYAML is not installed")
     def test_workflow_structure(self):
@@ -685,35 +748,61 @@ class StageUploadTests(unittest.TestCase):
         self.assertEqual((inputs["dry_run"]["type"], inputs["dry_run"]["default"]), ("boolean", True))
         self.assertEqual(workflow["permissions"], {"contents": "read"})
         self.assertEqual(workflow["concurrency"], {"group": "sifac-stage-library-upload", "cancel-in-progress": False})
-        (name, body), = workflow["jobs"].items()
-        self.assertNotIn("permissions", body)
-        self.assertEqual(body["if"], "github.repository == 'tagundo/elichika'")
-        steps = body["steps"]
-        checkout = steps[0]
-        self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
-        self.assertEqual((checkout["with"]["ref"], checkout["with"]["persist-credentials"]), ("${{ github.sha }}", False))
-        self.assertEqual(checkout["with"]["sparse-checkout"].split(), re.findall(r"^\s+(/[\w./-]+)$", WORKFLOW.read_text(), re.M))
-        secret_steps = []
-        for step in steps:
-            if "run" in step:
-                self.assertNotIn("${{", step["run"], step.get("name"))
-            if "secrets." in json.dumps(step):
-                secret_steps.append(step)
-        self.assertNotIn("secrets.", json.dumps(body.get("env", {})))
-        # INPUT_* is how an action reads its own inputs; the job's variables must not look like one.
-        self.assertEqual(sorted(body["env"]), ["DISPATCH_BRANCH", "REVIEWED_MANIFEST_SHA256"])
-        (upload,) = secret_steps
-        self.assertEqual(sorted(upload["env"]), ["IA_ACCESS_KEY_ID", "IA_SECRET_ACCESS_KEY"])
-        self.assertIn("sifac_stage_upload.py upload", upload["run"])
+        jobs = workflow["jobs"]
+        self.assertEqual(list(jobs), ["plan", "upload"])
+        plan, upload = jobs["plan"], jobs["upload"]
+        for name, body in jobs.items():
+            with self.subTest(job=name):
+                self.assertTrue(body["if"].startswith("github.repository == 'tagundo/elichika'"), body["if"])
+                # INPUT_* is how an action reads its own inputs; the job's variables must not look like one.
+                self.assertEqual(sorted(body["env"]), ["DISPATCH_BRANCH", "REVIEWED_MANIFEST_SHA256"])
+                self.assertNotIn("secrets.", json.dumps(body["env"]))
+                checkout = body["steps"][0]
+                self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+                self.assertEqual((checkout["with"]["ref"], checkout["with"]["persist-credentials"]), ("${{ github.sha }}", False))
+                self.assertEqual(sorted(checkout["with"]["sparse-checkout"].split()), self.SPARSE)
+                for step in body["steps"]:
+                    if "run" in step:
+                        self.assertNotIn("${{", step["run"], step.get("name"))
+                runs = [step.get("run", "") for step in body["steps"]]
+                order = [next(i for i, run in enumerate(runs) if f"sifac_stage_upload.py {command}" in run)
+                         for command in ("preflight", "fetch", "reconcile")]
+                self.assertEqual(order, sorted(order))
+        # The plan job: no secret, no environment, no extra permission, nothing uploaded.
+        self.assertNotIn("secrets.", json.dumps(plan))
+        self.assertNotIn("environment", plan)
+        self.assertNotIn("permissions", plan)
+        self.assertFalse(any(f"sifac_stage_upload.py {command}" in step.get("run", "") for step in plan["steps"]
+                             for command in ("upload", "confirm", "environment")))
+        self.assertTrue(any(step.get("if") == "${{ inputs.dry_run }}" for step in plan["steps"]))
+        # The upload job: after the plan job, never on a dry run, only through the protected environment,
+        # and the environment it checks is the one it names.
+        self.assertEqual(upload["needs"], "plan")
         self.assertIn("!inputs.dry_run", upload["if"])
+        self.assertNotIn("always()", upload["if"])
+        self.assertEqual(upload["environment"], "sifac-stage-archive")
+        self.assertEqual(upload["permissions"], {"contents": "read", "actions": "read"})
+        steps = upload["steps"]
         runs = [step.get("run", "") for step in steps]
+        guard = next(i for i, run in enumerate(runs) if "sifac_stage_upload.py environment" in run)
+        self.assertIn(f"--name {upload['environment']}", runs[guard])
+        self.assertEqual(steps[guard]["env"], {"GITHUB_TOKEN": "${{ github.token }}"})
+        secret_steps = [step for step in steps if "secrets." in json.dumps(step)]
+        (key_step,) = secret_steps
+        self.assertEqual(sorted(key_step["env"]), ["IA_ACCESS_KEY_ID", "IA_SECRET_ACCESS_KEY"])
+        self.assertIn("sifac_stage_upload.py upload", key_step["run"])
+        self.assertIn("--account-out", key_step["run"])
         order = [next(i for i, run in enumerate(runs) if f"sifac_stage_upload.py {command}" in run)
-                 for command in ("preflight", "fetch", "reconcile", "upload", "confirm")]
+                 for command in ("environment", "preflight", "fetch", "reconcile", "upload", "confirm")]
         self.assertEqual(order, sorted(order))
-        self.assertLess(order[2], steps.index(upload))
+        self.assertEqual(steps.index(key_step), order[4])
+        self.assertIn("--account", runs[order[5]])
+        # The guard, the key step and confirm run on every real run (nothing to upload still checks the owner).
+        for index in (guard, order[4], order[5]):
+            self.assertNotIn("if", steps[index], steps[index].get("name"))
         install = next(step for step in steps if "pip install" in step.get("run", ""))
         self.assertIn("--require-hashes", install["run"])
-        self.assertEqual(install["if"], upload["if"])
+        self.assertLess(steps.index(install), order[4])
 
     def test_requirements_are_hash_pinned(self):
         lines = [line for line in REQUIREMENTS.read_text().splitlines() if line and not line.startswith("#")]
