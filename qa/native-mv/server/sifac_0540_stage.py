@@ -29,6 +29,15 @@ def _template(path, type_, name=None):
     return objects[0]
 
 
+def _transform_curves(stage, tracks, duration, take_options):
+    """``build_motion_curves`` (looked up at call time), or the time-varying take compiler when it is enabled."""
+    if take_options is None:
+        return sifac_native_stage.build_motion_curves(stage, tracks, duration), None
+    from stage_scene_takes import compile_takes
+
+    return compile_takes(stage, tracks, duration, **take_options)
+
+
 def write_standalone_stage(output, stock, stage, materials, source_receipt, options, *, shafts=None, blend=None,
                            order=None):
     from stage_timeline_materials import GEOMETRY_COUNTS, MATERIAL_TARGETS_SCHEMA, split_material_renderers
@@ -84,7 +93,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                   include_spotlight_shafts=False, standalone_spotlight_shafts=False, include_cracker_particles=False,
                   stage_pac=None, stage_timeline_path=None, score_path=None, duration=DURATION,
                   controller_palette=(9, 9), skip_empty_laser_rig=False, source_render_states=False,
-                  source_draw_order=False, byte_quantized_ramps=False):
+                  source_draw_order=False, byte_quantized_ramps=False, time_varying_takes=False,
+                  restore_rest_on_removal=False):
     """Compose the editor stage and its motion document.
 
     ``skip_empty_laser_rig`` (default off = the previous behaviour): when the song resolves no source laser
@@ -105,10 +115,19 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     channel (code 6/9) that interpolates between two distinct stored bytes becomes one held key per changed
     60 fps lane frame, ``(trunc(lerp(source)) & 255) / 255`` (``compile_native_material_curves``). The receipt
     lists the quantized channels and their key counts.
+
+    ``time_varying_takes`` (default off = the previous behaviour, which rejects a take whose transform keys vary
+    over time): compile the source TRS keys of every such take on its cue lanes (``stage_scene_takes``, the
+    generalized relay ``compile_motion``). Takes with constant transforms keep ``build_motion_curves``. The receipt
+    lists the takes, activations, channel overrides and key counts. ``restore_rest_on_removal`` (only together
+    with it) restores the rest pose when a loop-mode 0/3 take with an ANMT block is removed, instead of holding
+    the last sampled pose.
     """
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
     require(math.isfinite(duration) and 0 < duration <= 3600, "Choose the source soundtrack's measured duration.")
+    require(time_varying_takes or not restore_rest_on_removal,
+            "Restoring the rest pose on removal applies only to time-varying takes.")
     pac = stage_pac or source_dir / "stage/st001.pac"
     stage = sifac_stage_source.load_native(pac)
     stage_timeline = (stage_timeline_path or source_dir / "scene_stage_0540_00.btlb").read_bytes()
@@ -125,8 +144,14 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     surface = sifac_stage_emission.compile_program(stage["sourceMaterialEmission"], stage["materialTakes"], tracks,
                                                   palette=palette, controller_palette=list(controller_palette), scene_mode=0)
     ordinary_stage = {**stage, "sourceSpotlightRotations": {}}
-    transforms = sifac_native_stage.build_motion_curves(stage if include_spotlight_shafts else ordinary_stage,
-                                                       tracks, duration)
+    take_options = None
+    if time_varying_takes:
+        from stage_scene_takes import read_take_sources
+
+        take_options = {"sources": read_take_sources(pac, expected_sha256=stage["sha256"]),
+                        "restore_rest_on_removal": restore_rest_on_removal}
+    transforms, takes_receipt = _transform_curves(stage if include_spotlight_shafts else ordinary_stage, tracks,
+                                                  duration, take_options)
     materials = sifac_stage_material_motion.compile_native_material_curves(
         surface, duration=duration, **({"byte_quantized_ramps": True} if byte_quantized_ramps else {}))
     byte_ramps = None
@@ -204,8 +229,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         require(standalone_clock == cracker_clock, "The editor and standalone particle clocks diverged.")
         if shaft_inputs is not None or standalone_clock is not None:
             standalone_transforms = transforms if include_spotlight_shafts == standalone_spotlight_shafts else (
-                sifac_native_stage.build_motion_curves(stage if standalone_spotlight_shafts else ordinary_stage,
-                                                      tracks, duration))
+                _transform_curves(stage if standalone_spotlight_shafts else ordinary_stage, tracks, duration,
+                                  take_options)[0])
             if standalone_clock is not None:
                 standalone_transforms = [*standalone_transforms, standalone_clock]
             standalone_motion = {"duration": duration, **({} if empty_lasers else {"laserMotion": lasers}),
@@ -227,7 +252,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                           "materialCurves": len(motion["materialCurves"]), "transformCurves": len(transforms),
                           "sourceEffectPlan": describe_effects(stage_timeline, tracks),
                           **({"laserRigSkipped": True} if empty_lasers else {}),
-                          **({"byteQuantizedRamps": byte_ramps} if byte_ramps is not None else {})}
+                          **({"byteQuantizedRamps": byte_ramps} if byte_ramps is not None else {}),
+                          **({"timeVaryingTakes": takes_receipt} if takes_receipt is not None else {})}
 
 
 def main():
@@ -255,6 +281,11 @@ def main():
                         help="Give every list-1 source material the render queue 2000 + (MAD priority - 128).")
     parser.add_argument("--byte-quantized-ramps", action="store_true",
                         help="Hold packed colour ramps (code 6/9) at their stored byte for every 60 fps lane frame.")
+    parser.add_argument("--time-varying-takes", action="store_true",
+                        help="Compile the source TRS keys of takes whose transforms vary over time on their cue lanes.")
+    parser.add_argument("--restore-rest-on-removal", action="store_true",
+                        help="With --time-varying-takes: restore the rest pose when a loop-mode 0/3 take with an "
+                             "ANMT block is removed, instead of holding its last pose.")
     args = parser.parse_args()
     timing = (args.stage_timeline, args.score, args.duration)
     require(all(value is None for value in timing) or all(value is not None for value in timing),
@@ -272,7 +303,9 @@ def main():
                                           skip_empty_laser_rig=args.skip_empty_laser_rig,
                                           source_render_states=args.source_render_states,
                                           source_draw_order=args.source_draw_order,
-                                          byte_quantized_ramps=args.byte_quantized_ramps)
+                                          byte_quantized_ramps=args.byte_quantized_ramps,
+                                          time_varying_takes=args.time_varying_takes,
+                                          restore_rest_on_removal=args.restore_rest_on_removal)
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
     (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")
