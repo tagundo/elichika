@@ -89,6 +89,11 @@ func newGlobalDownloadCatalogs(assetRoot string, evidence globalCatalogEvidence)
 					knownNames[name] = true
 				}
 			}
+			// Every JP pack may turn out unused by Global (see pruneCatalog), so the
+			// master references must cover all of them, not only the audited list.
+			if err := addJPCatalogPackNames(path, knownNames); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if len(knownNames) == 0 {
@@ -110,6 +115,27 @@ func newGlobalDownloadCatalogs(assetRoot string, evidence globalCatalogEvidence)
 }
 
 // quietCatalogFile excludes missing catalogs and those with an unresolved journal.
+func addJPCatalogPackNames(path string, names map[string]bool) error {
+	db, err := openJPGlobalReadOnly(path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	rows, err := db.Query("SELECT DISTINCT pack_name FROM m_asset_package_mapping")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return err
+		}
+		names[name] = true
+	}
+	return rows.Err()
+}
+
 func quietCatalogFile(path string) (bool, error) {
 	info, err := os.Stat(path)
 	if os.IsNotExist(err) {
@@ -425,7 +451,19 @@ func (p *GlobalDownloadCatalogPolicy) pruneCatalog(path, officialPath string, ap
 		return 0, err
 	}
 	names := make(map[string]bool, len(approved))
+	approvedNames := make(map[string]bool, len(approved))
 	for _, name := range approved {
+		names[name] = true
+		approvedNames[name] = true
+	}
+	// A JP row that lost to a Global row for the same asset leaves its pack in the
+	// download lists although nothing in this catalog reads it. Those packs grew
+	// the Light ("main") and full downloads by about 1 GB.
+	jpPacks, err := globalCatalogJPPacks(tx)
+	if err != nil {
+		return 0, err
+	}
+	for _, name := range jpPacks {
 		names[name] = true
 	}
 	references, err := globalCatalogReferences(tx, names, globalCatalogLabels)
@@ -447,6 +485,25 @@ func (p *GlobalDownloadCatalogPolicy) pruneCatalog(path, officialPath string, ap
 	}
 	for _, name := range approved {
 		if p.masterReferences[name] || references[name] {
+			continue
+		}
+		if _, err := insert.Exec(name); err != nil {
+			insert.Close()
+			return 0, err
+		}
+	}
+	if err := insert.Close(); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec("CREATE TEMP TABLE unused (pack_name TEXT PRIMARY KEY)"); err != nil {
+		return 0, err
+	}
+	insert, err = tx.Prepare("INSERT INTO temp.unused VALUES (?)")
+	if err != nil {
+		return 0, err
+	}
+	for _, name := range jpPacks {
+		if approvedNames[name] || p.masterReferences[name] || references[name] {
 			continue
 		}
 		if _, err := insert.Exec(name); err != nil {
@@ -501,6 +558,25 @@ func (p *GlobalDownloadCatalogPolicy) pruneCatalog(path, officialPath string, ap
 	return count, tx.Commit()
 }
 
+// globalCatalogJPPacks lists the packs of the JP source that this catalog maps.
+func globalCatalogJPPacks(tx *sql.Tx) ([]string, error) {
+	rows, err := tx.Query(`SELECT DISTINCT j.pack_name FROM official.m_asset_package_mapping AS j
+		JOIN main.m_asset_package_mapping AS g ON g.pack_name = j.pack_name ORDER BY j.pack_name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
+}
+
 func isGlobalCatalogRangeTable(table jpGlobalTable) bool {
 	columns := make(map[string]bool, len(table.columns))
 	for _, column := range table.columns {
@@ -548,6 +624,26 @@ var globalCatalogRemovalStatements = []string{
 				))
 			)
 		)`,
+	// An unused JP pack leaves only where every mapping of it is still the JP
+	// row, outside a metapack, with the JP keep policy; anything else is an
+	// owner's choice and stays.
+	`DELETE FROM temp.unused WHERE pack_name IN (
+		SELECT g.pack_name FROM main.m_asset_package_mapping AS g
+		JOIN temp.unused AS u ON u.pack_name = g.pack_name
+		LEFT JOIN official.m_asset_package_mapping AS j
+			ON j.package_key = g.package_key AND j.pack_name = g.pack_name
+			AND j.file_size = g.file_size AND j.metapack_name IS g.metapack_name
+			AND j.metapack_offset = g.metapack_offset AND j.category = g.category
+		WHERE j.pack_name IS NULL OR g.metapack_name IS NOT NULL
+		UNION ALL
+		SELECT u.pack_name FROM temp.unused AS u
+		LEFT JOIN main.m_asset_pack AS g ON g.pack_name = u.pack_name
+		LEFT JOIN official.m_asset_pack AS j ON j.pack_name = u.pack_name
+		WHERE g.auto_delete IS NOT j.auto_delete OR g.pack_name IS NULL
+	)`,
+	`INSERT OR IGNORE INTO temp.removals
+		SELECT g.package_key, g.pack_name FROM main.m_asset_package_mapping AS g
+		JOIN temp.unused AS u ON u.pack_name = g.pack_name`,
 }
 
 func globalCatalogPackageChanges(tx *sql.Tx) ([]string, error) {
