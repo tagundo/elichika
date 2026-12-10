@@ -1,0 +1,662 @@
+{
+ "schema": 1,
+ "note": "Held cues: heldSecondsSource names the cues already used by earlier device QA of each song; addedCueSources gives the source and purpose of every cue added from the payloads themselves. Move values are read from the suit bundle shipped in the pack (plaintext sha256 given); the device must report the same float32.",
+ "songs": {
+  "0510": {
+   "sourceSong": "0510",
+   "durationSeconds": 97.5,
+   "members": [
+    6
+   ],
+   "roster": [
+    [
+     1,
+     6,
+     400063008
+    ]
+   ],
+   "mode": "pair",
+   "expectBaselineMove": "origin",
+   "heldSeconds": [
+    8.6,
+    66.8,
+    74.2
+   ],
+   "heldSecondsSource": ".github/qa/0510-review/checklist_walkthrough.py TARGETS (R16/R17 device runs 48287678064, 48293963337)",
+   "bundleMoveScale": {
+    "400063008": {
+     "value": 1.0149999856948853,
+     "source": "stock Maki 400063008 suit bundle 35b7a621d8972dbad8c0a6372568902f6866da313ce90ac5e45d266b28182630 (sifac-0510-source/body/stock-maki-suit-pin.json), LiveCoreMemberNodeScaling scaleValues[Move].scaledValue"
+    }
+   }
+  },
+  "0540": {
+   "sourceSong": "0540",
+   "durationSeconds": 110.7,
+   "members": [
+    9
+   ],
+   "roster": [
+    [
+     1,
+     9,
+     1000930001
+    ]
+   ],
+   "mode": "pair",
+   "expectBaselineMove": "origin",
+   "heldSeconds": [
+    55.0,
+    57.3,
+    65.783,
+    79.2
+   ],
+   "heldSecondsSource": "elichika f6d6c08b qa/native-mv/local-app/verify_signed_0540_no_donor_clouds.py STILLS",
+   "bundleMoveScale": {
+    "1000930001": {
+     "value": 0.9629999995231628,
+     "source": "elichika_mv_suit_93000_1 plaintext 955c92084d6b4718efae5c1248ddae48589f635da4a5a50e99d11c93c7dfb6db (R28 payload 751c9a85...), LiveCoreMemberNodeScaling scaleValues[Move].scaledValue"
+    }
+   },
+   "addedCueSources": {
+    "65.783": "Max Hips_Position XZ reach: R28 body ch0212_so2035 (pathId 6826311605069373343, plaintext 63bec6df261c2ff2eea1199a67b2c8bc39bc5d73d3f240378b89a4c8f08580bb) dense curves 0 and 2 at 60 Hz peak at frame 3947 (1.3589 m) = 3947/60 s; the MemberMotion clip starts at 0 with clipIn 0 (timeline plaintext 4648c8a71b9ddb764b5518cf9f8fe96f6bd6de23c82270e4ced372c13f4c89fd). Diagnostic: candidate hips world XZ within 1 mm of the baseline."
+   }
+  },
+  "0550": {
+   "sourceSong": "0550",
+   "durationSeconds": 115.41984126984127,
+   "members": [
+    1
+   ],
+   "roster": [
+    [
+     1,
+     1,
+     1000930011
+    ]
+   ],
+   "mode": "pair",
+   "expectBaselineMove": "origin",
+   "heldSeconds": [
+    47.233,
+    61.081,
+    61.131,
+    61.181,
+    74.0,
+    79.2,
+    88.0,
+    100.0
+   ],
+   "heldSecondsSource": "SIFAS-Client 693f107f verify-0550-standalone-original.yml visualSampleSeconds (run 47799039993)",
+   "bundleMoveScale": {
+    "1000930011": {
+     "value": 0.9850000143051147,
+     "source": "elichika_mv_suit_93001_1 plaintext 5947ac8e7a822f55c0f02eb29edca9f03f3a4b03a9889ca65ee4d20f044e8001 (R5 payload f8996454...), LiveCoreMemberNodeScaling scaleValues[Move].scaledValue"
+    }
+   },
+   "addedCueSources": {
+    "47.233": "Max Hips_Position XZ reach: R5 body ch0212_so2035 (pathId 6826311605069373343, plaintext 232a016c31fe89d39361ce07a1830c07fcf6fb2559eaee87e3a0f60adcdeee96) dense curves 0 and 2 at 60 Hz peak at frame 2834 (3.9419 m) = 2834/60 s; the MemberMotion clip starts at 0 with clipIn 0 (timeline plaintext d14cf9f62373fa5ce2819b1bb9484aaeeff6ec5fecfcf7ff5c94f984056ef582). Diagnostic: candidate hips world XZ within 1 mm of the baseline.",
+    "61.081": "N6 repeated-vowel seam: R5 LipSync track 7931723827844159916 clip 97 (60.914 s) ends exactly where clip 98 starts (61.130667 s), both shape A (lyrics BTLB fe9658a1, performer 1, lead 3664 ms: 3.664 + 3448/60 s). Cues are the seam and 50 ms either side, rounded to 1 ms. PNG diagnostic only (no Honoka face-weight readback).",
+    "61.131": "N6 repeated-vowel seam: R5 LipSync track 7931723827844159916 clip 97 (60.914 s) ends exactly where clip 98 starts (61.130667 s), both shape A (lyrics BTLB fe9658a1, performer 1, lead 3664 ms: 3.664 + 3448/60 s). Cues are the seam and 50 ms either side, rounded to 1 ms. PNG diagnostic only (no Honoka face-weight readback).",
+    "61.181": "N6 repeated-vowel seam: R5 LipSync track 7931723827844159916 clip 97 (60.914 s) ends exactly where clip 98 starts (61.130667 s), both shape A (lyrics BTLB fe9658a1, performer 1, lead 3664 ms: 3.664 + 3448/60 s). Cues are the seam and 50 ms either side, rounded to 1 ms. PNG diagnostic only (no Honoka face-weight readback)."
+   }
+  },
+  "0340": {
+   "sourceSong": "0340",
+   "durationSeconds": 128.20002083333333,
+   "members": [
+    4,
+    1,
+    3
+   ],
+   "roster": [
+    [
+     1,
+     4,
+     100041001
+    ],
+    [
+     2,
+     1,
+     100011001
+    ],
+    [
+     3,
+     3,
+     100031001
+    ]
+   ],
+   "mode": "single",
+   "expectBaselineMove": "scaled",
+   "heldSeconds": [
+    32.14,
+    69.24,
+    108.31,
+    116.758
+   ],
+   "heldSecondsSource": "SIFAS-Client 56305f21 verify-signed-native-song.py held marks (run 48008153191)",
+   "bundleMoveScale": {}
+  },
+  "0340-edited": {
+   "sourceSong": "0340",
+   "durationSeconds": 128.20002083333333,
+   "members": [
+    4,
+    1,
+    3
+   ],
+   "roster": [
+    [
+     1,
+     4,
+     100041001
+    ],
+    [
+     2,
+     1,
+     100011001
+    ],
+    [
+     3,
+     3,
+     100031001
+    ]
+   ],
+   "mode": "edited",
+   "expectBaselineMove": "scaled",
+   "heldSeconds": [
+    32.14,
+    69.24,
+    108.31,
+    116.758
+   ],
+   "heldSecondsSource": "the 0340 profile cues (stock device run 48424647829 read the same four cues)",
+   "sweepSeconds": [
+    4.0,
+    12.0,
+    20.0,
+    28.0,
+    36.0,
+    44.0,
+    52.0,
+    60.0,
+    68.0,
+    76.0,
+    84.0,
+    92.0,
+    100.0,
+    108.0,
+    116.0,
+    124.0
+   ],
+   "sweepSecondsSource": "every 8 s from 4 s to 124 s (soundtrack 128.2 s): read-only seeks without capture, edited lineup only",
+   "baselinePackage": {
+    "sha256": "ce8af73e4a25b9371e34a372e695d18e161881e8c5a0a745e0c3f6fcea67bfa3",
+    "bytes": 85108751,
+    "source": "R19 Susume pack read stock by device run 48424647829"
+   },
+   "suitsArchive": {
+    "sha256": "cbebfc5927bff4fc395f6e0b30ab97671886044c90d270416891be072ef70fe4",
+    "bytes": 2536244,
+    "source": "three Mod ZIPs made by ModTools bc261923 viewer prepare (rigged) + edit/package, stored in this order"
+   },
+   "install": {
+    "tool": "install_costume",
+    "params": {
+     "auto_thumbnail": false,
+     "thumbnail_fit_full": false,
+     "backup": true,
+     "stop_server": true,
+     "restart_server": true
+    },
+    "source": "Install Costume (zip), the same costume installer as the viewer Add to game; ZIP thumbnail kept"
+   },
+   "costumes": [
+    {
+     "position": 1,
+     "memberId": 4,
+     "stockSuitId": 100041001,
+     "displayName": "QA-0340-Umi-nodescale",
+     "stockBundleSha256": "806eace5fdafaca0920f8a4dc265defec4dee85b0b5d2265adda23b11e3dfaaa",
+     "modZip": {
+      "name": "qa-0340-umi-nodescale.zip",
+      "sha256": "e75a59aaef3dd687864265521d209c75ae9cddfc245b21bc56e2a61d0fe8d11b",
+      "bytes": 827899
+     },
+     "costumeFile": {
+      "name": "v635e64f0998a1d67role1.unity",
+      "sha256": "46bebf57cd5a2f9f4744b6bf0f7451fe1f127db0c59ea7ebc2115255b9f3ed61",
+      "bytes": 822093
+     },
+     "thumbnailFile": {
+      "name": "v635e64f0998a1d67role2.png",
+      "sha256": "78d1f0738f8b6a497e32fe49762ec7f7511cd2f0eed4c9df933c7b163c9e9e60"
+     },
+     "heightScale": 0.9999998807907104,
+     "nodeScale": {
+      "Move": [
+       0.9,
+       0.9,
+       0.9
+      ],
+      "Head": [
+       1.2,
+       1.2,
+       1.2
+      ],
+      "BreastSize": [
+       1.2,
+       1.1,
+       1.2
+      ],
+      "HipsSize": [
+       1.3,
+       1.3,
+       1.3
+      ]
+     },
+     "addedEntries": [
+      "Move",
+      "Head",
+      "HipsSize"
+     ],
+     "updatedEntries": [
+      "BreastSize"
+     ],
+     "moveIndex": 1
+    },
+    {
+     "position": 2,
+     "memberId": 1,
+     "stockSuitId": 100011001,
+     "displayName": "QA-0340-Honoka-nodescale",
+     "stockBundleSha256": "881cb408ca18131e4fa8d789277a63d76e2a223622b2421b59ee9352fd9d4d24",
+     "modZip": {
+      "name": "qa-0340-honoka-nodescale.zip",
+      "sha256": "840c72ee7d7db4cf3750cff0610d309cda0648b9aa3535a8f30e8e4d2d40ddf4",
+      "bytes": 839536
+     },
+     "costumeFile": {
+      "name": "vd13f5b7a17762febrole1.unity",
+      "sha256": "2ba162b169b42ee598b4f6583ef3a6eb33ffc03d1b1a5b2fe1fc999d8b46e5fa",
+      "bytes": 834470
+     },
+     "thumbnailFile": {
+      "name": "vd13f5b7a17762febrole2.png",
+      "sha256": "dd2cee153c281fc4ffcbc7cf5f66061689676c7534a5dc2303c70c6fc9abab20"
+     },
+     "heightScale": 0.9841986298561096,
+     "nodeScale": {
+      "Move": [
+       1.1,
+       1.1,
+       1.1
+      ],
+      "Head": [
+       1.2,
+       1.2,
+       1.2
+      ],
+      "BreastSize": [
+       1.3,
+       1.15,
+       1.3
+      ],
+      "HipsSize": [
+       1.3,
+       1.3,
+       1.3
+      ]
+     },
+     "addedEntries": [
+      "HipsSize"
+     ],
+     "updatedEntries": [
+      "BreastSize",
+      "Head",
+      "Move"
+     ],
+     "moveIndex": 0
+    },
+    {
+     "position": 3,
+     "memberId": 3,
+     "stockSuitId": 100031001,
+     "displayName": "QA-0340-Kotori-nodescale",
+     "stockBundleSha256": "94f7d166dd38d2bae9da7d45a91eb7395be1c372a5113e0a4bf9e6de2733749f",
+     "modZip": {
+      "name": "qa-0340-kotori-nodescale.zip",
+      "sha256": "0a7a28cd62bf25ec15731b03813045756815c434d5d5645c3b2484e0a33c1d30",
+      "bytes": 868397
+     },
+     "costumeFile": {
+      "name": "vb8074c22cb0365d5role1.unity",
+      "sha256": "de37b29b124bcd5bcc1db267021c091598f568d3711dab2a687f2ddc3fb01fc4",
+      "bytes": 862973
+     },
+     "thumbnailFile": {
+      "name": "vb8074c22cb0365d5role2.png",
+      "sha256": "86ba8218b0ac398868ba3b01639562274186903d757c8333f0a47a123aad7ada"
+     },
+     "heightScale": 0.9999998807907104,
+     "nodeScale": {
+      "Move": [
+       1.05,
+       1.05,
+       1.05
+      ],
+      "Head": [
+       1.2,
+       1.2,
+       1.2
+      ],
+      "BreastSize": [
+       1.16,
+       1.08,
+       1.16
+      ],
+      "HipsSize": [
+       1.3,
+       1.3,
+       1.3
+      ]
+     },
+     "addedEntries": [
+      "Move",
+      "Head",
+      "BreastSize",
+      "HipsSize"
+     ],
+     "updatedEntries": [],
+     "moveIndex": 0
+    }
+   ],
+   "note": "Edited node scaling: the stock 0340 lineup is read first, then each performer is switched in the Stage to the installed edited costume and the same cues are read again. nodeScale values are absolute scaledValue requests (origin (1,1,1)); every gate compares float32."
+  },
+  "0540-edited": {
+   "sourceSong": "0540",
+   "durationSeconds": 110.7,
+   "members": [
+    9
+   ],
+   "roster": [
+    [
+     1,
+     9,
+     400092002
+    ]
+   ],
+   "mode": "edited",
+   "expectBaselineMove": "scaled",
+   "heldSeconds": [
+    55.0,
+    57.3,
+    65.783,
+    79.2
+   ],
+   "heldSecondsSource": "the 0540 profile cues (65.783 = maximum Hips_Position XZ reach, see 0540 addedCueSources)",
+   "sweepSeconds": [
+    4.0,
+    12.0,
+    20.0,
+    28.0,
+    36.0,
+    44.0,
+    52.0,
+    60.0,
+    68.0,
+    76.0,
+    84.0,
+    92.0,
+    100.0,
+    108.0
+   ],
+   "sweepSecondsSource": "every 8 s from 4 s to 108 s (soundtrack 110.7 s): read-only seeks without capture, edited lineup only",
+   "rootTravelCheck": true,
+   "oldMoveDivisor": 0.963,
+   "oldMoveDivisorSource": "R28 slot clone 1000930001 Move 0.9629999995231628 (0540 bundleMoveScale), the value R28 divided by",
+   "manifestNicoCostumeId": 1000930001,
+   "manifestNicoCostumeIdSource": "R29 manifest.json still states the retired clone; no installer or client reads it (git grep at ec7e4a3d: only revise_sifac_0540_pack.py writes it)",
+   "baselinePackage": {
+    "sha256": "a25af5f937bfdbb4b51266a453a857227d1ca502dd5de936e64b4dafc69c03ac",
+    "bytes": 43113387,
+    "source": "SIFAC-0540-MahoutsukaiHajimemashita-R29.sifasmv (slot costume retired; Nico wears 400092002)"
+   },
+   "predecessorPackage": {
+    "sha256": "46648d7ea842d2887144465df6044c2a4294f223425a13460a1c9f852c20db70",
+    "bytes": 44427753,
+    "catalogSha256": "743a1cd96b1523c07b60b4cbde0daedf9bcb8569b0ca2c5f83f595517bf60d8f",
+    "retiredSuit": 1000930001,
+    "stockSuit": 400092002,
+    "firstSuit": 100091001,
+    "controlMember": 1,
+    "otherLiveId": 10001,
+    "otherDifficultyId": 10001101,
+    "source": "R28 (the only version R29 upgrades from); m_member_init 9 -> 100091001, 1 -> 100011001 in the stock GL masterdata"
+   },
+   "signedApk": {
+    "run": 48464254530,
+    "head": "ec7e4a3d9d239010dccacd81bab5f815e8a31fa3",
+    "version": "2026.12.10.2",
+    "code": "2026121002",
+    "sha256": "fd62ad57c6479c344b69b11ca243bc029a712ed8d28edf3c871334b9ba2abef5",
+    "source": "android.yml run 48464254530 (codex/sifac-monitor-source-sampling ec7e4a3d, original_mv_release_candidate + source diffusion): the first signed build whose installer accepts R29 / R6 and repairs saved retired costumes (39ef6a80)"
+   },
+   "suitsArchive": {
+    "sha256": "81275118144a702e299ac924184db4007bc3096005fe062d58613b4ae8404005",
+    "bytes": 950882,
+    "source": "one Mod ZIP (Nico 400092002 edited) stored in a ZIP"
+   },
+   "install": {
+    "tool": "install_costume",
+    "params": {
+     "auto_thumbnail": false,
+     "thumbnail_fit_full": false,
+     "backup": true,
+     "stop_server": true,
+     "restart_server": true
+    },
+    "source": "Install Costume (zip), the same costume installer as the viewer Add to game; ZIP thumbnail kept"
+   },
+   "costumes": [
+    {
+     "position": 1,
+     "memberId": 9,
+     "stockSuitId": 400092002,
+     "displayName": "QA-0540-Nico-nodescale",
+     "stockBundleSha256": "fbdc07be916e46985c5341a58ee3e8a0ef2577a088466dc84ca19962cc39b409",
+     "modZip": {
+      "name": "qa-0540-nico-nodescale.zip",
+      "sha256": "8978e2b0b5b53edb1c63cf87c6e615a8c0b897b33491fe6725b632fa2cfe9f68",
+      "bytes": 950732
+     },
+     "costumeFile": {
+      "name": "v599f1236cdd2ba6drole1.unity",
+      "sha256": "b2053044cf331715b2eaf608d282adc1dd8f6e3a918495dd075b12a194b54ab1",
+      "bytes": 944916
+     },
+     "thumbnailFile": {
+      "name": "v599f1236cdd2ba6drole2.png",
+      "sha256": "379d61690c2c5bf0634ceb733a31bb2cfda213e3b78f96147eb70304c410f078"
+     },
+     "heightScale": 0.9578630328178406,
+     "nodeScale": {
+      "Move": [
+       1.08,
+       1.08,
+       1.08
+      ],
+      "Head": [
+       1.15,
+       1.15,
+       1.15
+      ],
+      "BreastSize": [
+       1.2,
+       1.1,
+       1.2
+      ],
+      "HipsSize": [
+       1.25,
+       1.25,
+       1.25
+      ]
+     },
+     "addedEntries": [],
+     "updatedEntries": [
+      "BreastSize",
+      "Head",
+      "HipsSize",
+      "Move"
+     ],
+     "moveIndex": 0
+    }
+   ],
+   "note": "Upgrade profile: the edited costume is installed with Install Costume (zip), the predecessor pack (lane 03) is installed and played, a synthetic player who saved its slot costume clone is written into the stopped game server userdata.db (nodescale_upgrade), the final pack is installed over it and every saved slot must show the stock suit; then the stock lineup and the edited costume are read at the held cues and sweep. Edited Mod ZIPs: ModTools 5c071009 viewer prepare + edit/package of the stock suit bundle; only the NodeScaling scaleValues changed (heightScale, meshes, textures and resS byte-identical). Nico stock HipsSize (1, 0.95, 0.95) is a skinned Body bone."
+  },
+  "0550-edited": {
+   "sourceSong": "0550",
+   "durationSeconds": 115.41984126984127,
+   "members": [
+    1
+   ],
+   "roster": [
+    [
+     1,
+     1,
+     400012002
+    ]
+   ],
+   "mode": "edited",
+   "expectBaselineMove": "scaled",
+   "heldSeconds": [
+    47.233,
+    61.081,
+    61.131,
+    61.181,
+    74.0,
+    79.2,
+    88.0,
+    100.0
+   ],
+   "heldSecondsSource": "the 0550 profile cues",
+   "sweepSeconds": [
+    4.0,
+    12.0,
+    20.0,
+    28.0,
+    36.0,
+    44.0,
+    52.0,
+    60.0,
+    68.0,
+    76.0,
+    84.0,
+    92.0,
+    100.0,
+    108.0
+   ],
+   "sweepSecondsSource": "every 8 s from 4 s to 112 s (soundtrack 115.42 s): read-only seeks without capture, edited lineup only",
+   "rootTravelCheck": true,
+   "oldMoveDivisor": 0.985,
+   "oldMoveDivisorSource": "R5 slot clone 1000930011 Move 0.985 (the Honoka stock value R5 divided by)",
+   "baselinePackage": {
+    "sha256": "b2860f1529c2b1b5518cd58353528b124e1afd0a5c98741ac1247c9b1758976a",
+    "bytes": 28707568,
+    "source": "SIFAC-0550-Someday-of-My-Life-R6.sifasmv (slot costume retired; Honoka wears 400012002)"
+   },
+   "predecessorPackage": {
+    "sha256": "ea2bb9cc41abd4b878ca696437bb7a0189c63a6809cf189509551b417046aa01",
+    "bytes": 29973606,
+    "catalogSha256": "7218d8f94c7427d504dad7bf49a6ee7301a99b011bd584fc761f573d6b06d52b",
+    "retiredSuit": 1000930011,
+    "stockSuit": 400012002,
+    "firstSuit": 100011001,
+    "controlMember": 2,
+    "otherLiveId": 10001,
+    "otherDifficultyId": 10001101,
+    "source": "R5 (R6 upgrades from R5); m_member_init 1 -> 100011001, 2 -> 100021001 in the stock GL masterdata"
+   },
+   "signedApk": {
+    "run": 48464254530,
+    "head": "ec7e4a3d9d239010dccacd81bab5f815e8a31fa3",
+    "version": "2026.12.10.2",
+    "code": "2026121002",
+    "sha256": "fd62ad57c6479c344b69b11ca243bc029a712ed8d28edf3c871334b9ba2abef5",
+    "source": "android.yml run 48464254530 (codex/sifac-monitor-source-sampling ec7e4a3d, original_mv_release_candidate + source diffusion): the first signed build whose installer accepts R29 / R6 and repairs saved retired costumes (39ef6a80)"
+   },
+   "suitsArchive": {
+    "sha256": "14dcaf449df0b6fb07db1f56663c21247ed447fded38744b02c0bec2942594ab",
+    "bytes": 980085,
+    "source": "one Mod ZIP (Honoka 400012002 edited) stored in a ZIP"
+   },
+   "install": {
+    "tool": "install_costume",
+    "params": {
+     "auto_thumbnail": false,
+     "thumbnail_fit_full": false,
+     "backup": true,
+     "stop_server": true,
+     "restart_server": true
+    },
+    "source": "Install Costume (zip), the same costume installer as the viewer Add to game; ZIP thumbnail kept"
+   },
+   "costumes": [
+    {
+     "position": 1,
+     "memberId": 1,
+     "stockSuitId": 400012002,
+     "displayName": "QA-0550-Honoka-nodescale",
+     "stockBundleSha256": "c96f8d100311ae665dd0a41560de8e866007163f859ae8bdd0b09eeea4931ab3",
+     "modZip": {
+      "name": "qa-0550-honoka-nodescale.zip",
+      "sha256": "a26dfc6c53416762e1e203f0008d9134bb5c7ff150c392011cc2ca651c45a73f",
+      "bytes": 979931
+     },
+     "costumeFile": {
+      "name": "vc95d27fd2234cb8drole1.unity",
+      "sha256": "1e434af3b1cb0a8937b0a60c9f4bb86b8334ce412f4716c105263839c36fc311",
+      "bytes": 974986
+     },
+     "thumbnailFile": {
+      "name": "vc95d27fd2234cb8drole2.png",
+      "sha256": "ef9849ae47ba8f40f44b55cd77e10c2381a95e7f343803b2dc723557afe68ace"
+     },
+     "heightScale": 0.9841986298561096,
+     "nodeScale": {
+      "Move": [
+       0.9,
+       0.9,
+       0.9
+      ],
+      "Head": [
+       1.2,
+       1.2,
+       1.2
+      ],
+      "BreastSize": [
+       1.3,
+       1.15,
+       1.3
+      ],
+      "HipsSize": [
+       1.3,
+       1.3,
+       1.3
+      ]
+     },
+     "addedEntries": [
+      "HipsSize"
+     ],
+     "updatedEntries": [
+      "BreastSize",
+      "Head",
+      "Move"
+     ],
+     "moveIndex": 0
+    }
+   ],
+   "note": "Upgrade profile: the edited costume is installed with Install Costume (zip), the predecessor pack (lane 03) is installed and played, a synthetic player who saved its slot costume clone is written into the stopped game server userdata.db (nodescale_upgrade), the final pack is installed over it and every saved slot must show the stock suit; then the stock lineup and the edited costume are read at the held cues and sweep. Edited Mod ZIPs: ModTools 5c071009 viewer prepare + edit/package of the stock suit bundle; only the NodeScaling scaleValues changed (heightScale, meshes, textures and resS byte-identical). Honoka has no stock HipsSize entry; the added HipsSize targets the skinned Body bone."
+  }
+ }
+}

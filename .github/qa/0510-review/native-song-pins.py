@@ -59,7 +59,8 @@ def original_roster(master, mapping_id, expected_members=None):
     return roster
 
 
-def read_pins(path, expected_sha, source_song, target, *, duration_seconds=None, expected_members=None):
+def read_pins(path, expected_sha, source_song, target, *, duration_seconds=None, expected_members=None,
+              stale_manifest_costume=None):
     require(re.fullmatch(r'[0-9a-f]{64}', expected_sha) is not None, 'Use a full package SHA-256 pin')
     require(re.fullmatch(r'\d{4}', source_song) is not None, 'Use the four-digit source song ID')
     with path.open('rb') as source:
@@ -96,9 +97,15 @@ def read_pins(path, expected_sha, source_song, target, *, duration_seconds=None,
     solo_fields = {}
     if len(roster) == 1:
         _, member, suit = roster[0]
-        require(manifest.get('nicoMemberId', member) == member and manifest.get('nicoCostumeId', suit) == suit,
+        # nicoCostumeId is informational (no installer or client reads it). A pack whose slot costume was retired may
+        # still carry the old ID; it is accepted only when the caller names that exact ID, and is reported.
+        stated = manifest.get('nicoCostumeId', suit)
+        require(manifest.get('nicoMemberId', member) == member
+                and (stated == suit or stale_manifest_costume is not None and stated == stale_manifest_costume),
                 'The manifest and native Original roster disagree')
         solo_fields = {'memberId': member, 'suitId': suit}
+        if stated != suit:
+            solo_fields['manifestNicoCostumeId'] = stated
     mv = [(row['live_stage_master_id'], row['position'], row['live_3d_asset_master_id'])
           for row in rows(master, 'm_live_mv', live_id=live)]
     mv.sort(key=lambda row: row[1])
@@ -136,9 +143,12 @@ def main():
     parser.add_argument('--target', choices=('standalone', 'editor'), required=True)
     parser.add_argument('--duration-seconds', type=float)
     parser.add_argument('--members', nargs='+', type=int, help='Measured source members in native formation order')
+    parser.add_argument('--stale-manifest-costume', type=int,
+                        help='The retired slot costume ID the manifest nicoCostumeId may still state (reported)')
     args = parser.parse_args()
     print(json.dumps(read_pins(args.pack, args.sha256, args.source_song, args.target,
-                               duration_seconds=args.duration_seconds, expected_members=args.members), ensure_ascii=False))
+                               duration_seconds=args.duration_seconds, expected_members=args.members,
+                               stale_manifest_costume=args.stale_manifest_costume), ensure_ascii=False))
 
 
 if __name__ == '__main__':

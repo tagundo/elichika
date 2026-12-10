@@ -1,0 +1,64 @@
+{
+  "schema": "elichika.member-lighting-scenarios/1",
+  "client": {
+    "release": "sifas-client-v2026.12.08.2",
+    "releaseId": 475207933,
+    "assetId": 855448966,
+    "name": "LLAS_GL_FOVMOD_2026.12.08.2.apk",
+    "sha256": "abe3b7714483b47a393273aff57a922ca7b1ccf5ae218b9e2266c967b96576e6",
+    "signer": "fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930",
+    "package": "com.klab.lovelive.allstars.global",
+    "helper": "lib/arm64-v8a/libfovmod.so",
+    "helperSha256": "ff28cfebdc9f456c1985e53f9b27198aa543ea770ee285b1a5db8d909f208856",
+    "baseCommit": "d3e76f0fc25ef9972d049043be9b1f025faead40",
+    "lightingFiles": [
+      "sifas-client/ci/sifas_mv_export/android/android_mv_member_lighting.h",
+      "sifas-client/ci/sifas_mv_export/android/test_mv_member_lighting.py",
+      "sifas-client/ci/sifas_mv_export/source-lock-MV.json"
+    ]
+  },
+  "server": {
+    "commit": "b93556c0c63979b7af59994804dedb73bcda3b49",
+    "note": "Elichika 2026.12.08.3 source, the server of the same-member route"
+  },
+  "pack": {
+    "name": "Susume R19 candidate",
+    "sha256": "ce8af73e4a25b9371e34a372e695d18e161881e8c5a0a745e0c3f6fcea67bfa3",
+    "bytes": 85108751,
+    "liveId": 93002,
+    "assetId": 9300201,
+    "lightKey": "_4e0e6f2ed9d7df65_tone_balanced"
+  },
+  "clonePack": {
+    "name": "0550 R5 (delivered)",
+    "sha256": "ea2bb9cc41abd4b878ca696437bb7a0189c63a6809cf189509551b417046aa01",
+    "bytes": 29973606,
+    "liveId": 93001,
+    "assetId": 9300101,
+    "cloneSuit": 1000930011,
+    "cloneMember": 1,
+    "cloneShader": "Elichika/Member/mv93001_1_0c459dbc2d3142bd_tone_balanced"
+  },
+  "decks": {
+    "mixed": {
+      "purpose": "(a) Susume Custom deck; position 2 wears the 0550 song-scoped clone lit for 0550, the others stock suits",
+      "clonePack": true,
+      "slots": [[1, 4, 100041001], [2, 1, 1000930011], [3, 3, 100031001]]
+    },
+    "stock": {
+      "purpose": "(b) Susume Custom deck with the pack's own stock suits",
+      "clonePack": false,
+      "slots": [[1, 4, 100041001], [2, 1, 100011001], [3, 3, 100031001]]
+    }
+  },
+  "clients": {
+    "release": "the published 2026.12.08.2 APK, unchanged (libfovmod.so built from this branch's base commit)",
+    "fixed": "the same APK with libfovmod.so built from this commit (per-member lighting skip), signed with a one-run key"
+  },
+  "lanes": {
+    "release-mixed": {"pack": "11", "clonePack": "12"},
+    "fixed-mixed": {"pack": "21", "clonePack": "22"},
+    "release-stock": {"pack": "31"},
+    "fixed-stock": {"pack": "41"}
+  }
+}
