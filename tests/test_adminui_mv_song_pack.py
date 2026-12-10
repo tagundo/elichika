@@ -69,7 +69,7 @@ class MVSongPackRouteTests(unittest.TestCase):
                   patch("adminui.jobs.MANAGER", manager),
                   patch.object(installers.sys, "getandroidapilevel", lambda: 34, create=True)):
                 receipt = addon_files.store_upload("mvsong", NAME, io.BytesIO(ZIP_BYTES), len(ZIP_BYTES))
-                installed = root / "assets/package/mvsong" / NAME
+                installed = root / "addon-uploads" / NAME
                 self.assertEqual(receipt["file"]["value"], NAME)
                 self.assertEqual(installed.read_bytes(), ZIP_BYTES)
                 self.assertFalse((old.parent / NAME).exists())

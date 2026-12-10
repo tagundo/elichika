@@ -3,9 +3,11 @@
 Android 11-15 MediaProvider (FuseDaemon.cpp do_rename) answers EINVAL to any
 rename flag and has no hard links. These tests run the real AdminUI handler
 with the Android flag set and with renameat2 failing like that under the shared
-library. Each installer's upload must be published on the app's private
-filesystem, appear in that tool's own file list, and reach its installer
-exactly as a file dropped into Download/sukusta by hand does.
+library. Each installer's upload must be published in the app-private
+<runtime>/addon-uploads folder, appear in that tool's own file list, and reach
+its installer exactly as a file dropped into Download/sukusta by hand does. The
+name Add files returns must keep installing the uploaded bytes, and the upload
+must survive payload updates and Reset Server like a hand-dropped file.
 """
 import ctypes
 import errno
@@ -14,16 +16,19 @@ import io
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import threading
 import types
 import unittest
+import uuid
 from unittest.mock import patch
 from urllib.parse import quote, urlencode
 from http.client import HTTPConnection
 import zipfile
 
+import payload_db_upgrade as payload
 import sukusta_paths as paths
 from adminui import addon_files as upload, serverctl
 from adminui.jobs import JobManager
@@ -56,6 +61,12 @@ SAVE_FAILED = "The chosen file could not be saved in the add-on drop folder."
 
 def body(key, text="uploaded"):
     return f"-- {text}\n".encode() if key == "db" else _zip(f"{key} {text}")
+
+
+def _database(path, statements):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(path) as connection:
+        connection.executescript(statements)
 
 
 def _kernel_renameat2():
@@ -153,8 +164,9 @@ class AndroidAddFilesTests(unittest.TestCase):
         context.start()
         self.addCleanup(context.stop)
 
-    def private(self, key):
-        return self.runtime / "assets/package" / installers.INSTALLERS[key]["folder"]
+    @property
+    def uploads(self):
+        return self.runtime / "addon-uploads"
 
     def call(self, method, path, data=None, headers=None):
         port = self.server.server_address[1]
@@ -226,14 +238,15 @@ class AndroidAddFilesTests(unittest.TestCase):
                 start = len(self.fuse.calls)
                 status, reply = self.add_file(tool, name, data)
                 self.assertEqual((status, reply), (200, {"file": {"value": name, "label": name}}))
-                published = self.private(key) / name
+                published = self.uploads / name
                 self.assertEqual(published.read_bytes(), data)
+                self.assertEqual(installers._candidate_dirs(key)[0], str(self.uploads))
                 self.assertEqual(installers._locate(key, name), str(published))
                 self.assertEqual(list(self.library.rglob(name)), [])
                 self.assertEqual(self.leftovers(), [])
                 # One exclusive rename, on the private filesystem; shared storage is never asked.
                 self.assertEqual([(call["flags"], call["shared"], call["folder"]) for call in self.fuse.calls[start:]],
-                                 [(RENAME_NOREPLACE, False, self.private(key))])
+                                 [(RENAME_NOREPLACE, False, self.uploads)])
                 self.assertIn(name, self.listed(tool))
                 observed = self.installer_input(tool, key, name)
                 if key in LEGACY:
@@ -262,11 +275,111 @@ class AndroidAddFilesTests(unittest.TestCase):
                                for module, folder, listing, contents in by_hand]
                 self.assertEqual(added, by_hand)
 
+    def test_returned_name_installs_the_upload_after_a_same_named_file_is_dropped_by_hand(self):
+        for tool, (key, name) in TOOLS.items():
+            with self.subTest(tool=tool):
+                data = body(key, "uploaded")
+                status, reply = self.add_file(tool, name, data)
+                self.assertEqual((status, reply), (200, {"file": {"value": name, "label": name}}))
+                # Later, the console's Import (MainActivity.importAddon) or a file
+                # manager writes different bytes under the same name in Download.
+                other = body(key, "dropped by hand later")
+                for folder in ("addons", installers.INSTALLERS[key]["folder"]):
+                    (self.library / folder).mkdir(exist_ok=True)
+                    (self.library / folder / name).write_bytes(other)
+                self.assertEqual(self.listed(tool).count(name), 1)
+                self.assertEqual(installers._locate(key, name), str(self.uploads / name))
+                observed = self.installer_input(tool, key, name)
+                self.assertEqual([item[3] for item in observed] if key in LEGACY else observed,
+                                 [[data]] if key in LEGACY else [data])
+                # The upload folder is never an installer copy target.
+                self.assertEqual((self.uploads / name).read_bytes(), data)
+                self.assertNotIn(str(self.uploads), installers._dirs(installers.INSTALLERS[key]))
+
+    def test_earlier_private_mv_uploads_keep_resolving_before_shared_files(self):
+        # Earlier Android builds published Install MV uploads in assets/package/mvsong
+        # and looked it up first; nothing ever copies into it.
+        name = "song-earlier.sifasmv"
+        earlier = self.runtime / "assets/package/mvsong" / name
+        earlier.parent.mkdir(parents=True)
+        earlier.write_bytes(b"earlier upload")
+        for folder in ("addons", "mvsong"):
+            (self.library / folder).mkdir(exist_ok=True)
+            (self.library / folder / name).write_bytes(b"dropped by hand")
+        self.assertEqual(installers._candidate_dirs("mvsong"),
+                         [str(self.uploads), str(earlier.parent), str(self.library / "addons"), str(self.library / "mvsong")])
+        self.assertEqual(self.listed("install_mv_song_pack").count(name), 1)
+        self.assertEqual(self.installer_input("install_mv_song_pack", "mvsong", name), [b"earlier upload"])
+        status, reply = self.add_file("install_mv_song_pack", name, b"new upload")
+        self.assertEqual(status, 200, reply)
+        self.assertNotEqual(reply["file"]["value"], name)
+        self.assertEqual((self.uploads / reply["file"]["value"]).read_bytes(), b"new upload")
+        self.assertEqual(earlier.read_bytes(), b"earlier upload")
+        for key in installers.INSTALLERS:
+            self.assertEqual(str(earlier.parent) in installers._candidate_dirs(key), key == "mvsong")
+
+    def test_uploads_are_outside_game_data_and_survive_reset_server_like_hand_dropped_files(self):
+        self.assertNotIn(Path(installers.private_upload_dir()).relative_to(self.runtime).parts[0],
+                         payload.MANAGED + payload.PROTECTED + (payload.META, payload.MARKER))
+        # The smallest runtime and payload a reset accepts (see tests/test_payload_db_upgrade.py).
+        _database(self.runtime / "assets/db/gl/masterdata.db", """
+            CREATE TABLE m_content(id INTEGER PRIMARY KEY,name TEXT NOT NULL);
+            INSERT INTO m_content VALUES(1,'owner edit');""")
+        _database(self.runtime / "serverdata.db", """
+            CREATE TABLE m_settings(id INTEGER PRIMARY KEY,value TEXT);
+            INSERT INTO m_settings VALUES(1,'owner setting');""")
+        (self.runtime / "installed_version").write_text("2026.11.03.4")
+        staged = self.runtime / ".payload-incoming" / str(uuid.uuid4()) / "payload"
+        _database(staged / "assets/db/gl/masterdata.db", """
+            CREATE TABLE m_content(id INTEGER PRIMARY KEY,name TEXT NOT NULL);
+            INSERT INTO m_content VALUES(1,'official');""")
+        _database(staged / "serverdata.db", """
+            CREATE TABLE m_settings(id INTEGER PRIMARY KEY,value TEXT);
+            INSERT INTO m_settings VALUES(1,'official setting');""")
+        installed_copy = self.runtime / "assets/package/suit/installed.zip"
+        installed_copy.parent.mkdir(parents=True)
+        installed_copy.write_bytes(body("costume", "installed copy"))
+        (self.library / "suit").mkdir()
+        (self.library / "suit/by-hand.zip").write_bytes(body("costume", "by hand"))
+        expected = {"by-hand.zip": None}
+
+        def add(name):
+            data = body("costume", name)
+            status, reply = self.add_file("install_costume", name, data)
+            self.assertEqual((status, reply), (200, {"file": {"value": name, "label": name}}))
+            expected[name] = data
+
+        add("before-reset.zip")  # uploaded and never installed
+        prepared = payload.prepare_upgrade(str(self.runtime), str(staged), "2026.11.03.4", "2026.11.04.2", mode="reset")
+        self.assertEqual(prepared["status"], "PREPARED")
+        add("between-prepare-and-commit.zip")  # would change the reset's inputs inside assets/
+        real_replace = payload._replace
+
+        def replace(source, destination):
+            real_replace(source, destination)
+            if Path(source) == self.runtime / "assets":
+                # Live assets/ has just moved into the rollback tree that commit deletes.
+                add("during-commit.zip")
+        with patch.object(payload, "_replace", replace):
+            self.assertEqual(payload.commit_upgrade(str(self.runtime), prepared["transaction_id"])["status"], "COMMITTED")
+        self.assertIn("during-commit.zip", expected)
+        with sqlite3.connect(self.runtime / "assets/db/gl/masterdata.db") as connection:
+            self.assertEqual(connection.execute("SELECT name FROM m_content").fetchall(), [("official",)])
+        self.assertFalse(installed_copy.exists())  # Reset Server replaced the game data...
+        self.assertEqual(set(self.listed("install_costume")), set(expected))  # ...not the uploads
+        for name, data in expected.items():
+            if data is not None:
+                self.assertEqual((self.uploads / name).read_bytes(), data)
+                self.assertEqual(self.installer_input("install_costume", "costume", name)[0][3], [data])
+        # No upload reached the reset's rollback or backup trees.
+        self.assertEqual({path.name for path in (self.runtime / payload.META).rglob("*.zip")}, {installed_copy.name})
+        self.assertEqual(self.leftovers(), [])
+
     def test_existing_and_hand_dropped_names_are_never_replaced(self):
         for tool, (key, name) in TOOLS.items():
             with self.subTest(tool=tool):
                 shared = self.library / installers.INSTALLERS[key]["folder"] / name
-                older = self.private(key) / name
+                older = self.uploads / name
                 for path, text in ((shared, b"dropped by hand"), (older, b"older private copy")):
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(text)
@@ -280,10 +393,10 @@ class AndroidAddFilesTests(unittest.TestCase):
                 self.assertEqual(os.path.splitext(chosen)[1], os.path.splitext(name)[1])
                 self.assertEqual(shared.read_bytes(), b"dropped by hand")
                 self.assertEqual(older.read_bytes(), b"older private copy")
-                self.assertEqual((self.private(key) / chosen).read_bytes(), data)
+                self.assertEqual((self.uploads / chosen).read_bytes(), data)
                 # The existing name still resolves to the same file as before the upload.
                 self.assertEqual(installers._locate(key, name), resolved)
-                self.assertEqual(installers._locate(key, chosen), str(self.private(key) / chosen))
+                self.assertEqual(installers._locate(key, chosen), str(self.uploads / chosen))
                 self.assertTrue({name, chosen} <= set(self.listed(tool)))
                 self.assertEqual(self.leftovers(), [])
 
@@ -306,8 +419,8 @@ class AndroidAddFilesTests(unittest.TestCase):
                 self.assertEqual(status, 200, reply)
                 self.assertEqual(competing, [name])
                 self.assertNotEqual(reply["file"]["value"], name)
-                self.assertEqual((self.private(key) / name).read_bytes(), b"other writer")
-                self.assertEqual((self.private(key) / reply["file"]["value"]).read_bytes(), data)
+                self.assertEqual((self.uploads / name).read_bytes(), b"other writer")
+                self.assertEqual((self.uploads / reply["file"]["value"]).read_bytes(), data)
                 self.assertEqual(self.leftovers(), [])
 
     def test_failed_uploads_leave_no_partial_or_temporary_file(self):
@@ -361,8 +474,7 @@ class AndroidAddFilesTests(unittest.TestCase):
     def test_symbolic_link_private_folder_is_refused_without_writing_through_it(self):
         outside = self.root / "outside"
         outside.mkdir()
-        self.private("costume").parent.mkdir(parents=True)
-        self.private("costume").symlink_to(outside, target_is_directory=True)
+        self.uploads.symlink_to(outside, target_is_directory=True)
         status, reply = self.add_file("install_costume", "dress.zip", body("costume"))
         self.assertEqual((status, reply), (400, {"error": "The add-on drop folder cannot be a symbolic link."}))
         self.assertEqual(list(outside.iterdir()), [])
@@ -397,7 +509,7 @@ class DesktopAddFilesTests(unittest.TestCase):
                     folders = installers._candidate_dirs(key)
                     self.assertEqual(folders, [str(self.library / "addons")] + installers._dirs(spec))
                     candidates = [Path(path).absolute() for path in folders]
-                    self.assertEqual(upload._publication_folder(key, candidates), self.library / "addons")
+                    self.assertEqual(upload._publication_folder(candidates), self.library / "addons")
 
     def test_desktop_upload_is_published_in_the_shared_drop_folder(self):
         for tool, (key, name) in TOOLS.items():

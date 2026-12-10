@@ -40,6 +40,8 @@ __pycache__/
 /.payload-incoming/
 /.database-maintenance.lock
 /installed_version
+# Android Add files uploads (adminui/tools/installers.py private_upload_dir).
+/addon-uploads/
 
 # Reviewed, pinned macOS runtime dependency inputs.
 !/macos/build/dependencies.lock.json

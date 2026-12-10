@@ -300,7 +300,7 @@ def main():
                 report['stage'] = 'admin-upload'
                 choice = upload(admin_port, args.pack, package)
                 if args.runtime_root:
-                    saved = f'{args.runtime_root}/assets/package/mvsong/{choice}'
+                    saved = f'{args.runtime_root}/addon-uploads/{choice}'
                     ensure(device.run('shell', 'sha256sum', saved, timeout=45).split() == [package['sha256'], saved],
                            'The Android installer did not preserve the uploaded file in private storage')
                     report['androidPrivateUploadSha256'] = package['sha256']

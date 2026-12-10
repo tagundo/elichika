@@ -7,9 +7,10 @@ exit(). Rather than refactor them, we drive them as-is:
 
   * the chosen file is taken from the shared drop folder
     (~/storage/downloads/sukusta/addons, where the in-app file picker drops it;
-    on Android, Add files keeps it in the app's private assets/package/<folder>)
-    and copied into every folder the installer might scan (the path differs by
-    is_termux());
+    on Android, Add files saves it in the app-private <runtime>/addon-uploads,
+    which is looked up first and is never a copy target) and copied into every
+    folder the installer might scan (the path differs by is_termux()). The
+    chosen file itself stays where it is;
   * os.listdir / os.walk are patched, scoped to those scan folders, to show only
     the chosen file, so the installer's "pick a file by number" is always "1"
     regardless of how it lists or sorts;
@@ -70,20 +71,29 @@ def running_on_android():
     return sys.platform == "android" or hasattr(sys, "getandroidapilevel")
 
 
-def private_upload_dir(key):
-    """Android's Add files folder for one installer: <runtime>/assets/package/<folder>.
+# Add files on Android: <runtime>/addon-uploads (see private_upload_dir).
+ANDROID_UPLOADS = "addon-uploads"
+
+
+def private_upload_dir():
+    """Android's Add files folder, shared by every installer: <runtime>/addon-uploads.
 
     Shared Download/sukusta is MediaProvider FUSE on Android 11-15. It refuses
     every rename flag (EINVAL) and has no hard links, so an upload cannot be
     published there without the risk of replacing a file. This folder is on the
-    app's own filesystem, where an exclusive rename works. Except for tower's,
-    it is already one of the installer's scan folders; _candidate_dirs adds it
-    on Android so every tool lists and finds the uploaded file.
+    app's own filesystem, where an exclusive rename works. It is the private
+    counterpart of the shared addons folder:
+    - _candidate_dirs looks it up first, so a name Add files returned always
+      installs the uploaded bytes, as addons/ does on desktop;
+    - no installer copies into it (it is not a scan folder), so an install never
+      overwrites an upload;
+    - it is outside the game data that payload updates and Reset Server move,
+      fingerprint and replace (payload_db_upgrade.MANAGED), so an upload neither
+      races a reset nor disappears with one, like a file dropped by hand.
     """
     from adminui.jobs import MANAGER
 
-    runtime = os.path.realpath(MANAGER._runtime_root)
-    return os.path.join(runtime, "assets", "package", INSTALLERS[key]["folder"])
+    return os.path.join(os.path.realpath(MANAGER._runtime_root), ANDROID_UPLOADS)
 
 
 def _candidate_dirs(key):
@@ -95,13 +105,13 @@ def _candidate_dirs(key):
             else os.path.abspath(os.path.expanduser(DROP_DIR)))
     folders = [drop] + _dirs(INSTALLERS[key])
     if running_on_android():
-        # Add files publishes here on Android. Every installer but tower
-        # already scans this folder, so it keeps its place in the scan order;
-        # tower's goes last. An upload never takes a name that exists in any
-        # of these folders, so it cannot change what a name resolves to.
-        private = private_upload_dir(key)
-        if all(os.path.abspath(path) != private for path in folders):
-            folders.append(private)
+        first = [private_upload_dir()]
+        if key == "mvsong":
+            # Earlier Android builds published Install MV uploads here and
+            # looked it up first. Nothing copies into it, so keeping its place
+            # keeps what those uploads' names resolve to.
+            first.append(os.path.join(os.path.dirname(first[0]), "assets", "package", "mvsong"))
+        folders = first + [path for path in folders if os.path.abspath(path) not in first]
     return folders
 
 

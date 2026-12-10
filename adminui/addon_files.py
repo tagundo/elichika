@@ -1,5 +1,5 @@
 """Receive explicitly chosen add-on bytes into the existing shared drop folder
-(on Android, the installer's folder on the app's private filesystem).
+(on Android, the app-private <runtime>/addon-uploads folder).
 
 Client names are labels/basenames only. No client filesystem path, destination,
 archive extraction, installer execution, database write, or server stop occurs.
@@ -282,22 +282,22 @@ def _collision_name(original):
     return stem + suffix + extension
 
 
-def _publication_folder(key, candidates):
-    """The one folder an upload is published in. It is always a candidate folder,
-    so the installer lists and finds the file there.
+def _publication_folder(candidates):
+    """The one folder an upload is published in: the installer's first
+    candidate folder, so the name it returns resolves to the uploaded file.
 
-    Desktop, macOS and iOS use the shared drop folder (candidates[0]). Android's
-    shared Download/sukusta is MediaProvider FUSE: Android 11-15 refuse every
-    rename flag with EINVAL and there are no hard links, so no exclusive rename
-    can publish there. Android uses the installer's folder on the app's private
-    filesystem instead.
+    Desktop, macOS and iOS use the shared drop folder. Android's shared
+    Download/sukusta is MediaProvider FUSE: Android 11-15 refuse every rename
+    flag with EINVAL and there are no hard links, so no exclusive rename can
+    publish there. Android uses <runtime>/addon-uploads on the app's private
+    filesystem instead (installers.private_upload_dir).
     """
     from adminui.tools.installers import private_upload_dir, running_on_android
     if not running_on_android():
         return candidates[0]
-    folder = Path(private_upload_dir(key))
+    folder = Path(private_upload_dir())
     require(os.path.realpath(folder) == str(folder), "The add-on drop folder cannot be a symbolic link.")
-    require(folder in candidates, "The add-on drop folder is unavailable.")
+    require(folder == candidates[0], "The add-on drop folder is unavailable.")
     return folder
 
 
@@ -308,7 +308,7 @@ def store_upload(key, name, source, length, *, set_timeout=None, deadline=None):
     _name(name, INSTALLERS[key]["ext"])
     candidates = [Path(path).absolute() for path in _candidate_dirs(key)]
     require(candidates, "The add-on drop folder is unavailable.")
-    drop = _publication_folder(key, candidates)
+    drop = _publication_folder(candidates)
     require(not drop.is_symlink(), "The add-on drop folder cannot be a symbolic link.")
     drop.mkdir(parents=True, exist_ok=True)
     root_fd = os.open(drop, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
