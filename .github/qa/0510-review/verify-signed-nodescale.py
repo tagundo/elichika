@@ -6,8 +6,9 @@ with the real #mv-seek control, the native seek acknowledgement is required, and
 (nodescale_readback) is read before and after one Android compositor capture. nodescale_compare decides.
 
 Edited profiles (mode "edited") first install the profile's edited costume Mod ZIPs with the app's own Install
-Costume (zip) tool, read the stock lineup, then switch every performer to its edited costume with the Stage's
-performer and Game costume selects and read the same cues again (plus read-only sweep seeks).
+Costume (zip) tool (ZIPs in Download/sukusta/suit, picked from the tool's file list), read the stock lineup, then
+switch every performer to its edited costume with the Stage's performer and Game costume selects and read the same
+cues again (plus read-only sweep seeks).
 """
 
 import argparse
@@ -220,10 +221,13 @@ def main():
                 report['phase'] = 'install-costumes'
                 install = report['costumes']['install'] = {'params': profile['install']['params']}
                 before = costumes.game_suits(device, root)
-                install['uploaded'] = costumes.upload(admin, mods)
-                costumes.run_install(admin, install['uploaded'], profile['install']['params'], install)
+                install['route'] = 'Download/sukusta/suit + Install Costume (zip) file list + Run'
+                install['picked'] = costumes.drop_and_pick(device, admin, mods)
+                costumes.run_install(admin, install['picked'], profile['install']['params'], install)
                 wait_for('the Stage entry point after the costume install', lambda: ready_tool(admin), 105)
                 report['costumes']['installed'] = costumes.installed_costumes(device, root, before, profile)
+                # Reported only: the app's "Add files" answer on this guest (b93556c0 app bug, see nodescale_costumes).
+                report['costumes']['addFilesProbe'] = costumes.add_files_probe(admin, mods[0])
                 args.report.write_text(json.dumps(report, allow_nan=False))
             for tag, path, digest, _ in variants:
                 report['phase'] = f'install-{tag}'

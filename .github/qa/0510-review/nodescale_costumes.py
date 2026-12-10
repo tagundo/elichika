@@ -1,5 +1,5 @@
-"""Install the profile's edited costumes with the app's own "Install Costume (zip)" tool, prove the installed packs, and
-switch each performer to its edited costume in the real Stage (edited node-scaling QA).
+"""Install the profile's edited costumes with the app's own "Install Costume (zip)" tool (its sukusta/suit folder route),
+prove the installed packs, and switch each performer to its edited costume in the real Stage (edited node-scaling QA).
 
 Every input is pinned in the profile: the lane-02 archive, each Mod ZIP and the costume bundle inside it. The device
 installs the exact Mod ZIP bytes (nothing here builds, edits or re-encodes a bundle or a texture). The installed pack is
@@ -25,6 +25,9 @@ from verify_signed_0540_costume_selection import stage_webview
 
 
 TOOL = 'install_costume'
+# The tool's own per-type drop folder: registry.py install_costume "Drop the zip into sukusta/suit (or use the file
+# picker), then pick it." (Download/sukusta = SUKUSTA_DIR on Android, PyServers.kt:74-78).
+DROP_FOLDER = '/sdcard/Download/sukusta/suit'
 SAFE_NAME = re.compile(r'[A-Za-z0-9_.-]{1,120}')
 SAFE_PATH = re.compile(r'/[A-Za-z0-9_./-]{1,240}')
 WITNESS = re.compile(r'Original MV costumes deck=(\d+) members=(\d+:\d+(?:,\d+:\d+)*)')
@@ -78,21 +81,55 @@ def game_suits(device, root):
                 for row in _rows(master, 'SELECT id, member_m_id, model_asset_path, name FROM m_suit')}
 
 
-def upload(admin, mods):
-    """The Install Costume (zip) file picker's batch upload: metadata first, then each file by index."""
-    files = [{'name': mod['name'], 'size': len(mod['data'])} for mod in mods]
-    batch = json_request(admin, f'/api/addon-files/{TOOL}/batch', {'files': files})
-    ensure(re.fullmatch(r'[a-f0-9]{32}', str(batch.get('token', ''))) is not None, 'Malformed upload ticket from the app')
-    chosen = []
-    for index, mod in enumerate(mods):
-        query = urlencode({'name': mod['name'], 'batch': batch['token'], 'index': index})
+def _listed(admin):
+    """GET /api/options/install_costume: the list the form's file select shows (app.js loadOptions, withLang)."""
+    rows = json_request(admin, f'/api/options/{TOOL}?lang=en')['options']
+    ensure(isinstance(rows, list) and all(isinstance(row, dict) for row in rows), 'Malformed Install Costume (zip) file list')
+    return {row.get('value'): row.get('label') for row in rows}
+
+
+def drop_and_pick(device, admin, mods):
+    """Install Costume (zip) by its folder route: each exact Mod ZIP is copied into Download/sukusta/suit, the tool's own
+    file list must show it, and those listed values are what Run receives (run_install).
+
+    Not the "Add files" picker: at b93556c0 adminui/addon_files.py publishes an upload with renameat2(RENAME_NOREPLACE)
+    and, on Android, raises on any failure. Android 11-15 MediaProvider FUSE rejects every rename flag with EINVAL, so on
+    this Redroid 14 guest each costume upload answers HTTP 400 "The chosen file could not be saved in the add-on drop
+    folder." (run 48434654127 attempt 2). The installer job itself is unchanged.
+    """
+    names = [mod['name'] for mod in mods]
+    ensure(len(set(names)) == len(names) and all(SAFE_NAME.fullmatch(name) and name.endswith('.zip') for name in names),
+           'Unsafe or repeated Mod ZIP names')
+    before = _listed(admin)
+    ensure(not set(before) & set(names), f'A Mod ZIP name is already in the clean device installer list: {sorted(before)[:12]}')
+    device.run('shell', 'mkdir', '-p', DROP_FOLDER)
+    with TemporaryDirectory(prefix='nodescale-drop-') as folder:
+        for mod in mods:
+            local, remote = Path(folder) / mod['name'], f'{DROP_FOLDER}/{mod["name"]}'
+            local.write_bytes(mod['data'])
+            device.run('push', str(local), remote, timeout=90)
+            ensure(device.run('shell', 'sha256sum', remote, timeout=35).split() == [sha256(mod['data']).hexdigest(), remote],
+                   f'The bytes in {remote} differ from Mod ZIP {mod["name"]}')
+    shown = _listed(admin)
+    missing = [name for name in names if shown.get(name) != name]
+    ensure(not missing, f'The Install Costume (zip) file list does not show {missing} from {DROP_FOLDER} '
+                        f'(the app cannot see Download/sukusta; check all-files access)')
+    # A multi-select sends selectedOptions in list order (app.js collectParams), so Run gets the names in that order.
+    return [value for value in shown if value in names]
+
+
+def add_files_probe(admin, mod):
+    """Reported only, never gating, never installed: one "Add files" upload under a probe name, to record the app's
+    answer on this device (expected at b93556c0 on Android 11-15 MediaProvider: HTTP 400, drop-folder save failure)."""
+    name = 'qa-addfiles-probe.zip'
+    try:
+        batch = json_request(admin, f'/api/addon-files/{TOOL}/batch', {'files': [{'name': name, 'size': len(mod['data'])}]})
+        query = urlencode({'name': name, 'batch': batch['token'], 'index': 0})
         reply = json_request(admin, f'/api/addon-files/{TOOL}?{query}', data=mod['data'], timeout=90,
                              headers={'Content-Type': 'application/octet-stream', 'Content-Length': str(len(mod['data']))})
-        selected = reply['file']
-        ensure(selected['label'] == mod['name'] and SAFE_NAME.fullmatch(selected['value']) is not None
-               and selected['value'].endswith('.zip'), 'The app returned an invalid costume upload selection')
-        chosen.append(selected['value'])
-    return chosen
+        return {'accepted': True, 'file': reply.get('file')}
+    except Exception as error:  # noqa: BLE001 - a reported-only probe must never fail the run
+        return {'accepted': False, 'failureType': type(error).__name__, 'issue': str(error)[:300]}
 
 
 def run_install(admin, chosen, params, receipt):
