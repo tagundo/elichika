@@ -139,9 +139,11 @@ class ExactRemovalTests(RemoveTestCase):
                   "VALUES (1, 1001, '6', ?)", str(first.suit))
         second = Song(93004, revision=2, variants={"timeline": "b"})
         install(self.root, self.pack(second, predecessors=[first]))
+        # The update already gave every deck the original costume back, so the removal has none to change.
+        self.assertEqual(self.user("SELECT suit_master_id_1 FROM u_live_mv_deck WHERE live_master_id=1001"),
+                         [(str(STAGE_SUIT),)])
         review, _ = self.remove(93004)
-        self.assertEqual(review["summary"]["costumes"],
-                         [{"table": "u_live_mv_deck", "from": first.suit, "to": STAGE_SUIT, "count": 1}])
+        self.assertEqual(review["summary"]["costumes"], [])
         self.catalogs_equal_stock()
         self.assertEqual(self.user("SELECT suit_master_id_1 FROM u_live_mv_deck WHERE live_master_id=1001"),
                          [(str(STAGE_SUIT),)])
@@ -863,6 +865,38 @@ class RecoveryTests(RemoveTestCase):
         self.assertTrue((self.root / "static" / song.packs["timeline"]).is_file())
         self.assertEqual(self.pending(), [(93004, True)])
         # The next removal finishes it first; nothing of the first song is left.
+        self.remove(93005)
+        self.assertEqual(self.pending(), [])
+        self.assertEqual(self.game_files(), [])
+        self.catalogs_equal_stock(userdata=True)
+
+    def test_a_locked_database_while_finishing_a_clean_up_is_a_warning_not_an_error(self):
+        song, other = Song(93004), Song(93005)
+        install(self.root, self.pack(song, review=True))
+        install(self.root, self.pack(other))
+        real_unlink = Path.unlink
+        chart = self.root / f"assets/stages/{song.difficulty}.json"
+
+        def unlink(path, missing_ok=False):
+            if path == chart:
+                raise PermissionError("locked")
+            return real_unlink(path, missing_ok=missing_ok)
+
+        with patch.object(Path, "unlink", unlink):
+            self.remove(93004)
+        self.assertEqual(self.pending(), [(93004, True)])
+
+        def locked(root, name):
+            raise sqlite3.OperationalError("database is locked")
+
+        # Finishing that clean-up on its own while another program holds masterdata: no raw sqlite error.
+        with patch.object(remover, "_pending_done", locked):
+            _, result = self.remove(93004)
+        self.assertTrue(result["cleanup"])
+        self.assertEqual(result["warnings"], [remover.CLEANUP_PENDING])
+        self.assertFalse(chart.exists())
+        self.assertEqual(self.pending(), [(93004, True)])
+        # The next removal forgets the finished entry.
         self.remove(93005)
         self.assertEqual(self.pending(), [])
         self.assertEqual(self.game_files(), [])

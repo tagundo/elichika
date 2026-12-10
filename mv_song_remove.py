@@ -1417,7 +1417,7 @@ def _pending_add(db, name, live_id, files, packs, title=None):
 def _master(root, mode):
     path = Path(root).resolve() / "assets/db" / REGION / "masterdata.db"
     _require(path.is_file() and not path.is_symlink() and (mode == "ro" or path.stat().st_nlink == 1), LINKED)
-    return closing(sqlite3.connect(path.as_uri() + f"?mode={mode}", uri=True, isolation_level=None, timeout=15))
+    return closing(sqlite3.connect(path.as_uri() + f"?mode={mode}", uri=True, isolation_level=None, timeout=_TIMEOUT))
 
 
 def _pending(root):
@@ -1668,7 +1668,8 @@ def remove(root, live_id, *, review_token, region=REGION, pack_dirs=None, log=pr
                 cleanup = _plan_cleanup(db, root, live_id) if (
                     not _installed_any(db, live_id) and live_id in _cleanups(db)) else None
         if cleanup is not None:
-            return _remove_cleanup(root, live_id, review_token, cleanup, log)
+            with _friendly():
+                return _remove_cleanup(root, live_id, review_token, cleanup, log)
         staged, name = None, None
         try:
             with _friendly():
@@ -1727,7 +1728,10 @@ def _remove_cleanup(root, live_id, review_token, cleanup, log):
         more, packs, notes, complete = _finish(root, entry)
         freed, moved, warnings = freed + more, moved + packs, warnings + notes
         if complete:
-            _pending_done(root, entry["name"])
+            try:
+                _pending_done(root, entry["name"])
+            except (OSError, ValueError, sqlite3.Error):
+                warnings.append(CLEANUP_PENDING)  # Its files are done; the entry is forgotten next time.
     return {"liveId": live_id, "title": review["summary"]["title"], "removed": True, "cleanup": True,
             "backup": str(folder) if folder is not None else None, "movedPacks": moved, "freedBytes": freed,
             "warnings": list(dict.fromkeys(warnings)), "restartRequired": False}

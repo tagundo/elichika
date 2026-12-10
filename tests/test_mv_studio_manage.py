@@ -1168,6 +1168,13 @@ class RemoveTests(StudioCase):
                 catalog, "SELECT 1 FROM m_asset_package WHERE package_key=?", (f"live:{scene['stage'][0]}",)))
         return found
 
+    def test_a_song_installed_from_an_mv_file_is_left_to_remove_mv(self):
+        self.full()
+        self.add_pack_scene()
+        with self.assertRaisesRegex(ValueError, "Remove MV"):
+            manage.plan_remove_mv_song(self.root, region="gl", live_id=93000)
+
+    @patch.object(manage, "pack_installed", lambda *args, **kwargs: False)  # an install MV Studio still accepts
     def test_removal_also_removes_a_song_packs_body_timeline_stage_and_prop(self):
         self.full()
         scene = self.add_pack_scene()
@@ -1211,6 +1218,7 @@ class RemoveTests(StudioCase):
         self.assertEqual(query(master, "SELECT id FROM m_live_stage WHERE id=?", (scene["stage"][0],)),
                          [(scene["stage"][0],)])
 
+    @patch.object(manage, "pack_installed", lambda *args, **kwargs: False)  # an install MV Studio still accepts
     def test_removal_keeps_stock_rows_a_song_pack_points_at(self):
         self.full()
         scene = self.add_pack_scene()
