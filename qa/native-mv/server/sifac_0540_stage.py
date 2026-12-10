@@ -70,7 +70,13 @@ def _registered_shafts(stage, tracks, duration):
 def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shader, *, standalone_output=None,
                   include_spotlight_shafts=False, standalone_spotlight_shafts=False, include_cracker_particles=False,
                   stage_pac=None, stage_timeline_path=None, score_path=None, duration=DURATION,
-                  controller_palette=(9, 9)):
+                  controller_palette=(9, 9), skip_empty_laser_rig=False):
+    """Compose the editor stage and its motion document.
+
+    ``skip_empty_laser_rig`` (default off = the previous behaviour): when the song resolves no source laser
+    emitter on this stage, attach no laser rig at all, meaning no beam material, beam texture, transparent beam
+    shader or ``laserMotion``. Off, an empty schedule still adds the unused beam material, texture and shader.
+    """
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
     require(math.isfinite(duration) and 0 < duration <= 3600, "Choose the source soundtrack's measured duration.")
@@ -95,12 +101,18 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     materials = sifac_stage_material_motion.compile_native_material_curves(surface, duration=duration)
     lasers = sifac_native_laser.compile_schedule(stage_timeline, controls["gimmick_data.gmk"], controls["laser_data.lsb"],
                                                  stage["hierarchy"], audio_lead=lead, tempos=tempos, duration=duration)
-    texture = sifac_native_laser.decode_texture((source_dir / "common/laserbeam1.btx").read_bytes())
-    stage, lasers = add_laser_meshes(stage, lasers, texture)
+    empty_lasers = skip_empty_laser_rig and not lasers["emitters"]
+    if empty_lasers:
+        require(not (include_spotlight_shafts or standalone_spotlight_shafts or include_cracker_particles),
+                "Spotlight shafts and particles reuse the laser rig's transparent template, so it cannot be skipped.")
+        texture = None
+    else:
+        texture = sifac_native_laser.decode_texture((source_dir / "common/laserbeam1.btx").read_bytes())
+        stage, lasers = add_laser_meshes(stage, lasers, texture)
     stock = stock_stage.read_bytes()
     options = {"source_lighting": True, "emission_shader": _template(stage_shader, "Shader", "AS/Stage"),
                "cube_template": _template(stock_cube, "Cubemap"),
-               "laser_shader": _template(laser_shader, "Shader", "AS/General/Transparent")}
+               "laser_shader": None if empty_lasers else _template(laser_shader, "Shader", "AS/General/Transparent")}
     if include_cracker_particles:
         from sifac_0540_particles import prepare_cracker_stage
 
@@ -130,21 +142,25 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                                                       tracks, duration))
             if standalone_clock is not None:
                 standalone_transforms = [*standalone_transforms, standalone_clock]
-            standalone_motion = {"duration": duration, "laserMotion": lasers, "materialCurves": materials,
-                                 "curves": standalone_transforms}
+            standalone_motion = {"duration": duration, **({} if empty_lasers else {"laserMotion": lasers}),
+                                 "materialCurves": materials, "curves": standalone_transforms}
             (standalone_output / "motion.json").write_text(json.dumps(standalone_motion, separators=(",", ":")),
                                                           encoding="utf-8")
     if cracker_clock is not None:
         transforms = [*transforms, cracker_clock]
-    motion = {"duration": duration, "curves": transforms, "materialCurves": materials, "laserMotion": lasers}
+    motion = {"duration": duration, "curves": transforms, "materialCurves": materials}
+    if not empty_lasers:
+        motion["laserMotion"] = lasers
     if shafts is not None:
         motion["requiresCameraDepth"] = True
         alpha_curves = shaft_alpha_curves(shafts["materialGates"], duration)
         motion["materialCurves"] = materials + alpha_curves
         receipt["shaftStart"] = min(key[0] for curve in alpha_curves for key in curve["keys"] if key[1] == 1.)
-    return data, motion, {**receipt, "laserEmitters": len(lasers["emitters"]), "laserTextureSha256": texture["sourceSha256"],
+    return data, motion, {**receipt, "laserEmitters": len(lasers["emitters"]),
+                          "laserTextureSha256": None if texture is None else texture["sourceSha256"],
                           "materialCurves": len(motion["materialCurves"]), "transformCurves": len(transforms),
-                          "sourceEffectPlan": describe_effects(stage_timeline, tracks)}
+                          "sourceEffectPlan": describe_effects(stage_timeline, tracks),
+                          **({"laserRigSkipped": True} if empty_lasers else {})}
 
 
 def main():
@@ -164,6 +180,8 @@ def main():
                         help="Also include the original rear shaft geometry and activation in the standalone stage.")
     parser.add_argument("--include-cracker-particles", action="store_true",
                         help="Import the source 0540 cracker trajectories and atlas into both native targets.")
+    parser.add_argument("--skip-empty-laser-rig", action="store_true",
+                        help="Attach no laser material, texture or motion when the song resolves no source emitter.")
     args = parser.parse_args()
     timing = (args.stage_timeline, args.score, args.duration)
     require(all(value is None for value in timing) or all(value is not None for value in timing),
@@ -177,7 +195,8 @@ def main():
                                           include_cracker_particles=args.include_cracker_particles,
                                           stage_pac=args.stage_pac, stage_timeline_path=args.stage_timeline,
                                           score_path=args.score, duration=DURATION if args.duration is None else args.duration,
-                                          controller_palette=args.controller_palette or (9, 9))
+                                          controller_palette=args.controller_palette or (9, 9),
+                                          skip_empty_laser_rig=args.skip_empty_laser_rig)
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
     (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")

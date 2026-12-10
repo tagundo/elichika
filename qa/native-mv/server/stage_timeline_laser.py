@@ -212,6 +212,14 @@ def install_beam(rig, paths, path, names, joints, radius, template, preset):
     return replace_id, beam.path_id, mesh.path_id, bones, original, indices
 
 
+def source_emitters(document):
+    """Return the scheduled source laser emitters of a stage motion document; none without ``laserMotion``."""
+    laser = document.get("laserMotion")
+    require(laser is None or isinstance(laser, dict) and isinstance(laser.get("emitters"), list),
+            "Invalid stage laser emitters or tick rate.")
+    return [] if laser is None else laser["emitters"]
+
+
 def prepare_rig(rig, paths, skin_template, document, *, emitter_names=None, protected_paths=()):
     """Prepare laser skins on a caller-owned, validated stage scene."""
     duration = _number(document["duration"], .000001, 900)

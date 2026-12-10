@@ -252,7 +252,20 @@ def write_timeline(raw, motion, target_path):
 
 
 def install(stage, timeline, animator, document, *, generated_curves=(), activation=None,
-            material_targets=None, laser_skin_template=None):
+            material_targets=None, laser_skin_template=None, skip_empty_laser_rig=False):
+    """Bind the stage motion document to the stage rig and the Timeline.
+
+    ``skip_empty_laser_rig`` (default off = the previous behaviour): a supplied ``laser_skin_template`` is not
+    used when the document schedules no source laser emitter, so no laser skin is prepared. Off, such a
+    document is rejected as before.
+    """
+    empty_lasers = False
+    if skip_empty_laser_rig and laser_skin_template is not None:
+        from stage_timeline_laser import source_emitters
+
+        empty_lasers = not source_emitters(document)
+    if empty_lasers:
+        laser_skin_template = None
     require(laser_skin_template is None or material_targets is not None and not (generated_curves or activation),
             "The combined stage needs standalone material targets and a single laser source.")
     require(stage.startswith(b"UnityFS\0"), "The stage is not a plaintext UnityFS bundle.")
@@ -260,6 +273,8 @@ def install(stage, timeline, animator, document, *, generated_curves=(), activat
     scene_identity = parsed_scene_identity(env)
     rig, game, transforms, target_path = transform_tree(env)
     material_receipt, laser_receipt, shaft_receipt = {}, {}, {}
+    if empty_lasers:
+        laser_receipt = {"laserEmitters": []}
     channels, targets = (), {}
     if material_targets is not None:
         from stage_timeline_materials import material_channels, material_target_geometry
