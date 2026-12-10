@@ -1333,7 +1333,13 @@ def _backup(repo_root, name, region, database, *, userdata=False, extra=()):
     files += [Path(path) for path in extra if Path(path) not in files]
     manifest = {"format": 1, "region": region, "packs": _studio_packs_named(database, region)}
     folder = _backup_root(repo_root) / name
-    folder.mkdir(parents=True)
+    _clean_partial_backups(repo_root)
+    # Written under a hidden name and renamed when complete: a backup that stopped halfway is never
+    # listed as restorable and never counts toward the kept backups.
+    partial = folder.with_name(f".{name}.{_runtime_tag(repo_root)}{_PARTIAL}")
+    if folder.exists():
+        raise FileExistsError(errno.EEXIST, "The backup folder already exists.", str(folder))
+    partial.mkdir(parents=True)
     frame = _lz4_frame()
     try:
         with tempfile.TemporaryDirectory(prefix="mv-studio-backup-") as scratch:
@@ -1341,15 +1347,68 @@ def _backup(repo_root, name, region, database, *, userdata=False, extra=()):
                 snapshot = Path(scratch) / "snapshot.db"
                 with closing(_connect(path, "ro")) as source, closing(sqlite3.connect(snapshot)) as saved:
                     source.backup(saved)
-                _store(snapshot, folder / Path(path).relative_to(repo), frame)
+                _store(snapshot, partial / Path(path).relative_to(repo), frame)
                 snapshot.unlink()
             for path in files:
-                _store(path, folder / Path(path).relative_to(repo), frame)
-        (folder / _MANIFEST).write_text(json.dumps(manifest, separators=(",", ":")), encoding="utf-8")
+                _store(path, partial / Path(path).relative_to(repo), frame)
+        (partial / _MANIFEST).write_text(json.dumps(manifest, separators=(",", ":")), encoding="utf-8")
+        _fsync_tree(partial)
+        os.rename(partial, folder)
+        _fsync_tree(folder.parent, files=False)
     except BaseException:
-        shutil.rmtree(folder, ignore_errors=True)
+        shutil.rmtree(partial, ignore_errors=True)
         raise
     return folder
+
+
+_PARTIAL = ".partial"
+_PARTIAL_NAME = re.compile(r"\.([0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}_mv-studio-[a-z]+-[0-9]+(?:-[0-9]+)?)"
+                           r"\.([0-9a-f]{12})\.partial\Z")
+_PARTIAL_STALE = 24 * 3600
+
+
+def _runtime_tag(repo_root):
+    """Which runtime wrote a partial backup (the backup folder can be shared by several runtimes)."""
+    return hashlib.sha256(str(Path(repo_root).resolve()).encode("utf-8")).hexdigest()[:12]
+
+
+def _fsync_tree(folder, *, files=True):
+    """Best effort: flush a finished backup before it gets its name (backups never had to be synced)."""
+    if os.name != "posix":
+        return
+    paths = sorted(Path(folder).rglob("*"), key=lambda item: len(item.parts), reverse=True) if files else []
+    for path in [*paths, Path(folder)]:
+        try:
+            if path.is_symlink():
+                continue
+            flags = os.O_RDONLY | (getattr(os, "O_DIRECTORY", 0) if path.is_dir() else 0)
+            handle = os.open(path, flags)
+            try:
+                os.fsync(handle)
+            finally:
+                os.close(handle)
+        except OSError:
+            pass
+
+
+def _clean_partial_backups(repo_root):
+    """Delete backups that stopped halfway: this runtime's (it holds the maintenance guard), and any
+    other runtime's after a day."""
+    root = _backup_root(repo_root)
+    if not root.is_dir():
+        return []
+    removed, tag = [], _runtime_tag(repo_root)
+    for entry in root.iterdir():
+        match = _PARTIAL_NAME.fullmatch(entry.name)
+        if match is None or entry.is_symlink() or not entry.is_dir():
+            continue
+        try:
+            if match[2] == tag or time.time() - entry.stat().st_mtime > _PARTIAL_STALE:
+                shutil.rmtree(entry)
+                removed.append(entry.name)
+        except OSError:
+            continue
+    return removed
 
 
 def _manifest_packs(folder):

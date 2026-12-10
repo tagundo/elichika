@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
 from tempfile import TemporaryDirectory
@@ -103,8 +104,7 @@ class ExactRemovalTests(RemoveTestCase):
         backup = Path(result["backup"])
         self.assertEqual(sorted(path.name for path in (backup / "static").iterdir()), sorted(song.packs.values()))
         self.assertTrue((backup / "assets/db/gl").is_dir())
-        state = json.loads((backup / remover.STATE_FILE).read_text())
-        self.assertEqual(state["state"], "done")
+        self.assertEqual(sorted(path.name for path in backup.parent.iterdir()), [backup.name])
         self.assertEqual(remover.list_installed(self.root), [])
         before = self.database_bytes()
         with self.assertRaisesRegex(ValueError, "Select an MV installed"):
@@ -673,19 +673,17 @@ class RecoveryTests(RemoveTestCase):
     def interrupted(self, song, *, after_commit):
         install(self.root, self.pack(song))
         review = remover.plan(self.root, 93004, pack_dirs=[])
-        real_write = remover._write_state
-
-        def stop(folder, state):
-            real_write(folder, state)
-            if state["state"] == ("committed" if after_commit else "prepared"):
-                raise KeyboardInterrupt
-
-        with patch.object(remover, "_write_state", side_effect=stop), self.assertRaises(KeyboardInterrupt):
+        target = "_finish" if after_commit else "_pending_add"
+        with patch.object(remover, target, side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             remover.remove(self.root, 93004, review_token=review["review_token"], pack_dirs=[], log=None)
+
+    def pending(self):
+        return [(entry["liveId"], entry["valid"]) for entry in remover._pending(self.root)]
 
     def test_a_removal_that_stopped_after_its_commit_is_finished_before_the_next_install(self):
         song = Song(93004)
         self.interrupted(song, after_commit=True)
+        self.assertEqual(self.pending(), [(93004, True)])
         self.assertTrue((self.root / "static" / song.packs["timeline"]).exists())
         self.assertTrue((self.root / f"assets/stages/{song.difficulty}.json").exists())
         other = Song(93005)
@@ -693,30 +691,172 @@ class RecoveryTests(RemoveTestCase):
         self.assertFalse((self.root / "static" / song.packs["timeline"]).exists())
         self.assertFalse((self.root / f"assets/stages/{song.difficulty}.json").exists())
         self.assertEqual([item["liveId"] for item in remover.list_installed(self.root)], [93005])
+        self.assertEqual(self.pending(), [])
+        self.remove(93005)
+        self.catalogs_equal_stock(userdata=True)
+        self.assertEqual(self.game_files(), [])
 
-    def test_a_removal_that_never_committed_is_abandoned_and_the_song_stays(self):
+    def test_a_removal_that_never_committed_leaves_the_song_and_no_backup(self):
         song = Song(93004)
         self.interrupted(song, after_commit=False)
-        # The interrupted transaction rolled back and its backup was removed with it.
         self.assertEqual([item["liveId"] for item in remover.list_installed(self.root)], [93004])
         self.assertTrue((self.root / "static" / song.packs["timeline"]).exists())
+        self.assertEqual(self.pending(), [])
+        self.assertEqual(self.backups(), [])
         self.remove(93004)
         self.catalogs_equal_stock()
 
-    def test_recovery_marks_a_prepared_state_abandoned_when_the_song_is_still_installed(self):
+    def test_a_clean_up_that_failed_is_retried_until_it_is_done(self):
+        song, other = Song(93004), Song(93005)
+        install(self.root, self.pack(song, review=True))
+        install(self.root, self.pack(other))
+        chart = self.root / f"assets/stages/{song.difficulty}.json"
+        real_unlink, real_move = Path.unlink, manage._move_file
+
+        def unlink(path, missing_ok=False):
+            if path == chart:
+                raise PermissionError("locked")
+            return real_unlink(path, missing_ok=missing_ok)
+
+        def move(source, target):
+            raise OSError(28, "No space left on device")
+
+        with patch.object(Path, "unlink", unlink), patch.object(manage, "_move_file", move):
+            _, result = self.remove(93004)
+        self.assertEqual(result["warnings"], [remover.CLEANUP_PENDING])
+        self.assertTrue(chart.is_file())
+        self.assertTrue((self.root / "static" / song.packs["timeline"]).is_file())
+        self.assertEqual(self.pending(), [(93004, True)])
+        # The next removal finishes it first; nothing of the first song is left.
+        self.remove(93005)
+        self.assertEqual(self.pending(), [])
+        self.assertEqual(self.game_files(), [])
+        self.catalogs_equal_stock(userdata=True)
+
+    def test_a_song_installed_again_keeps_its_files_when_an_old_clean_up_finishes(self):
+        song = Song(93004)
+        pack = self.pack(song)
+        self.interrupted(song, after_commit=True)
+        with patch.object(mv_song_pack, "_recover_removals", lambda root: None):
+            install(self.root, pack)
+        files = self.game_files()
+        with database_maintenance.guard(self.root):
+            self.assertEqual(remover.recover_interrupted(self.root, log=None), [93004])
+        self.assertEqual(self.game_files(), files)
+        self.assertEqual(self.pending(), [])
+        self.remove(93004)
+        self.catalogs_equal_stock()
+
+    def test_nothing_in_the_backup_folder_or_outside_the_song_is_ever_deleted_by_recovery(self):
         song = Song(93004)
         install(self.root, self.pack(song))
-        folder = manage._backup_root(self.root) / "2026-01-01_00-00-00_mv-studio-packremove-93004"
+        victim = self.base / "outside" / "victim.bin"
+        victim.parent.mkdir()
+        victim.write_bytes(b"keep me")
+        master = self.root / GL / "masterdata.db"
+        targets = [victim, master, self.root / "userdata.db", self.root / f"assets/stages/{song.difficulty}.json"]
+        listed = [{"path": str(path) if path == victim else str(path.relative_to(self.root)),
+                   "bytes": path.stat().st_size, "sha256": sha256(path.read_bytes()).hexdigest()} for path in targets]
+        # A planted state file of the old layout in a backup-shaped folder: ignored.
+        folder = manage._backup_root(self.root) / "2026-12-01_00-00-00_mv-studio-packremove-93999"
         folder.mkdir(parents=True)
-        state = {"format": 1, "state": "prepared", "liveId": 93004, "name": folder.name, "installedDigest": None,
-                 "files": [{"path": f"assets/stages/{song.difficulty}.json", "bytes": 1, "sha256": "0" * 64}],
-                 "packs": list(song.packs.values())}
-        (folder / remover.STATE_FILE).write_text(json.dumps(state))
+        (folder / ".mv-remove.json").write_text(json.dumps({"format": 1, "state": "committed", "liveId": 93999,
+                                                            "name": folder.name, "files": listed, "packs": []}))
+        (folder / ".mv-remove.json.partial").symlink_to(self.root / "userdata.db")
+        files = [path for path in targets if path != master]
+        before, rows = {path: path.read_bytes() for path in files}, dump(self.root)
         with database_maintenance.guard(self.root):
             self.assertEqual(remover.recover_interrupted(self.root, log=None), [])
-        self.assertEqual(json.loads((folder / remover.STATE_FILE).read_text())["state"], "abandoned")
-        self.assertTrue((self.root / f"assets/stages/{song.difficulty}.json").exists())
-        self.assertTrue((self.root / "static" / song.packs["timeline"]).exists())
+        # Entries in masterdata that name another song's or any game file are never acted on.
+        with closing(sqlite3.connect(master)) as db, db:
+            remover._pending_add(db, "2026-12-01_00-00-00_mv-studio-packremove-93004", 93004, listed,
+                                 [song.packs["timeline"]])
+            remover._pending_add(db, "2026-12-01_00-00-01_mv-studio-packremove-93005", 93004, listed[3:], [])
+        self.assertEqual(self.pending(), [(93004, False), (93004, False)])
+        with database_maintenance.guard(self.root):
+            self.assertEqual(remover.recover_interrupted(self.root, log=None), [])
+        self.assertEqual({path: path.read_bytes() for path in files}, before)
+        self.assertEqual(dump(self.root), rows)
+        self.assertTrue((self.root / "static" / song.packs["timeline"]).is_file())
+        self.assertEqual(self.pending(), [])
+        self.assertEqual([item["liveId"] for item in remover.list_installed(self.root)], [93004])
+
+    def test_a_backup_that_stopped_halfway_is_never_listed_or_kept(self):
+        song = Song(93004)
+        install(self.root, self.pack(song))
+        review = remover.plan(self.root, 93004, pack_dirs=[])
+        real_store, stored = manage._store, []
+
+        def store(source, target, frame):
+            stored.append(target)
+            if len(stored) == 4:
+                raise KeyboardInterrupt  # killed while copying the fourth file
+            return real_store(source, target, frame)
+
+        with patch.object(manage, "_store", store), patch.object(shutil, "rmtree"), \
+                self.assertRaises(KeyboardInterrupt):
+            remover.remove(self.root, 93004, review_token=review["review_token"], pack_dirs=[], log=None)
+        root = manage._backup_root(self.root)
+        partial, = [path.name for path in root.iterdir()]
+        self.assertTrue(partial.startswith(".") and partial.endswith(".partial"), partial)
+        import database_restore
+        with patch.dict("os.environ", {"SUKUSTA_BACKUP_ROOT": str(root)}):
+            self.assertEqual(database_restore.list_backup_folders(), [])
+        self.assertEqual(manage.prune_mv_studio_backups(self.root, keep=0), [])
+        _, result = self.remove(93004)
+        self.assertEqual([path.name for path in root.iterdir()], [Path(result["backup"]).name])
+        self.catalogs_equal_stock()
+
+    def test_free_space_counts_mv_file_copies_onto_another_file_system(self):
+        from types import SimpleNamespace
+
+        folder = manage._backup_root(self.root)
+        folder.mkdir(parents=True)
+        device = folder.stat().st_dev
+
+        class Pack:
+            name = "mvstudio_0000000000000000_000000000000"
+
+            def __init__(self, dev):
+                self.dev = dev
+
+            def stat(self):
+                return SimpleNamespace(st_dev=self.dev, st_size=1 << 30)
+
+        base = sum(path.stat().st_size for path in (self.root / GL).glob("*.db")) + \
+            (self.root / "userdata.db").stat().st_size
+        usage = SimpleNamespace(total=1 << 40, used=0, free=base + (16 << 20) + (512 << 20))
+        with patch.object(shutil, "disk_usage", return_value=usage):
+            remover._free_space(self.root, folder, [], [Pack(device)])
+            with self.assertRaisesRegex(ValueError, "not enough free space"):
+                remover._free_space(self.root, folder, [], [Pack(device + 1)])
+
+    def test_every_kept_backup_restores_the_stage_review_files_another_removal_deleted(self):
+        older, newer = Song(93004), Song(93005)
+        install(self.root, self.pack(older, review=True))
+        install(self.root, self.pack(newer, review=True))
+        snapshot = dump(self.root)
+        files = self.game_files()
+        review_file = next(path for path in files if path.startswith("native-stage-review/9300401/"))
+        _, first = self.remove(93005)
+        _, second = self.remove(93004)
+        self.assertEqual(self.game_files(), [])
+        # The first backup was taken while 93004 was installed: it now holds 93004's review file too.
+        self.assertEqual(self.backed_up(first["backup"], review_file), self.backed_up(second["backup"], review_file))
+        import database_restore
+        cwd = os.getcwd()
+        os.chdir(self.root)
+        try:
+            with patch("builtins.print"):
+                outcome = database_restore.restore_from_backup(first["backup"])
+        finally:
+            os.chdir(cwd)
+        self.assertEqual(outcome["failed"], [])
+        self.assertEqual(dump(self.root), snapshot)
+        self.assertEqual(self.game_files(), files)
+        import mv_song_stage_review
+        self.assertIsNotNone(mv_song_stage_review.read_installed(self.root, 93004, older.asset, older.packs["stage"],
+                                                                 older.packs["timeline"]))
 
     def test_reinstall_after_removal_and_backup_restore_bring_the_song_back(self):
         song = Song(93004, jacket=True)

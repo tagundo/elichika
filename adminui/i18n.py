@@ -856,6 +856,9 @@ _MV_REMOVE_STRINGS = {
         "ゲームデータベースにほかのデータも変えるトリガーがあるため、MVの削除を続けられません。"],
     "An MV removal that was interrupted has been finished.": [
         "중간에 멈춘 MV 삭제를 마저 끝냈습니다.", "途中で止まったMVの削除を最後まで終えました。"],
+    "The MV was removed, but some of its files could not be deleted yet. The game does not use them. They are deleted the next time you remove or install an MV.": [
+        "MV는 삭제했지만 일부 파일은 아직 지우지 못했습니다. 게임은 이 파일을 쓰지 않습니다. 다음에 MV를 삭제하거나 설치할 때 지웁니다.",
+        "MVは削除しましたが、一部のファイルはまだ削除できていません。ゲームはこれらのファイルを使いません。次にMVを削除またはインストールするときに削除します。"],
     # mv_studio_manage (shared with Remove MV)
     "This MV was installed from an MV file. Remove it with Remove MV in the Server content tab.": [
         "MV 파일로 설치한 MV입니다. ‘서버 콘텐츠’ 탭의 ‘MV 삭제’에서 삭제하세요.",
