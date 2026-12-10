@@ -128,3 +128,102 @@ func TestGlobalCatalogPrunesOnlyShadowedMappings(t *testing.T) {
 		})
 	}
 }
+
+// A JP pack that only the merge listed, and that nothing in the Global catalog
+// or master database reads, leaves the download lists; any reader keeps it.
+func TestGlobalCatalogDropsUnusedJPPacks(t *testing.T) {
+	for _, tc := range []struct {
+		name, liveEdit, masterEdit string
+		wantRemoved                int64
+	}{
+		{"unused", "", "", 1},
+		{"a lookup reads it", "INSERT INTO texture VALUES ('owner','jp0002',0,10,1,2);", "", 0},
+		{"a mod movie reads it", "INSERT INTO m_movie VALUES ('owner', 'jp0002');", "", 0},
+		{"the master database reads it", "", "INSERT INTO stock_master VALUES ('live/jp0002');", 0},
+		{"a mod adds package membership", "INSERT INTO m_asset_package_mapping VALUES ('owner','jp0002',100,NULL,0,8);", "", 0},
+		{"a mod changes retention", "UPDATE m_asset_pack SET auto_delete = 0 WHERE pack_name = 'jp0002';", "", 0},
+		{"it sits in a metapack", "UPDATE m_asset_package_mapping SET metapack_name = 'meta02' WHERE pack_name = 'jp0002';", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			sourcePath := filepath.Join(root, "db", "gl", "asset_a_en.db")
+			jpPath := filepath.Join(root, "db", "jp", "asset_a_ja.db")
+			destination := filepath.Join(root, "served.db")
+			for _, path := range []string{sourcePath, jpPath} {
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				db := testDatabase(t, path)
+				execTestSQL(t, db,
+					`CREATE TABLE m_asset_package (package_key TEXT PRIMARY KEY, version TEXT, pack_num INTEGER)`,
+					`CREATE TABLE m_asset_package_mapping (package_key TEXT, pack_name TEXT, file_size INTEGER, metapack_name TEXT, metapack_offset INTEGER, category INTEGER, PRIMARY KEY (package_key, pack_name))`,
+					`CREATE TABLE m_asset_pack (pack_name TEXT PRIMARY KEY, auto_delete INTEGER)`,
+					`CREATE TABLE metapack (metapack_name TEXT PRIMARY KEY, file_size INTEGER, category INTEGER)`,
+					`CREATE TABLE texture (asset_path TEXT PRIMARY KEY, pack_name TEXT, head INTEGER, size INTEGER, key1 INTEGER, key2 INTEGER)`,
+					`CREATE TABLE m_movie (pavement TEXT PRIMARY KEY, pack_name TEXT)`,
+					`INSERT INTO m_asset_package VALUES ('main','merged',2),('owner','keep',0)`,
+					`INSERT INTO m_asset_package_mapping VALUES ('main','jp0002',100,NULL,0,8)`,
+					`INSERT INTO m_asset_pack VALUES ('jp0002',1)`,
+					// JP reads the asset from its own pack; Global kept its own row.
+					`INSERT INTO texture VALUES ('banner','jp0002',0,100,1,2)`,
+				)
+				db.Close()
+			}
+			jpSHA, err := jpGlobalFingerprint(jpPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := testDatabase(t, sourcePath)
+			execTestSQL(t, source,
+				`CREATE TABLE elichika_jp_global_merge (id INTEGER PRIMARY KEY, source_sha TEXT, algorithm_version TEXT)`,
+				`INSERT INTO m_asset_package_mapping VALUES ('owner','gl0002',100,NULL,0,8)`,
+				`INSERT INTO m_asset_pack VALUES ('gl0002',1)`,
+				`INSERT INTO metapack VALUES ('meta02',150,8)`,
+				`UPDATE texture SET pack_name = 'gl0002' WHERE asset_path = 'banner'`,
+			)
+			if _, err := source.Exec("INSERT INTO elichika_jp_global_merge VALUES (1,?,?)", jpSHA, jpGlobalAlgorithm); err != nil {
+				t.Fatal(err)
+			}
+			if tc.liveEdit != "" {
+				execTestSQL(t, source, tc.liveEdit)
+			}
+			source.Close()
+			master := testDatabase(t, filepath.Join(root, "db", "gl", "masterdata.db"))
+			execTestSQL(t, master, "CREATE TABLE stock_master (sample TEXT)")
+			if tc.masterEdit != "" {
+				execTestSQL(t, master, tc.masterEdit)
+			}
+			master.Close()
+
+			policy, err := newGlobalDownloadCatalogs(root, globalCatalogEvidence{
+				SourceSHA256: map[string]string{"a": jpSHA},
+				Catalogs:     map[string][]string{"asset_a_en.db": {"jpzzzz"}},
+			})
+			if err != nil || policy == nil {
+				t.Fatalf("prepare policy: %v", err)
+			}
+			removed, err := policy.Prepare(sourcePath, destination)
+			if err != nil || removed != tc.wantRemoved {
+				t.Fatalf("removed %d, want %d, error %v", removed, tc.wantRemoved, err)
+			}
+			if removed == 0 {
+				return
+			}
+			served, err := openJPGlobalReadOnly(destination)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer served.Close()
+			var mappings, owner, count int
+			if err := served.QueryRow("SELECT count(*) FROM m_asset_package_mapping WHERE pack_name='jp0002'").Scan(&mappings); err != nil || mappings != 0 {
+				t.Fatalf("unused JP pack mappings: %d, %v", mappings, err)
+			}
+			if err := served.QueryRow("SELECT count(*) FROM m_asset_package_mapping WHERE pack_name='gl0002' AND package_key='owner'").Scan(&owner); err != nil || owner != 1 {
+				t.Fatalf("Global mapping changed: %d, %v", owner, err)
+			}
+			if err := served.QueryRow("SELECT pack_num FROM m_asset_package WHERE package_key='main'").Scan(&count); err != nil || count != 0 {
+				t.Fatalf("main package count: %d, %v", count, err)
+			}
+		})
+	}
+}
