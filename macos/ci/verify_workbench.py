@@ -147,7 +147,8 @@ for name in static_files:
     assert actual == (static / name).resolve() and actual.is_relative_to(source)
     packaged_node_sources[name] = hashlib.sha256(actual.read_bytes()).hexdigest()
 packaged_admin_sources = {}
-for name in ['index.html', 'ui/app.js', 'ui/style.css', 'ui/game-quality.js', 'ui/game-quality.css', 'ui/panel-settings.js']:
+for name in ['index.html', 'ui/app.js', 'ui/style.css', 'ui/game-quality.js', 'ui/game-quality.css', 'ui/panel-settings.js',
+             'ui/mv-remove.js']:
     actual = (source / 'adminui/web' / name).resolve()
     assert actual.is_relative_to(source) and actual.is_file(), ('Missing packaged Server Content resource', name)
     packaged_admin_sources[name] = hashlib.sha256(actual.read_bytes()).hexdigest()
