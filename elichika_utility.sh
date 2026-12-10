@@ -389,6 +389,7 @@ while true; do
             echo "11. Costume clone"
             echo "12. Backup db"
             echo "13. Restore db"
+            echo "14. Remove an installed MV"
                     echo "0. Back to Main Menu"
 
                 read -p "Enter your choice: " dev_option
@@ -469,6 +470,12 @@ while true; do
                         stop_server
                         python3 database_restore.py
                         read -p "Press Enter to continue..." _dummy9999999999999
+                        ;;
+                    14)
+                        clear
+                        stop_server
+                        python3 mv_song_remove.py
+                        read -p "Press Enter to continue..." _dummy_mv_remove
                         ;;
                     0)
                         break
