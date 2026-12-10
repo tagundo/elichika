@@ -818,9 +818,12 @@ def _plan_main(rows):
 
 
 def _plan_tables(rows):
-    """Bookkeeping tables that the removal leaves empty are dropped, as on a game that never had a pack."""
+    """Bookkeeping tables that the removal leaves empty are dropped, as on a game that never had a pack.
+    MV Studio's song table stays when it existed before the first pack song."""
     empty = []
     for table in (SONGS, RECEIPTS, ledger.INSTALLS):
+        if table == SONGS and ledger.songs_table_existed(rows.db):
+            continue  # MV Studio's table from before the first pack song: MV Studio keeps it, empty or not
         if rows.exists("main", table) and not rows.remains("main", table, "1"):
             empty.append(table)
     pack_songs = any(rows.exists("main", table) and rows.remains("main", table, "1")
@@ -1359,13 +1362,23 @@ def _delete_files(root, files, own, packs):
             folders.add(path.parent)
         except OSError:
             failed = True
+    # The per-song folders go when empty, and so do the MV-file-only folders above them (only the MV
+    # installer writes there). assets/stages stays: the server saves the charts it generates there and
+    # does not create the folder itself.
+    tops = {root / name for name in ("native-stage-review", "native-stage-motion")}
     for folder in sorted(folders, key=lambda path: len(path.parts), reverse=True):
         try:
             manage._fsync_dir(folder)
-            if folder.name.isdigit() and folder.parent.name in ("native-stage-review", "native-stage-motion") \
-                    and not any(folder.iterdir()):
+            if folder.name.isdigit() and folder.parent in tops and not any(folder.iterdir()):
                 folder.rmdir()
                 manage._fsync_dir(folder.parent)
+        except OSError:
+            failed = True
+    for top in sorted(top for top in tops if any(folder == top or folder.parent == top for folder in folders)):
+        try:
+            if top.is_dir() and not top.is_symlink() and not any(top.iterdir()):
+                top.rmdir()
+                manage._fsync_dir(root)
         except OSError:
             failed = True
     return freed, failed

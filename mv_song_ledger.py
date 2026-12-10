@@ -279,6 +279,29 @@ def capture_main_origin(connection, asset_schema, catalog, schema="main"):
     return True
 
 
+_SONGS_TABLE = "_elichika_mv_studio_song"  # MV Studio's song table; pack installs add their songs to it
+
+
+def capture_songs_table(connection, schema="main"):
+    """Before the first pack song: remember that MV Studio's song table already existed, so removing the
+    last pack song keeps it (MV Studio leaves it empty after removing its own last song)."""
+    schema = _schema(schema)
+    if not _exists(connection, schema, _SONGS_TABLE):
+        return False
+    if _exists(connection, schema, INSTALLS) and connection.execute(
+            f"SELECT 1 FROM {schema}.{INSTALLS} WHERE state='installed' LIMIT 1").fetchone():
+        return False
+    ensure_tables(connection, schema)
+    connection.execute(f"INSERT OR IGNORE INTO {schema}.{ORIGINS} (catalog, version, pack_num, listing) "
+                       "VALUES (?, 'existed', 0, '')", (_SONGS_TABLE,))
+    return True
+
+
+def songs_table_existed(connection, schema="main"):
+    """Whether MV Studio's song table existed before the first pack song (see capture_songs_table)."""
+    return _SONGS_TABLE in origins(connection, schema)
+
+
 def origins(connection, schema="main"):
     if not _exists(connection, schema, ORIGINS):
         return {}

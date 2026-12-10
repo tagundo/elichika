@@ -568,6 +568,16 @@ def _same(left, right):
     return len(left) == len(right) and all(type(a) is type(b) and a == b for a, b in zip(left, right))
 
 
+def _no_pack_song_yet(connection):
+    """No song installed from an MV file, by receipt or (older installs) by its own stage."""
+    if connection.execute(f"SELECT 1 FROM {_RECEIPTS} LIMIT 1").fetchone() is not None:
+        return False
+    if _SONGS not in _table_definitions(connection, "main"):
+        return True
+    return not any(mv_studio_manage.pack_installed(connection, live)
+                   for (live,) in connection.execute(f"SELECT live_id FROM {_SONGS}"))
+
+
 def _apply_table(connection, schema, filename, table, entry, proof, previous=None, found=None):
     """Apply one table's rows. ``found`` collects the keys of wanted rows that were already present
     (``present``) or that replaced a previous version's row (``updated``)."""
@@ -1003,6 +1013,9 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
             found = {}
             if catalog_sha256 is not None:
                 connection.execute(f"CREATE TABLE IF NOT EXISTS {_RECEIPTS} (live_id INTEGER PRIMARY KEY, digest TEXT NOT NULL)")
+                if install_record is not None and _no_pack_song_yet(connection):
+                    # A song table that exists before the first pack song is MV Studio's: kept when the last goes.
+                    mv_song_ledger.capture_songs_table(connection)
                 installed = _installed_digest(connection, song)
                 if candidates and installed != catalog_sha256:
                     prior, prior_headers = _replacement(connection, identity, catalogs, records, candidates, installed)
