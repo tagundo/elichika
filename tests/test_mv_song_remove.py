@@ -294,6 +294,7 @@ class OlderInstallTests(RemoveTestCase):
                 db.execute("UPDATE stage SET pack_name=? WHERE asset_path=?", (library, song.stage_model))
         review, _ = self.remove(93004)
         self.assertIn(f"stage:{song.stage_id}", review["summary"]["kept"])
+        self.assertEqual(review["summary"]["library"], [f"stage:{song.stage_id}"])
         with closing(sqlite3.connect(self.root / GL / "masterdata.db")) as db:
             self.assertEqual(db.execute("SELECT id FROM m_live_stage WHERE id=?", (song.stage_id,)).fetchall(),
                              [(song.stage_id,)])
@@ -301,6 +302,57 @@ class OlderInstallTests(RemoveTestCase):
         with closing(sqlite3.connect(self.root / GL / "asset_i_zh.db")) as db:
             self.assertEqual(db.execute("SELECT pack_name FROM stage WHERE asset_path=?", (song.stage_model,)).fetchall(),
                              [(library,)])
+
+
+class BeforeReceiptsTests(RemoveTestCase):
+    """Songs an MV file installed before installs kept a receipt (the legacy 0540 installs)."""
+
+    def forget_receipt(self):
+        with closing(sqlite3.connect(self.root / GL / "masterdata.db")) as db, db:
+            for table in (ledger.INSTALLS, ledger.ORIGINS, remover.RECEIPTS):
+                db.execute(f"DROP TABLE {table}")
+
+    def test_the_songs_own_stage_identifies_it_and_it_is_removed_by_its_song_id(self):
+        song = Song(93004, suit=True)
+        install(self.root, self.pack(song))
+        self.forget_receipt()
+        with closing(sqlite3.connect(self.root / GL / "masterdata.db")) as db:
+            self.assertTrue(manage.pack_installed(db, 93004))
+            self.assertFalse(manage.pack_installed(db, 1001))
+        self.assertEqual([(item["liveId"], item["kind"], item["recorded"]) for item in remover.list_installed(self.root)],
+                         [(93004, "pack", False)])
+        review, _ = self.remove(93004)
+        self.assertEqual(review["summary"]["source"], "derived")
+        after = dump(self.root, userdata=False)
+        for key, value in self.stock.items():
+            if key[0] != "userdata.db" and key[1] != "m_asset_package":
+                self.assertEqual(after[key], value, key)
+        self.assertEqual(self.game_files(), [])
+        self.assertEqual(remover.list_installed(self.root), [])
+
+    def test_a_known_older_version_in_the_mv_folder_is_matched_by_its_song_row(self):
+        first = Song(93004, suit=True)
+        install(self.root, self.pack(first))
+        self.forget_receipt()
+        folder = self.base / "mvsong"
+        other = Song(93004, revision=2, variants={"timeline": "b"})
+        write_pack(folder / "Other.sifasmv", other)
+        write_pack(folder / "Song.sifasmv", first)
+        legacy = patch.dict(remover.catalog_delta._LEGACY_RECEIPTS, {93004: {first.digest, other.digest}})
+        legacy.start()
+        self.addCleanup(legacy.stop)
+        review = remover.plan(self.root, 93004, pack_dirs=[folder])["summary"]
+        # Both catalogs are accepted versions, but only one holds the installed song row.
+        self.assertEqual((review["source"], review["packFile"], review["installedDigest"]),
+                         ("pack", "Song.sifasmv", first.digest))
+        self.remove(93004, pack_dirs=[folder])
+        after = dump(self.root, userdata=False)
+        for key, value in self.stock.items():
+            if key[0] != "userdata.db" and key[1] == "m_asset_package":
+                # No original header was recorded before receipts: the main package is recounted.
+                value = [row if row[0] != "main" else ("main", listing(STOCK_MAIN_ROWS), 3) for row in value]
+            if key[0] != "userdata.db":
+                self.assertEqual(after[key], value, key)
 
 
 class IncompleteAndBlockedTests(RemoveTestCase):

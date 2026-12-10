@@ -1551,6 +1551,37 @@ def prune_mv_studio_backups(repo_root, keep=BACKUPS_KEPT, *, pending=()):
 
 # ---------------------------------------------------------------- describe and list
 
+# An MV file (.sifasmv) install keeps a receipt (mv_song_catalog_delta) and an install record
+# (mv_song_ledger) in masterdata. Remove MV (mv_song_remove) takes those songs out exactly.
+_PACK_TABLES = ("_elichika_mv_song_pack_receipt", "_elichika_mv_song_pack_install")
+PACK_SONG = ("This MV was installed from an MV file. Remove it with Remove MV in the Server content tab.")
+
+
+def pack_installed(database, live_id, schema="main"):
+    """Whether an MV file (.sifasmv) installed the song, rather than MV Studio.
+
+    A receipt or an install record says so. Installs from before receipts are recognised by their
+    stage: MV Studio never adds a stage row, while an MV file brings its own stage that no other 3D
+    asset or MV position uses.
+    """
+    for table in _PACK_TABLES:
+        if _table_exists(database, schema, table) and database.execute(
+                f"SELECT 1 FROM {schema}.{table} WHERE live_id=? LIMIT 1", (live_id,)).fetchone():
+            return True
+    asset_id = _asset_id(live_id)
+    row = database.execute(f"SELECT live_stage_master_id FROM {schema}.m_live_3d_asset WHERE id=?",
+                           (asset_id,)).fetchone()
+    if row is None or row[0] is None:
+        return False
+    stage = row[0]
+    shared = database.execute(
+        f"SELECT 1 FROM {schema}.m_live_3d_asset WHERE live_stage_master_id=? AND id<>? UNION ALL "
+        f"SELECT 1 FROM {schema}.m_live_mv WHERE live_stage_master_id=? AND live_id<>? LIMIT 1",
+        (stage, asset_id, stage, live_id)).fetchone()
+    return shared is None and database.execute(
+        f"SELECT 1 FROM {schema}.m_live_stage WHERE id=?", (stage,)).fetchone() is not None
+
+
 def _describe(database, region, song):
     live_id = song["live_id"]
     template_live = database.execute("SELECT * FROM m_live WHERE live_id=?", (song["template_live_id"],)).fetchone()
@@ -1568,6 +1599,9 @@ def _describe(database, region, song):
               for row in database.execute("SELECT * FROM m_live_mv WHERE live_id=? ORDER BY position", (live_id,))]
     known = song["template_asset_id"] is not None
     actions = ["remove"] if not known else (["open", "remove"] if visible else ["fix", "remove"])
+    source = "pack" if pack_installed(database, live_id) else "studio"
+    if source == "pack":
+        actions = [action for action in actions if action == "open"]  # Remove MV takes the song out
     audio = state["audio"]
     return {"liveId": live_id, "region": region, "title": song["title"], "credit": song["credit"],
             "templateLiveId": song["template_live_id"], "templateAssetId": song["template_asset_id"],
@@ -1575,7 +1609,7 @@ def _describe(database, region, song):
             "platforms": {platform: "custom" if state["timeline"][platform] else "stock" for platform in PLATFORMS},
             "audio": "custom" if audio else "base", "jacket": "custom" if state["jacket"] else "base",
             "revision": song["revision"], "updatedAt": song["updated_at"], "legacy": song["legacy"],
-            "fingerprints": song["fingerprints"], "actions": actions,
+            "fingerprints": song["fingerprints"], "actions": actions, "source": source,
             "musicSheet": live["bgm_path"] if live is not None else None,
             "previewSheet": live["chorus_bgm_path"] if live is not None else None,
             "timelineKey": state["asset"]["timeline"] if state["asset"] is not None else None}
@@ -2176,6 +2210,8 @@ def _deletions(database, region, live_id, walk):
 
 def _remove_plan(database, region, repo_root, live_id):
     song = _load_song(database, live_id)
+    if pack_installed(database, live_id):
+        raise ValueError(PACK_SONG)
     walk = _walk(database, region, live_id, song)
     items = _deletions(database, region, live_id, walk)
     rows, removed = {}, {}
@@ -2311,6 +2347,7 @@ MESSAGES = native.MESSAGES + (
     "The selected 3D timeline does not belong to the base song.",
     "An MV position refers to an unknown stage.",
     "Select a song registered by MV Studio.",
+    PACK_SONG,
     "A game catalog is missing a complete package of the base MV.",
     "A game catalog is missing its main package.",
     "A game catalog is missing the base song's native cue sheet.",

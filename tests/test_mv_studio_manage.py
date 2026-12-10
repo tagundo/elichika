@@ -973,6 +973,41 @@ class LegacyTests(StudioCase):
         self.assertEqual(query(self.gl / "masterdata.db", "SELECT COUNT(*) FROM m_live_3d_asset WHERE id=2502"), [(0,)])
 
 
+class PackSongTests(StudioCase):
+    """Songs installed from an MV file (.sifasmv) are listed but removed with Remove MV, not MV Studio."""
+
+    def test_a_pack_song_is_left_to_remove_mv(self):
+        song = self.register()["song"]
+        live_id, asset_id = song["liveId"], song["assetId"]
+        self.assertEqual(song["source"], "studio")
+        self.assertIn("remove", song["actions"])
+        master = self.gl / "masterdata.db"
+        # Before receipts: the song's own stage, which no other 3D asset or MV position uses.
+        with closing_db(master) as database:
+            database.execute("INSERT INTO m_live_stage VALUES (1900093000,'mvstage_0123456789abcdef')")
+            database.execute("UPDATE m_live_3d_asset SET live_stage_master_id=1900093000 WHERE id=?", (asset_id,))
+        described = manage.describe_mv_song(self.root, region="gl", live_id=live_id)
+        self.assertEqual(described["source"], "pack")
+        self.assertEqual(described["actions"], [action for action in song["actions"] if action == "open"])
+        with self.assertRaisesRegex(ValueError, "Remove it with Remove MV"):
+            manage.plan_remove_mv_song(self.root, region="gl", live_id=live_id)
+        before = {path.name: path.read_bytes() for path in self.gl.glob("*.db")}
+        with self.guard(), self.assertRaisesRegex(ValueError, "Remove it with Remove MV"):
+            manage.remove_mv_song(self.root, region="gl", live_id=live_id, review_token="0" * 64, log=None)
+        self.assertEqual({path.name: path.read_bytes() for path in self.gl.glob("*.db")}, before)
+        # A stage another 3D asset also uses is no proof; a pack receipt is.
+        with closing_db(master) as database:
+            database.execute("UPDATE m_live_3d_asset SET live_stage_master_id=1900093000 WHERE id=2101")
+        self.assertEqual(manage.describe_mv_song(self.root, region="gl", live_id=live_id)["source"], "studio")
+        with closing_db(master) as database:
+            database.execute("CREATE TABLE _elichika_mv_song_pack_receipt (live_id INTEGER PRIMARY KEY, "
+                             "digest TEXT NOT NULL)")
+            database.execute("INSERT INTO _elichika_mv_song_pack_receipt VALUES (?,?)", (live_id, "0" * 64))
+        listed = manage.list_mv_songs(self.root, region="gl")
+        self.assertEqual([(item["liveId"], item["source"]) for item in listed], [(live_id, "pack")])
+        self.assertNotIn("remove", listed[0]["actions"])
+
+
 class RemoveTests(StudioCase):
     def full(self):
         return self.register(timelines={"android": timeline("a1"), "ios": timeline("i1")}, audio=audio("music_93000"),
