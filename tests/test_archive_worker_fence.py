@@ -27,7 +27,26 @@ class ArchiveWorkerFenceTests(unittest.TestCase):
         self.assertLess(prep.index('Thread({'),prep.index('archiveWorkers.awaitIdle()'))
         self.assertLess(prep.index('archiveWorkers.awaitIdle()'),prep.index('if (destroyed || current !== this) return@Thread'))
         self.assertLess(prep.index('if (destroyed || current !== this) return@Thread'),prep.index('AssetInstaller.install'))
-        self.assertLess(prep.index('archiveWorkers.awaitIdle()'),prep.index('PyServers.ensureStarted'))
+        # 1ee8d796 moved the service's Python WebUI start out of preparation into
+        # the owned HTTP-ready callback. It must still sit behind the archive fence:
+        # prep awaits idle before isReady, startServer refuses a busy fence and
+        # requires isReady, and a later archive lease bumps operation, so a stale
+        # READY cannot start Python.
+        self.assertNotIn('PyServers.',prep[:prep.index('archiveWorkers.awaitIdle()')])
+        self.assertLess(prep.index('archiveWorkers.awaitIdle()'),prep.index('isReady = true'))
+        start=source.split('private fun startServer(',1)[1].split('private fun awaitServerReadiness',1)[0]
+        self.assertLess(start.index('check(!archiveWorkers.isBusy())'),start.index('check(isReady)'))
+        self.assertLess(start.index('check(isReady)'),start.index('val token = ++operation'))
+        self.assertLess(start.index('val token = ++operation'),start.index('awaitServerReadiness(token)'))
+        ready=source.split('private fun awaitServerReadiness',1)[1].split('private fun stopServer',1)[0]
+        guard='if (generation != operation || destroyed || closing || !server.owns(launch)) return@post'
+        self.assertLess(ready.index(guard),ready.index('ServerReadiness.Result.READY ->'))
+        self.assertLess(ready.index('ServerReadiness.Result.READY ->'),ready.index('PyServers.prepareAfterServerReady(applicationContext, workDir)'))
+        outside=source.replace(prep,'').replace(ready,'')
+        self.assertNotIn('PyServers.',outside)
+        archive=source.split('private fun runArchiveDownload',1)[1].split('private fun resetServer',1)[0]
+        self.assertLess(archive.index('archiveWorkers.tryAcquire()'),archive.index('val token = ++operation'))
+        self.assertLess(archive.index('val token = ++operation'),archive.index('server.stop()'))
         self.assertIn('private val archiveWorkers = ArchiveWorkerFence()',source.split('companion object {',1)[1])
         for name,end in [('startServer','private fun awaitServerReadiness'),('reserveForInstall','internal fun pauseReservedInstall')]:
             fn=source.split('fun '+name+'(',1)[1].split(end,1)[0]
