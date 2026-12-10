@@ -104,6 +104,18 @@ class CommandLineTests(unittest.TestCase):
         self.assertIn(remover.STOP_SERVER, err)
         self.assertTrue(self.installed())
 
+    def test_a_console_that_cannot_show_every_character_still_prints_the_review(self):
+        """Japanese Windows (cp932) cannot encode the separator the review uses: it prints "?" instead of failing."""
+        import subprocess
+
+        install(self.root, write_pack(self.base / "Daring.sifasmv", Song(93004, suit=True)))
+        environment = dict(os.environ, PYTHONIOENCODING="cp932")
+        listed = subprocess.run([sys.executable, "-B", str(REPO / "mv_song_remove.py"), "--root", str(self.root),
+                                 "--review", "93004"], capture_output=True, env=environment, cwd=str(self.base))
+        self.assertEqual(listed.returncode, 0, listed.stderr.decode("cp932", "replace"))
+        self.assertIn(b"token: ", listed.stdout)
+        self.assertNotIn("\xb7".encode("utf-8"), listed.stdout)
+
 
 class UtilityMenuTests(unittest.TestCase):
     def test_developer_menu_runs_remove_mv_after_stopping_the_server(self):

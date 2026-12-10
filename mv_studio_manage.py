@@ -1191,7 +1191,12 @@ def _studio_stage_files(database, repo_root):
     return [path for path in paths if path.is_file()]
 
 
-def _backup(repo_root, name, region, database, *, userdata=False, extra=()):
+def _staged_backup(repo_root, name):
+    """Where a finished backup waits, hidden, until the change it backs up commits (Remove MV)."""
+    return _backup_root(repo_root) / f".{name}.{_runtime_tag(repo_root)}{_STAGED}"
+
+
+def _backup(repo_root, name, region, database, *, userdata=False, extra=(), staged=False):
     """Snapshot the region's whole MV Studio state, so this backup restores alone and complete.
 
     The backup holds every database MV Studio writes for the region (masterdata, the
@@ -1202,6 +1207,9 @@ def _backup(repo_root, name, region, database, *, userdata=False, extra=()):
     lists the MV Studio packs these catalogs name; whichever later operation drops one of
     them first gives this backup its own copy (see ``_quarantine``). ``extra`` names more files
     inside the runtime (an MV's motion and review files) that the backup keeps at the same place.
+    With ``staged`` the finished backup keeps a hidden name (``_staged_backup``) and that path is
+    returned: the caller names it once its change has committed, so a change that never commits
+    never leaves a restorable backup behind.
     """
     repo = Path(repo_root).resolve()
     databases = list(_paths(_regional_root(repo_root, region), region, True).values())
@@ -1216,7 +1224,8 @@ def _backup(repo_root, name, region, database, *, userdata=False, extra=()):
     # Written under a hidden name and renamed when complete: a backup that stopped halfway is never
     # listed as restorable and never counts toward the kept backups.
     partial = folder.with_name(f".{name}.{_runtime_tag(repo_root)}{_PARTIAL}")
-    if folder.exists():
+    final = _staged_backup(repo_root, name) if staged else folder
+    if folder.exists() or final.exists():
         raise FileExistsError(errno.EEXIST, "The backup folder already exists.", str(folder))
     partial.mkdir(parents=True)
     frame = _lz4_frame()
@@ -1232,15 +1241,16 @@ def _backup(repo_root, name, region, database, *, userdata=False, extra=()):
                 _store(path, partial / Path(path).relative_to(repo), frame)
         (partial / _MANIFEST).write_text(json.dumps(manifest, separators=(",", ":")), encoding="utf-8")
         _fsync_tree(partial)
-        os.rename(partial, folder)
-        _fsync_tree(folder.parent, files=False)
+        os.rename(partial, final)
+        _fsync_tree(final.parent, files=False)
     except BaseException:
         shutil.rmtree(partial, ignore_errors=True)
         raise
-    return folder
+    return final
 
 
 _PARTIAL = ".partial"
+_STAGED = ".staged"
 _PARTIAL_NAME = re.compile(r"\.([0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}_mv-studio-[a-z]+-[0-9]+(?:-[0-9]+)?)"
                            r"\.([0-9a-f]{12})\.partial\Z")
 _PARTIAL_STALE = 24 * 3600
@@ -1492,7 +1502,8 @@ def prune_mv_studio_backups(repo_root, keep=BACKUPS_KEPT, *, pending=()):
 # An MV file (.sifasmv) install keeps a receipt (mv_song_catalog_delta) and an install record
 # (mv_song_ledger) in masterdata. Remove MV (mv_song_remove) takes those songs out exactly.
 _PACK_TABLES = ("_elichika_mv_song_pack_receipt", "_elichika_mv_song_pack_install")
-PACK_SONG = ("This MV was installed from an MV file. Remove it with Remove MV in the Server content tab.")
+PACK_SONG = ("This MV was installed from an MV file. Remove it with Remove MV in Elichika (the Server content tab in "
+             "the app, or the Database Admin page).")
 
 
 def pack_installed(database, live_id, schema="main"):

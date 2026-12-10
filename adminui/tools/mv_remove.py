@@ -13,7 +13,7 @@ from adminui import i18n, serverctl
 from adminui.serverctl import installation_server
 from adminui.tools.common import ensure_repo_on_path
 
-_VALUE = re.compile(r"(pack|incomplete):([0-9]{1,9})\Z|studio:(gl|jp):([0-9]{1,9})\Z")
+_VALUE = re.compile(r"(pack|incomplete|cleanup):([0-9]{1,9})\Z|studio:(gl|jp):([0-9]{1,9})\Z")
 _TOKEN = re.compile(r"[0-9a-f]{64}\Z")
 
 SELECT = "Select an installed MV."
@@ -70,11 +70,12 @@ def options(params=None):
         # A runtime without GL data (or with a GL catalog that cannot be read) still lists the songs
         # made in MV Studio, which are removed through their own catalogs.
         installed, failed = [], error
+    notes = {"incomplete": "installation did not finish", "cleanup": "removed; its files are not all cleaned up yet"}
     for song in installed:
-        if song["kind"] == "incomplete":
-            out.append({"value": f"incomplete:{song['liveId']}", "kind": "incomplete",
+        if song["kind"] in notes:
+            out.append({"value": f"{song['kind']}:{song['liveId']}", "kind": song["kind"],
                         "label": _label([song["title"], song["liveId"], song.get("packFile"),
-                                         i18n.tr("installation did not finish", lang)])})
+                                         i18n.tr(notes[song["kind"]], lang)])})
             continue
         out.append({"value": f"pack:{song['liveId']}", "kind": "pack",
                     "label": _label([song["title"], song["liveId"], song.get("packFile"),
@@ -82,8 +83,8 @@ def options(params=None):
     for region in ("gl", "jp"):
         try:
             songs = manage.list_mv_songs(root, region=region)
-        except (ValueError, OSError):
-            continue
+        except (ValueError, OSError, sqlite3.Error):
+            continue  # this region's catalogs cannot be read: the other region's songs are still listed
         for song in songs:
             if song.get("source") == "pack":
                 continue  # listed above
@@ -108,7 +109,23 @@ def _count(value):
     return sum(value.values()) if isinstance(value, dict) else int(value or 0)
 
 
-def _view(kind, region, review):
+_NAME_LANGUAGES = {"ko": ("ko", "en"), "ja": ("en",), "en": ("en",)}  # GL has no Japanese dictionary
+
+
+def _costumes(summary, lang):
+    """Costume changes with the costumes' names in the panel's language (the ID where the game has none)."""
+    names = summary.get("suitNames") or {}
+    order = _NAME_LANGUAGES.get(i18n.normalize(lang) if lang else "en", ("en",))
+
+    def name(suit):
+        found = names.get(str(suit)) or {}
+        return next((found[code] for code in order if found.get(code)), None) or str(suit)
+
+    return [dict(change, fromName=name(change["from"]), toName=name(change["to"]))
+            for change in summary.get("costumes") or []]
+
+
+def _view(kind, region, review, lang=None):
     """The review in one shape for the panel, whatever removal reviewed it."""
     summary = review["summary"]
     if kind == "studio":
@@ -123,7 +140,7 @@ def _view(kind, region, review):
     return {"title": summary["title"], "liveId": summary["liveId"], "region": region, "kind": summary["kind"],
             "source": summary["source"], "packFile": summary.get("packFile"), "rows": summary["rows"],
             "files": [entry["path"] for entry in summary["files"]], "packs": summary["packs"],
-            "users": summary["users"], "costumes": summary["costumes"], "kept": summary["kept"],
+            "users": summary["users"], "costumes": _costumes(summary, lang), "kept": summary["kept"],
             "library": summary.get("library", []), "versions": len(summary.get("versions") or []),
             "rowKeys": summary.get("rowKeys") or {}}
 
@@ -167,7 +184,7 @@ def run(job, params):
         blocked = [i18n.tr(reason, lang) for reason in review["blocked"]]
         job.log(json.dumps({"event": "mv-remove-review", "action_performed": False, "installation": value,
                             "kind": kind, "region": region, "live_id": live_id,
-                            "review_token": review["review_token"], "summary": _view(kind, region, review),
+                            "review_token": review["review_token"], "summary": _view(kind, region, review, lang),
                             "blocked": blocked}, ensure_ascii=False, sort_keys=True))
         if blocked:
             return i18n.tr("Removal blocked: ", lang) + " ".join(blocked)
@@ -200,7 +217,11 @@ def run(job, params):
     job.log(json.dumps({"event": "mv-remove-complete", "status": "removed", "action_performed": True,
                         "installation": value, "kind": kind, "region": region, "live_id": live_id,
                         "backup": result.get("backup"), "freed_bytes": freed, "moved_packs": len(moved),
-                        "warnings": warnings, "restart_required": True}, ensure_ascii=False, sort_keys=True))
+                        "warnings": warnings, "restart_required": not result.get("cleanup")},
+                       ensure_ascii=False, sort_keys=True))
+    if result.get("cleanup"):
+        # Only files the game no longer used were deleted: the game needs no reconnect.
+        return i18n.tr(remover.CLEANED, lang)
     if managed and (server.restarted or server.restart_pending):
         return i18n.tr("MV removed. Reconnect the game from its title screen.", lang)
     if managed:
