@@ -111,13 +111,69 @@ def _lz4():
         return None
 
 
+def has_journal(path):
+    """Whether SQLite left a hot rollback journal (one whose header was written: the database file may
+    hold part of a change) or a write-ahead log next to a database. A journal whose first byte is zero
+    is ignored by SQLite."""
+    try:
+        with open(str(path) + "-journal", "rb") as journal:
+            if journal.read(1) not in (b"", b"\x00"):
+                return True
+    except OSError:
+        pass
+    try:
+        return os.path.getsize(str(path) + "-wal") > 0
+    except OSError:
+        return False
+
+
+def settle_journals(paths, timeout=15):
+    """Let SQLite finish what a writer that stopped left next to these databases.
+
+    A program killed in the middle of a transaction leaves a hot journal: the database file may
+    already hold part of the change, and only a connection that may write rolls it back. A copy of
+    the file taken before that is a torn database, and a backup restored next to the old journal
+    gets the journal played back over it. Opening each such database for writing and reading it
+    once lets SQLite roll the journal back (or, for a write-ahead log, fold it in). A journal that
+    belongs to a transaction still running is left alone by SQLite. Returns the paths opened."""
+    import sqlite3
+    from contextlib import closing
+    from pathlib import Path
+
+    settled = []
+    for path in paths:
+        path = Path(path)
+        if not path.is_file() or not has_journal(path):
+            continue
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True, timeout=timeout)) as db:
+            db.execute("PRAGMA schema_version").fetchone()
+        settled.append(str(path))
+    return settled
+
+
+def discard_journals(path):
+    """Delete the journal files of a database that a whole copy is about to replace, so SQLite never
+    plays an old journal back over the new file."""
+    for suffix in ("-journal", "-wal", "-shm"):
+        try:
+            os.unlink(str(path) + suffix)
+        except FileNotFoundError:
+            pass
+
+
 def backup_files_to(folder, files=None, log=print):
     """Copy each existing path in *files* into *folder*, preserving its relative
     layout. When lz4 is available every file is written frame-compressed as
     "<rel>.lz4"; otherwise it is copied verbatim as "<rel>". Returns
-    (backed_up, missing)."""
+    (backed_up, missing). A database with a journal left by a writer that
+    stopped is settled first, so the copy is never a torn database."""
     if files is None:
         files = backup_targets()
+    try:
+        settle_journals([path for path in files if str(path).endswith(".db")])
+    except Exception as exc:  # noqa: BLE001 - the copy still goes ahead; the warning says which state it holds
+        if log:
+            log(f"⚠ A database still holds an unfinished change that could not be undone: {exc}")
     frame = _lz4()
     os.makedirs(folder, exist_ok=True)
     backed_up, missing = [], []
