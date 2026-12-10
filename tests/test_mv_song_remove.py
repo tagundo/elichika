@@ -216,6 +216,46 @@ class ExactRemovalTests(RemoveTestCase):
         self.assertFalse((self.root / f"native-stage-motion/{asset}").exists())
         self.assertFalse((self.root / f"native-stage-review/{asset}").exists())
         self.assertEqual(other.read_bytes(), b"another song")
+        self.assertFalse((self.root / "native-stage-review").exists(), "empty once the last review file goes")
+        other.unlink()
+        install(self.root, self.pack(song, review=True))
+        (self.root / made[0]).write_bytes(b"motion")
+        self.remove(93004)
+        self.assertFalse((self.root / "native-stage-review").exists())
+        self.assertFalse((self.root / "native-stage-motion").exists())
+        # The server saves the charts it generates in assets/stages without creating the folder.
+        self.assertTrue((self.root / "assets/stages").is_dir())
+
+    def schema(self):
+        result = {}
+        for path in sorted([*(self.root / GL).glob("*.db"), self.root / "userdata.db"]):
+            with closing(sqlite3.connect(path)) as db:
+                result[path.name] = (sorted(db.execute("SELECT type, name, tbl_name, sql FROM sqlite_master")),
+                                     db.execute("PRAGMA user_version").fetchone())
+        return result
+
+    def test_mv_studio_song_table_from_before_the_first_pack_song_stays(self):
+        # MV Studio leaves its song table empty after removing its own last song.
+        with closing(sqlite3.connect(self.root / GL / "masterdata.db")) as db, db:
+            db.execute(remover.catalog_delta._NEW_TABLE.replace("main.", ""))
+        before, schema = dump(self.root), self.schema()
+        first, second = Song(93004, suit=True), Song(93005)
+        install(self.root, self.pack(first))
+        install(self.root, self.pack(second))
+        self.remove(93004)
+        self.remove(93005)
+        self.assertEqual(dump(self.root), before)
+        self.assertEqual(self.schema(), schema)
+        # Without MV Studio's table before, the pack songs' table goes with the last of them.
+        with closing(sqlite3.connect(self.root / GL / "masterdata.db")) as db, db:
+            db.execute(f"DROP TABLE {remover.SONGS}")
+        before, schema = dump(self.root), self.schema()
+        install(self.root, self.pack(first))
+        with closing(sqlite3.connect(self.root / GL / "masterdata.db")) as db:
+            self.assertIsNotNone(db.execute(f"SELECT 1 FROM {remover.SONGS}").fetchone())
+        self.remove(93004)
+        self.assertEqual(dump(self.root), before)
+        self.assertEqual(self.schema(), schema)
 
 
 class OlderInstallTests(RemoveTestCase):
