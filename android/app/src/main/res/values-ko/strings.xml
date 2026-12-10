@@ -12,7 +12,7 @@
     <string name="tab_model">3D 모델</string>
     <string name="notif_channel">elichika 서버</string>
     <string name="notif_running">elichika 서버 실행 중</string>
-    <string name="notif_text">게임을 127.0.0.1:8080 으로 연결하세요. 탭하면 앱이 열립니다.</string>
+    <string name="notif_text">127.0.0.1:8080에서 서버가 실행 중입니다. 탭하면 앱이 열립니다.</string>
     <string name="first_run_setup">최초 설정: 서버 파일을 준비하는 중…</string>
     <string name="perm_title">저장소 권한 필요</string>
     <string name="perm_msg">게임 파일을 공유 Download/sukusta 폴더에 저장하려면 \'모든 파일 액세스\' 권한이 필요합니다. 설정에서 이 앱을 허용해 주세요.</string>
@@ -39,7 +39,7 @@
     <string name="lang_auto">자동 (시스템 따라가기)</string>
     <string name="close">닫기</string>
     <string name="restart_hint">적용됨. 웹 UI에 반영하려면 서버를 다시 시작하세요.</string>
-    <string name="about_body">elichika는 SIFAS(러브라이브! 스쿨아이돌페스티벌 ALL STARS)용 사설 서버입니다. 이 앱은 서버·WebUI·개발/모딩 도구를 폰에서 구동합니다 — 게임을 127.0.0.1:8080 으로 연결하세요.\n\n서버·개발 도구: elichika 프로젝트(YumeMichi / arina999999997 / tatara_hisoka 포크). 모딩 도구: SIFAS-MODDING-HELPING-TOOLS.</string>
+    <string name="about_body">elichika는 SIFAS(러브라이브! 스쿨아이돌페스티벌 ALL STARS)용 사설 서버입니다. 이 앱은 서버·WebUI·개발/모딩 도구를 폰에서 구동합니다. Elichika 릴리스의 게임 클라이언트는 127.0.0.1:8080으로 알아서 연결됩니다.\n\n서버·개발 도구: elichika 프로젝트(YumeMichi / arina999999997 / tatara_hisoka 포크). 모딩 도구: SIFAS-MODDING-HELPING-TOOLS.</string>
 
     <string name="act_download_archive">누락 게임 파일 받기 (archive.org)</string>
     <string name="act_download_packs">누락분 받기…</string>
@@ -104,7 +104,7 @@
     <!-- first-run guide -->
     <string name="act_guide">가이드 ❓</string>
     <string name="guide_title">시작하기</string>
-    <string name="guide_body">1. 저장소 권한을 허용하세요(공유 Download/sukusta 폴더용).\n2. “서버 시작”을 누르세요.\n3. 게임 앱을 127.0.0.1:8080 으로 연결하세요(LL-hax 가이드 참고).\n4. (선택) “게임 파일 받기”(archive.org) 또는 “누락분 받기”를 사용하세요. 누락분은 CDN(기본)과 archive.org 중에서 고르고 필요한 지역·게임 플랫폼·게임 언어를 선택합니다. 필요한 공용 파일도 함께 받습니다.\n\nAndroid 게임: 게임 화면 오른쪽 위를 2초간 길게 누르면 FOV 설정창을 열 수 있습니다. iOS / PlayCover: 처음에는 Settings 버튼이 표시됩니다. 버튼을 숨긴 뒤에도 오른쪽 위를 2초간 길게 누르면 설정 메뉴를 다시 열 수 있습니다.\n\nCDN 캐시: 켜져 있으면 없는 팩을 플레이 중 필요할 때 자동으로 받아 packs/ 에 저장하므로 미리 받지 않아도 됩니다. 이 방식으로 packs/ 를 채울 때는 게임 화면보다 elichika를 앞(포그라운드)에 띄워 두어야 다운로드가 끊기지 않고 끝납니다.\n\n탭: “서버 설정” / “유저 관리” = 서버 웹 UI · “서버 콘텐츠” = 개발 도구 · “에셋 편집” = 모딩 도구.\n\n폴더 (Download/sukusta): extracted = 복호화된 모델(편집 입력) · modded = 편집된 번들(편집 출력) · suit / live / card / livetimeline = 애드온 드롭 폴더 · sql = DB 패치 · packs = 게임 팩 캐시 · backup = DB 백업 · logs = elichika.log.\n\n설치한 모드 파일은 CDN 캐시 설정과 관계없이 Elichika에서 자동으로 제공합니다. 캐시를 끄면 없는 원본 파일은 기존 CDN에서 받고 새로 저장하지 않으며, 이미 받은 파일은 유지됩니다. 원본 게임 CDN 주소는 유지하세요. 서버 설정과 유저 관리는 게임 서버를 켜지 않아도 사용할 수 있습니다.</string>
+    <string name="guide_body">1. 저장소 권한을 허용하세요(모든 파일 접근, 공유 Download/sukusta 폴더용).\n2. “서버 시작”을 누르세요.\n3. 게임을 여세요. Elichika 릴리스의 GL·JP 게임 클라이언트는 127.0.0.1:8080에 알아서 연결되고, 처음 실행할 때 계정을 만듭니다. 직접 패치한 클라이언트는 127.0.0.1:8080으로 연결해야 합니다.\n4. (선택) “누락분 받기…” 또는 “누락 게임 파일 받기 (archive.org)”를 사용하세요. “누락분 받기…”는 CDN(기본)과 archive.org 중에서 고르고 필요한 지역·게임 플랫폼·게임 언어를 선택합니다. 필요한 공용 파일도 함께 받습니다. 두 기능 모두 서버를 멈추므로, 끝나면 서버를 다시 시작하세요.\n\nAndroid 게임: 게임 화면 오른쪽 위를 2초간 길게 누르면 FOV 설정창을 열 수 있습니다. iOS / PlayCover: 처음에는 Settings 버튼이 표시됩니다. 버튼을 숨긴 뒤에도 오른쪽 위를 2초간 길게 누르면 설정 메뉴를 다시 열 수 있습니다.\n\nCDN 캐시: 켜져 있으면 없는 팩을 플레이 중 필요할 때 자동으로 받아 packs/ 에 저장하므로 미리 받지 않아도 됩니다. 이 방식으로 packs/ 를 채울 때는 게임 화면보다 elichika를 앞(포그라운드)에 띄워 두어야 다운로드가 끊기지 않고 끝납니다.\n\n탭: “콘솔” = 서버 제어·다운로드·로그 · “서버 설정” / “유저 관리” = 서버 웹 UI · “서버 콘텐츠” = 개발 도구 · “에셋 편집툴” = 모딩 도구 · “3D 모델” = 의상 보기·편집 · “3D MV” = MV 편집(초기 단계).\n\n폴더 (Download/sukusta): extracted = 복호화된 모델(편집 입력) · modded = 편집된 번들(편집 출력) · suit / live / card / livetimeline = 애드온 드롭 폴더 · sql = DB 패치 · packs = 게임 팩 캐시 · backup = DB 백업 · logs = elichika.log.\n\n설치한 모드 파일은 CDN 캐시 설정과 관계없이 Elichika에서 자동으로 제공합니다. 캐시를 끄면 없는 원본 파일은 기존 CDN에서 받고 새로 저장하지 않으며, 이미 받은 파일은 유지됩니다. 원본 게임 CDN 주소는 유지하세요. 서버 설정과 유저 관리는 게임 서버를 켜지 않아도 사용할 수 있습니다.</string>
 
     <!-- console controls -->
     <string name="btn_share_log">기록 공유</string>
