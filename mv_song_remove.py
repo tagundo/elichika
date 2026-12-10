@@ -1248,7 +1248,9 @@ def main(argv=None):
         if args.remove is not None:
             if not args.token:
                 parser.error("--remove needs --token from --review")
-            result = remove(root, args.remove, review_token=args.token)
+            # With --json, progress goes to stderr so stdout holds only the result.
+            log = (lambda message: print(message, file=sys.stderr)) if args.json else print
+            result = remove(root, args.remove, review_token=args.token, log=log)
             print(json.dumps(result, ensure_ascii=False) if args.json else f"Removed. Backup: {result['backup']}")
             for warning in result["warnings"]:
                 print(f"Warning: {warning}")
