@@ -287,6 +287,150 @@ class SourceRules(unittest.TestCase):
         self.assertEqual(summary["records"], len(entries))
 
 
+def music_table(rows_by_id):
+    """A synthetic live_datas.bin: s_music_datas rows (id, group, slots, clock) at the real base and stride."""
+    import struct
+
+    data = bytearray(source.MUSIC_BASE + source.MUSIC_ROWS * source.MUSIC_STRIDE)
+    for index, (music_id, group, slots, clock) in enumerate(rows_by_id):
+        offset = source.MUSIC_BASE + index * source.MUSIC_STRIDE
+        struct.pack_into("<II", data, offset, music_id, music_id)
+        struct.pack_into("<I", data, offset + 0x10, group)
+        struct.pack_into("<I", data, offset + 0x18, len(slots))
+        struct.pack_into(f"<{len(slots)}i", data, offset + 0x1C, *slots)
+        struct.pack_into("<f", data, offset + 0x104, clock)
+    return bytes(data)
+
+
+def stage_table(series_by_stage):
+    import struct
+
+    data = bytearray(source.STAGE_BASE + (len(series_by_stage) + 1) * source.STAGE_STRIDE)
+    for index, (stage, series) in enumerate(series_by_stage):
+        offset = source.STAGE_BASE + index * source.STAGE_STRIDE
+        struct.pack_into("<2i", data, offset, stage, stage)
+        struct.pack_into("<i", data, offset + 0x28, series)
+    return bytes(data)
+
+
+AUDIO_MEMBER = "H/01_AUDIO/sifac_input/sound/dlc/MUSIC_0580.awb"
+REST_MEMBER = "H/02_SOURCE/sifac_extracted_extracted/chr/c05/model/mod_05_rin.bmarc"
+
+
+def inventory_record(**override):
+    record = {
+        "id": "0580", "title": {"romaji": "Koi no Signal Rin Rin Rin!"}, "lyric_file_token": "koinosigunarurin",
+        "folder_files": {"0580": {"zip_member": "live/0580/0580.pac", "sha256": sha256(b"song").hexdigest()},
+                         "c05_0580": {"zip_member": "live/0580/c05_0580.pac", "sha256": sha256(b"chara").hexdigest()}},
+        "members": [{"slot": 1, "sifac_chara_id": 5, "name_from_motion_file": "rin"}],
+        "camera": [{"file": "scene.pac/camera_anim_0580_00_main.bscam"}],
+        "timelines": {"lipsync": [{"file": "timeline.pac/score_0580_lyrics_koinosigunarurin.btlb"}],
+                      "stage": [{"file": "timeline.pac/scene_stage_0580_00.btlb"}]},
+        "audio": {"files": [{"awb": "MUSIC_0580", "path": "research ZIP:" + AUDIO_MEMBER,
+                             "sha256": sha256(b"awb").hexdigest(), "md5_matches_acb": True,
+                             "hca_samples_equal_acb": True}]},
+        "sifas": {"matches": [{"music_id": 70, "lives": [{"live_id": 50070, "regions": ["gl", "jp"]},
+                                                         {"live_id": 10070, "regions": ["gl", "jp"]},
+                                                         {"live_id": 10001, "regions": ["jp"]}]}]},
+    }
+    record.update(override)
+    return record
+
+
+class DerivedConfig(unittest.TestCase):
+    def setUp(self):
+        import sifac_port_config as config
+
+        self.config = config
+        self.folder = tempfile.TemporaryDirectory()
+        root = Path(self.folder.name)
+        (root / "live_datas.bin").write_bytes(music_table([(580, 0, [5], 715.0), (220, 0, [1, 5], 980.0),
+                                                           (1470, 1, [11], 0.0)]))
+        (root / "stage_datas.bin").write_bytes(stage_table([(11, 0), (101, 1)]))
+        self.host = {"stock": "S", "blender": "B", "python": "P", "diskFloorBytes": 1, "buildEpoch": 2,
+                     "tools": {"t": 1}, "liveDatas": str(root / "live_datas.bin"),
+                     "stageDatas": str(root / "stage_datas.bin"), "songsJson": "J", "liveZip": str(root / "live.zip"),
+                     "researchZip": str(root / "research.zip"), "dataRoot": str(root / "data")}
+        self.stages = {"stages": {"st011": {"id": "st011"}, "st101": {"id": "st101"}}}
+        self.root = root
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def derive(self, record, stage="st011", song="0580"):
+        return self.config.derive(song, inventory={"songs": [record]}, host=self.host, stages=self.stages,
+                                  stage_id=stage)
+
+    def test_every_song_value_comes_from_the_inventory(self):
+        found = self.derive(inventory_record())
+        self.assertEqual(found["titleSlug"], "KoiNoSignalRinRinRin")
+        self.assertEqual(found["sifasMatchLive"], 10070)  # lowest GL live of the one matched SIFAS music
+        self.assertEqual(found["score"], "score_0580_00_koinosigunarurin_ch1.scd")
+        self.assertEqual(found["lyrics"], "score_0580_lyrics_koinosigunarurin.btlb")
+        self.assertEqual(found["camera"], "camera_anim_0580_00_main.bscam")
+        self.assertEqual(found["stageBtlb"], "scene_stage_0580_00.btlb")
+        self.assertEqual(found["inputs"]["p0Files"], ["MUSIC_0580.awb", "mod_05_rin.bmarc"])
+        self.assertEqual(found["inputs"]["restModels"], {"5": "mod_05_rin.bmarc"})
+        self.assertEqual(found["inputs"]["intake"]["audio"], {AUDIO_MEMBER: sha256(b"awb").hexdigest()})
+        self.assertEqual(found["stage"], {"id": "st011"})
+        self.assertIsNone(self.derive(inventory_record(sifas={"matches": []}))["sifasMatchLive"])
+
+    def test_refusals(self):
+        cases = [
+            (inventory_record(), "st101", "series"),  # mu's song on an Aqours stage
+            (inventory_record(), "st099", "registry"),
+            (inventory_record(camera=[{"file": "scene.pac/camera_anim_0580_00_main.bscam"},
+                                      {"file": "scene.pac/camera_anim_0580_11_fin.bscam"}]), "st011", "G15"),
+            (inventory_record(audio={"files": [{"awb": "MUSIC_0580", "path": "music.awb#3", "sha256": "0",
+                                                "md5_matches_acb": True, "hca_samples_equal_acb": True}]}),
+             "st011", "music.awb"),
+            (inventory_record(audio={"files": [{"awb": "MUSIC_0580", "path": "research ZIP:" + AUDIO_MEMBER,
+                                                "sha256": "0", "md5_matches_acb": False,
+                                                "hca_samples_equal_acb": True}]}), "st011", "ACB"),
+            (inventory_record(members=[{"slot": 1, "sifac_chara_id": 1, "name_from_motion_file": "honoka"}]),
+             "st011", "slots"),
+            (inventory_record(sifas={"matches": [{"lives": []}, {"lives": []}]}), "st011", "exactly one"),
+        ]
+        for record, stage, needle in cases:
+            with self.subTest(needle=needle), self.assertRaises(Exception) as caught:
+                self.derive(record, stage)
+            self.assertIn(needle, str(caught.exception))
+        with self.assertRaises(Exception):  # Aqours: the stage cue lane is not decoded (G4b)
+            self.derive(inventory_record(id="1470"), "st101", song="1470")
+
+    def test_intake_streams_exactly_the_inputs_and_checks_hashes(self):
+        import zipfile
+
+        with zipfile.ZipFile(self.root / "live.zip", "w") as archive:
+            archive.writestr("live/0580/0580.pac", b"song")
+            archive.writestr("live/0580/c05_0580.pac", b"chara")
+            archive.writestr("live/0570/0570.pac", b"other")
+        with zipfile.ZipFile(self.root / "research.zip", "w") as archive:
+            archive.writestr(AUDIO_MEMBER, b"awb")
+            archive.writestr(REST_MEMBER, b"rest")
+            archive.writestr("H/02_SOURCE/sifac_extracted_extracted/chr/c06/model/mod_06_maki.bmarc", b"maki")
+        found = self.derive(inventory_record())
+        dest = self.root / "data/0580/c1"
+        receipt = self.config.intake(found, dest)
+        self.assertEqual(sorted(path.name for path in dest.iterdir()),
+                         ["0580.pac", "MUSIC_0580.awb", "c05_0580.pac", "mod_05_rin.bmarc"])
+        self.assertEqual(receipt["members"][REST_MEMBER]["sha256"], sha256(b"rest").hexdigest())
+        with self.assertRaises(Exception):  # not a fresh directory
+            self.config.intake(found, dest)
+        bad = self.derive(inventory_record(folder_files={"0580": {"zip_member": "live/0580/0580.pac",
+                                                                  "sha256": sha256(b"x").hexdigest()}}))
+        with self.assertRaises(Exception):  # inventory sha256 mismatch
+            self.config.intake(bad, self.root / "data/0580/c2")
+
+    def test_rest_model_member_must_be_unique(self):
+        names = [REST_MEMBER, "elsewhere/chr/c05/model/mod_05_rin.bmarc"]
+        with self.assertRaises(Exception):
+            self.config.research_rest_members(names, ["mod_05_rin.bmarc"])
+        with self.assertRaises(Exception):
+            self.config.research_rest_members([REST_MEMBER], ["mod_06_maki.bmarc"])
+        self.assertEqual(self.config.research_rest_members([REST_MEMBER], ["mod_05_rin.bmarc"]), [REST_MEMBER])
+
+
 class LiveIds(unittest.TestCase):
     def test_rule_and_range(self):
         import mv_studio_manage as manage
@@ -346,6 +490,14 @@ class DriverCli(unittest.TestCase):
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stdout)
         self.assertIn("--repro-against", done.stdout)
+        self.assertIn("--song", done.stdout)
+
+    def test_song_mode_needs_stage_host_and_one_path(self):
+        for argv in (["--song", "0580", "W"], ["--song", "0580", "--stage", "st011", "--host", "H", "C", "W"],
+                     ["ONLY_ONE_PATH"]):
+            done = subprocess.run([sys.executable, "-I", "-B", str(HERE / "port_song.py"), *argv],
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+            self.assertEqual(done.returncode, 2, done.stdout)
 
 
 if __name__ == "__main__":

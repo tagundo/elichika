@@ -1,8 +1,17 @@
 """port_song: build one SIFAC song as a SIFAS MV base port (.sifasmv), end to end, from source bytes only.
 
-usage: python3 -I -B port_song.py CONFIG.json WORK_DIR [--until STEP] [--force STEP ...] [--repro-against OTHER_WORK]
+usage: python3 -I -B port_song.py --song ID --stage stNNN --host HOST.json [--stages STAGES.json] WORK_DIR [options]
+       python3 -I -B port_song.py CONFIG.json WORK_DIR [options]
+options: [--until STEP] [--force STEP ...] [--repro-against OTHER_WORK]
+
+With --song the config is derived from the source inventory (sifac_port_config.derive: every song value comes from the
+inventory or the source tables, host paths from HOST.json, the stage entry from the stage registry, default
+HOST.json's "stages") and written to WORK/config.json; the inputs are streamed out of the supplied ZIPs into the fresh
+directory <host dataRoot>/<ID>/<WORK name> (step PI).
 
 Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WORK/timing.jsonl with start/end UTC):
+  PI  intake      (derived configs) the song PACs from live.zip, the audio and rest models from the research ZIP, each
+                  checked against the inventory sha256 where it has one
   P0  source      s_music_datas row (cast, clock, group), refusals, song PAC hashes against the inventory, flatten the
                   song PACs into WORK/src (untrusted bytes: parsed only, never executed)
   P2  stock       template rule (sifac_port_stock.template_for), default suit per slot member, verified stock packs
@@ -35,7 +44,8 @@ import sys
 import time
 
 SCHEMA = "sifac-port-song/1"
-STEPS = ("P0", "P2", "P6", "P3", "P7", "P1", "P9", "P10", "P12", "P11")
+STEPS = ("PI", "P0", "P2", "P6", "P3", "P7", "P1", "P9", "P10", "P12", "P11")
+SOURCE_NAMES = ("score", "lyrics", "camera", "stageBtlb")
 
 
 class PortError(RuntimeError):
@@ -195,6 +205,8 @@ def p0_source(run):
             with open(src / leaf, "xb") as stream:
                 stream.write(value)
             written[leaf] = sha256(value).hexdigest()
+    absent = {key: c[key] for key in SOURCE_NAMES if c[key] not in written}
+    check(not absent, f"{song}: the song PACs hold no {absent}")
     (run.path("src-index.json")).write_text(json.dumps({"entries": entries, "written": written}, indent=1) + "\n")
     return {"music": music, "inputs": hashes, "entries": len(entries), "written": len(written),
             "title": record["title"]["en"], "members": record.get("members")}
@@ -342,11 +354,32 @@ def p1_stage(run):
         (out / "compose" / name).unlink(missing_ok=True)  # intermediates: hashed in bundles.sha256
     for name in ("r4-stage.unity3d", "r5-stage.unity3d"):
         (out / "layers" / name).unlink(missing_ok=True)
+    # The compose's palette argument is the gameplay controller selector: compile_program reads it only for a GMK cue
+    # whose materialPalette selectorMode is 1. Those cues come from the pinned stage ledger; none may be commanded
+    # by this song's compiled cue events, else the argument would reach the song without a source value.
+    selector_cues = _controller_palette_cues(stage)
+    commanded = sorted({event["cue.id"] for event in report["cues"]["events"]} & set(selector_cues))
+    check(not commanded, f"cues {commanded} read the gameplay controller palette {stage['palette']}: the selector is "
+                         "not a source value for this song")
     return {"cues": len(report["cues"]["events"]), "motion": report["motion"]["sha256"],
+            "controllerPalette": {"argument": stage["palette"], "selectorCues": selector_cues,
+                                  "commandedSelectorCues": commanded},
             "scene": report["scene"]["scene"], "bindings": {k: report["bindings"][k] for k in
                                                             ("transformBindings", "materialBindings",
                                                              "nodeAlphaBindings")},
             "bundles": (out / "bundles.sha256").read_text().split("\n")}
+
+
+def _controller_palette_cues(stage):
+    """{GMK cue id: name} of the stage cues whose material palette is chosen by the gameplay controller."""
+    path = Path(stage["ledger"])
+    check(file_sha256(path) == stage["ledgerSha256"], "The stage library ledger differs from its pin.")
+    found = {}
+    for record in json.loads(path.read_text())["records"]:
+        decoded = record.get("decoded")  # a dict for GMK cues; other record kinds hold lists or nothing
+        if isinstance(decoded, dict) and (decoded.get("materialPalette") or {}).get("selectorMode") == 1:
+            found[decoded["id"]] = decoded["name"]
+    return dict(sorted(found.items()))
 
 
 def p9_register(run):
@@ -566,22 +599,75 @@ def gate_repro_runs(run, other):
             "runs": [str(run.work), str(other)]}
 
 
+def derive_config(args, work):
+    """--song mode: the config from the inventory, host file and stage registry; written to WORK/config.json."""
+    sys.path[:0] = [str(Path(__file__).resolve().parent)]
+    import sifac_port_config as derive
+
+    host = derive.load_json(args.host)
+    stages = derive.load_json(args.stages or host["stages"])
+    start, clock = utc(), time.monotonic()
+    config = derive.derive(args.song, inventory=derive.load_json(host["songsJson"]), host=host, stages=stages,
+                           stage_id=args.stage, revision=args.revision)
+    config["inputs"]["p0"] = str(Path(host["dataRoot"]).resolve() / args.song / work.name)
+    work.mkdir(parents=True, exist_ok=True)
+    target = work / "config.json"
+    text = json.dumps(config, indent=1, ensure_ascii=False) + "\n"
+    if target.is_file():
+        check(target.read_text() == text, f"{target} holds another config; use a fresh WORK or the config form")
+    else:
+        target.write_text(text)
+    return config, {"step": "PC", "start_utc": start, "end_utc": utc(), "seconds": round(time.monotonic() - clock, 3),
+                    "rc": 0, "inputs_sha": sha256(canonical([args.song, args.stage, args.revision, host, stages])
+                                                  .encode()).hexdigest(),
+                    "outputs_sha": {"config.json": sha256(text.encode()).hexdigest()}}
+
+
+def p_intake(run):
+    import sifac_port_config as derive
+
+    receipt = derive.intake(run.config, run.config["inputs"]["p0"])
+    run.path("intake.json").write_text(json.dumps(receipt, indent=1) + "\n")
+    return receipt
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("config", type=Path)
-    parser.add_argument("work", type=Path)
+    parser.add_argument("paths", type=Path, nargs="+", metavar="[CONFIG] WORK")
+    parser.add_argument("--song", help="derive the config of this SIFAC song id (needs --stage and --host)")
+    parser.add_argument("--stage", help="stage registry id, e.g. st011")
+    parser.add_argument("--host", type=Path, help="host file: tool, stock, Blender, ZIP and data paths")
+    parser.add_argument("--stages", type=Path, help="stage registry (default: the host file's 'stages')")
+    parser.add_argument("--revision", type=int, default=1, help="base revision n of the pack name -B<n>")
     parser.add_argument("--until", choices=STEPS)
     parser.add_argument("--force", action="append", choices=STEPS, default=[])
     parser.add_argument("--repro-against", type=Path, metavar="OTHER_WORK",
                         help="G-REPRO: compare this run's pack and ledger with another clean run of the same config")
     args = parser.parse_args(argv)
-    config = json.loads(args.config.read_text())
+    if args.song is not None:
+        if len(args.paths) != 1 or not args.stage or not args.host:
+            parser.error("--song needs --stage, --host and exactly one path (WORK)")
+        work = args.paths[0].resolve()
+        config, derived = derive_config(args, work)
+    else:
+        if len(args.paths) != 2:
+            parser.error("give CONFIG WORK, or --song ID --stage stNNN --host HOST.json WORK")
+        config, derived = json.loads(args.paths[0].read_text()), None
+        work = args.paths[1].resolve()
     # Tools run with cwd=/ (run_trusted), so every path the driver passes on must be absolute.
-    run = Run(config, args.work.resolve(), args.force)
+    run = Run(config, work, args.force)
+    if derived is not None:
+        run._log(derived["step"], derived["start_utc"], derived["end_utc"], derived["seconds"], derived["rc"],
+                 derived["inputs_sha"], derived["outputs_sha"])
     c = config
     src = lambda name: run.path("src", name)  # noqa: E731
     p0 = Path(c["inputs"]["p0"])
-    plan = [
+    intake = c["inputs"].get("intake")
+    plan = [] if intake is None else [
+        ("PI", lambda: {"spec": canonical(intake), "p0Files": canonical(c["inputs"]["p0Files"]), "p0": str(p0)},
+         lambda: [str(p0 / Path(name).name) for name in (*sorted(intake["songPacs"]), *c["inputs"]["p0Files"])],
+         p_intake)]
+    plan += [
         ("P0", lambda: {"liveDatas": Path(c["inputs"]["liveDatas"]), "songs": Path(c["inputs"]["songsJson"]),
                         **{n: p0 / n for n in sorted(os.listdir(p0))}}, lambda: [], p0_source),
         ("P2", lambda: {"stock": file_sha256(Path(c["stock"]) / "assets/db/gl/masterdata.db"),
