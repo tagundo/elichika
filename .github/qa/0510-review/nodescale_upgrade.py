@@ -289,8 +289,9 @@ def _device_sha(device, path):
 
 
 def _file_mode(device, path):
-    """Owner, group, mode and link count (what the game server needs); the inode is reported separately."""
-    return device.run('shell', 'stat', '-c', '%u:%g %a %h', path, timeout=30).strip()
+    """Owner, group, mode and link count (what the game server needs); the inode is reported separately. One token:
+    adb shell joins its arguments with spaces for the device shell, so a format with spaces would split."""
+    return device.run('shell', 'stat', '-c', '%u:%g:%a:%h', path, timeout=30).strip()
 
 
 def _inode(device, path):

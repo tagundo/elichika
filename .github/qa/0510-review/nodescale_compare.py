@@ -26,6 +26,7 @@ With predecessorPackage (upgrade profiles):
 """
 
 import argparse
+import importlib.util
 import json
 import math
 from pathlib import Path
@@ -347,11 +348,18 @@ def compare_edited(report, profile):
         travel = root_travel(profile, costumes, held, views, issues)
     upgrade = None
     if profile.get('predecessorPackage'):
-        from nodescale_upgrade import check as upgrade_check
-        upgrade = upgrade_check(report.get('upgrade') or {}, profile)
+        upgrade = _upgrade_module().check(report.get('upgrade') or {}, profile)
         issues += [f'E7 {issue}' for issue in upgrade['issues']]
     return {'pass': not issues, 'issues': issues, 'cues': cues, 'diagnostics': diagnostics,
             'editedRoster': edited_roster, 'rootTravel': travel, 'upgrade': upgrade}
+
+
+def _upgrade_module():
+    """nodescale_upgrade from this file's own folder (python -I does not put the script folder on sys.path)."""
+    spec = importlib.util.spec_from_file_location('nodescale_upgrade_check', Path(__file__).with_name('nodescale_upgrade.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _gap(a, b, axes=(0, 1, 2)):
