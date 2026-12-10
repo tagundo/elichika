@@ -1895,6 +1895,114 @@ def _clean_userdata(repo_root, live_id, ids, suits):
     return dict(sorted(changed.items()))
 
 
+_SCENE_STAGE_KEY = re.compile(r"mvstage_[0-9a-f]{16}\Z")
+
+
+def _scene_deletions(database, region, live_id, walk):
+    """Rows an installed song pack adds beside its own timelines, when only this song uses them.
+
+    A song pack (mv_song_pack) can add the body timelines its timeline depends on, a custom stage (m_live_stage,
+    stage and stage_dependency rows and its live:<stage id> package) and a prop skeleton. ``_walk`` follows
+    neither, so they stayed after a removal and a fresh install of the same song then met them as conflicting
+    rows. A row is removed only where it uses one of the packs the song owns (``walk["packs"]``) and nothing
+    outside the removed song refers to its key; a custom stage key (mvstage_<16 hex>) is removed on both
+    platforms once its Android rows are the song's own.
+    """
+    assets, owned = walk["assets"], set(walk["packs"])
+    if not assets or not owned:
+        return []
+    schemas = _asset_schemas(region)
+    android = [schema for schema in schemas if schema.startswith("asset_a_")]
+    items = []
+
+    def owns(schema, table, key):
+        if not _table_exists(database, schema, table):
+            return False
+        row = database.execute(f"SELECT pack_name FROM {schema}.{_quote(table)} WHERE asset_path=?", (key,)).fetchone()
+        return row is not None and row[0] in owned
+
+    def remove(table, dependency_table, key, where_owned=True):
+        for schema in schemas:
+            if where_owned and not owns(schema, table, key):
+                continue
+            for name in (dependency_table, table):
+                if _table_exists(database, schema, name):
+                    items.append((schema, name, "asset_path=?", (key,)))
+
+    # Body timelines the song's timelines depend on (live_timeline_dependency), followed transitively.
+    removed, found = set(walk["timelines"]), []
+    frontier = sorted(removed)
+    while frontier:
+        key = frontier.pop()
+        dependencies = set()
+        for schema in schemas:
+            if _table_exists(database, schema, "live_timeline_dependency"):
+                dependencies.update(row[0] for row in database.execute(
+                    f"SELECT dependency FROM {schema}.live_timeline_dependency WHERE asset_path=?", (key,)))
+        for dependency in sorted(dependencies - removed):
+            holders = set()
+            for schema in schemas:
+                if _table_exists(database, schema, "live_timeline_dependency"):
+                    holders.update(row[0] for row in database.execute(
+                        f"SELECT asset_path FROM {schema}.live_timeline_dependency WHERE dependency=?", (dependency,)))
+            if (holders - removed or database.execute("SELECT 1 FROM m_live_3d_asset WHERE timeline=? LIMIT 1",
+                                                      (dependency,)).fetchone()
+                    or not any(owns(schema, "live_timeline", dependency) for schema in schemas)):
+                continue
+            removed.add(dependency)
+            found.append(dependency)
+            frontier.append(dependency)
+    for key in found:
+        remove("live_timeline", "live_timeline_dependency", key)
+
+    marks = _marks(assets)
+    rows = database.execute(f"SELECT DISTINCT live_stage_master_id, live_prop_skeleton_asset_path FROM m_live_3d_asset "
+                            f"WHERE id IN ({marks})", tuple(assets)).fetchall()
+    # The song's prop skeletons.
+    for prop in sorted({row[1] for row in rows if isinstance(row[1], str) and row[1]}):
+        if not database.execute(f"SELECT 1 FROM m_live_3d_asset WHERE live_prop_skeleton_asset_path=? "
+                                f"AND id NOT IN ({marks}) LIMIT 1", (prop, *assets)).fetchone():
+            remove("live_prop_skeleton", "live_prop_skeleton_dependency", prop)
+    # The song's custom stage.
+    for stage_id in sorted({row[0] for row in rows if type(row[0]) is int}):
+        stage = database.execute("SELECT stage_model_asset_path FROM m_live_stage WHERE id=?", (stage_id,)).fetchone() \
+            if _table_exists(database, "main", "m_live_stage") else None
+        key = stage[0] if stage is not None else None
+        if not isinstance(key, str) or not _SCENE_STAGE_KEY.fullmatch(key) or database.execute(
+                "SELECT 1 FROM m_live_stage WHERE stage_model_asset_path=? AND id<>? LIMIT 1", (key, stage_id)).fetchone():
+            continue
+        shared = False
+        for (table,) in database.execute("SELECT name FROM main.sqlite_master WHERE type='table'").fetchall():
+            if table == "m_live_stage" or "live_stage_master_id" not in _columns(database, "main", table):
+                continue
+            query, values = f"SELECT 1 FROM main.{_quote(table)} WHERE live_stage_master_id=?", [stage_id]
+            if table == "m_live_3d_asset":
+                query += f" AND id NOT IN ({marks})"
+                values.extend(assets)
+            elif table == "m_live_mv":
+                query += " AND live_id<>?"
+                values.append(live_id)
+            if database.execute(query + " LIMIT 1", values).fetchone():
+                shared = True
+                break
+        if shared or not all(owns(schema, "stage", key) for schema in android
+                             if _table_exists(database, schema, "stage") and database.execute(
+                                 f"SELECT 1 FROM {schema}.stage WHERE asset_path=?", (key,)).fetchone()) \
+                or not any(owns(schema, "stage", key) for schema in android):
+            continue
+        package = f"live:{stage_id}"
+        items.append(("main", "m_live_stage", "id=?", (stage_id,)))
+        remove("stage", "stage_dependency", key, where_owned=False)
+        if all(database.execute(f"SELECT 1 FROM {schema}.m_asset_package_mapping WHERE package_key=? AND pack_name IN "
+                                f"({_marks(owned)})", (package, *sorted(owned))).fetchone()
+               for schema in android if database.execute(
+                   f"SELECT 1 FROM {schema}.m_asset_package WHERE package_key=?", (package,)).fetchone()):
+            for schema in schemas:
+                items.append((schema, "m_asset_package_mapping", "package_key=?", (package,)))
+                items.append((schema, "m_asset_package", "package_key=?", (package,)))
+    return items
+
+
 def _deletions(database, region, live_id, walk):
     """(schema, table, where, params) for every owned row of the song."""
     items = [("main", "m_live", "live_id=?", (live_id,)), ("main", "m_live_mv", "live_id=?", (live_id,)),
@@ -1939,6 +2047,7 @@ def _deletions(database, region, live_id, walk):
         if walk["main"]:
             items.append((schema, "m_asset_package_mapping", f"package_key='main' AND pack_name IN "
                                                              f"({_marks(walk['main'])})", tuple(walk["main"])))
+    items.extend(_scene_deletions(database, region, live_id, walk))
     return items
 
 

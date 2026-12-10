@@ -1069,6 +1069,134 @@ class RemoveTests(StudioCase):
             self.remove(93000, token=plan["review_token"])
         self.assertEqual(len(manage.list_mv_songs(self.root, region="gl")), 1)
 
+    def add_pack_scene(self):
+        """What a song pack adds beside its timeline: a body timeline, a custom stage with its package, a prop."""
+        body_pack, stage_pack, prop_pack = (f"mvstudio_{digit * 16}_{digit * 12}" for digit in "abc")
+        stage_id, stage_key, prop, body = 1900000001, "mvstage_0123456789abcdef", "pp000001", "bd000001"
+        master = self.gl / "masterdata.db"
+        timeline_key, = query(master, "SELECT timeline FROM m_live_3d_asset WHERE id=9300001")[0]
+        with closing_db(master) as database:
+            database.execute("INSERT INTO m_live_stage VALUES (?,?)", (stage_id, stage_key))
+            database.execute("UPDATE m_live_3d_asset SET live_stage_master_id=?, live_prop_skeleton_asset_path=? "
+                             "WHERE id=9300001", (stage_id, prop))
+            database.execute("UPDATE m_live_mv SET live_stage_master_id=? WHERE live_id=93000", (stage_id,))
+            owned, = database.execute(f"SELECT owned FROM {manage.SONGS} WHERE live_id=93000").fetchone()
+            owned = json.loads(owned)
+            owned["packs"].update({body_pack: 11, stage_pack: 22, prop_pack: 33})
+            database.execute(f"UPDATE {manage.SONGS} SET owned=? WHERE live_id=93000", (json.dumps(owned),))
+        for catalog in self.catalogs():
+            android = catalog.name.startswith("asset_a_")
+            with closing_db(catalog) as database:
+                database.executescript(
+                    "CREATE TABLE stage (asset_path TEXT PRIMARY KEY, pack_name TEXT, head INTEGER, size INTEGER, "
+                    "key1 INTEGER, key2 INTEGER);"
+                    "CREATE TABLE stage_dependency (asset_path TEXT, dependency TEXT, PRIMARY KEY (asset_path,dependency));"
+                    "CREATE TABLE live_prop_skeleton (asset_path TEXT PRIMARY KEY, pack_name TEXT, head INTEGER, "
+                    "size INTEGER, key1 INTEGER, key2 INTEGER);"
+                    "CREATE TABLE live_prop_skeleton_dependency (asset_path TEXT, dependency TEXT, "
+                    "PRIMARY KEY (asset_path,dependency));")
+                database.execute("INSERT INTO stage VALUES (?,?,0,22,?,?)",
+                                 (stage_key, stage_pack if android else "stockstage", 0 if android else 5,
+                                  0 if android else 6))
+                database.execute("INSERT INTO stage VALUES ('s101','stockstage',0,9,1,1)")
+                database.executemany("INSERT INTO stage_dependency VALUES (?,?)", [(stage_key, "§a"), ("s101", "§a")])
+                database.execute("INSERT INTO m_asset_pack VALUES ('stockstage',0)")
+                database.execute("INSERT INTO m_asset_package VALUES (?,'v',2)", (f"live:{stage_id}",))
+                database.execute("INSERT INTO m_asset_package_mapping VALUES (?,'stockstage',9,NULL,0,0)",
+                                 (f"live:{stage_id}",))
+                if android:
+                    database.execute("INSERT INTO m_asset_package_mapping VALUES (?,?,22,NULL,0,0)",
+                                     (f"live:{stage_id}", stage_pack))
+                    database.execute("INSERT INTO m_asset_package_mapping VALUES ('live:9300001',?,33,NULL,0,0)",
+                                     (prop_pack,))
+                    database.execute("INSERT INTO live_prop_skeleton VALUES (?,?,0,33,0,0)", (prop, prop_pack))
+                    database.execute("INSERT INTO live_prop_skeleton_dependency VALUES (?,'§p')", (prop,))
+                    database.execute("INSERT INTO live_timeline VALUES (?,?,0,11,0,0)", (body, body_pack))
+                    database.execute("INSERT INTO live_timeline_dependency VALUES (?,?)", (timeline_key, body))
+                    database.executemany("INSERT INTO m_asset_pack VALUES (?,0)",
+                                         [(body_pack,), (stage_pack,), (prop_pack,)])
+        static = self.root / "static"
+        for pack in (body_pack, stage_pack, prop_pack):
+            (static / pack).write_bytes(pack.encode())
+        return {"packs": (body_pack, stage_pack, prop_pack), "stage": (stage_id, stage_key), "prop": prop,
+                "body": body, "timeline": timeline_key}
+
+    def scene_rows(self, scene):
+        found = []
+        for catalog in self.catalogs():
+            for table, key in (("stage", scene["stage"][1]), ("stage_dependency", scene["stage"][1]),
+                               ("live_prop_skeleton", scene["prop"]), ("live_prop_skeleton_dependency", scene["prop"]),
+                               ("live_timeline", scene["body"])):
+                found.extend((catalog.name, table) for _ in query(catalog, f"SELECT 1 FROM {table} WHERE asset_path=?",
+                                                                    (key,)))
+            found.extend((catalog.name, "package") for _ in query(
+                catalog, "SELECT 1 FROM m_asset_package WHERE package_key=?", (f"live:{scene['stage'][0]}",)))
+        return found
+
+    def test_removal_also_removes_a_song_packs_body_timeline_stage_and_prop(self):
+        self.full()
+        scene = self.add_pack_scene()
+        plan = manage.plan_remove_mv_song(self.root, region="gl", live_id=93000)
+        self.assertEqual(plan["blocked"], [])
+        self.assertEqual(plan["summary"]["rows"]["masterdata"]["m_live_stage"], 1)
+        self.assertEqual(plan["summary"]["rows"]["asset_a_en"]["stage"], 1)
+        self.assertEqual(plan["summary"]["rows"]["asset_i_en"]["stage"], 1)
+        self.assertEqual(plan["summary"]["rows"]["asset_a_en"]["live_prop_skeleton"], 1)
+        self.assertNotIn("live_prop_skeleton", plan["summary"]["rows"]["asset_i_en"])
+        self.assertTrue(set(scene["packs"]) <= set(plan["summary"]["packs"]["quarantine"]))
+        removed = self.remove(93000, backup=False)
+        self.assertTrue(set(scene["packs"]) <= set(removed["quarantined"]))
+        self.assertEqual(self.scene_rows(scene), [])
+        self.assertFalse(named_packs(self.catalogs()) & set(scene["packs"]))
+        self.assertFalse(set(scene["packs"]) & set(self.static_files()))
+        master = self.gl / "masterdata.db"
+        self.assertEqual(query(master, "SELECT id FROM m_live_stage ORDER BY id"), [(101,), (102,), (103,)])
+        for catalog in self.catalogs():
+            # Stock rows next to them stay: the stock stage, its pack and dependency.
+            self.assertEqual(query(catalog, "SELECT asset_path FROM stage"), [("s101",)])
+            self.assertEqual(query(catalog, "SELECT asset_path FROM stage_dependency"), [("s101",)])
+            self.assertEqual(query(catalog, "SELECT pack_name FROM m_asset_pack WHERE pack_name='stockstage'"),
+                             [("stockstage",)])
+            self.assertEqual(query(catalog, "SELECT asset_path FROM live_timeline WHERE asset_path LIKE 'bd%'"), [])
+
+    def test_removal_keeps_a_stage_prop_and_body_timeline_another_song_uses(self):
+        self.full()
+        scene = self.add_pack_scene()
+        master = self.gl / "masterdata.db"
+        query(master, "UPDATE m_live_3d_asset SET live_stage_master_id=?, live_prop_skeleton_asset_path=? WHERE id=2501",
+              (scene["stage"][0], scene["prop"]))
+        for catalog in self.catalogs():
+            if catalog.name.startswith("asset_a_"):
+                query(catalog, "INSERT INTO live_timeline_dependency VALUES ('A2501',?)", (scene["body"],))
+        before = self.scene_rows(scene)
+        removed = self.remove(93000, backup=False)
+        self.assertEqual(self.scene_rows(scene), before)
+        self.assertFalse(set(scene["packs"]) & set(removed["quarantined"]))
+        self.assertEqual(set(scene["packs"]) & set(self.static_files()), set(scene["packs"]))
+        self.assertEqual(query(master, "SELECT id FROM m_live_stage WHERE id=?", (scene["stage"][0],)),
+                         [(scene["stage"][0],)])
+
+    def test_removal_keeps_stock_rows_a_song_pack_points_at(self):
+        self.full()
+        scene = self.add_pack_scene()
+        master = self.gl / "masterdata.db"
+        # A stock stage (no mvstage_ key) and a body timeline on a stock pack are never the song's own.
+        query(master, "UPDATE m_live_stage SET stage_model_asset_path='s101' WHERE id=?", (scene["stage"][0],))
+        for catalog in self.catalogs():
+            if catalog.name.startswith("asset_a_"):
+                query(catalog, "UPDATE live_timeline SET pack_name='dance_pack' WHERE asset_path=?", (scene["body"],))
+                query(catalog, "UPDATE live_prop_skeleton SET pack_name='prop_stock' WHERE asset_path=?", (scene["prop"],))
+        self.remove(93000, backup=False)
+        self.assertEqual(query(master, "SELECT id FROM m_live_stage WHERE id=?", (scene["stage"][0],)),
+                         [(scene["stage"][0],)])
+        for catalog in self.catalogs():
+            self.assertEqual(query(catalog, "SELECT asset_path FROM stage ORDER BY asset_path"),
+                             [(scene["stage"][1],), ("s101",)])
+            if catalog.name.startswith("asset_a_"):
+                self.assertEqual(query(catalog, "SELECT pack_name FROM live_timeline WHERE asset_path=?", (scene["body"],)),
+                                 [("dance_pack",)])
+                self.assertEqual(query(catalog, "SELECT pack_name FROM live_prop_skeleton"), [("prop_stock",)])
+
     def test_running_server_refuses_removal(self):
         self.register()
         token = manage.plan_remove_mv_song(self.root, region="gl", live_id=93000)["review_token"]
