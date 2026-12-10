@@ -841,6 +841,9 @@ _MV_REMOVE_STRINGS = {
     "The game data changed during the removal. Review the MV again, then try again.": [
         "삭제하는 동안 게임 데이터가 바뀌었습니다. MV를 다시 확인한 뒤 다시 시도하세요.",
         "削除中にゲームデータが変わりました。MVをもう一度確認してから、やり直してください。"],
+    "Another program is using the game databases. Close the database editor and stop the game server, then try again.": [
+        "다른 프로그램이 게임 데이터베이스를 쓰고 있습니다. 데이터베이스 편집기를 닫고 게임 서버를 멈춘 뒤 다시 시도하세요.",
+        "ほかのプログラムがゲームデータベースを使っています。データベースエディターを閉じ、ゲームサーバーを停止してから、やり直してください。"],
     "There is not enough free space for the backup. Free up some space, then try again.": [
         "백업할 공간이 부족합니다. 공간을 비운 뒤 다시 시도하세요.",
         "バックアップに必要な空き容量が足りません。空き容量を増やしてから、やり直してください。"],

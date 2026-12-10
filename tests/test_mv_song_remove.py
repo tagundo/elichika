@@ -645,6 +645,57 @@ class IncompleteAndBlockedTests(RemoveTestCase):
         self.catalogs_equal_stock()
         self.assertIn(remover.SERVER_UNKNOWN, remover.MESSAGES)
 
+    def test_a_locked_database_or_a_full_disk_is_a_message_and_changes_nothing(self):
+        import errno
+        import subprocess
+
+        install(self.root, self.pack(Song(93004, suit=True)))
+        before, files = dump(self.root), self.game_files()
+        review = remover.plan(self.root, 93004, pack_dirs=[])
+        token = review["review_token"]
+        # A database editor keeps a read transaction open on one catalog: the removal cannot commit.
+        holder = subprocess.Popen([sys.executable, "-I", "-c", (
+            "import sqlite3, sys, time\n"
+            "db = sqlite3.connect(sys.argv[1], isolation_level=None)\n"
+            "db.execute('BEGIN'); db.execute('SELECT count(*) FROM sqlite_master').fetchone()\n"
+            "print('holding', flush=True); time.sleep(30)\n"), str(self.root / GL / "asset_i_zh.db")],
+            stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), "holding")
+            with patch.object(remover, "_TIMEOUT", 0.2):
+                with self.assertRaises(ValueError) as caught:
+                    remover.remove(self.root, 93004, review_token=token, pack_dirs=[], log=None)
+            self.assertEqual(str(caught.exception), remover.LOCKED)
+        finally:
+            holder.kill()
+            holder.wait()
+            holder.stdout.close()
+        self.assertEqual(dump(self.root), before)
+        self.assertEqual(self.game_files(), files)
+        self.assertEqual(self.backups(), [])
+        failures = [
+            (patch.object(manage, "_backup", side_effect=OSError(errno.ENOSPC, "No space left on device")),
+             remover.NO_SPACE),
+            (patch.object(remover, "_apply", side_effect=sqlite3.OperationalError("database or disk is full")),
+             remover.NO_SPACE),
+            (patch.object(remover, "_apply", side_effect=sqlite3.OperationalError("database is locked")),
+             remover.LOCKED),
+        ]
+        for failure, message in failures:
+            with self.subTest(message=message), failure:
+                with self.assertRaises(ValueError) as caught:
+                    remover.remove(self.root, 93004, review_token=token, pack_dirs=[], log=None)
+                self.assertEqual(str(caught.exception), message)
+        self.assertEqual(dump(self.root), before)
+        self.assertEqual(self.backups(), [])
+        with patch.object(remover, "_Rows", side_effect=sqlite3.OperationalError("database is locked")):
+            for call in (lambda: remover.plan(self.root, 93004, pack_dirs=[]), lambda: remover.list_installed(self.root)):
+                with self.assertRaises(ValueError) as caught:
+                    call()
+                self.assertEqual(str(caught.exception), remover.LOCKED)
+        self.remove(93004)
+        self.catalogs_equal_stock()
+
     def test_a_failure_after_the_deletes_rolls_everything_back_and_leaves_no_backup(self):
         song = Song(93004, suit=True)
         install(self.root, self.pack(song))
