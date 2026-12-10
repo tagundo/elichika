@@ -13,8 +13,8 @@ import UnityPy
 from stage_material_blend import (CULL_BACK, CULL_MESH_NOTE, CULL_NOTE, CULL_OFF, EMISSION, EMISSION_CUTOUT,
                                   EMISSION_TWO_SIDED, RULE, bind_source_render_states, emission_two_sided_tree,
                                   plan_source_render_states)
-from test_stage_material_blend import (_STATES, _STOCK, ST011, PrepareStageOptionTests, mad_state, stage_of,
-                                       stock_stage)
+import test_stage_material_blend as blend_tests
+from test_stage_material_blend import _STATES, _STOCK, ST011, mad_state, stage_of, stock_stage
 from webtools.core import sifac_stage_cull, sifac_stage_source
 
 
@@ -107,7 +107,7 @@ class PrepareStageCullTests(unittest.TestCase):
     """prepare_stage reads the BML cull only with cull_rule="mesh_5e" (stand-ins for the decoders and writer)."""
 
     def run_prepare(self, **options):
-        helper = PrepareStageOptionTests("test_default_never_reads_render_states_or_binds")
+        helper = blend_tests.PrepareStageOptionTests("test_default_never_reads_render_states_or_binds")
         with patch.object(sifac_stage_source, "read_model_members",
                           return_value={"bml": b"BML", "mad": b"", "model": "m", "sha256": "0" * 64}) as members, \
                 patch.object(sifac_stage_cull, "read_draw_cull",

@@ -110,7 +110,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                   controller_palette=(9, 9), skip_empty_laser_rig=False, source_render_states=False,
                   source_draw_order=False, byte_quantized_ramps=False, time_varying_takes=False,
                   restore_rest_on_removal=False, l0_lane_ends=False, loop2="lane", material_lane_ends=False,
-                  skinned_draws=False, skin_template=None, node_near_fade=None, cull_rule="generic"):
+                  skinned_draws=False, skin_template=None, node_near_fade=None, cull_rule="generic",
+                  bc7_reserved="pillow"):
     """Compose the editor stage and its motion document.
 
     ``skip_empty_laser_rig`` (default off = the previous behaviour): when the song resolves no source laser
@@ -179,6 +180,12 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     and realizes it per material (``stage_material_blend``, A12a): builtin unlit materials save ``_Cull`` 0 and
     StageEmission materials move to the two-sided StageEmission copy. ``sourceRenderStates`` then records the rule
     and every material's ``cull`` and ``cullSource``.
+
+    ``bc7_reserved`` (default ``"pillow"`` = the previous behaviour): the decode rule of BC7 cube blocks in the
+    reserved mode (block byte 0 == 0), ``load_native(bc7_reserved=...)`` / ``webtools.core.sifac_stage_cube``
+    (A12b, R18 compose finding F1). ``"zero"`` stores RGBA (0, 0, 0, 0) for their texels (the hardware rule) instead
+    of Pillow's (0, 0, 0, 255); every other texel and mip is unchanged. The receipt gains ``cubeDecode`` with every
+    face mip that holds such a block.
     """
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
@@ -196,8 +203,18 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
             "The near-camera node fade needs the source render states and an MV camera with its start frame.")
     require(cull_rule in ("generic", "mesh_5e") and (cull_rule == "generic" or source_render_states),
             "The source cull rule needs the source render states.")
+    require(bc7_reserved in ("pillow", "zero"), "Choose a supported BC7 reserved-mode decode rule.")
     pac = stage_pac or source_dir / "stage/st001.pac"
-    stage = sifac_stage_source.load_native(pac, **({"skinned_draws": True} if skinned_draws else {}))
+    stage = sifac_stage_source.load_native(pac, **({"skinned_draws": True} if skinned_draws else {}),
+                                           **({"bc7_reserved": bc7_reserved} if bc7_reserved != "pillow" else {}))
+    cube_decode = None
+    if bc7_reserved != "pillow":
+        from webtools.core.sifac_stage_cube import BC7_RESERVED_RULE
+
+        cube_decode = {"bc7Reserved": bc7_reserved, "rule": BC7_RESERVED_RULE,
+                       "cubes": {name: {"size": cube.size, "mips": cube.mip_count,
+                                        "reservedBlocks": cube.reserved_blocks()}
+                                 for name, cube in sorted(stage["cubeTextures"].items())}}
     skin = None
     if skinned_draws:
         from stage_scene_skin import add_skinned_draws
@@ -385,6 +402,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                           "sourceEffectPlan": describe_effects(stage_timeline, tracks),
                           **({"laserRigSkipped": True} if empty_lasers else {}),
                           **({"byteQuantizedRamps": byte_ramps} if byte_ramps is not None else {}),
+                          **({"cubeDecode": cube_decode} if cube_decode is not None else {}),
                           **({"sourceLaneEnds": lane_ends} if lane_ends is not None else {}),
                           **({"timeVaryingTakes": takes_receipt} if takes_receipt is not None else {})}
 
@@ -438,6 +456,9 @@ def main():
                              "(needs --node-near-fade-camera-start).")
     parser.add_argument("--node-near-fade-camera-start", type=int,
                         help="The camera frame of song frame 0 for --node-near-fade-camera.")
+    parser.add_argument("--bc7-reserved", choices=("pillow", "zero"), default="pillow",
+                        help="Decode rule of reserved-mode BC7 cube blocks (byte 0 == 0): zero stores RGBA (0, 0, 0, 0) "
+                             "as the hardware does; pillow keeps Pillow's (0, 0, 0, 255).")
     parser.add_argument("--cull-rule", choices=("generic", "mesh_5e"), default="generic",
                         help="With --source-render-states: mesh_5e culls each material as the source draws it (BML "
                              "MESH +0x5e == 0 -> Back, otherwise none); generic keeps Back everywhere.")
@@ -470,7 +491,9 @@ def main():
                                           **({"node_near_fade": {"camera": args.node_near_fade_camera,
                                                                  "cameraStartFrame": args.node_near_fade_camera_start}}
                                              if args.node_near_fade_camera is not None else {}),
-                                          **({"cull_rule": args.cull_rule} if args.cull_rule != "generic" else {}))
+                                          **({"cull_rule": args.cull_rule} if args.cull_rule != "generic" else {}),
+                                          **({"bc7_reserved": args.bc7_reserved}
+                                             if args.bc7_reserved != "pillow" else {}))
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
     (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")
