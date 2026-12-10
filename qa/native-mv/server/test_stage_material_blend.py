@@ -22,8 +22,8 @@ from UnityPy.streams import EndianBinaryReader
 
 import sifac_0540_stage
 from sifac_0540_stage import prepare_stage
-from stage_material_blend import (BUILTIN, BUILTIN_CUTOUT, CULL_NOTE, EMISSION_CUTOUT, SCHEMA, bind_source_render_states,
-                                  plan_source_render_states, source_queue, unity_blend_state)
+from stage_material_blend import (BUILTIN, BUILTIN_CUTOUT, CULL_NOTE, EMISSION_CUTOUT, SCHEMA, alpha_test_level,
+                                  bind_source_render_states, plan_source_render_states, source_queue, unity_blend_state)
 from webtools.core import sifac_native_laser, sifac_native_stage, sifac_stage_emission
 from webtools.core import sifac_stage_material_motion, sifac_stage_program, sifac_stage_source
 
@@ -229,6 +229,38 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(plan_source_render_states({"glass_mt": states["glass_mt"]}, stage, animated)["materials"]
                          ["glass_mt"]["realization"], "unresolved")
 
+    def test_program_less_alpha_test_coverage(self):
+        # The tested level of a texel byte b is b itself (floor(b / 255 * 255.5) in float32).
+        self.assertEqual([alpha_test_level(b) for b in range(256)], list(range(256)))
+
+        def plan_row(state, alpha, name="cut_mt", **stage):
+            return plan_source_render_states({name: state}, stage_of({name: state}, alpha=alpha, **stage))["materials"][name]
+
+        # shadow_mt's words (w2 1: default compare 6 '>' / ref 127): a texture alpha of at most 127 keeps nothing for
+        # any colour; the exact source clip is still what the material realizes.
+        for alpha, discards in ((98, True), (127, True), (128, False), (255, False)):
+            row = plan_row(ST011["shadow_mt"], alpha, "shadow_mt")
+            self.assertEqual((row["realization"], row["alphaTest"], row["reasons"]),
+                             ("builtinUnlitCutout", {"enabled": True, "compare": 6, "reference": 127}, []))
+            self.assertEqual(row["alphaTestCoverage"], {"textureAlphaMax": alpha, "levelBound": alpha,
+                                                        "discardsEveryFragment": discards}, alpha)
+            self.assertEqual([note[:27] for note in row["notes"]], ["discarded as in source: the"] if discards else [])
+        self.assertIn("> 127 with C.a <= 1, so the tested level is at most 98 (texture alpha max 98/255)",
+                      plan_row(ST011["shadow_mt"], 98)["notes"][0])
+        # Generic compare codes (w2 & 0x0c: compare / reference from w7 bytes 3 / 2): no level 0..bound may pass.
+        cases = [(7, 98, 98, False), (7, 99, 98, True), (0, 127, 255, True), (1, 255, 0, False), (4, 0, 255, True),
+                 (4, 1, 0, False), (2, 99, 98, True), (2, 98, 98, False), (3, 0, 0, True), (3, 0, 1, False),
+                 (5, 0, 255, False), (6, 0, 0, True), (6, 0, 1, False)]
+        for compare, reference, alpha, discards in cases:
+            row = plan_row(mad_state(0x4, 0xf9, 0xee, [128, 1, reference, compare], 0), alpha)
+            self.assertEqual((row["realization"], row["alphaTestCoverage"]["discardsEveryFragment"], len(row["notes"])),
+                             ("builtinUnlitCutout", discards, int(discards)), (compare, reference, alpha))
+        self.assertIsNone(plan_row(mad_state(0x4, 0xf9, 0xee, [128, 1, 127, 9], 0), 98)["alphaTestCoverage"])
+        # Only program-less alpha-tested rows get a claim: the programmed cutout (yuka_mark_mt's words) and the cards
+        # (no alpha test) have none, whatever their texture alpha.
+        self.assertNotIn("alphaTestCoverage", plan_row(ST011["yuka_mark_mt"], 98))
+        self.assertNotIn("alphaTestCoverage", plan_row(ST011["godray01_mt"], 0))
+
     def test_unity_state_of_every_preset(self):
         expected = {0: (5, 10, 8, 1, 0, 0), 1: (1, 0, 1, 0, 0, 0), 2: (5, 1, 8, 1, 0, 0), 3: (5, 1, 8, 1, 2, 0),
                     4: (2, 0, 8, 1, 0, 0), 5: (1, 5, 8, 1, 0, 0), 6: (1, 5, 8, 1, 2, 0), 7: (1, 1, 8, 1, 0, 0),
@@ -245,6 +277,48 @@ class PlanTests(unittest.TestCase):
         result, receipt = bind_source_render_states(raw, plan, {}, None)
         self.assertIs(result, raw)
         self.assertEqual(receipt, {key: plan[key] for key in ("schema", "rule", "cull", "materials")})
+
+
+_ST011_INPUTS = os.environ.get("ELICHIKA_TEST_ST011_INPUTS")
+
+
+@unittest.skipUnless(_ST011_INPUTS, "Set ELICHIKA_TEST_ST011_INPUTS to a folder with st011.pac (and SIFAC_TOOLS_DIR).")
+class St011AlphaTestCoverageTest(unittest.TestCase):
+    """Real source (R18 D1b): shadow_mt keeps its exact clip, which discards every fragment, as the source does."""
+
+    def test_shadow_is_discarded_as_in_source(self):
+        from collections import Counter
+
+        pac = Path(_ST011_INPUTS) / "st011.pac"
+        owner = sifac_native_stage._owner
+
+        def heaviest(mesh, joints):  # A1 is a separate adapter; textures and material rows do not depend on the owner
+            try:
+                return owner(mesh, joints)
+            except ValueError:
+                totals = Counter()
+                for influences in mesh.skin:
+                    for joint, weight in influences:
+                        totals[joint] += weight
+                return max(totals, key=totals.get)
+
+        with patch.object(sifac_native_stage, "_owner", heaviest):
+            stage = sifac_stage_source.load_native(pac)
+        states = sifac_stage_source.read_material_render_states(pac, expected_sha256=stage["sha256"])
+        rows = plan_source_render_states(states, stage)["materials"]
+        shadow = rows["shadow_mt"]
+        self.assertEqual((shadow["realization"], shadow["alphaTest"], shadow["queue"], shadow["reasons"]),
+                         ("builtinUnlitCutout", {"enabled": True, "compare": 6, "reference": 127}, 2000, []))
+        # shadowmask: BC7 alpha at most 98/255 (D1b), so no level 0..98 passes '> 127'.
+        self.assertEqual(shadow["alphaTestCoverage"], {"textureAlphaMax": 98, "levelBound": 98,
+                                                       "discardsEveryFragment": True})
+        self.assertEqual([note[:27] for note in shadow["notes"]], ["discarded as in source: the"])
+        # It is the only program-less cutout; the other cutouts are programmed and carry no claim.
+        self.assertEqual({name for name, row in rows.items() if "alphaTestCoverage" in row}, {"shadow_mt"})
+        self.assertEqual(sorted(name for name, row in rows.items() if row["alphaTest"]["enabled"]),
+                         ["kaidan_mark_mt", "shadow_mt", "stndgrass_mt", "yuka_mark_mt"])
+        self.assertFalse(any(note.startswith("discarded") for name, row in rows.items() if name != "shadow_mt"
+                             for note in row["notes"]))
 
 
 class PrepareStageOptionTests(unittest.TestCase):

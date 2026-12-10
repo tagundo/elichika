@@ -116,7 +116,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     render state (``stage_material_blend``, A6 v2): program-less materials draw with the SIFAC builtin unlit
     program and their blend preset, depth flags and alpha test; alpha-tested programmed materials clip with the
     exact source rule on a StageEmission copy. The receipt lists every material, including the unchanged ones
-    and their reasons.
+    and their reasons. An alpha-tested program-less material also records ``alphaTestCoverage``; when its exact
+    source clip can keep no fragment, the receipt notes that it is discarded as in source (it still draws with
+    that clip).
 
     ``source_draw_order`` (default off = the previous behaviour): give every list-1 source material the render
     queue ``2000 + (MAD w7 byte 0 - 128)`` when w2 & 0x20, else 2000 (``stage_material_order``, A7 v2). No depth

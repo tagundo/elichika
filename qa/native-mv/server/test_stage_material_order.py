@@ -36,7 +36,9 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(plan["otherLists"], CARDS)
         self.assertEqual((plan["rule"], plan["absent"]), (RULE, []))
         self.assertEqual(plan["materials"]["yuka_side_aka"], {"priority": 134, "w2": 0x20, "queue": 2006})
-        # The crest and the shadow (2000) draw before yuka_side_aka (2006), as in the source sort key.
+        # The crest and the shadow (2000) draw before yuka_side_aka (2006), as in the source sort key. (The section 5
+        # check itself, as amended by R18 D1b: the crest is visible; shadow_mt is discarded as in source by its alpha
+        # test, see test_stage_material_blend.St011AlphaTestCoverageTest.)
         self.assertLess(queues["yuka_mark_mt"], queues["yuka_side_aka"])
         self.assertLess(queues["shadow_mt"], queues["yuka_side_aka"])
 

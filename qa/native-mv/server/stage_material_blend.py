@@ -32,12 +32,20 @@ The alpha test keeps a fragment when ``floor(sat(a) * 255.5) CMP ref`` with the 
 draw in queue 2000 (not AlphaTest 2450). Render queues follow DECISIONS section 5: list 1 is
 ``2000 + (w7 byte 0 - 128)`` when w2 & 0x20, else 2000; list 2 is 3000. Culling is the generic default
 (Back, the stage shader's), C16: no MAD bit selects it.
+
+For an alpha-tested program-less material the plan also records ``alphaTestCoverage``: whether the source test
+can keep any fragment at all (``program_less_alpha_coverage``). The builtin program tests ``a = sat(T.a * C.a)``
+with every factor of C.a at most 1, so when no level up to that of the texture's largest alpha passes, the source
+draws nothing (fsh 0x101 kills every fragment; R18 D1b). The material keeps its exact source clip and the receipt
+notes that it is discarded as in source; nothing is dropped, lowered or re-blended.
 """
 
 from hashlib import sha256
 from io import BytesIO
 import math
+import operator
 import re
+import struct
 
 from PIL import Image
 import UnityPy
@@ -76,6 +84,10 @@ RULE = ("MAD render state (R18 D1 DECISIONS 1.3/1.5): preset = w7 byte 1 only wh
 _UNLIT_NOTE = ("unlit render flag (F & 2 = 0) on an ll3model program: its effect on the program is not traced "
                "(DECISIONS 1.5e); the StageEmission mapping is kept")
 _VERTEX_ALPHA_CAVEAT = "vertex alpha = 1 is not verified (DECISIONS 1.5f)"
+# The alpha test compare codes (DECISIONS 1.3): keep the fragment when ``compare(level, reference)``.
+ALPHA_TEST_COMPARE = {0: lambda level, reference: False, 1: lambda level, reference: True, 2: operator.eq,
+                      3: operator.ne, 4: operator.lt, 5: operator.le, 6: operator.gt, 7: operator.ge}
+_ALPHA_TEST_SYMBOL = {0: "never", 1: "always", 2: "==", 3: "!=", 4: "<", 5: "<=", 6: ">", 7: ">="}
 
 _FRAGMENT = b"#ifdef FRAGMENT"
 _VERSION = re.compile(rb"\A\n(#version 3[01]0 es)\n")
@@ -145,6 +157,47 @@ def _alpha_facts(stage, curves, name):
     return {"textureAlphaMin": minimum, "modifierAlpha": modifier, "animatedAlpha": animated}
 
 
+def _float32(value):
+    return struct.unpack("<f", struct.pack("<f", value))[0]
+
+
+def alpha_test_level(alpha_byte):
+    """The tested level ``floor(sat(a) * 255.5)`` of a = alpha_byte / 255, in float32 as the programs compute it."""
+    return math.floor(_float32(_float32(alpha_byte / 255) * 255.5))
+
+
+def program_less_alpha_coverage(stage, name, alpha_test):
+    """Return whether the source alpha test of a program-less material can keep any fragment.
+
+    None (no claim) when the material has no texture or the compare code is outside 0-7.
+
+    The builtin program (fsh 0x101, R18 D1b) tests ``a = sat(T.a * C.a)``. Every factor of C.a is at most 1: the
+    vertex colour is UNORM, Mod is a product of bytes / 255 (pass, node, material) and vDiffuseColor comes from an
+    i / 255 table. So ``a <= T.a``, the tested level never exceeds that of the texture's largest alpha, and every
+    level from 0 up to that bound is reached by some C.a. The source therefore keeps no fragment, for any colour or
+    animation, exactly when none of those levels passes the compare code and reference.
+    """
+    rows = [row for row in stage["hierarchy"]["materials"] if row["name"] == name]
+    require(len(rows) == 1, "An alpha-tested source material has no unique stage material row.")
+    texture = rows[0].get("texture")
+    if texture is None or alpha_test["compare"] not in ALPHA_TEST_COMPARE:
+        return None
+    with Image.open(BytesIO(stage["textures"][texture]), formats=["PNG"]) as image:
+        maximum = image.getchannel("A").getextrema()[1] if "A" in image.getbands() else 255
+    bound = alpha_test_level(maximum)
+    compare, reference = ALPHA_TEST_COMPARE[alpha_test["compare"]], alpha_test["reference"]
+    return {"textureAlphaMax": maximum, "levelBound": bound,
+            "discardsEveryFragment": not any(compare(level, reference) for level in range(bound + 1))}
+
+
+def _discarded_note(coverage, alpha_test):
+    return (f"discarded as in source: the source alpha test keeps floor(sat(T.a*C.a)*255.5) "
+            f"{_ALPHA_TEST_SYMBOL[alpha_test['compare']]} {alpha_test['reference']} with C.a <= 1, so the tested level is "
+            f"at most {coverage['levelBound']} (texture alpha max {coverage['textureAlphaMax']}/255) and no fragment "
+            "passes for any colour; the source draws nothing (fsh 0x101 kills every fragment) and the realized "
+            "material, which keeps the exact source clip (DECISIONS 1.5d), draws 0 px (R18 D1b)")
+
+
 def plan_source_render_states(render_states, stage, curves=()):
     """Return the realization plan of every decoded MAD row (pure; the editor and standalone stages share it)."""
     from webtools.core.sifac_stage_emission import decode_mad_render_state
@@ -176,6 +229,11 @@ def plan_source_render_states(render_states, stage, curves=()):
             if decoded["fog"]:
                 reasons.append("fog (F & 4) is not emulated by the builtin program")
             realization = "builtinUnlitCutout" if clip else "builtinUnlit"
+            if clip:
+                coverage = program_less_alpha_coverage(stage, name, decoded["alphaTest"])
+                row["alphaTestCoverage"] = coverage
+                if coverage is not None and coverage["discardsEveryFragment"]:
+                    notes.append(_discarded_note(coverage, decoded["alphaTest"]))
         elif name not in emission:
             realization = "emission"
             if clip:
