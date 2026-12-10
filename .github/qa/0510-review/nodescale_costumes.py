@@ -1,5 +1,6 @@
 """Install the profile's edited costumes with the app's own "Install Costume (zip)" tool (its sukusta/suit folder route),
 prove the installed packs, and switch each performer to its edited costume in the real Stage (edited node-scaling QA).
+The guest first gets its game userdata.db through the app's own Start server / Stop server (prepare_game_userdata).
 
 Every input is pinned in the profile: the lane-02 archive, each Mod ZIP and the costume bundle inside it. The device
 installs the exact Mod ZIP bytes (nothing here builds, edits or re-encodes a bundle or a texture). The installed pack is
@@ -19,7 +20,7 @@ import time
 from urllib.parse import urlencode
 from zipfile import ZipFile
 
-from editor_transport_qa import ensure
+from editor_transport_qa import ensure, wait_for
 from install_mv_song_pack_qa import json_request, request
 from verify_signed_0540_costume_selection import stage_webview
 
@@ -32,6 +33,11 @@ SAFE_NAME = re.compile(r'[A-Za-z0-9_.-]{1,120}')
 SAFE_PATH = re.compile(r'/[A-Za-z0-9_./-]{1,240}')
 WITNESS = re.compile(r'Original MV costumes deck=(\d+) members=(\d+:\d+(?:,\d+:\d+)*)')
 MAX_EVENTS_SECONDS = 600
+# The app's game server service and the two intents its "Start server" / "Stop server" button sends
+# (ServerService.kt ACTION_START via startForegroundService, ACTION_STOP via startService; MainActivity.onToggle).
+SERVER_PACKAGE = 'com.tagundo.elichika'
+SERVER_SERVICE = f'{SERVER_PACKAGE}/.ServerService'
+SERVER_START, SERVER_STOP = f'{SERVER_PACKAGE}.START', f'{SERVER_PACKAGE}.STOP'
 
 
 def read_archive(path, digest, profile):
@@ -79,6 +85,88 @@ def game_suits(device, root):
         master = _pull(device, f'{root}/assets/db/gl/masterdata.db', Path(folder) / 'masterdata.db')
         return {row[0]: {'memberId': row[1], 'modelAssetPath': row[2], 'name': row[3]}
                 for row in _rows(master, 'SELECT id, member_m_id, model_asset_path, name FROM m_suit')}
+
+
+def _userdata_tables(device, root):
+    """Table names of the game server's userdata.db, or None while the file does not exist."""
+    path = f'{root}/userdata.db'
+    if device.run('shell', 'ls', path, required=False).strip() != path:
+        return None
+    with TemporaryDirectory(prefix='nodescale-userdata-') as folder:
+        local = _pull(device, path, Path(folder) / 'userdata.db')
+        try:
+            return sorted(name for (name,) in _rows(local, "SELECT name FROM sqlite_master WHERE type = 'table'"))
+        except sqlite3.DatabaseError as error:
+            return [f'unreadable: {type(error).__name__}: {error}'[:200]]
+
+
+def _server_port(device, root):
+    """The game server's listen port: server_address in config.json, else the app default (ServerService.kt)."""
+    raw = device.run('shell', 'cat', f'{root}/config.json', required=False)
+    try:
+        address = json.loads(raw).get('server_address') if raw.strip() else None
+    except (ValueError, AttributeError):
+        address = None
+    address = address if isinstance(address, str) and address else '0.0.0.0:8080'
+    port = address.rsplit(':', 1)[-1]
+    ensure(port.isdigit() and 0 < int(port) < 65536, f'Unexpected game server address {address!r}')
+    return int(port)
+
+
+def _listening(device, port):
+    """Whether a TCP socket listens on PORT (state 0A in /proc/net/tcp or tcp6)."""
+    suffix = f':{port:04X}'
+    rows = [row for table in ('/proc/net/tcp', '/proc/net/tcp6')
+            for row in device.run('shell', 'cat', table, required=False).splitlines()]
+    return any(len(fields) > 3 and fields[1].endswith(suffix) and fields[3] == '0A' for fields in map(str.split, rows))
+
+
+def _server_service_alive(device):
+    """ServerService still has a ServiceRecord: active, pending, restarting or being destroyed ("  * [Pending |
+    Restarting |Destroy ]ServiceRecord{...}" in ActiveServices' dump). An unreadable answer counts as alive."""
+    out = device.run('shell', 'dumpsys', 'activity', 'services', SERVER_PACKAGE, timeout=60, required=False)
+    records = [line.strip() for line in out.splitlines() if line.strip().startswith('* ') and 'ServiceRecord{' in line]
+    return not out.strip() or any(f' {SERVER_SERVICE} ' in record or f' {SERVER_SERVICE}}}' in record for record in records)
+
+
+def prepare_game_userdata(device, root, user):
+    """Give a freshly installed app its game userdata.db the way a player does: Start server once, then Stop server.
+
+    Install Costume (zip) writes every user's u_suit row into userdata.db (costume_addon_installer.py, "SELECT user_id
+    FROM u_status"), and the Go server creates that file and its tables only when it first starts
+    (userdata/database/init.go, main.go userdata.Init() before Listen). The QA guest never starts the game server, so
+    at b93556c0 the install answered "no such table: u_status" after writing the JA and GL m_suit rows (run 48448310035).
+    Here the app's own Start server intent runs the server until it listens (its tables are committed by then), the
+    app's own Stop server intent stops it, and the service must be gone before the install, so the rest of the run
+    keeps the stock route's state (game server off). A guest that already has u_status is left untouched.
+    """
+    receipt = {'tablesBefore': _userdata_tables(device, root)}
+    if receipt['tablesBefore'] and 'u_status' in receipt['tablesBefore']:
+        receipt['started'] = False
+        return receipt
+    port = _server_port(device, root)
+    ensure(not _listening(device, port), f'Something already listens on the game server port {port}')
+    receipt.update(started=True, port=port, serviceAliveBefore=_server_service_alive(device))
+    started = device.run('shell', 'am', 'start-foreground-service', '--user', str(user), '-n', SERVER_SERVICE,
+                         '-a', SERVER_START).strip()
+    receipt['start'] = started[-300:]
+    ensure(started and 'Error' not in started and 'Exception' not in started,
+           f'Android refused the app Start server intent: {started[-300:]}')
+    wait_for(f'the game server listening on port {port} after the app Start server intent',
+             lambda: _listening(device, port), 300, interval=1)
+    stopped = device.run('shell', 'am', 'startservice', '--user', str(user), '-n', SERVER_SERVICE,
+                         '-a', SERVER_STOP).strip()
+    receipt['stop'] = stopped[-300:]
+    ensure(stopped and 'Error' not in stopped and 'Exception' not in stopped,
+           f'Android refused the app Stop server intent: {stopped[-300:]}')
+    # stopServer(stopSelfToo = true) awaits the Go process before the service finishes; its onDestroy hands the
+    # databases back to the management WebUI (a separate libelichika.so), so the service record is the signal here.
+    wait_for('the game server and its service to stop after the app Stop server intent',
+             lambda: not _listening(device, port) and not _server_service_alive(device), 120, interval=1)
+    receipt['tablesAfter'] = _userdata_tables(device, root)
+    ensure(receipt['tablesAfter'] and 'u_status' in receipt['tablesAfter'],
+           f'The game server did not create userdata.db with u_status: {(receipt["tablesAfter"] or [])[:8]}')
+    return receipt
 
 
 def _listed(admin):

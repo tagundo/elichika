@@ -5,7 +5,8 @@ normal Stage File Open route (the Daring review installer). At every profile cue
 with the real #mv-seek control, the native seek acknowledgement is required, and the read-only witness
 (nodescale_readback) is read before and after one Android compositor capture. nodescale_compare decides.
 
-Edited profiles (mode "edited") first install the profile's edited costume Mod ZIPs with the app's own Install
+Edited profiles (mode "edited") first give the fresh guest its game userdata.db with the app's own Start server and
+Stop server, install the profile's edited costume Mod ZIPs with the app's own Install
 Costume (zip) tool (ZIPs in Download/sukusta/suit, picked from the tool's file list), read the stock lineup, then
 switch every performer to its edited costume with the Stage's performer and Game costume selects and read the same
 cues again (plus read-only sweep seeks).
@@ -220,6 +221,10 @@ def main():
             if edited:
                 report['phase'] = 'install-costumes'
                 install = report['costumes']['install'] = {'params': profile['install']['params']}
+                # A fresh guest has no game userdata.db until the game server first runs; the installer needs u_status.
+                install['userdata'] = costumes.prepare_game_userdata(device, root, user)
+                if install['userdata']['started']:
+                    wait_for('the Stage entry point after the game server start and stop', lambda: ready_tool(admin), 105)
                 before = costumes.game_suits(device, root)
                 install['route'] = 'Download/sukusta/suit + Install Costume (zip) file list + Run'
                 install['picked'] = costumes.drop_and_pick(device, admin, mods)
