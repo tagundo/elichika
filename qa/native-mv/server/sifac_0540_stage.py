@@ -50,7 +50,7 @@ def _take_lengths(stage):
 
 
 def write_standalone_stage(output, stock, stage, materials, source_receipt, options, *, shafts=None, blend=None,
-                           order=None, skin=None):
+                           order=None, skin=None, uv=None):
     from stage_timeline_materials import GEOMETRY_COUNTS, MATERIAL_TARGETS_SCHEMA, split_material_renderers
 
     hierarchy, targets = split_material_renderers(stage["hierarchy"], {row["material"] for row in materials})
@@ -71,6 +71,13 @@ def write_standalone_stage(output, stock, stage, materials, source_receipt, opti
         require({key: order_receipt.get(key) for key in plan}
                 == {key: source_receipt["sourceDrawOrder"].get(key) for key in plan},
                 "The editor and standalone source draw orders diverged.")
+    if uv is not None:
+        data, uv_receipt = uv(data)
+        plan = ("schema", "rule", "wrapRule", "consumerRule", "animatedRule", "slot", "materials", "changedMaterials",
+                "changedTextures")
+        require({key: uv_receipt.get(key) for key in plan}
+                == {key: source_receipt["sourceUvTransforms"].get(key) for key in plan},
+                "The editor and standalone source texcoord transforms diverged.")
     geometry = {key: receipt[key] for key in GEOMETRY_COUNTS}
     require(geometry == {key: source_receipt[key] for key in GEOMETRY_COUNTS},
             "Splitting the standalone material renderers changed the source geometry inventory.")
@@ -111,7 +118,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                   source_draw_order=False, byte_quantized_ramps=False, time_varying_takes=False,
                   restore_rest_on_removal=False, l0_lane_ends=False, loop2="lane", material_lane_ends=False,
                   skinned_draws=False, skin_template=None, node_near_fade=None, cull_rule="generic",
-                  bc7_reserved="pillow"):
+                  bc7_reserved="pillow", uv_transform="ignore"):
     """Compose the editor stage and its motion document.
 
     ``skip_empty_laser_rig`` (default off = the previous behaviour): when the song resolves no source laser
@@ -186,6 +193,13 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     (A12b, R18 compose finding F1). ``"zero"`` stores RGBA (0, 0, 0, 0) for their texels (the hardware rule) instead
     of Pillow's (0, 0, 0, 255); every other texel and mip is unchanged. The receipt gains ``cubeDecode`` with every
     face mip that holds such a block.
+
+    ``uv_transform`` (default ``"ignore"`` = the previous behaviour: every material keeps the template ``_MainTex``
+    m_Scale / m_Offset and texture wrap): ``"mate"`` realizes the source MATE texcoord transform and wrap
+    (``webtools.core.sifac_stage_uv``, R18 D1c c19 / gap C19, sh_custom.pac ll3model-000: tc.x = scl.x*(u + ofs.x),
+    tc.y = scl.y*(v + ofs.y - 1) + 1) after the other bindings (``stage_material_uv``, A10b): ``_MainTex`` m_Scale =
+    (scl.x, scl.y), m_Offset = (ofs.x*scl.x, -ofs.y*scl.y), and the decoded wrap on the material's Texture2D; a
+    transformed material's shader must consume ``_MainTex_ST``. The receipt gains ``sourceUvTransforms``.
     """
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
@@ -204,6 +218,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     require(cull_rule in ("generic", "mesh_5e") and (cull_rule == "generic" or source_render_states),
             "The source cull rule needs the source render states.")
     require(bc7_reserved in ("pillow", "zero"), "Choose a supported BC7 reserved-mode decode rule.")
+    require(uv_transform in ("ignore", "mate"), "Choose a supported source texcoord transform rule.")
     pac = stage_pac or source_dir / "stage/st001.pac"
     stage = sifac_stage_source.load_native(pac, **({"skinned_draws": True} if skinned_draws else {}),
                                            **({"bc7_reserved": bc7_reserved} if bc7_reserved != "pillow" else {}))
@@ -259,6 +274,15 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     materials = sifac_stage_material_motion.compile_native_material_curves(
         surface, duration=duration, **({"byte_quantized_ramps": True} if byte_quantized_ramps else {}),
         **({"source_lane_ends": True} if material_lane_ends else {}))
+    uv = None
+    if uv_transform != "ignore":
+        from functools import partial
+        from stage_material_uv import bind_source_uv_transforms, plan_source_uv_transforms
+        from webtools.core import sifac_stage_uv
+
+        uv_members = sifac_stage_source.read_model_members(pac, expected_sha256=stage["sha256"])
+        uv = partial(bind_source_uv_transforms,
+                     plan=plan_source_uv_transforms(sifac_stage_uv.read_mate_uv(uv_members["bml"]), stage, materials))
     lane_ends = None
     if material_lane_ends:
         lane_ends = {"rule": sifac_stage_material_motion.SOURCE_LANE_RULE,
@@ -347,6 +371,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         data, receipt["sourceRenderStates"] = blend(data)
     if order is not None:
         data, receipt["sourceDrawOrder"] = order(data)
+    if uv is not None:
+        data, receipt["sourceUvTransforms"] = uv(data)
     cracker_clock = receipt.pop("crackerClock", None)
     if standalone_output is not None:
         standalone_stage, standalone_shafts = (shaft_stage, shaft_inputs) if standalone_spotlight_shafts else (stage, None)
@@ -362,9 +388,12 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                                                    **({"sourceDrawOrder": receipt["sourceDrawOrder"]}
                                                       if order is not None else {}),
                                                    **({"skinnedDraws": receipt["skinnedDraws"]}
-                                                      if skin is not None else {})},
+                                                      if skin is not None else {}),
+                                                   **({"sourceUvTransforms": receipt["sourceUvTransforms"]}
+                                                      if uv is not None else {})},
                                                   options, shafts=standalone_shafts, blend=blend, order=order,
-                                                  **({"skin": skin} if skin is not None else {}))
+                                                  **({"skin": skin} if skin is not None else {}),
+                                                  **({"uv": uv} if uv is not None else {}))
         require(standalone_clock == cracker_clock, "The editor and standalone particle clocks diverged.")
         if shaft_inputs is not None or standalone_clock is not None:
             standalone_transforms = transforms if include_spotlight_shafts == standalone_spotlight_shafts else (
@@ -459,6 +488,9 @@ def main():
     parser.add_argument("--bc7-reserved", choices=("pillow", "zero"), default="pillow",
                         help="Decode rule of reserved-mode BC7 cube blocks (byte 0 == 0): zero stores RGBA (0, 0, 0, 0) "
                              "as the hardware does; pillow keeps Pillow's (0, 0, 0, 255).")
+    parser.add_argument("--uv-transform", choices=("ignore", "mate"), default="ignore",
+                        help="mate applies each source material's MATE texcoord offset / scale and wrap to its main "
+                             "texture (_MainTex m_Scale / m_Offset, Texture2D wrap); ignore keeps the template values.")
     parser.add_argument("--cull-rule", choices=("generic", "mesh_5e"), default="generic",
                         help="With --source-render-states: mesh_5e culls each material as the source draws it (BML "
                              "MESH +0x5e == 0 -> Back, otherwise none); generic keeps Back everywhere.")
@@ -493,7 +525,9 @@ def main():
                                              if args.node_near_fade_camera is not None else {}),
                                           **({"cull_rule": args.cull_rule} if args.cull_rule != "generic" else {}),
                                           **({"bc7_reserved": args.bc7_reserved}
-                                             if args.bc7_reserved != "pillow" else {}))
+                                             if args.bc7_reserved != "pillow" else {}),
+                                          **({"uv_transform": args.uv_transform}
+                                             if args.uv_transform != "ignore" else {}))
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
     (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")
