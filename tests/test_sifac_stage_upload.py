@@ -741,19 +741,28 @@ class StageUploadTests(unittest.TestCase):
     def test_workflow_structure(self):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         trigger = workflow[True]  # PyYAML reads the key `on` as True
-        self.assertEqual(list(trigger), ["workflow_dispatch"])
+        self.assertEqual(list(trigger), ["workflow_dispatch", "push"])
+        # workflow_dispatch works only for a workflow GitHub has registered, which needs the file on
+        # the default branch or a run of another event. The push trigger gives that run, only for a
+        # change of this file on the dispatch branch, and every job skips on it.
+        self.assertEqual(trigger["push"], {"branches": ["codex/sifac-monitor-source-sampling"],
+                                           "paths": [".github/workflows/sifac-stage-library-upload.yml"]})
+        self.assertEqual(sorted(trigger["push"]), ["branches", "paths"])
         inputs = trigger["workflow_dispatch"]["inputs"]
         self.assertEqual(sorted(inputs), ["branch", "dry_run", "manifest_sha256"])
         self.assertTrue(inputs["branch"]["required"] and inputs["manifest_sha256"]["required"])
         self.assertEqual((inputs["dry_run"]["type"], inputs["dry_run"]["default"]), ("boolean", True))
         self.assertEqual(workflow["permissions"], {"contents": "read"})
-        self.assertEqual(workflow["concurrency"], {"group": "sifac-stage-library-upload", "cancel-in-progress": False})
+        self.assertEqual(workflow["concurrency"], {"group": "sifac-stage-library-upload-${{ github.event_name }}",
+                                                   "cancel-in-progress": False})
         jobs = workflow["jobs"]
         self.assertEqual(list(jobs), ["plan", "upload"])
         plan, upload = jobs["plan"], jobs["upload"]
         for name, body in jobs.items():
             with self.subTest(job=name):
-                self.assertTrue(body["if"].startswith("github.repository == 'tagundo/elichika'"), body["if"])
+                self.assertTrue(body["if"].startswith("github.repository == 'tagundo/elichika' && "
+                                                      "github.event_name == 'workflow_dispatch'"), body["if"])
+                self.assertNotIn("||", body["if"])
                 # INPUT_* is how an action reads its own inputs; the job's variables must not look like one.
                 self.assertEqual(sorted(body["env"]), ["DISPATCH_BRANCH", "REVIEWED_MANIFEST_SHA256"])
                 self.assertNotIn("secrets.", json.dumps(body["env"]))
@@ -818,8 +827,12 @@ class StageUploadTests(unittest.TestCase):
         readme = (ROOT / "docs/sifac_stage_library.ko.md").read_text(encoding="utf-8")
         for text in ("## 6. GitHub Actions로 archive.org에 올리기", "sifac-stage-library-upload.yml", "manifest_sha256", "dry_run",
                      "gh workflow run sifac-stage-library-upload.yml", "sha256sum assetdata/sifac_stage_library.json",
-                     "nothing to upload"):
+                     "nothing to upload", "sifac-stage-archive", "Required reviewers", "Review deployments",
+                     "uploader", "gh workflow list --repo tagundo/elichika --all"):
             self.assertIn(text, readme)
+        # The doc names the same push branch as the workflow.
+        branch = re.search(r"^  push:\n    branches:\n      - (\S+)$", WORKFLOW.read_text(encoding="utf-8"), re.M).group(1)
+        self.assertIn(f"`{branch}`", readme)
 
 
 if __name__ == "__main__":

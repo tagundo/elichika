@@ -174,7 +174,8 @@ python3 -I sifac_stage_library.py add --out "$OUT" \
 2절처럼 이 컴퓨터에서 `ia`로 올리는 대신, GitHub Actions 작업 `.github/workflows/sifac-stage-library-upload.yml`로
 archive.org에 올릴 수 있습니다. archive.org 키(`ELICHIKA_ARCHIVE_ACCESS_KEY`, `ELICHIKA_ARCHIVE_SECRET_KEY`)는
 GitHub 환경 `sifac-stage-archive`의 비밀값에만 두므로 이 컴퓨터에서 `ia configure`로 로그인할 필요가 없습니다.
-작업은 사람이 직접 시작할 때만 돌고, GitHub에는 아무것도 쓰지 않습니다.
+작업은 사람이 직접 시작할 때만 확인하고 올리며, GitHub에는 아무것도 쓰지 않습니다.
+(아래 "작업 등록"의 push 실행은 아무것도 하지 않고 끝납니다.)
 
 작업은 두 단계(job)입니다.
 
@@ -195,6 +196,16 @@ GitHub 환경 `sifac-stage-archive`의 비밀값에만 두므로 이 컴퓨터�
 
 `upload` 단계는 키를 쓰기 전에 이 환경을 확인합니다. 검토자 규칙이나 브랜치 제한이 없으면(환경이 없으면 GitHub가
 규칙 없이 새로 만듭니다) 아무것도 올리지 않고 실패합니다.
+
+작업 등록:
+
+- 직접 실행(`workflow_dispatch`)만 있는 작업은 파일이 기본 브랜치(`main`)에 있어야 GitHub가 실행할 수 있습니다.
+  이 파일은 `main`에 없으므로, 이 파일을 바꾸는 push가 `codex/sifac-monitor-source-sampling`에 들어오면
+  GitHub가 작업을 등록하도록 했습니다. 그 push 실행은 두 단계 모두 건너뛰므로 아무것도 확인하거나 올리지 않습니다.
+- 등록되었는지는 `gh workflow list --repo tagundo/elichika --all`에 `SIFAC stage library upload to archive.org`가
+  보이는지로 확인합니다. 보이지 않으면 아래 `gh workflow run`이
+  `could not find any workflows named sifac-stage-library-upload.yml`로 실패합니다.
+- 작업할 브랜치를 바꾸면 이 파일의 `push` 아래 `branches`와 환경의 브랜치 제한(위 3)을 함께 바꿉니다.
 
 작업이 하는 일:
 
