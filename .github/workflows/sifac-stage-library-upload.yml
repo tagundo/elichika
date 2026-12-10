@@ -1,0 +1,151 @@
+name: SIFAC stage library upload to archive.org
+
+# Copies the current SIFAC stage files from the GitHub release (the second host, uploaded by the
+# maintainer with gh) to the archive.org item (the first host). Every file is checked against
+# assetdata/sifac_stage_library.json at the dispatched commit before and after the upload.
+# Manual only (the push trigger only registers the workflow): docs/sifac_stage_library.ko.md section 6.
+# Never the game CDN.
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: The branch chosen in "Use workflow from" (the run refuses any other)
+        required: true
+        type: string
+      manifest_sha256:
+        description: sha256sum of assetdata/sifac_stage_library.json as you reviewed it
+        required: true
+        type: string
+      dry_run:
+        description: Check everything and show the plan, upload nothing
+        required: false
+        default: true
+        type: boolean
+  # workflow_dispatch alone starts a workflow only when the file is on the default branch (main), and
+  # this file is not there. A push that changes this file registers the workflow from this branch.
+  # Both jobs skip on push, so that run checks and uploads nothing.
+  push:
+    branches:
+      - codex/sifac-monitor-source-sampling
+    paths:
+      - .github/workflows/sifac-stage-library-upload.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  # Per event, so a registering push run never replaces a dispatched run waiting for approval.
+  group: sifac-stage-library-upload-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  # No secret and no environment: checks the dispatch, the manifest and the files, and shows what
+  # the upload job would do. A dry run ends here.
+  plan:
+    if: github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      DISPATCH_BRANCH: ${{ inputs.branch }}
+      REVIEWED_MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /sifac_stage_library.py
+            /assetdata/sifac_stage_library.json
+            /ci/sifac_stage_upload.py
+            /ci/sifac_stage_upload.requirements.txt
+
+      - name: Check the dispatch and the manifest
+        run: python3 -I ci/sifac_stage_upload.py preflight --manifest assetdata/sifac_stage_library.json --plan "$RUNNER_TEMP/plan.json"
+
+      - name: Download the stage files from the GitHub release and check them
+        run: python3 -I ci/sifac_stage_upload.py fetch --plan "$RUNNER_TEMP/plan.json" --dir "$RUNNER_TEMP/stage-files"
+
+      - name: Compare with the archive.org item
+        run: >-
+          python3 -I ci/sifac_stage_upload.py reconcile --plan "$RUNNER_TEMP/plan.json" --dir "$RUNNER_TEMP/stage-files"
+          --out "$RUNNER_TEMP/upload.json"
+
+      - name: Dry run ends here
+        if: ${{ inputs.dry_run }}
+        run: |
+          echo "Dry run: nothing was uploaded. Dispatch again with dry_run=false to upload the files marked upload."
+
+      - name: The upload job waits for a reviewer
+        if: ${{ !inputs.dry_run }}
+        run: |
+          echo "The upload job starts only after a reviewer of the sifac-stage-archive environment approves it (Review deployments on this run's page)."
+
+  # The only job with the archive.org keys. They are secrets of the environment sifac-stage-archive,
+  # which needs a reviewer's approval and allows only chosen branches, so no dispatch alone can
+  # upload. The job runs on a new runner, so it checks the dispatch, the manifest, the files and the
+  # item again before it uses the keys.
+  upload:
+    needs: plan
+    if: github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' && !inputs.dry_run
+    environment: sifac-stage-archive
+    permissions:
+      contents: read
+      actions: read # only to read the protection rules of the environment above
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      DISPATCH_BRANCH: ${{ inputs.branch }}
+      REVIEWED_MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /sifac_stage_library.py
+            /assetdata/sifac_stage_library.json
+            /ci/sifac_stage_upload.py
+            /ci/sifac_stage_upload.requirements.txt
+
+      # GitHub creates a missing environment without any rule when a job names it. Stop here, before
+      # any key is used, unless the environment needs a reviewer's approval and chosen branches.
+      - name: Check that the environment needs a reviewer
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -I ci/sifac_stage_upload.py environment --name sifac-stage-archive
+
+      # No step before the key step sees the archive.org keys.
+      - name: Check the dispatch and the manifest
+        run: python3 -I ci/sifac_stage_upload.py preflight --manifest assetdata/sifac_stage_library.json --plan "$RUNNER_TEMP/plan.json"
+
+      - name: Download the stage files from the GitHub release and check them
+        run: python3 -I ci/sifac_stage_upload.py fetch --plan "$RUNNER_TEMP/plan.json" --dir "$RUNNER_TEMP/stage-files"
+
+      - name: Compare with the archive.org item
+        run: >-
+          python3 -I ci/sifac_stage_upload.py reconcile --plan "$RUNNER_TEMP/plan.json" --dir "$RUNNER_TEMP/stage-files"
+          --out "$RUNNER_TEMP/upload.json"
+
+      - name: Install the pinned archive.org tool
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ia-venv"
+          "$RUNNER_TEMP/ia-venv/bin/python" -m pip install --disable-pip-version-check --no-input --require-hashes \
+            --only-binary=:all: -r ci/sifac_stage_upload.requirements.txt
+
+      # The only step with the keys. ia reads them from these two variables; they are never echoed
+      # and never on a command line. It runs even with nothing to upload: it checks that the account
+      # of the keys created the item (the ownership markers are public and can be copied).
+      - name: Check the item owner and upload the missing files to archive.org
+        env:
+          IA_ACCESS_KEY_ID: ${{ secrets.ELICHIKA_ARCHIVE_ACCESS_KEY }}
+          IA_SECRET_ACCESS_KEY: ${{ secrets.ELICHIKA_ARCHIVE_SECRET_KEY }}
+        run: >-
+          python3 -I ci/sifac_stage_upload.py upload --plan "$RUNNER_TEMP/plan.json" --dir "$RUNNER_TEMP/stage-files"
+          --upload "$RUNNER_TEMP/upload.json" --ia "$RUNNER_TEMP/ia-venv/bin/ia" --account-out "$RUNNER_TEMP/account.json"
+
+      - name: Confirm archive.org serves the pinned bytes
+        run: >-
+          python3 -I ci/sifac_stage_upload.py confirm --plan "$RUNNER_TEMP/plan.json" --dir "$RUNNER_TEMP/stage-files"
+          --account "$RUNNER_TEMP/account.json"

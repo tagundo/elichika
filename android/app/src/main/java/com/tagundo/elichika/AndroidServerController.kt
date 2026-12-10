@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.FutureTask
@@ -24,6 +25,17 @@ class AndroidServerController(private val context: Context) {
     private fun hold(): Hold? = held[owner()]
 
     fun is_running(): Boolean = onMain { Bus.serverRunning }
+
+    /** Read-only locations for the same logical packs used by the original MV worker. */
+    fun native_mv_pack_roots(): Array<String> {
+        val external = runCatching { context.getExternalFilesDir(null) }.getOrNull()
+        return listOfNotNull(external, context.filesDir).mapNotNull { directory ->
+            runCatching {
+                val packs = File(directory.canonicalFile, "files")
+                packs.takeIf { it.isDirectory && it.canonicalFile == it }?.path
+            }.getOrNull()
+        }.distinct().toTypedArray()
+    }
 
     /** Reserve the service before the Python worker takes the database guard. */
     fun begin_job(): Boolean {

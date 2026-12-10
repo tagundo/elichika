@@ -1,0 +1,241 @@
+"""Register a SIFAC base port into a disposable GL fixture root (generic form of sifac_0540_fixture registration).
+
+register_song() runs mv_studio_manage.register_mv_song on a template live, then links the song's own parts:
+  - one body live_timeline row per template body dependency, each a copy of the template's stock row with the song's
+    retargeted body pack (the Timeline keeps its native dependency order: position k -> dependency k);
+  - the song's stage bundle as a new m_live_stage row (a copy of the picker stage whose scene the stage shell keeps),
+    under the per-song id 1900000000 + live id, and the live:<stage id> package;
+  - m_live profile and m_live_member_mapping:
+      * a SIFAS 2D live of the same song (inventory sifas.matches, matched by title) supplies member_group,
+        member_unit, original_deck_name, copyright, source, jacket_asset_path and background_asset_path (the 0540
+        rule: NICO_LIVE 10076). Its stock jacket is reused as is (no re-encode, gap G8a);
+      * otherwise the template's values stay and the ledger records "input-missing: PS4 jacket / SIFAS credit";
+      * slot k: the template's mapping row at position k with the SIFAC slot member and that member's default suit.
+Nothing per song is hard-coded here; every value comes from the arguments.
+"""
+
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
+
+import database_maintenance
+import mv_studio_manage as manage
+import mv_studio_native_assets as native
+from original_before_mod_fixture import copied_catalogs, digest
+from stage_scene_fixture import scene_identity
+
+PROFILE_COLUMNS = ("member_group", "member_unit", "original_deck_name", "copyright", "source", "jacket_asset_path",
+                   "background_asset_path")
+STAGE_ID_BASE = 1900000000
+
+
+class RegisterError(ValueError):
+    pass
+
+
+def check(condition, message):
+    if not condition:
+        raise RegisterError(message)
+
+
+class _SeededTokens:
+    """secrets.token_hex stand-in: sha256(seed, counter) tokens, so one build seed names keys and packs identically."""
+
+    def __init__(self, seed):
+        self.seed, self.count = seed, 0
+
+    def token_hex(self, nbytes):
+        self.count += 1
+        return sha256(f"{self.seed}:{self.count}".encode()).hexdigest()[:2 * nbytes]
+
+
+@contextmanager
+def deterministic_tokens(seed):
+    """Within the block, new asset keys and pack-name suffixes (mv_studio_native_assets) come from `seed`.
+
+    Off by default (seed None). The registration's own collision checks still apply (unique_key retries a used key;
+    a pack file is created with O_EXCL), so a seeded name can never overwrite anything."""
+    if seed is None:
+        yield
+        return
+    previous = native.secrets
+    native.secrets = _SeededTokens(seed)
+    try:
+        yield
+    finally:
+        native.secrets = previous
+
+
+def stage_master_id(live_id):
+    return STAGE_ID_BASE + live_id
+
+
+def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, stage_stock, picker_stage,
+               profile_live=None, updated_at=None):
+    """Link bodies, stage, roster and profile into the registered song (one transaction)."""
+    part = scene_identity(stage)
+    baseline = scene_identity(stage_stock)
+    check(part[:3] == baseline[:3] and part[3] <= baseline[3] and part[4] <= baseline[4],
+          "The song stage does not preserve the stock scene shell and its dependencies.")
+    check(len(bodies) == len(body_keys) == len(roster), "One body per template dependency and slot is required.")
+    stage_id = stage_master_id(live_id)
+    with native.pack_publication(root) as publish, manage._write_master(root, "gl", catalogs=True) as db:
+        song = manage._load_song(db, live_id)
+        asset_id = song["asset_id"]
+        timeline_key, = db.execute("SELECT timeline FROM m_live_3d_asset WHERE id=?", (asset_id,)).fetchone()
+        original = db.execute("SELECT * FROM m_live_stage WHERE id=?", (picker_stage,)).fetchone()
+        check(original is not None and original["scene_name"] == part[0],
+              "The picker stage is not the scene the song stage keeps.")
+        check(db.execute("SELECT 1 FROM m_live_stage WHERE id=?", (stage_id,)).fetchone() is None,
+              f"m_live_stage {stage_id} is already in use.")
+        stage_key = "mvstage_" + sha256(stage).hexdigest()[:16]
+        stage_pack = publish(native.encrypt_bytes(stage))
+        body_packs = [publish(native.encrypt_bytes(body)) for body in bodies]
+        new_keys = [native.unique_key(db, manage._asset_schemas("gl")) for _ in bodies]
+        manage._insert(db, "m_live_stage", original, id=stage_id, stage_model_asset_path=stage_key)
+        db.execute("UPDATE m_live_3d_asset SET live_stage_master_id=? WHERE id=?", (stage_id, asset_id))
+        mapping = []
+        for position, member, suit in roster:
+            row = db.execute("SELECT * FROM m_live_member_mapping WHERE mapping_id=? AND position=?",
+                             (template["liveId"], position)).fetchone()
+            check(row is not None, f"The template has no member position {position}.")
+            owner, = db.execute("SELECT member_m_id FROM m_suit WHERE id=?", (suit,)).fetchone()
+            check(owner == member, f"Suit {suit} does not belong to member {member}.")
+            mapping.append((row, member, suit))
+        db.execute("DELETE FROM m_live_member_mapping WHERE mapping_id=?", (live_id,))
+        for row, member, suit in mapping:
+            manage._insert(db, "m_live_member_mapping", row, mapping_id=live_id, member_master_id=member,
+                           suit_master_id=suit)
+        profile = None
+        if profile_live is not None:
+            profile = db.execute(f"SELECT {','.join(PROFILE_COLUMNS)} FROM m_live WHERE live_id=?",
+                                 (profile_live,)).fetchone()
+            check(profile is not None, f"The SIFAS profile live {profile_live} is missing.")
+            db.execute(f"UPDATE m_live SET live_member_mapping_id=?,{','.join(c + '=?' for c in PROFILE_COLUMNS)} "
+                       "WHERE live_id=?", (live_id, *profile, live_id))
+        else:
+            db.execute("UPDATE m_live SET live_member_mapping_id=? WHERE live_id=?", (live_id, live_id))
+        live_package = f"live:{asset_id}"
+        picker_package = f"live:{picker_stage}"
+        for schema in manage._asset_schemas("gl"):
+            row = db.execute(f"SELECT * FROM {schema}.stage WHERE asset_path=?",
+                             (original["stage_model_asset_path"],)).fetchone()
+            android = manage._platform(schema) == "android"
+            changed = dict(pack_name=stage_pack[0], size=stage_pack[1], head=0, key1=0, key2=0) if android else {}
+            manage._insert(db, f"{schema}.stage", row, asset_path=stage_key, **changed)
+            db.execute(f"INSERT INTO {schema}.stage_dependency (asset_path,dependency) "
+                       f"SELECT ?,dependency FROM {schema}.stage_dependency WHERE asset_path=?",
+                       (stage_key, row["asset_path"]))
+            if not android:
+                manage._rebuild_package(db, schema, picker_package, f"live:{stage_id}", set(), [])
+                continue
+            replaced, extras = {row["pack_name"]}, []
+            for stock_key, key, pack in zip(body_keys, new_keys, body_packs):
+                stock_body = db.execute(f"SELECT * FROM {schema}.live_timeline WHERE asset_path=?",
+                                        (stock_key,)).fetchone()
+                check(stock_body is not None, f"The template body {stock_key!r} is missing in {schema}.")
+                manage._insert(db, f"{schema}.live_timeline", stock_body, asset_path=key,
+                               pack_name=pack[0], size=pack[1], head=0, key1=0, key2=0)
+                update = db.execute(f"UPDATE {schema}.live_timeline_dependency SET dependency=? "
+                                    "WHERE asset_path=? AND dependency=?", (key, timeline_key, stock_key))
+                check(update.rowcount == 1, "The song timeline does not bind each template body exactly once.")
+                category = manage._category(db, schema, live_package, stock_body["pack_name"])
+                check(category is not None, "A template body is missing from the copied live package.")
+                extras.append((*pack, category))
+                replaced.add(stock_body["pack_name"])
+            stage_category = manage._category(db, schema, picker_package, row["pack_name"], 0)
+            extras.append((*stage_pack, stage_category))
+            manage._rebuild_package(db, schema, live_package, live_package, replaced, extras)
+            manage._rebuild_package(db, schema, picker_package, f"live:{stage_id}", {row["pack_name"]},
+                                    [(*stage_pack, stage_category)])
+            manage._sync_pack_rows(db, "gl", {stage_pack[0], *(pack[0] for pack in body_packs)}, schemas=(schema,))
+        # The registration bookkeeping was written before these parts existed: recompute what the song owns (the
+        # stage and body packs now in live:<asset>), so later steps (performer carrier, removal) see them as owned.
+        song = manage._load_song(db, live_id)
+        manage._write_bookkeeping(db, "gl", live_id, title=song["title"], template_live_id=song["template_live_id"],
+                                  template_asset_id=song["template_asset_id"], asset_id=song["asset_id"],
+                                  credit=song["credit"], revision=song["revision"], content=song["content"],
+                                  flags=song["flags"], fingerprints=song["fingerprints"])
+        if updated_at is not None:
+            # A pinned build time keeps a rebuild from the same inputs byte-identical (G-REPRO).
+            db.execute(f"UPDATE {manage.SONGS} SET updated_at=? WHERE live_id=?", (updated_at, live_id))
+        return {"assetId": asset_id, "pickerStageId": picker_stage, "sceneStageId": stage_id, "scene": part[0],
+                "timelineKey": timeline_key, "bodyKeys": new_keys, "bodyPacks": [pack[0] for pack in body_packs],
+                "stagePack": stage_pack[0], "stageModelKey": stage_key,
+                "roster": [[position, member, suit] for position, member, suit in roster],
+                "profileLive": profile_live,
+                "profile": None if profile is None else dict(zip(PROFILE_COLUMNS, profile))}
+
+
+def preflight(root, live_id, receipt):
+    """The native Original deck resolves the registered cast, and startup requests every registered pack."""
+    from webtools.core import mv_native_cache, mv_studio_game
+
+    gl = Path(root) / "assets/db/gl"
+    selected = mv_studio_game.resolve(root, region="gl", platform="android", live_id=live_id,
+                                      asset_id=receipt["assetId"], picker_stage_id=receipt["pickerStageId"],
+                                      deck={"deckType": 1}, catalog_path=gl)
+    performers = [[row["memberId"], row["costumeId"]] for row in selected["performers"]]
+    expected = [[member, suit] for _, member, suit in receipt["roster"]]
+    check(performers == expected and not selected["missing"],
+          f"The native Original deck resolves {performers}, not the registered cast {expected}.")
+    plan = mv_native_cache._catalogue_packs(root, live_id, receipt["assetId"], receipt["pickerStageId"],
+                                           gl / "masterdata.db", gl / "asset_a_en.db", deck_type=1)
+    wanted = {*receipt["bodyPacks"], receipt["stagePack"], selected["timeline"]["pack_name"],
+              selected["audio"]["acb"]["pack_name"], selected["audio"]["awb"]["pack_name"]}
+    check(wanted <= plan.keys(), "Native startup must request the registered timeline, bodies, stage and soundtrack.")
+    return {"deckType": 1, "performers": performers, "packCount": len(plan),
+            "nativeDifficultyId": manage._difficulty_id(live_id)}
+
+
+def song_live_id(sifac_music_id):
+    """GL MV-only live id of a SIFAC base port: 93000 + the SIFAC music id (0580 -> 93580).
+
+    Deterministic and unique per SIFAC song inside the GL MV-only range 93000-95999 (SIFAC ids run 0010..1920), and
+    disjoint from the hand-allocated packs already delivered (0540 93000, 0550 93001, Daring 93004)."""
+    check(isinstance(sifac_music_id, int) and 10 <= sifac_music_id <= 2999, "Choose a SIFAC music id.")
+    return 93000 + sifac_music_id
+
+
+def build_fixture(stock, chart_dir, output, *, live_id, title, template, timeline, stock_timeline, audio, roster,
+                  bodies, body_keys, stage, stage_stock, picker_stage, profile_live=None, updated_at=None,
+                  seed=None):
+    """A fresh disposable GL fixture root holding exactly one newly registered song (the 0540 fixture procedure).
+
+    stock: an unchanged data root (assets/db/gl). chart_dir: the server chart folder that holds the template's
+    <template live>301.json. audio: {"music": (acb, awb), "preview": (acb, awb) or None}."""
+    stock, output = Path(stock).resolve(strict=True), Path(output).resolve()
+    check(not output.exists() and not output.is_relative_to(stock), "Choose a fresh fixture output outside the stock.")
+    sources = copied_catalogs(stock / "assets/db/gl")
+    hashes = {path.name: digest(path) for path in sources}
+    chart = Path(chart_dir) / f"{template['liveId']}301.json"
+    with TemporaryDirectory(prefix=".sifac-port-fixture-", dir=output.parent) as temporary:
+        root = Path(temporary) / "fixture"
+        gl = root / "assets/db/gl"
+        gl.mkdir(parents=True, mode=0o700)
+        for path in sources:
+            shutil.copyfile(path, gl / path.name)
+        check({path.name: digest(gl / path.name) for path in sources} == hashes,
+              "The stock catalogs changed while copying them.")
+        (root / "assets/stages").mkdir()
+        shutil.copyfile(chart, root / "assets/stages" / chart.name)
+        with database_maintenance.guard(root), deterministic_tokens(seed):
+            registered = manage.register_mv_song(
+                root, region="gl", live_id=live_id, template_live_id=template["liveId"],
+                template_asset_id=template["assetId"], title=title, timelines={"android": timeline},
+                originals={"android": stock_timeline}, audio=audio)
+            check(registered["liveId"] == live_id, "The song was not registered under its allocated live id.")
+            receipt = link_parts(root, live_id, template=template, roster=roster, bodies=bodies, body_keys=body_keys,
+                                 stage=stage, stage_stock=stage_stock, picker_stage=picker_stage,
+                                 profile_live=profile_live, updated_at=updated_at)
+        check({path.name: digest(path) for path in sources} == hashes, "A stock catalog changed during registration.")
+        receipt.update(liveId=live_id, title=title, templateLive=template["liveId"],
+                       templateAsset=template["assetId"], chartSha256=digest(chart),
+                       packs={path.name: digest(path) for path in sorted((root / "static").iterdir())},
+                       sourceCatalogSha256=hashes, preflight=preflight(root, live_id, receipt))
+        (root / "registration.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+        root.rename(output)
+    return receipt

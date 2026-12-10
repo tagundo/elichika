@@ -26,12 +26,22 @@ template.go
 __pycache__/
 *.pyc
 !/clientdb/upgrades/jp_global_translations.json
+# The pinned SIFAC stage library (embedded with go:embed) and its shared Go/Python test cases.
+!/assetdata/sifac_stage_library.json
+!/tests/fixtures/sifac_stage_library_cases.json
+# The hash-pinned archive.org tool of the SIFAC stage library upload workflow.
+!/ci/sifac_stage_upload.requirements.txt
+# The pinned node-scaling gate data (stock binding tables and suit NodeScaling of 61 scanned suits).
+!/qa/native-mv/server/data/nodescale_data.json
+!/qa/native-mv/server/data/sifac_body_travel_anchors.json
 
 # Managed APK runtime state and private update backups.
 /.payload-upgrade/
 /.payload-incoming/
 /.database-maintenance.lock
 /installed_version
+# Android Add files uploads (adminui/tools/installers.py private_upload_dir).
+/addon-uploads/
 
 # Reviewed, pinned macOS runtime dependency inputs.
 !/macos/build/dependencies.lock.json
@@ -41,3 +51,9 @@ __pycache__/
 /macos/.build/
 /macos/dist/
 .DS_Store
+
+# Per-install encryption key for explicitly managed client login passwords.
+/.local-webui-credentials.key
+
+# SIFAS client build pins and profiles (sifas-client/) are tracked.
+!/sifas-client/**/*.json

@@ -209,6 +209,8 @@ To use the admin webui, you will need the admin password, but it is empty by def
 
 Checkout the various features for a detailed explaination of each of them.
 
+To build a Live Addon from an installed song, see [Reuse a base live](docs/live_addon_reuse.md).
+
 Detailed explanations of some config options:
 
 - Server's address:

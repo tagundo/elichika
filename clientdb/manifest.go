@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"elichika/log"
 	"elichika/utils"
+	"errors"
 	"io"
 	"regexp"
 
@@ -77,44 +78,57 @@ func newManifest(file *os.File) *manifest {
 	// usable metadata during recovery. No installed DB is replaced by this path.
 	data, err := io.ReadAll(io.LimitReader(file, 256*1024+1))
 	utils.CheckErr(err)
+	m, err := parseManifest(data)
+	if err != nil {
+		log.Panic(err.Error() + ": " + file.Name())
+	}
+	return m
+}
+
+func parseManifest(data []byte) (*manifest, error) {
 	if len(data) < 23 || len(data) > 256*1024 {
-		log.Panic("invalid client manifest length: " + file.Name())
+		return nil, errors.New("invalid client manifest length")
 	}
 	hash := sha1.Sum(data[20:])
 	if !bytes.Equal(hash[:], data[:20]) {
-		log.Panic("invalid client manifest checksum: " + file.Name())
+		return nil, errors.New("invalid client manifest checksum")
 	}
 	body := bytes.NewReader(data[20:])
-	read := func(size int) []byte {
-		value := make([]byte, size)
-		_, err := io.ReadFull(body, value)
-		utils.CheckErr(err)
-		return value
+	prefix := func() string {
+		size, err := body.ReadByte()
+		if err != nil || int(size) > body.Len() {
+			return ""
+		}
+		value := make([]byte, int(size))
+		_, _ = io.ReadFull(body, value)
+		return string(value)
 	}
-	prefix := func() string { return string(read(int(read(1)[0]))) }
 	m := &manifest{Version: prefix(), Lang: prefix()}
 	if !manifestVersion.MatchString(m.Version) || !manifestLocale.MatchString(m.Lang) {
-		log.Panic("invalid client manifest version or locale: " + file.Name())
+		return nil, errors.New("invalid client manifest version or locale")
 	}
-	count := int(read(1)[0])
+	countByte, _ := body.ReadByte()
+	count := int(countByte)
 	seen := map[string]bool{}
 	for i := 0; i < count; i++ {
 		name, sha := prefix(), prefix()
 		if !manifestDBName.MatchString(name) || name == ".db" || seen[name] || !manifestHash.MatchString(sha) {
-			log.Panic("invalid client manifest database reference: " + file.Name())
+			return nil, errors.New("invalid client manifest database reference")
 		}
 		seen[name] = true
 		m.Files = append(m.Files, makeFileReference(m.Version, name, sha))
 	}
 	if count == 0 || body.Len() != count*24 {
-		log.Panic("invalid client manifest file metadata: " + file.Name())
+		return nil, errors.New("invalid client manifest file metadata")
 	}
+	var record [24]byte
 	for i := range m.Files {
-		m.Files[i].EncryptedSHA = hex.EncodeToString(read(20))
-		b := read(4)
+		_, _ = io.ReadFull(body, record[:])
+		m.Files[i].EncryptedSHA = hex.EncodeToString(record[:20])
+		b := record[20:]
 		size := (int(b[3]) << 8) + int(b[2])
 		size = (size << 8) + int(b[1])
 		m.Files[i].Size = (size << 7) + int(b[0])
 	}
-	return m
+	return m, nil
 }

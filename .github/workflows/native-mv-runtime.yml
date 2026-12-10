@@ -1,0 +1,1014 @@
+name: Original Unity inside Android Elichika
+
+on:
+  workflow_call:
+    inputs:
+      verify_playback:
+        type: boolean
+        default: false
+      prepare_original_cache:
+        type: boolean
+        default: false
+      verify_editor:
+        type: boolean
+        default: false
+      verify_sifac:
+        type: boolean
+        default: false
+      verify_sifac_standalone:
+        type: boolean
+        default: false
+      verify_sifac_standalone_only:
+        type: boolean
+        default: false
+      editor_diagnostics:
+        type: string
+        default: 'off'
+      verify_edited_timeline:
+        type: boolean
+        default: false
+      verify_camera_clip:
+        type: boolean
+        default: false
+      camera_stock_script_binding:
+        type: boolean
+        default: false
+      editor_host_sha256:
+        type: string
+        default: ''
+      editor_host_run_id:
+        type: string
+        default: ''
+      deliver_verified_apk:
+        type: boolean
+        default: false
+      draft_predecessor_sha256:
+        type: string
+        default: ''
+      release_signed_candidate:
+        type: boolean
+        default: false
+      source_diffusion:
+        type: boolean
+        default: false
+      verify_mv_song_install:
+        type: boolean
+        default: false
+      release_version_name:
+        type: string
+        default: ''
+      release_version_code:
+        type: string
+        default: ''
+    secrets:
+      RELEASE_KEYSTORE_BASE64:
+        required: false
+      RELEASE_STORE_PASSWORD:
+        required: false
+      RELEASE_KEY_ALIAS:
+        required: false
+      RELEASE_KEY_PASSWORD:
+        required: false
+
+jobs:
+  compile-host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compile Elichika host and ARM64 bridge
+        working-directory: qa/native-mv
+        shell: bash
+        env:
+          VERIFY_EDITOR: ${{ inputs.verify_editor }}
+          MV_EDITED_TIMELINE_OBSERVER: ${{ inputs.verify_edited_timeline }}
+          MV_CAMERA_CLIP_PROOF: ${{ inputs.verify_camera_clip }}
+          MV_LIVE_CAMERA_FOV: ${{ inputs.verify_sifac || (inputs.verify_editor && (inputs.editor_diagnostics == 'camera-live' || inputs.editor_diagnostics == 'floor-quality-replay' || inputs.editor_diagnostics == 'private-worker')) }}
+          MV_FLOOR_RENDER_PROOF: ${{ startsWith(inputs.editor_diagnostics, 'floor-') }}
+          MV_FLOOR_PARTICLE_REPLAY: ${{ inputs.editor_diagnostics == 'floor-replay' || inputs.editor_diagnostics == 'floor-high-replay' || inputs.editor_diagnostics == 'floor-quality-replay' }}
+          MV_FLOOR_HIGH_QUALITY: ${{ inputs.editor_diagnostics == 'floor-high' || inputs.editor_diagnostics == 'floor-high-replay' }}
+          MV_PREVIEW_QUALITY_OVERRIDE: ${{ inputs.verify_editor && (inputs.editor_diagnostics == 'camera-live' || inputs.editor_diagnostics == 'floor-quality-replay' || startsWith(inputs.editor_diagnostics, 'private-worker')) }}
+          MV_PAUSED_RENDER_PROOF: ${{ inputs.editor_diagnostics == 'floor-quality-replay' }}
+          MV_PRIVATE_PROFILE: ${{ inputs.editor_diagnostics == 'private-profile' || startsWith(inputs.editor_diagnostics, 'private-worker') }}
+          MV_DIRECT_ORIGINAL_BOOT: ${{ startsWith(inputs.editor_diagnostics, 'private-worker') }}
+          MV_BEFORE_MOD_PROOF: ${{ inputs.deliver_verified_apk || inputs.verify_sifac }}
+        run: |
+          set -euo pipefail
+          export ANDROID_SDK_ROOT=$ANDROID_HOME
+          ndk=$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64
+          manager=$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager
+          test -x "$manager"
+          "$manager" --install 'platforms;android-34' 'build-tools;34.0.0' 'ndk;27.2.12479018'
+          export MV_NDK_SYSROOT=$ndk/sysroot MV_CLANG=$ndk/bin/clang++
+          if [[ "$VERIFY_EDITOR" == true ]]; then
+            aar="$RUNNER_TEMP/webkit-1.11.0.aar"
+            curl -fsSLo "$aar" --retry 3 https://dl.google.com/dl/android/maven2/androidx/webkit/webkit/1.11.0/webkit-1.11.0.aar
+            echo "4801af58afed7f7f88f5a0216d3f8cafb00473475eba44974e48f957179dd110  $aar" | sha256sum -c
+            export MV_WEBKIT_JAR="$RUNNER_TEMP/androidx-webkit.jar"
+            unzip -p "$aar" classes.jar > "$MV_WEBKIT_JAR"
+            export MV_ANDROIDX_ANNOTATION_JAR="$RUNNER_TEMP/androidx-annotation.jar"
+            curl -fsSLo "$MV_ANDROIDX_ANNOTATION_JAR" --retry 3 https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-jvm/1.6.0/annotation-jvm-1.6.0.jar
+            echo "60b10b5ef5769b79570172e015b8159405c92f034ba88b9391a977589c9deb4e  $MV_ANDROIDX_ANNOTATION_JAR" | sha256sum -c
+            export MV_KOTLIN_STDLIB_JAR="$RUNNER_TEMP/kotlin-stdlib.jar"
+            curl -fsSLo "$MV_KOTLIN_STDLIB_JAR" --retry 3 https://maven-central.storage-download.googleapis.com/maven2/org/jetbrains/kotlin/kotlin-stdlib/1.9.24/kotlin-stdlib-1.9.24.jar
+            echo "858b902696da9cf585ab9d98ffc1c2712269828354dfe9107e3711b084a36468  $MV_KOTLIN_STDLIB_JAR" | sha256sum -c
+          fi
+          bash local-app/build_host.sh "$RUNNER_TEMP/mv-host" runtime-module/FovMod.java managed/runtime-adapter/mv_bootstrap.cpp
+          readelf --dyn-syms --wide "$RUNNER_TEMP/mv-host/libelichika_mv_host.so" | grep -F 'mv_bootstrap_set_local_account'
+          readelf -Wl "$RUNNER_TEMP/mv-host/libelichika_mv_host.so" | grep -F 'GNU_EH_FRAME'
+      - name: Compile the source stage diffusion helper
+        if: inputs.source_diffusion && inputs.release_signed_candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358'
+          work="$RUNNER_TEMP/mv-stage-diffusion"
+          mkdir "$work"
+          PYTHONPATH="$PWD/sifas-client/ci/sifas_mv_export" python3 -B - "$ANDROID_HOME" "$work" <<'PYTHON'
+          import json
+          from pathlib import Path
+          import sys
+
+          from build_android_mv import compile_helper, verify_source_lock
+
+          sdk, work = map(Path, sys.argv[1:])
+          verify_source_lock()
+          _, proof = compile_helper(sdk, work)
+          (work / "source-diffusion-helper.json").write_text(json.dumps(proof, indent=2) + "\n")
+          PYTHON
+          cp "$work/libfovmod.so" "$work/source-diffusion-helper.json" "$RUNNER_TEMP/mv-host/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: elichika-mv-lab-host
+          path: ${{ runner.temp }}/mv-host
+          retention-days: 1
+          if-no-files-found: error
+
+  native-startup:
+    runs-on: ubuntu-24.04-arm
+    needs: compile-host
+    timeout-minutes: ${{ inputs.verify_sifac && (inputs.verify_sifac_standalone && 165 || 105) || inputs.deliver_verified_apk && 45 || 30 }}
+    # Normal callers grant read access. The dedicated draft caller grants write access.
+    env:
+      VERIFY_PLAYBACK: ${{ inputs.verify_playback }}
+      PREPARE_ORIGINAL_CACHE: ${{ inputs.prepare_original_cache }}
+      VERIFY_EDITOR: ${{ inputs.verify_editor }}
+      VERIFY_SIFAC: ${{ inputs.verify_sifac }}
+      EDITOR_DIAGNOSTICS: ${{ inputs.editor_diagnostics }}
+      VERIFY_EDITED_TIMELINE: ${{ inputs.verify_edited_timeline }}
+      VERIFY_CAMERA_CLIP: ${{ inputs.verify_camera_clip }}
+      CAMERA_STOCK_SCRIPT_BINDING: ${{ inputs.camera_stock_script_binding }}
+      EDITOR_HOST_SHA256: ${{ inputs.editor_host_sha256 }}
+      EDITOR_HOST_RUN_ID: ${{ inputs.editor_host_run_id }}
+      DELIVER_VERIFIED_APK: ${{ inputs.deliver_verified_apk }}
+      DRAFT_PREDECESSOR_SHA256: ${{ inputs.draft_predecessor_sha256 }}
+      RELEASE_SIGNED_CANDIDATE: ${{ inputs.release_signed_candidate }}
+      SOURCE_DIFFUSION: ${{ inputs.source_diffusion }}
+      RELEASE_VERSION_NAME: ${{ inputs.release_version_name }}
+      RELEASE_VERSION_CODE: ${{ inputs.release_version_code }}
+      RELEASE_CERTIFICATE_SHA256: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
+      REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          name: elichika-mv-lab-host
+          path: ${{ runner.temp }}/mv-host
+      - name: Verify that the previous editor APK used the same app inputs
+        if: inputs.deliver_verified_apk || (inputs.verify_editor && inputs.editor_host_run_id != '')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$EDITOR_HOST_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]; then
+            echo 'A valid original_mv_editor_host_run is required' >&2
+            exit 1
+          fi
+          if [[ "$DELIVER_VERIFIED_APK" == true && ! "$DRAFT_PREDECESSOR_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo 'A 64-character lowercase SHA-256 of the verified Android .4 draft APK is required' >&2
+            exit 1
+          fi
+          slug="repos/$GITHUB_REPOSITORY/actions/runs/$EDITOR_HOST_RUN_ID"
+          prior=$(gh api "$slug" | jq -er --arg repo "$GITHUB_REPOSITORY" \
+            'select(.head_repository.full_name == $repo and .path == ".github/workflows/android.yml") | .head_sha')
+          [[ "$prior" =~ ^[0-9a-f]{40}$ ]]
+          gh api "$slug/jobs" | jq -e 'any(.jobs[]; .name == "build" and .conclusion == "success")'
+          git fetch --depth 1 --no-tags origin "$prior"
+          app_paths=(. ':(exclude)qa/native-mv/**' ':(exclude).github/workflows/**')
+          if [[ "$SOURCE_DIFFUSION" == true ]]; then
+            [[ "$RELEASE_SIGNED_CANDIDATE" == true ]]
+            # The host APK build does not compile the original Unity runtime helper.
+            app_paths+=(':(exclude)sifas-client/ci/sifas_mv_export/**')
+          fi
+          git diff --quiet "$prior" "$GITHUB_SHA" -- "${app_paths[@]}"
+          python3 -B - "$prior" "$GITHUB_SHA" <<'PY'
+          import subprocess
+          import sys
+
+          def build_steps(revision):
+              path = revision + ":.github/workflows/android.yml"
+              source = subprocess.check_output(["git", "show", path], text=True)
+              return source.split("\n  build:\n", 1)[1].split("\n    steps:\n", 1)[1].split("\n  native-compatibility:\n", 1)[0]
+
+          if build_steps(sys.argv[1]) != build_steps(sys.argv[2]):
+              raise ValueError("Previous APK used different Android build steps")
+          PY
+      - uses: actions/download-artifact@v4
+        if: inputs.verify_editor
+        with:
+          name: ${{ inputs.release_signed_candidate && 'elichika-release-apk' || 'elichika-debug-apk' }}
+          path: ${{ runner.temp }}/mv-editor
+          run-id: ${{ inputs.editor_host_run_id || github.run_id }}
+          github-token: ${{ inputs.editor_host_run_id != '' && github.token || '' }}
+      - name: Prepare native ARM64 Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          sudo apt-get update -qq
+          sudo apt-get install -y adb apksigner zipalign aapt
+          case "$EDITOR_DIAGNOSTICS" in
+            off|floor-render|floor-replay|floor-high|floor-high-replay|floor-quality-replay|camera-live|isolated-editor|private-profile|page-mv) ;;
+            private-worker|private-worker-boot)
+              [[ "$VERIFY_EDITOR" == true && "$VERIFY_PLAYBACK" == false && "$PREPARE_ORIGINAL_CACHE" == false &&
+                 "$VERIFY_EDITED_TIMELINE" == false && "$VERIFY_CAMERA_CLIP" == false ]]
+              ;;
+            close-stock|close-edited|web-only) sudo apt-get install -y gdb ;;
+            *) echo "Invalid editor diagnostics mode" >&2; exit 1 ;;
+          esac
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          mkdir -p "$RUNNER_TEMP/mv/android-data"
+          docker run --detach --privileged --name elichika-original-mv-qa \
+            --publish 127.0.0.1:5555:5555 --volume "$RUNNER_TEMP/mv/android-data:/data" "$REDROID_IMAGE" \
+            androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest \
+            androidboot.redroid_width=1280 androidboot.redroid_height=720 androidboot.redroid_fps=30 ro.secure=0
+      - name: Compose and sign the original MV runtime candidate
+        working-directory: qa/native-mv
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          work=$RUNNER_TEMP/mv
+          host=$RUNNER_TEMP/mv-host
+          if [[ "$DELIVER_VERIFIED_APK" == true ]]; then
+            [[ "$GITHUB_REPOSITORY" == tagundo/elichika && "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+               "$GITHUB_REF" == refs/heads/codex/android-mv-exact-draft-delivery-20261204.6 &&
+               "$DRAFT_PREDECESSOR_SHA256" =~ ^[0-9a-f]{64}$ &&
+               "$EDITOR_HOST_RUN_ID" =~ ^[1-9][0-9]{0,19}$ && "$EDITOR_DIAGNOSTICS" == private-worker &&
+               "$VERIFY_EDITOR" == true && "$VERIFY_PLAYBACK" == false && "$PREPARE_ORIGINAL_CACHE" == false &&
+               "$VERIFY_EDITED_TIMELINE" == false && "$VERIFY_CAMERA_CLIP" == false ]]
+          fi
+          if [[ "$RELEASE_SIGNED_CANDIDATE" == true ]]; then
+            [[ "$GITHUB_REPOSITORY" == tagundo/elichika && "$GITHUB_EVENT_NAME" == workflow_dispatch &&
+               "$DELIVER_VERIFIED_APK" == false && "$VERIFY_EDITOR" == true &&
+               "$EDITOR_DIAGNOSTICS" == private-worker && "$VERIFY_PLAYBACK" == false &&
+               "$PREPARE_ORIGINAL_CACHE" == false && "$VERIFY_EDITED_TIMELINE" == false && "$VERIFY_CAMERA_CLIP" == false &&
+               "$RELEASE_VERSION_NAME" =~ ^20[0-9]{2}\.[0-9]{2}\.[0-9]{2}(\.[1-9][0-9]*)?$ ]]
+            if [[ -n "$EDITOR_HOST_RUN_ID" ]]; then
+              version_info=$(mktemp "$RUNNER_TEMP/mv-release-version.XXXXXX")
+              python3 ../../android/ci/app_version.py --build-version "$RELEASE_VERSION_NAME" \
+                --ref "$GITHUB_REF" --github-output "$version_info"
+              RELEASE_VERSION_CODE=$(sed -n 's/^code=//p' "$version_info")
+              printf 'RELEASE_VERSION_CODE=%s\n' "$RELEASE_VERSION_CODE" >> "$GITHUB_ENV"
+            fi
+            [[ "$RELEASE_VERSION_CODE" =~ ^[1-9][0-9]*$ && "$RELEASE_VERSION_CODE" -gt 2026120306 ]]
+            if [[ -z "$RELEASE_KEYSTORE_BASE64" || -z "$RELEASE_STORE_PASSWORD" ||
+                  -z "$RELEASE_KEY_ALIAS" || -z "$RELEASE_KEY_PASSWORD" ]]; then
+              echo 'The Original MV release candidate requires all four official Android signing secrets.' >&2
+              exit 1
+            fi
+          fi
+          host_pin=()
+          if [[ "$VERIFY_EDITOR" == true ]]; then
+            candidates=("$RUNNER_TEMP"/mv-editor/*.apk)
+            test "${#candidates[@]}" = 1
+            host_apk=${candidates[0]}
+            if [[ -n "$EDITOR_HOST_RUN_ID" ]]; then
+              EDITOR_HOST_SHA256=$(sha256sum "$host_apk" | cut -d ' ' -f 1)
+            fi
+            [[ "$EDITOR_HOST_SHA256" =~ ^[0-9a-f]{64}$ ]]
+            echo "$EDITOR_HOST_SHA256  $host_apk" | sha256sum -c
+            host_pin=(--host-sha256 "$EDITOR_HOST_SHA256")
+            if [[ "$DELIVER_VERIFIED_APK" == true ]]; then
+              package=$(aapt dump badging "$host_apk" | sed -n '/^package: /p')
+              [[ "$package" == "package: name='com.tagundo.elichika' versionCode='2026120406' versionName='2026.12.04.6'"* ]]
+            elif [[ "$RELEASE_SIGNED_CANDIDATE" == true ]]; then
+              package=$(aapt dump badging "$host_apk" | sed -n '/^package: /p')
+              [[ "$package" == "package: name='com.tagundo.elichika' versionCode='$RELEASE_VERSION_CODE' versionName='$RELEASE_VERSION_NAME'"* ]]
+              signer=$(apksigner verify --print-certs "$host_apk" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}')
+              test "$signer" = "$RELEASE_CERTIFICATE_SHA256"
+            fi
+          else
+            host_apk="$work/elichika-2026.12.03.6.apk"
+            gh release download v2026.12.03.6 --repo tagundo/elichika \
+              --pattern elichika-2026.12.03.6.apk --dir "$work"
+          fi
+          gh release download sifas-client-v2026.12.03.2 --repo tagundo/elichika \
+            --pattern LLAS_GL_FOVMOD_2026.11.27.1.apk --dir "$work"
+          mkdir -p "$work/deps"
+          curl -fsSLo "$work/deps/smali.jar" --retry 3 https://dl.google.com/dl/android/maven2/com/android/tools/smali/smali-dexlib2/3.0.3/smali-dexlib2-3.0.3.jar
+          curl -fsSLo "$work/deps/guava.jar" --retry 3 https://maven-central.storage-download.googleapis.com/maven2/com/google/guava/guava/31.1-jre/guava-31.1-jre.jar
+          curl -fsSLo "$work/deps/failureaccess.jar" --retry 3 https://maven-central.storage-download.googleapis.com/maven2/com/google/guava/failureaccess/1.0.1/failureaccess-1.0.1.jar
+          (
+            cd "$work/deps"
+            sha256sum -c <<'SHA256'
+          11cc5e7b75b23feb65e41e28e5c225b4a77dbf7210d6cedd4bdb3f04c1f6ea24  smali.jar
+          a42edc9cab792e39fe39bb94f3fca655ed157ff87a8af78e1d6ba5b07c4a00ab  guava.jar
+          a171ee4c734dd2da837e4b16be9df4661afab72a41adaf31eb84dfdaf936ca26  failureaccess.jar
+          SHA256
+          )
+          mkdir -p "$work/tool"
+          javac --release 17 -cp "$work/deps/*" -d "$work/tool" runtime-module/UnityDexModule.java
+          java -cp "$work/tool:$work/deps/*" UnityDexModule "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" \
+            "$host_apk" "$work/unity.dex"
+          layout_options=()
+          case "$EDITOR_DIAGNOSTICS" in
+            page-mv) layout_options+=(--repage-original) ;;
+            isolated-editor|camera-live|floor-quality-replay) layout_options+=(--isolated-editor --repage-original) ;;
+            private-worker|private-worker-boot) layout_options+=(--isolated-editor --repage-original --direct-original-boot) ;;
+          esac
+          if [[ "$RELEASE_SIGNED_CANDIDATE" == true ]]; then layout_options+=(--production); fi
+          if [[ "$SOURCE_DIFFUSION" == true ]]; then
+            [[ "$RELEASE_SIGNED_CANDIDATE" == true && "$EDITOR_DIAGNOSTICS" == private-worker ]]
+            helper_hash=$(jq -er '.sha256 | select(test("^[0-9a-f]{64}$"))' "$host/source-diffusion-helper.json")
+            layout_options+=(--runtime-helper "$host/libfovmod.so" --runtime-helper-sha256 "$helper_hash")
+          fi
+          python3 local-app/compose.py --host "$host_apk" "${host_pin[@]}" \
+            --runtime "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" --host-dex "$host/classes.dex" \
+            --runtime-dex "$work/unity.dex" --bridge "$host/libelichika_mv_host.so" \
+            --cxx-runtime "$host/libc++_shared.so" --metadata-tools metadata "${layout_options[@]}" --output "$work/unsigned.apk"
+          if [[ ${#layout_options[@]} != 0 ]]; then
+            mkdir -p "$work/evidence"
+            python3 ../../android/ci/audit_native.py "$work/unsigned.apk" --report "$work/evidence/relaid-apk-layout.json"
+          fi
+          zipalign -f 4 "$work/unsigned.apk" "$work/aligned.apk"
+          if [[ "$RELEASE_SIGNED_CANDIDATE" == true ]]; then
+            umask 077
+            keystore=$(mktemp "$RUNNER_TEMP/mv-release.XXXXXX.keystore")
+            trap 'rm -f -- "$keystore"' EXIT
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+            apksigner sign --ks "$keystore" --ks-pass env:RELEASE_STORE_PASSWORD \
+              --ks-key-alias "$RELEASE_KEY_ALIAS" --key-pass env:RELEASE_KEY_PASSWORD --v4-signing-enabled false \
+              --out "$work/local.apk" "$work/aligned.apk"
+            signer=$(apksigner verify --print-certs "$work/local.apk" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}')
+            test "$signer" = "$RELEASE_CERTIFICATE_SHA256"
+            sha256sum "$work/local.apk" > "$work/production-apk.sha256"
+          elif [[ "$DELIVER_VERIFIED_APK" == true ]]; then
+            apksigner sign --ks ../../android/app/elichika-debug.keystore --ks-pass pass:android \
+              --ks-key-alias elichika --key-pass pass:android --v4-signing-enabled false \
+              --out "$work/local.apk" "$work/aligned.apk"
+            sha256sum "$work/local.apk" > "$work/delivery-apk.sha256"
+          else
+            keytool -genkeypair -keystore "$work/qa.jks" -storepass android -keypass android \
+              -alias qa -dname CN=Elichika-MV-Local-QA -keyalg RSA -validity 1 -noprompt
+            apksigner sign --ks "$work/qa.jks" --ks-pass pass:android --out "$work/local.apk" "$work/aligned.apk"
+          fi
+          apksigner verify "$work/local.apk"
+          if [[ "$SOURCE_DIFFUSION" == true ]]; then
+            installed_hash=$(unzip -p "$work/local.apk" lib/arm64-v8a/libfovmod.so | sha256sum | cut -d ' ' -f 1)
+            [[ "$installed_hash" == "$helper_hash" ]]
+            cp "$host/source-diffusion-helper.json" "$work/evidence/"
+          fi
+      - name: Verify and launch the exact nondebuggable Android release candidate
+        if: inputs.release_signed_candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$RUNNER_TEMP/mv
+          device=127.0.0.1:5555
+          apk=$work/local.apk
+          sha256sum -c "$work/production-apk.sha256"
+          digest=$(cut -d ' ' -f 1 "$work/production-apk.sha256")
+          signer=$(apksigner verify --print-certs "$apk" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}')
+          test "$signer" = "$RELEASE_CERTIFICATE_SHA256"
+          badging=$(aapt dump badging "$apk")
+          [[ "$badging" == "package: name='com.tagundo.elichika' versionCode='$RELEASE_VERSION_CODE' versionName='$RELEASE_VERSION_NAME'"* ]]
+          if grep -q '^application-debuggable' <<< "$badging"; then exit 1; fi
+          aapt dump xmltree "$apk" AndroidManifest.xml > "$work/production-manifest.txt"
+          if grep -Fq 'com.tagundo.elichika.mv.NativeMvActivity' "$work/production-manifest.txt"; then exit 1; fi
+          awk '
+            /E: activity[[:space:]]/ { worker=0 }
+            /android:name.*com\.tagundo\.elichika\.mv\.OriginalMvWorkerActivity/ { worker=1 }
+            worker && /android:exported.*0x0$/ { private_worker=1 }
+            END { exit !private_worker }
+          ' "$work/production-manifest.txt"
+          python3 android/ci/audit_native.py "$apk" --report "$work/evidence/production-signed-native-layout.json"
+          python3 payload_revision.py verify-apk --apk "$apk" --report "$work/evidence/production-signed-payload.json"
+
+          python3 -m venv "$work/release-smoke-venv"
+          "$work/release-smoke-venv/bin/pip" install --disable-pip-version-check websockets==15.0.1
+          PYTHONPATH="$PWD/qa/native-mv/local-app" "$work/release-smoke-venv/bin/python" -B - \
+            "$device" "$apk" "$digest" "$signer" "$work/evidence/production-release-smoke.json" <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import sys
+          from urllib.error import URLError
+          from urllib.request import build_opener, ProxyHandler
+
+          from editor_transport_qa import APP, Device, ensure, wait_for
+
+          serial, apk, digest, signer, report_path = sys.argv[1:]
+          device = Device('adb', serial)
+
+          def booted():
+              device.run('connect', serial, required=False)
+              return device.run('shell', 'getprop', 'sys.boot_completed', required=False).strip() == '1'
+
+          wait_for('the clean production Android device', booted, 180)
+          platform = device.platform()
+          ensure(platform['abi'] == 'arm64-v8a' and platform['pageSize'], 'Unexpected Android platform')
+          ensure(not device.run('shell', 'pm', 'path', APP, required=False).strip(), 'Elichika was already installed')
+          ensure(not device.run('reverse', '--list').strip(), 'Unexpected external test server connection')
+          device.run('install', '--abi', 'arm64-v8a', '--no-streaming', apk, timeout=150)
+          installed = device.run('shell', 'pm', 'path', APP).strip().removeprefix('package:')
+          ensure(installed.startswith('/data/app/') and installed.endswith('/base.apk'), 'Unexpected installed APK path')
+          ensure(device.run('shell', 'sha256sum', installed, timeout=90).split() == [digest, installed],
+                 'Android installed different bytes from the approved production APK')
+          device.run('shell', 'pm', 'grant', APP, 'android.permission.POST_NOTIFICATIONS')
+          device.run('shell', 'appops', 'set', '--uid', APP, 'MANAGE_EXTERNAL_STORAGE', 'allow')
+          device.launch_editor()
+          pid = wait_for('the Elichika production process', device.pid, 60)
+          position = wait_for('the Android 3D MV tab', device.tab_position, 90)
+          device.run('shell', 'input', 'tap', *map(str, position))
+          port = device.run('forward', 'tcp:0', 'tcp:8770').strip()
+          ensure(port.isdecimal() and 0 < int(port) < 65536, 'Invalid editor loopback port')
+          admin_port = device.run('forward', 'tcp:0', 'tcp:8772').strip()
+          ensure(admin_port.isdecimal() and 0 < int(admin_port) < 65536, 'Invalid tools loopback port')
+          opener = build_opener(ProxyHandler({}))
+
+          def editor_ready():
+              device.require_pid(pid)
+              try:
+                  with opener.open(f'http://127.0.0.1:{port}/static/mv-studio-native.js', timeout=2) as response:
+                      return response.status == 200 and b'MVStudioNative' in response.read(512 * 1024)
+              except (URLError, TimeoutError, ConnectionError):
+                  return False
+
+          def installer_ready():
+              device.require_pid(pid)
+              try:
+                  with opener.open(f'http://127.0.0.1:{admin_port}/api/tools?lang=ko', timeout=2) as response:
+                      tools = json.loads(response.read(512 * 1024))['tools']
+                  for tool in tools:
+                      if tool['id'] == 'install_mv_song_pack':
+                          field, = tool['fields']
+                          picker = field['file_add']
+                          return field['name'] == 'addon' and picker['max_files'] == 1 and 'sifasmv' in picker['extensions']
+              except (URLError, TimeoutError, ConnectionError, ValueError):
+                  return False
+              return False
+
+          try:
+              wait_for('the installed MV editor assets after payload initialization', editor_ready, 300)
+              wait_for('the released one-file MV installation tool', installer_ready, 60)
+              ensure(any(APP in window for window in device.window_focus()), 'The released editor lost activity focus')
+          finally:
+              for installed_port in (port, admin_port):
+                  device.run('forward', '--remove', f'tcp:{installed_port}', required=False)
+
+          report = {'scope': 'exact nondebuggable APK clean install, normal launcher and embedded MV editor',
+                    'source': os.environ['GITHUB_SHA'], 'apkSha256': digest, 'certificateSha256': signer,
+                    'installedBytesMatch': True, 'nondebuggableManifest': True, 'privateWorkerOnly': True,
+                    'editorAssetsServed': True, 'singleFileMVInstallerServed': True, 'devicePlatform': platform}
+          Path(report_path).write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
+          PY
+          sha256sum -c "$work/production-apk.sha256"
+          mkdir -p "$work/release-candidate"
+          install -m 0644 "$apk" "$work/release-candidate/elichika-$RELEASE_VERSION_NAME.apk"
+          printf '%s  %s\n' "$digest" "$work/release-candidate/elichika-$RELEASE_VERSION_NAME.apk" | sha256sum -c
+      - name: Install the exact private 0540 file in the signed Android app
+        if: inputs.verify_mv_song_install
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_REPOSITORY" == tagundo/elichika && "$RELEASE_SIGNED_CANDIDATE" == true ]]
+          work=$RUNNER_TEMP/mv
+          device=127.0.0.1:5555
+          digest=$(cut -d ' ' -f 1 "$work/production-apk.sha256")
+          pack="$work/SIFAC-0540.sifasmv"
+          trap 'unlink "$pack" 2>/dev/null || true' EXIT
+
+          gh api "repos/$GITHUB_REPOSITORY/releases/470192077" | \
+            jq -e '.draft == true and any(.assets[]; .id == 836093090 and .name == "SIFAC-0540.sifasmv"
+              and .state == "uploaded" and .size == 42659778)' >/dev/null
+          gh api -H 'Accept: application/octet-stream' \
+            "repos/$GITHUB_REPOSITORY/releases/assets/836093090" > "$pack"
+          printf '1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5  %s\n' "$pack" | sha256sum -c
+
+          options=()
+          user=$(adb -s "$device" shell cmd activity get-current-user | tr -d '\r')
+          [[ "$user" =~ ^[0-9]+$ ]]
+          runtime="/data/user/$user/com.tagundo.elichika/files"
+          if [[ "$(adb -s "$device" shell id -u | tr -d '\r')" == 0 ]] &&
+            adb -s "$device" shell test -r "$runtime/assets/db/gl/masterdata.db"; then
+            options+=(--runtime-root "$runtime")
+          fi
+          "$work/release-smoke-venv/bin/python" -B qa/native-mv/local-app/install_mv_song_pack_qa.py \
+            --serial "$device" --pack "$pack" --apk-sha256 "$digest" "${options[@]}" \
+            --entry-point stage-open --also-admin --report "$work/evidence/production-mv-song-install.json"
+          jq -e --arg apk "$digest" '
+            .status == "PASS_EXACT_ANDROID_MV_SONG_PACK" and .apkSha256 == $apk
+            and .entryPoint == "stage-open" and .retryNativeCatalogIdentical == true and (.installs | length) == 2
+            and .adminInstall.status == "done"
+          ' "$work/evidence/production-mv-song-install.json" >/dev/null
+      - name: Retain only the tested exact Android production candidate
+        if: inputs.release_signed_candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: elichika-original-mv-release-apk
+          path: ${{ runner.temp }}/mv/release-candidate/*.apk
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/setup-go@v5
+        if: inputs.verify_playback || (inputs.verify_sifac && inputs.verify_sifac_standalone)
+        with:
+          go-version: '1.22.12'
+          cache: false
+      - name: Checkout pinned loopback server source
+        if: inputs.verify_playback
+        uses: actions/checkout@v4
+        with:
+          ref: f67b48f93fe70ee90fa2605d020c84acdb693995
+          path: loopback-fixture-source
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: inputs.verify_edited_timeline || inputs.verify_camera_clip
+        with:
+          python-version: '3.12'
+      - name: Prepare edited timeline writer from the reviewed ModTools source
+        if: inputs.verify_edited_timeline || inputs.verify_camera_clip
+        run: |
+          set -euo pipefail
+          git submodule update --init --depth 1 modtools
+          python3 -m pip install --disable-pip-version-check UnityPy==1.25.0 numpy==2.2.6
+      - name: Prepare the pinned loopback account and archive ranges
+        if: inputs.verify_playback
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$RUNNER_TEMP/mv
+          git -C loopback-fixture-source submodule update --init --depth 1 assets
+          mkdir -p "$work/fixture"
+          options=(--archive-fallback)
+          if [[ "$PREPARE_ORIGINAL_CACHE" == true ]]; then
+            options+=(--prefetch-song-packages --prefetch-common-cutin --prefetch-loading-card)
+          fi
+          if [[ "$VERIFY_EDITED_TIMELINE" == true ]]; then options+=(--edited-replay); fi
+          bash qa/native-mv/server/start_runner_fixture.sh "$PWD/loopback-fixture-source" \
+            "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" "$work/fixture" "${options[@]}" > "$work/fixture/private-startup.log" 2>&1 &
+          server=$!
+          for attempt in $(seq 1 240); do
+            if [[ -s "$work/fixture/device-fixture/device-endpoint.json" ]]; then exit 0; fi
+            if ! kill -0 "$server" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          tail -8 "$work/fixture/private-startup.log"
+          exit 1
+      - name: Prepare verified WebView control packs
+        if: inputs.verify_editor && inputs.editor_diagnostics == 'web-only' && !inputs.verify_playback
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$RUNNER_TEMP/mv
+          git submodule update --init --depth 1 assets
+          mkdir -p "$work/web-only"
+          bash qa/native-mv/server/start_runner_fixture.sh "$PWD" \
+            "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" "$work/web-only" --stock-packs-only
+      - name: Run original Unity in the Elichika Activity
+        if: '!inputs.release_signed_candidate'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$RUNNER_TEMP/mv
+          device=127.0.0.1:5555
+          ready=0
+          for attempt in $(seq 1 90); do
+            adb connect "$device" >/dev/null || true
+            if [[ $(adb -s "$device" shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = 1
+          abi=$(adb -s "$device" shell getprop ro.product.cpu.abi | tr -d '\r')
+          page_size=$(adb -s "$device" shell getconf PAGE_SIZE | tr -d '\r')
+          test "$abi" = arm64-v8a
+          [[ "$page_size" =~ ^[1-9][0-9]*$ ]]
+          mkdir -p "$work/evidence"
+          printf '{"abi":"%s","pageSize":%s}\n' "$abi" "$page_size" | tee "$work/evidence/android-platform.json"
+          test -z "$(adb -s "$device" shell pm path com.klab.lovelive.allstars.global)"
+          if [[ "$DELIVER_VERIFIED_APK" == true ]]; then sha256sum -c "$work/delivery-apk.sha256"; fi
+          adb -s "$device" install --abi arm64-v8a --no-streaming "$work/local.apk"
+          if [[ "$VERIFY_SIFAC" == true ]]; then exit 0; fi
+          install_stock_cache() {
+            local cache_zip=$1 size
+            { cat "$cache_zip"; sleep 1; } | \
+              adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; mkdir -p files; cat > files/mv-lab-stock-cache.zip'"
+            size=$(wc -c < "$cache_zip")
+            test "$(adb -s "$device" shell "run-as com.tagundo.elichika stat -c '%s %a' files/mv-lab-stock-cache.zip" | tr -d '\r')" = "$size 600"
+            if [[ "$VERIFY_EDITOR" == true ]]; then
+              adb -s "$device" shell "run-as com.tagundo.elichika sh -c 'umask 077; mkdir -p files/files; unzip -q files/mv-lab-stock-cache.zip -d files/files'"
+            fi
+          }
+          if [[ "$VERIFY_PLAYBACK" == true ]]; then
+            fixture=$work/fixture/device-fixture
+            port=$(python3 -c 'import json,sys; print(int(json.load(open(sys.argv[1]))["port"]))' "$fixture/device-endpoint.json")
+            device_port=8080
+            account_input="$fixture/mv-lab-account.bin"
+            test "$(wc -c < "$account_input")" = 40
+            if [[ "$EDITOR_DIAGNOSTICS" == private-profile ]]; then
+              device_port=18463
+              python3 -B - "$account_input" "$work/private-preview-profile.bin" "$device_port" <<'PY'
+          import os
+          import pathlib
+          import struct
+          import sys
+
+          account = pathlib.Path(sys.argv[1]).read_bytes()
+          fd = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+          with os.fdopen(fd, "wb") as output:
+              output.write(struct.pack(">8sI", b"ELMV0001", int(sys.argv[3])) + account)
+          PY
+              account_input="$work/private-preview-profile.bin"
+              test "$(wc -c < "$account_input")" = 52
+            fi
+            adb -s "$device" reverse "tcp:$device_port" "tcp:$port"
+            { cat "$account_input"; sleep 1; } | \
+              adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; mkdir -p files; cat > files/mv-lab-account.bin'"
+            test "$(adb -s "$device" shell "run-as com.tagundo.elichika stat -c '%s %a' files/mv-lab-account.bin" | tr -d '\r')" = "$(wc -c < "$account_input") 600"
+            if [[ "$PREPARE_ORIGINAL_CACHE" == true ]]; then
+              if [[ "$VERIFY_EDITED_TIMELINE" == true ]]; then
+                python3 -B - "$fixture/edited-replay/mv-lab-edited-cache.zip" "$work/private-mv-cache.zip" <<'PY'
+          import shutil
+          import sys
+          from zipfile import ZipFile
+
+          with ZipFile(sys.argv[1]) as source, ZipFile(sys.argv[2], "x") as stock:
+              for entry in source.infolist():
+                  if entry.filename != "pkgm/mvqa23":
+                      with source.open(entry) as data, stock.open(entry, "w") as output:
+                          shutil.copyfileobj(data, output)
+              if len(stock.namelist()) != 25:
+                  raise ValueError("The stock part of the fixture has an unexpected pack count")
+          PY
+                { cat "$fixture/edited-replay/mvqa23"; sleep 1; } | \
+                  adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; cat > files/mv-lab-edited-pack'"
+              else
+                python3 -B qa/native-mv/server/stage_native_player_packs.py \
+                  --session qa/native-mv/inputs/fixtures/1203503-golden-session.json \
+                  --inventory "$work/fixture/GL-Android-English.json" \
+                  --catalog "$fixture/assets/db/gl/asset_a_en.db" --physical-root "$fixture/packs" \
+                  --output "$work/original-packs" --receipt "$work/private-pack-receipt.json" \
+                  --zip "$work/private-mv-cache.zip" --include-common-cutin --include-loading-card
+              fi
+              install_stock_cache "$work/private-mv-cache.zip"
+              if [[ "$VERIFY_CAMERA_CLIP" == true ]]; then
+                clip_options=()
+                clip_sha=767a671ec8648f5ec8f6c1158d916dd6df076b63d99a1cf7779e008b70d2a52e
+                if [[ "$CAMERA_STOCK_SCRIPT_BINDING" == true ]]; then
+                  clip_options+=(--stock-script-binding)
+                  clip_sha=b746c35860871f974048b606db839d65c960a848f51b06bd280dfa81a120de08
+                fi
+                PYTHONPATH="$PWD:$PWD/modtools" python3 -B qa/native-mv/server/prepare_camera_clip_proof.py \
+                  --catalog "$fixture/assets/db/gl/asset_a_en.db" --stock-cache "$work/private-mv-cache.zip" \
+                  --output "$work/private-camera" "${clip_options[@]}"
+                printf '%s  %s\n' "$clip_sha" \
+                  "$work/private-camera/camera-proof.unity" | sha256sum --check
+                { cat "$work/private-camera/camera-proof.unity"; sleep 1; } | \
+                  adb -s "$device" shell -T "run-as com.tagundo.elichika sh -c 'umask 077; cat > files/mv-lab-camera-clip.unity'"
+              fi
+            fi
+          elif [[ "$EDITOR_DIAGNOSTICS" == web-only ]]; then
+            reverse_maps=$(adb -s "$device" reverse --list)
+            test -z "$reverse_maps"
+            install_stock_cache "$work/web-only/private-mv-cache.zip"
+            cp "$work/web-only/stock-pack-receipt.json" "$work/evidence/web-only-stock-packs.json"
+          fi
+          adb -s "$device" logcat -b crash -c
+          marker='original IL2CPP domain and UnityMain thread observed'
+          attempts=90
+          if [[ "$VERIFY_PLAYBACK" == true ]]; then marker='FIRST_FRAME'; attempts=300; fi
+          if [[ "$EDITOR_DIAGNOSTICS" == private-worker* ]]; then marker='FIRST_FRAME'; fi
+          transport_result=0
+          if [[ "$VERIFY_EDITOR" == true ]]; then
+            adb -s "$device" shell pm grant com.tagundo.elichika android.permission.POST_NOTIFICATIONS
+            adb -s "$device" shell appops set --uid com.tagundo.elichika MANAGE_EXTERNAL_STORAGE allow
+            python3 -m venv "$work/editor-venv"
+            editor_packages=(websockets==15.0.1)
+            editor_checks=(--verify-live-floor)
+            case "$EDITOR_DIAGNOSTICS" in
+              floor-render|floor-replay|floor-high|floor-high-replay)
+                editor_packages+=(Pillow==11.3.0)
+                export ELICHIKA_QA_FLOOR_RENDER=1
+                ;;
+              floor-quality-replay)
+                editor_packages+=(Pillow==11.3.0)
+                editor_checks=(--verify-live-floor --verify-live-camera --verify-isolated-editor --original-high-quality --reopen-native)
+                export ELICHIKA_QA_FLOOR_RENDER=1 ELICHIKA_QA_FLOOR_COMPOSITOR_ONLY=1
+                ;;
+              camera-live)
+                editor_packages+=(Pillow==11.3.0)
+                editor_checks=(--verify-live-camera --verify-isolated-editor --original-high-quality)
+                ;;
+              close-stock) editor_checks=(--verify-stock-close --trace-close-container elichika-original-mv-qa) ;;
+              close-edited) editor_checks+=(--trace-close-container elichika-original-mv-qa) ;;
+              web-only) editor_packages+=(Pillow==11.3.0) ;;
+              isolated-editor) editor_checks=(--verify-isolated-editor) ;;
+              private-worker)
+                editor_packages+=(Pillow==11.3.0)
+                editor_checks=(--verify-isolated-editor --verify-private-worker --verify-direct-boot --verify-original-import --verify-opening-home --verify-pause-ui --verify-preview-layer --verify-camera-delete --verify-free-camera)
+                if [[ "$DELIVER_VERIFIED_APK" == true ]]; then editor_checks+=(--verify-picker-controls); fi
+                ;;
+              private-worker-boot)
+                editor_checks=(--verify-isolated-editor --verify-private-worker --verify-direct-boot --verify-pause-ui --first-open-only)
+                ;;
+            esac
+            "$work/editor-venv/bin/pip" install --disable-pip-version-check "${editor_packages[@]}"
+            if [[ "$EDITOR_DIAGNOSTICS" == web-only ]]; then
+              "$work/editor-venv/bin/python" -B qa/native-mv/local-app/editor_web_only_qa.py \
+                --serial "$device" --trace-container elichika-original-mv-qa --report "$work/evidence/editor-web-only.json" || transport_result=$?
+            else
+              "$work/editor-venv/bin/python" -B qa/native-mv/local-app/editor_transport_qa.py \
+                --serial "$device" "${editor_checks[@]}" --report "$work/evidence/editor-transport.json" || transport_result=$?
+            fi
+            attempts=1
+          else
+            adb -s "$device" shell am start -W -n com.tagundo.elichika/.mv.NativeMvActivity \
+              --ez verify_unwind true --ez verify_edited_timeline "$VERIFY_EDITED_TIMELINE" \
+              --ez verify_camera_clip "$VERIFY_CAMERA_CLIP"
+          fi
+          for attempt in $(seq 1 "$attempts"); do
+            adb -s "$device" logcat -d -s ElichikaNativeMV:I Unity:W AndroidRuntime:E AudioTrack:E > "$work/private-host.log"
+            awk -f qa/native-mv/local-app/sanitize_native_log.awk "$work/private-host.log" > "$work/evidence/host.log"
+            if grep -qE 'ElichikaNativeMV: (FAILED|original MV stage -1)' "$work/evidence/host.log"; then break; fi
+            if [[ "$VERIFY_CAMERA_CLIP" == true ]] && grep -qF 'Original temporary camera failed:' "$work/evidence/host.log"; then break; fi
+            if grep -qF "$marker" "$work/evidence/host.log" &&
+               { [[ "$VERIFY_EDITED_TIMELINE" != true ]] || grep -qF 'Original replay t=' "$work/evidence/host.log"; } &&
+               { [[ "$VERIFY_CAMERA_CLIP" != true ]] || grep -qF 'Original temporary camera restored frame=' "$work/evidence/host.log"; }; then break; fi
+            adb -s "$device" logcat -d -b crash > "$work/crash.log"
+            if grep -qF '>>> com.tagundo.elichika <<<' "$work/crash.log"; then
+              grep -E '>>> com.tagundo.elichika <<<|signal [0-9]+ \(SIG[A-Z]+\)|#[0-9]{2} pc ' "$work/crash.log" \
+                > "$work/evidence/native-crash.log"
+              break
+            fi
+            sleep 2
+          done
+          if [[ "$VERIFY_PLAYBACK" == true ]]; then
+            cp "$fixture/traffic.jsonl" "$work/evidence/loopback-routes.jsonl"
+          fi
+          process=com.tagundo.elichika
+          case "$EDITOR_DIAGNOSTICS" in
+            isolated-editor|camera-live|floor-quality-replay|private-worker|private-worker-boot) process+=:original_mv ;;
+          esac
+          pid=$(adb -s "$device" shell pidof "$process" | tr -d '\r' || true)
+          if [[ -n "$pid" ]]; then
+            adb -s "$device" shell "cat /proc/$pid/maps" | grep -E '(libunity|libil2cpp)\.so$' \
+              > "$work/evidence/runtime-maps.log" || true
+          fi
+          cat "$work/evidence/host.log"
+          if [[ "$EDITOR_DIAGNOSTICS" == web-only ]]; then exit "$transport_result"; fi
+          if [[ "$VERIFY_EDITOR" == true ]]; then
+            test "$transport_result" = 0
+          else
+            grep -F 'Native exception recovery passed' "$work/evidence/host.log"
+          fi
+          grep -F 'original IL2CPP domain and UnityMain thread observed' "$work/evidence/host.log"
+          grep -F "$marker" "$work/evidence/host.log"
+          if [[ "$EDITOR_DIAGNOSTICS" == floor-quality-replay ]]; then
+            grep -F 'Original preview quality 10 read bindings restored' "$work/evidence/host.log"
+            grep -E 'root=(18\.95[0-9]*|22\.20[0-9]*) .*expected=1 active=1 .*visibleParticles=[1-9][0-9]* quality=10 stage=1 overlay=1 mutedLayers=0 cameraPaused=0 cameraDraws=1 timelinePlaying=0 musicPaused=1' "$work/evidence/host.log"
+            grep -E 'pause=1 .*timelinePlaying=1/0 .*musicPaused=0/1 result=1' "$work/evidence/host.log"
+          fi
+          if [[ "$VERIFY_PLAYBACK" == true ]]; then
+            grep -F 'original MV stage 3 ' "$work/evidence/host.log"
+            grep -F '"route":"/login/login","status":200' "$work/evidence/loopback-routes.jsonl"
+            grep -F '"route":"/liveMv/start","status":200' "$work/evidence/loopback-routes.jsonl"
+            if [[ "$PREPARE_ORIGINAL_CACHE" == true ]]; then
+              grep -F 'Private original MV stock cache verified, installed files=25' "$work/evidence/host.log"
+            fi
+          fi
+          # Camera QA checks both mappings before intentionally retiring its worker.
+          if [[ "$EDITOR_DIAGNOSTICS" != camera-live ]]; then
+            grep -E 'r.xp .*libunity\.so$' "$work/evidence/runtime-maps.log"
+            grep -E 'r.xp .*libil2cpp\.so$' "$work/evidence/runtime-maps.log"
+          fi
+          if [[ "$VERIFY_EDITED_TIMELINE" == true ]]; then
+            python3 -B qa/native-mv/server/verify_edited_replay.py \
+              "$fixture/edited-replay/edited-replay-receipt.json" "$work/evidence/host.log" "$work/evidence/edited-replay.json"
+          fi
+          if [[ "$VERIFY_CAMERA_CLIP" == true ]]; then
+            python3 -B qa/native-mv/server/verify_camera_clip_proof.py \
+              "$work/private-camera/camera-proof-receipt.json" "$work/evidence/host.log" "$work/evidence/camera-clip-proof.json"
+          fi
+      - name: Verify the privately registered 0540 MV in original Unity
+        if: success() && inputs.verify_sifac
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFY_SIFAC_STANDALONE: ${{ inputs.verify_sifac_standalone }}
+          VERIFY_SIFAC_STANDALONE_ONLY: ${{ inputs.verify_sifac_standalone_only }}
+        run: |
+          set -euo pipefail
+          standalone_args=()
+          if [[ "$VERIFY_SIFAC_STANDALONE" == true ]]; then
+            standalone_args=("$RUNNER_TEMP/mv/LLAS_GL_FOVMOD_2026.11.27.1.apk" "$RUNNER_TEMP/sifac-0540-standalone-metrics.json")
+          fi
+          bash qa/native-mv/local-app/run_registered_sifac_verify.sh \
+            "$RUNNER_TEMP/mv/local.apk" 127.0.0.1:5555 "$RUNNER_TEMP/sifac-0540-metrics.json" "${standalone_args[@]}"
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.verify_sifac && !inputs.verify_sifac_standalone_only
+        with:
+          name: sifac-0540-original-engine-metrics
+          path: ${{ runner.temp }}/sifac-0540-metrics.json
+          retention-days: 1
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.verify_sifac && inputs.verify_sifac_standalone
+        with:
+          name: sifac-0540-standalone-metrics
+          path: ${{ runner.temp }}/sifac-0540-standalone-metrics.json
+          retention-days: 1
+          if-no-files-found: ignore
+      - name: Verify before-mod playback in a second disposable Android install
+        if: success() && inputs.deliver_verified_apk
+        shell: bash
+        timeout-minutes: 19
+        run: |
+          set -euo pipefail
+          work=$RUNNER_TEMP/mv
+          device=127.0.0.1:5556
+          app=com.tagundo.elichika
+          sha256sum -c "$work/delivery-apk.sha256"
+          digest=$(cut -d ' ' -f 1 "$work/delivery-apk.sha256")
+
+          stock_cache=$(jq -er '.checks[] | select(.stage == "first-open") | .verifiedStockCache' \
+            "$work/evidence/editor-transport-private-worker.json")
+          case "$stock_cache" in
+            external) adb -s 127.0.0.1:5555 exec-out cat \
+              "/data/media/0/Android/data/$app/files/files/pkgd/delkx5" > "$work/before-mod-stock.pack" ;;
+            internal) adb -s 127.0.0.1:5555 exec-out run-as "$app" cat files/files/pkgd/delkx5 \
+              > "$work/before-mod-stock.pack" ;;
+            *) exit 1 ;;
+          esac
+          stock_pack_sha=1bea6c502d53805978da9a8823a2b38dab55e8d3a2748c38d96e087eb13a26b4
+          printf '%s  %s\n' "$stock_pack_sha" "$work/before-mod-stock.pack" | sha256sum -c
+          docker stop elichika-original-mv-qa >/dev/null
+          git submodule update --init --depth 1 modtools
+          "$work/editor-venv/bin/pip" install --disable-pip-version-check UnityPy==1.25.0 numpy==2.2.6
+          mkdir -m 700 "$work/android-before-mod-data"
+          docker run --detach --privileged --name elichika-original-mv-before-mod-qa \
+            --publish "$device:5555" --volume "$work/android-before-mod-data:/data" "$REDROID_IMAGE" \
+            androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest \
+            androidboot.redroid_width=1280 androidboot.redroid_height=720 androidboot.redroid_fps=30 ro.secure=0
+          for attempt in $(seq 1 90); do
+            adb connect "$device" >/dev/null || true
+            if [[ $(adb -s "$device" shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; then break; fi
+            sleep 2
+          done
+          test "$(adb -s "$device" shell getprop sys.boot_completed | tr -d '\r')" = 1
+          test -z "$(adb -s "$device" shell pm path "$app")"
+          test -z "$(adb -s "$device" shell pm path com.klab.lovelive.allstars.global)"
+          adb -s "$device" install --abi arm64-v8a --no-streaming "$work/local.apk"
+          adb -s "$device" shell pm grant "$app" android.permission.POST_NOTIFICATIONS
+          adb -s "$device" shell appops set --uid "$app" MANAGE_EXTERNAL_STORAGE allow
+          PYTHONPATH="$PWD/modtools" "$work/editor-venv/bin/python" -B qa/native-mv/local-app/prepare_before_mod_device.py \
+            --apk "$work/local.apk" --apk-sha256 "$digest" \
+            --fixture-root "$work/disposable-override" --fixture "$work/evidence/before-mod-fixture.json" \
+            --stock-pack "$work/before-mod-stock.pack" \
+            > "$work/evidence/before-mod-installed.json"
+          adb -s "$device" logcat -b crash -c
+          result=0
+          "$work/editor-venv/bin/python" -B qa/native-mv/local-app/editor_transport_qa.py \
+            --serial "$device" --verify-isolated-editor --verify-private-worker --verify-direct-boot \
+            --verify-original-import --first-open-only --startup-seconds 300 \
+            --verify-before-mod-fixture "$work/evidence/before-mod-fixture.json" \
+            --report "$work/evidence/before-mod-transport.json" > "$work/before-mod-transport.log" 2>&1 || result=$?
+          adb -s "$device" logcat -d -s ElichikaNativeMV:I Unity:W AndroidRuntime:E AudioTrack:E | \
+            awk -f qa/native-mv/local-app/sanitize_native_log.awk > "$work/evidence/before-mod-host.log"
+          if (( result != 0 )); then
+            tail -14 "$work/before-mod-transport.log" >&2
+            exit "$result"
+          fi
+          sha256sum -c "$work/delivery-apk.sha256"
+      - name: Attach the exact Android APK that passed verification to the draft
+        if: success() && inputs.deliver_verified_apk
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work=$RUNNER_TEMP/mv
+          apk=$work/local.apk
+          release_id=469076820
+          draft_tag=android-mv-test-draft-2026.12.04
+          old_asset=elichika-2026.12.04.4-mv-gl-arm64-test.apk
+          [[ "$DRAFT_PREDECESSOR_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          old_digest="sha256:$DRAFT_PREDECESSOR_SHA256"
+          new_asset=elichika-2026.12.04.6-mv-gl-arm64-test.apk
+          certificate=ecf3aacae2c6653648774f8bd130a7222689ffeac2d9ff647c8b34bc96db6112
+
+          sha256sum -c "$work/delivery-apk.sha256"
+          digest=$(cut -d ' ' -f 1 "$work/delivery-apk.sha256")
+          signer=$(apksigner verify --print-certs "$apk" | awk '/^Signer #1 certificate SHA-256 digest:/ {print tolower($NF)}')
+          test "$signer" = "$certificate"
+          package=$(aapt dump badging "$apk" | sed -n '/^package: /p')
+          [[ "$package" == "package: name='com.tagundo.elichika' versionCode='2026120406' versionName='2026.12.04.6'"* ]]
+          jq -e '.checks | .originalDomain and .originalScene and .originalFrame and
+              (.originalImport.defaultRenderer == "original" and .originalImport.originalTimeline and .originalImport.webPreviewPending
+                and .originalImport.hasConvertedStage == false and .originalImport.hasConvertedSoundtrack == false
+                and .originalImport.openedAutomatically and .originalImport.graphicsFirst
+                and .originalImport.defaultQuality == 10 and .originalImport.loadedQuality == 10
+                and .originalImport.loadedCostumes == "deck=1 members=211:102112001") and
+              (.originalPackReuse.ok and .originalPackReuse.stage and .originalPackReuse.soundtrack
+                and .originalPackReuse.performers > 0 and .originalPackReuse.downloadRequested == false) and
+              (.openingHome.stage == "playback-controls-verified") and (.pausedPreview.stage == "stock-pause-popup-absent") and
+              (.previewLayer.stage == "editor-overlays-composited-over-unity") and
+              (.pickerControls.hiddenByDefault and .pickerControls.liveOnlySong == 50043 and .pickerControls.soloSongs > 0
+                and .pickerControls.groupSongs > .pickerControls.museSongs and .pickerControls.museSongs > .pickerControls.bibiSongs
+                and .pickerControls.bibiSongs >= 2 and .pickerControls.pausedPlayheadRevealed) and
+              (.cameraDeletion.stage == "verified") and (.freeCamera.stage == "verified") and .freeCamera.projectUnchanged and
+              .freeCamera.lens.active and .freeCamera.reset.active and
+              .isolatedRenderer.normalClose and .isolatedRenderer.undoRedoRetained' \
+            "$work/evidence/editor-transport.json" >/dev/null
+          jq -e '.noFixtureInputs and .ordinaryPayloadReady and
+              ([.checks[] | select(.stage == "first-open" and .originalLogin == "direct" and
+                .ordinaryDatabasesUnchanged)] | length == 1)' "$work/evidence/editor-transport-private-worker.json" >/dev/null
+          jq -es --arg digest "$digest" '.[0] as $f | .[1] as $i | .[2].checks.beforeMod as $p |
+              $f.sourceApkSha256 == $digest and $i.installedFromCandidateApk == $digest and
+              $i.officialInputsMatchApk and $i.fixtureUsesInitializedCatalogs and
+              ($i.signedPayloadRevision | test("^payload-v1:[0-9a-f]{64}$")) and
+              ($i.signedPayloadManifestSha256 | test("^[0-9a-f]{64}$")) and
+              $i.signedPayloadRevision == $f.signedPayloadRevision and
+              $i.signedPayloadManifestSha256 == $f.signedPayloadManifestSha256 and
+              $i.appOwnedCatalogSha256 == $f.canonicalCatalogSha256 and
+              ($i.changedCatalogs | index("masterdata.db") != null and index("asset_a_en.db") != null) and
+              $i.managedPack == $f.managedPack and ($f.managedPack.editedFov - $f.managedPack.stockFov == 2) and
+              $f.ordinary.timelineKeyHex != $f.stock.timelineKeyHex and $f.ordinary.stageScene == $f.stock.stageScene and
+              $p.ordinaryCatalogSha256 == $f.canonicalCatalogSha256 and
+              $p.stage == "ordinary-and-before-mod-unity-content-verified" and $p.draftRestored and
+              ($p.profiles | map(.profile) == ["ordinary", "stock", "returned"] and
+                map(.privateSnapshotCount) == [0, 1, 0] and (map(.workerPid) | unique | length) == 3 and
+                map(.managedPackSha256) == [$f.managedPack.sha256, $f.managedPack.sha256, $f.managedPack.sha256] and
+                map([.timelineKeyHex, .stageScene]) ==
+                [[$f.ordinary.timelineKeyHex, $f.ordinary.stageScene], [$f.stock.timelineKeyHex, $f.stock.stageScene],
+                 [$f.ordinary.timelineKeyHex, $f.ordinary.stageScene]])' \
+            "$work/evidence/before-mod-fixture.json" "$work/evidence/before-mod-installed.json" \
+            "$work/evidence/before-mod-transport.json" >/dev/null
+          jq -e '.noFixtureInputs and .ordinaryPayloadReady and
+              ([.checks[] | select(.ordinaryDatabasesUnchanged and .originalLogin == "direct")]| length == 3) and
+              ([.checks[] | select(.stage == "before-mod-stock" and .stockPackEqualityRequired and .verifiedStockCache)] | length == 1)' \
+            "$work/evidence/before-mod-transport-private-worker.json" >/dev/null
+
+          endpoint="repos/tagundo/elichika/releases/$release_id"
+          gh api "$endpoint" | jq -e --arg tag "$draft_tag" --arg name "$old_asset" --arg hash "$old_digest" \
+            --arg new "$new_asset" '
+              .draft and .tag_name == $tag and
+              ([.assets[] | select(.name == $name and .digest == $hash)] | length == 1) and
+              ([.assets[] | select(.name == $new)] | length == 0)' >/dev/null
+          curl --fail-with-body --silent --show-error --request POST --upload-file "$apk" \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Content-Type: application/vnd.android.package-archive' \
+            "https://uploads.github.com/$endpoint/assets?name=$new_asset" >/dev/null
+
+          gh api "$endpoint" | jq -e --arg tag "$draft_tag" --arg name "$old_asset" --arg old "$old_digest" \
+            --arg new "$new_asset" --arg hash "sha256:$digest" '
+              select(.draft and .tag_name == $tag and
+                  ([.assets[] | select(.name == $name and .digest == $old)] | length == 1) and
+                  ([.assets[] | select(.name == $new and .digest == $hash and .state == "uploaded")] | length == 1)) |
+              {draft, html_url, assets: [.assets[] | {name, size, state, digest}]}' | tee "$work/evidence/draft-delivery.json"
+      - uses: actions/upload-artifact@v4
+        if: always() && !inputs.verify_sifac
+        with:
+          name: native-arm64-original-mv-evidence
+          path: ${{ runner.temp }}/mv/evidence
+          retention-days: 7
+      - name: Stop the test device
+        if: always()
+        run: docker stop elichika-original-mv-qa elichika-original-mv-before-mod-qa || true

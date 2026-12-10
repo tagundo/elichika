@@ -1,0 +1,78 @@
+name: Original Android Unity libraries on 4KB and 16KB pages
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  native-loader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare verified Linux tools and Android system images
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sudo env ELICHIKA_APT_EVIDENCE="$PWD/evidence" python3 android/ci/prepare_ubuntu_apt.py
+          sudo apt-get update -qq
+          sudo apt-get install -y qemu-system-arm cpio e2fsprogs erofs-utils android-sdk-libsparse-utils
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          python3 -c 'import sys,subprocess; subprocess.run([sys.argv[1],"--licenses"],input=b"y\n"*100,check=True,stdout=subprocess.DEVNULL)' "$sdkmanager"
+          "$sdkmanager" 'system-images;android-35;google_apis_ps16k;arm64-v8a' 'ndk;27.2.12479018'
+      - name: Select a signature-verified ARM64 Ubuntu mirror
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import tempfile
+          from pathlib import Path
+          sys.path.insert(0, 'android/ci')
+          import prepare_ubuntu_apt as helper
+          attempts = []
+          with tempfile.TemporaryDirectory(prefix='busybox-mirror-') as work:
+              base = helper.verified_mirror(helper.ROOTS['arm64'], ['noble'], Path(work), attempts)
+          Path('evidence/busybox-mirror.json').write_text(json.dumps({'base': base, 'attempts': attempts}, indent=2)+'\n')
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              env.write('ELICHIKA_UBUNTU_PORTS_BASE='+base+'\n')
+          PY
+      - name: Lay out all seven libraries from the exact GL input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/native-mv-page"
+          mkdir -p "$work/original"
+          gh release download sifas-client-v2026.12.03.2 --repo tagundo/elichika \
+            --pattern LLAS_GL_FOVMOD_2026.11.27.1.apk --dir "$work"
+          printf '%s  %s\n' cbb589db6c0cad6680c7c1b86d4d423ffa12218a625be480bbcced5d832f0924 \
+            "$work/LLAS_GL_FOVMOD_2026.11.27.1.apk" | sha256sum -c
+          PYTHONPATH=qa/native-mv/page-compat python3 -B - "$work" <<'PY'
+          import sys
+          import zipfile
+          from pathlib import Path
+          from relayout import PAGE_PLANS
+          work = Path(sys.argv[1])
+          with zipfile.ZipFile(work/'LLAS_GL_FOVMOD_2026.11.27.1.apk') as runtime:
+              for name in PAGE_PLANS:
+                  (work/'original'/name).write_bytes(runtime.read('lib/arm64-v8a/'+name))
+          PY
+          python3 -B qa/native-mv/page-compat/relayout.py "$work/original" "$work/repaired" | tee evidence/replacement-hashes.txt
+      - name: Run stock and relaid libraries under both ARM64 Android page sizes
+        run: >-
+          python3 -u qa/native-mv/page-compat/probe_bionic.py
+          --original "$RUNNER_TEMP/native-mv-page/original"
+          --repaired "$RUNNER_TEMP/native-mv-page/repaired"
+          --image "$ANDROID_HOME/system-images/android-35/google_apis_ps16k/arm64-v8a"
+          --ndk "$ANDROID_HOME/ndk/27.2.12479018"
+          --work "$RUNNER_TEMP/native-mv-page/guest"
+          --evidence evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-mv-page-loader-evidence
+          path: evidence/
+          retention-days: 7

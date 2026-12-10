@@ -10,10 +10,9 @@ import (
 	"reflect"
 )
 
-func SetLiveMvDeck(session *userdata.Session, liveMasterId, liveMvDeckType int32,
+func buildLiveMvDeck(liveMasterId int32,
 	memberMasterIdByPos generic.Dictionary[int32, int32],
-	suitMasterIdByPos generic.Dictionary[int32, generic.Nullable[int32]],
-	viewStatusByPos generic.Dictionary[int32, int32]) {
+	suitMasterIdByPos generic.Dictionary[int32, generic.Nullable[int32]]) client.UserLiveMvDeck {
 	userLiveMvDeck := client.UserLiveMvDeck{
 		LiveMasterId: liveMasterId,
 	}
@@ -24,6 +23,14 @@ func SetLiveMvDeck(session *userdata.Session, liveMasterId, liveMvDeckType int32
 	for pos, suitMasterId := range suitMasterIdByPos.Map {
 		reflect.ValueOf(&userLiveMvDeck).Elem().Field(12 + int(pos)).Set(reflect.ValueOf(*suitMasterId))
 	}
+	return userLiveMvDeck
+}
+
+func SetLiveMvDeck(session *userdata.Session, liveMasterId, liveMvDeckType int32,
+	memberMasterIdByPos generic.Dictionary[int32, int32],
+	suitMasterIdByPos generic.Dictionary[int32, generic.Nullable[int32]],
+	viewStatusByPos generic.Dictionary[int32, int32]) {
+	userLiveMvDeck := buildLiveMvDeck(liveMasterId, memberMasterIdByPos, suitMasterIdByPos)
 	for pos, viewStatus := range viewStatusByPos.Map {
 		memberId := memberMasterIdByPos.GetOnly(pos)
 		if *memberId == enum.MemberMasterIdRina {

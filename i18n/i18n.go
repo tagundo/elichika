@@ -95,6 +95,21 @@ var tables = map[string]map[string]string{
 		"Event Scheduler":                 "이벤트 예약",
 		"Maintenance Mode (for updating)": "점검 모드 (업데이트용)",
 
+		// -- user manager (user_manager.go) ------------------------------
+		"User Manager": "유저 관리",
+		"Delete an account completely, including its login. A full copy of the user database is saved first; put that file back as userdata.db to undo.": "계정을 로그인 정보까지 완전히 삭제합니다. 삭제 전에 유저 DB 전체를 복사해 두며, 되돌리려면 그 파일을 userdata.db로 되돌려 놓으면 됩니다.",
+		"Delete an account only while that player is not playing.":                                                                                       "해당 플레이어가 게임을 하고 있지 않을 때만 삭제하세요.",
+		"No accounts.": "계정이 없습니다.",
+		"User ID":      "유저 ID",
+		"Name":         "이름",
+		"Last login":   "마지막 접속",
+		"Delete":       "삭제",
+		"Delete account %d (%s) and its login? This cannot be undone in the game.": "계정 %d (%s)와 로그인 정보를 삭제할까요? 게임 안에서는 되돌릴 수 없습니다.",
+		"Choose an account to delete.":                                             "삭제할 계정을 고르세요.",
+		"That account no longer exists.":                                           "그 계정은 이미 없습니다.",
+		"The account was not deleted: ":                                            "계정을 삭제하지 못했습니다: ",
+		"Deleted. Backup: ":                                                        "삭제했습니다. 백업: ",
+
 		// -- config editor (config_editor.go) ---------------------------
 		"Update server runtime config.": "서버 런타임 설정을 변경합니다.",
 		"Note that some configurations will be applied right away, some will requires restarting the server.": "일부 설정은 즉시 적용되며, 일부는 서버를 다시 시작해야 적용됩니다.",
@@ -102,6 +117,12 @@ var tables = map[string]map[string]string{
 		"Reset to current config": "현재 설정으로 되돌리기",
 		"Update config":           "설정 업데이트",
 		"Config updated, some changes will require a server restart to work.": "설정이 업데이트되었습니다. 일부 변경 사항은 서버를 다시 시작해야 적용됩니다.",
+
+		// -- original game CDN ------------------------------------------
+		"Original game files use this source CDN or your optional local cache. Added mod files are served automatically by Elichika. Installing content does not change this address.":                                                                                          "게임 원본 파일은 이 원본 CDN 또는 설정한 로컬 캐시에서 가져옵니다. 추가한 모드 파일은 Elichika가 자동으로 제공합니다. 콘텐츠를 설치해도 이 주소는 바뀌지 않습니다.",
+		"The source currently points to Elichika itself. Original files must already be local in this mode. If an older installer changed the address, use the default source CDN or enter your previous source, then save. Added mod files work automatically in either mode.": "원본 주소가 현재 Elichika 자체를 가리킵니다. 이 설정을 사용하려면 게임 원본 파일이 기기에 이미 있어야 합니다. 이전 설치 도구가 주소를 바꿨다면 기본 원본 CDN을 선택하거나 기존 원본 주소를 입력한 뒤 저장하세요. 두 경우 모두 추가한 모드 파일은 자동으로 제공됩니다.",
+		"Use default source CDN": "기본 원본 CDN 사용",
+		"This fills the source CDN field. Save with Update config to apply; your current setting stays unchanged until then.": "원본 CDN 입력란을 채웁니다. 설정 업데이트를 눌러 저장하면 적용됩니다.",
 
 		// -- event selector (event_selector.go) -------------------------
 		"Select active event": "활성 이벤트 선택",
@@ -144,6 +165,21 @@ var tables = map[string]map[string]string{
 		"Event Scheduler":                 "イベント予約",
 		"Maintenance Mode (for updating)": "メンテナンスモード（更新用）",
 
+		// -- user manager (user_manager.go) ------------------------------
+		"User Manager": "ユーザー管理",
+		"Delete an account completely, including its login. A full copy of the user database is saved first; put that file back as userdata.db to undo.": "ログイン情報を含めてアカウントを完全に削除します。削除前にユーザーデータベース全体をコピーします。元に戻すにはそのファイルを userdata.db として戻してください。",
+		"Delete an account only while that player is not playing.":                                                                                       "そのプレイヤーがプレイしていないときだけ削除してください。",
+		"No accounts.": "アカウントがありません。",
+		"User ID":      "ユーザーID",
+		"Name":         "名前",
+		"Last login":   "最終ログイン",
+		"Delete":       "削除",
+		"Delete account %d (%s) and its login? This cannot be undone in the game.": "アカウント %d（%s）とログイン情報を削除しますか？ゲーム内では元に戻せません。",
+		"Choose an account to delete.":                                             "削除するアカウントを選んでください。",
+		"That account no longer exists.":                                           "そのアカウントはもうありません。",
+		"The account was not deleted: ":                                            "アカウントを削除できませんでした: ",
+		"Deleted. Backup: ":                                                        "削除しました。バックアップ: ",
+
 		// -- config editor ----------------------------------------------
 		"Update server runtime config.": "サーバーのランタイム設定を変更します。",
 		"Note that some configurations will be applied right away, some will requires restarting the server.": "一部の設定はすぐに反映され、一部はサーバーの再起動が必要です。",
@@ -151,6 +187,12 @@ var tables = map[string]map[string]string{
 		"Reset to current config": "現在の設定に戻す",
 		"Update config":           "設定を更新",
 		"Config updated, some changes will require a server restart to work.": "設定を更新しました。一部の変更はサーバーの再起動が必要です。",
+
+		// -- original game CDN ------------------------------------------
+		"Original game files use this source CDN or your optional local cache. Added mod files are served automatically by Elichika. Installing content does not change this address.":                                                                                          "元のゲームファイルはこの配信元CDN、または設定済みのローカルキャッシュから取得します。追加したModファイルはElichikaが自動で配信します。コンテンツをインストールしてもこのアドレスは変わりません。",
+		"The source currently points to Elichika itself. Original files must already be local in this mode. If an older installer changed the address, use the default source CDN or enter your previous source, then save. Added mod files work automatically in either mode.": "現在の配信元はElichika自身を指しています。この設定を使うには、元のゲームファイルが端末に保存されている必要があります。古いインストーラーがアドレスを変えた場合は、既定の配信元CDNを選ぶか、以前の配信元を入力して保存してください。どちらの場合も追加したModファイルは自動で配信されます。",
+		"Use default source CDN": "既定の配信元CDNを使用",
+		"This fills the source CDN field. Save with Update config to apply; your current setting stays unchanged until then.": "配信元CDN欄を入力します。「設定を更新」で保存すると反映されます。",
 
 		// -- event selector ---------------------------------------------
 		"Select active event": "アクティブなイベントを選択",

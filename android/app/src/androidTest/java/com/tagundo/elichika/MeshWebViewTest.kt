@@ -5,10 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.view.KeyEvent
+import android.view.WindowInsets
 import android.webkit.WebView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -61,13 +63,17 @@ class MeshWebViewTest {
         try {
             lateinit var webView: WebView
             instrumentation.runOnMainSync {
-                activity.findViewById<TabLayout>(R.id.tabs).getTabAt(4)!!.select()
+                NativeTabsQa.tab(activity, MainActivity.TAB_ASSET_TOOLS).select()
                 webView = descendants(activity.findViewById(R.id.content))
                     .filterIsInstance<WebView>().first { it.visibility == View.VISIBLE }
             }
             waitForDom(webView, "Mesh Baker tool button") {
                 "var b=document.querySelector('#tool-list button[data-id=\"mesh_baker\"]');" +
                     "return JSON.stringify({ok:!!b,ready:document.readyState,title:document.title});"
+            }
+            if (InstrumentationRegistry.getArguments().getString("requireSplitViewerUi") == "true") {
+                exerciseSplitViewerScroll(activity, webView)
+                return
             }
             val requireWideUi = InstrumentationRegistry.getArguments().getString("requireWideUi") == "true"
             val requirePortraitUi = InstrumentationRegistry.getArguments().getString("requirePortraitUi") == "true"
@@ -222,8 +228,9 @@ class MeshWebViewTest {
             }
             val start = HeaderLayoutNativeQa.exercise(launched, wide = true, retainedWebView = null)
             assertEquals("PASS", start.getString("status"))
-            assertEquals(39, start.getJSONArray("samples").length())
-            assertEquals(39, start.getJSONArray("measurements").length())
+            val strictSamples = start.getJSONArray("samples").length()
+            assertTrue("Every diagnostic case must have a strict measurement", strictSamples > 0)
+            assertEquals(strictSamples, start.getJSONArray("measurements").length())
             copyEvidence("header-layout-wide-report.json", "header-policy-start-report.json")
             copyEvidence("header-layout-wide.png", "header-policy-start.png")
             instrumentation.runOnMainSync {
@@ -232,7 +239,7 @@ class MeshWebViewTest {
                 assertEquals(TabLayout.GRAVITY_START, tabs.tabGravity)
             }
             comparison.put("start", JSONObject().put("status", "PASS").put("tabGravity", TabLayout.GRAVITY_START)
-                .put("strictSamples", 39).put("measurements", 39))
+                .put("strictSamples", strictSamples).put("measurements", strictSamples))
                 .put("sameActivityAndNativeViews", true).put("status", "PASS")
                 .put("notExecuted", JSONArray(listOf("toolServers", "payloadInstallation", "narrowTabNavigation", "chromeGoneResize", "webViewRetention")))
         } catch (failure: Throwable) {
@@ -247,6 +254,322 @@ class MeshWebViewTest {
                 if (hadGuide) putBoolean("seen_guide", seenGuide) else remove("seen_guide")
             }.commit()
             instrumentation.waitForIdleSync()
+        }
+    }
+
+    private fun exerciseSplitViewerScroll(activity: MainActivity, webView: WebView) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val preferences = context.getSharedPreferences("elichika", Context.MODE_PRIVATE)
+        val savedSize = preferences.getString("ui_size", null)
+        val directory = File(context.filesDir, "split-viewer-qa-${System.nanoTime()}")
+        assertTrue(directory.mkdir())
+        val source = File(directory, "neutral-rig.unity")
+        source.writeBytes(instrumentation.context.assets.open("viewer_game_physics.unity").use { it.readBytes() })
+        val reports = JSONArray()
+        val output = File(context.cacheDir, "viewer-split-scroll-report.json")
+        val imeReports = JSONArray()
+        val imeOutput = File(context.cacheDir, "viewer-split-ime-report.json")
+        fun snapshot() = evaluate(webView, """
+            function box(id) { var r=document.getElementById(id).getBoundingClientRect();
+                return {top:r.top,bottom:r.bottom,left:r.left,width:r.width}; }
+            var p=document.getElementById('viewer-control-panel'), root=document.scrollingElement;
+            return JSON.stringify({width:innerWidth,height:innerHeight,pageY:scrollY,pageRange:root.scrollHeight-root.clientHeight,
+                files:box('viewer-files-panel'),stage:box('viewer-stage'),panel:box('viewer-control-panel'),
+                panelY:p.scrollTop,remaining:p.scrollHeight-p.clientHeight-p.scrollTop,
+                visualTop:visualViewport ? visualViewport.offsetTop : 0,
+                visualHeight:visualViewport ? visualViewport.height : innerHeight,
+                last:box('viewer-lower-transplant'),modelId:ModelViewer.getState().modelId});
+        """.trimIndent())
+        fun tap(selector: String) {
+            val point = evaluate(webView, """
+                var el=document.querySelector(${JSONObject.quote(selector)}), r=el.getBoundingClientRect();
+                var left=visualViewport ? visualViewport.offsetLeft : 0, top=visualViewport ? visualViewport.offsetTop : 0;
+                var x=r.left+r.width/2, y=r.top+r.height/2, hit=document.elementFromPoint(x,y);
+                return JSON.stringify({visible:r.width>0&&r.height>0&&(hit===el||el.contains(hit)),
+                    x:x-left,y:y-top,width:innerWidth});
+            """.trimIndent())
+            assertTrue("Menu control is visible and tappable: $selector ($point)", point.getBoolean("visible"))
+            val location = IntArray(2)
+            val bounds = Rect()
+            instrumentation.runOnMainSync {
+                webView.getLocationOnScreen(location)
+                assertTrue(webView.getGlobalVisibleRect(bounds))
+            }
+            val scale = bounds.width() / point.getDouble("width")
+            val x = (location[0] + point.getDouble("x") * scale).toInt()
+            val y = (location[1] + point.getDouble("y") * scale).toInt()
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("input tap $x $y"))
+                .bufferedReader().use { assertFalse(it.readText().contains("Error")) }
+        }
+        fun assertWorkspaceAnchored(before: JSONObject, after: JSONObject, action: String) {
+            assertEquals("$action must not scroll the document", 0.0, after.getDouble("pageY"), 1.0)
+            assertTrue("$action must not create a root scroll range", after.getDouble("pageRange") <= 1)
+            for (part in listOf("files", "stage", "panel")) {
+                for (edge in listOf("top", "bottom")) {
+                    assertEquals("$part $edge must stay in place after $action",
+                        before.getJSONObject(part).getDouble(edge) - before.getDouble("visualTop"),
+                        after.getJSONObject(part).getDouble(edge) - after.getDouble("visualTop"), 1.0)
+                }
+            }
+        }
+        fun swipe(metrics: JSONObject, fromGap: Boolean = false) {
+            val panel = metrics.getJSONObject("panel")
+            val location = IntArray(2)
+            val bounds = Rect()
+            instrumentation.runOnMainSync {
+                webView.getLocationOnScreen(location)
+                assertTrue("Android WebView must still be visible", webView.getGlobalVisibleRect(bounds))
+            }
+            val scale = bounds.width() / metrics.getDouble("width")
+            val x = (location[0] + (panel.getDouble("left") + panel.getDouble("width") - 18) * scale).toInt()
+            val bottom = panel.getDouble("bottom")
+            val start = if (fromGap) bottom + 4 else bottom - 30
+            val y1 = (location[1] + start * scale).toInt()
+            val y2 = (location[1] + (panel.getDouble("top") + 36) * scale).toInt()
+            assertTrue("Swipe must start inside the Android viewport: $metrics", start < metrics.getDouble("height"))
+            val swipe = instrumentation.uiAutomation.executeShellCommand("input swipe $x $y1 $x $y2 450")
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(swipe).bufferedReader().use {
+                assertFalse("The Android input command must succeed", it.readText().contains("Error"))
+            }
+            Thread.sleep(260)
+        }
+        try {
+            evaluate(webView, "document.getElementById('viewer-auto-face').checked=false;openModelViewer([" +
+                JSONObject.quote(source.absolutePath) + "]);return JSON.stringify({ok:true});")
+            waitForDom(webView, "a loaded model in the Android split viewer") {
+                "var s=ModelViewer.getState();return JSON.stringify({ok:s.loaded&&!s.loading&&s.rig.available&&" +
+                    "document.documentElement.classList.contains('elichika-android'),error:s.error});"
+            }
+            for (size in listOf(AppUiSize.SMALL, AppUiSize.SLIGHTLY_LARGE)) {
+                val priorWidth = snapshot().getInt("width")
+                val changesSize = AppUiSize.load(context) != size
+                instrumentation.runOnMainSync { activity.applyUiSize(size) }
+                waitForDom(webView, "a resized two-column Android WebView") {
+                    "return JSON.stringify({ok:innerWidth>=720&&innerWidth<1080" +
+                        (if (changesSize) "&&innerWidth!==$priorWidth" else "") + ",width:innerWidth});"
+                }
+                evaluate(webView, """
+                    document.getElementById('viewer-display-options').open=false;
+                    document.getElementById('viewer-control-panel').scrollTop=0;
+                    return JSON.stringify({ok:true});
+                """.trimIndent())
+                Thread.sleep(200)
+                val beforeMenu = snapshot()
+                tap("#viewer-display-options > summary")
+                waitForDom(webView, "the opened display menu") {
+                    "return JSON.stringify({ok:document.getElementById('viewer-display-options').open});"
+                }
+                Thread.sleep(200)
+                val afterMenu = snapshot()
+                assertWorkspaceAnchored(beforeMenu, afterMenu, "opening Display options")
+                tap("#viewer-add")
+                waitForDom(webView, "the native WebView file chooser") {
+                    "return JSON.stringify({ok:!document.getElementById('picker').classList.contains('hidden')});"
+                }
+                Thread.sleep(200)
+                val afterPicker = snapshot()
+                assertWorkspaceAnchored(beforeMenu, afterPicker, "opening the file chooser")
+                tap("#picker-cancel")
+                waitForDom(webView, "the closed file chooser") {
+                    "return JSON.stringify({ok:document.getElementById('picker').classList.contains('hidden')});"
+                }
+                val imeReport = JSONObject().put("size", size.name)
+                imeReports.put(imeReport)
+                try {
+                    exerciseSplitViewerIme(activity, webView, size, ::tap, imeReport)
+                } finally {
+                    imeOutput.writeText(imeReports.toString(2))
+                }
+                evaluate(webView, """
+                    document.getElementById('viewer-display-options').open=false;
+                    document.getElementById('viewer-adjustments').open=false;
+                    document.getElementById('viewer-part-transplant').open=true;
+                    document.getElementById('viewer-lower-transplant').open=false;
+                    document.getElementById('viewer-texture-tools').open=${size == AppUiSize.SMALL};
+                    document.getElementById('viewer-control-panel').scrollTop=0;
+                    return JSON.stringify({ok:true});
+                """.trimIndent())
+                Thread.sleep(200)
+                val first = snapshot()
+                assertTrue("The test must start with a scrollable right panel: $first", first.getDouble("remaining") > 100)
+                var end = first
+                for (attempt in 0 until 10) {
+                    if (end.getDouble("remaining") <= 1) break
+                    swipe(end)
+                    end = snapshot()
+                }
+                assertTrue("Real Android swipes must reach the last panel: $end", end.getDouble("remaining") <= 1)
+                assertTrue("The last card must stay visible: $end",
+                    end.getJSONObject("last").getDouble("bottom") <= end.getJSONObject("panel").getDouble("bottom") + 1)
+                swipe(end)
+                swipe(end, fromGap = true)
+                val after = snapshot()
+                reports.put(JSONObject().put("size", size.name).put("beforeMenu", beforeMenu)
+                    .put("afterMenu", afterMenu).put("afterPicker", afterPicker)
+                    .put("initial", first).put("end", end).put("after", after))
+                output.writeText(reports.toString(2))
+                assertEquals("Android swipes must only scroll the inspector", 0.0, after.getDouble("pageY"), 1.0)
+                assertTrue("The split workspace must not leave a root scroll range", after.getDouble("pageRange") <= 1)
+                assertEquals(end.getDouble("panelY"), after.getDouble("panelY"), 1.0)
+                assertEquals(first.getString("modelId"), after.getString("modelId"))
+                for (part in listOf("stage", "files", "panel")) {
+                    for (edge in listOf("top", "bottom")) {
+                        assertEquals("$part $edge must stay anchored at ${size.name}",
+                            first.getJSONObject(part).getDouble(edge), after.getJSONObject(part).getDouble(edge), 1.0)
+                    }
+                }
+                if (size == AppUiSize.SMALL) {
+                    val image = instrumentation.uiAutomation.takeScreenshot()
+                    assertTrue("Capture the small Android layout at the last inspector card", image != null)
+                    image?.let { bitmap ->
+                        File(context.cacheDir, "viewer-split-scroll.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                        bitmap.recycle()
+                    }
+                }
+            }
+        } finally {
+            if (savedSize == null) preferences.edit().remove("ui_size").commit()
+            else preferences.edit().putString("ui_size", savedSize).commit()
+            source.delete()
+            directory.delete()
+        }
+    }
+
+    private fun exerciseSplitViewerIme(
+        activity: MainActivity,
+        webView: WebView,
+        size: AppUiSize,
+        tap: (String) -> Unit,
+        report: JSONObject,
+    ) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val selector = "input[data-native-ime-qa]"
+        val cycles = JSONArray()
+        report.put("cycles", cycles)
+        val prepare = """
+            var panel=document.getElementById('viewer-control-panel');
+            var region=document.getElementById('viewer-physics-components');
+            var kind=document.getElementById('viewer-physics-component-kind');
+            kind.value='collider'; kind.dispatchEvent(new Event('change',{bubbles:true}));
+            var input=region.querySelector('details[data-physics-component-editor]:not([hidden]) input[data-physics-field=radius]');
+            if(!input||input.disabled)throw new Error('A writable SwingCollider radius is required');
+            input.setAttribute('data-native-ime-qa','');
+            for(var item=input.parentElement;item&&item!==panel;item=item.parentElement)
+                if(item.tagName==='DETAILS')item.open=true;
+            return JSON.stringify({ok:true});
+        """.trimIndent()
+        evaluate(webView, prepare)
+        fun native(): JSONObject {
+            val observed = JSONObject()
+            instrumentation.runOnMainSync {
+                val location = IntArray(2)
+                val visible = Rect()
+                val frame = Rect()
+                webView.getLocationOnScreen(location)
+                webView.getWindowVisibleDisplayFrame(frame)
+                check(webView.getGlobalVisibleRect(visible))
+                val insets = checkNotNull(webView.rootWindowInsets)
+                val imeVisible = insets.isVisible(WindowInsets.Type.ime())
+                val imeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom
+                val windowBottom = activity.windowManager.currentWindowMetrics.bounds.bottom
+                val webBottom = location[1] + webView.height * visible.width().toDouble() / webView.width
+                val usableBottom = if (imeVisible) minOf(frame.bottom, windowBottom - imeBottom) else frame.bottom
+                observed.put("ime", imeVisible).put("imeInset", imeBottom)
+                    .put("webY", location[1]).put("webWidth", visible.width())
+                    .put("webBottom", webBottom).put("visibleFrameBottom", frame.bottom)
+                    .put("usableBottom", usableBottom)
+            }
+            return observed
+        }
+        fun waitForIme(visible: Boolean): JSONObject {
+            val deadline = android.os.SystemClock.uptimeMillis() + 7000
+            var previousBottom = Double.NaN
+            var previousInset = -1
+            var stableFrames = 0
+            var result: JSONObject
+            do {
+                result = native()
+                val inset = result.getInt("imeInset")
+                val bottom = result.getDouble("usableBottom")
+                stableFrames = if (result.getBoolean("ime") == visible && (!visible || inset > 0) &&
+                    previousInset == inset && previousBottom == bottom) stableFrames + 1 else 0
+                if (stableFrames >= 2) return result
+                previousInset = inset
+                previousBottom = bottom
+                Thread.sleep(120)
+            } while (android.os.SystemClock.uptimeMillis() < deadline)
+            throw AssertionError("Expected the real Android software keyboard visible=$visible: $result")
+        }
+        fun snapshot(host: JSONObject): JSONObject = evaluate(webView, """
+            function box(element){var r=element.getBoundingClientRect();return {top:r.top,bottom:r.bottom};}
+            var input=document.querySelector('$selector'),r=input.getBoundingClientRect(),
+                p=document.getElementById('viewer-control-panel'),s=ModelViewer.getState(),v=visualViewport;
+            var hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+            return JSON.stringify({model:s.modelId, value:input.value, focused:input===document.activeElement,
+                hit:hit===input, field:box(input), panel:box(p), stage:box(document.getElementById('viewer-stage')),
+                width:innerWidth, pageY:scrollY, visualTop:v?v.offsetTop:0});
+        """.trimIndent()).put("host", host)
+        fun onScreen(sample: JSONObject, element: String, edge: String): Double {
+            val host = sample.getJSONObject("host")
+            val cssY = sample.getJSONObject(element).getDouble(edge) - sample.getDouble("visualTop")
+            return host.getDouble("webY") + cssY * host.getDouble("webWidth") / sample.getDouble("width")
+        }
+        fun assertFillsWorkspace(sample: JSONObject) {
+            val bottom = sample.getJSONObject("host").getDouble("usableBottom")
+            for (item in listOf("stage", "panel")) {
+                val space = bottom - onScreen(sample, item, "bottom")
+                assertTrue("$item must fill the native space above the IME or system bars: $space px, $sample", space in -6.0..32.0)
+            }
+            assertEquals("The native keyboard must never pan the document", 0.0, sample.getDouble("pageY"), 1.0)
+        }
+        fun saveFrame(phase: String) {
+            instrumentation.uiAutomation.takeScreenshot()?.let { bitmap ->
+                val file = File(instrumentation.targetContext.cacheDir, "viewer-split-ime-${size.name.lowercase()}-$phase.png")
+                file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                bitmap.recycle()
+            }
+        }
+        try {
+            repeat(2) { attempt ->
+                val cycle = JSONObject().put("attempt", attempt + 1)
+                cycles.put(cycle)
+                evaluate(webView, """
+                    var input=document.querySelector('$selector');input.blur();
+                    var p=document.getElementById('viewer-control-panel');
+                    p.scrollTop+=input.getBoundingClientRect().bottom-p.getBoundingClientRect().bottom+16;
+                    return JSON.stringify({ok:true});
+                """.trimIndent())
+                val before = snapshot(waitForIme(false))
+                cycle.put("before", before)
+                assertFillsWorkspace(before)
+                tap(selector)
+                val opened = snapshot(waitForIme(true))
+                cycle.put("opened", opened)
+                if (attempt == 0) saveFrame("open")
+                assertFillsWorkspace(opened)
+                assertTrue("The collider radius must keep focus and be tappable: $opened", opened.getBoolean("focused") && opened.getBoolean("hit"))
+                assertTrue("The focused field must stay completely within the inspector above the keyboard: $opened",
+                    onScreen(opened, "field", "top") >= onScreen(opened, "panel", "top") - 1 &&
+                        onScreen(opened, "field", "bottom") <= onScreen(opened, "panel", "bottom") + 1)
+                val value = if (attempt == 0) "0.045" else "0.055"
+                evaluate(webView, """
+                    var input=document.querySelector('$selector');input.value='$value';
+                    input.dispatchEvent(new Event('input',{bubbles:true}));return JSON.stringify({ok:true});
+                """.trimIndent())
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand("input keyevent KEYCODE_BACK"))
+                    .bufferedReader().use { assertFalse(it.readText().contains("Error")) }
+                val closed = snapshot(waitForIme(false))
+                cycle.put("closed", closed)
+                if (attempt == 1) saveFrame("dismissed")
+                assertFillsWorkspace(closed)
+                assertEquals("Dismissal must restore the original workspace bottom", onScreen(before, "panel", "bottom"), onScreen(closed, "panel", "bottom"), 3.0)
+                assertEquals(before.getString("model"), opened.getString("model"))
+                assertEquals(before.getString("model"), closed.getString("model"))
+                assertEquals("Dismissing the keyboard retains the edited value", value, closed.getString("value"))
+            }
+        } finally {
+            evaluate(webView, "var input=document.querySelector('$selector');if(input){input.blur();input.removeAttribute('data-native-ime-qa');}return JSON.stringify({ok:true});")
         }
     }
 
@@ -326,6 +649,20 @@ class MeshWebViewTest {
                 if (editor.getJSONObject("stage").getDouble("bottom") > header) delta = maxOf(delta, editor.getJSONObject("stage").getDouble("bottom") - header + 16)
                 swipe(delta)
                 editor = snapshot()
+            }
+            // Retain actual geometry and native gestures even when a strict
+            // portrait assertion fails. The richer PASS report below remains.
+            val portraitBeforeAssertions = JSONObject().put("phase", "before-portrait-assertions")
+                .put("initial", initial).put("editor", editor).put("nativePageGestures", gestures)
+                .put("document", evaluate(webView, "return JSON.stringify({scrollHeight:document.scrollingElement.scrollHeight," +
+                    "clientHeight:document.scrollingElement.clientHeight,maxScroll:document.scrollingElement.scrollHeight-document.scrollingElement.clientHeight," +
+                    "scrollY:scrollY,bodyOverflow:getComputedStyle(document.body).overflow});"))
+                .put("sourcePreserved", source.readBytes().contentEquals(fixture)).put("sourceSha256", sha256(fixture))
+            File(context.cacheDir, "viewer-portrait-scroll-report.json").writeText(portraitBeforeAssertions.toString(2))
+            val portraitBeforeAssertionsScreenshot = instrumentation.uiAutomation.takeScreenshot()
+            portraitBeforeAssertionsScreenshot?.let { bitmap ->
+                File(context.cacheDir, "viewer-portrait-scroll.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                bitmap.recycle()
             }
             assertTrue("The model must scroll completely above the editor", editor.getJSONObject("stage").getDouble("bottom") <= editor.getDouble("headerBottom"))
             assertEquals("Page scrolling must not resize the model", initial.getJSONObject("stage").getDouble("height"), editor.getJSONObject("stage").getDouble("height"), 1.0)

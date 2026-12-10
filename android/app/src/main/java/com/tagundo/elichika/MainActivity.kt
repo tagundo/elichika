@@ -1,6 +1,7 @@
 package com.tagundo.elichika
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -19,15 +20,19 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.doOnPreDraw
 import androidx.core.widget.NestedScrollView
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
@@ -40,11 +45,13 @@ import kotlin.math.ceil
 /**
  * Thin shell UI. Everything the user can do is either a service action declared
  * in assets/actions.json (Console tab) or a page served by the Go server / the
- * two Python tool web UIs (the three WebView tabs). No server/tool logic lives
- * here, so new features show up after a rebuild without touching this file.
+ * two Python tool web UIs. The tool and 3D tabs share one WebView. No server/tool
+ * logic lives here, so new features show up after a rebuild without touching this file.
  */
 class MainActivity : AppCompatActivity() {
+    private var archiveProgressWasActive = false
 
+    private lateinit var appViewport: AppUiViewport
     private lateinit var content: FrameLayout
     private lateinit var statusText: TextView
     private lateinit var preparationProgress: ProgressBar
@@ -56,7 +63,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var logPanel: View
     private lateinit var logToggle: Button
     private var logExpanded = false
-    private var logRefreshPending = false
+    private var logRefreshTask: Runnable? = null
+    private var logWindowStarted = false
+    private var logStartOffset = -1L
+    private var logEndOffset = -1L
     private var advancedExpanded = false
 
     // Shown in a web tab when the server isn't running yet (instead of a raw
@@ -81,35 +91,56 @@ class MainActivity : AppCompatActivity() {
     // with a running edit/extraction no longer wipes its live page state.
     private val webViewErrored = HashMap<String, Boolean>()
     private val savedWebViews = HashMap<String, Bundle>()
+    // Memory-only identity for each Go document; never persisted in a Bundle or URL.
+    private val webViewLocalTokens = HashMap<String, String?>()
     private lateinit var viewerFullscreen: ViewerFullscreen
+    private lateinit var assetNavigation: AssetNavigationBridge
 
     // File picker for addon zips: copies the chosen file into Download/sukusta/addons,
     // where the dev-tools installers pick it up.
     private val pickAddon = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importAddon(uri)
     }
+    private val toolFileChooser = ToolFileChooser()
+    private val pickToolFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        toolFileChooser.deliver(uris)
+    }
+    private val pickToolFile = registerForActivityResult(object : ActivityResultContracts.OpenDocument() {
+        override fun createIntent(context: Context, input: Array<String>): Intent =
+            super.createIntent(context, input).setType(input.singleOrNull() ?: "*/*")
+    }) { uri ->
+        toolFileChooser.deliver(listOfNotNull(uri))
+    }
 
     // the CDN-cache toggle button, relabelled to show the current on/off state.
     private var cdnButton: Button? = null
 
-    private data class Tab(val title: String, val url: String?)
+    private data class Tab(val id: String, val title: String, val url: String?,
+                           val localTools: Boolean = false, val section: String? = null,
+                           val managementPage: Boolean = false)
+    private val webToolsUrl by lazy { AssetNavigationBridge.pageUrl(Lang.effective(this)) }
 
     private val tabs by lazy {
         listOf(
-            Tab(getString(R.string.tab_console), null),
+            Tab(TAB_CONSOLE, getString(R.string.tab_console), null),
             // The server has no /webui/ index — the panels live at /webui/admin/ and
             // /webui/user/. Point at the admin panel (server config, CDN cache, etc.).
-            Tab(getString(R.string.tab_webui), "http://127.0.0.1:8080/webui/admin/"),
-            Tab(getString(R.string.tab_user), "http://127.0.0.1:8080/webui/user/"),
-            Tab(getString(R.string.tab_dev), "http://127.0.0.1:8772/"),
-            Tab(getString(R.string.tab_mod), "http://127.0.0.1:8770/"),
+            Tab("server", getString(R.string.tab_webui), "http://127.0.0.1:8080/webui/admin/", managementPage = true),
+            Tab("account", getString(R.string.tab_user), "http://127.0.0.1:8080/webui/user/", managementPage = true),
+            Tab("server-content", getString(R.string.tab_dev), "http://127.0.0.1:8772/", localTools = true),
+            Tab(TAB_ASSET_TOOLS, getString(R.string.tab_mod), webToolsUrl, localTools = true, section = "tools"),
+            Tab(TAB_MODEL_VIEWER, getString(R.string.tab_model), webToolsUrl, localTools = true, section = "viewer"),
+            Tab(TAB_MV_STUDIO, getString(R.string.tab_mv), webToolsUrl, localTools = true, section = "mv"),
         )
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        toolFileChooser.restoreAwaitingResult(savedInstanceState?.getBoolean("tool_file_picker_pending") == true)
         Lang.applyToApp(this)
-        setContentView(R.layout.activity_main)
+        appViewport = AppUiViewport(this, AppUiSize.load(this))
+        layoutInflater.inflate(R.layout.activity_main, appViewport, true)
+        setContentView(appViewport)
 
         // Mirror the console to a user-visible log file so it can be attached when
         // reporting a bug (needs storage access; fails silently until granted).
@@ -123,7 +154,12 @@ class MainActivity : AppCompatActivity() {
         toggle = findViewById(R.id.btn_toggle)
         viewerFullscreen = ViewerFullscreen(this,
             listOf(findViewById(R.id.app_header), findViewById(R.id.tabs))) { view ->
-            currentTab == 4 && webViews[tabs[4].url] === view && view.visibility == View.VISIBLE
+            tabs[currentTab].section == "viewer" && webViews[webToolsUrl] === view && view.visibility == View.VISIBLE
+        }
+        assetNavigation = AssetNavigationBridge(this, { appViewport.uiSize.scale }, ::onAssetSection)
+        ViewCompat.setOnApplyWindowInsetsListener(appViewport) { _, insets ->
+            assetNavigation.onViewportChanged()
+            insets
         }
 
         consolePanel = layoutInflater.inflate(R.layout.panel_console, content, false)
@@ -146,7 +182,9 @@ class MainActivity : AppCompatActivity() {
         savedInstanceState?.getBundle("web_views")?.let { states ->
             states.keySet().forEach { url -> states.getBundle(url)?.let { savedWebViews[url] = it } }
         }
-        setupTabs(savedInstanceState?.getInt("current_tab", 0) ?: 0)
+        val restoredTab = savedInstanceState?.getString("current_tab_id")?.let { id -> tabs.indexOfFirst { it.id == id } }
+            ?.takeIf { it >= 0 } ?: (savedInstanceState?.getInt("current_tab", 0) ?: 0)
+        setupTabs(restoredTab)
         setupAdaptiveHeader()
         toggle.setOnClickListener { onToggle() }
 
@@ -211,7 +249,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateToolsState() {
-        if (currentTab >= 3 && offlineOverlay.visibility == View.VISIBLE) {
+        if (tabs[currentTab].managementPage) {
+            showTab(currentTab)
+            return
+        }
+        if (tabs[currentTab].localTools && offlineOverlay.visibility == View.VISIBLE) {
             if (PyServers.isStarted()) showTab(currentTab) else updateOfflineOverlay(true)
         }
     }
@@ -224,7 +266,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showGuide() {
-        AlertDialog.Builder(this)
+        appDialog()
             .setTitle(R.string.guide_title)
             .setMessage(R.string.guide_body)
             .setPositiveButton(R.string.close, null)
@@ -244,34 +286,55 @@ class MainActivity : AppCompatActivity() {
 
     private fun clearLog() {
         Bus.clear()
-        logText.text = ""
+        cancelLogRefresh()
+        logStartOffset = -1L
+        logEndOffset = -1L
+        logText.setText("", TextView.BufferType.EDITABLE)
+        refreshLog(false)
     }
 
     private fun setLogExpanded(expanded: Boolean) {
         logExpanded = expanded
         logPanel.visibility = if (expanded) View.VISIBLE else View.GONE
-        logToggle.setText(if (expanded) R.string.hide_log else R.string.show_log)
+        refreshLogToggle()
         // Keep collecting logs in Bus while collapsed without rendering them in
         // the menu. Opening the panel always shows the latest complete buffer.
-        logText.text = if (expanded) Bus.snapshot() else ""
-        if (expanded) logScroll.post { logScroll.scrollTo(0, logText.height) }
+        cancelLogRefresh()
+        if (expanded) refreshLog(true)
+        else {
+            logText.text = ""
+            logStartOffset = -1L
+            logEndOffset = -1L
+        }
+    }
+
+    private fun refreshLogToggle() {
+        val title = getString(if (logExpanded) R.string.hide_log else R.string.show_log) +
+            if (Bus.logFilePaused) "\n" + getString(R.string.log_file_paused) else ""
+        if (logToggle.text.toString() != title) logToggle.text = title
     }
 
     override fun onStart() {
         super.onStart()
+        logWindowStarted = true
         viewerFullscreen.onStart()
         // A split-screen window may be paused while still visible. Keep its status
         // and console subscribed until it is actually stopped.
-        Bus.addListener(this, { appendLog(it) }, { updateRunning(it) }, { updateToolsState() })
-        if (logExpanded) logText.text = Bus.snapshot()
+        Bus.addListener(this, { appendLog(it) }, { updateRunning(it) }, { updateToolsState() }, { refreshCdnLabel() })
+        refreshLogToggle()
+        refreshLog(false)
         updateRunning(Bus.serverRunning)
         updateToolsState()
         refreshCdnLabel()
     }
 
     override fun onStop() {
+        logWindowStarted = false
+        cancelLogRefresh()
+        Bus.flushLogFile()
         viewerFullscreen.onStop()
         Bus.removeListener(this)
+        ManagementServer.releaseUi(this)
         super.onStop()
     }
 
@@ -292,7 +355,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("tool_file_picker_pending", toolFileChooser.awaitingResult())
         outState.putInt("current_tab", currentTab)
+        outState.putString("current_tab_id", tabs[currentTab].id)
         outState.putBoolean("log_expanded", logExpanded)
         outState.putBoolean("advanced_expanded", advancedExpanded)
         val states = Bundle()
@@ -305,7 +370,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        toolFileChooser.cancel()
+        if (isFinishing) ManagementServer.releaseUi(this)
         headerDisposed = true
+        cancelLogRefresh()
         headerLayoutObserver?.let { observer ->
             adaptiveHeader?.viewTreeObserver?.takeIf { it.isAlive }
                 ?.removeOnGlobalLayoutListener(observer)
@@ -313,6 +381,7 @@ class MainActivity : AppCompatActivity() {
         headerLayoutObserver = null
         Bus.removeListener(this)
         viewerFullscreen.dispose()
+        assetNavigation.dispose()
         webViews.values.forEach { webView ->
             content.removeView(webView)
             webView.destroy()
@@ -322,7 +391,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onToggle() {
-        if (Bus.serverRunning || Bus.serverStarting) stopServerUi() else startServerUi()
+        if (Bus.archiveDownloadProgress != null || Bus.serverRunning || Bus.serverStarting) stopServerUi() else startServerUi()
     }
 
     private fun startServerUi() {
@@ -342,9 +411,16 @@ class MainActivity : AppCompatActivity() {
         val phase = Bus.preparationPhase
         val preparing = phase == AssetInstaller.PreparationPhase.PREPARING ||
             phase == AssetInstaller.PreparationPhase.UPDATING_GAME_DATA
-        toggle.setText(if (running || Bus.serverStarting) R.string.stop_server else R.string.start_server)
+        val archive = Bus.archiveDownloadProgress
+        toggle.setText(if (archive != null) R.string.cancel else if (running || Bus.serverStarting) R.string.stop_server else R.string.start_server)
         val dataProgress = Bus.payloadProgress.takeIf { phase == AssetInstaller.PreparationPhase.UPDATING_GAME_DATA }
         statusText.text = when {
+            archive?.cancelling == true -> getString(R.string.archive_download_cancelling)
+            archive != null && archive.totalFiles == 0 -> getString(R.string.archive_download_preparing)
+            archive != null -> getString(R.string.archive_download_progress, archive.percent, archive.completedFiles, archive.totalFiles) + "\n" +
+                getString(R.string.archive_download_bytes,
+                    android.text.format.Formatter.formatShortFileSize(this, archive.completedBytes),
+                    android.text.format.Formatter.formatShortFileSize(this, archive.totalBytes))
             dataProgress != null -> getString(R.string.status_data_update_percent, dataProgress.percent)
             phase == AssetInstaller.PreparationPhase.UPDATING_GAME_DATA -> getString(R.string.status_updating_game_data)
             phase == AssetInstaller.PreparationPhase.PREPARING -> getString(R.string.status_preparing)
@@ -355,37 +431,68 @@ class MainActivity : AppCompatActivity() {
             Bus.serverStarting -> getString(R.string.status_starting)
             else -> getString(R.string.status_stopped)
         }
-        statusText.contentDescription = dataProgress?.let {
+        statusText.contentDescription = if (archive?.cancelling == true) getString(R.string.archive_download_cancelling) else archive?.let { getString(R.string.archive_download_bytes,
+            android.text.format.Formatter.formatShortFileSize(this, it.completedBytes),
+            android.text.format.Formatter.formatShortFileSize(this, it.totalBytes)) + " · " + it.current } ?: dataProgress?.let {
             getString(R.string.progress_work_detail, it.percent, PayloadProgress.stageLabel(this, it.stage), it.completed, it.total)
         } ?: statusText.text
-        preparationProgress.visibility = if (preparing || (running && !Bus.serverReady) ||
+        preparationProgress.visibility = if (archive != null || preparing || (running && !Bus.serverReady) ||
             (Bus.serverStarting && phase != AssetInstaller.PreparationPhase.FAILED)) View.VISIBLE else View.GONE
         scheduleHeaderReflow()
-        // If a web tab is showing the offline overlay and the server just came up,
-        // swap the overlay for the (now reachable) page.
-        if (((running && Bus.serverReady) || (currentTab >= 3 && PyServers.isStarted())) &&
-            tabs[currentTab].url != null && offlineOverlay.visibility == View.VISIBLE) {
+        // Frequent byte/count updates only change the native header. Keep an
+        // open management/editor WebView from being reapplied four times a second.
+        val archiveOnlyUpdate = archive != null && archiveProgressWasActive
+        archiveProgressWasActive = archive != null
+        if (archiveOnlyUpdate) return
+        // Retry a tools tab deferred during game startup after Ready or Stop.
+        val tab = tabs[currentTab]
+        val canPrepareTools = tab.localTools && (PyServers.isStarted() || (!Bus.serverStarting && !running))
+        if (tab.managementPage) {
+            showTab(currentTab)
+        } else if (((running && Bus.serverReady) || canPrepareTools) &&
+            tab.url != null && offlineOverlay.visibility == View.VISIBLE) {
             showTab(currentTab)
         }
     }
 
-    private fun appendLog(line: String) {
-        if (logExpanded && !logRefreshPending) {
-            val follow = !logScroll.canScrollVertically(1)
-            logRefreshPending = true
-            logScroll.postOnAnimation {
-                logRefreshPending = false
-                if (logExpanded) {
-                    // Coalesce bursts and use the bounded buffer. A queued event
-                    // already included when opening the log is never duplicated.
-                    logText.text = Bus.snapshot()
-                    // scrollTo affects only the log viewport, preserving the
-                    // outer action list's position while new messages arrive.
-                    if (follow) logScroll.post { if (logExpanded) logScroll.scrollTo(0, logText.height) }
-                }
-            }
+    private fun logIsVisible(): Boolean = logWindowStarted && logExpanded && !isFinishing && !headerDisposed &&
+        tabs[currentTab].id == TAB_CONSOLE && consolePanel.visibility == View.VISIBLE
+
+    private fun cancelLogRefresh() {
+        logRefreshTask?.let { logScroll.removeCallbacks(it) }
+        logRefreshTask = null
+    }
+
+    private fun refreshLog(follow: Boolean) {
+        if (!logIsVisible()) return
+        val update = Bus.readLog(logEndOffset)
+        val editable = logText.editableText
+        if (update.reset || editable == null) {
+            logText.setText(update.text, TextView.BufferType.EDITABLE)
+        } else {
+            val remove = (update.start - logStartOffset).coerceAtLeast(0).coerceAtMost(editable.length.toLong()).toInt()
+            if (remove > 0) editable.delete(0, remove)
+            if (update.text.isNotEmpty()) editable.append(update.text)
         }
-        if (line.contains("cdn_cache:")) refreshCdnLabel()
+        logStartOffset = update.start
+        logEndOffset = update.end
+        // This scroll belongs only to the log viewport. Never reset the outer
+        // action-list position or drag a reader away from an older log section.
+        if (follow) logText.doOnPreDraw {
+            if (logIsVisible()) logScroll.scrollTo(0, logText.height)
+        }
+    }
+
+    @Suppress("UNUSED_PARAMETER")
+    private fun appendLog(line: String) {
+        refreshLogToggle()
+        if (!logIsVisible() || logRefreshTask != null) return
+        val task = Runnable {
+            logRefreshTask = null
+            if (logIsVisible()) refreshLog(!logScroll.canScrollVertically(1))
+        }
+        logRefreshTask = task
+        logScroll.postDelayed(task, 150L)
     }
 
     /** Resolve a localized action label from its label_id resource, falling back to json. */
@@ -411,29 +518,53 @@ class MainActivity : AppCompatActivity() {
     private fun showSettings() {
         val items = arrayOf(
             getString(R.string.settings_ui_language),
+            getString(R.string.settings_ui_size),
             getString(R.string.settings_gamedata_language),
             getString(R.string.settings_auto_stop)
         )
-        AlertDialog.Builder(this)
+        appDialog()
             .setTitle(R.string.settings_title)
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> showUiLanguageSetting()
-                    1 -> showGamedataLanguageSetting()
-                    2 -> showAutoStopSetting()
+                    1 -> showUiSizeSetting()
+                    2 -> showGamedataLanguageSetting()
+                    3 -> showAutoStopSetting()
                 }
             }
             .setNegativeButton(R.string.close, null)
             .show()
     }
 
+    private fun showUiSizeSetting() {
+        val sizes = AppUiSize.entries
+        val labels = sizes.map { getString(it.label) }.toTypedArray()
+        appDialog()
+            .setTitle(R.string.settings_ui_size)
+            .setSingleChoiceItems(labels, appViewport.uiSize.ordinal) { dialog, which ->
+                dialog.dismiss()
+                applyUiSize(sizes[which])
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    internal fun applyUiSize(size: AppUiSize) {
+        size.save(this)
+        appViewport.uiSize = size
+        assetNavigation.onViewportChanged()
+    }
+
+    private fun appDialog() = AlertDialog.Builder(appViewport.uiSize.dialogContext(this))
+
     private fun showAutoStopSetting() {
-        val input = android.widget.EditText(this).apply {
+        val builder = appDialog()
+        val input = android.widget.EditText(builder.context).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             setText(ServerSettings.autoStopMinutes(this@MainActivity).toString())
             selectAll()
         }
-        val dialog = AlertDialog.Builder(this)
+        val dialog = builder
             .setTitle(R.string.settings_auto_stop)
             .setMessage(R.string.auto_stop_hint)
             .setView(input)
@@ -458,7 +589,7 @@ class MainActivity : AppCompatActivity() {
         val codes = listOf("auto") + Lang.SUPPORTED
         val labels = arrayOf(getString(R.string.lang_auto), "English", "한국어", "日本語")
         val current = codes.indexOf(Lang.pref(this)).coerceAtLeast(0)
-        AlertDialog.Builder(this)
+        appDialog()
             .setTitle("${getString(R.string.settings_title)} · ${getString(R.string.settings_ui_language)}")
             .setSingleChoiceItems(labels, current) { dialog, which ->
                 Lang.setPref(this, codes[which])
@@ -485,7 +616,7 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.gamedata_zh)
         )
         val current = gamedataLocaleValues.indexOf(readLocales()).coerceAtLeast(0)
-        AlertDialog.Builder(this)
+        appDialog()
             .setTitle("${getString(R.string.settings_title)} · ${getString(R.string.settings_gamedata_language)}")
             .setSingleChoiceItems(labels, current) { dialog, which ->
                 writeLocales(gamedataLocaleValues[which])
@@ -516,7 +647,7 @@ class MainActivity : AppCompatActivity() {
             @Suppress("DEPRECATION")
             packageManager.getPackageInfo(packageName, 0).versionName
         }.getOrNull()
-        AlertDialog.Builder(this)
+        appDialog()
             .setTitle("${getString(R.string.about_title)} · elichika ${version ?: ""}")
             .setMessage(getString(R.string.about_body))
             .setPositiveButton(R.string.close, null)
@@ -532,15 +663,14 @@ class MainActivity : AppCompatActivity() {
     private fun setupTabs(selectedTab: Int) {
         val tl = findViewById<TabLayout>(R.id.tabs)
         tabLayout = tl
-        tabs.forEach { tl.addTab(tl.newTab().setText(it.title)) }
+        tabs.forEach { tl.addTab(tl.newTab().setText(it.title).setTag(it.id)) }
         tl.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
             override fun onTabSelected(tab: TabLayout.Tab) = showTab(tab.position)
             override fun onTabUnselected(tab: TabLayout.Tab) {}
-            override fun onTabReselected(tab: TabLayout.Tab) {}
+            override fun onTabReselected(tab: TabLayout.Tab) = showTab(tab.position)
         })
         val index = selectedTab.coerceIn(tabs.indices)
         tl.getTabAt(index)?.select()
-        showTab(index)
     }
 
     /** Keep both chrome views stable; only their measured arrangement changes. */
@@ -665,36 +795,119 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showTab(index: Int) {
-        if (index != currentTab) viewerFullscreen.exit()
-        currentTab = index
-        val tab = tabs[index]
-        // Hide everything, then show the selected view (creating WebViews on demand).
-        for (i in 0 until content.childCount) content.getChildAt(i).visibility = View.GONE
-        when {
-            tab.url == null -> consolePanel.visibility = View.VISIBLE
-            // The editors prepare independently. Server/account pages retain
-            // their Start server action while the local tools show preparation.
-            !(if (index >= 3) PyServers.isStarted() else Bus.serverReady) -> {
-                offlineOverlay.visibility = View.VISIBLE
-                if (index >= 3 && !PyServers.isPreparing() && !PyServers.hasPreparationError()) {
-                    PyServers.prepareAsync(applicationContext)
-                }
-                updateOfflineOverlay(index >= 3)
-            }
-            else -> {
-                val existed = webViews.containsKey(tab.url)
-                val wv = webViewFor(tab.url)
-                wv.visibility = View.VISIBLE
-                // Only reload if the previous load actually failed (e.g. the tab was
-                // first opened before the server was up). A successful page is left as
-                // is, so returning to a tab mid-edit keeps the running job's UI.
-                if (existed && webViewErrored[tab.url] == true) wv.loadUrl(tab.url)
-            }
+    private fun effectiveTabUrl(tab: Tab): String? {
+        if (!tab.managementPage) return tab.url
+        if (localWebuiToken(tab) == null) return null
+        val path = tab.url?.let { Uri.parse(it).path } ?: return null
+        val base = if (Bus.serverRunning || Bus.serverStarting) {
+            if (!Bus.serverReady) return null
+            runCatching {
+                ServerReadiness.endpoint(ServerConfig.read(filesDir).optString("server_address", "0.0.0.0:8080"))
+                    ?.let { "${it.protocol}://${it.authority}" }
+            }.getOrNull()
+        } else ManagementServer.url()?.trimEnd('/')
+        return base?.let { it + path }
+    }
+
+    private fun localWebuiToken(tab: Tab): String? = if (!tab.managementPage) null
+        else if (Bus.serverRunning || Bus.serverStarting) ServerService.localWebuiToken()
+        else ManagementServer.localWebuiToken()
+
+    private fun loadDocument(view: WebView, key: String, destination: String, section: String?, token: String?) {
+        val document = documentUrl(destination, section)
+        val accepted = LocalWebuiBootstrap.acceptedToken(document, token)
+        if (accepted == null) view.loadUrl(document)
+        else view.loadUrl(document, LocalWebuiBootstrap.headers(document, accepted))
+        webViewLocalTokens[key] = accepted
+    }
+
+    private fun sameWebOrigin(first: String?, second: String): Boolean {
+        if (first == null) return false
+        val a = Uri.parse(first)
+        val b = Uri.parse(second)
+        return a.scheme == b.scheme && a.encodedAuthority == b.encodedAuthority
+    }
+
+    private fun updateManagementOverlay() {
+        val failed = ManagementServer.hasError() || PyServers.hasPreparationError()
+        val preparing = ManagementServer.isPreparing() || PyServers.isPreparing() || Bus.serverStarting || Bus.serverRunning
+        val cause = ManagementServer.errorMessage()
+        offlineMessage.text = getString(if (failed) R.string.management_prepare_failed else R.string.management_preparing) +
+            (cause?.let { "\n\n$it" } ?: "")
+        offlineAction.setText(R.string.tools_retry)
+        offlineAction.isEnabled = failed && !preparing
+        offlineAction.setOnClickListener {
+            if (!PyServers.isStarted()) PyServers.prepareAsync(applicationContext)
+            ManagementServer.requestUi(applicationContext, this, retry = true)
         }
     }
 
-    private fun webViewFor(url: String): WebView {
+    private fun showTab(index: Int) {
+        if (index != currentTab) {
+            viewerFullscreen.exit()
+            if (tabs[currentTab].section == "mv") webViews[webToolsUrl]?.let(assetNavigation::suspendOriginalMv)
+        }
+        currentTab = index
+        val tab = tabs[index]
+        // Retain this visible window's management session after first use. Dropping
+        // demand on a menu change stops Go and changes its private origin on return,
+        // which discards login and unsaved form state in the retained WebViews.
+        // onStop/finish still release the window, and data services suspend Go safely.
+        if (tab.managementPage) ManagementServer.requestUi(applicationContext, this)
+        val targetUrl = effectiveTabUrl(tab)
+        val localToken = localWebuiToken(tab)
+        // Keep a shared WebView visible while its section changes. A transient
+        // GONE/VISIBLE cycle can blur editing fields or suspend its renderer.
+        val destination: View = when {
+            tab.url == null -> consolePanel
+            !(if (tab.managementPage) targetUrl != null else if (tab.localTools) PyServers.isStarted() else Bus.serverReady) -> {
+                if ((tab.localTools || tab.managementPage) && !PyServers.isStarted() && !PyServers.isPreparing() && !PyServers.hasPreparationError()) {
+                    PyServers.prepareAsync(applicationContext)
+                }
+                if (tab.managementPage) {
+                    updateManagementOverlay()
+                } else updateOfflineOverlay(tab.localTools)
+                offlineOverlay
+            }
+            else -> {
+                val destinationUrl = targetUrl ?: tab.url!!
+                val existed = webViews.containsKey(tab.url)
+                val wv = webViewFor(tab.url, tab.section, destinationUrl, localToken)
+                // Only reload if the previous load actually failed (e.g. the tab was
+                // first opened before the server was up). A successful page is left as
+                // is, so returning to a tab mid-edit keeps the running job's UI.
+                if (existed && (webViewErrored[tab.url] == true ||
+                    (tab.managementPage && LocalWebuiBootstrap.requiresReload(wv.url, destinationUrl, webViewLocalTokens[tab.url], localToken)) ||
+                    (tab.section != null && !AssetNavigationBridge.isEmbeddedDocument(Uri.parse(wv.url ?: ""))))) {
+                    loadDocument(wv, tab.url, destinationUrl, tab.section, localToken)
+                } else if (tab.section != null) assetNavigation.showSection(wv, tab.section)
+                wv
+            }
+        }
+        for (i in 0 until content.childCount) {
+            val child = content.getChildAt(i)
+            child.visibility = if (child === destination) View.VISIBLE else View.GONE
+        }
+        if (destination === consolePanel) refreshLog(!logScroll.canScrollVertically(1))
+        else cancelLogRefresh()
+    }
+
+    private fun documentUrl(url: String, section: String?): String =
+        if (section == null) url else "$url#$section"
+
+    private fun onAssetSection(view: WebView, section: String, ready: Boolean) {
+        val current = tabs[currentTab]
+        if (current.section == null || webViews[webToolsUrl] !== view || view.visibility != View.VISIBLE) return
+        if (ready) {
+            assetNavigation.showSection(view, current.section)
+        } else {
+            val target = tabs.indexOfFirst { it.section == section }
+            if (target >= 0 && target != currentTab) tabLayout?.getTabAt(target)?.select()
+        }
+    }
+
+    private fun webViewFor(url: String, section: String? = null, initialUrl: String = url, localToken: String? = null): WebView {
+        val management = tabs.any { it.url == url && it.managementPage }
         return webViews.getOrPut(url) {
             WebView(this).apply {
                 layoutParams = FrameLayout.LayoutParams(
@@ -702,27 +915,46 @@ class MainActivity : AppCompatActivity() {
                 )
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
+                webChromeClient = toolFileChooser.client { types, multiple ->
+                    if (multiple) pickToolFiles.launch(types) else pickToolFile.launch(types)
+                }
                 // Follow the system light/dark theme. With the WebUIs declaring
                 // `color-scheme: light dark`, the WebView uses their own light/dark
                 // styles per the system setting instead of force-darkening.
                 if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
                     WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, true)
                 }
-                if (url == tabs[4].url) viewerFullscreen.attach(this)
+                if (url == webToolsUrl) {
+                    // The trusted local editor schedules timeline voice/music
+                    // after Play, often after WebView's short gesture window.
+                    settings.mediaPlaybackRequiresUserGesture = false
+                    viewerFullscreen.attach(this)
+                    assetNavigation.attach(this)
+                }
                 // Keep all navigation (links, form submits) inside the WebView instead
                 // of handing it to the system browser (Chrome), which is the default
                 // when no WebViewClient is set. Also track main-frame load failures so
                 // showTab() only reloads tabs that errored (see webViewErrored).
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean =
-                        viewerFullscreen.shouldOverride(view, request)
+                        assetNavigation.shouldOverride(view, request) || viewerFullscreen.shouldOverride(view, request)
 
                     override fun onPageStarted(view: WebView?, u: String?, favicon: android.graphics.Bitmap?) {
-                        if (view != null) viewerFullscreen.onPageStarted(view)
-                        if (u != null && u.startsWith(url)) webViewErrored[url] = false
+                        if (view != null) {
+                            toolFileChooser.cancelFor(view)
+                            viewerFullscreen.onPageStarted(view)
+                            assetNavigation.onPageStarted(view)
+                        }
+                        if (u != null && (management || u.startsWith(url))) webViewErrored[url] = false
                     }
                     override fun onPageFinished(view: WebView?, u: String?) {
-                        if (view != null) viewerFullscreen.onPageFinished(view)
+                        if (view != null) {
+                            viewerFullscreen.onPageFinished(view)
+                            assetNavigation.onPageFinished(view)
+                            tabs[currentTab].takeIf { it.url == url }?.section?.let {
+                                assetNavigation.showSection(view, it)
+                            }
+                        }
                     }
                     override fun onReceivedError(
                         view: WebView?,
@@ -734,7 +966,10 @@ class MainActivity : AppCompatActivity() {
                 }
                 content.addView(this)
                 val state = savedWebViews.remove(url)
-                if (state == null || restoreState(state) == null) loadUrl(url)
+                if (state == null || restoreState(state) == null || (management &&
+                    (!sameWebOrigin(this.url, initialUrl) || webViewLocalTokens[url] != LocalWebuiBootstrap.acceptedToken(initialUrl, localToken)))) {
+                    loadDocument(this, url, initialUrl, section, localToken)
+                }
             }
         }
     }
@@ -749,6 +984,9 @@ class MainActivity : AppCompatActivity() {
         var normalGrid: ConsoleActionGrid? = null
         val advancedGrid = actionGrid(advRow)
         for (a in loadActions()) {
+            // A build whose stage library lists no stage hides the option instead of offering a
+            // download that has nothing to fetch.
+            if (a.optString("id") == "download_sifac_stages" && sifacStagesListed() == 0) continue
             val advanced = a.optBoolean("advanced", false)
             // Headers remain separate while each group's existing buttons reflow
             // from one to three columns as the actual content width changes.
@@ -835,22 +1073,13 @@ class MainActivity : AppCompatActivity() {
      *  server) before launching; run others straight away. */
     private fun confirmAndRunBinary(a: JSONObject) {
         val id = a.optString("id")
-        // The full archive download lets you pick a region (GL / JP / Both).
-        if (id == "download_archive") { confirmDownloadArchive(a); return }
+        if (id == "download_archive") { confirmGameDownload(a, archiveOnly = true); return }
+        if (id == "download_packs") { confirmGameDownload(a, archiveOnly = false); return }
+        if (id == "download_sifac_stages") { confirmSifacStages(a); return }
         val stops = a.optBoolean("stop_server", true)
-        val isBigDownload = id == "download_packs"
-        if (!isBigDownload && !(stops && Bus.serverRunning)) { runBinary(a); return }
-        val msg = buildString {
-            when (id) {
-                "download_archive" -> append(getString(R.string.confirm_download_archive))
-                "download_packs" -> append(getString(R.string.confirm_download_packs))
-            }
-            if (stops && Bus.serverRunning) {
-                if (isNotEmpty()) append("\n\n")
-                append(getString(R.string.confirm_stops_server))
-            }
-        }
-        AlertDialog.Builder(this)
+        if (!(stops && Bus.serverRunning)) { runBinary(a); return }
+        val msg = getString(R.string.confirm_stops_server)
+        appDialog()
             .setTitle(R.string.confirm_title)
             .setMessage(msg)
             .setPositiveButton(R.string.confirm_continue) { _, _ -> runBinary(a) }
@@ -864,11 +1093,11 @@ class MainActivity : AppCompatActivity() {
      * undone, so it takes a two-step confirmation before anything runs.
      */
     private fun confirmResetServer() {
-        AlertDialog.Builder(this)
+        appDialog()
             .setTitle(R.string.reset_server_title)
             .setMessage(R.string.reset_server_msg)
             .setPositiveButton(R.string.confirm_continue) { _, _ ->
-                AlertDialog.Builder(this)
+                appDialog()
                     .setTitle(R.string.reset_server_title)
                     .setMessage(R.string.reset_server_msg2)
                     .setPositiveButton(R.string.reset_server_go) { _, _ ->
@@ -881,26 +1110,142 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /**
+     * One extra data-download option: every SIFAC stage from the stage library (archive.org, then
+     * GitHub; never the CDN). The CI build copies the pinned manifest into the APK, so a build that
+     * lists no stage says so here instead of stopping the server for nothing. A local build without
+     * that copy asks without a count; the server command reads the manifest embedded in its binary.
+     */
+    /** Stages the CI-copied manifest lists; null when a local build has no copy (the server decides). */
+    private fun sifacStagesListed(): Int? {
+        val listed = runCatching { assets.open("sifac_stage_library.json").bufferedReader().use { it.readText() } }.getOrNull()
+            ?: return null
+        return runCatching { JSONObject(listed).getJSONArray("stages").length() }.getOrDefault(0)
+    }
+
+    private fun confirmSifacStages(a: JSONObject) {
+        val listed = runCatching { assets.open("sifac_stage_library.json").bufferedReader().use { it.readText() } }.getOrNull()
+        val stages = listed?.let { runCatching { JSONObject(it).getJSONArray("stages") }.getOrNull() }
+        if (listed != null && (stages == null || stages.length() == 0)) {
+            Bus.log(getString(R.string.sifac_stages_unavailable))
+            return
+        }
+        // The size is an upper bound: stages already verified on disk are skipped.
+        var msg = if (stages == null) getString(R.string.confirm_download_sifac_stages_uncounted) else {
+            val bytes = (0 until stages.length()).sumOf { stages.getJSONObject(it).optLong("size") }
+            getString(R.string.confirm_download_sifac_stages, stages.length(),
+                android.text.format.Formatter.formatFileSize(this, bytes))
+        }
+        if (Bus.serverRunning) msg += "\n\n" + getString(R.string.confirm_stops_server)
+        appDialog()
+            .setTitle(R.string.act_download_sifac_stages)
+            .setMessage(msg)
+            .setPositiveButton(R.string.confirm_continue) { _, _ -> runBinary(a) }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
     private fun runBinary(a: JSONObject) {
         val argsArr = a.optJSONArray("args") ?: return
         val args = (0 until argsArr.length()).map { argsArr.getString(it) }
         ServerService.runAction(this, args, a.optBoolean("stop_server", true))
     }
 
-    /** Full archive download: pick a region, then run download_archive with it. */
-    private fun confirmDownloadArchive(a: JSONObject) {
-        val labels = arrayOf(
-            getString(R.string.region_gl),
-            getString(R.string.region_jp),
-            getString(R.string.region_both),
-        )
-        val regions = arrayOf("gl", "jp", "both")
-        AlertDialog.Builder(this)
-            .setTitle(R.string.confirm_download_archive) // Wi-Fi recommendation
-            .setItems(labels) { _, which ->
-                ServerService.runAction(
-                    this, listOf("download_archive", regions[which]),
-                    a.optBoolean("stop_server", true))
+    /** Select an Archive or CDN scope in the game's download dialog. */
+    private fun confirmGameDownload(a: JSONObject, archiveOnly: Boolean) {
+        val builder = appDialog()
+        val dialogContext = builder.context
+        val regionValues = arrayOf("gl", "jp", "both")
+        val regionLabels = arrayOf(getString(R.string.region_gl), getString(R.string.region_jp), getString(R.string.region_both))
+        val platformValues = arrayOf("android", "ios", "both")
+        val platformLabels = arrayOf("Android", "iOS / PlayCover", getString(R.string.download_platform_both))
+        val glLanguageValues = arrayOf("all", "en", "ko", "zh")
+        val glLanguageLabels = arrayOf(getString(R.string.download_language_all), "English (EN)", "한국어 (KO)", "繁體中文 (ZH)")
+        val padding = (20 * dialogContext.resources.displayMetrics.density).toInt()
+        val form = LinearLayout(dialogContext).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padding, 0, padding, 0)
+        }
+        fun paragraph(text: String, parent: LinearLayout = form) = TextView(dialogContext).apply {
+            this.text = text
+            setPadding(0, padding / 2, 0, padding / 4)
+        }.also { parent.addView(it) }
+        fun selector(labelId: Int, labels: Array<String>, parent: LinearLayout = form): Spinner {
+            val label = paragraph(getString(labelId), parent)
+            return Spinner(dialogContext).apply {
+                id = View.generateViewId()
+                label.labelFor = id
+                adapter = ArrayAdapter(dialogContext, android.R.layout.simple_spinner_item, labels).apply {
+                    setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                }
+                parent.addView(this, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+        }
+        val source = if (archiveOnly) null else selector(R.string.download_source, arrayOf("CDN", "archive.org"))
+        fun useArchiveSource() = source == null || source.selectedItemPosition == 1
+        fun choices() = LinearLayout(dialogContext).apply {
+            orientation = LinearLayout.VERTICAL
+            form.addView(this)
+        }
+        val archive = choices()
+        paragraph(getString(R.string.confirm_download_archive), archive)
+        val scopes = ArchiveDownloadScope.entries
+        val scope = selector(R.string.archive_download_scope, scopes.map { getString(it.label) }.toTypedArray(), archive)
+        val initialJP = Lang.effective(this) == "ja"
+        scope.setSelection(if (initialJP) ArchiveDownloadScope.JP_ANDROID.ordinal else ArchiveDownloadScope.GL_ANDROID.ordinal)
+
+        val cdn = choices()
+        paragraph(getString(R.string.confirm_download_packs), cdn)
+        val region = selector(R.string.download_region, regionLabels, cdn)
+        val platform = selector(R.string.download_platform, platformLabels, cdn)
+        val language = selector(R.string.download_game_language, glLanguageLabels, cdn)
+        val selection = paragraph("", cdn)
+        paragraph(getString(R.string.download_scope_note), cdn)
+        var languageValues = glLanguageValues
+        fun updateSummary() {
+            val showArchive = useArchiveSource()
+            archive.visibility = if (showArchive) View.VISIBLE else View.GONE
+            cdn.visibility = if (showArchive) View.GONE else View.VISIBLE
+            selection.text = getString(R.string.download_scope_selection,
+                region.selectedItem.toString(), platform.selectedItem.toString(), language.selectedItem.toString()) +
+                " · CDN"
+        }
+        val summaryListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) = updateSummary()
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        source?.onItemSelectedListener = summaryListener
+        platform.onItemSelectedListener = summaryListener
+        language.onItemSelectedListener = summaryListener
+        region.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                val labels = when (regionValues[position]) {
+                    "jp" -> { languageValues = arrayOf("ja"); arrayOf("日本語 (JA)") }
+                    "both" -> { languageValues = arrayOf("all"); arrayOf(getString(R.string.download_language_all)) }
+                    else -> { languageValues = glLanguageValues; glLanguageLabels }
+                }
+                language.adapter = ArrayAdapter(dialogContext, android.R.layout.simple_spinner_item, labels).apply {
+                    setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                }
+                language.isEnabled = regionValues[position] == "gl"
+                language.setSelection(0)
+                updateSummary()
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+        region.setSelection(if (initialJP) 1 else 0)
+        updateSummary()
+        val stopServer = a.optBoolean("stop_server", true)
+        if (stopServer && Bus.serverRunning) paragraph(getString(R.string.confirm_stops_server))
+        val scroll = NestedScrollView(dialogContext).apply { addView(form) }
+        builder
+            .setTitle(if (archiveOnly) R.string.act_download_archive else R.string.act_download_packs)
+            .setView(scroll)
+            .setPositiveButton(R.string.confirm_continue) { _, _ ->
+                val args = if (useArchiveSource()) scopes[scope.selectedItemPosition].command(missingOnly = true)
+                    else listOf("download_packs", "4", "--region", regionValues[region.selectedItemPosition],
+                        "--platform", platformValues[platform.selectedItemPosition], "--language", languageValues[language.selectedItemPosition])
+                ServerService.runAction(this, args, stopServer)
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
@@ -963,7 +1308,7 @@ class MainActivity : AppCompatActivity() {
     private fun ensureStorageAccess() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             if (Environment.isExternalStorageManager()) return
-            AlertDialog.Builder(this)
+            appDialog()
                 .setTitle(R.string.perm_title)
                 .setMessage(R.string.perm_msg)
                 .setPositiveButton(R.string.perm_open) { _, _ ->
@@ -982,5 +1327,12 @@ class MainActivity : AppCompatActivity() {
         ) {
             requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 2)
         }
+    }
+
+    companion object {
+        internal const val TAB_CONSOLE = "console"
+        internal const val TAB_ASSET_TOOLS = "asset-tools"
+        internal const val TAB_MODEL_VIEWER = "model-viewer"
+        internal const val TAB_MV_STUDIO = "mv-studio"
     }
 }

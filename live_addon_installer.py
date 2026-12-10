@@ -24,7 +24,7 @@ import sys
 import shutil
 import hashlib
 from datetime import datetime
-from sukusta_paths import installer_scan_path, termux_storage_missing
+from sukusta_paths import installer_dictionary_text, installer_scan_path, termux_storage_missing
 
 # ============================================================
 # 1. 데이터 테이블
@@ -596,8 +596,7 @@ def insert_package_rows(cursor):
 # ============================================================
 
 # ---- 어필 찬스 미션 문구 사전 (4개 사전 DB에서 exec 됨) ----
-with open("dictionary_live_en.txt", 'r', encoding='utf-8') as key_file:
-    keyload = key_file.read()
+keyload = installer_dictionary_text("dictionary_live_en.txt")
 
 # ---- 애드온 설정 기본값 (zip 안의 .txt가 exec로 덮어씀) ----
 appeal_chance_easy = None
@@ -678,8 +677,6 @@ if not os.path.exists(modding_elichika_path):
 
 # ---- zip 파일 선택 ----
 clear_terminal()
-temp_directory = "assets/package/.cache/"
-shutil.rmtree(temp_directory, ignore_errors=True)
 
 zip_files = []
 for root, dirs, files in os.walk(modding_elichika_path):
@@ -705,7 +702,32 @@ except ValueError:
     print("Invalid input. Please enter a number.")
     sys.exit(1)
 
+from live_addon_clone import install_reused_live, read_reuse_config
+
+try:
+    reuse_config = read_reuse_config(zip_file_path)
+except (OSError, ValueError, zipfile.BadZipFile) as exc:
+    print(f"Live Addon: {exc}", file=sys.stderr)
+    sys.exit(1)
+
+if reuse_config is not None:
+    print(f"Base live ID: {reuse_config['base_live_id']}")
+    print("The add-on inherits settings from the base song and applies the overrides in this ZIP.")
+    if input("do you want add this? (y/n): ").strip().lower() != "y":
+        sys.exit(1)
+    backup = input("would you like backup database? (y/n): ").strip().lower() == "y"
+    try:
+        result = install_reused_live(os.getcwd(), zip_file_path, config=reuse_config, backup=backup)
+    except (OSError, ValueError, RuntimeError, sqlite3.Error, zipfile.BadZipFile) as exc:
+        print(f"Live Addon: {exc}", file=sys.stderr)
+        sys.exit(1)
+    print(f"Installed live ID: {result['liveId']}")
+    print("FINISHED")
+    sys.exit(0)
+
 # ---- zip 추출 및 .txt 설정 exec (원본과 동일하게 모듈 전역에서 실행) ----
+temp_directory = "assets/package/.cache/"
+shutil.rmtree(temp_directory, ignore_errors=True)
 os.makedirs(temp_directory, exist_ok=True)
 with open(zip_file_path, 'rb') as zip_file:
     zip_data = zip_file.read()
@@ -1057,14 +1079,7 @@ for package_db_path in PACKAGE_DB_PATHS:
 print("deleting temp folder")
 shutil.rmtree(temp_directory, ignore_errors=True)
 
-with open(check_json_config, 'r') as f:
-    config_elichika = json.load(f)
-    xcheck_cdn = config_elichika.get('cdn_server')
-    if xcheck_cdn != "http://127.0.0.1:8080/static":
-        config_elichika['cdn_server'] = "http://127.0.0.1:8080/static"
-        with open(check_json_config, 'w') as f:
-            json.dump(config_elichika, f, indent=4)
-            print("CDN server updated to http://127.0.0.1:8080/static")
+print("Added files are served automatically by Elichika; the source CDN setting is unchanged.")
 
 print("FINISHED")
 sys.exit(1)

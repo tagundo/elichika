@@ -12,6 +12,7 @@ package asset
 // elichika to fully download the file before sending the client anything).
 
 import (
+	"elichika/assetdata"
 	"elichika/config"
 	"elichika/log"
 	"elichika/router"
@@ -20,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -31,6 +33,20 @@ import (
 type clientWriter struct {
 	w      io.Writer
 	broken bool
+}
+
+// Only complete, successfully closed, private download temps reach this path.
+// The legacy static-file migration still uses moveToCache and its copy policy.
+func promoteDownloadedTemp(src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+		return err
+	}
+	if err := os.Rename(src, dst); err == nil {
+		return nil
+	}
+	// External cache volumes (and platforms that cannot replace by rename)
+	// retain the existing destination-temp copy and atomic replacement path.
+	return moveToCache(src, dst)
 }
 
 func (c *clientWriter) Write(p []byte) (int, error) {
@@ -45,9 +61,25 @@ func (c *clientWriter) Write(p []byte) (int, error) {
 func staticWhole(ctx *gin.Context) {
 	// a catch-all param keeps the leading slash, e.g. "/8d4c19e12fb304cf/masterdata_a_ko"
 	file := strings.TrimPrefix(ctx.Param("fileName"), "/")
+	if !validAssetPath(file, true) {
+		ctx.Status(http.StatusBadRequest)
+		return
+	}
+	if pack, compact := assetdata.FindGLPreviewPack(file); compact {
+		serveGLPreviewPack(ctx, pack)
+		return
+	}
+	if assetdata.IsSIFACStagePackName(file) {
+		serveSIFACStage(ctx, file)
+		return
+	}
 
 	if p, ok := localPath(file); ok { // already cached, or migrated from static
 		ctx.File(p)
+		return
+	}
+	if config.NativePreview.Root != "" && assetdata.NameToLocale[file] == "" {
+		ctx.Status(http.StatusNotFound)
 		return
 	}
 	if !cacheEnabled() {
@@ -55,11 +87,17 @@ func staticWhole(ctx *gin.Context) {
 		ctx.File(config.StaticDataPath + file)
 		return
 	}
+	// Reject self/upstream aliases before taking the per-file lock. Otherwise
+	// a recursive request could wait on the outer request's own cache lock.
+	if _, err := sourceCDNURL(*config.Conf.CdnServer, file, ctx.Request); err != nil {
+		ctx.Status(http.StatusBadGateway)
+		return
+	}
 
 	// cache miss. range requests are uncommon for whole files; fall back to download-then-serve so
 	// http.ServeFile can satisfy the range correctly.
 	if ctx.GetHeader("Range") != "" {
-		ctx.File(ensureLocalFile(file))
+		ctx.File(ensureLocalFile(file, ctx.Request))
 		return
 	}
 
@@ -76,7 +114,13 @@ func staticWhole(ctx *gin.Context) {
 // streamWholeFromCdn proxies a whole file from the upstream CDN to the client while writing it to the
 // cache at the same time.
 func streamWholeFromCdn(ctx *gin.Context, fileName, dest string) {
-	res, err := cdnGet(cdnURL(fileName))
+	source, err := sourceCDNURL(*config.Conf.CdnServer, fileName, ctx.Request)
+	if err != nil {
+		log.Printf("cdn source refused for %s: %v\n", fileName, err)
+		ctx.Status(http.StatusBadGateway)
+		return
+	}
+	res, err := cdnGetForRequest(source, ctx.Request)
 	if err != nil {
 		log.Printf("cdn fetch failed for %s: %v\n", fileName, err)
 		ctx.Status(http.StatusBadGateway)
@@ -114,13 +158,13 @@ func streamWholeFromCdn(ctx *gin.Context, fileName, dest string) {
 	// finish the cache file - otherwise the next retry would re-download the same slow file forever.
 	cw := &clientWriter{w: ctx.Writer}
 	written, copyErr := io.Copy(io.MultiWriter(cw, tmp), res.Body)
-	tmp.Close()
-	if copyErr != nil || written == 0 || (res.ContentLength >= 0 && written != res.ContentLength) {
+	closeErr := tmp.Close()
+	if copyErr != nil || closeErr != nil || written == 0 || (res.ContentLength >= 0 && written != res.ContentLength) {
 		os.Remove(tmpName) // empty/incomplete: don't keep a corrupt cache file
 		return
 	}
 	// the bytes are downloaded; persist into the cache dir (may be slow shared storage).
-	if err := moveToCache(tmpName, dest); err != nil {
+	if err := promoteDownloadedTemp(tmpName, dest); err != nil {
 		log.Printf("failed to store cache for %s: %v\n", fileName, err)
 		os.Remove(tmpName)
 	}

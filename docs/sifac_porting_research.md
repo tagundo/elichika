@@ -4,9 +4,10 @@
 저장소(noesis-llsifac · SIFAS-MODDING-HELPING-TOOLS · elichika) 코드 분석과 공개
 자료(LL hax 문서, GameBanana, 리버싱 저장소)를 함께 확인했습니다.
 
-> 결론 한 줄: **카메라**는 데이터(키프레임)라 이식 경로가 분명합니다. **무대·무대
-> 이펙트**는 추출은 되지만 SIFAS 번들로 다시 묶는 건 Unity 에디터가 필요하고, 특히
-> `.efx`는 파서조차 없어 가장 멀리 있습니다.
+SIFAS 캐릭터의 모델과 리그를 사용하고, 외부 댄스는 그 리그에 리타깃합니다.
+카메라 트랙은 편집 가능한 SIFAS 샷에 적용할 수 있습니다. 애니메이션 무대 GLB는
+편집기에서 타임라인과 함께 재생할 수 있습니다. 게임에서 새 무대와 이펙트를
+실행하려면 호환 Unity 번들과 타임라인 연결이 필요합니다.
 
 ---
 
@@ -23,25 +24,28 @@
   모드가 존재 → 카메라 타임라인이 실제로 모딩 대상이며, 사용자가 말한 "카메라 라이브
   타임라인"이 별도 개념으로 통용됨을 확인.
 
-**남은 단계(주입)와 방법**
-- 우리 카메라 트랙(JSON)을 실제 SIFAS 타임라인의 카메라 키에 써 넣으면 됩니다. 방식은
-  이미 검증된 **립싱크 워크플로우와 동일** — UABEA/UnityPy로 타임라인 MonoBehaviour를
-  열고, 카메라 키의 시간에 맞춰 값을 덮어쓰기.
-- 막는 것은 단 하나: **SIFAS `LiveTimelineData`의 카메라 키 필드 이름**(예:
-  `LiveTimelineKeyCameraData`류의 pos/lookAt/fov 필드)이 공개 자료로 깔끔히 안 나옵니다.
-  이는 KLab가 SIF부터 써 온 LiveTimeline 프레임워크지만 SIFAS의 정확한 레이아웃은
-  **실제 타임라인 에셋에서 TypeTree로 덤프**해야 확정됩니다.
+3D MV에서 게임의 타임라인을 열고 편집 가능한 카메라 샷을 선택합니다. 카메라 편집기의
+**카메라 트랙 불러오기**로 `mv-camera-track/1` JSON을 엽니다. 기본값은 원본 트랙의
+시간을 사용하며, **샷 길이에 맞추기**를 선택하면 전체 트랙을 해당 샷 길이로 늘이거나
+줄입니다. 가져온 편집은 실행 취소와 기존 타임라인 내보내기를 지원합니다.
 
-**그래서 다음 enabler(권장)**: `sifac_anim_to_bundle.py --inspect`처럼, **실제 SIFAS
-타임라인 번들의 MonoBehaviour 구조(카메라/표정/이펙트 키 목록)를 덤프하는 도구**.
-사용자가 자기 타임라인에 한 번 돌리면 정확한 필드가 드러나고, 그걸로 카메라 주입기를
-완성할 수 있습니다. (샘플 하나면 "미지수"가 "구현"으로 바뀜.)
+포맷과 단위는 `modtools/webtools/core/mv_studio_camera_import.py`에 정의돼 있습니다.
+기존 원본 엔진의 샷은 자신의 샘플 시간과 Unity 위치·회전·FOV 바인딩을 유지합니다.
+카메라 JSON은 샷 하나를 대상으로 하므로 여러 카메라 컷은 각각 배치해야 합니다.
+
+Noesis의 `sifac-camera/1` 출력은 `modtools`에서
+`python -m webtools.tools.mv_camera_convert --help`로 변환 옵션을 확인할 수 있습니다.
+소스의 좌표계, 렌즈 축, 정면 방향과 길이 단위를 선택합니다. 변환은 기록된 타임스탬프를
+유지하며, 타임라인 샘플 사이에 놓인 카메라 컷은 한 샘플 간격 안에서 보간될 수 있습니다.
 
 ---
 
 ## 2. 무대(stage) — 추출 O, 재패키징 ✗(Unity 필요)
 
 - **추출**: SIFAC 무대 지오메트리는 `sifac_convert.py --preset stages`로 **FBX+PNG**.
+- **편집기 미리보기**: 내장 텍스처와 애니메이션이 있는 GLB를 무대 에셋으로 불러오면
+  첫 애니메이션이 MV 시간에 맞춰 재생됩니다. 정지 상태에서 시간을 옮겨도 같은 시간의
+  무대가 표시됩니다.
 - **변환**: 작동하는 SIFAS 무대가 되려면 SIFAS 프리팹/셰이더/컴포넌트로 **Unity
   에디터에서 번들을 새로 빌드**해야 합니다. elichika가 커스텀 코스튬에 대해 명시한 벽과
   동일("assetbundle을 새로 빌드할 방법 없음", "UABE/UABEA로 기존 에셋 수정만").
@@ -79,20 +83,22 @@
 
 | 요소 | 추출 | SIFAS 변환 | 등록·지정 | 막는 것 |
 |------|:---:|:---:|:---:|------|
-| 카메라 | ✅ | ⚠️ 데이터→타임라인 키 주입 | ✅ | 타임라인 카메라 키 필드명(샘플로 확정) |
+| 카메라 | ✅ | ✅ 편집 가능한 기존 샷의 키프레임 교체 | ✅ | 입력의 좌표계와 컷 구간을 확인해야 함 |
 | 무대 | ✅ FBX | ❌ Unity 재빌드 | ✅ | `m_live_stage` 스키마 + 번들 빌드 |
 | 무대이펙트 | ⚠️ raw만 | ❌ RE+Unity | ✅ | `.efx` 파서 없음 |
 | 표정 | ✅ SCD | ⚠️ 트랙 편집기 필요 | ✅ | 타임라인 표정 키 필드명 |
 | 립싱크 | ✅ SCD | ✅ 완료 | ✅ | — |
 
-**우선순위 제안**: ① 타임라인 TypeTree 인스펙터(샘플에서 카메라/표정/이펙트 키 구조
-덤프) → ② 카메라 주입기(가장 가치 높음) → ③ 표정 트랙 편집기. 무대/이펙트의 변환은
-Unity 에디터 영역이라 별도 가이드로 다루는 게 맞습니다.
+Love Live Radio의 SIFAC MV Viewer는 Windows에서 PC판을 재생해 영상으로 출력합니다.
+골격, 카메라, 무대 트랙은 Noesis 도구가 다루며, 댄스 변환에는 SIFAS 원본 리그의
+바인드 포즈와 설치 대상 클립의 경로가 필요합니다.
 
 ---
 
 ## 출처
 
+- Love Live Radio — [SIFAC MV Viewer](https://www.loveliveradio.ca/extra/#sifac-mv-viewer)
+- [Noesis SIFAC 도구](https://github.com/tagundo/noesis-llsifac/tree/2a26ecacfea9082a6e17dad010c953101ced6a58/tools)
 - LL Hax Docs — SIFAS: <https://carette.codeberg.page/ll-hax-docs/sifas/> ·
   저장소 <https://codeberg.org/carette/ll-hax-docs>
 - GameBanana — *Camera LiveTimeline Solo Front/Back (beta)* (SIFAS):

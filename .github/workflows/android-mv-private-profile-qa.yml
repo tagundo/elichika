@@ -1,0 +1,18 @@
+name: Verify Android MV private profile endpoint
+
+on:
+  push:
+    branches: ['codex/native-mv-editor-web-recovery']
+    paths: ['.github/workflows/android-mv-private-profile-qa.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  device:
+    uses: ./.github/workflows/native-mv-runtime.yml
+    with:
+      verify_playback: true
+      prepare_original_cache: true
+      editor_diagnostics: private-profile

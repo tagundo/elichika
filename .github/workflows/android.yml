@@ -10,6 +10,71 @@ name: Build Android APK
 on:
   workflow_dispatch:
     inputs:
+      original_mv_editor_qa:
+        description: "Build the editor from this checkout and verify original Unity playback inside it"
+        type: boolean
+        default: false
+      original_mv_sifac_qa:
+        description: "Verify registered SIFAC 0540 in a private ARM64 original-engine run"
+        type: boolean
+        default: false
+      original_mv_sifac_standalone_qa:
+        description: "With SIFAC QA enabled, also replay the registration in the standalone GL client"
+        type: boolean
+        default: false
+      original_mv_sifac_standalone_only:
+        description: "Verify 0540 with source spotlights in the standalone client using existing editor evidence"
+        type: boolean
+        default: false
+      original_mv_editor_host_run:
+        description: "Optional prior successful editor host build, for an unchanged APK source"
+        type: string
+        default: ''
+      original_mv_release_candidate:
+        description: "Compose a nondebuggable Original MV APK, sign it with the official update key, and test a clean install"
+        type: boolean
+        default: false
+      original_mv_source_diffusion:
+        description: "Compile original-engine stage diffusion for the artifact-only signed Android candidate"
+        type: boolean
+        default: false
+      original_mv_song_install_qa:
+        description: "Install the private 0540 song pack twice through the signed Android app"
+        type: boolean
+        default: false
+      original_mv_editor_diagnostics:
+        description: "Additional ARM64 evidence for the original editor renderer"
+        type: choice
+        options: ['off', 'floor-render', 'floor-replay', 'floor-high', 'floor-high-replay', 'floor-quality-replay', 'camera-live', 'close-stock', 'close-edited', 'web-only', 'isolated-editor', 'private-worker', 'private-worker-boot', 'private-profile', 'page-mv', 'page-loader']
+        default: 'off'
+      original_mv_edited_timeline_qa:
+        description: "Verify camera and effect edits in the original Unity engine with a private fixture"
+        type: boolean
+        default: false
+      original_mv_camera_clip_qa:
+        description: "Verify temporary camera clip replacement and restore inside original Unity"
+        type: choice
+        options: ['off', 'self-contained', 'stock-linked']
+        default: 'off'
+      sifas_android_diffusion_candidate:
+        description: "Sign only the standalone GL Android diffusion APK and retain it as an artifact"
+        type: boolean
+        default: false
+      original_mv_runtime_qa:
+        description: "Run only original Unity QA on disposable ARM64 Android"
+        type: boolean
+        required: false
+        default: false
+      original_mv_playback_qa:
+        description: "Use a private loopback account and verify real MV playback"
+        type: boolean
+        required: false
+        default: false
+      original_mv_cached_playback_qa:
+        description: "Prepare the selected song's verified original packs in the disposable Android cache"
+        type: boolean
+        required: false
+        default: false
       release_tag:
         description: "CalVer tag to publish a GitHub Release as (e.g. v2026.07.02.1). The tag is created on the run's commit — no local git needed. Leave blank to only build APK artifacts."
         required: false
@@ -36,9 +101,140 @@ permissions:
   actions: read
 
 jobs:
+  sifas-android-diffusion-candidate:
+    if: >-
+      github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.6' &&
+      inputs.sifas_android_diffusion_candidate && inputs.original_mv_runtime_qa &&
+      inputs.original_mv_editor_diagnostics == 'private-worker' && inputs.release_tag == '' &&
+      !inputs.original_mv_editor_qa && !inputs.original_mv_sifac_qa && !inputs.original_mv_release_candidate
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/sifas-android-diffusion-candidate.yml
+    secrets:
+      RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+      RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+      RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+      RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+
+  original-mv-page-qa:
+    if: github.event_name == 'workflow_dispatch' && inputs.original_mv_editor_diagnostics == 'page-loader' && inputs.release_tag == ''
+    permissions:
+      contents: read
+    uses: ./.github/workflows/native-mv-page.yml
+
+  original-mv-runtime-qa:
+    if: >-
+      github.event_name == 'workflow_dispatch' && !inputs.original_mv_editor_qa && inputs.release_tag == '' &&
+      inputs.original_mv_editor_diagnostics != 'page-loader' && !startsWith(inputs.original_mv_editor_diagnostics, 'private-worker') &&
+      (inputs.original_mv_runtime_qa || inputs.original_mv_edited_timeline_qa || inputs.original_mv_camera_clip_qa != 'off' || inputs.original_mv_editor_diagnostics == 'page-mv' || inputs.original_mv_editor_diagnostics == 'private-profile')
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/native-mv-runtime.yml
+    with:
+      verify_playback: ${{ inputs.original_mv_playback_qa || inputs.original_mv_edited_timeline_qa || inputs.original_mv_camera_clip_qa != 'off' || inputs.original_mv_editor_diagnostics == 'page-mv' || inputs.original_mv_editor_diagnostics == 'private-profile' }}
+      prepare_original_cache: ${{ inputs.original_mv_cached_playback_qa || inputs.original_mv_edited_timeline_qa || inputs.original_mv_camera_clip_qa != 'off' || inputs.original_mv_editor_diagnostics == 'page-mv' || inputs.original_mv_editor_diagnostics == 'private-profile' }}
+      verify_edited_timeline: ${{ inputs.original_mv_edited_timeline_qa }}
+      verify_camera_clip: ${{ inputs.original_mv_camera_clip_qa != 'off' }}
+      camera_stock_script_binding: ${{ inputs.original_mv_camera_clip_qa == 'stock-linked' }}
+      editor_diagnostics: ${{ inputs.original_mv_editor_diagnostics }}
+
+  original-mv-editor-qa:
+    if: >-
+      always() && github.event_name == 'workflow_dispatch' && inputs.original_mv_editor_qa && !inputs.original_mv_sifac_qa && inputs.release_tag == '' &&
+      github.ref != 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.6' &&
+      inputs.original_mv_editor_diagnostics != 'page-loader' &&
+      (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.original_mv_editor_host_run != ''))
+    needs: build
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/native-mv-runtime.yml
+    with:
+      verify_playback: ${{ !startsWith(inputs.original_mv_editor_diagnostics, 'private-worker') && inputs.original_mv_editor_diagnostics != 'web-only' }}
+      prepare_original_cache: ${{ !startsWith(inputs.original_mv_editor_diagnostics, 'private-worker') }}
+      verify_editor: true
+      editor_diagnostics: ${{ inputs.original_mv_editor_diagnostics }}
+      editor_host_sha256: ${{ needs.build.outputs.debug_apk_sha256 }}
+      editor_host_run_id: ${{ inputs.original_mv_editor_host_run }}
+
+  original-mv-sifac-qa:
+    if: >-
+      always() && github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      inputs.original_mv_sifac_qa && inputs.release_tag == '' && !inputs.original_mv_release_candidate &&
+      (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.original_mv_editor_host_run != ''))
+    needs: build
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/native-mv-runtime.yml
+    with:
+      verify_editor: true
+      editor_diagnostics: private-worker-boot
+      editor_host_sha256: ${{ needs.build.outputs.debug_apk_sha256 }}
+      editor_host_run_id: ${{ inputs.original_mv_editor_host_run }}
+      verify_sifac: true
+      verify_sifac_standalone: ${{ inputs.original_mv_sifac_standalone_qa || inputs.original_mv_sifac_standalone_only }}
+      verify_sifac_standalone_only: ${{ inputs.original_mv_sifac_standalone_only }}
+
+  original-mv-draft-delivery:
+    if: >-
+      github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.6' &&
+      !inputs.original_mv_release_candidate && inputs.release_tag == ''
+    concurrency:
+      group: android-mv-exact-draft-delivery-20261204.6
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: write
+    uses: ./.github/workflows/native-mv-runtime.yml
+    with:
+      verify_editor: true
+      editor_diagnostics: private-worker
+      editor_host_run_id: ${{ inputs.original_mv_editor_host_run }}
+      deliver_verified_apk: true
+      draft_predecessor_sha256: '413f868d3bdd2a2bf1f3a5508b4d8eb1430f819aad06a9e585e9a7ef7fab424b'
+
+  original-mv-release-candidate:
+    if: >-
+      always() && github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      github.ref != 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.6' &&
+      inputs.original_mv_release_candidate && inputs.release_tag == '' &&
+      (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.original_mv_editor_host_run != ''))
+    needs: build
+    permissions:
+      actions: read
+      contents: write  # The optional install test reads an owner-only draft asset.
+    uses: ./.github/workflows/native-mv-runtime.yml
+    with:
+      verify_editor: true
+      editor_diagnostics: private-worker
+      editor_host_sha256: ${{ needs.build.outputs.apk_sha256 }}
+      editor_host_run_id: ${{ inputs.original_mv_editor_host_run }}
+      release_signed_candidate: true
+      source_diffusion: ${{ inputs.original_mv_source_diffusion }}
+      verify_mv_song_install: ${{ inputs.original_mv_song_install_qa }}
+      release_version_name: ${{ needs.build.outputs.version_name || inputs.build_version }}
+      release_version_code: ${{ needs.build.outputs.version_code }}
+    secrets:
+      RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+      RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+      RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+      RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+
   build:
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      (github.ref != 'refs/heads/codex/android-mv-exact-draft-delivery-20261204.6' && inputs.original_mv_editor_diagnostics != 'page-loader' &&
+       !(inputs.original_mv_release_candidate && inputs.original_mv_editor_host_run != '') &&
+       ((!inputs.original_mv_runtime_qa && !inputs.original_mv_editor_qa && !inputs.original_mv_sifac_qa && !inputs.original_mv_edited_timeline_qa && inputs.original_mv_camera_clip_qa == 'off' && inputs.original_mv_editor_diagnostics != 'page-mv' && inputs.original_mv_editor_diagnostics != 'private-profile' && !startsWith(inputs.original_mv_editor_diagnostics, 'private-worker')) ||
+        ((inputs.original_mv_editor_qa || inputs.original_mv_sifac_qa) && inputs.release_tag == '' && inputs.original_mv_editor_host_run == '')))
     runs-on: ubuntu-latest
     outputs:
+      debug_apk_sha256: ${{ steps.debug_apk.outputs.sha256 }}
       apk_sha256: ${{ steps.layout.outputs.sha256 }}
       version_name: ${{ steps.ver.outputs.name }}
       version_code: ${{ steps.ver.outputs.code }}
@@ -68,6 +264,32 @@ jobs:
             --ref "$GITHUB_REF" \
             --github-output "$GITHUB_OUTPUT"
 
+      - name: Require explicit artifact-only release signing inputs for Original MV
+        if: inputs.original_mv_release_candidate
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          BUILD_VERSION: ${{ inputs.build_version }}
+          BUILD_VERSION_CODE: ${{ steps.ver.outputs.code }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$RELEASE_TAG" || -z "$BUILD_VERSION" ]]; then
+            echo 'The Original MV release candidate requires build_version and an empty release_tag.' >&2
+            exit 1
+          fi
+          if [[ ! "$BUILD_VERSION_CODE" =~ ^[1-9][0-9]*$ ]] || (( BUILD_VERSION_CODE <= 2026120306 )); then
+            echo 'The Original MV release candidate must update the last public Android release (2026.12.03.6).' >&2
+            exit 1
+          fi
+          if [[ -z "$RELEASE_KEYSTORE_BASE64" || -z "$RELEASE_STORE_PASSWORD" ||
+                -z "$RELEASE_KEY_ALIAS" || -z "$RELEASE_KEY_PASSWORD" ]]; then
+            echo 'The Original MV release candidate requires all four official Android signing secrets.' >&2
+            exit 1
+          fi
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
@@ -88,6 +310,11 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+
+      - name: Prepare verified Gradle distribution through the official asset API
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 android/ci/prepare_gradle.py
 
       - name: Prepare pinned offline Android Python wheels
         id: python_wheels
@@ -193,7 +420,8 @@ jobs:
           # Protect official IDs when removing legacy mods without receipts.
           # Build from this clean initialized checkout, never the installed DBs.
           python3 bin/build_costume_stock_index.py --repo . \
-            --output "$PAY/assets/costume-stock-index.json"
+            --output "$PAY/assets/costume-stock-index.json" \
+            --cdn-output "$PAY/assets/costume-cdn-index.json.gz"
           python3 payload_revision.py create --payload "$PAY" \
             --output android/app/src/main/assets/payload_revision.json
           python3 payload_revision.py verify --payload "$PAY" \
@@ -210,6 +438,12 @@ jobs:
           mkdir -p "$PY"
           # elichika dev tools: adminui package + the installer/util scripts it calls
           cp -r adminui "$PY/adminui"
+          # These installer templates are package data, rather than writable
+          # game-library files. Chaquopy retains them alongside bytecode.
+          mkdir -p "$PY/adminui/resources"
+          cp dictionary_live_en.txt dictionary_skill_en.txt "$PY/adminui/resources/"
+          cmp dictionary_live_en.txt "$PY/adminui/resources/dictionary_live_en.txt"
+          cmp dictionary_skill_en.txt "$PY/adminui/resources/dictionary_skill_en.txt"
           cp ./*.py "$PY/" 2>/dev/null || true
           # modding tools from the modtools/ submodule: webtools package + the mod
           # scripts (copied last so the tools-repo version wins for any duplicate
@@ -219,15 +453,28 @@ jobs:
           [ -d modtools/live_timeline ] && cp -r modtools/live_timeline "$PY/" || true
           # The mandatory installer must be our reviewed module, even if a tools
           # checkout happens to ship a module with the same name.
-          cp payload_db_upgrade.py database_maintenance.py payload_file_hash.py payload_revision.py payload_upgrade_progress.py \
-            costume_management.py costume_scene_installer.py costume_scene_clones.py costume_scene_sources.py sifas_asset_crypto.py "$PY/"
+          cp payload_db_upgrade.py database_maintenance.py payload_file_hash.py payload_revision.py payload_upgrade_progress.py sukusta_paths.py \
+            archive_profile_download.py archive_profile_download_bridge.py \
+            costume_management.py costume_installer_defaults.py costume_scene_installer.py costume_face_installer.py costume_scene_clones.py costume_scene_sources.py \
+            costume_cdn_catalog.py costume_cdn_restore.py sifas_asset_crypto.py "$PY/"
           cmp payload_db_upgrade.py "$PY/payload_db_upgrade.py"
           cmp database_maintenance.py "$PY/database_maintenance.py"
           cmp payload_file_hash.py "$PY/payload_file_hash.py"
           cmp payload_revision.py "$PY/payload_revision.py"
           cmp payload_upgrade_progress.py "$PY/payload_upgrade_progress.py"
+          cmp sukusta_paths.py "$PY/sukusta_paths.py"
+          cmp archive_profile_download.py "$PY/archive_profile_download.py"
+          cmp archive_profile_download_bridge.py "$PY/archive_profile_download_bridge.py"
+          python3 -c 'from archive_profile_download_bridge import load_source_config; load_source_config("archive-hosted-catalog.json", allow_incomplete=True)'
+          cp archive-hosted-catalog.json android/app/src/main/assets/archive-hosted-catalog.json
+          cmp archive-hosted-catalog.json android/app/src/main/assets/archive-hosted-catalog.json
+          python3 -I sifac_stage_library.py check
+          cp assetdata/sifac_stage_library.json android/app/src/main/assets/sifac_stage_library.json
+          cmp assetdata/sifac_stage_library.json android/app/src/main/assets/sifac_stage_library.json
           cmp costume_management.py "$PY/costume_management.py"
+          cmp costume_installer_defaults.py "$PY/costume_installer_defaults.py"
           cmp costume_scene_installer.py "$PY/costume_scene_installer.py"
+          cmp costume_face_installer.py "$PY/costume_face_installer.py"
           cmp costume_scene_clones.py "$PY/costume_scene_clones.py"
           cmp costume_scene_sources.py "$PY/costume_scene_sources.py"
           cmp sifas_asset_crypto.py "$PY/sifas_asset_crypto.py"
@@ -305,6 +552,14 @@ jobs:
             --work "$RUNNER_TEMP/openblas-build" \
             --wheel android/app/native-wheels/chaquopy_openblas-0.3.33-1-py3-none-android_24_arm64_v8a.whl
 
+      - name: Build bounded format65 texture decoder (android/arm64)
+        working-directory: android
+        run: >-
+          ./gradlew :app:buildTexture65Decoder --no-daemon --stacktrace
+          -PchaquopyWheelhouse="${{ steps.python_wheels.outputs.path }}"
+          -PappVersionName="${{ steps.ver.outputs.name }}"
+          -PappVersionCode="${{ steps.ver.outputs.code }}"
+
       - name: Build debug APK
         working-directory: android
         run: >-
@@ -314,10 +569,19 @@ jobs:
           -PappVersionCode="${{ steps.ver.outputs.code }}"
 
       - name: Rename debug APK
+        id: debug_apk
         run: |
           set -eu
           d=android/app/build/outputs/apk/debug
           mv "$d/app-debug.apk" "$d/elichika-${{ steps.ver.outputs.name }}-debug.apk"
+          echo "sha256=$(sha256sum "$d/elichika-${{ steps.ver.outputs.name }}-debug.apk" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+      - name: Bind debug texture editor resources and Python code to reviewed sources
+        run: |
+          python3 -m unittest discover -s tests -p test_android_texture_editor_packaging.py -v
+          python3 android/ci/verify_texture_editor_apk.py \
+            "android/app/build/outputs/apk/debug/elichika-${{ steps.ver.outputs.name }}-debug.apk" \
+            --report android-debug-texture-editor.json
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -332,6 +596,7 @@ jobs:
       #   RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD
       # Without them, the release build falls back to the committed debug key.
       - name: Decode release keystore
+        if: '!inputs.original_mv_editor_qa'
         id: relkey
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -347,6 +612,7 @@ jobs:
           fi
 
       - name: Build release APK
+        if: '!inputs.original_mv_editor_qa'
         working-directory: android
         env:
           RELEASE_KEYSTORE_FILE: ${{ steps.relkey.outputs.path }}
@@ -362,18 +628,30 @@ jobs:
       # Gradle names the output app-release.apk; give it a versioned, recognisable
       # name so the artifact and the GitHub Release asset read "elichika-<version>.apk".
       - name: Rename release APK
+        if: '!inputs.original_mv_editor_qa'
         run: |
           set -eu
           d=android/app/build/outputs/apk/release
           mv "$d/app-release.apk" "$d/elichika-${{ steps.ver.outputs.name }}.apk"
           ls -la "$d"
 
+      - name: Bind release texture editor resources and Python code to reviewed sources
+        if: '!inputs.original_mv_editor_qa'
+        run: |
+          python3 android/ci/verify_texture_editor_apk.py \
+            "android/app/build/outputs/apk/release/elichika-${{ steps.ver.outputs.name }}.apk" \
+            --report android-texture-editor.json
+
       - name: Reject incompatible native files in the actual APK
+        if: '!inputs.original_mv_editor_qa'
         id: layout
         run: |
           set -euo pipefail
           APK=android/app/build/outputs/apk/release/elichika-${{ steps.ver.outputs.name }}.apk
           python3 android/ci/audit_native.py "$APK" --report android-native-layout.json
+          python3 android/ci/verify_hca_apk.py "$APK" --report android-hca-decoder.json
+          python3 android/ci/verify_texture65_apk.py "$APK" --report android-texture65-decoder.json
+          python3 android/ci/verify_installer_apk.py "$APK" --report android-installer-resources.json
           python3 payload_revision.py verify-apk --apk "$APK" --report payload-revision-audit.json
           echo "sha256=$(sha256sum "$APK" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
@@ -382,11 +660,18 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android-native-layout-evidence
-          path: android-native-layout.json
+          path: |
+            android-native-layout.json
+            android-hca-decoder.json
+            android-texture65-decoder.json
+            android-installer-resources.json
+            android-debug-texture-editor.json
+            android-texture-editor.json
+            android/app/build/generated/texture65/reports/*.json
           if-no-files-found: warn
 
       - name: Upload final APK payload revision evidence
-        if: always()
+        if: always() && !inputs.original_mv_editor_qa
         uses: actions/upload-artifact@v4
         with:
           name: payload-revision-audit-evidence
@@ -394,6 +679,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload release APK
+        if: '!inputs.original_mv_editor_qa'
         uses: actions/upload-artifact@v4
         with:
           name: elichika-release-apk
@@ -401,6 +687,7 @@ jobs:
           if-no-files-found: error
 
       - name: Assemble Android native-package instrumentation
+        if: '!inputs.original_mv_editor_qa'
         working-directory: android
         env:
           RELEASE_KEYSTORE_FILE: ${{ steps.relkey.outputs.path }}
@@ -425,7 +712,7 @@ jobs:
             --report "$GITHUB_WORKSPACE/instrumentation-payload-revision-audit.json"
 
       - name: Upload instrumentation APK payload revision evidence
-        if: always()
+        if: always() && !inputs.original_mv_editor_qa
         uses: actions/upload-artifact@v4
         with:
           name: instrumentation-payload-revision-audit-evidence
@@ -433,6 +720,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Upload native-package instrumentation APK
+        if: '!inputs.original_mv_editor_qa'
         uses: actions/upload-artifact@v4
         with:
           name: elichika-native-test-apk
@@ -440,6 +728,7 @@ jobs:
           if-no-files-found: error
 
       - name: Build a QA-only same-data APK with a different application version
+        if: '!inputs.original_mv_editor_qa'
         id: noop_probe
         working-directory: android
         env:
@@ -465,6 +754,7 @@ jobs:
           echo "sha256=$(sha256sum "$GITHUB_WORKSPACE/noop-probe/elichika-revision-noop-probe.apk" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
       - name: Upload QA-only version-change probe separately from the release APK
+        if: '!inputs.original_mv_editor_qa'
         uses: actions/upload-artifact@v4
         with:
           name: elichika-revision-noop-probe-apk
@@ -472,6 +762,7 @@ jobs:
           if-no-files-found: error
 
   native-compatibility:
+    if: '!inputs.original_mv_editor_qa'
     needs: build
     uses: ./.github/workflows/android-16k.yml
     with:
@@ -479,6 +770,7 @@ jobs:
       version_name: ${{ needs.build.outputs.version_name }}
 
   android-upgrade:
+    if: '!inputs.original_mv_editor_qa'
     needs: build
     uses: ./.github/workflows/android-smoke.yml
     with:
@@ -488,6 +780,7 @@ jobs:
       noop_probe_sha256: ${{ needs.build.outputs.noop_probe_sha256 }}
 
   apk-audit:
+    if: '!inputs.original_mv_editor_qa'
     needs: build
     uses: ./.github/workflows/release-audit.yml
     with:
@@ -498,7 +791,7 @@ jobs:
 
   publish:
     needs: [build, native-compatibility, android-upgrade, apk-audit]
-    if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
+    if: ${{ !inputs.original_mv_release_candidate && (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != '') }}
     runs-on: ubuntu-latest
     steps:
       - name: Download validated release APK

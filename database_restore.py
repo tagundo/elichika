@@ -70,6 +70,8 @@ def list_backup_folders():
         if not os.path.isdir(root_abs):
             continue
         for item in os.listdir(root_abs):
+            if item.startswith("."):
+                continue  # bookkeeping, such as a backup that stopped before it was complete
             backup_path = os.path.join(root_abs, item)
             if os.path.isdir(backup_path) and backup_path not in seen:
                 seen.add(backup_path)
@@ -102,6 +104,11 @@ def create_pre_restore_backup():
     globbed DB set and is lz4-compressed when available."""
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     pre_backup_folder = os.path.join(get_backup_root(), f"{timestamp}_pre_restore")
+    index = 2
+    while os.path.exists(pre_backup_folder):
+        # A second restore within the same second must not overwrite the first one's snapshot.
+        pre_backup_folder = os.path.join(get_backup_root(), f"{timestamp}_pre_restore-{index}")
+        index += 1
     backed_up_files, _missing = database_backup.backup_files_to(pre_backup_folder)
     return pre_backup_folder, backed_up_files
 
@@ -122,7 +129,14 @@ def restore_from_backup(backup_path):
 
     Handles both backup formats: new lz4-compressed entries ("<rel>.lz4", which
     are decompressed on the way out) and old plain copies ("<rel>", verified by
-    SHA-256 as before)."""
+    SHA-256 as before). Hidden entries (a name starting with ".") are backup
+    bookkeeping, such as MV Studio's pack manifest or an interrupted copy, never
+    game files, so they stay in the backup. An MV Studio backup needs nothing
+    else: it holds every file its databases name that a later MV Studio change
+    moved away (packs as static/<pack>, stage files), so restoring it alone is
+    complete. A change that stopped halfway (a hot SQLite journal) is rolled back
+    before the pre-restore backup copies the databases, and no old journal is left
+    next to a restored database."""
     print(f"\nStarting restoration from backup '{backup_path}'...")
 
     # Backup current state before restore
@@ -135,7 +149,10 @@ def restore_from_backup(backup_path):
 
     # Traverse all files in the backup folder
     for root, dirs, files in os.walk(backup_path):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
         for file in files:
+            if file.startswith("."):
+                continue
             backup_file_path = os.path.join(root, file)
             # Calculate relative path within backup
             rel_path = os.path.relpath(backup_file_path, backup_path)
@@ -146,6 +163,10 @@ def restore_from_backup(backup_path):
             target_path = os.path.join(".", target_rel)
 
             try:
+                if target_rel.endswith(".db"):
+                    # A journal left next to the current file belongs to it, not to the backup: SQLite
+                    # would play it back over the restored database and corrupt it.
+                    database_backup.discard_journals(target_path)
                 if is_lz4:
                     # Can't hash-compare a compressed blob against the target;
                     # always decompress (this is the intended restore state).

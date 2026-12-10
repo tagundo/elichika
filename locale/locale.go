@@ -7,10 +7,12 @@ import (
 	"elichika/dictionary"
 	"elichika/gamedata"
 	"elichika/log"
+	"elichika/runtimeinit"
 	"elichika/serverdata"
 	"elichika/utils"
 
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -26,9 +28,10 @@ func GetEngine(path string) *xorm.Engine {
 	if exist {
 		return engine
 	}
-	engine, err := xorm.NewEngine("sqlite", path)
+	engine, err := xorm.NewEngine("sqlite", config.AssetDatabasePath(path))
 	utils.CheckErr(err)
 	engines[path] = engine
+	runtimeinit.TrackCloser(engine.Close)
 	return engine
 }
 
@@ -45,22 +48,29 @@ func (locale *Locale) LoadGamedata(syncChannel chan struct{}) {
 	locale.Dictionary = new(dictionary.Dictionary)
 	locale.Dictionary.Init(locale.Path, locale.Language)
 	locale.Gamedata = new(gamedata.Gamedata)
-	masterdataDb, err := db.NewDatabase(locale.Path + "masterdata.db")
+	masterdataDb, err := db.NewDatabase(config.AssetDatabasePath(locale.Path + "masterdata.db"))
 	utils.CheckErr(err)
 	locale.Gamedata.Init(locale.Language, masterdataDb, serverdata.Database, locale.Dictionary, syncChannel)
 
 }
 
 func (locale *Locale) LoadAsset() {
+	// Use the actual source directory, never the first owner of a shared pack
+	// or aliases installed for unloaded game-data locales.
+	region := assetdata.Region(filepath.Base(filepath.Clean(locale.Path)))
 	AssetdataEngine := GetEngine(fmt.Sprintf("%s/asset_a_%s.db", locale.Path, locale.Language))
 	AssetdataEngine.SetMaxOpenConns(50)
 	AssetdataEngine.SetMaxIdleConns(10)
-	assetdata.Init(locale.Language, AssetdataEngine)
+	utils.CheckErr(assetdata.InitProfile(assetdata.AssetProfile{
+		Region: region, Platform: assetdata.PlatformAndroid, Language: assetdata.Language(locale.Language),
+	}, AssetdataEngine))
 
 	AssetdataEngine = GetEngine(fmt.Sprintf("%s/asset_i_%s.db", locale.Path, locale.Language))
 	AssetdataEngine.SetMaxOpenConns(50)
 	AssetdataEngine.SetMaxIdleConns(10)
-	assetdata.Init(locale.Language, AssetdataEngine)
+	utils.CheckErr(assetdata.InitProfile(assetdata.AssetProfile{
+		Region: region, Platform: assetdata.PlatformIOS, Language: assetdata.Language(locale.Language),
+	}, AssetdataEngine))
 }
 
 var (
@@ -100,10 +110,20 @@ func wantedLocales() map[string]bool {
 }
 
 func init() {
+	runtimeinit.Register("game data and asset catalogs", initialize)
+}
+
+func initialize() {
 	start := time.Now()
+	if runtimeinit.InProcess {
+		engines = map[string]*xorm.Engine{}
+		assetdata.ResetForReload()
+		gamedata.GamedataByLocale = map[string]*gamedata.Gamedata{}
+		gamedata.Instance = nil
+	}
 	gamedata.GenerateLoadOrder()
 	Locales = make(map[string](*Locale))
-	syncChannel := make(chan struct{})
+	syncChannel := make(chan struct{}, 4)
 
 	candidates := []localeCandidate{
 		{config.JpMasterdataPath, "ja", config.MasterVersionJp, config.JpStartupKey},
@@ -133,7 +153,13 @@ func init() {
 	}
 
 	for _, locale := range Locales {
-		go locale.LoadGamedata(syncChannel)
+		if runtimeinit.InProcess {
+			// Keep startup failures on the initializing goroutine so the native
+			// host receives an error instead of a fatal unhandled Go panic.
+			locale.LoadGamedata(syncChannel)
+		} else {
+			go locale.LoadGamedata(syncChannel)
+		}
 	}
 	// asset write to the same space so needed to be load manually
 	for _, locale := range Locales {

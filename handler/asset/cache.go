@@ -11,13 +11,14 @@ package asset
 // migrated into the cache dir.
 
 import (
+	"context"
+	"elichika/assetdata"
 	"elichika/config"
 	"elichika/log"
-	"elichika/utils"
 
+	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -40,6 +41,11 @@ var httpClient = &http.Client{
 		ResponseHeaderTimeout: 30 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 		IdleConnTimeout:       90 * time.Second,
+		// The game asks for many packs at once and archive.org serves each from a data node. Go keeps
+		// only 2 idle connections per host by default, so every further parallel download closed its
+		// connection and the next one paid a new TCP+TLS handshake (a long round trip to the US).
+		MaxIdleConns:        128,
+		MaxIdleConnsPerHost: 16,
 	},
 }
 
@@ -49,19 +55,71 @@ var httpClient = &http.Client{
 // error" prompt. A 4xx (e.g. 404) is returned immediately so callers can fall
 // back to another source.
 func cdnGet(url string) (*http.Response, error) {
+	return cdnGetForRequest(url, nil)
+}
+
+func cdnGetForRequest(url string, request *http.Request) (*http.Response, error) {
+	ctx := context.Background()
+	if request != nil {
+		ctx = request.Context()
+	}
+	return cdnGetWithContext(ctx, url, request)
+}
+
+func cdnGetWithContext(ctx context.Context, url string, request *http.Request) (*http.Response, error) {
+	return getWithRetry(ctx, cdnHTTPClient(request), url)
+}
+
+// retryBackoff is the delay unit between attempts (attempt n waits n units). Tests shorten it.
+var retryBackoff = 400 * time.Millisecond
+
+// retryStatusError is the last 5xx after every attempt. Its text is unchanged from the CDN path;
+// the SIFAC stage path reports only the status code.
+type retryStatusError struct {
+	code int
+	url  string
+}
+
+func (e *retryStatusError) Error() string { return fmt.Sprintf("status %d for %s", e.code, e.url) }
+
+// noRetryError marks a client error (such as a refused redirect) that another attempt cannot fix.
+type noRetryError struct{ error }
+
+func (e noRetryError) Unwrap() error { return e.error }
+
+// getWithRetry is the shared retry loop: up to 4 attempts with a growing backoff, retrying
+// connection errors and 5xx; a 4xx is returned at once so the caller can try another source.
+func getWithRetry(ctx context.Context, client *http.Client, url string) (*http.Response, error) {
 	var lastErr error
 	for attempt := 0; attempt < 4; attempt++ {
-		if attempt > 0 {
-			time.Sleep(time.Duration(attempt) * 400 * time.Millisecond)
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		res, err := httpClient.Get(url)
+		if attempt > 0 {
+			timer := time.NewTimer(time.Duration(attempt) * retryBackoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
+			return nil, err
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			var final noRetryError
+			if errors.As(err, &final) {
+				return nil, err
+			}
 			lastErr = err
 			continue
 		}
 		if res.StatusCode >= 500 {
 			res.Body.Close()
-			lastErr = fmt.Errorf("status %d for %s", res.StatusCode, url)
+			lastErr = &retryStatusError{res.StatusCode, url}
 			continue
 		}
 		return res, nil
@@ -72,18 +130,32 @@ func cdnGet(url string) (*http.Response, error) {
 // cdnGetRange fetches the byte range [start,end] of url with a Range header, retrying transient
 // failures (connection errors and 5xx) like cdnGet, using the shared timeout-bounded httpClient.
 // The caller must verify the response is http.StatusPartialContent.
-func cdnGetRange(url string, start, end int) (*http.Response, error) {
+func cdnGetRange(url string, start, end int, request *http.Request) (*http.Response, error) {
+	return cdnGetRangeWithContext(context.Background(), url, start, end, request)
+}
+
+func cdnGetRangeWithContext(ctx context.Context, url string, start, end int, request *http.Request) (*http.Response, error) {
 	var lastErr error
+	client := cdnHTTPClient(request)
 	for attempt := 0; attempt < 4; attempt++ {
-		if attempt > 0 {
-			time.Sleep(time.Duration(attempt) * 400 * time.Millisecond)
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		req, err := http.NewRequest("GET", url, nil)
+		if attempt > 0 {
+			timer := time.NewTimer(time.Duration(attempt) * retryBackoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
 			return nil, err
 		}
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
-		res, err := httpClient.Do(req)
+		res, err := client.Do(req)
 		if err != nil {
 			lastErr = err
 			continue
@@ -106,50 +178,121 @@ func cacheLockFor(name string) *sync.Mutex {
 	return lock.(*sync.Mutex)
 }
 
-// Pack files can live at any depth under the cache dir: flat (files/<name>), or in buckets like the
-// archive.org dumps (files/pac0/<name>, ...). We index every file by basename once so a pack can be
-// found by name regardless of how the cache is organised, like llas_asset_extractor.py does.
-// The index is built lazily and reflects on-disk files at that moment; files added later (e.g. a
-// fresh tar extract) are picked up after a server restart.
+// Pack files can live in flat, bucketed or linked directories. Cache the file
+// names for fast hits, tied to the configured root; refresh on a miss only when
+// a traversed directory has changed since the last scan.
 var (
-	packIndex     map[string]string
-	packIndexOnce sync.Once
-	packIndexMu   sync.RWMutex
+	packIndex            map[string]string
+	packIndexOnce        sync.Once
+	packIndexMu          sync.RWMutex
+	packIndexBuildMu     sync.Mutex
+	packIndexRoot        string
+	packIndexDirectories []packDirectoryState
 )
 
 func buildPackIndex() {
-	idx := map[string]string{}
-	root := cacheDir()
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil // skip unreadable dirs/files
-		}
-		if d.IsDir() {
-			return nil
-		}
-		name := d.Name()
-		if strings.HasPrefix(name, ".") {
-			return nil // skip temp/hidden files (.cdncache-*, .tmp-*)
-		}
-		idx[name] = path
-		return nil
-	})
-	packIndexMu.Lock()
-	packIndex = idx
-	packIndexMu.Unlock()
-	log.Printf("cdn cache: indexed %d files under %s\n", len(idx), root)
+	packIndexBuildMu.Lock()
+	defer packIndexBuildMu.Unlock()
+	publishPackIndex(cacheDir())
 }
 
-// indexLookup finds a pack file by name anywhere under the cache dir.
+// Called only while holding packIndexBuildMu.
+func publishPackIndex(root string) {
+	idx, directories, problems := scanPackFiles(root)
+	for _, shared := range config.PreviewSharedPackDirectories {
+		files, scanned, _ := scanPackFiles(shared)
+		directories = append(directories, scanned...)
+		for name, path := range files {
+			if _, exists := idx[name]; exists || assetdata.NameToLocale[name] == "" {
+				continue
+			}
+			idx[name] = path
+		}
+	}
+	packIndexMu.Lock()
+	packIndex, packIndexRoot, packIndexDirectories = idx, root, directories
+	packIndexMu.Unlock()
+	log.Printf("cdn cache: indexed %d files under %s\n", len(idx), root)
+	// Do not turn a permissions or missing-volume problem into an unexplained
+	// upstream-only cache miss. Bound the number of path lines on a large library.
+	for number, problem := range problems {
+		if number == 8 {
+			break
+		}
+		log.Printf("cdn cache: cannot inspect %s: %v\n", problem.path, problem.err)
+	}
+	if len(problems) > 8 {
+		log.Printf("cdn cache: %d additional file/directory inspection errors\n", len(problems)-8)
+	}
+}
+
+func indexedPackSnapshot(name string) (string, bool, string, []packDirectoryState) {
+	packIndexMu.RLock()
+	defer packIndexMu.RUnlock()
+	path, exists := packIndex[name]
+	return path, exists, packIndexRoot, packIndexDirectories
+}
+
+// A second miss may have waited while another goroutine refreshed. Recheck
+// after taking the build lock so a single directory change causes one scan.
+func refreshPackIndexIfChanged() {
+	packIndexBuildMu.Lock()
+	defer packIndexBuildMu.Unlock()
+	_, _, indexedRoot, directories := indexedPackSnapshot("")
+	root := cacheDir()
+	if indexedRoot != root || packDirectoriesChanged(directories) {
+		publishPackIndex(root)
+	}
+}
+
+// indexLookup discovers files added under existing nested directories during a
+// running session. A changed library root is rebuilt before considering an old
+// result, so an old mounted volume cannot satisfy a new library's request.
 func indexLookup(name string) (string, bool) {
 	packIndexOnce.Do(buildPackIndex)
-	packIndexMu.RLock()
-	p, ok := packIndex[name]
-	packIndexMu.RUnlock()
-	if ok && utils.PathExists(p) {
-		return p, true
+	path, exists, root, directories := indexedPackSnapshot(name)
+	currentRoot := cacheDir()
+	if root == currentRoot && exists && indexedPackFile(name, path) {
+		return path, true
+	}
+	if root != currentRoot || packDirectoriesChanged(directories) {
+		refreshPackIndexIfChanged()
+		path, exists, root, _ = indexedPackSnapshot(name)
+		if root == cacheDir() && exists && indexedPackFile(name, path) {
+			return path, true
+		}
 	}
 	return "", false
+}
+
+func indexedPackFile(name, path string) bool {
+	if config.NativePreview.Root == "" || pathBelow(cacheDir(), path) {
+		return regularPackFile(path)
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	for _, shared := range config.PreviewSharedPackDirectories {
+		root, err := filepath.EvalSymlinks(shared)
+		if err != nil || !pathBelow(root, resolved) {
+			continue
+		}
+		size := 0
+		if pack := assetdata.Pack[name]; pack != nil {
+			size = pack.FileSize
+		} else if meta := assetdata.Metapack[name]; meta != nil {
+			size = meta.FileSize
+		}
+		info, err := os.Stat(resolved)
+		return err == nil && info.Mode().IsRegular() && size > 0 && info.Size() == int64(size)
+	}
+	return false
+}
+
+func pathBelow(root, path string) bool {
+	relative, err := filepath.Rel(root, path)
+	return err == nil && relative != "." && relative != ".." && !strings.HasPrefix(relative, ".."+string(os.PathSeparator))
 }
 
 // cacheEnabled reports whether elichika should act as a caching CDN.
@@ -169,24 +312,7 @@ func selfServeStatic() bool {
 // cacheDir returns the directory (with a trailing slash) where cached packs are stored and looked up.
 // It's cdn_cache_dir, with ~ expanded; when empty (the PC default) it is the local static/ folder.
 func cacheDir() string {
-	dir := ""
-	if config.Conf.CdnCacheDir != nil {
-		dir = *config.Conf.CdnCacheDir
-	}
-	if dir == "" {
-		// empty (the PC default) means the local static/ folder next to the server.
-		// StaticDataPath already ends in "/", so return it directly.
-		return config.StaticDataPath
-	}
-	if strings.HasPrefix(dir, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			dir = home + dir[1:]
-		}
-	}
-	if !strings.HasSuffix(dir, "/") {
-		dir += "/"
-	}
-	return dir
+	return config.CdnPackDirectory()
 }
 
 // packPath returns the canonical cache path for a pack/metapack file: directly under the cache dir.
@@ -210,7 +336,7 @@ func packPath(file string) string {
 // When the file isn't found, it returns the canonical path (where it would be downloaded) and false.
 func localPath(file string) (string, bool) {
 	canonical := packPath(file)
-	if utils.PathExists(canonical) {
+	if regularPackFile(canonical) {
 		return canonical, true
 	}
 	// bucketed dumps (e.g. pac0/<name>): find it by name via the recursive index.
@@ -220,7 +346,7 @@ func localPath(file string) (string, bool) {
 		}
 	}
 	staticPath := config.StaticDataPath + file
-	if (cacheDir() != config.StaticDataPath) && utils.PathExists(staticPath) {
+	if (cacheDir() != config.StaticDataPath) && regularPackFile(staticPath) {
 		if !strings.Contains(file, "/") {
 			// legacy pack file placed in static/ by an older setup: move it into the cache.
 			if err := moveToCache(staticPath, canonical); err == nil {
@@ -239,7 +365,7 @@ func localPath(file string) (string, bool) {
 // it from the upstream CDN into the cache dir when cdn_cache is enabled and it isn't already local.
 // If it can't be found nor cached, the static/ path is returned so the caller fails the same way it
 // would for any missing file.
-func ensureLocalFile(file string) string {
+func ensureLocalFile(file string, request *http.Request) string {
 	if p, ok := localPath(file); ok {
 		return p
 	}
@@ -254,7 +380,7 @@ func ensureLocalFile(file string) string {
 		return p
 	}
 	dest := packPath(file)
-	if err := downloadPack(file, dest); err != nil {
+	if err := downloadPack(file, dest, request); err != nil {
 		log.Printf("failed to cache pack %s from cdn: %v\n", file, err)
 	}
 	return dest
@@ -279,7 +405,10 @@ func moveToCache(src, dst string) error {
 	tmpName := tmp.Name()
 	_, err = io.Copy(tmp, in)
 	in.Close()
-	tmp.Close()
+	closeErr := tmp.Close()
+	if err == nil {
+		err = closeErr
+	}
 	if err != nil {
 		os.Remove(tmpName)
 		return err
@@ -292,16 +421,17 @@ func moveToCache(src, dst string) error {
 	return nil
 }
 
-// cdnURL builds the upstream CDN url for a pack/metapack file.
-func cdnURL(fileName string) string {
-	return strings.TrimSuffix(*config.Conf.CdnServer, "/") + "/" + fileName
-}
-
 // downloadPack downloads a whole pack/metapack file from the upstream CDN into dest atomically.
-func downloadPack(fileName, dest string) error {
-	url := cdnURL(fileName)
+func downloadPack(fileName, dest string, request *http.Request) error {
+	if assetdata.IsSIFACStagePackName(fileName) {
+		return errSIFACStageNotFromCDN
+	}
+	url, err := sourceCDNURL(*config.Conf.CdnServer, fileName, request)
+	if err != nil {
+		return err
+	}
 	log.Printf("caching pack from cdn: %s\n", url)
-	return downloadFromURL(url, dest)
+	return downloadFromURLProgressForRequest(url, dest, nil, request)
 }
 
 // countWriter atomically adds the number of bytes written to *n, for a live download total/speed.
@@ -321,7 +451,19 @@ func downloadFromURL(url, dest string) error {
 // downloadFromURLProgress is downloadFromURL but, when progress != nil, adds bytes to it as they
 // arrive so a caller can show live progress.
 func downloadFromURLProgress(url, dest string, progress *int64) error {
-	res, err := cdnGet(url)
+	return downloadFromURLProgressForRequest(url, dest, progress, nil)
+}
+
+func downloadFromURLProgressForRequest(url, dest string, progress *int64, request *http.Request) error {
+	ctx := context.Background()
+	if request != nil {
+		ctx = request.Context()
+	}
+	return downloadFromURLProgressWithContext(ctx, url, dest, progress, request)
+}
+
+func downloadFromURLProgressWithContext(ctx context.Context, url, dest string, progress *int64, request *http.Request) error {
+	res, err := cdnGetWithContext(ctx, url, request)
 	if err != nil {
 		return err
 	}

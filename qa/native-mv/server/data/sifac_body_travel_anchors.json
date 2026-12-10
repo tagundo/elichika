@@ -1,0 +1,52 @@
+{
+  "schema": "elichika.sifac-body-travel-anchors/1",
+  "about": "Member body clips whose root travel is proven undivided against the source. Key: sha256 of the AnimationClip object's raw bytes (UnityPy get_raw_data). A clip that is byte for byte an anchor, or that the gate compares with an anchored reference clip, has proven travel. hips-position anchors are travel references only: the gate still refuses their Hips_Position travel (R2) in a new pack.",
+  "anchors": {
+    "898c44e887925bef47b12b84926606b30780c5b61c6672250a1cccab5c4c9bcd": {
+      "song": "0540", "liveId": 93000, "clip": "ch0212_so2035", "pathId": 6826311605069373343, "form": "hips-position",
+      "pack": "R28", "packSha256": "46648d7ea842d2887144465df6044c2a4294f223425a13460a1c9f852c20db70",
+      "payloadPlainSha256": "63bec6df261c2ff2eea1199a67b2c8bc39bc5d73d3f240378b89a4c8f08580bb",
+      "proof": "Delivered SIFAC conversion with undivided Hips_Position travel (Move held at 1.0 by MemberScale). sifac_0540_root_motion.apply_source_stage_alignment turns it into the R29 body byte for byte while its own gate compares the result with the float64 source stage travel (require_proof)."
+    },
+    "d2747a470f8e48ad4b6f3765b060d37a5555a0d3310b995cefa5469f4e5ebd6e": {
+      "song": "0540", "liveId": 93000, "clip": "ch0212_so2035", "pathId": 6826311605069373343, "form": "reference-move",
+      "pack": "R29", "payloadPlainSha256": "656dca824c938739e37199a059066117293082c486cc1910f2f7e74be9f1bf23",
+      "proof": "Travel on Reference/Move, Hips_Position X/Z at rest. World travel equals R28 within 5.1e-8 m (nodescale_safe R5a) and the source stage travel (apply_source_stage_alignment)."
+    },
+    "3b58a60f864b5892aa10eed089ee49704cbda9e284f3dcb9902a725afecdfd13": {
+      "song": "0550", "liveId": 93001, "clip": "ch0212_so2035", "pathId": 6826311605069373343, "form": "hips-position",
+      "pack": "R5", "packSha256": "ea2bb9cc41abd4b878ca696437bb7a0189c63a6809cf189509551b417046aa01",
+      "payloadPlainSha256": "232a016c31fe89d39361ce07a1830c07fcf6fb2559eaee87e3a0f60adcdeee96",
+      "proof": "Delivered SIFAC conversion with undivided Hips_Position travel (Move held at 1.0 by MemberScale)."
+    },
+    "35a0bf1e44f9af360228b3a1b1d0d4b2a6edcfa16cef492da8dce006e28f674e": {
+      "song": "0550", "liveId": 93001, "clip": "ch0212_so2035", "pathId": 6826311605069373343, "form": "reference-move",
+      "pack": "R6", "payloadPlainSha256": "b2bde590e430d2dc492cace4d9e287311fbcc9eb69ba385844eef1479ada0f1e",
+      "proof": "Travel on Reference/Move, Hips_Position X/Z at rest. World travel equals R5 within 5.1e-8 m (nodescale_safe R5a)."
+    },
+    "2be6c2046c3f92c1184887028e6b8147f18cbf7a068b4ea7782b6128716baf27": {
+      "song": "0510", "liveId": 93004, "clip": "ch0212_so2035", "pathId": 6826311605069373343, "form": "hips-position",
+      "pack": "R16", "packSha256": "0946148d116e418b3a9efd81702b21e3fd0d246a6597ce4d00e7f488936130bd",
+      "payloadPlainSha256": "b5bc62e8502b661b42e1805a5907b4b47ff748f8571079546a39fa84a3918188",
+      "proof": "Delivered SIFAC conversion with undivided Hips_Position travel (Move held at 1.0 by MemberScale); R17 was the divided revision."
+    },
+    "9721858d3fb4dce5c3597d9e9f65d937abe387615910796ce24bc450fc119817": {
+      "song": "0340", "liveId": 93002, "clip": "ch0003_so0015", "pathId": 4457853665494965195, "form": "reference-move",
+      "pack": "R18", "packSha256": "3dc906be946ef1c152453cd512808073ba1e89af2ffbb76b8af39625f61cf83a",
+      "payloadPlainSha256": "cdca94595cbbfe2ffa3f801c872cea6517ef94324401e5f4dca33d5715f9e2b2",
+      "proof": "Susume R18 node-scaling method: travel on Reference/Move, undivided; device-checked with changed node scaling."
+    },
+    "ad49ae038d163a99e59d766b21647aeecac26a8796bf66149a0c58328618bfbf": {
+      "song": "0340", "liveId": 93002, "clip": "ch0001_so0015", "pathId": 5946026687417046761, "form": "reference-move",
+      "pack": "R18", "packSha256": "3dc906be946ef1c152453cd512808073ba1e89af2ffbb76b8af39625f61cf83a",
+      "payloadPlainSha256": "4bd5a9c1e071a9c4b6bfcf356884e39575e9d02ab66d5bd5e7c9eca4674274f0",
+      "proof": "Susume R18 node-scaling method: travel on Reference/Move, undivided; device-checked with changed node scaling."
+    },
+    "11354ffc77457038c496fa3b901c98e0a8d96a813e9eea8b17dbc850876c5e8c": {
+      "song": "0340", "liveId": 93002, "clip": "ch0008_so0015", "pathId": 5737818304533382807, "form": "reference-move",
+      "pack": "R18", "packSha256": "3dc906be946ef1c152453cd512808073ba1e89af2ffbb76b8af39625f61cf83a",
+      "payloadPlainSha256": "ad32f5b6f7c0bc4916e8f85b91b9395cfb821f2d650ffac945119916fe9fdfc3",
+      "proof": "Susume R18 node-scaling method: travel on Reference/Move, undivided; device-checked with changed node scaling."
+    }
+  }
+}

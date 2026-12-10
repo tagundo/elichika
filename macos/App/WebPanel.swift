@@ -5,89 +5,167 @@ import WebKit
 
 enum BrowserRoute: String, Hashable { case accounts, content, assets, serverSettings }
 
+enum BrowserDownloadSavePolicy {
+    static func contentType(for filename: String) -> UTType? {
+        switch URL(fileURLWithPath: filename).pathExtension.lowercased() {
+        case "png": return .png
+        case "json": return .json
+        default: return nil
+        }
+    }
+
+    @MainActor
+    static func configure(_ panel: NSSavePanel, suggestedFilename: String) {
+        guard let type = contentType(for: suggestedFilename) else { return }
+        // Let AppKit preserve the selected format when Save As has no suffix.
+        // Unknown bundle/archive downloads keep their original save behavior.
+        panel.allowedContentTypes = [type]
+        panel.allowsOtherFileTypes = false
+    }
+}
+
 @MainActor
-final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
+final class BrowserSession: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKDownloadDelegate {
     let webView: WKWebView
     private weak var model: AppModel?
     private let route: BrowserRoute
     private let origin: TrustedOrigin?
     private let targetURL: URL?
+    let initialRequest: URLRequest?
     private let bridgeEnabled: Bool
     private var loaded = false
-    private var pendingPerform: (String, [String]?)?
+    private var pendingPerform: (AssetEditorCommand, [String]?)?
     private var activeRequests = Set<String>()
     private var windowObservers: [NSObjectProtocol] = []
     private weak var observedWindow: NSWindow?
     private var fullscreenOwned = false
     private var viewerFullscreen = false
     private var currentLanguage: String
+    private var assetNavigation: AssetNavigationState
     private var fullscreenCompletion: ((Result<Bool, Error>) -> Void)?
+    @Published private(set) var navigationFailed = false
 
     init(model: AppModel, route: BrowserRoute) {
         self.model = model; self.route = route
         currentLanguage = model.language
+        let assetSection = model.selectedSection?.assetEditorSection ?? .tools
+        assetNavigation = AssetNavigationState(desired: assetSection)
         bridgeEnabled = route == .content || route == .assets
-        if let ready = model.connection {
-            switch route {
-            case .content: targetURL = ready.adminURL
-            case .assets: targetURL = ready.toolsURL
-            case .accounts: targetURL = model.goURL(path: "/webui/user/")
-            case .serverSettings: targetURL = model.goURL(path: "/webui/admin/")
-            }
-        } else { targetURL = nil }
+        switch route {
+        case .content: targetURL = model.connection?.adminURL
+        case .assets: targetURL = model.connection.flatMap { AssetEditorSection.embeddedURL($0.toolsURL, section: assetSection) }
+        case .accounts: targetURL = model.goURL(path: "/webui/user/")
+        case .serverSettings: targetURL = model.goURL(path: "/webui/admin/")
+        }
+        if bridgeEnabled, let targetURL {
+            var request = URLRequest(url: targetURL)
+            if let uiToken = model.connection?.uiToken { request.setValue(uiToken, forHTTPHeaderField: "X-Elichika-Session") }
+            initialRequest = request
+        } else if !bridgeEnabled {
+            let path = route == .accounts ? "/webui/user/" : "/webui/admin/"
+            initialRequest = model.goEndpoint(path: path)?.initialRequest
+        } else { initialRequest = nil }
         origin = targetURL.flatMap(TrustedOrigin.init)
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = bridgeEnabled ? model.websiteDataStore : model.goWebsiteDataStore
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        if route == .assets {
+            // The editor starts audio from its motion clock, which can be
+            // several seconds after the user's Play click.
+            configuration.mediaTypesRequiringUserActionForPlayback = []
+        }
         if bridgeEnabled {
-            configuration.userContentController.addUserScript(Self.platformScript(language: model.language))
+            configuration.userContentController.addUserScript(Self.platformScript(language: model.language, editorSurface: route == .assets ? assetSection : nil))
         }
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         webView.navigationDelegate = self; webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = false
         if bridgeEnabled { configuration.userContentController.add(self, name: "elichika") }
-        if let targetURL {
-            var request = URLRequest(url: targetURL)
-            if bridgeEnabled, let uiToken = model.connection?.uiToken {
-                request.setValue(uiToken, forHTTPHeaderField: "X-Elichika-Session")
-            }
-            webView.load(request)
-        }
+        if let initialRequest { webView.load(initialRequest) }
+    }
+
+    func retryNavigation() {
+        guard navigationFailed, let initialRequest else { return }
+        navigationFailed = false
+        webView.load(initialRequest)
     }
 
     func dispose() {
         webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "elichika")
         windowObservers.forEach(NotificationCenter.default.removeObserver)
         windowObservers.removeAll()
     }
 
+    func setEditorSurface(_ surface: EditorSurface) {
+        // SwiftUI can deliver a render formed before the page changed tabs.
+        // Use the live selection so that render cannot send the old tab back.
+        guard route == .assets,
+              assetNavigation.selectFromRender(surface,
+                  currentSelection: model?.selectedSection?.assetEditorSection) else { return }
+        applyAssetSection()
+    }
+
     func perform(_ action: String, paths: [String]? = nil) {
-        guard bridgeEnabled, route == .assets, ["openModel", "saveModel", "showViewer"].contains(action) else { return }
-        guard loaded else { pendingPerform = (action, paths); return }
+        guard bridgeEnabled, route == .assets, let command = AssetEditorCommand(rawValue: action) else { return }
+        showAssetSection(command.surface)
+        guard loaded else { pendingPerform = (command, paths); return }
         let arguments: [String: Any] = ["action": action, "payload": paths.map { ["paths": $0] } ?? [:]]
         let data = try! JSONSerialization.data(withJSONObject: arguments)
         let json = String(decoding: data, as: UTF8.self)
         webView.evaluateJavaScript("(function(){const a=" + json + ";if(window.ElichikaPlatform)window.ElichikaPlatform.perform(a.action,a.payload);})();")
     }
 
+    func showAssetSection(_ section: AssetEditorSection) {
+        guard route == .assets else { return }
+        assetNavigation.select(section)
+        applyAssetSection()
+    }
+
+    private func applyAssetSection() {
+        guard route == .assets, loaded, assetNavigation.needsUpdate else { return }
+        let section = assetNavigation.desired
+        assetNavigation.markSent(section)
+        let navigation = String(decoding: try! JSONSerialization.data(withJSONObject: [section.rawValue, section.command]), as: UTF8.self)
+        let script = "(function(){const [section,command]=" + navigation + ";if(window.ElichikaDesktop)ElichikaDesktop.editorSurface=section;if(window.ElichikaNavigation&&typeof ElichikaNavigation.showSection==='function')return ElichikaNavigation.showSection(section,{notify:false})!==false;if(window.ElichikaPlatform)return ElichikaPlatform.perform(command);return false;})();"
+        webView.evaluateJavaScript(script) { [weak self] result, error in
+            let accepted = error == nil && (result as? Bool) == true
+            Task { @MainActor in
+                if !accepted { self?.assetNavigation.retry(section) }
+            }
+        }
+    }
+
     func setLanguage(_ language: String) {
         guard bridgeEnabled, ["en", "ko", "ja"].contains(language), language != currentLanguage else { return }
         currentLanguage = language
         webView.configuration.userContentController.removeAllUserScripts()
-        webView.configuration.userContentController.addUserScript(Self.platformScript(language: language))
+        webView.configuration.userContentController.addUserScript(Self.platformScript(language: language, editorSurface: route == .assets ? assetNavigation.desired : nil))
         let json = String(decoding: try! JSONSerialization.data(withJSONObject: [language]), as: UTF8.self)
         webView.evaluateJavaScript("(function(){const l=" + json + "[0];if(window.ElichikaDesktop)window.ElichikaDesktop.language=l;if(typeof changeLang==='function')changeLang(l);})();")
     }
 
-    private static func platformScript(language: String) -> WKUserScript {
+    private static func platformScript(language: String, editorSurface: EditorSurface?) -> WKUserScript {
         let storedWidth = UserDefaults.standard.integer(forKey: "viewerPanelWidth")
         let storedFilesWidth = UserDefaults.standard.integer(forKey: "viewerFilesWidth")
+        var panelSettings: [String: Any] = [:]
+        for scope in ["viewer", "tools", "content"] {
+            if let data = UserDefaults.standard.data(forKey: "panelSettings." + scope),
+               let settings = try? JSONDecoder().decode(NativeRequest.PanelPreferences.self, from: data), settings.isValid {
+                panelSettings[scope] = ["hidden": settings.hidden, "order": settings.order]
+            }
+        }
+        var capabilities = ["openFiles", "chooseDirectory", "reveal", "fullscreen", "setLanguage", "setViewerPanelWidth", "setViewerFilesWidth", "setPanelSettings"]
+        if editorSurface != nil { capabilities.append(contentsOf: ["editorNavigation", "setSection"]) }
         let metadata: [String: Any] = ["platform": "macos", "version": 1,
-            "capabilities": ["openFiles", "chooseDirectory", "reveal", "fullscreen", "setLanguage", "setViewerPanelWidth", "setViewerFilesWidth"],
-            "language": language, "viewerPanelWidth": (240...640).contains(storedWidth) ? storedWidth : 0,
-            "viewerFilesWidth": (160...360).contains(storedFilesWidth) ? storedFilesWidth : 0]
+            "capabilities": capabilities,
+            "editorSurface": editorSurface?.rawValue ?? "tools",
+            "language": language, "viewerPanelWidth": NativeRequest.viewerPanelWidthRange.contains(storedWidth) ? storedWidth : 0,
+            "viewerFilesWidth": (160...360).contains(storedFilesWidth) ? storedFilesWidth : 0,
+            "panelSettings": panelSettings]
         let json = String(decoding: try! JSONSerialization.data(withJSONObject: metadata), as: UTF8.self)
         return WKUserScript(source: "window.ElichikaDesktop=" + json + ";", injectionTime: .atDocumentStart, forMainFrameOnly: true)
     }
@@ -143,9 +221,29 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
                     if width == 0 { UserDefaults.standard.removeObject(forKey: "viewerFilesWidth") }
                     else { UserDefaults.standard.set(width, forKey: "viewerFilesWidth") }
                     result = ["width": width]
+                case .setEditorSurface:
+                    guard route == .assets, let surface = request.editorSurface else { throw NativeError.invalidMessage }
+                    assetNavigation.pageChanged(surface)
+                    model.assetSectionChanged(surface)
+                    result = ["editorSurface": surface.rawValue]
+                case .setSection:
+                    guard route == .assets, let name = request.section,
+                          let section = AssetEditorSection(rawValue: name) else { throw NativeError.invalidMessage }
+                    if request.event == AssetSectionEvent.ready.rawValue {
+                        assetNavigation.pageReady()
+                        applyAssetSection()
+                    } else {
+                        assetNavigation.pageChanged(section)
+                        model.assetSectionChanged(section)
+                    }
+                    result = ["section": assetNavigation.desired.rawValue]
+                case .setPanelSettings:
+                    guard let scope = request.panelScope, let settings = request.panelSettings else { throw NativeError.invalidMessage }
+                    UserDefaults.standard.set(try JSONEncoder().encode(settings), forKey: "panelSettings." + scope)
+                    result = ["panelScope": scope]
                 }
                 reply(id: request.id, result: result)
-            } catch { reply(id: request.id, error: error.localizedDescription) }
+            } catch { reply(id: request.id, error: model.errorMessage(error)) }
             activeRequests.remove(request.id)
         }
     }
@@ -215,8 +313,8 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
 
     private func setFullscreen(_ enabled: Bool) async throws -> Bool {
         observeWindow()
-        guard let window = webView.window else { throw NativeError.service("The app window is not available.") }
-        guard fullscreenCompletion == nil else { throw NativeError.service("The window is changing fullscreen mode.") }
+        guard let window = webView.window else { throw NativeError.windowUnavailable }
+        guard fullscreenCompletion == nil else { throw NativeError.fullscreenChanging }
         let actual = window.styleMask.contains(.fullScreen)
         if enabled && actual { viewerFullscreen = true; emitFullscreen(true, settled: true); return true }
         if !enabled && !fullscreenOwned {
@@ -237,10 +335,26 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        navigationFailed = false
         loaded = true
+        assetNavigation.pageReady()
+        applyAssetSection()
         observeWindow()
         if let model { setLanguage(model.language) }
-        if let (action, paths) = pendingPerform { pendingPerform = nil; perform(action, paths: paths) }
+        if let (command, paths) = pendingPerform {
+            pendingPerform = nil
+            if command.surface == model?.selectedSection?.assetEditorSection {
+                perform(command.rawValue, paths: paths)
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { navigationFailed = true }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { navigationFailed = true }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
@@ -272,12 +386,15 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
         let panel = NSSavePanel()
         panel.nameFieldStringValue = URL(fileURLWithPath: suggestedFilename).lastPathComponent
         panel.canCreateDirectories = true
+        BrowserDownloadSavePolicy.configure(panel, suggestedFilename: suggestedFilename)
         if let window = webView.window {
             panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.url : nil) }
         } else { panel.begin { completionHandler($0 == .OK ? panel.url : nil) } }
     }
 
-    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) { model?.message = error.localizedDescription }
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        if let model { model.message = model.errorMessage(error) }
+    }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
@@ -300,13 +417,47 @@ final class BrowserSession: NSObject, WKNavigationDelegate, WKUIDelegate, WKScri
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         loaded = false
+        navigationFailed = true
+        assetNavigation.pageReady()
         model?.message = "The web editor stopped. Reopen the app after preserving any exported files."
     }
 }
 
-struct WebPanel: NSViewRepresentable {
+struct WebPanel: View {
     @ObservedObject var model: AppModel
     let route: BrowserRoute
-    func makeNSView(context: Context) -> WKWebView { model.browser(route).webView }
-    func updateNSView(_ view: WKWebView, context: Context) {}
+    var editorSurface: EditorSurface? = nil
+
+    var body: some View {
+        let session = model.browser(route)
+        BrowserSessionView(session: session, editorSurface: editorSurface)
+            .id(ObjectIdentifier(session.webView))
+            .overlay(alignment: .top) {
+                BrowserRetryView(model: model, session: session)
+            }
+    }
+}
+
+private struct BrowserRetryView: View {
+    @ObservedObject var model: AppModel
+    @ObservedObject var session: BrowserSession
+    var body: some View {
+        if session.navigationFailed {
+            Button(model.text("Retry page", "페이지 다시 시도", "ページを再試行")) { session.retryNavigation() }
+                .padding().background(.regularMaterial).cornerRadius(8).padding()
+        }
+    }
+}
+
+private struct BrowserSessionView: NSViewRepresentable {
+    let session: BrowserSession
+    let editorSurface: EditorSurface?
+
+    func makeNSView(context: Context) -> WKWebView {
+        if let editorSurface { session.setEditorSurface(editorSurface) }
+        return session.webView
+    }
+    func updateNSView(_ view: WKWebView, context: Context) {
+        if let editorSurface { session.setEditorSurface(editorSurface) }
+    }
 }

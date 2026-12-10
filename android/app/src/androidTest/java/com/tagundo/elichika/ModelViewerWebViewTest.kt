@@ -42,6 +42,7 @@ class ModelViewerWebViewTest {
         val preferences = context.getSharedPreferences("elichika", Context.MODE_PRIVATE)
         val hadGuide = preferences.contains("seen_guide")
         val seenGuide = preferences.getBoolean("seen_guide", false)
+        val savedUiSize = preferences.getString("ui_size", null)
         var activity: MainActivity? = null
         var pythonTraceModule: PyObject? = null
         try {
@@ -75,7 +76,7 @@ class ModelViewerWebViewTest {
             ) as MainActivity
             activity = launched
             instrumentation.runOnMainSync {
-                launched.findViewById<TabLayout>(R.id.tabs).getTabAt(4)!!.select()
+                NativeTabsQa.tab(launched, MainActivity.TAB_MODEL_VIEWER).select()
             }
             // Selecting Asset editing must prepare its local server asynchronously.
             // Do not bypass that product flow with a direct PyServers.start call.
@@ -215,11 +216,24 @@ class ModelViewerWebViewTest {
             val image = File(context.cacheDir, "model-viewer-qa.png")
             image.outputStream().use { screenshot!!.compress(Bitmap.CompressFormat.PNG, 100, it) }
             screenshot?.recycle()
+            val minimumWidth = if (AppUiSize.load(context) == AppUiSize.SMALL) 0 else controls.getInt("width")
+            instrumentation.runOnMainSync { launched.applyUiSize(AppUiSize.SMALL) }
+            val scaled = waitForDom(webView, "complete view at the small UI size") {
+                """
+                var s=window.ModelViewer.getState(),view=s.layout.viewport;
+                var stage=document.getElementById('viewer-stage').getBoundingClientRect();
+                return JSON.stringify({ok:s.loaded&&s.layout.expanded&&!!view&&innerWidth>$minimumWidth&&
+                  Math.abs(view.height-innerHeight)<1&&Math.abs(innerHeight-stage.bottom)<2,
+                  modelId:s.modelId,stageBottom:stage.bottom,innerHeight:innerHeight,layoutHeight:view&&view.height});
+                """.trimIndent()
+            }
+            assertEquals("UI scale changes must retain the live model", modelId, scaled.getString("modelId"))
             rendered.put("tabStateRetained", true)
             rendered.put("hiddenFramesPaused", true)
             rendered.put("sourcePreserved", true)
             rendered.put("gameServerRemainedStopped", true)
             rendered.put("cameraControls", controls)
+            rendered.put("smallUiViewport", scaled)
             println("MODEL_VIEWER_WEBVIEW_REPORT=$rendered")
         } finally {
             pythonTraceModule?.let { module ->
@@ -236,6 +250,7 @@ class ModelViewerWebViewTest {
             source.delete()
             preferences.edit().apply {
                 if (hadGuide) putBoolean("seen_guide", seenGuide) else remove("seen_guide")
+                if (savedUiSize == null) remove("ui_size") else putString("ui_size", savedUiSize)
             }.commit()
         }
     }

@@ -133,6 +133,17 @@ func databaseInit() {
 			log.Println("Installed Shooting Star animation metadata for ", locale)
 		}
 	}
+	// MV-only songs installed before their chartless Beginner and Intermediate aliases existed hang the
+	// stock music select. Repair them before the JP-to-GL merge copies JP songs and before manifests.
+	for _, locale := range []string{"gl", "jp"} {
+		written, err := upgrades.MVOnlyDifficultyAliases(config.AssetPath+"db/"+locale+"/masterdata.db", config.AssetPath+"stages")
+		if err != nil {
+			// The transaction was rolled back; the songs stay as they were and a later startup retries.
+			log.Println("WARNING: MV-only difficulty alias upgrade failed for ", locale, ": ", err)
+		} else if written != 0 {
+			log.Println("Added MV-only difficulty aliases for ", locale, ": ", written, " rows")
+		}
+	}
 	// Text upgrades use known-old-value guards so restored dictionaries receive
 	// translations while owner-written messages remain intact.
 	for _, language := range []string{"en", "ko", "zh"} {

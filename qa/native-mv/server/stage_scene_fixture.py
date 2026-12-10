@@ -1,0 +1,234 @@
+"""Admit a compatible Unity scene bundle into a disposable GL Android MV fixture."""
+
+import argparse
+from contextlib import closing
+import hashlib
+import json
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import sys
+from tempfile import TemporaryDirectory
+
+from original_before_mod_fixture import (
+    LIVE, PICKER_STAGE, ROOT, STOCK, TARGET_ASSET, copied_catalogs, digest, identity, observe, readonly, require,
+)
+from prepare_edited_timeline_fixture import crypt_timeline
+
+import mv_studio_manage as manage
+import mv_studio_native_assets as native
+from live_install_core import encrypt_bytes
+
+
+STAGE_ID = 1900000000
+SCHEMA = "elichika.native-stage-scene-fixture/1"
+
+
+def scene_identity(raw):
+    import UnityPy
+
+    require(raw.startswith(b"UnityFS\0"), "The stage is not a plaintext UnityFS bundle.")
+    return parsed_scene_identity(UnityPy.load(raw))
+
+
+def parsed_scene_identity(environment):
+    objects = [obj for obj in environment.objects if obj.type.name == "AssetBundle"]
+    require(len(objects) == 1, "The stage must contain one AssetBundle.")
+    obj = objects[0]
+    bundle = obj.read()
+    require(bundle.m_IsStreamedSceneAssetBundle and int(obj.assets_file.target_platform) == 13,
+            "The stage must be an Android streamed Unity scene bundle.")
+    scenes = sorted({path for path, _ in bundle.m_Container
+                     if PurePosixPath(path).suffix.casefold() == ".unity"})
+    require(len(scenes) == 1, "The stage bundle must contain one .unity scene path.")
+    scene = PurePosixPath(scenes[0]).stem
+    require(re.fullmatch(r"[A-Za-z0-9_-]{1,24}", scene), "The stage has an unsupported scene name.")
+    files = {name.casefold(): file for name, file in environment.cabs.items()}
+    externals = {(entry.name.casefold(), bytes(entry.guid).hex(), entry.type)
+                 for file in files.values() for entry in getattr(file, "externals", ())
+                 if entry.name.casefold() not in files}
+    version = ".".join(obj.assets_file.unity_version.split(".")[:2])
+    return scene, bundle.m_Name, version, set(bundle.m_Dependencies or ()), externals
+
+
+def read_stock_stage(archive, catalog):
+    golden = json.loads((ROOT / "qa/native-mv/inputs/fixtures/1203503-golden-session.json").read_text())
+    pack, section = next((pack, section) for pack in golden["packs"] for section in pack["sections"]
+                         if section["assetTable"] == "stage" and section["roles"] == [{"role": "stage"}])
+    data = native._read(archive, archive.suffix.lower(), pack["bytes"])
+    require(len(data) == pack["bytes"] and hashlib.sha256(data).hexdigest() == pack["sha256"],
+            "The supplied donor pack does not match the pinned stock stage.")
+    with closing(readonly(catalog)) as db:
+        row = db.execute("SELECT pack_name,head,size,key1,key2 FROM stage WHERE asset_path=?",
+                         (section["assetKey"],)).fetchone()
+    require(row and row[:3] == (section["logicalPack"], section["offset"], section["bytes"]),
+            "The stock stage section does not match the installed catalog.")
+    _, head, size, key1, key2 = row
+    raw = crypt_timeline(data[head:head + size], key1, key2)
+    require(hashlib.sha256(raw).hexdigest() == section["sha256"], "The stock stage section checksum differs.")
+    return raw
+
+
+def _install_scene(root, gl, original, raw, scene_name):
+    master = gl / "masterdata.db"
+    catalog = gl / "asset_a_en.db"
+    with native.pack_publication(root) as publish, closing(manage._connect(master, "rw")) as db:
+        db.execute("ATTACH DATABASE ? AS android", (catalog.as_uri() + "?mode=rw",))
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            donor = db.execute("SELECT * FROM m_live_stage WHERE id=?", (PICKER_STAGE,)).fetchone()
+            model = db.execute("SELECT * FROM android.stage WHERE asset_path=?",
+                               (donor["stage_model_asset_path"],)).fetchone()
+            require(model is not None and db.execute("SELECT 1 FROM m_live_stage WHERE id=?", (STAGE_ID,)).fetchone() is None,
+                    "The disposable stage slot is unavailable.")
+            key = "mvstage_" + hashlib.sha256(raw).hexdigest()[:16]
+            pack, size = publish(encrypt_bytes(raw))
+            manage._insert(db, "android.stage", model, asset_path=key, pack_name=pack,
+                           head=0, size=size, key1=0, key2=0)
+            db.execute("INSERT INTO android.stage_dependency (asset_path,dependency) "
+                       "SELECT ?,dependency FROM android.stage_dependency WHERE asset_path=?", (key, model["asset_path"]))
+            deps = [row[0] for row in db.execute(
+                "SELECT dependency FROM android.stage_dependency WHERE asset_path=? ORDER BY dependency", (key,))]
+            require(deps, "The donor stage has no registered dependencies.")
+            manage._insert(db, "m_live_stage", donor, id=STAGE_ID, scene_name=scene_name, stage_model_asset_path=key)
+            db.execute("UPDATE m_live_3d_asset SET live_stage_master_id=? WHERE id=?", (STAGE_ID, TARGET_ASSET))
+            live_package, stage_package = f"live:{TARGET_ASSET}", f"live:{PICKER_STAGE}"
+            category = manage._category(db, "android", live_package, model["pack_name"], 0)
+            extras = [(pack, size, category)]
+            manage._rebuild_package(db, "android", stage_package, f"live:{STAGE_ID}", set(), extras)
+            replaced = ({model["pack_name"]} if manage._stock_pack_exclusive(
+                db, "android", model["pack_name"], "stage", "asset_path", model["asset_path"]) else set())
+            manage._rebuild_package(db, "android", live_package, live_package, replaced, extras)
+            manage._sync_pack_rows(db, "gl", {pack}, schemas=("android",))
+    staged = observe(gl, TARGET_ASSET)
+    require(staged["pickerStages"] == original["pickerStages"]
+            and staged["stage"]["live_stage_master_id"] == STAGE_ID
+            and staged["stageScene"] == scene_name
+            and staged["timelineSection"] == original["timelineSection"],
+            "The stage fixture changed the original target selection or timeline.")
+    return {
+        "stageId": STAGE_ID, "scene": scene_name, "modelKey": key, "dependencyKeys": deps,
+        "timelineKeyHex": staged["timelineKeyHex"],
+        "managedPack": {"name": pack, "bytes": size, "sha256": digest(root / "static" / pack)},
+    }
+
+
+def stage_fixture(source, output, stock_pack, bundle=None, *, synthetic_mesh=False):
+    source, output = source.resolve(strict=True), output.resolve()
+    require(not output.exists() and not output.is_relative_to(source),
+            "Use a new disposable output directory outside the installed source.")
+    gl = source / "assets/db/gl"
+    original = observe(gl, TARGET_ASSET)
+    require(identity(original) == STOCK and original["pickerStages"] == [PICKER_STAGE],
+            "The source does not contain the pinned stock MV selection.")
+    stock = read_stock_stage(stock_pack, gl / "asset_a_en.db")
+    require(not (bundle is not None and synthetic_mesh), "Use a provided bundle or the synthetic mesh.")
+    mesh = None
+    if synthetic_mesh:
+        from stage_scene_mesh import replace_mesh, synthetic_geometry, synthetic_textures
+
+        textures = synthetic_textures()
+        raw, mesh = replace_mesh(stock, synthetic_geometry(len(textures)), textures=textures)
+    else:
+        raw = stock if bundle is None else native._read(bundle, bundle.suffix.lower(), 32 * 1024 * 1024)
+    base_name, internal, version, dependencies, externals = scene_identity(stock)
+    candidate_name, other, candidate_version, candidate_deps, candidate_externals = scene_identity(raw)
+    require(base_name == original["stageScene"] and other == internal and candidate_version == version
+            and candidate_deps <= dependencies and candidate_externals <= externals,
+            "The stage bundle identity or external references differ from the supported donor.")
+    files = copied_catalogs(gl)
+    source_hashes = {path.name: digest(path) for path in files}
+    with TemporaryDirectory(prefix=".stage-scene-fixture-", dir=output.parent) as work:
+        temp = Path(work)
+        fixture = temp / "fixture"
+        staged_gl = fixture / "assets/db/gl"
+        staged_gl.mkdir(parents=True, mode=0o700)
+        for path in files:
+            shutil.copyfile(path, staged_gl / path.name)
+        require({path.name: digest(staged_gl / path.name) for path in files} == source_hashes,
+                "The source catalogs changed while copying the disposable fixture.")
+        staged = _install_scene(fixture, staged_gl, original, raw, candidate_name)
+        canon = {path.name: digest(staged_gl / path.name) for path in files}
+        require({path.name: digest(path) for path in files} == source_hashes,
+                "An installed catalog changed during stage fixture preparation.")
+        fixture.rename(output)
+    return {
+        "schema": SCHEMA, "input": "synthetic-mesh" if synthetic_mesh else "stock" if bundle is None else "provided",
+        "selection": {"region": "gl", "liveId": LIVE, "assetId": TARGET_ASSET, "pickerStageId": PICKER_STAGE},
+        **({"mesh": mesh} if mesh is not None else {}),
+        **staged, "bundleSha256": hashlib.sha256(raw).hexdigest(),
+        "canonicalCatalogSha256": canon, "sourceCatalogSha256": source_hashes,
+        "changedCatalogs": sorted(name for name, value in canon.items() if value != source_hashes[name]),
+    }
+
+
+def verify_playback(receipt, device, screenshot=None):
+    sys.path.insert(0, str(ROOT / "qa/native-mv/local-app"))
+    from editor_before_mod_qa import APP, CONTENT, EXTERNAL_CACHE, installed_catalog_hashes, verify_installed_managed_pack
+
+    require(receipt.get("schema") == SCHEMA, "The stage fixture receipt is unrecognized.")
+    pid = device.pid()
+    require(pid and device.platform()["abi"] == "arm64-v8a", "The ARM64 Android editor is not running.")
+    worker = device.renderer_pid(pid)
+    require(worker and all(device.original_engine(pid).values()), "The original Unity worker has no verified frame.")
+    device.require_same_apk_uid(pid, worker)
+    expected = receipt["canonicalCatalogSha256"]
+    require(installed_catalog_hashes(device, expected) == expected, "The installed app does not serve the staged catalogs.")
+    pack = receipt["managedPack"]
+    verify_installed_managed_pack(device, pack, require_cached=True)
+    if receipt["input"] in {"stock", "synthetic-mesh"}:
+        require(device.run("shell", "id", "-u").strip() == "0", "Stock repack proof needs the disposable device.")
+        for args in (("run-as", APP, "test", "!", "-e", "files/files/pkgd/d09zd7"),
+                     ("test", "!", "-e", f"{EXTERNAL_CACHE}/pkgd/d09zd7")):
+            device.run("shell", *args)
+    log = device.native_mv_log(worker)
+    witness = set(CONTENT.findall(log))
+    require(witness == {(str(TARGET_ASSET), receipt["timelineKeyHex"], receipt["scene"])},
+            "The original Unity player did not confirm the loaded scene and advancing playback.")
+    geometry = {}
+    if "mesh" in receipt:
+        vertices = receipt["mesh"]["vertices"]
+        witnessed = {int(number) for number in re.findall(r"\bstageMeshVertices=(\d+)\b", log)}
+        require(witnessed == {vertices}, "Unity did not bind the expected replacement geometry to the stage MeshFilter.")
+        geometry = {"loadedStageMeshVertices": vertices}
+        if "textureWidths" in receipt["mesh"]:
+            widths = receipt["mesh"]["textureWidths"]
+            bound = {tuple(map(int, list_.split(",")))
+                     for list_ in re.findall(r"\bstageMaterialTextureWidths=(\d+(?:,\d+)*)\b", log)}
+            require(bound == {tuple(widths)}, "Unity did not bind the expected stage renderer material textures.")
+            geometry.update(loadedStageMaterialSlots=len(widths), loadedStageMaterialTextureWidths=widths)
+    if screenshot is not None:
+        require(device.capture_preview(screenshot, pid), "Android did not capture the staged original scene.")
+    device.require_same_apk_uid(pid, worker)
+    return {"loadedScene": receipt["scene"], "stagePackSha256": pack["sha256"], "nativePlaybackVerified": True,
+            **geometry}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    stage = commands.add_parser("stage")
+    for name in ("source", "stock-pack", "output"):
+        stage.add_argument("--" + name, type=Path, required=True)
+    source = stage.add_mutually_exclusive_group()
+    source.add_argument("--bundle", type=Path, help="Compatible Android scene bundle; omit to exercise the pinned stock scene.")
+    source.add_argument("--synthetic-mesh", action="store_true", help="Replace the pinned stage mesh with authored QA geometry.")
+    verify = commands.add_parser("verify")
+    verify.add_argument("--receipt", type=Path, required=True)
+    verify.add_argument("--serial", required=True)
+    verify.add_argument("--adb", default="adb")
+    verify.add_argument("--screenshot", type=Path)
+    args = parser.parse_args()
+    if args.command == "stage":
+        result = stage_fixture(args.source, args.output, args.stock_pack, args.bundle, synthetic_mesh=args.synthetic_mesh)
+    else:
+        sys.path.insert(0, str(ROOT / "qa/native-mv/local-app"))
+        from editor_transport_qa import Device
+
+        device = Device(args.adb, args.serial, isolated_editor=True)
+        result = verify_playback(json.loads(args.receipt.read_text()), device, args.screenshot)
+    print(json.dumps(result, indent=2, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

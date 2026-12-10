@@ -51,11 +51,15 @@ class AppVersionTests(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/android.yml').read_text()
         publish = workflow.split('\n  publish:', 1)[1]
         condition = re.search(r'^    if: (.+)$', publish, re.M).group(1)
-        self.assertEqual(condition, "startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''")
+        # Release-candidate runs never publish; otherwise only a v-tag or an
+        # explicit release_tag reaches the publish job, never build_version.
+        self.assertEqual(condition, "${{ !inputs.original_mv_release_candidate && (startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != '') }}")
         self.assertNotIn('build_version', publish)
         dispatch = workflow.split('workflow_dispatch:', 1)[1].split('\n  push:', 1)[0]
         self.assertIn('build_version:', dispatch)
-        self.assertLessEqual(len(re.findall(r'^      [a-z_]+:', dispatch, re.M)), 10)
+        # GitHub accepts at most 25 top-level workflow_dispatch inputs
+        # (workflow syntax docs, on.workflow_dispatch.inputs).
+        self.assertLessEqual(len(re.findall(r'^      [a-z_]+:', dispatch, re.M)), 25)
         # The explicit override affects only ver.name/ver.code. Neither output
         # participates in the unchanged publication condition above.
         self.assertFalse('refs/heads/candidate'.startswith('refs/tags/v') or '' != '')

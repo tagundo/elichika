@@ -133,6 +133,18 @@ class ColdToolServerTests(unittest.TestCase):
         for server in self.launcher._servers.values():
             self.assertListening(server)
 
+    def test_private_pack_root_lookup_is_attached_only_to_the_embedded_webtools_server(self):
+        roots = (str(Path(self.directory.name) / "external/files"), str(Path(self.directory.name) / "files"))
+        controller = SimpleNamespace(native_mv_pack_roots=lambda: roots)
+        with (patch("adminui.serverctl.register_controller") as register,
+              patch.object(self.launcher.importlib, "import_module", side_effect=self.imported)):
+            self.launcher.start(self.directory.name, str(Path(self.directory.name) / "sukusta"),
+                                server_controller=controller)
+        register.assert_called_once_with(controller)
+        servers = self.launcher._servers
+        self.assertEqual(servers["webtools.server"].native_mv_pack_roots(), roots)
+        self.assertFalse(hasattr(servers["adminui.server"], "native_mv_pack_roots"))
+
     def test_preimported_managers_are_rebound_before_any_socket_is_created(self):
         manager = guarded_jobs.MANAGER
         self.assertNotEqual(manager._runtime_root, self.directory.name)

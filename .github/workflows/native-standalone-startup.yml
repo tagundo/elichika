@@ -1,0 +1,67 @@
+name: Standalone GL native startup probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      settle_home:
+        description: "Wait for the native Home candidate after the ordinary Light download"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  startup:
+    if: github.repository == 'tagundo/elichika'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 80
+    env:
+      REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.12'
+          cache: false
+      - name: Prepare native ARM64 Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends adb apksigner aapt python3-venv
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+      - name: Fetch the pinned public GL client
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/standalone-stock"
+          gh release download sifas-client-v2026.12.03.2 --repo tagundo/elichika \
+            --pattern LLAS_GL_FOVMOD_2026.11.27.1.apk --dir "$RUNNER_TEMP/standalone-stock"
+      - name: Verify native login and Light download on disposable Android
+        shell: bash
+        env:
+          SETTLE_HOME: ${{ inputs.settle_home }}
+        run: |
+          set -euo pipefail
+          mode=--stock-download
+          if [[ "$SETTLE_HOME" == true ]]; then mode=--stock-home; fi
+          bash qa/native-mv/standalone/run_registered_standalone.sh "$mode" \
+            "$RUNNER_TEMP/standalone-stock/LLAS_GL_FOVMOD_2026.11.27.1.apk" \
+            "$RUNNER_TEMP/sifas-stock-startup-metrics.json" python3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sifas-stock-startup-metrics
+          path: ${{ runner.temp }}/sifas-stock-startup-metrics.json
+          if-no-files-found: ignore
+          retention-days: 1

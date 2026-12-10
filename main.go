@@ -3,10 +3,12 @@
 package main
 
 import (
+	"elichika/clientdb"
 	"elichika/config"
 	_ "elichika/handler"
 	"elichika/handler/asset"
 	"elichika/log"
+	"elichika/managementmode"
 	"elichika/router"
 	"elichika/shutdown"
 	_ "elichika/subsystem"
@@ -14,9 +16,9 @@ import (
 	"elichika/userdata"
 	_ "elichika/webui"
 
+	"net"
 	"os"
 	"runtime"
-	"strconv"
 
 	"github.com/gin-gonic/gin"
 )
@@ -33,28 +35,42 @@ func checkCli() bool {
 		user_training_tree.FixUsersTrainingTrees()
 	}
 	if os.Args[1] == "download_packs" {
-		// download every pack the CDN serves that isn't cached yet (skips what you already have).
-		workers := 8
-		if len(os.Args) > 2 {
-			if n, err := strconv.Atoi(os.Args[2]); err == nil && n > 0 {
-				workers = n
+		options, err := asset.ParseDownloadOptions(os.Args[2:])
+		if err != nil {
+			log.Println("download_packs:", err)
+			os.Exit(1)
+		} else if options.Scoped {
+			if err := asset.DownloadMissing(options.Workers, options.Selection); err != nil {
+				log.Println("download_packs:", err)
+				os.Exit(1)
 			}
+		} else {
+			asset.DownloadAllMissing(options.Workers)
 		}
-		asset.DownloadAllMissing(workers)
 	}
 	if os.Args[1] == "download_archive" {
-		// bulk-download every game file from archive.org (does NOT use the game CDN),
-		// then extract into the cache dir. os.Args[2] picks the region: gl | jp | both.
-		regions := []string{"gl", "jp"}
-		if len(os.Args) > 2 {
-			switch os.Args[2] {
-			case "gl":
-				regions = []string{"gl"}
-			case "jp":
-				regions = []string{"jp"}
-			}
+		if err := runArchiveDownload(os.Args[2:]); err != nil {
+			log.Println("download_archive:", err)
+			os.Exit(1)
 		}
-		asset.DownloadArchive(regions)
+	}
+	if os.Args[1] == "download_sifac_stages" {
+		// SIFAC stage library: archive.org first, then the GitHub release; never cdn_server.
+		workers, ids, err := asset.ParseSIFACStageOptions(os.Args[2:])
+		if err == nil {
+			err = asset.DownloadSIFACStages(workers, ids)
+		}
+		if err != nil {
+			log.Println("download_sifac_stages:", err)
+			os.Exit(1)
+		}
+	}
+	if os.Args[1] == "archive_required" {
+		if err := writeArchiveRequired(os.Stdout, os.Args[2:]); err != nil {
+			log.Println("archive_required:", err)
+			os.Exit(1)
+		}
+		return false
 	}
 	if os.Args[1] == "reset_accounts" {
 		// wipe ALL accounts back to a new-account state while keeping their logins
@@ -92,7 +108,14 @@ func checkCli() bool {
 }
 
 func main() {
-	if len(os.Args) > 1 {
+	if config.NativePreview.Root != "" {
+		if err := serveNativePreview(); err != nil {
+			log.Panic(err)
+		}
+		return
+	}
+	management := managementmode.Enabled()
+	if len(os.Args) > 1 && !management {
 		if !checkCli() {
 			return
 		}
@@ -100,13 +123,26 @@ func main() {
 	userdata.Init()
 	runtime.GC()
 	gin.SetMode(gin.ReleaseMode)
+	if management {
+		if err := serveManagement(); err != nil {
+			log.Panic(err)
+		}
+		return
+	}
 
 	r := gin.Default()
 	router.Router(r)
 	log.Println("server address: ", *config.Conf.ServerAddress)
 	log.Println("WebUI address: ", *config.Conf.ServerAddress+"/webui/...")
 	go func() {
-		if err := r.Run(*config.Conf.ServerAddress); err != nil {
+		listener, err := net.Listen("tcp", *config.Conf.ServerAddress)
+		if err != nil {
+			log.Panic(err)
+			return
+		}
+		go clientdb.PruneClientDBCache()
+		go asset.SweepSIFACStageTempsAtStartup()
+		if err := r.RunListener(listener); err != nil {
 			log.Panic(err)
 		}
 	}()

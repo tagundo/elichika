@@ -1,0 +1,20 @@
+{
+  "schema": "elichika.native-member-prop-input/1",
+  "sourceSha256": "9dfae13e2502f2dcc1c751ee88d55e56d8f7da649fc9e9fccb93c7ca75aee6f1",
+  "textureSha256": {
+    "fur_col_v01": "6ba934227e9b59e0574921e4159058c5783fe4c7dc38b36a06400cb07c6ecb78",
+    "nico_mic_col": "a97e886b1ce6da92d38c1c21b6f03c867c25566ba92a95957a3482863970d8df"
+  },
+  "dynamicsSha256": "eb4b8a65447e049d0f088299f007a8b735c771efd1c0d52239b1ba7d8f07aeae",
+  "stockPropSha256": "29e3fbc135bab905f1b72bb83d1ac4335607bf97c6f24302777c0d3bd33337f4",
+  "stockMemberSha256": "fbdc07be916e46985c5341a58ee3e8a0ef2577a088466dc84ca19962cc39b409",
+  "avatar": "ch0009_co0011_bodyAvatar",
+  "member": 1,
+  "socket": "Reference/Move/Hips_Position/Hips/Spine/Spine1/Spine2/LeftShoulder/LeftArm/LeftForeArm/LeftHand",
+  "socketRestSha256": "71ecc8ef22712785d81179879a52ae2f96e10cfa91b0a7ed05d570ffea9b92de",
+  "grip": {
+    "translation": [0.0, 0.0, 0.0],
+    "rotation": [0.0404843196, 0.4482271014, 0.8849302154, -0.1197998304],
+    "scale": [1.0, 1.0, 1.0]
+  }
+}

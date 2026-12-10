@@ -1,0 +1,217 @@
+  // Inserted only in the private standalone QA observer copy.
+  var registeredMachine = null, registeredNonce = null, registeredGeneration = 0;
+  ALLOW["UnityEngine.Shader"].push("GetGlobalTexture");
+  SIG["UnityEngine.Shader::GetGlobalTexture"] = INT;
+  ALLOW["UnityEngine.RenderTexture"].push("get_depth", "IsCreated");
+  ALLOW["UnityEngine.Mesh"].push("get_vertexCount");
+  ALLOW["UnityEngine.Shader"].forEach(function (name) { STATIC_METHODS["UnityEngine.Shader::" + name] = 1; });
+  delete STATIC_CLASSES["UnityEngine.Shader"];
+  ALLOW["UnityEngine.Shader"].push("get_isSupported");
+
+  function registeredClock(ctx, result, playable, machine) {
+    var state = H.call(H.findClass("DotUnder.State"), "get_Inst");
+    var selected = H.call(state, "get_LiveMv");
+    if (!isObj(selected)) return false;
+    var nonce = String(H.call(selected, "get_UniqId"));
+    if (!/^-?[1-9][0-9]*$/.test(nonce)) return false;
+    if (registeredNonce !== nonce || !registeredMachine || !registeredMachine.equals(machine.handle)) {
+      registeredNonce = nonce;
+      registeredMachine = machine.handle;
+      registeredGeneration += 1;
+    }
+    result.live = H.call(selected, "get_LiveMasterId");
+    result.musicGeneration = registeredGeneration;
+    result.director = iid(playable);
+    result.musicFinished = H.call(machine, "get_IsFinishedMusic") === true;
+    result.musicLengthMs = H.call(machine, "get_MusicLength");
+    result.musicMs = H.call(machine, "get_MusicPlayingTime");
+    result.musicPlaying = H.call(machine, "get_IsPlayingMusic") === true;
+    result.musicPaused = H.call(machine, "get_IsPausedMusic") === true;
+    result.seconds = inv(ctx, "UnityEngine.Playables.PlayableDirector", "get_time", playable);
+    result.frame = inv(ctx, "UnityEngine.Time", "get_frameCount", null);
+    return true;
+  }
+
+  function registeredStageRig(ctx, stage) {
+    // Resolve the actual additive scene's root, which the Timeline binder addresses
+    // below /EntryPoint/Live/Stages/MainStage rather than in the actor hierarchy.
+    var roots = items(H.call(stage, "GetRootGameObjects"), 32).filter(function (root) {
+      return alive(root) && nameOf(ctx, root) === "bg0006_01_mdl";
+    });
+    if (roots.length !== 1) return null;
+    return refValue(inv(ctx, "UnityEngine.Transform", "Find", trOf(ctx, roots[0]), [Il2Cpp.string("ElichikaStageRig")]));
+  }
+
+  function registeredStageFloor(ctx, rig) {
+    var floor = refValue(inv(ctx, "UnityEngine.Transform", "Find", rig,
+      [Il2Cpp.string("bml_axisNode/LiveStage_root/Glow_Floor_A")]));
+    if (!floor || !activeGo(ctx, floor)) return null;
+    var position = raw(ctx, inv(ctx, "UnityEngine.Transform", "get_localPosition", floor), 3, "stageFloor", 9);
+    return position ? {instanceId: iid(floor), z: position[2]} : null;
+  }
+
+  function registeredStageShafts(ctx, rig) {
+    if (!alive(rig)) return null;
+    var renderer = "UnityEngine.Renderer", gameObject = "UnityEngine.GameObject";
+    var candidates = componentsInChildren(ctx, rig, H.findClass("UnityEngine.MeshRenderer", true), 256);
+    if (candidates.total > 256) return null;
+    var result = {rigId: iid(rig), wrongShader: 0, draws: []};
+    candidates.forEach(function (draw) {
+      if (!alive(draw)) return;
+      var go = refValue(inv(ctx, "UnityEngine.Component", "get_gameObject", draw));
+      if (!alive(go) || nameOf(ctx, go) !== "ShaftMesh") return;
+      var materials = items(inv(ctx, renderer, "get_sharedMaterials", draw), 1);
+      var shader = materials.total === 1 && alive(materials[0]) && inv(ctx, "UnityEngine.Material", "get_shader", materials[0]);
+      if (!alive(shader) || nameOf(ctx, shader) !== "Elichika/StageShaft") {
+        result.wrongShader++;
+        return;
+      }
+      result.draws.push({id: iid(draw), selfActive: g(ctx, gameObject, "get_activeSelf", go, bool),
+        active: g(ctx, gameObject, "get_activeInHierarchy", go, bool),
+        enabled: g(ctx, renderer, "get_enabled", draw, bool), visible: g(ctx, renderer, "get_isVisible", draw, bool)});
+    });
+    return result;
+  }
+
+  function registeredCracker(ctx, rig) {
+    var transform = "UnityEngine.Transform", renderer = "UnityEngine.Renderer", materialType = "UnityEngine.Material";
+    var clock = refValue(inv(ctx, transform, "Find", rig, [Il2Cpp.string("ElichikaCrackerClock")]));
+    if (!alive(clock)) return null;
+    var scale = raw(ctx, inv(ctx, transform, "get_localScale", clock), 3, "crackerClock", 17);
+    var draw = componentsOf(ctx, clock, H.findClass("UnityEngine.MeshRenderer", true), 1);
+    var filters = componentsOf(ctx, clock, H.findClass("UnityEngine.MeshFilter", true), 1);
+    if (!scale || draw.total !== 1 || filters.total !== 1 || !alive(draw[0]) || !alive(filters[0])) return null;
+    var mesh = g(ctx, "UnityEngine.MeshFilter", "get_sharedMesh", filters[0]);
+    var materials = items(inv(ctx, renderer, "get_sharedMaterials", draw[0]), 1);
+    var material = materials.total === 1 ? materials[0] : null;
+    var shader = g(ctx, materialType, "get_shader", material);
+    if (!alive(mesh) || !alive(shader)) return null;
+
+    function texture(property) {
+      var id = inv(ctx, "UnityEngine.Shader", "PropertyToID", null, [Il2Cpp.string(property)]);
+      var value = inv(ctx, materialType, "GetTexture", material, [id]);
+      if (!alive(value) || !isA(value, H.findClass("UnityEngine.Texture2D", true))) return null;
+      return { id: iid(value), width: g(ctx, "UnityEngine.Texture", "get_width", value),
+        height: g(ctx, "UnityEngine.Texture", "get_height", value) };
+    }
+
+    var encoded = (scale[0] - 1) * 8192;
+    return { clockId: iid(clock), rendererId: iid(draw[0]), shaderId: iid(shader),
+      row: scale[0] !== null && scale[1] === 1 && scale[2] === 1 && Number.isInteger(encoded) &&
+        encoded >= 0 && encoded < 8192 ? encoded - 1 : null,
+      carrierVertices: g(ctx, "UnityEngine.Mesh", "get_vertexCount", mesh),
+      sourceShader: nameOf(ctx, shader) === "Elichika/StageCracker",
+      shaderSupported: g(ctx, "UnityEngine.Shader", "get_isSupported", shader, bool),
+      rendererEnabled: activeGo(ctx, draw[0]) && g(ctx, renderer, "get_enabled", draw[0], bool),
+      rendererVisible: g(ctx, renderer, "get_isVisible", draw[0], bool),
+      atlas: texture("_MainTex"), trajectory: texture("_CrackerTrajectory") };
+  }
+
+  function registeredDepthTexture(ctx, texture) {
+    if (!alive(texture)) return null;
+    var render = isA(texture, H.findClass("UnityEngine.RenderTexture", true));
+    return { id: iid(texture), width: g(ctx, "UnityEngine.Texture", "get_width", texture),
+      height: g(ctx, "UnityEngine.Texture", "get_height", texture), renderTexture: render,
+      format: render ? g(ctx, "UnityEngine.RenderTexture", "get_format", texture, enumInt) : null,
+      depthBits: render ? g(ctx, "UnityEngine.RenderTexture", "get_depth", texture) : null,
+      created: render ? g(ctx, "UnityEngine.RenderTexture", "IsCreated", texture, bool) : null };
+  }
+
+  function registeredCameraDepth(ctx, director) {
+    var manager = H.call(director, "get_CameraManager");
+    var main = alive(manager) ? H.call(manager, "get_MainCamera") : null;
+    var camera = alive(main) ? H.call(main, "get_Camera") : null;
+    if (!alive(camera)) return null;
+    var unityCamera = "UnityEngine.Camera", shader = "UnityEngine.Shader";
+    var mode = g(ctx, unityCamera, "get_depthTextureMode", camera, enumInt);
+    var quality = fv(manager, "liveQualitySetting");
+    var result = { cameraId: iid(camera), active: g(ctx, "UnityEngine.Behaviour", "get_isActiveAndEnabled", camera, bool),
+      width: g(ctx, unityCamera, "get_pixelWidth", camera), height: g(ctx, unityCamera, "get_pixelHeight", camera),
+      mode: mode, depthFlag: mode === null ? null : (mode & 1) !== 0,
+      quality: { mode: numberField(quality, ["<Quality>k__BackingField"]),
+        renderingResolution: numberField(quality, ["<RenderingResolution>k__BackingField"]),
+        postEffect: numberField(quality, ["<PostEffect>k__BackingField"]),
+        memberSpotLightShaft: numberField(quality, ["<MemberSpotLightShaft>k__BackingField"]),
+        unityMsaa: g(ctx, "UnityEngine.QualitySettings", "get_antiAliasing", null) },
+      managerDepth: registeredDepthTexture(ctx, fv(manager, "depthBuffer")),
+      globalQuerySucceeded: false, globalDepth: null, globalMatchesManager: null };
+    try {
+      var depthProperty = inv(ctx, shader, "PropertyToID", null, [Il2Cpp.string("_CameraDepthTexture")]);
+      var globalDepth = inv(ctx, shader, "GetGlobalTexture", null, [depthProperty]);
+      result.globalDepth = registeredDepthTexture(ctx, globalDepth);
+      result.globalQuerySucceeded = true;
+      if (result.globalDepth && result.managerDepth) result.globalMatchesManager = result.globalDepth.id === result.managerDepth.id;
+    } catch (_) {}
+    return result;
+  }
+
+  rpc.exports.registeredmv = function (withStageTransform, withDepthProbe, withStageShafts, withCracker) {
+    requireReady();
+    return H.onMain(function () {
+      var ctx = new Ctx("frame", {}), result = {scene: H.metadata().scene};
+      if (result.scene !== "LiveMv" && result.scene !== "LiveMvCore") return result;
+      var directors = liveDirectors(ctx);
+      if (directors.length !== 1) return result;
+      var director = directors[0];
+      var playable = H.call(director, "get_TimelineDirector");
+      var machine = H.call(director, "get_MusicMachine");
+      if (!alive(playable) || !isObj(machine) || !registeredClock(ctx, result, playable, machine)) return result;
+      // Native FinishMusic pins the clock to MusicLength and sets this flag.
+      // Read the terminal sample before the scene has to retain its performers.
+      if (result.musicFinished) return result;
+      var sceneObjects = instances(ctx, H.findClass("LLAS.Scene.Live.Live3DScene", true), 8)
+        .filter(function (item) { return activeGo(ctx, item); });
+      if (sceneObjects.length !== 1) return result;
+      var selection = fv(director, "asset");
+      if (!isObj(selection)) return result;
+      var playableAsset = inv(ctx, "UnityEngine.Playables.PlayableDirector", "get_playableAsset", playable);
+      if (!alive(playableAsset)) return result;
+      var timeline = H.call(selection, "get_Timeline");
+      var timelinePath = H.call(timeline, "get_Asset");
+      var model = H.call(H.call(selection, "get_MainStage"), "get_ModelAsset");
+      var stageName = fv(sceneObjects[0], "stageSceneName");
+      if (!stageName || typeof stageName.content !== "string") return result;
+      var stage = H.call(H.findClass("UnityEngine.SceneManagement.SceneManager", true),
+                         "GetSceneByName", [stageName]);
+      var timelineKey = H.call(timelinePath, "get_Pavement");
+      var stageModel = H.call(model, "get_Pavement");
+      result.timeline = timelineKey && timelineKey.content;
+      result.stage = stageName.content;
+      result.stageModel = stageModel && stageModel.content;
+      result.stageLoaded = H.call(stage, "get_isLoaded") === true;
+      result.members = directorAssetMembers(ctx);
+      result.boundMembers = memberList(ctx).map(function (member) {
+        return {memberId: member.memberId, suitId: member.suitId};
+      });
+      result.duration = inv(ctx, "UnityEngine.Playables.PlayableDirector", "get_duration", playable);
+      if (result.stageLoaded && result.stage === "bg0006_01_s1" && result.musicPlaying) {
+        var floorWindow = withStageTransform === true && (result.seconds <= 5 || result.seconds >= 45.7 && result.seconds <= 50.35);
+        var shaftWindow = withStageShafts === true && !result.musicPaused &&
+          (result.seconds >= 45.7 && result.seconds <= 47 || result.seconds >= 48.16 && result.seconds <= 50.35);
+        var crackerWindow = withCracker === true && !result.musicPaused && [48, 79.2].some(function (cue) {
+          var offset = Math.abs(result.seconds - cue);
+          return offset >= .099999 && offset <= 2.000001;
+        });
+        if (floorWindow || shaftWindow || crackerWindow) {
+          var rig = null;
+          try { rig = registeredStageRig(ctx, stage); } catch (_) {}
+          if (floorWindow) {
+            try { result.stageFloor = registeredStageFloor(ctx, rig); } catch (_) { result.stageFloor = null; }
+          }
+          if (shaftWindow) {
+            try { result.stageShafts = registeredStageShafts(ctx, rig); } catch (_) { result.stageShafts = null; }
+          }
+          if (crackerWindow) {
+            try { result.stageCracker = registeredCracker(ctx, rig); } catch (_) { result.stageCracker = null; }
+          }
+        }
+      }
+      if (withDepthProbe === true && result.stageLoaded && result.musicPlaying && !result.musicPaused &&
+          (result.seconds <= 5 || result.seconds >= 45.7 && result.seconds <= 47 ||
+            result.seconds >= 48 && result.seconds <= 50.35)) {
+        try { result.cameraDepth = registeredCameraDepth(ctx, director); }
+        catch (_) { result.cameraDepth = null; }
+      }
+      return result;
+    });
+  };

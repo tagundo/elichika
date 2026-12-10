@@ -54,7 +54,7 @@ func InitGacha(session *xorm.Session) {
 	// insert some relevant gacha group, gacha card, and gacha guarantee
 
 	// this is the same for everything
-	masterdata, err := xorm.NewEngine("sqlite", config.GlMasterdataPath+"masterdata.db")
+	masterdata, err := xorm.NewEngine("sqlite", config.AssetDatabasePath(config.GlMasterdataPath+"masterdata.db"))
 	utils.CheckErr(err)
 	defer masterdata.Close()
 	// 9 groups for now:

@@ -112,10 +112,13 @@ def start(server_cwd, sukusta_dir, lang="en", astcenc_bin=None, server_controlle
             modules = {name: importlib.import_module(name)
                        for name in ("adminui.server", "webtools.server")}
             _bind_job_managers(server_cwd, modules)
+            native_pack_roots = getattr(server_controller, "native_mv_pack_roots", None)
             for name, port in (("adminui.server", ADMIN_PORT), ("webtools.server", MOD_PORT)):
                 module = modules[name]
                 server = ThreadingHTTPServer(("127.0.0.1", port), module.Handler)
                 server.daemon_threads = True
+                if name == "webtools.server" and callable(native_pack_roots):
+                    server.native_mv_pack_roots = native_pack_roots
                 servers[name] = server
             # HTTPServer's constructor has already bound and listened. Clients
             # can connect immediately, even before the worker gets its CPU slice.
@@ -139,6 +142,63 @@ def start(server_cwd, sukusta_dir, lang="en", astcenc_bin=None, server_controlle
 
 def ports():
     return [ADMIN_PORT, MOD_PORT]
+
+
+def _native_mv_lineup_options(lineup_json):
+    if lineup_json is None:
+        return {}
+    import json
+
+    def unique_fields(items):
+        fields = dict(items)
+        if len(fields) != len(items):
+            raise ValueError("The original MV lineup repeats a field")
+        return fields
+
+    if type(lineup_json) is not str or not 0 < len(lineup_json) <= 2048:
+        raise ValueError("The original MV lineup is invalid")
+    lineup = json.loads(lineup_json, object_pairs_hook=unique_fields)
+    if type(lineup) is not list or not 0 < len(lineup) <= 12:
+        raise ValueError("The original MV lineup is invalid")
+    return {"lineup": lineup}
+
+
+def prepare_native_mv_packs(root, live_id, asset_id, stage_id, deck_type, destination, cancellation, lineup_json=None):
+    """Prepare the Unity worker's stock packs for the in-app native editor."""
+    from java import cast
+    from webtools.core import mv_native_cache
+
+    cancelled = cast("Ljava/util/function/BooleanSupplier;", cancellation).getAsBoolean
+    receipt = mv_native_cache.prepare_native_mv_packs(root, live_id=live_id, asset_id=asset_id,
+                                                      stage_id=stage_id, deck_type=deck_type, destination=destination,
+                                                      cancelled=cancelled, **_native_mv_lineup_options(lineup_json))
+    return receipt["packCount"]
+
+
+def prepare_native_mv_stock_packs(root, live_id, asset_id, stage_id, deck_type, destination,
+                                  catalog_directory, catalog_ready, cancellation, lineup_json=None):
+    """Publish one app-owned snapshot for the private server and pack resolver."""
+    from pathlib import Path
+
+    from java import cast
+    from mv_studio_stock import prepare_stock_mv_snapshot
+    from webtools.core import mv_native_cache
+
+    options = _native_mv_lineup_options(lineup_json)
+    cancelled = cast("Ljava/util/function/BooleanSupplier;", cancellation).getAsBoolean
+    catalog = Path(catalog_directory)
+    snapshot = prepare_stock_mv_snapshot(root, asset_id=asset_id, destination=catalog, cancelled=cancelled)
+    if (snapshot["assetId"] != asset_id or not snapshot["stockKey"] or
+            catalog != catalog.resolve(strict=True) or Path(snapshot["catalogPath"]) != catalog):
+        raise ValueError("The original MV snapshot does not match its request")
+    if cancelled():
+        raise InterruptedError("Original MV snapshot cancelled")
+    cast("Ljava/lang/Runnable;", catalog_ready).run()
+    receipt = mv_native_cache.prepare_native_mv_packs(
+        root, live_id=live_id, asset_id=asset_id, stage_id=stage_id, deck_type=deck_type,
+        destination=destination, cancelled=cancelled, catalog_path=catalog, **options,
+    )
+    return receipt["packCount"]
 
 
 def apply_payload_with_progress(root, payload, previous, revision, mode, manifest, observer,

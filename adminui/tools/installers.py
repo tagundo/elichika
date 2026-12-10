@@ -6,9 +6,11 @@ These tools run their whole flow at module top level with input() prompts and
 exit(). Rather than refactor them, we drive them as-is:
 
   * the chosen file is taken from the shared drop folder
-    (~/storage/downloads/sukusta/addons, where the in-app file picker drops it)
-    and copied into every folder the installer might scan (the path differs by
-    is_termux());
+    (~/storage/downloads/sukusta/addons, where the in-app file picker drops it;
+    on Android, Add files saves it in the app-private <runtime>/addon-uploads,
+    which is looked up first and is never a copy target) and copied into every
+    folder the installer might scan (the path differs by is_termux()). The
+    chosen file itself stays where it is;
   * os.listdir / os.walk are patched, scoped to those scan folders, to show only
     the chosen file, so the installer's "pick a file by number" is always "1"
     regardless of how it lists or sorts;
@@ -24,6 +26,8 @@ import importlib
 import os
 import shutil
 import sys
+import unicodedata
+from pathlib import Path
 
 from adminui.serverctl import installation_server, stop_server
 from adminui.tools.common import capture_stdout, ensure_repo_on_path
@@ -48,11 +52,48 @@ INSTALLERS = {
                 "scans": ["~/storage/downloads/sukusta/livetimeline", "assets/package/livetimeline"], "ext": ".zip"},
     "db":      {"module": "elichika_db_importer", "folder": "sql",
                 "scans": ["~/storage/downloads/sukusta/sql", "assets/package/sql"], "ext": ".sql"},
+    "mvsong":  {"module": None, "folder": "mvsong",
+                "scans": ["~/storage/downloads/sukusta/mvsong", "assets/package/mvsong"], "ext": (".sifasmv", ".zip")},
+    # MV timeline packs (.sifasmv) and old livetimeline zips: adminui.tools.mv_timeline, no legacy module.
+    "mvpack":  {"module": None, "folder": "mvtimeline",
+                "scans": ["~/storage/downloads/sukusta/mvtimeline", "assets/package/mvtimeline",
+                          "~/storage/downloads/sukusta/livetimeline", "assets/package/livetimeline"],
+                "ext": (".sifasmv", ".zip")},
 }
 
 
 def _dirs(spec):
     return [resolve_library_alias(s) for s in spec["scans"]]
+
+
+def running_on_android():
+    """Chaquopy's Python 3.13 reports 'android'; older builds only add getandroidapilevel."""
+    return sys.platform == "android" or hasattr(sys, "getandroidapilevel")
+
+
+# Add files on Android: <runtime>/addon-uploads (see private_upload_dir).
+ANDROID_UPLOADS = "addon-uploads"
+
+
+def private_upload_dir():
+    """Android's Add files folder, shared by every installer: <runtime>/addon-uploads.
+
+    Shared Download/sukusta is MediaProvider FUSE on Android 11-15. It refuses
+    every rename flag (EINVAL) and has no hard links, so an upload cannot be
+    published there without the risk of replacing a file. This folder is on the
+    app's own filesystem, where an exclusive rename works. It is the private
+    counterpart of the shared addons folder:
+    - _candidate_dirs looks it up first, so a name Add files returned always
+      installs the uploaded bytes, as addons/ does on desktop;
+    - no installer copies into it (it is not a scan folder), so an install never
+      overwrites an upload;
+    - it is outside the game data that payload updates and Reset Server move,
+      fingerprint and replace (payload_db_upgrade.MANAGED), so an upload neither
+      races a reset nor disappears with one, like a file dropped by hand.
+    """
+    from adminui.jobs import MANAGER
+
+    return os.path.join(os.path.realpath(MANAGER._runtime_root), ANDROID_UPLOADS)
 
 
 def _candidate_dirs(key):
@@ -62,11 +103,21 @@ def _candidate_dirs(key):
     # launcher selected it. DROP_DIR remains the legacy, patchable fallback.
     drop = (library_path("addons") if configured_root() is not None
             else os.path.abspath(os.path.expanduser(DROP_DIR)))
-    return [drop] + _dirs(INSTALLERS[key])
+    folders = [drop] + _dirs(INSTALLERS[key])
+    if running_on_android():
+        first = [private_upload_dir()]
+        if key == "mvsong":
+            # Earlier Android builds published Install MV uploads here and
+            # looked it up first. Nothing copies into it, so keeping its place
+            # keeps what those uploads' names resolve to.
+            first.append(os.path.join(os.path.dirname(first[0]), "assets", "package", "mvsong"))
+        folders = first + [path for path in folders if os.path.abspath(path) not in first]
+    return folders
 
 
 def _locate(key, name):
     """First existing path of `name` across this installer's candidate folders."""
+    _checked_addon_name(name)
     for d in _candidate_dirs(key):
         p = os.path.join(d, name)
         if os.path.isfile(p):
@@ -164,14 +215,21 @@ def _force_cli_mode():
     return restore
 
 
+def _checked_addon_name(name):
+    if (not isinstance(name, str) or not name or name in (".", "..") or
+            name != os.path.basename(name) or "\\" in name or
+            any(unicodedata.category(char).startswith("C") for char in name)):
+        raise ValueError("Choose add-on filenames from the installer list, without filesystem paths.")
+    return name
+
+
 def _addon_list(raw):
     """Normalise the 'addon' param into a list of filenames. Accepts a single
     filename (single-select installers) or a list (multi-select ones)."""
-    if isinstance(raw, (list, tuple)):
-        return [str(c).strip() for c in raw if str(c).strip()]
-    if raw and str(raw).strip():
-        return [str(raw).strip()]
-    return []
+    values = raw if isinstance(raw, (list, tuple)) else ([] if raw is None or raw == "" else [raw])
+    if len(values) > 128 or any(not isinstance(value, str) for value in values):
+        raise ValueError("Choose up to 128 add-on filenames from the installer list.")
+    return list(dict.fromkeys(_checked_addon_name(value.strip()) for value in values if value.strip()))
 
 
 def _file_sha256(path):
@@ -182,7 +240,7 @@ def _file_sha256(path):
     return digest.hexdigest()
 
 
-def _install_one(job, key, spec, chosen, do_backup, *, source_path=None, expected_sha256=None):
+def _install_one(job, key, spec, chosen, do_backup, *, source_path=None, expected_sha256=None, base_live_id=None):
     """Install a single addon file. Returns True on success, False if the file
     couldn't be located (logged and skipped so a batch keeps going)."""
     # Viewer-created packages are already source-bound. They must never be
@@ -193,6 +251,16 @@ def _install_one(job, key, spec, chosen, do_backup, *, source_path=None, expecte
         return False
     if expected_sha256 is not None and _file_sha256(src) != expected_sha256:
         raise ValueError("The selected costume package changed before installation.")
+    if key == "live":
+        from adminui.jobs import MANAGER
+        from live_addon_clone import install_reused_live, read_reuse_config
+
+        config = read_reuse_config(src, base_live_id=base_live_id)
+        if config is not None:
+            result = install_reused_live(Path(MANAGER._runtime_root), src, base_live_id=base_live_id,
+                                         config=config, backup=do_backup, log=job.log)
+            job.log(f"[live] Installed live ID: {result['liveId']}")
+            return True
     if key == "costume":
         from costume_scene_installer import is_scene_package, install_package
         if is_scene_package(src):
@@ -200,6 +268,15 @@ def _install_one(job, key, spec, chosen, do_backup, *, source_path=None, expecte
             # The same source-bound file and digest reach the strict installer.
             result = install_package(src, expected_sha256, do_backup=do_backup, log=job.log)
             job.scene_install_result = result
+            add_output = getattr(job, "add_output", None)
+            if callable(add_output):
+                add_output(result["receipt_path"])
+            return True
+        from costume_face_installer import is_generated_face_package, install_package as install_face
+        if is_generated_face_package(src):
+            result = install_face(src, expected_sha256, do_backup=do_backup, log=job.log,
+                                  should_stop=job.should_stop)
+            job.face_install_result = result
             add_output = getattr(job, "add_output", None)
             if callable(add_output):
                 add_output(result["receipt_path"])
@@ -260,6 +337,36 @@ def _run_installer(job, key, params):
         raise FileNotFoundError(
             f"{chosen_list[0]} not found in Download/sukusta/{folder} or …/addons.")
 
+    # Existing API/CLI callers retain their supplied ZIP thumbnail. The native
+    # form explicitly enables HQ 3D by default and supplies its render plan.
+    if key == "costume" and params.get("auto_thumbnail", False):
+        from adminui.tools.costume_thumbnail import install_inputs
+        try:
+            with install_inputs(job, params) as thumbnails:
+                return _run_install_batch(job, key, params, spec, chosen_list, thumbnails)
+        except ValueError:
+            if job.should_stop():
+                return "costume: cancelled before installation completed; server kept stopped if already stopped."
+            raise
+    return _run_install_batch(job, key, params, spec, chosen_list)
+
+
+def _run_install_batch(job, key, params, spec, chosen_list, thumbnails=None):
+    folder = spec.get("folder", "addons")
+
+    live_options = {}
+    if key == "live":
+        base_live_id = params.get("base_live_id")
+        if isinstance(base_live_id, str):
+            value = base_live_id.strip()
+            if value and (len(value) > 19 or not value.isascii() or not value.isdecimal()):
+                raise ValueError("Enter a positive base live ID.")
+            base_live_id = int(value) if value else None
+        if base_live_id is not None:
+            if type(base_live_id) is not int or base_live_id <= 0:
+                raise ValueError("Enter a positive base live ID.")
+            live_options["base_live_id"] = base_live_id
+
     want_backup = bool(params.get("backup", True))
     want_restart = key == "costume" and bool(params.get("restart_server", False))
     total = len(chosen_list)
@@ -277,7 +384,15 @@ def _run_installer(job, key, params):
                 break
             # Back up before the first actual install — missing selections do
             # not consume the batch's single backup.
-            if _install_one(job, key, spec, chosen, do_backup=(want_backup and done == 0)):
+            if thumbnails is not None:
+                item = thumbnails[chosen]
+                if _file_sha256(item["source_path"]) != item["source_sha256"]:
+                    raise ValueError("The selected costume ZIP changed after its thumbnail was rendered: " + chosen)
+                installed = _install_one(job, key, spec, os.path.basename(item["output_path"]),
+                    do_backup=(want_backup and done == 0), source_path=item["output_path"], expected_sha256=item["sha256"])
+            else:
+                installed = _install_one(job, key, spec, chosen, do_backup=(want_backup and done == 0), **live_options)
+            if installed:
                 done += 1
             else:
                 missing.append(chosen)

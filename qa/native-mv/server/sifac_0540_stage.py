@@ -1,0 +1,559 @@
+"""Prepare a compatible SIFAC stage with its original lighting, materials and laser cues."""
+
+import argparse
+from collections import defaultdict
+from hashlib import sha256
+import json
+import math
+from pathlib import Path
+
+import UnityPy
+
+from plan_sifac_stage_effects import describe_effects
+from stage_laser_scene import add_laser_meshes
+from stage_scene_fixture import require
+from stage_scene_hierarchy import replace_sifac_stage
+from stage_shaft_scene import add_shaft_meshes, shaft_alpha_curves
+from webtools.core import sifac_native_laser, sifac_native_stage, sifac_stage_emission
+from webtools.core import sifac_stage_material_motion, sifac_stage_program, sifac_stage_source
+
+
+DURATION = 5_313_601 / 48_000
+
+
+def _template(path, type_, name=None):
+    objects = [obj for obj in UnityPy.load(path.read_bytes()).objects if obj.type.name == type_
+               and (name is None or obj.read().m_ParsedForm.m_Name == name)]
+    if len(objects) != 1:
+        raise ValueError("The original Android stage template has an unexpected asset layout.")
+    return objects[0]
+
+
+def _transform_curves(stage, tracks, duration, take_options):
+    """``build_motion_curves`` (looked up at call time), or the time-varying take compiler when it is enabled."""
+    if take_options is None:
+        return sifac_native_stage.build_motion_curves(stage, tracks, duration), None
+    from stage_scene_takes import compile_takes
+
+    return compile_takes(stage, tracks, duration, **take_options)
+
+
+def _take_lengths(stage):
+    """{take: seconds} for the source lane rules: the BMA ANHD end frame / fps (eboot 0x46646f), which the skeletal
+    and ANMT readers of one take must agree on."""
+    rows = [(take.name, take.end_frame / take.fps) for take in stage["motionTakes"]]
+    rows += [(take["name"], take["endFrame"] / take["fps"]) for take in stage["materialTakes"]]
+    lengths = {}
+    for name, length in rows:
+        require(lengths.setdefault(name, length) == length, f"The SIFAC take '{name}' has two different lengths.")
+    return lengths
+
+
+def write_standalone_stage(output, stock, stage, materials, source_receipt, options, *, shafts=None, blend=None,
+                           order=None, skin=None, uv=None):
+    from stage_timeline_materials import GEOMETRY_COUNTS, MATERIAL_TARGETS_SCHEMA, split_material_renderers
+
+    hierarchy, targets = split_material_renderers(stage["hierarchy"], {row["material"] for row in materials})
+    data, receipt = replace_sifac_stage(stock, {**stage, "hierarchy": hierarchy}, shafts=shafts, **options)
+    if skin is not None:
+        data, skin_receipt = skin(data, receipt)
+        require(skin_receipt["skinnedDraws"] == source_receipt["skinnedDraws"],
+                "The editor and standalone skinned draws diverged.")
+    if blend is not None:
+        data, blend_receipt = blend(data)
+        plan = ("schema", "rule", "cull", "materials")
+        require({key: blend_receipt.get(key) for key in plan}
+                == {key: source_receipt["sourceRenderStates"].get(key) for key in plan},
+                "The editor and standalone source render states diverged.")
+    if order is not None:
+        data, order_receipt = order(data)
+        plan = ("rule", "materials", "otherLists", "absent", "depthState")
+        require({key: order_receipt.get(key) for key in plan}
+                == {key: source_receipt["sourceDrawOrder"].get(key) for key in plan},
+                "The editor and standalone source draw orders diverged.")
+    if uv is not None:
+        data, uv_receipt = uv(data)
+        plan = ("schema", "rule", "wrapRule", "consumerRule", "animatedRule", "slot", "materials", "changedMaterials",
+                "changedTextures")
+        require({key: uv_receipt.get(key) for key in plan}
+                == {key: source_receipt["sourceUvTransforms"].get(key) for key in plan},
+                "The editor and standalone source texcoord transforms diverged.")
+    geometry = {key: receipt[key] for key in GEOMETRY_COUNTS}
+    require(geometry == {key: source_receipt[key] for key in GEOMETRY_COUNTS},
+            "Splitting the standalone material renderers changed the source geometry inventory.")
+    descriptor = {"schema": MATERIAL_TARGETS_SCHEMA, "stageSha256": sha256(data).hexdigest(),
+                  "geometry": geometry, "targets": targets}
+    if shafts is not None:
+        from stage_timeline_shafts import shaft_targets
+
+        descriptor["shaftWindows"] = shaft_targets(shafts)
+    output.mkdir(mode=0o700)
+    (output / "stage.unity3d").write_bytes(data)
+    (output / "material-targets.json").write_text(json.dumps(descriptor, separators=(",", ":")), encoding="utf-8")
+    return receipt.get("crackerClock")
+
+
+def _registered_shafts(stage, tracks, duration):
+    from webtools.core.sifac_stage_special_controls import compile_shaft_windows, compile_spotlight_cues
+
+    names, paths = defaultdict(list), []
+    for node in stage["hierarchy"]["nodes"]:
+        name, parent = node["name"], node["parent"]
+        path = name if parent is None else paths[parent] + "/" + name
+        paths.append(path)
+        names[name].append(path)
+    cues = compile_spotlight_cues(tracks, names, stage["sourceMaterialEmission"], stage["sourceSpotlightRotations"])
+    targets = {binding["anchor"] for cue in cues if cue["registeredShaft"] is not None for binding in cue["bindings"]}
+    require(all(len(names[anchor]) == 1 for anchor in targets), "The source stage has ambiguous spotlight joint names.")
+    windows = compile_shaft_windows(cues, {anchor: names[anchor][0] for anchor in targets}, duration)
+    require(windows and all(window["shaft"]["core"] is None for window in windows),
+            "The registered 0540 stage must use the rear billboard without a separate spotlight core.")
+    return add_shaft_meshes(stage, windows)
+
+
+def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shader, *, standalone_output=None,
+                  include_spotlight_shafts=False, standalone_spotlight_shafts=False, include_cracker_particles=False,
+                  stage_pac=None, stage_timeline_path=None, score_path=None, duration=DURATION,
+                  controller_palette=(9, 9), skip_empty_laser_rig=False, source_render_states=False,
+                  source_draw_order=False, byte_quantized_ramps=False, time_varying_takes=False,
+                  restore_rest_on_removal=False, l0_lane_ends=False, loop2="lane", material_lane_ends=False,
+                  skinned_draws=False, skin_template=None, node_near_fade=None, cull_rule="generic",
+                  bc7_reserved="pillow", uv_transform="ignore", env_programs=None):
+    """Compose the editor stage and its motion document.
+
+    ``skip_empty_laser_rig`` (default off = the previous behaviour): when the song resolves no source laser
+    emitter on this stage, attach no laser rig at all, meaning no beam material, beam texture, transparent beam
+    shader or ``laserMotion``. Off, an empty schedule still adds the unused beam material, texture and shader.
+
+    ``source_render_states`` (default off = the previous behaviour): realize each source material's decoded MAD
+    render state (``stage_material_blend``, A6 v2): program-less materials draw with the SIFAC builtin unlit
+    program and their blend preset, depth flags and alpha test; alpha-tested programmed materials clip with the
+    exact source rule on a StageEmission copy. The receipt lists every material, including the unchanged ones
+    and their reasons. An alpha-tested program-less material also records ``alphaTestCoverage``; when its exact
+    source clip can keep no fragment, the receipt notes that it is discarded as in source (it still draws with
+    that clip).
+
+    ``source_draw_order`` (default off = the previous behaviour): give every list-1 source material the render
+    queue ``2000 + (MAD w7 byte 0 - 128)`` when w2 & 0x20, else 2000 (``stage_material_order``, A7 v2). No depth
+    offset and no geometry change.
+
+    ``byte_quantized_ramps`` (default off = the previous behaviour, which rejects such a ramp): a packed colour
+    channel (code 6/9) that interpolates between two distinct stored bytes becomes one held key per changed
+    60 fps lane frame, ``(trunc(lerp(source)) & 255) / 255`` (``compile_native_material_curves``). The receipt
+    lists the quantized channels and their key counts.
+
+    ``time_varying_takes`` (default off = the previous behaviour, which rejects a take whose transform keys vary
+    over time): compile the source TRS keys of every such take on its cue lanes (``stage_scene_takes``, the
+    generalized relay ``compile_motion``). Takes with constant transforms keep ``build_motion_curves``. The receipt
+    lists the takes, activations, channel overrides and key counts. ``restore_rest_on_removal`` (only together
+    with it) restores the rest pose when a loop-mode 0/3 take with an ANMT block is removed, instead of holding
+    the last sampled pose.
+
+    ``l0_lane_ends`` (default off = the previous behaviour; only together with ``time_varying_takes``): the
+    transform lanes of loop-mode 0 takes follow ``compile_cues(loop0="clip_end")`` (DECISIONS 2.3: play to the
+    take end, hold the last pose until max(window expiry, onset + take length), then restore rest;
+    ``stage_scene_takes.L0_LANE_RULE``). Material curves, effects and shafts keep the window lanes.
+
+    ``loop2`` (default ``"lane"`` = the previous behaviour, where loop-mode 2 cues play no take; only together with
+    ``time_varying_takes``): ``"finish_cycle_hold"`` gives the transform lanes the loop-mode 2 takes of
+    ``compile_cues(loop2="finish_cycle_hold")`` (DECISIONS 2.2, A8: loop in the window, finish the cycle, hold the
+    end pose; the phase carries across activations).
+
+    ``material_lane_ends`` (default off = the previous behaviour; only together with ``l0_lane_ends`` and
+    ``byte_quantized_ramps``): the material program follows the same source lanes, compiled with
+    ``compile_native_material_curves(source_lane_ends=True)`` (A3-lanes, ``SOURCE_LANE_RULE``: every channel plays
+    to the take end and holds to the lane end; Mod.a takes the B1 cue fade from window expiry). The receipt gains
+    ``sourceLaneEnds`` with every fade.
+
+    ``skinned_draws`` (default off = the previous behaviour, where a source draw bound to several joints is
+    rejected; requires ``skin_template``, an Android bundle with a stock SkinnedMeshRenderer): read the source draws
+    whose vertices each have one full-weight joint over several joints (``load_native(skinned_draws=True)``) and
+    install each as a SkinnedMeshRenderer on its identity carrier node after the rigid hierarchy
+    (``stage_scene_skin``, A1): BML joints as bones, the authored MTXP inverse binds and 1-weight bone weights.
+    The rigid geometry counts are unchanged; the receipt gains ``skinnedDraws``.
+
+    ``node_near_fade`` (default None = the previous behaviour; only together with ``source_render_states``):
+    ``{"camera": <BSCM path>, "cameraStartFrame": <camera frame of song frame 0>}``. Every source node whose MAD row
+    sets the near-camera fade (w2 & 4, node flag 0x800) gets the eboot rule simulated on that camera at 60 Hz
+    (``webtools.core.sifac_stage_node_fade``, R18 D1c c14) and baked into one linear ``_NodeAlpha`` material curve
+    on its renderer (``stage_node_fade``; motion ``nodeAlphaCurves``, installed by ``install(node_alpha=True)``).
+    The builtin unlit program multiplies ``_NodeAlpha`` into the alpha; the cue-fade curves are unchanged. The
+    transform, material and node alpha keys together must stay below ``MAX_KEYS`` (no decimation). The receipt
+    gains ``nodeNearFades``.
+
+    ``cull_rule`` (default ``"generic"`` = the previous behaviour, Back culling for every material; only together with
+    ``source_render_states``): ``"mesh_5e"`` reads the source per-draw cull from the stage BML
+    (``webtools.core.sifac_stage_cull``, R18 D1c uv C16: BML MESH payload byte +0x5e == 0 -> Back, otherwise none)
+    and realizes it per material (``stage_material_blend``, A12a): builtin unlit materials save ``_Cull`` 0 and
+    StageEmission materials move to the two-sided StageEmission copy. ``sourceRenderStates`` then records the rule
+    and every material's ``cull`` and ``cullSource``.
+
+    ``bc7_reserved`` (default ``"pillow"`` = the previous behaviour): the decode rule of BC7 cube blocks in the
+    reserved mode (block byte 0 == 0), ``load_native(bc7_reserved=...)`` / ``webtools.core.sifac_stage_cube``
+    (A12b, R18 compose finding F1). ``"zero"`` stores RGBA (0, 0, 0, 0) for their texels (the hardware rule) instead
+    of Pillow's (0, 0, 0, 255); every other texel and mip is unchanged. The receipt gains ``cubeDecode`` with every
+    face mip that holds such a block.
+
+    ``uv_transform`` (default ``"ignore"`` = the previous behaviour: every material keeps the template ``_MainTex``
+    m_Scale / m_Offset and texture wrap): ``"mate"`` realizes the source MATE texcoord transform and wrap
+    (``webtools.core.sifac_stage_uv``, R18 D1c c19 / gap C19, sh_custom.pac ll3model-000: tc.x = scl.x*(u + ofs.x),
+    tc.y = scl.y*(v + ofs.y - 1) + 1) after the other bindings (``stage_material_uv``, A10b): ``_MainTex`` m_Scale =
+    (scl.x, scl.y), m_Offset = (ofs.x*scl.x, -ofs.y*scl.y), and the decoded wrap on the material's Texture2D; a
+    transformed material's shader must consume ``_MainTex_ST``. The receipt gains ``sourceUvTransforms``.
+
+    ``env_programs`` (default None = the previous behaviour: a material's MAD environment cube is bound whenever its
+    MAD row names one): the path of the PS4 shader archive (shader/ps4/sh_custom.pac). A material keeps its
+    environment cube only when the pixel program it binds declares the sampler tEnvMap in every variant; a program
+    that declares it in no variant never samples the cube, so the binding is dropped (``stage_environment_programs``,
+    R18c: st011 syanderia_mt binds ll3model-10000000, which has no tEnvMap). The receipt gains
+    ``sourceEnvironmentPrograms``.
+    """
+    require(not standalone_spotlight_shafts or standalone_output is not None,
+            "Standalone shafts need a separate standalone stage output.")
+    require(math.isfinite(duration) and 0 < duration <= 3600, "Choose the source soundtrack's measured duration.")
+    require(time_varying_takes or not restore_rest_on_removal,
+            "Restoring the rest pose on removal applies only to time-varying takes.")
+    require(time_varying_takes or not l0_lane_ends, "Loop-mode 0 lane ends apply only to time-varying takes.")
+    require(loop2 in sifac_stage_program.LOOP2_RULES, "Choose a supported SIFAC loop-mode 2 lane rule.")
+    require(time_varying_takes or loop2 == "lane", "Loop-mode 2 take lanes apply only to time-varying takes.")
+    require(not material_lane_ends or (l0_lane_ends and byte_quantized_ramps),
+            "Material lane ends need the loop-mode 0 lane ends and byte-quantized ramps.")
+    require(skinned_draws == (skin_template is not None), "Skinned draws need exactly one Android skin template.")
+    require(node_near_fade is None or source_render_states and isinstance(node_near_fade, dict)
+            and set(node_near_fade) == {"camera", "cameraStartFrame"},
+            "The near-camera node fade needs the source render states and an MV camera with its start frame.")
+    require(cull_rule in ("generic", "mesh_5e") and (cull_rule == "generic" or source_render_states),
+            "The source cull rule needs the source render states.")
+    require(bc7_reserved in ("pillow", "zero"), "Choose a supported BC7 reserved-mode decode rule.")
+    require(uv_transform in ("ignore", "mate"), "Choose a supported source texcoord transform rule.")
+    require(env_programs is None or Path(env_programs).is_file(), "Choose the PS4 shader archive sh_custom.pac.")
+    pac = stage_pac or source_dir / "stage/st001.pac"
+    stage = sifac_stage_source.load_native(pac, **({"skinned_draws": True} if skinned_draws else {}),
+                                           **({"bc7_reserved": bc7_reserved} if bc7_reserved != "pillow" else {}))
+    environment = None
+    if env_programs is not None:
+        from stage_environment_programs import plan_environment_programs
+
+        sources, environment = plan_environment_programs(stage["sourceMaterialEmission"],
+                                                         Path(env_programs).read_bytes())
+        stage = {**stage, "sourceMaterialEmission": sources}
+    cube_decode = None
+    if bc7_reserved != "pillow":
+        from webtools.core.sifac_stage_cube import BC7_RESERVED_RULE
+
+        cube_decode = {"bc7Reserved": bc7_reserved, "rule": BC7_RESERVED_RULE,
+                       "cubes": {name: {"size": cube.size, "mips": cube.mip_count,
+                                        "reservedBlocks": cube.reserved_blocks()}
+                                 for name, cube in sorted(stage["cubeTextures"].items())}}
+    skin = None
+    if skinned_draws:
+        from stage_scene_skin import add_skinned_draws
+
+        require(stage.get("skinnedDraws"), "The source stage has no skinned multi-joint draw.")
+        skin_source, skin_bytes = stage, skin_template.read_bytes()
+
+        def skin(data, geometry_receipt):
+            return add_skinned_draws(data, skin_source, skin_bytes,
+                                     neutral_lightmap=geometry_receipt.get("neutralLightmap"))
+    stage_timeline = (stage_timeline_path or source_dir / "scene_stage_0540_00.btlb").read_bytes()
+    lead, tempos = sifac_stage_program.score_clock(score_path or source_dir / "score.pac")
+    codecs = sifac_stage_source.decoder_modules()
+    native = codecs[0]
+    packed, _ = sifac_stage_source._read_pac(pac, stage["sha256"])
+    controls = sifac_stage_source._arc(sifac_stage_source._arc(packed, native)["data.pac"], native)
+    palette = sifac_stage_emission.parse_image_color_palette((source_dir / "common/character_params.bin").read_bytes())
+    tracks = sifac_stage_program.compile_cues(
+        stage_timeline, stage["sourceCues"], audio_lead=lead, tempos=tempos, source_id="sifac-stage",
+        duration=duration, take_names={take.name for take in stage["motionTakes"]} |
+        {take["name"] for take in stage["materialTakes"]})
+    take_tracks = tracks
+    if l0_lane_ends or loop2 != "lane":
+        lane_rules = {**({"loop0": "clip_end"} if l0_lane_ends else {}), **({"loop2": loop2} if loop2 != "lane" else {})}
+        take_tracks = sifac_stage_program.compile_cues(
+            stage_timeline, stage["sourceCues"], audio_lead=lead, tempos=tempos, source_id="sifac-stage",
+            duration=duration, take_names={take.name for take in stage["motionTakes"]} |
+            {take["name"] for take in stage["materialTakes"]}, take_lengths=_take_lengths(stage), **lane_rules)
+    surface = sifac_stage_emission.compile_program(stage["sourceMaterialEmission"], stage["materialTakes"],
+                                                  take_tracks if material_lane_ends else tracks,
+                                                  palette=palette, controller_palette=list(controller_palette), scene_mode=0)
+    ordinary_stage = {**stage, "sourceSpotlightRotations": {}}
+    take_options = None
+    if time_varying_takes:
+        from stage_scene_takes import read_take_sources
+
+        take_options = {"sources": read_take_sources(pac, expected_sha256=stage["sha256"]),
+                        "restore_rest_on_removal": restore_rest_on_removal,
+                        **({"l0_lane_ends": True} if l0_lane_ends else {})}
+    transforms, takes_receipt = _transform_curves(stage if include_spotlight_shafts else ordinary_stage, take_tracks,
+                                                  duration, take_options)
+    materials = sifac_stage_material_motion.compile_native_material_curves(
+        surface, duration=duration, **({"byte_quantized_ramps": True} if byte_quantized_ramps else {}),
+        **({"source_lane_ends": True} if material_lane_ends else {}))
+    uv = None
+    if uv_transform != "ignore":
+        from functools import partial
+        from stage_material_uv import bind_source_uv_transforms, plan_source_uv_transforms
+        from webtools.core import sifac_stage_uv
+
+        uv_members = sifac_stage_source.read_model_members(pac, expected_sha256=stage["sha256"])
+        uv = partial(bind_source_uv_transforms,
+                     plan=plan_source_uv_transforms(sifac_stage_uv.read_mate_uv(uv_members["bml"]), stage, materials))
+    lane_ends = None
+    if material_lane_ends:
+        lane_ends = {"rule": sifac_stage_material_motion.SOURCE_LANE_RULE,
+                     "fades": sifac_stage_material_motion.source_lane_fades(surface, duration=duration)}
+    byte_ramps = None
+    if byte_quantized_ramps:
+        channels = sifac_stage_material_motion.byte_ramp_channels(surface)
+        counts = {(curve["material"], curve["property"]): len(curve["keys"]) for curve in materials}
+        byte_ramps = {"rule": sifac_stage_material_motion.BYTE_RAMP_RULE,
+                      "channels": [{**row, "keys": counts.get((row["material"], row["property"]), 0)}
+                                   for row in channels]}
+    lasers = sifac_native_laser.compile_schedule(stage_timeline, controls["gimmick_data.gmk"], controls["laser_data.lsb"],
+                                                 stage["hierarchy"], audio_lead=lead, tempos=tempos, duration=duration)
+    empty_lasers = skip_empty_laser_rig and not lasers["emitters"]
+    if empty_lasers:
+        require(not (include_spotlight_shafts or standalone_spotlight_shafts or include_cracker_particles),
+                "Spotlight shafts and particles reuse the laser rig's transparent template, so it cannot be skipped.")
+        texture = None
+    else:
+        texture = sifac_native_laser.decode_texture((source_dir / "common/laserbeam1.btx").read_bytes())
+        stage, lasers = add_laser_meshes(stage, lasers, texture)
+    stock = stock_stage.read_bytes()
+    options = {"source_lighting": True, "emission_shader": _template(stage_shader, "Shader", "AS/Stage"),
+               "cube_template": _template(stock_cube, "Cubemap"),
+               "laser_shader": None if empty_lasers else _template(laser_shader, "Shader", "AS/General/Transparent")}
+    if include_cracker_particles:
+        from sifac_0540_particles import prepare_cracker_stage
+
+        effect = source_dir / "effect"
+        stage, cracker = prepare_cracker_stage(
+            stage, tracks, (effect / "ef_005_cracker.efx").read_bytes(),
+            (effect / "ef_00_kamihubuki01_alp.btx").read_bytes(), duration)
+        options["cracker"] = {**cracker, "existingCurves": transforms, "duration": duration}
+    shaft_stage, shaft_inputs = (_registered_shafts(stage, tracks, duration)
+                                 if include_spotlight_shafts or standalone_spotlight_shafts else (stage, None))
+    editor_stage, shafts = (shaft_stage, shaft_inputs) if include_spotlight_shafts else (stage, None)
+    blend = order = None
+    near_fades = None
+    if node_near_fade is not None:
+        from stage_node_fade import node_alpha_curves
+        from webtools.core import sifac_stage_node_fade
+
+        members = sifac_stage_source.read_model_members(pac, expected_sha256=stage["sha256"])
+        camera = node_near_fade["camera"].read_bytes()
+        compiled = sifac_stage_node_fade.compile_near_fades(
+            members["bml"], members["mad"] or b"", camera, camera_start_frame=node_near_fade["cameraStartFrame"],
+            frames=sifac_stage_node_fade.song_frames(duration))
+        node_curves, node_rows = node_alpha_curves(compiled, stage["hierarchy"], duration, transforms)
+        near_fades = {"rule": compiled["rule"], "rate": compiled["rate"], "initialAlpha": compiled["initialAlpha"],
+                      "model": members["model"], "bmlSha256": sha256(members["bml"]).hexdigest(),
+                      "madSha256": sha256(members["mad"]).hexdigest(), "cameraSha256": sha256(camera).hexdigest(),
+                      "cameraKeys": compiled["cameraKeys"], "cameraStartFrame": compiled["cameraStartFrame"],
+                      "frames": compiled["frames"], "nodes": node_rows, "inert": compiled["inert"]}
+    render_states = (sifac_stage_source.read_material_render_states(pac, expected_sha256=stage["sha256"])
+                     if source_render_states or source_draw_order else None)
+    if source_render_states:
+        from functools import partial
+        from stage_material_blend import bind_source_render_states, plan_source_render_states
+
+        cull = {}
+        if cull_rule != "generic":
+            from webtools.core import sifac_stage_cull
+
+            members = sifac_stage_source.read_model_members(pac, expected_sha256=stage["sha256"])
+            cull = {"cull_rule": cull_rule, "draw_cull": sifac_stage_cull.read_draw_cull(members["bml"])}
+        plan = plan_source_render_states(render_states, stage, materials, **cull)
+        builtin = any(row["realization"].startswith("builtin") for row in plan["materials"].values())
+        transparent = None
+        if builtin:
+            transparent = options["laser_shader"] or _template(laser_shader, "Shader", "AS/General/Transparent")
+        blend = partial(bind_source_render_states, plan=plan, emission_sources=stage["sourceMaterialEmission"],
+                        transparent_template=transparent,
+                        **({"node_alpha": frozenset(row["material"] for row in near_fades["nodes"])}
+                           if near_fades is not None and near_fades["nodes"] else {}))
+    if source_draw_order:
+        from functools import partial
+        from stage_material_order import bind_source_draw_order, plan_source_draw_order
+
+        order = partial(bind_source_draw_order, plan=plan_source_draw_order(
+            render_states, [row["name"] for row in stage["hierarchy"]["materials"]]))
+    data, receipt = replace_sifac_stage(stock, editor_stage, shafts=shafts, **options)
+    if skin is not None:
+        data, skin_receipt = skin(data, receipt)
+        receipt["skinnedDraws"] = skin_receipt["skinnedDraws"]
+    if blend is not None:
+        data, receipt["sourceRenderStates"] = blend(data)
+    if order is not None:
+        data, receipt["sourceDrawOrder"] = order(data)
+    if uv is not None:
+        data, receipt["sourceUvTransforms"] = uv(data)
+    cracker_clock = receipt.pop("crackerClock", None)
+    if standalone_output is not None:
+        standalone_stage, standalone_shafts = (shaft_stage, shaft_inputs) if standalone_spotlight_shafts else (stage, None)
+        standalone_geometry = receipt
+        if include_spotlight_shafts != standalone_spotlight_shafts:
+            count = len(shaft_inputs["emitters"]) * (1 if standalone_spotlight_shafts else -1)
+            standalone_geometry = {"draws": receipt["draws"] + count, "vertices": receipt["vertices"] + 4 * count,
+                                   "triangles": receipt["triangles"] + 2 * count}
+        standalone_clock = write_standalone_stage(standalone_output, stock, standalone_stage, materials,
+                                                  {**standalone_geometry,
+                                                   **({"sourceRenderStates": receipt["sourceRenderStates"]}
+                                                      if blend is not None else {}),
+                                                   **({"sourceDrawOrder": receipt["sourceDrawOrder"]}
+                                                      if order is not None else {}),
+                                                   **({"skinnedDraws": receipt["skinnedDraws"]}
+                                                      if skin is not None else {}),
+                                                   **({"sourceUvTransforms": receipt["sourceUvTransforms"]}
+                                                      if uv is not None else {})},
+                                                  options, shafts=standalone_shafts, blend=blend, order=order,
+                                                  **({"skin": skin} if skin is not None else {}),
+                                                  **({"uv": uv} if uv is not None else {}))
+        require(standalone_clock == cracker_clock, "The editor and standalone particle clocks diverged.")
+        if shaft_inputs is not None or standalone_clock is not None:
+            standalone_transforms = transforms if include_spotlight_shafts == standalone_spotlight_shafts else (
+                _transform_curves(stage if standalone_spotlight_shafts else ordinary_stage, take_tracks, duration,
+                                  take_options)[0])
+            if standalone_clock is not None:
+                standalone_transforms = [*standalone_transforms, standalone_clock]
+            standalone_motion = {"duration": duration, **({} if empty_lasers else {"laserMotion": lasers}),
+                                 "materialCurves": materials, "curves": standalone_transforms,
+                                 **({"nodeAlphaCurves": node_curves} if near_fades is not None else {})}
+            (standalone_output / "motion.json").write_text(json.dumps(standalone_motion, separators=(",", ":")),
+                                                          encoding="utf-8")
+    if cracker_clock is not None:
+        transforms = [*transforms, cracker_clock]
+    motion = {"duration": duration, "curves": transforms, "materialCurves": materials}
+    if not empty_lasers:
+        motion["laserMotion"] = lasers
+    if shafts is not None:
+        motion["requiresCameraDepth"] = True
+        alpha_curves = shaft_alpha_curves(shafts["materialGates"], duration)
+        motion["materialCurves"] = materials + alpha_curves
+        receipt["shaftStart"] = min(key[0] for curve in alpha_curves for key in curve["keys"] if key[1] == 1.)
+    if near_fades is not None:
+        from stage_node_fade import NOT_MODELLED, SCHEMA, total_keys
+
+        motion["nodeAlphaCurves"] = node_curves
+        budget = total_keys(motion)
+        require(budget["total"] < budget["maxKeys"],
+                f"The stage clip would hold {budget['total']} keys, not below {budget['maxKeys']}; the node alpha "
+                "curves are not decimated.")
+        receipt["nodeNearFades"] = {"schema": SCHEMA, **near_fades, "keyBudget": budget, "notModelled": list(NOT_MODELLED)}
+    return data, motion, {**receipt, "laserEmitters": len(lasers["emitters"]),
+                          "laserTextureSha256": None if texture is None else texture["sourceSha256"],
+                          "materialCurves": len(motion["materialCurves"]), "transformCurves": len(transforms),
+                          "sourceEffectPlan": describe_effects(stage_timeline, tracks),
+                          **({"laserRigSkipped": True} if empty_lasers else {}),
+                          **({"byteQuantizedRamps": byte_ramps} if byte_ramps is not None else {}),
+                          **({"cubeDecode": cube_decode} if cube_decode is not None else {}),
+                          **({"sourceEnvironmentPrograms": environment} if environment is not None else {}),
+                          **({"sourceLaneEnds": lane_ends} if lane_ends is not None else {}),
+                          **({"timeVaryingTakes": takes_receipt} if takes_receipt is not None else {})}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for field in ("source", "stock-stage", "stage-shader", "stock-cube", "laser-shader", "output"):
+        parser.add_argument("--" + field, type=Path, required=True)
+    parser.add_argument("--stage-pac", type=Path, help="Original SIFAC stage PAC for a compatible native scene.")
+    parser.add_argument("--stage-timeline", type=Path, help="Original scene_stage BTLB for the song.")
+    parser.add_argument("--score", type=Path, help="Original channel 1 SCD or score PAC for the song.")
+    parser.add_argument("--duration", type=float, help="Playback duration measured from the source audio.")
+    parser.add_argument("--controller-palette", type=int, nargs=2, help="SIFAC light controller color indices.")
+    parser.add_argument("--standalone-output", type=Path,
+                        help="Write a separately split stage and material renderer targets.")
+    parser.add_argument("--include-spotlight-shafts", action="store_true",
+                        help="Include the original rear spotlight shafts in the original-engine editor stage.")
+    parser.add_argument("--standalone-spotlight-shafts", action="store_true",
+                        help="Also include the original rear shaft geometry and activation in the standalone stage.")
+    parser.add_argument("--include-cracker-particles", action="store_true",
+                        help="Import the source 0540 cracker trajectories and atlas into both native targets.")
+    parser.add_argument("--skip-empty-laser-rig", action="store_true",
+                        help="Attach no laser material, texture or motion when the song resolves no source emitter.")
+    parser.add_argument("--source-render-states", action="store_true",
+                        help="Realize the decoded MAD render state of each source material (builtin unlit, cutout).")
+    parser.add_argument("--source-draw-order", action="store_true",
+                        help="Give every list-1 source material the render queue 2000 + (MAD priority - 128).")
+    parser.add_argument("--byte-quantized-ramps", action="store_true",
+                        help="Hold packed colour ramps (code 6/9) at their stored byte for every 60 fps lane frame.")
+    parser.add_argument("--time-varying-takes", action="store_true",
+                        help="Compile the source TRS keys of takes whose transforms vary over time on their cue lanes.")
+    parser.add_argument("--restore-rest-on-removal", action="store_true",
+                        help="With --time-varying-takes: restore the rest pose when a loop-mode 0/3 take with an "
+                             "ANMT block is removed, instead of holding its last pose.")
+    parser.add_argument("--l0-lane-ends", action="store_true",
+                        help="With --time-varying-takes: loop-mode 0 take lanes play to the take end, hold until "
+                             "the window expires, then restore rest (DECISIONS 2.3).")
+    parser.add_argument("--loop2", choices=("lane", "finish_cycle_hold"), default="lane",
+                        help="With --time-varying-takes: finish_cycle_hold plays loop-mode 2 takes (loop in the window, "
+                             "finish the cycle, hold the end pose; DECISIONS 2.2).")
+    parser.add_argument("--material-lane-ends", action="store_true",
+                        help="With --l0-lane-ends and --byte-quantized-ramps: material curves follow the same lanes "
+                             "(play to the take end, hold, cue fade of Mod.a).")
+    parser.add_argument("--skinned-draws", action="store_true",
+                        help="Install source draws bound to several joints (one full-weight joint per vertex) as "
+                             "SkinnedMeshRenderers with the authored BML inverse binds (needs --skin-template).")
+    parser.add_argument("--skin-template", type=Path,
+                        help="Android bundle with a stock SkinnedMeshRenderer for --skinned-draws.")
+    parser.add_argument("--node-near-fade-camera", type=Path,
+                        help="With --source-render-states: bake the source near-camera node fade on this MV BSCM camera "
+                             "(needs --node-near-fade-camera-start).")
+    parser.add_argument("--node-near-fade-camera-start", type=int,
+                        help="The camera frame of song frame 0 for --node-near-fade-camera.")
+    parser.add_argument("--bc7-reserved", choices=("pillow", "zero"), default="pillow",
+                        help="Decode rule of reserved-mode BC7 cube blocks (byte 0 == 0): zero stores RGBA (0, 0, 0, 0) "
+                             "as the hardware does; pillow keeps Pillow's (0, 0, 0, 255).")
+    parser.add_argument("--uv-transform", choices=("ignore", "mate"), default="ignore",
+                        help="mate applies each source material's MATE texcoord offset / scale and wrap to its main "
+                             "texture (_MainTex m_Scale / m_Offset, Texture2D wrap); ignore keeps the template values.")
+    parser.add_argument("--env-programs", type=Path,
+                        help="PS4 shader archive sh_custom.pac: keep a material's environment cube only when its "
+                             "pixel program samples tEnvMap.")
+    parser.add_argument("--cull-rule", choices=("generic", "mesh_5e"), default="generic",
+                        help="With --source-render-states: mesh_5e culls each material as the source draws it (BML "
+                             "MESH +0x5e == 0 -> Back, otherwise none); generic keeps Back everywhere.")
+    args = parser.parse_args()
+    require((args.node_near_fade_camera is None) == (args.node_near_fade_camera_start is None),
+            "Supply the near-fade camera and its start frame together.")
+    timing = (args.stage_timeline, args.score, args.duration)
+    require(all(value is None for value in timing) or all(value is not None for value in timing),
+            "Supply the new song's stage commands, score and playback duration together.")
+    require(args.standalone_output is None or args.standalone_output.resolve() != args.output.resolve(),
+            "The editor and standalone stage outputs need separate folders.")
+    data, motion, coverage = prepare_stage(args.source, args.stock_stage, args.stage_shader, args.stock_cube,
+                                          args.laser_shader, standalone_output=args.standalone_output,
+                                          include_spotlight_shafts=args.include_spotlight_shafts,
+                                          standalone_spotlight_shafts=args.standalone_spotlight_shafts,
+                                          include_cracker_particles=args.include_cracker_particles,
+                                          stage_pac=args.stage_pac, stage_timeline_path=args.stage_timeline,
+                                          score_path=args.score, duration=DURATION if args.duration is None else args.duration,
+                                          controller_palette=args.controller_palette or (9, 9),
+                                          skip_empty_laser_rig=args.skip_empty_laser_rig,
+                                          source_render_states=args.source_render_states,
+                                          source_draw_order=args.source_draw_order,
+                                          byte_quantized_ramps=args.byte_quantized_ramps,
+                                          time_varying_takes=args.time_varying_takes,
+                                          restore_rest_on_removal=args.restore_rest_on_removal,
+                                          l0_lane_ends=args.l0_lane_ends, loop2=args.loop2,
+                                          material_lane_ends=args.material_lane_ends,
+                                          **({"skinned_draws": args.skinned_draws, "skin_template": args.skin_template}
+                                             if args.skinned_draws or args.skin_template is not None else {}),
+                                          **({"node_near_fade": {"camera": args.node_near_fade_camera,
+                                                                 "cameraStartFrame": args.node_near_fade_camera_start}}
+                                             if args.node_near_fade_camera is not None else {}),
+                                          **({"cull_rule": args.cull_rule} if args.cull_rule != "generic" else {}),
+                                          **({"bc7_reserved": args.bc7_reserved}
+                                             if args.bc7_reserved != "pillow" else {}),
+                                          **({"uv_transform": args.uv_transform}
+                                             if args.uv_transform != "ignore" else {}),
+                                          **({"env_programs": args.env_programs}
+                                             if args.env_programs is not None else {}))
+    args.output.mkdir(mode=0o700)
+    (args.output / "stage.unity3d").write_bytes(data)
+    (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")
+    print(json.dumps({**coverage, "sha256": sha256(data).hexdigest()}))
+
+
+if __name__ == "__main__":
+    main()
