@@ -64,6 +64,12 @@ jobs:
           python3 -m unittest discover -s tests -p test_costume_stock_build.py -v
           python3 -m adminui.selftest
 
+      # Standard library only: install records, Remove MV (engine, command line, Server content tool).
+      - name: Check MV song install and removal
+        run: |
+          python3 -m unittest discover -s tests -p 'test_mv_song_*.py' -v
+          python3 -m unittest discover -s tests -p 'test_adminui_mv_*.py' -v
+
       - name: Check mod-preserving payload updates and recovery
         run: |
           python3 -m unittest discover -s tests -p test_payload_file_hash.py -v
@@ -251,6 +257,7 @@ jobs:
           EVIDENCE_DIR="$EVIDENCE_DIR/tool-log" node ../tests/adminui_log_batch_browser.js
           EVIDENCE_DIR="$EVIDENCE_DIR/costume-cdn" node ../tests/adminui_costume_cdn_browser.js
           EVIDENCE_DIR="$EVIDENCE_DIR/mv-pack-consent" node ../tests/adminui_mv_pack_consent_browser.js
+          EVIDENCE_DIR="$EVIDENCE_DIR/mv-remove" node ../tests/adminui_mv_remove_browser.js
           PYTHON="$(command -v python3)" CHROMIUM_EXECUTABLE="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')" EVIDENCE_DIR="$EVIDENCE_DIR/game-quality" node ../tests/adminui_game_quality_browser.js
           python3 -m webtools --no-browser --host 127.0.0.1 --port 8898 > "$EVIDENCE_DIR/server.log" 2>&1 &
           viewer_server_pid=$!

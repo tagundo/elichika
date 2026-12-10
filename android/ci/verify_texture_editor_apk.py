@@ -34,7 +34,8 @@ STATIC_FILES = tuple("webtools/web/" + name for name in (
     "static/mv-studio-flare.js", "static/mv-studio-stage-overlay.js", "static/mv-studio-shaft.js", "static/mv-studio-title.js",
     "static/vendor/fflate-0.8.2/LICENSE")) + (
     "adminui/web/index.html", "adminui/web/ui/app.js", "adminui/web/ui/style.css",
-    "adminui/web/ui/game-quality.js", "adminui/web/ui/game-quality.css", "adminui/web/ui/panel-settings.js") + (
+    "adminui/web/ui/game-quality.js", "adminui/web/ui/game-quality.css", "adminui/web/ui/panel-settings.js",
+    "adminui/web/ui/mv-remove.js") + (
     "webtools/web/static/vendor/three-r128/three.min.js",
     "webtools/web/static/vendor/three-r128/GLTFLoader.js", "webtools/web/static/viewer-quality.js",
     "webtools/web/static/thumbnail-sdk/outer-border.png", "webtools/web/static/thumbnail-sdk/member-colors.json",
@@ -50,7 +51,7 @@ MODTOOLS_ROOT_MODULES = (
 MODULES = (
     "webtools/server", "webtools/i18n", "webtools/core/viewer_texture_tools",
     "mv_studio_live", "mv_studio_manage", "mv_studio_native_assets", "webtools/core/mv_studio",
-    "mv_song_pack", "mv_song_stage_review",
+    "mv_song_pack", "mv_song_stage_review", "mv_song_ledger", "mv_song_remove",
     "webtools/core/mv_studio_game", "webtools/core/mv_studio_timeline", "webtools/core/mv_studio_quality",
     "webtools/core/mv_studio_props", "webtools/core/mv_studio_split",
     "webtools/core/mv_studio_stage_materials", "webtools/core/mv_studio_stage_coloring",
@@ -65,7 +66,7 @@ MODULES = (
     "costume_scene_sources", "costume_management",
     "webtools/core/model_faces", "webtools/core/viewer_thumbnails",
     "game_quality_settings", "adminui/server", "adminui/i18n",
-    "adminui/tools/registry", "adminui/tools/game_quality") + MODTOOLS_ROOT_MODULES + (
+    "adminui/tools/registry", "adminui/tools/game_quality", "adminui/tools/mv_remove") + MODTOOLS_ROOT_MODULES + (
     "webtools/core/model_animation", "webtools/core/viewer_motion_i18n") + (
     "adminui/tools/installers", "adminui/tools/costume_thumbnail", "adminui/serverctl",
     "webtools/core/mod_thumbnail_replace", "webtools/core/viewer_thumbnail_roles",
