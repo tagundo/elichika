@@ -38,6 +38,17 @@ def _transform_curves(stage, tracks, duration, take_options):
     return compile_takes(stage, tracks, duration, **take_options)
 
 
+def _take_lengths(stage):
+    """{take: seconds} for the source lane rules: the BMA ANHD end frame / fps (eboot 0x46646f), which the skeletal
+    and ANMT readers of one take must agree on."""
+    rows = [(take.name, take.end_frame / take.fps) for take in stage["motionTakes"]]
+    rows += [(take["name"], take["endFrame"] / take["fps"]) for take in stage["materialTakes"]]
+    lengths = {}
+    for name, length in rows:
+        require(lengths.setdefault(name, length) == length, f"The SIFAC take '{name}' has two different lengths.")
+    return lengths
+
+
 def write_standalone_stage(output, stock, stage, materials, source_receipt, options, *, shafts=None, blend=None,
                            order=None):
     from stage_timeline_materials import GEOMETRY_COUNTS, MATERIAL_TARGETS_SCHEMA, split_material_renderers
@@ -94,7 +105,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                   stage_pac=None, stage_timeline_path=None, score_path=None, duration=DURATION,
                   controller_palette=(9, 9), skip_empty_laser_rig=False, source_render_states=False,
                   source_draw_order=False, byte_quantized_ramps=False, time_varying_takes=False,
-                  restore_rest_on_removal=False):
+                  restore_rest_on_removal=False, l0_lane_ends=False):
     """Compose the editor stage and its motion document.
 
     ``skip_empty_laser_rig`` (default off = the previous behaviour): when the song resolves no source laser
@@ -122,12 +133,18 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     lists the takes, activations, channel overrides and key counts. ``restore_rest_on_removal`` (only together
     with it) restores the rest pose when a loop-mode 0/3 take with an ANMT block is removed, instead of holding
     the last sampled pose.
+
+    ``l0_lane_ends`` (default off = the previous behaviour; only together with ``time_varying_takes``): the
+    transform lanes of loop-mode 0 takes follow ``compile_cues(loop0="clip_end")`` (DECISIONS 2.3: play to the
+    take end, hold the last pose until max(window expiry, onset + take length), then restore rest;
+    ``stage_scene_takes.L0_LANE_RULE``). Material curves, effects and shafts keep the window lanes.
     """
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
     require(math.isfinite(duration) and 0 < duration <= 3600, "Choose the source soundtrack's measured duration.")
     require(time_varying_takes or not restore_rest_on_removal,
             "Restoring the rest pose on removal applies only to time-varying takes.")
+    require(time_varying_takes or not l0_lane_ends, "Loop-mode 0 lane ends apply only to time-varying takes.")
     pac = stage_pac or source_dir / "stage/st001.pac"
     stage = sifac_stage_source.load_native(pac)
     stage_timeline = (stage_timeline_path or source_dir / "scene_stage_0540_00.btlb").read_bytes()
@@ -141,6 +158,12 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         stage_timeline, stage["sourceCues"], audio_lead=lead, tempos=tempos, source_id="sifac-stage",
         duration=duration, take_names={take.name for take in stage["motionTakes"]} |
         {take["name"] for take in stage["materialTakes"]})
+    take_tracks = tracks
+    if l0_lane_ends:
+        take_tracks = sifac_stage_program.compile_cues(
+            stage_timeline, stage["sourceCues"], audio_lead=lead, tempos=tempos, source_id="sifac-stage",
+            duration=duration, take_names={take.name for take in stage["motionTakes"]} |
+            {take["name"] for take in stage["materialTakes"]}, loop0="clip_end", take_lengths=_take_lengths(stage))
     surface = sifac_stage_emission.compile_program(stage["sourceMaterialEmission"], stage["materialTakes"], tracks,
                                                   palette=palette, controller_palette=list(controller_palette), scene_mode=0)
     ordinary_stage = {**stage, "sourceSpotlightRotations": {}}
@@ -149,8 +172,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         from stage_scene_takes import read_take_sources
 
         take_options = {"sources": read_take_sources(pac, expected_sha256=stage["sha256"]),
-                        "restore_rest_on_removal": restore_rest_on_removal}
-    transforms, takes_receipt = _transform_curves(stage if include_spotlight_shafts else ordinary_stage, tracks,
+                        "restore_rest_on_removal": restore_rest_on_removal,
+                        **({"l0_lane_ends": True} if l0_lane_ends else {})}
+    transforms, takes_receipt = _transform_curves(stage if include_spotlight_shafts else ordinary_stage, take_tracks,
                                                   duration, take_options)
     materials = sifac_stage_material_motion.compile_native_material_curves(
         surface, duration=duration, **({"byte_quantized_ramps": True} if byte_quantized_ramps else {}))
@@ -229,7 +253,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         require(standalone_clock == cracker_clock, "The editor and standalone particle clocks diverged.")
         if shaft_inputs is not None or standalone_clock is not None:
             standalone_transforms = transforms if include_spotlight_shafts == standalone_spotlight_shafts else (
-                _transform_curves(stage if standalone_spotlight_shafts else ordinary_stage, tracks, duration,
+                _transform_curves(stage if standalone_spotlight_shafts else ordinary_stage, take_tracks, duration,
                                   take_options)[0])
             if standalone_clock is not None:
                 standalone_transforms = [*standalone_transforms, standalone_clock]
@@ -286,6 +310,9 @@ def main():
     parser.add_argument("--restore-rest-on-removal", action="store_true",
                         help="With --time-varying-takes: restore the rest pose when a loop-mode 0/3 take with an "
                              "ANMT block is removed, instead of holding its last pose.")
+    parser.add_argument("--l0-lane-ends", action="store_true",
+                        help="With --time-varying-takes: loop-mode 0 take lanes play to the take end, hold until "
+                             "the window expires, then restore rest (DECISIONS 2.3).")
     args = parser.parse_args()
     timing = (args.stage_timeline, args.score, args.duration)
     require(all(value is None for value in timing) or all(value is not None for value in timing),
@@ -305,7 +332,8 @@ def main():
                                           source_draw_order=args.source_draw_order,
                                           byte_quantized_ramps=args.byte_quantized_ramps,
                                           time_varying_takes=args.time_varying_takes,
-                                          restore_rest_on_removal=args.restore_rest_on_removal)
+                                          restore_rest_on_removal=args.restore_rest_on_removal,
+                                          l0_lane_ends=args.l0_lane_ends)
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
     (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")

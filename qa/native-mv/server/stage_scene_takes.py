@@ -47,6 +47,11 @@ RULE = ("source keys only inside each compile_cues lane window (+ interpolated w
         "build_motion_curves")
 RESTORE_RULE = ("restore_rest_on_removal: a loop-mode 0/3 take with an ANMT block restores the BML rest pose when "
                 "its activation ends (sifac_native_stage.build_motion_curves)")
+L0_LANE_RULE = ("l0_lane_ends (DECISIONS 2.1/2.3): a loop-mode 0 activation compiled with compile_cues(loop0="
+                "'clip_end') is not cut at the take end: it plays from t = 0 and holds the last source pose from "
+                "onset + take length to its lane end (max(window expiry, onset + take length), capped at the "
+                "duration and cut by the next activation of the cue); a lane end before the duration restores the "
+                "BML rest pose (stop(1) of a non-looping take resets rest for loop mode 0, eboot 0x22ea00)")
 _CODES = {0: "translation", 2: "scale", 3: "rotation"}
 _VALUES = {0: Struct("<3f"), 2: Struct("<3f"), 3: Struct("<4f")}
 _BASIS = {name: basis for name, (_, basis) in sifac_native_stage._NATIVE_PROPERTIES.items()}
@@ -303,8 +308,14 @@ def _segments(spans):
     return result
 
 
-def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_rest_on_removal=False):
-    """Return (curves, receipt): ``base`` curves for constant takes plus the time-varying take curves."""
+def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_rest_on_removal=False,
+                  l0_lane_ends=False):
+    """Return (curves, receipt): ``base`` curves for constant takes plus the time-varying take curves.
+
+    ``l0_lane_ends`` (default off = the previous behaviour, which ends a one-shot activation with its take):
+    ``L0_LANE_RULE`` for the loop-mode 0 activations of ``compile_cues(loop0="clip_end")`` lanes, which must then
+    mark every loop-mode 0 take activation (``values.laneEnd``).
+    """
     require(type(duration) in (int, float) and isfinite(duration) and 0 < duration <= 900,
             "Choose a native stage playback duration up to 900 seconds.")
     base = sifac_native_stage.build_motion_curves if base is None else base
@@ -354,15 +365,20 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
             start = event["start"]
             stop = min(duration, start + event["duration"] + (lead if ordinal == 0 else 0.))
             phase = values["clipIn"] + (lead if ordinal else 0.)
-            if not repeat:
+            clip_end = values.get("laneEnd") == "clip_end"
+            require(clip_end == (l0_lane_ends and mode == 0) and (not clip_end or (not repeat and not phase)),
+                    "Loop-mode 0 lane ends need compile_cues(loop0='clip_end') lanes together with l0_lane_ends.")
+            if not repeat and not clip_end:
                 stop = min(stop, start + max(0., length - phase))
             if not stop > start:
                 continue
-            restore = restore_rest_on_removal and mode in (0, 3) and name in material_takes
+            restore = restore_rest_on_removal and mode in (0, 3) and name in material_takes or clip_end
             row = {"take": name, "lane": lane["id"], "event": event["id"], "loopMode": mode, "start": start,
                    "stop": stop, "phase": phase, "repeat": repeat, "order": list(values["sourceCueOrder"]),
                    **({"leadExtension": lead} if lead and ordinal == 0 else {}),
-                   **({"restoresRest": True} if restore else {})}
+                   **({"restoresRest": True} if restore else {}),
+                   **({"laneEnd": "clip_end", "windowStop": values["windowStop"],
+                       "holdsFrom": min(stop, start + length)} if clip_end else {})}
             lanes.append(row)
             for channel in source["channels"]:
                 if channel[0] in joints:
@@ -434,6 +450,7 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
     require(total <= MAX_KEYS, f"The stage transform curves need {total} keys, over MAX_KEYS {MAX_KEYS}. "
                                "Keys are never decimated.")
     receipt = {"rule": RULE, **({"restoreRule": RESTORE_RULE} if restore_rest_on_removal else {}),
+               **({"l0LaneRule": L0_LANE_RULE} if l0_lane_ends else {}),
                "takes": sorted(varying), "ordinaryTakes": sorted(take.name for take in ordinary),
                "activations": lanes, "overrides": overrides, "channels": channels,
                "authoredCurves": len(authored), "authoredKeys": sum(len(curve["keys"]) for curve in authored),
