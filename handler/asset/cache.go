@@ -41,6 +41,11 @@ var httpClient = &http.Client{
 		ResponseHeaderTimeout: 30 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 		IdleConnTimeout:       90 * time.Second,
+		// The game asks for many packs at once and archive.org serves each from a data node. Go keeps
+		// only 2 idle connections per host by default, so every further parallel download closed its
+		// connection and the next one paid a new TCP+TLS handshake (a long round trip to the US).
+		MaxIdleConns:        128,
+		MaxIdleConnsPerHost: 16,
 	},
 }
 
