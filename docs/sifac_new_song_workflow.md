@@ -78,6 +78,18 @@ python qa/native-mv/server/build_mv_song_pack.py \
 `--asset-pack-root`로 해당 경로를 지정할 수 있습니다. Android 3D 무대의 공통 방향광을
 사용하려면 stage-motion 형식 5를 지원하는 Elichika 빌드가 필요합니다.
 
+팩은 임시 이름으로 먼저 쓰고, 노드 스케일링 게이트를 통과한 뒤에만 결과 이름을 받습니다.
+게이트는 `qa/native-mv/server/nodescale_safe.py`이고, `sifac_pack_gate.py`가 모든 팩 작성
+경로에서 호출합니다. 위반이 하나라도 있으면 빌드가 실패하고 결과 파일은 남지 않습니다.
+몸 클립의 이동은 `Reference/Move`에 있어야 하고, `Hips_Position`의 X/Z는 상수여야 합니다.
+한 캐릭터의 Move 값으로 나눈 이동도 실패합니다. 이 검사에는 원본 루트 모션이 필요하므로
+`--nodescale-source-travel`(변환 원본의 루트 모션 JSON)이나 `--nodescale-reference`(나누지
+않은 원본 팩)를 넘깁니다. `--nodescale-require-proof`를 주면 증명이 없는 몸 클립도
+실패합니다. 기존 팩에서 만드는 개정판과 점검표 추가는 입력 팩과 비교합니다.
+무대 캐리어로 공연자 조명을 넣은 팩이 의상(suit)을 소유해도 실패합니다.
+`--balanced-directional`은 곡 전용 의상 복제를 만들므로 `--test-only-slot-costume-clones`를
+함께 줄 때만 시험용으로 동작합니다.
+
 이 명령은 새 곡의 카탈로그 변경과 해당 파일을 묶습니다. 원래 SIFAS의 2D 곡은
 별도 곡으로 유지할 수 있습니다. 최종 후보를 3D 무대의 원본 엔진에서 열어 확인하고,
 독립 SIFAS 대상은 같은 패키지로 시작부터 곡 선택 복귀까지 검증합니다.

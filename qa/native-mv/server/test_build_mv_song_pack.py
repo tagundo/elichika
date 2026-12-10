@@ -10,8 +10,9 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from build_mv_song_pack import build_package
+from build_mv_song_pack import CARRIER_SUIT_REFUSAL, build_package
 from live_install_core import encrypt_bytes
+from sifac_pack_gate import gate_sha256
 from mv_song_catalog_delta import _NEW_TABLE, _SUPPORTED
 from mv_song_pack import install_package
 from mv_studio_manage import _package_version
@@ -25,6 +26,7 @@ MUSIC = 90550
 STAGE = 1900000002
 CHART = f"assets/stages/{DIFFICULTY}.json"
 MOTION = f"native-stage-motion/{ASSET}.bin"
+GATE_SHA256 = "ce8a6d65b0c0bb100023f59351d211d674e9e1038db4bef925fbf760eae4fce0"
 MASTER = """
 CREATE TABLE m_live (live_id INTEGER PRIMARY KEY, live_member_mapping_id INTEGER, music_id INTEGER, name TEXT,
                      bgm_path TEXT, chorus_bgm_path TEXT);
@@ -50,7 +52,7 @@ def _write(path, data):
     path.write_bytes(data)
 
 
-def _fixture(stock, root, *, editor):
+def _fixture(stock, root, *, editor, timeline=None):
     copytree(stock, root)
     gl = root / "assets/db/gl"
     with closing(sqlite3.connect(gl / "masterdata.db")) as db, db:
@@ -72,7 +74,7 @@ def _fixture(stock, root, *, editor):
             return name, len(data)
 
         live, stage, music = f"live:{ASSET}", f"live:{STAGE}", f"music:{LIVE}"
-        timeline = payload(b"editor timeline" if editor else b"standalone timeline", live)
+        timeline = payload(timeline or (b"editor timeline" if editor else b"standalone timeline"), live)
         db.execute("INSERT INTO live_timeline VALUES (?,?,?)", ("timeline", *timeline))
         db.execute("INSERT INTO stage VALUES (?,?,?)", ("stage_rig", *payload(b"stage", stage)))
         db.execute("INSERT INTO m_asset_sound VALUES (?,?,?)",
@@ -127,6 +129,80 @@ class FreshPackTest(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             build_package(self.stock, self.profiles, LIVE, self.output)
         self.assertEqual(sha256(self.output.read_bytes()).hexdigest(), report["sha256"])
+        self.assertEqual(gate_sha256(), GATE_SHA256)
+        self.assertEqual((report["nodeScaling"]["gateSha256"], report["nodeScaling"]["violations"]), (GATE_SHA256, 0))
+        self.assertEqual(report["nodeScaling"]["packSha256"], report["sha256"])
+
+    def test_node_scaling_violation_publishes_nothing(self):
+        violation = {"rule": "R2", "where": "static/body clip 'body'",
+                     "detail": "Hips_Position X is not constant (range [-1.0, 1.0]); travel scales with Move"}
+        with patch("sifac_pack_gate.gate", return_value=([violation], {"sha256": "0" * 64})) as gate:
+            with self.assertRaisesRegex(ValueError, "breaks costume node scaling.*R2 static/body"):
+                build_package(self.stock, self.profiles, LIVE, self.output, nodescale_require_proof=True)
+        self.assertTrue(gate.call_args.kwargs["require_proof"])
+        self.assertFalse(self.output.exists())
+        self.assertEqual(sorted(path.name for path in self.root.iterdir()), ["editor", "standalone", "stock"])
+
+    def test_balanced_directional_slot_clones_are_test_only(self):
+        with patch("sifac_song_lighting.SifacSongLighting") as lighting:
+            with self.assertRaisesRegex(ValueError, "slot clones.*--test-only-slot-costume-clones"):
+                build_package(self.stock, self.profiles, LIVE, self.output, stage_pac=self.root / "source.pac",
+                              balanced_directional=True)
+            lighting.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "creates its own performer costumes"):
+                build_package(self.stock, self.profiles, LIVE, self.output, stage_pac=self.root / "source.pac",
+                              balanced_directional=True, allow_test_slot_costume_clones=True,
+                              member_costumes=[object()])
+        self.assertFalse(self.output.exists())
+
+    @unittest.skipUnless(os.environ.get("NODESCALE_BODY_BUNDLE"),
+                         "set NODESCALE_BODY_BUNDLE=a plaintext UnityFS member body bundle with Hips_Position travel")
+    def test_real_body_with_hips_position_travel_is_refused(self):
+        body = Path(os.environ["NODESCALE_BODY_BUNDLE"]).read_bytes()
+        profiles = {"standalone": self.root / "real-standalone"}
+        _fixture(self.stock, profiles["standalone"], editor=False, timeline=encrypt_bytes(body))
+        with self.assertRaisesRegex(ValueError, "breaks costume node scaling.*R2 .*Hips_Position X is not constant"):
+            build_package(self.stock, profiles, LIVE, self.output)
+        self.assertFalse(self.output.exists())
+
+    @unittest.skipUnless(os.environ.get("NODESCALE_BODY_BUNDLE"),
+                         "set NODESCALE_BODY_BUNDLE=a plaintext UnityFS member body bundle with Hips_Position travel")
+    def test_real_body_with_travel_on_move_needs_the_undivided_source(self):
+        import numpy as np
+        import UnityPy
+
+        from nodescale_safe import body_roots, travel_on_move_bundle
+
+        body = Path(os.environ["NODESCALE_BODY_BUNDLE"]).read_bytes()
+        source = {clip: world for (clip, _), (_, world) in body_roots({"body": body}).items()}
+        moved, receipt = travel_on_move_bundle(body)
+        environment = UnityPy.load(moved)
+        clip = next(obj for obj in environment.objects if obj.type.name == "AnimationClip"
+                    and obj.read_typetree()["m_Name"] in source)
+        tree = clip.read_typetree()
+        dense = tree["m_MuscleClip"]["m_Clip"]["data"]["m_DenseClip"]
+        grid = np.asarray(dense["m_SampleArray"], dtype=np.float32).reshape(dense["m_FrameCount"], dense["m_CurveCount"])
+        grid[:, [0, 2]] /= np.float32(1.015)  # the refuted R17 division, moved onto the Reference/Move lane
+        dense["m_SampleArray"] = grid.ravel().tolist()
+        tree["m_MuscleClip"]["m_ValueArrayDelta"] = [{"m_Start": float(a), "m_Stop": float(b)}
+                                                    for a, b in zip(grid[0], grid[-1])]
+        clip.save_typetree(tree)
+        divided = environment.file.save(packer="original")
+        cases = {"moved": moved, "divided": divided}
+        for name, data in cases.items():
+            root = self.root / f"real-{name}"
+            _fixture(self.stock, root, editor=False, timeline=encrypt_bytes(data))
+            cases[name] = {"standalone": root}
+        self.assertEqual(receipt["clips"][0]["moveLane"].split(" ")[0], "inserted")
+        with self.assertRaisesRegex(ValueError, "R5a-unproven|cannot prove"):
+            build_package(self.stock, cases["moved"], LIVE, self.output, nodescale_require_proof=True)
+        with self.assertRaisesRegex(ValueError, r"source root motion / 1\.01499.* = suit Move \[1\.01"):
+            build_package(self.stock, cases["divided"], LIVE, self.output, nodescale_source_travel=source)
+        self.assertFalse(self.output.exists())
+        report = build_package(self.stock, cases["moved"], LIVE, self.output, nodescale_source_travel=source,
+                               nodescale_require_proof=True)
+        self.assertEqual(report["nodeScaling"]["travelProof"], "source root motion")
+        self.assertEqual(report["nodeScaling"]["bodyClips"], len(source))
 
     def test_rejects_wrong_sidecar_or_managed_pack_without_publishing(self):
         editor = self.profiles["editor"]
@@ -143,9 +219,7 @@ class FreshPackTest(unittest.TestCase):
             build_package(self.stock, self.profiles, LIVE, self.output)
         self.assertFalse(self.output.exists())
 
-    def test_shared_directional_uses_both_original_engines_and_keeps_stock_suits(self):
-        from sifac_member_light_source import SCHEMA
-
+    def _share_stage(self):
         pack_names = {}
         for name, root in {"stock": self.stock, **self.profiles}.items():
             gl = root / "assets/db/gl"
@@ -169,12 +243,41 @@ class FreshPackTest(unittest.TestCase):
                 if name != "stock":
                     db.execute("INSERT INTO m_live_member_mapping VALUES (?,?,?,?)", (LIVE, 1, 9, 400092002))
                     db.execute("UPDATE _elichika_mv_studio_song SET owned=?", (json.dumps({"packs": saved}),))
+        return pack_names
 
-        stage_profile = {
+    @staticmethod
+    def _stage_profile():
+        from sifac_member_light_source import SCHEMA
+
+        return {
             "schema": SCHEMA, "directionBasis": "sifac-native-y-up", "stageSha256": "a" * 64, "lightSha256": "b" * 64,
             "records": [{"kind": "ambient", "color": [210, 200, 200, 255], "groupMask": 2},
                         {"kind": "directional", "color": [170, 150, 150, 255], "groupMask": 2, "direction": (0., 1., 0.)}],
         }
+
+    def test_stage_carrier_with_an_owned_costume_is_refused(self):
+        class Clone:
+            pack_name = "mvstudio_0000000000000000_000000000000"
+            encrypted = b"clone"
+
+            def apply(self, delta):
+                delta["catalogs"]["masterdata.db"]["m_suit"] = {
+                    "columns": ["id", "member_m_id"], "rows": [[[1_000_000_000 + LIVE * 10 + 1], [1_000_000_000 + LIVE * 10 + 1, 9]]]}
+
+        self._share_stage()
+        with (patch("sifac_song_lighting.read_member_light_profile", return_value=self._stage_profile()),
+              patch("sifac_song_lighting.SifacSongLighting._shader_templates", return_value=(None,) * 4),
+              patch("stage_scene_fixture.scene_identity", return_value=("Stage",)),
+              patch("stage_performer_lighting.embed_performer_lighting", return_value=(b"lit stage", {})),
+              patch("sifac_song_lighting.apply_performer_lighting", side_effect=lambda raw, *_args, **_: (raw + b"lit", {}))):
+            with self.assertRaisesRegex(ValueError, CARRIER_SUIT_REFUSAL):
+                build_package(self.stock, self.profiles, LIVE, self.output, stage_pac=self.root / "source.pac",
+                              member_costumes=[Clone()])
+        self.assertFalse(self.output.exists())
+
+    def test_shared_directional_uses_both_original_engines_and_keeps_stock_suits(self):
+        pack_names = self._share_stage()
+        stage_profile = self._stage_profile()
         editor = self.profiles["editor"]
         legacy_motion = (editor / MOTION).read_bytes()
         with (patch("sifac_song_lighting.read_member_light_profile", return_value=stage_profile),

@@ -1,4 +1,10 @@
-"""Rebuild the stage-aligned Nico body clip from the verified original .7 package."""
+"""Rebuild the stage-aligned Nico body clip from the verified original .7 package.
+
+This reproduces the historical Android clip (ALIGNED_BODY_SHA256) byte for byte. That clip keeps
+its travel on Hips_Position, which the costume's Move node scaling multiplies, so packs built
+from it fail the node-scaling gate. New clips come from prepare_sifac_0540_body_audio.py, which
+writes the travel on Reference/Move.
+"""
 
 import argparse
 from hashlib import sha256
@@ -62,7 +68,7 @@ def patch_body(body, model, rest, motion):
           "The verified 0540 source lacks the expected rest rig or dance.")
     avatar = verified_asset(model, NICO_CAB).objects[NICO_AVATAR].read_typetree(check_read=True)
     pelvis = source_pelvis_positions(source_model, source_clip, SOURCE_FRAME, FRAMES)
-    alignment = apply_source_stage_alignment(tree, avatar, pelvis)
+    alignment = apply_source_stage_alignment(tree, avatar, pelvis, legacy_hips_position_travel=True)
     clip.save_typetree(tree)
     output = asset.parent.save(packer="lz4")
     check(sha256(output).hexdigest() == ALIGNED_BODY_SHA256,

@@ -21,6 +21,7 @@ from revise_sifac_0540_pack import (
     _catalog_revision, _descriptor, _entry, _json, _new_pack, _previous_catalogs, _replace_rows, _rows,
     _write_previous,
 )
+from sifac_pack_gate import require_song_pack_gate
 
 
 EXPANDED_D = "9578b0780407db9856985c5662cf80ef4ac933f9025ffdaae45a2dad2379d7d4"
@@ -290,6 +291,8 @@ def _write_revision(archive_path, output, source, rewrite, allowed_asset_tables,
                     profiles[target]["added"] = added_receipt
             updated.writestr(_entry("manifest.json"), _json(manifest))
         _verify_written(staged)
+        # The revision's body travel must equal the pack it was built from (no hidden division).
+        node_scaling = require_song_pack_gate(staged, reference=archive_path)
         staged.chmod(0o600)
         if os.name == "nt":
             os.rename(staged, output)
@@ -300,7 +303,7 @@ def _write_revision(archive_path, output, source, rewrite, allowed_asset_tables,
             finally:
                 os.close(directory)
     return {"archive": describe(output, include_sha256=True), "bytes": output.stat().st_size,
-            "previousArchiveSha256": source.archive_sha256, "profiles": profiles}
+            "previousArchiveSha256": source.archive_sha256, "profiles": profiles, "nodeScaling": node_scaling}
 
 
 def build(archive_path, output, stock_model, lighting_profile):

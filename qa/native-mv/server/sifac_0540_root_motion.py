@@ -1,4 +1,12 @@
-"""Place the imported Nico clip's travel in the original stage coordinates."""
+"""Place the imported Nico clip's travel in the original stage coordinates.
+
+The travel goes on Reference/Move localPosition, as in stock SIFAS clips (the Susume form):
+Hips_Position X/Z stay at the Nico rig rest and only its Y moves. Hips_Position is a child of
+Move, so travel left on it would be multiplied by the costume's Move node scaling. On Move it
+is not, and any costume's node scaling shows for the whole MV. No value of one costume is used.
+The vendored node-scaling gate (nodescale_safe) checks every written clip against the source
+root motion it was baked from.
+"""
 
 import numpy as np
 
@@ -7,7 +15,8 @@ from stage_scene_fixture import require
 
 ROOT_PATH = "Reference/Move/Hips_Position"
 HIPS_PATH = ROOT_PATH + "/Hips"
-_PARENTS = ("", "Reference", "Reference/Move")
+MOVE_PATH = "Reference/Move"
+_PARENTS = ("", "Reference", MOVE_PATH)
 _BATCH = 256
 
 
@@ -75,11 +84,23 @@ def _root_lanes(bindings, paths, curves):
     return root, hips
 
 
-def apply_source_stage_alignment(tree, avatar, source_pelvis):
+def _endpoint_values(samples, frames, curves):
+    """Unity's m_ValueArrayDelta: each dense curve's first and last samples, in binding order."""
+    first, last = samples[:curves], samples[(frames - 1) * curves:frames * curves]
+    return [{"m_Start": float(start), "m_Stop": float(stop)} for start, stop in zip(first, last, strict=True)]
+
+
+def apply_source_stage_alignment(tree, avatar, source_pelvis, *, legacy_hips_position_travel=False):
     """Align travel and facing through separate verified pelvis bindings.
 
     Retain the costume's first-frame placement, vertical motion and local joint
     articulation. The hips turn in the same stage basis as horizontal travel.
+    The horizontal travel is written on Reference/Move (stock form) and the clip
+    must pass the node-scaling gate against the source root motion.
+
+    legacy_hips_position_travel=True only reproduces the historical Android clip
+    (travel on Hips_Position, which scales with the costume's Move node). Packs
+    built from it fail the node-scaling gate.
     """
     from webtools.core.sifac_native_stage import _TO_UNITY
 
@@ -117,5 +138,32 @@ def apply_source_stage_alignment(tree, avatar, source_pelvis):
         # The retargeter's X reflection and the stage's Z reflection differ
         # by a 180° rotation around the neutral parent's Y.
         samples[turn:turn + 4] = [qz, qw, -qx, -qy]
-    return {"binding": ROOT_PATH, "facingBinding": HIPS_PATH, "yawDegrees": 180,
-            "sourceBasis": [1, 1, -1], "horizontalScale": 1., "samples": frames}
+    report = {"binding": ROOT_PATH, "facingBinding": HIPS_PATH, "yawDegrees": 180,
+              "sourceBasis": [1, 1, -1], "horizontalScale": 1., "samples": frames}
+    if legacy_hips_position_travel:
+        return report
+    source_xz = np.asarray(base, dtype=np.float64) + source_stage_delta[:, [0, 2]]
+    return {**report, **_travel_on_move(tree, rest[ROOT_PATH], samples, frames, curves, position, source_xz)}
+
+
+def _travel_on_move(tree, rest, samples, frames, curves, position, source_xz):
+    """Move the aligned travel onto Reference/Move and gate the clip against the source travel."""
+    from nodescale_safe import Stop, clip_violations, load_data_targets, travel_on_move
+
+    grid = np.asarray(samples, dtype=np.float64).reshape(frames, curves)
+    # The pelvis position relative to the member root at Move scale 1: the source stage travel in
+    # float64 (not the float32 samples) and the converter's pelvis height.
+    source_root = grid[:, position:position + 3].copy()
+    source_root[:, [0, 2]] = source_xz
+    # The pinned converter writes per-curve min/max here; Unity stores first/last samples.
+    tree["m_MuscleClip"]["m_ValueArrayDelta"] = _endpoint_values(samples, frames, curves)
+    try:
+        receipt = travel_on_move(tree, rest=(rest["t"]["x"], rest["t"]["z"]))
+        violations = clip_violations(tree, f"0540 body clip {tree.get('m_Name')!r}", load_data_targets(None),
+                                     source_travel=source_root, require_proof=True)
+    except Stop as error:
+        raise ValueError(f"The 0540 body clip cannot carry its travel on Reference/Move: {error}") from None
+    require(not violations, f"The 0540 body clip breaks costume node scaling: {violations}")
+    return {"travelBinding": MOVE_PATH, "travelForm": "Reference/Move position, Hips_Position X/Z at the rig rest",
+            "moveLane": receipt["moveLane"], "curves": receipt["curvesAfter"],
+            "worldResidualM": receipt["worldResidualM"], "nodeScalingGate": "pass (source root motion)"}

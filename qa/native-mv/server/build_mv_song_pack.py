@@ -16,6 +16,13 @@ sys.path.insert(0, str(REPO))
 import mv_song_pack as pack
 from adminui.addon_files import _rename_no_replace
 from mv_song_catalog_delta import export_delta, validate_delta
+from sifac_pack_gate import require_song_pack_gate
+
+
+SLOT_CLONE_REFUSAL = ("Balanced costume-specific lighting creates per-song performer costumes (slot clones). "
+                      "SIFAC ports carry performer lighting on the stage carrier instead; pass "
+                      "--test-only-slot-costume-clones only for a test pack.")
+CARRIER_SUIT_REFUSAL = "The package embeds the stage performer-lighting carrier and unexpectedly owns a cloned costume."
 
 
 def _encode(document):
@@ -45,12 +52,20 @@ def _catalog_pack_sizes(delta):
     return sizes
 
 
+def _owned_suits(delta):
+    suits = delta["catalogs"].get("masterdata.db", {}).get("m_suit")
+    return [row for _, row in suits["rows"]] if suits else []
+
+
 def _profile(stock, fixture, target, live_id, member_costumes, source_lighting):
     delta = export_delta(stock, fixture)
     generated = source_lighting.apply(fixture, delta, live_id, target=target) if source_lighting else {}
     for costume in member_costumes:
         costume.apply(delta)
         generated[f"static/{costume.pack_name}"] = costume.encrypted
+    carrier = source_lighting is not None and source_lighting.target_lighting.get(target, {}).get("mode") == "shared-directional"
+    if carrier and _owned_suits(delta):
+        raise ValueError(CARRIER_SUIT_REFUSAL)
     identity = validate_delta(delta, live_id=live_id)
     song = delta["catalogs"]["masterdata.db"]["_elichika_mv_studio_song"]
     title = song["rows"][0][1][song["columns"].index("title")]
@@ -120,10 +135,20 @@ def _verify_written(path):
 
 
 def build_package(stock, fixtures, live_id, output, *, member_costumes=(), stage_pac=None, duration=None,
-                  pack_roots=(), directional_as_ambient=False, balanced_directional=False, shared_directional=False):
-    """Publish a fresh MV, using both native performer lights from a selected SIFAC stage."""
+                  pack_roots=(), directional_as_ambient=False, balanced_directional=False, shared_directional=False,
+                  allow_test_slot_costume_clones=False, nodescale_reference=None, nodescale_source_travel=None,
+                  nodescale_require_proof=False):
+    """Publish a fresh MV, using both native performer lights from a selected SIFAC stage.
+
+    The staged pack gets its delivery name only after sifac_pack_gate passes (node scaling R1-R5, and
+    no owned costume next to the stage carrier). nodescale_reference (an undivided source pack) or
+    nodescale_source_travel ({clip name: source root motion samples}) prove each body clip's travel;
+    nodescale_require_proof fails a body clip that has neither.
+    """
     if not fixtures or set(fixtures) - set(pack.TARGETS):
         raise ValueError("Choose an editor fixture, a standalone fixture, or both.")
+    if balanced_directional and not allow_test_slot_costume_clones:
+        raise ValueError(SLOT_CLONE_REFUSAL)
     if (directional_as_ambient or balanced_directional or shared_directional) and stage_pac is None:
         raise ValueError("Choose the original SIFAC stage PAC to apply a performer lighting variant.")
     output = Path(output)
@@ -172,6 +197,9 @@ def build_package(stock, fixtures, live_id, output, *, member_costumes=(), stage
                     with payload.open("rb") as source, archive.open(entry, "w") as destination:
                         copyfileobj(source, destination, pack.CHUNK)
         _verify_written(staged)
+        node_scaling = require_song_pack_gate(staged, reference=nodescale_reference,
+                                              source_travel=nodescale_source_travel,
+                                              require_proof=nodescale_require_proof)
         staged.chmod(0o600)
         if os.name == "nt":
             os.rename(staged, output)
@@ -182,6 +210,7 @@ def build_package(stock, fixtures, live_id, output, *, member_costumes=(), stage
             finally:
                 os.close(folder)
     result = pack.describe(output, include_sha256=True)
+    result["nodeScaling"] = node_scaling
     if source_lighting:
         result["performerLighting"] = source_lighting.report()
     return result
@@ -199,7 +228,8 @@ def main():
     lighting.add_argument("--directional-as-ambient", action="store_true",
                           help="Trial: fold directional color into native ambient without increasing tint luma.")
     lighting.add_argument("--balanced-directional", action="store_true",
-                          help="Trial: apply balanced directional lighting to each Original lineup costume.")
+                          help="Test only: clone each Original lineup costume with balanced directional lighting. "
+                               "Refused unless --test-only-slot-costume-clones is also given.")
     lighting.add_argument("--shared-directional", action="store_true",
                           help="Apply the stage's performer lighting to all outfits in the Android original engine "
                                "(default when a source stage PAC is supplied).")
@@ -209,9 +239,26 @@ def main():
     parser.add_argument("--noesis-tools", type=Path, help="Noesis tools directory for reading the original stage.")
     parser.add_argument("--asset-pack-root", type=Path, action="append", default=[],
                         help="Additional existing native pack cache.")
+    parser.add_argument("--test-only-slot-costume-clones", action="store_true",
+                        help="Allow --balanced-directional to create per-song costumes. Never for a release pack.")
+    parser.add_argument("--nodescale-reference", type=Path,
+                        help="Undivided source pack whose body travel each body clip must equal (node-scaling gate).")
+    parser.add_argument("--nodescale-source-travel", type=Path,
+                        help='JSON {"clips": {"<clip name>": [[x, y, z], ...]}}: the source root motion each body '
+                             "clip was baked from (node-scaling gate).")
+    parser.add_argument("--nodescale-require-proof", action="store_true",
+                        help="Fail a body clip whose travel has no reference or source root motion.")
     args = parser.parse_args()
     fixtures = {target: getattr(args, target) for target in pack.TARGETS if getattr(args, target) is not None}
     try:
+        source_travel = None
+        if args.nodescale_source_travel is not None:
+            from nodescale_safe import Stop, load_source_travel
+
+            try:
+                source_travel = load_source_travel(args.nodescale_source_travel)
+            except Stop as error:
+                raise ValueError(str(error)) from None
         if args.stage_pac is not None:
             sys.path.insert(0, str(args.modtools.resolve(strict=True)))
             if args.noesis_tools is not None:
@@ -220,7 +267,10 @@ def main():
                                duration=args.duration, pack_roots=args.asset_pack_root,
                                directional_as_ambient=args.directional_as_ambient,
                                balanced_directional=args.balanced_directional,
-                               shared_directional=args.shared_directional)
+                               shared_directional=args.shared_directional,
+                               allow_test_slot_costume_clones=args.test_only_slot_costume_clones,
+                               nodescale_reference=args.nodescale_reference, nodescale_source_travel=source_travel,
+                               nodescale_require_proof=args.nodescale_require_proof)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(json.dumps(result, ensure_ascii=False))

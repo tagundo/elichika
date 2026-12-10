@@ -14,6 +14,7 @@ from live_install_core import encrypt_bytes
 from mv_song_catalog_delta import MAX_PREDECESSORS, standalone_difficulty_aliases, validate_delta
 from mv_song_pack import MAX_MOTION, _archive, _json as _archive_json, _previous_entries, _read_package
 from mv_studio_manage import _package_version
+from sifac_pack_gate import require_song_pack_gate
 
 
 LEGACY_ARCHIVE_SHA256 = "1d7fdb8bfa2fab89e87fecb968de02f220e7d7a2f31ba39072a172cdd0cb01f5"
@@ -329,6 +330,8 @@ def build(archive, output, timelines, body, prop=None, *, stages=None, legacy_ar
             from build_mv_song_pack import _verify_written
 
             _verify_written(package)
+        # The revision's body travel must equal the pack it was built from (no hidden division).
+        require_song_pack_gate(package, reference=archive)
         package.chmod(0o600)
         os.link(package, output)
 

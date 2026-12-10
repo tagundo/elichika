@@ -29,6 +29,8 @@ __pycache__/
 # The pinned SIFAC stage library (embedded with go:embed) and its shared Go/Python test cases.
 !/assetdata/sifac_stage_library.json
 !/tests/fixtures/sifac_stage_library_cases.json
+# The pinned node-scaling gate data (stock binding tables and suit NodeScaling of 61 scanned suits).
+!/qa/native-mv/server/data/nodescale_data.json
 
 # Managed APK runtime state and private update backups.
 /.payload-upgrade/
