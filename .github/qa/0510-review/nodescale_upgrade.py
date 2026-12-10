@@ -33,7 +33,6 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
-import subprocess
 from tempfile import TemporaryDirectory
 
 SEED_USER = 540550
@@ -45,6 +44,7 @@ KEYS = {'u_status': ('user_id',), 'u_suit': ('suit_master_id',), 'u_member': ('m
         'u_live_deck': ('user_live_deck_id',), 'u_last_play_live_difficulty_deck': ('live_difficulty_id',)}
 ROLLBACK_JOURNALS = {'delete', 'truncate', 'persist'}
 SIDE_FILES = ('-journal', '-wal', '-shm')
+STAGING = '/data/local/tmp/nodescale-upgrade-userdata.db'
 
 
 def _fail(message):
@@ -347,17 +347,25 @@ def seed(device, root, profile, pins):
         receipt['planned'] = encode_plan(rows, userdata)
         edited = userdata.read_bytes()
         receipt['localSha256'] = sha256(edited).hexdigest()
-        # Write back only if nothing touched the file meanwhile, with the server still stopped and no journal.
-        _stopped(device, root)
-        _ensure(not _side_files(device, path) and _device_sha(device, path) == receipt['deviceSha256Before'],
-                'userdata.db changed on the device before the synthetic player was written')
         import nodescale_costumes as costumes
         _ensure(costumes.SAFE_PATH.fullmatch(path) is not None, f'Unsafe Android path {path}')
-        with open(userdata, 'rb') as source:
-            subprocess.run([*device.command, 'exec-in', f'cat > {path}'], stdin=source, stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE, timeout=120, check=True)
+        # adb exec-in returns once the host has sent stdin, not when the device has written it (runs 48469287827 and
+        # 48469320075 read a different hash right after it). So: push to a staging file (adb sync, then hash it), and
+        # copy it over userdata.db in place with a shell command whose exit adb waits for; the inode stays the same.
+        device.run('push', str(userdata), STAGING, timeout=120)
+        try:
+            staged = _device_sha(device, STAGING)
+            _ensure(staged == receipt['localSha256'], f'The staged userdata.db differs: {staged} != {receipt["localSha256"]}')
+            # Write back only if nothing touched the file meanwhile, with the server still stopped and no journal.
+            _stopped(device, root)
+            _ensure(not _side_files(device, path) and _device_sha(device, path) == receipt['deviceSha256Before'],
+                    'userdata.db changed on the device while the synthetic player was staged')
+            device.run('shell', 'cat', STAGING, '>', path, timeout=120)
+        finally:
+            device.run('shell', 'rm', '-f', STAGING, timeout=30, required=False)
     receipt['deviceSha256After'] = _device_sha(device, path)
-    _ensure(receipt['deviceSha256After'] == receipt['localSha256'], 'The device did not keep the seeded userdata.db')
+    _ensure(receipt['deviceSha256After'] == receipt['localSha256'],
+            f'The device did not keep the seeded userdata.db: {receipt["deviceSha256After"]} != {receipt["localSha256"]}')
     _ensure(_file_mode(device, path) == receipt['fileMode'] and _inode(device, path) == receipt['inode'],
             'Writing userdata.db changed its owner, mode or inode')
     with TemporaryDirectory(prefix='nodescale-upgrade-') as folder:
