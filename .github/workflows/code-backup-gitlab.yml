@@ -1,0 +1,96 @@
+name: Code backup to GitLab
+
+# Copies every branch and tag of tagundo/elichika and tagundo/SIFAS-MODDING-HELPING-TOOLS to
+# private GitLab projects of the owner of the GITLAB_TOKEN secret (same project names), once a
+# day. The first run creates the GitLab projects; GitLab makes a project created by a push
+# private.
+#
+# GITLAB_TOKEN: a GitLab personal access token with the write_repository and read_user scopes.
+# It expires on the date set when it was made. After that the run fails and GitHub sends a
+# failure email: make a new token and replace the secret.
+#
+# Code only: release files, issues and pull requests are not copied. A branch or tag deleted on
+# GitHub stays on GitLab. The GitLab account name is masked in the logs, because this
+# repository's logs are public.
+
+on:
+  schedule:
+    - cron: '23 18 * * *' # 03:23 KST
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/code-backup-gitlab.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: code-backup-gitlab
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: github.repository == 'tagundo/elichika'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        repo: [elichika, SIFAS-MODDING-HELPING-TOOLS]
+    steps:
+      - name: Copy ${{ matrix.repo }} to GitLab
+        env:
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+          REPO: ${{ matrix.repo }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          if [ -z "${GITLAB_TOKEN:-}" ]; then
+            echo "::error::The GITLAB_TOKEN secret is missing."
+            exit 1
+          fi
+
+          if ! account_json="$(curl -fsS --retry 3 --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" https://gitlab.com/api/v4/user)"; then
+            echo "::error::GitLab refused the GITLAB_TOKEN secret. It may have expired, or it lacks the read_user scope. Make a new token and replace the secret."
+            exit 1
+          fi
+          gitlab_user="$(jq -r '.username // empty' <<<"$account_json")"
+          if [ -z "$gitlab_user" ]; then
+            echo "::error::GitLab did not return an account name for the token."
+            exit 1
+          fi
+          echo "::add-mask::${gitlab_user}"
+
+          git clone --bare --quiet "https://github.com/tagundo/${REPO}.git" source.git
+          cd source.git
+          dest="https://backup:${GITLAB_TOKEN}@gitlab.com/${gitlab_user}/${REPO}.git"
+
+          # No --prune: a branch or tag deleted on GitHub is kept on GitLab.
+          # ci.skip: GitLab starts no pipeline for the copied code.
+          pushed=0
+          for attempt in 1 2 3; do
+            if git -c credential.helper= push --quiet --push-option=ci.skip "$dest" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'; then
+              pushed=1
+              break
+            fi
+            echo "Push attempt ${attempt} failed."
+            sleep $((attempt * 20))
+          done
+          if [ "$pushed" != 1 ]; then
+            echo "::error::Could not push ${REPO} to GitLab."
+            exit 1
+          fi
+
+          # Every GitHub branch and tag must now be on GitLab at the same commit.
+          git for-each-ref --format='%(objectname) %(refname)' refs/heads refs/tags | sort > ../github-refs.txt
+          git -c credential.helper= ls-remote --heads --tags "$dest" | awk '$2 !~ /\^\{\}$/ {print $1" "$2}' | sort > ../gitlab-refs.txt
+          missing="$(comm -23 ../github-refs.txt ../gitlab-refs.txt | wc -l)"
+          total="$(wc -l < ../github-refs.txt)"
+          echo "${REPO}: ${total} branches and tags on GitHub, ${missing} missing or different on GitLab."
+          echo "- ${REPO}: ${total} branches and tags copied, ${missing} missing or different" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$missing" != 0 ]; then
+            comm -23 ../github-refs.txt ../gitlab-refs.txt | awk '{print $2}' | head -20
+            echo "::error::${missing} branches or tags of ${REPO} are not on GitLab at the GitHub commit."
+            exit 1
+          fi
