@@ -4,12 +4,18 @@
 What belongs to the song is decided from, in order:
 
 1. the install record kept by mv_song_pack (``mv_song_ledger``) when its catalog is the one in the
-   game: every row and file of every version of the pack is known exactly;
-2. otherwise an MV file in the MV folders whose catalog (or one of its earlier versions) matches the
-   installed one (songs installed before the install record existed);
+   game: the rows of the installed catalog, without the rows the install found already present
+   (its claims: original game data is never removed; a row an MV file installed before install
+   records may have added goes only when it looks like MV-file data);
+2. otherwise an MV file in the MV folders with exactly the installed catalog (songs installed
+   before the install record existed): its rows that look like MV-file data;
 3. otherwise the song's own rows in the game catalogs: rows keyed by the song's IDs, plus asset rows
    that only this song uses and that point at MV files (``mvstudio_*``). Rows that look like
    original game data (short asset keys, stock packs) are never removed this way.
+
+Earlier versions of the pack never decide which rows go: an update already replaced their rows.
+Only their MV files' own pack rows (``mvstudio_*``), which an update keeps, are taken when nothing
+names them any more.
 
 Rows another song still uses stay. Player data is updated in the same transaction: records of the
 song are deleted, and a deck, MV deck or home screen that uses one of the song's own costumes gets
@@ -272,6 +278,11 @@ class _Rows:
         return dict(zip(columns, row)) if row is not None else {}
 
 
+def _key_text(key):
+    """A row key as one line of text for the review."""
+    return " · ".join(value.decode("ascii", "replace") if isinstance(value, bytes) else str(value) for value in key)
+
+
 def _library(pack):
     """A SIFAC stage library pack: shared downloadable data that Remove MV never touches."""
     return isinstance(pack, str) and pack.startswith("sifacstage_")
@@ -374,7 +385,7 @@ def _known(db, root, live_id, pack_dirs):
         receipt = None
     catalogs, seen = [], set()
 
-    def add(digest, delta, state, revision, source):
+    def add(digest, delta, state, revision, source, claims=None):
         if digest in seen or not isinstance(delta, dict):
             return
         try:
@@ -383,11 +394,11 @@ def _known(db, root, live_id, pack_dirs):
             return
         seen.add(digest)
         catalogs.append({"digest": digest, "state": state, "revision": revision, "source": source,
-                         "rows": _catalog_keys(delta)})
+                         "rows": _catalog_keys(delta), "claims": claims})
 
     for entry in entries:
         add(entry["digest"], ledger.decode(entry["catalog"], entry["digest"]), entry["state"], entry["revision"],
-            "record")
+            "record", ledger.read_claims(entry))
     installed = db.execute("SELECT 1 FROM main.m_live WHERE live_id=?", (live_id,)).fetchone() is not None
     pack = None
     if any(entry["digest"] == receipt and entry["state"] == "installed" for entry in entries) and receipt in seen:
@@ -410,8 +421,13 @@ def _known(db, root, live_id, pack_dirs):
             mode = "incomplete" if entries else None
     order = {"installed": 0, "pending": 1, "predecessor": 2}
     catalogs.sort(key=lambda item: (order.get(item["state"], 3), -(item["revision"] or 0)))
+    current = None
+    if mode == "record":
+        current = next(item for item in catalogs if item["digest"] == receipt)
+    elif mode == "pack":
+        current = next((item for item in catalogs if item["digest"] == pack["digest"]), None)
     return {"entries": entries, "receipt": receipt, "mode": mode, "installed": installed, "catalogs": catalogs,
-            "pack": pack}
+            "pack": pack, "current": current}
 
 
 def _song_row(db, live_id):
@@ -429,6 +445,45 @@ def _merged(catalogs):
             for key, value in keyed.items():
                 rows.setdefault(table, {}).setdefault(key, value)
     return rows
+
+
+_FILENAMES = {schema: filename for filename, schema in SCHEMAS.items()}
+
+
+def _claim(claims, schema, table, key):
+    """'foreign', 'unverified' or None (the install added the row) for a row of the installed catalog."""
+    if claims is None:
+        return "unverified"  # damaged claims: nothing proves the install added any row
+    place = (_FILENAMES.get(schema), table)
+    for kind in ledger.CLAIMS:
+        if key in claims.get(kind, {}).get(place, ()):
+            return kind
+    return None
+
+
+def _ownership(known, live_id):
+    """owned(schema, table, key, looks_like_mv_data): whether removing the song may take this row."""
+    mode = known["mode"]
+    current = known.get("current")
+    fresh = current["rows"] if current is not None else {}
+    claims = current.get("claims") if current is not None else None
+    packs = {key for catalog in known["catalogs"] for schema in ASSETS
+             for key in catalog["rows"].get((schema, "m_asset_pack"), {}) if _PACK.fullmatch(str(key[0]))}
+
+    def owned(schema, table, key, heuristic):
+        if mode == "derived":
+            return heuristic
+        if table == "m_asset_pack" and key in packs:
+            # An MV file's own pack row (never original game data); an update keeps older versions' rows.
+            return True
+        if key not in fresh.get((schema, table), {}):
+            return False
+        if mode != "record":
+            return heuristic  # the installed catalog, but not which rows its install found present
+        claim = _claim(claims, schema, table, key)
+        return claim is None or claim == "unverified" and heuristic
+
+    return fresh, owned
 
 
 def _pack_used(rows, schema, pack, *, main_too=True):
@@ -505,11 +560,7 @@ def _costumes(rows, live_id, kept):
 
 
 def _plan_rows(rows, known, live_id):
-    strict = known["mode"] in ("record", "pack", "incomplete")
-    fresh = _merged(known["catalogs"])
-
-    def owned(schema, table, key, heuristic):
-        return key in fresh.get((schema, table), {}) if strict else heuristic
+    fresh, owned = _ownership(known, live_id)
 
     asset = live_id * 100 + 1
     kept, library = [], []
@@ -537,7 +588,8 @@ def _plan_rows(rows, known, live_id):
                 rows.take("main", table, f"{_quote(column)} IN ({_marks(difficulties)})", difficulties)
     consts |= {key[0] for key in fresh.get(("main", "m_live_difficulty_const"), {})}
     for const in sorted(consts, key=repr):
-        if not rows.remains("main", "m_live_difficulty", "difficulty_const_master_id=?", (const,)):
+        if not rows.remains("main", "m_live_difficulty", "difficulty_const_master_id=?", (const,)) and owned(
+                "main", "m_live_difficulty_const", (const,), type(const) is int and const // 1000 == live_id):
             rows.take("main", "m_live_difficulty_const", "id=?", (const,))
 
     asset_row = _row(db, "SELECT * FROM main.m_live_3d_asset WHERE id=?", (asset,))
@@ -564,7 +616,8 @@ def _plan_rows(rows, known, live_id):
             kept.append(f"dictionary:{key}")
             continue
         for schema in DICTIONARIES:
-            rows.take(schema, "m_dictionary", "id=?", (key,))
+            if owned(schema, "m_dictionary", (key,), key.startswith("elichika_mv_")):
+                rows.take(schema, "m_dictionary", "id=?", (key,))
 
     # Shared catalog rows: only where nothing that stays uses them any more.
     assets = [asset_row] if asset_gone else []
@@ -650,12 +703,15 @@ def _plan_rows(rows, known, live_id):
             rows.take(schema, "member_model", "asset_path=?", (model,))
             rows.take(schema, "member_model_dependency", "asset_path=?", (model,))
     return {"difficulties": difficulties, "suits": suits, "kept": kept, "library": library, "fresh": fresh,
-            "owned": owned, "assetGone": asset_gone}
+            "owned": owned, "assetGone": asset_gone, "known": _merged(known["catalogs"])}
 
 
-def _attributed(rows, known, fresh, live_id):
-    """The MV files (``mvstudio_*``) this song brought: from its catalogs, records and removed rows."""
-    packs = {key[0] for schema in ASSETS for key in fresh.get((schema, "m_asset_pack"), {})}
+def _attributed(rows, known, catalogs, live_id):
+    """The MV files (``mvstudio_*``) this song brought: from its catalogs, records and removed rows.
+
+    Only MV files that no catalog names any more ever leave static/, so every known version counts.
+    """
+    packs = {key[0] for schema in ASSETS for key in catalogs.get((schema, "m_asset_pack"), {})}
     for entry in known["entries"]:
         packs.update(Path(path).name for path in entry["files"] if path.startswith("static/"))
     song = rows.db.execute(f"SELECT owned FROM main.{SONGS} WHERE live_id=?", (live_id,)).fetchone() if rows.exists(
@@ -935,8 +991,8 @@ def _plan(db, root, live_id, pack_dirs):
     _require(known["mode"] is not None and manage.pack_installed(db, live_id), SELECT)
     title = _title(db, rows, live_id, known)
     plan = _plan_rows(rows, known, live_id)
-    fresh, owned = plan["fresh"], plan["owned"]
-    packs = _attributed(rows, known, fresh, live_id)
+    owned = plan["owned"]
+    packs = _attributed(rows, known, plan["known"], live_id)
     for schema in ASSETS:
         if rows.exists(schema, "m_asset_pack"):
             rows.read_pack_names(schema, set(packs) | {pack for (pack,) in db.execute(
@@ -947,7 +1003,7 @@ def _plan(db, root, live_id, pack_dirs):
 
     base = 1_000_000_000 + live_id * 10
     suit_members = {}
-    for key, (_, value) in fresh.get(("main", "m_suit"), {}).items():
+    for key, (_, value) in plan["known"].get(("main", "m_suit"), {}).items():
         suit_members.setdefault(key[0], value.get("member_m_id"))
     for suit in (base + position for position in _SLOTS):
         row = rows.values("main", "m_suit", (suit,), ["member_m_id"])
@@ -974,17 +1030,18 @@ def _plan(db, root, live_id, pack_dirs):
     named = {pack for schema in ASSETS for pack in present if _pack_used(rows, schema, pack)
              or rows.remains(schema, "m_asset_pack", "pack_name=?", (pack,))}
     named |= manage._packs_named_region(root, "jp", set(present))
-    counts = {}
+    counts, listed = {}, {}
     for (schema, table), keys in sorted(rows.keys.items()):
         label = "masterdata" if schema == "main" else schema
         counts.setdefault(label, {})[table] = len(keys)
+        listed.setdefault(label, {})[table] = sorted(_key_text(key) for key in keys)
     summary = {
         "liveId": live_id, "title": title, "kind": "pack" if known["installed"] else "incomplete",
         "source": known["mode"], "packFile": known["pack"]["file"] if known.get("pack") else None,
         "installedDigest": known["receipt"] or (known["pack"] or {}).get("digest"),
         "versions": [{"digest": catalog["digest"], "state": catalog["state"], "revision": catalog["revision"]}
                      for catalog in known["catalogs"]],
-        "difficulties": plan["difficulties"], "rows": counts,
+        "difficulties": plan["difficulties"], "rows": counts, "rowKeys": listed,
         "mainPackage": {schema: "restored" if value["restored"] else "recounted" for schema, value in main.items()},
         "droppedTables": drops, "files": files,
         "packs": {"move": sorted(set(present) - named), "kept": sorted(set(present) & named),
@@ -992,7 +1049,11 @@ def _plan(db, root, live_id, pack_dirs):
         "users": dict(sorted(users["counts"].items())), "costumes": users["costumes"], "kept": sorted(plan["kept"]),
         "library": sorted(plan["library"]),
     }
-    review = {"summary": summary, "blocked": blocked}
+    # The token covers every row by its key, and every player row the removal changes.
+    players = [[table, where, [repr(value) for value in values]] for table, where, values in users["deletes"]]
+    players += [[table, column, repr(value), [repr(item) for item in scope]]
+                for table, column, value, scope in users["updates"]]
+    review = {"summary": summary, "blocked": blocked, "players": players}
     token = sha256(_canonical(review).encode()).hexdigest()
     return {"review_token": token, "summary": summary, "blocked": blocked}, {
         "rows": rows, "main": main, "drops": drops, "users": users, "packs": packs, "present": present}
@@ -1245,8 +1306,13 @@ def _print_review(review):
     summary = review["summary"]
     print(f"MV {summary['liveId']}: {summary['title']}")
     print(f"  Found by: {summary['source']}" + (f" ({summary['packFile']})" if summary["packFile"] else ""))
+    keys = summary.get("rowKeys") or {}
     for label, tables in summary["rows"].items():
         print(f"  {label}: " + ", ".join(f"{table} {count}" for table, count in tables.items()))
+        for table in tables:
+            listed = (keys.get(label) or {}).get(table) or []
+            if listed:
+                print(f"    {table}: " + ", ".join(listed[:8]) + (f", … (+{len(listed) - 8})" if len(listed) > 8 else ""))
     for entry in summary["files"]:
         print(f"  file: {entry['path']}")
     for pack in summary["packs"]["move"]:

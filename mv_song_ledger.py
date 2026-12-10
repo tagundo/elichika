@@ -7,6 +7,12 @@ stopped before its catalog transaction committed stays ``pending``). A row keeps
 catalog bytes (zlib) and the files the install published with their sizes and SHA-256, so
 removal never has to guess which rows and files a pack song owns.
 
+A row also keeps the install's ``claims``: the catalog rows the install found already in the game
+and did not add itself. ``foreign`` rows were there before any recorded pack (original game data,
+or an MV Studio song); ``unverified`` rows may have come from an MV file installed before install
+records existed. Remove MV never deletes a foreign row, and deletes an unverified one only when it
+looks like MV-file data.
+
 The first pack install that changes an asset catalog's ``main`` package also records that
 package's header, so removing the last pack song can restore the original header exactly.
 
@@ -27,11 +33,12 @@ import zlib
 INSTALLS = "_elichika_mv_song_pack_install"
 ORIGINS = "_elichika_mv_song_pack_main_origin"
 STATES = ("pending", "installed", "predecessor")
+CLAIMS = ("foreign", "unverified")
 MAX_JSON = 2 << 20
 _MASTER = "masterdata.db"
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 _ROLLBACK_JOURNALS = {"delete", "truncate", "persist"}
-_FIELDS = ("state", "pack_sha256", "pack_file", "pack_name", "target", "revision", "catalog", "files")
+_FIELDS = ("state", "pack_sha256", "pack_file", "pack_name", "target", "revision", "catalog", "files", "claims")
 
 
 def _require(condition, message):
@@ -57,7 +64,7 @@ def ensure_tables(connection, schema="main"):
         connection.execute(
             f"CREATE TABLE {schema}.{INSTALLS} (live_id INTEGER NOT NULL, digest TEXT NOT NULL, "
             "state TEXT NOT NULL, pack_sha256 TEXT, pack_file TEXT, pack_name TEXT, target TEXT, revision INTEGER, "
-            "catalog BLOB NOT NULL, files TEXT NOT NULL, recorded_at INTEGER NOT NULL, "
+            "catalog BLOB NOT NULL, files TEXT NOT NULL, claims TEXT, recorded_at INTEGER NOT NULL, "
             "PRIMARY KEY (live_id, digest))")
     if not _exists(connection, schema, ORIGINS):
         connection.execute(f"CREATE TABLE {schema}.{ORIGINS} (catalog TEXT PRIMARY KEY, version TEXT NOT NULL, "
@@ -95,7 +102,46 @@ def _files(files):
     return json.dumps({path: list(entry) for path, entry in sorted(files.items())}, separators=(",", ":"))
 
 
-def _values(live_id, digest, state, record, raw):
+def _key(value):
+    return isinstance(value, list) and 0 < len(value) <= 8 and all(
+        type(item) is int or isinstance(item, str) and len(item) <= 400 for item in value)
+
+
+def _claims(claims):
+    """The canonical JSON of an install's claims, or None when it found nothing already present."""
+    if claims is None:
+        return None
+    _require(isinstance(claims, dict) and set(claims) <= set(CLAIMS) and all(
+        isinstance(catalogs, dict) and all(
+            isinstance(filename, str) and len(filename) <= 64 and isinstance(tables, dict) and all(
+                isinstance(table, str) and len(table) <= 64 and isinstance(keys, list) and all(map(_key, keys))
+                for table, keys in tables.items())
+            for filename, tables in catalogs.items())
+        for catalogs in claims.values()), "Invalid MV install record.")
+    cleaned = {kind: {filename: {table: sorted(keys, key=json.dumps) for table, keys in sorted(tables.items()) if keys}
+                      for filename, tables in sorted(catalogs.items())}
+               for kind, catalogs in sorted(claims.items())}
+    cleaned = {kind: {filename: tables for filename, tables in catalogs.items() if tables}
+               for kind, catalogs in cleaned.items()}
+    cleaned = {kind: catalogs for kind, catalogs in cleaned.items() if catalogs}
+    return json.dumps(cleaned, sort_keys=True, separators=(",", ":")) if cleaned else None
+
+
+def read_claims(entry):
+    """{kind: {(filename, table): {key tuple}}} of a record's claims; damaged claims count as unverified."""
+    text = entry.get("claims") if isinstance(entry, dict) else None
+    if text is None:
+        return {kind: {} for kind in CLAIMS}
+    try:
+        value = json.loads(_claims(json.loads(text)) or "{}")
+    except (ValueError, TypeError):
+        return None
+    return {kind: {(filename, table): {tuple(key) for key in keys}
+                   for filename, tables in value.get(kind, {}).items() for table, keys in tables.items()}
+            for kind in CLAIMS}
+
+
+def _values(live_id, digest, state, record, raw, claims=None):
     _require(type(live_id) is int and 0 < live_id < 2**31 and isinstance(digest, str) and _SHA256.fullmatch(digest)
              and state in STATES, "Invalid MV install record.")
     _require(isinstance(raw, (bytes, bytearray)) and sha256(raw).hexdigest() == digest,
@@ -108,7 +154,8 @@ def _values(live_id, digest, state, record, raw):
     revision = record.get("revision")
     _require(revision is None or type(revision) is int, "Invalid MV install record.")
     return {"state": state, "pack_sha256": pack, "pack_file": texts[0], "pack_name": texts[1], "target": texts[2],
-            "revision": revision, "catalog": encode(raw), "files": _files(record.get("files") or {})}
+            "revision": revision, "catalog": encode(raw), "files": _files(record.get("files") or {}),
+            "claims": _claims(claims)}
 
 
 def _current(connection, schema, live_id, digest):
@@ -142,12 +189,16 @@ def _unchanged(current, values):
     return True
 
 
-def record_installed(connection, live_id, digest, record, schema="main"):
-    """Inside the install transaction: the catalog now in the game, and the versions it replaces."""
+def record_installed(connection, live_id, digest, record, schema="main", claims=None):
+    """Inside the install transaction: the catalog now in the game, and the versions it replaces.
+
+    ``claims`` names the catalog rows the install found already present and did not take over from
+    an earlier recorded version of this song or from another recorded pack song (see read_claims).
+    """
     _require(isinstance(record, dict), "Invalid MV install record.")
     schema = _schema(schema)
     ensure_tables(connection, schema)
-    values = _values(live_id, digest, "installed", record, record.get("catalog"))
+    values = _values(live_id, digest, "installed", record, record.get("catalog"), claims)
     connection.execute(f"UPDATE {schema}.{INSTALLS} SET state='predecessor' WHERE live_id=? AND digest<>? "
                        "AND state='installed'", (live_id, digest))
     _upsert(connection, schema, live_id, digest, values)
