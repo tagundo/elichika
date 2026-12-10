@@ -118,7 +118,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                   source_draw_order=False, byte_quantized_ramps=False, time_varying_takes=False,
                   restore_rest_on_removal=False, l0_lane_ends=False, loop2="lane", material_lane_ends=False,
                   skinned_draws=False, skin_template=None, node_near_fade=None, cull_rule="generic",
-                  bc7_reserved="pillow", uv_transform="ignore"):
+                  bc7_reserved="pillow", uv_transform="ignore", env_programs=None):
     """Compose the editor stage and its motion document.
 
     ``skip_empty_laser_rig`` (default off = the previous behaviour): when the song resolves no source laser
@@ -200,6 +200,13 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     tc.y = scl.y*(v + ofs.y - 1) + 1) after the other bindings (``stage_material_uv``, A10b): ``_MainTex`` m_Scale =
     (scl.x, scl.y), m_Offset = (ofs.x*scl.x, -ofs.y*scl.y), and the decoded wrap on the material's Texture2D; a
     transformed material's shader must consume ``_MainTex_ST``. The receipt gains ``sourceUvTransforms``.
+
+    ``env_programs`` (default None = the previous behaviour: a material's MAD environment cube is bound whenever its
+    MAD row names one): the path of the PS4 shader archive (shader/ps4/sh_custom.pac). A material keeps its
+    environment cube only when the pixel program it binds declares the sampler tEnvMap in every variant; a program
+    that declares it in no variant never samples the cube, so the binding is dropped (``stage_environment_programs``,
+    R18c: st011 syanderia_mt binds ll3model-10000000, which has no tEnvMap). The receipt gains
+    ``sourceEnvironmentPrograms``.
     """
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
@@ -219,9 +226,17 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
             "The source cull rule needs the source render states.")
     require(bc7_reserved in ("pillow", "zero"), "Choose a supported BC7 reserved-mode decode rule.")
     require(uv_transform in ("ignore", "mate"), "Choose a supported source texcoord transform rule.")
+    require(env_programs is None or Path(env_programs).is_file(), "Choose the PS4 shader archive sh_custom.pac.")
     pac = stage_pac or source_dir / "stage/st001.pac"
     stage = sifac_stage_source.load_native(pac, **({"skinned_draws": True} if skinned_draws else {}),
                                            **({"bc7_reserved": bc7_reserved} if bc7_reserved != "pillow" else {}))
+    environment = None
+    if env_programs is not None:
+        from stage_environment_programs import plan_environment_programs
+
+        sources, environment = plan_environment_programs(stage["sourceMaterialEmission"],
+                                                         Path(env_programs).read_bytes())
+        stage = {**stage, "sourceMaterialEmission": sources}
     cube_decode = None
     if bc7_reserved != "pillow":
         from webtools.core.sifac_stage_cube import BC7_RESERVED_RULE
@@ -432,6 +447,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                           **({"laserRigSkipped": True} if empty_lasers else {}),
                           **({"byteQuantizedRamps": byte_ramps} if byte_ramps is not None else {}),
                           **({"cubeDecode": cube_decode} if cube_decode is not None else {}),
+                          **({"sourceEnvironmentPrograms": environment} if environment is not None else {}),
                           **({"sourceLaneEnds": lane_ends} if lane_ends is not None else {}),
                           **({"timeVaryingTakes": takes_receipt} if takes_receipt is not None else {})}
 
@@ -491,6 +507,9 @@ def main():
     parser.add_argument("--uv-transform", choices=("ignore", "mate"), default="ignore",
                         help="mate applies each source material's MATE texcoord offset / scale and wrap to its main "
                              "texture (_MainTex m_Scale / m_Offset, Texture2D wrap); ignore keeps the template values.")
+    parser.add_argument("--env-programs", type=Path,
+                        help="PS4 shader archive sh_custom.pac: keep a material's environment cube only when its "
+                             "pixel program samples tEnvMap.")
     parser.add_argument("--cull-rule", choices=("generic", "mesh_5e"), default="generic",
                         help="With --source-render-states: mesh_5e culls each material as the source draws it (BML "
                              "MESH +0x5e == 0 -> Back, otherwise none); generic keeps Back everywhere.")
@@ -527,7 +546,9 @@ def main():
                                           **({"bc7_reserved": args.bc7_reserved}
                                              if args.bc7_reserved != "pillow" else {}),
                                           **({"uv_transform": args.uv_transform}
-                                             if args.uv_transform != "ignore" else {}))
+                                             if args.uv_transform != "ignore" else {}),
+                                          **({"env_programs": args.env_programs}
+                                             if args.env_programs is not None else {}))
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
     (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")
