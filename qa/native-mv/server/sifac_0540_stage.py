@@ -83,7 +83,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                   include_spotlight_shafts=False, standalone_spotlight_shafts=False, include_cracker_particles=False,
                   stage_pac=None, stage_timeline_path=None, score_path=None, duration=DURATION,
                   controller_palette=(9, 9), skip_empty_laser_rig=False, program_less_blend=False,
-                  coplanar_layer_order=False):
+                  coplanar_layer_order=False, byte_quantized_ramps=False):
     """Compose the editor stage and its motion document.
 
     ``skip_empty_laser_rig`` (default off = the previous behaviour): when the song resolves no source laser
@@ -97,6 +97,11 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     ``coplanar_layer_order`` (default off = the previous behaviour): give each group of opaque source materials
     that lie on one identical plane the render queues ``2000 + rank`` of their ascending MAD priority
     (``stage_material_order``). No depth offset and no geometry change; the receipt lists every group.
+
+    ``byte_quantized_ramps`` (default off = the previous behaviour, which rejects such a ramp): a packed colour
+    channel (code 6/9) that interpolates between two distinct stored bytes becomes one held key per changed
+    60 fps lane frame, ``(trunc(lerp(source)) & 255) / 255`` (``compile_native_material_curves``). The receipt
+    lists the quantized channels and their key counts.
     """
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
@@ -119,7 +124,15 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     ordinary_stage = {**stage, "sourceSpotlightRotations": {}}
     transforms = sifac_native_stage.build_motion_curves(stage if include_spotlight_shafts else ordinary_stage,
                                                        tracks, duration)
-    materials = sifac_stage_material_motion.compile_native_material_curves(surface, duration=duration)
+    materials = sifac_stage_material_motion.compile_native_material_curves(
+        surface, duration=duration, **({"byte_quantized_ramps": True} if byte_quantized_ramps else {}))
+    byte_ramps = None
+    if byte_quantized_ramps:
+        channels = sifac_stage_material_motion.byte_ramp_channels(surface)
+        counts = {(curve["material"], curve["property"]): len(curve["keys"]) for curve in materials}
+        byte_ramps = {"rule": sifac_stage_material_motion.BYTE_RAMP_RULE,
+                      "channels": [{**row, "keys": counts.get((row["material"], row["property"]), 0)}
+                                   for row in channels]}
     lasers = sifac_native_laser.compile_schedule(stage_timeline, controls["gimmick_data.gmk"], controls["laser_data.lsb"],
                                                  stage["hierarchy"], audio_lead=lead, tempos=tempos, duration=duration)
     empty_lasers = skip_empty_laser_rig and not lasers["emitters"]
@@ -207,7 +220,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                           "laserTextureSha256": None if texture is None else texture["sourceSha256"],
                           "materialCurves": len(motion["materialCurves"]), "transformCurves": len(transforms),
                           "sourceEffectPlan": describe_effects(stage_timeline, tracks),
-                          **({"laserRigSkipped": True} if empty_lasers else {})}
+                          **({"laserRigSkipped": True} if empty_lasers else {}),
+                          **({"byteQuantizedRamps": byte_ramps} if byte_ramps is not None else {})}
 
 
 def main():
@@ -233,6 +247,8 @@ def main():
                         help="Bind program-less source materials with a decoded blend preset to Elichika/StageAdditive.")
     parser.add_argument("--coplanar-layer-order", action="store_true",
                         help="Order coplanar opaque source materials by their MAD priority (render queue 2000 + rank).")
+    parser.add_argument("--byte-quantized-ramps", action="store_true",
+                        help="Hold packed colour ramps (code 6/9) at their stored byte for every 60 fps lane frame.")
     args = parser.parse_args()
     timing = (args.stage_timeline, args.score, args.duration)
     require(all(value is None for value in timing) or all(value is not None for value in timing),
@@ -249,7 +265,8 @@ def main():
                                           controller_palette=args.controller_palette or (9, 9),
                                           skip_empty_laser_rig=args.skip_empty_laser_rig,
                                           program_less_blend=args.program_less_blend,
-                                          coplanar_layer_order=args.coplanar_layer_order)
+                                          coplanar_layer_order=args.coplanar_layer_order,
+                                          byte_quantized_ramps=args.byte_quantized_ramps)
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
     (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")
