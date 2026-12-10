@@ -1,0 +1,266 @@
+"""Gates of the generic SIFAC base port (port_song P11). Every gate returns {"gate", "pass", ...evidence}.
+
+G-NS      the FIXED node-scaling gate (nodescale_safe.py, pinned by sha256) on the finished pack, with the source root
+          motion of every body clip (--source-travel) and --require-proof: travel on Reference/Move, Hips_Position X/Z
+          constant, nothing divided by any character's Move value, no scale binding on member nodes, no compiled
+          MemberScale. The converter's own gate (noesis sifac_anim_to_bundle) has already run in P3.
+G-SM      same member + same costume in several slots, static part (same-member/understand/FEATURE.md section 6):
+            (a) every member-bound Timeline track binds a slot path /EntryPoint/Live/Members/MemberN[/Model];
+            (b) no Material object is shared between a member body bundle and a prop / spotlight bundle in the pack;
+            (d) no hand-prop material is a body material.
+          (c) per-actor material limits and the runtime proof are device checks (QA scenario S3).
+G-LIGHT   performer lighting only through the stage carrier: the pack owns no m_suit / member_model row
+          (no slot costume clone) and, when a stage PAC was used, reports the shared-directional carrier.
+G-LEDGER  sifac_port_ledger.gate: no UNMAPPED / NO_REASON / CONFLICT / DONOR / STALE finding.
+G-SIZE    pack bytes <= 100663296 (96 MiB relay lane).
+G-INSTALL offline install scenarios on a copy of the stock root: fresh, repeat (no change), remove, reinstall.
+G-REPRO   two builds from clean inputs give the same pack sha256.
+"""
+
+from contextlib import closing
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+RELAY_LIMIT = 100663296
+SLOT_PATH = re.compile(r"^/EntryPoint/Live/Members/Member([1-9]|1[0-2])(/Model)?$")
+GATE_SHA256 = "ce8a6d65b0c0bb100023f59351d211d674e9e1038db4bef925fbf760eae4fce0"
+GATE_DATA_SHA256 = "85edcd0ea7264a2d65714c286ac6ee5e3fed9e4f95b2e429fbc2b79cfe6f0a8d"
+
+
+def _sha(path):
+    return sha256(Path(path).read_bytes()).hexdigest()
+
+
+def pinned_gate(gate_path):
+    """The fixed nodescale_safe.py and its data file, refused unless both match the GATE-FIXED pins."""
+    gate_path = Path(gate_path)
+    data = gate_path.parent / "data" / "nodescale_data.json"
+    found = {"gate": _sha(gate_path), "data": _sha(data)}
+    if found != {"gate": GATE_SHA256, "data": GATE_DATA_SHA256}:
+        raise ValueError(f"nodescale_safe.py is not the fixed gate: {found}")
+    return gate_path, found
+
+
+def source_travel_document(clips):
+    """{"clips": {name: rows}} for nodescale_safe --source-travel from noesis source-root files.
+
+    clips: {clip name: (source_root_json_path, dense frame count)}. Rows are the source pelvis samples resampled on
+    the clip's own 60 Hz frame grid, with noesis sifac_anim_to_bundle.source_travel_on_grid (the converter gate's
+    own resampling), so the pack gate compares exactly what the converter gate compared.
+    """
+    from sifac_anim_to_bundle import read_source_root, source_travel_on_grid
+
+    out = {}
+    for name, (path, frames) in clips.items():
+        rows = source_travel_on_grid(read_source_root(path), frames)
+        out[name] = [[float(value) for value in row] for row in rows]
+    return {"clips": out}
+
+
+def gate_nodescale(pack, gate_path, source_travel_json, workdir, python=sys.executable):
+    gate_path, pins = pinned_gate(gate_path)
+    report = Path(workdir) / "gate-nodescale.json"
+    command = [python, "-I", "-B", str(gate_path), "gate", str(pack), "--source-travel", str(source_travel_json),
+               "--require-proof", "--json", str(report)]
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=3600)
+    document = json.loads(report.read_text()) if report.is_file() else {"pass": False, "violations": ["no report"]}
+    r5a = document.get("info", {}).get("R5a")
+    return {"gate": "G-NS", "pass": result.returncode == 0 and document.get("pass") is True,
+            "pins": pins, "returncode": result.returncode, "violations": document.get("violations"),
+            "R5a": [{k: row.get(k) for k in ("clip", "against", "result", "maxWorldDiffM")} for row in r5a]
+            if isinstance(r5a, list) else r5a, "report": str(report)}
+
+
+def _pack_plaintexts(pack):
+    import nodescale_safe
+
+    return nodescale_safe.pack_payloads(pack)
+
+
+def _unity_objects(raw):
+    import UnityPy
+
+    env = UnityPy.load(raw)
+    objects = {}
+    for asset in env.assets:
+        for path_id, obj in asset.objects.items():
+            objects[(asset.name, path_id)] = obj
+    return objects
+
+
+def timeline_member_bindings(raw):
+    """Binding paths of every Timeline track bound to a member (TimelineAssetBindingInfo rows)."""
+    rows = []
+    for obj in _unity_objects(raw).values():
+        if obj.type.name != "MonoBehaviour":
+            continue
+        try:
+            tree = obj.read_typetree()
+        except Exception:  # noqa: BLE001 - not every MonoBehaviour has a readable typetree
+            continue
+        for info in tree.get("bindingInfos") or ():
+            path = info.get("bindObjectPath") or ""
+            if "/Members/" in path or str(info.get("playableAssetPath", "")).startswith(("/Member", "/MemberMotion")):
+                rows.append({"track": info.get("playableAssetPath"), "binding": path})
+    return rows
+
+
+def _materials(raw):
+    names = {}
+    for (cab, path_id), obj in _unity_objects(raw).items():
+        if obj.type.name == "Material":
+            names[(cab, path_id)] = obj.read_typetree()["m_Name"]
+    return names
+
+
+def gate_same_member(pack, catalog_roles):
+    """Static same-member rules (a), (b), (d). catalog_roles: {payload sha256: role} with roles timeline / body /
+    stage / prop / member_model / spotlight / other, from the pack catalog (who uses each payload)."""
+    payloads = _pack_plaintexts(pack)
+    findings, bindings = [], []
+    roles = {}
+    for name, raw in payloads.items():
+        role = catalog_roles.get(name, "other")
+        roles[name] = role
+        if role == "timeline":
+            for row in timeline_member_bindings(raw):
+                bindings.append(row)
+                if not SLOT_PATH.match(row["binding"]):
+                    findings.append({"rule": "a", "detail": f"{row['track']} binds {row['binding']}"})
+    body = {key for name, raw in payloads.items() if roles[name] in ("body", "member_model")
+            for key in _materials(raw)}
+    for name, raw in payloads.items():
+        if roles[name] in ("prop", "spotlight"):
+            shared = body & set(_materials(raw))
+            if shared:
+                findings.append({"rule": "b" if roles[name] == "spotlight" else "d",
+                                 "detail": f"{name} shares {len(shared)} material objects with a body"})
+    return {"gate": "G-SM", "pass": not findings, "findings": findings, "memberBindings": bindings,
+            "roles": dict(sorted(roles.items())),
+            "rulesNotStatic": {"c": "per-actor material limits: device scenario S3 (the stock suit bundles are not in "
+                                    "the pack)",
+                               "runtime": "FOVMOD 'Material isolation: bound (1)' + two slots with one member and "
+                                          "suit: device scenario S3"}}
+
+
+def gate_lighting(pack_result, catalog):
+    suits = catalog.get("catalogs", {}).get("masterdata.db", {}).get("m_suit")
+    models = [table for tables in catalog.get("catalogs", {}).values() for table in tables if table == "member_model"]
+    lighting = pack_result.get("performerLighting") or {}
+    carrier = json.dumps(lighting).find("shared-directional") >= 0
+    return {"gate": "G-LIGHT", "pass": not suits and not models and carrier,
+            "ownedSuits": 0 if not suits else len(suits["rows"]), "memberModelTables": len(models),
+            "sharedDirectionalCarrier": carrier}
+
+
+def gate_size(pack):
+    size = Path(pack).stat().st_size
+    return {"gate": "G-SIZE", "pass": size <= RELAY_LIMIT, "bytes": size, "limit": RELAY_LIMIT}
+
+
+def gate_ledger(ledger):
+    return {"gate": "G-LEDGER", "pass": not ledger["findings"], "summary": ledger["summary"],
+            "findings": ledger["findings"][:50]}
+
+
+def gate_repro(first, second):
+    a, b = _sha(first), _sha(second)
+    return {"gate": "G-REPRO", "pass": a == b, "first": a, "second": b}
+
+
+def _song_rows(root, live_id):
+    with closing(sqlite3.connect((Path(root) / "assets/db/gl/masterdata.db").as_uri() + "?mode=ro", uri=True)) as db:
+        live = db.execute("SELECT live_id, live_member_mapping_id, jacket_asset_path FROM m_live WHERE live_id=?",
+                          (live_id,)).fetchone()
+        mapping = db.execute("SELECT position, member_master_id, suit_master_id FROM m_live_member_mapping "
+                             "WHERE mapping_id=? ORDER BY position", (live_id,)).fetchall()
+    return live, mapping
+
+
+# Rows a removal must leave nowhere: (table, key column, key). The mapping id of an MV-only song is its live id
+# (sifac_port_register.link_parts), its stage master id is STAGE_ID_BASE + live id.
+def _removal_residue(root, live_id):
+    from sifac_port_register import stage_master_id
+
+    keys = (("m_live", "live_id", live_id), ("m_live_mv", "live_id", live_id),
+            ("m_live_difficulty", "live_id", live_id), ("m_live_member_mapping", "mapping_id", live_id),
+            ("m_live_stage", "id", stage_master_id(live_id)))
+    residue = {}
+    with closing(sqlite3.connect((Path(root) / "assets/db/gl/masterdata.db").as_uri() + "?mode=ro", uri=True)) as db:
+        for table, column, key in keys:
+            rows = db.execute(f"SELECT * FROM {table} WHERE {column}=?", (key,)).fetchall()
+            if rows:
+                residue[table] = [list(row) for row in rows]
+    return residue
+
+
+def gate_install(stock, pack, live_id, workdir, previous=()):
+    """Offline install scenarios on one copy of the stock root (sequential, to bound disk use)."""
+    import mv_song_pack
+    import mv_studio_manage as manage
+    from database_maintenance import guard
+
+    pin = _sha(pack)
+    scenarios = []
+    with TemporaryDirectory(prefix="port-install-", dir=workdir) as temporary:
+        root = Path(temporary) / "root"
+        shutil.copytree(stock, root)
+
+        def record(name, function):
+            try:
+                result = function()
+                scenarios.append({"scenario": name, "ok": True, **result})
+            except Exception as error:  # noqa: BLE001 - each scenario is reported
+                scenarios.append({"scenario": name, "ok": False, "error": f"{type(error).__name__}: {error}"})
+
+        for index, older in enumerate(previous):
+            record(f"previous-{index}", lambda older=older: {"install": _brief(mv_song_pack.install_package(
+                root, older, expected_sha256=_sha(older)))})
+
+        def fresh():
+            first = mv_song_pack.install_package(root, pack, expected_sha256=pin)
+            live, mapping = _song_rows(root, live_id)
+            if live is None or not mapping:
+                raise ValueError("the installed song has no m_live / member mapping row")
+            return {"install": _brief(first), "memberMapping": [list(row) for row in mapping]}
+
+        def repeat():
+            again = mv_song_pack.install_package(root, pack, expected_sha256=pin)
+            changes = {key: again["catalog"][key] for key in ("deleted", "inserted", "updated")}
+            if again["filesAdded"] or any(changes.values()):
+                raise ValueError(f"a repeated install changed the root: {changes}")
+            return {"install": _brief(again)}
+
+        def remove():
+            with guard(root):
+                plan = manage.plan_remove_mv_song(root, region="gl", live_id=live_id)
+                manage.remove_mv_song(root, region="gl", live_id=live_id, review_token=plan["review_token"],
+                                      backup=False, log=None)
+            residue = _removal_residue(root, live_id)
+            if residue:
+                raise ValueError(f"the removed song still has catalog rows: {residue}")
+            return {"removed": True, "summary": plan.get("summary")}
+
+        def reinstall():
+            return {"install": _brief(mv_song_pack.install_package(root, pack, expected_sha256=pin))}
+
+        for name, function in (("fresh", fresh), ("repeat", repeat), ("remove", remove), ("reinstall", reinstall)):
+            record(name, function)
+    return {"gate": "G-INSTALL", "pass": all(row["ok"] for row in scenarios), "packSha256": pin,
+            "scenarios": scenarios}
+
+
+def _brief(result):
+    keep = ("liveId", "assetId", "nativeDifficultyId", "pickerStageId", "target", "filesAdded", "revision")
+    brief = {key: result.get(key) for key in keep if key in result}
+    if isinstance(result.get("catalog"), dict):
+        brief["catalog"] = {key: (len(value) if isinstance(value, (list, dict)) else value)
+                            for key, value in result["catalog"].items() if key in ("deleted", "inserted", "updated")}
+    return brief
