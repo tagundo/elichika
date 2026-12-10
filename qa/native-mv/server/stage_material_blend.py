@@ -1,63 +1,207 @@
-"""Bind program-less SIFAC stage materials to their decoded source blend preset (adapter A6, default off).
+"""Apply the decoded SIFAC renderer state of each source material (adapter A6 v2, default off).
 
-A MAD material row whose shader program range is empty binds no stage program. Its draw descriptor
-(MAD w7) byte 1 selects a row of the renderer's blend table. Only rows 0 and 2 of that table are decoded:
+Every MAD material row carries the renderer's fixed-function state (``decode_mad_render_state``, R18 D1
+DECISIONS section 1.3): the blend preset (MAD w7 byte 1, only when w2 & 2; otherwise preset 1 = blending
+off), the depth test and write flags, the alpha test (w3 & 8 && w4 & 8) with its compare code and reference,
+and the lighting flag. This adapter realizes that state, generically and exactly, where the build can express
+it, and leaves every other binding as it was with a reason in the receipt:
 
-    preset 0: colour (SrcAlpha, OneMinusSrcAlpha), alpha (OneMinusDstAlpha, One)
-    preset 2: colour (SrcAlpha, One),              alpha (OneMinusDstAlpha, One)
+- ``builtinUnlit`` / ``builtinUnlitCutout``: a source material with no MAD shader program (shader count 0)
+  is drawn by the renderer's builtin unlit program (fsh 0x1 / 0x800001, and 0x101 with the alpha test).
+  Its colour equation (section 1.2) is::
 
-Those materials receive the same generic SIFAC material emulation as every programmed material
-(``Elichika/StageEmission``: property set, equation and the source emission colour), on a local copy of
-that shader named ``Elichika/StageAdditive``. The copy reads the colour factors from the material's
-``_SrcBlend``/``_DstBlend``/``_ZWrite`` floats (the StageEmission property set) and fixes the alpha factors
-to the source table, the way ``stage_laser_scene.bind_laser_shader`` fixes the laser clone's state. The
-material is drawn in the transparent queue 3000 without depth writes.
+      rgb = (sat(T.rgb * C.rgb) + E.rgb) * E.a        a = sat(T.a * C.a)        C = vertex colour * Mod
 
-Every other preset is left exactly as it was and reported as ``missing`` (gap C2). Culling is not changed:
-the MAD render bit that would select it is not decoded (gap C4), so the copy keeps the stage shader's state.
+  The stock transparent template (AS/General/Transparent) computes ``T * _TintColor * vc`` without the clamp
+  or E, so it cannot express this. The adapter therefore compiles a small generic program,
+  ``Elichika/SIFACBuiltinUnlit`` (and ``...Cutout`` with the alpha test and alpha-to-mask), into a copy of that
+  template through the stage_shader_emission GLSL path: one texture, the vertex colour, ``_TintColor`` (Mod,
+  animated by codes 6/9), ``_EmissiveColor`` (E = BML vEmissionRgba, code 10 animates RGB), the
+  ``_MainTex_ST`` UV transform (codes 4/5), the exact alpha test, and blend, depth and cull as material
+  properties. Lit or fogged program-less rows are not emulated (unresolved).
+- ``emissionCutout``: a programmed material with the alpha test keeps the generic SIFAC material emulation
+  (``Elichika/StageEmission``) on a copy, ``Elichika/StageEmissionCutout``, whose ``_ALPHATEST_ON`` variants
+  clip with the exact source rule instead of ``_Cutoff`` and whose forward pass sets alpha-to-mask.
+- ``emission``: every other programmed material keeps its binding. Notes record what the receipt cannot
+  realize: the unlit flag on an ll3model program (section 1.5e: its effect is not traced), and a blend preset
+  on a programmed material (section 1.5f: ``realized (equivalent)`` only when the alpha that reaches the blend
+  is provably 1).
+
+The alpha test keeps a fragment when ``floor(sat(a) * 255.5) CMP ref`` with the compare codes
+0 never, 1 always, 2 ==, 3 !=, 4 <, 5 <=, 6 >, 7 >= (DECISIONS 1.3/1.5d). Cutout materials write depth and
+draw in queue 2000 (not AlphaTest 2450). Render queues follow DECISIONS section 5: list 1 is
+``2000 + (w7 byte 0 - 128)`` when w2 & 0x20, else 2000; list 2 is 3000. Culling is the generic default
+(Back, the stage shader's), C16: no MAD bit selects it.
 """
 
 from hashlib import sha256
+from io import BytesIO
 import math
+import re
 
+from PIL import Image
 import UnityPy
+from UnityPy.enums import ShaderGpuProgramType
+from UnityPy.export.ShaderConverter import ShaderSubProgram
+from UnityPy.helpers import CompressionHelper
+from UnityPy.streams import EndianBinaryReader
 
 from stage_scene_fixture import require, scene_identity
-from stage_shader_emission import _append, _current_tree
+from stage_shader_emission import _DWORD, _ENTRY, _MAX_BLOB_BYTES, _append, _current_tree, _replace_program_code
 
 
-SHADER = "Elichika/StageAdditive"
-SOURCE_SHADER = "Elichika/StageEmission"
-NEUTRAL_TEXTURE = "StageSurfaceNeutral"
-QUEUE = 3000
-# Unity BlendMode: 1 One, 5 SrcAlpha, 8 OneMinusDstAlpha, 10 OneMinusSrcAlpha.
-PRESETS = {0: (5., 10.), 2: (5., 1.)}
-SOURCE_ALPHA = (8., 1.)
-DEFAULTS = {"_SrcBlend": 5., "_DstBlend": 1., "_ZWrite": 0.}
-_EMISSION_KEYWORD = "_THIRD_TEX_MODE_EMISSIVE"
-_REFLECTION_KEYWORDS = ("_CUBEMAP_BLEND_OP_ADD", "_CUBEMAP_MODE_FRAGMENT", "_CUBEMAP_REFLECTIVITY_VERTEX_ALPHA")
-CULL_NOTE = "unchanged (stage shader Back culling); the MAD render bit for culling is not decoded (C4)"
+SCHEMA = "sifac-source-render-state/2"
+BUILTIN = "Elichika/SIFACBuiltinUnlit"
+BUILTIN_CUTOUT = "Elichika/SIFACBuiltinUnlitCutout"
+EMISSION = "Elichika/StageEmission"
+EMISSION_CUTOUT = "Elichika/StageEmissionCutout"
+TEMPLATE = "AS/General/Transparent"
+BOUND = {"builtinUnlit": BUILTIN, "builtinUnlitCutout": BUILTIN_CUTOUT, "emissionCutout": EMISSION_CUTOUT}
+BASE_QUEUE, TRANSPARENT_QUEUE, DEFAULT_PRIORITY = 2000, 3000, 128
+LEQUAL, ALWAYS, CULL_BACK = 4., 8., 2.
+VERTEX_COLOR_KEYWORD = "_VERTEX_COLOR_ON"
+ALPHA_TEST_KEYWORD = "_ALPHATEST_ON"
+# GCN blend factor and combine names (ModTools MAD_BLEND_FACTOR / MAD_BLEND_COMBINE) -> Unity BlendMode / BlendOp.
+UNITY_BLEND_MODE = {"zero": 0, "one": 1, "dstColor": 2, "srcColor": 3, "oneMinusDstColor": 4, "srcAlpha": 5,
+                    "oneMinusSrcColor": 6, "dstAlpha": 7, "oneMinusDstAlpha": 8, "oneMinusSrcAlpha": 10}
+UNITY_BLEND_OP = {"add": 0, "subtract": 1, "reverseSubtract": 2, "min": 3, "max": 4}
+STATE_PROPERTIES = ("_SrcBlend", "_DstBlend", "_SrcBlendAlpha", "_DstBlendAlpha", "_BlendOp", "_BlendOpAlpha",
+                    "_ZTest", "_ZWrite", "_Cull")
+ALPHA_TEST_PROPERTIES = ("_AlphaTestCompare", "_AlphaTestReference")
+CULL_NOTE = "generic default (Back, the stage shader's culling); no MAD render bit selects culling (C16)"
+RULE = ("MAD render state (R18 D1 DECISIONS 1.3/1.5): preset = w7 byte 1 only when w2 & 2 (else 1 = off); "
+        "program-less rows -> builtin unlit program rgb = (sat(T*C) + E.rgb) * E.a, a = sat(T.a*C.a); "
+        "alpha test (w3 & 8 && w4 & 8) keeps floor(sat(a)*255.5) CMP ref, ZWrite On, alpha-to-mask; "
+        "queue list 1 = 2000 + (w7 byte 0 - 128) when w2 & 0x20 else 2000, list 2 = 3000; cull = generic default")
+_UNLIT_NOTE = ("unlit render flag (F & 2 = 0) on an ll3model program: its effect on the program is not traced "
+               "(DECISIONS 1.5e); the StageEmission mapping is kept")
+_VERTEX_ALPHA_CAVEAT = "vertex alpha = 1 is not verified (DECISIONS 1.5f)"
+
+_FRAGMENT = b"#ifdef FRAGMENT"
+_VERSION = re.compile(rb"\A\n(#version 3[01]0 es)\n")
+_INPUT = re.compile(rb"^((?:layout\(location = \d+\) )?in (?:highp|mediump) (?:vec2|vec4) (vs_TEXCOORD0|vs_COLOR0);)$",
+                    re.MULTILINE)
+_CUTOFF_DECLARATION = b"uniform \tfloat _Cutoff;\n"
+_CUTOFF_USE = re.compile(rb"\n    (\w+(?:\.[xyzw])?) = ([^\n;]+) \+ \(-_Cutoff\);\n")
+_TINT_DECLARATION = b"uniform \tmediump vec4 _TintColor;\n"
+ALPHA_TEST_SOURCE = b"""uniform \tfloat _AlphaTestCompare;
+uniform \tfloat _AlphaTestReference;
+bool sifacAlphaTest(highp float alpha)
+{
+    highp float level = floor(clamp(alpha, 0.0, 1.0) * 255.5);
+    highp float reference = _AlphaTestReference;
+    int compare = int(_AlphaTestCompare + 0.5);
+    return compare == 1 || (compare == 2 && level == reference) || (compare == 3 && level != reference)
+        || (compare == 4 && level < reference) || (compare == 5 && level <= reference)
+        || (compare == 6 && level > reference) || (compare == 7 && level >= reference);
+}
+"""
 
 
-def plan_program_less_blend(render_states, material_names):
-    """Split the program-less source materials into decoded bindings and unchanged ledger rows."""
-    names = set(material_names)
-    bound, unresolved = {}, {}
+def _queue(decoded):
+    if decoded["list"] == 1:
+        return BASE_QUEUE + decoded["priority"] - DEFAULT_PRIORITY
+    return TRANSPARENT_QUEUE if decoded["list"] == 2 else None
+
+
+def source_queue(state):
+    """Return the DECISIONS section 5 render queue of a MAD row (None for the undecoded list 3)."""
+    from webtools.core.sifac_stage_emission import decode_mad_render_state
+
+    return _queue(decode_mad_render_state(state))
+
+
+def unity_blend_state(blend):
+    """Return the Unity blend properties of a decoded preset row (disabled = One/Zero, the equivalent of Off)."""
+    if not blend["enabled"]:
+        return {"_SrcBlend": 1., "_DstBlend": 0., "_SrcBlendAlpha": 1., "_DstBlendAlpha": 0., "_BlendOp": 0.,
+                "_BlendOpAlpha": 0.}
+    (op, src, dst), (op_alpha, src_alpha, dst_alpha) = blend["colour"], blend["alpha"]
+    return {"_SrcBlend": float(UNITY_BLEND_MODE[src]), "_DstBlend": float(UNITY_BLEND_MODE[dst]),
+            "_SrcBlendAlpha": float(UNITY_BLEND_MODE[src_alpha]), "_DstBlendAlpha": float(UNITY_BLEND_MODE[dst_alpha]),
+            "_BlendOp": float(UNITY_BLEND_OP[op]), "_BlendOpAlpha": float(UNITY_BLEND_OP[op_alpha])}
+
+
+def emission_material_names(emission_sources):
+    """The materials replace_sifac_stage binds to the local StageEmission (exactly one ll3model emission uniform)."""
+    names = set()
+    for name, source in emission_sources.items():
+        uniforms = source.get("gEmissionByShader", ())
+        if len(uniforms) == 1 and uniforms[0]["shader"].startswith("ll3model-"):
+            names.add(name)
+    return names
+
+
+def _alpha_facts(stage, curves, name):
+    rows = [row for row in stage["hierarchy"]["materials"] if row["name"] == name]
+    require(len(rows) == 1, "A blended source material has no unique stage material row.")
+    texture = rows[0].get("texture")
+    minimum = None
+    if texture is not None:
+        with Image.open(BytesIO(stage["textures"][texture]), formats=["PNG"]) as image:
+            minimum = image.getchannel("A").getextrema()[0] if "A" in image.getbands() else 255
+    modifier = stage["sourceMaterialEmission"].get(name, {}).get("vModifierRgba", (1., 1., 1., 1.))[3]
+    animated = any(curve["material"] == name and curve["property"] == "_TintColor.a" for curve in curves)
+    return {"textureAlphaMin": minimum, "modifierAlpha": modifier, "animatedAlpha": animated}
+
+
+def plan_source_render_states(render_states, stage, curves=()):
+    """Return the realization plan of every decoded MAD row (pure; the editor and standalone stages share it)."""
+    from webtools.core.sifac_stage_emission import decode_mad_render_state
+
+    names = {row["name"] for row in stage["hierarchy"]["materials"]}
+    emission = emission_material_names(stage["sourceMaterialEmission"])
+    rows = {}
     for name, state in sorted(render_states.items()):
-        if state["programs"]:
-            continue
-        preset = state["blendPreset"]
+        decoded = decode_mad_render_state(state)
+        row = {key: decoded[key] for key in ("list", "programLess", "blendPreset", "blend", "depthTest",
+                                             "depthWrite", "alphaTest", "alphaToMask", "lit", "fog", "priority")}
+        row.update(w2=state["flags"], queue=_queue(decoded), notes=[], reasons=[])
+        rows[name] = row
         if name not in names:
-            unresolved[name] = {"blendPreset": preset, "status": "absent",
-                                "reason": "no stage draw uses this source material"}
-        elif preset in PRESETS:
-            source, destination = PRESETS[preset]
-            bound[name] = {"blendPreset": preset, "_SrcBlend": source, "_DstBlend": destination, "_ZWrite": 0.,
-                           "queue": QUEUE}
+            row["realization"] = "absent"
+            row["reasons"].append("no stage draw uses this source material")
+            continue
+        reasons, notes = row["reasons"], row["notes"]
+        if decoded["undecodedFlags"]:
+            reasons.append(f"MAD w2 bits {decoded['undecodedFlags']:#x} are not decoded")
+        if decoded["blend"] is None:
+            reasons.append(f"blend preset {decoded['blendPreset']} is outside the 14-row table")
+        if row["queue"] is None:
+            reasons.append(f"draw list {decoded['list']} is not decoded")
+        clip = decoded["alphaTest"]["enabled"]
+        if decoded["programLess"]:
+            if decoded["lit"]:
+                reasons.append("the lit builtin variant (F & 2) is not emulated")
+            if decoded["fog"]:
+                reasons.append("fog (F & 4) is not emulated by the builtin program")
+            realization = "builtinUnlitCutout" if clip else "builtinUnlit"
+        elif name not in emission:
+            realization = "emission"
+            if clip:
+                reasons.append("an alpha-tested programmed material is not on the stage emission shader")
+            notes.append("not on the stage emission shader; its binding is unchanged")
         else:
-            unresolved[name] = {"blendPreset": preset, "status": "missing", "gap": "C2",
-                                "reason": "undecoded source blend preset; the binding is unchanged"}
-    return bound, unresolved
+            realization = "emissionCutout" if clip else "emission"
+            if not (decoded["depthTest"] and decoded["depthWrite"]):
+                reasons.append("a depth state other than test + write is not applied to the stage emission shader")
+            if not decoded["lit"]:
+                notes.append(_UNLIT_NOTE)
+            blend = decoded["blend"]
+            if blend is not None and blend["enabled"]:
+                facts = _alpha_facts(stage, curves, name)
+                row["alphaFacts"] = facts
+                if clip:
+                    reasons.append("a blended alpha-tested programmed material is not emulated")
+                elif (blend["colour"] == ["add", "srcAlpha", "oneMinusSrcAlpha"] and facts["textureAlphaMin"] == 255
+                      and facts["modifierAlpha"] == 1 and not facts["animatedAlpha"]):
+                    # a = T.a * Mod.a = 1 everywhere: SrcAlpha/InvSrcAlpha gives src, (1 - dst.a) + dst.a = 1.
+                    notes.append("blend preset realized (equivalent): the blended alpha is 1, so the result equals "
+                                 "the opaque binding; " + _VERTEX_ALPHA_CAVEAT)
+                else:
+                    reasons.append("a blend preset on a programmed material is not applied")
+        row["realization"] = "unresolved" if reasons else realization
+    return {"schema": SCHEMA, "rule": RULE, "cull": CULL_NOTE, "materials": rows}
 
 
 def _fingerprint(env, excluded):
@@ -68,45 +212,218 @@ def _fingerprint(env, excluded):
     return objects, streams
 
 
-def _tags(rows):
-    tags = dict(rows)
-    for key in ("QUEUE", "RenderType"):
-        if key in tags:
-            tags[key] = "Transparent"
-    return list(tags.items())
+def _float_value(value):
+    return {"val": float(value), "name": "<noninit>"}
 
 
-def additive_shader_tree(source):
-    """Return a renamed StageEmission tree whose forward pass uses the source blend-table state."""
+def _named(name, default):
+    return {"val": float(default), "name": name}
+
+
+def _directory(raw):
+    require(len(raw) >= _DWORD.size, "The shader program directory is truncated.")
+    count, = _DWORD.unpack_from(raw)
+    data_start = _DWORD.size + count * _ENTRY.size
+    require(0 < count <= 4096 and data_start <= len(raw), "The shader has an invalid program directory.")
+    return data_start, list(_ENTRY.iter_unpack(raw[_DWORD.size:data_start]))
+
+
+def _rewrite_programs(raw, rewrite):
+    """Apply ``rewrite(program bytes) -> bytes`` to every program; return the blob and the changed count."""
+    data_start, entries = _directory(raw)
+    output = bytearray(raw[:data_start])
+    changed, cursor = 0, data_start
+    for index, (offset, length) in sorted(enumerate(entries), key=lambda item: item[1][0]):
+        require(offset >= cursor and length > 0 and offset + length <= len(raw) and not offset % 4 and not length % 4,
+                "The shader has invalid program bounds.")
+        output.extend(raw[cursor:offset])
+        original = raw[offset:offset + length]
+        program = rewrite(original)
+        _ENTRY.pack_into(output, _DWORD.size + index * _ENTRY.size, len(output), len(program))
+        output.extend(program)
+        changed += program != original
+        cursor = offset + length
+    output.extend(raw[cursor:])
+    require(changed and len(output) <= _MAX_BLOB_BYTES, "The shader has no compatible programs to rewrite.")
+    return bytes(output), changed
+
+
+def builtin_fragment(version, inputs, *, vertex_color, alpha_test):
+    """Return the FRAGMENT section of the SIFAC builtin unlit program (DECISIONS 1.2, fsh 0x1/0x101/0x800001).
+
+    Everything is highp (the source evaluates in float32); ``inputs`` are the template's varying declarations.
+    """
+    color = "vs_COLOR0 * _TintColor" if vertex_color else "_TintColor"
+    lines = [b"", version, b"", b"precision highp float;", b"precision highp int;",
+             b"uniform \thighp vec4 _TintColor;", b"uniform \thighp vec4 _EmissiveColor;"]
+    if alpha_test:
+        lines.append(ALPHA_TEST_SOURCE.rstrip(b"\n"))
+    lines += [b"uniform highp sampler2D _MainTex;", *(line.replace(b" mediump ", b" highp ") for line in inputs),
+              b"layout(location = 0) out highp vec4 SV_Target0;",
+              b"void main()", b"{",
+              b"    highp vec4 sifacTexel = texture(_MainTex, vs_TEXCOORD0.xy);",
+              b"    highp vec4 sifacColor = " + color.encode("ascii") + b";",
+              b"    highp float sifacAlpha = clamp(sifacTexel.w * sifacColor.w, 0.0, 1.0);"]
+    if alpha_test:
+        lines.append(b"    if (!sifacAlphaTest(sifacAlpha)) {discard;}")
+    lines += [b"    SV_Target0.xyz = (clamp(sifacTexel.xyz * sifacColor.xyz, 0.0, 1.0) + _EmissiveColor.xyz)"
+              b" * _EmissiveColor.w;",
+              b"    SV_Target0.w = sifacAlpha;", b"    return;", b"}", b"", b"#endif", b""]
+    return b"\n".join(lines)
+
+
+def _builtin_program(raw, alpha_test):
+    reader = EndianBinaryReader(raw, endian="<")
+    variant = ShaderSubProgram(reader)
+    code = variant.m_ProgramCode
+    if not code:
+        return raw
+    vertex, found, fragment = code.partition(_FRAGMENT)
+    vertex_color = VERTEX_COLOR_KEYWORD in variant.m_Keywords
+    version = _VERSION.match(fragment)
+    inputs = _INPUT.findall(fragment)
+    require(variant.m_ProgramType in (ShaderGpuProgramType.kShaderGpuProgramGLES3,
+                                      ShaderGpuProgramType.kShaderGpuProgramGLES31)
+            and found and fragment.count(_FRAGMENT) == 0 and version is not None
+            and sorted(name for _, name in inputs) == ([b"vs_COLOR0", b"vs_TEXCOORD0"] if vertex_color else [b"vs_TEXCOORD0"])
+            and fragment.count(b"\nin ") + fragment.count(b") in ") == len(inputs)
+            and vertex.count(b"out mediump vec4 vs_COLOR0;") == vertex.count(b"in mediump vec4 in_COLOR0;") == vertex_color
+            and b"vs_TEXCOORD0.xy = in_TEXCOORD0.xy * _MainTex_ST.xy + _MainTex_ST.zw;" in vertex,
+            "The transparent template has an incompatible GLES program.")
+    # The vertex colour reaches the fragment at float32, as in the source (the template passes it at mediump).
+    vertex = vertex.replace(b"in mediump vec4 in_COLOR0;", b"in highp vec4 in_COLOR0;").replace(
+        b"out mediump vec4 vs_COLOR0;", b"out highp vec4 vs_COLOR0;")
+    rewritten = vertex + found + builtin_fragment(version.group(1), [line for line, _ in inputs],
+                                                  vertex_color=vertex_color, alpha_test=alpha_test)
+    return _replace_program_code(raw, reader, variant, rewritten)
+
+
+def _property(template, name, description, type_, default):
+    prop = {**template, "m_Name": name, "m_Description": description, "m_Attributes": [], "m_Type": type_, "m_Flags": 0}
+    values = default if isinstance(default, tuple) else (default, 0., 0., 0.)
+    prop.update({f"m_DefValue[{axis}]": float(value) for axis, value in enumerate(values)})
+    return prop
+
+
+def builtin_shader_tree(template, *, alpha_test):
+    """Return the local SIFAC builtin unlit Shader tree compiled into a copy of the AS/General/Transparent template."""
+    shader = template.read_typetree(check_read=True)
+    parsed = shader["m_ParsedForm"]
+    require(parsed["m_Name"] == TEMPLATE and shader["platforms"] == [9] and shader["offsets"] == [0]
+            and shader["compressedLengths"] == [len(shader["compressedBlob"])]
+            and len(shader["decompressedLengths"]) == 1 and 0 < shader["decompressedLengths"][0] <= _MAX_BLOB_BYTES
+            and not shader["m_NonModifiableTextures"] and int(template.assets_file.target_platform) == 13
+            and tuple(template.version[:2]) == (2018, 4),
+            "Choose the compatible Unity 2018.4 Android transparent shader template.")
+    passes = [item for group in parsed["m_SubShaders"] for item in group["m_Passes"]]
+    require(len(parsed["m_SubShaders"]) == 1 and len(passes) == 1
+            and passes[0]["m_State"]["rtBlend0"]["srcBlend"]["name"] == "_BlendSrc",
+            "The transparent template has an incompatible render pass.")
+    blob = CompressionHelper.decompress_lz4(bytes(shader["compressedBlob"]), shader["decompressedLengths"][0])
+    updated, programs = _rewrite_programs(blob, lambda raw: _builtin_program(raw, alpha_test))
+    packed = CompressionHelper.compress_lz4(updated)
+    name = BUILTIN_CUTOUT if alpha_test else BUILTIN
+    shader.update(m_Name=name, m_Dependencies=[], compressedBlob=list(packed), compressedLengths=[len(packed)],
+                  decompressedLengths=[len(updated)])
+    parsed.update(m_Name=name, m_FallbackName="")
+
+    state = passes[0]["m_State"]
+    blend = state["rtBlend0"]
+    for field, prop in zip(("srcBlend", "destBlend", "srcBlendAlpha", "destBlendAlpha", "blendOp", "blendOpAlpha"),
+                           STATE_PROPERTIES):
+        blend[field] = _named(prop, unity_blend_state({"enabled": False})[prop])
+    state.update(zTest=_named("_ZTest", LEQUAL), zWrite=_named("_ZWrite", 1.), culling=_named("_Cull", CULL_BACK),
+                 alphaToMask=_float_value(1. if alpha_test else 0.))
+    tags = {"QUEUE": "Geometry", "RenderType": "TransparentCutout"} if alpha_test else {}
+    for owner in (parsed["m_SubShaders"][0]["m_Tags"], state["m_Tags"]):
+        owner["tags"] = [(key, tags.get(key, value)) for key, value in owner["tags"]]
+
+    props = {prop["m_Name"]: prop for prop in parsed["m_PropInfo"]["m_Props"]}
+    require({"_MainTex", "_TintColor", "_BlendSrc"} <= props.keys(), "The transparent template lacks its properties.")
+    floats = [_property(props["_BlendSrc"], prop, prop.strip("_"), 2, default) for prop, default in zip(
+        STATE_PROPERTIES, (*unity_blend_state({"enabled": False}).values(), LEQUAL, 1., CULL_BACK))]
+    if alpha_test:
+        floats += [_property(props["_BlendSrc"], "_AlphaTestCompare", "AlphaTestCompare", 2, 6.),
+                   _property(props["_BlendSrc"], "_AlphaTestReference", "AlphaTestReference", 2, 127.)]
+    emission = _property(props["_TintColor"], "_EmissiveColor", "Emission Color", 0, (0., 0., 0., 1.))
+    stencil = [prop for key, prop in props.items() if key.startswith("_Stencil")]
+    parsed["m_PropInfo"]["m_Props"] = [props["_MainTex"], props["_TintColor"], emission, *floats, *stencil]
+    return shader, programs
+
+
+def _cutout_program(raw):
+    reader = EndianBinaryReader(raw, endian="<")
+    variant = ShaderSubProgram(reader)
+    code = variant.m_ProgramCode
+    if b"_Cutoff" not in code:
+        return raw
+    vertex, found, fragment = code.partition(_FRAGMENT)
+    uses = _CUTOFF_USE.findall(fragment)
+    require(variant.m_ProgramType == ShaderGpuProgramType.kShaderGpuProgramGLES3 and found
+            and ALPHA_TEST_KEYWORD in variant.m_Keywords and b"_Cutoff" not in vertex
+            and fragment.count(_CUTOFF_DECLARATION) == 1 and len(uses) == 1 and fragment.count(b"_Cutoff") == 2,
+            "The stage shader has an incompatible alpha-test variant.")
+    (target, alpha), = uses
+    declarations = (b"" if _TINT_DECLARATION in fragment else _TINT_DECLARATION) + ALPHA_TEST_SOURCE
+    fragment = fragment.replace(_CUTOFF_DECLARATION, declarations).replace(
+        b"\n    " + target + b" = " + alpha + b" + (-_Cutoff);\n",
+        b"\n    " + target + b" = sifacAlphaTest((" + alpha + b") * _TintColor.w) ? 0.0 : -1.0;\n")
+    return _replace_program_code(raw, reader, variant, vertex + found + fragment)
+
+
+def emission_cutout_tree(source):
+    """Return a copy of the local StageEmission whose alpha-test variants clip with the exact source rule."""
     tree = _current_tree(source)
     parsed = tree["m_ParsedForm"]
-    require(parsed["m_Name"] == SOURCE_SHADER, "Choose the stage's local StageEmission shader.")
+    require(parsed["m_Name"] == EMISSION and tree["platforms"] == [9] and tree["offsets"] == [0]
+            and tree["compressedLengths"] == [len(tree["compressedBlob"])] and len(tree["decompressedLengths"]) == 1,
+            "Choose the stage's local StageEmission shader.")
+    blob = CompressionHelper.decompress_lz4(bytes(tree["compressedBlob"]), tree["decompressedLengths"][0])
+    updated, programs = _rewrite_programs(blob, _cutout_program)
+    packed = CompressionHelper.compress_lz4(updated)
+    tree.update(m_Name=EMISSION_CUTOUT, compressedBlob=list(packed), compressedLengths=[len(packed)],
+                decompressedLengths=[len(updated)])
+    parsed["m_Name"] = EMISSION_CUTOUT
     passes = [item for group in parsed["m_SubShaders"] for item in group["m_Passes"]]
     forward = [item["m_State"] for item in passes if item["m_State"]["rtBlend0"]["srcBlend"]["name"] == "_SrcBlend"]
-    require(len(forward) == 1, "The stage shader needs one property-blended forward pass.")
-    state, = forward
-    require(state["rtBlend0"]["destBlend"]["name"] == "_DstBlend" and state["zWrite"]["name"] == "_ZWrite",
-            "The stage shader forward pass has an incompatible blend state.")
-    for field, value in zip(("srcBlendAlpha", "destBlendAlpha"), SOURCE_ALPHA):
-        state["rtBlend0"][field] = {"val": value, "name": "<noninit>"}
+    require(len(forward) == 1 and all(item["m_State"]["alphaToMask"] == _float_value(0.) for item in passes),
+            "The stage shader needs one property-blended forward pass without alpha-to-mask.")
+    forward[0]["alphaToMask"] = _float_value(1.)
     for group in parsed["m_SubShaders"]:
-        group["m_Tags"]["tags"] = _tags(group["m_Tags"]["tags"])
-        for item in group["m_Passes"]:
-            item["m_State"]["m_Tags"]["tags"] = _tags(item["m_State"]["m_Tags"]["tags"])
-    props = {prop["m_Name"]: prop for prop in parsed["m_PropInfo"]["m_Props"]}
-    require(DEFAULTS.keys() <= props.keys(), "The stage shader lacks its blend properties.")
-    for name, value in DEFAULTS.items():
-        props[name]["m_DefValue[0]"] = value
-    tree["m_Name"] = SHADER
-    parsed["m_Name"] = SHADER
-    return tree
+        for owner in (group["m_Tags"], *(item["m_State"]["m_Tags"] for item in group["m_Passes"])):
+            owner["tags"] = [(key, "TransparentCutout" if key == "RenderType" else value) for key, value in owner["tags"]]
+    props = parsed["m_PropInfo"]["m_Props"]
+    template, = [prop for prop in props if prop["m_Name"] == "_ZWrite"]
+    props += [_property(template, "_AlphaTestCompare", "AlphaTestCompare", 2, 6.),
+              _property(template, "_AlphaTestReference", "AlphaTestReference", 2, 127.)]
+    return tree, programs
 
 
-def bind_program_less_blend(raw, render_states, emission_sources, material_names, stage_shader, *,
-                            source_lighting=True):
-    """Return the stage bytes and a receipt; the bytes are ``raw`` itself when no material qualifies."""
-    bound, unresolved = plan_program_less_blend(render_states, material_names)
-    receipt = {"shader": SHADER, "bound": bound, "unresolved": unresolved, "cull": CULL_NOTE}
+def _color(values, label):
+    require(isinstance(values, (list, tuple)) and len(values) == 4
+            and all(type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 1 for value in values),
+            f"A source material has no valid {label}.")
+    return dict(zip("rgba", (float(value) for value in values)))
+
+
+def _material_floats(row):
+    floats = unity_blend_state(row["blend"])
+    floats.update(_ZTest=LEQUAL if row["depthTest"] else ALWAYS, _ZWrite=1. if row["depthWrite"] else 0.,
+                  _Cull=CULL_BACK)
+    return floats
+
+
+def _render_type(row):
+    if row["alphaTest"]["enabled"]:
+        return "TransparentCutout"
+    return "Transparent" if row["blend"]["enabled"] else "Opaque"
+
+
+def bind_source_render_states(raw, plan, emission_sources, transparent_template):
+    """Return the stage bytes and a receipt; the bytes are ``raw`` itself when no material is bound."""
+    rows = plan["materials"]
+    bound = {name: row for name, row in rows.items() if row["realization"] in BOUND}
+    receipt = {key: plan[key] for key in ("schema", "rule", "cull", "materials")}
     if not bound:
         return raw, receipt
     expected_scene = scene_identity(raw)
@@ -114,74 +431,80 @@ def bind_program_less_blend(raw, render_states, emission_sources, material_names
     materials = {}
     for obj in env.objects:
         if obj.type.name == "Material" and obj.peek_name() in bound:
-            require(obj.peek_name() not in materials, "A program-less stage material name is ambiguous.")
+            require(obj.peek_name() not in materials, "A source render-state material name is ambiguous.")
             materials[obj.peek_name()] = obj
-    require(materials.keys() == bound.keys(), "A program-less source material has no imported stage material.")
+    require(materials.keys() == bound.keys(), "A source render-state material has no imported stage material.")
     files = {obj.assets_file.name for obj in materials.values()}
-    require(len(files) == 1, "The program-less stage materials are not in one shared stage file.")
+    require(len(files) == 1, "The source render-state materials are not in one shared stage file.")
     shared = next(iter(materials.values())).assets_file
-    sources = [obj for obj in shared.objects.values() if obj.type.name == "Shader" and obj.peek_name() == SOURCE_SHADER]
-    require(len(sources) == 1, "Program-less blend bindings need the stage's one local StageEmission shader.")
-    neutral = [obj for obj in shared.objects.values() if obj.type.name == "Texture2D" and obj.peek_name() == NEUTRAL_TEXTURE]
-    require(len(neutral) == 1, "Program-less blend bindings need the stage's neutral emission texture.")
-    external = [index for index, item in enumerate(shared.externals, 1)
-                if item.name.casefold() == stage_shader.assets_file.name.casefold()]
-    require(len(external) == 1, "The native stage does not reference the stage shader CAB.")
-    template = {"m_FileID": external[0], "m_PathID": stage_shader.path_id}
-
-    source, = sources
-    shader_id = max(shared.objects) + 1
+    kinds = {row["realization"] for row in bound.values()}
+    next_id = max(shared.objects) + 1
+    shader_ids = {BOUND[kind]: next_id + index for index, kind in enumerate(sorted(kinds))}
     keys = {(shared.name, obj.path_id) for obj in materials.values()}
     original = _fingerprint(env, keys)
+
+    emission = None
+    if "emissionCutout" in kinds:
+        sources = [obj for obj in shared.objects.values() if obj.type.name == "Shader" and obj.peek_name() == EMISSION]
+        require(len(sources) == 1, "Alpha-tested programmed materials need the stage's one local StageEmission shader.")
+        emission, = sources
     expected = {}
     for name, obj in sorted(materials.items()):
-        tree = _current_tree(obj)
-        require(tree["m_Shader"] == template, "A program-less stage material no longer uses the stock stage shader.")
-        rgba = emission_sources.get(name, {}).get("vEmissionRgba")
-        require(isinstance(rgba, (list, tuple)) and len(rgba) == 4
-                and all(type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 100 for value in rgba),
-                "A program-less stage material has no valid source emission colour.")
-        # The same per-material emulation bind_stage_emission applies to programmed materials
-        # (no shader uniform, no specular map, no reflection cube).
-        keywords = [word for word in tree["m_ShaderKeywords"].split() if not word.startswith("_THIRD_TEX_MODE_")]
-        saved = tree["m_SavedProperties"]
-        envs, colors, floats = dict(saved["m_TexEnvs"]), dict(saved["m_Colors"]), dict(saved["m_Floats"])
-        tree["m_ShaderKeywords"] = " ".join([*keywords, _EMISSION_KEYWORD])
-        colors["_EmissiveColor"] = dict(zip("rgba", rgba))
-        envs["_EmissiveTex"]["m_Texture"] = {"m_FileID": 0, "m_PathID": neutral[0].path_id}
-        if source_lighting:
-            colors["_AmbientColor"] = dict(zip("rgba", (0., 0., 0., 1.)))
-        floats.update(_THIRD_TEX_MODE=2., _EmissiveIntensity=10.)
-        if source_lighting:
-            keywords = [word for word in keywords if not word.startswith("_CUBEMAP_")
-                        and word not in {"_FRESNEL_ON", "_PARALLAX_CORRECTED_CUBEMAP_ON"}]
-            tree["m_ShaderKeywords"] = " ".join([*keywords, _EMISSION_KEYWORD, *_REFLECTION_KEYWORDS])
-            colors["_BlendColor"] = dict(zip("rgba", (0., 0., 0., 0.)))
-            floats.update(_CUBEMAP_MODE=2., _CUBEMAP_BLEND_OP=0., _CUBEMAP_REFLECTIVITY=0.,
-                          _FRESNEL=0., _PARALLAX_CORRECTED_CUBEMAP=0.)
         row = bound[name]
-        floats.update({field: row[field] for field in DEFAULTS})
-        saved.update(m_TexEnvs=list(envs.items()), m_Colors=list(colors.items()), m_Floats=list(floats.items()))
-        tree["m_Shader"] = {"m_FileID": 0, "m_PathID": shader_id}
+        tree = _current_tree(obj)
+        saved = tree["m_SavedProperties"]
+        colors, floats = dict(saved["m_Colors"]), dict(saved["m_Floats"])
+        if row["realization"] == "emissionCutout":
+            require(tree["m_Shader"] == {"m_FileID": 0, "m_PathID": emission.path_id},
+                    "An alpha-tested programmed material is not on the stage emission shader.")
+            keywords = tree["m_ShaderKeywords"].split()
+            tree["m_ShaderKeywords"] = " ".join([*(word for word in keywords if word != ALPHA_TEST_KEYWORD),
+                                                 ALPHA_TEST_KEYWORD])
+        else:
+            source = emission_sources.get(name, {})
+            colors["_EmissiveColor"] = _color(source.get("vEmissionRgba"), "source emission colour")
+            require("_TintColor" in colors and "_MainTex" in dict(saved["m_TexEnvs"]),
+                    "A program-less stage material lacks its tint colour or main texture.")
+            floats.update(_material_floats(row))
+            tree["m_ShaderKeywords"] = VERTEX_COLOR_KEYWORD
+        if row["alphaTest"]["enabled"]:
+            floats.update(_AlphaTestCompare=float(row["alphaTest"]["compare"]),
+                          _AlphaTestReference=float(row["alphaTest"]["reference"]))
+        saved.update(m_Colors=list(colors.items()), m_Floats=list(floats.items()))
+        tree["m_Shader"] = {"m_FileID": 0, "m_PathID": shader_ids[BOUND[row["realization"]]]}
         tree["m_CustomRenderQueue"] = row["queue"]
-        tree["stringTagMap"] = list({**dict(tree["stringTagMap"]), "RenderType": "Transparent"}.items())
+        tree["stringTagMap"] = list({**dict(tree["stringTagMap"]), "RenderType": _render_type(row)}.items())
         obj.save_typetree(tree)
         expected[name] = tree
-    shader = additive_shader_tree(source)
-    _append(shared, source, shader_id, shader, source.type_id)
+
+    shaders, programs = {}, {}
+    template_type = None
+    for label, path in sorted(shader_ids.items(), key=lambda item: item[1]):
+        if label == EMISSION_CUTOUT:
+            tree, count = emission_cutout_tree(emission)
+            _append(shared, emission, path, tree, emission.type_id)
+        else:
+            tree, count = builtin_shader_tree(transparent_template, alpha_test=label == BUILTIN_CUTOUT)
+            if template_type is None:
+                shared.types.append(transparent_template.serialized_type)
+                template_type = len(shared.types) - 1
+            _append(shared, transparent_template, path, tree, template_type)
+        shaders[label], programs[label] = tree, count
     written = env.file.save(packer="lz4")
-    del env, materials, shared, source, neutral
+    del env, materials, shared, emission
 
     reopened = UnityPy.load(written)
-    require(scene_identity(written) == expected_scene, "The blend bindings changed the stage scene identity.")
-    objects, streams = _fingerprint(reopened, keys | {(name, shader_id) for name in files})
+    require(scene_identity(written) == expected_scene, "The render-state bindings changed the stage scene identity.")
+    objects, streams = _fingerprint(reopened, keys | {(name, path) for name in files for path in shader_ids.values()})
     require(objects == original[0] and streams == original[1],
-            "A stage object other than the program-less materials changed.")
+            "A stage object other than the bound source materials changed.")
     file = next(asset for asset in reopened.assets if asset.name in files)
-    require(file.objects[shader_id].peek_name() == SHADER
-            and _current_tree(file.objects[shader_id]) == shader, "The additive stage shader did not round-trip.")
+    for label, path in shader_ids.items():
+        require(file.objects[path].peek_name() == label and _current_tree(file.objects[path]) == shaders[label],
+                "A source render-state shader did not round-trip.")
     written_materials = {obj.peek_name(): _current_tree(obj) for obj in file.objects.values()
                          if obj.type.name == "Material" and obj.peek_name() in bound}
-    require(written_materials == expected, "The program-less material bindings did not round-trip.")
-    receipt.update(shaderPathId=shader_id, unchangedObjects=len(objects))
+    require(written_materials == expected, "The source render-state material bindings did not round-trip.")
+    receipt.update(shaders={label: {"pathId": path, "programs": programs[label]} for label, path in shader_ids.items()},
+                   unchangedObjects=len(objects))
     return written, receipt

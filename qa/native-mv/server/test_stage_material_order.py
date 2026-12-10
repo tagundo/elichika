@@ -213,10 +213,12 @@ class PrepareStageOptionTests(unittest.TestCase):
             stub(sifac_0540_stage, "replace_sifac_stage", (b"stage", {"draws": 7, "vertices": 27, "triangles": 13}))
             calls["binder"] = stack.enter_context(patch("stage_material_order.bind_coplanar_layer_order", MagicMock(
                 side_effect=binder or self.stand_in_binder)))
-            blender = stack.enter_context(patch("stage_material_blend.bind_program_less_blend", MagicMock(
-                side_effect=lambda data, **kwargs: (data + b"+blend", {"shader": "s", "bound": {}, "unresolved": {},
-                                                                     "cull": "c"}))))
+            blender = stack.enter_context(patch("stage_material_blend.bind_source_render_states", MagicMock(
+                side_effect=lambda data, **kwargs: (data + b"+blend", {"schema": "s", "rule": "r", "cull": "c",
+                                                                     "materials": {}}))))
             calls["blender"] = blender
+            calls["planner"] = stack.enter_context(patch("stage_material_blend.plan_source_render_states", MagicMock(
+                return_value={"materials": {}})))
             output = root / "standalone" if standalone else None
             result = prepare_stage(root, root / "stock.unity3d", root / "s", root / "c", root / "l", stage_pac=root / "x.pac",
                                    stage_timeline_path=root / "stage.btlb", score_path=root / "score", duration=9.,
@@ -258,11 +260,12 @@ class PrepareStageOptionTests(unittest.TestCase):
             self.run_prepare(standalone=True, binder=diverging, coplanar_layer_order=True)
 
     def test_both_options_read_the_render_states_once_and_blend_before_ordering(self):
-        (data, _, receipt), calls, _ = self.run_prepare(program_less_blend=True, coplanar_layer_order=True)
+        (data, _, receipt), calls, _ = self.run_prepare(source_render_states=True, coplanar_layer_order=True)
         self.assertEqual(data, b"stage+blend+order")
         calls["read_material_render_states"].assert_called_once()
-        self.assertEqual(calls["blender"].call_args.kwargs["render_states"], ST011_STATES)
-        self.assertIn("programLessBlend", receipt)
+        self.assertEqual(calls["planner"].call_args.args[0], ST011_STATES)
+        self.assertIs(calls["blender"].call_args.kwargs["plan"], calls["planner"].return_value)
+        self.assertIn("sourceRenderStates", receipt)
         self.assertIn("coplanarLayerOrder", receipt)
 
 

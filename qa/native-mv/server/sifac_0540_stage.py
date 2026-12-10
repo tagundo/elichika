@@ -37,9 +37,10 @@ def write_standalone_stage(output, stock, stage, materials, source_receipt, opti
     data, receipt = replace_sifac_stage(stock, {**stage, "hierarchy": hierarchy}, shafts=shafts, **options)
     if blend is not None:
         data, blend_receipt = blend(data)
-        plan = ("shader", "bound", "unresolved", "cull")
-        require({key: blend_receipt[key] for key in plan} == {key: source_receipt["programLessBlend"][key] for key in plan},
-                "The editor and standalone program-less blend bindings diverged.")
+        plan = ("schema", "rule", "cull", "materials")
+        require({key: blend_receipt.get(key) for key in plan}
+                == {key: source_receipt["sourceRenderStates"].get(key) for key in plan},
+                "The editor and standalone source render states diverged.")
     if order is not None:
         data, order_receipt = order(data)
         plan = ("rule", "groups", "unorderedGroups", "depthState")
@@ -82,7 +83,7 @@ def _registered_shafts(stage, tracks, duration):
 def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shader, *, standalone_output=None,
                   include_spotlight_shafts=False, standalone_spotlight_shafts=False, include_cracker_particles=False,
                   stage_pac=None, stage_timeline_path=None, score_path=None, duration=DURATION,
-                  controller_palette=(9, 9), skip_empty_laser_rig=False, program_less_blend=False,
+                  controller_palette=(9, 9), skip_empty_laser_rig=False, source_render_states=False,
                   coplanar_layer_order=False, byte_quantized_ramps=False):
     """Compose the editor stage and its motion document.
 
@@ -90,9 +91,11 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     emitter on this stage, attach no laser rig at all, meaning no beam material, beam texture, transparent beam
     shader or ``laserMotion``. Off, an empty schedule still adds the unused beam material, texture and shader.
 
-    ``program_less_blend`` (default off = the previous behaviour): bind each source material that has no MAD
-    shader program and a decoded blend preset (0 or 2) to ``Elichika/StageAdditive`` with that preset's blend
-    state (``stage_material_blend``). Other presets stay unchanged and are listed in the receipt.
+    ``source_render_states`` (default off = the previous behaviour): realize each source material's decoded MAD
+    render state (``stage_material_blend``, A6 v2): program-less materials draw with the SIFAC builtin unlit
+    program and their blend preset, depth flags and alpha test; alpha-tested programmed materials clip with the
+    exact source rule on a StageEmission copy. The receipt lists every material, including the unchanged ones
+    and their reasons.
 
     ``coplanar_layer_order`` (default off = the previous behaviour): give each group of opaque source materials
     that lie on one identical plane the render queues ``2000 + rank`` of their ascending MAD priority
@@ -160,16 +163,18 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     editor_stage, shafts = (shaft_stage, shaft_inputs) if include_spotlight_shafts else (stage, None)
     blend = order = None
     render_states = (sifac_stage_source.read_material_render_states(pac, expected_sha256=stage["sha256"])
-                     if program_less_blend or coplanar_layer_order else None)
-    if program_less_blend:
+                     if source_render_states or coplanar_layer_order else None)
+    if source_render_states:
         from functools import partial
-        from stage_material_blend import bind_program_less_blend
+        from stage_material_blend import bind_source_render_states, plan_source_render_states
 
-        blend = partial(bind_program_less_blend,
-                        render_states=render_states,
-                        emission_sources=stage["sourceMaterialEmission"],
-                        material_names=[row["name"] for row in stage["hierarchy"]["materials"]],
-                        stage_shader=options["emission_shader"], source_lighting=options["source_lighting"])
+        plan = plan_source_render_states(render_states, stage, materials)
+        builtin = any(row["realization"].startswith("builtin") for row in plan["materials"].values())
+        transparent = None
+        if builtin:
+            transparent = options["laser_shader"] or _template(laser_shader, "Shader", "AS/General/Transparent")
+        blend = partial(bind_source_render_states, plan=plan, emission_sources=stage["sourceMaterialEmission"],
+                        transparent_template=transparent)
     if coplanar_layer_order:
         from functools import partial
         from stage_material_order import bind_coplanar_layer_order, plan_coplanar_layer_order
@@ -178,7 +183,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                         plan=plan_coplanar_layer_order(render_states, editor_stage["hierarchy"]))
     data, receipt = replace_sifac_stage(stock, editor_stage, shafts=shafts, **options)
     if blend is not None:
-        data, receipt["programLessBlend"] = blend(data)
+        data, receipt["sourceRenderStates"] = blend(data)
     if order is not None:
         data, receipt["coplanarLayerOrder"] = order(data)
     cracker_clock = receipt.pop("crackerClock", None)
@@ -190,8 +195,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
             standalone_geometry = {"draws": receipt["draws"] + count, "vertices": receipt["vertices"] + 4 * count,
                                    "triangles": receipt["triangles"] + 2 * count}
         standalone_clock = write_standalone_stage(standalone_output, stock, standalone_stage, materials,
-                                                  {**standalone_geometry, **({"programLessBlend": receipt["programLessBlend"]}
-                                                                             if blend is not None else {}),
+                                                  {**standalone_geometry,
+                                                   **({"sourceRenderStates": receipt["sourceRenderStates"]}
+                                                      if blend is not None else {}),
                                                    **({"coplanarLayerOrder": receipt["coplanarLayerOrder"]}
                                                       if order is not None else {})},
                                                   options, shafts=standalone_shafts, blend=blend, order=order)
@@ -243,8 +249,8 @@ def main():
                         help="Import the source 0540 cracker trajectories and atlas into both native targets.")
     parser.add_argument("--skip-empty-laser-rig", action="store_true",
                         help="Attach no laser material, texture or motion when the song resolves no source emitter.")
-    parser.add_argument("--program-less-blend", action="store_true",
-                        help="Bind program-less source materials with a decoded blend preset to Elichika/StageAdditive.")
+    parser.add_argument("--source-render-states", action="store_true",
+                        help="Realize the decoded MAD render state of each source material (builtin unlit, cutout).")
     parser.add_argument("--coplanar-layer-order", action="store_true",
                         help="Order coplanar opaque source materials by their MAD priority (render queue 2000 + rank).")
     parser.add_argument("--byte-quantized-ramps", action="store_true",
@@ -264,7 +270,7 @@ def main():
                                           score_path=args.score, duration=DURATION if args.duration is None else args.duration,
                                           controller_palette=args.controller_palette or (9, 9),
                                           skip_empty_laser_rig=args.skip_empty_laser_rig,
-                                          program_less_blend=args.program_less_blend,
+                                          source_render_states=args.source_render_states,
                                           coplanar_layer_order=args.coplanar_layer_order,
                                           byte_quantized_ramps=args.byte_quantized_ramps)
     args.output.mkdir(mode=0o700)
