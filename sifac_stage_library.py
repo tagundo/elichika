@@ -55,8 +55,8 @@ MAX_LINK_DEPTH = 32
 CHUNK = 1 << 20
 
 # The same archive.org identifier rule as tools/archive_inventory (5 to 80 characters). That tool
-# does not adopt the stage item as it is; a future stage upload workflow checks the identifier,
-# elichikaaccount and the pinned elichikasession (archive_session).
+# does not adopt the stage item as it is; the stage upload workflow (ci/sifac_stage_upload.py)
+# checks the identifier, elichikaaccount and the pinned elichikasession (archive_session).
 ITEM = re.compile(r"[a-z0-9][a-z0-9_.-]{4,79}")
 # The elichikasession marker of the archive.org item (secrets.token_hex(16)), pinned in the manifest.
 SESSION = re.compile(r"[0-9a-f]{32}")
@@ -266,6 +266,16 @@ def dump_manifest(manifest):
                    for stage in manifest["stages"]],
     }
     return (json.dumps(ordered, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+
+
+def archive_metadata(session):
+    """The archive.org metadata of every upload to the stage item: ownership markers in the
+    convention of tools/archive_inventory. The upload that creates the item stores them, and
+    archive.org ignores metadata headers on an item that already exists, so every upload carries
+    them. The printed `ia upload` command (next_steps) and the upload workflow
+    (ci/sifac_stage_upload.py) both use this."""
+    return {"mediatype": "data", "collection": "opensource_media", "title": ARCHIVE_TITLE,
+            "description": ARCHIVE_DESCRIPTION, "elichikaaccount": ARCHIVE_ACCOUNT, "elichikasession": session}
 
 
 def source_urls(manifest, stage):
@@ -491,18 +501,13 @@ def add(manifest_path, out, stages, archive_item=None, github_tag=None, relocate
                     entry["archive_url" if host == "archive.org" else "github_url"] = address
                     (archive_upload if host == "archive.org" else github_upload).append(f"{folder}/{name}")
             upload.append(entry)
-    # Ownership markers in the convention of tools/archive_inventory. Every upload command carries
-    # them: the upload that creates the item stores them, and archive.org ignores metadata headers
-    # on an item that already exists. So the item is marked whichever run is uploaded first.
-    archive_metadata = None
-    if item:
-        archive_metadata = {"mediatype": "data", "collection": "opensource_media", "title": ARCHIVE_TITLE,
-                            "description": ARCHIVE_DESCRIPTION, "elichikaaccount": ARCHIVE_ACCOUNT,
-                            "elichikasession": session}
+    # Every upload command carries the ownership markers, so the item is marked whichever run is
+    # uploaded first (archive_metadata).
+    metadata = archive_metadata(session) if item else None
     entries = {"archive_item": item, "github_release_tag": tag, "archive_item_new": archive_new,
                "github_release_new": github_new, "added": added, "updated": updated, "unchanged": unchanged,
                "relocated": relocated, "upload": upload, "archive_upload": archive_upload,
-               "github_upload": github_upload, "archive_metadata": archive_metadata}
+               "github_upload": github_upload, "archive_metadata": metadata}
     _stage_upload_folder(out, {"files": staged, "relocate": relocating}, entries)
 
     data = dump_manifest(result)
