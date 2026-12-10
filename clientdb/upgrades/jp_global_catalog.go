@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -34,6 +35,8 @@ type GlobalDownloadCatalogPolicy struct {
 	sources          map[string]string
 	masterReferences map[string]bool
 	selection        map[string]globalCatalogDelta
+	// jpPacks holds the pack names of each matched JP source, read once.
+	jpPacks map[string][]string
 }
 
 func GlobalDownloadCatalogs(assetRoot string, packRoots ...string) (*GlobalDownloadCatalogPolicy, error) {
@@ -64,7 +67,7 @@ func GlobalDownloadCatalogs(assetRoot string, packRoots ...string) (*GlobalDownl
 }
 
 func newGlobalDownloadCatalogs(assetRoot string, evidence globalCatalogEvidence) (*GlobalDownloadCatalogPolicy, error) {
-	policy := &GlobalDownloadCatalogPolicy{evidence: evidence, sources: make(map[string]string)}
+	policy := &GlobalDownloadCatalogPolicy{evidence: evidence, sources: make(map[string]string), jpPacks: make(map[string][]string)}
 	knownNames := make(map[string]bool)
 	for _, platform := range []string{"a", "i"} {
 		if evidence.SourceSHA256[platform] == "" {
@@ -91,8 +94,13 @@ func newGlobalDownloadCatalogs(assetRoot string, evidence globalCatalogEvidence)
 			}
 			// Every JP pack may turn out unused by Global (see pruneCatalog), so the
 			// master references must cover all of them, not only the audited list.
-			if err := addJPCatalogPackNames(path, knownNames); err != nil {
+			packs, err := readJPCatalogPackNames(path)
+			if err != nil {
 				return nil, err
+			}
+			policy.jpPacks[path] = packs
+			for _, name := range packs {
+				knownNames[name] = true
 			}
 		}
 	}
@@ -115,25 +123,41 @@ func newGlobalDownloadCatalogs(assetRoot string, evidence globalCatalogEvidence)
 }
 
 // quietCatalogFile excludes missing catalogs and those with an unresolved journal.
-func addJPCatalogPackNames(path string, names map[string]bool) error {
+func readJPCatalogPackNames(path string) ([]string, error) {
 	db, err := openJPGlobalReadOnly(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer db.Close()
-	rows, err := db.Query("SELECT DISTINCT pack_name FROM m_asset_package_mapping")
+	return catalogPackNames(db, "main", nil)
+}
+
+// catalogPackNames lists the distinct mapped pack names of a schema, sorted,
+// keeping only names in keep when keep is not nil. Go removes the duplicates:
+// SQLite would sort the whole unindexed column first, which is slow on phones.
+func catalogPackNames(db jpGlobalQueryer, schema string, keep map[string]bool) ([]string, error) {
+	rows, err := db.Query("SELECT pack_name FROM " + schema + ".m_asset_package_mapping")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
+	seen := make(map[string]bool)
+	var names []string
 	for rows.Next() {
 		var name string
 		if err := rows.Scan(&name); err != nil {
-			return err
+			return nil, err
 		}
-		names[name] = true
+		if !seen[name] && (keep == nil || keep[name]) {
+			seen[name] = true
+			names = append(names, name)
+		}
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sort.Strings(names)
+	return names, nil
 }
 
 func quietCatalogFile(path string) (bool, error) {
@@ -459,7 +483,7 @@ func (p *GlobalDownloadCatalogPolicy) pruneCatalog(path, officialPath string, ap
 	// A JP row that lost to a Global row for the same asset leaves its pack in the
 	// download lists although nothing in this catalog reads it. Those packs grew
 	// the Light ("main") and full downloads by about 1 GB.
-	jpPacks, err := globalCatalogJPPacks(tx)
+	jpPacks, err := globalCatalogJPPacks(tx, p.jpPacks[officialPath])
 	if err != nil {
 		return 0, err
 	}
@@ -559,22 +583,19 @@ func (p *GlobalDownloadCatalogPolicy) pruneCatalog(path, officialPath string, ap
 }
 
 // globalCatalogJPPacks lists the packs of the JP source that this catalog maps.
-func globalCatalogJPPacks(tx *sql.Tx) ([]string, error) {
-	rows, err := tx.Query(`SELECT DISTINCT j.pack_name FROM official.m_asset_package_mapping AS j
-		JOIN main.m_asset_package_mapping AS g ON g.pack_name = j.pack_name ORDER BY j.pack_name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var names []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
+// official holds the JP source's pack names when the policy already read them.
+func globalCatalogJPPacks(tx *sql.Tx, official []string) ([]string, error) {
+	if official == nil {
+		var err error
+		if official, err = catalogPackNames(tx, "official", nil); err != nil {
 			return nil, err
 		}
-		names = append(names, name)
 	}
-	return names, rows.Err()
+	keep := make(map[string]bool, len(official))
+	for _, name := range official {
+		keep[name] = true
+	}
+	return catalogPackNames(tx, "main", keep)
 }
 
 func isGlobalCatalogRangeTable(table jpGlobalTable) bool {
