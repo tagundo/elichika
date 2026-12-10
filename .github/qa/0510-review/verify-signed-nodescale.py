@@ -69,7 +69,25 @@ def held_read(device, editor, worker, read_native, target, viewport, directory, 
             return observed
         return None
 
-    first = wait_for(f'the paused Original director at {target:.3f} s', at_target, 15)
+    # The camera can take the seek a frame after the director clock (run 48472647058, sweep 12 s: same clock and node
+    # reads, projection 2.3077 then 1.7900), so the first read is one that the next read at the cue repeats exactly.
+    last = []
+
+    def camera(observed):
+        try:
+            return authored_camera(observed)
+        except RuntimeError:  # not a single enabled authored camera yet: not settled
+            return None
+
+    def settled_at_target():
+        observed = at_target()
+        view = camera(observed) if observed is not None else None
+        same = (view is not None and bool(last) and last[-1][0]['nodeScale'] == observed['nodeScale']
+                and last[-1][1] == view)
+        last[:] = [(observed, view)] if view is not None else []
+        return observed if same else None
+
+    first = wait_for(f'the paused Original director settled at {target:.3f} s', settled_at_target, 20)
     picture = visible_picture(device, editor, worker, viewport, directory) if capture else None
     second = at_target()
     ensure(second is not None and device.renderer_pid(editor) == worker, 'The director left the held cue during capture')
