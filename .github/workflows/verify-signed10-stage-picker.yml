@@ -275,7 +275,7 @@ jobs:
       actions: read
       contents: write
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 85
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
@@ -382,6 +382,8 @@ jobs:
           printf '%s  %s\n' "$(jq -er .client.sha256 "$pins")" "$work/$(jq -er .client.name "$pins")" | sha256sum --check
 
       - name: Play the MV and record the load (scenario ${{ matrix.scenario }})
+        # A step timeout fails the step and still lets the sealing steps run (a job timeout cancels them).
+        timeout-minutes: 80
         shell: bash
         run: |
           set -euo pipefail

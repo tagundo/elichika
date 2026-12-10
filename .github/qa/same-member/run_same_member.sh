@@ -47,12 +47,12 @@ collect() {
   printf '%s\n' "$phase" > "$out/phase.txt"
   printf '%s\n' "${exit_code:-not-run}" > "$out/navigation-exit-code.txt"
   if "$container_started"; then
-    adb -s "$serial" shell "kill \$(cat $device_log/pid) 2>/dev/null; sleep 1" >/dev/null 2>&1
-    adb -s "$serial" pull "$device_log" "$out/device-logcat" >/dev/null 2>&1
-    adb -s "$serial" shell "cat /data/user/0/$package/files/fovmod_status.txt 2>&1" > "$out/fovmod_status.txt" 2>&1
-    adb -s "$serial" shell 'ls -l /data/tombstones /data/anr 2>&1' > "$out/tombstones.txt" 2>&1
-    adb -s "$serial" exec-out screencap -p > "$out/final-screen.png" 2>/dev/null
-    adb -s "$serial" shell "pidof $package" > "$out/final-pid.txt" 2>&1
+    timeout 30 adb -s "$serial" shell "kill \$(cat $device_log/pid) 2>/dev/null; sleep 1" >/dev/null 2>&1
+    timeout 300 adb -s "$serial" pull "$device_log" "$out/device-logcat" >/dev/null 2>&1
+    timeout 30 adb -s "$serial" shell "cat /data/user/0/$package/files/fovmod_status.txt 2>&1" > "$out/fovmod_status.txt" 2>&1
+    timeout 30 adb -s "$serial" shell 'ls -l /data/tombstones /data/anr 2>&1' > "$out/tombstones.txt" 2>&1
+    timeout 30 adb -s "$serial" exec-out screencap -p > "$out/final-screen.png" 2>/dev/null
+    timeout 30 adb -s "$serial" shell "pidof $package" > "$out/final-pid.txt" 2>&1
   fi
   if [[ -d "$evidence" ]]; then cp -a "$evidence" "$out/navigation-evidence"; fi
   if [[ -d "$scratch/watch" ]]; then cp -a "$scratch/watch" "$out/watch"; fi
@@ -162,23 +162,27 @@ docker run --detach --privileged --name "$container" --publish "$serial:5555" --
 container_started=true
 ready=0
 for attempt in $(seq 1 120); do
-  adb connect "$serial" >/dev/null 2>&1 || true
-  if [[ $(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]]; then
+  timeout 10 adb connect "$serial" >/dev/null 2>&1 || true
+  if [[ $(timeout 10 adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]]; then
     ready=1
     break
   fi
   sleep 2
 done
 test "$ready" = 1
-test "$(adb -s "$serial" shell getprop ro.product.cpu.abi | tr -d '\r')" = arm64-v8a
-adb -s "$serial" shell 'echo disposable-private-client-qa > /data/local/tmp/CODEX_DISPOSABLE_CLIENT_QA'
+test "$(timeout 10 adb -s "$serial" shell getprop ro.product.cpu.abi | tr -d '\r')" = arm64-v8a
+timeout 60 adb -s "$serial" shell 'echo disposable-private-client-qa > /data/local/tmp/CODEX_DISPOSABLE_CLIENT_QA'
 printf '%s\n' '_ --use-gl=angle --use-angle=vulkan' > "$scratch/webview-command-line"
-adb -s "$serial" push "$scratch/webview-command-line" /data/local/tmp/webview-command-line
-adb -s "$serial" shell chmod 644 /data/local/tmp/webview-command-line
-adb -s "$serial" shell settings --user 0 put secure immersive_mode_confirmations confirmed
+timeout 60 adb -s "$serial" push "$scratch/webview-command-line" /data/local/tmp/webview-command-line
+timeout 60 adb -s "$serial" shell chmod 644 /data/local/tmp/webview-command-line
+timeout 60 adb -s "$serial" shell settings --user 0 put secure immersive_mode_confirmations confirmed
 # Whole-run device log (rotated files, 256 MiB at most), independent of the navigation's own log readers.
-adb -s "$serial" shell "mkdir -p $device_log && nohup logcat -v epoch -b main,system,crash -f $device_log/logcat.txt \
-  -r 16384 -n 16 >/dev/null 2>&1 </dev/null & echo \$! > $device_log/pid"
+# Only the logcat command itself goes to the background, with no adb stream left open (run 48440226559
+# backgrounded a "mkdir && logcat" list whose subshell kept adb's output open, and the step never ended).
+timeout 30 adb -s "$serial" shell "mkdir -p $device_log"
+timeout 30 adb -s "$serial" shell "nohup logcat -v epoch -b main,system,crash -f $device_log/logcat.txt -r 16384 -n 16 \
+  >/dev/null 2>&1 </dev/null & echo \$! > $device_log/pid" || echo "device log start returned $?"
+timeout 10 adb -s "$serial" shell "kill -0 \$(cat $device_log/pid)" || echo "device log is not running"
 
 progress playback
 export MV_EXPORT_LIVE="$live" REGISTERED_STANDALONE_FIXTURE="$server" REGISTERED_STANDALONE_METRICS="$scratch/metrics.json"
