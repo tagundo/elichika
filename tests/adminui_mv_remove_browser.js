@@ -42,7 +42,8 @@ const view = {
   files: ['assets/stages/93004301.json', 'native-stage-review/9300401/abc.json'],
   packs: { move: ['mvstudio_0123456789abcdef_0123456789ab'], kept: ['mvstudio_fedcba9876543210_ba9876543210'], unclaimed: [] },
   users: { u_live_difficulty: 1, u_suit: 1 },
-  costumes: [{ table: 'u_member', from: 1000930041, to: 400063008, count: 1 }],
+  costumes: [{ table: 'u_member', from: 1000930041, to: 400063008, count: 1, fromName: 'Daring!! 衣装', toName: '虹ヶ咲学園制服' },
+    { table: 'u_last_play_live_difficulty_deck', from: 1000930041, to: 400063008, count: 2 }],
   kept: ['stage:1900093004', 'suit:1000930042'], library: ['stage:1900093004'], versions: 2,
   rowKeys: { masterdata: { m_live: ['93004'], m_live_difficulty: ['93004301', '93004302', '93004303'] },
     asset_a_en: { m_asset_pack: ['mvstudio_0123456789abcdef_0123456789ab'] } },
@@ -92,9 +93,9 @@ async function job(page, click) {
   const item = requests.at(-1); await until(() => !!item.stream, 'SSE connects');
   return item;
 }
-function reviewed(item, blocked = []) {
+function reviewed(item, blocked = [], summary = view) {
   emit(item, { type: 'log', line: '[+  0.1s] ' + JSON.stringify({ event: 'mv-remove-review', action_performed: false,
-    installation: item.params.installation, kind: 'pack', region: 'gl', live_id: 93004, review_token: TOKEN, summary: view, blocked }) });
+    installation: item.params.installation, kind: summary.kind, region: 'gl', live_id: summary.liveId, review_token: TOKEN, summary, blocked }) });
   emit(item, { type: 'done', status: 'done', summary: blocked.length ? T('Removal blocked: ') + blocked.join(' ') : T('Review complete. Nothing has been removed yet.') });
 }
 async function newPage(browser, viewport) {
@@ -128,7 +129,8 @@ async function test(name, callback) { await callback(); report.cases.push({ name
       const text = await details.textContent();
       for (const expected of [T('What is removed'), T('Game data'), 'masterdata: m_live 1, m_live_difficulty 3',
         'assets/stages/93004301.json', 'static/mvstudio_0123456789abcdef_0123456789ab', T('Player data'), 'u_suit 1',
-        T('Costumes from this MV in other decks change to {costume}.').replace('{costume}', '400063008'),
+        T('Costume changes'), T("Member's own costume") + ': Daring!! 衣装 → 虹ヶ咲学園制服 (1)',
+        T('Last played decks of other songs') + ': 1000930041 → 400063008 (2)',
         T('What is kept'), T('Kept because another MV uses it.'), 'suit:1000930042', 'static/mvstudio_fedcba9876543210_ba9876543210',
         T('SIFAC stage library files are shared, so they are not removed.'), T('Removed rows'),
         T('The game data and player data are backed up first. Nothing else is changed.')]) {
@@ -181,14 +183,38 @@ async function test(name, callback) { await callback(); report.cases.push({ name
       const { context, page } = await newPage(browser, { width: 390, height: 844 });
       const before = requests.length;
       const review = await job(page, () => page.locator('#mv-remove-review').click());
-      reviewed(review, [T('A live in progress uses this song. Finish the live in the game, then try again.')]);
+      // A long review (many files) is shown whole on a phone; no list scrolls inside a small box.
+      const files = Array.from({ length: 40 }, (_, index) => 'assets/stages/93004301-' + index + '.json');
+      reviewed(review, [T('A live in progress uses this song. Finish the live in the game, then try again.')], { ...view, files });
       await page.locator('#mv-remove-confirm').waitFor();
       assert.equal(await page.locator('#mv-remove-confirm').isDisabled(), true);
       assert.ok((await page.locator('.mv-remove-blocked').textContent()).includes(T('A live in progress uses this song. Finish the live in the game, then try again.')));
       await page.screenshot({ path: path.join(EVIDENCE, 'mv-remove-blocked-ko-phone.png'), fullPage: true });
       const box = await page.locator('#mv-remove-details').boundingBox();
       assert.ok(box.x >= 0 && box.x + box.width <= 390, 'the review fits a phone');
+      for (const list of await page.locator('.mv-remove-review ul').all()) {
+        const clipped = await list.evaluate(element => element.scrollHeight > element.clientHeight + 1 || element.scrollWidth > element.clientWidth + 1);
+        assert.equal(clipped, false, 'a review list is not cut off on a phone');
+      }
       assert.equal(requests.length, before + 1);
+      await context.close();
+    });
+    await test('an-unfinished-clean-up-is-finished-without-a-new-backup', async () => {
+      const { context, page } = await newPage(browser, { width: 390, height: 844 });
+      const cleanup = { ...view, kind: 'cleanup', source: 'cleanup', rows: {}, users: {}, costumes: [], rowKeys: {}, kept: [], library: [],
+        files: ['assets/stages/93004301.json'], packs: { move: ['mvstudio_0123456789abcdef_0123456789ab'], kept: [], unclaimed: [] } };
+      const review = await job(page, () => page.locator('#mv-remove-review').click());
+      reviewed(review, [], cleanup);
+      await page.locator('#mv-remove-confirm').waitFor();
+      const text = await page.locator('#mv-remove-details').textContent();
+      assert.ok(text.includes(T('This MV was already removed, but some of its files are still here. Finishing the clean-up deletes them and moves its MV files into its backup. Nothing else changes.')), text);
+      assert.ok(!text.includes(T('The game data and player data are backed up first. Nothing else is changed.')), text);
+      assert.equal(await page.locator('#mv-remove-confirm').textContent(), T('Finish the clean-up'));
+      await page.locator('#mv-remove-confirm').click();
+      assert.equal(await page.locator('#mv-remove-dialog p').textContent(), T('Delete the files “{title}” left behind?').replace('{title}', 'Daring!!'));
+      assert.equal(await page.locator('#mv-remove-dialog-remove').textContent(), T('Finish the clean-up'));
+      await page.screenshot({ path: path.join(EVIDENCE, 'mv-remove-cleanup-ko-phone.png'), fullPage: true });
+      await page.locator('#mv-remove-dialog-cancel').click();
       await context.close();
     });
     await test('a-changed-selection-drops-the-review', async () => {

@@ -760,12 +760,13 @@ for _source, _values in _MV_TIMELINE_REFUSAL_STRINGS.items():
 _MV_REMOVE_STRINGS = {
     "Remove MV": ["MV 삭제", "MVを削除"],
     "Remove an installed MV and everything its installation added. Original game songs are not changed. A backup is kept.": [
-        "설치한 MV와, 설치할 때 추가된 것을 모두 삭제합니다. 원래 게임 곡은 바뀌지 않습니다. 백업을 남깁니다.",
+        "설치한 MV와 그 설치로 추가된 것을 모두 삭제합니다. 원래 게임 곡은 바뀌지 않습니다. 백업을 남깁니다.",
         "インストールしたMVと、インストール時に追加されたものをすべて削除します。元のゲームの楽曲は変わりません。バックアップを残します。"],
     "Installed MV": ["설치된 MV", "インストール済みのMV"],
     "installed from an MV file": ["MV 파일로 설치", "MVファイルからインストール"],
     "made in MV Studio": ["MV Studio에서 만듦", "MV Studioで作成"],
     "installation did not finish": ["설치가 끝나지 않음", "インストールが完了していません"],
+    "removed; its files are not all cleaned up yet": ["삭제됨, 파일 정리가 남음", "削除済み・ファイルの整理が残っています"],
     "Select an installed MV.": ["설치된 MV를 고르세요.", "インストール済みのMVを選んでください。"],
     "This MV is not installed. It may have been removed already.": [
         "설치되어 있지 않은 MV입니다. 이미 삭제되었을 수 있습니다.", "インストールされていないMVです。すでに削除されているかもしれません。"],
@@ -777,7 +778,7 @@ _MV_REMOVE_STRINGS = {
     "The MV removal did not report a completed operation.": [
         "MV 삭제가 끝났다는 결과를 받지 못했습니다.", "MVの削除が完了したという結果を受け取れませんでした。"],
     "MV removed. Reconnect the game from its title screen.": [
-        "MV를 삭제했습니다. 게임을 제목 화면에서 다시 연결하세요.", "MVを削除しました。ゲームをタイトル画面から再接続してください。"],
+        "MV를 삭제했습니다. 게임 타이틀 화면에서 다시 접속하세요.", "MVを削除しました。ゲームをタイトル画面から再接続してください。"],
     "MV removed. Start the server, then connect the game.": [
         "MV를 삭제했습니다. 서버를 시작한 뒤 게임에 접속하세요.",
         "MVを削除しました。サーバーを起動してから、ゲームに接続してください。"],
@@ -799,8 +800,16 @@ _MV_REMOVE_STRINGS = {
     "Files": ["파일", "ファイル"],
     "MV files moved to the backup": ["백업으로 옮기는 MV 파일", "バックアップに移すMVファイル"],
     "Player data": ["플레이어 데이터", "プレイヤーデータ"],
-    "Costumes from this MV in other decks change to {costume}.": [
-        "다른 덱에 있는 이 MV 의상은 {costume}(으)로 바뀝니다.", "ほかのデッキにあるこのMVの衣装は{costume}に変わります。"],
+    "Costume changes": ["의상 변경", "衣装の変更"],
+    "Member's own costume": ["멤버가 입은 의상", "メンバーの衣装"],
+    "Live decks": ["라이브 덱", "ライブデッキ"],
+    "MV decks of other songs": ["다른 곡의 MV 덱", "ほかの楽曲のMVデッキ"],
+    "Last played decks of other songs": ["다른 곡의 마지막 플레이 덱", "ほかの楽曲の前回プレイしたデッキ"],
+    "This MV was already removed, but some of its files are still here. Finishing the clean-up deletes them and moves its MV files into its backup. Nothing else changes.": [
+        "이 MV는 이미 삭제했지만 일부 파일이 아직 남아 있습니다. 정리를 마치면 이 파일을 지우고, MV 파일은 백업으로 옮깁니다. 다른 것은 바뀌지 않습니다.",
+        "このMVはすでに削除しましたが、一部のファイルがまだ残っています。整理を終えると、これらのファイルを削除し、MVファイルはバックアップに移します。ほかには何も変わりません。"],
+    "Finish the clean-up": ["정리 마치기", "整理を終える"],
+    "Delete the files “{title}” left behind?": ["‘{title}’이(가) 남긴 파일을 지울까요?", "「{title}」が残したファイルを削除しますか？"],
     "What is kept": ["남겨 두는 것", "残すもの"],
     "Kept because another MV uses it.": ["다른 MV가 쓰고 있어서 남겨 둡니다.", "ほかのMVが使っているので残します。"],
     "SIFAC stage library files are shared, so they are not removed.": [
@@ -841,8 +850,8 @@ _MV_REMOVE_STRINGS = {
         "削除内容を確認した後でデータが変わりました。もう一度確認してから削除してください。"],
     "The GL game databases are incomplete.": ["GL 게임 데이터베이스가 일부 없습니다.", "GLのゲームデータベースが一部ありません。"],
     "Close the database editor so the MV can be removed from all catalogs in one transaction.": [
-        "모든 카탈로그에서 MV를 한 번에 삭제할 수 있도록 데이터베이스 편집기를 닫으세요.",
-        "すべてのカタログからMVを一度に削除できるよう、データベースエディターを閉じてください。"],
+        "모든 게임 목록에서 MV를 한 번에 삭제할 수 있도록 데이터베이스 편집기를 닫으세요.",
+        "すべてのゲームの一覧からMVを一度に削除できるよう、データベースエディターを閉じてください。"],
     "A GL game database is linked to another file. Remove MV cannot change it safely.": [
         "GL 게임 데이터베이스가 다른 파일에 연결되어 있어서 안전하게 바꿀 수 없습니다.",
         "GLのゲームデータベースが別のファイルにリンクされているため、MVの削除で安全に変更できません。"],
@@ -852,9 +861,15 @@ _MV_REMOVE_STRINGS = {
     "Another program is using the game databases. Close the database editor and stop the game server, then try again.": [
         "다른 프로그램이 게임 데이터베이스를 쓰고 있습니다. 데이터베이스 편집기를 닫고 게임 서버를 멈춘 뒤 다시 시도하세요.",
         "ほかのプログラムがゲームデータベースを使っています。データベースエディターを閉じ、ゲームサーバーを停止してから、やり直してください。"],
-    "There is not enough free space for the backup. Free up some space, then try again.": [
-        "백업할 공간이 부족합니다. 공간을 비운 뒤 다시 시도하세요.",
-        "バックアップに必要な空き容量が足りません。空き容量を増やしてから、やり直してください。"],
+    "There is not enough free space. Free up some space, then try again.": [
+        "저장 공간이 부족합니다. 공간을 비운 뒤 다시 시도하세요.",
+        "空き容量が足りません。空き容量を増やしてから、やり直してください。"],
+    "A game database cannot be written. Check that the Elichika folder can be written to, then try again.": [
+        "게임 데이터베이스에 쓸 수 없습니다. Elichika 폴더에 쓸 수 있는지 확인한 뒤 다시 시도하세요.",
+        "ゲームデータベースに書き込めません。Elichikaのフォルダーに書き込めるか確認してから、やり直してください。"],
+    "A game database could not be read or written because of a storage error. Check the storage, then try again.": [
+        "저장소 오류로 게임 데이터베이스를 읽거나 쓰지 못했습니다. 저장소를 확인한 뒤 다시 시도하세요.",
+        "ストレージのエラーでゲームデータベースを読み書きできませんでした。ストレージを確認してから、やり直してください。"],
     "A deck or the home screen uses this MV's costume, and the player does not have the original costume to put back. Change that costume in the game, then try again.": [
         "덱이나 홈 화면에서 이 MV의 의상을 쓰고 있는데, 대신 넣을 원래 의상이 없습니다. 게임에서 그 의상을 바꾼 뒤 다시 시도하세요.",
         "デッキかホーム画面でこのMVの衣装を使っていますが、代わりに戻す元の衣装を持っていません。ゲームでその衣装を変えてから、やり直してください。"],
@@ -866,6 +881,8 @@ _MV_REMOVE_STRINGS = {
         "ゲームデータベースにほかのデータも変えるトリガーがあるため、MVの削除を続けられません。"],
     "An MV removal that was interrupted has been finished.": [
         "중간에 멈춘 MV 삭제를 마저 끝냈습니다.", "途中で止まったMVの削除を最後まで終えました。"],
+    "The removed MV's leftover files were cleaned up.": [
+        "삭제한 MV의 남은 파일을 정리했습니다.", "削除したMVの残りのファイルを整理しました。"],
     "The MV was removed, but some of its files could not be deleted yet. The game does not use them. They are deleted the next time you remove or install an MV.": [
         "MV는 삭제했지만 일부 파일은 아직 지우지 못했습니다. 게임은 이 파일을 쓰지 않습니다. 다음에 MV를 삭제하거나 설치할 때 지웁니다.",
         "MVは削除しましたが、一部のファイルはまだ削除できていません。ゲームはこれらのファイルを使いません。次にMVを削除またはインストールするときに削除します。"],
@@ -877,9 +894,14 @@ _MV_REMOVE_STRINGS = {
         "데이터베이스 작업을 안전하게 시작하지 못했습니다. 실행 폴더를 확인한 뒤 다시 시도하세요.",
         "データベース作業を安全に開始できませんでした。実行フォルダーを確認してから、やり直してください。"],
     # mv_studio_manage (shared with Remove MV)
-    "This MV was installed from an MV file. Remove it with Remove MV in the Server content tab.": [
-        "MV 파일로 설치한 MV입니다. ‘서버 콘텐츠’ 탭의 ‘MV 삭제’에서 삭제하세요.",
-        "MVファイルでインストールしたMVです。「サーバーコンテンツ」タブの「MVを削除」で削除してください。"],
+    ("This MV was installed from an MV file. Remove it with Remove MV in Elichika (the Server content tab in the "
+     "app, or the Database Admin page)."): [
+        "MV 파일로 설치한 MV입니다. Elichika의 ‘MV 삭제’에서 삭제하세요(앱에서는 ‘서버 콘텐츠’ 탭, 그 밖에는 ‘데이터베이스 관리’ 페이지).",
+        "MVファイルでインストールしたMVです。Elichikaの「MVを削除」で削除してください（アプリでは「サーバーコンテンツ」タブ、それ以外では「データベース管理」ページ）。"],
+    # the job manager's own words after a tool's summary (adminui.jobs)
+    "; server restarted": [" 서버를 다시 시작했습니다.", " サーバーを再起動しました。"],
+    "; server restart cancelled": [" 서버 재시작은 취소했습니다.", " サーバーの再起動は取り消しました。"],
+    "(took {seconds}s)": ["({seconds}초 걸림)", "（{seconds}秒）"],
     "A live in progress uses this song. Finish the live in the game, then try again.": [
         "진행 중인 라이브가 이 곡을 쓰고 있습니다. 게임에서 라이브를 끝낸 뒤 다시 시도하세요.",
         "進行中のライブがこの楽曲を使っています。ゲームでライブを終えてから、やり直してください。"],

@@ -666,6 +666,10 @@ class IncompleteAndBlockedTests(RemoveTestCase):
 
         cases = [
             (False, listing_of("/sbin/launchd\n/Users/me/sukusta/elichika\n/usr/bin/python3\n"), remover.STOP_SERVER),
+            (False, listing_of("/Applications/Elichika.app/Contents/MacOS/Elichika\n"
+                               "/Applications/Elichika.app/Contents/Resources/runtime/arm64/bin/elichika\n"),
+             remover.STOP_SERVER),
+            (True, listing_of('"ELICHIKA.EXE","4242","Console","1","9 K"\n'), remover.STOP_SERVER),
             (True, listing_of('"System","4","Services","0","1,234 K"\n"elichika.exe","4242","Console","1","9 K"\n'),
              remover.STOP_SERVER),
             (False, patch.object(subprocess, "run", side_effect=FileNotFoundError("ps")), remover.SERVER_UNKNOWN),
@@ -680,7 +684,9 @@ class IncompleteAndBlockedTests(RemoveTestCase):
         self.assertEqual(self.database_bytes(), before)
         self.assertEqual(self.backups(), [])
         with refuse, no_proc, patch.object(serverctl, "_controller", None), \
-                listing_of("/sbin/launchd\n/Applications/Elichika Tools.app/Contents/MacOS/python3\n"):
+                listing_of("/sbin/launchd\n/Applications/Elichika Tools.app/Contents/MacOS/python3\n"
+                           # The Mac app open with its server stopped: its own executable is not the server.
+                           "/Applications/Elichika.app/Contents/MacOS/Elichika\n"):
             remover.remove(self.root, 93004, review_token=review["review_token"], pack_dirs=[], log=None)
         self.catalogs_equal_stock()
         self.assertIn(remover.SERVER_UNKNOWN, remover.MESSAGES)
@@ -750,8 +756,10 @@ class IncompleteAndBlockedTests(RemoveTestCase):
             raise sqlite3.OperationalError("disk I/O error")
 
         with patch.object(remover, "_apply", side_effect=apply_then_fail), \
-                self.assertRaises(sqlite3.OperationalError):
+                self.assertRaises(ValueError) as caught:
             remover.remove(self.root, 93004, review_token=review["review_token"], pack_dirs=[], log=None)
+        # A storage error is a message, not SQLite's own text.
+        self.assertEqual(str(caught.exception), remover.IO_ERROR)
         self.assertEqual(dump(self.root), before)
         self.assertEqual(self.game_files(), files)
         self.assertEqual([path for path in self.backups() if "packremove" in path], [])
@@ -838,7 +846,7 @@ class RecoveryTests(RemoveTestCase):
         install(self.root, self.pack(song, review=True))
         install(self.root, self.pack(other))
         chart = self.root / f"assets/stages/{song.difficulty}.json"
-        real_unlink, real_move = Path.unlink, manage._move_file
+        real_unlink = Path.unlink
 
         def unlink(path, missing_ok=False):
             if path == chart:
@@ -1014,6 +1022,287 @@ class RecoveryTests(RemoveTestCase):
         self.assertEqual(dump(self.root), installed)
         self.assertEqual(self.game_files(), files)
         self.assertEqual([item["liveId"] for item in remover.list_installed(self.root)], [93004])
+
+
+
+class SavedDeckTests(RemoveTestCase):
+    """Costumes saved inside player JSON: the Go server keeps last-play decks as a flat [card, suit, ...]."""
+
+    def setUp(self):
+        super().setUp()
+        self.user("ALTER TABLE u_last_play_live_difficulty_deck ADD COLUMN card_with_suit_dict TEXT")
+        self.user("ALTER TABLE u_last_play_live_difficulty_deck ADD COLUMN squad_dict TEXT")
+        self.song = Song(93004, suit=True)
+        install(self.root, self.pack(self.song))
+
+    def last_play(self, difficulty, value, user=1):
+        self.user("INSERT INTO u_last_play_live_difficulty_deck (user_id, live_difficulty_id, card_with_suit_dict, "
+                  "squad_dict) VALUES (?,?,?,?)", user, difficulty, value, '[1,{"card_master_ids":[200061001]}]')
+
+    def test_a_last_played_deck_of_another_song_gets_the_original_costume_back(self):
+        suit, home = self.song.suit, HOME_SUITS[6]
+        self.last_play(1001101, f"[200011001,100011001,200061001,{suit}]")
+        self.last_play(1001102, f"[200061001,{suit}]".encode())
+        self.last_play(self.song.difficulty, f"[200061001,{suit}]")  # the song's own: deleted with it
+        review, _ = self.remove(93004)
+        self.assertEqual(review["summary"]["costumes"], [
+            {"table": "u_last_play_live_difficulty_deck", "from": suit, "to": home, "count": 2}])
+        self.assertEqual(review["summary"]["users"], {"u_last_play_live_difficulty_deck": 1})
+        self.assertEqual(self.user("SELECT live_difficulty_id, typeof(card_with_suit_dict), card_with_suit_dict, "
+                                   "squad_dict FROM u_last_play_live_difficulty_deck ORDER BY 1"), [
+            (1001101, "text", f"[200011001,100011001,200061001,{home}]", '[1,{"card_master_ids":[200061001]}]'),
+            (1001102, "blob", f"[200061001,{home}]".encode(), '[1,{"card_master_ids":[200061001]}]')])
+        self.catalogs_equal_stock()
+
+    def test_the_review_covers_the_saved_deck_and_unreadable_ones_block(self):
+        suit = self.song.suit
+        self.last_play(1001101, f"[200061001,{suit}]")
+        review = remover.plan(self.root, 93004, pack_dirs=[])
+        self.assertEqual(review["blocked"], [])
+        self.user("UPDATE u_last_play_live_difficulty_deck SET card_with_suit_dict=? WHERE live_difficulty_id=1001101",
+                  f"[200061001, {suit}]")
+        with self.assertRaisesRegex(ValueError, "out of date"):
+            remover.remove(self.root, 93004, review_token=review["review_token"], pack_dirs=[], log=None)
+        before = dump(self.root)
+        cases = [
+            (f"[200011001,{suit}]", remover.COSTUME_UNKNOWN),  # a card of another member wears it
+            (f'{{"200061001":{suit}}}', remover.COSTUME_UNKNOWN),  # not the Go layout
+            (f"[200061001,\"{suit}\"]", remover.COSTUME_UNKNOWN),
+        ]
+        for value, reason in cases:
+            with self.subTest(value=value):
+                self.user("UPDATE u_last_play_live_difficulty_deck SET card_with_suit_dict=? "
+                          "WHERE live_difficulty_id=1001101", value)
+                self.assertEqual(remover.plan(self.root, 93004, pack_dirs=[])["blocked"], [reason])
+        self.user("UPDATE u_last_play_live_difficulty_deck SET card_with_suit_dict=? WHERE live_difficulty_id=1001101",
+                  "[200061001,100061001]")
+        # Another JSON value with the costume under a suit key: Remove MV cannot change it.
+        self.user("CREATE TABLE u_scene(user_id INTEGER, formation TEXT, note TEXT)")
+        self.user("INSERT INTO u_scene VALUES (1, ?, ?)",
+                  json.dumps({"actors": [{"member_master_id": 6, "suit_master_id": suit}]}), f"id {suit}")
+        self.assertEqual(remover.plan(self.root, 93004, pack_dirs=[])["blocked"], [remover.COSTUME_UNKNOWN])
+        # The same number outside a suit or costume key is not a costume.
+        self.user("UPDATE u_scene SET formation=?", json.dumps({"actors": [{"member_master_id": 6, "pose": suit}]}))
+        self.assertEqual(remover.plan(self.root, 93004, pack_dirs=[])["blocked"], [])
+        self.user("DROP TABLE u_scene")
+        self.assertEqual({key: value for key, value in dump(self.root).items() if key[0] != "userdata.db"},
+                         {key: value for key, value in before.items() if key[0] != "userdata.db"})
+
+    def test_without_the_original_costume_the_saved_deck_blocks(self):
+        self.user("DELETE FROM u_suit WHERE suit_master_id=?", HOME_SUITS[6])
+        self.user("DELETE FROM u_suit WHERE suit_master_id=?", STAGE_SUIT)
+        self.last_play(1001101, f"[200061001,{self.song.suit}]")
+        self.assertEqual(remover.plan(self.root, 93004, pack_dirs=[])["blocked"], [remover.COSTUME_NOT_OWNED])
+
+
+_KILL_IN_TRANSACTION = r"""
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import costume_management
+import mv_song_remove as remover
+costume_management.assert_server_stopped = lambda: None
+real = remover._apply
+
+def apply(db, details):
+    # A small page cache makes SQLite write changed pages into the catalogs before the commit.
+    for schema in ("main", "userdata", *remover.ASSETS, *remover.DICTIONARIES):
+        db.execute(f"PRAGMA {schema}.cache_size=1")
+    real(db, details)
+    os._exit(9)
+
+remover._apply = apply
+remover.remove(sys.argv[2], int(sys.argv[3]), review_token=sys.argv[4], pack_dirs=[], log=None)
+"""
+
+
+class InterruptedTransactionTests(RemoveTestCase):
+    """A removal killed inside its transaction leaves hot journals; nothing may then fail or read torn data."""
+
+    def hot_journals(self):
+        import database_backup
+
+        return [path.name for path in remover._databases(self.root) if database_backup.has_journal(path)]
+
+    def kill_inside(self, live_id):
+        import subprocess
+
+        review = remover.plan(self.root, live_id, pack_dirs=[])
+        child = subprocess.run([sys.executable, "-I", "-B", "-c", _KILL_IN_TRANSACTION,
+                                str(Path(remover.__file__).resolve().parent), str(self.root), str(live_id),
+                                review["review_token"]], capture_output=True, text=True, env=dict(os.environ),
+                               cwd=str(self.base))
+        self.assertEqual(child.returncode, 9, child.stderr)
+        journals = self.hot_journals()
+        self.assertTrue(journals)
+        # As the verifier saw it: a read-only open cannot roll the journals back.
+        with self.assertRaises(sqlite3.OperationalError):
+            with closing(sqlite3.connect((self.root / GL / "masterdata.db").as_uri() + "?mode=ro", uri=True)) as db:
+                for name in remover._databases(self.root):
+                    db.execute("ATTACH DATABASE ? AS x", (name.as_uri() + "?mode=ro",))
+                    db.execute("SELECT count(*) FROM x.sqlite_schema").fetchone()
+                    db.execute("DETACH DATABASE x")
+        return journals
+
+    def test_list_review_and_removal_work_after_a_kill_inside_the_transaction(self):
+        song = Song(93004, suit=True, jacket=True)
+        install(self.root, self.pack(song, review=True))
+        self.user("INSERT INTO u_suit VALUES (1, ?, 0)", song.suit)
+        installed, files = dump(self.root), self.game_files()
+        self.kill_inside(93004)
+        self.assertEqual([(item["liveId"], item["kind"]) for item in remover.list_installed(self.root)],
+                         [(93004, "pack")])
+        self.assertEqual(self.hot_journals(), [])
+        self.assertEqual(dump(self.root), installed)
+        self.assertEqual(self.game_files(), files)
+        import database_restore
+        root = manage._backup_root(self.root)
+        staged, = [path.name for path in root.iterdir()]
+        self.assertTrue(staged.startswith(".") and staged.endswith(".staged"), staged)
+        with patch.dict("os.environ", {"SUKUSTA_BACKUP_ROOT": str(root)}):
+            self.assertEqual(database_restore.list_backup_folders(), [])
+        self.assertEqual(manage.prune_mv_studio_backups(self.root, keep=0), [])
+        _, result = self.remove(93004)
+        self.assertEqual([path.name for path in root.iterdir()], [Path(result["backup"]).name])
+        self.catalogs_equal_stock()
+        self.assertEqual(self.game_files(), [])
+
+    def test_restoring_a_backup_over_a_killed_removal_is_intact(self):
+        import database_restore
+
+        first, second = Song(93005), Song(93004, suit=True)
+        install(self.root, self.pack(first))
+        with_first = dump(self.root)
+        _, earlier = self.remove(93005)
+        install(self.root, self.pack(second))
+        installed = dump(self.root)
+        self.kill_inside(93004)
+        cwd = os.getcwd()
+        os.chdir(self.root)
+        try:
+            with patch("builtins.print"):
+                outcome = database_restore.restore_from_backup(earlier["backup"])
+                self.assertEqual(outcome["failed"], [])
+                self.assertEqual(sorted(path.name for path in self.root.rglob("*-journal")), [])
+                for path in remover._databases(self.root):
+                    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                        self.assertEqual(db.execute("PRAGMA integrity_check").fetchone(), ("ok",), path)
+                self.assertEqual(dump(self.root), with_first)
+                # The pre-restore backup holds the state the killed removal rolled back to, not torn files.
+                database_restore.restore_from_backup(outcome["pre_backup_path"])
+        finally:
+            os.chdir(cwd)
+        self.assertEqual(dump(self.root), installed)
+        self.assertEqual([item["liveId"] for item in remover.list_installed(self.root)], [93004])
+
+    def test_read_only_and_storage_errors_are_messages(self):
+        install(self.root, self.pack(Song(93004)))
+        cases = [("attempt to write a readonly database", remover.READ_ONLY), ("disk I/O error", remover.IO_ERROR)]
+        for text, message in cases:
+            with self.subTest(text=text), patch.object(remover, "_Rows", side_effect=sqlite3.OperationalError(text)):
+                for call in (lambda: remover.plan(self.root, 93004, pack_dirs=[]),
+                             lambda: remover.list_installed(self.root)):
+                    with self.assertRaises(ValueError) as caught:
+                        call()
+                    self.assertEqual(str(caught.exception), message)
+
+
+class UnfinishedCleanUpTests(RemoveTestCase):
+    """A removal stopped after its commit stays listed until its clean-up is finished."""
+
+    def test_a_clean_up_left_by_a_killed_removal_is_listed_and_finished_on_its_own(self):
+        song = Song(93004, jacket=True)
+        install(self.root, self.pack(song, review=True))
+        review = remover.plan(self.root, 93004, pack_dirs=[])
+        with patch.object(remover, "_finish", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            remover.remove(self.root, 93004, review_token=review["review_token"], pack_dirs=[], log=None)
+        self.assertEqual({key: value for key, value in dump(self.root).items() if key[1] != remover.PENDING},
+                         self.stock)
+        left = self.game_files()
+        self.assertTrue(left)
+        # No MV is installed any more, yet the removed one is offered so its files can go.
+        self.assertEqual(remover.list_installed(self.root), [
+            {"liveId": 93004, "title": "Test MV", "kind": "cleanup", "revision": None, "packFile": None,
+             "recorded": False}])
+        cleanup = remover.plan(self.root, 93004, pack_dirs=[])
+        summary = cleanup["summary"]
+        self.assertEqual((summary["kind"], cleanup["blocked"], summary["rows"]), ("cleanup", [], {}))
+        self.assertEqual(sorted(summary["packs"]["move"]), sorted(song.packs.values()))
+        self.assertEqual(sorted(item["path"] for item in summary["files"]),
+                         sorted(path for path in left if not path.startswith("static/")))
+        with self.assertRaisesRegex(ValueError, "out of date"):
+            remover.remove(self.root, 93004, review_token="0" * 64, pack_dirs=[], log=None)
+        result = remover.remove(self.root, 93004, review_token=cleanup["review_token"], pack_dirs=[], log=None)
+        self.assertEqual((result["removed"], result["cleanup"], result["warnings"]), (True, True, []))
+        self.assertEqual(self.game_files(), [])
+        self.assertEqual(remover.list_installed(self.root), [])
+        self.assertEqual(remover._pending(self.root), [])
+        backup = Path(result["backup"])
+        self.assertEqual(sorted(path.name for path in (backup / "static").iterdir()), sorted(song.packs.values()))
+        with self.assertRaisesRegex(ValueError, "Select an MV installed"):
+            remover.plan(self.root, 93004, pack_dirs=[])
+        self.catalogs_equal_stock(userdata=True)
+
+    def test_a_removal_killed_before_its_backup_got_its_name_keeps_the_backup(self):
+        song = Song(93004)
+        install(self.root, self.pack(song))
+        review = remover.plan(self.root, 93004, pack_dirs=[])
+        with patch.object(remover, "_publish_backup", side_effect=KeyboardInterrupt), \
+                self.assertRaises(KeyboardInterrupt):
+            remover.remove(self.root, 93004, review_token=review["review_token"], pack_dirs=[], log=None)
+        root = manage._backup_root(self.root)
+        staged, = [path.name for path in root.iterdir()]
+        self.assertTrue(staged.endswith(".staged"))
+        name = remover._pending(self.root)[0]["name"]
+        install(self.root, self.pack(Song(93005)))  # its recovery names the backup and cleans up
+        self.assertEqual([path.name for path in root.iterdir()], [name])
+        self.assertEqual(sorted(path.name for path in (root / name / "static").iterdir()), sorted(song.packs.values()))
+        self.assertEqual(remover._pending(self.root), [])
+
+    def test_the_command_line_lists_it_and_ctrl_c_is_a_message(self):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+
+        install(self.root, self.pack(Song(93004)))
+        review = remover.plan(self.root, 93004, pack_dirs=[])
+        with patch.object(remover, "_finish", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            remover.remove(self.root, 93004, review_token=review["review_token"], pack_dirs=[], log=None)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(remover.main(["--root", str(self.root), "--list"]), 0)
+        self.assertIn("93004  Test MV  (removed; its files are not all cleaned up yet)", out.getvalue())
+        with redirect_stdout(out), redirect_stderr(err), patch.object(remover, "remove", side_effect=KeyboardInterrupt):
+            self.assertEqual(remover.main(["--root", str(self.root), "--remove", "93004", "--token", "0" * 64]), 130)
+        self.assertIn("Stopped.", err.getvalue())
+        self.assertNotIn("Traceback", err.getvalue())
+
+
+class ListingTests(RemoveTestCase):
+    def test_only_what_the_review_accepts_is_listed(self):
+        install(self.root, self.pack(Song(93004)))
+        with closing(sqlite3.connect(self.root / GL / "masterdata.db")) as db, db:
+            columns = [row[1] for row in db.execute(f"PRAGMA table_info({remover.RECEIPTS})")]
+            row = db.execute(f"SELECT * FROM {remover.RECEIPTS} WHERE live_id=93004").fetchone()
+            for live_id in (1001, 93010):  # a stock song, and a receipt with nothing behind it
+                db.execute(f"INSERT INTO {remover.RECEIPTS} VALUES ({','.join('?' * len(columns))})",
+                           [live_id if column == "live_id" else value for column, value in zip(columns, row)])
+        self.assertEqual([item["liveId"] for item in remover.list_installed(self.root)], [93004])
+        for live_id in (1001, 93010):
+            with self.assertRaisesRegex(ValueError, "Select an MV installed"):
+                remover.plan(self.root, live_id, pack_dirs=[])
+
+    def test_the_review_lists_masterdata_first_and_names_costumes(self):
+        song = Song(93004, suit=True)
+        install(self.root, self.pack(song))
+        with closing(sqlite3.connect(self.root / GL / "masterdata.db")) as db, db:
+            db.execute("UPDATE m_suit SET name='k.suit_name_100061001' WHERE id=?", (HOME_SUITS[6],))
+        for name, text in (("dictionary_en_k.db", "Uniform"), ("dictionary_ko_k.db", "교복")):
+            with closing(sqlite3.connect(self.root / GL / name)) as db, db:
+                db.execute("INSERT INTO m_dictionary VALUES ('suit_name_100061001', ?)", (text,))
+        self.user("UPDATE u_member SET suit_master_id=? WHERE member_master_id=6", song.suit)
+        summary = remover.plan(self.root, 93004, pack_dirs=[])["summary"]
+        self.assertEqual(list(summary["rows"])[0], "masterdata")
+        self.assertEqual(summary["suitNames"][str(HOME_SUITS[6])], {"en": "Uniform", "ko": "교복"})
+        self.assertIn(str(song.suit), summary["suitNames"])
 
 
 if __name__ == "__main__":

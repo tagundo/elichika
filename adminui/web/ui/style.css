@@ -109,7 +109,8 @@ main { padding: 14px; display: grid; grid-template-columns: 220px minmax(0, 1fr)
   border-radius: 8px; background: var(--panel2); color: var(--text); cursor: pointer; }
 .mv-remove-review:empty { display: none; }
 .mv-remove-review h4 { margin: 10px 0 4px; font-size: 14px; }
-.mv-remove-review ul { max-height: 180px; overflow: auto; padding-left: 24px; margin: 0; overflow-wrap: anywhere; }
+/* Lists are never clipped: on a phone a clipped list with an overlay scrollbar hides lines without a hint. */
+.mv-remove-review ul { padding-left: 24px; margin: 0; overflow-wrap: anywhere; }
 .mv-remove-blocked { margin-top: 10px; border-left: 3px solid #ad3444; padding-left: 10px; font-weight: 600; }
 .mv-remove-warning { color: #ad3444; }
 

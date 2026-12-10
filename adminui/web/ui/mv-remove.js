@@ -116,6 +116,14 @@
       const list = node("ul"); for (const line of lines) list.appendChild(node("li", "", line)); box.appendChild(list);
       return box;
     }
+    function place(table) {
+      // Where a costume of the MV is worn; the costume goes back to an original one there.
+      if (table === "u_member") return T("Member's own costume");
+      if (table === "u_live_deck") return T("Live decks");
+      if (table === "u_live_mv_deck" || table === "u_live_mv_deck_custom") return T("MV decks of other songs");
+      if (table === "u_last_play_live_difficulty_deck") return T("Last played decks of other songs");
+      return table;
+    }
     function size(bytes) {
       if (bytes >= 1048576) return (bytes / 1048576).toFixed(1) + " MB";
       return Math.max(1, Math.round(bytes / 1024)) + " KB";
@@ -127,6 +135,8 @@
       if (view.source === "derived") details.appendChild(node("p", "mv-remove-note", T("No install record was found for this MV, so what it added was worked out from its song ID.")));
       if (view.source === "pack") details.appendChild(node("p", "mv-remove-note", T("No install record was found for this MV, so its MV file was used: ") + (view.packFile || "")));
       if (view.kind === "incomplete") details.appendChild(node("p", "mv-remove-note", T("This installation did not finish. Only what it added is removed.")));
+      const cleanup = view.kind === "cleanup";
+      if (cleanup) details.appendChild(node("p", "mv-remove-note", T("This MV was already removed, but some of its files are still here. Finishing the clean-up deletes them and moves its MV files into its backup. Nothing else changes.")));
       details.appendChild(node("h3", "", T("What is removed")));
       const library = new Set(view.library || []);
       const parts = [
@@ -134,8 +144,9 @@
         rowKeys(view.rowKeys),
         section(T("Files"), view.files || []),
         section(T("MV files moved to the backup"), (view.packs.move || []).map(pack => "static/" + pack)),
-        section(T("Player data"), Object.entries(view.users || {}).map(([table, count]) => table + " " + count)
-          .concat((view.costumes || []).map(change => T("Costumes from this MV in other decks change to {costume}.").replace("{costume}", String(change.to)) + " (" + change.from + " · " + change.table + " · " + change.count + ")"))),
+        section(T("Player data"), Object.entries(view.users || {}).map(([table, count]) => table + " " + count)),
+        section(T("Costume changes"), (view.costumes || []).map(change => place(change.table) + ": " +
+          (change.fromName || change.from) + " → " + (change.toName || change.to) + " (" + change.count + ")")),
       ];
       for (const part of parts) if (part) details.appendChild(part);
       const kept = [
@@ -150,8 +161,8 @@
         const list = node("ul"); for (const reason of item.blocked) list.appendChild(node("li", "", reason)); box.appendChild(list);
         details.appendChild(box);
       }
-      details.appendChild(node("p", "mv-remove-note", T("The game data and player data are backed up first. Nothing else is changed.")));
-      const confirm = node("button", "run-btn danger", T("Remove this MV")); confirm.type = "button"; confirm.id = "mv-remove-confirm";
+      if (!cleanup) details.appendChild(node("p", "mv-remove-note", T("The game data and player data are backed up first. Nothing else is changed.")));
+      const confirm = node("button", "run-btn danger", cleanup ? T("Finish the clean-up") : T("Remove this MV")); confirm.type = "button"; confirm.id = "mv-remove-confirm";
       confirm.addEventListener("click", () => ask(item));
       details.appendChild(confirm);
       controls();
@@ -161,8 +172,9 @@
       // An in-page dialog: Cancel, or Remove with the reviewed token.
       if (busy || !current || current !== item || item.blocked.length) return;
       const dialog = node("dialog", "original-confirm mv-remove-dialog"); dialog.id = "mv-remove-dialog";
-      dialog.appendChild(node("p", "", T("Remove “{title}”? A backup is kept, so you can restore it later.").replace("{title}", item.summary.title)));
-      const buttons = node("div", "original-confirm-actions"), cancel = node("button", "", T("Cancel")), remove = node("button", "danger", T("Remove this MV"));
+      const cleanup = item.summary.kind === "cleanup";
+      dialog.appendChild(node("p", "", (cleanup ? T("Delete the files “{title}” left behind?") : T("Remove “{title}”? A backup is kept, so you can restore it later.")).replace("{title}", item.summary.title)));
+      const buttons = node("div", "original-confirm-actions"), cancel = node("button", "", T("Cancel")), remove = node("button", "danger", cleanup ? T("Finish the clean-up") : T("Remove this MV"));
       cancel.type = remove.type = "button"; cancel.id = "mv-remove-dialog-cancel"; remove.id = "mv-remove-dialog-remove";
       buttons.append(cancel, remove); dialog.appendChild(buttons); form.appendChild(dialog);
       const close = () => { if (dialog.open) dialog.close(); dialog.remove(); };

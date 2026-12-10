@@ -147,8 +147,9 @@ class RemoveMvToolTests(unittest.TestCase):
         controller = Controller(operations)
         with patch.object(serverctl, "_controller", controller):
             done, records = self.run_job({"installation": "pack:93004", "action": "preview"})
-            self.assertEqual((done["status"], done["summary"].split(" (took")[0]),
-                             ("done", "확인을 마쳤습니다. 아직 아무것도 삭제하지 않았습니다."))
+            # The job manager's own suffix is in the job's language too.
+            self.assertEqual(done["status"], "done")
+            self.assertRegex(done["summary"], r"\A확인을 마쳤습니다\. 아직 아무것도 삭제하지 않았습니다\. \([0-9.]+초 걸림\)\Z")
             review, = [value for value in records if value.get("event") == "mv-remove-review"]
             self.assertEqual({key: review[key] for key in ("action_performed", "installation", "kind", "region",
                                                           "live_id", "blocked")},
@@ -177,7 +178,8 @@ class RemoveMvToolTests(unittest.TestCase):
             done, records = self.run_job({"installation": "pack:93004", "action": "remove",
                                           "review_token": review["review_token"]})
         self.assertEqual(done["status"], "done", done)
-        self.assertTrue(done["summary"].startswith("MV를 삭제했습니다. 게임을 제목 화면에서 다시 연결하세요."))
+        self.assertRegex(done["summary"], r"\AMV를 삭제했습니다\. 게임 타이틀 화면에서 다시 접속하세요\. "
+                                          r"서버를 다시 시작했습니다\. \([0-9.]+초 걸림\)\Z")
         complete, = [value for value in records if value.get("event") == "mv-remove-complete"]
         self.assertEqual({key: complete[key] for key in ("status", "action_performed", "installation", "warnings")},
                          {"status": "removed", "action_performed": True, "installation": "pack:93004",
@@ -228,6 +230,59 @@ class RemoveMvToolTests(unittest.TestCase):
             response = json.loads(self.request(f"/api/options/{TOOL}?lang=ko"))
         self.assertEqual(response["error"], i18n.tr(mv_song_remove.LOCKED, "ko"))
         self.assertNotEqual(response["error"], mv_song_remove.LOCKED)
+
+    def test_options_list_a_region_whose_songs_can_be_read(self):
+        def songs(root, region):
+            if region == "gl":
+                raise sqlite3.OperationalError("attempt to write a readonly database")
+            return [_studio_song(96000)]
+
+        with patch.object(mv_song_remove, "list_installed", return_value=[]), \
+                patch.object(mv_studio_manage, "list_mv_songs", side_effect=songs):
+            response = json.loads(self.request(f"/api/options/{TOOL}?lang=ko"))
+        self.assertEqual(([option["value"] for option in response["options"]], response.get("error")),
+                         (["studio:jp:96000"], None))
+
+    def test_a_removal_stopped_after_its_commit_is_offered_and_finished(self):
+        install(self.root, write_pack(self.base / "packs/Daring.sifasmv", Song(93004, jacket=True), review=True))
+        review = mv_song_remove.plan(self.root, 93004, pack_dirs=[])
+        with patch.object(mv_song_remove, "_finish", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            mv_song_remove.remove(self.root, 93004, review_token=review["review_token"], pack_dirs=[], log=None)
+        with patch.object(mv_studio_manage, "list_mv_songs", return_value=[]):
+            options = json.loads(self.request(f"/api/options/{TOOL}?lang=ko"))["options"]
+        self.assertEqual(options, [{"value": "cleanup:93004", "kind": "cleanup",
+                                    "label": "Test MV · 93004 · 삭제됨, 파일 정리가 남음"}])
+        with patch.object(serverctl, "_controller", None):
+            done, records = self.run_job({"installation": "cleanup:93004", "action": "preview"})
+            view = next(value for value in records if value.get("event") == "mv-remove-review")
+            self.assertEqual((done["status"], view["summary"]["kind"], view["blocked"]), ("done", "cleanup", []))
+            self.assertTrue(view["summary"]["files"])
+            done, records = self.run_job({"installation": "cleanup:93004", "action": "remove",
+                                          "review_token": view["review_token"]})
+        self.assertEqual(done["status"], "done", done)
+        self.assertTrue(done["summary"].startswith("삭제한 MV의 남은 파일을 정리했습니다."), done)
+        complete = next(value for value in records if value.get("event") == "mv-remove-complete")
+        self.assertEqual((complete["restart_required"], complete["warnings"]), (False, []))
+        with patch.object(mv_studio_manage, "list_mv_songs", return_value=[]):
+            self.assertEqual(json.loads(self.request(f"/api/options/{TOOL}?lang=ko"))["options"], [])
+
+    def test_costume_changes_name_the_costumes_in_the_panel_language(self):
+        song = Song(93004, suit=True)
+        install(self.root, write_pack(self.base / "packs/Daring.sifasmv", song))
+        with closing(sqlite3.connect(self.root / GL / "masterdata.db")) as db, db:
+            db.execute("UPDATE m_suit SET name='k.suit_name_100061001' WHERE id=100061001")
+        for name, text in (("dictionary_en_k.db", "Uniform"), ("dictionary_ko_k.db", "교복")):
+            with closing(sqlite3.connect(self.root / GL / name)) as db, db:
+                db.execute("INSERT INTO m_dictionary VALUES ('suit_name_100061001', ?)", (text,))
+        with closing(sqlite3.connect(self.root / "userdata.db")) as db, db:
+            db.execute("UPDATE u_member SET suit_master_id=? WHERE member_master_id=6", (song.suit,))
+        with patch.object(serverctl, "_controller", None):
+            for lang, name in (("ko", "교복"), ("ja", "Uniform"), ("en", "Uniform")):
+                _, records = self.run_job({"installation": "pack:93004", "action": "preview"}, lang=lang)
+                view = next(value for value in records if value.get("event") == "mv-remove-review")
+                self.assertEqual(view["summary"]["costumes"], [
+                    {"table": "u_member", "from": song.suit, "to": 100061001, "count": 1,
+                     "fromName": str(song.suit), "toName": name}])
 
     def test_a_standalone_server_is_not_restarted(self):
         song = Song(93004)
@@ -286,6 +341,8 @@ class TextTests(unittest.TestCase):
         texts |= {tool["label"], tool["description"], tool["run_label"], tool["fields"][0]["label"]}
         source = (REPO / "adminui/tools/mv_remove.py").read_text(encoding="utf-8")
         texts |= set(re.findall(r'i18n\.tr\("([^"]+)"', source))
+        texts |= set(re.findall(r'"[a-z]+": "([^"]+)"', source[source.index("notes = {"):].split("\n", 1)[0]))
+        texts |= {"; server restarted", "; server restart cancelled", "(took {seconds}s)"}
         script = (REPO / "adminui/web/ui/mv-remove.js").read_text(encoding="utf-8")
         found = set(re.findall(r'\bT\("([^"]+)"\)', script))
         self.assertGreater(len(found), 25)

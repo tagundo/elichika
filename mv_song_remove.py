@@ -56,6 +56,7 @@ import sqlite3
 import sys
 import time
 
+import database_backup
 import database_maintenance
 import mv_song_catalog_delta as catalog_delta
 import mv_song_ledger as ledger
@@ -97,7 +98,9 @@ INCOMPLETE = "The GL game databases are incomplete."
 JOURNAL = "Close the database editor so the MV can be removed from all catalogs in one transaction."
 LINKED = "A GL game database is linked to another file. Remove MV cannot change it safely."
 CHANGED = "The game data changed during the removal. Review the MV again, then try again."
-NO_SPACE = "There is not enough free space for the backup. Free up some space, then try again."
+NO_SPACE = "There is not enough free space. Free up some space, then try again."
+READ_ONLY = "A game database cannot be written. Check that the Elichika folder can be written to, then try again."
+IO_ERROR = "A game database could not be read or written because of a storage error. Check the storage, then try again."
 LOCKED = ("Another program is using the game databases. Close the database editor and stop the game server, "
           "then try again.")
 COSTUME_NOT_OWNED = ("A deck or the home screen uses this MV's costume, and the player does not have the original "
@@ -108,9 +111,10 @@ TRIGGERS = "The game database has a trigger that would also change other data. R
 FINISHED = "An MV removal that was interrupted has been finished."
 CLEANUP_PENDING = ("The MV was removed, but some of its files could not be deleted yet. The game does not use "
                    "them. They are deleted the next time you remove or install an MV.")
+CLEANED = "The removed MV's leftover files were cleaned up."
 MESSAGES = (SELECT, STOP_SERVER, SERVER_UNKNOWN, GL_ONLY, STALE, INCOMPLETE, JOURNAL, LINKED, CHANGED, NO_SPACE,
-            LOCKED, COSTUME_NOT_OWNED, COSTUME_UNKNOWN, TRIGGERS, FINISHED, CLEANUP_PENDING, manage.BLOCK_LIVE,
-            manage.BLOCK_SHOWCASE, manage.BACKUPS_NOT_PRUNED)
+            READ_ONLY, IO_ERROR, LOCKED, COSTUME_NOT_OWNED, COSTUME_UNKNOWN, TRIGGERS, FINISHED, CLEANUP_PENDING,
+            CLEANED, manage.BLOCK_LIVE, manage.BLOCK_SHOWCASE, manage.BACKUPS_NOT_PRUNED)
 
 
 def _require(condition, message):
@@ -118,14 +122,14 @@ def _require(condition, message):
         raise ValueError(message)
 
 
-_SQLITE_BUSY, _SQLITE_LOCKED, _SQLITE_FULL = 5, 6, 13
+_SQLITE_BUSY, _SQLITE_LOCKED, _SQLITE_READONLY, _SQLITE_IOERR, _SQLITE_FULL = 5, 6, 8, 10, 13
 _TIMEOUT = 15  # seconds a locked game database is waited for
 
 
 @contextmanager
 def _friendly():
-    """A locked game database or a full disk as a message the user can act on. Nothing was changed when
-    these are raised: the removal's transaction was rolled back."""
+    """A locked or read-only game database, a storage error or a full disk as a message the user can act
+    on. Nothing was changed when these are raised: the removal's transaction was rolled back."""
     import errno
 
     try:
@@ -137,6 +141,10 @@ def _friendly():
             raise ValueError(LOCKED) from error
         if code == _SQLITE_FULL or "database or disk is full" in text:
             raise ValueError(NO_SPACE) from error
+        if code == _SQLITE_READONLY or "readonly database" in text:
+            raise ValueError(READ_ONLY) from error
+        if code == _SQLITE_IOERR or "disk i/o error" in text:
+            raise ValueError(IO_ERROR) from error
         raise
     except OSError as error:
         if error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}:
@@ -211,6 +219,25 @@ def _open(root, *, write):
                 db.execute(f"PRAGMA {schema}.synchronous=FULL")
         db.execute("PRAGMA trusted_schema=OFF")
         yield db
+
+
+def _databases(root):
+    repo = Path(root).resolve()
+    return [*manage._paths(repo / "assets/db" / REGION, REGION, True).values(), repo / "userdata.db"]
+
+
+def _settle(root):
+    """Roll back what a removal or install killed in the middle of its transaction left in the databases.
+
+    Until a connection that may write opens such a database, every read-only open fails ("attempt to
+    write a readonly database"), and a backup copied or restored next to the leftover journal is torn.
+    SQLite decides from the journals, and from the super-journal of a commit across catalogs, whether
+    the change committed; it leaves the journal of a transaction that is still running alone.
+    """
+    left = [path for path in _databases(root) if path.is_file() and database_backup.has_journal(path)]
+    if left:
+        _require(all(not path.is_symlink() and path.stat().st_nlink == 1 for path in left), LINKED)
+        database_backup.settle_journals(left, timeout=_TIMEOUT)
 
 
 def _attached(db, schema):
@@ -871,11 +898,111 @@ def _replacement(db, rows, history, live_id, user, member, suit, removed, tables
     return None
 
 
+_PAIRS = ("card_with_suit_dict", "card_with_suit")  # the Go server's dictionaries as flat JSON [card, suit, ...]
+
+
+def _json_value(raw):
+    """A JSON value stored as text or bytes, or None."""
+    if isinstance(raw, bytes):
+        try:
+            raw = raw.decode("utf-8")
+        except UnicodeError:
+            return None
+    if not isinstance(raw, str):
+        return None
+    try:
+        return json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+
+
+def _names_suit(value, suits, named=False, depth=0):
+    """Whether a JSON value holds one of the costumes under a suit or costume key (anywhere when ``named``)."""
+    if depth > 64:
+        return True  # too deep to read: treated as a reference, which blocks rather than misses it
+    if isinstance(value, dict):
+        return any(_names_suit(item, suits, named or "suit" in str(key).lower() or "costume" in str(key).lower(),
+                               depth + 1) for key, item in value.items())
+    if isinstance(value, list):
+        return any(_names_suit(item, suits, named, depth + 1) for item in value)
+    return named and _number(value) in suits
+
+
+def _card_member(db, rows, card):
+    if card is None or not rows.exists("main", "m_card"):
+        return None
+    found = db.execute("SELECT member_m_id FROM main.m_card WHERE id=?", (card,)).fetchone()
+    return found[0] if found is not None else None
+
+
+def _plan_serialized(rows, tables, live_id, suits_removed, suit_members, history, doomed, result, changes):
+    """Costumes saved inside JSON values: the last-play decks of other songs (``card_with_suit_dict``, the
+    Go server's flat list [card, suit, ...]) get the original costume back, as in a deck; any other
+    value that holds one of the song's costumes under a suit or costume key blocks the removal."""
+    db = rows.db
+    stem = str((1_000_000_000 + live_id * 10) // 10)  # the digits every costume ID of the song starts with
+    for table, columns in sorted(tables.items()):
+        for column in columns:
+            if _SUIT_COLUMN.search(column) or column == "user_id":
+                continue
+            where = f"typeof({_quote(column)}) IN ('text','blob') AND instr(CAST({_quote(column)} AS TEXT), ?) > 0"
+            try:
+                if db.execute(f"SELECT 1 FROM userdata.{_quote(table)} WHERE {where} LIMIT 1", (stem,)).fetchone() is None:
+                    continue
+                user = "user_id" if "user_id" in columns else "NULL"
+                found = db.execute(f"SELECT rowid, {user}, {_quote(column)} FROM userdata.{_quote(table)} WHERE {where}",
+                                   (stem,)).fetchall()
+            except sqlite3.OperationalError:
+                result["blocked"].append(COSTUME_UNKNOWN)
+                continue
+            named = "suit" in column.lower() or "costume" in column.lower()
+            for rowid, user, raw in found:
+                if rowid in doomed.get(table, ()):
+                    continue  # the removal deletes this row
+                value = _json_value(raw)
+                if column not in _PAIRS:
+                    text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+                    if _names_suit(value, suits_removed, named) or (value is None and named and any(
+                            re.search(rf"(?<![0-9]){suit}(?![0-9])", text) for suit in suits_removed)):
+                        result["blocked"].append(COSTUME_UNKNOWN)
+                    continue
+                if not isinstance(value, list) or len(value) % 2:
+                    if value is None or _names_suit(value, suits_removed, True):
+                        result["blocked"].append(COSTUME_UNKNOWN)
+                    continue
+                pairs, replaced, stop = list(value), [], None
+                for index in range(1, len(pairs), 2):
+                    suit = _number(pairs[index])
+                    if suit not in suits_removed:
+                        continue
+                    member = _card_member(db, rows, _number(pairs[index - 1]))
+                    if type(pairs[index]) is not int or member is None or member != suit_members.get(suit, member):
+                        stop = COSTUME_UNKNOWN
+                        break
+                    replacement = _replacement(db, rows, history, live_id, user, member, suit, suits_removed, tables)
+                    if replacement is None:
+                        stop = COSTUME_NOT_OWNED
+                        break
+                    pairs[index] = replacement
+                    replaced.append((suit, replacement))
+                if stop is not None:
+                    result["blocked"].append(stop)
+                    continue
+                if not replaced:
+                    continue
+                text = json.dumps(pairs, ensure_ascii=False, separators=(",", ":"))
+                result["rewrites"].append((table, column, rowid, raw, text.encode("utf-8") if isinstance(raw, bytes)
+                                           else text))
+                for suit, replacement in replaced:
+                    changes[(table, suit, replacement)] = changes.get((table, suit, replacement), 0) + 1
+
+
 def _plan_users(rows, live_id, difficulties, suits_removed, suit_members, history):
     """Player rows to delete or reset, costume slots to change back, and what blocks the removal."""
     db = rows.db
     tables = _user_tables(db)
-    result = {"deletes": [], "updates": [], "costumes": [], "counts": {}, "blocked": [], "tables": sorted(tables)}
+    result = {"deletes": [], "updates": [], "rewrites": [], "costumes": [], "counts": {}, "blocked": [],
+              "tables": sorted(tables)}
     if not tables:
         return result
     scopes = {"live": [live_id], "difficulty": difficulties, "suit": sorted(suits_removed)}
@@ -916,6 +1043,10 @@ def _plan_users(rows, live_id, difficulties, suits_removed, suit_members, histor
             result["blocked"].append(manage.BLOCK_SHOWCASE)
             break
 
+    doomed = {}
+    for table, where, params in result["deletes"]:
+        doomed.setdefault(table, set()).update(row[0] for row in db.execute(
+            f"SELECT rowid FROM userdata.{_quote(table)} WHERE {where}", params))
     values = [value for suit in sorted(suits_removed) for value in _stored(suit)]
     changes = {}
     for table, columns in sorted(tables.items()):
@@ -948,6 +1079,8 @@ def _plan_users(rows, live_id, difficulties, suits_removed, suit_members, histor
                 result["blocked"].append(COSTUME_UNKNOWN)
                 continue
             for rowid, user, owner, stored in found:
+                if rowid in doomed.get(table, ()):
+                    continue  # the removal deletes this row
                 suit = _number(stored)
                 member = _number(owner)
                 if table == "u_live_deck":
@@ -964,6 +1097,8 @@ def _plan_users(rows, live_id, difficulties, suits_removed, suit_members, histor
                 result["updates"].append((table, column, replacement, (rowid, *_stored(suit))))
                 key = (table, suit, replacement)
                 changes[key] = changes.get(key, 0) + 1
+    if suits_removed:
+        _plan_serialized(rows, tables, live_id, suits_removed, suit_members, history, doomed, result, changes)
     result["costumes"] = [{"table": table, "from": old, "to": new, "count": count}
                           for (table, old, new), count in sorted(changes.items())]
     result["blocked"] = list(dict.fromkeys(result["blocked"]))
@@ -1039,9 +1174,29 @@ def _title(db, rows, live_id, known):
     return f"MV {live_id}"
 
 
+def _suit_names(db, rows, suit):
+    """A costume's name in each GL language that has it: {language: name}."""
+    if not rows.exists("main", "m_suit") or "name" not in rows.columns("main", "m_suit"):
+        return {}
+    found = db.execute("SELECT name FROM main.m_suit WHERE id=?", (suit,)).fetchone()
+    key = found[0] if found is not None else None
+    if not isinstance(key, str) or not key.startswith("k."):
+        return {}
+    names = {}
+    for schema in DICTIONARIES:
+        if not rows.exists(schema, "m_dictionary"):
+            continue
+        message = db.execute(f"SELECT message FROM {schema}.m_dictionary WHERE id=?", (key[2:],)).fetchone()
+        if message is not None and isinstance(message[0], str) and message[0].strip():
+            names[schema.split("_", 1)[1]] = message[0].strip()[:200]
+    return names
+
+
 def _plan(db, root, live_id, pack_dirs):
     _require(type(live_id) is int, SELECT)
     _require(_LIVES[0] <= live_id <= _LIVES[1], SELECT)
+    if not _installed_any(db, live_id) and live_id in _cleanups(db):
+        return _plan_cleanup(db, root, live_id)
     rows = _Rows(db)
     known = _known(db, root, live_id, pack_dirs)
     # Only songs an MV file installed: a receipt, an install record, or (before receipts) the song's
@@ -1078,7 +1233,7 @@ def _plan(db, root, live_id, pack_dirs):
 
     blocked = list(users["blocked"])
     touched = {(schema, table) for schema, table in rows.keys} | {
-        ("userdata", item[0]) for item in users["deletes"] + users["updates"]}
+        ("userdata", item[0]) for item in users["deletes"] + users["updates"] + users["rewrites"]}
     if any(db.execute(f"SELECT 1 FROM {schema}.sqlite_schema WHERE type='trigger' AND tbl_name=? LIMIT 1",
                       (table,)).fetchone() for schema, table in touched):
         blocked.append(TRIGGERS)
@@ -1089,7 +1244,9 @@ def _plan(db, root, live_id, pack_dirs):
              or rows.remains(schema, "m_asset_pack", "pack_name=?", (pack,))}
     named |= manage._packs_named_region(root, "jp", set(present))
     counts, listed = {}, {}
-    for (schema, table), keys in sorted(rows.keys.items()):
+    # masterdata (the song's own rows) first, then the dictionaries, then the asset catalogs
+    for (schema, table), keys in sorted(rows.keys.items(), key=lambda item: (
+            item[0][0] != "main", item[0][0] not in DICTIONARIES, item[0])):
         label = "masterdata" if schema == "main" else schema
         counts.setdefault(label, {})[table] = len(keys)
         listed.setdefault(label, {})[table] = sorted(_key_text(key) for key in keys)
@@ -1104,13 +1261,17 @@ def _plan(db, root, live_id, pack_dirs):
         "droppedTables": drops, "files": files,
         "packs": {"move": sorted(set(present) - named), "kept": sorted(set(present) & named),
                   "unclaimed": _unclaimed(rows, packs)},
-        "users": dict(sorted(users["counts"].items())), "costumes": users["costumes"], "kept": sorted(plan["kept"]),
+        "users": dict(sorted(users["counts"].items())), "costumes": users["costumes"],
+        "suitNames": {str(suit): _suit_names(db, rows, suit) for suit in sorted(
+            {change[side] for change in users["costumes"] for side in ("from", "to")})},
+        "kept": sorted(plan["kept"]),
         "library": sorted(plan["library"]),
     }
     # The token covers every row by its key, and every player row the removal changes.
     players = [[table, where, [repr(value) for value in values]] for table, where, values in users["deletes"]]
     players += [[table, column, repr(value), [repr(item) for item in scope]]
                 for table, column, value, scope in users["updates"]]
+    players += [[table, column, rowid, repr(old), repr(new)] for table, column, rowid, old, new in users["rewrites"]]
     review = {"summary": summary, "blocked": blocked, "players": players}
     token = sha256(_canonical(review).encode()).hexdigest()
     return {"review_token": token, "summary": summary, "blocked": blocked}, {
@@ -1120,31 +1281,39 @@ def _plan(db, root, live_id, pack_dirs):
 # ---------------------------------------------------------------- public API
 
 def list_installed(root):
-    """MV songs installed from MV files, and installs that stopped before the song was added."""
-    with _friendly(), _open(root, write=False) as db:
-        rows = _Rows(db)
-        lives = set()
-        if rows.exists("main", RECEIPTS):
-            lives |= {row[0] for row in db.execute(f"SELECT live_id FROM main.{RECEIPTS}")}
-        entries = ledger.entries(db)
-        lives |= {entry["live_id"] for entry in entries}
-        if rows.exists("main", SONGS):
-            # Installed from an MV file before receipts existed (recognised by the song's own stage).
-            lives |= {live_id for (live_id,) in db.execute(f"SELECT live_id FROM main.{SONGS}")
-                      if type(live_id) is int and _LIVES[0] <= live_id <= _LIVES[1]
-                      and manage.pack_installed(db, live_id)}
-        result = []
-        for live_id in sorted(value for value in lives if type(value) is int):
-            mine = [entry for entry in entries if entry["live_id"] == live_id]
-            installed = db.execute("SELECT 1 FROM main.m_live WHERE live_id=?", (live_id,)).fetchone() is not None
-            known = {"entries": mine, "pack": None}
-            current = next((entry for entry in mine if entry["state"] == "installed"),
-                           next((entry for entry in mine if entry["state"] == "pending"), {}))
-            result.append({"liveId": live_id, "title": _title(db, rows, live_id, known),
-                           "kind": "pack" if installed else "incomplete", "revision": current.get("revision"),
-                           "packFile": current.get("pack_file"),
-                           "recorded": any(entry["state"] == "installed" for entry in mine)})
-        return result
+    """MV songs installed from MV files, installs that stopped before the song was added, and removed
+    songs whose files are not all cleaned up yet (kind "cleanup"). Only what ``plan`` accepts is listed."""
+    with _friendly():
+        _settle(root)
+        with _open(root, write=False) as db:
+            rows = _Rows(db)
+            lives = set()
+            if rows.exists("main", RECEIPTS):
+                lives |= {row[0] for row in db.execute(f"SELECT live_id FROM main.{RECEIPTS}")}
+            entries = ledger.entries(db)
+            lives |= {entry["live_id"] for entry in entries}
+            if rows.exists("main", SONGS):
+                # Installed from an MV file before receipts existed (recognised by the song's own stage).
+                lives |= {live_id for (live_id,) in db.execute(f"SELECT live_id FROM main.{SONGS}")}
+            result = []
+            for live_id in sorted(value for value in lives if type(value) is int and _LIVES[0] <= value <= _LIVES[1]):
+                mine = [entry for entry in entries if entry["live_id"] == live_id]
+                installed = db.execute("SELECT 1 FROM main.m_live WHERE live_id=?", (live_id,)).fetchone() is not None
+                if not (installed or mine) or not manage.pack_installed(db, live_id):
+                    continue  # a receipt with nothing behind it, or a song MV Studio made: plan refuses it
+                known = {"entries": mine, "pack": None}
+                current = next((entry for entry in mine if entry["state"] == "installed"),
+                               next((entry for entry in mine if entry["state"] == "pending"), {}))
+                result.append({"liveId": live_id, "title": _title(db, rows, live_id, known),
+                               "kind": "pack" if installed else "incomplete", "revision": current.get("revision"),
+                               "packFile": current.get("pack_file"),
+                               "recorded": any(entry["state"] == "installed" for entry in mine)})
+            listed = {item["liveId"] for item in result}
+            for live_id, pending in sorted(_cleanups(db).items()):
+                if live_id not in listed:
+                    result.append({"liveId": live_id, "title": _cleanup_title(pending, live_id), "kind": "cleanup",
+                                   "revision": None, "packFile": None, "recorded": False})
+            return sorted(result, key=lambda item: item["liveId"])
 
 
 def _require_region(region):
@@ -1155,8 +1324,10 @@ def plan(root, live_id, *, region=REGION, pack_dirs=None):
     """What removing the song deletes, changes and moves, why it is blocked, and the token to remove it."""
     _require_region(region)
     directories = _default_pack_dirs(root) if pack_dirs is None else pack_dirs
-    with _friendly(), _open(root, write=False) as db:
-        return _plan(db, Path(root).resolve(), live_id, directories)[0]
+    with _friendly():
+        _settle(root)
+        with _open(root, write=False) as db:
+            return _plan(db, Path(root).resolve(), live_id, directories)[0]
 
 
 _SERVER_NAMES = frozenset({"elichika", "elichika.exe", "libelichika.so"})
@@ -1185,7 +1356,10 @@ def _process_names():
         if _WINDOWS:
             line = line.split('","', 1)[0].strip('"')
         if line:
-            names.add(re.split(r"[\\/]", line)[-1].lower())
+            # Windows names are case-blind. Elsewhere the case counts: the Mac app's own executable is
+            # "Elichika", its game server "elichika".
+            name = re.split(r"[\\/]", line)[-1]
+            names.add(name.lower() if _WINDOWS else name)
     return names or None
 
 
@@ -1229,12 +1403,15 @@ def _free_space(root, folder, files, packs):
     _require(shutil.disk_usage(probe).free >= need + (16 << 20), NO_SPACE)
 
 
-def _pending_add(db, name, live_id, files, packs):
+def _pending_add(db, name, live_id, files, packs, title=None):
     """Inside the removal transaction: what is left to clean up once it commits."""
     db.execute(f"CREATE TABLE IF NOT EXISTS main.{PENDING} (name TEXT PRIMARY KEY, live_id INTEGER NOT NULL, "
-               "files TEXT NOT NULL, packs TEXT NOT NULL, created_at INTEGER NOT NULL)")
-    db.execute(f"INSERT INTO main.{PENDING} (name, live_id, files, packs, created_at) VALUES (?,?,?,?,?)",
-               (name, live_id, _canonical(files), _canonical(sorted(packs)), int(time.time())))
+               "files TEXT NOT NULL, packs TEXT NOT NULL, created_at INTEGER NOT NULL, title TEXT)")
+    if "title" not in {row[1] for row in db.execute(f"PRAGMA main.table_info({PENDING})")}:
+        db.execute(f"ALTER TABLE main.{PENDING} ADD COLUMN title TEXT")  # written by an earlier build
+    db.execute(f"INSERT INTO main.{PENDING} (name, live_id, files, packs, created_at, title) VALUES (?,?,?,?,?,?)",
+               (name, live_id, _canonical(files), _canonical(sorted(packs)), int(time.time()),
+                title if isinstance(title, str) else None))
 
 
 def _master(root, mode):
@@ -1252,14 +1429,23 @@ def _pending(root):
     """
     try:
         with _master(root, "ro") as db:
-            if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?", (PENDING,)).fetchone() is None:
-                return []
-            rows = db.execute(f"SELECT name, live_id, files, packs FROM main.{PENDING} ORDER BY name").fetchall()
+            return _pending_entries(db)
     except ValueError:
         return []
+
+
+def _pending_entries(db):
+    """``_pending`` on an open connection whose main schema is the GL masterdata."""
+    if db.execute("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name=?", (PENDING,)).fetchone() is None:
+        return []
+    columns = {row[1] for row in db.execute(f"PRAGMA main.table_info({PENDING})")}
+    title = "title" if "title" in columns else "NULL"
+    rows = db.execute(f"SELECT name, live_id, files, packs, {title} FROM main.{PENDING} ORDER BY name").fetchall()
     result = []
-    for name, live_id, files, packs in rows:
-        entry = {"name": name, "liveId": live_id, "valid": False}
+    for name, live_id, files, packs, title in rows:
+        entry = {"name": name, "liveId": live_id, "valid": False,
+                 "title": title.strip() if isinstance(title, str) and 0 < len(title.strip()) <= 400
+                 and title.isprintable() else None}
         try:
             files, packs = json.loads(files), json.loads(packs)
             match = _REMOVAL_NAME.fullmatch(name) if isinstance(name, str) else None
@@ -1275,6 +1461,56 @@ def _pending(root):
             entry.update(valid=True, files=files, packs=packs)
         result.append(entry)
     return result
+
+
+def _installed_any(db, live_id):
+    """Whether anything of the song is installed: its song row, a receipt or an install record."""
+    if db.execute("SELECT 1 FROM main.m_live WHERE live_id=?", (live_id,)).fetchone():
+        return True
+    rows = _Rows(db)
+    return any(rows.exists("main", table) and db.execute(
+        f"SELECT 1 FROM main.{table} WHERE live_id=? LIMIT 1", (live_id,)).fetchone()
+        for table in (RECEIPTS, ledger.INSTALLS))
+
+
+def _cleanups(db):
+    """{song ID: [pending entries]} of removed songs whose clean-up has not finished. Listed so that the
+    clean-up can be finished on its own, even when no MV is installed any more."""
+    found = {}
+    for entry in _pending_entries(db):
+        if entry["valid"] and not _installed_any(db, entry["liveId"]):
+            found.setdefault(entry["liveId"], []).append(entry)
+    return found
+
+
+def _cleanup_title(entries, live_id):
+    return next((entry["title"] for entry in entries if entry.get("title")), f"MV {live_id}")
+
+
+def _plan_cleanup(db, root, live_id):
+    """The review of finishing an unfinished clean-up: the files and MV files it deletes or moves."""
+    entries = _cleanups(db).get(live_id)
+    _require(entries, SELECT)
+    files, packs = [], []
+    for entry in entries:
+        for item in entry["files"]:
+            current = _file_entry(Path(root), item["path"])
+            if current is not None and current["sha256"] == item["sha256"] and item not in files:
+                files.append(item)
+        packs += [pack for pack in entry["packs"] if pack not in packs]
+    present = _pack_paths(root, packs)
+    named = manage._packs_named(root, set(present))
+    summary = {
+        "liveId": live_id, "title": _cleanup_title(entries, live_id), "kind": "cleanup", "source": "cleanup",
+        "packFile": None, "installedDigest": None, "versions": [], "difficulties": [], "rows": {}, "rowKeys": {},
+        "mainPackage": {}, "droppedTables": [], "files": files,
+        "packs": {"move": sorted(set(present) - named), "kept": sorted(set(present) & named), "unclaimed": []},
+        "users": {}, "costumes": [], "suitNames": {}, "kept": [], "library": [],
+        "backups": [entry["name"] for entry in entries],
+    }
+    review = {"summary": summary, "blocked": [], "players": []}
+    token = sha256(_canonical(review).encode()).hexdigest()
+    return {"review_token": token, "summary": summary, "blocked": []}, entries
 
 
 def _pending_done(root, name):
@@ -1323,6 +1559,10 @@ def _apply(db, details):
         rowid, *stored = scope
         changed = db.execute(f"UPDATE {target} SET {_quote(column)}={typed} WHERE rowid=? AND {_quote(column)} "
                              f"IN (?,?,?)", (value, value, value, rowid, *stored)).rowcount
+        _require(changed == 1, CHANGED)
+    for table, column, rowid, old, new in users["rewrites"]:
+        changed = db.execute(f"UPDATE userdata.{_quote(table)} SET {_quote(column)}=? WHERE rowid=? AND "
+                             f"{_quote(column)} IS ?", (new, rowid, old)).rowcount
         _require(changed == 1, CHANGED)
 
 
@@ -1414,14 +1654,22 @@ def _finish(root, entry, *, delete_files=True):
 
 def remove(root, live_id, *, review_token, region=REGION, pack_dirs=None, log=print):
     """Remove a reviewed MV song. Once the catalogs committed nothing raises: a clean-up step that fails
-    adds a warning (CLEANUP_PENDING, BACKUPS_NOT_PRUNED); the next Remove MV or MV install finishes it."""
+    adds a warning (CLEANUP_PENDING, BACKUPS_NOT_PRUNED); the next Remove MV or MV install finishes it,
+    and the song stays listed (kind "cleanup") so that its clean-up can also be finished on its own."""
     _require_region(region)
     _require(isinstance(review_token, str) and _DIGEST.fullmatch(review_token), STALE)
     root = Path(root).resolve(strict=True)
     directories = _default_pack_dirs(root) if pack_dirs is None else pack_dirs
     with database_maintenance.guard(root):
         _require_server_stopped()
-        folder = None
+        with _friendly():
+            _settle(root)
+            with _open(root, write=False) as db:
+                cleanup = _plan_cleanup(db, root, live_id) if (
+                    not _installed_any(db, live_id) and live_id in _cleanups(db)) else None
+        if cleanup is not None:
+            return _remove_cleanup(root, live_id, review_token, cleanup, log)
+        staged, name = None, None
         try:
             with _friendly():
                 recover_interrupted(root, log=log)
@@ -1438,40 +1686,95 @@ def remove(root, live_id, *, review_token, region=REGION, pack_dirs=None, log=pr
                     _free_space(root, manage._backup_root(root), files, moving)
                     name = manage._operation_name(root, OPERATION, live_id)
                     _say(log, "Backing up the game databases")
-                    folder = manage._backup(root, name, REGION, db, userdata=True,
-                                            extra=[root / entry["path"] for entry in files])
+                    # Kept hidden until the removal commits: a removal that never happened leaves no backup.
+                    staged = manage._backup(root, name, REGION, db, userdata=True,
+                                            extra=[root / entry["path"] for entry in files], staged=True)
                     _say(log, "Removing the MV from the game catalogs and player data")
                     _apply(db, details)
-                    _pending_add(db, name, live_id, files, details["packs"])
+                    _pending_add(db, name, live_id, files, details["packs"], review["summary"]["title"])
                     db.commit()
                 except BaseException:
                     db.rollback()
                     raise
         except BaseException:
-            if folder is not None:
-                shutil.rmtree(folder, ignore_errors=True)
+            if staged is not None and not _committed(root, name):
+                shutil.rmtree(staged, ignore_errors=True)
             raise
+        folder = _publish_backup(root, name)
         _say(log, "Removing the MV's files")
         entry = {"name": name, "liveId": live_id, "files": files, "packs": details["packs"]}
         freed, moved, warnings, complete = _finish(root, entry)
-        if complete:
+        if folder is None and CLEANUP_PENDING not in warnings:
+            warnings.append(CLEANUP_PENDING)
+        if complete and folder is not None:
             try:
                 _pending_done(root, name)
             except (OSError, ValueError, sqlite3.Error):
                 pass  # Finished files are skipped next time; the entry is forgotten then.
-    return {"liveId": live_id, "title": review["summary"]["title"], "removed": True, "backup": str(folder),
-            "movedPacks": moved, "freedBytes": freed, "warnings": list(dict.fromkeys(warnings)),
-            "restartRequired": True}
+    return {"liveId": live_id, "title": review["summary"]["title"], "removed": True,
+            "backup": str(folder or manage._backup_root(root) / name), "movedPacks": moved, "freedBytes": freed,
+            "warnings": list(dict.fromkeys(warnings)), "restartRequired": True}
+
+
+def _remove_cleanup(root, live_id, review_token, cleanup, log):
+    """Finish the clean-up of a song that was removed before (the caller holds the guard, server stopped)."""
+    review, entries = cleanup
+    _require(review["review_token"] == review_token, STALE)
+    _say(log, "Removing the MV's files")
+    freed, moved, warnings, folder = 0, [], [], None
+    for entry in entries:
+        folder = _publish_backup(root, entry["name"]) or folder
+        more, packs, notes, complete = _finish(root, entry)
+        freed, moved, warnings = freed + more, moved + packs, warnings + notes
+        if complete:
+            _pending_done(root, entry["name"])
+    return {"liveId": live_id, "title": review["summary"]["title"], "removed": True, "cleanup": True,
+            "backup": str(folder) if folder is not None else None, "movedPacks": moved, "freedBytes": freed,
+            "warnings": list(dict.fromkeys(warnings)), "restartRequired": False}
+
+
+def _committed(root, name):
+    """Whether a removal's transaction committed (its pending row is in masterdata). True when that cannot
+    be read: the hidden backup then stays for recover_interrupted to decide."""
+    try:
+        return any(entry["name"] == name for entry in _pending(root))
+    except (OSError, sqlite3.Error):
+        return True
+
+
+_STAGED_NAME = re.compile(r"\.([0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}_mv-studio-" + OPERATION
+                          + r"-[0-9]{1,9}(?:-[0-9]+)?)\.([0-9a-f]{12})\.staged\Z")
+
+
+def _publish_backup(root, name):
+    """Give a committed removal's backup its name. Returns the backup folder, or None when it has none."""
+    folder = manage._backup_root(root) / name
+    staged = manage._staged_backup(root, name)
+    try:
+        if staged.is_dir() and not staged.is_symlink() and not folder.exists():
+            os.rename(staged, folder)
+            manage._fsync_tree(folder.parent, files=False)
+    except OSError:
+        pass
+    return folder if folder.is_dir() and not folder.is_symlink() else None
+
+
+def _clean_staged(root, keep):
+    """Delete this runtime's hidden backups of removals that never committed (``keep``: committed names)."""
+    folder = manage._backup_root(root)
+    if not folder.is_dir():
+        return
+    tag = manage._runtime_tag(root)
+    for entry in folder.iterdir():
+        match = _STAGED_NAME.fullmatch(entry.name)
+        if match is None or match[2] != tag or match[1] in keep or entry.is_symlink() or not entry.is_dir():
+            continue
+        shutil.rmtree(entry, ignore_errors=True)
 
 
 def _still_installed(root, live_id):
     with _open(root, write=False) as db:
-        if db.execute("SELECT 1 FROM main.m_live WHERE live_id=?", (live_id,)).fetchone():
-            return True
-        rows = _Rows(db)
-        return any(rows.exists("main", table) and db.execute(
-            f"SELECT 1 FROM main.{table} WHERE live_id=? LIMIT 1", (live_id,)).fetchone()
-            for table in (RECEIPTS, ledger.INSTALLS))
+        return _installed_any(db, live_id)
 
 
 def recover_interrupted(root, log=print):
@@ -1483,8 +1786,14 @@ def recover_interrupted(root, log=print):
     """
     root = Path(root).resolve()
     finished = []
+    _settle(root)
     manage._clean_partial_backups(root)
-    for entry in _pending(root):
+    pending = _pending(root)
+    committed = {entry["name"] for entry in pending if entry["valid"]}
+    for name in sorted(committed):
+        _publish_backup(root, name)
+    _clean_staged(root, committed)
+    for entry in pending:
         if not entry["valid"]:
             _pending_done(root, entry["name"])  # nothing a removal wrote: never acted on
             continue
@@ -1502,6 +1811,8 @@ def recover_interrupted(root, log=print):
 def _print_review(review):
     summary = review["summary"]
     print(f"MV {summary['liveId']}: {summary['title']}")
+    if summary["kind"] == "cleanup":
+        print("  Removed before. Finishing deletes the files below and moves its MV files into its backup.")
     print(f"  Found by: {summary['source']}" + (f" ({summary['packFile']})" if summary["packFile"] else ""))
     keys = summary.get("rowKeys") or {}
     for label, tables in summary["rows"].items():
@@ -1537,7 +1848,22 @@ def _ask(prompt):
         return ""
 
 
+_KINDS = {"incomplete": "  (incomplete install)", "cleanup": "  (removed; its files are not all cleaned up yet)"}
+
+
+def _done(result):
+    print("Finished the clean-up." if result.get("cleanup") else "Removed. Backup: " + str(result["backup"]))
+    for warning in result["warnings"]:
+        print(f"Warning: {warning}")
+
+
 def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            # A console that cannot show a character (a Japanese Windows code page) shows "?" instead of stopping.
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
     parser = argparse.ArgumentParser(description="Remove an MV installed from an MV file (.sifasmv).")
     parser.add_argument("--root", default=".", help="Elichika folder (default: current folder)")
     parser.add_argument("--list", action="store_true", help="list installed MVs")
@@ -1553,8 +1879,7 @@ def main(argv=None):
             if args.json:
                 print(json.dumps(songs, ensure_ascii=False))
             for song in [] if args.json else songs:
-                print(f"{song['liveId']}  {song['title']}" + ("  (incomplete install)" if song["kind"] == "incomplete"
-                                                               else ""))
+                print(f"{song['liveId']}  {song['title']}" + _KINDS.get(song["kind"], ""))
             return 0
         if args.review is not None:
             review = plan(root, args.review)
@@ -1570,17 +1895,19 @@ def main(argv=None):
             # With --json, progress goes to stderr so stdout holds only the result.
             log = (lambda message: print(message, file=sys.stderr)) if args.json else print
             result = remove(root, args.remove, review_token=args.token, log=log)
-            print(json.dumps(result, ensure_ascii=False) if args.json else f"Removed. Backup: {result['backup']}")
-            for warning in result["warnings"]:
-                print(f"Warning: {warning}")
+            if args.json:
+                print(json.dumps(result, ensure_ascii=False))
+                for warning in result["warnings"]:
+                    print(f"Warning: {warning}")
+            else:
+                _done(result)
             return 0
         songs = list_installed(root)
         if not songs:
             print("No MV installed from an MV file was found.")
             return 0
         for index, song in enumerate(songs, 1):
-            print(f"{index}) {song['liveId']}  {song['title']}"
-                  + ("  (incomplete install)" if song["kind"] == "incomplete" else ""))
+            print(f"{index}) {song['liveId']}  {song['title']}" + _KINDS.get(song["kind"], ""))
         choice = _ask("Number of the MV to remove (Enter to cancel): ")
         if not choice.isdigit() or not 1 <= int(choice) <= len(songs):
             print("Cancelled.")
@@ -1590,15 +1917,22 @@ def main(argv=None):
         _print_review(review)
         if review["blocked"]:
             return 1
-        if _ask(f"A backup is made first. Type {live_id} to remove this MV (Enter to cancel): ") != str(live_id):
+        cleanup = review["summary"]["kind"] == "cleanup"
+        prompt = (f"Type {live_id} to delete the files this removed MV left (Enter to cancel): " if cleanup else
+                  f"A backup is made first. Type {live_id} to remove this MV (Enter to cancel): ")
+        if _ask(prompt) != str(live_id):
             print("Cancelled.")
             return 0
         result = remove(root, live_id, review_token=review["review_token"])
-        print(f"Removed. Backup: {result['backup']}")
-        for warning in result["warnings"]:
-            print(f"Warning: {warning}")
-        print("Start the server again to use the change.")
+        _done(result)
+        if not cleanup:
+            print("Start the server again to use the change.")
         return 0
+    except KeyboardInterrupt:
+        # Ctrl+C: an unfinished removal was rolled back; one that had committed finishes its clean-up later.
+        print("\nStopped. If the MV was already removed, its files are cleaned up the next time you remove or "
+              "install an MV.", file=sys.stderr)
+        return 130
     except (ValueError, RuntimeError, OSError, sqlite3.Error) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
