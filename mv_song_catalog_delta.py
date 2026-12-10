@@ -568,7 +568,9 @@ def _same(left, right):
     return len(left) == len(right) and all(type(a) is type(b) and a == b for a, b in zip(left, right))
 
 
-def _apply_table(connection, schema, filename, table, entry, proof, previous=None):
+def _apply_table(connection, schema, filename, table, entry, proof, previous=None, found=None):
+    """Apply one table's rows. ``found`` collects the keys of wanted rows that were already present
+    (``present``) or that replaced a previous version's row (``updated``)."""
     definitions = _table_definitions(connection, schema)
     if filename == _MASTER and table == _SONGS and table not in definitions:
         connection.execute(_NEW_TABLE)
@@ -603,6 +605,8 @@ def _apply_table(connection, schema, filename, table, entry, proof, previous=Non
         current = actual[0] if actual else None
         if _same(current, new):
             proof["alreadyPresent"] += 1
+            if found is not None and new is not None:
+                found.setdefault("present", set()).add(key)
             continue
         _require(_same(current, old.get(key)), f"Conflicting installed row in {filename}/{table} at {key!r}.")
         if new is None:
@@ -614,6 +618,8 @@ def _apply_table(connection, schema, filename, table, entry, proof, previous=Non
         else:
             connection.execute(f"UPDATE {target} SET {assignments} WHERE {where}", (*new, *key))
             proof["updated"] += 1
+            if found is not None:
+                found.setdefault("updated", set()).add(key)
         actual = connection.execute(f"SELECT {fields} FROM {target} WHERE {where} LIMIT 2", key).fetchall()
         _require(not actual if new is None else len(actual) == 1 and _same(actual[0], new),
                  f"SQLite did not retain the exact MV row in {table}.")
@@ -833,6 +839,96 @@ def _repair_mv_deck_costumes(connection, song, tables, replacements):
     return repaired
 
 
+def _added_keys(catalogs):
+    """{(filename, table): {key}} of the rows a catalog adds."""
+    result = {}
+    for filename, tables in catalogs.items():
+        for table, entry in tables.items():
+            indexes = [entry["columns"].index(column) for column in entry["primaryKey"]]
+            result[(filename, table)] = {tuple(_decoded(new, len(entry["columns"]))[index] for index in indexes)
+                                         for old, new in entry["rows"] if old is None and new is not None}
+    return result
+
+
+def _install_claims(connection, song, digest, installed, prior_digest, prior, found):
+    """Which rows an install found already present without adding them (see mv_song_ledger).
+
+    A row the previous version of this song held keeps that version's claim (unverified when that
+    version has no install record). A row another recorded pack song added counts as shared, so it
+    goes with the last song that uses it. Any other row was there before: ``foreign`` when every
+    installed pack song is recorded, ``unverified`` when an MV file installed before install records
+    may have added it.
+    """
+    entries = mv_song_ledger.entries(connection)
+    if installed == digest:
+        # A reinstall of the same catalog: what it found was decided when it was first installed.
+        same = next((entry for entry in entries if entry["live_id"] == song and entry["digest"] == digest
+                     and entry["state"] == "installed"), None)
+        if same is not None:
+            return json.loads(same["claims"]) if same["claims"] else None
+    by_digest = {(entry["live_id"], entry["digest"]): entry for entry in entries}
+
+    def claims_of(entry):
+        claims = mv_song_ledger.read_claims(entry)
+        return claims if claims is not None else {"foreign": {}, "unverified": None}  # None: every row
+
+    def kind(claims, place, key):
+        for name in mv_song_ledger.CLAIMS:
+            keys = claims[name]
+            if keys is None or key in keys.get(place, ()):
+                return name
+        return None
+
+    others = []
+    for entry in entries:
+        if entry["state"] == "installed" and entry["live_id"] != song:
+            catalog = mv_song_ledger.decode(entry["catalog"], entry["digest"])
+            if catalog is not None:
+                try:
+                    others.append((_added_keys(catalog["catalogs"]), claims_of(entry)))
+                except (KeyError, TypeError, ValueError):
+                    pass
+    recorded = {(entry["live_id"], entry["digest"]) for entry in entries if entry["state"] == "installed"}
+    # Pack songs installed before install records: a receipt without a record, or (before receipts)
+    # a registered song with its own stage. Their rows cannot be told apart from older data.
+    definitions = _table_definitions(connection, "main")
+    unrecorded = set()
+    if _RECEIPTS in definitions:
+        unrecorded |= {(live, digest) for live, digest in connection.execute(
+            f"SELECT live_id, digest FROM {_RECEIPTS} WHERE live_id<>?", (song,))} - recorded
+    if _SONGS in definitions:
+        known = {live for live, _ in recorded} | {live for live, _ in unrecorded}
+        unrecorded |= {(live, None) for (live,) in connection.execute(f"SELECT live_id FROM {_SONGS} WHERE live_id<>?",
+                                                                     (song,))
+                       if live not in known and mv_studio_manage.pack_installed(connection, live)}
+    if installed is not None and (song, installed) not in recorded:
+        unrecorded.add((song, installed))
+    previous = _added_keys(prior) if prior else {}
+    previous_entry = by_digest.get((song, prior_digest)) if prior_digest else None
+    previous_claims = claims_of(previous_entry) if previous_entry is not None else None
+    result = {name: {} for name in mv_song_ledger.CLAIMS}
+    for (filename, table), keys in sorted(found.items()):
+        place = (filename, table)
+        for key in sorted(keys.get("present", set()) | keys.get("updated", set()), key=repr):
+            if not all(type(value) is int or isinstance(value, str) for value in key):
+                continue
+            if key in previous.get(place, ()):
+                name = kind(previous_claims, place, key) if previous_claims is not None else "unverified"
+            elif key in keys.get("updated", ()):
+                name = "unverified"
+            else:
+                shared = [kind(claims, place, key) for added, claims in others if key in added.get(place, ())]
+                if None in shared:
+                    name = None
+                elif "unverified" in shared or unrecorded or installed is None and _LEGACY_RECEIPTS.get(song):
+                    name = "unverified"
+                else:
+                    name = "foreign"
+            if name is not None:
+                result[name].setdefault(filename, {}).setdefault(table, []).append(list(key))
+    return {name: value for name, value in result.items() if value} or None
+
+
 def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_id=None, pack_names=None,
                 catalog_sha256=None, previous=None, previous_sha256=None, predecessors=None,
                 stage_motion_sha256=None, install_record=None) -> dict:
@@ -904,6 +1000,7 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
             _require(current is None, "The imported MV soundtrack ID is already used by another song.")
             prior, prior_headers = {}, {}
             installed = None
+            found = {}
             if catalog_sha256 is not None:
                 connection.execute(f"CREATE TABLE IF NOT EXISTS {_RECEIPTS} (live_id INTEGER PRIMARY KEY, digest TEXT NOT NULL)")
                 installed = _installed_digest(connection, song)
@@ -919,7 +1016,8 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
                 for table in sorted(tables.keys() | prior_tables.keys()):
                     old = prior_tables.get(table)
                     entry = tables.get(table) or {**old, "rows": []}
-                    _apply_table(connection, schemas[filename], filename, table, entry, proof, old)
+                    _apply_table(connection, schemas[filename], filename, table, entry, proof, old,
+                                 found.setdefault((filename, table), {}))
                 if filename in main_headers or filename in prior_headers:
                     _refresh_main(connection, schemas[filename], proof)
             if deck_tables and (prior or installed == catalog_sha256):
@@ -929,7 +1027,9 @@ def apply_delta(root: Path, delta: dict, *, dry_run=False, live_id=None, asset_i
             if catalog_sha256 is not None:
                 _save_receipt(connection, song, catalog_sha256, stage_motion_sha256)
             if install_record is not None:
-                mv_song_ledger.record_installed(connection, song, catalog_sha256, install_record)
+                claims = _install_claims(connection, song, catalog_sha256, installed,
+                                         installed if prior else None, prior, found)
+                mv_song_ledger.record_installed(connection, song, catalog_sha256, install_record, claims=claims)
             if dry_run:
                 connection.rollback()
             else:

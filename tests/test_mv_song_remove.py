@@ -1,6 +1,7 @@
 """Remove MV: an installed MV file's song comes out exactly, with player data repaired and a backup."""
 
 from contextlib import closing
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -18,7 +19,7 @@ import mv_song_remove as remover
 import mv_studio_manage as manage
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from mv_pack_fixture import (GL, HOME_SUITS, STAGE_SUIT, STOCK_MAIN_ROWS, Song, dump, install, listing, make_stock,
+from mv_pack_fixture import (DICTIONARIES, GL, HOME_SUITS, STAGE_SUIT, STOCK_MAIN_ROWS, Song, dump, install, listing, make_stock,
                              make_userdata, write_pack)
 
 
@@ -303,6 +304,153 @@ class OlderInstallTests(RemoveTestCase):
         with closing(sqlite3.connect(self.root / GL / "asset_i_zh.db")) as db:
             self.assertEqual(db.execute("SELECT pack_name FROM stage WHERE asset_path=?", (song.stage_model,)).fetchall(),
                              [(library,)])
+
+
+def _with_stock_sheet(song, sheet="bgm_0002"):
+    """The song's catalog changed to point its preview at an original game cue sheet, with that sheet's
+    original row listed as if the pack added it (a pack that claims a row it never added)."""
+    delta = json.loads(song.catalog)
+    for filename, tables in delta["catalogs"].items():
+        if filename == "masterdata.db":
+            entry = tables["m_live"]
+            entry["rows"][0][1][entry["columns"].index("chorus_bgm_path")] = sheet
+        elif "m_asset_sound" in tables:
+            rows = tables["m_asset_sound"]["rows"]
+            rows[:] = [pair for pair in rows if not pair[1][0].endswith("_SABI")] + [[None, [sheet, "aaa111", "bbb222"]]]
+    song.delta = delta
+    song.catalog = json.dumps(delta, sort_keys=True).encode()
+    song.digest = sha256(song.catalog).hexdigest()
+    return song
+
+
+class OriginalRowsTests(RemoveTestCase):
+    """Only rows an install added are removed: a catalog that lists an original game row never takes it."""
+
+    SHEET = ("bgm_0002", "aaa111", "bbb222")  # an original cue sheet that no song uses (the menu music)
+
+    def setUp(self):
+        super().setUp()
+        for name in remover.ASSETS:
+            with closing(sqlite3.connect(self.root / GL / f"{name}.db")) as db, db:
+                db.execute("INSERT INTO m_asset_sound VALUES (?,?,?)", self.SHEET)
+        self.stock = dump(self.root)
+
+    def sheet_kept(self):
+        for name in remover.ASSETS:
+            with closing(sqlite3.connect(self.root / GL / f"{name}.db")) as db:
+                self.assertEqual(db.execute("SELECT * FROM m_asset_sound WHERE sheet_name=?", (self.SHEET[0],))
+                                 .fetchall(), [self.SHEET], name)
+
+    def forget_records(self):
+        with closing(sqlite3.connect(self.root / GL / "masterdata.db")) as db, db:
+            db.execute(f"DROP TABLE {ledger.INSTALLS}")
+            db.execute(f"DROP TABLE {ledger.ORIGINS}")
+
+    def test_an_original_row_listed_in_the_installed_catalog_is_recorded_as_found_and_kept(self):
+        song = _with_stock_sheet(Song(93004))
+        install(self.root, self.pack(song))
+        with remover._open(self.root, write=False) as db:
+            entry, = ledger.entries(db, 93004)
+        claims = ledger.read_claims(entry)
+        self.assertEqual(claims["foreign"][("asset_a_en.db", "m_asset_sound")], {("bgm_0002",)})
+        self.assertEqual(claims["unverified"], {})
+        review, _ = self.remove(93004)
+        self.assertNotIn("bgm_0002", review["summary"]["rowKeys"]["asset_a_en"]["m_asset_sound"])
+        self.sheet_kept()
+        self.catalogs_equal_stock(userdata=True)
+
+    def test_an_earlier_version_never_installed_here_decides_no_row(self):
+        old = _with_stock_sheet(Song(93004))
+        new = Song(93004, revision=2, variants={"timeline": "b"})
+        install(self.root, self.pack(new, predecessors=[old]))
+        review, _ = self.remove(93004)
+        self.assertEqual(review["summary"]["rows"]["asset_a_en"]["m_asset_sound"], 2)
+        self.sheet_kept()
+        self.catalogs_equal_stock(userdata=True)
+
+    def test_an_mv_file_that_names_the_installed_catalog_as_its_earlier_version_adds_no_row(self):
+        song = Song(93004)
+        install(self.root, self.pack(song))
+        self.forget_records()
+        folder = self.base / "mvsong"
+        crafted = _with_stock_sheet(Song(93004, revision=2, variants={"timeline": "b"}))
+        write_pack(folder / "0000-update.sifasmv", crafted, predecessors=[song])
+        review, _ = self.remove(93004, pack_dirs=[folder])
+        self.assertEqual((review["summary"]["source"], review["summary"]["installedDigest"]), ("pack", song.digest))
+        self.sheet_kept()
+        after = dump(self.root, userdata=False)
+        for key, value in self.stock.items():
+            if key[0] != "userdata.db" and key[1] != "m_asset_package":
+                self.assertEqual(after[key], value, key)
+        self.assertEqual(self.game_files(), [])
+
+    def test_a_receipt_only_install_whose_own_catalog_lists_an_original_row_keeps_it(self):
+        song = _with_stock_sheet(Song(93004))
+        install(self.root, self.pack(song))
+        self.forget_records()
+        folder = self.base / "mvsong"
+        write_pack(folder / "song.sifasmv", song)
+        review, _ = self.remove(93004, pack_dirs=[folder])
+        self.assertEqual(review["summary"]["source"], "pack")
+        self.sheet_kept()
+        with closing(sqlite3.connect(self.root / GL / "masterdata.db")) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM m_live WHERE live_id=93004").fetchone())
+
+    def test_an_update_over_an_unrecorded_install_still_comes_out_completely(self):
+        first = Song(93004, suit=True, jacket=True)
+        install(self.root, self.pack(first))
+        self.forget_records()
+        second = Song(93004, revision=2, suit=True, jacket=True, variants={"timeline": "b"})
+        install(self.root, self.pack(second, predecessors=[first]))
+        with remover._open(self.root, write=False) as db:
+            entry, = [item for item in ledger.entries(db, 93004) if item["state"] == "installed"]
+        claims = ledger.read_claims(entry)
+        # Rows the unrecorded first version added cannot be told from older data: they go only as MV data.
+        self.assertIn((first.stage_model,), claims["unverified"][("asset_a_en.db", "stage")])
+        self.assertEqual(claims["foreign"], {})
+        review, _ = self.remove(93004)
+        self.assertEqual(review["summary"]["source"], "record")
+        after = dump(self.root, userdata=False)
+        for key, value in self.stock.items():
+            if key[0] == "userdata.db":
+                continue
+            if key[1] == "m_asset_package":
+                # The header recorded at the update was the first version's, so the main package is recounted.
+                value = [row if row[0] != "main" else ("main", listing(STOCK_MAIN_ROWS), 3) for row in value]
+            self.assertEqual(after[key], value, key)
+        self.assertEqual(self.game_files(), [])
+
+    def test_an_original_dictionary_row_or_chart_constant_is_never_taken(self):
+        song = Song(93004)
+        delta = json.loads(song.catalog)
+        # The song's chart points at an original chart constant that no other chart uses.
+        entry = delta["catalogs"]["masterdata.db"]["m_live_difficulty"]
+        entry["rows"][0][1][entry["columns"].index("difficulty_const_master_id")] = 1001999
+        delta["catalogs"]["masterdata.db"].pop("m_live_difficulty_const")
+        song.delta, song.catalog = delta, json.dumps(delta, sort_keys=True).encode()
+        song.digest = sha256(song.catalog).hexdigest()
+        with closing(sqlite3.connect(self.root / GL / "masterdata.db")) as db, db:
+            db.execute("INSERT INTO m_live_difficulty_const VALUES (1001999, 7)")
+        self.stock = dump(self.root)
+        install(self.root, self.pack(song))
+        self.forget_records()
+        self.remove(93004)  # derived: the song's own rows only
+        with closing(sqlite3.connect(self.root / GL / "masterdata.db")) as db:
+            self.assertEqual(db.execute("SELECT * FROM m_live_difficulty_const WHERE id=1001999").fetchall(),
+                             [(1001999, 7)])
+            self.assertIsNone(db.execute("SELECT 1 FROM m_live WHERE live_id=93004").fetchone())
+        for name in DICTIONARIES:
+            with closing(sqlite3.connect(self.root / GL / name)) as db:
+                self.assertEqual(db.execute("SELECT id FROM m_dictionary ORDER BY 1").fetchall(), [("song_name_1001",)])
+
+    def test_the_review_token_covers_which_rows_go_not_only_how_many(self):
+        song = Song(93004)
+        install(self.root, self.pack(song))
+        review = remover.plan(self.root, 93004, pack_dirs=[])
+        with patch.object(remover, "_key_text", lambda key: "other"):
+            changed = remover.plan(self.root, 93004, pack_dirs=[])
+        self.assertEqual(changed["summary"]["rows"], review["summary"]["rows"])
+        self.assertNotEqual(changed["review_token"], review["review_token"])
 
 
 class BeforeReceiptsTests(RemoveTestCase):
