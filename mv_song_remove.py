@@ -90,6 +90,8 @@ JOURNAL = "Close the database editor so the MV can be removed from all catalogs 
 LINKED = "A GL game database is linked to another file. Remove MV cannot change it safely."
 CHANGED = "The game data changed during the removal. Review the MV again, then try again."
 NO_SPACE = "There is not enough free space for the backup. Free up some space, then try again."
+LOCKED = ("Another program is using the game databases. Close the database editor and stop the game server, "
+          "then try again.")
 COSTUME_NOT_OWNED = ("A deck or the home screen uses this MV's costume, and the player does not have the original "
                      "costume to put back. Change that costume in the game, then try again.")
 COSTUME_UNKNOWN = ("A player record uses this MV's costume in a place Remove MV cannot change. Change that costume "
@@ -99,13 +101,39 @@ FINISHED = "An MV removal that was interrupted has been finished."
 CLEANUP_PENDING = ("The MV was removed, but some of its files could not be deleted yet. The game does not use "
                    "them. They are deleted the next time you remove or install an MV.")
 MESSAGES = (SELECT, STOP_SERVER, SERVER_UNKNOWN, GL_ONLY, STALE, INCOMPLETE, JOURNAL, LINKED, CHANGED, NO_SPACE,
-            COSTUME_NOT_OWNED, COSTUME_UNKNOWN, TRIGGERS, FINISHED, CLEANUP_PENDING, manage.BLOCK_LIVE,
+            LOCKED, COSTUME_NOT_OWNED, COSTUME_UNKNOWN, TRIGGERS, FINISHED, CLEANUP_PENDING, manage.BLOCK_LIVE,
             manage.BLOCK_SHOWCASE, manage.BACKUPS_NOT_PRUNED)
 
 
 def _require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+_SQLITE_BUSY, _SQLITE_LOCKED, _SQLITE_FULL = 5, 6, 13
+_TIMEOUT = 15  # seconds a locked game database is waited for
+
+
+@contextmanager
+def _friendly():
+    """A locked game database or a full disk as a message the user can act on. Nothing was changed when
+    these are raised: the removal's transaction was rolled back."""
+    import errno
+
+    try:
+        yield
+    except sqlite3.OperationalError as error:
+        code = getattr(error, "sqlite_errorcode", 0) & 0xFF
+        text = str(error).lower()
+        if code in (_SQLITE_BUSY, _SQLITE_LOCKED) or "database is locked" in text or "database table is locked" in text:
+            raise ValueError(LOCKED) from error
+        if code == _SQLITE_FULL or "database or disk is full" in text:
+            raise ValueError(NO_SPACE) from error
+        raise
+    except OSError as error:
+        if error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}:
+            raise ValueError(NO_SPACE) from error
+        raise
 
 
 def _quote(name):
@@ -160,7 +188,7 @@ def _open(root, *, write):
         _require(all(path.is_file() and not path.is_symlink() and path.stat().st_nlink == 1 for path in writable),
                  LINKED)
     with closing(sqlite3.connect(paths["main"].as_uri() + f"?mode={mode}", uri=True, isolation_level=None,
-                                 timeout=15)) as db:
+                                 timeout=_TIMEOUT)) as db:
         for name, path in paths.items():
             if name != "main":
                 db.execute(f"ATTACH DATABASE ? AS {name}", (path.as_uri() + f"?mode={mode}",))
@@ -1082,7 +1110,7 @@ def _plan(db, root, live_id, pack_dirs):
 
 def list_installed(root):
     """MV songs installed from MV files, and installs that stopped before the song was added."""
-    with _open(root, write=False) as db:
+    with _friendly(), _open(root, write=False) as db:
         rows = _Rows(db)
         lives = set()
         if rows.exists("main", RECEIPTS):
@@ -1116,7 +1144,7 @@ def plan(root, live_id, *, region=REGION, pack_dirs=None):
     """What removing the song deletes, changes and moves, why it is blocked, and the token to remove it."""
     _require_region(region)
     directories = _default_pack_dirs(root) if pack_dirs is None else pack_dirs
-    with _open(root, write=False) as db:
+    with _friendly(), _open(root, write=False) as db:
         return _plan(db, Path(root).resolve(), live_id, directories)[0]
 
 
@@ -1372,10 +1400,11 @@ def remove(root, live_id, *, review_token, region=REGION, pack_dirs=None, log=pr
     directories = _default_pack_dirs(root) if pack_dirs is None else pack_dirs
     with database_maintenance.guard(root):
         _require_server_stopped()
-        recover_interrupted(root, log=log)
         folder = None
         try:
-            with _open(root, write=True) as db:
+            with _friendly():
+                recover_interrupted(root, log=log)
+            with _friendly(), _open(root, write=True) as db:
                 db.execute("BEGIN IMMEDIATE")
                 try:
                     review, details = _plan(db, root, live_id, directories)
@@ -1478,6 +1507,15 @@ def _print_review(review):
         print(f"  BLOCKED: {reason}")
 
 
+def _ask(prompt):
+    """An answer typed at the prompt; a closed input or Ctrl+C is an empty answer, which cancels."""
+    try:
+        return input(prompt).strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return ""
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Remove an MV installed from an MV file (.sifasmv).")
     parser.add_argument("--root", default=".", help="Elichika folder (default: current folder)")
@@ -1522,7 +1560,7 @@ def main(argv=None):
         for index, song in enumerate(songs, 1):
             print(f"{index}) {song['liveId']}  {song['title']}"
                   + ("  (incomplete install)" if song["kind"] == "incomplete" else ""))
-        choice = input("Number of the MV to remove (Enter to cancel): ").strip()
+        choice = _ask("Number of the MV to remove (Enter to cancel): ")
         if not choice.isdigit() or not 1 <= int(choice) <= len(songs):
             print("Cancelled.")
             return 0
@@ -1531,8 +1569,7 @@ def main(argv=None):
         _print_review(review)
         if review["blocked"]:
             return 1
-        if input(f"A backup is made first. Type {live_id} to remove this MV (Enter to cancel): ").strip() \
-                != str(live_id):
+        if _ask(f"A backup is made first. Type {live_id} to remove this MV (Enter to cancel): ") != str(live_id):
             print("Cancelled.")
             return 0
         result = remove(root, live_id, review_token=review["review_token"])

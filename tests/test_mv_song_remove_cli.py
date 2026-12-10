@@ -81,6 +81,15 @@ class CommandLineTests(unittest.TestCase):
         code, out, _ = self.main()
         self.assertEqual((code, out.strip()), (0, "No MV installed from an MV file was found."))
 
+    def test_closed_input_or_ctrl_c_cancels(self):
+        install(self.root, write_pack(self.base / "Daring.sifasmv", Song(93004)))
+        for answers in ([EOFError()], ["1", EOFError()], [KeyboardInterrupt()], ["1", KeyboardInterrupt()]):
+            with self.subTest(answers=answers):
+                code, out, err = self.main(answers=answers)
+                self.assertEqual((code, err), (0, ""))
+                self.assertIn("Cancelled.", out)
+                self.assertTrue(self.installed())
+
     def test_a_running_server_refuses_the_removal(self):
         install(self.root, write_pack(self.base / "Daring.sifasmv", Song(93004)))
         _, out, _ = self.main("--review", "93004", "--json")
