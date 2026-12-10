@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import errno
 import json
+import logging
 import os
 from pathlib import Path
 import platform
@@ -34,6 +35,7 @@ TOOL_KEYS = {"install_costume": "costume", "install_live": "live", "install_card
              "install_tower": "tower", "install_camera": "camera", "install_db": "db",
              "install_mv_timeline_pack": "mvpack", "install_mv_song_pack": "mvsong"}
 _PUBLISH_LOCK = threading.Lock()
+_LOG = logging.getLogger(__name__)
 
 
 class UploadError(ValueError):
@@ -371,6 +373,9 @@ def receive_upload(handler, tool_id):
     except (TimeoutError, ConnectionError):
         raise UploadError("The add-on upload timed out or disconnected; choose the file again.", 408) from None
     except OSError as error:
+        # The reply stays general; the server log keeps the cause for diagnosis.
+        _LOG.warning("Add files could not save the %s upload: %s (errno %s, %s) at %r", tool_id,
+                     errno.errorcode.get(error.errno, "unknown error"), error.errno, error.strerror, error.filename)
         if error.errno == errno.ENOSPC:
             raise UploadError("There is not enough free space in the add-on drop folder.", 507) from None
         raise UploadError("The chosen file could not be saved in the add-on drop folder.") from None

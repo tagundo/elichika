@@ -317,14 +317,16 @@ class AndroidAddFilesTests(unittest.TestCase):
             with self.subTest(tool=tool, fault="private rename refused"):
                 before = files()
                 fuse = MediaProviderFuse(self.library, private_too=True)
-                with patch.object(ctypes, "CDLL", fuse.cdll), patch.object(upload.os, "link") as link:
+                with patch.object(ctypes, "CDLL", fuse.cdll), patch.object(upload.os, "link") as link, \
+                        self.assertLogs("adminui.addon_files", "WARNING"):
                     status, reply = self.add_file(tool, name, body(key))
                 self.assertEqual((status, reply), (400, {"error": SAVE_FAILED}))
                 link.assert_not_called()  # Android never falls back to hard links.
                 self.assertEqual([call["shared"] for call in fuse.calls], [False])
                 self.assertEqual(files(), before)
             with self.subTest(tool=tool, fault="disk full"):
-                with patch.object(upload.os, "fsync", side_effect=OSError(errno.ENOSPC, "No space left on device")):
+                with patch.object(upload.os, "fsync", side_effect=OSError(errno.ENOSPC, "No space left on device")), \
+                        self.assertLogs("adminui.addon_files", "WARNING"):
                     status, reply = self.add_file(tool, name, body(key))
                 self.assertEqual(status, 507, reply)
                 self.assertEqual(files(), before)
@@ -340,6 +342,21 @@ class AndroidAddFilesTests(unittest.TestCase):
                 with self.assertRaisesRegex(upload.UploadError, "ended before its declared size"):
                     upload.receive_upload(handler, tool)
                 self.assertEqual(files(), before)
+
+    def test_save_failure_keeps_the_errno_in_the_server_log_only(self):
+        fuse = MediaProviderFuse(self.library, private_too=True)
+        with patch.object(ctypes, "CDLL", fuse.cdll), self.assertLogs("adminui.addon_files", "WARNING") as logs:
+            status, reply = self.add_file("install_costume", "dress.zip", body("costume"))
+        self.assertEqual((status, reply), (400, {"error": SAVE_FAILED}))
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("install_costume", logs.output[0])
+        self.assertIn("EINVAL (errno 22, " + os.strerror(errno.EINVAL) + ") at 'dress.zip'", logs.output[0])
+        with patch.object(upload.os, "fsync", side_effect=OSError(errno.ENOSPC, "No space left on device")), \
+                self.assertLogs("adminui.addon_files", "WARNING") as logs:
+            status, reply = self.add_file("install_live", "song.zip", body("live"))
+        self.assertEqual((status, reply), (507, {"error": "There is not enough free space in the add-on drop folder."}))
+        self.assertIn("install_live", logs.output[0])
+        self.assertIn("ENOSPC (errno 28, No space left on device)", logs.output[0])
 
     def test_symbolic_link_private_folder_is_refused_without_writing_through_it(self):
         outside = self.root / "outside"
