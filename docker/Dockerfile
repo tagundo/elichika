@@ -1,30 +1,28 @@
-FROM docker.io/library/debian:latest AS builder
+# The builder runs on the build machine and cross-compiles: modernc.org/sqlite is pure Go, so the
+# server needs no cgo and the same builder makes both linux/amd64 and linux/arm64 (most Synology
+# and other NAS models, Raspberry Pi). The Go version matches CI (.github/workflows/tests.yml).
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.22.12-bookworm AS builder
 
-# First - build
-ARG GO_VERSION=1.22.5
-
-ARG TARGETARCH TARGETOS
-
-ENV CGO_ENABLED=1
-
-RUN apt update && apt install -y curl git gcc
-RUN curl -LO https://go.dev/dl/go1.22.5.linux-amd64.tar.gz
-RUN rm -rf /usr/local/go && tar -C /usr/local -xzf go1.22.5.linux-amd64.tar.gz
+ARG TARGETOS TARGETARCH
+ENV CGO_ENABLED=0
 
 WORKDIR /elichika/
 
 COPY ./ ./
 
-# Replace database storage paths
-RUN sed -i 's|userdata.db|/data/userdata.db|g' config/config.go
-RUN sed -i 's|serverdata.db|/data/serverdata.db|g' config/config.go
+# Keep the accounts, the server data (installed mods included) and the settings in the /data
+# volume. The patterns match the exact expressions so that nothing else is rewritten, and the
+# grep fails the build if a pattern stops matching.
+RUN sed -i -e 's|RootPath + "userdata.db"|"/data/userdata.db"|' \
+           -e 's|RootPath + "serverdata.db"|"/data/serverdata.db"|' \
+           -e 's|DataPath("config.json")|"/data/config.json"|' config/config.go && \
+    sed -i -e 's|DataPath("config.json")|"/data/config.json"|' config/runtime.go && \
+    grep -q '"/data/userdata.db"' config/config.go && \
+    grep -q '"/data/serverdata.db"' config/config.go && \
+    grep -q '"/data/config.json"' config/config.go && \
+    grep -q '"/data/config.json"' config/runtime.go
 
-RUN sed -i 's|./config.json|/data/config.json|g' config/config.go
-RUN sed -i 's|./config.json|/data/config.json|g' config/runtime.go
-
-RUN export PATH=$PATH:/usr/local/go/bin && \
-    GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o elichika .
 
 # Not currently possible - elichika uses too much ram
 #RUN rm -rf assets/ && git clone https://github.com/tagundo/harasho assets --depth 1

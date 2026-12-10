@@ -1,10 +1,12 @@
-version: '3'
 services:
   elichika:
-    image: arina999999997/elichika:latest
+    # Published for linux/amd64 and linux/arm64 by .github/workflows/docker.yml.
+    # "docker compose build" builds it from this repository instead.
+    image: ghcr.io/tagundo/elichika:latest
     container_name: elichika
     build:
-      dockerfile: "./Dockerfile"
+      context: ..
+      dockerfile: docker/Dockerfile
     ports:
       - 8080:8080
     volumes:
