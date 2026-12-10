@@ -1,0 +1,259 @@
+"""Remove MV in the Server content tab: options, review record, confirmed removal, server lifecycle, texts."""
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import sys
+from tempfile import TemporaryDirectory
+import threading
+import unittest
+from unittest.mock import patch
+from urllib.request import Request, urlopen
+
+import costume_management
+from adminui import i18n, serverctl
+from adminui.jobs import JobManager
+from adminui.server import Handler, ThreadingHTTPServer
+from adminui.tools import mv_remove, registry
+import mv_song_remove
+import mv_studio_manage
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mv_pack_fixture import GL, Song, install, make_stock, make_userdata, write_pack
+
+TOOL = "remove_mv_song"
+REPO = Path(__file__).resolve().parents[1]
+
+
+class Controller:
+    def __init__(self, operations):
+        self.running = True
+        self.pending = False
+        self.operations = operations
+
+    def begin_job(self):
+        self.operations.append("reserve")
+        return True
+
+    def is_running(self):
+        return self.running
+
+    def stop(self):
+        self.operations.append("stop")
+        self.running = False
+        return True
+
+    def start(self):
+        self.operations.append("request restart")
+        self.pending = True
+        return True
+
+    def restart_is_pending(self):
+        return self.pending
+
+    def finish_job(self, succeeded):
+        if self.pending and succeeded:
+            self.operations.append("restart")
+            self.running = True
+        return self.running
+
+
+def _studio_song(live_id, source="studio"):
+    return {"liveId": live_id, "title": "My MV", "source": source, "actions": ["open", "remove"]}
+
+
+class RemoveMvToolTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name)
+        self.root = self.base / "runtime"
+        self.root.mkdir()
+        make_stock(self.root)
+        make_userdata(self.root)
+        self.manager = JobManager(self.root)
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        for patcher in (patch.dict(os.environ, {"SUKUSTA_BACKUP_ROOT": str(self.base / "backups"),
+                                                "SUKUSTA_DIR": str(self.base / "library")}),
+                        patch("adminui.server.MANAGER", self.manager), patch("adminui.jobs.MANAGER", self.manager),
+                        patch.object(costume_management, "assert_server_stopped", lambda: None),
+                        patch.object(serverctl, "stop_server", lambda log=print: None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.thread.start()
+        self.addCleanup(self._stop_server)
+
+    def _stop_server(self):
+        self.server.shutdown()
+        self.thread.join(timeout=3)
+        self.server.server_close()
+
+    def request(self, path, data=None):
+        base = f"http://127.0.0.1:{self.server.server_port}"
+        body = json.dumps(data).encode() if data is not None else None
+        headers = {"Content-Type": "application/json"} if body is not None else {}
+        with urlopen(Request(base + path, body, headers), timeout=30) as response:
+            return response.read()
+
+    def run_job(self, params, lang="ko"):
+        started = json.loads(self.request(f"/api/run/{TOOL}?lang={lang}", params))
+        stream = self.request(f"/api/jobs/{started['job_id']}/events").decode()
+        events = [json.loads(row[6:]) for row in stream.splitlines() if row.startswith("data: ")]
+        records = []
+        for event in events:
+            if event["type"] == "log":
+                try:
+                    value = json.loads(re.sub(r"^\[\+\s*\d+(?:\.\d+)?s\]\s*", "", event["line"]))
+                except ValueError:
+                    continue
+                if isinstance(value, dict):
+                    records.append(value)
+        return events[-1], records
+
+    def databases(self):
+        return {path.name: path.read_bytes() for path in [*sorted((self.root / GL).glob("*.db")), self.root / "userdata.db"]}
+
+    def test_tool_is_listed_after_install_mv_with_its_translated_texts(self):
+        tools = json.loads(self.request("/api/tools?lang=ko"))["tools"]
+        ids = [tool["id"] for tool in tools]
+        self.assertEqual(ids.index(TOOL), ids.index("install_mv_song_pack") + 1)
+        tool = tools[ids.index(TOOL)]
+        self.assertEqual((tool["label"], tool["run_label"]), ("MV 삭제", "삭제 내용 확인"))
+        self.assertEqual([(field["name"], field["type"], field["label"]) for field in tool["fields"]],
+                         [("installation", "dynamic_select", "설치된 MV")])
+        ja = next(tool for tool in json.loads(self.request("/api/tools?lang=ja"))["tools"] if tool["id"] == TOOL)
+        self.assertEqual(ja["label"], "MVを削除")
+
+    def test_options_list_installed_mvs_and_never_original_songs(self):
+        song = Song(93004, suit=True)
+        install(self.root, write_pack(self.base / "packs/Daring-R17.sifasmv", song))
+        studio = [_studio_song(93010), _studio_song(93004, source="pack")]
+        with patch.object(mv_studio_manage, "list_mv_songs", side_effect=lambda root, region: studio if region == "gl" else []):
+            options = json.loads(self.request(f"/api/options/{TOOL}?lang=ko"))["options"]
+        self.assertEqual([(option["value"], option["kind"]) for option in options],
+                         [("pack:93004", "pack"), ("studio:gl:93010", "studio")])
+        self.assertEqual(options[0]["label"], "Test MV · 93004 · Daring-R17.sifasmv · MV 파일로 설치")
+        self.assertEqual(options[1]["label"], "My MV · GL 93010 · MV Studio에서 만듦")
+        self.assertFalse(any(option["value"].endswith(":1001") for option in options))
+
+    def test_review_then_confirmed_removal_with_an_app_controlled_server(self):
+        song = Song(93004, suit=True)
+        install(self.root, write_pack(self.base / "packs/Daring.sifasmv", song, review=True))
+        before = self.databases()
+        operations = []
+        controller = Controller(operations)
+        with patch.object(serverctl, "_controller", controller):
+            done, records = self.run_job({"installation": "pack:93004", "action": "preview"})
+            self.assertEqual((done["status"], done["summary"].split(" (took")[0]),
+                             ("done", "확인을 마쳤습니다. 아직 아무것도 삭제하지 않았습니다."))
+            review, = [value for value in records if value.get("event") == "mv-remove-review"]
+            self.assertEqual({key: review[key] for key in ("action_performed", "installation", "kind", "region",
+                                                          "live_id", "blocked")},
+                             {"action_performed": False, "installation": "pack:93004", "kind": "pack", "region": "gl",
+                              "live_id": 93004, "blocked": []})
+            self.assertRegex(review["review_token"], r"\A[0-9a-f]{64}\Z")
+            self.assertEqual(set(review["summary"]), {"title", "liveId", "region", "kind", "source", "packFile", "rows",
+                                                      "files", "packs", "users", "costumes", "kept", "library",
+                                                      "versions"})
+            self.assertEqual(review["summary"]["source"], "record")
+            self.assertIn(f"native-stage-review/{song.asset}/{song.digest}.json", review["summary"]["files"])
+            self.assertEqual(self.databases(), before, "a review changes nothing")
+            self.assertEqual(operations, ["reserve"], "a review leaves the server running")
+
+            done, _ = self.run_job({"installation": "pack:93004", "action": "remove"})
+            self.assertEqual(done["status"], "error")
+            self.assertIn("먼저 삭제 내용을 확인하세요.", done["summary"])
+            done, _ = self.run_job({"installation": "pack:93004", "action": "remove", "review_token": "0" * 64})
+            self.assertEqual(done["status"], "error")
+            self.assertIn("삭제 내용을 확인한 뒤에 데이터가 바뀌었습니다", done["summary"])
+            self.assertEqual(self.databases(), before)
+            self.assertEqual(operations, ["reserve"] * 3, "a refused removal never stops the server")
+            del operations[:]
+
+            done, records = self.run_job({"installation": "pack:93004", "action": "remove",
+                                          "review_token": review["review_token"]})
+        self.assertEqual(done["status"], "done", done)
+        self.assertTrue(done["summary"].startswith("MV를 삭제했습니다. 게임을 제목 화면에서 다시 연결하세요."))
+        complete, = [value for value in records if value.get("event") == "mv-remove-complete"]
+        self.assertEqual({key: complete[key] for key in ("status", "action_performed", "installation", "warnings")},
+                         {"status": "removed", "action_performed": True, "installation": "pack:93004",
+                          "warnings": []})
+        self.assertTrue(Path(complete["backup"]).is_dir())
+        self.assertGreater(complete["freed_bytes"], 0)
+        self.assertEqual(operations, ["reserve", "stop", "request restart", "restart"])
+        with closing(sqlite3.connect(self.root / GL / "masterdata.db")) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM m_live WHERE live_id=93004").fetchone())
+        options = json.loads(self.request(f"/api/options/{TOOL}"))["options"]
+        self.assertEqual(options, [])
+        done, _ = self.run_job({"installation": "pack:93004", "action": "preview"})
+        self.assertEqual(done["status"], "error")
+        self.assertIn("설치되어 있지 않은 MV입니다.", done["summary"])
+
+    def test_a_standalone_server_is_not_restarted(self):
+        song = Song(93004)
+        install(self.root, write_pack(self.base / "packs/Daring.sifasmv", song))
+        with patch.object(serverctl, "_controller", None):
+            _, records = self.run_job({"installation": "pack:93004", "action": "preview"}, lang="en")
+            token = next(value for value in records if value.get("event") == "mv-remove-review")["review_token"]
+            done, _ = self.run_job({"installation": "pack:93004", "action": "remove", "review_token": token}, lang="en")
+        self.assertEqual(done["status"], "done", done)
+        self.assertTrue(done["summary"].startswith("MV removed. Restart the server, then reconnect the game."))
+
+    def test_mv_studio_songs_use_mv_studio_removal(self):
+        calls = []
+
+        def plan(root, *, region, live_id):
+            calls.append(("plan", region, live_id))
+            return {"review_token": "a" * 64, "blocked": [],
+                    "summary": {"liveId": live_id, "region": region, "title": "My MV", "rows": {"masterdata": {"m_live": 1}},
+                                "stageFiles": ["96000301.json"], "packs": {"quarantine": ["p1"], "kept": []},
+                                "users": {"u_live_difficulty": 2}, "kept": []}}
+
+        def remove(root, *, region, live_id, review_token, log):
+            calls.append(("remove", region, live_id, review_token))
+            return {"removed": True, "backup": str(self.base / "backup"), "quarantined": ["p1"], "warnings": []}
+
+        with (patch.object(mv_studio_manage, "plan_remove_mv_song", side_effect=plan),
+              patch.object(mv_studio_manage, "remove_mv_song", side_effect=remove),
+              patch.object(serverctl, "_controller", None)):
+            _, records = self.run_job({"installation": "studio:jp:96000", "action": "preview"}, lang="en")
+            review = next(value for value in records if value.get("event") == "mv-remove-review")
+            self.assertEqual((review["kind"], review["region"], review["summary"]["files"], review["summary"]["packs"]),
+                             ("studio", "jp", ["assets/stages/96000301.json"],
+                              {"move": ["p1"], "kept": [], "unclaimed": []}))
+            done, records = self.run_job({"installation": "studio:jp:96000", "action": "remove",
+                                          "review_token": review["review_token"]}, lang="en")
+        self.assertEqual(done["status"], "done", done)
+        # The removal checks the review again before it stops the server.
+        self.assertEqual(calls, [("plan", "jp", 96000), ("plan", "jp", 96000), ("remove", "jp", 96000, "a" * 64)])
+
+    def test_invalid_selections_are_refused_before_anything_runs(self):
+        for value in ("", "pack:abc", "studio:xx:93000", "pack:93004:extra", ["pack:93004", "pack:93005"]):
+            done, records = self.run_job({"installation": value, "action": "preview"}, lang="ja")
+            self.assertEqual(done["status"], "error")
+            self.assertIn("インストール済みのMVを選んでください。", done["summary"])
+            self.assertEqual(records, [])
+
+
+class TextTests(unittest.TestCase):
+    def test_every_remove_mv_text_has_korean_and_japanese(self):
+        texts = set(mv_song_remove.MESSAGES) | {mv_remove.SELECT, mv_remove.NOT_INSTALLED, mv_remove.REVIEW_FIRST,
+                                                 mv_studio_manage.PACK_SONG}
+        tool = registry.get_tool(TOOL)
+        texts |= {tool["label"], tool["description"], tool["run_label"], tool["fields"][0]["label"]}
+        source = (REPO / "adminui/tools/mv_remove.py").read_text(encoding="utf-8")
+        texts |= set(re.findall(r'i18n\.tr\("([^"]+)"', source))
+        script = (REPO / "adminui/web/ui/mv-remove.js").read_text(encoding="utf-8")
+        found = set(re.findall(r'\bT\("([^"]+)"\)', script))
+        self.assertGreater(len(found), 25)
+        texts |= found
+        missing = {lang: sorted(text for text in texts if text not in i18n._TABLES[lang]) for lang in ("ko", "ja")}
+        self.assertEqual(missing, {"ko": [], "ja": []})
+        self.assertTrue(all("{" not in i18n.tr(text, lang) or "{" in text for text in texts for lang in ("ko", "ja")))
+
+
+if __name__ == "__main__":
+    unittest.main()

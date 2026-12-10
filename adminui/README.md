@@ -11,6 +11,7 @@ so you can run them with clicks instead of the Termux text menu.
 | **Restore Database** | `database_restore.py` | pick a backup from the list |
 | **Costume Clone** | `costume_clone.py` | source → costume → check one or several target characters |
 | **Remove Costume / Clone** | `costume_management.py` | select one or several → review → confirm removal |
+| **Remove MV** | `mv_song_remove.py`, `mv_studio_manage.py` | pick an installed MV → review → confirm removal |
 
 Each shows a live log + progress and can stop the elichika server first (these
 tools modify the server's database files).
@@ -98,3 +99,22 @@ Options: `--host 0.0.0.0` (LAN), `--port 8772`, `--no-browser`.
   `Download/sukusta/extracted/3d_model` for the modding tools.
 - Pure standard-library (no web framework). Same pattern as the SIFAS `webtools`
   panel.
+
+## Remove MV
+
+**Remove MV** (Server content tab, after Install MV) lists the MVs installed from MV files
+(`.sifasmv`), installs that stopped halfway, and songs made in MV Studio. Original game songs are
+never listed.
+
+- **Review removal** changes nothing. It shows the game rows, chart, motion and review files and MV
+  files that go, the player data that changes (records of the song; decks and the home screen that
+  use one of its costumes get the original costume back), and what stays: rows another MV still
+  uses, SIFAC stage library files, and MV files no installed MV claims. A review is blocked while a
+  live or a profile showcase uses the song, or when a player does not own the original costume.
+- **Remove this MV** asks once more, then stops the server, makes a restorable backup (every GL
+  catalog, `userdata.db`, the song's files; its MV files move into the backup), removes the song in
+  one transaction and, in the app, starts the server again. *Restore Database* brings it back.
+- What an MV file installed is taken from the install record that Install MV keeps; for older
+  installs, from the same MV file in the MV folders, or worked out from the song ID. MV Studio songs
+  go through MV Studio's own removal.
+- Without the panel: Developer Menu → *Remove an installed MV* (`python3 mv_song_remove.py`).

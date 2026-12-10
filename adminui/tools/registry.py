@@ -24,6 +24,8 @@ from adminui.tools.installers import (
     options_for, run_camera, run_card, run_costume, run_db, run_dictionary, run_live, run_tower,
 )
 from adminui.tools.restore import restore_options, run_restore
+from adminui.tools.mv_remove import options as mv_remove_options
+from adminui.tools.mv_remove import run as run_mv_remove
 from adminui.tools.mv_timeline import override_options, pack_options, run_install_song, song_pack_options
 from adminui.tools.mv_timeline import run_install as run_mv_timeline_pack
 from adminui.tools.mv_timeline import run_restore as run_mv_timeline_restore
@@ -299,6 +301,19 @@ TOOLS = [
         "run": run_install_song,
         "options": song_pack_options,
         "fields": [_addon("mvsong", max_files=1, extensions=["sifasmv", "zip"])],
+    },
+    {
+        # The panel is web/ui/mv-remove.js: review, a confirmation, then the removal with the review token.
+        "id": "remove_mv_song",
+        "label": "Remove MV",
+        "description": ("Remove an installed MV and everything its installation added. Original game songs are "
+                        "not changed. A backup is kept."),
+        "run_label": "Review removal",
+        "run": run_mv_remove,
+        "options": mv_remove_options,
+        "fields": [
+            {"name": "installation", "label": "Installed MV", "type": "dynamic_select", "required": True},
+        ],
     },
     {
         "id": "install_mv_timeline_pack",

@@ -972,9 +972,11 @@ def list_installed(root):
             mine = [entry for entry in entries if entry["live_id"] == live_id]
             installed = db.execute("SELECT 1 FROM main.m_live WHERE live_id=?", (live_id,)).fetchone() is not None
             known = {"entries": mine, "pack": None}
-            revision = next((entry["revision"] for entry in mine if entry["state"] == "installed"), None)
+            current = next((entry for entry in mine if entry["state"] == "installed"),
+                           next((entry for entry in mine if entry["state"] == "pending"), {}))
             result.append({"liveId": live_id, "title": _title(db, rows, live_id, known),
-                           "kind": "pack" if installed else "incomplete", "revision": revision,
+                           "kind": "pack" if installed else "incomplete", "revision": current.get("revision"),
+                           "packFile": current.get("pack_file"),
                            "recorded": any(entry["state"] == "installed" for entry in mine)})
         return result
 
