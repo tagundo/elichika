@@ -67,20 +67,42 @@ def tables(path):
                 if name not in SKIP_TABLES}
 
 
+def schema(path):
+    """Every schema entry (tables, indexes, triggers, views, with their SQL) and the user version."""
+    with _connect(path) as db:
+        entries = {(kind, name, table, sql) for kind, name, table, sql in db.execute(
+            "SELECT type, name, tbl_name, sql FROM sqlite_master") if table not in SKIP_TABLES}
+        return entries, db.execute("PRAGMA user_version").fetchone()[0]
+
+
 def diff_db(left, right, *, ignore=()):
-    """{table: (rows only left, rows only right, samples)} plus schema differences, by EXCEPT."""
+    """{table: (rows only left, rows only right, samples)} plus schema differences.
+
+    Rows are compared as multisets (each distinct row with its count), so a duplicated or missing copy
+    of a row counts; the schema is compared entry by entry, index and trigger SQL included."""
     result = {}
+    (a_schema, a_version), (b_schema, b_version) = schema(left), schema(right)
+    for kind, name, table, sql in sorted(a_schema ^ b_schema, key=repr):
+        if table in ignore:
+            continue
+        side = "left" if (kind, name, table, sql) in a_schema else "right"
+        result.setdefault(f"{kind}:{name}", {})[side] = (sql or "")[:240]
+    if a_version != b_version:
+        result["user_version"] = {"left": a_version, "right": b_version}
     a, b = tables(left), tables(right)
-    for name in sorted(set(a) ^ set(b)):
-        result[name] = {"table": "only " + ("left" if name in a else "right")}
     with closing(sqlite3.connect(Path(left).as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("ATTACH DATABASE ? AS other", (Path(right).as_uri() + "?mode=ro",))
         for name in sorted(set(a) & set(b)):
             if name in ignore:
                 continue
             quoted = '"' + name.replace('"', '""') + '"'
-            left_only = db.execute(f"SELECT * FROM main.{quoted} EXCEPT SELECT * FROM other.{quoted}").fetchall()
-            right_only = db.execute(f"SELECT * FROM other.{quoted} EXCEPT SELECT * FROM main.{quoted}").fetchall()
+            columns = [row[1] for row in db.execute(f"PRAGMA main.table_info({quoted})")]
+            if columns != [row[1] for row in db.execute(f"PRAGMA other.table_info({quoted})")]:
+                continue  # reported above as a schema difference
+            fields = ",".join('"' + column.replace('"', '""') + '"' for column in columns)
+            grouped = lambda schema: f"SELECT {fields}, count(*) FROM {schema}.{quoted} GROUP BY {fields}"
+            left_only = db.execute(f"{grouped('main')} EXCEPT {grouped('other')}").fetchall()
+            right_only = db.execute(f"{grouped('other')} EXCEPT {grouped('main')}").fetchall()
             if left_only or right_only:
                 result[name] = {"left": len(left_only), "right": len(right_only),
                                 "samples": [repr(row)[:240] for row in (left_only[:3] + right_only[:3])]}
@@ -279,7 +301,7 @@ def scenario_s5(ctx):
     steps.append(install(root, ctx["packs"]["daring_r17"]))
     removal, _ = remove(root, 93004)
     steps.append(removal)
-    differences = diff_runtime(root, only_0540, ignore=(ledger.INSTALLS,))
+    differences = diff_runtime(root, only_0540)
     check(not differences, f"0540 install changed: {differences}")
     shutil.rmtree(only_0540)
     removal, _ = remove(root, 93000)

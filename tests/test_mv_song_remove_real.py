@@ -48,5 +48,36 @@ class RealPackRemovalTests(unittest.TestCase):
         self.assertTrue(any(result["status"] == "passed" for result in results.values()), results)
 
 
+class ScenarioComparisonTests(unittest.TestCase):
+    """The scenarios' catalog comparison counts duplicate rows and sees schema changes."""
+
+    def test_row_counts_index_and_trigger_sql_and_user_version_count(self):
+        import importlib.util
+        import sqlite3
+        from contextlib import closing
+
+        spec = importlib.util.spec_from_file_location("mv_remove_scenarios", RUNNER)
+        scenarios = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(scenarios)
+        with TemporaryDirectory() as temporary:
+            left, right = Path(temporary) / "left.db", Path(temporary) / "right.db"
+            for path in (left, right):
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.executescript("CREATE TABLE t (a, b); CREATE INDEX t_a ON t (a); INSERT INTO t VALUES (1, 'x');")
+            self.assertEqual(scenarios.diff_db(left, right), {})
+            changes = [
+                ("INSERT INTO t VALUES (1, 'x')", "t"),
+                ("DROP INDEX t_a; CREATE INDEX t_a ON t (b)", "index:t_a"),
+                ("CREATE TRIGGER t_t AFTER DELETE ON t BEGIN SELECT 1; END", "trigger:t_t"),
+                ("PRAGMA user_version=7", "user_version"),
+                ("CREATE TABLE extra (x)", "table:extra"),
+            ]
+            for sql, found in changes:
+                with self.subTest(found=found):
+                    with closing(sqlite3.connect(right)) as db, db:
+                        db.executescript(sql)
+                    self.assertIn(found, scenarios.diff_db(left, right))
+
+
 if __name__ == "__main__":
     unittest.main()
