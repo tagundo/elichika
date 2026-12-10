@@ -249,7 +249,7 @@ def _row(db, query, params=()):
 
 # ---------------------------------------------------------------- what the song owns
 
-def _read_pack_file(path, live_id, receipt):
+def _read_pack_file(path, live_id, accepted, song_row):
     import mv_song_pack
 
     with mv_song_pack._archive(path) as archive:
@@ -259,15 +259,33 @@ def _read_pack_file(path, live_id, receipt):
         for target, profile in package.profiles.items():
             names = [(f"catalog/{target}.json", profile.catalog),
                      *mv_song_pack._previous_entries(target, profile.replaces)]
-            if receipt not in {descriptor.sha256 for _, descriptor in names}:
+            matched = [descriptor.sha256 for _, descriptor in names if descriptor.sha256 in accepted]
+            if not matched:
                 continue
             catalogs = [(descriptor.sha256, mv_song_pack._read_catalog(archive, name, descriptor))
                         for name, descriptor in names]
-            return {"file": Path(path).name, "name": package.name, "catalogs": catalogs}
+            if song_row is not None:
+                # No receipt: the catalog must hold exactly the installed song row.
+                matched = [digest for digest, delta in catalogs if digest in matched
+                           and catalog_delta._same(_registered_row(delta, song_row[0]), song_row[1])]
+                if not matched:
+                    continue
+            return {"file": Path(path).name, "name": package.name, "catalogs": catalogs, "digest": matched[0]}
     return None
 
 
-def _pack_file_catalogs(live_id, receipt, directories):
+def _registered_row(delta, columns):
+    """The catalog's MV song row in the installed table's column order, or None."""
+    try:
+        entry = delta["catalogs"]["masterdata.db"][SONGS]
+        (old, new), = entry["rows"]
+        row = dict(zip(entry["columns"], catalog_delta._decoded(new, len(entry["columns"]))))
+        return tuple(row[column] for column in columns) if old is None and set(columns) == set(row) else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _pack_file_catalogs(live_id, accepted, directories, song_row=None):
     """The catalogs of an MV file in the MV folders that installed the current version."""
     seen, checked = set(), 0
     for directory in directories or ():
@@ -287,7 +305,7 @@ def _pack_file_catalogs(live_id, receipt, directories):
                     continue
                 seen.add(path.resolve())
                 checked += 1
-                found = _read_pack_file(path, live_id, receipt)
+                found = _read_pack_file(path, live_id, accepted, song_row)
             except (OSError, ValueError, RecursionError):
                 continue
             if found is not None:
@@ -339,10 +357,16 @@ def _known(db, root, live_id, pack_dirs):
     if any(entry["digest"] == receipt and entry["state"] == "installed" for entry in entries) and receipt in seen:
         mode = "record"
     else:
-        pack = _pack_file_catalogs(live_id, receipt, pack_dirs) if receipt else None
+        if receipt is not None:
+            pack = _pack_file_catalogs(live_id, {receipt}, pack_dirs)
+        elif installed and catalog_delta._LEGACY_RECEIPTS.get(live_id):
+            # Installed before receipts: one of the known versions, with exactly the installed song row.
+            song_row = _song_row(db, live_id)
+            pack = _pack_file_catalogs(live_id, set(catalog_delta._LEGACY_RECEIPTS[live_id]), pack_dirs,
+                                       song_row) if song_row is not None else None
         if pack is not None:
             for digest, delta in pack["catalogs"]:
-                add(digest, delta, "installed" if digest == receipt else "predecessor", None, "pack")
+                add(digest, delta, "installed" if digest == pack["digest"] else "predecessor", None, "pack")
             mode = "pack"
         elif installed:
             mode = "derived"
@@ -352,6 +376,14 @@ def _known(db, root, live_id, pack_dirs):
     catalogs.sort(key=lambda item: (order.get(item["state"], 3), -(item["revision"] or 0)))
     return {"entries": entries, "receipt": receipt, "mode": mode, "installed": installed, "catalogs": catalogs,
             "pack": pack}
+
+
+def _song_row(db, live_id):
+    if not _Rows(db).exists("main", SONGS):
+        return None
+    cursor = db.execute(f"SELECT * FROM main.{SONGS} WHERE live_id=?", (live_id,))
+    row = cursor.fetchone()
+    return ([item[0] for item in cursor.description], tuple(row)) if row is not None else None
 
 
 def _merged(catalogs):
@@ -437,7 +469,7 @@ def _plan_rows(rows, known, live_id):
         return key in fresh.get((schema, table), {}) if strict else heuristic
 
     asset = live_id * 100 + 1
-    kept = []
+    kept, library = [], []
     db = rows.db
     song = _row(db, "SELECT * FROM main.m_live WHERE live_id=?", (live_id,))
     for table in (SONGS, RECEIPTS, ledger.INSTALLS):
@@ -506,6 +538,7 @@ def _plan_rows(rows, known, live_id):
         packs = [rows.values(schema, "stage", (model,), ["pack_name"]).get("pack_name") for schema in ASSETS]
         if any(map(_library, packs)):
             kept.append(f"stage:{stage}")
+            library.append(f"stage:{stage}")
             continue
         if not owned("main", "m_live_stage", (stage,), isinstance(model, str) and len(model) > 4):
             continue
@@ -573,8 +606,8 @@ def _plan_rows(rows, known, live_id):
         for model in suits.values():
             rows.take(schema, "member_model", "asset_path=?", (model,))
             rows.take(schema, "member_model_dependency", "asset_path=?", (model,))
-    return {"difficulties": difficulties, "suits": suits, "kept": kept, "fresh": fresh, "owned": owned,
-            "assetGone": asset_gone}
+    return {"difficulties": difficulties, "suits": suits, "kept": kept, "library": library, "fresh": fresh,
+            "owned": owned, "assetGone": asset_gone}
 
 
 def _attributed(rows, known, fresh, live_id):
@@ -854,8 +887,9 @@ def _plan(db, root, live_id, pack_dirs):
     _require(_LIVES[0] <= live_id <= _LIVES[1], SELECT)
     rows = _Rows(db)
     known = _known(db, root, live_id, pack_dirs)
-    # Only songs an MV file installed: a pack receipt or an install record must exist.
-    _require(known["mode"] is not None and (known["receipt"] is not None or known["entries"]), SELECT)
+    # Only songs an MV file installed: a receipt, an install record, or (before receipts) the song's
+    # own stage, which MV Studio never adds.
+    _require(known["mode"] is not None and manage.pack_installed(db, live_id), SELECT)
     title = _title(db, rows, live_id, known)
     plan = _plan_rows(rows, known, live_id)
     fresh, owned = plan["fresh"], plan["owned"]
@@ -900,7 +934,7 @@ def _plan(db, root, live_id, pack_dirs):
     summary = {
         "liveId": live_id, "title": title, "kind": "pack" if known["installed"] else "incomplete",
         "source": known["mode"], "packFile": known["pack"]["file"] if known.get("pack") else None,
-        "installedDigest": known["receipt"],
+        "installedDigest": known["receipt"] or (known["pack"] or {}).get("digest"),
         "versions": [{"digest": catalog["digest"], "state": catalog["state"], "revision": catalog["revision"]}
                      for catalog in known["catalogs"]],
         "difficulties": plan["difficulties"], "rows": counts,
@@ -909,6 +943,7 @@ def _plan(db, root, live_id, pack_dirs):
         "packs": {"move": sorted(set(present) - named), "kept": sorted(set(present) & named),
                   "unclaimed": _unclaimed(rows, packs)},
         "users": dict(sorted(users["counts"].items())), "costumes": users["costumes"], "kept": sorted(plan["kept"]),
+        "library": sorted(plan["library"]),
     }
     review = {"summary": summary, "blocked": blocked}
     token = sha256(_canonical(review).encode()).hexdigest()
@@ -927,6 +962,11 @@ def list_installed(root):
             lives |= {row[0] for row in db.execute(f"SELECT live_id FROM main.{RECEIPTS}")}
         entries = ledger.entries(db)
         lives |= {entry["live_id"] for entry in entries}
+        if rows.exists("main", SONGS):
+            # Installed from an MV file before receipts existed (recognised by the song's own stage).
+            lives |= {live_id for (live_id,) in db.execute(f"SELECT live_id FROM main.{SONGS}")
+                      if type(live_id) is int and _LIVES[0] <= live_id <= _LIVES[1]
+                      and manage.pack_installed(db, live_id)}
         result = []
         for live_id in sorted(value for value in lives if type(value) is int):
             mine = [entry for entry in entries if entry["live_id"] == live_id]
