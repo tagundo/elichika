@@ -16,6 +16,13 @@ Edited profiles (compare_edited) read the stock lineup and the installed edited 
      (1, 1, 1) and its Transform at the scaled value. A missing entry or a stock value fails;
   E4 every other NodeScaling entry keeps its stock origin/scaled values and heightScale is unchanged;
   E5 every read is at its requested director time (the 6 ms hold).
+With rootTravelCheck (profiles whose member has a stock Move entry):
+  E6 every edited Move value differs from the profile's old divisor (oldMoveDivisor); at every held cue each edited
+     performer's Move Transform (Reference/Move) has the same world position and localPosition as the stock lineup,
+     and its Hips_Position the same localPosition (root travel is on Move and does not depend on any suit value);
+     Hips_Position X/Z stay at one value through every edited held and sweep read (held at rest).
+With predecessorPackage (upgrade profiles):
+  E7 nodescale_upgrade.check passes on the report's saved-costume rows (recomputed here, not trusted).
 """
 
 import argparse
@@ -23,6 +30,8 @@ import json
 import math
 from pathlib import Path
 import struct
+
+TRAVEL_METRES = 1e-6
 
 
 def f32(value):
@@ -333,8 +342,72 @@ def compare_edited(report, profile):
                 'cameraSame': (samples['baseline'][name].get('camera') or [None])[0]
                               == (samples['edited'][name].get('camera') or [None])[0],
                 'frames': [(samples[tag][name].get('frame') or {}).get('name') for tag in ('baseline', 'edited')]}
+    travel = {}
+    if profile.get('rootTravelCheck'):
+        travel = root_travel(profile, costumes, held, views, issues)
+    upgrade = None
+    if profile.get('predecessorPackage'):
+        from nodescale_upgrade import check as upgrade_check
+        upgrade = upgrade_check(report.get('upgrade') or {}, profile)
+        issues += [f'E7 {issue}' for issue in upgrade['issues']]
     return {'pass': not issues, 'issues': issues, 'cues': cues, 'diagnostics': diagnostics,
-            'editedRoster': edited_roster}
+            'editedRoster': edited_roster, 'rootTravel': travel, 'upgrade': upgrade}
+
+
+def _gap(a, b, axes=(0, 1, 2)):
+    return max(abs(a[i] - b[i]) for i in axes)
+
+
+def root_travel(profile, costumes, held, views, issues):
+    """E6: root travel on Reference/Move is the same for the stock and the edited suit; Hips_Position X/Z at rest."""
+    divisor, out = profile.get('oldMoveDivisor'), {'cues': {}, 'hipsXZ': {}}
+    for position, costume in sorted(costumes.items()):
+        move = costume['nodeScale'].get('Move')
+        if not move or divisor is None or all(f32(v) == f32(divisor) for v in move):
+            issues.append(f'E6 position {position}: edited Move {move} does not differ from the old divisor {divisor}')
+    for name in sorted(held):
+        base, edit = views.get(('baseline', name)), views.get(('edited', name))
+        if not base or not edit:
+            issues.append(f'E6 {name}: no baseline and edited read to compare')
+            continue
+        for position in sorted(costumes):
+            b = (base.get(position) or {}).get('component') or {}
+            e = (edit.get(position) or {}).get('component') or {}
+            bm, em, bh, eh = b.get('move'), e.get('move'), b.get('hipsPosition'), e.get('hipsPosition')
+            if not all(isinstance(t, dict) and t.get('position') and t.get('localPosition') for t in (bm, em))\
+                    or not all(isinstance(t, dict) and t.get('localPosition') for t in (bh, eh)):
+                issues.append(f'E6 {name} position {position}: the Move or Hips_Position Transform was not read')
+                continue
+            row = out['cues'].setdefault(name, {})[position] = {
+                'moveWorld': [bm['position'], em['position']], 'moveLocal': [bm['localPosition'], em['localPosition']],
+                'moveLossyScale': [bm.get('lossyScale'), em.get('lossyScale')],
+                'hipsPositionLocal': [bh['localPosition'], eh['localPosition']],
+                'moveWorldGapM': _gap(bm['position'], em['position']),
+                'moveLocalGapM': _gap(bm['localPosition'], em['localPosition']),
+                'hipsLocalGapM': _gap(bh['localPosition'], eh['localPosition'])}
+            if row['moveWorldGapM'] > TRAVEL_METRES or row['moveLocalGapM'] > TRAVEL_METRES:
+                issues.append(f'E6 {name} position {position}: Move travel {bm["position"]} -> {em["position"]} '
+                              'changed with the suit')
+            if row['hipsLocalGapM'] > TRAVEL_METRES:
+                issues.append(f'E6 {name} position {position}: Hips_Position {bh["localPosition"]} -> '
+                              f'{eh["localPosition"]} changed with the suit')
+    for position in sorted(costumes):
+        seen = []
+        for (tag, name), view in sorted(views.items()):
+            if tag == 'baseline':
+                continue
+            hips = (((view.get(position) or {}).get('component') or {}).get('hipsPosition') or {}).get('localPosition')
+            if hips:
+                seen.append((tag, name, hips[0], hips[2]))
+        if not seen:
+            issues.append(f'E6 position {position}: no edited Hips_Position read')
+            continue
+        spread = max(max(v[i] for v in seen) - min(v[i] for v in seen) for i in (2, 3))
+        out['hipsXZ'][position] = {'reads': len(seen), 'x': sorted({v[2] for v in seen}), 'z': sorted({v[3] for v in seen}),
+                                   'spreadM': spread}
+        if spread > TRAVEL_METRES:
+            issues.append(f'E6 position {position}: Hips_Position X/Z moved by {spread} m across the edited reads')
+    return out
 
 
 def main():

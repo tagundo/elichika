@@ -10,12 +10,19 @@ Stop server, install the profile's edited costume Mod ZIPs with the app's own In
 Costume (zip) tool (ZIPs in Download/sukusta/suit, picked from the tool's file list), read the stock lineup, then
 switch every performer to its edited costume with the Stage's performer and Game costume selects and read the same
 cues again (plus read-only sweep seeks).
+
+Upgrade profiles (an edited profile with predecessorPackage: 0540-edited, 0550-edited) run on the profile's own exact
+signed APK (signedApk). After the costume install the predecessor pack (lane 03) is installed through the same Stage
+File Open route and played, a player who saved the predecessor's retired slot costume everywhere a costume is saved is
+written into the stopped game server's userdata.db (nodescale_upgrade), and the profile's pack is installed over it as
+an upgrade. Its installer must give that player the stock costume back in every saved slot before the reads.
 """
 
 import argparse
 from functools import partial
 from importlib import import_module
 import json
+import re
 from pathlib import Path
 import time
 from zipfile import ZipFile
@@ -26,6 +33,7 @@ from editor_transport_qa import APP, Device, ensure, wait_for
 from install_mv_song_pack_qa import device_hashes, forwarded, ready_tool
 from nodescale_compare import compare, compare_edited
 import nodescale_costumes as costumes
+import nodescale_upgrade as upgrade
 from nodescale_readback import observe as observe_native
 from verify_signed_0540_material_upgrade import startup_diagnostics
 from verify_signed_0540_shader_pair import precise_seek
@@ -41,7 +49,9 @@ PROFILES = Path(__file__).with_name('nodescale-profiles.json')
 def standalone_ancestors(path):
     with ZipFile(path) as archive:
         manifest = json.loads(archive.read('manifest.json'))
-    return manifest['targets']['standalone'].get('replaces') or []
+    replaces = manifest['targets']['standalone'].get('replaces') or []
+    # One predecessor is stored as a single descriptor (0540 R29), several as a list.
+    return [replaces] if isinstance(replaces, dict) else replaces
 
 
 def held_read(device, editor, worker, read_native, target, viewport, directory, label, capture=True):
@@ -133,6 +143,15 @@ def switch_costumes(device, pid, live, worker, installed, stock, receipt):
     return worker
 
 
+def performer_lighting(device):
+    """Reported only: the SIFAS-MV performer lighting lines (android_mv_member_lighting.h) in the device log. The editor
+    binds libfovmod diffusion-only (android_mv_game_bindings.cpp bind_loaded), so this route is expected to have none."""
+    lines = [line.strip() for line in device.run('logcat', '-d', '-v', 'brief', '-s', 'SIFAS-MV:*', timeout=60,
+                                                 required=False).splitlines() if 'performer lighting' in line]
+    bound = [int(match.group(1)) for match in map(re.compile(r'bound to (\d+) materials').search, lines) if match]
+    return {'lines': lines[-12:], 'boundMaterials': bound, 'couldNotBind': sum('could not bind' in line for line in lines)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('apk', 'pack', 'pins', 'report', 'capture', 'frames', 'post-observer-server',
@@ -145,6 +164,9 @@ def main():
     parser.add_argument('--candidate-pins', type=Path)
     parser.add_argument('--suits', type=Path)
     parser.add_argument('--suits-sha256')
+    parser.add_argument('--predecessor', type=Path)
+    parser.add_argument('--predecessor-sha256')
+    parser.add_argument('--predecessor-pins', type=Path)
     args = parser.parse_args()
     report = {'status': 'IN_PROGRESS', 'phase': 'pins', 'apkSha256': args.apk_sha256, 'song': args.song,
               'trials': {}, 'samples': {}}
@@ -152,7 +174,9 @@ def main():
     try:
         profile = json.loads(PROFILES.read_text())['songs'][args.song]
         signed = json.loads(args.signed_input.read_text())
-        ensure(args.apk_sha256 == signed['apkSha256'] == daring.APK_SHA256 and signed['run'] == 48078307559,
+        pinned_apk = profile.get('signedApk') or {'sha256': daring.APK_SHA256, 'run': 48078307559}
+        ensure(args.apk_sha256 == signed['apkSha256'] == pinned_apk['sha256'] and signed['run'] == pinned_apk['run']
+               and signed['head'] == pinned_apk.get('head', signed['head']),
                'The APK differs from the pinned signed candidate')
         report['signedCandidate'] = signed
         variants = [('baseline', args.pack, args.pack_sha256, args.pins)]
@@ -165,6 +189,14 @@ def main():
                    'The edited profile reads its pinned baseline pack only')
             mods = costumes.read_archive(args.suits, args.suits_sha256, profile)
             report['costumes'] = {'archiveSha256': args.suits_sha256, 'modZips': [[m['name'], len(m['data'])] for m in mods]}
+            if profile.get('predecessorPackage'):
+                spec = profile['predecessorPackage']
+                ensure(args.predecessor and args.predecessor_pins and args.predecessor_sha256 == spec['sha256']
+                       and args.predecessor.stat().st_size == spec['bytes'],
+                       'The upgrade profile needs its pinned predecessor pack')
+                variants.insert(0, ('predecessor', args.predecessor, args.predecessor_sha256, args.predecessor_pins))
+            else:
+                ensure(not args.predecessor, 'This profile installs no predecessor')
         elif args.candidate:
             ensure(profile['mode'] == 'pair' and args.candidate_sha256 and args.candidate_pins and not args.suits,
                    'This profile reads one pack')
@@ -175,17 +207,29 @@ def main():
         for tag, path, digest, pin_file in variants:
             observed = json.loads(pin_file.read_text())
             pins[tag] = read_pins(path, digest, profile['sourceSong'], 'standalone',
-                                  duration_seconds=profile['durationSeconds'], expected_members=profile['members'])
+                                  duration_seconds=profile['durationSeconds'], expected_members=profile['members'],
+                                  stale_manifest_costume=profile.get('manifestNicoCostumeId') if tag == 'baseline' else None)
             ensure(pins[tag] == observed and pins[tag]['profiles'] == ['standalone'],
                    'The native pins differ from the exact single-profile archive')
         route = ('liveId', 'assetId', 'nativeDifficultyId', 'pickerStageId', 'originalRoster', 'timelineKey')
-        ensure(all(pins[tag][key] == pins['baseline'][key] for tag in pins for key in route[:5]),
+        # The predecessor maps the same slots to its slot costume clone, which the baseline retires.
+        ensure(all(pins[tag][key] == pins['baseline'][key] for tag in pins
+                   for key in (route[:4] if tag == 'predecessor' else route[:5])),
                'The candidate does not replace the same native song route')
+        if 'predecessor' in pins:
+            retired = profile['predecessorPackage']['retiredSuit']
+            ensure(sorted(pins['predecessor']['originalRoster']) == sorted([p, m, retired] for p, m, _ in profile['roster'])
+                   and sorted(pins['baseline']['originalRoster']) == sorted(profile['roster']),
+                   'The predecessor does not map the retired slot costume where the baseline maps the stock roster')
         ensure(all(0 < t < pins['baseline']['durationSeconds'] for t in profile['heldSeconds']),
                'A held cue is outside the soundtrack')
         if 'candidate' in pins:
             ensure(any(row['sha256'] == pins['baseline']['catalogSha256'] for row in standalone_ancestors(args.candidate)),
                    'The candidate does not upgrade the exact baseline catalog')
+        if 'predecessor' in pins:
+            ensure(pins['predecessor']['catalogSha256'] == profile['predecessorPackage']['catalogSha256']
+                   and any(row['sha256'] == pins['predecessor']['catalogSha256'] for row in standalone_ancestors(args.pack)),
+                   'The pack does not upgrade the exact predecessor catalog')
         report['target'] = {tag: {key: value[key] for key in ('liveId', 'assetId', 'nativeDifficultyId', 'originalRoster',
                             'durationSeconds', 'catalogSha256', 'packageSha256', 'timelineKey')} for tag, value in pins.items()}
         device = Device('adb', args.serial, isolated_editor=True)
@@ -251,6 +295,21 @@ def main():
                                             lambda: daring.worker_ready(device, pid, pins[tag]['liveId']), 175)
                 device.require_same_apk_uid(pid, worker)
                 trial['workerPid'] = worker
+                if tag == 'predecessor':
+                    # The predecessor plays with its own slot costume; then a player who saved that costume is written
+                    # into the stopped game server's data, and the profile's pack is installed over it as an upgrade.
+                    trial['witness'] = lineup_witness(device, worker, {member: suit for _, member, suit
+                                                                         in pins[tag]['originalRoster']})
+                    report['phase'] = 'seed-saved-costumes'
+                    report['upgrade'] = {'seeded': upgrade.seed(device, root, profile, pins[tag])}
+                    args.report.write_text(json.dumps(report, allow_nan=False))
+                    continue
+                if 'predecessor' in pins:
+                    report['phase'] = 'saved-costumes-after-upgrade'
+                    report['upgrade']['after'] = upgrade.read(device, root, profile, pins[tag])
+                    report['upgrade']['check'] = upgrade.check(report['upgrade'], profile)
+                    ensure(report['upgrade']['check']['pass'], '; '.join(report['upgrade']['check']['issues'])[:300])
+                    args.report.write_text(json.dumps(report, allow_nan=False))
                 samples = report['samples'][tag] = {}
                 with observe_native(device, worker, args.apk, args.post_observer_toolkit,
                                     args.post_observer_server) as read_native:
@@ -292,6 +351,7 @@ def main():
                     args.report.write_text(json.dumps(report, allow_nan=False))
                 ensure(costumes.witness(device, worker) == selection['editedWitness'] and device.renderer_pid(pid) == worker,
                        'The edited Original worker changed during the reads')
+                report['performerLighting'] = performer_lighting(device)
         ensure(package_uid(device, user) == uid and android_user(device) == user and device.pid() == pid,
                'The signed Android owner or editor process changed')
         report.update(sameAndroidUser=True, sameEditorProcess=True, phase='compare')

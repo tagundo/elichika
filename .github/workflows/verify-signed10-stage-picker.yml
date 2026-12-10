@@ -1,4 +1,4 @@
-name: Read node scaling in signed Android Original (0510 / 0540 / 0550 / 0340 / 0340-edited), same-member MV and member lighting in the GL client
+name: Read node scaling in signed Android Original (0510 / 0540 / 0550 / 0340 / 0340-edited / 0540-edited / 0550-edited), same-member MV and member lighting in the GL client
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ on:
         description: Source song profile in .github/qa/0510-review/nodescale-profiles.json
         required: true
         type: choice
-        options: ['0510', '0540', '0550', '0340', '0340-edited', '0340-same-member', '0340-same-member-stock', '0340-lighting']
+        options: ['0510', '0540', '0550', '0340', '0340-edited', '0540-edited', '0550-edited', '0340-same-member', '0340-same-member-stock', '0340-lighting']
       package_sha256:
         description: SHA-256 of the baseline (currently delivered) .sifasmv
         required: true
@@ -80,7 +80,8 @@ jobs:
           set -euo pipefail
           umask 077
           work="$RUNNER_TEMP/nodescale-review"
-          [[ "$SONG" =~ ^(0510|0540|0550|0340|0340-edited)$ && "$PACK_SHA" =~ ^[0-9a-f]{64}$ && "$PACK_BYTES" =~ ^[1-9][0-9]{0,8}$ ]]
+          [[ "$SONG" =~ ^(0510|0540|0550|0340|0340-edited|0540-edited|0550-edited)$ && "$PACK_SHA" =~ ^[0-9a-f]{64}$ &&
+             "$PACK_BYTES" =~ ^[1-9][0-9]{0,8}$ ]]
           mode=$(jq -er --arg song "$SONG" '.songs[$song].mode' .github/qa/0510-review/nodescale-profiles.json)
           if [[ "$mode" == pair || "$mode" == edited ]]; then
             [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{64}$ && "$CANDIDATE_BYTES" =~ ^[1-9][0-9]{0,8}$ && "$CANDIDATE_SHA" != "$PACK_SHA" ]]
@@ -95,10 +96,24 @@ jobs:
                 and .suitsArchive.sha256 == $suits and .suitsArchive.bytes == $suitsBytes' \
               .github/qa/0510-review/nodescale-profiles.json > /dev/null
           fi
+          # A profile may pin another exact official build (0540-edited / 0550-edited: the lineage test APK whose
+          # installer accepts R29 / R6); every other profile reads the 2026.12.08.3 candidate above.
+          apk=$(jq -c --arg song "$SONG" --arg run "$BUILD_RUN" --arg head "$BUILD_HEAD" --arg sha "$ORIGINAL_APK_SHA" \
+            --arg version "$APP_VERSION" --arg code "$APP_CODE" \
+            '.songs[$song].signedApk // {run: ($run | tonumber), head: $head, sha256: $sha, version: $version, code: $code}' \
+            .github/qa/0510-review/nodescale-profiles.json)
+          apk_run=$(jq -er '.run' <<< "$apk")
+          apk_head=$(jq -er '.head' <<< "$apk")
+          apk_sha=$(jq -er '.sha256' <<< "$apk")
+          apk_version=$(jq -er '.version' <<< "$apk")
+          apk_code=$(jq -er '.code' <<< "$apk")
+          [[ "$apk_run" =~ ^[1-9][0-9]*$ && "$apk_head" =~ ^[0-9a-f]{40}$ && "$apk_sha" =~ ^[0-9a-f]{64}$ &&
+             "$apk_version" =~ ^20[0-9]{2}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$ && "$apk_code" =~ ^[0-9]{10}$ ]]
           mkdir "$work"
           python3 -B .github/qa/0510-review/fetch-signed-review-apk.py \
-            --id "$BUILD_RUN" --sha "$BUILD_HEAD" --version "$APP_VERSION" --output "$work"
-          [[ $(cat "$work/apk.sha") == "$ORIGINAL_APK_SHA" ]]
+            --id "$apk_run" --sha "$apk_head" --version "$apk_version" --output "$work"
+          [[ $(cat "$work/apk.sha") == "$apk_sha" ]]
+          printf 'SIGNED_APP_VERSION=%s\nSIGNED_APP_CODE=%s\n' "$apk_version" "$apk_code" >> "$GITHUB_ENV"
 
       - name: Prepare a disposable rooted ARM64 Android device
         shell: bash
@@ -112,7 +127,7 @@ jobs:
           signer=$(apksigner verify --print-certs "$work/release.apk" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' | sort -u)
           [[ "$signer" == "$OFFICIAL_SIGNER" ]]
           aapt dump badging "$work/release.apk" > "$work/apk-badging"
-          grep -Fq "package: name='com.tagundo.elichika' versionCode='$APP_CODE' versionName='$APP_VERSION'" "$work/apk-badging"
+          grep -Fq "package: name='com.tagundo.elichika' versionCode='$SIGNED_APP_CODE' versionName='$SIGNED_APP_VERSION'" "$work/apk-badging"
           ! grep -q '^application-debuggable' "$work/apk-badging"
           if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
             sudo apt-get install -y "linux-modules-extra-$(uname -r)"
@@ -164,6 +179,21 @@ jobs:
             echo 'The lane-02 input was not received.'
             exit 1
           fi
+          # Lane 03: the predecessor pack an upgrade profile installs first (pinned in the profile, not a dispatch input).
+          predecessor=$(jq -c --arg song "$SONG" '.songs[$song].predecessorPackage // empty' .github/qa/0510-review/nodescale-profiles.json)
+          if [[ -n "$predecessor" ]]; then
+            [[ "$mode" == edited ]]
+            pre_sha=$(jq -er .sha256 <<< "$predecessor")
+            pre_bytes=$(jq -er .bytes <<< "$predecessor")
+            [[ "$pre_sha" =~ ^[0-9a-f]{64}$ && "$pre_bytes" =~ ^[1-9][0-9]{0,8}$ && "$pre_sha" != "$PACK_SHA" ]]
+            if ! "$work/venv/bin/python" -B "$relay" receive \
+              --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "${GITHUB_RUN_ATTEMPT}03" \
+              --commit "$GITHUB_SHA" --output "$work/predecessor.sifasmv" --bytes "$pre_bytes" --sha256 "$pre_sha" \
+              >> "$work/relay.log" 2>&1; then
+              echo 'The lane-03 predecessor pack was not received.'
+              exit 1
+            fi
+          fi
 
       - name: Open the exact packs and read node scaling at the held cues
         shell: bash
@@ -190,11 +220,19 @@ jobs:
           grep -q 'listening on lo' "$work/observer.log"
           export PYTHONPATH="$GITHUB_WORKSPACE/original-qa/qa/native-mv/local-app"
           candidate=()
+          # A pack whose retired slot costume is still named in its informational manifest nicoCostumeId (0540 R29)
+          # is read only with that exact ID from its profile; the pins report it.
+          stale=()
+          stale_id=$(jq -r '.manifestNicoCostumeId // empty' <<< "$profile")
+          if [[ -n "$stale_id" ]]; then
+            [[ "$stale_id" =~ ^[1-9][0-9]{0,9}$ ]]
+            stale=(--stale-manifest-costume "$stale_id")
+          fi
           result=0
           {
             "$work/venv/bin/python" -B "$scripts/native-song-pins.py" --pack "$work/baseline.sifasmv" \
               --sha256 "$PACK_SHA" --source-song "$source_song" --target standalone --duration-seconds "$duration" \
-              --members "${members[@]}" > "$work/pins.json" &&
+              --members "${members[@]}" "${stale[@]}" > "$work/pins.json" &&
             if [[ "$mode" == pair ]]; then
               "$work/venv/bin/python" -B "$scripts/native-song-pins.py" --pack "$work/candidate.sifasmv" \
                 --sha256 "$CANDIDATE_SHA" --source-song "$source_song" --target standalone --duration-seconds "$duration" \
@@ -203,6 +241,14 @@ jobs:
                          --candidate-pins "$work/candidate-pins.json")
             elif [[ "$mode" == edited ]]; then
               candidate=(--suits "$work/suits.zip" --suits-sha256 "$CANDIDATE_SHA")
+              if [[ -f "$work/predecessor.sifasmv" ]]; then
+                pre_sha=$(jq -er .predecessorPackage.sha256 <<< "$profile") &&
+                "$work/venv/bin/python" -B "$scripts/native-song-pins.py" --pack "$work/predecessor.sifasmv" \
+                  --sha256 "$pre_sha" --source-song "$source_song" --target standalone --duration-seconds "$duration" \
+                  --members "${members[@]}" > "$work/predecessor-pins.json" &&
+                candidate+=(--predecessor "$work/predecessor.sifasmv" --predecessor-sha256 "$pre_sha"
+                            --predecessor-pins "$work/predecessor-pins.json")
+              fi
             fi &&
             "$work/venv/bin/python" -B "$scripts/verify-signed-nodescale.py" --song "$SONG" \
               --apk "$work/release.apk" --apk-sha256 "$(cat "$work/apk.sha")" \
@@ -256,7 +302,7 @@ jobs:
           set -euo pipefail
           docker rm -f nodescale-review-android >/dev/null 2>&1 || true
           if [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
-            for lane in 01 02; do
+            for lane in 01 02 03; do
               gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/codex/0540-r7-qa-transfer-$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT}$lane" >/dev/null 2>&1 || true
             done
           fi

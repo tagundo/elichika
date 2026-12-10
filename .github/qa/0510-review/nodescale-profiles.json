@@ -372,6 +372,291 @@
     }
    ],
    "note": "Edited node scaling: the stock 0340 lineup is read first, then each performer is switched in the Stage to the installed edited costume and the same cues are read again. nodeScale values are absolute scaledValue requests (origin (1,1,1)); every gate compares float32."
+  },
+  "0540-edited": {
+   "sourceSong": "0540",
+   "durationSeconds": 110.7,
+   "members": [
+    9
+   ],
+   "roster": [
+    [
+     1,
+     9,
+     400092002
+    ]
+   ],
+   "mode": "edited",
+   "expectBaselineMove": "scaled",
+   "heldSeconds": [
+    55.0,
+    57.3,
+    65.783,
+    79.2
+   ],
+   "heldSecondsSource": "the 0540 profile cues (65.783 = maximum Hips_Position XZ reach, see 0540 addedCueSources)",
+   "sweepSeconds": [
+    4.0,
+    12.0,
+    20.0,
+    28.0,
+    36.0,
+    44.0,
+    52.0,
+    60.0,
+    68.0,
+    76.0,
+    84.0,
+    92.0,
+    100.0,
+    108.0
+   ],
+   "sweepSecondsSource": "every 8 s from 4 s to 108 s (soundtrack 110.7 s): read-only seeks without capture, edited lineup only",
+   "rootTravelCheck": true,
+   "oldMoveDivisor": 0.963,
+   "oldMoveDivisorSource": "R28 slot clone 1000930001 Move 0.9629999995231628 (0540 bundleMoveScale), the value R28 divided by",
+   "manifestNicoCostumeId": 1000930001,
+   "manifestNicoCostumeIdSource": "R29 manifest.json still states the retired clone; no installer or client reads it (git grep at ec7e4a3d: only revise_sifac_0540_pack.py writes it)",
+   "baselinePackage": {
+    "sha256": "a25af5f937bfdbb4b51266a453a857227d1ca502dd5de936e64b4dafc69c03ac",
+    "bytes": 43113387,
+    "source": "SIFAC-0540-MahoutsukaiHajimemashita-R29.sifasmv (slot costume retired; Nico wears 400092002)"
+   },
+   "predecessorPackage": {
+    "sha256": "46648d7ea842d2887144465df6044c2a4294f223425a13460a1c9f852c20db70",
+    "bytes": 44427753,
+    "catalogSha256": "743a1cd96b1523c07b60b4cbde0daedf9bcb8569b0ca2c5f83f595517bf60d8f",
+    "retiredSuit": 1000930001,
+    "stockSuit": 400092002,
+    "firstSuit": 100091001,
+    "controlMember": 1,
+    "otherLiveId": 10001,
+    "otherDifficultyId": 10001101,
+    "source": "R28 (the only version R29 upgrades from); m_member_init 9 -> 100091001, 1 -> 100011001 in the stock GL masterdata"
+   },
+   "signedApk": {
+    "run": 48464254530,
+    "head": "ec7e4a3d9d239010dccacd81bab5f815e8a31fa3",
+    "version": "2026.12.10.2",
+    "code": "2026121002",
+    "sha256": "fd62ad57c6479c344b69b11ca243bc029a712ed8d28edf3c871334b9ba2abef5",
+    "source": "android.yml run 48464254530 (codex/sifac-monitor-source-sampling ec7e4a3d, original_mv_release_candidate + source diffusion): the first signed build whose installer accepts R29 / R6 and repairs saved retired costumes (39ef6a80)"
+   },
+   "suitsArchive": {
+    "sha256": "81275118144a702e299ac924184db4007bc3096005fe062d58613b4ae8404005",
+    "bytes": 950882,
+    "source": "one Mod ZIP (Nico 400092002 edited) stored in a ZIP"
+   },
+   "install": {
+    "tool": "install_costume",
+    "params": {
+     "auto_thumbnail": false,
+     "thumbnail_fit_full": false,
+     "backup": true,
+     "stop_server": true,
+     "restart_server": true
+    },
+    "source": "Install Costume (zip), the same costume installer as the viewer Add to game; ZIP thumbnail kept"
+   },
+   "costumes": [
+    {
+     "position": 1,
+     "memberId": 9,
+     "stockSuitId": 400092002,
+     "displayName": "QA-0540-Nico-nodescale",
+     "stockBundleSha256": "fbdc07be916e46985c5341a58ee3e8a0ef2577a088466dc84ca19962cc39b409",
+     "modZip": {
+      "name": "qa-0540-nico-nodescale.zip",
+      "sha256": "8978e2b0b5b53edb1c63cf87c6e615a8c0b897b33491fe6725b632fa2cfe9f68",
+      "bytes": 950732
+     },
+     "costumeFile": {
+      "name": "v599f1236cdd2ba6drole1.unity",
+      "sha256": "b2053044cf331715b2eaf608d282adc1dd8f6e3a918495dd075b12a194b54ab1",
+      "bytes": 944916
+     },
+     "thumbnailFile": {
+      "name": "v599f1236cdd2ba6drole2.png",
+      "sha256": "379d61690c2c5bf0634ceb733a31bb2cfda213e3b78f96147eb70304c410f078"
+     },
+     "heightScale": 0.9578630328178406,
+     "nodeScale": {
+      "Move": [
+       1.08,
+       1.08,
+       1.08
+      ],
+      "Head": [
+       1.15,
+       1.15,
+       1.15
+      ],
+      "BreastSize": [
+       1.2,
+       1.1,
+       1.2
+      ],
+      "HipsSize": [
+       1.25,
+       1.25,
+       1.25
+      ]
+     },
+     "addedEntries": [],
+     "updatedEntries": [
+      "BreastSize",
+      "Head",
+      "HipsSize",
+      "Move"
+     ],
+     "moveIndex": 0
+    }
+   ],
+   "note": "Upgrade profile: the edited costume is installed with Install Costume (zip), the predecessor pack (lane 03) is installed and played, a synthetic player who saved its slot costume clone is written into the stopped game server userdata.db (nodescale_upgrade), the final pack is installed over it and every saved slot must show the stock suit; then the stock lineup and the edited costume are read at the held cues and sweep. Edited Mod ZIPs: ModTools 5c071009 viewer prepare + edit/package of the stock suit bundle; only the NodeScaling scaleValues changed (heightScale, meshes, textures and resS byte-identical). Nico stock HipsSize (1, 0.95, 0.95) is a skinned Body bone."
+  },
+  "0550-edited": {
+   "sourceSong": "0550",
+   "durationSeconds": 115.41984126984127,
+   "members": [
+    1
+   ],
+   "roster": [
+    [
+     1,
+     1,
+     400012002
+    ]
+   ],
+   "mode": "edited",
+   "expectBaselineMove": "scaled",
+   "heldSeconds": [
+    47.233,
+    61.081,
+    61.131,
+    61.181,
+    74.0,
+    79.2,
+    88.0,
+    100.0
+   ],
+   "heldSecondsSource": "the 0550 profile cues",
+   "sweepSeconds": [
+    4.0,
+    12.0,
+    20.0,
+    28.0,
+    36.0,
+    44.0,
+    52.0,
+    60.0,
+    68.0,
+    76.0,
+    84.0,
+    92.0,
+    100.0,
+    108.0
+   ],
+   "sweepSecondsSource": "every 8 s from 4 s to 112 s (soundtrack 115.42 s): read-only seeks without capture, edited lineup only",
+   "rootTravelCheck": true,
+   "oldMoveDivisor": 0.985,
+   "oldMoveDivisorSource": "R5 slot clone 1000930011 Move 0.985 (the Honoka stock value R5 divided by)",
+   "baselinePackage": {
+    "sha256": "b2860f1529c2b1b5518cd58353528b124e1afd0a5c98741ac1247c9b1758976a",
+    "bytes": 28707568,
+    "source": "SIFAC-0550-Someday-of-My-Life-R6.sifasmv (slot costume retired; Honoka wears 400012002)"
+   },
+   "predecessorPackage": {
+    "sha256": "ea2bb9cc41abd4b878ca696437bb7a0189c63a6809cf189509551b417046aa01",
+    "bytes": 29973606,
+    "catalogSha256": "7218d8f94c7427d504dad7bf49a6ee7301a99b011bd584fc761f573d6b06d52b",
+    "retiredSuit": 1000930011,
+    "stockSuit": 400012002,
+    "firstSuit": 100011001,
+    "controlMember": 2,
+    "otherLiveId": 10001,
+    "otherDifficultyId": 10001101,
+    "source": "R5 (R6 upgrades from R5); m_member_init 1 -> 100011001, 2 -> 100021001 in the stock GL masterdata"
+   },
+   "signedApk": {
+    "run": 48464254530,
+    "head": "ec7e4a3d9d239010dccacd81bab5f815e8a31fa3",
+    "version": "2026.12.10.2",
+    "code": "2026121002",
+    "sha256": "fd62ad57c6479c344b69b11ca243bc029a712ed8d28edf3c871334b9ba2abef5",
+    "source": "android.yml run 48464254530 (codex/sifac-monitor-source-sampling ec7e4a3d, original_mv_release_candidate + source diffusion): the first signed build whose installer accepts R29 / R6 and repairs saved retired costumes (39ef6a80)"
+   },
+   "suitsArchive": {
+    "sha256": "14dcaf449df0b6fb07db1f56663c21247ed447fded38744b02c0bec2942594ab",
+    "bytes": 980085,
+    "source": "one Mod ZIP (Honoka 400012002 edited) stored in a ZIP"
+   },
+   "install": {
+    "tool": "install_costume",
+    "params": {
+     "auto_thumbnail": false,
+     "thumbnail_fit_full": false,
+     "backup": true,
+     "stop_server": true,
+     "restart_server": true
+    },
+    "source": "Install Costume (zip), the same costume installer as the viewer Add to game; ZIP thumbnail kept"
+   },
+   "costumes": [
+    {
+     "position": 1,
+     "memberId": 1,
+     "stockSuitId": 400012002,
+     "displayName": "QA-0550-Honoka-nodescale",
+     "stockBundleSha256": "c96f8d100311ae665dd0a41560de8e866007163f859ae8bdd0b09eeea4931ab3",
+     "modZip": {
+      "name": "qa-0550-honoka-nodescale.zip",
+      "sha256": "a26dfc6c53416762e1e203f0008d9134bb5c7ff150c392011cc2ca651c45a73f",
+      "bytes": 979931
+     },
+     "costumeFile": {
+      "name": "vc95d27fd2234cb8drole1.unity",
+      "sha256": "1e434af3b1cb0a8937b0a60c9f4bb86b8334ce412f4716c105263839c36fc311",
+      "bytes": 974986
+     },
+     "thumbnailFile": {
+      "name": "vc95d27fd2234cb8drole2.png",
+      "sha256": "ef9849ae47ba8f40f44b55cd77e10c2381a95e7f343803b2dc723557afe68ace"
+     },
+     "heightScale": 0.9841986298561096,
+     "nodeScale": {
+      "Move": [
+       0.9,
+       0.9,
+       0.9
+      ],
+      "Head": [
+       1.2,
+       1.2,
+       1.2
+      ],
+      "BreastSize": [
+       1.3,
+       1.15,
+       1.3
+      ],
+      "HipsSize": [
+       1.3,
+       1.3,
+       1.3
+      ]
+     },
+     "addedEntries": [
+      "HipsSize"
+     ],
+     "updatedEntries": [
+      "BreastSize",
+      "Head",
+      "Move"
+     ],
+     "moveIndex": 0
+    }
+   ],
+   "note": "Upgrade profile: the edited costume is installed with Install Costume (zip), the predecessor pack (lane 03) is installed and played, a synthetic player who saved its slot costume clone is written into the stopped game server userdata.db (nodescale_upgrade), the final pack is installed over it and every saved slot must show the stock suit; then the stock lineup and the edited costume are read at the held cues and sweep. Edited Mod ZIPs: ModTools 5c071009 viewer prepare + edit/package of the stock suit bundle; only the NodeScaling scaleValues changed (heightScale, meshes, textures and resS byte-identical). Honoka has no stock HipsSize entry; the added HipsSize targets the skinned Body bone."
   }
  }
 }
