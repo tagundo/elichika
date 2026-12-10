@@ -70,6 +70,8 @@ def list_backup_folders():
         if not os.path.isdir(root_abs):
             continue
         for item in os.listdir(root_abs):
+            if item.startswith("."):
+                continue  # bookkeeping, such as a backup that stopped before it was complete
             backup_path = os.path.join(root_abs, item)
             if os.path.isdir(backup_path) and backup_path not in seen:
                 seen.add(backup_path)

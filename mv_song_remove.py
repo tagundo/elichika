@@ -46,6 +46,7 @@ import re
 import shutil
 import sqlite3
 import sys
+import time
 
 import database_maintenance
 import mv_song_catalog_delta as catalog_delta
@@ -54,7 +55,7 @@ import mv_studio_manage as manage
 
 
 REGION = "gl"
-STATE_FILE = ".mv-remove.json"
+PENDING = "_elichika_mv_song_pack_removal"  # masterdata: removals whose files are not all cleaned up yet
 OPERATION = "packremove"
 MAX_PACK_FILES = 64
 SONGS = catalog_delta._SONGS
@@ -73,6 +74,11 @@ _SUIT_COLUMN = re.compile(r"(?:^|_)(?:suit|costume)(?:_master|_m)?_id(?:_[0-9]+)
 _PACK = re.compile(r"mvstudio_[0-9a-f]{16}_[0-9a-f]{12}\Z")
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 _PACK_SUFFIXES = (".sifasmv", ".zip")
+_HEX64 = "[0-9a-f]{64}"
+_SONG_FILE = re.compile(rf"assets/stages/([0-9]{{1,12}})\.json|native-stage-motion/([0-9]{{1,12}})\.bin"
+                        rf"|native-stage-motion/([0-9]{{1,12}})/{_HEX64}\.bin|native-stage-review/([0-9]{{1,12}})/{_HEX64}\.json")
+_REMOVAL_NAME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}_mv-studio-" + OPERATION
+                           + r"-([0-9]{1,9})(?:-[0-9]+)?\Z")
 
 SELECT = "Select an MV installed from an MV file."
 STOP_SERVER = "Stop the game server before removing an MV."
@@ -89,9 +95,11 @@ COSTUME_UNKNOWN = ("A player record uses this MV's costume in a place Remove MV 
                    "in the game, then try again.")
 TRIGGERS = "The game database has a trigger that would also change other data. Remove MV cannot continue."
 FINISHED = "An MV removal that was interrupted has been finished."
+CLEANUP_PENDING = ("The MV was removed, but some of its files could not be deleted yet. The game does not use "
+                   "them. They are deleted the next time you remove or install an MV.")
 MESSAGES = (SELECT, STOP_SERVER, GL_ONLY, STALE, INCOMPLETE, JOURNAL, LINKED, CHANGED, NO_SPACE, COSTUME_NOT_OWNED,
-            COSTUME_UNKNOWN, TRIGGERS, FINISHED, manage.BLOCK_LIVE, manage.BLOCK_SHOWCASE,
-            manage.FILES_NOT_CLEANED, manage.BACKUPS_NOT_PRUNED)
+            COSTUME_UNKNOWN, TRIGGERS, FINISHED, CLEANUP_PENDING, manage.BLOCK_LIVE, manage.BLOCK_SHOWCASE,
+            manage.BACKUPS_NOT_PRUNED)
 
 
 def _require(condition, message):
@@ -927,7 +935,7 @@ def _plan_users(rows, live_id, difficulties, suits_removed, suit_members, histor
 def _file_entry(root, relative):
     path = root / relative
     try:
-        if path.is_symlink() or not path.is_file() or path.resolve() != path:
+        if path.is_symlink() or not path.is_file() or path.resolve() != path or not path.is_relative_to(root):
             return None
         with path.open("rb") as stream:
             digest = sha256()
@@ -950,9 +958,19 @@ def _plan_files(root, live_id, difficulties, entries):
             paths.update(f"{folder}/{child.name}" for child in directory.iterdir() if child.name.endswith(suffix))
     for entry in entries:
         paths.update(path for path in entry["files"] if not path.startswith("static/"))
-    found = [_file_entry(root, relative) for relative in sorted(paths)
-             if ".." not in Path(relative).parts and not relative.startswith("/")]
+    found = [_file_entry(root, relative) for relative in sorted(paths) if _song_file(relative, live_id)]
     return [entry for entry in found if entry is not None]
+
+
+def _song_file(relative, live_id):
+    """Whether a runtime-relative path is one of the files an MV file installs for this song."""
+    match = _SONG_FILE.fullmatch(relative) if isinstance(relative, str) else None
+    if match is None or type(live_id) is not int:
+        return False
+    chart, *assets = match.groups()
+    if chart is not None:
+        return int(chart) // 1000 == live_id
+    return int(next(value for value in assets if value is not None)) == live_id * 100 + 1
 
 
 def _pack_paths(root, packs):
@@ -1110,7 +1128,10 @@ def _require_server_stopped():
         raise ValueError(STOP_SERVER) from error
 
 
-def _free_space(root, folder, files):
+def _free_space(root, folder, files, packs):
+    """The backup (databases and the song's files) and, where the backup folder is on another file system
+    than the runtime (shared storage on Android), the copies that moving the song's MV files and giving
+    the kept backups their own copies make."""
     repo = Path(root).resolve()
     need = sum(path.stat().st_size for path in manage._paths(repo / "assets/db" / REGION, REGION, True).values())
     if (repo / "userdata.db").is_file():
@@ -1119,18 +1140,84 @@ def _free_space(root, folder, files):
     probe = folder
     while not probe.exists() and probe != probe.parent:
         probe = probe.parent
+    device = probe.stat().st_dev
+    backups = manage._studio_backups(root)
+    for path in packs:
+        stat = path.stat()
+        if stat.st_dev != device:
+            receivers = sum(1 for entry in backups if (manage._manifest_packs(entry) is None
+                                                       or path.name in manage._manifest_packs(entry)))
+            need += stat.st_size * (1 + receivers)
+    if repo.stat().st_dev != device:
+        need += sum(entry["bytes"] for entry in files) * len(backups)
     _require(shutil.disk_usage(probe).free >= need + (16 << 20), NO_SPACE)
 
 
-def _write_state(folder, state):
-    path = Path(folder) / STATE_FILE
-    partial = path.with_name(STATE_FILE + ".partial")
-    with open(partial, "w", encoding="utf-8") as stream:
-        stream.write(json.dumps(state, sort_keys=True, separators=(",", ":")))
-        stream.flush()
-        os.fsync(stream.fileno())
-    os.replace(partial, path)
-    manage._fsync_dir(path.parent)
+def _pending_add(db, name, live_id, files, packs):
+    """Inside the removal transaction: what is left to clean up once it commits."""
+    db.execute(f"CREATE TABLE IF NOT EXISTS main.{PENDING} (name TEXT PRIMARY KEY, live_id INTEGER NOT NULL, "
+               "files TEXT NOT NULL, packs TEXT NOT NULL, created_at INTEGER NOT NULL)")
+    db.execute(f"INSERT INTO main.{PENDING} (name, live_id, files, packs, created_at) VALUES (?,?,?,?,?)",
+               (name, live_id, _canonical(files), _canonical(sorted(packs)), int(time.time())))
+
+
+def _master(root, mode):
+    path = Path(root).resolve() / "assets/db" / REGION / "masterdata.db"
+    _require(path.is_file() and not path.is_symlink() and (mode == "ro" or path.stat().st_nlink == 1), LINKED)
+    return closing(sqlite3.connect(path.as_uri() + f"?mode={mode}", uri=True, isolation_level=None, timeout=15))
+
+
+def _pending(root):
+    """The removals of this runtime that committed but whose files are not all cleaned up.
+
+    They are kept in this runtime's own masterdata, written in the removal's transaction, so nothing
+    in the (shared) backup folder can add one. An entry that does not describe this song's own files
+    is never acted on.
+    """
+    try:
+        with _master(root, "ro") as db:
+            if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?", (PENDING,)).fetchone() is None:
+                return []
+            rows = db.execute(f"SELECT name, live_id, files, packs FROM main.{PENDING} ORDER BY name").fetchall()
+    except ValueError:
+        return []
+    result = []
+    for name, live_id, files, packs in rows:
+        entry = {"name": name, "liveId": live_id, "valid": False}
+        try:
+            files, packs = json.loads(files), json.loads(packs)
+            match = _REMOVAL_NAME.fullmatch(name) if isinstance(name, str) else None
+            valid = (match is not None and type(live_id) is int and int(match[1]) == live_id
+                     and _LIVES[0] <= live_id <= _LIVES[1] and isinstance(files, list) and isinstance(packs, list)
+                     and all(isinstance(item, dict) and _song_file(item.get("path"), live_id)
+                             and type(item.get("bytes")) is int and isinstance(item.get("sha256"), str)
+                             and _DIGEST.fullmatch(item["sha256"]) for item in files)
+                     and all(isinstance(pack, str) and _PACK.fullmatch(pack) for pack in packs))
+        except (TypeError, ValueError):
+            valid = False
+        if valid:
+            entry.update(valid=True, files=files, packs=packs)
+        result.append(entry)
+    return result
+
+
+def _pending_done(root, name):
+    """The clean-up of one removal finished: forget it (and the table, once empty)."""
+    with _master(root, "rw") as db:
+        journal, = db.execute("PRAGMA main.journal_mode").fetchone()
+        _require(journal in {"delete", "truncate", "persist"}, JOURNAL)
+        db.execute("PRAGMA main.synchronous=FULL")
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?", (PENDING,)).fetchone():
+                db.execute(f"DELETE FROM main.{PENDING} WHERE name IS ?", (name,))
+                if db.execute(f"SELECT 1 FROM main.{PENDING} LIMIT 1").fetchone() is None:
+                    db.execute(f"DROP TABLE main.{PENDING}")
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
 
 
 def _apply(db, details):
@@ -1163,18 +1250,48 @@ def _apply(db, details):
         _require(changed == 1, CHANGED)
 
 
-def _delete_files(root, files, log):
+def _give_backups(root, entry, path, own, packs):
+    """Give every other kept backup that holds this song its own copy of a file before it is deleted,
+    as MV Studio does for MV files (``_quarantine``), so restoring any of them alone is complete.
+    A backup holds the song when its catalogs name one of the song's MV files (or it has no manifest).
+    Returns False when a backup that needs the file could not get it."""
+    complete = True
+    for folder in manage._studio_backups(root):
+        if folder.name == own:
+            continue
+        named = manage._manifest_packs(folder)
+        if named is not None and not named & set(packs):
+            continue
+        target = folder / entry["path"]
+        if target.exists() or Path(str(target) + ".lz4").exists():
+            continue
+        try:
+            manage._link_file(path, target)
+        except OSError:
+            pass
+        complete = complete and target.is_file()
+    return complete
+
+
+def _delete_files(root, files, own, packs):
     """Delete the listed files where they still hold exactly the reviewed bytes. Returns (bytes, failed)."""
     root = Path(root).resolve()
     freed, failed, folders = 0, False, set()
+    live_ids = {int(match[1]) for match in [_REMOVAL_NAME.fullmatch(own)] if match}
     for entry in files:
+        if not any(_song_file(entry["path"], live_id) for live_id in live_ids):
+            continue
         current = _file_entry(root, entry["path"])
         if current is None or current["sha256"] != entry["sha256"]:
             continue
+        path = root / entry["path"]
         try:
-            (root / entry["path"]).unlink()
+            if not _give_backups(root, entry, path, own, packs):
+                failed = True
+                continue
+            path.unlink()
             freed += entry["bytes"]
-            folders.add((root / entry["path"]).parent)
+            folders.add(path.parent)
         except OSError:
             failed = True
     for folder in sorted(folders, key=lambda path: len(path.parts), reverse=True):
@@ -1189,18 +1306,29 @@ def _delete_files(root, files, log):
     return freed, failed
 
 
-def _finish(root, state, folder, warnings, *, delete_files=True):
-    freed, failed = _delete_files(root, state["files"], None) if delete_files else (0, False)
-    if failed:
-        warnings.append(manage.FILES_NOT_CLEANED)
-    sizes = {pack: path.stat().st_size for pack, path in _pack_paths(root, state["packs"]).items()}
-    moved = manage._after_commit(root, warnings, state["packs"], state["name"], folder, ())
-    return freed + sum(sizes.get(pack, 0) for pack in moved), moved
+def _finish(root, entry, *, delete_files=True):
+    """Clean up after a committed removal: MV files nothing names move into its backup (older backups
+    that name them get their own copy first), then the song's chart, motion and review files go.
+    Returns (bytes freed, moved MV files, warnings, complete)."""
+    warnings = []
+    folder = manage._backup_root(root) / entry["name"]
+    folder = folder if folder.is_dir() and not folder.is_symlink() else None
+    sizes = {pack: path.stat().st_size for pack, path in _pack_paths(root, entry["packs"]).items()}
+    moved = manage._after_commit(root, warnings, entry["packs"], entry["name"], folder, ())
+    complete = manage.FILES_NOT_CLEANED not in warnings
+    freed = 0
+    if delete_files:
+        freed, failed = _delete_files(root, entry["files"], entry["name"], entry["packs"])
+        complete = complete and not failed
+    warnings = [warning for warning in warnings if warning != manage.FILES_NOT_CLEANED]
+    if not complete:
+        warnings.append(CLEANUP_PENDING)
+    return freed + sum(sizes.get(pack, 0) for pack in moved), moved, warnings, complete
 
 
 def remove(root, live_id, *, review_token, region=REGION, pack_dirs=None, log=print):
     """Remove a reviewed MV song. Once the catalogs committed nothing raises: a clean-up step that fails
-    adds a warning (FILES_NOT_CLEANED, BACKUPS_NOT_PRUNED) and is finished by recover_interrupted."""
+    adds a warning (CLEANUP_PENDING, BACKUPS_NOT_PRUNED); the next Remove MV or MV install finishes it."""
     _require_region(region)
     _require(isinstance(review_token, str) and _DIGEST.fullmatch(review_token), STALE)
     root = Path(root).resolve(strict=True)
@@ -1218,17 +1346,16 @@ def remove(root, live_id, *, review_token, region=REGION, pack_dirs=None, log=pr
                     if review["blocked"]:
                         raise ValueError(review["blocked"][0])
                     files = review["summary"]["files"]
-                    _free_space(root, manage._backup_root(root), files)
+                    moving = [path for pack, path in details["present"].items()
+                              if pack in review["summary"]["packs"]["move"]]
+                    _free_space(root, manage._backup_root(root), files, moving)
                     name = manage._operation_name(root, OPERATION, live_id)
                     _say(log, "Backing up the game databases")
                     folder = manage._backup(root, name, REGION, db, userdata=True,
                                             extra=[root / entry["path"] for entry in files])
                     _say(log, "Removing the MV from the game catalogs and player data")
                     _apply(db, details)
-                    state = {"format": 1, "state": "prepared", "liveId": live_id, "name": name,
-                             "installedDigest": review["summary"]["installedDigest"], "files": files,
-                             "packs": details["packs"]}
-                    _write_state(folder, state)
+                    _pending_add(db, name, live_id, files, details["packs"])
                     db.commit()
                 except BaseException:
                     db.rollback()
@@ -1237,19 +1364,14 @@ def remove(root, live_id, *, review_token, region=REGION, pack_dirs=None, log=pr
             if folder is not None:
                 shutil.rmtree(folder, ignore_errors=True)
             raise
-        state["state"] = "committed"
-        warnings = []
-        try:
-            _write_state(folder, state)
-        except OSError:
-            warnings.append(manage.FILES_NOT_CLEANED)
         _say(log, "Removing the MV's files")
-        freed, moved = _finish(root, state, folder, warnings)
-        state["state"] = "done"
-        try:
-            _write_state(folder, state)
-        except OSError:
-            pass
+        entry = {"name": name, "liveId": live_id, "files": files, "packs": details["packs"]}
+        freed, moved, warnings, complete = _finish(root, entry)
+        if complete:
+            try:
+                _pending_done(root, name)
+            except (OSError, ValueError, sqlite3.Error):
+                pass  # Finished files are skipped next time; the entry is forgotten then.
     return {"liveId": live_id, "title": review["summary"]["title"], "removed": True, "backup": str(folder),
             "movedPacks": moved, "freedBytes": freed, "warnings": list(dict.fromkeys(warnings)),
             "restartRequired": True}
@@ -1266,37 +1388,25 @@ def _still_installed(root, live_id):
 
 
 def recover_interrupted(root, log=print):
-    """Finish removals that committed but stopped before their files were cleaned up.
+    """Finish the clean-up of removals that committed but did not delete or move all their files.
 
-    A removal whose transaction never committed (the song is still there) is marked abandoned; its
-    backup stays as an ordinary restorable backup. The caller holds the maintenance guard.
+    Only this runtime's own pending removals (kept in its masterdata) are finished. A song that was
+    installed again since keeps its files. The caller holds the maintenance guard. Returns the song
+    IDs whose clean-up finished.
     """
+    root = Path(root).resolve()
     finished = []
-    for folder in manage._studio_backups(root):
-        path = folder / STATE_FILE
-        if not path.is_file() or path.is_symlink():
+    manage._clean_partial_backups(root)
+    for entry in _pending(root):
+        if not entry["valid"]:
+            _pending_done(root, entry["name"])  # nothing a removal wrote: never acted on
             continue
-        try:
-            state = json.loads(path.read_text(encoding="utf-8"))
-            live_id = state["liveId"]
-            stage = state["state"]
-            _require(type(live_id) is int and isinstance(state["files"], list) and isinstance(state["packs"], list)
-                     and state.get("name") == folder.name, CHANGED)
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
-        if stage not in ("prepared", "committed"):
-            continue
-        installed = _still_installed(root, live_id)
-        if stage == "prepared" and installed:
-            state["state"] = "abandoned"
-            _write_state(folder, state)
-            continue
-        warnings = []
-        _finish(root, state, folder, warnings, delete_files=not installed)
-        state["state"] = "done"
-        _write_state(folder, state)
-        finished.append(live_id)
-        _say(log, FINISHED)
+        installed = _still_installed(root, entry["liveId"])
+        _, _, _, complete = _finish(root, entry, delete_files=not installed)
+        if complete:
+            _pending_done(root, entry["name"])
+            finished.append(entry["liveId"])
+            _say(log, FINISHED)
     return finished
 
 
