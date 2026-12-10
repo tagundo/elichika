@@ -1,4 +1,4 @@
-name: Read node scaling in signed Android Original (0510 / 0540 / 0550 / 0340 / 0340-edited)
+name: Read node scaling in signed Android Original (0510 / 0540 / 0550 / 0340 / 0340-edited) and same-member MV in the GL client
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ on:
         description: Source song profile in .github/qa/0510-review/nodescale-profiles.json
         required: true
         type: choice
-        options: ['0510', '0540', '0550', '0340', '0340-edited']
+        options: ['0510', '0540', '0550', '0340', '0340-edited', '0340-same-member']
       package_sha256:
         description: SHA-256 of the baseline (currently delivered) .sifasmv
         required: true
@@ -34,7 +34,7 @@ jobs:
     if: >-
       github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/ccr-5c391b05-pzx2eo'
+      github.ref == 'refs/heads/ccr-5c391b05-pzx2eo' && inputs.song != '0340-same-member'
     permissions:
       actions: read
       contents: write
@@ -260,3 +260,179 @@ jobs:
             done
           fi
           sudo rm -rf -- "$RUNNER_TEMP/nodescale-review"
+
+  # Same member + same costume in two MV slots, in the GL FOVMOD client the user plays (2026.12.08.2),
+  # against the Elichika 2026.12.08.3 source, on the standalone GL route (Redroid ARM64, OCR + Frida,
+  # ordinary taps). susume-dup is the report; stock-dup is the same deck on a stock 3D MV; susume-custom
+  # and susume-original are Susume with ordinary decks. Each pack job receives the pack on its own lane.
+  same-member:
+    if: >-
+      github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/ccr-5c391b05-pzx2eo' && inputs.song == '0340-same-member'
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [susume-dup, stock-dup, susume-custom, susume-original]
+    env:
+      SCENARIO: ${{ matrix.scenario }}
+      PACK_SHA: ${{ inputs.package_sha256 }}
+      PACK_BYTES: ${{ inputs.package_bytes }}
+      CANDIDATE_SHA: ${{ inputs.candidate_sha256 }}
+      REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/qa/same-member
+            .github/qa/0510-review/recipient.pem
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: tagundo/elichika
+          ref: f6d6c08b552c7d8b036e8deb1c4ff39aacea9b5d
+          path: relay-qa
+          sparse-checkout: qa/native-mv/private-relay
+          persist-credentials: false
+
+      - name: Receive the pinned pack via this scenario's single-use sealed relay lane
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pins=.github/qa/same-member/scenarios.json
+          work="$RUNNER_TEMP/same-member-input"
+          mkdir "$work"
+          [[ "$GITHUB_REPOSITORY" == 'tagundo/elichika' && "$GITHUB_REF" == 'refs/heads/ccr-5c391b05-pzx2eo' &&
+             "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ &&
+             "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && -z "$CANDIDATE_SHA" ]]
+          [[ "$PACK_SHA" == $(jq -er .pack.sha256 "$pins") && "$PACK_BYTES" == $(jq -er .pack.bytes "$pins") ]]
+          lane=$(jq -r --arg s "$SCENARIO" '.scenarios[$s].lane // empty' "$pins")
+          if [[ -z "$lane" ]]; then
+            echo "$SCENARIO uses no pack."
+            exit 0
+          fi
+          python3 -m venv "$work/relay"
+          "$work/relay/bin/pip" install --disable-pip-version-check -q cryptography==46.0.5
+          # f6d6c08b relay (96 MiB limit). Lanes: susume-dup 01, susume-custom 02, susume-original 03.
+          if ! "$work/relay/bin/python" -B relay-qa/qa/native-mv/private-relay/sifac_ribbon_qa_relay.py receive \
+            --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "${GITHUB_RUN_ATTEMPT}${lane}" \
+            --commit "$GITHUB_SHA" --output "$work/pack.sifasmv" --bytes "$PACK_BYTES" --sha256 "$PACK_SHA" \
+            > "$work/relay.log" 2>&1; then
+            echo "The pack was not received on lane ${GITHUB_RUN_ATTEMPT}${lane}."
+            exit 1
+          fi
+          printf '%s  %s\n' "$PACK_SHA" "$work/pack.sifasmv" | sha256sum --check --status
+          echo "received the pinned pack on lane ${GITHUB_RUN_ATTEMPT}${lane}"
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: tagundo/elichika
+          ref: c6b459dd17e414774028defcac389cfe0b941c13
+          path: standalone-qa
+          sparse-checkout: |
+            qa/native-mv/standalone
+            qa-mv
+            qa-mvdump
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: tagundo/elichika
+          ref: b93556c0c63979b7af59994804dedb73bcda3b49
+          path: same-member-server
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.12'
+          cache: false
+
+      - name: Prepare native ARM64 Android, the server submodules and the user's GL client
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/same-member-input"
+          pins=.github/qa/same-member/scenarios.json
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends adb apksigner aapt python3-venv
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          git -C same-member-server submodule update --init --recursive --depth 1 assets modtools
+          gh release download "$(jq -er .client.release "$pins")" --repo tagundo/elichika \
+            --pattern "$(jq -er .client.name "$pins")" --dir "$work"
+          printf '%s  %s\n' "$(jq -er .client.sha256 "$pins")" "$work/$(jq -er .client.name "$pins")" | sha256sum --check
+
+      - name: Play the MV and record the load (scenario ${{ matrix.scenario }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/same-member-input"
+          pins=.github/qa/same-member/scenarios.json
+          pack=-
+          if [[ -f "$work/pack.sifasmv" ]]; then pack="$work/pack.sifasmv"; fi
+          trap 'if [[ "$pack" != - ]]; then unlink "$pack" 2>/dev/null || true; fi' EXIT
+          bash .github/qa/same-member/run_same_member.sh "$SCENARIO" "$work/$(jq -er .client.name "$pins")" "$pack" \
+            "$RUNNER_TEMP/same-member-out" "$GITHUB_WORKSPACE/same-member-server" "$GITHUB_WORKSPACE/standalone-qa"
+
+      - name: Seal the evidence for the owner recipient
+        id: seal
+        if: ${{ always() && !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          out="$RUNNER_TEMP/same-member-out"
+          [[ -d "$out" ]] || exit 0
+          cd "$out"
+          # Keep every watcher screenshot; of the navigation screenshots keep the newest 40.
+          if [[ -d navigation-evidence ]]; then
+            find navigation-evidence -name '*.png' -printf '%T@ %p\n' | sort -rn | tail -n +41 | cut -d' ' -f2- |
+              while IFS= read -r old; do rm -f -- "$old"; done
+          fi
+          find . -type f ! -name evidence.zip -printf '%P\n' | sort > ../same-member-files.txt
+          python3 -m zipfile -c "$RUNNER_TEMP/same-member-evidence.zip" .
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/same-member-evidence.zip" \
+            -out "$RUNNER_TEMP/same-member-evidence.der" "$GITHUB_WORKSPACE/.github/qa/0510-review/recipient.pem"
+          unlink "$RUNNER_TEMP/same-member-evidence.zip"
+          ls -l "$RUNNER_TEMP/same-member-evidence.der"
+          echo 'present=true' >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() && !cancelled() && steps.seal.outputs.present == 'true' }}
+        with:
+          name: sealed-same-member-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/same-member-evidence.der
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+      - name: Retire the disposable device, scratch files and relay lane
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker rm -f same-member-gl >/dev/null 2>&1 || true
+          lane=$(jq -r --arg s "$SCENARIO" '.scenarios[$s].lane // empty' .github/qa/same-member/scenarios.json || true)
+          if [[ -n "$lane" && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/codex/0540-r7-qa-transfer-$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT}$lane" >/dev/null 2>&1 || true
+          fi
+          sudo rm -rf -- "$RUNNER_TEMP/same-member-input" "$RUNNER_TEMP/same-member-out" "$RUNNER_TEMP/same-member-evidence.der"

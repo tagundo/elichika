@@ -1,0 +1,46 @@
+{
+  "schema": "elichika.same-member-scenarios/1",
+  "client": {
+    "release": "sifas-client-v2026.12.08.2",
+    "releaseId": 475207933,
+    "assetId": 855448966,
+    "name": "LLAS_GL_FOVMOD_2026.12.08.2.apk",
+    "sha256": "abe3b7714483b47a393273aff57a922ca7b1ccf5ae218b9e2266c967b96576e6",
+    "signer": "fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930",
+    "package": "com.klab.lovelive.allstars.global"
+  },
+  "server": {
+    "commit": "b93556c0c63979b7af59994804dedb73bcda3b49",
+    "note": "Elichika 2026.12.08.3 source (jacket table support and MV deck repair); a31ca699 and 9fa57396 refuse the Susume R18 texture table"
+  },
+  "pack": {
+    "name": "Susume R18",
+    "sha256": "3dc906be946ef1c152453cd512808073ba1e89af2ffbb76b8af39625f61cf83a",
+    "bytes": 85250580,
+    "liveId": 93002,
+    "assetId": 9300201
+  },
+  "scenarios": {
+    "susume-dup": {
+      "purpose": "Repro: Susume, Custom deck, Honoka 100011001 in positions 1 and 2",
+      "liveId": 93002, "pack": true, "lane": "01", "deckType": 2,
+      "slots": [[1, 1, 100011001], [2, 1, 100011001], [3, 3, 100031001]]
+    },
+    "stock-dup": {
+      "purpose": "Control A: the same duplicate Custom deck on stock 3D MV 10015 (no pack)",
+      "liveId": 10015, "pack": false, "lane": null, "deckType": 2,
+      "slots": [[1, 1, 100011001], [2, 1, 100011001], [3, 3, 100031001]]
+    },
+    "susume-custom": {
+      "purpose": "Control B: Susume, Custom deck with three different members (the pack's own mapping)",
+      "liveId": 93002, "pack": true, "lane": "02", "deckType": 2,
+      "slots": [[1, 4, 100041001], [2, 1, 100011001], [3, 3, 100031001]]
+    },
+    "susume-original": {
+      "purpose": "Control B2: Susume, Original deck (nothing seeded)",
+      "liveId": 93002, "pack": true, "lane": "03", "deckType": 1,
+      "slots": null,
+      "expected": [[1, 4, 100041001], [2, 1, 100011001], [3, 3, 100031001]]
+    }
+  }
+}
