@@ -2,6 +2,7 @@
 
 from collections import Counter
 from contextlib import ExitStack
+from fractions import Fraction
 import importlib.util
 import json
 import math
@@ -23,7 +24,7 @@ from stage_scene_motion import MAX_BYTES, MAX_KEYS, PROPERTIES, _encode_curves
 from stage_scene_takes import compile_takes, read_take_sources
 from stage_timeline_transforms import stream_motion
 from webtools.core import sifac_native_laser, sifac_native_stage, sifac_stage_emission
-from webtools.core import sifac_stage_material_motion, sifac_stage_program, sifac_stage_source
+from webtools.core import sifac_stage_material_motion, sifac_stage_program, sifac_stage_source, sifac_stage_timeline
 from webtools.core.model_animation import _evaluate, _streamed
 from webtools.core import sifac_actor_motion as actor_motion
 
@@ -70,6 +71,12 @@ def clip_end(row, window_stop):
     """A ``compile_cues(loop0="clip_end")`` loop-mode 0 activation: ``row["duration"]`` is already the lane end."""
     return {**row, "values": {**row["values"], "laneEnd": "clip_end", "windowStop": window_stop,
                               "windowMilliseconds": round((window_stop - row["start"]) * 1000), "fadeOutFrames": 8}}
+
+
+def finish_cycle(row, window_stop, cycle_finish):
+    """A ``compile_cues(loop2="finish_cycle_hold")`` loop-mode 2 activation (``row`` carries its phase)."""
+    return {**row, "values": {**row["values"], "loop2": "finish_cycle_hold", "windowStop": window_stop,
+                              "cycleFinish": cycle_finish, "windowMilliseconds": 0, "fadeOutFrames": 8}}
 
 
 def stage_of(nodes, takes, material_takes=()):
@@ -346,6 +353,34 @@ class CompileTakesTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "loop0='clip_end'"):
             self.compile([RAY], repeat, l0_lane_ends=True)
 
+    def test_finish_cycle_hold_lanes_end_on_the_cycle_end_pose(self):
+        """A8: a finished loop-mode 2 lane ends on the take-local time = length pose and holds it (no rest), also
+        when float rounding leaves a sub-nanosecond window past the cycle end."""
+        ramp = take("ramp", {("bone", "translation"): [(0, (0., 0., 0.)), (20, (0., 1., 0.))]}, end=20.)
+        start, phase = 3.75 + 225 / 60, 9 / 60
+        stop = start + float(Fraction(40 - 9, 60))
+        windows = sifac_native_stage.sifac_stage_spotlight_motion._windows(start, stop, phase, 1 / 3, True)
+        self.assertTrue(0 < windows[-1][1] - windows[-1][0] < 1e-9)  # the float overshoot this guards against
+        row = finish_cycle(event("ramp", start, stop - start, order=1, mode=2, clip_in=phase), start + .2, stop)
+        lanes = [{"id": "ramp", "events": [row]}]
+        curves, receipt = self.compile([ramp], lanes, duration=12.)
+        activation, = receipt["activations"]
+        self.assertEqual((activation["loop2"], activation["cycleFinish"], activation["finished"]),
+                         ("finish_cycle_hold", stop, True))
+        self.assertEqual(receipt["l2FinishRule"], stage_scene_takes.L2_FINISH_RULE)
+        curve, = curves
+        self.assertEqual(curve["property"], "localPosition.y")
+        self.assertAlmostEqual(curve["keys"][-1][1], 1., places=12)  # the f20 pose, not the f0 pose of a next cycle
+        self.evaluate([ramp], lanes, curves, duration=12.)
+        columns, _ = unity_clip(curves, NODES, 12.)
+        for stamp in (stop + .5, 11.):
+            self.assertAlmostEqual(unity_pose(columns, NODES, "root/bone", "translation", f32(stamp))[1], 1., places=6)
+        cut = finish_cycle(event("ramp", start, 0.5, order=1, mode=2, clip_in=phase), start + .2, stop)
+        _, receipt = self.compile([ramp], [{"id": "ramp", "events": [cut]}], duration=12.)
+        self.assertFalse(receipt["activations"][0]["finished"])
+        with self.assertRaisesRegex(ValueError, "loop-mode 2 stage take"):
+            self.compile([ramp], [{"id": "ramp", "events": [finish_cycle(event("ramp", 1., 1., order=1), 1.2, 2.)]}])
+
     def test_repeat_lanes_loop_on_the_accumulated_clip_in(self):
         lanes = [{"id": "swing", "events": [event("swing", .5, 2.2, order=1, mode=1),
                                             event("swing", 3.2, 2.9, order=2, mode=1, clip_in=2.2),
@@ -458,7 +493,7 @@ class PrepareStageTakesTest(unittest.TestCase):
 
             def cues(*args, **kwargs):
                 self.cue_calls.append(kwargs)
-                if kwargs.get("loop0") == "clip_end":
+                if kwargs.get("loop0") == "clip_end" or kwargs.get("loop2") == "finish_cycle_hold":
                     return [{"id": "ray", "events": [clip_end(event("ray", 1., 2., order=1), 2.5)]}]
                 return lanes
 
@@ -513,6 +548,22 @@ class PrepareStageTakesTest(unittest.TestCase):
         curve, = motion["curves"]
         self.assertEqual((curve["keys"][-1][0], round(curve["keys"][-1][1], 3)), (3., 182.224))
 
+    def test_loop2_recompiles_the_take_lanes_with_finish_cycle_hold(self):
+        with self.assertRaisesRegex(ValueError, "Loop-mode 2 take lanes apply only to time-varying takes"):
+            self.run_prepare(loop2="finish_cycle_hold")
+        with self.assertRaisesRegex(ValueError, "loop-mode 2 lane rule"):
+            self.run_prepare(time_varying_takes=True, loop2="repeat")
+        self.run_prepare(time_varying_takes=True, loop2="finish_cycle_hold", l0_lane_ends=True)
+        window, lanes = self.cue_calls
+        self.assertEqual((lanes["loop0"], lanes["loop2"], lanes["take_lengths"]), ("clip_end", "finish_cycle_hold",
+                                                                                     {"ray": 2.}))
+        self.assertEqual({key: value for key, value in lanes.items() if key not in ("loop0", "loop2", "take_lengths")},
+                         window)
+        with self.assertRaisesRegex(ValueError, "loop0='clip_end'"):  # the stub's L0 lanes need l0_lane_ends
+            self.run_prepare(time_varying_takes=True, loop2="finish_cycle_hold")
+        self.assertEqual(self.cue_calls[1]["loop2"], "finish_cycle_hold")
+        self.assertNotIn("loop0", self.cue_calls[1])
+
     def test_option_compiles_the_time_varying_takes_and_records_them(self):
         (_, motion, receipt), calls = self.run_prepare(time_varying_takes=True)
         self.assertEqual(calls, [[]])  # the patched build_motion_curves still gets the constant takes (none)
@@ -540,9 +591,9 @@ def _load_stage(pac):
         return sifac_stage_source.load_native(pac)
 
 
-def source_lanes(stage, root, *, loop_mode_2=False, **options):
-    """compile_cues for 0510; ``loop_mode_2`` is the decision-D3 stand-in for adapter A8 (repeat from clipIn 0).
-    ``options`` go to compile_cues; a source lane rule gets the take lengths (end frame / fps of each reader)."""
+def source_lanes(stage, root, **options):
+    """compile_cues for 0510. ``options`` (loop0 / loop2 source lane rules) go to compile_cues with the take lengths
+    (end frame / fps of each reader)."""
     lead, tempos = sifac_stage_program.score_clock(root / "score_0510_00_daring_ch1.scd")
     names = {row.name for row in stage["motionTakes"]} | {row["name"] for row in stage["materialTakes"]}
     if options:
@@ -551,13 +602,62 @@ def source_lanes(stage, root, *, loop_mode_2=False, **options):
     lanes = sifac_stage_program.compile_cues((root / "scene_stage_0510_00.btlb").read_bytes(), stage["sourceCues"],
                                              audio_lead=lead, tempos=tempos, source_id="sifac-stage", duration=97.5,
                                              take_names=names, **options)
-    if loop_mode_2:
-        for lane in lanes:
-            for row in lane["events"]:
-                cue = row["stageSourceCue"]
-                if cue["kind"] == 1 and cue.get("loopMode") == 2 and cue["clip"] in names:
-                    row["values"].update(animationTake=cue["clip"], repeat=True, clipIn=0)
     return lanes
+
+
+def simulate_loop_mode_2(raw, lead_ms, rows, length_frames, until_seconds):
+    """Independent DECISIONS 2.1 evaluation of loop-mode 2 GMK rows at 60 Hz ticks.
+
+    Every op299 cell of every kind-3 track (3:1 and 3:2), in cell order, triggers the rows of its group: stop(1) +
+    play() while attached, play() otherwise; play keeps the anim time t (frames; loop mode != 0), sets the loop flag
+    and arms the window floor(dur*1000/60) ms + 34 ms. Per tick: events, then the expiry check (clears the loop
+    flag), then detach when the unlooped t reaches the take length; t advances one frame per tick and wraps only
+    while looping. Returns {row: [(start tick, end tick, phase frames)]} and the detach ticks.
+    """
+    cells = []
+    for track in sifac_stage_timeline.read_timeline(raw):
+        if track["kind"] != 3:
+            continue
+        for row in track["events"]:
+            if row["opcode"] == 299 and len(row["payload"]) == 8:
+                cells.append((row["sourceFrame"], row["index"], row["sourceDuration"],
+                              int.from_bytes(bytes.fromhex(row["payload"]), "little")))
+    lead = Fraction(lead_ms * 60, 1000)
+    assert lead.denominator == 1
+    until = until_seconds * 60
+    result, detached = {}, {}
+    for name, group in rows.items():
+        length = length_frames[name]
+        attached = looping = False
+        t, expiry, lanes = 0, None, []
+        events = sorted(cell for cell in cells if cell[3] == group)
+        for tick in range(int(until) + 1):
+            for frame, _, duration, _ in events:
+                if int(lead) + frame == tick:  # stop(1) then play(), or play(): t kept, window re-armed
+                    if lanes and lanes[-1][1] is None:
+                        lanes[-1][1] = tick
+                    attached = looping = True
+                    expiry = Fraction(tick, 60) + Fraction(duration * 1000 // 60 + 34, 1000)
+                    lanes.append([tick, None, t % length])
+            if attached and looping and Fraction(tick, 60) >= expiry:
+                looping = False
+            if attached and not looping and t >= length:
+                attached = False
+                lanes[-1][1] = tick
+                detached.setdefault(name, []).append(tick)
+            if attached:
+                t = t + 1
+                if looping:
+                    t %= length
+        merged = []
+        for start, stop, phase in lanes:
+            if merged and merged[-1][0] == start:  # a 3:2 cell on the same tick: the same state
+                assert merged[-1][2] == phase
+                merged[-1][1] = stop
+                continue
+            merged.append([start, stop, phase])
+        result[name] = [(start, until if stop is None else stop, phase) for start, stop, phase in merged]
+    return result, detached
 
 
 GATE = {"translation": 1e-4, "scale": 1e-4, "rotation": 1e-3}  # m (stage units), degrees
@@ -672,14 +772,14 @@ class St013RelayReproductionTest(unittest.TestCase):
 @unittest.skipUnless(_ST011, "Set ELICHIKA_TEST_ST011_INPUTS to a folder with st011.pac and the 0510 btlb/scd "
                      "(and SIFAC_TOOLS_DIR).")
 class St011TakesTest(unittest.TestCase):
-    """Real source: st011 x 0510 with the D3 stand-in for loop mode 2 (A8) and D4 (the later cue wins)."""
+    """Real source: st011 x 0510 with A8 loop-mode 2 lanes (finish_cycle_hold) and D4 (the later cue wins)."""
 
     @classmethod
     def setUpClass(cls):
         root = Path(_ST011)
         cls.stage = {**_load_stage(root / "st011.pac"), "sourceSpotlightRotations": {}}
         cls.sources = read_take_sources(root / "st011.pac")
-        cls.lanes = source_lanes(cls.stage, root, loop_mode_2=True)
+        cls.lanes = source_lanes(cls.stage, root, loop2="finish_cycle_hold")
         cls.curves, cls.receipt = compile_takes(cls.stage, cls.lanes, 97.5, sources=cls.sources)
 
     @classmethod
@@ -689,7 +789,8 @@ class St011TakesTest(unittest.TestCase):
             varying = {row.name: row for row in cls.stage["motionTakes"] if stage_scene_takes.time_varying(row, joints)}
             cls._evaluation = evaluate_lanes(cls.stage["hierarchy"]["nodes"], varying, cls.lanes, cls.curves, 97.5)
             summary = {key: value for key, value in cls._evaluation.items() if key != "exceedances"}
-            print(f"\nst011 x 0510 evaluation (D3 stand-in, D4): {json.dumps(summary, default=str)}", flush=True)
+            print(f"\nst011 x 0510 evaluation ({cls.__name__}, A8, D4): {json.dumps(summary, default=str)}",
+                  flush=True)
             for row in cls._evaluation["exceedances"]:
                 print(f"  over the gate: {json.dumps(row, default=str)}", flush=True)
         return cls._evaluation
@@ -762,10 +863,7 @@ class St011TakesTest(unittest.TestCase):
         rows = [(row["take"], row["start"], row["stop"], row["repeat"], row["loopMode"])
                 for row in receipt["activations"]]
         self.assertEqual(rows, [("grass_ray", 7.5, 24.4, False, 0), ("grass_ray", 59.05, 74.05, False, 0),
-                                ("grass_ray", 74.05, 94.05, False, 0),
-                                ("flagmove_min", 7.5, 24.4, True, 2), ("flagmove_min", 59.05, 74.05, True, 2),
-                                ("flagmove_min", 74.05, 97.5, True, 2), ("flagmove_max", 74.05, 97.5, True, 2),
-                                ("chandelier_move", 74.05, 97.5, True, 2)])
+                                ("grass_ray", 74.05, 94.05, False, 0)] + self.LOOP_MODE_2_ROWS)
         flag = {row["path"].rsplit("/", 1)[1] for row in receipt["overrides"]}
         self.assertEqual(flag, {f"Bone00{i}" for i in (1, 2, 3, 4, 8, 9)} | {"Bone010", "Bone011"})
         self.assertTrue(all(row["take"] == "flagmove_min" and row["activeSeconds"] == 0
@@ -779,6 +877,58 @@ class St011TakesTest(unittest.TestCase):
                                                     "chandelier_move", "flagmove_max", "flagmove_min", "grass_ray"])
         self.assertEqual(receipt["ordinaryTakes"], ["godray"])
 
+    # DECISIONS 2.2 (take, start, stop, repeat, loop mode); phases 0, 0, 2.5 s (150 f), 0, 0
+    LOOP_MODE_2_ROWS = [("flagmove_min", 7.5, 32.5, True, 2), ("flagmove_min", 59.05, 74.05, True, 2),
+                        ("flagmove_min", 74.05, 97.5, True, 2), ("flagmove_max", 74.05, 97.5, True, 2),
+                        ("chandelier_move", 74.05, 97.5, True, 2)]
+
+    def test_loop_mode_2_lanes_equal_an_independent_2_1_evaluation(self):
+        """A8 test: the DECISIONS 2.2 lane table = an independent tick evaluation of 2.1 on the BTLB cells (both
+        kind-3 tracks, in cell order) and GMK rows #26 (L2, g3), #27 (L2, g4), #35 (L2, g4) = compile_cues lanes."""
+        root = Path(_ST011)
+        cues = {cue["id"]: cue for cue in self.stage["sourceCues"]}
+        rows = {cues[number]["clip"]: (number, cues[number]["kind"], cues[number]["loopMode"],
+                                       cues[number]["unknownIds"]) for number in (26, 27, 35)}
+        self.assertEqual(rows, {"flagmove_min": (26, 1, 2, [-1, 3, -1]), "flagmove_max": (27, 1, 2, [-1, 4, -1]),
+                                "chandelier_move": (35, 1, 2, [-1, 4, -1])})
+        self.assertEqual(sorted(cue["id"] for cue in self.stage["sourceCues"]
+                                if cue["kind"] == 1 and cue.get("loopMode") == 2), [26, 27, 35])
+        frames = {row.name: row.end_frame for row in self.stage["motionTakes"]}
+        lead, _ = sifac_stage_program.score_clock(root / "score_0510_00_daring_ch1.scd")
+        simulated, detached = simulate_loop_mode_2((root / "scene_stage_0510_00.btlb").read_bytes(), lead,
+                                                   {name: row[3][1] for name, row in rows.items()}, frames, 97.5)
+        table = {name: [(round(start / 60, 9), round(stop / 60, 9), round(phase / 60, 9))
+                        for start, stop, phase in lanes] for name, lanes in simulated.items()}
+        decisions = {"flagmove_min": [(7.5, 32.5, 0.), (59.05, 74.05, 0.), (74.05, 97.5, 2.5)],
+                     "flagmove_max": [(74.05, 97.5, 0.)], "chandelier_move": [(74.05, 97.5, 0.)]}
+        self.assertEqual(table, decisions)
+        self.assertEqual(detached, {"flagmove_min": [1950]})  # 32.5 s: the cycle after the 24.4 s expiry ends
+        compiled = {}
+        for lane in self.lanes:
+            for row in lane["events"]:
+                if row["values"].get("loop2") == "finish_cycle_hold":
+                    compiled.setdefault(row["values"]["animationTake"], []).append(
+                        (round(row["start"], 9), round(row["start"] + row["duration"], 9),
+                         round(row["values"]["clipIn"], 9)))
+        self.assertEqual(compiled, decisions)
+
+    def test_a_finished_cycle_holds_its_end_pose(self):
+        """flagmove_min: 32.5-59.05 holds the take-local 12.5 s (f750) pose, which A8 samples at the cycle end."""
+        nodes = self.stage["hierarchy"]["nodes"]
+        columns, _ = unity_clip(self.curves, nodes, 97.5)
+        flag = next(row for row in self.stage["motionTakes"] if row.name == "flagmove_min")
+        paths = dict(zip((row["name"] for row in nodes), paths_of(nodes)))
+        checked = 0
+        for track in flag.tracks:
+            if track.bone_name not in paths or not track.rotation:
+                continue
+            end = source_pose(track.rotation, flag.fps, flag.end_frame / flag.fps, "rotation")
+            for stamp in (32.5, 40., 59.):
+                unity = unity_pose(columns, nodes, paths[track.bone_name], "rotation", f32(stamp))
+                self.assertLessEqual(angle_degrees(unity, end), GATE["rotation"], (track.bone_name, stamp))
+            checked += 1
+        self.assertGreaterEqual(checked, 9)
+
     def test_without_loop_mode_2_lanes_only_grass_ray_moves(self):
         lanes = source_lanes(self.stage, Path(_ST011))
         curves, receipt = compile_takes(self.stage, lanes, 97.5, sources=self.sources)
@@ -790,14 +940,14 @@ class St011TakesTest(unittest.TestCase):
 
 @unittest.skipUnless(_ST011, "Set ELICHIKA_TEST_ST011_INPUTS (st011.pac, the 0510 btlb/scd) and SIFAC_TOOLS_DIR.")
 class St011L0LaneEndsTest(St011TakesTest):
-    """A2-L0 on st011 x 0510: DECISIONS 2.3 loop-mode 0 lanes (D3 stand-in for loop mode 2 until A8, D4)."""
+    """A2-L0 + A8 on st011 x 0510: DECISIONS 2.3 loop-mode 0 lanes and 2.2 loop-mode 2 lanes (D4)."""
 
     @classmethod
     def setUpClass(cls):
         root = Path(_ST011)
         cls.stage = {**_load_stage(root / "st011.pac"), "sourceSpotlightRotations": {}}
         cls.sources = read_take_sources(root / "st011.pac")
-        cls.lanes = source_lanes(cls.stage, root, loop_mode_2=True, loop0="clip_end")
+        cls.lanes = source_lanes(cls.stage, root, loop0="clip_end", loop2="finish_cycle_hold")
         cls.curves, cls.receipt = compile_takes(cls.stage, cls.lanes, 97.5, sources=cls.sources, l0_lane_ends=True)
 
     # 4:8 frame 1199 is new: lane 1 now plays the grass_ray end pop (27.4667-27.5 s) before the rest restore
@@ -843,15 +993,26 @@ class St011L0LaneEndsTest(St011TakesTest):
         rows = [(row["take"], row["start"], row["stop"], row["repeat"], row["loopMode"])
                 for row in receipt["activations"]]
         self.assertEqual(rows, [("grass_ray", 7.5, 27.5, False, 0), ("grass_ray", 59.05, 74.05, False, 0),
-                                ("grass_ray", 74.05, 97.5, False, 0),
-                                ("flagmove_min", 7.5, 24.4, True, 2), ("flagmove_min", 59.05, 74.05, True, 2),
-                                ("flagmove_min", 74.05, 97.5, True, 2), ("flagmove_max", 74.05, 97.5, True, 2),
-                                ("chandelier_move", 74.05, 97.5, True, 2)])
+                                ("grass_ray", 74.05, 97.5, False, 0)] + self.LOOP_MODE_2_ROWS)
         self.assertEqual(receipt["transformKeys"], sum(len(curve["keys"]) for curve in self.curves))
         self.assertLess(receipt["transformKeys"], MAX_KEYS)
         _, stream_bytes = unity_clip(self.curves, self.stage["hierarchy"]["nodes"], 97.5)
         self.assertLess(stream_bytes, MAX_BYTES)
         self.assertEqual(receipt["ordinaryTakes"], ["godray"])
+
+    def test_key_budget_with_the_w2_lanes(self):
+        """PLAN A2 test 4 with the DECISIONS lanes: about 83.7k keys expected, under MAX_KEYS; never decimated."""
+        receipt = self.receipt
+        _, stream_bytes = unity_clip(self.curves, self.stage["hierarchy"]["nodes"], 97.5)
+        takes = Counter()
+        for row in receipt["channels"]:
+            takes["+".join(row["takes"])] += row["keys"]
+        print(f"\n  key budget (A2 + A2-L0 + A8): {receipt['transformKeys']} transform keys, {stream_bytes} stream bytes, "
+              f"{dict(takes)}", flush=True)
+        self.assertEqual(receipt["transformKeys"], 84140)
+        self.assertEqual(dict(takes), {"flagmove_max+flagmove_min": 77082, "chandelier_move": 7044, "grass_ray": 14})
+        self.assertLess(receipt["transformKeys"], MAX_KEYS)
+        self.assertLess(stream_bytes, MAX_BYTES)
 
     def test_without_loop_mode_2_lanes_only_grass_ray_moves(self):
         lanes = source_lanes(self.stage, Path(_ST011), loop0="clip_end")

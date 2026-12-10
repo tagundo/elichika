@@ -105,7 +105,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                   stage_pac=None, stage_timeline_path=None, score_path=None, duration=DURATION,
                   controller_palette=(9, 9), skip_empty_laser_rig=False, source_render_states=False,
                   source_draw_order=False, byte_quantized_ramps=False, time_varying_takes=False,
-                  restore_rest_on_removal=False, l0_lane_ends=False):
+                  restore_rest_on_removal=False, l0_lane_ends=False, loop2="lane"):
     """Compose the editor stage and its motion document.
 
     ``skip_empty_laser_rig`` (default off = the previous behaviour): when the song resolves no source laser
@@ -138,6 +138,11 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     transform lanes of loop-mode 0 takes follow ``compile_cues(loop0="clip_end")`` (DECISIONS 2.3: play to the
     take end, hold the last pose until max(window expiry, onset + take length), then restore rest;
     ``stage_scene_takes.L0_LANE_RULE``). Material curves, effects and shafts keep the window lanes.
+
+    ``loop2`` (default ``"lane"`` = the previous behaviour, where loop-mode 2 cues play no take; only together with
+    ``time_varying_takes``): ``"finish_cycle_hold"`` gives the transform lanes the loop-mode 2 takes of
+    ``compile_cues(loop2="finish_cycle_hold")`` (DECISIONS 2.2, A8: loop in the window, finish the cycle, hold the
+    end pose; the phase carries across activations).
     """
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
@@ -145,6 +150,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     require(time_varying_takes or not restore_rest_on_removal,
             "Restoring the rest pose on removal applies only to time-varying takes.")
     require(time_varying_takes or not l0_lane_ends, "Loop-mode 0 lane ends apply only to time-varying takes.")
+    require(loop2 in sifac_stage_program.LOOP2_RULES, "Choose a supported SIFAC loop-mode 2 lane rule.")
+    require(time_varying_takes or loop2 == "lane", "Loop-mode 2 take lanes apply only to time-varying takes.")
     pac = stage_pac or source_dir / "stage/st001.pac"
     stage = sifac_stage_source.load_native(pac)
     stage_timeline = (stage_timeline_path or source_dir / "scene_stage_0540_00.btlb").read_bytes()
@@ -159,11 +166,12 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         duration=duration, take_names={take.name for take in stage["motionTakes"]} |
         {take["name"] for take in stage["materialTakes"]})
     take_tracks = tracks
-    if l0_lane_ends:
+    if l0_lane_ends or loop2 != "lane":
+        lane_rules = {**({"loop0": "clip_end"} if l0_lane_ends else {}), **({"loop2": loop2} if loop2 != "lane" else {})}
         take_tracks = sifac_stage_program.compile_cues(
             stage_timeline, stage["sourceCues"], audio_lead=lead, tempos=tempos, source_id="sifac-stage",
             duration=duration, take_names={take.name for take in stage["motionTakes"]} |
-            {take["name"] for take in stage["materialTakes"]}, loop0="clip_end", take_lengths=_take_lengths(stage))
+            {take["name"] for take in stage["materialTakes"]}, take_lengths=_take_lengths(stage), **lane_rules)
     surface = sifac_stage_emission.compile_program(stage["sourceMaterialEmission"], stage["materialTakes"], tracks,
                                                   palette=palette, controller_palette=list(controller_palette), scene_mode=0)
     ordinary_stage = {**stage, "sourceSpotlightRotations": {}}
@@ -313,6 +321,9 @@ def main():
     parser.add_argument("--l0-lane-ends", action="store_true",
                         help="With --time-varying-takes: loop-mode 0 take lanes play to the take end, hold until "
                              "the window expires, then restore rest (DECISIONS 2.3).")
+    parser.add_argument("--loop2", choices=("lane", "finish_cycle_hold"), default="lane",
+                        help="With --time-varying-takes: finish_cycle_hold plays loop-mode 2 takes (loop in the window, "
+                             "finish the cycle, hold the end pose; DECISIONS 2.2).")
     args = parser.parse_args()
     timing = (args.stage_timeline, args.score, args.duration)
     require(all(value is None for value in timing) or all(value is not None for value in timing),
@@ -333,7 +344,7 @@ def main():
                                           byte_quantized_ramps=args.byte_quantized_ramps,
                                           time_varying_takes=args.time_varying_takes,
                                           restore_rest_on_removal=args.restore_rest_on_removal,
-                                          l0_lane_ends=args.l0_lane_ends)
+                                          l0_lane_ends=args.l0_lane_ends, loop2=args.loop2)
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
     (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")

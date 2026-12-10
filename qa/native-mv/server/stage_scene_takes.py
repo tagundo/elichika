@@ -29,7 +29,7 @@ Rules (each one is the relay's or the pinned ModTools' rule, nothing is fitted):
 
 from bisect import bisect_right
 from collections import defaultdict
-from math import hypot, isfinite
+from math import hypot, isclose, isfinite
 from struct import Struct, error as StructError, pack, unpack, unpack_from
 
 from stage_scene_fixture import require
@@ -52,6 +52,9 @@ L0_LANE_RULE = ("l0_lane_ends (DECISIONS 2.1/2.3): a loop-mode 0 activation comp
                 "onset + take length to its lane end (max(window expiry, onset + take length), capped at the "
                 "duration and cut by the next activation of the cue); a lane end before the duration restores the "
                 "BML rest pose (stop(1) of a non-looping take resets rest for loop mode 0, eboot 0x22ea00)")
+L2_FINISH_RULE = ("loop mode 2 lanes of compile_cues(loop2='finish_cycle_hold') (DECISIONS 2.2, A8): repeat from the "
+                  "carried phase until the cycle that is running at window expiry ends; the lane end holds that "
+                  "cycle-end pose (take-local time = take length) until the next activation (relay hold, no rest)")
 _CODES = {0: "translation", 2: "scale", 3: "rotation"}
 _VALUES = {0: Struct("<3f"), 2: Struct("<3f"), 3: Struct("<4f")}
 _BASIS = {name: basis for name, (_, basis) in sifac_native_stage._NATIVE_PROPERTIES.items()}
@@ -372,19 +375,25 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
                 stop = min(stop, start + max(0., length - phase))
             if not stop > start:
                 continue
+            finish = values.get("loop2") == "finish_cycle_hold"
+            require(not finish or (repeat and mode == 2), "Invalid loop-mode 2 stage take activation.")
+            finished = finish and isclose(stop, values["cycleFinish"], rel_tol=0., abs_tol=1e-9)
             restore = restore_rest_on_removal and mode in (0, 3) and name in material_takes or clip_end
             row = {"take": name, "lane": lane["id"], "event": event["id"], "loopMode": mode, "start": start,
                    "stop": stop, "phase": phase, "repeat": repeat, "order": list(values["sourceCueOrder"]),
                    **({"leadExtension": lead} if lead and ordinal == 0 else {}),
                    **({"restoresRest": True} if restore else {}),
                    **({"laneEnd": "clip_end", "windowStop": values["windowStop"],
-                       "holdsFrom": min(stop, start + length)} if clip_end else {})}
+                       "holdsFrom": min(stop, start + length)} if clip_end else {}),
+                   **({"loop2": "finish_cycle_hold", "windowStop": values["windowStop"],
+                       "cycleFinish": values["cycleFinish"], "finished": finished} if finish else {})}
             lanes.append(row)
             for channel in source["channels"]:
                 if channel[0] in joints:
                     spans[channel].append({"start": start, "stop": stop, "phase": phase, "repeat": repeat,
                                            "take": name, "length": length, "restore": restore,
-                                           "order": tuple(values["sourceCueOrder"]), "event": event["id"]})
+                                           "order": tuple(values["sourceCueOrder"]), "event": event["id"],
+                                           **({"finished": True} if finished else {})})
 
     authored, channels, overrides, pops = [], [], [], []
     for (joint, prop), channel_spans in sorted(spans.items()):
@@ -410,8 +419,11 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
             times, values = channel_keys(span["take"], (joint, prop))
             pool.extend(values)
             phase = span["phase"] + (segment["start"] - span["start"])
-            for first, last, clip_in in rotations._windows(segment["start"], segment["stop"], phase, span["length"],
-                                                          span["repeat"]):
+            windows = rotations._windows(segment["start"], segment["stop"], phase, span["length"], span["repeat"])
+            if (span.get("finished") and segment["stop"] == span["stop"] and len(windows) > 1
+                    and windows[-1][1] - windows[-1][0] < 1e-9):
+                windows.pop()  # float overshoot past a finished cycle: the lane ends on the cycle-end pose
+            for first, last, clip_in in windows:
                 if last > first:
                     append(points, first, last, clip_in, times, values)
                     pool.extend((sample(times, values, clip_in), sample(times, values, clip_in + last - first)))
@@ -451,6 +463,7 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
                                "Keys are never decimated.")
     receipt = {"rule": RULE, **({"restoreRule": RESTORE_RULE} if restore_rest_on_removal else {}),
                **({"l0LaneRule": L0_LANE_RULE} if l0_lane_ends else {}),
+               **({"l2FinishRule": L2_FINISH_RULE} if any("loop2" in row for row in lanes) else {}),
                "takes": sorted(varying), "ordinaryTakes": sorted(take.name for take in ordinary),
                "activations": lanes, "overrides": overrides, "channels": channels,
                "authoredCurves": len(authored), "authoredKeys": sum(len(curve["keys"]) for curve in authored),
