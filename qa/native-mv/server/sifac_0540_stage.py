@@ -29,7 +29,8 @@ def _template(path, type_, name=None):
     return objects[0]
 
 
-def write_standalone_stage(output, stock, stage, materials, source_receipt, options, *, shafts=None, blend=None):
+def write_standalone_stage(output, stock, stage, materials, source_receipt, options, *, shafts=None, blend=None,
+                           order=None):
     from stage_timeline_materials import GEOMETRY_COUNTS, MATERIAL_TARGETS_SCHEMA, split_material_renderers
 
     hierarchy, targets = split_material_renderers(stage["hierarchy"], {row["material"] for row in materials})
@@ -39,6 +40,12 @@ def write_standalone_stage(output, stock, stage, materials, source_receipt, opti
         plan = ("shader", "bound", "unresolved", "cull")
         require({key: blend_receipt[key] for key in plan} == {key: source_receipt["programLessBlend"][key] for key in plan},
                 "The editor and standalone program-less blend bindings diverged.")
+    if order is not None:
+        data, order_receipt = order(data)
+        plan = ("rule", "groups", "unorderedGroups", "depthState")
+        require({key: order_receipt.get(key) for key in plan}
+                == {key: source_receipt["coplanarLayerOrder"].get(key) for key in plan},
+                "The editor and standalone coplanar layer orders diverged.")
     geometry = {key: receipt[key] for key in GEOMETRY_COUNTS}
     require(geometry == {key: source_receipt[key] for key in GEOMETRY_COUNTS},
             "Splitting the standalone material renderers changed the source geometry inventory.")
@@ -75,7 +82,8 @@ def _registered_shafts(stage, tracks, duration):
 def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shader, *, standalone_output=None,
                   include_spotlight_shafts=False, standalone_spotlight_shafts=False, include_cracker_particles=False,
                   stage_pac=None, stage_timeline_path=None, score_path=None, duration=DURATION,
-                  controller_palette=(9, 9), skip_empty_laser_rig=False, program_less_blend=False):
+                  controller_palette=(9, 9), skip_empty_laser_rig=False, program_less_blend=False,
+                  coplanar_layer_order=False):
     """Compose the editor stage and its motion document.
 
     ``skip_empty_laser_rig`` (default off = the previous behaviour): when the song resolves no source laser
@@ -85,6 +93,10 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     ``program_less_blend`` (default off = the previous behaviour): bind each source material that has no MAD
     shader program and a decoded blend preset (0 or 2) to ``Elichika/StageAdditive`` with that preset's blend
     state (``stage_material_blend``). Other presets stay unchanged and are listed in the receipt.
+
+    ``coplanar_layer_order`` (default off = the previous behaviour): give each group of opaque source materials
+    that lie on one identical plane the render queues ``2000 + rank`` of their ascending MAD priority
+    (``stage_material_order``). No depth offset and no geometry change; the receipt lists every group.
     """
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
@@ -133,19 +145,29 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     shaft_stage, shaft_inputs = (_registered_shafts(stage, tracks, duration)
                                  if include_spotlight_shafts or standalone_spotlight_shafts else (stage, None))
     editor_stage, shafts = (shaft_stage, shaft_inputs) if include_spotlight_shafts else (stage, None)
-    blend = None
+    blend = order = None
+    render_states = (sifac_stage_source.read_material_render_states(pac, expected_sha256=stage["sha256"])
+                     if program_less_blend or coplanar_layer_order else None)
     if program_less_blend:
         from functools import partial
         from stage_material_blend import bind_program_less_blend
 
         blend = partial(bind_program_less_blend,
-                        render_states=sifac_stage_source.read_material_render_states(pac, expected_sha256=stage["sha256"]),
+                        render_states=render_states,
                         emission_sources=stage["sourceMaterialEmission"],
                         material_names=[row["name"] for row in stage["hierarchy"]["materials"]],
                         stage_shader=options["emission_shader"], source_lighting=options["source_lighting"])
+    if coplanar_layer_order:
+        from functools import partial
+        from stage_material_order import bind_coplanar_layer_order, plan_coplanar_layer_order
+
+        order = partial(bind_coplanar_layer_order,
+                        plan=plan_coplanar_layer_order(render_states, editor_stage["hierarchy"]))
     data, receipt = replace_sifac_stage(stock, editor_stage, shafts=shafts, **options)
     if blend is not None:
         data, receipt["programLessBlend"] = blend(data)
+    if order is not None:
+        data, receipt["coplanarLayerOrder"] = order(data)
     cracker_clock = receipt.pop("crackerClock", None)
     if standalone_output is not None:
         standalone_stage, standalone_shafts = (shaft_stage, shaft_inputs) if standalone_spotlight_shafts else (stage, None)
@@ -156,8 +178,10 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                                    "triangles": receipt["triangles"] + 2 * count}
         standalone_clock = write_standalone_stage(standalone_output, stock, standalone_stage, materials,
                                                   {**standalone_geometry, **({"programLessBlend": receipt["programLessBlend"]}
-                                                                             if blend is not None else {})},
-                                                  options, shafts=standalone_shafts, blend=blend)
+                                                                             if blend is not None else {}),
+                                                   **({"coplanarLayerOrder": receipt["coplanarLayerOrder"]}
+                                                      if order is not None else {})},
+                                                  options, shafts=standalone_shafts, blend=blend, order=order)
         require(standalone_clock == cracker_clock, "The editor and standalone particle clocks diverged.")
         if shaft_inputs is not None or standalone_clock is not None:
             standalone_transforms = transforms if include_spotlight_shafts == standalone_spotlight_shafts else (
@@ -207,6 +231,8 @@ def main():
                         help="Attach no laser material, texture or motion when the song resolves no source emitter.")
     parser.add_argument("--program-less-blend", action="store_true",
                         help="Bind program-less source materials with a decoded blend preset to Elichika/StageAdditive.")
+    parser.add_argument("--coplanar-layer-order", action="store_true",
+                        help="Order coplanar opaque source materials by their MAD priority (render queue 2000 + rank).")
     args = parser.parse_args()
     timing = (args.stage_timeline, args.score, args.duration)
     require(all(value is None for value in timing) or all(value is not None for value in timing),
@@ -222,7 +248,8 @@ def main():
                                           score_path=args.score, duration=DURATION if args.duration is None else args.duration,
                                           controller_palette=args.controller_palette or (9, 9),
                                           skip_empty_laser_rig=args.skip_empty_laser_rig,
-                                          program_less_blend=args.program_less_blend)
+                                          program_less_blend=args.program_less_blend,
+                                          coplanar_layer_order=args.coplanar_layer_order)
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
     (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")
