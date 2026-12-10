@@ -50,11 +50,15 @@ def _take_lengths(stage):
 
 
 def write_standalone_stage(output, stock, stage, materials, source_receipt, options, *, shafts=None, blend=None,
-                           order=None):
+                           order=None, skin=None):
     from stage_timeline_materials import GEOMETRY_COUNTS, MATERIAL_TARGETS_SCHEMA, split_material_renderers
 
     hierarchy, targets = split_material_renderers(stage["hierarchy"], {row["material"] for row in materials})
     data, receipt = replace_sifac_stage(stock, {**stage, "hierarchy": hierarchy}, shafts=shafts, **options)
+    if skin is not None:
+        data, skin_receipt = skin(data, receipt)
+        require(skin_receipt["skinnedDraws"] == source_receipt["skinnedDraws"],
+                "The editor and standalone skinned draws diverged.")
     if blend is not None:
         data, blend_receipt = blend(data)
         plan = ("schema", "rule", "cull", "materials")
@@ -105,7 +109,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                   stage_pac=None, stage_timeline_path=None, score_path=None, duration=DURATION,
                   controller_palette=(9, 9), skip_empty_laser_rig=False, source_render_states=False,
                   source_draw_order=False, byte_quantized_ramps=False, time_varying_takes=False,
-                  restore_rest_on_removal=False, l0_lane_ends=False, loop2="lane", material_lane_ends=False):
+                  restore_rest_on_removal=False, l0_lane_ends=False, loop2="lane", material_lane_ends=False,
+                  skinned_draws=False, skin_template=None):
     """Compose the editor stage and its motion document.
 
     ``skip_empty_laser_rig`` (default off = the previous behaviour): when the song resolves no source laser
@@ -151,6 +156,13 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     ``compile_native_material_curves(source_lane_ends=True)`` (A3-lanes, ``SOURCE_LANE_RULE``: every channel plays
     to the take end and holds to the lane end; Mod.a takes the B1 cue fade from window expiry). The receipt gains
     ``sourceLaneEnds`` with every fade.
+
+    ``skinned_draws`` (default off = the previous behaviour, where a source draw bound to several joints is
+    rejected; requires ``skin_template``, an Android bundle with a stock SkinnedMeshRenderer): read the source draws
+    whose vertices each have one full-weight joint over several joints (``load_native(skinned_draws=True)``) and
+    install each as a SkinnedMeshRenderer on its identity carrier node after the rigid hierarchy
+    (``stage_scene_skin``, A1): BML joints as bones, the authored MTXP inverse binds and 1-weight bone weights.
+    The rigid geometry counts are unchanged; the receipt gains ``skinnedDraws``.
     """
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
@@ -162,8 +174,19 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     require(time_varying_takes or loop2 == "lane", "Loop-mode 2 take lanes apply only to time-varying takes.")
     require(not material_lane_ends or (l0_lane_ends and byte_quantized_ramps),
             "Material lane ends need the loop-mode 0 lane ends and byte-quantized ramps.")
+    require(skinned_draws == (skin_template is not None), "Skinned draws need exactly one Android skin template.")
     pac = stage_pac or source_dir / "stage/st001.pac"
-    stage = sifac_stage_source.load_native(pac)
+    stage = sifac_stage_source.load_native(pac, **({"skinned_draws": True} if skinned_draws else {}))
+    skin = None
+    if skinned_draws:
+        from stage_scene_skin import add_skinned_draws
+
+        require(stage.get("skinnedDraws"), "The source stage has no skinned multi-joint draw.")
+        skin_source, skin_bytes = stage, skin_template.read_bytes()
+
+        def skin(data, geometry_receipt):
+            return add_skinned_draws(data, skin_source, skin_bytes,
+                                     neutral_lightmap=geometry_receipt.get("neutralLightmap"))
     stage_timeline = (stage_timeline_path or source_dir / "scene_stage_0540_00.btlb").read_bytes()
     lead, tempos = sifac_stage_program.score_clock(score_path or source_dir / "score.pac")
     codecs = sifac_stage_source.decoder_modules()
@@ -255,6 +278,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         order = partial(bind_source_draw_order, plan=plan_source_draw_order(
             render_states, [row["name"] for row in stage["hierarchy"]["materials"]]))
     data, receipt = replace_sifac_stage(stock, editor_stage, shafts=shafts, **options)
+    if skin is not None:
+        data, skin_receipt = skin(data, receipt)
+        receipt["skinnedDraws"] = skin_receipt["skinnedDraws"]
     if blend is not None:
         data, receipt["sourceRenderStates"] = blend(data)
     if order is not None:
@@ -272,8 +298,11 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                                                    **({"sourceRenderStates": receipt["sourceRenderStates"]}
                                                       if blend is not None else {}),
                                                    **({"sourceDrawOrder": receipt["sourceDrawOrder"]}
-                                                      if order is not None else {})},
-                                                  options, shafts=standalone_shafts, blend=blend, order=order)
+                                                      if order is not None else {}),
+                                                   **({"skinnedDraws": receipt["skinnedDraws"]}
+                                                      if skin is not None else {})},
+                                                  options, shafts=standalone_shafts, blend=blend, order=order,
+                                                  **({"skin": skin} if skin is not None else {}))
         require(standalone_clock == cracker_clock, "The editor and standalone particle clocks diverged.")
         if shaft_inputs is not None or standalone_clock is not None:
             standalone_transforms = transforms if include_spotlight_shafts == standalone_spotlight_shafts else (
@@ -344,6 +373,11 @@ def main():
     parser.add_argument("--material-lane-ends", action="store_true",
                         help="With --l0-lane-ends and --byte-quantized-ramps: material curves follow the same lanes "
                              "(play to the take end, hold, cue fade of Mod.a).")
+    parser.add_argument("--skinned-draws", action="store_true",
+                        help="Install source draws bound to several joints (one full-weight joint per vertex) as "
+                             "SkinnedMeshRenderers with the authored BML inverse binds (needs --skin-template).")
+    parser.add_argument("--skin-template", type=Path,
+                        help="Android bundle with a stock SkinnedMeshRenderer for --skinned-draws.")
     args = parser.parse_args()
     timing = (args.stage_timeline, args.score, args.duration)
     require(all(value is None for value in timing) or all(value is not None for value in timing),
@@ -365,7 +399,9 @@ def main():
                                           time_varying_takes=args.time_varying_takes,
                                           restore_rest_on_removal=args.restore_rest_on_removal,
                                           l0_lane_ends=args.l0_lane_ends, loop2=args.loop2,
-                                          material_lane_ends=args.material_lane_ends)
+                                          material_lane_ends=args.material_lane_ends,
+                                          **({"skinned_draws": args.skinned_draws, "skin_template": args.skin_template}
+                                             if args.skinned_draws or args.skin_template is not None else {}))
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
     (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")
