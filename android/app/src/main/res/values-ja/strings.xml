@@ -43,7 +43,7 @@
 
     <string name="act_download_archive">不足ゲームファイルを取得 (archive.org)</string>
     <string name="act_download_packs">不足分を取得…</string>
-    <string name="act_download_sifac_stages">SIFACステージをすべて取得 (約1GB)</string>
+    <string name="act_download_sifac_stages">SIFACステージをすべて取得</string>
     <string name="act_cdn_cache">CDNキャッシュ オン/オフ</string>
     <string name="act_import_addon">アドオンzipを取り込む</string>
     <string name="act_rebuild_assets">マスターデータ再構築</string>

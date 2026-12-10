@@ -224,7 +224,10 @@ download_missing_menu() {
     echo "==== Download missing game files ===="
     echo "1. CDN"
     echo "2. archive.org"
-    echo "3. SIFAC stages (all, about 1 GB, from archive.org/GitHub)"
+    # Offered only once the build lists a stage; option 3 itself also reports an empty list.
+    if grep -q '^      "pack_name": ' assetdata/sifac_stage_library.json 2>/dev/null; then
+        echo "3. SIFAC stages (all listed, from archive.org/GitHub)"
+    fi
     echo "0. Back"
     echo ""
 

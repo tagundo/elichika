@@ -43,7 +43,7 @@
 
     <string name="act_download_archive">누락 게임 파일 받기 (archive.org)</string>
     <string name="act_download_packs">누락분 받기…</string>
-    <string name="act_download_sifac_stages">SIFAC 스테이지 전체 받기 (약 1GB)</string>
+    <string name="act_download_sifac_stages">SIFAC 스테이지 전체 받기</string>
     <string name="act_cdn_cache">CDN 캐시 켜기/끄기</string>
     <string name="act_import_addon">애드온 zip 가져오기</string>
     <string name="act_rebuild_assets">마스터 데이터 재빌드</string>
