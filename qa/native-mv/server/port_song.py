@@ -20,7 +20,12 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
   P6  audio       prepare_sifac_song_audio (template cue = the matched SIFAS song's sheet, else the template live's)
   P3  motion      per member: Blender sifac_anim_retarget (--start = clock, audio extent, source stage placement) then
                   sifac_anim_to_bundle (the converter's node-scaling gate); the 250 MB .anim is hashed and deleted
-  P7  timeline    solo: prepare_sifac_solo_timeline (camera, lips, duration), then the MemberScale detach
+  P7  timeline    solo: prepare_sifac_solo_timeline (camera, lips, duration), then the MemberScale detach; group (more
+                  than one slot): sifac_port_group_timeline on the template with the same member count (camera, one
+                  lip lane per slot, every donor muted, the stage slot kept for P1, MemberScale detached). A template
+                  without exactly one /StageEffect/Expert/Control/ stage slot is refused (NoStageSlotError). Both
+                  forms need the noesis tools of the codex/sifac-group-stage-placement lineage (62300fb or later):
+                  require_noesis_lineage refuses any other tools tree before P7 runs
   P1  stage       the op 60 stage brightness gate (every played value 100), then the selected stage library's compose
                   command on this song's BTLB / score / Timeline / camera / clock
   P9  register    a fresh GL fixture with the song registered (sifac_port_register.build_fixture)
@@ -30,7 +35,8 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
 A step whose receipt matches its inputs digest and whose outputs still hash the same is skipped (resume).
 --repro-against OTHER_WORK (G-REPRO) compares this run's pack and ledger with another clean run of the same config
 and writes WORK/repro.json.
-Group songs (more than one slot) stop at P7: the group Timeline route (noesis sifac_port_timeline --plan) is not wired.
+A group song's P1 compose must run under stage_compose_slot.py (the stage registry's compose script does that), so
+the stage clip goes to the template's own stage slot instead of the 12035 pins.
 """
 
 import argparse
@@ -310,10 +316,66 @@ def p6_audio(run):
     return json.loads(log.strip().splitlines()[-1])
 
 
+# The noesis-llsifac commit that added sifac_port_timeline._detach_member_scale (branch
+# codex/sifac-group-stage-placement). Both P7 forms import it from the host's tools.noesisTools.
+NOESIS_LINEAGE = "62300fb"
+
+
+def require_noesis_lineage(tools):
+    """The host's noesis tools must carry sifac_port_timeline._detach_member_scale (noesis 62300fb, branch
+    codex/sifac-group-stage-placement). A git checkout must contain 62300fb; any tree must define the function.
+    Returns {path, sifacPortTimelineSha256, head or None} for the P7 receipt."""
+    tools = Path(tools)
+    module = tools / "sifac_port_timeline.py"
+    how = (f"point the host file's tools.noesisTools at tools/ of a noesis-llsifac checkout of "
+           f"origin/codex/sifac-group-stage-placement at {NOESIS_LINEAGE} or later")
+    check(module.is_file() and "\ndef _detach_member_scale(" in module.read_text(encoding="utf-8"),
+          f"noesis tools {tools} lack sifac_port_timeline._detach_member_scale: {how}")
+    head = None
+    inside = subprocess.run(["git", "-C", str(tools), "rev-parse", "--is-inside-work-tree"], stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, text=True)
+    if inside.returncode == 0 and inside.stdout.strip() == "true":
+        head = subprocess.run(["git", "-C", str(tools), "rev-parse", "HEAD"], stdout=subprocess.PIPE, text=True,
+                              check=True).stdout.strip()
+        ancestor = subprocess.run(["git", "-C", str(tools), "merge-base", "--is-ancestor", NOESIS_LINEAGE, "HEAD"],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        check(ancestor.returncode == 0, f"noesis tools {tools} (HEAD {head[:12]}) do not contain {NOESIS_LINEAGE}: {how}")
+    return {"path": str(tools), "sifacPortTimelineSha256": file_sha256(module), "head": head}
+
+
+def p7_group_timeline(run, noesis):
+    """More than one slot: sifac_port_group_timeline on the template with the same member count (PLAN P7, G2)."""
+    from sifac_port_group_timeline import NoStageSlotError, prepare_group_timeline
+
+    c = run.config
+    p0, p2, p6 = run.state["P0"], run.state["P2"], run.state["P6"]
+    slots = [(position, p0["music"]["slots"][position - 1]) for position, _, _ in p2["roster"]]
+    bodies = [(run.path("p3", f"body{position}.unity3d").read_bytes(), p2["fetched"][f"body{position}"]["clipPathId"])
+              for position, _, _ in p2["roster"]]
+    try:
+        raw, receipt = prepare_group_timeline(
+            run.path("cache/timeline.unity3d").read_bytes(), bodies, bscam=run.path("src", c["camera"]).read_bytes(),
+            lyrics=run.path("src", c["lyrics"]), score=run.path("src", c["score"]),
+            source_start=int(p0["music"]["sourceFrameAtAudioZero"]), duration=p6["durationSeconds"], slots=slots)
+    except NoStageSlotError as error:
+        raise PortError(f"{c['song']}: template live {p2['template']['liveId']} cannot carry a group port (gap A-2): "
+                        f"{error}") from error
+    out = run.path("p7-timeline.unity3d")
+    out.unlink(missing_ok=True)
+    out.write_bytes(raw)
+    run.path("p7-group.json").write_text(json.dumps(receipt, indent=1, default=str) + "\n")
+    return {"group": {key: receipt[key] for key in ("camera", "lips", "stageSlot", "scoreLeadMs", "bodies",
+                                                     "disconnectedPost", "liveTracks")},
+            "mutedDonors": len(receipt["muted"]), "memberScale": receipt["memberScale"], "sha256": receipt["sha256"],
+            "noesis": noesis}
+
+
 def p7_timeline(run):
     c = run.config
     p2, p6 = run.state["P2"], run.state["P6"]
-    check(len(p2["roster"]) == 1, "Group songs need the noesis sifac_port_timeline plan route (not wired here).")
+    noesis = require_noesis_lineage(c["tools"]["noesisTools"])
+    if len(p2["roster"]) > 1:
+        return p7_group_timeline(run, noesis)
     server = Path(c["tools"]["elichikaServer"])
     raw = run.path("p7-timeline.raw.unity3d")
     raw.unlink(missing_ok=True)
@@ -333,7 +395,7 @@ def p7_timeline(run):
     out.unlink(missing_ok=True)
     out.write_bytes(detached)
     raw.unlink()
-    return {"solo": receipt, "memberScale": info, "sha256": sha256(detached).hexdigest()}
+    return {"solo": receipt, "memberScale": info, "sha256": sha256(detached).hexdigest(), "noesis": noesis}
 
 
 def p1_stage(run):
@@ -468,11 +530,16 @@ def p12_ledger(run):
     song = c["song"]
     index = json.loads(run.path("src-index.json").read_text())
     p0, p2, p6, p7, p9 = (run.state[key] for key in ("P0", "P2", "P6", "P7", "P9"))
+    group = p7.get("group")
     used = {
         c["stageBtlb"]: ("compose_generic_stage (per-event rows below)", None),
         c["score"]: ("prepare_sifac_song_audio + compose cue clock", {"scoreLeadMs": p6["scoreLeadMs"]}),
-        c["lyrics"]: ("sifac_native_lips via prepare_sifac_solo_timeline", {"phonemeCues": p7["solo"]["phonemeCues"]}),
-        c["camera"]: ("mv_studio_sifac_camera via prepare_sifac_solo_timeline", {"shots": p7["solo"]["cameraShots"]}),
+        c["lyrics"]: ("sifac_native_lips via prepare_sifac_solo_timeline", {"phonemeCues": p7["solo"]["phonemeCues"]})
+        if group is None else ("sifac_native_lips via sifac_port_group_timeline",
+                               {"phonemeCues": {str(item["slot"]): item["phonemeCues"] for item in group["lips"]}}),
+        c["camera"]: ("mv_studio_sifac_camera via prepare_sifac_solo_timeline", {"shots": p7["solo"]["cameraShots"]})
+        if group is None else ("mv_studio_sifac_camera via sifac_port_group_timeline",
+                               {"shots": group["camera"]["shots"], "mutedOffsets": group["camera"]["mutedOffsets"]}),
     }
     for position, _, _ in p2["roster"]:
         chara = p0["music"]["slots"][position - 1]
@@ -512,10 +579,16 @@ def p12_ledger(run):
                         reason=(f"The SIFAS stock jacket {profile['jacket_asset_path']!r} of the same song (live "
                                 f"{p9['profileLive']}) is reused as is (G8a)." if profile else
                                 "PS4 jacket image not supplied (G8b); the template's jacket stands in.")))
-    lip = p7["solo"].get("lipCalibration")
-    all_rows.append(row(f"song:{song}/lips/calibration", "lips.weights", "approximated",
-                        reason="Uncalibrated source cue weights (1.0): no same-song stock reference and no "
-                               "cross-song profile for this member." if lip is None else json.dumps(lip)))
+    if group is None:
+        lip = p7["solo"].get("lipCalibration")
+        all_rows.append(row(f"song:{song}/lips/calibration", "lips.weights", "approximated",
+                            reason="Uncalibrated source cue weights (1.0): no same-song stock reference and no "
+                                   "cross-song profile for this member." if lip is None else json.dumps(lip)))
+    else:
+        all_rows.append(row(f"song:{song}/lips/calibration", "lips.weights", "approximated",
+                            reason="Uncalibrated source cue weights (1.0) on every slot "
+                                   f"({', '.join(str(item['slot']) for item in group['lips'])}): no same-song stock "
+                                   "reference and no cross-song profile is applied by the group route."))
     # The enumeration comes from the readers, not from the rows: a reader record with no row is UNMAPPED.
     enumerated = sorted({f"song:{song}/pac/{entry}" for entry in index["entries"]} |
                         {f"song:{song}/input/{name}" for name in p0["inputs"]} |
@@ -695,7 +768,8 @@ def main(argv=None):
                                                                          ("sourceFrames", "sourceRate")])},
          lambda: [f"p3/body{n}.unity3d" for n in range(1, len(run.state["P0"]["music"]["slots"]) + 1)], p3_motion),
         ("P7", lambda: {"template": run.path("cache/timeline.unity3d"), "body": run.path("p3/body1.unity3d"),
-                        "camera": src(c["camera"]), "lyrics": src(c["lyrics"]), "P6": canonical(run.state["P6"])},
+                        "camera": src(c["camera"]), "lyrics": src(c["lyrics"]), "P6": canonical(run.state["P6"]),
+                        **({"bodies": canonical(run.state["P3"])} if len(run.state["P2"]["roster"]) > 1 else {})},
          lambda: ["p7-timeline.unity3d"], p7_timeline),
         ("P1", lambda: {"btlb": src(c["stageBtlb"]), "timeline": run.path("p7-timeline.unity3d"),
                         "stage": canonical(c["stage"])},
