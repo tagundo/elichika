@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "note": "Held cues: heldSecondsSource names the cues already used by earlier device QA of each song; addedCueSources gives the source and purpose of every cue added from the payloads themselves. Move values are read from the suit bundle shipped in the pack (plaintext sha256 given); the device must report the same float32.",
+ "note": "Held cues: heldSecondsSource names the cues already used by earlier device QA of each song; addedCueSources gives the source and purpose of every cue added from the payloads themselves. Move values are read from the suit bundle shipped in the pack (plaintext sha256 given); the device must report the same float32. stageCues (batch only, song=batch): frames captured at stage cues after the held reads, one row per cue with the check it serves; a cue whose check hook is not ready in .github/qa/batch/batch.json is skipped, and a ready check with a null cue fails closed.",
  "songs": {
   "0510": {
    "sourceSong": "0510",
@@ -371,7 +371,173 @@
      "moveIndex": 0
     }
    ],
-   "note": "Edited node scaling: the stock 0340 lineup is read first, then each performer is switched in the Stage to the installed edited costume and the same cues are read again. nodeScale values are absolute scaledValue requests (origin (1,1,1)); every gate compares float32."
+   "note": "Edited node scaling: the stock 0340 lineup is read first, then each performer is switched in the Stage to the installed edited costume and the same cues are read again. nodeScale values are absolute scaledValue requests (origin (1,1,1)); every gate compares float32.",
+   "stageCues": [
+    {
+     "seconds": 72.93,
+     "check": "C3e",
+     "source": "Street_lamp 019_move_lamppost_001 starts at 72.43 (loopMode low byte): 72.43 + 0.5 s"
+    },
+    {
+     "seconds": 86.83,
+     "check": "C3e",
+     "source": "Street_lamp 019_move_lamppost_001 restarts at 86.33: 86.33 + 0.5 s"
+    },
+    {
+     "seconds": null,
+     "check": "C3c",
+     "source": "C3c frame-0 window: the old end of the single op299 frame-0 event (track 1, group 2) is 67.667 s; the cue is old end + audio_lead/2 once the ModTools fix lands (seconds stay null until then; a ready C3c with a null cue fails closed)",
+     "anchorSeconds": 67.667
+    }
+   ]
+  },
+  "0510-edited": {
+   "sourceSong": "0510",
+   "durationSeconds": 97.5,
+   "members": [
+    6
+   ],
+   "roster": [
+    [
+     1,
+     6,
+     400063008
+    ]
+   ],
+   "mode": "edited",
+   "expectBaselineMove": "origin",
+   "heldSeconds": [
+    8.6,
+    66.8,
+    74.2
+   ],
+   "heldSecondsSource": "the 0510 profile cues (R16/R17 device runs 48287678064, 48293963337)",
+   "sweepSeconds": [
+    4.0,
+    12.0,
+    20.0,
+    28.0,
+    36.0,
+    44.0,
+    52.0,
+    60.0,
+    68.0,
+    76.0,
+    84.0,
+    92.0
+   ],
+   "sweepSecondsSource": "every 8 s from 4 s to 92 s (soundtrack 97.5 s): read-only seeks without capture, edited lineup only",
+   "rootTravelCheck": true,
+   "oldMoveDivisor": 1.015,
+   "oldMoveDivisorSource": "stock Maki 400063008 Move 1.0149999856948853 (0510 bundleMoveScale): the edited Move must differ from Maki's stock value so a stock-valued divide is visible",
+   "install": {
+    "tool": "install_costume",
+    "params": {
+     "auto_thumbnail": false,
+     "thumbnail_fit_full": false,
+     "backup": true,
+     "stop_server": true,
+     "restart_server": true
+    },
+    "source": "Install Costume (zip), the same costume installer as the viewer Add to game; ZIP thumbnail kept"
+   },
+   "suitsArchive": {
+    "sha256": null,
+    "bytes": null,
+    "source": "one Mod ZIP (Maki 400063008 edited) stored in a ZIP; in the batch the archive bytes come from batch_manifest lane 02"
+   },
+   "costumes": [
+    {
+     "position": 1,
+     "memberId": 6,
+     "stockSuitId": 400063008,
+     "displayName": "QA-0510-Maki-nodescale",
+     "stockBundleSha256": "35b7a621d8972dbad8c0a6372568902f6866da313ce90ac5e45d266b28182630",
+     "modZip": {
+      "name": "qa-0510-maki-nodescale.zip",
+      "sha256": null,
+      "bytes": null
+     },
+     "costumeFile": {
+      "name": null,
+      "sha256": null,
+      "bytes": null
+     },
+     "thumbnailFile": {
+      "name": null,
+      "sha256": null
+     },
+     "heightScale": null,
+     "nodeScale": {
+      "Move": [
+       1.08,
+       1.08,
+       1.08
+      ],
+      "Head": [
+       1.15,
+       1.15,
+       1.15
+      ],
+      "BreastSize": [
+       1.2,
+       1.1,
+       1.2
+      ],
+      "HipsSize": [
+       1.25,
+       1.25,
+       1.25
+      ]
+     },
+     "addedEntries": null,
+     "updatedEntries": null,
+     "moveIndex": null
+    }
+   ],
+   "pending": [
+    "make the Maki 400063008 edited Mod ZIP (nodeScale above) with make_suits_archive.py and verify_mod_zips.py, then pin modZip, costumeFile, thumbnailFile, heightScale, addedEntries, updatedEntries and moveIndex here"
+   ],
+   "stageCues": [
+    {
+     "seconds": 7.5,
+     "check": "C1",
+     "source": "st011 stage cue (plan C1): stage elements on/off at the opening"
+    },
+    {
+     "seconds": 24.4,
+     "check": "C3a",
+     "source": "grass_ray/godray window end under rate=engine_double (new end)"
+    },
+    {
+     "seconds": 59.05,
+     "check": "C1",
+     "source": "st011 stage cue (plan C1)"
+    },
+    {
+     "seconds": 74.05,
+     "check": "C3a",
+     "source": "flagmove clipIn 2.5 -> 5.0 under rate=engine_double"
+    },
+    {
+     "seconds": 74.084,
+     "check": "C3a",
+     "source": "godray end at 1x rate (old end)"
+    },
+    {
+     "seconds": 79.05,
+     "check": "C3a",
+     "source": "godray end under rate=engine_double (new end)"
+    },
+    {
+     "seconds": null,
+     "check": "C3c",
+     "source": "C3c frame-0 window: the old end of the single op299 frame-0 event (track 1, group 2) is 20.650 s; the cue is old end + audio_lead/2 once the ModTools fix lands (seconds stay null until then; a ready C3c with a null cue fails closed)",
+     "anchorSeconds": 20.65
+    }
+   ],
+   "note": "Batch profile (song=batch, job O1-0510-edited): no predecessor lane (C1u deferred: 0510 keeps the stock suit, so nodescale_upgrade has no retired clone to check). Pack, suit archive and signed APK pins come from the batch manifest and batch.json, never from this profile.",
+   "expectBaselineMoveSource": "the 0510 pair profile (R17/R18c detach Move to its origin); compare_edited does not read it"
   },
   "0540-edited": {
    "sourceSong": "0540",
@@ -512,7 +678,16 @@
      "moveIndex": 0
     }
    ],
-   "note": "Upgrade profile: the edited costume is installed with Install Costume (zip), the predecessor pack (lane 03) is installed and played, a synthetic player who saved its slot costume clone is written into the stopped game server userdata.db (nodescale_upgrade), the final pack is installed over it and every saved slot must show the stock suit; then the stock lineup and the edited costume are read at the held cues and sweep. Edited Mod ZIPs: ModTools 5c071009 viewer prepare + edit/package of the stock suit bundle; only the NodeScaling scaleValues changed (heightScale, meshes, textures and resS byte-identical). Nico stock HipsSize (1, 0.95, 0.95) is a skinned Body bone."
+   "note": "Upgrade profile: the edited costume is installed with Install Costume (zip), the predecessor pack (lane 03) is installed and played, a synthetic player who saved its slot costume clone is written into the stopped game server userdata.db (nodescale_upgrade), the final pack is installed over it and every saved slot must show the stock suit; then the stock lineup and the edited costume are read at the held cues and sweep. Edited Mod ZIPs: ModTools 5c071009 viewer prepare + edit/package of the stock suit bundle; only the NodeScaling scaleValues changed (heightScale, meshes, textures and resS byte-identical). Nico stock HipsSize (1, 0.95, 0.95) is a skinned Body bone.",
+   "stageCues": [
+    {
+     "seconds": null,
+     "check": "C3c",
+     "source": "C3c frame-0 window: the old end of the single op299 frame-0 event (track 1, group 2) is 24.034 s; the cue is old end + audio_lead/2 once the ModTools fix lands (seconds stay null until then; a ready C3c with a null cue fails closed)",
+     "anchorSeconds": 24.034
+    }
+   ],
+   "stageCuesNote": "C3a for 0540 is the held cue 79.2 (spotlightBlink001 clipIn 31.2 -> 62.4 under rate=engine_double); its frames are already captured by the held reads"
   },
   "0550-edited": {
    "sourceSong": "0550",
@@ -656,7 +831,37 @@
      "moveIndex": 0
     }
    ],
-   "note": "Upgrade profile: the edited costume is installed with Install Costume (zip), the predecessor pack (lane 03) is installed and played, a synthetic player who saved its slot costume clone is written into the stopped game server userdata.db (nodescale_upgrade), the final pack is installed over it and every saved slot must show the stock suit; then the stock lineup and the edited costume are read at the held cues and sweep. Edited Mod ZIPs: ModTools 5c071009 viewer prepare + edit/package of the stock suit bundle; only the NodeScaling scaleValues changed (heightScale, meshes, textures and resS byte-identical). Honoka has no stock HipsSize entry; the added HipsSize targets the skinned Body bone."
+   "note": "Upgrade profile: the edited costume is installed with Install Costume (zip), the predecessor pack (lane 03) is installed and played, a synthetic player who saved its slot costume clone is written into the stopped game server userdata.db (nodescale_upgrade), the final pack is installed over it and every saved slot must show the stock suit; then the stock lineup and the edited costume are read at the held cues and sweep. Edited Mod ZIPs: ModTools 5c071009 viewer prepare + edit/package of the stock suit bundle; only the NodeScaling scaleValues changed (heightScale, meshes, textures and resS byte-identical). Honoka has no stock HipsSize entry; the added HipsSize targets the skinned Body bone.",
+   "stageCues": [
+    {
+     "seconds": 73.78,
+     "check": "C3b",
+     "source": "spotlightBack run_then_fade: 73.28 + 0.5 s (light on during the run)"
+    },
+    {
+     "seconds": 87.98,
+     "check": "C3b",
+     "source": "spotlightBack retrigger: 87.93 + 0.05 s (phase reset)"
+    },
+    {
+     "seconds": null,
+     "check": "C3b",
+     "source": "the 8 fade frames end-of-run + 1/60 .. + 8/60 s, generated from the rebuilt pack curve once kind-3 fade-tail sampling lands",
+     "anchorSeconds": 73.28
+    },
+    {
+     "seconds": null,
+     "check": "C3a",
+     "source": "Lightbar windows (clipIn 23.85 -> 47.7 under rate=engine_double): cue list generated from the rebuilt pack",
+     "anchorSeconds": 23.85
+    },
+    {
+     "seconds": null,
+     "check": "C3c",
+     "source": "C3c frame-0 window: the old end of the single op299 frame-0 event (track 1, group 2) is 23.850 s; the cue is old end + audio_lead/2 once the ModTools fix lands (seconds stay null until then; a ready C3c with a null cue fails closed)",
+     "anchorSeconds": 23.85
+    }
+   ]
   }
  }
 }

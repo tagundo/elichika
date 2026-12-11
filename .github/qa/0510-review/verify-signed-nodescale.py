@@ -18,6 +18,12 @@ written into the stopped game server's userdata.db (nodescale_upgrade), and the 
 an upgrade. Its installer must give that player the stock costume back in every saved slot before the reads.
 
 Each worker's Original performer lighting summary (original_lighting) is reported per trial; it does not gate.
+
+Batch mode (--batch-pins, song=batch): the baseline pack, edited-suit archive, predecessor pack and signed APK pins come
+from the batch manifest and .github/qa/batch/batch.json instead of the profile (the profile keeps every expected value).
+After the edited reads the profile's stageCues are captured (report stageSamples): a cue serves one check; cues of a check
+whose hook is not ready are reported as skipped, and a ready check with a null cue fails closed. A profile with pending
+items is refused in every mode.
 """
 
 import argparse
@@ -198,6 +204,37 @@ def original_lighting(device, worker, seconds=20):
             'costumes': {'deck': int(cast.group(1)), 'members': pairs(cast.group(2))} if cast else None}
 
 
+def apply_batch_pins(profile, pins):
+    """The profile with the batch's file pins, and its stage cues with a read/skipped status (pure)."""
+    ensure(pins.get('schema') == 'elichika.batch-nodescale-pins/1' and profile['mode'] == 'edited',
+           'Batch pins are for edited profiles only')
+    profile = json.loads(json.dumps(profile))
+    for key in ('baselinePackage', 'suitsArchive', 'predecessorPackage'):
+        if key not in pins:
+            ensure(key not in profile, f'The batch pins lack {key}')
+            continue
+        ensure(key != 'predecessorPackage' or key in profile, 'This profile installs no predecessor')
+        row = pins[key]
+        ensure(set(row) == {'sha256', 'bytes'} and re.fullmatch(r'[0-9a-f]{64}', str(row['sha256']))
+               and type(row['bytes']) is int and row['bytes'] > 0, f'Batch {key} pin')
+        profile[key] = dict(profile.get(key) or {}, sha256=row['sha256'], bytes=row['bytes'], source='batch manifest')
+    apk = pins.get('signedApk')
+    ensure(isinstance(apk, dict) and apk.get('head') == pins.get('head') and type(apk.get('run')) is int
+           and re.fullmatch(r'[0-9a-f]{64}', str(apk.get('sha256'))), 'The batch signed APK is not the one built at H')
+    profile['signedApk'] = apk
+    ready = set(pins.get('stageChecks') or ())
+    cues = []
+    for row in profile.get('stageCues') or ():
+        if row['check'] not in ready:
+            cues.append(dict(row, status='skipped'))
+            continue
+        seconds = row['seconds']
+        ensure(isinstance(seconds, (int, float)) and 0 < seconds < profile['durationSeconds'],
+               f'Stage cue for ready check {row["check"]} has no time inside the soundtrack ({row["source"][:80]})')
+        cues.append(dict(row, status='read'))
+    return profile, cues
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('apk', 'pack', 'pins', 'report', 'capture', 'frames', 'post-observer-server',
@@ -213,12 +250,18 @@ def main():
     parser.add_argument('--predecessor', type=Path)
     parser.add_argument('--predecessor-sha256')
     parser.add_argument('--predecessor-pins', type=Path)
+    parser.add_argument('--batch-pins', type=Path, help='batch mode: batch_lanes.py pins output for this job')
     args = parser.parse_args()
     report = {'status': 'IN_PROGRESS', 'phase': 'pins', 'apkSha256': args.apk_sha256, 'song': args.song,
               'trials': {}, 'samples': {}}
     device = pid = None
     try:
         profile = json.loads(PROFILES.read_text())['songs'][args.song]
+        ensure(not profile.get('pending'), f'Profile {args.song} has pending pins: {profile.get("pending")}')
+        stage_cues = []
+        if args.batch_pins:
+            profile, stage_cues = apply_batch_pins(profile, json.loads(args.batch_pins.read_text()))
+            report['batch'] = {'stageCues': stage_cues}
         signed = json.loads(args.signed_input.read_text())
         pinned_apk = profile.get('signedApk') or {'sha256': daring.APK_SHA256, 'run': 48078307559}
         ensure(args.apk_sha256 == signed['apkSha256'] == pinned_apk['sha256'] and signed['run'] == pinned_apk['run']
@@ -402,6 +445,15 @@ def main():
                         sweep[f'{target:.3f}'] = held_read(device, pid, worker, read_native, target, viewport,
                                                            args.frames, f'{args.song}-sweep', capture=False)
                     args.report.write_text(json.dumps(report, allow_nan=False))
+                    if stage_cues:
+                        report['phase'] = 'native-edited-stage-cues'
+                        stage = report['stageSamples'] = {}
+                        for row in stage_cues:
+                            if row['status'] != 'read':
+                                continue
+                            stage[f'{row["seconds"]:.3f}'] = held_read(device, pid, worker, read_native, row['seconds'],
+                                                                       viewport, args.frames, f'{args.song}-stage')
+                            args.report.write_text(json.dumps(report, allow_nan=False))
                 ensure(costumes.witness(device, worker) == selection['editedWitness'] and device.renderer_pid(pid) == worker,
                        'The edited Original worker changed during the reads')
                 report['performerLighting'] = performer_lighting(device)

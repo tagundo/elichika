@@ -1,0 +1,43 @@
+{
+  "schema": "elichika.batch-device-qa-pins/1",
+  "note": "Pins of the one batched device check (song=batch). Pack, suit-archive and predecessor bytes are NOT here: they arrive in the batch_manifest dispatch input (batch_lanes.py). A required check whose hook is not 'ready' stops the plan job (fail closed); deferring one is a maintainer decision recorded here by setting required false.",
+  "lineageBase": "a7ca337a337a7f3eb76a08491fc160a71f7c8322",
+  "signedApk": null,
+  "signedApkTodo": "run android.yml on H (original_mv_release_candidate=true, original_mv_source_diffusion=true), add (run id, H) with its branch to fetch-signed-review-apk.py BUILDS, then pin {run, head, sha256, version, code} here",
+  "standalone": "c6b459dd17e414774028defcac389cfe0b941c13",
+  "client": {
+    "release": "sifas-client-v2026.12.08.2",
+    "releaseId": 475207933,
+    "assetId": 855448966,
+    "name": "LLAS_GL_FOVMOD_2026.12.08.2.apk",
+    "sha256": "abe3b7714483b47a393273aff57a922ca7b1ccf5ae218b9e2266c967b96576e6",
+    "signer": "fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930",
+    "package": "com.klab.lovelive.allstars.global",
+    "helper": "lib/arm64-v8a/libfovmod.so",
+    "helperSha256": "ff28cfebdc9f456c1985e53f9b27198aa543ea770ee285b1a5db8d909f208856",
+    "baseCommit": "e7351c18d6a7e56c861088f1551e44ff68924680",
+    "baseNote": "lineage commit (4a5fc23a^) whose sifas-client/ci/sifas_mv_export tree 9d7a189c equals the release-helper base d3e76f0f, which is not an ancestor of the lineage; 23 commits below a7ca337a, so H must stay within the 60-commit checkout depth",
+    "allowPrefixes": ["sifas-client/ci/sifas_mv_export/android/"],
+    "allowFiles": ["sifas-client/ci/sifas_mv_export/source-lock-MV.json"],
+    "maxDepth": 59
+  },
+  "checks": {
+    "C1": {"what": "Daring 0510 R18c on st011: stage and node scaling with changed values", "hook": "ready", "required": true},
+    "C1u": {"what": "0510 R17 -> new pack upgrade keeps a saved Maki costume", "hook": "todo", "required": false, "needs": "a keep-mode in nodescale_upgrade (it only checks a retired slot clone; 0510 has none); lane 03 stays reserved"},
+    "C2": {"what": "0540/0550/0340 node scaling and restoration (edited profiles, predecessor upgrade)", "hook": "ready", "required": true},
+    "C3a": {"what": "PS4 2x gimmick clip rate (rate=engine_double) frames at the changed-lane cues", "hook": "todo", "required": true, "needs": "E3: Elichika engine-option consumption (stage_scene_takes.py :274/:442/:447/:459/:497/:498, sifac_0540_stage.py :39/:42/:109/:306/:313/:332 at a7ca337a) and packs rebuilt at H"},
+    "C3b": {"what": "kind-3 spotlight run, 8-frame fade-out and phase reset (0550)", "hook": "todo", "required": true, "needs": "ModTools kind-3 fade-tail sampling (spotlight rotation sampler, build_motion_curves, kind-3 ANMT material curves) and the fade-frame cues from the rebuilt pack"},
+    "C3c": {"what": "frame-0 window end includes audio_lead", "hook": "todo", "required": true, "needs": "ModTools frame-0 window-end fix (no commit exists; edd4b79 sifac_stage_unit_program.py is a template) and the mid cues old end + audio_lead/2"},
+    "C3d": {"what": "engine clip lookup: no silent take drop", "hook": "offline", "required": false, "needs": "offline gate in the pack build at H (bound-take count per song); no device step"},
+    "C3e": {"what": "loopMode low byte (0340 lamppost take)", "hook": "ready", "required": true},
+    "C3f": {"what": "stored stage takes looped at playback (G6, route R)", "hook": "todo", "required": true, "needs": "a QA-only producer opt-in for take_storage=stored, the 0540@st003 stored fixture, and the route-R job (run_registered_standalone.sh with REGISTERED_STANDALONE_STORED_TAKES, check_stored_take_capture.py)"},
+    "C4": {"what": "Susume centre (formation from the installed catalog, receipt with is_center/x_2d/y_2d/z_2d/card_position)", "hook": "ready", "required": true},
+    "C5": {"what": "MV-only songs have chartless Beginner/Intermediate aliases (host assert) and MV Play passes on a fresh account", "hook": "ready", "required": true},
+    "C6": {"what": "per-member lighting skip on the batch client", "hook": "ready", "required": true},
+    "C7": {"what": "DoF children: no regression on the batch client and the H APK", "hook": "ready", "required": true},
+    "C8": {"what": "st003 texture/skin-weight smoke and dumpsys meminfo (inside G6)", "hook": "todo", "required": true, "needs": "the G6 route-R job (C3f)"},
+    "C9": {"what": "the signed Elichika APK built at H installs, seeds and upgrades", "hook": "ready", "required": true},
+    "C10": {"what": "the batch GL client plays stock MV 10015 with no pack", "hook": "ready", "required": true},
+    "C11": {"what": "same character in the same costume in two slots loads and plays (Susume, 0510, 0540, 0550)", "hook": "ready", "required": true}
+  }
+}

@@ -1,4 +1,4 @@
-name: Read node scaling in signed Android Original (0510 / 0540 / 0550 / 0340 / 0340-edited / 0540-edited / 0550-edited), same-member MV and member lighting in the GL client
+name: Read node scaling in signed Android Original (0510 / 0540 / 0550 / 0340 / 0340-edited / 0540-edited / 0550-edited), same-member MV and member lighting in the GL client, and the one batched device check
 
 on:
   workflow_dispatch:
@@ -7,14 +7,16 @@ on:
         description: Source song profile in .github/qa/0510-review/nodescale-profiles.json
         required: true
         type: choice
-        options: ['0510', '0540', '0550', '0340', '0340-edited', '0540-edited', '0550-edited', '0340-same-member', '0340-same-member-stock', '0340-lighting']
+        options: ['0510', '0540', '0550', '0340', '0340-edited', '0540-edited', '0550-edited', '0340-same-member', '0340-same-member-stock', '0340-lighting', 'batch']
       package_sha256:
-        description: SHA-256 of the baseline (currently delivered) .sifasmv
-        required: true
+        description: SHA-256 of the baseline (currently delivered) .sifasmv (empty for song=batch)
+        required: false
+        default: ''
         type: string
       package_bytes:
-        description: Exact byte count of the baseline .sifasmv
-        required: true
+        description: Exact byte count of the baseline .sifasmv (empty for song=batch)
+        required: false
+        default: ''
         type: string
       candidate_sha256:
         description: SHA-256 of the candidate .sifasmv, or of the edited-suit archive for an edited profile (empty for a single-pack profile)
@@ -23,6 +25,16 @@ on:
         type: string
       candidate_bytes:
         description: Exact byte count of the candidate .sifasmv or edited-suit archive (empty for a single-pack profile)
+        required: false
+        default: ''
+        type: string
+      batch_manifest:
+        description: song=batch only - the compact manifest from batch_preflight.py --manifest-out (read only through env by .github/qa/batch/batch_lanes.py)
+        required: false
+        default: ''
+        type: string
+      jobs:
+        description: song=batch only - comma list of batch job keys to run (empty = every job in the manifest)
         required: false
         default: ''
         type: string
@@ -35,7 +47,7 @@ jobs:
       github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
       github.event.repository.private == false &&
       github.ref == 'refs/heads/ccr-5c391b05-pzx2eo' && !startsWith(inputs.song, '0340-same-member') &&
-      inputs.song != '0340-lighting'
+      inputs.song != '0340-lighting' && inputs.song != 'batch'
     permissions:
       actions: read
       contents: write
@@ -762,3 +774,677 @@ jobs:
             done
           fi
           sudo rm -rf -- "$RUNNER_TEMP/lighting-input" "$RUNNER_TEMP/member-lighting-out" "$RUNNER_TEMP/member-lighting-evidence.der" "$RUNNER_TEMP/lighting-clients"
+
+  # ---------------------------------------------------------------------------------------------------------------
+  # song=batch: the one batched device check (.github/qa/batch/README.md). Every pack, suit archive and predecessor
+  # arrives by the batch_manifest input (read only through env by batch_lanes.py, never interpolated into a run line);
+  # the committed job table, the H APK pin and the fail-closed check hooks are in .github/qa/batch.
+  batch-plan:
+    if: >-
+      github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/ccr-5c391b05-pzx2eo' && inputs.song == 'batch'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      head: ${{ steps.plan.outputs.head }}
+      original: ${{ steps.plan.outputs.original }}
+      gl: ${{ steps.plan.outputs.gl }}
+      stored: ${{ steps.plan.outputs.stored }}
+      client: ${{ steps.plan.outputs.client }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/qa/batch
+            .github/qa/0510-review/nodescale-profiles.json
+            .github/qa/member-lighting/scenarios.json
+          sparse-checkout-cone-mode: false
+      - name: Check the batch manifest, the job subset and the fail-closed hooks
+        id: plan
+        env:
+          BATCH_MANIFEST: ${{ inputs.batch_manifest }}
+          BATCH_JOBS: ${{ inputs.jobs }}
+          PACK_SHA: ${{ inputs.package_sha256 }}
+          PACK_BYTES: ${{ inputs.package_bytes }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha256 }}
+          CANDIDATE_BYTES: ${{ inputs.candidate_bytes }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == 'refs/heads/ccr-5c391b05-pzx2eo' && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          # The single-song inputs carry nothing in a batch.
+          [[ -z "$PACK_SHA$PACK_BYTES$CANDIDATE_SHA$CANDIDATE_BYTES" ]]
+          python3 -I -B .github/qa/batch/batch_lanes.py self-test
+          python3 -I -B .github/qa/batch/batch_lanes.py plan --github-output "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+
+  # The batch GL client: the published 2026.12.08.2 APK with only libfovmod.so rebuilt from the batch head H.
+  batch-client:
+    needs: batch-plan
+    if: >-
+      github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/ccr-5c391b05-pzx2eo' && inputs.song == 'batch' &&
+      needs.batch-plan.outputs.client == 'true'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      BATCH_MANIFEST: ${{ inputs.batch_manifest }}
+      BATCH_HEAD: ${{ needs.batch-plan.outputs.head }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/qa/batch
+            .github/qa/0510-review/nodescale-profiles.json
+            .github/qa/member-lighting
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: tagundo/elichika
+          ref: ${{ needs.batch-plan.outputs.head }}
+          path: batch-head
+          fetch-depth: 60
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '11076708'
+          packages: 'build-tools;34.0.0 ndk;28.2.13676358'
+      - name: Check the batch head and run the helper host tests at H
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I -B .github/qa/batch/batch_lanes.py check --head "$(git -C batch-head rev-parse HEAD)"
+          cd batch-head/sifas-client/ci/sifas_mv_export/android
+          python3 -B -m unittest -v test_mv_member_lighting test_mv_source_diffusion
+      - name: Build the batch client
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          pins=.github/qa/batch/batch.json
+          [[ "$BATCH_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          mkdir "$RUNNER_TEMP/release"
+          gh release download "$(jq -er .client.release "$pins")" --repo tagundo/elichika \
+            --pattern "$(jq -er .client.name "$pins")" --dir "$RUNNER_TEMP/release"
+          release="$RUNNER_TEMP/release/$(jq -er .client.name "$pins")"
+          printf '%s  %s\n' "$(jq -er .client.sha256 "$pins")" "$release" | sha256sum --check
+          allow=()
+          while IFS= read -r prefix; do allow+=(--allow-prefix "$prefix"); done < <(jq -er '.client.allowPrefixes[]' "$pins")
+          while IFS= read -r file; do allow+=(--allow-file "$file"); done < <(jq -er '.client.allowFiles[]' "$pins")
+          out="$RUNNER_TEMP/batch-client"
+          python3 -B .github/qa/member-lighting/build_clients.py --repo "$GITHUB_WORKSPACE/batch-head" \
+            --sdk "$ANDROID_SDK_ROOT" --release-apk "$release" --scenarios "$pins" --work "$RUNNER_TEMP/batch-build" \
+            --out "$out" --base-commit "$(jq -er .client.baseCommit "$pins")" "${allow[@]}" \
+            --max-depth "$(jq -er .client.maxDepth "$pins")" --lineage-base "$(jq -er .lineageBase "$pins")" \
+            --expect-head "$BATCH_HEAD"
+          tools="$ANDROID_SDK_ROOT/build-tools/34.0.0"
+          name="LLAS_GL_FOVMOD_2026.12.08.2-batch-${BATCH_HEAD::12}.apk"
+          "$tools/zipalign" -p -f 4 "$out/fixed-unaligned.apk" "$out/aligned.apk"
+          "$tools/zipalign" -c 4 "$out/aligned.apk"
+          rm "$out/fixed-unaligned.apk"
+          # A one-run signing key: the batch client is a disposable QA client, never a release.
+          keystore="$RUNNER_TEMP/batch-build/one-run.p12"
+          QA_KS_PASS=$(openssl rand -hex 24)
+          export QA_KS_PASS
+          keytool -genkeypair -noprompt -keystore "$keystore" -storetype PKCS12 -storepass:env QA_KS_PASS \
+            -alias qa -keyalg RSA -keysize 2048 -validity 3 -dname "CN=Elichika batch QA run $GITHUB_RUN_ID"
+          "$tools/apksigner" sign --ks "$keystore" --ks-pass env:QA_KS_PASS --ks-key-alias qa \
+            --v4-signing-enabled false --out "$out/$name" "$out/aligned.apk"
+          unlink "$keystore"
+          unset QA_KS_PASS
+          rm "$out/aligned.apk"
+          signer=$("$tools/apksigner" verify --print-certs "$out/$name" |
+            awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' | sort -u)
+          [[ "$signer" =~ ^[0-9a-f]{64}$ && "$signer" != "$(jq -er .client.signer "$pins")" ]]
+          jq --arg name "$name" --arg sha "$(sha256sum "$out/$name" | cut -d' ' -f1)" --arg signer "$signer" \
+            '.fixed += {apk: $name, apkSha256: $sha, signer: $signer}' "$out/clients.json" > "$out/clients.next"
+          mv "$out/clients.next" "$out/clients.json"
+          [[ $(jq -er .commit "$out/clients.json") == "$BATCH_HEAD" ]]
+          cat "$out/clients.json"
+          ls -l "$out"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: batch-client-attempt${{ github.run_attempt }}
+          path: ${{ runner.temp }}/batch-client/
+          if-no-files-found: error
+          retention-days: 3
+
+  # Route O: the edited node-scaling profiles on the signed Elichika APK built at H.
+  batch-original:
+    needs: batch-plan
+    if: >-
+      github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/ccr-5c391b05-pzx2eo' && inputs.song == 'batch' &&
+      needs.batch-plan.outputs.original != '[]'
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.batch-plan.outputs.original) }}
+    env:
+      JOB: ${{ matrix.job }}
+      BATCH_MANIFEST: ${{ inputs.batch_manifest }}
+      BATCH_HEAD: ${{ needs.batch-plan.outputs.head }}
+      OFFICIAL_SIGNER: fed020601692d2e759286831ad229f0c8e4562a8e90f9067d7472fa5fc99f930
+      REDROID: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/qa/0510-review
+            .github/qa/batch
+            .github/qa/member-lighting/scenarios.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: tagundo/elichika
+          ref: f6d6c08b552c7d8b036e8deb1c4ff39aacea9b5d
+          path: original-qa
+          sparse-checkout: |
+            qa/native-mv/local-app
+            qa/native-mv/private-relay
+            qa-mvdump
+          persist-credentials: false
+
+      - name: Read this job's lanes and pins from the batch manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/nodescale-review"
+          mkdir "$work"
+          lanes=.github/qa/batch/batch_lanes.py
+          song=$(python3 -I -B "$lanes" job --job "$JOB" --field profile)
+          [[ "$song" =~ ^(0510|0540|0550|0340)-edited$ ]]
+          python3 -I -B "$lanes" lanes --job "$JOB" --head "$BATCH_HEAD" > "$work/lanes.txt"
+          python3 -I -B "$lanes" pins --job "$JOB" --head "$BATCH_HEAD" > "$work/batch-pins.json"
+          printf 'SONG=%s\n' "$song" >> "$GITHUB_ENV"
+          cat "$work/lanes.txt"
+
+      - name: Authenticate the signed APK built at H and its native helper
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/nodescale-review"
+          apk=$(jq -c .signedApk "$work/batch-pins.json")
+          apk_run=$(jq -er '.run' <<< "$apk")
+          apk_head=$(jq -er '.head' <<< "$apk")
+          apk_sha=$(jq -er '.sha256' <<< "$apk")
+          apk_version=$(jq -er '.version' <<< "$apk")
+          apk_code=$(jq -er '.code' <<< "$apk")
+          [[ "$apk_run" =~ ^[1-9][0-9]*$ && "$apk_head" == "$BATCH_HEAD" && "$apk_sha" =~ ^[0-9a-f]{64}$ &&
+             "$apk_version" =~ ^20[0-9]{2}\.[0-9]{2}\.[0-9]{2}(\.[0-9]+)?$ && "$apk_code" =~ ^[0-9]{10}$ ]]
+          python3 -B .github/qa/0510-review/fetch-signed-review-apk.py \
+            --id "$apk_run" --sha "$apk_head" --version "$apk_version" --output "$work"
+          [[ $(cat "$work/apk.sha") == "$apk_sha" ]]
+          printf 'SIGNED_APP_VERSION=%s\nSIGNED_APP_CODE=%s\n' "$apk_version" "$apk_code" >> "$GITHUB_ENV"
+
+      - name: Prepare a disposable rooted ARM64 Android device
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/nodescale-review"
+          test "$(uname -m)" = aarch64
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends adb apksigner aapt tcpdump python3-venv
+          signer=$(apksigner verify --print-certs "$work/release.apk" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print tolower($NF)}' | sort -u)
+          [[ "$signer" == "$OFFICIAL_SIGNER" ]]
+          aapt dump badging "$work/release.apk" > "$work/apk-badging"
+          grep -Fq "package: name='com.tagundo.elichika' versionCode='$SIGNED_APP_CODE' versionName='$SIGNED_APP_VERSION'" "$work/apk-badging"
+          ! grep -q '^application-debuggable' "$work/apk-badging"
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          mkdir "$work/android-data"
+          docker run --detach --privileged --name nodescale-review-android --publish 127.0.0.1:5555:5555 \
+            --volume "$work/android-data:/data" "$REDROID" androidboot.use_memfd=true \
+            androidboot.redroid_gpu_mode=guest androidboot.redroid_width=1600 androidboot.redroid_height=1200 \
+            androidboot.redroid_fps=30 ro.secure=0
+          python3 -m venv "$work/venv"
+          "$work/venv/bin/pip" install --disable-pip-version-check \
+            websockets==15.0.1 Pillow==11.0.0 frida==16.6.6 cryptography==46.0.5
+          curl -q -fsSL --retry 3 --max-time 60 'https://raw.githubusercontent.com/tagundo/elichika/c04501f6ad25184dd63deadd9e976e835756ad2c/qa/unity_main_tid.py' -o "$work/unity-main.py"
+          printf '%s  %s\n' 81b9238cbd4c214e1f39d5d8f9c9296a816a64c9e8574acbc58e7526c9e7432f "$work/unity-main.py" | sha256sum --check --status
+          curl -q -fsSL --retry 3 --max-time 60 'https://github.com/frida/frida/releases/download/16.6.6/frida-server-16.6.6-android-arm64.xz' -o "$work/frida.xz"
+          printf '%s  %s\n' 65770e25c81e5a2d83d6d11f6529701ebe22dce73d3e38d515881f036b77f7d9 "$work/frida.xz" | sha256sum --check --status
+          xz -dc "$work/frida.xz" > "$work/frida"
+
+      - name: Receive this job's files via its single-use sealed relay lanes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/nodescale-review"
+          [[ "$GITHUB_REPOSITORY" == 'tagundo/elichika' &&
+             "$GITHUB_REF" == 'refs/heads/ccr-5c391b05-pzx2eo' &&
+             "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ &&
+             "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          relay="$GITHUB_WORKSPACE/original-qa/qa/native-mv/private-relay/sifac_ribbon_qa_relay.py"
+          # f6d6c08b relay (96 MiB limit); lane <attempt><two-digit batch lane>.
+          while read -r lane role bytes sha; do
+            case "$role" in
+              pack_*) output="$work/baseline.sifasmv";;
+              suits_*) output="$work/suits.zip";;
+              pred_*) output="$work/predecessor.sifasmv";;
+              *) exit 1;;
+            esac
+            if ! "$work/venv/bin/python" -B "$relay" receive \
+              --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "${GITHUB_RUN_ATTEMPT}${lane}" \
+              --commit "$GITHUB_SHA" --output "$output" --bytes "$bytes" --sha256 "$sha" \
+              >> "$work/relay.log" 2>&1; then
+              echo "Lane ${GITHUB_RUN_ATTEMPT}${lane} ($role) delivered nothing."
+              exit 1
+            fi
+            printf '%s  %s\n' "$sha" "$output" | sha256sum --check --status
+            echo "received $role on lane ${GITHUB_RUN_ATTEMPT}${lane}"
+          done < "$work/lanes.txt"
+
+      - name: Open the exact packs and read node scaling at the held and stage cues
+        id: read
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/nodescale-review"
+          scripts="$GITHUB_WORKSPACE/.github/qa/0510-review"
+          profile=$(jq -ec --arg song "$SONG" '.songs[$song]' "$scripts/nodescale-profiles.json")
+          [[ $(jq -er .mode <<< "$profile") == edited ]]
+          source_song=$(jq -er .sourceSong <<< "$profile")
+          duration=$(jq -er .durationSeconds <<< "$profile")
+          mapfile -t members < <(jq -er '.members[]' <<< "$profile")
+          pack_sha=$(jq -er .baselinePackage.sha256 "$work/batch-pins.json")
+          suits_sha=$(jq -er .suitsArchive.sha256 "$work/batch-pins.json")
+          guest=$(docker inspect --format '{{.State.Pid}}' nodescale-review-android)
+          sudo nsenter -t "$guest" -n timeout 1500 tcpdump -n -p -A -l -s 160 -i lo \
+            'ip and tcp dst port 8770 and tcp[((tcp[12] & 0xf0) >> 2):4] = 0x47455420' \
+            > "$work/headers.log" 2> "$work/observer.log" &
+          observer=$!
+          trap 'sudo kill "$observer" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 20); do
+            if grep -q 'listening on lo' "$work/observer.log"; then break; fi
+            sleep 1
+          done
+          grep -q 'listening on lo' "$work/observer.log"
+          export PYTHONPATH="$GITHUB_WORKSPACE/original-qa/qa/native-mv/local-app"
+          stale=()
+          stale_id=$(jq -r '.manifestNicoCostumeId // empty' <<< "$profile")
+          if [[ -n "$stale_id" ]]; then
+            [[ "$stale_id" =~ ^[1-9][0-9]{0,9}$ ]]
+            stale=(--stale-manifest-costume "$stale_id")
+          fi
+          candidate=(--suits "$work/suits.zip" --suits-sha256 "$suits_sha")
+          result=0
+          {
+            "$work/venv/bin/python" -B "$scripts/native-song-pins.py" --pack "$work/baseline.sifasmv" \
+              --sha256 "$pack_sha" --source-song "$source_song" --target standalone --duration-seconds "$duration" \
+              --members "${members[@]}" "${stale[@]}" > "$work/pins.json" &&
+            if [[ -f "$work/predecessor.sifasmv" ]]; then
+              pre_sha=$(jq -er .predecessorPackage.sha256 "$work/batch-pins.json") &&
+              "$work/venv/bin/python" -B "$scripts/native-song-pins.py" --pack "$work/predecessor.sifasmv" \
+                --sha256 "$pre_sha" --source-song "$source_song" --target standalone --duration-seconds "$duration" \
+                --members "${members[@]}" > "$work/predecessor-pins.json" &&
+              candidate+=(--predecessor "$work/predecessor.sifasmv" --predecessor-sha256 "$pre_sha"
+                          --predecessor-pins "$work/predecessor-pins.json")
+            fi &&
+            "$work/venv/bin/python" -B "$scripts/verify-signed-nodescale.py" --song "$SONG" \
+              --apk "$work/release.apk" --apk-sha256 "$(cat "$work/apk.sha")" \
+              --pack "$work/baseline.sifasmv" --pack-sha256 "$pack_sha" --pins "$work/pins.json" "${candidate[@]}" \
+              --batch-pins "$work/batch-pins.json" \
+              --signed-input "$work/signed-input.json" --serial 127.0.0.1:5555 --report "$work/result.json" \
+              --capture "$work/headers.log" --frames "$work/frames" --post-observer-server "$work/frida" \
+              --post-observer-toolkit "$work/unity-main.py"
+          } > "$work/verifier.log" 2>&1 || result=$?
+          if [[ "$result" == 0 ]] &&
+             jq -e --arg status "PASS_SIGNED_NODESCALE_$SONG" '.status == $status and .phase == "finished"' "$work/result.json" >/dev/null; then
+            echo "PASS_SIGNED_NODESCALE_$SONG"
+          else
+            echo 'The node-scaling readback did not pass. Review the owner-sealed evidence.'
+            exit 1
+          fi
+
+      - name: Write the per-check result
+        if: ${{ always() && !cancelled() }}
+        env:
+          READ_OUTCOME: ${{ steps.read.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/nodescale-review"
+          [[ -d "$work" ]] || exit 0
+          python3 -I -B .github/qa/batch/batch_result.py write --job "$JOB" --step-outcome "$READ_OUTCOME" \
+            --verifier "$work/result.json" --out "$work/batch-result.json"
+
+      - name: Seal test evidence for the owner recipient
+        id: seal
+        if: ${{ always() && !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/nodescale-review"
+          [[ -s "$work/verifier.log" || -e "$work/result.json" || -e "$work/batch-result.json" ]] || exit 0
+          cd "$work"
+          shopt -s nullglob
+          files=(frames/*.png)
+          for name in verifier.log result.json batch-result.json batch-pins.json lanes.txt; do
+            if [[ -f "$name" ]]; then files+=("$name"); fi
+          done
+          python3 -m zipfile -c evidence.zip "${files[@]}"
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in evidence.zip -out evidence.der \
+            "$GITHUB_WORKSPACE/.github/qa/0510-review/recipient.pem"
+          unlink evidence.zip
+          echo 'present=true' >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() && !cancelled() && steps.seal.outputs.present == 'true' }}
+        with:
+          name: sealed-batch-${{ matrix.job }}-attempt${{ github.run_attempt }}
+          path: ${{ runner.temp }}/nodescale-review/evidence.der
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+      - name: Retire the disposable device, scratch files and relay lanes
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker rm -f nodescale-review-android >/dev/null 2>&1 || true
+          work="$RUNNER_TEMP/nodescale-review"
+          if [[ -f "$work/lanes.txt" && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
+            while read -r lane _; do
+              [[ "$lane" =~ ^[0-9]{2}$ ]] || continue
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/codex/0540-r7-qa-transfer-$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT}$lane" >/dev/null 2>&1 || true
+            done < "$work/lanes.txt"
+          fi
+          sudo rm -rf -- "$work"
+
+  # Route G: the GL client on Redroid ARM64 with the host Go server built from H (same-member and lighting routes).
+  batch-gl:
+    needs: [batch-plan, batch-client]
+    if: >-
+      github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/ccr-5c391b05-pzx2eo' && inputs.song == 'batch' &&
+      needs.batch-plan.outputs.gl != '[]' && needs.batch-client.result == 'success'
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJSON(needs.batch-plan.outputs.gl) }}
+    env:
+      JOB: ${{ matrix.job }}
+      BATCH_MANIFEST: ${{ inputs.batch_manifest }}
+      BATCH_HEAD: ${{ needs.batch-plan.outputs.head }}
+      REDROID_IMAGE: redroid/redroid@sha256:0a611199ba2e0b5d60af39b3327a517f6407231f4352114ed3bd3cbfe2be69aa
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/qa/same-member
+            .github/qa/member-lighting
+            .github/qa/batch
+            .github/qa/0510-review/nodescale-profiles.json
+            .github/qa/0510-review/recipient.pem
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: tagundo/elichika
+          ref: f6d6c08b552c7d8b036e8deb1c4ff39aacea9b5d
+          path: relay-qa
+          sparse-checkout: qa/native-mv/private-relay
+          persist-credentials: false
+
+      - name: Receive this job's packs via its single-use sealed relay lanes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/batch-gl-input"
+          mkdir "$work"
+          [[ "$GITHUB_REPOSITORY" == 'tagundo/elichika' && "$GITHUB_REF" == 'refs/heads/ccr-5c391b05-pzx2eo' &&
+             "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ &&
+             "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          lanes=.github/qa/batch/batch_lanes.py
+          kind=$(python3 -I -B "$lanes" job --job "$JOB" --field kind)
+          client=$(python3 -I -B "$lanes" job --job "$JOB" --field client)
+          [[ "$kind" =~ ^(same-member|lighting)$ && "$client" =~ ^(batch|published)$ ]]
+          printf 'KIND=%s\nCLIENT_FROM=%s\n' "$kind" "$client" >> "$GITHUB_ENV"
+          python3 -I -B "$lanes" lanes --job "$JOB" --head "$BATCH_HEAD" > "$work/lanes.txt"
+          cat "$work/lanes.txt"
+          [[ -s "$work/lanes.txt" ]] || exit 0
+          python3 -m venv "$work/relay"
+          "$work/relay/bin/pip" install --disable-pip-version-check -q cryptography==46.0.5
+          while read -r lane role bytes sha; do
+            case "$kind:$role" in
+              same-member:pack_*|lighting:pack_0340) output="$work/pack.sifasmv";;
+              lighting:pred_0550) output="$work/clone.sifasmv";;
+              *) exit 1;;
+            esac
+            # f6d6c08b relay (96 MiB limit); lane <attempt><two-digit batch lane>.
+            if ! "$work/relay/bin/python" -B relay-qa/qa/native-mv/private-relay/sifac_ribbon_qa_relay.py receive \
+              --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" --attempt "${GITHUB_RUN_ATTEMPT}${lane}" \
+              --commit "$GITHUB_SHA" --output "$output" --bytes "$bytes" --sha256 "$sha" > "$work/relay-$lane.log" 2>&1; then
+              echo "Lane ${GITHUB_RUN_ATTEMPT}${lane} ($role) delivered nothing."
+              exit 1
+            fi
+            printf '%s  %s\n' "$sha" "$output" | sha256sum --check --status
+            echo "received $role on lane ${GITHUB_RUN_ATTEMPT}${lane}"
+          done < "$work/lanes.txt"
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: tagundo/elichika
+          ref: c6b459dd17e414774028defcac389cfe0b941c13
+          path: standalone-qa
+          sparse-checkout: |
+            qa/native-mv/standalone
+            qa-mv
+            qa-mvdump
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: tagundo/elichika
+          ref: ${{ needs.batch-plan.outputs.head }}
+          path: batch-server
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22.12'
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: batch-client-attempt${{ github.run_attempt }}
+          path: ${{ runner.temp }}/batch-client
+
+      - name: Prepare native ARM64 Android, the server at H, this job's pins and its client
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$RUNNER_TEMP/batch-gl-input"
+          clients="$RUNNER_TEMP/batch-client"
+          lanes=.github/qa/batch/batch_lanes.py
+          [[ $(jq -er .standalone .github/qa/batch/batch.json) == $(git -C standalone-qa rev-parse HEAD) ]]
+          python3 -I -B "$lanes" check --head "$(git -C batch-server rev-parse HEAD)"
+          [[ $(jq -er .commit "$clients/clients.json") == "$BATCH_HEAD" ]]
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends adb apksigner aapt python3-venv unzip
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          git -C batch-server submodule update --init --recursive --depth 1 assets modtools
+          python3 -I -B "$lanes" gl-pins --job "$JOB" --head "$BATCH_HEAD" --clients "$clients/clients.json" \
+            > "$RUNNER_TEMP/batch-pins.json"
+          pins="$RUNNER_TEMP/batch-pins.json"
+          if [[ "$CLIENT_FROM" == published ]]; then
+            gh release download "$(jq -er .client.release "$pins")" --repo tagundo/elichika \
+              --pattern "$(jq -er .client.name "$pins")" --dir "$clients"
+            printf '%s  %s\n' "$(jq -er .client.sha256 "$pins")" "$clients/$(jq -er .client.name "$pins")" | sha256sum --check
+            printf '%s\n%s\n%s\n' "$clients/$(jq -er .client.name "$pins")" "$(jq -er .client.signer "$pins")" release \
+              > "$RUNNER_TEMP/client.txt"
+          else
+            printf '%s  %s\n' "$(jq -er .fixed.apkSha256 "$clients/clients.json")" \
+              "$clients/$(jq -er .fixed.apk "$clients/clients.json")" | sha256sum --check
+            printf '%s\n%s\n%s\n' "$clients/$(jq -er .fixed.apk "$clients/clients.json")" \
+              "$(jq -er .fixed.signer "$clients/clients.json")" fixed > "$RUNNER_TEMP/client.txt"
+          fi
+          cat "$RUNNER_TEMP/client.txt" "$pins"
+
+      - name: Play the MV on the GL route (${{ matrix.job }})
+        id: play
+        # A step timeout fails the step and still lets the sealing steps run (a job timeout cancels them).
+        timeout-minutes: 80
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/batch-gl-input"
+          export QA_BATCH=1 QA_BATCH_PINS="$RUNNER_TEMP/batch-pins.json"
+          client_apk=$(sed -n 1p "$RUNNER_TEMP/client.txt")
+          pack=-
+          if [[ -f "$work/pack.sifasmv" ]]; then pack="$work/pack.sifasmv"; fi
+          clone=-
+          if [[ -f "$work/clone.sifasmv" ]]; then clone="$work/clone.sifasmv"; fi
+          trap 'for f in "$pack" "$clone"; do if [[ "$f" != - ]]; then unlink "$f" 2>/dev/null || true; fi; done' EXIT
+          if [[ "$KIND" == same-member ]]; then
+            scenario=$(python3 -I -B .github/qa/batch/batch_lanes.py job --job "$JOB" --field scenario)
+            bash .github/qa/same-member/run_same_member.sh "$scenario" "$client_apk" "$pack" \
+              "$RUNNER_TEMP/batch-gl-out" "$GITHUB_WORKSPACE/batch-server" "$GITHUB_WORKSPACE/standalone-qa"
+          else
+            deck=$(python3 -I -B .github/qa/batch/batch_lanes.py job --job "$JOB" --field deck)
+            bash .github/qa/member-lighting/run_member_lighting.sh "$(sed -n 3p "$RUNNER_TEMP/client.txt")" "$deck" \
+              "$client_apk" "$(sed -n 2p "$RUNNER_TEMP/client.txt")" "$RUNNER_TEMP/batch-client/clients.json" "$pack" \
+              "$clone" "$RUNNER_TEMP/batch-gl-out" "$GITHUB_WORKSPACE/batch-server" "$GITHUB_WORKSPACE/standalone-qa"
+          fi
+
+      - name: Write the per-check result
+        if: ${{ always() && !cancelled() }}
+        env:
+          PLAY_OUTCOME: ${{ steps.play.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/batch-gl-out"
+          [[ -d "$out" ]] || exit 0
+          python3 -I -B .github/qa/batch/batch_result.py write --job "$JOB" --step-outcome "$PLAY_OUTCOME" \
+            --watch "$out/watch/same-member-result.json" --aliases "$out/aliases.json" --out "$out/batch-result.json"
+
+      - name: Seal the evidence for the owner recipient
+        id: seal
+        if: ${{ always() && !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          out="$RUNNER_TEMP/batch-gl-out"
+          [[ -d "$out" ]] || exit 0
+          if [[ -f "$RUNNER_TEMP/batch-client/clients.json" ]]; then cp "$RUNNER_TEMP/batch-client/clients.json" "$out/clients.json"; fi
+          if [[ -f "$RUNNER_TEMP/batch-pins.json" ]]; then cp "$RUNNER_TEMP/batch-pins.json" "$out/batch-pins.json"; fi
+          cd "$out"
+          # Keep every watcher screenshot; of the navigation screenshots keep the newest 40.
+          if [[ -d navigation-evidence ]]; then
+            find navigation-evidence -name '*.png' -printf '%T@ %p\n' | sort -rn | tail -n +41 | cut -d' ' -f2- |
+              while IFS= read -r old; do rm -f -- "$old"; done
+          fi
+          python3 -m zipfile -c "$RUNNER_TEMP/batch-gl-evidence.zip" .
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/batch-gl-evidence.zip" \
+            -out "$RUNNER_TEMP/batch-gl-evidence.der" "$GITHUB_WORKSPACE/.github/qa/0510-review/recipient.pem"
+          unlink "$RUNNER_TEMP/batch-gl-evidence.zip"
+          ls -l "$RUNNER_TEMP/batch-gl-evidence.der"
+          echo 'present=true' >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() && !cancelled() && steps.seal.outputs.present == 'true' }}
+        with:
+          name: sealed-batch-${{ matrix.job }}-attempt${{ github.run_attempt }}
+          path: ${{ runner.temp }}/batch-gl-evidence.der
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+      - name: Retire the disposable device, scratch files and relay lanes
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker rm -f same-member-gl member-lighting-gl >/dev/null 2>&1 || true
+          work="$RUNNER_TEMP/batch-gl-input"
+          if [[ -f "$work/lanes.txt" && "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; then
+            while read -r lane _; do
+              [[ "$lane" =~ ^[0-9]{2}$ ]] || continue
+              gh api --method DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/codex/0540-r7-qa-transfer-$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT}$lane" >/dev/null 2>&1 || true
+            done < "$work/lanes.txt"
+          fi
+          sudo rm -rf -- "$work" "$RUNNER_TEMP/batch-gl-out" "$RUNNER_TEMP/batch-gl-evidence.der" "$RUNNER_TEMP/batch-client" \
+            "$RUNNER_TEMP/batch-pins.json" "$RUNNER_TEMP/client.txt"
+
+  # Route R (G6, checks C3f/C8): stored stage takes on the plain registered standalone route. TODO hook, fails closed:
+  # it needs a QA-only producer opt-in for take_storage=stored, the 0540@st003 stored fixture (lane 20), and
+  # run_registered_standalone.sh with REGISTERED_STANDALONE_STORED_TAKES(+_CAPTURE), check_stored_take_capture.py and
+  # dumpsys meminfo at the peak cue. batch-plan refuses while C3f is required and not ready, so this only runs if the
+  # hook is marked ready without the route being written.
+  batch-stored:
+    needs: batch-plan
+    if: >-
+      github.repository == 'tagundo/elichika' && github.event_name == 'workflow_dispatch' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/ccr-5c391b05-pzx2eo' && inputs.song == 'batch' &&
+      needs.batch-plan.outputs.stored != '[]'
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: The stored-take route is not written yet
+        shell: bash
+        run: |
+          echo 'TODO(C3f/C8): route R for stored takes (fixture, QA-only opt-in, observer kit job) is not written.'
+          exit 1

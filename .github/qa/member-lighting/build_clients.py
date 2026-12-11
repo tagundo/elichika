@@ -5,6 +5,12 @@
 - fixed: the same APK with only lib/arm64-v8a/libfovmod.so replaced by the helper built from this commit.
   This commit may differ from the base commit only in the three lighting files (git diff is checked).
 
+Batch mode (song=batch): --repo is a checkout of the batch head H (fetch depth 60), --base-commit is a lineage
+commit whose sifas_mv_export tree reproduces the release helper (e7351c18: same tree 9d7a189c as d3e76f0f, which
+is not an ancestor of the lineage), and the allow-list is a set of path prefixes and files (--allow-prefix
+sifas-client/ci/sifas_mv_export/android/ --allow-file sifas-client/ci/sifas_mv_export/source-lock-MV.json).
+The base must be in the checkout and at most --max-depth commits below H, and H must contain --lineage-base.
+
 The helper is built with the repository's own build_android_mv.compile_helper() (NDK 28.2.13676358, the
 sifas-client-build.yml recipe). Signing, alignment and signer checks are done by the workflow step.
 The output also pins, for each helper, two local functions the device watcher calls (code bytes included):
@@ -116,6 +122,29 @@ def swap_helper(source, destination, helper_name, helper):
         require(changed == [helper_name], f"members other than the helper changed: {changed}")
 
 
+def allowed(changed, files, prefixes):
+    """Changed sifas-client paths outside the allow-list (exact files, or paths under a prefix ending in '/')."""
+    require(all(prefix.endswith("/") for prefix in prefixes), "allow prefixes must end with '/'")
+    return [path for path in changed if path not in files and not any(path.startswith(p) for p in prefixes)]
+
+
+def check_base(repo, base, head, max_depth, lineage_base=None):
+    """The base commit is in the (shallow) checkout, an ancestor of head and within max_depth commits."""
+    require(re.fullmatch(r"[0-9a-f]{40}", base or "") is not None, "the base commit must be a full sha")
+    present = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{base}^{{commit}}"],
+                             capture_output=True).returncode == 0
+    require(present, f"the base commit {base} is not in the checkout (fetch depth too small, or not on this lineage)")
+    require(subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", base, head],
+                           capture_output=True).returncode == 0, f"the base commit {base} is not an ancestor of {head}")
+    depth = int(git(repo, "rev-list", "--count", f"{base}..{head}").strip())
+    require(depth <= max_depth, f"the base commit is {depth} commits below {head} (limit {max_depth})")
+    if lineage_base:
+        require(subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", lineage_base, head],
+                               capture_output=True).returncode == 0,
+                f"{head} does not contain the lineage base {lineage_base}")
+    return depth
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, required=True, help="Full checkout of this commit (with history).")
@@ -124,6 +153,12 @@ def main():
     parser.add_argument("--scenarios", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--base-commit", help="batch: base commit instead of the scenarios' baseCommit")
+    parser.add_argument("--allow-prefix", action="append", default=[], help="batch: allowed sifas-client prefix")
+    parser.add_argument("--allow-file", action="append", default=[], help="batch: allowed sifas-client file")
+    parser.add_argument("--max-depth", type=int, default=59, help="batch: base at most this many commits below head")
+    parser.add_argument("--lineage-base", help="batch: head must contain this commit")
+    parser.add_argument("--expect-head", help="batch: the checkout must be exactly this commit")
     args = parser.parse_args()
     pins = json.loads(args.scenarios.read_text(encoding="utf-8"))["client"]
     repo, work, out = args.repo.resolve(strict=True), args.work, args.out
@@ -132,11 +167,22 @@ def main():
     out.mkdir(mode=0o700)
     require(sha(args.release_apk) == pins["sha256"], "the release APK differs from its pin")
     head = git(repo, "rev-parse", "HEAD").strip()
-    base = pins["baseCommit"]
-    git(repo, "merge-base", "--is-ancestor", base, head)
+    batch = bool(args.base_commit)
+    require(batch == bool(args.allow_prefix or args.allow_file) == bool(args.expect_head),
+            "batch mode needs --base-commit, an allow-list and --expect-head together")
+    base = args.base_commit or pins["baseCommit"]
+    if batch:
+        require(head == args.expect_head, f"the checkout {head} is not the batch head {args.expect_head}")
+        depth = check_base(repo, base, head, args.max_depth, args.lineage_base)
+    else:
+        git(repo, "merge-base", "--is-ancestor", base, head)
     changed = sorted(git(repo, "diff", "--name-only", base, head, "--", "sifas-client").split())
-    require(changed == sorted(pins["lightingFiles"]),
-            f"sifas-client differs from the base commit in more than the lighting files: {changed}")
+    if batch:
+        outside = allowed(changed, set(args.allow_file), args.allow_prefix)
+        require(not outside, f"sifas-client differs from the base commit outside the allow-list: {outside}")
+    else:
+        require(changed == sorted(pins["lightingFiles"]),
+                f"sifas-client differs from the base commit in more than the lighting files: {changed}")
 
     base_tree = work / "base-tree"
     git(repo, "worktree", "add", "--detach", str(base_tree), base)
@@ -165,6 +211,9 @@ def main():
                   "symbols": elf_symbols(fixed_build["helper"], SYMBOLS)},
         "baseHelperSha256": base_build["sha256"],
     }
+    if batch:
+        receipt["batch"] = {"allowPrefixes": args.allow_prefix, "allowFiles": args.allow_file, "baseDepth": depth,
+                            "lineageBase": args.lineage_base}
     (out / "clients.json").write_text(json.dumps(receipt, indent=1) + "\n", encoding="utf-8")
     print(json.dumps(receipt, indent=1))
 

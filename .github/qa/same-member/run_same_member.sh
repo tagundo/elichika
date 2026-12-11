@@ -19,7 +19,13 @@ test "$(uname -m)" = aarch64
 [[ "$server" == "$GITHUB_WORKSPACE/"* ]]
 mkdir -m 700 "$out"
 
+# Batch mode (song=batch): the workflow writes this job's pins file (same schema, server = batch head H, packs and
+# client from the batch manifest and the batch client build) under RUNNER_TEMP and sets QA_BATCH=1.
 scenarios="$here/scenarios.json"
+if [[ "${QA_BATCH:-}" == 1 ]]; then
+  scenarios=$(realpath -- "$QA_BATCH_PINS")
+  [[ "$scenarios" == "$RUNNER_TEMP/"* && -f "$scenarios" ]]
+fi
 plan=$(jq -ec --arg name "$scenario_name" '.scenarios[$name]' "$scenarios")
 live=$(jq -er .liveId <<<"$plan")
 deck_type=$(jq -er .deckType <<<"$plan")
@@ -28,9 +34,8 @@ server_sha=$(jq -er .server.commit "$scenarios")
 client_sha=$(jq -er .client.sha256 "$scenarios")
 signer_sha=$(jq -er .client.signer "$scenarios")
 package=$(jq -er .client.package "$scenarios")
-expected=$(jq -c '(.slots // .expected) | map({key: (.[0] | tostring), value: [.[1], .[2]]}) | from_entries' <<<"$plan")
-scenario_env=$(jq -cn --arg name "$scenario_name" --argjson live "$live" --argjson deck "$deck_type" \
-  --argjson expected "$expected" '{name: $name, liveId: $live, deckType: $deck, expectedDeck: $expected}')
+# expected "catalog": the Original deck is the installed song's own formation rows (read after the install).
+expected_spec=$(jq -c '.slots // .expected' <<<"$plan")
 
 scratch=$(mktemp -d "$RUNNER_TEMP/same-member.XXXXXXXX")
 container=same-member-gl
@@ -56,7 +61,7 @@ collect() {
   fi
   if [[ -d "$evidence" ]]; then cp -a "$evidence" "$out/navigation-evidence"; fi
   if [[ -d "$scratch/watch" ]]; then cp -a "$scratch/watch" "$out/watch"; fi
-  for name in control.log startup.log seed-deck.txt install-pack.json; do
+  for name in control.log startup.log seed-deck.txt install-pack.json aliases.json; do
     if [[ -f "$scratch/$name" ]]; then cp "$scratch/$name" "$out/$name"; fi
   done
   if [[ -d "$scratch/host" ]]; then
@@ -143,10 +148,22 @@ if [[ "$uses_pack" == true ]]; then
   python3 -I -B "$here/install_pack.py" --server "$server" --pack "$(realpath -- "$pack")" \
     --sha256 "$(jq -er .pack.sha256 "$scenarios")" --live "$live" --asset "$(jq -er .pack.assetId "$scenarios")" \
     > "$scratch/install-pack.json"
-  jq -c '{memberMapping, pickerSlots, asset}' "$scratch/install-pack.json" >&3
+  jq -c '{memberMapping, formation, pickerSlots, asset}' "$scratch/install-pack.json" >&3
+  if [[ "${QA_BATCH:-}" == 1 ]]; then
+    python3 -I -B "$here/../batch/assert_aliases.py" --server "$server" --live "$live" > "$scratch/aliases.json"
+    jq -c . "$scratch/aliases.json" >&3
+  fi
 else
-  [[ "$pack" == - ]]
+  [[ "$pack" == - && "$expected_spec" != '"catalog"' ]]
 fi
+if [[ "$expected_spec" == '"catalog"' ]]; then
+  expected=$(jq -c '.memberMapping | map({key: (.[0] | tostring), value: [.[1], .[2]]}) | from_entries' \
+    "$scratch/install-pack.json")
+else
+  expected=$(jq -c 'map({key: (.[0] | tostring), value: [.[1], .[2]]}) | from_entries' <<<"$expected_spec")
+fi
+scenario_env=$(jq -cn --arg name "$scenario_name" --argjson live "$live" --argjson deck "$deck_type" \
+  --argjson expected "$expected" '{name: $name, liveId: $live, deckType: $deck, expectedDeck: $expected}')
 if jq -e '.slots != null' <<<"$plan" >/dev/null; then
   (cd "$server" && CGO_ENABLED=0 go build -trimpath -o "$scratch/seed-deck" "$here/seed_custom_mv_deck.go")
   deck=$(jq -c '{liveId: .liveId, slots: (.slots | map({position: .[0], memberId: .[1], suitId: .[2]}))}' <<<"$plan")

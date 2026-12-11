@@ -27,7 +27,13 @@ test "$(uname -m)" = aarch64
 [[ "$server" == "$GITHUB_WORKSPACE/"* ]]
 mkdir -m 700 "$out"
 
+# Batch mode (song=batch): the workflow writes this job's pins file (same schema, server = batch head H, packs and
+# client from the batch manifest and the batch client build) under RUNNER_TEMP and sets QA_BATCH=1.
 scenarios="$here/scenarios.json"
+if [[ "${QA_BATCH:-}" == 1 ]]; then
+  scenarios=$(realpath -- "$QA_BATCH_PINS")
+  [[ "$scenarios" == "$RUNNER_TEMP/"* && -f "$scenarios" ]]
+fi
 plan=$(jq -ec --arg name "$deck_name" '.decks[$name]' "$scenarios")
 live=$(jq -er .pack.liveId "$scenarios")
 deck_type=2
@@ -75,7 +81,7 @@ collect() {
   fi
   if [[ -d "$evidence" ]]; then cp -a "$evidence" "$out/navigation-evidence"; fi
   if [[ -d "$scratch/watch" ]]; then cp -a "$scratch/watch" "$out/watch"; fi
-  for name in control.log startup.log seed-deck.txt install-pack.json install-clone-pack.json client-check.txt; do
+  for name in control.log startup.log seed-deck.txt install-pack.json install-clone-pack.json client-check.txt aliases.json; do
     if [[ -f "$scratch/$name" ]]; then cp "$scratch/$name" "$out/$name"; fi
   done
   if [[ -d "$scratch/host" ]]; then
@@ -166,12 +172,21 @@ if [[ "$uses_clone" == true ]]; then
   python3 -I -B "$here/install_pack.py" --server "$server" --pack "$(realpath -- "$clone_pack")" \
     --sha256 "$(jq -er .clonePack.sha256 "$scenarios")" --live "$(jq -er .clonePack.liveId "$scenarios")" \
     --asset "$(jq -er .clonePack.assetId "$scenarios")" > "$scratch/install-clone-pack.json"
-  jq -c '{memberMapping, pickerSlots, asset}' "$scratch/install-clone-pack.json" >&3
+  jq -c '{memberMapping, formation, pickerSlots, asset}' "$scratch/install-clone-pack.json" >&3
 fi
 python3 -I -B "$here/install_pack.py" --server "$server" --pack "$pack" \
   --sha256 "$(jq -er .pack.sha256 "$scenarios")" --live "$live" --asset "$(jq -er .pack.assetId "$scenarios")" \
   > "$scratch/install-pack.json"
-jq -c '{memberMapping, pickerSlots, asset}' "$scratch/install-pack.json" >&3
+jq -c '{memberMapping, formation, pickerSlots, asset}' "$scratch/install-pack.json" >&3
+if [[ "${QA_BATCH:-}" == 1 ]]; then
+  {
+    python3 -I -B "$here/../batch/assert_aliases.py" --server "$server" --live "$live"
+    if [[ "$uses_clone" == true ]]; then
+      python3 -I -B "$here/../batch/assert_aliases.py" --server "$server" --live "$(jq -er .clonePack.liveId "$scenarios")"
+    fi
+  } > "$scratch/aliases.json"
+  jq -c . "$scratch/aliases.json" >&3
+fi
 (cd "$server" && CGO_ENABLED=0 go build -trimpath -o "$scratch/seed-deck" "$here/seed_lighting_deck.go")
 deck=$(jq -c --argjson live "$live" '{liveId: $live, slots: (.slots | map({position: .[0], memberId: .[1], suitId: .[2]}))}' \
   <<<"$plan")
