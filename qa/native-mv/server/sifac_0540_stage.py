@@ -258,13 +258,6 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         sources, environment = plan_environment_programs(stage["sourceMaterialEmission"],
                                                          Path(env_programs).read_bytes())
         stage = {**stage, "sourceMaterialEmission": sources}
-    from stage_environment_programs import environment_without_file
-    from stage_shader_emission import source_emission_rgba
-
-    drawn = [row["name"] for row in stage["hierarchy"]["materials"]]
-    fileless_environment = environment_without_file(
-        stage["sourceMaterialEmission"], drawn,
-        [name for name in drawn if source_emission_rgba(name, stage["sourceMaterialEmission"].get(name))])
     cube_decode = None
     if bc7_reserved != "pillow":
         from webtools.core.sifac_stage_cube import BC7_RESERVED_RULE
@@ -283,6 +276,13 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         def skin(data, geometry_receipt):
             return add_skinned_draws(data, skin_source, skin_bytes,
                                      neutral_lightmap=geometry_receipt.get("neutralLightmap"))
+    from stage_environment_programs import environment_without_file
+    from stage_shader_emission import source_emission_rgba
+
+    drawn = [row["name"] for row in stage["hierarchy"]["materials"]]
+    fileless_environment = environment_without_file(
+        stage["sourceMaterialEmission"], drawn,
+        [name for name in drawn if source_emission_rgba(name, stage["sourceMaterialEmission"].get(name))])
     stage_timeline = (stage_timeline_path or source_dir / "scene_stage_0540_00.btlb").read_bytes()
     # The port draws the stage at brightness B = 1 (gProgramParam (1, 1, 0, 0), the B = 1 light colours): every op 60
     # the timeline plays must hold value 100 (ANALYSIS2 2.1 / A7); any other value refuses the song.

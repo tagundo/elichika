@@ -127,11 +127,30 @@ class FogPlanTests(unittest.TestCase):
         self.assertEqual(plan["materials"], {"wall_mt"})
         self.assertEqual(plan["unrealized"], {"flat_mt": "program-less: the builtin unlit program has no fog",
                                               "river_mt": "its program is not on the stage emission shader (water-00)"})
-        st011 = {name: mad_state(*INHERITS, header=ST011_HEADER_FLAGS) for name in ("wall_mt", "glass_mt")}
+        self.assertEqual(plan["portMaterials"], {})
+        st011 ={name: mad_state(*INHERITS, header=ST011_HEADER_FLAGS) for name in ("wall_mt", "glass_mt")}
         self.assertIsNone(source_fog_plan(ST004_FOG, st011, set(st011), list(st011)))
         self.assertIsNone(source_fog_plan(None, states, {"wall_mt"}, ["wall_mt"]))
         with self.assertRaisesRegex(ValueError, "no MAD render state"):
             source_fog_plan(ST004_FOG, states, {"wall_mt"}, ["missing_mt"])
+
+    def test_the_port_materials_have_no_mad_row(self):
+        """The laser beam, spotlight shaft and cracker carrier the port appends to the hierarchy are not MAD draws:
+        they are left unfogged and listed (whether the source fogs those draws is not traced); any other drawn
+        material without a MAD row still refuses."""
+        from stage_cracker_scene import CRACKER_MATERIAL
+        from stage_laser_scene import MATERIAL as LASER
+        from stage_shaft_scene import MATERIAL as SHAFT
+
+        states = {"wall_mt": mad_state(*INHERITS, header=FOG_HEADER_FLAGS)}
+        plan = source_fog_plan(ST004_FOG, states, {"wall_mt"}, ["wall_mt", LASER, SHAFT, CRACKER_MATERIAL])
+        self.assertEqual(plan["materials"], {"wall_mt"})
+        self.assertEqual(plan["unrealized"], {})
+        self.assertEqual(sorted(plan["portMaterials"]), sorted([LASER, SHAFT, CRACKER_MATERIAL]))
+        self.assertEqual(plan["portMaterials"][LASER],
+                         "the port's laser beam has no MAD row; whether the source fogs that draw is not traced")
+        with self.assertRaisesRegex(ValueError, "no MAD render state"):
+            source_fog_plan(ST004_FOG, states, {"wall_mt"}, ["wall_mt", LASER, "missing_mt"])
 
     def test_stage_fog_section(self):
         def stage(section):

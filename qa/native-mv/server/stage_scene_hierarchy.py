@@ -297,6 +297,7 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
             "rule": FOG_RULE, **{key: section[key] for key in ("nearColor", "farColor", "near", "far", "intensity")},
             "materials": fogged, **({"property": FOG_PROPERTY} if fogged and set(fogged) != set(emission_colors) else {}),
             "unrealized": dict(sorted(fog["unrealized"].items())),
+            **({"portMaterials": dict(sorted(fog["portMaterials"].items()))} if fog.get("portMaterials") else {}),
             "unfoggedEmissionMaterials": len(set(emission_colors) - set(fogged)), "untraced": FOG_UNTRACED}
     if cubes or shaft_id is not None or cracker_shader_id is not None:
         assets_file = next(file for file in reopened.assets if file.name == mesh.assets_file.name)
@@ -339,14 +340,29 @@ def stage_fog_section(stage):
     return section if section["intensity"] != 0 else None
 
 
+def _port_materials():
+    """The materials the port adds to a SIFAC stage, which have no MAD row."""
+    from stage_cracker_scene import CRACKER_MATERIAL
+    from stage_laser_scene import MATERIAL as LASER_MATERIAL
+    from stage_shaft_scene import MATERIAL as SHAFT_MATERIAL
+
+    return {LASER_MATERIAL: "laser beam", SHAFT_MATERIAL: "spotlight shaft", CRACKER_MATERIAL: "cracker particles"}
+
+
 def source_fog_plan(section, render_states, emission_names, drawn, emission_sources=None):
     """The source fog of a stage (``stage_shader_emission.FOG_RULE``): {"section", "materials" (the emission
-    materials whose MAD fog flag F & 4 is set), "unrealized" ({drawn fogged material: reason})}, or None when no
-    drawn material is fogged. A fogged material off the stage emission shader is not fogged by the port."""
+    materials whose MAD fog flag F & 4 is set), "unrealized" ({drawn fogged material: reason}), "portMaterials"
+    ({drawn material the port adds: reason})}, or None when no drawn material is fogged. A fogged material off the
+    stage emission shader is not fogged by the port; neither is a material the port adds (laser beam, spotlight
+    shaft, cracker particles): it has no MAD row, and whether the source fogs that draw is not traced."""
     from webtools.core.sifac_stage_emission import decode_mad_render_state
 
     if section is None:
         return None
+    added = _port_materials()
+    port = {name: f"the port's {added[name]} has no MAD row; whether the source fogs that draw is not traced"
+            for name in drawn if name in added}
+    drawn = [name for name in drawn if name not in port]
     require(set(drawn) <= render_states.keys(), "A drawn stage material has no MAD render state.")
     rows = {name: decode_mad_render_state(render_states[name]) for name in drawn}
     fogged = sorted(name for name, row in rows.items() if row["fog"])
@@ -361,7 +377,7 @@ def source_fog_plan(section, render_states, emission_names, drawn, emission_sour
                             else "its program is not on the stage emission shader" +
                             (f" ({', '.join(shaders)})" if shaders else ""))
     return {"section": section, "materials": frozenset(name for name in fogged if name in emission_names),
-            "unrealized": unrealized}
+            "unrealized": unrealized, "portMaterials": port}
 
 
 def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=False, cube_template=None,
