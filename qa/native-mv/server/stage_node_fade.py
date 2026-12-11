@@ -1,8 +1,10 @@
 """Bake the SIFAC near-camera node fade into per-renderer ``_NodeAlpha`` material curves (adapter A11, gap C14).
 
 ``webtools.core.sifac_stage_node_fade`` simulates the eboot rule (R18 D1c c14) for every node whose MAD row sets
-the near distance (w2 & 4, node flag 0x800) on the MV camera, one step per 60 Hz song frame. This module turns
-each node's alpha bytes into one Unity float material curve on that node's renderer:
+the near distance (w2 & 4, node flag 0x800) on the MV camera, one step per 60 Hz song frame, measured from the draw's
+bounding-sphere centre in stage space (``centre``; ANALYSIS2 2026-12-11 A1: entry+0x80 = sphere centre x node world
+matrix, 0x46d910). This module turns each node's alpha bytes into one Unity float material curve on that node's
+renderer:
 
 - keys at the frames where the alpha's slope changes (``linear_keys``), time ``n / 60`` and value ``alpha / 255``,
   with linear tangents, so the curve equals the simulated byte at every song frame (``round(v * 255)``);
@@ -13,7 +15,7 @@ each node's alpha bytes into one Unity float material curve on that node's rende
   program multiplies it into the fragment alpha (``stage_material_blend.NODE_ALPHA_RULE``).
 
 Refused rather than guessed: a node whose renderer is not one plain draw of its source material, and a node whose
-NODE chain is animated (its world origin would move; the simulation assumes the fixed origin).
+NODE chain the port animates (its sphere centre would move; the simulation assumes the static centre).
 """
 
 from collections import Counter
@@ -31,8 +33,9 @@ NODE_ALPHA = "_NodeAlpha"
 FLOAT_LANE = 8
 SCHEMA = "sifac-node-near-fade/1"
 NOT_MODELLED = (
-    "frustum cull of the radius-0 point at the node origin (0x46bd50 sets entry+0xac = 1 when it is outside the "
-    "view; the cards then vanish in the source): needs the camera frustum, not traced (C14 side finding)",
+    "frustum cull of the draw's bounding box (0x46bd50 sets entry+0xac = 1 when the box around the same sphere "
+    "centre, radius NODE+0x58 x the largest world row length (0x46da0b, 0x46da1e), is outside the view; the draw "
+    "then vanishes in the source): needs the camera frustum, not traced (C14 side finding, ANALYSIS2 6.1)",
     "8-bit Mod product: the engine multiplies node and material alpha bytes as (a*b)>>8 (0x46c7eb, LUT 0xe8c0b4); "
     "Unity multiplies floats, which differs by at most 2/255 on the partial-alpha frames only",
     "far fade (MAD w2 & 8): refused by the reader, not traced")
@@ -81,18 +84,19 @@ def node_alpha_curves(compiled, hierarchy, duration, transform_curves=()):
         require(len(parts) == 1 and materials[parts[0]["material"]] == fade["material"],
                 f"The near-fade node '{fade['node']}' is not one draw of its source material.")
         chain = {"/".join(reversed(fade["chain"][index:])) for index in range(len(fade["chain"]))}
-        require(not chain & animated, f"The near-fade node chain of '{fade['node']}' is animated; its world origin "
+        require(not chain & animated, f"The near-fade node chain of '{fade['node']}' is animated; its sphere centre "
                                       "would move.")
         require(len(fade["alpha"]) == compiled["frames"] and _f32((compiled["frames"] - 1) / 60) <= last,
                 "The near-fade frames exceed the soundtrack duration.")
         keys = alpha_keys(fade["linearKeys"])
         curves.append({"path": path, "property": NODE_ALPHA, "keys": keys})
         rows.append({"node": fade["node"], "path": path, "material": fade["material"], "near": fade["near"],
-                     "drawEntry": fade["drawEntry"], "madRow": fade["row"], "origin": fade["origin"],
+                     "drawEntry": fade["drawEntry"], "madRow": fade["row"], "centre": fade["centre"],
+                     "localCentre": fade["localCentre"],
                      "keys": len(keys), "alphaSha256": sha256(bytes(fade["alpha"])).hexdigest(),
                      **{key: fade[key] for key in ("framesBelow255", "framesZero", "framesInside", "minimumDistance",
-                                                   "minimumDistanceFrame", "minimumMargin",
-                                                   "prerollMinimumDistance")}})
+                                                   "minimumDistanceFrame", "minimumMargin", "minimumDistanceMargin",
+                                                   "centreTolerance", "prerollMinimumDistance")}})
     return curves, rows
 
 

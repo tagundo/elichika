@@ -28,10 +28,18 @@ from webtools.core import sifac_native_laser, sifac_native_stage, sifac_stage_em
 from webtools.core import sifac_stage_material_motion, sifac_stage_program, sifac_stage_source
 
 
-def mad_state(w2, w3, w4, w7, programs=2, group=0):
-    """A read_material_render_states row (MAD words as stored)."""
+# The MAD header flag block (mask, value) of st011 MAD be06346c (StMadHeaderTests reads it from st011.pac). Mask bit
+# 0x40 is clear, so the model fog default stays off (0x1a) and every row decodes as before ModTools 130f3f5.
+ST011_HEADER_FLAGS = (0x2d, 0x3d)
+# st004 (and st005, st018, st102, st103, st104, st112): mask and value carry 0x40, so fog is on by default.
+FOG_HEADER_FLAGS = (0x6d, 0x7d)
+
+
+def mad_state(w2, w3, w4, w7, programs=2, group=0, header=ST011_HEADER_FLAGS):
+    """A read_material_render_states row (MAD words as stored, with the model-wide MAD header flag block)."""
     return {"index": 0, "flags": w2, "renderBits": w3, "renderValues": w4, "descriptor": list(w7),
-            "priority": w7[0], "blendPreset": w7[1], "programs": programs, "group": group}
+            "priority": w7[0], "blendPreset": w7[1], "programs": programs, "group": group,
+            "headerFlagMask": header[0], "headerFlagValue": header[1]}
 
 
 # st011 MAD be06346c words as stored (D1 decisions/mat_state.json): w2, w3, w4, w7, shader count, group byte.
@@ -177,10 +185,9 @@ class PlanTests(unittest.TestCase):
         pacs = os.environ.get("SIFAC_TEST_STAGE_PAC_DIR")
         if pacs:  # The words as the real reader returns them from st011.pac.
             read = sifac_stage_source.read_material_render_states(Path(pacs) / "st011.pac")
-            self.assertEqual({name: {key: state[key] for key in ("flags", "renderBits", "renderValues", "descriptor",
-                                                                 "programs")} for name, state in read.items()},
-                             {name: {key: state[key] for key in ("flags", "renderBits", "renderValues", "descriptor",
-                                                                 "programs")} for name, state in states.items()})
+            keys = ("flags", "renderBits", "renderValues", "descriptor", "programs", "headerFlagMask", "headerFlagValue")
+            self.assertEqual({name: {key: state[key] for key in keys} for name, state in read.items()},
+                             {name: {key: state[key] for key in keys} for name, state in states.items()})
             states = read
         plan = plan_source_render_states(states, stage_of(states))["materials"]
         self.assertEqual({row["name"]: (row["preset"], row["ztest"], row["zwrite"], row["atest"], not row["lit"],
@@ -228,6 +235,41 @@ class PlanTests(unittest.TestCase):
         animated = [{"material": "glass_mt", "property": "_TintColor.a", "keys": []}]
         self.assertEqual(plan_source_render_states({"glass_mt": states["glass_mt"]}, stage, animated)["materials"]
                          ["glass_mt"]["realization"], "unresolved")
+
+    def test_mad_header_fog_default(self):
+        """ModTools 130f3f5 (ANALYSIS2 A2): a row without its own fog bit (w3 & 1) keeps the model default, which the
+        MAD header flag block sets (mask & 0x40 -> fog = value & 0x40). The builtin unlit program does not emulate fog,
+        so a program-less row that is fogged that way is unresolved; a row that clears fog itself is not."""
+        inherits = (2, 0xf4, 0xe2, [128, 3, 127, 6], 0)   # w3 without 0x01: the header decides
+        clears = (2, 0xf5, 0xe2, [128, 3, 127, 6], 0)     # w3 & 1, w4 & 1 = 0: fog off whatever the header
+        for header, expected in ((ST011_HEADER_FLAGS, "builtinUnlit"), (FOG_HEADER_FLAGS, "unresolved")):
+            states = {"inherits_mt": mad_state(*inherits, header=header), "clears_mt": mad_state(*clears, header=header)}
+            rows = plan_source_render_states(states, stage_of(states))["materials"]
+            self.assertEqual((rows["inherits_mt"]["fog"], rows["inherits_mt"]["realization"]),
+                             (header == FOG_HEADER_FLAGS, expected), hex(header[0]))
+            self.assertEqual((rows["clears_mt"]["fog"], rows["clears_mt"]["realization"]), (False, "builtinUnlit"))
+            if expected == "unresolved":
+                self.assertEqual(rows["inherits_mt"]["reasons"], ["fog (F & 4) is not emulated by the builtin program"])
+        # A state without the header block has no known fog default and is refused by the decoder.
+        bare = {key: value for key, value in mad_state(*inherits).items() if not key.startswith("header")}
+        with self.assertRaisesRegex(ValueError, "header flag block"):
+            plan_source_render_states({"bare_mt": bare}, stage_of({"bare_mt": bare}))
+
+    @unittest.skipUnless(os.environ.get("SIFAC_TEST_STAGE_PAC_DIR"), "Set SIFAC_TEST_STAGE_PAC_DIR and SIFAC_TOOLS_DIR.")
+    def test_source_fog_rows(self):
+        """The 169 rows on 9 stages that the MAD header fogs by default (ANALYSIS2 1.2 / A2), and st011's header."""
+        expected = {"st004": 53, "st005": 11, "st007": 23, "st011": 0, "st018": 18, "st102": 4, "st103": 3,
+                    "st104": 4, "st107": 35, "st112": 18}
+        found, headers = {}, {}
+        for stage in expected:
+            states = sifac_stage_source.read_material_render_states(Path(os.environ["SIFAC_TEST_STAGE_PAC_DIR"])
+                                                                    / f"{stage}.pac")
+            found[stage] = sum(sifac_stage_emission.decode_mad_render_state(state)["fog"] for state in states.values())
+            headers[stage] = {(state["headerFlagMask"], state["headerFlagValue"]) for state in states.values()}
+        self.assertEqual(found, expected)
+        self.assertEqual(sum(found.values()), 169)
+        self.assertEqual(headers["st011"], {ST011_HEADER_FLAGS})
+        self.assertEqual(headers["st004"], {FOG_HEADER_FLAGS})
 
     def test_program_less_alpha_test_coverage(self):
         # The tested level of a texel byte b is b itself (floor(b / 255 * 255.5) in float32).

@@ -177,7 +177,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     ``node_near_fade`` (default None = the previous behaviour; only together with ``source_render_states``):
     ``{"camera": <BSCM path>, "cameraStartFrame": <camera frame of song frame 0>}``. Every source node whose MAD row
     sets the near-camera fade (w2 & 4, node flag 0x800) gets the eboot rule simulated on that camera at 60 Hz
-    (``webtools.core.sifac_stage_node_fade``, R18 D1c c14) and baked into one linear ``_NodeAlpha`` material curve
+    (``webtools.core.sifac_stage_node_fade``, R18 D1c c14), centred on the draw's bounding sphere in stage space
+    (ANALYSIS2 2026-12-11 A1: entry+0x80 = sphere centre x world matrix, with the stage PAC's BMA members as the
+    motions; a node whose centre is unresolved refuses the stage) and baked into one linear ``_NodeAlpha`` material curve
     on its renderer (``stage_node_fade``; motion ``nodeAlphaCurves``, installed by ``install(node_alpha=True)``).
     The builtin unlit program multiplies ``_NodeAlpha`` into the alpha; the cue-fade curves are unchanged. The
     transform, material and node alpha keys together must stay below ``MAX_KEYS`` (no decimation). The receipt
@@ -354,14 +356,19 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         from webtools.core import sifac_stage_node_fade
 
         members = sifac_stage_source.read_model_members(pac, expected_sha256=stage["sha256"])
+        # Every BMA member of the stage: a constant track equal to a chain node's pose builds that node from its
+        # quaternion, and a time-varying one leaves the centre unresolved (the stage is then refused).
+        motions = sifac_stage_source.read_motion_members(pac, expected_sha256=stage["sha256"])
         camera = node_near_fade["camera"].read_bytes()
         compiled = sifac_stage_node_fade.compile_near_fades(
-            members["bml"], members["mad"] or b"", camera, camera_start_frame=node_near_fade["cameraStartFrame"],
-            frames=sifac_stage_node_fade.song_frames(duration))
+            members["bml"], members["mad"] or b"", camera, motions=motions,
+            camera_start_frame=node_near_fade["cameraStartFrame"], frames=sifac_stage_node_fade.song_frames(duration))
         node_curves, node_rows = node_alpha_curves(compiled, stage["hierarchy"], duration, transforms)
         near_fades = {"rule": compiled["rule"], "rate": compiled["rate"], "initialAlpha": compiled["initialAlpha"],
                       "model": members["model"], "bmlSha256": sha256(members["bml"]).hexdigest(),
-                      "madSha256": sha256(members["mad"]).hexdigest(), "cameraSha256": sha256(camera).hexdigest(),
+                      "madSha256": sha256(members["mad"]).hexdigest(),
+                      "motionSha256": {name: sha256(data).hexdigest() for name, data in sorted(motions.items())},
+                      "cameraSha256": sha256(camera).hexdigest(),
                       "cameraKeys": compiled["cameraKeys"], "cameraStartFrame": compiled["cameraStartFrame"],
                       "frames": compiled["frames"], "nodes": node_rows, "inert": compiled["inert"]}
     render_states = (sifac_stage_source.read_material_render_states(pac, expected_sha256=stage["sha256"])

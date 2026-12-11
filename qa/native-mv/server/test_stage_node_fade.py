@@ -1,6 +1,7 @@
 """The SIFAC near-camera node fade as _NodeAlpha material curves, only when asked (adapter A11, gap C14)."""
 
 from contextlib import ExitStack
+from hashlib import sha256
 import json
 from pathlib import Path
 import random
@@ -123,9 +124,10 @@ def _fade(node="Ray", chain=("Ray", "Mesh", "Root"), material="ray_mt", frames=6
     alpha = alpha if alpha is not None else sequence(3, frames)
     return {"node": node, "chain": list(chain), "material": material, "near": 5., "drawEntry": 1,
             "row": {"index": 0, "flags": 4, "renderBits": 0, "renderValues": 1, "far": 0., "near": 5.},
-            "origin": [0., 0., 0.], "alpha": alpha, "linearKeys": sifac_stage_node_fade.linear_keys(alpha),
-            "framesBelow255": 0, "framesZero": 0, "framesInside": 0, "minimumDistance": 1., "minimumDistanceFrame": 0,
-            "minimumMargin": .1, "prerollMinimumDistance": 9.}
+            "centre": [1., 2., 3.], "localCentre": [0., 1., 0.], "alpha": alpha,
+            "linearKeys": sifac_stage_node_fade.linear_keys(alpha), "framesBelow255": 0, "framesZero": 0,
+            "framesInside": 0, "minimumDistance": 1., "minimumDistanceFrame": 0, "minimumMargin": .1,
+            "minimumDistanceMargin": .2, "centreTolerance": 1e-5, "prerollMinimumDistance": 9.}
 
 
 QUAD = {"positions": [[0, 0, 0], [1, 0, 0], [0, 1, 0]], "triangles": [[0, 1, 2]], "uv0": [[0, 0], [1, 0], [0, 1]]}
@@ -143,6 +145,10 @@ class NodeCurveTests(unittest.TestCase):
         self.assertEqual(curves[0]["keys"], alpha_keys(compiled["nodes"][0]["linearKeys"]))
         self.assertEqual((rows[0]["path"], rows[0]["keys"], rows[0]["material"]),
                          ("Root/Mesh/Ray", len(curves[0]["keys"]), "ray_mt"))
+        # The receipt names the draw's sphere centre (ANALYSIS2 A1), not a world origin.
+        self.assertEqual((rows[0]["centre"], rows[0]["localCentre"], rows[0]["centreTolerance"],
+                          rows[0]["minimumDistanceMargin"]), ([1., 2., 3.], [0., 1., 0.], 1e-5, .2))
+        self.assertNotIn("origin", rows[0])
 
     def test_refusals(self):
         cases = {"no unique stage joint": [_fade(chain=("Ray", "Other", "Root"))],
@@ -194,6 +200,7 @@ class PrepareStageOptionTests(unittest.TestCase):
             stub(sifac_stage_source, "read_material_render_states", states)
             stub(sifac_stage_source, "read_model_members", {"model": "m.bmarc", "bml": b"bml", "mad": b"mad",
                                                             "sha256": "0" * 64})
+            stub(sifac_stage_source, "read_motion_members", {"motion.pac/take.bmarc": b"ANHD"})
             stub(sifac_stage_node_fade, "compile_near_fades", compiled)
             stub(sifac_stage_program, "score_clock", (0., []))
             stub(sifac_stage_program, "compile_cues", [])
@@ -222,6 +229,7 @@ class PrepareStageOptionTests(unittest.TestCase):
         self.assertNotIn("nodeAlphaCurves", motion)
         self.assertNotIn("nodeNearFades", receipt)
         calls["read_model_members"].assert_not_called()
+        calls["read_motion_members"].assert_not_called()
         calls["compile_near_fades"].assert_not_called()
         self.assertNotIn("node_alpha", calls["binder"].call_args.kwargs)
 
@@ -234,7 +242,11 @@ class PrepareStageOptionTests(unittest.TestCase):
                                                                     standalone=True)
         self.assertEqual(data, b"editor+blend")
         self.assertEqual(calls["compile_near_fades"].call_args.args, (b"bml", b"mad", b"cam"))
-        self.assertEqual(calls["compile_near_fades"].call_args.kwargs, {"camera_start_frame": 7, "frames": 541})
+        self.assertEqual(calls["compile_near_fades"].call_args.kwargs,
+                         {"motions": {"motion.pac/take.bmarc": b"ANHD"}, "camera_start_frame": 7, "frames": 541})
+        calls["read_motion_members"].assert_called_once()
+        self.assertEqual((calls["read_motion_members"].call_args.args[0].name,
+                          calls["read_motion_members"].call_args.kwargs), ("x.pac", {"expected_sha256": "0" * 64}))
         self.assertEqual([call.kwargs["node_alpha"] for call in calls["binder"].call_args_list],
                          [frozenset({"godray01_mt"})] * 2)
         curve, = motion["nodeAlphaCurves"]
@@ -243,6 +255,8 @@ class PrepareStageOptionTests(unittest.TestCase):
         fades = receipt["nodeNearFades"]
         self.assertEqual((fades["schema"], fades["cameraStartFrame"], fades["frames"], fades["model"]),
                          ("sifac-node-near-fade/1", 7, 541, "m.bmarc"))
+        self.assertEqual(fades["motionSha256"], {"motion.pac/take.bmarc": sha256(b"ANHD").hexdigest()})
+        self.assertEqual(fades["nodes"][0]["centre"], [1., 2., 3.])
         self.assertEqual(fades["keyBudget"], {"transformKeys": 0, "materialKeys": 0, "nodeAlphaKeys": len(curve["keys"]),
                                               "total": len(curve["keys"]), "maxKeys": 100_000})
         self.assertEqual(len(fades["notModelled"]), 3)
