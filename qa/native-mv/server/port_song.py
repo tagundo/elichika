@@ -2,7 +2,7 @@
 
 usage: python3 -I -B port_song.py --song ID --stage stNNN --host HOST.json [--stages STAGES.json] WORK_DIR [options]
        python3 -I -B port_song.py CONFIG.json WORK_DIR [options]
-options: [--until STEP] [--force STEP ...] [--repro-against OTHER_WORK]
+options: [--until STEP] [--force STEP ...] [--repro-against OTHER_WORK] [--face-profile off|qa (with --song)]
 
 With --song the config is derived from the source inventory (sifac_port_config.derive: every song value comes from the
 inventory or the source tables, host paths from HOST.json, the stage entry from the stage registry, default
@@ -28,7 +28,10 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
                   lip lane per slot, every donor muted, the stage slot kept for P1, MemberScale detached). A template
                   without exactly one /StageEffect/Expert/Control/ stage slot is refused (NoStageSlotError). Both
                   forms need the noesis tools of the codex/sifac-group-stage-placement lineage (62300fb or later):
-                  require_noesis_lineage refuses any other tools tree before P7 runs
+                  require_noesis_lineage refuses any other tools tree before P7 runs. D10 face step (opt-in, every
+                  option off by default; sifac_port_face): config "face" (or --face-profile qa) binds the chara
+                  BTLB blinks and gaze to the Member<k> Eye/Gaze lanes and writes WORK/p7-face.json; off, P7 is as
+                  before
   P1  stage       the op 60 stage brightness gate (every played value 100), then the selected stage library's compose
                   command on this song's BTLB / score / Timeline / camera / clock
   P9  register    a fresh GL fixture with the song registered (sifac_port_register.build_fixture); member rows from
@@ -38,6 +41,7 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
   P10 pack        build_mv_song_pack.build_package (--stage-pac --shared-directional, node-scaling proof required)
   P12 ledger      sifac_port_rows + sifac_port_ledger (every enumerated source record has one state and a reason)
   P11 gates       G-NS (pinned fixed gate), G-SM, G-LIGHT, G-LEDGER, G-SIZE, G-INSTALL -> WORK/gates.json
+                  (+ G-FACE when the D10 face step ran)
 A step whose receipt matches its inputs digest and whose outputs still hash the same is skipped (resume).
 --repro-against OTHER_WORK (G-REPRO) compares this run's pack and ledger with another clean run of the same config
 and writes WORK/repro.json.
@@ -404,14 +408,18 @@ def p7_group_timeline(run, noesis):
     except GroupTimelineError as error:
         raise PortError(f"{c['song']}: the group Timeline on template live {p2['template']['liveId']} was refused: "
                         f"{error}") from error
+    raw, face = _face_step(run, raw)  # D10 face step: (raw, {}) unchanged when every face option is off
     out = run.path("p7-timeline.unity3d")
     out.unlink(missing_ok=True)
     out.write_bytes(raw)
     run.path("p7-group.json").write_text(json.dumps(receipt, indent=1, default=str) + "\n")
-    return {"group": {key: receipt[key] for key in ("camera", "lips", "stageSlot", "scoreLeadMs", "bodies",
-                                                     "disconnectedPost", "liveTracks")},
-            "mutedDonors": len(receipt["muted"]), "memberScale": receipt["memberScale"], "sha256": receipt["sha256"],
-            "noesis": noesis}
+    result = {"group": {key: receipt[key] for key in ("camera", "lips", "stageSlot", "scoreLeadMs", "bodies",
+                                                       "disconnectedPost", "liveTracks")},
+              "mutedDonors": len(receipt["muted"]), "memberScale": receipt["memberScale"], "sha256": receipt["sha256"],
+              "noesis": noesis}
+    if face:  # D10 face step: the P7 bytes are the face-patched Timeline
+        result.update(face, sha256=sha256(raw).hexdigest())
+    return result
 
 
 def p7_timeline(run):
@@ -435,11 +443,55 @@ def p7_timeline(run):
     from sifac_port_timeline import _detach_member_scale
 
     detached, info = _detach_member_scale(raw.read_bytes())
+    detached, face = _face_step(run, detached)  # D10 face step: (bytes, {}) unchanged when every face option is off
     out = run.path("p7-timeline.unity3d")
     out.unlink(missing_ok=True)
     out.write_bytes(detached)
     raw.unlink()
-    return {"solo": receipt, "memberScale": info, "sha256": sha256(detached).hexdigest(), "noesis": noesis}
+    return {"solo": receipt, "memberScale": info, "sha256": sha256(detached).hexdigest(), "noesis": noesis, **face}
+
+
+# --- D10 face step (sifac_port_face; opt-in). With no face option on, these return nothing and change nothing.
+
+def _face_step(run, raw):
+    import sifac_port_face
+
+    spec = sifac_port_face.resolve(run.config)
+    if spec is None:
+        return raw, {}
+    raw, summary = sifac_port_face.apply(run, raw, spec, run.path("src", score_name(run)))
+    return raw, {"face": summary}
+
+
+def _face_plan(run):
+    """(extra P7 inputs, extra P7 outputs): ({}, []) when every face option is off."""
+    import sifac_port_face
+
+    spec = sifac_port_face.resolve(run.config)
+    if spec is None:
+        return {}, []
+    index = json.loads(run.path("src-index.json").read_text())
+    btlb = sifac_port_face.chara_btlb(run.config, run.config["song"], index["entries"])
+    return {"face": canonical(spec), "charaBtlb": run.path("src", btlb)}, ["p7-face.json"]
+
+
+def _face_ledger(run, song, rows, enumerated, donors):
+    face = run.state["P7"].get("face")
+    if face is None:
+        return rows, enumerated, donors
+    import sifac_port_face
+
+    receipt = json.loads(run.path("p7-face.json").read_text())
+    return sifac_port_face.ledger(receipt, song, rows, enumerated, donors,
+                                  run.path("src", receipt["charaBtlb"]["name"]).read_bytes())
+
+
+def _face_gate(run):
+    if run.state["P7"].get("face") is None:
+        return []
+    import sifac_port_face
+
+    return [sifac_port_face.gate(_pack_timeline(run), run.path("."), run.config)]
 
 
 SLOT_RUNNER = "stage_compose_slot.py"
@@ -704,6 +756,7 @@ def p12_ledger(run):
                         {f"song:{song}/jacket", f"song:{song}/lips/calibration"})
     pack_timeline = _pack_timeline(run)
     donors = donor_rows(timeline_tracks(pack_timeline))
+    all_rows, enumerated, donors = _face_ledger(run, song, all_rows, enumerated, donors)  # D10 face step (opt-in)
     document = ledger.document(song, all_rows, enumerated, donors=donors)
     run.path("ledger.json").write_text(json.dumps(document, indent=1, ensure_ascii=False) + "\n")
     return {"summary": document["summary"], "sha256": document["sha256"], "findings": document["findings"][:20],
@@ -741,6 +794,7 @@ def p11_gates(run):
     if c.get("installScenarios", True):
         results.append(gates.gate_install(c["stock"], pack, run.state["P9"]["liveId"], run.path("."),
                                           previous=[Path(p) for p in c.get("previousPacks", ())]))
+    results += _face_gate(run)  # D10 face step: G-FACE only when it ran
     document = {"schema": "sifac-port-gates/1", "song": c["song"], "pack": run.state["P10"]["pack"],
                 "packSha256": run.state["P10"]["sha256"], "pass": all(item["pass"] for item in results),
                 "gates": results}
@@ -803,6 +857,11 @@ def derive_config(args, work):
     start, clock = utc(), time.monotonic()
     config = derive.derive(args.song, inventory=derive.load_json(host["songsJson"]), host=host, stages=stages,
                            stage_id=args.stage, revision=args.revision)
+    face_profile = getattr(args, "face_profile", "off")
+    if face_profile != "off":  # D10 face step: "off" leaves the derived config as it was
+        import sifac_port_face
+
+        config = sifac_port_face.profile_config(config, face_profile)
     config["inputs"]["p0"] = str(Path(host["dataRoot"]).resolve() / args.song / work.name)
     work.mkdir(parents=True, exist_ok=True)
     target = work / "config.json"
@@ -837,7 +896,12 @@ def main(argv=None):
     parser.add_argument("--force", action="append", choices=STEPS, default=[])
     parser.add_argument("--repro-against", type=Path, metavar="OTHER_WORK",
                         help="G-REPRO: compare this run's pack and ledger with another clean run of the same config")
+    parser.add_argument("--face-profile", choices=("off", "qa"), default="off",
+                        help="(with --song) D10 face step profile; qa turns every eye/gaze/blink option on for the "
+                             "device-QA candidate. Default off: nothing changes")
     args = parser.parse_args(argv)
+    if args.song is None and args.face_profile != "off":
+        parser.error("--face-profile goes with --song; in the config form put \"face\" in the config")
     if args.song is not None:
         if len(args.paths) != 1 or not args.stage or not args.host:
             parser.error("--song needs --stage, --host and exactly one path (WORK)")
@@ -895,8 +959,9 @@ def step_plan(run):
          lambda: [f"p3/body{n}.unity3d" for n in range(1, len(run.state["P0"]["music"]["slots"]) + 1)], p3_motion),
         ("P7", lambda: {"template": run.path("cache/timeline.unity3d"), "body": run.path("p3/body1.unity3d"),
                         "camera": src(c["camera"]), "lyrics": src(c["lyrics"]), "P6": canonical(run.state["P6"]),
-                        **({"bodies": canonical(run.state["P3"])} if len(run.state["P2"]["roster"]) > 1 else {})},
-         lambda: ["p7-timeline.unity3d"], p7_timeline),
+                        **({"bodies": canonical(run.state["P3"])} if len(run.state["P2"]["roster"]) > 1 else {}),
+                        **_face_plan(run)[0]},  # D10 face step: no extra input when off
+         lambda: ["p7-timeline.unity3d", *_face_plan(run)[1]], p7_timeline),
         ("P1", lambda: {"btlb": src(c["stageBtlb"]), "timeline": run.path("p7-timeline.unity3d"),
                         "stage": canonical(c["stage"])},
          lambda: ["p1/compose/timeline.unity3d", "p1/layers/r6-stage.unity3d"], p1_stage),
