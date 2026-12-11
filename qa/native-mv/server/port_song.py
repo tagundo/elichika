@@ -18,15 +18,17 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
                   by the eboot's name rule with the port's choice of variant 00 and channel 1 (the retail default;
                   the eboot reads both at run time): sifac_port_source.chart_score, score_<id>_00 and _ch1 in
                   score.pac. A config that names "score" must name that one
-  P2  stock       template rule (sifac_port_stock.template_for), default suit per slot member, verified stock packs
-                  (template Timeline, template bodies, suit models), retarget skeleton per member
+  P2  stock       template rule (sifac_port_stock.template_for; a group song: rule A-2, sifac_port_template_pick, see
+                  group_template), default suit per slot member, verified stock packs (template Timeline, template
+                  bodies, suit models), retarget skeleton per member
   P6  audio       prepare_sifac_song_audio (template cue = the matched SIFAS song's sheet, else the template live's)
   P3  motion      per member: Blender sifac_anim_retarget (--start = clock, audio extent, source stage placement) then
                   sifac_anim_to_bundle (the converter's node-scaling gate); the 250 MB .anim is hashed and deleted
   P7  timeline    solo: prepare_sifac_solo_timeline (camera, lips, duration), then the MemberScale detach; group (more
                   than one slot): sifac_port_group_timeline on the template with the same member count (camera, one
                   lip lane per slot, every donor muted, the stage slot kept for P1, MemberScale detached). A template
-                  without exactly one /StageEffect/Expert/Control/ stage slot is refused (NoStageSlotError). Both
+                  without exactly one /StageEffect/Expert/Control/ stage slot is refused (NoStageSlotError); 10015
+                  first gets its stage slot (sifac_port_template_pick.ready_template, decision D13 (나)). Both
                   forms need the noesis tools of the codex/sifac-group-stage-placement lineage (62300fb or later):
                   require_noesis_lineage refuses any other tools tree before P7 runs
   P1  stage       the op 60 stage brightness gate (every played value 100), then the selected stage library's compose
@@ -67,6 +69,8 @@ SOURCE_NAMES = ("lyrics", "camera", "stageBtlb")  # named by the config; the cha
 P0_RULE = "chart: sifac_port_source.chart_score (score_<id>_00 + _ch1 in score.pac), receipt 'score'"
 P9_RULE = ("rows: template m_live.live_member_mapping_id; formation: sifac_port_formation "
            "sifac-port-formation/1; menu row: the stage registry's picker stage")
+# P2's rule version is in a group song's inputs only: the solo template rule is unchanged, so a solo WORK resumes.
+P2_RULE = "template: group rule A-2 (sifac_port_template_pick/1), debug lives excluded (D12), 10015 stage slot (D13)"
 
 
 class PortError(RuntimeError):
@@ -255,7 +259,8 @@ def p2_stock(run):
     candidates = stock.template_candidates(gl / "masterdata.db")
     members = [__import__("sifac_port_source").sifas_member(chara) for chara in music["slots"]]
     sifas_group = {0: 1, 1: 2}.get(music["group"])
-    template = stock.template_for(candidates, len(members), sifas_group)
+    template, pick = (group_template(run, stock, candidates, len(members), sifas_group) if len(members) > 1 else
+                      (stock.template_for(candidates, len(members), sifas_group), None))
     bodies = stock.template_body(gl / "masterdata.db", gl / "asset_a_en.db", template)
     check(len(bodies) == len(members), f"The template has {len(bodies)} body dependencies for {len(members)} slots.")
     cache = run.path("cache")
@@ -288,7 +293,53 @@ def p2_stock(run):
     (cache / "audio-template.acb").write_bytes(acb)
     (cache / "audio-template.awb").write_bytes(awb)
     return {"template": template, "bodies": bodies, "roster": roster, "fetched": fetched, "skeletons": skeletons,
-            "audioTemplate": {"live": sound_live, **sound}}
+            "audioTemplate": {"live": sound_live, **sound}, **({} if pick is None else {"templatePick": pick})}
+
+
+# ---- group template hook (rule A-2, D12, D13 (나)); the logic is in sifac_port_template_pick ----
+
+def group_template(run, stock, candidates, members, sifas_group):
+    """(template, pick receipt) of a group song: sifac_port_template_pick.pick_template with the song's P7 phoneme cue
+    count per slot (the source cue length from the inventory). Any refusal is a PortError."""
+    import sifac_port_template_pick as template_pick
+    from sifac_port_config import song_record
+
+    c = run.config
+    try:
+        record = song_record(json.loads(Path(c["inputs"]["songsJson"]).read_text()), c["song"])
+        cues = template_pick.song_cues(run.path("src", c["lyrics"]), run.path("src", score_name(run)),
+                                       list(enumerate(run.state["P0"]["music"]["slots"], 1)),
+                                       template_pick.source_duration(record))
+        return template_pick.pick_template(
+            candidates, members, sifas_group, cues,
+            lambda row: stock.fetch(c["stock"], "live_timeline", row[4], "timeline",
+                                    pack_roots=c.get("packRoots", ()))[0])
+    except (stock.StockError, ValueError) as error:
+        raise PortError(f"{c['song']}: no group template: {error}") from error
+
+
+def ready_group_template(run):
+    """The P2 template Timeline with its stage slot ready (sifac_port_template_pick.ready_template), and the receipt
+    of a slot move (None when the template is used as stored)."""
+    import sifac_port_template_pick as template_pick
+
+    live = run.state["P2"]["template"]["liveId"]
+    try:
+        return template_pick.ready_template(run.path("cache/timeline.unity3d").read_bytes(), live)
+    except template_pick.SlotSourceError as error:
+        raise PortError(f"{run.config['song']}: template live {live}: {error}") from error
+
+
+def slot_rule(run):
+    """P7 input: the slot-move rule version of a group song whose template gets its stage slot (else nothing, so
+    every other WORK keeps its P7 inputs digest)."""
+    import sifac_port_template_pick as template_pick
+
+    live = run.state["P2"]["template"]["liveId"]
+    multi = len(run.state["P2"]["roster"]) > 1
+    return {"slotRule": template_pick.RULE} if multi and live in template_pick.SLOT_SOURCES else {}
+
+# ---- end of the group template hook ----
 
 
 def p3_motion(run):
@@ -393,9 +444,10 @@ def p7_group_timeline(run, noesis):
     slots = [(position, p0["music"]["slots"][position - 1]) for position, _, _ in p2["roster"]]
     bodies = [(run.path("p3", f"body{position}.unity3d").read_bytes(), p2["fetched"][f"body{position}"]["clipPathId"])
               for position, _, _ in p2["roster"]]
+    template, template_slot = ready_group_template(run)  # D13 (나): 10015's stage slot; any other template unchanged
     try:
         raw, receipt = prepare_group_timeline(
-            run.path("cache/timeline.unity3d").read_bytes(), bodies, bscam=run.path("src", c["camera"]).read_bytes(),
+            template, bodies, bscam=run.path("src", c["camera"]).read_bytes(),
             lyrics=run.path("src", c["lyrics"]), score=run.path("src", score_name(run)),
             source_start=int(p0["music"]["sourceFrameAtAudioZero"]), duration=p6["durationSeconds"], slots=slots)
     except NoStageSlotError as error:
@@ -411,7 +463,7 @@ def p7_group_timeline(run, noesis):
     return {"group": {key: receipt[key] for key in ("camera", "lips", "stageSlot", "scoreLeadMs", "bodies",
                                                      "disconnectedPost", "liveTracks")},
             "mutedDonors": len(receipt["muted"]), "memberScale": receipt["memberScale"], "sha256": receipt["sha256"],
-            "noesis": noesis}
+            "noesis": noesis, **({} if template_slot is None else {"templateSlot": template_slot})}
 
 
 def p7_timeline(run):
@@ -885,7 +937,9 @@ def step_plan(run):
         ("P0", lambda: {"liveDatas": Path(c["inputs"]["liveDatas"]), "songs": Path(c["inputs"]["songsJson"]),
                         "rule": P0_RULE, **{n: p0 / n for n in sorted(os.listdir(p0))}}, lambda: [], p0_source),
         ("P2", lambda: {"stock": file_sha256(Path(c["stock"]) / "assets/db/gl/masterdata.db"),
-                        "P0": canonical(run.state["P0"]["music"])},
+                        "P0": canonical(run.state["P0"]["music"]),
+                        **({"rule": P2_RULE, "lyrics": src(c["lyrics"])}  # a group pick reads the lip cues
+                           if len(run.state["P0"]["music"]["slots"]) > 1 else {})},
          lambda: ["cache/timeline.unity3d", "cache/body1.unity3d", "cache/audio-template.acb"], p2_stock),
         ("P6", lambda: {"awb": p0 / c["inputs"]["awb"], "score": src(score_name(run)),
                         "template": run.path("cache/audio-template.acb")}, lambda: [], p6_audio),
@@ -895,7 +949,8 @@ def step_plan(run):
          lambda: [f"p3/body{n}.unity3d" for n in range(1, len(run.state["P0"]["music"]["slots"]) + 1)], p3_motion),
         ("P7", lambda: {"template": run.path("cache/timeline.unity3d"), "body": run.path("p3/body1.unity3d"),
                         "camera": src(c["camera"]), "lyrics": src(c["lyrics"]), "P6": canonical(run.state["P6"]),
-                        **({"bodies": canonical(run.state["P3"])} if len(run.state["P2"]["roster"]) > 1 else {})},
+                        **({"bodies": canonical(run.state["P3"])} if len(run.state["P2"]["roster"]) > 1 else {}),
+                        **slot_rule(run)},
          lambda: ["p7-timeline.unity3d"], p7_timeline),
         ("P1", lambda: {"btlb": src(c["stageBtlb"]), "timeline": run.path("p7-timeline.unity3d"),
                         "stage": canonical(c["stage"])},
