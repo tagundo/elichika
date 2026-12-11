@@ -88,7 +88,9 @@ ENGINE_RULE = (
     "overlapping lanes attach in sourceCueOrder order, for a rotation or for a translation / scale whose overlapping "
     "takes hold one and the same source value, so a joint channel of several cue lanes is refused otherwise "
     "(_check_shared_channel; research r20 lists the same-joint overlap rule and the order of cues within one frame "
-    "as unverified). Stored takes (take_storage='stored') are refused: they play at the soundtrack rate")
+    "as unverified). Stored takes (take_storage='stored'): each take is stored once on its own clock and every "
+    "window, freeze and fade piece above becomes one lane row at the take speed (stage_stored_takes."
+    "ENGINE_STORED_RULE)")
 MAX_CHANNEL_KEYS = 1 << 16
 MAX_CHANNEL_KEYS_RULE = ("the original's key locator (eboot 0x4f0090) keeps its left/right key cursors as 16-bit "
                          "indices (0x4f0128 movzx eax, word [rdi+0x22]; 0x4f0136 movzx esi, cx; 0x4f015b/0x4f019c/"
@@ -389,6 +391,33 @@ def _segments(spans):
     return result
 
 
+def _segment_pieces(segment):
+    """What one winning segment shows, on the soundtrack clock: (windows, holds). ``windows`` are the ``_windows``
+    cycles [(first, last, clipIn)] with last > first (take seconds / speed, the finished-cycle pop applied) up to
+    the run end; ``holds`` are the ``ENGINE_RULE`` held pieces [(first, last, take-local seconds / speed)] (a freeze
+    or a kind-3 fade time; a piece holds its pose from first to the next piece or the segment stop). Both the
+    unrolled windows of ``compile_takes`` and the stored lane rows of ``stage_stored_takes`` are built from it."""
+    span = segment["span"]
+    run_stop = segment["stop"] if span["runEnd"] is None else min(segment["stop"], span["runEnd"])
+    phase = span["phase"] + (segment["start"] - span["start"])
+    windows = rotations._windows(segment["start"], run_stop, phase, span["length"], span["repeat"]) \
+        if run_stop > segment["start"] else []
+    if (span.get("finished") and segment["stop"] == span["stop"] and len(windows) > 1
+            and windows[-1][1] - windows[-1][0] < 1e-9):
+        windows.pop()  # float overshoot past a finished cycle: the lane ends on the cycle-end pose
+    holds = []
+    for index, (piece, take_time, wrap) in enumerate(span["holds"]):  # ENGINE_RULE freeze / kind-3 fade
+        following = span["holds"][index + 1][0] if index + 1 < len(span["holds"]) else span["stop"]
+        first, last = max(segment["start"], piece), min(segment["stop"], following)
+        # The last time of an uncut kind-3 fade is shown on the lane end (fadeStop) and held after it.
+        if last > first or first == last == span["stop"] == segment["stop"]:
+            local = take_time / span["speed"]
+            if wrap and span["repeat"] and span["length"] > 0:
+                local %= span["length"]
+            holds.append((first, last, local))
+    return [window for window in windows if window[1] > window[0]], holds
+
+
 def held_constant_takes(stage, cue_tracks, duration, *, varying, sources):
     """The takes of ModTools' ``sifac_native_stage.held_constant_takes`` (``HOLD_RULE``: activated, every activation
     loop mode 1 or 2, no repeated joint, constant, off the rest pose, no other activated take on its channels) that
@@ -488,15 +517,17 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
 
     ``engine`` (default off = the previous behaviour, which refuses lanes that carry engine timing): ``ENGINE_RULE``
     for the lanes of ``compile_cues`` with the approved engine set (take speed, take advance, freeze, kind-3 fade);
-    it needs ``l0_lane_ends`` and ``restore_rest_on_removal``, refuses ``take_storage="stored"`` and calls ``base``
-    with ``bindings="engine"`` (``sifac_native_stage.SAME_JOINT_RULE``). The receipt gains ``engineRule``.
+    it needs ``l0_lane_ends`` and ``restore_rest_on_removal`` and calls ``base`` with ``bindings="engine"``
+    (``sifac_native_stage.SAME_JOINT_RULE``). The receipt gains ``engineRule``. With ``take_storage="stored"`` each
+    take is still stored once and every activation plays it at the take speed (``stage_stored_takes.
+    ENGINE_STORED_RULE``: one lane row per window, one held instant per freeze / fade piece).
     """
     require(take_storage in TAKE_STORAGES, "Choose a supported stage take storage.")
     require(type(duration) in (int, float) and isfinite(duration) and 0 < duration <= 900,
             "Choose a native stage playback duration up to 900 seconds.")
-    require(not engine or (l0_lane_ends and restore_rest_on_removal and take_storage == "unrolled"),
-            "Engine take lanes need the loop-mode 0 lane ends and the rest restore of loop-mode 3 ANMT takes, and "
-            "stored takes play at the soundtrack rate (ENGINE_RULE).")
+    require(not engine or (l0_lane_ends and restore_rest_on_removal),
+            "Engine take lanes need the loop-mode 0 lane ends and the rest restore of loop-mode 3 ANMT takes "
+            "(ENGINE_RULE).")
     if base is None:
         base = sifac_native_stage.build_motion_curves
     if engine:
@@ -632,28 +663,14 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
             span = segment["span"]
             times, values = channel_keys(span["take"], (joint, prop), span["speed"])
             pool.extend(values)
-            run_stop = segment["stop"] if span["runEnd"] is None else min(segment["stop"], span["runEnd"])
-            phase = span["phase"] + (segment["start"] - span["start"])
-            windows = rotations._windows(segment["start"], run_stop, phase, span["length"], span["repeat"]) \
-                if run_stop > segment["start"] else []
-            if (span.get("finished") and segment["stop"] == span["stop"] and len(windows) > 1
-                    and windows[-1][1] - windows[-1][0] < 1e-9):
-                windows.pop()  # float overshoot past a finished cycle: the lane ends on the cycle-end pose
+            windows, holds = _segment_pieces(segment)
             for first, last, clip_in in windows:
-                if last > first:
-                    append(points, first, last, clip_in, times, values)
-                    pool.extend((sample(times, values, clip_in), sample(times, values, clip_in + last - first)))
-            for index, (piece, take_time, wrap) in enumerate(span["holds"]):  # ENGINE_RULE freeze / kind-3 fade
-                following = span["holds"][index + 1][0] if index + 1 < len(span["holds"]) else span["stop"]
-                first, last = max(segment["start"], piece), min(segment["stop"], following)
-                # The last time of an uncut kind-3 fade is shown on the lane end (fadeStop) and held after it.
-                if last > first or first == last == span["stop"] == segment["stop"]:
-                    local = take_time / span["speed"]
-                    if wrap and span["repeat"] and span["length"] > 0:
-                        local %= span["length"]
-                    pose = sample(times, values, local)
-                    append(points, first, last, 0., [0.], [pose])
-                    pool.append(pose)
+                append(points, first, last, clip_in, times, values)
+                pool.extend((sample(times, values, clip_in), sample(times, values, clip_in + last - first)))
+            for first, last, local in holds:  # ENGINE_RULE freeze / kind-3 fade
+                pose = sample(times, values, local)
+                append(points, first, last, 0., [0.], [pose])
+                pool.append(pose)
             if span["restore"] and segment["stop"] == span["stop"] and segment["stop"] < duration:
                 _restore(points, segment["stop"], rest, rotation)
         if not pool:
@@ -707,7 +724,8 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
     from stage_stored_takes import compile_stored
 
     stored, stored_receipt = compile_stored(stored_channels, joints=joints, path_by_name=path_by_name,
-                                            channel_keys=channel_keys, duration=duration, main_curves=curves)
+                                            channel_keys=channel_keys, duration=duration, main_curves=curves,
+                                            engine=engine)
     if stored is not None:
         overrides.extend(stored_receipt.pop("overrides"))
         stored_receipt["clockGate"]["popSamples"] = pops + stored_receipt["clockGate"]["popSamples"]

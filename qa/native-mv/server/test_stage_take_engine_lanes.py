@@ -53,9 +53,15 @@ class EngineTakeLaneTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"compile them with compile_takes\(engine=True\)"):
             compile_takes(stage, lanes, 8., sources={"ray": RAY[1]}, base=lambda *_: [], l0_lane_ends=True)
         for options in ({"l0_lane_ends": True}, {"restore_rest_on_removal": True},
-                        {"l0_lane_ends": True, "restore_rest_on_removal": True, "take_storage": "stored"}):
+                        {"l0_lane_ends": True, "take_storage": "stored"}):
             with self.assertRaisesRegex(ValueError, "Engine take lanes need"):
                 compile_takes(stage, lanes, 8., sources={"ray": RAY[1]}, base=lambda *_: [], engine=True, **options)
+        # stage_stored_takes.ENGINE_STORED_RULE: stored takes replay the engine lanes (test_stage_stored_engine_takes)
+        _, receipt, document = compile_takes(stage, lanes, 8., sources={"ray": RAY[1]}, base=lambda *_, **__: [],
+                                             engine=True, l0_lane_ends=True, restore_rest_on_removal=True,
+                                             take_storage="stored")
+        self.assertEqual([(row["kind"], row["rate"]) for row in document["groups"][0]["segments"]],
+                         [("window", SPEED)])
         no_speed = [{"id": "ray", "events": [clip_end(event("ray", 1., 1., order=1), 2.)]}]
         with self.assertRaisesRegex(ValueError, "needs its take speed"):
             compile_engine([RAY], no_speed)
@@ -273,8 +279,8 @@ class EngineSongTest(unittest.TestCase):
         for option, value in (("restore_rest_on_removal", False), ("loop2", "lane"), ("material_lane_ends", False)):
             with self.assertRaisesRegex(ValueError, "The engine rules need"):
                 self.run_prepare(**{option: value})
-        with self.assertRaisesRegex(ValueError, "The engine rules need"):
-            self.run_prepare(take_storage="stored")
+        _, motion, receipt = self.run_prepare(take_storage="stored")  # ENGINE_STORED_RULE: allowed with the engine set
+        self.assertEqual([row["rate"] for row in motion["storedTakes"]["groups"][0]["segments"]], [SPEED])
         with self.assertRaisesRegex(ValueError, "cracker particles"):
             self.run_prepare(include_cracker_particles=True)
         with self.assertRaisesRegex(ValueError, "The success ending changes a laser lane"):
