@@ -14,7 +14,9 @@ per vertex (st011 flag) is the rigid case; st014, st015 and st105 flags blend tw
 four. Each vertex's influences are written strongest first (ties: lower joint index), so a lower renderer
 quality would keep the strongest bones; the blend is a sum, so the skinned position does not change, and a rigid
 row is written byte for byte as before. The receipt counts, per bone, the vertices it weights (``verticesPerBone``)
-and the largest number of weighted joints of one vertex (``maxInfluences``).
+and the largest number of weighted joints of one vertex (``maxInfluences``). A draw that ModTools fitted to four
+weights (``stage["skinWeightReductions"]``, a port reduction and not a source rule) carries that record in its
+receipt row as ``skinWeightReduction``, so the installed stage keeps the disclosure.
 """
 
 import math
@@ -165,6 +167,14 @@ def add_skinned_draws(raw, stage, skin_template, *, neutral_lightmap=None):
     paths = _node_paths(nodes)
     skins = [_skin(row, nodes, paths) for row in rows]
     require(len({carrier for carrier, *_ in skins}) == len(skins), "Two skinned stage draws share one carrier.")
+    reductions = stage.get("skinWeightReductions", [])
+    require(isinstance(reductions, list)
+            and all(isinstance(record, dict) and isinstance(record.get("carrier"), str) for record in reductions)
+            and len({record.get("carrier") for record in reductions}) == len(reductions)
+            and {record.get("carrier") for record in reductions} <= {carrier for carrier, *_ in skins},
+            "A skinned stage draw has an ambiguous port weight reduction.")
+    reductions = {record["carrier"]: {key: value for key, value in record.items() if key != "carrier"}
+                  for record in reductions}
     template = next((obj for obj in UnityPy.load(skin_template).objects if obj.class_id == SKIN_TEMPLATE_CLASS), None)
     require(template is not None and int(template.assets_file.target_platform) == 13,
             "Choose an Android skin template.")
@@ -227,10 +237,14 @@ def add_skinned_draws(raw, stage, skin_template, *, neutral_lightmap=None):
                           original, indices, material))
         weighted = np.zeros((len(joints), len(bone_paths)), dtype=bool)
         weighted[np.nonzero(weights > 0)[0], joints[weights > 0]] = True
+        reduction = reductions.get(carrier)
+        require(reduction is None or reduction.get("material") == name,
+                "A port weight reduction names another material than its skinned stage draw.")
         receipt.append({"path": carrier, "material": name, "vertices": counts[0], "triangles": counts[1],
                         "bones": bone_paths, "lightmapIndex": binding["m_LightmapIndex"],
                         "verticesPerBone": weighted.sum(axis=0).tolist(),
-                        "maxInfluences": int((weights > 0).sum(axis=1).max())})
+                        "maxInfluences": int((weights > 0).sum(axis=1).max()),
+                        **({} if reduction is None else {"skinWeightReduction": reduction})})
 
     written = env.file.save(packer="lz4")
     require(scene_identity(written) == expected_scene, "The skinned draws changed the original stage scene identity.")

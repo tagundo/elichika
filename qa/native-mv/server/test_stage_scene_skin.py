@@ -173,6 +173,12 @@ class SkinnedRowValidationTest(unittest.TestCase):
         self.refuse(_stage(_row(joints=[[0, 0, 0, 0]] * 2, weights=[[1., 0., 0., 0.]] * 2)), WEIGHTS)
         self.refuse({**_stage(_row()), "skinnedDraws": [_row(), _row()]}, "share one carrier")
 
+    def test_port_weight_reductions_name_one_skinned_draw_each(self):
+        record = {"draw": "flag", "carrier": "StageSkin0", "material": "flag_mt", "weightCount": 5}
+        for reductions in ({}, [record, record], [{**record, "carrier": "A"}], [{**record, "carrier": ["x"]}],
+                           [None]):
+            self.refuse({**_stage(_row()), "skinWeightReductions": reductions}, "ambiguous port weight reduction")
+
 
 WEIGHTS = "one to four weighted joints per vertex, weights summing to 1"
 # Root, two joints and a second-level joint, then the carrier: bones [1, 0, 3, 2] are A, Root, B/C, B.
@@ -562,6 +568,20 @@ class StockBlendedDrawTest(unittest.TestCase):
                                                           neutral_lightmap=cls.receipt["neutralLightmap"])
         cls.skin, = read_skins(cls.written).values()
 
+    def test_a_port_reduction_is_disclosed_on_its_draw_and_writes_the_same_bytes(self):
+        record = {"draw": "flag", "carrier": "StageSkin0", "material": "flag_mt", "weightCount": 5,
+                  "reducedVertices": 1, "maxDroppedWeight": .05}
+        template = Path(_SKIN).read_bytes()
+        written, receipt = add_skinned_draws(self.rigid, {**self.stage, "skinWeightReductions": [record]}, template,
+                                             neutral_lightmap=self.receipt["neutralLightmap"])
+        self.assertEqual(written, self.written)
+        expected = {key: value for key, value in record.items() if key != "carrier"}
+        self.assertEqual(receipt, {"skinnedDraws": [{**self.skin_receipt["skinnedDraws"][0],
+                                                     "skinWeightReduction": expected}]})
+        with self.assertRaisesRegex(ValueError, "another material"):
+            add_skinned_draws(self.rigid, {**self.stage, "skinWeightReductions": [{**record, "material": "panel_mt"}]},
+                              template, neutral_lightmap=self.receipt["neutralLightmap"])
+
     def test_receipt_counts_every_weighted_vertex_of_a_bone(self):
         self.assertEqual(self.skin_receipt, {"skinnedDraws": [
             {"path": "StageSkin0", "material": "flag_mt", "vertices": 6, "triangles": 4,
@@ -647,11 +667,16 @@ class BlendedStageSkinTest(unittest.TestCase):
         for name, built, row, receipt, (carrier, material, vertices, bones, histogram), _ in self.draws():
             per_bone = [sum(any(joint == bone and weight > 0 for joint, weight in zip(joints, weights))
                             for joints, weights in zip(row["joints"], row["weights"])) for bone in range(bones)]
+            # The port reduction of the seagull stays disclosed on its installed draw (ModTools record, no carrier).
+            reduction = {key: value for record in built.stage.get("skinWeightReductions", ())
+                         if record["carrier"] == carrier for key, value in record.items() if key != "carrier"}
+            self.assertEqual(bool(reduction), name == "st003", name)
             self.assertEqual(receipt, {"path": carrier, "material": material, "vertices": vertices,
                                        "triangles": len(row["submesh"]["triangles"]),
                                        "bones": [built.paths[bone] for bone in row["bones"]],
                                        "lightmapIndex": built.receipt["neutralLightmap"],
-                                       "verticesPerBone": per_bone, "maxInfluences": len(histogram) - 1}, name)
+                                       "verticesPerBone": per_bone, "maxInfluences": len(histogram) - 1,
+                                       **({"skinWeightReduction": reduction} if reduction else {})}, name)
 
     def test_written_mesh_round_trips_joints_weights_and_binds(self):
         for name, built, row, _, (carrier, _, vertices, bones, histogram), skin in self.draws():
