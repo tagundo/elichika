@@ -63,9 +63,17 @@ class NativeStageTimelineTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "same curve"):
             stream_motion(doc, tree, generated_curves=[doc["curves"]], activation=activation)
 
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_eight_laser_emitter_groups_and_the_stored_rest_group_fit(self):
+        """install() streams the document curves, one group per laser emitter (at most 8 in the stage motion) and,
+        with stored takes, one more group of rest curves: ten groups."""
+        tree = {f"E{index}/Row": transforms()["Floor"] for index in range(10)}
+        tree.update(transforms())
+        doc = motion([[0, 3, 0, 0, True]])
+        generated = [motion([[0, index, 0, 0, True]], f"E{index}/Row")["curves"] for index in range(10)]
+        _, bindings, _, _ = stream_motion(doc, tree, generated_curves=generated[:9])
+        self.assertEqual(len(bindings), 10)
+        with self.assertRaisesRegex(ValueError, "Choose the typed source and generated transform curves"):
+            stream_motion(doc, tree, generated_curves=generated)
 
 
 def stored_document():
@@ -215,3 +223,7 @@ class StoredTakeTimelineTest(unittest.TestCase):
         self.assertEqual(tree["m_Container"][0][1]["preloadSize"], len(tree["m_PreloadTable"]))
         self.assertEqual(takes["K4"]["totalStreamBytes"],
                          len(main[3]) * 4 + sum(sum(row["streamBytes"]) for row in takes["tracks"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

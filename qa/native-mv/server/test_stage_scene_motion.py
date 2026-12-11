@@ -1,6 +1,8 @@
 import atexit
 import hashlib
+import platform
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -364,6 +366,34 @@ class StoredTakesPacketTest(unittest.TestCase):
                 _write_package(Path(directory) / "missing.sifasmv", output, {}, None, None, None,
                                stages={"editor": b"UnityFS\0stage"}, editor_stage_motion=STORED_MOTION)
             self.assertFalse(output.exists())
+
+    @unittest.skipUnless(shutil.which("clang++") and platform.machine() in {"x86_64", "AMD64"},
+                         "Requires clang++ on x86-64 (FMA code generation)")
+    def test_the_no_fusion_pragma_stays_inside_the_evaluator(self):
+        """clang's default -ffp-contract=on fuses a*b+c inside one expression into FMA (fmadd on the arm64 device
+        build, NDK clang -O2). The evaluator turns that off for its own bodies only: a function of the including
+        translation unit after the header still fuses, as it did before the header existed (a file-scope pragma
+        changed every later function of mv_bootstrap.cpp), while the evaluator keeps separate multiplies and adds."""
+        include = Path(__file__).resolve().parents[1] / "managed/runtime-adapter"
+        source = ('#include "mv_stage_takes.h"\n'
+                  "float after(float a, float b, float c) { return a * b + c; }\n"
+                  "float split(float a, float b, float c) { const float d = a * b; return c + d; }\n"
+                  "void run(const mv_stage_takes::Group &group, const mv_stage_takes::Clock &at, float *out) {\n"
+                  "    mv_stage_takes::evaluate(group, 0, at, out);\n}\n"
+                  "mv_stage_takes::Clock tick(const mv_stage_takes::Group &group, double time) {\n"
+                  "    return mv_stage_takes::clock(group, time);\n}\n")
+        functions = {"after": "_Z5afterfff", "split": "_Z5splitfff",
+                     "evaluate": "_ZN14mv_stage_takes8evaluateERKNS_5GroupEmRKNS_5ClockEPf",
+                     "clock": "_ZN14mv_stage_takes5clockERKNS_5GroupEd"}
+        assembly = subprocess.run(["clang++", "-std=c++17", "-O2", "-mfma", "-fno-inline-functions", "-I", str(include),
+                                   "-S", "-o", "-", "-x", "c++", "-"], input=source.encode(), capture_output=True,
+                                  check=True).stdout
+        for name, symbol in functions.items():
+            start = assembly.index(f"\n{symbol}:".encode())
+            body = assembly[start:assembly.index(b".cfi_endproc", start)]
+            self.assertEqual(bool(re.search(rb"vf(n?)m(add|sub)", body)), name == "after", name)
+            if name == "evaluate":
+                self.assertIn(b"vmulss", body)
 
     @unittest.skipUnless(shutil.which("c++") and shutil.which("git"), "Requires a host C++ compiler and git")
     def test_the_v5_editor_decoder_refuses_v6(self):

@@ -121,7 +121,9 @@ def scalar_segments(keys):
 def stream_motion(document, transforms, material_channels=(), *, generated_curves=(), activation=None):
     duration = _number(document["duration"], .000001, 900)
     groups = (document["curves"], *generated_curves)
-    require(len(groups) <= 9 and all(isinstance(group, list) for group in groups)
+    # the document curves, one group per source laser emitter (stage_scene_motion caps them at 8) and, with stored
+    # takes, the main clip's rest group of the stored properties (install)
+    require(len(groups) <= 10 and all(isinstance(group, list) for group in groups)
             and (any(groups) or activation or material_channels)
             and sum(map(len, groups)) <= len(transforms) * len(PROPERTIES),
             "Choose the typed source and generated transform curves.")

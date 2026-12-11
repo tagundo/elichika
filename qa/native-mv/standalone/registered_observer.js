@@ -243,10 +243,11 @@
     "UnityEngine.Playables.PlayableHandle::GetInputWeightFromIndex_Injected": ["float", ["pointer", "int"]]
   };
   var TAKE_RING = 4096, TAKE_ERRORS = 16, TAKE_JOINTS = 16, TAKE_PROBES = 16, TAKE_LAYERS = 16;
+  var TAKE_TRACKS = 512, TAKE_TRACK_DEPTH = 8, TAKE_READS = 64;
   var TAKE_FIELDS = ["frame", "directorTime", "unityTime", "deltaTime", "realtime", "joints", "probes", "weights"];
   var TAKE = { ring: [], dropped: 0, duplicates: 0, running: false, armed: false, stopped: false, leaseUntil: 0,
     leaseFrame: -1, ticks: 0, starts: 0, errors: 0, lastError: null, lastFrame: null, spec: null, director: null,
-    loads: [], graph: null, searches: 0 };
+    loads: [], graph: null, searches: 0, readGraph: null, reads: 0 };
   var takeFunctions = {};
 
   function takeIcall(name) {
@@ -329,11 +330,25 @@
       : f32s(inv(ctx, "UnityEngine.Material", "GetColor", material, [id]), 4);
   }
 
+  // Every track of the asset with its parent, through m_Tracks / m_Children. The dump's timelineTracks stops at depth
+  // 3, and the stock stage track already sits at depth 3 (StageEffect/Expert/Control/fx_stg_..._root), so its child
+  // override tracks are at depth 4: this walk goes to TAKE_TRACK_DEPTH, bounded by TAKE_TRACKS entries.
+  function takeTrackList(asset) {
+    var out = [];
+    function visit(track, depth, parent) {
+      if (!isObj(track) || out.length >= TAKE_TRACKS) return;
+      out.push({ track: track, depth: depth, parent: parent });
+      var own = out.length - 1;
+      if (depth < TAKE_TRACK_DEPTH) listItems(fv(track, "m_Children"), 64).forEach(function (child) { visit(child, depth + 1, own); });
+    }
+    listItems(fv(asset, "m_Tracks"), 128).forEach(function (track) { visit(track, 0, null); });
+    return out;
+  }
   // The child override tracks under their parent AnimationTrack, read through fields after the graph was built.
   function takeTracks(ctx, director, prefix) {
     var asset = g(ctx, "UnityEngine.Playables.PlayableDirector", "get_playableAsset", director);
     if (!alive(asset)) return { missing: "playableAsset" };
-    var tracks = timelineTracks(asset), out = { tracks: [] };
+    var tracks = takeTrackList(asset), out = { tracks: [], walked: tracks.length };
     function number(clip, name) { var v = fv(clip, name); return typeof v === "number" && isFinite(v) ? v : null; }
     tracks.forEach(function (entry) {
       var track = entry.track, name = alive(track) ? nameOf(ctx, track) : null;
@@ -370,7 +385,7 @@
     var count = takeCall(ctx, "UnityEngine.Playables.PlayableGraph::GetOutputCount_Injected", graph);
     var animationOutput = typeObject("UnityEngine.Animations.AnimationPlayableOutput");
     var layerMixer = typeObject("UnityEngine.Animations.AnimationLayerMixerPlayable");
-    var out = { outputCount: count, outputs: [], stage: null,
+    var out = { handle: handleOf(graph), outputCount: count, outputs: [], stage: null,
       types: { animationOutput: !!animationOutput, layerMixer: !!layerMixer } };
     for (var i = 0; i < Math.min(count, 64); i++) {
       var output = Memory.alloc(16), row = { index: i };
@@ -434,19 +449,27 @@
     if (!director) return row;
     row[1] = inv(ctx, "UnityEngine.Playables.PlayableDirector", "get_time", director, []);
     var id = iid(director);
-    if (TAKE.director !== id) { TAKE.director = id; TAKE.graph = null; TAKE.searches = 0; }
-    // Discover the stage output once its graph exists (and again if the engine rebuilds it), then read the child
-    // tracks back: the clip rows are read after the graph was built from them.
+    if (TAKE.director !== id) { TAKE.director = id; TAKE.graph = null; TAKE.searches = 0; TAKE.readGraph = null; TAKE.reads = 0; }
+    // Discover the stage output once its graph exists (and again if the engine rebuilds it).
+    var load = { frame: row[0], directorTime: row[1], realtime: row[4], director: id }, logged = false;
     if ((!TAKE.graph || !TAKE.graph.stage || !TAKE.graph.stage.mixer || !validPlayable(ctx, TAKE.graph.stage.mixer)) &&
         TAKE.searches < 64) {
       TAKE.searches++;
-      var load = { frame: row[0], directorTime: row[1], director: id };
+      logged = true;
       try { TAKE.graph = load.graph = takeGraph(ctx, director, spec); } catch (error) { TAKE.graph = null; load.graphError = short(error); }
-      if (TAKE.graph && TAKE.graph.stage && TAKE.graph.stage.mixer) {
-        try { load.tracks = takeTracks(ctx, director, spec.trackPrefix); } catch (error) { load.tracksError = short(error); }
-      }
-      TAKE.loads.push(load);
     }
+    // Read the child tracks back once per built graph: the clip rows are read after the graph was built from them.
+    // The readback reads Timeline fields only, so it does not wait for the layer mixer walk: a graph whose walk
+    // finds no stage mixer (or throws once the director plays) is still read back.
+    var graphKey = TAKE.graph && TAKE.graph.handle ? TAKE.graph.handle.pointer + ":" + TAKE.graph.handle.version
+      : (load.graphError && typeof row[1] === "number" && row[1] > 0 ? "playing" : null);
+    if (graphKey !== null && graphKey !== TAKE.readGraph && TAKE.reads < TAKE_READS) {
+      TAKE.reads++;
+      TAKE.readGraph = graphKey;
+      logged = true;
+      try { load.tracks = takeTracks(ctx, director, spec.trackPrefix); } catch (error) { load.tracksError = short(error); }
+    }
+    if (logged) TAKE.loads.push(load);
     var rig = takeRig(ctx, spec);
     if (rig) {
       row[5] = spec.joints.map(function (joint) { try { return takeJoint(ctx, rig, joint.path); } catch (_) { return null; } });

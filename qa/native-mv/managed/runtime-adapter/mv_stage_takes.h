@@ -18,8 +18,13 @@
 #include <string>
 #include <vector>
 
+// No a*b+c fusion inside the evaluator (bit-equal to the Python float32 model). The pragma is scoped to each
+// evaluator body: a file-scope pragma would stay in force for the rest of the including translation unit
+// (mv_bootstrap.cpp) and change the contraction of the existing editor code after it.
 #if defined(__clang__)
-#pragma STDC FP_CONTRACT OFF
+#define MV_STAGE_TAKES_NO_CONTRACT _Pragma("clang fp contract(off)")
+#else
+#define MV_STAGE_TAKES_NO_CONTRACT
 #endif
 
 namespace mv_stage_takes {
@@ -59,6 +64,7 @@ struct Clock {
 };
 
 inline Clock clock(const Group &group, double time) {
+    MV_STAGE_TAKES_NO_CONTRACT
     const auto after = std::upper_bound(group.segments.begin(), group.segments.end(), time,
                                         [](double moment, const Segment &segment) { return moment < segment.start; });
     if (after == group.segments.begin()) return {};
@@ -75,6 +81,7 @@ inline Clock clock(const Group &group, double time) {
 }
 
 inline void normalize(float *value) {
+    MV_STAGE_TAKES_NO_CONTRACT
     const float xx = value[0] * value[0];
     const float yy = value[1] * value[1];
     const float zz = value[2] * value[2];
@@ -89,6 +96,7 @@ inline void normalize(float *value) {
 
 // The pose of one target at a lane clock (out: 3 or 4 floats).
 inline void evaluate(const Group &group, size_t target, const Clock &at, float *out) {
+    MV_STAGE_TAKES_NO_CONTRACT
     const Target &definition = group.targets[target];
     const unsigned count = width(definition.kind);
     if (at.clip < 0) {

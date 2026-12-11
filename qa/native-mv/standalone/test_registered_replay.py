@@ -201,7 +201,9 @@ class RegisteredReplayTest(unittest.TestCase):
         first = {"rows": [[60, 0.5, None, None, None, [[0, 1, 2, 0, 0, 0, 1, 1, 1, 1]], [True], None]] * 3,
                  "loads": [{"frame": 60}], "dropped": 0, "duplicates": 1, "errors": 0}
         last = {"rows": [], "loads": [], "dropped": 2, "duplicates": 0, "errors": 1}
-        agent.exports_sync.registeredstoredtakes.side_effect = [first, RuntimeError("private drain error"), last]
+        loading = {"rows": [], "loads": [], "dropped": 0, "duplicates": 0, "errors": 0}
+        agent.exports_sync.registeredstoredtakes.side_effect = [loading, first, RuntimeError("private drain error"),
+                                                                last]
         context = {"result": {"target_live": TARGET["live"], "mv_selection": {
             "music": {"verified": True}, "deck": {"verified": True, "originalDeck": True}}},
             "lifetime": Mock(), "release_observers": Mock(), "save": Mock(), "agent": lambda: agent,
@@ -217,11 +219,14 @@ class RegisteredReplayTest(unittest.TestCase):
                 run_registered(context)
             proof = json.loads(path.read_bytes())
             lines = [json.loads(line) for line in capture.read_text().splitlines()]
-        self.assertEqual(proof["storedTakeCapture"], {"drains": 2, "rows": 3, "loads": 1, "dropped": 2, "duplicates": 1,
+        self.assertEqual(proof["storedTakeCapture"], {"drains": 3, "rows": 3, "loads": 1, "dropped": 2, "duplicates": 1,
                                                       "errors": 1, "rpcErrors": 1, "file": "capture.jsonl"})
-        self.assertEqual(lines, [first, last])
+        self.assertEqual(lines, [loading, first, last])
         self.assertEqual(agent.exports_sync.registeredstoredtakes.call_args_list[0].args,
                          ({"lease": {"rig": "ElichikaStageRig", "joints": [{"name": "flag", "path": "a/flag"}]}},))
+        # the ring is leased before the first playback sample: it holds the MV load (U7)
+        calls = [name for name, _, _ in agent.mock_calls if name.startswith("exports_sync.registered")]
+        self.assertEqual(calls[:2], ["exports_sync.registeredstoredtakes", "exports_sync.registeredmv"])
         self.assertEqual(agent.exports_sync.registeredstoredtakes.call_args_list[-1].args, ({"stop": True},))
         self.assertEqual((proof["status"], proof["failureType"]), ("failed", "RuntimeError"))
         self.assertNotIn("private", json.dumps(proof))

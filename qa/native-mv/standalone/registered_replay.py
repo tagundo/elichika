@@ -500,8 +500,10 @@ class StoredTakeCapture:
     """QA only (stored SIFAC stage takes, G6): drain the observer's per-frame stored take ring into a JSON-lines file.
 
     Enabled by REGISTERED_STANDALONE_STORED_TAKES (the probe spec JSON: rig, joints, probes) and
-    REGISTERED_STANDALONE_STORED_TAKES_CAPTURE (a new file). Each drain is one line {"loads", "rows", ...}; a failed
-    drain is counted and never fails the playback proof, which stays the registered MV check."""
+    REGISTERED_STANDALONE_STORED_TAKES_CAPTURE (a new file). The first lease is taken right after the Play tap,
+    before the first playback sample, so the ring covers the MV load and the Timeline graph build (frame time, U7);
+    each poll renews it. Each drain is one line {"loads", "rows", ...}; a failed drain is counted and never fails the
+    playback proof, which stays the registered MV check."""
 
     def __init__(self, context, spec_path, capture_path):
         with open(spec_path, "rb") as source:
@@ -567,8 +569,10 @@ def run_registered(context):
         require_standalone(context)
         proof.update(package=PACKAGE, liveId=target["live"], assetId=target["asset"], originalDeckVerified=True,
                      standaloneProcessVerified=True)
-        playback = Playback(target)
         capture = stored_take_capture(context)
+        if capture is not None:
+            capture.renew()  # leased before the first sample, so the ring holds the MV load and graph build frames
+        playback = Playback(target)
         deadline = time.monotonic() + target["duration"] + 75
         context["lifetime"]("registered-start")
         while not playback.finished and time.monotonic() < deadline:

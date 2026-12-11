@@ -22,6 +22,7 @@ BLOCK = "  // ---------------------------------------------------------------- s
 
 HARNESS = r"""
 const assert = require('node:assert/strict');
+const NO_MIXER = __NO_MIXER__;
 const view = new DataView(new ArrayBuffer(1 << 20));
 let heapTop = 16, frameCount = 100, resolved = [], liveCalls = [];
 class P {
@@ -178,15 +179,20 @@ const clip = object('clip', {fields: {m_Start: 0.5, m_Duration: 2.25, m_ClipIn: 
   m_EaseOutDuration: 0, m_BlendInDuration: -1, m_BlendOutDuration: -1, m_DisplayName: 'balloon',
   m_Asset: object('AnimationPlayableAsset(Clone)', {fields: {m_Clip: object('ElichikaTake/015_balloon#0/balloon')}})}});
 const child = object('ElichikaTake/015_balloon#0', {klass: 'UnityEngine.Timeline.AnimationTrack', fields: {m_Clips: list([clip]), m_Children: list([])}});
-const stageTrack = object('Stage', {klass: 'UnityEngine.Timeline.AnimationTrack', fields: {m_Clips: list([]), m_Children: list([child])}});
+// As in the stock stage Timelines: the stage track is fx_stg_..._root under StageEffect/Expert/Control (depth 3), so
+// its child override tracks are at depth 4.
+const stageTrack = object('fx_stg_so2035_02_root', {klass: 'UnityEngine.Timeline.AnimationTrack', fields: {m_Clips: list([]), m_Children: list([child])}});
+function group(name, children) { return object(name, {klass: 'UnityEngine.Timeline.GroupTrack', fields: {m_Clips: list([]), m_Children: list(children)}}); }
 const camera = object('Camera', {klass: 'UnityEngine.Timeline.AnimationTrack', fields: {m_Clips: list([]), m_Children: list([])}});
-const asset = object('timeline', {fields: {m_Tracks: list([camera, stageTrack])}});
+const asset = object('timeline', {fields: {m_Tracks: list([camera, group('StageEffect', [group('Expert', [group('Control', [stageTrack])])])])}});
 world.director = object('director', {klass: 'UnityEngine.Playables.PlayableDirector', asset, time: 0});
 world.sync = object('sync', {fields: {timelineDirector: world.director}});
 world.machine = object('machine');
 function build(weights) {
   for (const old of nodes.values()) old.version++;  // a rebuilt graph destroys its nodes: old handles go stale
-  const layer = node(world.types.layer, [node(world.types.other, [], []), node(world.types.other, [], []), node(world.types.other, [], [])], weights);
+  // NO_MIXER: the layer mixer's type is not the one the probe looks for, so the stage output walk finds no mixer.
+  const layer = node(NO_MIXER ? world.types.other : world.types.layer,
+                     [node(world.types.other, [], []), node(world.types.other, [], []), node(world.types.other, [], [])], weights);
   const wrapper = node(world.types.other, [layer], [1]);
   const timeline = node(world.types.other, [node(world.types.other, [], []), wrapper], [1, 1]);
   world.layer = layer;
@@ -234,27 +240,33 @@ async function call(options) { const result = rpc.exports.registeredstoredtakes(
 """
 
 
-def harness():
+def harness(no_mixer=False):
     observer = OBSERVER.read_text(encoding="utf-8")
     dump = DUMP.read_text(encoding="utf-8")
     deny = re.search(r"^  var DENY = .*;$", dump, re.M).group(0)
     begin = dump.index("  function listItems(value, cap) {")
     end = dump.index("  function partTimeline(")
-    return (HARNESS.replace("__DENY__", deny).replace("__TIMELINE__", dump[begin:end])
+    return (HARNESS.replace("__NO_MIXER__", "true" if no_mixer else "false").replace("__DENY__", deny)
+            .replace("__TIMELINE__", dump[begin:end])
             .replace("__BLOCK__", observer[observer.index(BLOCK):]))
 
 
 @unittest.skipUnless(shutil.which("node"), "Node is needed to run the observer")
 class StoredTakeObserverTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
+    @staticmethod
+    def run_harness(no_mixer=False):
         with TemporaryDirectory() as directory:
             script = Path(directory) / "harness.js"
-            script.write_text(harness(), encoding="utf-8")
+            script.write_text(harness(no_mixer), encoding="utf-8")
             result = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=60)
         if result.returncode:
             raise AssertionError(result.stderr)
-        cls.out = json.loads(result.stdout)
+        return json.loads(result.stdout)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.out = cls.run_harness()
+        cls.no_mixer = cls.run_harness(no_mixer=True)
 
     def test_rows_hold_the_frame_clock_raw_joint_floats_probes_and_layer_weights(self):
         first = self.out["first"]
@@ -282,17 +294,31 @@ class StoredTakeObserverTest(unittest.TestCase):
         self.assertEqual((stage["outputIndex"], stage["port"], stage["mixerBy"]), (2, 1, "type"))
         self.assertEqual(stage["chain"], [{"inputs": 1, "layerMixer": False}, {"inputs": 3, "layerMixer": True}])
         track, = load["tracks"]["tracks"]
-        self.assertEqual((track["name"], track["parent"], track["parentChildren"], track["clipCount"]),
-                         ("ElichikaTake/015_balloon#0", "Stage", 1, 1))
+        self.assertEqual((track["name"], track["depth"], track["parent"], track["parentChildren"], track["clipCount"]),
+                         ("ElichikaTake/015_balloon#0", 4, "fx_stg_so2035_02_root", 1, 1))
+        self.assertEqual(load["tracks"]["walked"], 6)  # Camera, StageEffect, Expert, Control, the stage track, the child
         self.assertEqual(track["clips"], [{
             "start": 0.5, "duration": 2.25, "clipIn": 1.125, "timeScale": 1, "preExtrapolationMode": 1,
             "postExtrapolationMode": 1, "preExtrapolationTime": 0.5, "postExtrapolationTime": 1e6, "easeIn": 0,
             "easeOut": 0, "blendIn": -1, "blendOut": -1, "name": "balloon",
             "animation": "ElichikaTake/015_balloon#0/balloon"}])
 
+    def test_the_readback_does_not_wait_for_the_layer_mixer_walk(self):
+        """Without a stage layer mixer the weights stay unknown, but the child tracks are still read back once per
+        graph (fields only), so the readback criteria keep their evidence."""
+        loads = self.no_mixer["first"]["loads"]
+        self.assertGreater(len(loads), 1)  # the mixer search goes on every frame
+        self.assertEqual(loads[0]["graph"]["stage"]["mixer"], None)
+        track, = loads[0]["tracks"]["tracks"]
+        self.assertEqual((track["name"], track["depth"], track["clipCount"]), ("ElichikaTake/015_balloon#0", 4, 1))
+        self.assertTrue(all("tracks" not in load for load in loads[1:]))  # read once for this graph
+        self.assertEqual({row[7] is None for row in self.no_mixer["first"]["rows"]}, {True})
+        self.assertEqual(loads[0]["realtime"], loads[0]["frame"] / 60 + 3)
+
     def test_a_rebuilt_graph_is_found_again_and_the_lease_ends_the_ring(self):
         rebuilt, stopped = self.out["rounds"]
         self.assertEqual(len(rebuilt["loads"]), 1)
+        self.assertEqual(len(rebuilt["loads"][0]["tracks"]["tracks"]), 1)  # the rebuilt graph is read back again
         self.assertEqual([row[7]["layers"] for row in rebuilt["rows"]], [[1, 0.5, 1]] * len(rebuilt["rows"]))
         self.assertFalse(stopped["running"])
         self.assertTrue(stopped["stopped"])

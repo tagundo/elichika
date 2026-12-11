@@ -364,7 +364,11 @@ def timeline_plan(group, duration):
 
     A one-shot window that outlasts its take (a loop-mode 0 lane holding its end pose to the window stop) ends its
     row at the take end; the Hold post-extrapolation then holds clipIn + duration = L, so the clip time never
-    passes L and nothing depends on how a non-looping clip is sampled past its end."""
+    passes L and nothing depends on how a non-looping clip is sampled past its end. A one-shot window that starts
+    at or past the take end (a lane that a higher-order take overrode until or after onset + L resumes there; the
+    engine's one-shot clock stays at L, eboot 0x466190) is one zero-length row at the window start with clipIn = L:
+    ``ToLocalTime`` gives clipIn + 0 at its start and on its Hold post-extrapolation, so it shows E(L) until the
+    next row, as the lane clock's min(tau, L) does."""
     rows = []
 
     def add(clip, start, end, clip_in, scale):
@@ -378,7 +382,10 @@ def timeline_plan(group, duration):
         length = group["clips"][segment["clip"]]["length"]
         for first, last, clip_in in segment["windows"]:
             if not segment["repeat"] and clip_in + (last - first) * segment["rate"] > length:
-                require(clip_in < length, "A one-shot stored take segment starts past its take end.")
+                if clip_in >= length:
+                    rows.append({"clip": segment["clip"], "start": first, "duration": 0., "clipIn": length,
+                                 "timeScale": segment["rate"]})
+                    continue
                 last = first + (length - clip_in) / segment["rate"]
             add(segment["clip"], first, last, clip_in, segment["rate"])
         following = segments[index + 1]["start"] if index + 1 < len(segments) else duration

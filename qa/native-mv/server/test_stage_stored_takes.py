@@ -10,6 +10,7 @@ import math
 import os
 from pathlib import Path
 import random
+import shutil
 from struct import pack, unpack
 import unittest
 from unittest.mock import patch
@@ -397,6 +398,48 @@ class CompileStoredTest(unittest.TestCase):
         self.assertEqual(taus.tolist(), [2., 2., 0., 6.99 - 5., 0.])  # the take holds its end (2 s) in its window
         target, = group["targets"]
         self.assertEqual((target["path"], target["property"], target["emitted"]), ("root/ray", "localPosition", "z"))
+
+    def test_a_one_shot_lane_resuming_past_its_take_end_holds_the_end_pose(self):
+        """A loop-mode 0 lane (one-shot, 2 s take) overridden by a higher-order repeat take until or after its take
+        end resumes at phase >= L. The engine's one-shot clock (0x466190) stays at L there, as the lane clock (min L)
+        and the unrolled route do; the Timeline plan holds E(L) with a zero-length row (clipIn L, Hold)."""
+        pulse = take("pulse", {("ray", "translation"): [(0, (0., 0., 182.224)), (15, (0., 0., 170.)),
+                                                        (30, (0., 0., 182.224))]}, end=30.)
+        for override, resume in ((2.0, 2.0), (2.0 + 1 / 3, 2.0 + 1 / 3), (1.25, None)):
+            with self.subTest(override=override):
+                lanes = [{"id": "ray", "events": [clip_end(event("ray", 10., 3.5, order=1), 13.5)]},
+                         {"id": "pulse", "events": [event("pulse", 10.5, override, order=2, mode=1)]}]
+                document, _, report = self.check([RAY, pulse], lanes, duration=16., l0_lane_ends=True)
+                group, = document["groups"]
+                ray = [row for row in group["segments"] if row["take"] == "ray"]
+                self.assertEqual([row["start"] for row in ray], [10., 10.5 + override])
+                rows = timeline_plan(group, 16.)
+                last = ray[-1]
+                self.assertEqual(last["endTau"], 2.)
+                holds = [row for row in rows if row["duration"] == 0.]
+                if resume is None:  # resumes inside the take (phase 1.75 < L): a normal row up to the take end
+                    self.assertEqual(holds, [])
+                    continue
+                self.assertGreaterEqual(last["phase"], 2.)
+                hold, = holds
+                self.assertEqual((hold["clip"], hold["start"], hold["clipIn"], hold["timeScale"]),
+                                 (group["takes"].index("ray"), 10.5 + override, 2., 1.))
+                self.assertEqual(hold["postExtrapolationTime"], 13.5 - hold["start"])  # then the restore at 13.5
+                index, local = timeline_clocks(rows, np.array([hold["start"], hold["start"] + .4, 13.4999]))
+                self.assertEqual([rows[k]["clip"] for k in index], [hold["clip"]] * 3)
+                self.assertEqual(local.tolist(), [2., 2., 2.])
+                clips, taus = lane_clocks(group, np.array([hold["start"], 13.4999]))
+                self.assertEqual(taus.tolist(), [2., 2.])
+                self.assertGreater(report["samples"], 1000)
+                if shutil.which("c++"):  # the MVSTG06 encoder and the editor evaluator take the same lane table
+                    from stage_scene_motion import encode_motion
+                    from test_stage_scene_motion import assert_native_matches_python
+
+                    curves, _, _ = self.compile([RAY, pulse], lanes, 16., l0_lane_ends=True)
+                    packet = encode_motion({"duration": 16., "curves": curves, "storedTakes": document}, 101, "Stage",
+                                           "Rig")
+                    self.assertGreater(assert_native_matches_python(self, packet, document,
+                                                                    sample_times(document["groups"], 16.)), 1000)
 
     def test_loop_mode_2_finished_cycle_ends_on_the_cycle_end_pose(self):
         ramp = take("ramp", {("bone", "translation"): [(0, (0., 0., 0.)), (20, (0., 1., 0.))]}, end=20.)
