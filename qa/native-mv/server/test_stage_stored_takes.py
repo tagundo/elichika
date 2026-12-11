@@ -801,6 +801,7 @@ class PrepareStoredStageTest(unittest.TestCase):
                                                                              motion["materialCurves"]),
                                         "storedRecords": records, "total": budget["K3"]["total"],
                                         "maxKeys": 100_000, "fits": True})
+        return receipt
 
     def test_st003_0510(self):
         self.check("st003", "0510", 3, 72_947)
@@ -811,13 +812,13 @@ class PrepareStoredStageTest(unittest.TestCase):
     def test_st015_0540(self):
         self.check("st015", "0540", 4, 14_530)
 
-    def test_st015_0510_passes_the_take_step_and_stops_at_the_laser_gate(self):
-        compiled, error = self.prepare("st015", "0510")
-        self.assertIsInstance(error, ValueError)
-        self.assertRegex(str(error), "needs one laser emitter named locate_ef_laser_")  # maintainer decision M3
-        (curves, receipt, document), = compiled
-        self.assertEqual((curves, len(document["groups"]), receipt["storedBudget"]["K3"]["storedRecords"]),
-                         ([], 4, 14_530))
+    def test_st015_0510(self):
+        # Decision D29 M3: the PS4 laser loader (eboot 0x22c2e0) binds a gimmick attachment by joint name prefix, one
+        # emitter per matching joint. ModTools f7da3be binds st015 record 3 'locate_ef_laser_' to its four prefix
+        # joints locate_ef_laser_001-004, so st015 x 0510, which the exact-name rule refused at the laser step after
+        # the take step, now builds; the take step itself is unchanged (4 groups, 14530 stored records).
+        receipt = self.check("st015", "0510", 4, 14_530)
+        self.assertEqual(receipt["laserEmitters"], 4)
 
 
 if __name__ == "__main__":
