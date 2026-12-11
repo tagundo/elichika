@@ -630,8 +630,8 @@ class BlendedStageSkinTest(unittest.TestCase):
     add_skinned_draws: the written meshes keep each row's bones, binds and weighted joints (strongest first), and
     their CPU skin is the linear blend of the row at rest and with every bone of the draw moved.
 
-    The rigid stage gets 1x1 stand-in textures: decoded to RGBA32, the st003 (65.6 MiB) and st014 (109.7 MiB)
-    textures exceed MAX_TEXTURE_BYTES, which replace_hierarchy refuses; the skinned pass reads no texture."""
+    The rigid stage gets 1x1 stand-in textures to keep this test fast: the skinned pass reads no texture.
+    test_stage_texture_limits.LargeStageTextureTest builds these stages with their original textures."""
 
     @classmethod
     def setUpClass(cls):

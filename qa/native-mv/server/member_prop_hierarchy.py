@@ -14,6 +14,10 @@ from stage_scene_mesh import MAX_TRIANGLES, MAX_VERTICES, _append_object, _local
 
 _ROOT = "ElichikaHandProp"
 _NODE = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")
+# A hand accessory keeps the texture limits stages had before 2026-12-11 (2048 edge, 64 MiB decoded RGBA32): the
+# stage limits were raised for the largest SIFAC stages only, and no member prop source needs more.
+MAX_PROP_TEXTURE_EDGE = 2048
+MAX_PROP_TEXTURE_BYTES = 64 << 20
 
 
 def _object(file, reference, kind):
@@ -114,7 +118,8 @@ def set_prop_material_lighting(tree, tint=None):
 
 
 def _material_palette(renderer, file, images, names, tints):
-    material_links = _local_materials(renderer, file, images, names=names, tints=tints)
+    material_links = _local_materials(renderer, file, images, names=names, tints=tints,
+                                      max_edge=MAX_PROP_TEXTURE_EDGE, max_bytes=MAX_PROP_TEXTURE_BYTES)
     for reference in material_links:
         material = _object(file, reference, "Material")
         tree = _tree(material)

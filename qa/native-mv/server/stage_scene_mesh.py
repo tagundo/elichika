@@ -22,8 +22,12 @@ import mv_studio_native_assets as native
 MAX_VERTICES = 200_000
 MAX_TRIANGLES = 300_000
 MAX_MATERIALS = 64
-MAX_TEXTURE_EDGE = 2048
-MAX_TEXTURE_BYTES = 64 << 20
+# Stage textures keep their exact source pixels (RGBA32, one mip, never resampled), so the limits follow the
+# largest SIFAC stages (maintainer decision 2026-12-11): st003 has a 4096x2048 texture and the st014 textures
+# decode to 109.7 MiB. Phone memory use is checked in device QA. Member props keep their own limits
+# (member_prop_hierarchy.MAX_PROP_TEXTURE_EDGE / MAX_PROP_TEXTURE_BYTES).
+MAX_TEXTURE_EDGE = 4096
+MAX_TEXTURE_BYTES = 128 << 20
 CHANNELS = ("positions", "normals", "tangents", "colors", "uv0", "uv1", "uv2")
 DEFAULTS = {"normals": (0, 1, 0, 0), "tangents": (1, 0, 0, 1), "colors": (1, 1, 1, 1),
             "uv0": (0, 0), "uv1": (0, 0), "uv2": (0, 0)}
@@ -143,12 +147,15 @@ def _append_object(template, path_id, tree=None):
     return obj
 
 
-def _check_dimensions(image):
-    require(0 < image.width <= MAX_TEXTURE_EDGE and 0 < image.height <= MAX_TEXTURE_EDGE,
+def _check_dimensions(image, max_edge=None):
+    max_edge = MAX_TEXTURE_EDGE if max_edge is None else max_edge
+    require(0 < image.width <= max_edge and 0 < image.height <= max_edge,
             "A stage texture exceeds the supported dimensions.")
 
 
-def _local_materials(renderer, shared_file, textures, *, names=None, tints=None):
+def _local_materials(renderer, shared_file, textures, *, names=None, tints=None, max_edge=None, max_bytes=None):
+    """``max_edge`` / ``max_bytes`` default to the stage limits; member props pass their own."""
+    max_bytes = MAX_TEXTURE_BYTES if max_bytes is None else max_bytes
     require(0 < len(textures) <= MAX_MATERIALS, "The stage has an unsupported number of material slots.")
     for reference in renderer.read().m_Materials:
         material = reference.deref()
@@ -168,13 +175,13 @@ def _local_materials(renderer, shared_file, textures, *, names=None, tints=None)
     texture_ids = {}
     total = 0
     for index, image in enumerate(textures):
-        _check_dimensions(image)
+        _check_dimensions(image, max_edge)
         width, height = image.size
         data, fmt = image_to_texture2d(image, TextureFormat.RGBA32)
         key = (width, height, hashlib.sha256(data).digest())
         if key not in texture_ids:
             total += len(data)
-            require(total <= MAX_TEXTURE_BYTES, "Decoded stage textures exceed the supported size.")
+            require(total <= max_bytes, "Decoded stage textures exceed the supported size.")
             tex = template.read_typetree()
             tex.update(m_Name=f"StageTexture{index}", m_Width=width, m_Height=height, m_MipCount=1,
                        m_TextureFormat=int(fmt), m_CompleteImageSize=len(data), m_StreamingMipmaps=False)

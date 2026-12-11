@@ -12,8 +12,8 @@ import re
 from PIL import Image
 import UnityPy
 
-from member_prop_hierarchy import _children, _component, _prefab, _single, _tree, graft
-from stage_scene_mesh import MAX_TEXTURE_EDGE, require
+from member_prop_hierarchy import MAX_PROP_TEXTURE_EDGE, _children, _component, _prefab, _single, _tree, graft
+from stage_scene_mesh import require
 
 
 _PROFILE = "elichika.native-member-prop-input/1"
@@ -135,7 +135,7 @@ def prepare(stock_prop, stock_member, settings, source):
     textures = []
     for blob in source["textures"]:
         with Image.open(BytesIO(blob), formats=("PNG",)) as image:
-            require(0 < image.width <= MAX_TEXTURE_EDGE and 0 < image.height <= MAX_TEXTURE_EDGE,
+            require(0 < image.width <= MAX_PROP_TEXTURE_EDGE and 0 < image.height <= MAX_PROP_TEXTURE_EDGE,
                     "An original hand prop texture exceeds supported native dimensions.")
             textures.append(image.convert("RGBA"))
     native, binding = graft(stock_prop, source["hierarchy"], textures, member=settings["member"],
