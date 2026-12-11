@@ -110,9 +110,15 @@ class HeldConstantTakeTest(unittest.TestCase):
                                           event("glow", 5., 1., order=2, mode=mode, clip_in=1.)]},
                 {"id": "lamp", "events": [event("lamp", 1.5, 2., order=3, mode=mode)]}]
 
-    def test_build_motion_curves_refuses_them(self):
-        with self.assertRaisesRegex(ValueError, "needs the source clip's removal behavior"):
-            sifac_native_stage.build_motion_curves(glow_stage([GLOW]), self.lanes()[:1], 8.)
+    def test_build_motion_curves_holds_them_like_compile_takes(self):
+        """ModTools 6889053 (removal_hold, HOLD_RULE): build_motion_curves no longer refuses a loop-mode 1 constant
+        take; it holds the value from the first activation, as compile_takes does."""
+        curves = sifac_native_stage.build_motion_curves(glow_stage([GLOW]), self.lanes()[:1], 8.)
+        held, _ = self.compile([GLOW], self.lanes()[:1])
+        rows = [(curve["path"], curve["property"], [key[:2] for key in curve["keys"]]) for curve in curves]
+        self.assertEqual(rows, [("root/glow", "localPosition.y", [[0., 11.32592], [2., 11.326]])])
+        self.assertEqual(rows, [(curve["path"], curve["property"], [key[:2] for key in curve["keys"]])
+                                for curve in held])
 
     def test_a_loop_mode_1_take_holds_its_value_from_its_first_activation_and_never_restores(self):
         for material_takes in ((), ("glow", "lamp")):  # the ANMT block does not matter for loop mode 1
