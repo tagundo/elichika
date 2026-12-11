@@ -371,14 +371,24 @@ def held_constant_takes(stage, cue_tracks, duration, *, varying, sources):
     return held
 
 
+TAKE_STORAGES = ("unrolled", "stored")
+
+
 def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_rest_on_removal=False,
-                  l0_lane_ends=False):
+                  l0_lane_ends=False, take_storage="unrolled"):
     """Return (curves, receipt): ``base`` curves for constant takes plus the time-varying take curves.
 
     ``l0_lane_ends`` (default off = the previous behaviour, which ends a one-shot activation with its take):
     ``L0_LANE_RULE`` for the loop-mode 0 activations of ``compile_cues(loop0="clip_end")`` lanes, which must then
     mark every loop-mode 0 take activation (``values.laneEnd``).
+
+    ``take_storage`` (default ``"unrolled"`` = the previous behaviour, which copies the source keys into every lane
+    window): ``"stored"`` stores every time-varying take that wins a lane segment once, on its own take-local clock,
+    with a lane table that plays it (``stage_stored_takes``; same lanes, segments, windows and holds). The call then
+    returns (curves, receipt, stored): the main curves keep the ``build_motion_curves`` and ``HOLD_RULE`` takes,
+    ``stored`` is the ``storedTakes`` motion document (None when no take is stored).
     """
+    require(take_storage in TAKE_STORAGES, "Choose a supported stage take storage.")
     require(type(duration) in (int, float) and isfinite(duration) and 0 < duration <= 900,
             "Choose a native stage playback duration up to 900 seconds.")
     base = sifac_native_stage.build_motion_curves if base is None else base
@@ -458,7 +468,11 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
                                            **({"finished": True} if finished else {})})
 
     authored, channels, overrides, pops = [], [], [], []
+    stored_channels = []
     for (joint, prop), channel_spans in sorted(spans.items()):
+        if take_storage == "stored" and not all(span["take"] in held for span in channel_spans):
+            stored_channels.append(((joint, prop), channel_spans))
+            continue
         rest = tuple(joints[joint][prop])
         rotation = prop == "rotation"
         segments = _segments(channel_spans)
@@ -531,4 +545,14 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
                "activations": lanes, "overrides": overrides, "channels": channels,
                "authoredCurves": len(authored), "authoredKeys": sum(len(curve["keys"]) for curve in authored),
                "transformKeys": total, "clockGate": {"rule": CLOCK_GATE_RULE, "popSamples": pops}}
-    return curves, receipt
+    if take_storage == "unrolled":
+        return curves, receipt
+    from stage_stored_takes import compile_stored
+
+    stored, stored_receipt = compile_stored(stored_channels, joints=joints, path_by_name=path_by_name,
+                                            channel_keys=channel_keys, duration=duration, main_curves=curves)
+    if stored is not None:
+        overrides.extend(stored_receipt.pop("overrides"))
+        stored_receipt["clockGate"]["popSamples"] = pops + stored_receipt["clockGate"]["popSamples"]
+        receipt.update(stored_receipt)
+    return curves, receipt, stored

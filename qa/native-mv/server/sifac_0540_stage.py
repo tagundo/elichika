@@ -33,7 +33,8 @@ def _template(path, type_, name=None):
 
 
 def _transform_curves(stage, tracks, duration, take_options):
-    """``build_motion_curves`` (looked up at call time), or the time-varying take compiler when it is enabled."""
+    """``build_motion_curves`` (looked up at call time), or the time-varying take compiler when it is enabled.
+    Returns (curves, receipt), or (curves, receipt, stored takes document or None) with ``take_storage="stored"``."""
     if take_options is None:
         return sifac_native_stage.build_motion_curves(stage, tracks, duration), None
     from stage_scene_takes import compile_takes
@@ -121,7 +122,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                   source_draw_order=False, byte_quantized_ramps=False, time_varying_takes=False,
                   restore_rest_on_removal=False, l0_lane_ends=False, loop2="lane", material_lane_ends=False,
                   skinned_draws=False, skin_template=None, node_near_fade=None, cull_rule="generic",
-                  bc7_reserved="pillow", uv_transform="ignore", env_programs=None):
+                  bc7_reserved="pillow", uv_transform="ignore", env_programs=None, take_storage="unrolled"):
     """Compose the editor stage and its motion document.
 
     Always: the song's stage timeline passes ``sifac_stage_timeline.check_stage_brightness`` (ANALYSIS2 A7): the
@@ -210,6 +211,13 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     (scl.x, scl.y), m_Offset = (ofs.x*scl.x, -ofs.y*scl.y), and the decoded wrap on the material's Texture2D; a
     transformed material's shader must consume ``_MainTex_ST``. The receipt gains ``sourceUvTransforms``.
 
+    ``take_storage`` (default ``"unrolled"`` = the previous behaviour; only together with ``time_varying_takes``):
+    ``"stored"`` stores every time-varying take once and plays it through a lane table (``stage_stored_takes``,
+    ``compile_takes(take_storage="stored")``): the motion document (and the standalone ``motion.json``) gains
+    ``storedTakes``; the main curves keep only the constant and ``HOLD_RULE`` takes. Standalone packs install it as
+    Timeline child tracks (``stage_timeline_takes``); the editor packet needs MVSTG06. Without a stored take the
+    output is unchanged. The receipt's ``timeVaryingTakes`` gains the stored groups and ``storedBudget``.
+
     ``env_programs`` (default None = the previous behaviour: a material's MAD environment cube is bound whenever its
     MAD row names one): the path of the PS4 shader archive (shader/ps4/sh_custom.pac). A material keeps its
     environment cube only when the pixel program it binds declares the sampler tEnvMap in every variant; a program
@@ -248,6 +256,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     require(bc7_reserved in ("pillow", "zero"), "Choose a supported BC7 reserved-mode decode rule.")
     require(uv_transform in ("ignore", "mate"), "Choose a supported source texcoord transform rule.")
     require(env_programs is None or Path(env_programs).is_file(), "Choose the PS4 shader archive sh_custom.pac.")
+    require(take_storage in ("unrolled", "stored") and (take_storage == "unrolled" or time_varying_takes),
+            "Stored take storage applies only to time-varying takes.")
     pac = stage_pac or source_dir / "stage/st001.pac"
     stage = sifac_stage_source.load_native(pac, **({"skinned_draws": True} if skinned_draws else {}),
                                            **({"bc7_reserved": bc7_reserved} if bc7_reserved != "pillow" else {}))
@@ -314,9 +324,11 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
 
         take_options = {"sources": read_take_sources(pac, expected_sha256=stage["sha256"]),
                         "restore_rest_on_removal": restore_rest_on_removal,
-                        **({"l0_lane_ends": True} if l0_lane_ends else {})}
-    transforms, takes_receipt = _transform_curves(stage if include_spotlight_shafts else ordinary_stage, take_tracks,
-                                                  duration, take_options)
+                        **({"l0_lane_ends": True} if l0_lane_ends else {}),
+                        **({"take_storage": take_storage} if take_storage != "unrolled" else {})}
+    transforms, takes_receipt, *stored = _transform_curves(stage if include_spotlight_shafts else ordinary_stage,
+                                                           take_tracks, duration, take_options)
+    stored = stored[0] if stored else None
     materials = sifac_stage_material_motion.compile_native_material_curves(
         surface, duration=duration, **({"byte_quantized_ramps": True} if byte_quantized_ramps else {}),
         **({"source_lane_ends": True} if material_lane_ends else {}))
@@ -457,14 +469,19 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                                                   **({"uv": uv} if uv is not None else {}))
         require(standalone_clock == cracker_clock, "The editor and standalone particle clocks diverged.")
         if shaft_inputs is not None or standalone_clock is not None:
-            standalone_transforms = transforms if include_spotlight_shafts == standalone_spotlight_shafts else (
-                _transform_curves(stage if standalone_spotlight_shafts else ordinary_stage, take_tracks, duration,
-                                  take_options)[0])
+            standalone_stored = stored
+            if include_spotlight_shafts == standalone_spotlight_shafts:
+                standalone_transforms = transforms
+            else:
+                standalone_transforms, _, *standalone_stored = _transform_curves(
+                    stage if standalone_spotlight_shafts else ordinary_stage, take_tracks, duration, take_options)
+                standalone_stored = standalone_stored[0] if standalone_stored else None
             if standalone_clock is not None:
                 standalone_transforms = [*standalone_transforms, standalone_clock]
             standalone_motion = {"duration": duration, **({} if empty_lasers else {"laserMotion": lasers}),
                                  "materialCurves": materials, "curves": standalone_transforms,
-                                 **({"nodeAlphaCurves": node_curves} if near_fades is not None else {})}
+                                 **({"nodeAlphaCurves": node_curves} if near_fades is not None else {}),
+                                 **({"storedTakes": standalone_stored} if standalone_stored is not None else {})}
             (standalone_output / "motion.json").write_text(json.dumps(standalone_motion, separators=(",", ":")),
                                                           encoding="utf-8")
     if cracker_clock is not None:
@@ -472,6 +489,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     motion = {"duration": duration, "curves": transforms, "materialCurves": materials}
     if not empty_lasers:
         motion["laserMotion"] = lasers
+    if stored is not None:
+        motion["storedTakes"] = stored
     if shafts is not None:
         motion["requiresCameraDepth"] = True
         alpha_curves = shaft_alpha_curves(shafts["materialGates"], duration)
@@ -486,6 +505,10 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                 f"The stage clip would hold {budget['total']} keys, not below {budget['maxKeys']}; the node alpha "
                 "curves are not decimated.")
         receipt["nodeNearFades"] = {"schema": SCHEMA, **near_fades, "keyBudget": budget, "notModelled": list(NOT_MODELLED)}
+    if stored is not None:
+        from stage_stored_takes import stored_take_budget
+
+        takes_receipt["storedBudget"]["K3"] = stored_take_budget(motion)
     return data, motion, {**receipt, "laserEmitters": len(lasers["emitters"]),
                           "laserTextureSha256": None if texture is None else texture["sourceSha256"],
                           "materialCurves": len(motion["materialCurves"]), "transformCurves": len(transforms),
@@ -560,6 +583,10 @@ def main():
     parser.add_argument("--env-programs", type=Path,
                         help="PS4 shader archive sh_custom.pac: keep a material's environment cube only when its "
                              "pixel program samples tEnvMap.")
+    parser.add_argument("--take-storage", choices=("unrolled", "stored"), default="unrolled",
+                        help="With --time-varying-takes: stored keeps every time-varying take once and plays it "
+                             "through a lane table (Timeline child tracks / MVSTG06) instead of unrolling its keys "
+                             "into every lane window.")
     parser.add_argument("--cull-rule", choices=("generic", "mesh_5e"), default="generic",
                         help="With --source-render-states: mesh_5e culls each material as the source draws it (BML "
                              "MESH +0x5e == 0 -> Back, otherwise none); generic keeps Back everywhere.")
@@ -598,7 +625,9 @@ def main():
                                           **({"uv_transform": args.uv_transform}
                                              if args.uv_transform != "ignore" else {}),
                                           **({"env_programs": args.env_programs}
-                                             if args.env_programs is not None else {}))
+                                             if args.env_programs is not None else {}),
+                                          **({"take_storage": args.take_storage}
+                                             if args.take_storage != "unrolled" else {}))
     args.output.mkdir(mode=0o700)
     (args.output / "stage.unity3d").write_bytes(data)
     (args.output / "motion.json").write_text(json.dumps(motion, separators=(",", ":")), encoding="utf-8")
