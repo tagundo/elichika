@@ -7,7 +7,8 @@ own lanes and pins. The input is untrusted text, so it is read only from the env
 never interpolated into a shell line) and checked strictly:
 
   plan --github-output FILE      first job: whole-manifest check, job subset (env BATCH_JOBS), fail-closed
-                                 hooks and pending profile pins; writes head/original/gl/stored/client outputs
+                                 hooks, pending profile pins and route-O stage cues of ready checks; writes
+                                 head/original/gl/stored/client outputs
   check --head SHA               the manifest head must equal the H this job checked out (or was given)
   lanes --job KEY --head SHA     one line per lane: "<lane> <role> <bytes> <sha256>"
   pins --job KEY --head SHA      O route: the verifier's --batch-pins JSON (pack/suits/predecessor/signedApk)
@@ -20,7 +21,8 @@ Rules: schema elichika.batch-device-qa/1; head is 40 hex; JSON with a repeated k
 the lane/role of every job come from the committed table JOBS (a manifest cannot invent a job, move a role to
 another lane, drop a lane or add one); sha256 is 64 lowercase hex; 1 <= bytes <= 96 MiB; at most 8192
 characters. batch.json (next to this file) holds the pins that change per batch (signed APK of H, clients,
-check hooks); a required check whose hook is not "ready" stops the plan (fail closed).
+check hooks); a required check whose hook is not "ready" stops the plan (fail closed), and so does a ready check
+whose route-O stage cue has no time or that no stage cue serves.
 """
 import json
 import os
@@ -86,6 +88,14 @@ JOBS = {
 }
 ROLE = re.compile(r"(?:pack|pred|suits)_\d{4}|fixture_st003")
 CLIENT_NEEDED = {"batch", "published"}
+# Route O: checks the node-scaling verifier itself gates, and the check read at the held cues. Every other ready
+# check of an O job is a stage check: it needs a stage cue with a time in the job's profile (frames read after the
+# held reads).
+O_VERIFIER_CHECKS = frozenset({"C1", "C2", "C7", "C9"})
+O_HELD_CHECKS = frozenset({"C4"})
+# Route G: what the GL watcher observes. It plays about 30 s after load and takes no frame at a stage cue, so a stage
+# check listed on a G job is reported as not observable on route G (its frames are read on route O).
+G_OBSERVED_CHECKS = frozenset({"C4", "C5", "C6", "C7", "C10", "C11"})
 
 
 def _scenarios():
@@ -232,6 +242,31 @@ def pending_issues(pins, jobs, profiles_path=PROFILES):
     return issues
 
 
+def cue_issues(pins, jobs, profiles_path=PROFILES):
+    """Route O stage cues, checked before any runner starts (the verifier refuses the same cases on the device):
+    a cue of a ready check needs a time inside the soundtrack, and a ready stage check of a job needs a cue."""
+    issues = []
+    ready = set(ready_checks(pins))
+    profiles = loads(Path(profiles_path).read_text(encoding="utf-8"))["songs"]
+    for job in jobs:
+        spec = JOBS[job]
+        if spec["route"] != "O":
+            continue
+        profile = profiles[spec["profile"]]
+        rows = profile.get("stageCues") or ()
+        for row in rows:
+            seconds = row.get("seconds")
+            if row.get("check") in ready and not (type(seconds) in (int, float)
+                                                  and 0 < seconds < profile["durationSeconds"]):
+                issues.append(f"{job}: profile {spec['profile']} has no stage cue time for ready check "
+                              f"{row.get('check')}: {str(row.get('source'))[:160]}")
+        for check in spec["checks"]:
+            if (check in ready and check not in O_VERIFIER_CHECKS | O_HELD_CHECKS
+                    and not any(row.get("check") == check for row in rows)):
+                issues.append(f"{job}: no stage cue serves ready check {check} in profile {spec['profile']}")
+    return issues
+
+
 def plan(data, wanted, pins, profiles_path=PROFILES):
     """Selected jobs, route lists and the reasons to refuse (an empty list means GO)."""
     if wanted.strip():
@@ -247,6 +282,7 @@ def plan(data, wanted, pins, profiles_path=PROFILES):
         jobs = [name for name in JOBS if name in data["jobs"]]
     issues, deferred = hook_issues(pins, jobs)
     issues += pending_issues(pins, jobs, profiles_path)
+    issues += cue_issues(pins, jobs, profiles_path)
     apk = pins.get("signedApk")
     if apk and apk.get("head") != data["head"]:
         issues.append(f"batch.json signedApk head {apk.get('head')} is not the manifest head {data['head']}")

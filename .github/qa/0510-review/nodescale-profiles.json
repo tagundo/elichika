@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "note": "Held cues: heldSecondsSource names the cues already used by earlier device QA of each song; addedCueSources gives the source and purpose of every cue added from the payloads themselves. Move values are read from the suit bundle shipped in the pack (plaintext sha256 given); the device must report the same float32. stageCues (batch only, song=batch): frames captured at stage cues after the held reads, one row per cue with the check it serves; a cue whose check hook is not ready in .github/qa/batch/batch.json is skipped, and a ready check with a null cue fails closed.",
+ "note": "Held cues: heldSecondsSource names the cues already used by earlier device QA of each song; addedCueSources gives the source and purpose of every cue added from the payloads themselves. Move values are read from the suit bundle shipped in the pack (plaintext sha256 given); the device must report the same float32. stageCues (batch only, song=batch): frames captured at stage cues after the held reads, one row per cue with the check it serves; a cue whose check hook is not ready in .github/qa/batch/batch.json is skipped, and a ready check with a null cue fails closed (batch-plan and the verifier refuse it). A held cue that also serves a check is listed again as a stage cue, so its frame is in stageSamples.",
  "songs": {
   "0510": {
    "sourceSong": "0510",
@@ -385,6 +385,11 @@
     },
     {
      "seconds": null,
+     "check": "C3a",
+     "source": "No C3a cue is derived for 0340 (st019) yet. Fill it from the changed lanes under rate=engine_double in the pack rebuilt at H, or the maintainer drops C3a from O4 if st019 has none; seconds stay null until then (a ready C3a with a null cue fails closed in batch-plan and in the verifier)"
+    },
+    {
+     "seconds": null,
      "check": "C3c",
      "source": "C3c frame-0 window: the old end of the single op299 frame-0 event (track 1, group 2) is 67.667 s; the cue is old end + audio_lead/2 once the ModTools fix lands (seconds stay null until then; a ready C3c with a null cue fails closed)",
      "anchorSeconds": 67.667
@@ -681,13 +686,17 @@
    "note": "Upgrade profile: the edited costume is installed with Install Costume (zip), the predecessor pack (lane 03) is installed and played, a synthetic player who saved its slot costume clone is written into the stopped game server userdata.db (nodescale_upgrade), the final pack is installed over it and every saved slot must show the stock suit; then the stock lineup and the edited costume are read at the held cues and sweep. Edited Mod ZIPs: ModTools 5c071009 viewer prepare + edit/package of the stock suit bundle; only the NodeScaling scaleValues changed (heightScale, meshes, textures and resS byte-identical). Nico stock HipsSize (1, 0.95, 0.95) is a skinned Body bone.",
    "stageCues": [
     {
+     "seconds": 79.2,
+     "check": "C3a",
+     "source": "the 0540 held cue 79.2 (spotlightBlink001 clipIn 31.2 -> 62.4 under rate=engine_double), read again in the stage-cue phase so the C3a frame is in stageSamples"
+    },
+    {
      "seconds": null,
      "check": "C3c",
      "source": "C3c frame-0 window: the old end of the single op299 frame-0 event (track 1, group 2) is 24.034 s; the cue is old end + audio_lead/2 once the ModTools fix lands (seconds stay null until then; a ready C3c with a null cue fails closed)",
      "anchorSeconds": 24.034
     }
-   ],
-   "stageCuesNote": "C3a for 0540 is the held cue 79.2 (spotlightBlink001 clipIn 31.2 -> 62.4 under rate=engine_double); its frames are already captured by the held reads"
+   ]
   },
   "0550-edited": {
    "sourceSong": "0550",

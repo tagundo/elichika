@@ -38,13 +38,42 @@ def ready_pins(head="a" * 40):
     return pins
 
 
-def profiles_without_pending(directory):
+def profiles_without_pending(directory, fill_cues=True, edit=None):
+    """Test profiles: no pending items and (fill_cues) a stand-in time for every null stage cue."""
     data = json.loads(batch_lanes.PROFILES.read_text())
     for profile in data["songs"].values():
         profile.pop("pending", None)
+        for row in profile.get("stageCues") or ():
+            if fill_cues and row["seconds"] is None:
+                row["seconds"] = 1.0
+    if edit:
+        edit(data["songs"])
     path = Path(directory) / "profiles.json"
     path.write_text(json.dumps(data))
     return path
+
+
+def watch_record(expected, members=None, matches=True, outcome="LOADED_AND_PLAYING", seconds=(1.0, 31.5)):
+    """A same-member-result.json as same_member_watch.py writes it (only the fields batch_result reads)."""
+    record = {"outcome": outcome, "expectedDeck": {str(p): [m, s] for p, m, s in expected},
+              "directorMatchesExpected": matches, "playAfterLoadSeconds": 30,
+              "samples": [{"t": 0.0, "seconds": value} for value in seconds],
+              "deckAtPlay": {"matchesExpected": True}}
+    if members is not None:
+        record["materialsPlaying"] = {"scene": "LiveMv", "members": [
+            {"slot": index, "formationPosition": p, "memberId": m, "suitId": s, "rootId": root, "renderers": renderers,
+             "materials": [index]} for index, (p, m, s, root, renderers) in enumerate(members)]}
+    return record
+
+
+# The formation receipt of the local install rehearsal of the Susume R19 candidate (ce8af73e) at a7ca337a.
+SUSUME_FORMATION = {"formation": [
+    {"position": 1, "member_master_id": 4, "suit_master_id": 100041001, "is_center": 1, "card_position": 1,
+     "x_2d": 0, "y_2d": -5000, "z_2d": -5000},
+    {"position": 2, "member_master_id": 1, "suit_master_id": 100011001, "is_center": 0, "card_position": 2,
+     "x_2d": -26000, "y_2d": -9000, "z_2d": -9000},
+    {"position": 3, "member_master_id": 3, "suit_master_id": 100031001, "is_center": 0, "card_position": 3,
+     "x_2d": 26000, "y_2d": -9000, "z_2d": -9000}]}
 
 
 class Lanes(unittest.TestCase):
@@ -90,6 +119,34 @@ class Lanes(unittest.TestCase):
                 batch_lanes.plan(small, "G4-stock-control", ready_pins(), profiles)
             other = batch_lanes.plan(data, "", ready_pins("b" * 40), profiles)
             self.assertTrue(any("signedApk head" in issue for issue in other["issues"]))
+
+    def test_plan_refuses_stage_cues(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = batch_lanes.parse(json.dumps(manifest(list(batch_lanes.JOBS))))
+            committed = batch_lanes.plan(data, "", ready_pins(), profiles_without_pending(tmp, fill_cues=False))
+            text = "\n".join(committed["issues"])
+            # 0340 has an explicit null C3a cue: refused before any runner, with the reason from the profile.
+            self.assertIn("O4-0340-edited: profile 0340-edited has no stage cue time for ready check C3a: "
+                          "No C3a cue is derived for 0340", text)
+            # 0540 serves C3a with the held cue 79.2 (no C3a issue); its C3c cue is still null.
+            self.assertNotIn("O2-0540-edited: profile 0540-edited has no stage cue time for ready check C3a", text)
+            self.assertIn("O2-0540-edited: profile 0540-edited has no stage cue time for ready check C3c", text)
+            self.assertNotIn("no stage cue serves", text)
+            # C3a is the only open hook: only the null C3a cues refuse (0340, 0550), the null C3c cues do not.
+            only_c3a = ready_pins()
+            for check in ("C3b", "C3c"):
+                only_c3a["checks"][check].update(hook="todo", required=False)
+            issues = batch_lanes.plan(data, "O2-0540-edited,O4-0340-edited", only_c3a,
+                                      profiles_without_pending(tmp, fill_cues=False))["issues"]
+            self.assertEqual([issue.split(":")[0] for issue in issues], ["O4-0340-edited"])
+
+            def drop_c3a(songs):
+                songs["0540-edited"]["stageCues"] = [row for row in songs["0540-edited"]["stageCues"]
+                                                     if row["check"] != "C3a"]
+            missing = batch_lanes.plan(data, "O2-0540-edited", ready_pins(),
+                                       profiles_without_pending(tmp, edit=drop_c3a))
+            self.assertEqual(missing["issues"],
+                             ["O2-0540-edited: no stage cue serves ready check C3a in profile 0540-edited"])
 
     def test_pins(self):
         data = batch_lanes.parse(json.dumps(manifest(["O1-0510-edited", "O2-0540-edited"])))
@@ -172,16 +229,139 @@ class Results(unittest.TestCase):
         self.assertTrue(result["pass"])
         failed = batch_result.decide("O4-0340-edited", False, pins, verifier=dict(verifier, status="FAIL"))
         self.assertFalse(failed["pass"])
+        no_frame = batch_result.decide("O4-0340-edited", True, pins,
+                                       verifier=dict(verifier, stageSamples={"1.000": {}}))
+        self.assertEqual({row["checkId"]: row["status"] for row in no_frame["checks"]}["C3e"], "FAIL")
+
+    def test_original_c3a_cue_0540(self):
+        """O2's C3a is the held cue 79.2, listed as a stage cue: RECORDED once its frame is read (was a wrong FAIL)."""
+        pins = ready_pins()
+        for check in ("C3b", "C3c"):
+            pins["checks"][check].update(hook="todo", required=False)
+        profile = json.loads(batch_lanes.PROFILES.read_text())["songs"]["0540-edited"]
+        cues = [dict(row, status="read" if row["check"] == "C3a" else "skipped") for row in profile["stageCues"]]
+        self.assertEqual([row["seconds"] for row in cues if row["status"] == "read"], [79.2])
+        verifier = {"status": "PASS_SIGNED_NODESCALE_0540-edited", "batch": {"stageCues": cues},
+                    "stageSamples": {"79.200": {}}}
+        rows = {row["checkId"]: row for row in batch_result.decide("O2-0540-edited", True, pins, verifier)["checks"]}
+        self.assertEqual(rows["C3a"]["status"], "RECORDED")
+        self.assertIn("79.2", rows["C3a"]["evidence"])
 
     def test_gl(self):
-        watch = {"outcome": "LOADED_AND_PLAYING", "directorMatchesExpected": True}
+        dup = [(1, 1, 100011001), (2, 1, 100011001), (3, 3, 100031001)]
+        roots = [(1, 1, 100011001, 501, 12), (2, 1, 100011001, 502, 12), (3, 3, 100031001, 503, 11)]
+        watch = watch_record(dup, roots)
         aliases = json.dumps({"pass": True}) + "\n"
-        ok = batch_result.decide("G2-susume-dup", True, ready_pins(), watch=watch, aliases_text=aliases)
+        ok = batch_result.decide("G2-susume-dup", True, ready_pins(), watch=watch, aliases_text=aliases,
+                                 install=SUSUME_FORMATION)
+        self.assertEqual({row["checkId"]: row["status"] for row in ok["checks"]},
+                         {"C4": "PASS", "C5": "PASS", "C7": "PASS", "C11": "PASS"})
         self.assertTrue(ok["pass"])
-        no_alias = batch_result.decide("G7c-0550-same-member", True, ready_pins(), watch=watch, aliases_text=None)
+        no_alias = batch_result.decide("G7c-0550-same-member", True, ready_pins(),
+                                       watch=watch_record([(1, 1, 400012002), (2, 1, 400012002)],
+                                                          [(1, 1, 400012002, 7, 3), (2, 1, 400012002, 8, 3)]),
+                                       aliases_text=None)
         self.assertFalse(no_alias["pass"])
         stall = batch_result.decide("G4-stock-control", True, ready_pins(), watch={"outcome": "LOAD_TIMEOUT"})
         self.assertFalse(stall["pass"])
+
+    def c11(self, watch, job="G7a-0510-same-member"):
+        aliases = json.dumps({"pass": True}) + "\n"
+        result = batch_result.decide(job, True, ready_pins(), watch=watch, aliases_text=aliases)
+        row = {row["checkId"]: row for row in result["checks"]}["C11"]
+        self.assertEqual(result["pass"], row["status"] == "PASS")
+        return row["status"], row["evidence"]
+
+    def test_c11_needs_the_bound_duplicate(self):
+        maki = [(1, 6, 400063008), (2, 6, 400063008)]
+        two_roots = [(1, 6, 400063008, 11, 9), (2, 6, 400063008, 12, 9)]
+        self.assertEqual(self.c11(watch_record(maki, two_roots))[0], "PASS")
+        # The review's case: loaded and playing, but the director did not bind the expected deck.
+        self.assertEqual(self.c11({"outcome": "LOADED_AND_PLAYING", "directorMatchesExpected": False})[0], "FAIL")
+        self.assertEqual(self.c11(watch_record(maki, two_roots, matches=False))[0], "FAIL")
+        # Data missing: no comparison, or no member-root snapshot while playing.
+        self.assertEqual(self.c11({"outcome": "LOADED_AND_PLAYING"})[0], "INCONCLUSIVE")
+        self.assertEqual(self.c11(watch_record(maki, two_roots, matches=None))[0], "INCONCLUSIVE")
+        self.assertEqual(self.c11(watch_record(maki))[0], "INCONCLUSIVE")
+        self.assertEqual(self.c11(watch_record(maki, []))[0], "INCONCLUSIVE")
+        errored = watch_record(maki, two_roots)
+        errored["materialsPlaying"]["members"][1].update(error="no transform", rootId=None)
+        self.assertEqual(self.c11(errored)[0], "INCONCLUSIVE")
+        # A solo MV: one root, or both positions on one root, or a root with no renderer.
+        self.assertEqual(self.c11(watch_record(maki, two_roots[:1]))[0], "FAIL")
+        self.assertEqual(self.c11(watch_record(maki, [two_roots[0], (2, 6, 400063008, 11, 9)]))[0], "FAIL")
+        self.assertEqual(self.c11(watch_record(maki, [two_roots[0], (2, 6, 400063008, 12, 0)]))[0], "FAIL")
+        self.assertEqual(self.c11(watch_record(maki, [two_roots[0], (2, 6, 400063009, 12, 9)]))[0], "FAIL")
+        # An expected deck without a duplicate does not test the rule.
+        self.assertEqual(self.c11(watch_record([(1, 6, 400063008), (2, 9, 400092002)],
+                                               [(1, 6, 400063008, 11, 9), (2, 9, 400092002, 12, 9)]))[0], "FAIL")
+        self.assertEqual(self.c11(watch_record(maki, two_roots, outcome="LOAD_TIMEOUT"))[0], "FAIL")
+
+    def c4(self, install, matches=True, deck=((1, 4, 100041001), (2, 1, 100011001), (3, 3, 100031001))):
+        aliases = json.dumps({"pass": True}) + "\n"
+        watch = watch_record(list(deck), matches=matches)
+        result = batch_result.decide("G1-susume-original", True, ready_pins(), watch=watch, aliases_text=aliases,
+                                     install=install)
+        return {row["checkId"]: row["status"] for row in result["checks"]}["C4"]
+
+    def test_c4_asserts_the_formation_receipt(self):
+        self.assertEqual(self.c4(SUSUME_FORMATION), "PASS")
+        self.assertEqual(self.c4(SUSUME_FORMATION, matches=False), "FAIL")
+        self.assertEqual(self.c4(SUSUME_FORMATION, matches=None), "INCONCLUSIVE")
+        self.assertEqual(self.c4(None), "INCONCLUSIVE")
+        self.assertEqual(self.c4({"formation": []}), "INCONCLUSIVE")
+
+        def edited(**changes):
+            rows = json.loads(json.dumps(SUSUME_FORMATION["formation"]))
+            for position, values in changes.items():
+                rows[int(position[1:]) - 1].update(values)
+            return {"formation": rows}
+        self.assertEqual(self.c4(edited(p1={"x_2d": 100})), "FAIL")                      # centre off 0
+        self.assertEqual(self.c4(edited(p3={"x_2d": -25000})), "FAIL")                   # sides not symmetric
+        self.assertEqual(self.c4(edited(p2={"is_center": 1})), "FAIL")                   # two centres
+        self.assertEqual(self.c4(edited(p1={"is_center": 0})), "FAIL")                   # no centre
+        self.assertEqual(self.c4(edited(p3={"x_2d": None})), "INCONCLUSIVE")              # unreadable row
+        self.assertEqual(self.c4(SUSUME_FORMATION, deck=((1, 4, 100041001), (2, 1, 100011001))), "FAIL")
+
+    def test_route_g_does_not_claim_stage_frames(self):
+        aliases = json.dumps({"pass": True}) + "\n"
+        susume = watch_record([(1, 4, 100041001), (2, 1, 100011001), (3, 3, 100031001)])
+        g1 = batch_result.decide("G1-susume-original", True, ready_pins(), watch=susume, aliases_text=aliases,
+                                 install=SUSUME_FORMATION)
+        rows = {row["checkId"]: row for row in g1["checks"]}
+        self.assertEqual(rows["C3e"]["status"], "SKIPPED")
+        self.assertIn("not observable on route G", rows["C3e"]["evidence"])
+        self.assertIn("[72.93, 86.83]", rows["C3e"]["evidence"])
+        self.assertIn("O4-0340-edited", rows["C3e"]["evidence"])
+        self.assertIn("31.5 s", rows["C3e"]["evidence"])
+        self.assertTrue(g1["pass"])
+        for job, checks in (("G5a-0510-gl-original-deck", ("C1", "C3a")),
+                            ("G5b-0550-gl-original-deck", ("C3a", "C3b"))):
+            result = batch_result.decide(job, True, ready_pins(), watch=watch_record([(1, 6, 400063008)]),
+                                         aliases_text=aliases)
+            status = {row["checkId"]: row["status"] for row in result["checks"]}
+            self.assertEqual({check: status[check] for check in checks}, {check: "SKIPPED" for check in checks})
+            self.assertEqual(status["C5"], "PASS")
+        # Every check a G job lists is either observed on route G or a stage check read on route O.
+        for job, spec in batch_lanes.JOBS.items():
+            if spec["route"] == "G":
+                for check in set(spec["checks"]) - batch_lanes.G_OBSERVED_CHECKS:
+                    self.assertTrue(any(o["route"] == "O" and check in o["checks"] for o in batch_lanes.JOBS.values()),
+                                    (job, check))
+
+    def test_table_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, status in (("a", "PASS"), ("b", "INCONCLUSIVE")):
+                Path(tmp, name).mkdir()
+                Path(tmp, name, "batch-result.json").write_text(json.dumps(
+                    {"job": name, "checks": [{"checkId": "C11", "status": status, "evidence": "-"}]}))
+            with open(Path(tmp, "out"), "w") as stream:
+                saved, sys.stdout = sys.stdout, stream
+                try:
+                    code = batch_result.table([str(Path(tmp, "a"))]), batch_result.table([tmp])
+                finally:
+                    sys.stdout = saved
+            self.assertEqual(code, (0, 1))
 
 
 class Clients(unittest.TestCase):
@@ -248,6 +428,8 @@ class VerifierBatchPins(unittest.TestCase):
         profile, cues = self.apply(self.profiles["0340-edited"], {k: v for k, v in self.pins().items()
                                                                   if k != "predecessorPackage"})
         self.assertEqual([row["seconds"] for row in cues if row["status"] == "read"], [72.93, 86.83])
+        profile, cues = self.apply(self.profiles["0540-edited"], self.pins(stageChecks=["C3a"]))
+        self.assertEqual([(row["check"], row["seconds"]) for row in cues if row["status"] == "read"], [("C3a", 79.2)])
 
     def test_refusals(self):
         with self.assertRaises(RuntimeError):  # 0340-edited installs no predecessor
@@ -258,6 +440,11 @@ class VerifierBatchPins(unittest.TestCase):
             self.apply(self.profiles["0550-edited"], self.pins(signedApk={"run": 9, "head": "b" * 40, "sha256": "4" * 64}))
         with self.assertRaises(RuntimeError):  # a ready check with a null cue fails closed
             self.apply(self.profiles["0550-edited"], self.pins(stageChecks=["C3c"]))
+        with self.assertRaises(RuntimeError) as refused:  # 0340 has an explicit null C3a cue
+            self.apply(self.profiles["0340-edited"], {k: v for k, v in self.pins(stageChecks=["C3a"]).items()
+                                                      if k != "predecessorPackage"})
+        self.assertIn("C3a", str(refused.exception))
+        self.assertIn("No C3a cue is derived for 0340", str(refused.exception))
         with self.assertRaises(RuntimeError):  # pair profiles are not batch profiles
             self.apply(self.profiles["0510"], self.pins())
 

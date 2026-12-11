@@ -835,6 +835,10 @@ jobs:
       contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # The attempt that built and uploaded the client. "Re-run failed jobs" does not re-run a successful batch-client,
+    # so batch-gl reads this output (kept from that attempt) instead of its own run_attempt to name the artifact.
+    outputs:
+      attempt: ${{ steps.client-artifact.outputs.attempt }}
     env:
       BATCH_MANIFEST: ${{ inputs.batch_manifest }}
       BATCH_HEAD: ${{ needs.batch-plan.outputs.head }}
@@ -924,6 +928,13 @@ jobs:
           path: ${{ runner.temp }}/batch-client/
           if-no-files-found: error
           retention-days: 3
+      - name: Name the uploaded client artifact for batch-gl
+        id: client-artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   # Route O: the edited node-scaling profiles on the signed Elichika APK built at H.
   batch-original:
@@ -1296,9 +1307,19 @@ jobs:
         with:
           go-version: '1.22.12'
           cache: false
+      - name: Check which attempt built the batch client
+        env:
+          CLIENT_ATTEMPT: ${{ needs.batch-client.outputs.attempt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # batch-client's own attempt: after "Re-run failed jobs" it is an earlier attempt than this job's.
+          [[ "$CLIENT_ATTEMPT" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          (( CLIENT_ATTEMPT <= GITHUB_RUN_ATTEMPT ))
+          echo "batch client artifact: batch-client-attempt$CLIENT_ATTEMPT (this job: attempt $GITHUB_RUN_ATTEMPT)"
       - uses: actions/download-artifact@v4
         with:
-          name: batch-client-attempt${{ github.run_attempt }}
+          name: batch-client-attempt${{ needs.batch-client.outputs.attempt }}
           path: ${{ runner.temp }}/batch-client
 
       - name: Prepare native ARM64 Android, the server at H, this job's pins and its client
@@ -1374,7 +1395,8 @@ jobs:
           out="$RUNNER_TEMP/batch-gl-out"
           [[ -d "$out" ]] || exit 0
           python3 -I -B .github/qa/batch/batch_result.py write --job "$JOB" --step-outcome "$PLAY_OUTCOME" \
-            --watch "$out/watch/same-member-result.json" --aliases "$out/aliases.json" --out "$out/batch-result.json"
+            --watch "$out/watch/same-member-result.json" --aliases "$out/aliases.json" \
+            --install "$out/install-pack.json" --out "$out/batch-result.json"
 
       - name: Seal the evidence for the owner recipient
         id: seal
