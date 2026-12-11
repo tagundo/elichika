@@ -141,9 +141,10 @@ class LargeStageTextureTest(unittest.TestCase):
     St011FlagSkinTest render-state options and skinned draws: every StageTexture of the editor and
     the standalone bundle is RGBA32 with one mip and holds the source pixels exactly.
 
-    The source transform takes of these stages are refused before the textures are reached, for reasons that are
-    not sizes (st003: repeated BMA skeletal keys; st014: a cue without the source removal behaviour; st015: more
-    transform keys than MAX_KEYS). So this test runs without time-varying takes and compiles no transform take;
+    The source transform takes of st003 and st015 are refused before the textures are reached, for a reason that is
+    not a size: their compiled transform curves need more keys than the motion payload's MAX_KEYS (st003 reads every
+    source key since its 73103-key seagull take is within the original's per-channel limit). st014's takes compile
+    (test_stage_take_engine_rules). So this test runs without time-varying takes and compiles no transform take;
     every other step, the textures included, is the unchanged song-level path."""
 
     @classmethod

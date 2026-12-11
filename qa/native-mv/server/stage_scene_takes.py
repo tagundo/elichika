@@ -19,7 +19,11 @@ Rules (each one is the relay's or the pinned ModTools' rule, nothing is fitted):
   its sampled pose while its cue is detached"). ``restore_rest_on_removal=True`` instead restores the BML rest pose
   when a loop-mode 0 or 3 take with an ANMT block is removed (``sifac_native_stage.build_motion_curves``' rule).
 - Overlap on one transform channel: the activation with the later ``sourceCueOrder`` wins while it is active.
-- Takes whose transforms are all constant keep the existing ``build_motion_curves`` path unchanged.
+- Takes whose transforms are all constant keep the existing ``build_motion_curves`` path unchanged, except a constant
+  non-rest take whose every activation has loop mode 1 or 2: ``build_motion_curves`` refuses it, and ``HOLD_RULE``
+  (the engine never restores rest for these cues) compiles it here as a held pose (``held_constant_takes``).
+- Source keys: ``read_take_channels`` reads every key; the only key limit is the original's per-channel one
+  (``MAX_CHANNEL_KEYS_RULE``).
 - Budget: more than ``MAX_KEYS`` transform keys is an error. Keys are never decimated.
 - Clock gate (receipt ``clockGate``, maintainer decision on PLAN A2 test 2): a lane-frame sample of a translation or
   scale channel passes at |error| <= 1e-4, or, inside a source pop segment, at |error| <= |segment slope| *
@@ -55,6 +59,19 @@ L0_LANE_RULE = ("l0_lane_ends (DECISIONS 2.1/2.3): a loop-mode 0 activation comp
 L2_FINISH_RULE = ("loop mode 2 lanes of compile_cues(loop2='finish_cycle_hold') (DECISIONS 2.2, A8): repeat from the "
                   "carried phase until the cycle that is running at window expiry ends; the lane end holds that "
                   "cycle-end pose (take-local time = take length) until the next activation (relay hold, no rest)")
+MAX_CHANNEL_KEYS = 1 << 16
+MAX_CHANNEL_KEYS_RULE = ("the original's key locator (eboot 0x4f0090) keeps its left/right key cursors as 16-bit "
+                         "indices (0x4f0128 movzx eax, word [rdi+0x22]; 0x4f0136 movzx esi, cx; 0x4f015b/0x4f019c/"
+                         "0x4f01a4 word stores), so one channel holds at most 65536 keys; nothing in the locator, the "
+                         "skeletal evaluator 0x474620 or the player 0x466190 counts the keys of a take, so a take has "
+                         "no key budget beyond the 8 MiB BMA member cap")
+HOLD_RULE = ("engine removal of a loop-mode 1 or 2 cue (eboot): the clip's detach reset flag is (loop byte == 0 or "
+             "== 3) (0x23947c-0x239498), so it is 0 for these cues; with flag 0 the ANSK reset hook (vtable 0xc13b48 "
+             "+0x28 = 0x474fe0: test dl, dl; je ret) writes nothing, and the model update (0x4649f0) only applies "
+             "attached clips, so the last applied pose stays after any stop(1) (0x22ea00: freeze or detach). A "
+             "constant take whose pose differs from rest and whose every activation has loop mode 1 or 2 "
+             "(build_motion_curves refuses it: it restores only loop modes 0/3 with an ANMT block) is compiled here: "
+             "rest until its first activation, its value held from then on, never restored")
 _CODES = {0: "translation", 2: "scale", 3: "rotation"}
 _VALUES = {0: Struct("<3f"), 2: Struct("<3f"), 3: Struct("<4f")}
 _BASIS = {name: basis for name, (_, basis) in sifac_native_stage._NATIVE_PROPERTIES.items()}
@@ -74,7 +91,12 @@ CLOCK_GATE_RULE = ("PLAN A2 test 2 as redefined by the maintainer: a lane-frame 
 
 
 def read_take_channels(data):
-    """Read every ANSK translation (0), scale (2) and rotation (3) channel with its raw frames and flags."""
+    """Read every ANSK translation (0), scale (2) and rotation (3) channel with its raw frames and flags.
+
+    Key limit (``MAX_CHANNEL_KEYS_RULE``): the original bounds the keys of one channel, not of a take. A joint
+    property bound twice in one take is refused on its own (st101 ``101_kaidan_01``); the engine rule for it is
+    not settled.
+    """
     require(isinstance(data, (bytes, bytearray, memoryview)) and 24 <= len(data) <= bma._MAX_BYTES
             and bytes(data[:8]) == b"ANHD\x0c\0\0\0", "Invalid SIFAC BMA skeletal animation source.")
     fps, end = unpack_from("<2f", data, 16)
@@ -87,7 +109,7 @@ def read_take_channels(data):
             "SIFAC skeletal animation exceeds the channel limit.")
     source = memoryview(data)
     tracks = bma._payload(source, chunks, table, track_count * bma._TRACK.size) if track_count else b""
-    channels, remaining = {}, bma._MAX_KEYS
+    channels = {}
     for name, channel_offset, _, count, _ in bma._TRACK.iter_unpack(tracks):
         channel_count -= count
         require(channel_count >= 0, "Invalid SIFAC skeletal animation channel count.")
@@ -97,9 +119,11 @@ def read_take_channels(data):
             if not keys:
                 continue
             require(code in _CODES, "SIFAC stage take uses an unsupported skeletal channel code.")
-            remaining -= keys
             channel = joint, _CODES[code]
-            require(remaining >= 0 and channel not in channels, "Duplicate or excessive SIFAC skeletal keys.")
+            require(channel not in channels, f"The SIFAC skeletal take binds the {_CODES[code]} of joint '{joint}' "
+                                             "twice; how the original resolves two bindings is not settled.")
+            require(keys <= MAX_CHANNEL_KEYS, f"A SIFAC skeletal channel has {keys} keys, more than the "
+                                              f"{MAX_CHANNEL_KEYS} that the original's 16-bit key cursor addresses.")
             frames = bma._payload(source, chunks, frame_offset, keys * bma._FRAME.size)
             values = bma._payload(source, chunks, value_offset)
             value_type = _VALUES[code]
@@ -311,6 +335,42 @@ def _segments(spans):
     return result
 
 
+def held_constant_takes(stage, cue_tracks, duration, *, varying, sources):
+    """The constant takes that ``build_motion_curves`` refuses and that ``HOLD_RULE`` settles.
+
+    A take qualifies when it is activated, every activation has loop mode 1 or 2, it names no repeated joint, one of
+    its channels differs from the rest pose (``sifac_native_stage._same_pose``), no other activated take binds one of
+    its channels, and its ANSK source keys are known. Any other constant take stays with ``build_motion_curves``.
+    """
+    nodes = stage["hierarchy"]["nodes"]
+    repeated = sifac_native_stage.repeated_names(nodes)
+    joints = {node["name"]: node for node in nodes if node["name"] not in repeated}
+    takes = {take.name: take for take in stage["motionTakes"]}
+    modes, bound = defaultdict(set), defaultdict(set)
+    for lane in cue_tracks:
+        for event in lane["events"]:
+            name = event["values"].get("animationTake")
+            if name in takes and event["duration"] > 0 and event["start"] < duration:
+                modes[name].add(event["stageSourceCue"].get("loopMode"))
+    for name in modes:
+        for track in takes[name].tracks:
+            for prop in _BASIS:
+                if getattr(track, prop):
+                    bound[track.bone_name, prop].add(name)
+    held = set()
+    for name, loop_modes in sorted(modes.items()):
+        take = takes[name]
+        if (name in varying or name not in sources or not loop_modes <= {1, 2}
+                or any(track.bone_name in repeated for track in take.tracks)):
+            continue
+        channels = sifac_native_stage._constant_channels(take, joints)
+        moved = any(not sifac_native_stage._same_pose(value, joints[joint][prop])
+                    for (joint, prop), value in channels.items())
+        if moved and all(bound[channel] == {name} for channel in channels):
+            held.add(name)
+    return held
+
+
 def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_rest_on_removal=False,
                   l0_lane_ends=False):
     """Return (curves, receipt): ``base`` curves for constant takes plus the time-varying take curves.
@@ -333,8 +393,10 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
     takes = {take.name: take for take in stage["motionTakes"]}
     varying = {name for name, take in takes.items() if time_varying(take, joints)}
     require(varying <= sources.keys(), "A time-varying stage take has no source skeletal keys.")
-    ordinary = [take for take in stage["motionTakes"] if take.name not in varying]
+    held = held_constant_takes(stage, cue_tracks, duration, varying=varying, sources=sources)
+    ordinary = [take for take in stage["motionTakes"] if take.name not in varying and take.name not in held]
     curves = list(base({**stage, "motionTakes": ordinary}, cue_tracks, duration))
+    varying |= held
     material_takes = {take["name"] for take in stage.get("materialTakes", [])}
 
     converted = {}
@@ -465,6 +527,7 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
                **({"l0LaneRule": L0_LANE_RULE} if l0_lane_ends else {}),
                **({"l2FinishRule": L2_FINISH_RULE} if any("loop2" in row for row in lanes) else {}),
                "takes": sorted(varying), "ordinaryTakes": sorted(take.name for take in ordinary),
+               **({"heldConstantTakes": sorted(held), "holdRule": HOLD_RULE} if held else {}),
                "activations": lanes, "overrides": overrides, "channels": channels,
                "authoredCurves": len(authored), "authoredKeys": sum(len(curve["keys"]) for curve in authored),
                "transformKeys": total, "clockGate": {"rule": CLOCK_GATE_RULE, "popSamples": pops}}
