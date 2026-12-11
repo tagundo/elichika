@@ -27,12 +27,21 @@ constexpr char dof_depth[] = "_SifacDofDepth";
 constexpr char dof_camera_params[] = "_SifacDofCamera";
 constexpr char dof_near[] = "_SifacDofNear";
 constexpr char dof_far[] = "_SifacDofFar";
+// Optional per-frame SIFAC DoF: direct children of the DoF marker that the
+// stage Timeline animates. Near/Far localPosition = (start, end, rate); Blur
+// localPosition = (op112 value, op135/136 flag, 0), forwarded only when the
+// authored composite declares dof_blur_control.
+constexpr const char *dof_children[] = {"Near", "Far", "Blur"};
+constexpr char dof_blur_control[] = "_SifacDofBlur";
 constexpr int32_t after_everything = 20;
 constexpr int32_t camera_target = -1;
 constexpr int32_t current_active = 1;
 
 struct Vector {
     float x, y, z, w;
+};
+struct Position {
+    float x, y, z;
 };
 struct Retained {
     uint32_t handle = 0;
@@ -43,6 +52,7 @@ struct Retained {
 struct DepthPasses {
     Retained material[4], target[3], output;
     Vector projection{};
+    Vector range[3]{}; // Near, Far and Blur currently held by material[3]
 };
 struct Bindings {
     Method main_stage, stage_model, transform, transform_find;
@@ -60,6 +70,8 @@ struct Bindings {
     Method depth_property_id, global_depth, rt_format;
     int32_t depth_property = 0;
     bool depth_attempted = false, depth_supported = false;
+    Method local_position;
+    bool position_attempted = false, position_supported = false;
 } api;
 enum class CarrierStatus { waiting, absent, rejected, ready };
 struct Session {
@@ -74,6 +86,9 @@ struct Session {
     Retained authored[4], dof_carrier, authored_dof[4];
     DepthPasses dof;
     double depth_retry_after = 0;
+    Retained dof_child[3];     // animated Near, Far and Blur; empty when absent
+    Vector dof_authored[3]{};  // the authored composite's own values
+    bool dof_rejection_logged = false;
 } session;
 struct ExportPasses {
     Retained commands, material[4], target[3], output;
@@ -218,6 +233,7 @@ void release_depth(DepthPasses &passes) {
     for (auto &material : passes.material) destroy(material);
     destroy(passes.output);
     passes.projection = {};
+    for (auto &range : passes.range) range = {};
 }
 
 bool stop_rendering() {
@@ -250,6 +266,9 @@ bool clear_stage() {
     if (!stop_rendering()) return false;
     for (auto &material : session.authored) material.reset();
     for (auto &material : session.authored_dof) material.reset();
+    for (auto &child : session.dof_child) child.reset();
+    for (auto &range : session.dof_authored) range = {};
+    session.dof_rejection_logged = false;
     session.dof_carrier.reset();
     session.depth_retry_after = 0;
     session.carrier.reset();
@@ -313,16 +332,61 @@ bool read_controls(void *filter_x, void *filter_y, void *composite, bool *enable
     return true;
 }
 
+bool range_valid(const Vector &range) {
+    return within(range.x, 0, 100000) && within(range.y, range.x, 100000) && within(range.z, 0, 1) &&
+        range.w == 0 && (range.z == 0 || range.y - range.x >= 0.0001f);
+}
+
+bool ranges_ordered(const Vector &near, const Vector &far) {
+    return near.z == 0 || far.z == 0 || near.y <= far.x;
+}
+
+bool position_api() {
+    if (api.position_attempted) return api.position_supported;
+    api.position_attempted = true;
+    api.position_supported = method(&api.local_position, klass("UnityEngine", "Transform"), "get_localPosition",
+                                    false, "UnityEngine.Vector3", 0);
+    return api.position_supported;
+}
+
+void depth_children(void *marker, void *composite) {
+    // Cache the optional animated children once per stage. Without them the
+    // authored material ranges stay in force for the whole song.
+    int found[3] = {};
+    for (auto &child : session.dof_child) child.reset();
+    for (size_t index = 0; index < 3; ++index) {
+        void *args[] = {e.string_new(dof_children[index])};
+        Result child = args[0] ? invoke(api.transform_find, marker, args) : Result{};
+        if (!child.ok || !alive(child.value)) continue;
+        if (index == 2) {
+            // The current composite has no Blur input. Forward Blur only to a
+            // composite that declares a control for it.
+            void *blur[] = {e.string_new(dof_blur_control)};
+            if (!blur[0] || !property(composite, dof_blur_control) ||
+                    !value(api.get_vector, composite, &session.dof_authored[2], blur)) continue;
+        }
+        if (!position_api()) {
+            __android_log_print(ANDROID_LOG_WARN, "SIFAS-MV", "Original SIFAC depth-of-field children cannot be read");
+            return;
+        }
+        found[index] = session.dof_child[index].retain(child.value);
+    }
+    if (found[0] || found[1] || found[2])
+        __android_log_print(ANDROID_LOG_INFO, "SIFAS-MV", "Original SIFAC depth of field follows animated near %d far %d blur %d",
+                            found[0], found[1], found[2]);
+}
+
 bool depth_controls(void *composite) {
     Vector near{}, far{};
     void *near_args[] = {e.string_new(dof_near)}, *far_args[] = {e.string_new(dof_far)};
     if (!near_args[0] || !far_args[0] || !value(api.get_vector, composite, &near, near_args) ||
-        !value(api.get_vector, composite, &far, far_args)) return false;
-    for (const Vector &range : {near, far}) {
-        if (!within(range.x, 0, 100000) || !within(range.y, range.x, 100000) ||
-            !within(range.z, 0, 1) || range.w != 0 || (range.z > 0 && range.y - range.x < 0.0001f)) return false;
-    }
-    return (near.z > 0 || far.z > 0) && (near.z == 0 || far.z == 0 || near.y <= far.x);
+        !value(api.get_vector, composite, &far, far_args) || !range_valid(near) || !range_valid(far)) return false;
+    session.dof_authored[0] = near;
+    session.dof_authored[1] = far;
+    // An animated Near or Far child may open a focus ramp later in the song,
+    // so its authored first state may have both rates at zero.
+    const bool animated = session.dof_child[0].handle || session.dof_child[1].handle;
+    return (animated || near.z > 0 || far.z > 0) && ranges_ordered(near, far);
 }
 
 bool load_carrier(void *transform, bool *enabled, bool depth = false) {
@@ -340,6 +404,7 @@ bool load_carrier(void *transform, bool *enabled, bool depth = false) {
     bool valid = true;
     for (size_t pass = 0; valid && pass < 4; ++pass) valid = validated_material(element(array, pass), pass, depth);
     if (valid && depth) {
+        depth_children(transform, element(array, 3));
         valid = depth_controls(element(array, 3));
         *enabled = valid;
     } else if (valid) {
@@ -352,6 +417,7 @@ bool load_carrier(void *transform, bool *enabled, bool depth = false) {
     material_array.reset();
     valid = valid && root.retain(carrier);
     if (!valid) for (auto &material : materials) material.reset();
+    if (!valid && depth) for (auto &child : session.dof_child) child.reset();
     return valid;
 }
 
@@ -470,7 +536,8 @@ bool attach(void *camera, void *source, void *original, int32_t width, int32_t h
         !record_passes(session.commands, session.material, session.target, source, width, height, current, &screen,
                        command_name, projection ? &session.dof : nullptr) ||
         !session.camera.retain(camera) || !session.source.retain(source) || !session.stock_commands.retain(original) ||
-        (projection && !dof::update_projection(session.dof, *projection))) return false;
+        (projection && (!dof::update_projection(session.dof, *projection) || !dof::update_ranges(session.dof))))
+        return false;
     int32_t event = after_everything;
     void *buffer = session.commands.get();
     void *args[] = {&event, buffer};
@@ -634,7 +701,7 @@ void update(void *live) {
             buffers_valid = buffers_valid && value(m.rt_created, target.get(), &created) && created;
         for (const auto &material : session.material) buffers_valid = buffers_valid && alive(material.get());
         if (use_depth) buffers_valid = buffers_valid && dof::valid(session.dof) &&
-            dof::update_projection(session.dof, projection);
+            dof::update_projection(session.dof, projection) && dof::update_ranges(session.dof);
         if (buffers_valid) return;
     }
     if (!stop_rendering() || now() < session.retry_after) return;
@@ -646,6 +713,13 @@ void update(void *live) {
     }
     stop_rendering();
     session.retry_after = now() + 1;
+}
+
+void late_update() {
+    // Unity writes Timeline-animated transforms after every Update callback.
+    // Read them again here so this frame's camera pass uses this frame's ranges.
+    if (!dof::animated() || !session.attached || !session.dof.output.get()) return;
+    if (alive(session.dof.material[3].get())) dof::update_ranges(session.dof);
 }
 
 void sweep() {

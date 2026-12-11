@@ -2278,7 +2278,8 @@ extern "C" void amv_game_member_late_update(void *self,const void *mi) {
     using Fn=void(*)(void*,const void*);Fn fallback=(Fn)original.entry[LATE];if(!fallback)return;
     if(!own_thread()){fallback(self,mi);return;}
     if(reentry&(1u<<LATE)){fallback(self,mi);return;}
-    if(!active||self!=members){fallback(self,mi);return;}
+    if(!active){fallback(self,mi);diffusion::late_update();return;}
+    if(self!=members){fallback(self,mi);return;}
     if(advancing&&tick>0&&!original_call(LATE,self))fail("MV spring safety correction failed");
 }
 extern "C" int32_t amv_game_screen_width(const void *mi){using Fn=int32_t(*)(const void*);

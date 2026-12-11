@@ -84,6 +84,47 @@ bool update_projection(DepthPasses &passes, const Vector &projection) {
     return true;
 }
 
+bool animated() {
+    return session.dof_child[0].handle || session.dof_child[1].handle || session.dof_child[2].handle;
+}
+
+bool blur_valid(const Vector &blur) {
+    return within(blur.x, -100000, 100000) && (blur.y == 0 || blur.y == 1) && blur.z == 0 && blur.w == 0;
+}
+
+bool update_ranges(DepthPasses &passes) {
+    // An absent child keeps the authored value. A child that cannot be read
+    // or carries an unusable value keeps the value already in this copy.
+    Vector next[3] = {passes.range[0], passes.range[1], passes.range[2]};
+    bool rejected = false;
+    for (size_t index = 0; index < 3; ++index) {
+        void *child = session.dof_child[index].get();
+        if (!child) continue;
+        Position position{};
+        if (!alive(child) || !value(api.local_position, child, &position)) { rejected = true; continue; }
+        const Vector read{position.x, position.y, position.z, 0};
+        if (index < 2 ? range_valid(read) : blur_valid(read)) next[index] = read;
+        else rejected = true;
+    }
+    if (!ranges_ordered(next[0], next[1])) {
+        next[0] = passes.range[0];
+        next[1] = passes.range[1];
+        rejected = true;
+    }
+    if (rejected && !session.dof_rejection_logged) {
+        session.dof_rejection_logged = true;
+        __android_log_print(ANDROID_LOG_WARN, "SIFAS-MV", "Original SIFAC depth-of-field frame value rejected; kept the previous one");
+    }
+    const char *const properties[] = {dof_near, dof_far, dof_blur_control};
+    for (size_t index = 0; index < 3; ++index) {
+        const Vector &current = passes.range[index], &wanted = next[index];
+        if (current.x == wanted.x && current.y == wanted.y && current.z == wanted.z && current.w == wanted.w) continue;
+        if (!set_vector(passes.material[3].get(), properties[index], wanted)) return false;
+        passes.range[index] = wanted;
+    }
+    return true;
+}
+
 bool valid(const DepthPasses &passes) {
     uint8_t created = 0;
     if (!value(m.rt_created, passes.output.get(), &created) || !created) return false;
@@ -96,6 +137,7 @@ bool valid(const DepthPasses &passes) {
 
 bool record(void *buffer, void *source, int32_t width, int32_t height, DepthPasses &passes) {
     if (width < 4 || height < 4 || !clone_materials(passes.material, session.authored_dof)) return false;
+    for (size_t index = 0; index < 3; ++index) passes.range[index] = session.dof_authored[index];
     const int32_t down_width = width / 4, down_height = height / 4;
     RenderTargetIdentifier targets[3]{}, output{};
     const Vector reciprocal{1.f / down_width, 1.f / down_height, 0, 0};
@@ -132,7 +174,15 @@ bool prepare_capture(int32_t width, int32_t height) {
 
 bool capture_depth(bool split) {
     if (!export_passes.dof.output.get()) return true;
-    if (!valid(export_passes.dof)) return false;
+    if (!valid(export_passes.dof) || !update_ranges(export_passes.dof)) return false;
+    if (animated() && export_passes.frames % 60 == 0) {
+        // Sparse device evidence of the animated values this MP4 frame uses.
+        const Vector *range = export_passes.dof.range;
+        __android_log_print(ANDROID_LOG_INFO, "SIFAS-MV",
+                            "Original SIFAC depth of field MP4 frame %llu near %.9g %.9g %.9g far %.9g %.9g %.9g blur %.9g %.9g",
+                            static_cast<unsigned long long>(export_passes.frames), range[0].x, range[0].y, range[0].z,
+                            range[1].x, range[1].y, range[1].z, range[2].x, range[2].y);
+    }
     void *composite = export_passes.dof.material[3].get();
     void *snapshot = export_passes.depth_snapshot.get(), *buffer = export_passes.depth_commands.get();
     uint8_t created = 0;
