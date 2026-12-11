@@ -19,10 +19,14 @@ Rules (each one is the relay's or the pinned ModTools' rule, nothing is fitted):
   its sampled pose while its cue is detached"). ``restore_rest_on_removal=True`` instead restores the BML rest pose
   when a loop-mode 0 or 3 take with an ANMT block is removed (``sifac_native_stage.build_motion_curves``' rule).
 - Overlap on one transform channel: the activation with the later ``sourceCueOrder`` wins while it is active.
-- Takes whose transforms are all constant keep the existing ``build_motion_curves`` path unchanged, except a constant
-  non-rest take whose every activation has loop mode 1 or 2: ``HOLD_RULE`` (the engine never restores rest for these
-  cues) compiles it here as a held pose (``held_constant_takes``). ModTools before 8ed153f refused such a take in
-  ``build_motion_curves``; it now holds it too, with the same keys.
+- Takes whose transforms are all constant keep the existing ``build_motion_curves`` path unchanged, except the takes
+  that ModTools' ``sifac_native_stage.HOLD_RULE`` holds (``sifac_native_stage.held_constant_takes``: a constant
+  non-rest take whose every activation has loop mode 1 or 2; the engine never restores rest for these cues): this
+  compiler samples them from their ANSK keys as a held pose (``held_constant_takes`` here only drops the takes it has
+  no source keys for). The rule and the selection are ModTools'; ``build_motion_curves`` holds the same takes with
+  the same keys (``SAME_JOINT_RULE`` by default, ``HOLD_RULE`` with bindings='previous').
+- Unread motions (``UNREAD_MOTION_RULE``): a motion the decoder reads no take from and that no cue clip of the stage
+  can name is listed, not read.
 - Source keys: ``read_take_channels`` reads every key; the only key limit is the original's per-channel one
   (``MAX_CHANNEL_KEYS_RULE``).
 - Budget: more than ``MAX_KEYS`` transform keys is an error. Keys are never decimated.
@@ -91,13 +95,18 @@ MAX_CHANNEL_KEYS_RULE = ("the original's key locator (eboot 0x4f0090) keeps its 
                          "0x4f01a4 word stores), so one channel holds at most 65536 keys; nothing in the locator, the "
                          "skeletal evaluator 0x474620 or the player 0x466190 counts the keys of a take, so a take has "
                          "no key budget beyond the 8 MiB BMA member cap")
-HOLD_RULE = ("engine removal of a loop-mode 1 or 2 cue (eboot): the clip's detach reset flag is (loop byte == 0 or "
-             "== 3) (0x23947c-0x239498), so it is 0 for these cues; with flag 0 the ANSK reset hook (vtable 0xc13b48 "
-             "+0x28 = 0x474fe0: test dl, dl; je ret) writes nothing, and the model update (0x4649f0) only applies "
-             "attached clips, so the last applied pose stays after any stop(1) (0x22ea00: freeze or detach). A "
-             "constant take whose pose differs from rest and whose every activation has loop mode 1 or 2 "
-             "(build_motion_curves refuses it: it restores only loop modes 0/3 with an ANMT block) is compiled here: "
-             "rest until its first activation, its value held from then on, never restored")
+# ModTools owns the hold rule and its take selection (sifac_native_stage.HOLD_RULE / held_constant_takes, since
+# ModTools 2454f29); this module keeps the name for its receipts (holdRule) and callers.
+HOLD_RULE = sifac_native_stage.HOLD_RULE
+UNREAD_MOTION_RULE = (
+    "read_take_sources(cue_clips=...): a motion of the stage PAC from which the decoder reads no take (so load_native "
+    "lists none and compile_cues attaches none) and whose archive name contains none of the stage's cue clip strings "
+    "is not read: the engine lookup (sifac_stage_program.CLIP_LOOKUP_RULE, strstr over the archive entries; the "
+    "kind-3 '<clip>04' and the kind-2/3 sub-clips '<clip>01'..'03' contain the clip too) and the exact lookup resolve "
+    "no cue of this stage to it, so no lane of the build can play it. It is listed with its reader error (receipt "
+    "unreadMotions) instead of refusing the stage; a motion that a cue clip can name is still refused. st001: "
+    "001_stageoflive_04kaidan_01 / _05 (ANHD end frame 0, an ANSK block of 3 tracks and 9 channels, no cue names "
+    "them). Not traced: whether the engine plays a motion that no record names by any other route")
 _CODES = {0: "translation", 2: "scale", 3: "rotation"}
 _VALUES = {0: Struct("<3f"), 2: Struct("<3f"), 3: Struct("<4f")}
 _BASIS = {name: basis for name, (_, basis) in sifac_native_stage._NATIVE_PROPERTIES.items()}
@@ -167,12 +176,21 @@ def read_take_channels(data):
     return {"fps": fps, "endFrame": end, "channels": channels}
 
 
-def read_take_sources(pac, *, expected_sha256=None):
+def read_take_sources(pac, *, expected_sha256=None, cue_clips=None, unread=None):
     """Return {take name: ANSK channels} for every skeletal take in the PAC's motion.pac.
 
     Each take is cross-checked against the noesis decoder's tracks (integer frames, values) that
     ``load_native`` uses for ``motionTakes``, so both readers describe the same keys.
+
+    ``cue_clips`` (default None = the previous behaviour, which refuses the stage for any motion it cannot read)
+    with ``unread`` (a dict): ``UNREAD_MOTION_RULE``. ``cue_clips`` are the clip strings of the stage's source cues; a
+    motion the decoder reads no take from and whose archive name contains none of them is recorded in ``unread``
+    ({archive name: reader error}) instead of refusing the stage.
     """
+    require((cue_clips is None) == (unread is None) and (unread is None or isinstance(unread, dict)),
+            "Unread motions need the stage's cue clips and a record to list them in.")
+    clips = None if cue_clips is None else [clip for clip in cue_clips if clip]
+    require(clips is None or all(isinstance(clip, str) for clip in clips), "Invalid SIFAC stage cue clip.")
     raw, _ = sifac_stage_source._read_pac(pac, expected_sha256)
     native, bmarc, *_ = sifac_stage_source.decoder_modules()
     result = {}
@@ -181,6 +199,16 @@ def read_take_sources(pac, *, expected_sha256=None):
         for name, data in sorted(sifac_stage_source._motion_files(packs, native).items()):
             animations = sifac_stage_source._parse_bmarc(data, name, bmarc, native=native).animations
             member = sifac_stage_source._bmarc_member(data, native, b"ANHD")
+            if not animations and clips is not None and not any(clip in name for clip in clips):
+                # UNREAD_MOTION_RULE: no cue of this stage can name the motion, so no lane can play it.
+                try:
+                    source = read_take_channels(member) if member is not None else None
+                except ValueError as error:
+                    unread[name] = str(error)
+                else:
+                    if source is not None and source["channels"]:
+                        unread[name] = "A SIFAC motion has unread skeletal channels."
+                continue
             source = read_take_channels(member) if member is not None else None
             if not animations:
                 require(source is None or not source["channels"], "A SIFAC motion has unread skeletal channels.")
@@ -362,39 +390,12 @@ def _segments(spans):
 
 
 def held_constant_takes(stage, cue_tracks, duration, *, varying, sources):
-    """The constant takes that ``build_motion_curves`` refuses and that ``HOLD_RULE`` settles.
-
-    A take qualifies when it is activated, every activation has loop mode 1 or 2, it names no repeated joint, one of
-    its channels differs from the rest pose (``sifac_native_stage._same_pose``), no other activated take binds one of
-    its channels, and its ANSK source keys are known. Any other constant take stays with ``build_motion_curves``.
-    """
-    nodes = stage["hierarchy"]["nodes"]
-    repeated = sifac_native_stage.repeated_names(nodes)
-    joints = {node["name"]: node for node in nodes if node["name"] not in repeated}
-    takes = {take.name: take for take in stage["motionTakes"]}
-    modes, bound = defaultdict(set), defaultdict(set)
-    for lane in cue_tracks:
-        for event in lane["events"]:
-            name = event["values"].get("animationTake")
-            if name in takes and event["duration"] > 0 and event["start"] < duration:
-                modes[name].add(event["stageSourceCue"].get("loopMode"))
-    for name in modes:
-        for track in takes[name].tracks:
-            for prop in _BASIS:
-                if getattr(track, prop):
-                    bound[track.bone_name, prop].add(name)
-    held = set()
-    for name, loop_modes in sorted(modes.items()):
-        take = takes[name]
-        if (name in varying or name not in sources or not loop_modes <= {1, 2}
-                or any(track.bone_name in repeated for track in take.tracks)):
-            continue
-        channels = sifac_native_stage._constant_channels(take, joints)
-        moved = any(not sifac_native_stage._same_pose(value, joints[joint][prop])
-                    for (joint, prop), value in channels.items())
-        if moved and all(bound[channel] == {name} for channel in channels):
-            held.add(name)
-    return held
+    """The takes of ModTools' ``sifac_native_stage.held_constant_takes`` (``HOLD_RULE``: activated, every activation
+    loop mode 1 or 2, no repeated joint, constant, off the rest pose, no other activated take on its channels) that
+    this compiler samples itself: those it has ANSK source keys for and that are not time-varying. Any other
+    constant take stays with ``build_motion_curves``."""
+    return {name for name in sifac_native_stage.held_constant_takes(stage, cue_tracks, duration)
+            if name not in varying and name in sources}
 
 
 TAKE_STORAGES = ("unrolled", "stored")

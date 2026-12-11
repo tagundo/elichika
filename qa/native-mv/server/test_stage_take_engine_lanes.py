@@ -3,6 +3,8 @@ prepare_stage (ENGINE_SONG_RULE): the take speed, the take advance, the frozen t
 joint channel rule and the explicit per-song removal hold, all read from the ModTools lanes."""
 
 from contextlib import ExitStack
+from hashlib import sha256
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -10,12 +12,13 @@ from unittest.mock import MagicMock, patch
 
 import sifac_0540_stage
 import stage_scene_takes
-from sifac_0540_stage import ENGINE_SONGS, REMOVAL_HOLD_SOURCE, prepare_stage
-from stage_scene_takes import ENGINE_RULE, compile_takes
+from sifac_0540_stage import (ENGINE_SONG_GAPS, ENGINE_SONG_IDENTITY_RULE, ENGINE_SONGS, REMOVAL_HOLD_SOURCE,
+                              prepare_stage)
+from stage_scene_takes import ENGINE_RULE, UNREAD_MOTION_RULE, compile_takes
 from test_stage_scene_takes import (NODES, RAY, SWING, WAVE, angle_degrees, clip_end, event, f32, source_pose,
                                     stage_of, swing, take, unity_clip, unity_pose)
 from webtools.core import sifac_native_laser, sifac_native_stage, sifac_stage_cues, sifac_stage_emission
-from webtools.core import sifac_stage_material_motion, sifac_stage_program, sifac_stage_source
+from webtools.core import sifac_stage_material_motion, sifac_stage_program, sifac_stage_source, sifac_stage_timeline
 
 
 ADVANCE = 2 / 60
@@ -151,12 +154,24 @@ class EngineSongTest(unittest.TestCase):
     ENTRIES = [{"name": "ray.bmarc", "chunks": ["ANSK"], "fps": 60., "endFrame": 120.},
                {"name": "glow.bmarc", "chunks": ["ANMT"], "fps": 30., "endFrame": 15.}]
 
-    def run_prepare(self, song="0550", laser_changes=False, **options):
+    def run_prepare(self, song="0550", laser_changes=False, data_song=None, identity=None, unit_ops=(), light=False,
+                    unread=None, **options):
+        """``data_song`` (default: ``song``) is the ENGINE_SONGS song whose identity the stand-in scene BTL and score
+        PAC carry (F69 4608, switch 4610, or ``identity``); ``unit_ops`` adds op 2xx events to the stand-in BTL;
+        ``light`` gives the engine take activation KIND3_LIGHT_RULE values; ``unread`` is what the stand-in take
+        reader lists as unread motions."""
         stage = {"sha256": "0" * 64, "hierarchy": {"nodes": NODES, "materials": []}, "textures": [],
-                 "sourceCues": [], "motionTakes": [RAY[0]], "materialTakes": [], "sourceMaterialEmission": {}}
-        ray = clip_end(engine(event("ray", 1., 1., order=1, clip_in=ADVANCE)), 2.)
+                 "sourceCues": [{"clip": "ray"}, {"clip": None}], "motionTakes": [RAY[0]], "materialTakes": [],
+                 "sourceMaterialEmission": {}}
+        ray = clip_end(engine(event("ray", 1., 1., order=1, clip_in=ADVANCE),
+                              **({"lightPlayValue": 1.} if light else {})), 2.)
         plain = clip_end(event("ray", 1., 1., order=1), 2.)
-        self.cue_calls, self.laser_calls = [], []
+        self.cue_calls, self.laser_calls, self.source_calls = [], [], []
+
+        def sources(pac, **kwargs):
+            self.source_calls.append(kwargs)
+            kwargs["unread"].update(unread or {})
+            return {"ray": RAY[1]}
 
         def cues(raw, source, **kwargs):
             if kwargs["source_id"] == "laser":
@@ -186,10 +201,18 @@ class EngineSongTest(unittest.TestCase):
             stub(sifac_stage_program, "score_appeal_frame", 4608)
             stub(sifac_stage_program, "ending_switch_frame", 4610)
             stub(sifac_stage_program, "compile_cues", side_effect=cues)
+            stub(sifac_stage_timeline, "read_timeline",
+                 [{"kind": 3, "id": 1, "events": [{"opcode": 299}, *({"opcode": op} for op in unit_ops)]}])
+            owner = song if data_song is None else data_song
+            if owner in ENGINE_SONGS:
+                stack.enter_context(patch.dict(ENGINE_SONGS, {owner: {
+                    **ENGINE_SONGS[owner], "timelineSha256": sha256(b"stage.btlb").hexdigest(),
+                    "scorePacSha256": sha256(b"score.pac").hexdigest(), "appealFrame": 4608, "switchFrame": 4610,
+                    **(identity or {})}}))
             stub(sifac_stage_cues, "parse_gimmick_data", [])
             stub(sifac_stage_emission, "parse_image_color_palette", [])
             stub(sifac_stage_emission, "compile_program", {"events": [], "takes": {}})
-            stub(stage_scene_takes, "read_take_sources", {"ray": RAY[1]})
+            stub(stage_scene_takes, "read_take_sources", side_effect=sources)
             stack.enter_context(patch.object(sifac_native_stage, "build_motion_curves",
                                              lambda stage, tracks, duration, **kwargs: []))
             self.material = stub(sifac_stage_material_motion, "compile_native_material_curves", [])
@@ -232,7 +255,7 @@ class EngineSongTest(unittest.TestCase):
     def test_removal_hold_is_an_explicit_per_song_setting_on_for_0550_only(self):
         self.assertEqual({song: row["removalHold"] for song, row in ENGINE_SONGS.items()},
                          {"0510": False, "0540": False, "0550": True, "0340": False})
-        for song in ENGINE_SONGS:
+        for song in list(ENGINE_SONGS):  # run_prepare patches the song's identity row
             _, _, receipt = self.run_prepare(song)
             _, kwargs = self.material.call_args
             hold = song == "0550"
@@ -264,6 +287,91 @@ class EngineSongTest(unittest.TestCase):
         self.assertTrue(all("rate" not in call and "ending" not in call for call in self.cue_calls))
         _, kwargs = self.material.call_args
         self.assertFalse({"activation_speed", "cue_fade_expiry", "removal_hold"} & set(kwargs))
+
+    def test_the_engine_song_must_be_built_from_its_own_source_data(self):
+        """ENGINE_SONG_IDENTITY_RULE: the per-song removal_hold follows the song's scene BTL and score PAC, not the
+        label alone."""
+        with self.assertRaisesRegex(ValueError, r"not song 0540's source data \(they match song 0550\)"):
+            self.run_prepare("0540", data_song="0550")
+        with self.assertRaisesRegex(ValueError, r"not song 0550's source data \(they match no rebuild song\)"):
+            self.run_prepare("0550", data_song="none")
+        with self.assertRaisesRegex(ValueError, "read as 4608 / 4610, not the recorded 4608 / 4611"):
+            self.run_prepare("0550", identity={"switchFrame": 4611})
+        with self.assertRaisesRegex(ValueError, "read as 4608 / 4610, not the recorded 4607 / 4610"):
+            self.run_prepare("0550", identity={"appealFrame": 4607})
+        _, _, receipt = self.run_prepare("0550")
+        self.assertEqual(receipt["engineRules"]["identity"],
+                         {"timelineSha256": sha256(b"stage.btlb").hexdigest(),
+                          "scorePacSha256": sha256(b"score.pac").hexdigest(), "rule": ENGINE_SONG_IDENTITY_RULE})
+
+    def test_an_op_2xx_timeline_and_the_spotlight_shafts_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "has 1 op 201-212 event"):
+            self.run_prepare(unit_ops=(212,))
+        with self.assertRaisesRegex(ValueError, "has 2 op 201-212 event"):
+            self.run_prepare(unit_ops=(201, 207))
+        self.run_prepare(unit_ops=(200, 213, 299))
+        self.run_prepare(song=None, unit_ops=(201,))  # the gate is the engine song's
+        with self.assertRaisesRegex(ValueError, "spotlight shafts"):
+            self.run_prepare(include_spotlight_shafts=True)
+        with self.assertRaisesRegex(ValueError, "spotlight shafts"):
+            self.run_prepare(standalone_spotlight_shafts=True, standalone_output=Path("/nonexistent/standalone"))
+
+    def test_the_receipt_lists_the_gaps_and_the_unused_kind_3_light_values(self):
+        _, _, receipt = self.run_prepare()
+        rules = receipt["engineRules"]
+        self.assertEqual((rules["gaps"], rules["kind3LightActivations"]), (list(ENGINE_SONG_GAPS), 0))
+        self.assertEqual(rules["rules"]["KIND3_LIGHT_RULE"], sifac_stage_program.KIND3_LIGHT_RULE)
+        _, _, receipt = self.run_prepare(light=True)
+        self.assertEqual(receipt["engineRules"]["kind3LightActivations"], 1)
+
+    def test_unread_motions_are_listed_in_the_take_receipt(self):
+        """UNREAD_MOTION_RULE: prepare_stage hands the take reader the stage's cue clips (with or without the engine
+        song) and lists what it could not read."""
+        motions = {"x_04kaidan_01.bmarc": "Invalid SIFAC BMA skeletal animation timing."}
+        for song in ("0550", None):
+            _, _, receipt = self.run_prepare(song, unread=motions)
+            self.assertEqual(self.source_calls[-1]["cue_clips"], ["ray", None])
+            self.assertEqual(receipt["timeVaryingTakes"]["unreadMotions"],
+                             {"rule": UNREAD_MOTION_RULE, "motions": motions})
+            _, _, receipt = self.run_prepare(song)
+            self.assertNotIn("unreadMotions", receipt["timeVaryingTakes"])
+
+
+_LIVE_ZIP = os.environ.get("SIFAC_TEST_LIVE_ZIP")
+_TOOLS = os.environ.get("SIFAC_TOOLS_DIR")
+
+
+@unittest.skipUnless(_LIVE_ZIP and _TOOLS, "Set SIFAC_TEST_LIVE_ZIP (the PS4 live.zip) and SIFAC_TOOLS_DIR.")
+class EngineSongIdentitySourceTest(unittest.TestCase):
+    """ENGINE_SONGS holds the identity of each rebuild song's own PS4 data: its scene BTL and score PAC pass under
+    its own label only, with the F69 / switch frames of research r20 and no op 201-212 event."""
+
+    def test_each_rebuild_song_passes_under_its_own_label_only(self):
+        import zipfile
+
+        native = sifac_stage_source.decoder_modules()[0]
+        data = {}
+        with TemporaryDirectory() as folder, zipfile.ZipFile(_LIVE_ZIP) as archive:
+            for song in ENGINE_SONGS:
+                live = sifac_stage_source._arc(archive.read(f"live/{song}/{song}.pac"), native)
+                timeline = sifac_stage_source._arc(live["timeline.pac"], native)[f"scene_stage_{song}_00.btlb"]
+                score = Path(folder) / f"{song}.pac"
+                score.write_bytes(live["score.pac"])
+                appeal = sifac_stage_program.score_appeal_frame(score)
+                data[song] = (timeline, live["score.pac"], appeal,
+                              sifac_stage_program.ending_switch_frame(timeline, appeal))
+                self.assertEqual(sifac_0540_stage._unit_commands(timeline), 0, song)
+        self.assertEqual({song: row[2:] for song, row in data.items()},
+                         {"0510": (4218, 4218), "0540": (4608, 4608), "0550": (5056, 5056), "0340": (6231, 6256)})
+        for label in ENGINE_SONGS:
+            for song, row in data.items():
+                if label == song:
+                    identity = sifac_0540_stage._engine_song_identity(label, *row)
+                    self.assertEqual((identity["timelineSha256"], identity["scorePacSha256"]),
+                                     (ENGINE_SONGS[song]["timelineSha256"], ENGINE_SONGS[song]["scorePacSha256"]))
+                else:
+                    with self.assertRaisesRegex(ValueError, rf"not song {label}'s source data \(they match song {song}\)"):
+                        sifac_0540_stage._engine_song_identity(label, *row)
 
 
 class SuccessEndingEffectPlanTest(unittest.TestCase):

@@ -25,10 +25,34 @@ DURATION = 5_313_601 / 48_000
 
 # The per-song settings of prepare_stage(engine_song=...): removalHold is sifac_stage_material_motion's removal_hold,
 # which REMOVAL_HOLD_RULE leaves to the caller. User decision (decision sheet D01 answer, 2026-12-11): on for 0550
-# only. A song that is not listed has no setting and is refused.
-ENGINE_SONGS = {"0510": {"removalHold": False}, "0540": {"removalHold": False}, "0550": {"removalHold": True},
-                "0340": {"removalHold": False}}
+# only. A song that is not listed has no setting and is refused. The other fields are the song's identity
+# (ENGINE_SONG_IDENTITY_RULE), read from the PS4 live.zip (live/<song>/<song>.pac) and checked against research r20.
+ENGINE_SONGS = {
+    "0510": {"removalHold": False,
+             "timelineSha256": "8ac75ae50fafa1f7d7074e92c456f7d582d1281324b1aeff6dbb541e618cecb7",
+             "scorePacSha256": "1a1e69a2e86ebbb4461692cb4a7be3ffac7e27ccbf8c25527452b275591b1bcf",
+             "appealFrame": 4218, "switchFrame": 4218},
+    "0540": {"removalHold": False,
+             "timelineSha256": "f919602e78553289af294cd9116e8cd4c63b9bef365ba318120f2c73dcc4765e",
+             "scorePacSha256": "4a649d0e3246a21339dbcf1eee9c11a666043544d145d8c0c2df8b38255651a8",
+             "appealFrame": 4608, "switchFrame": 4608},
+    "0550": {"removalHold": True,
+             "timelineSha256": "f62e6ed169f2e49e7d1a60ed891f1dfaf76931bdb5b4387b720386d2bd668f3c",
+             "scorePacSha256": "b985be0e4e06ae74b8a943d45b13120e7b887cb67155cd866502b1e486524d98",
+             "appealFrame": 5056, "switchFrame": 5056},
+    "0340": {"removalHold": False,
+             "timelineSha256": "475977f06a25880edef53919ff4497a73ed337c4d70f15d27a63e5d3127dee96",
+             "scorePacSha256": "c74208a8d79a93ced7b7648e70e8e4eef949d7b8b7b93b208f90b827fb0dcaf9",
+             "appealFrame": 6231, "switchFrame": 6256}}
 REMOVAL_HOLD_SOURCE = "user decision 2026-12-11 (decision sheet D01 answer): removal_hold on for song 0550 only"
+ENGINE_SONG_IDENTITY_RULE = (
+    "engine_song identity: a song's engine settings (removal_hold) apply only to its own source data. The scene BTL "
+    "and the score PAC of the build must have the sha256 recorded in ENGINE_SONGS[song] (the members timeline.pac "
+    "scene_stage_<song>_00.btlb and score.pac of live/<song>/<song>.pac in the PS4 live.zip), and F69 and the switch "
+    "frame that ModTools reads from them (score_appeal_frame, ending_switch_frame) must equal the recorded values "
+    "(research r20: 0510 4218 / 4218, 0540 4608 / 4608, 0550 5056 / 5056, 0340 6231 / 6256). A label that names "
+    "another song's data, or data of no listed song, is refused. The stage is not part of the identity")
+ENGINE_UNIT_OPCODES = range(201, 213)
 ENGINE_SONG_RULE = (
     "engine_song (the approved r18 / r20 engine rules of the 4-song rebuild, user decisions 2026-12-11: r18 (ga) and "
     "D01 success ending; r20 wins where it corrected r18; every value comes from ModTools, none is computed here): "
@@ -42,10 +66,13 @@ ENGINE_SONG_RULE = (
     "ENGINE_MATERIAL_OPTIONS (activation_speed, cue_fade_expiry 'dispatch_frame') with source_lane_ends and the "
     "song's removal_hold (ENGINE_SONGS). Transform takes: stage_scene_takes.ENGINE_RULE; constant takes: "
     "sifac_native_stage.SAME_JOINT_RULE (bindings='engine'). Op 201-212: this path compiles no op 2xx command "
-    "(compile_cues refuses a unit-command stage, NoStageCues 'unit_stage_commands'), so compile_unit_cues' "
-    "first_update 'dispatch_frame' has no caller here. Lasers: sifac_native_laser.compile_schedule compiles its own "
-    "lanes with the nominal clock and no ending (ModTools gap); the song is refused when the success ending would "
-    "change a laser lane, and otherwise the laser lanes keep the nominal clock (receipt laserLanes)")
+    "(compile_cues compiles the op299 lanes and would ignore an op 201-212 event), so an engine song timeline with "
+    "any op 201-212 START event is refused; the 4 ENGINE_SONGS timelines have none (op299 only, on tracks (3, 1) and "
+    "(3, 2)), so compile_unit_cues' first_update 'dispatch_frame' has no caller here. Song identity: "
+    "ENGINE_SONG_IDENTITY_RULE. Lasers: sifac_native_laser.compile_schedule compiles its own lanes with the nominal "
+    "clock and no ending (ModTools gap); the song is refused when the success ending would change a laser lane, and "
+    "otherwise the laser lanes keep the nominal clock (receipt laserLanes). What the build does not carry yet is "
+    "listed in ENGINE_SONG_GAPS (receipt gaps)")
 ENGINE_SONG_DOUBTS = (
     "r20 could not re-verify SAME_JOINT_RULE (T/S mean, R from the last attached binding) nor the order of cues "
     "dispatched in one frame; stage_scene_takes refuses a joint channel of several cue lanes unless its one-winner "
@@ -55,6 +82,25 @@ ENGINE_SONG_DOUBTS = (
     "dispatch lateness is modelled as 0 (dispatch_phase_ms 0): the ~2-frame phase drift is ledgered, not corrected",
     "CUE_FADE_EXPIRY_RULE: when W x 60 is an integer the real 16666/16667 us dt can move the expiry by one frame",
     "the laser lanes stay on the nominal clock (compile_schedule passes no clock, frame0 or ending)",
+)
+# Approved rebuild items this build does not carry yet (the rebuild ledger; receipt engineRules.gaps).
+ENGINE_SONG_GAPS = (
+    "cracker / kamihubuki particles (user decision 2026-12-11: 0540 crackers eboot-exact with the efx simulator; "
+    "D01: the success ending shows the 0540 and 0550 kamihubuki): refused under engine_song. "
+    "webtools.core.sifac_efx_sim (render=True) is not wired; sifac_0540_particles imports "
+    "webtools.core.sifac_stage_particle_motion, which this ModTools gitlink does not have; and prepare_cracker_stage "
+    "takes two (3, 1) group-5 'fireFlowerF' cues at locate_ef_Fireflower01 (st001 cue names), while the success "
+    "timeline of 0540 on st004 has one (3, 1) group-5 'fireFlower' cue (48 s, locate_ef_Fireflower) and the (3, 2) "
+    "group-4 'kamihubuki' cue (79.2 s, locate_ef_Kamifubuki_001), and 0550 on st001 has one (3, 1) 'fireFlowerF' cue "
+    "(73.28 s) and the (3, 2) group-4 'kamihubuki' cue (87.93 s, no attachment)",
+    "laser blink (r18 (ga) item 2: interval from the preset row value and op210 p[0xc], op299 first fire on): "
+    "sifac_native_laser.compile_schedule has no blink at this gitlink; the beams are steady inside their lanes",
+    "laser clock: compile_schedule compiles its lanes on the nominal clock with no ending (no BTL fire clock, frame-0 "
+    "window or ending; see laserLanes and the doubts)",
+    "kind-3 light values (KIND3_LIGHT_RULE: lightPlayValue, fadeValueKeys, lightsOffAt; 0550 spot_mot_circle): no "
+    "consumer; the spotlight shafts (volume lights) are refused under engine_song and their path needs "
+    "compile_shaft_windows, which this ModTools gitlink does not have (receipt kind3LightActivations counts the "
+    "activations whose values are dropped)",
 )
 
 
@@ -87,9 +133,34 @@ def _take_lengths(stage):
     return lengths
 
 
+def _engine_song_identity(song, stage_timeline, score_pac, appeal, switch):
+    """``ENGINE_SONG_IDENTITY_RULE``: refuse ``song`` unless the scene BTL bytes and score PAC bytes are its own and
+    ModTools reads its recorded F69 and switch frame from them; return the identity record."""
+    expected = ENGINE_SONGS[song]
+    found = {"timelineSha256": sha256(stage_timeline).hexdigest(), "scorePacSha256": sha256(score_pac).hexdigest()}
+    owners = sorted(name for name, row in ENGINE_SONGS.items() if any(row[key] == value for key, value in found.items()))
+    require(all(expected[key] == value for key, value in found.items()),
+            f"The scene timeline and score PAC are not song {song}'s source data"
+            + (f" (they match song {' / '.join(owners)})" if owners else " (they match no rebuild song)")
+            + "; its engine settings (removal_hold) apply only to that song (ENGINE_SONG_IDENTITY_RULE).")
+    require((appeal, switch) == (expected["appealFrame"], expected["switchFrame"]),
+            f"Song {song}'s appeal note frame / switch frame read as {appeal} / {switch}, not the recorded "
+            f"{expected['appealFrame']} / {expected['switchFrame']} (ENGINE_SONG_IDENTITY_RULE).")
+    return {**found, "appealFrame": appeal, "switchFrame": switch}
+
+
+def _unit_commands(stage_timeline):
+    """The op 201-212 START events of a scene BTL (every track)."""
+    from webtools.core import sifac_stage_timeline
+
+    return sum(1 for track in sifac_stage_timeline.read_timeline(stage_timeline) for event in track["events"]
+               if event["opcode"] in ENGINE_UNIT_OPCODES)
+
+
 def _engine_scene(song, settings, entries, score, stage_timeline):
     """(compile_cues options, receipt) of ``ENGINE_SONG_RULE`` for one rebuild song. The kind-3 inputs are the motion
-    archive entries' own ANMT blocks, ANHD fps and end frames; F69 is read from the song's score PAC."""
+    archive entries' own ANMT blocks, ANHD fps and end frames; F69 is read from the song's score PAC, whose bytes and
+    the scene BTL's must be the song's own (``ENGINE_SONG_IDENTITY_RULE``)."""
     from webtools.core import sifac_native_stage
     from webtools.core import sifac_stage_engine_rules as engine_rules
     from stage_scene_takes import ENGINE_RULE
@@ -97,7 +168,12 @@ def _engine_scene(song, settings, entries, score, stage_timeline):
     program, material = sifac_stage_program, sifac_stage_material_motion
     require(score.suffix.casefold() == ".pac", "The engine rules read the appeal note frame (F69) from the song's "
                                                "score PAC.")
+    unit = _unit_commands(stage_timeline)
+    require(not unit, f"The scene timeline has {unit} op 201-212 event(s), which the engine song path does not "
+                      "compile (compile_cues compiles op299 lanes only; ENGINE_SONG_RULE).")
     appeal = program.score_appeal_frame(score)
+    identity = _engine_song_identity(song, stage_timeline, score.read_bytes(), appeal,
+                                     program.ending_switch_frame(stage_timeline, appeal))
     archives = [(program._take_name(row["name"]), row) for row in entries
                 if row["name"].casefold().endswith(".bmarc")]
     names = [name for name, _ in archives]
@@ -110,7 +186,9 @@ def _engine_scene(song, settings, entries, score, stage_timeline):
     receipt = {"song": song, "rule": ENGINE_SONG_RULE,
                "sceneOptions": {key: scene[key] for key in (*program.ENGINE_SCENE_OPTIONS, "kind3", "ending")},
                "takeLaneOptions": {"loop0": "clip_end", "loop2": "finish_cycle_hold"},
-               "appealFrame": appeal, "switchFrame": program.ending_switch_frame(stage_timeline, appeal),
+               "appealFrame": identity["appealFrame"], "switchFrame": identity["switchFrame"],
+               "identity": {"timelineSha256": identity["timelineSha256"],
+                            "scorePacSha256": identity["scorePacSha256"], "rule": ENGINE_SONG_IDENTITY_RULE},
                "takeAdvanceFrames": engine_rules.ENGINE_TAKE_ADVANCE_FRAMES,
                "materialOptions": {**material.ENGINE_MATERIAL_OPTIONS, "source_lane_ends": True,
                                    "removal_hold": settings["removalHold"]},
@@ -122,8 +200,9 @@ def _engine_scene(song, settings, entries, score, stage_timeline):
                          "FRAME0_RULE": program.FRAME0_RULE, "BTL_FIRE_RULE": program.BTL_FIRE_RULE,
                          "CUE_FADE_EXPIRY_RULE": material.CUE_FADE_EXPIRY_RULE,
                          "REMOVAL_HOLD_RULE": material.REMOVAL_HOLD_RULE,
-                         "SAME_JOINT_RULE": sifac_native_stage.SAME_JOINT_RULE, "ENGINE_RULE": ENGINE_RULE},
-               "doubts": list(ENGINE_SONG_DOUBTS)}
+                         "SAME_JOINT_RULE": sifac_native_stage.SAME_JOINT_RULE, "ENGINE_RULE": ENGINE_RULE,
+                         "KIND3_LIGHT_RULE": program.KIND3_LIGHT_RULE},
+               "doubts": list(ENGINE_SONG_DOUBTS), "gaps": list(ENGINE_SONG_GAPS)}
     return scene, receipt
 
 
@@ -253,7 +332,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     generalized relay ``compile_motion``). Takes with constant transforms keep ``build_motion_curves``. The receipt
     lists the takes, activations, channel overrides and key counts. ``restore_rest_on_removal`` (only together
     with it) restores the rest pose when a loop-mode 0/3 take with an ANMT block is removed, instead of holding
-    the last sampled pose.
+    the last sampled pose. A motion the decoder reads no take from and that no cue clip of the stage can name is
+    listed in the receipt's ``unreadMotions`` instead of refusing the stage (``stage_scene_takes.UNREAD_MOTION_RULE``;
+    st001 04kaidan_01 / _05); a nameable one still refuses it.
 
     ``l0_lane_ends`` (default off = the previous behaviour; only together with ``time_varying_takes``): the
     transform lanes of loop-mode 0 takes follow ``compile_cues(loop0="clip_end")`` (DECISIONS 2.3: play to the
@@ -330,9 +411,12 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     ``ENGINE_MATERIAL_OPTIONS`` and the song's explicit ``removal_hold`` setting (on for 0550 only); the transform
     takes compile with ``compile_takes(engine=True)``. It needs ``time_varying_takes``, ``restore_rest_on_removal``,
     ``l0_lane_ends``, ``loop2="finish_cycle_hold"``, ``material_lane_ends`` and unrolled takes, a score PAC (for
-    F69), and refuses the cracker particles (their cue model is the (3, 1) one) and a song whose laser lanes the
-    success ending would change (``compile_schedule`` compiles them without an ending). The receipt gains
-    ``engineRules`` (song, options, F69, switch frame, removal hold and its source, rule texts, laser lanes, doubts).
+    F69), and the song's own scene BTL and score PAC (``ENGINE_SONG_IDENTITY_RULE``: their sha256, F69 and switch
+    frame must be the ones recorded in ``ENGINE_SONGS``). It refuses the cracker particles (their cue model is the
+    (3, 1) one), the spotlight shafts, a timeline with an op 201-212 event and a song whose laser lanes the success
+    ending would change (``compile_schedule`` compiles them without an ending). The receipt gains ``engineRules``
+    (song, identity, options, F69, switch frame, removal hold and its source, rule texts, laser lanes, the count of
+    kind-3 activations whose light values nothing uses, doubts and the gaps of ``ENGINE_SONG_GAPS``).
 
     Always: ``compile_cues`` resolves gimmick clips with ModTools' default engine clip lookup
     (``CLIP_LOOKUP_DEFAULT_RULE``) on the stage's motion archive entries (``read_motion_entries``). A timeline
@@ -380,7 +464,11 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                 "loop2='finish_cycle_hold', the material lane ends and unrolled takes (ENGINE_SONG_RULE).")
         require(not include_cracker_particles,
                 "The cracker particles follow the (3, 1) group-5 cues and the old particle model; the success ending "
-                "removes the fail burst and the efx simulator is not wired (ENGINE_SONG_RULE).")
+                "removes the fail burst and the efx simulator is not wired (ENGINE_SONG_GAPS).")
+        require(not (include_spotlight_shafts or standalone_spotlight_shafts),
+                "The spotlight shafts (the kind-3 volume lights) need compile_shaft_windows, which this ModTools "
+                "gitlink does not have, and would use none of the kind-3 light values (KIND3_LIGHT_RULE); the engine "
+                "rules refuse them (ENGINE_SONG_GAPS).")
         engine_settings = ENGINE_SONGS[engine_song]
     pac = stage_pac or source_dir / "stage/st001.pac"
     stage = sifac_stage_source.load_native(pac, **({"skinned_draws": True} if skinned_draws else {}),
@@ -437,6 +525,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                    "take_names": {take.name for take in stage["motionTakes"]} |
                    {take["name"] for take in stage["materialTakes"]}, "motion_entries": entries, **scene}
     tracks = sifac_stage_program.compile_cues(stage_timeline, stage["sourceCues"], **cue_options)
+    if engine_receipt is not None:
+        engine_receipt["kind3LightActivations"] = sum(1 for lane in tracks for event in lane["events"]
+                                                      if "lightPlayValue" in event["values"])
     take_tracks = tracks
     if l0_lane_ends or loop2 != "lane":
         lane_rules = {**({"loop0": "clip_end"} if l0_lane_ends else {}), **({"loop2": loop2} if loop2 != "lane" else {})}
@@ -447,10 +538,14 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                                                   palette=palette, controller_palette=list(controller_palette), scene_mode=0)
     ordinary_stage = {**stage, "sourceSpotlightRotations": {}}
     take_options = None
+    unread = {}
     if time_varying_takes:
         from stage_scene_takes import read_take_sources
 
-        take_options = {"sources": read_take_sources(pac, expected_sha256=stage["sha256"]),
+        # UNREAD_MOTION_RULE: a motion no cue clip of the stage can name is listed instead of refusing the stage.
+        take_sources = read_take_sources(pac, expected_sha256=stage["sha256"],
+                                         cue_clips=[cue.get("clip") for cue in stage["sourceCues"]], unread=unread)
+        take_options = {"sources": take_sources,
                         "restore_rest_on_removal": restore_rest_on_removal,
                         **({"l0_lane_ends": True} if l0_lane_ends else {}),
                         **({"take_storage": take_storage} if take_storage != "unrolled" else {}),
@@ -458,6 +553,10 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     transforms, takes_receipt, *stored = _transform_curves(stage if include_spotlight_shafts else ordinary_stage,
                                                            take_tracks, duration, take_options)
     stored = stored[0] if stored else None
+    if unread:
+        from stage_scene_takes import UNREAD_MOTION_RULE
+
+        takes_receipt["unreadMotions"] = {"rule": UNREAD_MOTION_RULE, "motions": dict(sorted(unread.items()))}
     materials = sifac_stage_material_motion.compile_native_material_curves(
         surface, duration=duration, **({"byte_quantized_ramps": True} if byte_quantized_ramps else {}),
         **({"source_lane_ends": True} if material_lane_ends else {}),
@@ -730,7 +829,8 @@ def main():
                              "engine take rate, advance, freeze, kind-3 fade, BTL clock) and its explicit removal "
                              "hold setting (ENGINE_SONGS; on for 0550 only). Needs --time-varying-takes, "
                              "--restore-rest-on-removal, --l0-lane-ends, --loop2=finish_cycle_hold and "
-                             "--material-lane-ends.")
+                             "--material-lane-ends, and that song's own --stage-timeline and score PAC (checked by "
+                             "sha256, F69 and switch frame).")
     args = parser.parse_args()
     require((args.node_near_fade_camera is None) == (args.node_near_fade_camera_start is None),
             "Supply the near-fade camera and its start frame together.")
