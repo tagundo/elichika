@@ -86,6 +86,49 @@ class SkeletalKeyLimitTest(unittest.TestCase):
             read_take_channels(ansk([("a", [(0, [(1., (0., 0., 0.)), (1., (0., 1., 0.))])])]))
 
 
+class UnreadMotionTest(unittest.TestCase):
+    """UNREAD_MOTION_RULE: a motion the decoder reads no take from is listed, not refused, only when no cue clip of
+    the stage can name it (st001 04kaidan_01 / _05: ANHD end frame 0)."""
+
+    def read(self, members, **options):
+        from contextlib import ExitStack
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from webtools.core import sifac_stage_source
+
+        with ExitStack() as stack:
+            for name, value in (("_read_pac", (b"", None)), ("decoder_modules", [None, None]), ("_arc", {}),
+                                ("_motion_files", members), ("_parse_bmarc", SimpleNamespace(animations=[]))):
+                stack.enter_context(patch.object(sifac_stage_source, name, MagicMock(return_value=value)))
+            stack.enter_context(patch.object(sifac_stage_source, "_bmarc_member",
+                                             MagicMock(side_effect=lambda data, native, tag: data)))
+            return read_take_sources(Path("st.pac"), **options)
+
+    def test_an_unnameable_motion_is_listed_and_a_nameable_one_still_refuses_the_stage(self):
+        pose = ansk([("a", [(0, [(0., (0., 1., 0.))])])], end=0.)
+        members = {"001_x_04kaidan_01.bmarc": pose}
+        with self.assertRaisesRegex(ValueError, "Invalid SIFAC BMA skeletal animation timing"):
+            self.read(members)
+        unread = {}
+        self.assertEqual(self.read(members, cue_clips=["001_x_04kaidan_02", None, ""], unread=unread), {})
+        self.assertEqual(unread, {"001_x_04kaidan_01.bmarc": "Invalid SIFAC BMA skeletal animation timing."})
+        for clip in ("001_x_04kaidan_01", "04kaidan_0", "kaidan"):  # the engine lookup is a substring match
+            with self.assertRaisesRegex(ValueError, "Invalid SIFAC BMA skeletal animation timing"):
+                self.read(members, cue_clips=[clip], unread={})
+        channels = {"001_x_04kaidan_05.bmarc": ansk([("a", [(0, [(0., (0., 1., 0.))])])])}
+        unread = {}
+        self.assertEqual(self.read(channels, cue_clips=["denkyu"], unread=unread), {})
+        self.assertEqual(unread, {"001_x_04kaidan_05.bmarc": "A SIFAC motion has unread skeletal channels."})
+        with self.assertRaisesRegex(ValueError, "unread skeletal channels"):
+            self.read(channels, cue_clips=["04kaidan_05"], unread={})
+        unread = {}
+        self.assertEqual(self.read({"001_x_empty.bmarc": ansk([])}, cue_clips=["denkyu"], unread=unread), {})
+        self.assertEqual(unread, {})  # nothing to read: skipped as before
+        for options in ({"cue_clips": ["denkyu"]}, {"unread": {}}):
+            with self.assertRaisesRegex(ValueError, "Unread motions need"):
+                self.read(members, **options)
+
+
 GLOW_NODES = [*NODES, node("glow", 0, translation=(0., 11.32592, 0.)),
               node("lamp", 0, translation=(0.00129, 30.47324, -2.375099))]
 GLOW = take("glow", {("glow", "translation"): [(0, (0., 11.326, 0.))]})
@@ -123,6 +166,25 @@ class HeldConstantTakeTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "needs the source clip's removal behavior"):
                 sifac_native_stage.build_motion_curves(glow_stage([GLOW]), self.lanes(mode)[:1], 8.,
                                                        bindings="previous")
+
+    def test_the_hold_rule_and_its_take_selection_are_the_modtools_ones(self):
+        """ModTools owns HOLD_RULE and held_constant_takes; this compiler only drops the takes it has no keys for
+        (build_motion_curves then holds them, with the same keys) and the time-varying ones."""
+        self.assertIs(HOLD_RULE, sifac_native_stage.HOLD_RULE)
+        self.assertNotIn("refuses", HOLD_RULE)
+        stage, lanes = glow_stage([GLOW, LAMP]), self.lanes()
+        sources = {"glow": GLOW[1], "lamp": LAMP[1]}
+        self.assertEqual(held_constant_takes(stage, lanes, 8., varying=set(), sources=sources),
+                         sifac_native_stage.held_constant_takes(stage, lanes, 8.))
+        self.assertEqual(held_constant_takes(stage, lanes, 8., varying=set(), sources=sources), {"glow", "lamp"})
+        self.assertEqual(held_constant_takes(stage, lanes, 8., varying=set(), sources={"glow": GLOW[1]}), {"glow"})
+        self.assertEqual(held_constant_takes(stage, lanes, 8., varying={"lamp"}, sources=sources), {"glow"})
+        both, _ = compile_takes(stage, lanes, 8., sources=sources)
+        one, receipt = compile_takes(stage, lanes, 8., sources={"glow": GLOW[1]})
+        self.assertEqual((receipt["heldConstantTakes"], receipt["ordinaryTakes"], receipt["holdRule"]),
+                         (["glow"], ["lamp"], sifac_native_stage.HOLD_RULE))
+        key = lambda curve: (curve["path"], curve["property"])
+        self.assertEqual(sorted(one, key=key), sorted(both, key=key))
 
     def test_a_loop_mode_1_take_holds_its_value_from_its_first_activation_and_never_restores(self):
         for material_takes in ((), ("glow", "lamp")):  # the ANMT block does not matter for loop mode 1
@@ -253,6 +315,22 @@ class SourceSkeletalKeysTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "need 703663 keys, over MAX_KEYS 100000"):
             compile_takes({**stage, "sourceSpotlightRotations": {}}, _take_lanes(stage, song, pac), song["duration"],
                           sources=sources, l0_lane_ends=True)
+
+    def test_st001_lists_its_two_end_frame_0_motions_that_no_cue_names(self):
+        """st001 001_stageoflive_04kaidan_01 / _05 (ANHD end frame 0, no decoded take, no cue clip names them) used
+        to refuse the whole stage, and so every song on it (0550)."""
+        from webtools.core import sifac_stage_source
+
+        pac = Path(_PACS) / "st001.pac"
+        with self.assertRaisesRegex(ValueError, "Invalid SIFAC BMA skeletal animation timing"):
+            read_take_sources(pac)
+        stage = sifac_stage_source.load_native(pac)
+        unread = {}
+        sources = read_take_sources(pac, expected_sha256=stage["sha256"],
+                                    cue_clips=[cue.get("clip") for cue in stage["sourceCues"]], unread=unread)
+        self.assertEqual(unread, {f"001_stageoflive_04kaidan_0{index}.bmarc":
+                                  "Invalid SIFAC BMA skeletal animation timing." for index in (1, 5)})
+        self.assertEqual(set(sources), {take.name for take in stage["motionTakes"]})
 
     def test_st101_refuses_its_doubly_bound_root_on_its_own(self):
         with self.assertRaisesRegex(ValueError, "binds the translation of joint 'LiveStage_root' twice"):
