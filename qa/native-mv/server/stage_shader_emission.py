@@ -36,21 +36,26 @@ _REFLECTION_COLOR = b"""    vec3 stageEye = _WorldSpaceCameraPos - vs_TEXCOORD2;
     SV_Target0.xyz = stageLight * (stageDiffuse + stageEnvironment);
 """
 _INTENSITY_DECLARATION = b"uniform \tfloat _EmissiveIntensity;\n"
-# Source point lights by draw path (r21 E8-E10; ModTools sifac_stage_lighting.POINT_LIGHT_RULE, point_light_route and
-# draw_point_lights). A forward draw (water-00/01/11, blended lit ll3model: MAD blend preset != 1 with the lighting
-# flag) gets a point term of 0: SetLights 0x482880 zeroes record +0x48/+0x4c (0x482a06), so the spot block the 1.0472
-# word enables computes NaN, clamped to 0 (DX10_CLAMP). A light-prepass draw (opaque lit ll3model, prepass key bit 9,
+# Source point lights by draw path (r21 E8-E10 for the prepass and forward paths; ModTools
+# sifac_stage_lighting.POINT_LIGHT_RULE, point_light_route and draw_point_lights; the unlit route is ModTools 37b4354
+# / 6697dcb, from sh_custom.pac d96d2034 and checked by ModTools test_sifac_shader_table, no r21 verdict). A forward
+# draw (water-00/01/11, blended lit ll3model: MAD blend preset != 1 with the lighting flag) gets a point term of 0:
+# SetLights 0x482880 zeroes record +0x48/+0x4c (0x482a06), so the spot block the 1.0472 word enables computes NaN,
+# clamped to 0 (DX10_CLAMP). A light-prepass draw (opaque lit ll3model, prepass key bit 9,
 # and sea-1011) receives every point light the prepass gather (0x457e00) renders: no count cap, no per-draw selection,
 # every active light in a non-zero group (rangeMax > 0; a light with distance exponent a = 0 adds nothing and is
 # skipped). An unlit draw (lighting flag off: ll3model / ll3model_nofog / fur_simple variants with key bit 4 clear,
-# and ll3monitor) reads no point light. The prepass per-pixel point formula is not known (its programs are not in the
-# supplied archives), so a prepass draw keeps the forward point formula the port already draws.
+# and ll3monitor) reads no point light; those variants read vAmbientColor only, but an unlit emission material keeps
+# the program's directional terms (how the unlit variant applies vAmbientColor is not traced: stage_material_blend
+# _UNLIT_NOTE ledgers it). The prepass per-pixel point formula is not known (its programs are not in the supplied
+# archives), so a prepass draw keeps the forward point formula the port already draws.
 POINT_LIGHTS_PROPERTY = "_SourcePointLights"
 POINT_LIGHT_RULE = ("SIFAC stage point lights by draw path (r21 E8-E10, ModTools sifac_stage_lighting.POINT_LIGHT_RULE): "
                     "a light-prepass draw (opaque lit ll3model, sea-1011) receives every point light in a non-zero "
                     "group with rangeMax > 0 and distance exponent a != 0, with no count cap; a forward draw (blended "
-                    "lit ll3model, water: spot block NaN clamped to 0) and an unlit draw (lighting flag off, "
-                    "ll3monitor) receive none, through " + POINT_LIGHTS_PROPERTY + " = 0; a stage emission material "
+                    "lit ll3model, water: spot block NaN clamped to 0, r21 E8 / E10) and an unlit draw (lighting flag "
+                    "off, ll3monitor; ModTools 6697dcb: variants with key bit 4 clear read vAmbientColor only) "
+                    "receive none, through " + POINT_LIGHTS_PROPERTY + " = 0; a stage emission material "
                     "whose path is not decoded is refused when the stage has such a light. The port draws a prepass "
                     "point light with the forward point formula sat((Rmax^a - d^a) / (Rmax^a - Rmin^a)): the prepass "
                     "per-pixel point formula is not known")
@@ -172,6 +177,11 @@ def prepass_point_lights(records):
     from webtools.core.sifac_stage_lighting import draw_point_lights
 
     return draw_point_lights(records, "prepass")
+
+
+# The name before r21 (a stage point light that adds light); kept so that callers written against it, such as
+# sifac_0540_stage.prepare_stage, need no change. Same lights as prepass_point_lights.
+forward_point_lights = prepass_point_lights
 
 
 def stage_light_source(records, *, point_gate=False):

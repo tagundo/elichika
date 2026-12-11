@@ -8,7 +8,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
-from stage_static import STATIC_STAGE_REASONS, STATIC_STAGE_RULE, stage_cue_tracks, stage_laser_schedule
+from stage_scene_motion import encode_motion
+from stage_static import (
+    STATIC_DEVICE_CHECK, STATIC_EDITOR_GAP, STATIC_STAGE_REASONS, STATIC_STAGE_RULE, stage_cue_tracks,
+    stage_laser_schedule,
+)
 from stage_timeline_materials import GEOMETRY_COUNTS, MATERIAL_TARGETS_SCHEMA, material_target_geometry
 from stage_timeline_transforms import stream_motion
 from webtools.core import sifac_native_laser, sifac_stage_program
@@ -30,7 +34,16 @@ class StageCueTrackTests(unittest.TestCase):
                 compile_cues.assert_called_once_with("timeline", ["cue"], duration=8., source_id="s")
                 self.assertEqual(tracks, [])
                 self.assertEqual(ledger, {"rule": STATIC_STAGE_RULE, "reason": reason, "message": f"no cue: {reason}",
-                                          "details": {"stage": "stX", "commands": 0}})
+                                          "details": {"stage": "stX", "commands": 0}, "editor": STATIC_EDITOR_GAP,
+                                          "deviceChecks": [{"check": "staticStage", "rule": STATIC_DEVICE_CHECK}]})
+
+    def test_the_ledger_names_the_editor_gap(self):
+        """STATIC_EDITOR_GAP: an empty motion document has no editor MVSTG packet; one with a curve has."""
+        with self.assertRaisesRegex(ValueError, "Invalid stage animation curve count"):
+            encode_motion({"duration": 8., "curves": []}, 1, "scene", "key")
+        packet = encode_motion({"duration": 8., "curves": [], "materialCurves": [
+            {"material": "monitor_001", "property": "_EmissiveColor.r", "keys": [[0., 1., 0., 0.]]}]}, 1, "scene", "key")
+        self.assertEqual(packet[:8], b"MVSTG02\0")
 
     def test_missing_cues_for_other_reasons_stay_refused(self):
         refused = set(NO_CUE_REASONS) - set(STATIC_STAGE_REASONS)

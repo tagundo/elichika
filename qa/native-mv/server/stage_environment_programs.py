@@ -12,13 +12,18 @@ plan_environment_programs keeps a material's ``environmentTexture`` only when it
 tEnvMap in every variant, drops it when no variant declares it, and refuses a partial declaration (not decided).
 The program is the one the import keys the cube on: the single ``gEmissionByShader`` row of the material.
 
-Water and sea programs (r21 E1-E6): a material whose pixel program is water-00 / water-01 / water-11 / sea-1011 (or
-another water / sea program) has the ModTools environment plan ``environment`` (sifac_stage_source.ENVIRONMENT_RULE:
-bind a cube, a single-texel 2D constant, drop or open). Such a material is not on the stage emission shader (the
-port has no water / sea shader), so it keeps its unchanged binding and the port draws none of its terms, its
-environment term included: the plan is recorded in the receipt (``WATER_RULE``) and not claimed as drawn. The
-ModTools plan of an ll3model material (a cube binds; a 2D or missing texture is dropped, coverage env_2d_reflection)
-is recorded with its row.
+Water and sea programs (r21 E1-E7): a material whose pixel program is water-00 / water-01 / water-11 / sea-1011 has
+the ModTools environment plan ``environment`` (sifac_stage_source.ENVIRONMENT_RULE: bind a cube, a single-texel 2D
+constant, drop or open). The port has no water / sea program, so such a material is not on the stage emission shader
+and the port cannot draw its environment term (r21 E7: realize it with the E3 weighting). ``WATER_RULE``: only a
+plan whose term is exactly 0 (drop, exact: no texture and gEnvironmentColor.xyz = 0, r21 E5) loses nothing; it is
+listed. Every other plan refuses the stage until the term is realized (D02 interim (a): these stages wait): a cube
+(bind), the st018 white constant (r21 E4: do not drop it), an open value, and the drops ModTools ledgers as inexact
+(r21 E6 st006 water01_mt, E7 st106 sea_mt). Before r21 the rows with a texture were refused the same way (no
+ll3model program); the open st109 kawazoko_mt, which has no texture, was only listed (FILELESS_RULE) and is now
+refused too, since its term is not provably 0. The ModTools plan of an ll3model material is recorded
+with its row; a sampled ll3model environment texture that the plan drops (a 2D or missing texture, coverage
+env_2d_reflection: no cube is bound) is listed as not drawn instead of realized.
 """
 
 from hashlib import sha256
@@ -30,11 +35,18 @@ RULE = ("a MAD material's environment texture (tEnvMap slot + gEnvironmentColor)
         "OrbShdr sampler table); a program that declares it in no variant never samples it, so the binding is dropped")
 
 
-WATER_RULE = ("SIFAC water / sea environment terms (r21 E1-E6, ModTools sifac_stage_source.ENVIRONMENT_RULE): a "
-              "material on a water or sea pixel program keeps the ModTools environment plan (bind / constant / drop "
-              "/ open) in this receipt; the port has no shader for these programs, so the material keeps its "
-              "unchanged binding and the port draws none of its terms, the environment term included (ledgered as "
-              "not drawn)")
+WATER_RULE = ("SIFAC water / sea environment terms (r21 E1-E7, ModTools sifac_stage_source.ENVIRONMENT_RULE): the "
+              "port has no water or sea program, so it cannot draw the environment term F * gEnvironmentColor.xyz * "
+              "env * L of these materials (r21 E3 / E7). A plan whose term is exactly 0 (drop, exact: no texture "
+              "and gEnvironmentColor.xyz = 0, r21 E5) loses nothing and is listed (zeroTerm); the material keeps "
+              "its generic binding and its other water / sea terms are not realized, as before r21. Every other "
+              "plan is refused until the term is realized (D02 interim (a): these stages wait): bind (a cube), "
+              "constant (r21 E4: do not drop), open, and an inexact drop (r21 E6 / E7 ledger it; dropping is the "
+              "interim option (b), which the maintainer did not choose)")
+WATER_REFUSAL = ("the port has no water or sea program to realize it (r21 E3 / E7); D02 interim (a): a stage with "
+                 "such a material waits until it is realized")
+NOT_DRAWN_RULE = ("an ll3model environment texture that the bound program samples but that the ModTools plan drops "
+                  "(a 2D or missing texture, coverage env_2d_reflection) binds no cube: the reflection is not drawn")
 _PLAN_FIELDS = ("program", "family", "texture", "textureKind", "environmentColor", "rimLight", "action", "exact",
                 "reason", "premises", "rimFresnelF0", "maskFactor", "lightPrepass", "constantRgba8", "constantRgba")
 
@@ -79,11 +91,19 @@ def environment_without_file(sources, drawn, emission_names):
 
 
 def plan_environment_programs(sources, archive):
-    """(sources without the unsampled environment textures, receipt) for stage['sourceMaterialEmission']."""
+    """(sources without the unsampled environment textures, receipt) for stage['sourceMaterialEmission'].
+
+    A water / sea material is refused unless its environment term is exactly 0 (``WATER_RULE``). The receipt lists
+    the realized (bound), dropped (never sampled) and, under ``notDrawn``, the sampled ll3model textures the ModTools
+    plan drops (``NOT_DRAWN_RULE``); ``water`` lists the exactly-zero water / sea terms (``zeroTerm``)."""
     from webtools.core import sifac_shader_archive
 
     water = {name: _plan_row(source["environment"]) for name, source in sorted(sources.items())
              if (source.get("environment") or {}).get("family") in ("water", "sea")}
+    unrealized = {name: row for name, row in water.items() if not (row["action"] == "drop" and row["exact"] is True)}
+    require(not unrealized, "The water / sea environment term of " + "; ".join(
+        f"{name} ({row['program']}, {row['action']}: {row['reason']})" for name, row in unrealized.items())
+        + f" is not realized: {WATER_REFUSAL}.")
     users = {name: source for name, source in sorted(sources.items())
              if source.get("environmentTexture") and name not in water}
     programs = {}
@@ -100,20 +120,27 @@ def plan_environment_programs(sources, archive):
         require(samples in (0, info["variants"]),
                 f"{program} declares {sifac_shader_archive.ENV_SAMPLER} in {samples} of {info['variants']} variants.")
         color = [row["rgba"] for row in users[name].get("gEnvironmentByShader", ()) if row["shader"] == program]
-        realized = samples == info["variants"]
+        sampled = samples == info["variants"]
+        plan = users[name].get("environment")
+        # A sampled texture the ModTools plan drops binds no cube (NOT_DRAWN_RULE): sampled, but not realized.
+        not_drawn = sampled and plan is not None and plan["action"] == "drop"
         materials[name] = {"program": program, "nameRecord": info["nameRecord"], "hash": info["hash"],
                            "data": info["data"], "groupSha256": info["sha256"], "variants": info["variants"],
                            "tEnvMapVariants": samples,
                            "gEnvironmentColorVariants": info["constants"].get(sifac_shader_archive.ENV_CONSTANT, 0),
                            "environmentTexture": users[name]["environmentTexture"],
-                           "gEnvironmentColor": color[0] if len(color) == 1 else None, "realized": realized,
-                           **({"environmentPlan": _plan_row(users[name]["environment"])}
-                              if users[name].get("environment") else {})}
-        if not realized:
+                           "gEnvironmentColor": color[0] if len(color) == 1 else None,
+                           "realized": sampled and not not_drawn,
+                           **({"environmentPlan": _plan_row(plan)} if plan else {})}
+        if not sampled:
             out[name] = {key: value for key, value in users[name].items() if key != "environmentTexture"}
     receipt = {"rule": RULE, "archive": {"sha256": sha256(archive).hexdigest(), "bytes": len(archive)},
                "materials": materials, "realized": sorted(n for n, m in materials.items() if m["realized"]),
-               "dropped": sorted(n for n, m in materials.items() if not m["realized"])}
+               "dropped": sorted(n for n, m in materials.items() if not m["tEnvMapVariants"])}
+    not_drawn = {name: row["environmentPlan"]["reason"] for name, row in materials.items()
+                 if row["tEnvMapVariants"] and not row["realized"]}
+    if not_drawn:
+        receipt["notDrawn"] = {"rule": NOT_DRAWN_RULE, "materials": not_drawn}
     if water:
-        receipt["water"] = {"rule": WATER_RULE, "materials": water, "notDrawn": sorted(water)}
+        receipt["water"] = {"rule": WATER_RULE, "materials": water, "zeroTerm": sorted(water)}
     return out, receipt
