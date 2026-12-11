@@ -218,7 +218,162 @@ class StockPointLightBindingTests(unittest.TestCase):
             self.assertIn(POINT_LIGHTS_PROPERTY, [prop["m_Name"] for prop in tree["m_ParsedForm"]["m_PropInfo"]["m_Props"]])
 
 
+_SH_CUSTOM = os.environ.get("SIFAC_TEST_SH_CUSTOM_PAC")
+_SLOT_STRIDE = 0x50
+_SPOT_GATES = (0x44, 0x44 + _SLOT_STRIDE)  # vPointLights slot +0x44 > 0 enters the slot's spot block
+
+
+def _cpu_point_slot(cone):
+    """One vPointLights slot as the CPU packs a stage point light (ANALYSIS2 5.1): +0x0c = light+0x20 = 0 and
+    +0x40 = (light+0x9c, light+0xa0, 0, 0) = (0, 1.0472, 0, 0), the light constructor default; ``cone`` replaces
+    +0x40 (the control). The other words are finite and do not matter."""
+    return [3., 4., 5., 0., 1., 1., 1., 1., 5., 10., 1., 0., 0., 0., 1., 0., *cone]
+
+
+def _spot_factors(shp, cone):
+    """Run the spot block of each point slot of one PS4 ll3model fragment variant (float32, DX10_CLAMP: a clamped
+    NaN is 0) and return {slot gate offset: the block's clamped result}. Registers set outside the block read 1.0."""
+    import math
+    import re
+    import numpy as np
+    from webtools.core import sifac_shader_gcn as gcn, sifac_shader_orb as orb
+
+    f32 = np.float32
+    meta, code = orb.orb(shp), orb.shdr(shp)["code_start"]
+    base = {row["name"]: row["offset"] for row in meta["constants"]}["vPointLights"]
+    words = _cpu_point_slot(cone) * 2
+    program = gcn.decode(shp, code)
+    loaded, out = {}, {}
+
+    def registers(text):
+        found = re.fullmatch(r"([sv])\[(\d+):(\d+)\]", text)
+        return [f"{found[1]}{k}" for k in range(int(found[2]), int(found[3]) + 1)] if found else [text]
+
+    def load(row):
+        for k, name in enumerate(registers(row.dst)):
+            loaded[name] = int(row.srcs[1], 16) * 4 + 4 * k
+
+    for index, row in enumerate(program):
+        if row.op and row.op.startswith("s_buffer_load"):
+            load(row)
+            continue
+        if row.op != "v_cmp_gt_f32" or row.srcs[0] not in loaded or row.srcs[1].strip() != "0":
+            continue
+        gate = loaded[row.srcs[0]] - base
+        branch = next(other for other in program[index:] if other.op == "s_cbranch_vccz")
+        target = int(branch.text.split()[-1], 16)
+        state, result = {}, None
+
+        def value(text):
+            text = text.strip()
+            negative, text = text.startswith("-"), text.lstrip("-")
+            absolute, text = text.startswith("|"), text.strip("|")
+            if text in state:
+                number = state[text]
+            elif text in loaded:
+                offset = loaded[text] - base
+                number = f32(words[offset // 4]) if 0 <= offset < 2 * _SLOT_STRIDE else f32(1.)
+            elif re.fullmatch(r"[sv]\d+", text):
+                number = f32(1.)
+            else:
+                literal = orb.lit(text)
+                number = f32(int(literal)) if re.fullmatch(r"-?\d+", literal) else f32(float(literal))
+            number = abs(number) if absolute else number
+            return f32(-number) if negative else f32(number)
+
+        for other in program:
+            if not branch.off < other.off < target or not other.op:
+                continue
+            if other.op.startswith("s_buffer_load"):
+                load(other)
+                continue
+            if other.op.startswith("s_"):
+                continue
+            a = [value(text) for text in other.srcs]
+            with np.errstate(all="ignore"):
+                op = other.op
+                if op == "v_mov_b32":
+                    r = a[0]
+                elif op == "v_add_f32":
+                    r = a[0] + a[1]
+                elif op == "v_sub_f32":
+                    r = a[0] - a[1]
+                elif op == "v_subrev_f32":
+                    r = a[1] - a[0]
+                elif op == "v_mul_f32":
+                    r = a[0] * a[1]
+                elif op in ("v_mad_f32", "v_madmk_f32", "v_madak_f32"):
+                    r = a[0] * a[1] + a[2]
+                elif op == "v_mac_f32":
+                    r = a[0] * a[1] + value(other.dst)
+                elif op == "v_rcp_f32":
+                    r = f32(1) / a[0] if a[0] != 0 else f32(math.copysign(np.inf, a[0]))
+                elif op == "v_rsq_f32":
+                    r = f32(1) / np.sqrt(a[0]) if a[0] != 0 else f32(np.inf)
+                elif op in ("v_sin_f32", "v_cos_f32"):
+                    turn = getattr(math, op[2:5])
+                    r = f32(turn(2 * math.pi * float(a[0]))) if np.isfinite(a[0]) else f32(np.nan)
+                elif op == "v_fract_f32":
+                    r = a[0] - np.floor(a[0])
+                else:
+                    raise AssertionError(f"Unexpected instruction in a spot block: {other.text}")
+            r = f32(r)
+            if other.mods.get("clamp"):
+                r = f32(0) if np.isnan(r) else f32(min(max(r, 0), 1))
+            state[other.dst.split(",")[0].strip()] = r
+            result = (float(r), bool(other.mods.get("clamp")))
+        out[gate] = result
+    return out
+
+
 _PACS = os.environ.get("SIFAC_TEST_STAGE_PAC_DIR")
+
+
+def _stage_fragment_programs(folder):
+    """The ll3model fragment programs (8-digit names) that the MAD shader rows of the 30 stage PACs name."""
+    from struct import unpack_from
+    from webtools.core import sifac_stage_source
+    from webtools.core.sifac_stage_emission import _name
+
+    used = set()
+    for pac in sorted(Path(folder).glob("st*.pac")):
+        mad = sifac_stage_source.read_model_members(pac)["mad"]
+        count, = unpack_from("<H", mad, 42)
+        offset, = unpack_from("<I", mad, 52)
+        used |= {_name(mad, unpack_from("<I", mad, offset + 0x30 * index + 4)[0]) for index in range(count)}
+    return sorted(name for name in used if name.startswith("ll3model-") and len(name) == len("ll3model-00000000"))
+
+
+@unittest.skipUnless(_SH_CUSTOM and _PACS, "Set SIFAC_TEST_SH_CUSTOM_PAC (the PS4 shader/ps4/sh_custom.pac) and "
+                                          "SIFAC_TEST_STAGE_PAC_DIR (the SIFAC PS4 stage/ folder).")
+class ForwardVariantSpotBlockTests(unittest.TestCase):
+    """ANALYSIS2 A3 test: every ll3model forward point-light variant that a stage uses has the same spot block as
+    ll3model-00000000 key 0x10 (the verified case), so a blended lit material's point lights are 0 in the source
+    (POINT_LIGHT_RULE): the CPU-packed cone (0, 1.0472) gives 0 x inf = NaN, clamped to 0."""
+
+    def test_every_stage_ll3model_forward_variant_zeroes_the_cpu_packed_point_light(self):
+        from webtools.core import sifac_shader_archive
+
+        data = Path(_SH_CUSTOM).read_bytes()
+        groups = sifac_shader_archive._groups(data)
+        programs = _stage_fragment_programs(_PACS)
+        self.assertEqual(len(programs), 26)
+        checked = 0
+        for name in programs:
+            (_, _, start, blob), = groups[name]
+            for tag, _, _, _, child, size in sifac_shader_archive._entries(blob, start):
+                shp = data[child:child + size]
+                key, = struct.unpack_from("<I", shp)
+                if tag != "SHP" or not key & 0x10 or key & 0x200 and not key & 0x800000:
+                    continue  # unlit, or the opaque lit prepass variant (bit 9 without bit 23)
+                with self.subTest(program=name, key=hex(key)):
+                    self.assertEqual(_spot_factors(shp, (0., 1.0472, 0., 0.)),
+                                     {gate: (0., True) for gate in _SPOT_GATES})
+                    control = _spot_factors(shp, (0., 1.0472, .5, .5))
+                    self.assertTrue(all(value > 0 for value, _ in control.values()), control)
+                checked += 1
+        # per program: keys 0x10, 0x18, 0x110 and 0x118, each also with 0x800000 and with 0x800200 added
+        self.assertEqual(checked, 26 * 12)
 
 
 @unittest.skipUnless(_PACS, "Set SIFAC_TEST_STAGE_PAC_DIR to the SIFAC PS4 stage/ folder (and SIFAC_TOOLS_DIR).")
