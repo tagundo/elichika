@@ -22,6 +22,33 @@ RULE = ("a MAD material's environment texture (tEnvMap slot + gEnvironmentColor)
         "OrbShdr sampler table); a program that declares it in no variant never samples it, so the binding is dropped")
 
 
+FILELESS_RULE = ("a material whose bound pixel program samples tEnvMap (ModTools environment_program_samples) but "
+                 "whose MAD gives that sampler no file sets sampler state only (0x462bf0..0x462bf9); what the program "
+                 "then reads is open (ANALYSIS2 4.3), so the port draws no value for it: a material on the stage "
+                 "emission shader is refused, any other keeps its unchanged binding and is listed")
+
+
+def environment_without_file(sources, drawn, emission_names):
+    """(receipt or None) for the drawn materials whose program samples tEnvMap without a MAD file (``FILELESS_RULE``).
+
+    Refused when such a material is on the stage emission shader (``emission_names``): its environment term would be
+    drawn as 0, a value the source does not prove. The others (their program is not on the stage emission shader, so
+    the port draws none of its terms) are listed: {name: [programs]}."""
+    from webtools.core.sifac_stage_source import environment_program_samples
+
+    found = {}
+    for name in sorted(drawn):
+        source = sources.get(name)
+        if source is None or source.get("environmentTexture") or environment_program_samples(source) is not True:
+            continue
+        found[name] = sorted({row["shader"] for key in ("gEmissionByShader", "gEnvironmentByShader")
+                              for row in source.get(key, ())})
+    bound = sorted(set(found) & set(emission_names))
+    require(not bound, f"{', '.join(bound)} sample tEnvMap without a MAD file on the stage emission shader; the value "
+                       "read is open (ANALYSIS2 4.3).")
+    return {"rule": FILELESS_RULE, "materials": found} if found else None
+
+
 def plan_environment_programs(sources, archive):
     """(sources without the unsampled environment textures, receipt) for stage['sourceMaterialEmission']."""
     from webtools.core import sifac_shader_archive

@@ -180,6 +180,18 @@ class PrepareStageTests(unittest.TestCase):
         _, calls = self.run_prepare({})
         calls["read_material_render_states"].assert_not_called()
 
+    def test_environment_without_file_is_listed_or_refused(self):
+        """stage_environment_programs.FILELESS_RULE, always on: a drawn water-00 material without a tEnvMap file is
+        listed; an emission material whose program samples tEnvMap without a file refuses the stage."""
+        hierarchy = {"nodes": [], "materials": [{"name": "monitor_001"}, {"name": "water03_mt"}]}
+        (_, _, receipt), _ = self.run_prepare({"hierarchy": hierarchy, "sourceMaterialEmission": {
+            "monitor_001": source(GREY), "water03_mt": source(GREY, "water-00")}})
+        self.assertEqual(receipt["sourceEnvironmentWithoutFile"]["materials"], {"water03_mt": ["water-00"]})
+        (_, _, receipt), _ = self.run_prepare({})
+        self.assertNotIn("sourceEnvironmentWithoutFile", receipt)
+        with self.assertRaisesRegex(ValueError, "monitor_001 sample tEnvMap without a MAD file"):
+            self.run_prepare({"sourceMaterialEmission": {"monitor_001": source(GREY, "ll3model-00003000")}})
+
     def test_monitor_logo_curves_join_the_material_curves(self):
         (_, motion, receipt), _ = self.run_prepare({}, DAILY)
         self.assertEqual([(curve["material"], curve["property"]) for curve in motion["materialCurves"]],

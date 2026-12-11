@@ -6,7 +6,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from stage_environment_programs import RULE, plan_environment_programs
+from stage_environment_programs import FILELESS_RULE, RULE, environment_without_file, plan_environment_programs
 from webtools.core import sifac_shader_archive
 
 
@@ -69,6 +69,43 @@ class PlanTests(unittest.TestCase):
         out, receipt, reader = self.plan({}, {"kabe_mt": SOURCES["kabe_mt"]})
         reader.assert_not_called()
         self.assertEqual((out, receipt["materials"]), ({"kabe_mt": SOURCES["kabe_mt"]}, {}))
+
+
+class WithoutFileTests(unittest.TestCase):
+    """FILELESS_RULE: a program that samples tEnvMap with no MAD file reads an open value (ANALYSIS2 4.3)."""
+
+    def test_listed_off_the_emission_shader_and_refused_on_it(self):
+        sources = {"water03_mt": source("water-00"), "river_mt": source("water-00", "cubemap"),
+                   "kabe_mt": source("ll3model-00000000"), "mirror_mt": source("ll3model-00003000"),
+                   "sea_mt": source("sea-1000"), "odd_mt": source("custom-1")}
+        drawn = ["water03_mt", "river_mt", "kabe_mt", "sea_mt", "odd_mt", "missing_mt"]
+        receipt = environment_without_file(sources, drawn, {"kabe_mt"})
+        # water-00 samples tEnvMap (archive-checked); river_mt has its file; ll3model-00000000 and sea-1000 do not
+        # sample it; an unknown program is not judged; mirror_mt samples it but is not drawn.
+        self.assertEqual(receipt, {"rule": FILELESS_RULE, "materials": {"water03_mt": ["water-00"]}})
+        self.assertIsNone(environment_without_file(sources, ["kabe_mt", "river_mt"], {"kabe_mt"}))
+        with self.assertRaisesRegex(ValueError, "mirror_mt sample tEnvMap without a MAD file on the stage emission"):
+            environment_without_file(sources, ["mirror_mt"], {"mirror_mt"})
+
+
+_PACS = os.environ.get("SIFAC_TEST_STAGE_PAC_DIR")
+
+
+@unittest.skipUnless(_PACS and os.environ.get("SIFAC_TOOLS_DIR"), "stage PACs not set")
+class SourceWithoutFileTests(unittest.TestCase):
+    def test_st006_and_st109_list_their_water_and_st011_nothing(self):
+        from stage_shader_emission import source_emission_rgba
+        from webtools.core import sifac_stage_source
+
+        for name, expected in (("st006", {"water03_mt": ["water-00"]}), ("st109", {"kawazoko_mt": ["water-00"]}),
+                               ("st011", None)):
+            with self.subTest(stage=name):
+                stage = sifac_stage_source.load_native(Path(_PACS) / f"{name}.pac", skinned_draws=True)
+                sources = stage["sourceMaterialEmission"]
+                drawn = [row["name"] for row in stage["hierarchy"]["materials"]]
+                receipt = environment_without_file(sources, drawn,
+                                                   [m for m in drawn if source_emission_rgba(m, sources.get(m))])
+                self.assertEqual(None if receipt is None else receipt["materials"], expected)
 
 
 @unittest.skipUnless(os.environ.get("SIFAC_TEST_SH_CUSTOM_PAC") and os.environ.get("SIFAC_TEST_STAGE_PAC_DIR"),

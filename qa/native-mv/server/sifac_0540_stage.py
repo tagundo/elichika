@@ -221,7 +221,10 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     MAD render states are read and a blended lit emission material receives no point light
     (``stage_shader_emission.POINT_LIGHT_RULE``; the receipt gains ``sourcePointLights``). A 'monitor_' emission
     material whose logo-mode emission differs from its MAD emission follows the song's monitor mode through
-    ``_EmissiveColor`` curves (``stage_monitor_emission``; the receipt gains ``sourceMonitorEmission``). When the
+    ``_EmissiveColor`` curves (``stage_monitor_emission``; the receipt gains ``sourceMonitorEmission``). A drawn
+    material whose program samples tEnvMap without a MAD file refuses the stage when it is on the stage emission shader
+    and is listed otherwise (``stage_environment_programs.FILELESS_RULE``; the receipt gains
+    ``sourceEnvironmentWithoutFile``: st006 water03_mt and st109 kawazoko_mt, both water-00). When the
     stage fogs (LGT fogData intensity > 0, ANALYSIS2 A2 / 5.1), the MAD render states are read and the emission
     materials whose MAD fog flag is set take the source fog (``stage_shader_emission.FOG_RULE``; the receipt gains
     ``sourceFog`` when a drawn material is fogged).
@@ -255,6 +258,13 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         sources, environment = plan_environment_programs(stage["sourceMaterialEmission"],
                                                          Path(env_programs).read_bytes())
         stage = {**stage, "sourceMaterialEmission": sources}
+    from stage_environment_programs import environment_without_file
+    from stage_shader_emission import source_emission_rgba
+
+    drawn = [row["name"] for row in stage["hierarchy"]["materials"]]
+    fileless_environment = environment_without_file(
+        stage["sourceMaterialEmission"], drawn,
+        [name for name in drawn if source_emission_rgba(name, stage["sourceMaterialEmission"].get(name))])
     cube_decode = None
     if bc7_reserved != "pillow":
         from webtools.core.sifac_stage_cube import BC7_RESERVED_RULE
@@ -485,6 +495,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                           **({"byteQuantizedRamps": byte_ramps} if byte_ramps is not None else {}),
                           **({"cubeDecode": cube_decode} if cube_decode is not None else {}),
                           **({"sourceEnvironmentPrograms": environment} if environment is not None else {}),
+                          **({"sourceEnvironmentWithoutFile": fileless_environment}
+                             if fileless_environment is not None else {}),
                           **({"sourceMonitorEmission": monitor_emission} if monitor_emission is not None else {}),
                           **({"sourceLaneEnds": lane_ends} if lane_ends is not None else {}),
                           **({"timeVaryingTakes": takes_receipt} if takes_receipt is not None else {})}
