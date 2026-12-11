@@ -20,8 +20,8 @@ from stage_scene_mesh import (
 )
 from stage_shaft_scene import bind_shaft_shader, serialized_bounds, verify_shaft_mesh, verify_shaft_shader
 from stage_shader_emission import (
-    FOG_PROPERTY, FOG_RULE, FOG_UNTRACED, POINT_LIGHT_RULE, POINT_LIGHTS_PROPERTY, bind_stage_emission,
-    forward_point_lights, source_emission_rgba, stage_point_lights,
+    FOG_RULE, POINT_LIGHT_RULE, POINT_LIGHTS_PROPERTY, bind_stage_emission, forward_point_lights, program_fog,
+    source_emission_rgba, stage_point_lights,
 )
 import mv_studio_native_assets as native
 from stage_lightmap import add_neutral_dldr, renderer_binding, verify_neutral_dldr
@@ -147,7 +147,7 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
 
     ``no_point_lights`` (default empty): the emission materials that receive no source point light
     (``stage_shader_emission.POINT_LIGHT_RULE``).
-    ``fog`` (default None = no fog): ``source_fog_plan``; its emission materials take the source fog
+    ``fog`` (default None = no fog): ``source_fog_plan``; every emission material takes the source fog
     (``stage_shader_emission.FOG_RULE``) and the receipt gains ``sourceFog``.
     """
     images, names, tints = _palette(document, textures)
@@ -184,12 +184,13 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
                 cube = clone_rgba_cube(cube_template, side, rgba, name=source.name, target=mesh.assets_file)
                 cubes[source.name] = cube.path_id, side, rgba
             reflections[material] = cubes[source.name][0], color
+    require(not fog or emission_shader is not None and set(fog["materials"]) == set(emission_colors or ()),
+            "The source fog covers every stage emission material (an ll3model draw fogs whatever its MAD flag).")
     if emission_shader is not None and emission_colors:
         programs = bind_stage_emission(mesh.assets_file, material_ids,
                                        emission_shader, emission_colors, reflections=reflections,
                                        lights=lights, specular=specular, specular_textures=specular_textures,
-                                       no_point_lights=no_point_lights,
-                                       **({"fog": fog["section"], "fogged": fog["materials"]} if fog else {}))
+                                       no_point_lights=no_point_lights, fog=fog["section"] if fog else None)
         neutral_lightmap = neutral_lightmap or bool(programs)
     if laser_shader is not None:
         bind_laser_shader(mesh.assets_file, laser_shader, material_ids)
@@ -292,13 +293,12 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
                                                 **({"property": POINT_LIGHTS_PROPERTY} if withheld else {})}
     if fog:
         require(programs, "The source fog needs the stage emission shader.")
-        section, fogged = fog["section"], sorted(fog["materials"])
+        section = fog["section"]
         receipt["sourceFog"] = {
             "rule": FOG_RULE, **{key: section[key] for key in ("nearColor", "farColor", "near", "far", "intensity")},
-            "materials": fogged, **({"property": FOG_PROPERTY} if fogged and set(fogged) != set(emission_colors) else {}),
-            "unrealized": dict(sorted(fog["unrealized"].items())),
-            **({"portMaterials": dict(sorted(fog["portMaterials"].items()))} if fog.get("portMaterials") else {}),
-            "unfoggedEmissionMaterials": len(set(emission_colors) - set(fogged)), "untraced": FOG_UNTRACED}
+            "materials": sorted(fog["materials"]), "unrealized": dict(sorted(fog["unrealized"].items())),
+            "unfogged": dict(sorted(fog["unfogged"].items())),
+            **({"portMaterials": dict(sorted(fog["portMaterials"].items()))} if fog.get("portMaterials") else {})}
     if cubes or shaft_id is not None or cracker_shader_id is not None:
         assets_file = next(file for file in reopened.assets if file.name == mesh.assets_file.name)
     if cubes:
@@ -349,12 +349,26 @@ def _port_materials():
     return {LASER_MATERIAL: "laser beam", SHAFT_MATERIAL: "spotlight shaft", CRACKER_MATERIAL: "cracker particles"}
 
 
+# The program-less builtin fsh (SARC mask 0x84031f) keeps variant key bit 2: key 0x5 fogs (vFogParam, distance and
+# the row-3 height term), key 0x1 does not.
+PROGRAM_LESS_FOGGED = ("program-less with F & 4 set: the builtin fsh program fogs it (key bit 2, fsh key 0x5); the "
+                       "port's builtin path draws no fog")
+PROGRAM_LESS_UNFOGGED = "program-less with F & 4 clear: the builtin fsh program draws it unfogged (key 0x1)"
+_PROGRAM_ROWS = ("gEmissionByShader", "gEnvironmentByShader", "madSpecularByShader")
+
+
 def source_fog_plan(section, render_states, emission_names, drawn, emission_sources=None):
-    """The source fog of a stage (``stage_shader_emission.FOG_RULE``): {"section", "materials" (the emission
-    materials whose MAD fog flag F & 4 is set), "unrealized" ({drawn fogged material: reason}), "portMaterials"
-    ({drawn material the port adds: reason})}, or None when no drawn material is fogged. A fogged material off the
-    stage emission shader is not fogged by the port; neither is a material the port adds (laser beam, spotlight
-    shaft, cracker particles): it has no MAD row, and whether the source fogs that draw is not traced."""
+    """The source fog of a stage (``stage_shader_emission.FOG_RULE``), or None when the stage does not fog
+    (``section`` None): {"section", "materials" (the stage emission materials, all fogged), "unrealized" ({drawn
+    material the source fogs and the port does not: reason}), "unfogged" ({drawn material the source does not fog:
+    reason}), "portMaterials" ({drawn material the port adds: reason})}.
+
+    A draw with a pixel program is fogged when the program reads vFogParam (``program_fog``: ll3model, fur_simple,
+    ll3monitor, sea, water), whatever its MAD fog flag; ll3model_nofog never is. A program-less draw (the builtin fsh)
+    is fogged only when F & 4 is set. A drawn material whose pixel programs are not classified or disagree, or a stage
+    emission material that would not be fogged, refuses the stage. A material the port adds (laser beam, spotlight
+    shaft, cracker particles) has no MAD row; whether the source fogs that draw is not traced, so it is left unfogged
+    and listed."""
     from webtools.core.sifac_stage_emission import decode_mad_render_state
 
     if section is None:
@@ -364,20 +378,33 @@ def source_fog_plan(section, render_states, emission_names, drawn, emission_sour
             for name in drawn if name in added}
     drawn = [name for name in drawn if name not in port]
     require(set(drawn) <= render_states.keys(), "A drawn stage material has no MAD render state.")
-    rows = {name: decode_mad_render_state(render_states[name]) for name in drawn}
-    fogged = sorted(name for name, row in rows.items() if row["fog"])
-    if not fogged:
-        return None
-    unrealized = {}
-    for name in fogged:
-        if name in emission_names:
+    sources = emission_sources or {}
+    materials, unrealized, unfogged = set(), {}, {}
+    for name in drawn:
+        row = decode_mad_render_state(render_states[name])
+        source = sources.get(name) or {}
+        programs = sorted({entry["shader"] for key in _PROGRAM_ROWS for entry in source.get(key, ())})
+        if row["programLess"]:
+            require(not programs, f"The program-less MAD row of {name} has program uniforms ({', '.join(programs)}).")
+            if row["fog"]:
+                unrealized[name] = PROGRAM_LESS_FOGGED
+            else:
+                unfogged[name] = PROGRAM_LESS_UNFOGGED
             continue
-        shaders = [row["shader"] for row in ((emission_sources or {}).get(name) or {}).get("gEmissionByShader", ())]
-        unrealized[name] = ("program-less: the builtin unlit program has no fog" if rows[name]["programLess"]
-                            else "its program is not on the stage emission shader" +
-                            (f" ({', '.join(shaders)})" if shaders else ""))
-    return {"section": section, "materials": frozenset(name for name in fogged if name in emission_names),
-            "unrealized": unrealized, "portMaterials": port}
+        fogs = {program_fog(program) for program in programs}
+        require(programs and None not in fogs and len(fogs) == 1,
+                f"The source fog of {name} is not known: its pixel programs ({', '.join(programs) or 'none'}) are not "
+                "one classified kind.")
+        if not fogs.pop():
+            unfogged[name] = f"its program never fogs ({', '.join(programs)})"
+        elif name in emission_names:
+            materials.add(name)
+        else:
+            unrealized[name] = f"its program fogs ({', '.join(programs)}) and is not on the stage emission shader"
+    missing = sorted(set(emission_names) - materials)
+    require(not missing, f"The stage emission materials {', '.join(missing)} are not drawn fogged ll3model rows.")
+    return {"section": section, "materials": frozenset(materials), "unrealized": unrealized, "unfogged": unfogged,
+            "portMaterials": port}
 
 
 def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=False, cube_template=None,
@@ -387,8 +414,9 @@ def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=
     ``render_states`` (``sifac_stage_source.read_material_render_states``): needed with ``source_lighting`` when the
     stage group has a point light that adds light; its blended lit emission materials then receive none
     (``blended_lit_materials``). Also needed with ``source_lighting`` and emission materials when the stage fogs
-    (LGT fogData intensity > 0): the drawn materials whose MAD fog flag is set take the source fog
-    (``source_fog_plan``); the receipt then gains ``sourceFog``.
+    (LGT fogData intensity > 0): every emission material takes the source fog and the other drawn materials are
+    listed (``source_fog_plan``: a program-less row fogs only with its MAD fog flag); the receipt then gains
+    ``sourceFog``.
     """
     document = stage["hierarchy"]
     colors, cube_bindings, specular = {}, {}, {}
@@ -422,8 +450,8 @@ def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=
     fog = None
     section = stage_fog_section(stage) if lights is not None and colors else None
     if section is not None:
-        require(render_states is not None, "The source fog needs the MAD render states of the stage materials: only "
-                                           "a material whose fog flag is set is fogged.")
+        require(render_states is not None, "The source fog needs the MAD render states of the stage materials: a "
+                                           "program-less row fogs only with its fog flag.")
         fog = source_fog_plan(section, render_states, colors.keys(), [row["name"] for row in document["materials"]],
                               stage["sourceMaterialEmission"])
     with ExitStack() as stack:

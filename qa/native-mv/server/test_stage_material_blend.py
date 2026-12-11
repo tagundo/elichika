@@ -28,10 +28,12 @@ from webtools.core import sifac_native_laser, sifac_native_stage, sifac_stage_em
 from webtools.core import sifac_stage_material_motion, sifac_stage_program, sifac_stage_source
 
 
-# The MAD header flag block (mask, value) of st011 MAD be06346c (StMadHeaderTests reads it from st011.pac). Mask bit
-# 0x40 is clear, so the model fog default stays off (0x1a) and every row decodes as before ModTools 130f3f5.
+# The MAD header flag block (mask, value) of st011 MAD be06346c (PlanTests.test_source_fog_rows reads it from
+# st011.pac). Mask bit 0x40 is clear, so the model fog default stays off (0x1a) and every row decodes as before
+# ModTools 130f3f5.
 ST011_HEADER_FLAGS = (0x2d, 0x3d)
-# st004 (and st005, st018, st102, st103, st104, st112): mask and value carry 0x40, so fog is on by default.
+# st004, st005, st018, st102, st103, st104, st107 and st112: mask and value carry 0x40, so the F & 4 default is on
+# (st007's block (0x44, 0x54) carries it too).
 FOG_HEADER_FLAGS = (0x6d, 0x7d)
 
 

@@ -1,4 +1,4 @@
-"""Source stage fog on the stage emission shader (ANALYSIS2 2026-12-11 A2 and 5.1, FOG_RULE)."""
+"""Source stage fog on the stage emission shader (ANALYSIS2 2026-12-11 5.1, FOG_RULE)."""
 
 import os
 from pathlib import Path
@@ -8,11 +8,12 @@ import unittest
 import numpy as np
 from UnityPy.helpers import CompressionHelper
 import UnityPy
+from webtools.core.sifac_stage_emission import decode_mad_render_state
 
-from stage_scene_hierarchy import source_fog_plan, stage_fog_section
+from stage_scene_hierarchy import PROGRAM_LESS_FOGGED, PROGRAM_LESS_UNFOGGED, source_fog_plan, stage_fog_section
 from stage_shader_emission import (
-    FOG_PROPERTY, FOG_RULE, FOG_UNTRACED, _ADD_EMISSION, _MAIN_EXIT, _rewrite_blob, source_emission_rgba,
-    stage_fog_source, stage_light_source,
+    FOG_RULE, _ADD_EMISSION, _MAIN_EXIT, _rewrite_blob, program_fog, source_emission_rgba, stage_fog_source,
+    stage_light_source,
 )
 from test_stage_material_blend import FOG_HEADER_FLAGS, ST011_HEADER_FLAGS, mad_state
 from test_stage_source_point_lights import (
@@ -23,8 +24,8 @@ from test_stage_source_point_lights import (
 # st004's LGT fogData (near 150, far 600, intensity 0.3).
 ST004_FOG = {"nearColor": [200, 215, 255, 255], "farColor": [200, 255, 255, 255], "near": 150., "far": 600.,
              "intensity": .30000001192092896}
-GATE = f"    if ({FOG_PROPERTY} > 0.5) {{".encode("ascii")
-DECLARATION = b"uniform \tfloat " + FOG_PROPERTY.encode("ascii") + b";\n"
+# The material float of the earlier F & 4 gate: no program or material may declare it.
+OLD_GATE = b"_SourceFog"
 INHERITS = (2, 0xf4, 0xe2, [128, 3, 127, 6])  # w3 without 0x01: the MAD header decides the fog flag
 CLEARS = (2, 0xf5, 0xe2, [128, 3, 127, 6])    # w3 & 1 with w4 & 1 = 0: fog off whatever the header
 
@@ -73,12 +74,10 @@ class FogSourceTests(unittest.TestCase):
         # Before near nothing changes; beyond far the colour is lit + (far colour - lit) * intensity.
         self.assertEqual([float(v) for v in glsl_fog((.5, .5, .5), 100., source)], [.5, .5, .5])
 
-    def test_gate_and_refusals(self):
-        plain, gated = stage_fog_source(ST004_FOG), stage_fog_source(ST004_FOG, gate=True)
-        lines = gated.split(b"\n")
-        self.assertEqual(lines[0], GATE)
-        self.assertEqual(b"\n".join(line[4:] for line in lines[1:-2]) + b"\n", plain)
-        self.assertEqual(lines[-2], b"    }")
+    def test_refusals(self):
+        self.assertNotIn(OLD_GATE, stage_fog_source(ST004_FOG))
+        with self.assertRaises(TypeError):  # no per-material gate: the source fog has no per-draw input
+            stage_fog_source(ST004_FOG, gate=True)
         for bad in ({"near": 600.}, {"far": 150.}, {"intensity": 0.}, {"intensity": 1.5}, {"near": float("nan")},
                     {"nearColor": [1, 2, 3]}, {"farColor": [0, 0, 256, 0]}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
@@ -90,49 +89,88 @@ class FogSourceTests(unittest.TestCase):
         lighting = stage_light_source([AMBIENT, DIRECTIONAL])
         plain, _ = _rewrite_blob(blob, lighting)
         fogged, _ = _rewrite_blob(blob, lighting, False, stage_fog_source(ST004_FOG))
-        gated, _ = _rewrite_blob(blob, lighting, False, stage_fog_source(ST004_FOG, gate=True), True)
-        (lit_plain, other_plain), (lit_fog, other_fog), (lit_gated, other_gated) = (
-            _programs(plain), _programs(fogged), _programs(gated))
+        (lit_plain, other_plain), (lit_fog, other_fog) = _programs(plain), _programs(fogged)
         self.assertEqual(other_fog.m_ProgramCode, other_plain.m_ProgramCode)  # no camera distance: unchanged
-        self.assertEqual(other_gated.m_ProgramCode, other_plain.m_ProgramCode)
         self.assertEqual(lit_fog.m_ProgramCode, lit_plain.m_ProgramCode.replace(
             _ADD_EMISSION + _MAIN_EXIT, _ADD_EMISSION + stage_fog_source(ST004_FOG) + _MAIN_EXIT))
-        self.assertNotIn(DECLARATION, lit_fog.m_ProgramCode)
-        self.assertEqual(lit_gated.m_ProgramCode.count(DECLARATION), 1)
-        self.assertIn(b"uniform \tfloat _EmissiveIntensity;\n" + DECLARATION, lit_gated.m_ProgramCode)
-        self.assertIn(GATE, lit_gated.m_ProgramCode)
-        declared = _member(REFLECTION, FRAGMENT.replace(b"_EmissiveIntensity;\n", b"_EmissiveIntensity;\n" + DECLARATION))
-        with self.assertRaisesRegex(ValueError, "source fog material float"):
-            _rewrite_blob(struct.pack("<3I", 1, 12, len(declared)) + declared, lighting, False,
-                          stage_fog_source(ST004_FOG, gate=True), True)
+        self.assertNotIn(OLD_GATE, lit_fog.m_ProgramCode)
 
 
 class FogPlanTests(unittest.TestCase):
-    def emission(self, program="ll3model-00000000"):
+    def emission(self, program="ll3model-00000000", key="gEmissionByShader"):
         return {"vEmissionRgba": [0., 0., 0., 1.], "vModifierRgba": [1., 1., 1., 1.],
-                "gEmissionByShader": [{"shader": program, "rgba": [0., 0., 0., 1.]}]}
+                key: [{"shader": program, "rgba": [0., 0., 0., 1.]}]}
 
-    def test_the_fog_flag_selects_the_materials(self):
-        """A2: a row without its own fog bit takes the MAD header default (0x6d/0x7d: on, 0x2d/0x3d: off); a row
-        with w3 & 1 decides itself (stage rows only clear it)."""
-        states = {"wall_mt": mad_state(*INHERITS, header=FOG_HEADER_FLAGS),
-                  "glass_mt": mad_state(*CLEARS, header=FOG_HEADER_FLAGS),
-                  "flat_mt": mad_state(*INHERITS, programs=0, header=FOG_HEADER_FLAGS),
-                  "river_mt": mad_state(*INHERITS, header=FOG_HEADER_FLAGS),
-                  "unused_mt": mad_state(*INHERITS, header=FOG_HEADER_FLAGS)}
-        sources = {"wall_mt": self.emission(), "glass_mt": self.emission(), "river_mt": self.emission("water-00")}
-        plan = source_fog_plan(ST004_FOG, states, {"wall_mt", "glass_mt"},
-                               ["wall_mt", "glass_mt", "flat_mt", "river_mt"], sources)
-        self.assertIs(plan["section"], ST004_FOG)
-        self.assertEqual(plan["materials"], {"wall_mt"})
-        self.assertEqual(plan["unrealized"], {"flat_mt": "program-less: the builtin unlit program has no fog",
-                                              "river_mt": "its program is not on the stage emission shader (water-00)"})
-        self.assertEqual(plan["portMaterials"], {})
-        st011 ={name: mad_state(*INHERITS, header=ST011_HEADER_FLAGS) for name in ("wall_mt", "glass_mt")}
-        self.assertIsNone(source_fog_plan(ST004_FOG, st011, set(st011), list(st011)))
+    def test_program_fog(self):
+        """FOG_RULE: the pixel programs that read vFogParam into the colour in every variant fog their draw; the
+        nofog family never does; anything else is not classified (the plan refuses it)."""
+        for program in ("ll3model-00000000", "ll3model-10103100", "fur_simple-10000", "ll3monitor", "sea-1011",
+                        "water-00", "water-11"):
+            self.assertIs(program_fog(program), True, program)
+        self.assertIs(program_fog("ll3model_nofog-000"), False)
+        for program in ("ll3model-000", "ll3model_nofog-00", "fur_simple-0", "sea", "water", "spotlight",
+                        "projectionmap", "ll3monitor@fragment", "ll3model-0000000", ""):
+            self.assertIsNone(program_fog(program), program)
+
+    def test_every_program_draw_fogs_whatever_its_flag(self):
+        """An ll3model (or other vFogParam) draw is fogged whether its F & 4 is set (INHERITS under a fog header) or
+        clear (CLEARS, or any row under st011's header); a program-less row fogs only with F & 4; ll3model_nofog
+        never fogs."""
+        for header in (FOG_HEADER_FLAGS, ST011_HEADER_FLAGS):
+            with self.subTest(header=hex(header[0])):
+                states = {"wall_mt": mad_state(*INHERITS, header=header),
+                          "glass_mt": mad_state(*CLEARS, header=header),
+                          "flat_mt": mad_state(*INHERITS, programs=0, header=header),
+                          "plain_mt": mad_state(*CLEARS, programs=0, header=header),
+                          "river_mt": mad_state(*CLEARS, header=header),
+                          "fur_mt": mad_state(*INHERITS, header=header),
+                          "window_mt": mad_state(*INHERITS, header=header),
+                          "unused_mt": mad_state(*INHERITS, header=header)}
+                sources = {"wall_mt": self.emission(), "glass_mt": self.emission("ll3model-00003000"),
+                           "river_mt": self.emission("water-00"),
+                           "fur_mt": self.emission("fur_simple-10000", "madSpecularByShader"),
+                           "window_mt": self.emission("ll3model_nofog-000")}
+                drawn = ["wall_mt", "glass_mt", "flat_mt", "plain_mt", "river_mt", "fur_mt", "window_mt"]
+                plan = source_fog_plan(ST004_FOG, states, {"wall_mt", "glass_mt"}, drawn, sources)
+                self.assertIs(plan["section"], ST004_FOG)
+                self.assertEqual(plan["materials"], {"wall_mt", "glass_mt"})
+                flat = {"flat_mt": PROGRAM_LESS_FOGGED} if header == FOG_HEADER_FLAGS else {}
+                self.assertEqual(plan["unrealized"], {
+                    **flat, "river_mt": "its program fogs (water-00) and is not on the stage emission shader",
+                    "fur_mt": "its program fogs (fur_simple-10000) and is not on the stage emission shader"})
+                self.assertEqual(plan["unfogged"], {
+                    **({} if flat else {"flat_mt": PROGRAM_LESS_UNFOGGED}), "plain_mt": PROGRAM_LESS_UNFOGGED,
+                    "window_mt": "its program never fogs (ll3model_nofog-000)"})
+                self.assertEqual(plan["portMaterials"], {})
+        self.assertEqual(PROGRAM_LESS_FOGGED, "program-less with F & 4 set: the builtin fsh program fogs it (key bit "
+                                              "2, fsh key 0x5); the port's builtin path draws no fog")
+        self.assertNotIn("has no fog", PROGRAM_LESS_FOGGED)
+
+    def test_refusals(self):
+        states = {name: mad_state(*CLEARS, header=ST011_HEADER_FLAGS) for name in ("wall_mt", "odd_mt", "mixed_mt")}
+        states["flat_mt"] = mad_state(*CLEARS, programs=0)
+        nofog = self.emission("ll3model_nofog-000", "gEnvironmentByShader")["gEnvironmentByShader"]
+        sources = {"wall_mt": self.emission(), "odd_mt": self.emission("spotlight"),
+                   "mixed_mt": {**self.emission(), "gEnvironmentByShader": nofog}, "flat_mt": self.emission()}
         self.assertIsNone(source_fog_plan(None, states, {"wall_mt"}, ["wall_mt"]))
         with self.assertRaisesRegex(ValueError, "no MAD render state"):
             source_fog_plan(ST004_FOG, states, {"wall_mt"}, ["missing_mt"])
+        for drawn, message in ((["wall_mt", "odd_mt"], "odd_mt is not known: its pixel programs \\(spotlight\\)"),
+                               (["wall_mt", "mixed_mt"], "mixed_mt is not known"),
+                               (["wall_mt", "flat_mt"], "program-less MAD row of flat_mt has program uniforms"),
+                               (["wall_mt"], None)):
+            with self.subTest(drawn=drawn):
+                if message is None:
+                    self.assertEqual(source_fog_plan(ST004_FOG, states, {"wall_mt"}, drawn, sources)["materials"],
+                                     {"wall_mt"})
+                    continue
+                with self.assertRaisesRegex(ValueError, message):
+                    source_fog_plan(ST004_FOG, states, {"wall_mt"}, drawn, sources)
+        # A material without any program row, or an emission material that would not be fogged, refuses.
+        with self.assertRaisesRegex(ValueError, "wall_mt is not known: its pixel programs \\(none\\)"):
+            source_fog_plan(ST004_FOG, states, set(), ["wall_mt"], {})
+        with self.assertRaisesRegex(ValueError, "emission materials odd_mt are not drawn fogged"):
+            source_fog_plan(ST004_FOG, states, {"wall_mt", "odd_mt"}, ["wall_mt"], sources)
 
     def test_the_port_materials_have_no_mad_row(self):
         """The laser beam, spotlight shaft and cracker carrier the port appends to the hierarchy are not MAD draws:
@@ -143,14 +181,16 @@ class FogPlanTests(unittest.TestCase):
         from stage_shaft_scene import MATERIAL as SHAFT
 
         states = {"wall_mt": mad_state(*INHERITS, header=FOG_HEADER_FLAGS)}
-        plan = source_fog_plan(ST004_FOG, states, {"wall_mt"}, ["wall_mt", LASER, SHAFT, CRACKER_MATERIAL])
+        plan = source_fog_plan(ST004_FOG, states, {"wall_mt"}, ["wall_mt", LASER, SHAFT, CRACKER_MATERIAL],
+                               {"wall_mt": self.emission()})
         self.assertEqual(plan["materials"], {"wall_mt"})
-        self.assertEqual(plan["unrealized"], {})
+        self.assertEqual((plan["unrealized"], plan["unfogged"]), ({}, {}))
         self.assertEqual(sorted(plan["portMaterials"]), sorted([LASER, SHAFT, CRACKER_MATERIAL]))
         self.assertEqual(plan["portMaterials"][LASER],
                          "the port's laser beam has no MAD row; whether the source fogs that draw is not traced")
         with self.assertRaisesRegex(ValueError, "no MAD render state"):
-            source_fog_plan(ST004_FOG, states, {"wall_mt"}, ["wall_mt", LASER, "missing_mt"])
+            source_fog_plan(ST004_FOG, states, {"wall_mt"}, ["wall_mt", LASER, "missing_mt"],
+                            {"wall_mt": self.emission()})
 
     def test_stage_fog_section(self):
         def stage(section):
@@ -186,86 +226,82 @@ def stock_fog_stage(fog, lights=(AMBIENT, DIRECTIONAL)):
 class StockFogBindingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        def plan(materials, unrealized=None):
-            return {"section": ST004_FOG, "materials": frozenset(materials), "unrealized": unrealized or {}}
-
         cls.plain, cls.plain_receipt = stock_fog_stage(None)
-        cls.all, cls.all_receipt = stock_fog_stage(plan({"lit_mt", "blend_mt"}, {"plain_mt": "program-less"}))
-        cls.gated, cls.receipt = stock_fog_stage(plan({"lit_mt"}))
+        cls.fogged, cls.receipt = stock_fog_stage(plan({"lit_mt", "blend_mt"}, {"plain_mt": PROGRAM_LESS_FOGGED}))
 
-    def test_every_bound_material_fogged_needs_no_gate(self):
-        materials, shader = written(self.all)
-        self.assertNotIn(FOG_PROPERTY, shader["props"])
-        self.assertFalse(any(FOG_PROPERTY in floats for floats in materials.values()))
+    def test_every_bound_material_is_fogged_without_a_gate(self):
+        materials, shader = written(self.fogged)
+        self.assertNotIn(OLD_GATE.decode(), shader["props"])
+        self.assertFalse(any(OLD_GATE.decode() in floats for floats in materials.values()))
         fogged = [code for code in shader["codes"] if b"stageFog" in code]
         self.assertTrue(fogged)
         self.assertTrue(all(code.count(stage_fog_source(ST004_FOG)) == 1 for code in fogged))
-        self.assertTrue(all(b"stageEye" in code for code in fogged))
-        self.assertEqual(self.all_receipt["sourceFog"], {
-            "rule": FOG_RULE, **ST004_FOG, "materials": ["blend_mt", "lit_mt"], "unrealized": {"plain_mt": "program-less"},
-            "unfoggedEmissionMaterials": 0, "untraced": FOG_UNTRACED})
-
-    def test_some_bound_materials_fogged_gate_the_fog(self):
-        materials, shader = written(self.gated)
-        self.assertEqual(materials["lit_mt"][FOG_PROPERTY], 1.)
-        self.assertEqual(materials["blend_mt"][FOG_PROPERTY], 0.)
-        self.assertNotIn(FOG_PROPERTY, materials["plain_mt"])  # not on the emission shader
-        prop = shader["props"][FOG_PROPERTY]
-        self.assertEqual((prop["m_Type"], prop["m_DefValue[0]"]), (2, 0.))
-        fogged = [code for code in shader["codes"] if b"stageFog" in code]
-        self.assertTrue(fogged and all(code.count(DECLARATION) == 1 and GATE in code for code in fogged))
-        self.assertEqual((self.receipt["sourceFog"]["materials"], self.receipt["sourceFog"]["property"],
-                          self.receipt["sourceFog"]["unfoggedEmissionMaterials"]), (["lit_mt"], FOG_PROPERTY, 1))
+        self.assertTrue(all(b"stageEye" in code and OLD_GATE not in code for code in fogged))
+        self.assertEqual(self.receipt["sourceFog"], {
+            "rule": FOG_RULE, **ST004_FOG, "materials": ["blend_mt", "lit_mt"],
+            "unrealized": {"plain_mt": PROGRAM_LESS_FOGGED}, "unfogged": {}})
 
     def test_no_fog_keeps_the_previous_binding(self):
         materials, shader = written(self.plain)
         self.assertFalse(any(b"stageFog" in code for code in shader["codes"]))
         self.assertNotIn("sourceFog", self.plain_receipt)
-        self.assertEqual(stock_fog_stage({"section": ST004_FOG, "materials": frozenset(), "unrealized": {}})[0],
-                         self.plain)
 
-    def test_fog_needs_the_source_lights_and_bound_materials(self):
+    def test_the_fog_covers_every_bound_material_and_needs_the_lights(self):
         with self.assertRaisesRegex(ValueError, "needs the source lights"):
-            stock_fog_stage({"section": ST004_FOG, "materials": frozenset({"lit_mt"}), "unrealized": {}}, lights=None)
-        with self.assertRaisesRegex(ValueError, "Only a material bound"):
-            stock_fog_stage({"section": ST004_FOG, "materials": frozenset({"plain_mt"}), "unrealized": {}})
+            stock_fog_stage(plan({"lit_mt", "blend_mt"}), lights=None)
+        for materials in ({"lit_mt"}, set(), {"lit_mt", "blend_mt", "plain_mt"}):
+            with self.subTest(materials=sorted(materials)), self.assertRaisesRegex(ValueError, "every stage emission"):
+                stock_fog_stage(plan(materials))
 
-    def test_cutout_and_two_sided_copies_keep_the_gate(self):
+    def test_cutout_and_two_sided_copies_keep_the_fog(self):
         from stage_material_blend import emission_cutout_tree, emission_two_sided_tree
 
-        env = UnityPy.load(self.gated)
+        env = UnityPy.load(self.fogged)
         source, = [obj for obj in env.objects if obj.type.name == "Shader"
                    and obj.peek_name() == "Elichika/StageEmission"]
         for build in (emission_cutout_tree, emission_two_sided_tree):
             tree, _ = build(source)
             blob = CompressionHelper.decompress_lz4(bytes(tree["compressedBlob"]), tree["decompressedLengths"][0])
-            self.assertTrue(any(GATE in program.m_ProgramCode for program in _programs(blob)))
-            self.assertIn(FOG_PROPERTY, [prop["m_Name"] for prop in tree["m_ParsedForm"]["m_PropInfo"]["m_Props"]])
+            self.assertTrue(any(stage_fog_source(ST004_FOG) in program.m_ProgramCode for program in _programs(blob)))
+
+
+def plan(materials, unrealized=None):
+    return {"section": ST004_FOG, "materials": frozenset(materials), "unrealized": unrealized or {}, "unfogged": {}}
 
 
 _SH_CUSTOM = os.environ.get("SIFAC_TEST_SH_CUSTOM_PAC")
 
 
-@unittest.skipUnless(_SH_CUSTOM, "Set SIFAC_TEST_SH_CUSTOM_PAC (the PS4 shader/ps4/sh_custom.pac).")
-class FogFlagProgramTests(unittest.TestCase):
-    def test_key_bit_2_changes_no_ll3model_program(self):
-        """FOG_UNTRACED: the fog flag F & 4 sets variant key bit 2, but no ll3model pixel variant has bit 2 and every
-        ll3model vertex variant with bit 2 is byte-identical to the one without (512 pairs, 16 vertex programs), so the
-        flag cannot switch the fog inside a program."""
-        import re
-        from webtools.core import sifac_shader_archive
+def _archive_variants(data):
+    """{(program name, SHG index): {variant key: SHP bytes}} of sh_custom.pac (ModTools sifac_shader_archive)."""
+    from webtools.core import sifac_shader_archive
 
-        data = Path(_SH_CUSTOM).read_bytes()
-        groups = sifac_shader_archive._groups(data)
-        pairs = pixel = 0
-        for name, found in groups.items():
-            if not name.startswith("ll3model-"):
-                continue
-            (_, _, start, blob), = found
-            variants = {}
+    found = {}
+    for name, groups in sifac_shader_archive._groups(data).items():
+        for index, (_, _, start, blob) in enumerate(groups):
+            variants = found.setdefault((name, index), {})
             for tag, _, _, _, offset, size in sifac_shader_archive._entries(blob, start):
                 if tag == "SHP":
                     variants[struct.unpack_from("<I", data, offset)[0]] = data[offset + 8:offset + size]
+    return found
+
+
+@unittest.skipUnless(_SH_CUSTOM, "Set SIFAC_TEST_SH_CUSTOM_PAC (the PS4 shader/ps4/sh_custom.pac).")
+class FogFlagProgramTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.variants = _archive_variants(Path(_SH_CUSTOM).read_bytes())
+
+    def test_key_bit_2_changes_no_ll3model_program(self):
+        """FOG_RULE: the fog flag F & 4 sets variant key bit 2, but no ll3model pixel variant has bit 2 and every
+        ll3model vertex variant with bit 2 is byte-identical to the one without (512 pairs, 16 vertex programs), so the
+        flag cannot switch the fog inside a program."""
+        import re
+
+        pairs = pixel = 0
+        for (name, _), variants in self.variants.items():
+            if not name.startswith("ll3model-"):
+                continue
             if re.fullmatch(r"ll3model-\d{8}", name):
                 pixel += 1
                 self.assertFalse(any(key & 4 for key in variants), name)
@@ -277,23 +313,80 @@ class FogFlagProgramTests(unittest.TestCase):
                     pairs += 1
         self.assertEqual((pixel, pairs), (768, 512))
 
+    def test_key_bit_2_changes_no_other_program(self):
+        """The other programs whose vertex mask keeps bit 2 (fur_simple 0xec, ll3monitor 0xc) have byte-identical
+        bit-2 pairs too (fur_simple-0 / -1: 8 each, the ll3monitor vertex program: 2); no other program has a bit-2
+        variant, so F & 4 selects no sh_custom.pac program."""
+        pairs = {}
+        for (name, index), variants in self.variants.items():
+            if name.startswith("ll3model-"):
+                continue
+            for key, program in variants.items():
+                if key & 4:
+                    self.assertEqual(variants.get(key & ~4), program, (name, hex(key)))
+                    pairs[name] = pairs.get(name, 0) + 1
+        self.assertEqual(pairs, {"fur_simple-0": 8, "fur_simple-1": 8, "ll3monitor": 2})
+
 
 _PACS = os.environ.get("SIFAC_TEST_STAGE_PAC_DIR")
+_STAGES = ["st%03d" % number for number in (*range(1, 10), *range(11, 20), *range(101, 113))]
+
+
+@unittest.skipUnless(_SH_CUSTOM and _PACS and os.environ.get("SIFAC_TOOLS_DIR"),
+                     "Set SIFAC_TEST_SH_CUSTOM_PAC, SIFAC_TEST_STAGE_PAC_DIR (the SIFAC PS4 stage/ folder) and "
+                     "SIFAC_TOOLS_DIR.")
+class StageProgramFogTests(unittest.TestCase):
+    def test_every_stage_pixel_program_is_classified(self):
+        """Every pixel program a material of the 30 stage MADs binds is classified by program_fog, and agrees with
+        the ModTools shader table: vFogParam reaches the colour of every variant (fog feature) exactly when
+        program_fog is True, and no pixel mask keeps key bit 2."""
+        from webtools.core import sifac_shader_table, sifac_stage_source
+
+        names = set()
+        for stage in _STAGES:
+            members = sifac_stage_source.read_model_members(Path(_PACS) / f"{stage}.pac")
+            names |= sifac_shader_table.stage_inputs(sifac_shader_table.read_mad(members["mad"]))["programs"]
+        table = sifac_shader_table.build_table(Path(_SH_CUSTOM).read_bytes(), programs=sorted(names))
+        pixel = {}
+        for key, program in table["programs"].items():
+            if program["stage"] != "fragment":
+                continue
+            name = key.split("@")[0]
+            fog = [("fog" in variant["features"]) for variant in program["variants"]]
+            self.assertTrue(fog, key)
+            self.assertFalse(int(program["sarcMask"], 16) & 4, key)
+            self.assertEqual(set(fog), {program_fog(name)}, key)
+            pixel[name] = fog[0]
+        self.assertEqual(len(pixel), 34)
+        self.assertEqual({name for name, fog in pixel.items() if not fog}, {"ll3model_nofog-000"})
+        self.assertEqual({name.split("-")[0] for name in pixel}, {"ll3model", "ll3model_nofog", "fur_simple",
+                                                                    "ll3monitor", "sea", "water"})
 
 
 @unittest.skipUnless(_PACS and os.environ.get("SIFAC_TOOLS_DIR"),
                      "Set SIFAC_TEST_STAGE_PAC_DIR (the SIFAC PS4 stage/ folder) and SIFAC_TOOLS_DIR.")
 class SourceStageFogTests(unittest.TestCase):
     def test_fog_plans_of_the_source_stages(self):
-        """st004: all 53 fog rows are drawn emission materials (fog 150..600, intensity 0.3); st018: 15 of its 18
-        fog rows are, river_bottom (water-00) and the two program-less water rows are not; st011 fogs no row."""
+        """Every stage emission material is fogged whatever its MAD fog flag (st004 hoko_sky_mt and the shadows, st011's
+        23); the other drawn materials are listed as the source draws them: the ll3monitor, fur and water programs fog,
+        ll3model_nofog does not, a program-less row fogs only with F & 4."""
         from webtools.core import sifac_stage_source
 
-        expected = {"st004": (53, {}), "st011": None,
-                    "st018": (15, {"river_bottom": "its program is not on the stage emission shader (water-00)",
-                                   "water2_mt": "program-less: the builtin unlit program has no fog",
-                                   "water_mt": "program-less: the builtin unlit program has no fog"})}
-        for name, want in expected.items():
+        program = "its program fogs ({}) and is not on the stage emission shader"
+        expected = {
+            "st004": (56, {"monitor_001": program.format("ll3monitor")}, {"mon_dotmask_mt": PROGRAM_LESS_UNFOGGED}),
+            "st007": (30, {"monitor_001": program.format("ll3monitor"),
+                           "s07_shibafu_mt": program.format("fur_simple-10000")},
+                      {"mon_dotmask_mt": PROGRAM_LESS_UNFOGGED}),
+            "st011": (23, {}, dict.fromkeys(("candleflare_mt", "godray01_mt", "shadow_mt", "stendgrass_ray_mt"),
+                                            PROGRAM_LESS_UNFOGGED)),
+            "st018": (58, {"river_bottom": program.format("water-00"), "water2_mt": PROGRAM_LESS_FOGGED,
+                           "water_mt": PROGRAM_LESS_FOGGED}, {}),
+            "st112": (25, {"monitor": program.format("ll3monitor")},
+                      {"build_window": "its program never fogs (ll3model_nofog-000)",
+                       **dict.fromkeys(("sky_grad_mt", "sky_mt", "yamagiwa_col_mt"), PROGRAM_LESS_UNFOGGED)}),
+        }
+        for name, (count, unrealized, unfogged) in expected.items():
             with self.subTest(stage=name):
                 pac = Path(_PACS) / f"{name}.pac"
                 stage = sifac_stage_source.load_native(pac, skinned_draws=True)
@@ -304,12 +397,19 @@ class SourceStageFogTests(unittest.TestCase):
                 section = stage_fog_section(stage)
                 self.assertIsNotNone(section)
                 plan = source_fog_plan(section, states, emission, drawn, stage["sourceMaterialEmission"])
-                if want is None:
-                    self.assertIsNone(plan)
-                    continue
-                self.assertEqual((len(plan["materials"]), plan["unrealized"]), want)
+                self.assertEqual((len(plan["materials"]), plan["materials"]), (count, emission))
+                self.assertEqual((plan["unrealized"], plan["unfogged"], plan["portMaterials"]),
+                                 (unrealized, unfogged, {}))
+                self.assertEqual(len(drawn), count + len(unrealized) + len(unfogged))
                 if name == "st004":
                     self.assertEqual({key: section[key] for key in ST004_FOG}, ST004_FOG)
+                    self.assertTrue({"hoko_sky_mt", "shadow_left_mt", "shadow_right_mt"} <= plan["materials"])
+                    flags = {material: decode_mad_render_state(states[material])["fog"] for material in drawn}
+                    self.assertEqual(sorted(m for m in plan["materials"] if not flags[m]),
+                                     ["hoko_sky_mt", "shadow_left_mt", "shadow_right_mt"])
+                if name == "st011":
+                    self.assertEqual((section["near"], section["far"], round(section["intensity"], 6)), (80., 120., .8))
+                    self.assertFalse(any(decode_mad_render_state(states[m])["fog"] for m in drawn))
 
 
 if __name__ == "__main__":

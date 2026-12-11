@@ -225,9 +225,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     material whose program samples tEnvMap without a MAD file refuses the stage when it is on the stage emission shader
     and is listed otherwise (``stage_environment_programs.FILELESS_RULE``; the receipt gains
     ``sourceEnvironmentWithoutFile``: st006 water03_mt and st109 kawazoko_mt, both water-00). When the
-    stage fogs (LGT fogData intensity > 0, ANALYSIS2 A2 / 5.1), the MAD render states are read and the emission
-    materials whose MAD fog flag is set take the source fog (``stage_shader_emission.FOG_RULE``; the receipt gains
-    ``sourceFog`` when a drawn material is fogged).
+    stage fogs (LGT fogData intensity > 0, ANALYSIS2 5.1; all 30 stages do), the MAD render states are read, every
+    emission material takes the source fog (an ll3model draw fogs whatever its MAD fog flag) and the other drawn
+    materials are listed (``stage_shader_emission.FOG_RULE``, ``source_fog_plan``; the receipt gains ``sourceFog``).
     """
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
