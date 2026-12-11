@@ -7,6 +7,10 @@ Rules (each is source- or catalog-derived, never a constant tuned for one song):
 - template_for(members, sifas_group): a stock 3D live (m_live.is_2d_live = 0 with an m_live_3d_asset) whose
   m_live_member_mapping has exactly `members` positions. Preference order: a live a device has already validated for
   that member count (VALIDATED), then the same SIFAS member group, then any group; ties go to the lowest live id.
+  A group song (more than one slot) also needs the structural rule A-2 (sifac_port_template_pick.pick_template).
+  No GL 3D live has 5, 6, 7, 8 or 11 performers: those songs (0280, 0330, 1380) are refused here (gap G3, D19 (나)).
+- debug lives (DEBUG_LIVES, decision D12 (가)) are never a template and never a SIFAS match: template_candidates and
+  template_for skip them, sifac_port_config.sifas_match_live drops a match that only names them.
 - default_suit(member): the member's m_suit row with the highest display_order. For mu's members this is the
   1000MM1001 costume (100011001 Honoka ... 100091001 Nico); Susume R18 played 100041001/100011001/100031001 on device.
 - member_skeleton(model bytes): the retarget skeleton JSON of the Avatar bound to the suit model's body Animator (the
@@ -22,6 +26,11 @@ import sqlite3
 # Templates a device has already played with a SIFAC port, by member count (0540/0550 on 12035, Susume on 10015).
 VALIDATED = {1: (12035,), 3: (10015,)}
 SIFAS_GROUP = {"mu's": 1, "Aqours": 2, "Nijigasaki": 3}
+# Decision D12 (가): the SIFAS debug/tutorial live is never a port target. In the GL (and JP) catalog m_live 9999 is
+# music 9999 under music 1's title key k.song_name_so0001, borrows live 10001's member mapping, has display order 9999
+# and one difficulty (9999: 0 LP, never a count target), and plays timeline asset 1000101 (10001's easy asset). It has
+# no server chart 9999301.json and no /StageEffect/Expert/Control/ track.
+DEBUG_LIVES = (9999,)
 
 
 class StockError(ValueError):
@@ -54,13 +63,17 @@ def template_candidates(master_db):
             "JOIN m_live_3d_asset a ON a.id = mv.live_3d_asset_master_id "
             "WHERE l.is_2d_live = 0 AND mv.position = (SELECT MAX(position) FROM m_live_mv WHERE live_id = l.live_id) "
             "AND l.live_id < 90000 GROUP BY l.live_id ORDER BY l.live_id").fetchall()
-    return [tuple(row) for row in rows]
+    return [tuple(row) for row in rows if row[0] not in DEBUG_LIVES]
 
 
 def template_for(candidates, members, sifas_group):
     """Pick the timeline template for a song with `members` performers (see the module rule)."""
-    same = [row for row in candidates if row[1] == members]
-    check(same, f"No stock 3D live has {members} performers (gap G3: a synthesized template is needed).")
+    same = [row for row in candidates if row[1] == members and row[0] not in DEBUG_LIVES]
+    check(same, f"No stock 3D live has {members} performers (gap G3; decision D19 (나): not ported, ledgered). A "
+                f"larger stock template with empty slots was tried once (0280, 0330, 1380) and the existing gates "
+                f"refuse it: P2 needs one template body per slot, P7 finds template member tracks with no source "
+                f"slot, P9 link_parts needs one body per template dependency and slot, and the template's member "
+                f"mapping places one performer per position; no 10- or 12-member live has one stage slot (rule A-2).")
     for live in VALIDATED.get(members, ()):
         for row in same:
             if row[0] == live:

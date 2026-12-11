@@ -70,8 +70,14 @@ def title_slug(romaji, song):
 
 
 def sifas_match_live(record):
-    """The lowest GL live id of the single SIFAS music the inventory matched to this song, or None."""
-    matches = (record.get("sifas") or {}).get("matches") or []
+    """The lowest GL live id of the single SIFAS music the inventory matched to this song, or None.
+
+    A match whose lives are all debug lives (sifac_port_stock.DEBUG_LIVES, decision D12 (가)) is dropped first: the
+    debug live 9999 shares music 1's title, so 0120 matches music 1 only."""
+    from sifac_port_stock import DEBUG_LIVES
+
+    matches = [match for match in (record.get("sifas") or {}).get("matches") or []
+               if not (match.get("lives") and all(live.get("live_id") in DEBUG_LIVES for live in match["lives"]))]
     if not matches:
         return None
     check(len(matches) == 1, f"{record['id']}: {len(matches)} SIFAS music matches; the base port needs exactly one")
