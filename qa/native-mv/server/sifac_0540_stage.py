@@ -13,7 +13,9 @@ from plan_sifac_stage_effects import describe_effects
 from stage_laser_scene import add_laser_meshes
 from stage_scene_fixture import require
 from stage_scene_hierarchy import replace_sifac_stage
+from stage_monitor_emission import monitor_logo_curves
 from stage_shaft_scene import add_shaft_meshes, shaft_alpha_curves
+from stage_shader_emission import forward_point_lights
 from webtools.core import sifac_native_laser, sifac_native_stage, sifac_stage_emission
 from webtools.core import sifac_stage_material_motion, sifac_stage_program, sifac_stage_source
 
@@ -207,6 +209,12 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     that declares it in no variant never samples the cube, so the binding is dropped (``stage_environment_programs``,
     R18c: st011 syanderia_mt binds ll3model-10000000, which has no tEnvMap). The receipt gains
     ``sourceEnvironmentPrograms``.
+
+    Always (source rules, ANALYSIS2 2026-12-11 A3/A5): when the stage group has a point light that adds light, the
+    MAD render states are read and a blended lit emission material receives no point light
+    (``stage_shader_emission.POINT_LIGHT_RULE``; the receipt gains ``sourcePointLights``). A 'monitor_' emission
+    material whose logo-mode emission differs from its MAD emission follows the song's monitor mode through
+    ``_EmissiveColor`` curves (``stage_monitor_emission``; the receipt gains ``sourceMonitorEmission``).
     """
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
@@ -289,6 +297,11 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     materials = sifac_stage_material_motion.compile_native_material_curves(
         surface, duration=duration, **({"byte_quantized_ramps": True} if byte_quantized_ramps else {}),
         **({"source_lane_ends": True} if material_lane_ends else {}))
+    monitor_curves, monitor_emission = monitor_logo_curves(
+        stage_timeline, stage["sourceMaterialEmission"], {row["name"] for row in stage["hierarchy"]["materials"]},
+        materials, audio_lead=lead, duration=duration)
+    if monitor_curves:
+        materials = sorted(materials + monitor_curves, key=lambda curve: (curve["material"], curve["property"]))
     uv = None
     if uv_transform != "ignore":
         from functools import partial
@@ -372,6 +385,10 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                         transparent_template=transparent,
                         **({"node_alpha": frozenset(row["material"] for row in near_fades["nodes"])}
                            if near_fades is not None and near_fades["nodes"] else {}))
+    if forward_point_lights(stage.get("sourceLighting", {}).get("light", {}).get("records", ())):
+        if render_states is None:
+            render_states = sifac_stage_source.read_material_render_states(pac, expected_sha256=stage["sha256"])
+        options["render_states"] = render_states
     if source_draw_order:
         from functools import partial
         from stage_material_order import bind_source_draw_order, plan_source_draw_order
@@ -448,6 +465,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                           **({"byteQuantizedRamps": byte_ramps} if byte_ramps is not None else {}),
                           **({"cubeDecode": cube_decode} if cube_decode is not None else {}),
                           **({"sourceEnvironmentPrograms": environment} if environment is not None else {}),
+                          **({"sourceMonitorEmission": monitor_emission} if monitor_emission is not None else {}),
                           **({"sourceLaneEnds": lane_ends} if lane_ends is not None else {}),
                           **({"timeVaryingTakes": takes_receipt} if takes_receipt is not None else {})}
 

@@ -32,6 +32,46 @@ _REFLECTION_COLOR = b"""    vec3 stageEye = _WorldSpaceCameraPos - vs_TEXCOORD2;
     }
     SV_Target0.xyz = stageLight * (stageDiffuse + stageEnvironment);
 """
+_INTENSITY_DECLARATION = b"uniform \tfloat _EmissiveIntensity;\n"
+# Source point lights (ANALYSIS2 2026-12-11 sections 5.1 and 7.3; eboot 0x457700, sh_custom.pac ll3model forward
+# variants): the attenuation sat((Rmax^a - d^a) / (Rmax^a - Rmin^a)) is 0 at every distance when a = 0, so such a
+# light is skipped (st005: Rmin 5, Rmax 40, a 0). A blended lit material (variant key bit 23, blend preset != 1, with
+# bit 4, the lighting flag) draws with the forward point-light variant, whose spot block (slot +0x40 = (0, 1.0472),
+# the light constructor default) gives 0 x inf = NaN for every point term, clamped to 0 (DX10_CLAMP): it receives no
+# point light. Opaque lit materials use the light prepass, whose point buffers are not decoded; they keep the forward
+# point terms (maintainer decision pending).
+POINT_LIGHTS_PROPERTY = "_SourcePointLights"
+POINT_LIGHT_RULE = ("SIFAC stage point lights (eboot 0x457700, ll3model forward variants): a point light with distance "
+                    "exponent a = 0 adds nothing and is skipped; a blended lit material (MAD blend preset != 1 with the "
+                    "lighting flag, variant bits 23 and 4) receives no point light (spot block NaN clamped to 0), "
+                    "through " + POINT_LIGHTS_PROPERTY + " = 0; other materials keep the forward point terms")
+_POINT_LIGHTS_DECLARATION = b"uniform \tfloat " + POINT_LIGHTS_PROPERTY.encode("ascii") + b";\n"
+
+
+MONITOR_PROGRAM = "ll3monitor"
+MONITOR_PREFIX = "monitor_"
+LOGO_EMISSION = (0., 0., 0., 1.)
+MONITOR_RULE = ("SIFAC stage monitors (eboot 0xbd6b0 / 0xbd1c0 / 0xbdd8f; ANALYSIS2 2026-12-11 section 3.1): an "
+                "ll3monitor program scales its whole emission by gProgramEmissionParam.x, which nothing sets (0), so a "
+                "material on it has no emission term and is not bound to the stage emission shader; the monitor "
+                "controller collects the materials whose name starts with 'monitor_' (8-byte compare) and sets their "
+                "gEmissionColor to (0, 0, 0, 1) in logo mode (opcode 114 selectors 3..9) and back to the MAD value in "
+                "modes 0..2 (mode 0 at start)")
+
+
+def source_emission_rgba(name, source, *, logo=False):
+    """Return the ``_EmissiveColor`` of a source material on the stage emission shader, or None for a material that
+    binds no single ll3model program (``MONITOR_RULE``: an ll3monitor material has no emission term).
+
+    The colour is vEmission + gEmission.rgb * gEmission.a / 10 (the shader adds it times ``_EmissiveIntensity`` 10).
+    ``logo`` (default off = monitor mode 0, the MAD value): a 'monitor_' material takes gEmission = (0, 0, 0, 1).
+    """
+    uniforms = source.get("gEmissionByShader", ()) if source is not None else ()
+    if len(uniforms) != 1 or not uniforms[0]["shader"].startswith("ll3model-"):
+        return None
+    r, g, b, a = LOGO_EMISSION if logo and name[:len(MONITOR_PREFIX)] == MONITOR_PREFIX else uniforms[0]["rgba"]
+    color = source["vEmissionRgba"]
+    return tuple(v + channel * a / 10 for v, channel in zip(color, (r, g, b))) + (color[3],)
 
 
 def _vector3(values):
@@ -40,8 +80,7 @@ def _vector3(values):
     return "vec3(" + ", ".join(f"{float(value):.9e}" for value in values) + ")"
 
 
-def stage_light_source(records):
-    """Emit the stage group's primary directional and distance-faded point terms."""
+def _stage_lights(records):
     ambient, directionals, points = [], [], []
     for record in records:
         light = record.get("light")
@@ -57,6 +96,27 @@ def stage_light_source(records):
             points.append((light, tint))
         else:
             raise ValueError("A stage light uses an unsupported native lighting mode.")
+    return ambient, directionals, points
+
+
+def stage_point_lights(records):
+    """The stage group's point lights (group mask bit 0), in source order."""
+    return [light for light, _ in _stage_lights(records)[2]]
+
+
+def forward_point_lights(records):
+    """The stage group's point lights that add light: all but those with distance exponent a = 0."""
+    return [light for light in stage_point_lights(records) if light["attenuation"] != 0]
+
+
+def stage_light_source(records, *, point_gate=False):
+    """Emit the stage group's primary directional and distance-faded point terms.
+
+    A point light with distance exponent 0 is skipped (``POINT_LIGHT_RULE``). ``point_gate`` (default off = every
+    material that binds the program takes the point terms) puts the point terms under the material float
+    ``POINT_LIGHTS_PROPERTY``: a material with 0 receives none.
+    """
+    ambient, directionals, points = _stage_lights(records)
     if len(ambient) != 1 or len(directionals) > 3 or len(points) > 2 or not (directionals or points):
         raise ValueError("The source needs one stage ambient and a compatible stage light group.")
 
@@ -70,30 +130,39 @@ def stage_light_source(records):
                       "        stageDiffuseLight += C * D;",
                       "        stageSpecularLight += C * D * pow(max(0.0001, dot(stageN, normalize(stageV + L))), _AmbientColor.a);",
                       "    }"])
+    point_lines = []
     for light, color in points:
         x, y, z = light["position"]
         near, far, power = light["rangeMin"], light["rangeMax"], light["attenuation"]
-        if not 0 <= near < far <= 100_000 or not 0 < power <= 64:
+        if not 0 <= near < far <= 100_000 or not 0 <= power <= 64:
             raise ValueError("A source stage point light has unsupported distance attenuation.")
+        if power == 0:
+            continue  # sat((Rmax^0 - d^0) / (Rmax^0 - Rmin^0)) = 0 at every distance.
         denominator = 1 - (near / far) ** power
         if denominator < 1e-9:
             raise ValueError("A source stage point light has an unresolved falloff range.")
-        lines.extend(["    {", f"        vec3 delta = {_vector3((x, y, -z))} - vs_TEXCOORD2;",
-                      "        float dist = length(delta);",
-                      "        vec3 L = delta / max(dist, 0.0001);",
-                      f"        float distancePower = pow(clamp(dist / {float(far):.9e}, 0.0, 1.0), {float(power):.9e});",
-                      f"        float fade = clamp((1.0 - distancePower) / {float(denominator):.9e}, 0.0, 1.0);",
-                      f"        vec3 C = {_vector3(color)} * fade;",
-                      "        float D = dot(stageN, L);",
-                      "        stageDiffuseLight += C * max(D, 0.0);",
-                      "        stageSpecularLight += C * D * pow(max(0.0001, dot(stageN, normalize(stageV + L))), _AmbientColor.a);",
-                      "    }"])
+        point_lines.extend(["    {", f"        vec3 delta = {_vector3((x, y, -z))} - vs_TEXCOORD2;",
+                            "        float dist = length(delta);",
+                            "        vec3 L = delta / max(dist, 0.0001);",
+                            f"        float distancePower = pow(clamp(dist / {float(far):.9e}, 0.0, 1.0), {float(power):.9e});",
+                            f"        float fade = clamp((1.0 - distancePower) / {float(denominator):.9e}, 0.0, 1.0);",
+                            f"        vec3 C = {_vector3(color)} * fade;",
+                            "        float D = dot(stageN, L);",
+                            "        stageDiffuseLight += C * max(D, 0.0);",
+                            "        stageSpecularLight += C * D * pow(max(0.0001, dot(stageN, normalize(stageV + L))), _AmbientColor.a);",
+                            "    }"])
+    if point_gate and point_lines:
+        lines.append(f"    if ({POINT_LIGHTS_PROPERTY} > 0.5) {{")
+        lines.extend("    " + line for line in point_lines)
+        lines.append("    }")
+    else:
+        lines.extend(point_lines)
     lines.extend(["    vec3 stageSpecular = max(stageSpecularLight * _AmbientColor.rgb * texture(_EmissiveTex, vs_TEXCOORD0.xy).rgb, vec3(0.0));",
                   "    SV_Target0.xyz = SV_Target0.xyz * clamp(stageDiffuseLight, 0.0, 1.0) + stageSpecular;"])
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
-def _emission_subprogram(raw, lighting=None):
+def _emission_subprogram(raw, lighting=None, point_gate=False):
     reader = EndianBinaryReader(raw, endian="<")
     variant = ShaderSubProgram(reader)
     code = variant.m_ProgramCode
@@ -115,6 +184,10 @@ def _emission_subprogram(raw, lighting=None):
                                                    b"vec3 vs_TEXCOORD2;", b"vec3 vs_TEXCOORD3;")):
             raise ValueError("The Stage shader has an incompatible cube reflection variant.")
         effect = _REFLECTION_COLOR + (lighting or b"") + effect
+        if point_gate:
+            if fragment.count(_INTENSITY_DECLARATION) != 1 or POINT_LIGHTS_PROPERTY.encode("ascii") in fragment:
+                raise ValueError("The Stage shader cannot declare the source point-light material float.")
+            fragment = fragment.replace(_INTENSITY_DECLARATION, _INTENSITY_DECLARATION + _POINT_LIGHTS_DECLARATION)
     rewritten = vertex + found + fragment.replace(_MAIN_EXIT, effect + _MAIN_EXIT)
     return _replace_program_code(raw, reader, variant, rewritten)
 
@@ -136,7 +209,7 @@ def _replace_program_code(raw, reader, variant, rewritten):
     return updated
 
 
-def _rewrite_blob(raw, lighting=None):
+def _rewrite_blob(raw, lighting=None, point_gate=False):
     if len(raw) < _DWORD.size:
         raise ValueError("The Stage shader program directory is truncated.")
     count, = _DWORD.unpack_from(raw)
@@ -151,7 +224,7 @@ def _rewrite_blob(raw, lighting=None):
             raise ValueError("The Stage shader has invalid program bounds.")
         output.extend(raw[cursor:offset])
         original = raw[offset:offset + length]
-        program = _emission_subprogram(original, lighting)
+        program = _emission_subprogram(original, lighting, point_gate)
         _ENTRY.pack_into(output, _DWORD.size + index * _ENTRY.size, len(output), len(program))
         output.extend(program)
         changed += program != original
@@ -162,13 +235,24 @@ def _rewrite_blob(raw, lighting=None):
     return bytes(output), changed
 
 
-def independent_stage_emission(shader, *, lights=None):
+def _float_property(template, name, default):
+    prop = {**template, "m_Name": name, "m_Description": name.strip("_"), "m_Attributes": [], "m_Type": 2,
+            "m_Flags": 0}
+    prop.update({f"m_DefValue[{axis}]": float(value) for axis, value in enumerate((default, 0., 0., 0.))})
+    return prop
+
+
+def independent_stage_emission(shader, *, lights=None, point_gate=False):
     """Return a new local Shader tree that adds linear RGB emission.
 
     Bind materials using the emissive keyword and an explicit black
     _EmissiveTex so the stock texture-weighted term contributes zero. The
     additive term is driven by _EmissiveColor RGB and _EmissiveIntensity.
     The scene writer must resolve any external fallback shader pointers.
+
+    ``point_gate`` (default off = the previous program): when the lights have a point light that adds light, the
+    lit variants declare the material float ``POINT_LIGHTS_PROPERTY`` (default 1) and take the point terms only
+    when it is 1 (``stage_light_source``).
     """
     tree = shader.read_typetree(check_read=True)
     parsed = tree["m_ParsedForm"]
@@ -180,7 +264,15 @@ def independent_stage_emission(shader, *, lights=None):
             or not 0 < tree["decompressedLengths"][0] <= _MAX_BLOB_BYTES):
         raise ValueError("The Stage shader template has an incompatible GLES program layout.")
     blob = CompressionHelper.decompress_lz4(bytes(tree["compressedBlob"]), tree["decompressedLengths"][0])
-    updated, count = _rewrite_blob(blob, stage_light_source(lights) if lights is not None else None)
+    point_gate = point_gate and lights is not None and bool(forward_point_lights(lights))
+    updated, count = _rewrite_blob(blob, stage_light_source(lights, point_gate=point_gate) if lights is not None else None,
+                                   point_gate)
+    if point_gate:
+        props = parsed["m_PropInfo"]["m_Props"]
+        template, = [prop for prop in props if prop["m_Name"] == "_EmissiveIntensity"]
+        if any(prop["m_Name"] == POINT_LIGHTS_PROPERTY for prop in props):
+            raise ValueError("The Stage shader template already declares the source point-light float.")
+        props.append(_float_property(template, POINT_LIGHTS_PROPERTY, 1.))
     packed = CompressionHelper.compress_lz4(updated)
     tree.update(m_Name="Elichika/StageEmission", compressedBlob=packed,
                 compressedLengths=[len(packed)], decompressedLengths=[len(updated)])
@@ -206,10 +298,19 @@ def _current_tree(obj):
 
 
 def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *, reflections=None,
-                        lights=None, specular=None, specular_textures=None):
-    """Bind a local shader and mask to the supplied imported material objects."""
+                        lights=None, specular=None, specular_textures=None, no_point_lights=frozenset()):
+    """Bind a local shader and mask to the supplied imported material objects.
+
+    ``no_point_lights`` (default empty = every bound material takes the point terms): the bound materials that
+    receive no source point light (``POINT_LIGHT_RULE``). When the lights have a point light that adds light, the
+    program gates its point terms and every bound material saves ``POINT_LIGHTS_PROPERTY`` (0 for these, else 1).
+    """
     if not emission_by_name:
         return 0
+    no_point_lights = frozenset(no_point_lights)
+    if no_point_lights - emission_by_name.keys():
+        raise ValueError("Only a material bound to the stage emission shader can withhold source point lights.")
+    point_gate = bool(no_point_lights) and lights is not None and bool(forward_point_lights(lights))
     materials = {}
     for path in material_ids:
         material = shared_file.objects[path]
@@ -278,6 +379,8 @@ def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *
             colors["_AmbientColor"] = dict(zip("rgba", specular_color))
         floats = dict(saved["m_Floats"])
         floats.update(_THIRD_TEX_MODE=2., _EmissiveIntensity=10.)
+        if point_gate:
+            floats[POINT_LIGHTS_PROPERTY] = 0. if name in no_point_lights else 1.
         cube, coefficient = None, (0., 0., 0.)
         if name in reflections:
             cube, coefficient = reflections[name]
@@ -295,7 +398,7 @@ def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *
         saved.update(m_TexEnvs=list(envs.items()), m_Colors=list(colors.items()), m_Floats=list(floats.items()))
         updates.append((material, tree))
 
-    shader, programs = independent_stage_emission(template, lights=lights)
+    shader, programs = independent_stage_emission(template, lights=lights, point_gate=point_gate)
     if shader["m_NonModifiableTextures"] or any(ref["m_FileID"] != 0 for ref in shader["m_Dependencies"]):
         raise ValueError("The local emission shader contains unsupported external dependencies.")
     shader["m_Dependencies"] = [{**ref, "m_FileID": file_id} for ref in shader["m_Dependencies"]]

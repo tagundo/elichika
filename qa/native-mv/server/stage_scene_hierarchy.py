@@ -19,7 +19,10 @@ from stage_scene_mesh import (
     MAX_MATERIALS, MAX_TRIANGLES, MAX_VERTICES, _append_object, _load_pngs, _local_materials, _write_geometry,
 )
 from stage_shaft_scene import bind_shaft_shader, serialized_bounds, verify_shaft_mesh, verify_shaft_shader
-from stage_shader_emission import bind_stage_emission
+from stage_shader_emission import (
+    POINT_LIGHT_RULE, POINT_LIGHTS_PROPERTY, bind_stage_emission, forward_point_lights, source_emission_rgba,
+    stage_point_lights,
+)
 import mv_studio_native_assets as native
 from stage_lightmap import add_neutral_dldr, renderer_binding, verify_neutral_dldr
 
@@ -139,8 +142,12 @@ def _component_paths(env, root_id, expected, shaft_paths=None):
 
 def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emission_shader=None, emission_colors=None,
                       cube_template=None, cube_bindings=None, lights=None, specular=None, specular_textures=None,
-                      laser_shader=None, shafts=None, cracker=None):
-    """Return UnityFS with joint-local rigid geometry and a stable stage scene identity."""
+                      laser_shader=None, shafts=None, cracker=None, no_point_lights=frozenset()):
+    """Return UnityFS with joint-local rigid geometry and a stable stage scene identity.
+
+    ``no_point_lights`` (default empty): the emission materials that receive no source point light
+    (``stage_shader_emission.POINT_LIGHT_RULE``).
+    """
     images, names, tints = _palette(document, textures)
     nodes, paths = _joints(document, len(images))
     expected_scene = scene_identity(raw)
@@ -178,7 +185,8 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
     if emission_shader is not None and emission_colors:
         programs = bind_stage_emission(mesh.assets_file, material_ids,
                                        emission_shader, emission_colors, reflections=reflections,
-                                       lights=lights, specular=specular, specular_textures=specular_textures)
+                                       lights=lights, specular=specular, specular_textures=specular_textures,
+                                       no_point_lights=no_point_lights)
         neutral_lightmap = neutral_lightmap or bool(programs)
     if laser_shader is not None:
         bind_laser_shader(mesh.assets_file, laser_shader, material_ids)
@@ -272,6 +280,13 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
         if lights is not None:
             receipt["sourceStageLights"] = sum(bool(row.get("light", {}).get("groupMask", 0) & 1) for row in lights)
             receipt["specularMaterials"] = len(specular or {})
+            forward = forward_point_lights(lights)
+            zero = len(stage_point_lights(lights)) - len(forward)
+            withheld = sorted(no_point_lights) if forward else []
+            if zero or withheld:
+                receipt["sourcePointLights"] = {"rule": POINT_LIGHT_RULE, "forward": len(forward),
+                                                "zeroExponent": zero, "withheldMaterials": withheld,
+                                                **({"property": POINT_LIGHTS_PROPERTY} if withheld else {})}
     if cubes or shaft_id is not None or cracker_shader_id is not None:
         assets_file = next(file for file in reopened.assets if file.name == mesh.assets_file.name)
     if cubes:
@@ -295,9 +310,24 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
     return written, receipt
 
 
+def blended_lit_materials(render_states, names):
+    """The materials of ``names`` whose MAD row selects blending (preset != 1, variant bit 23) and lighting (F & 2,
+    bit 4): they draw with the forward point-light variant and receive no source point light (POINT_LIGHT_RULE)."""
+    from webtools.core.sifac_stage_emission import decode_mad_render_state
+
+    require(set(names) <= render_states.keys(), "A stage emission material has no MAD render state.")
+    rows = {name: decode_mad_render_state(render_states[name]) for name in names}
+    return frozenset(name for name, row in rows.items() if row["lit"] and row["blendPreset"] != 1)
+
+
 def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=False, cube_template=None,
-                        source_lighting=False, laser_shader=None, shafts=None, cracker=None):
-    """Use a stage imported by the workbench directly in a Unity scene."""
+                        source_lighting=False, laser_shader=None, shafts=None, cracker=None, render_states=None):
+    """Use a stage imported by the workbench directly in a Unity scene.
+
+    ``render_states`` (``sifac_stage_source.read_material_render_states``): needed with ``source_lighting`` when the
+    stage group has a point light that adds light; its blended lit emission materials then receive none
+    (``blended_lit_materials``).
+    """
     document = stage["hierarchy"]
     colors, cube_bindings, specular = {}, {}, {}
     lights = stage["sourceLighting"].get("light", {}).get("records", ()) if source_lighting else None
@@ -307,13 +337,11 @@ def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=
             name = item["name"]
             source = stage["sourceMaterialEmission"].get(name)
             palette.append({**item, "color": source["vModifierRgba"]} if source is not None else item)
-            uniforms = source.get("gEmissionByShader", ()) if source is not None else ()
-            if len(uniforms) != 1 or not uniforms[0]["shader"].startswith("ll3model-"):
+            rgba = source_emission_rgba(name, source)
+            if rgba is None:
                 continue
-            program = uniforms[0]["shader"]
-            r, g, b, a = uniforms[0]["rgba"]
-            color = source["vEmissionRgba"]
-            colors[name] = tuple(v + channel * a / 10 for v, channel in zip(color, (r, g, b))) + (color[3],)
+            program = source["gEmissionByShader"][0]["shader"]
+            colors[name] = rgba
             if cube_template is not None:
                 cube_name = source.get("environmentTexture")
                 env = [row["rgba"] for row in source.get("gEnvironmentByShader", ()) if row["shader"] == program]
@@ -324,13 +352,18 @@ def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=
                 if len(gloss) == 1:
                     specular[name] = ((*gloss[0]["rgb"], gloss[0]["exponent"]), source.get("specularTexture"))
         document = {**document, "materials": palette}
+    withheld = frozenset()
+    if lights is not None and colors and forward_point_lights(lights):
+        require(render_states is not None, "Source point lights need the MAD render states of the stage materials: a "
+                                           "blended lit material receives none.")
+        withheld = blended_lit_materials(render_states, colors)
     with ExitStack() as stack:
         images = [stack.enter_context(Image.open(BytesIO(png), formats=["PNG"])) for png in stage["textures"]]
         return replace_hierarchy(stock, document, images, neutral_lightmap=neutral_lightmap,
                                  emission_shader=emission_shader, emission_colors=colors,
                                  cube_template=cube_template, cube_bindings=cube_bindings,
                                  lights=lights, specular=specular, specular_textures=stage.get("specularTextures"),
-                                 laser_shader=laser_shader, shafts=shafts, cracker=cracker)
+                                 laser_shader=laser_shader, shafts=shafts, cracker=cracker, no_point_lights=withheld)
 
 
 def main():
@@ -349,7 +382,7 @@ def main():
     require(len(args.texture) <= MAX_MATERIALS, "Unsupported number of stage material textures.")
     raw = read_stock_stage(args.stock_pack, args.catalog)
     if args.sifac_stage:
-        from webtools.core.sifac_stage_source import load_native
+        from webtools.core.sifac_stage_source import load_native, read_material_render_states
 
         require(not args.texture, "A SIFAC stage uses the textures in its original PAC.")
         shader, cube = None, None
@@ -368,7 +401,9 @@ def main():
         require(not args.source_lighting or shader is not None, "Source lights need the compatible Android Stage shader.")
         written, result = replace_sifac_stage(raw, load_native(args.sifac_stage), emission_shader=shader,
                                                neutral_lightmap=args.neutral_lightmap or shader is not None,
-                                               cube_template=cube, source_lighting=args.source_lighting)
+                                               cube_template=cube, source_lighting=args.source_lighting,
+                                               render_states=read_material_render_states(args.sifac_stage)
+                                               if args.source_lighting else None)
     else:
         require(args.emission_shader is None and args.cubemap_template is None and not args.source_lighting,
                 "Choose a SIFAC stage PAC to use its original stage material bindings.")
