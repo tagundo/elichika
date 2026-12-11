@@ -308,6 +308,7 @@ class PrepareStageSkinnedDrawsTest(unittest.TestCase):
             stub(sifac_0540_stage, "_template", side_effect=lambda path, type_, name=None: (path.name, type_, name))
             stub(sifac_0540_stage, "replace_sifac_stage", side_effect=replace)
             stub(sifac_0540_stage, "describe_effects", {})
+            stub(sifac_0540_stage, "check_stage_brightness", 0)  # the stand-in timeline bytes are no BTLB
             stub(sifac_0540_stage, "write_standalone_stage", side_effect=standalone_stage)
             stub(stage_scene_skin, "add_skinned_draws", side_effect=skin)
             if options.pop("template", False):

@@ -18,6 +18,7 @@ from stage_shaft_scene import add_shaft_meshes, shaft_alpha_curves
 from stage_shader_emission import forward_point_lights
 from webtools.core import sifac_native_laser, sifac_native_stage, sifac_stage_emission
 from webtools.core import sifac_stage_material_motion, sifac_stage_program, sifac_stage_source
+from webtools.core.sifac_stage_timeline import check_stage_brightness
 
 
 DURATION = 5_313_601 / 48_000
@@ -122,6 +123,10 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                   skinned_draws=False, skin_template=None, node_near_fade=None, cull_rule="generic",
                   bc7_reserved="pillow", uv_transform="ignore", env_programs=None):
     """Compose the editor stage and its motion document.
+
+    Always: the song's stage timeline passes ``sifac_stage_timeline.check_stage_brightness`` (ANALYSIS2 A7): the
+    port draws the stage at brightness 1, so any played op 60 whose value is not 100 refuses the song. The receipt
+    counts the checked events (``stageBrightnessEvents``).
 
     ``skip_empty_laser_rig`` (default off = the previous behaviour): when the song resolves no source laser
     emitter on this stage, attach no laser rig at all, meaning no beam material, beam texture, transparent beam
@@ -266,6 +271,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
             return add_skinned_draws(data, skin_source, skin_bytes,
                                      neutral_lightmap=geometry_receipt.get("neutralLightmap"))
     stage_timeline = (stage_timeline_path or source_dir / "scene_stage_0540_00.btlb").read_bytes()
+    # The port draws the stage at brightness B = 1 (gProgramParam (1, 1, 0, 0), the B = 1 light colours): every op 60
+    # the timeline plays must hold value 100 (ANALYSIS2 2.1 / A7); any other value refuses the song.
+    brightness_events = check_stage_brightness(stage_timeline)
     lead, tempos = sifac_stage_program.score_clock(score_path or source_dir / "score.pac")
     codecs = sifac_stage_source.decoder_modules()
     native = codecs[0]
@@ -468,6 +476,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                           "laserTextureSha256": None if texture is None else texture["sourceSha256"],
                           "materialCurves": len(motion["materialCurves"]), "transformCurves": len(transforms),
                           "sourceEffectPlan": describe_effects(stage_timeline, tracks),
+                          "stageBrightnessEvents": brightness_events,
                           **({"laserRigSkipped": True} if empty_lasers else {}),
                           **({"byteQuantizedRamps": byte_ramps} if byte_ramps is not None else {}),
                           **({"cubeDecode": cube_decode} if cube_decode is not None else {}),

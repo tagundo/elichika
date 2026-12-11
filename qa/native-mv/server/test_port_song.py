@@ -676,6 +676,36 @@ class MusicAwbSource(unittest.TestCase):
                 self.assertEqual(source.single_entry_afs2(cut["header"], wave_id, cut["data"]), raw, name)
 
 
+class StageBrightnessGate(unittest.TestCase):
+    """ANALYSIS2 2.1 / A7: P1 refuses a song whose stage BTLB plays an op 60 other than value 100 before the stage
+    compose runs (the port draws brightness 1); value 100 at any frame passes."""
+
+    def test_p1_gates_before_the_compose(self):
+        from unittest.mock import patch
+
+        import port_song
+        from test_stage_material_blend import brightness_timeline
+
+        with tempfile.TemporaryDirectory() as folder:
+            config = {"stage": {"compose": "/nonexistent/compose", "palette": [9, 9]}, "stageBtlb": "stage.btlb",
+                      "score": "score.pac", "camera": "camera.bscm"}
+            run = port_song.Run(config, Path(folder) / "work")
+            run.state.update({"P0": {"music": {"sourceFrameAtAudioZero": 0}}, "P6": {"durationSeconds": 1.}})
+            run.path("src").mkdir()
+            btlb = run.path("src", "stage.btlb")
+            for events, text in (([(0, 99)], r"stage\.btlb: .*\(op 60\) to 99 at frame 0"),
+                                 ([(3, 100), (120, 1)], "to 1 at frame 120")):
+                btlb.write_bytes(brightness_timeline(events))
+                with self.subTest(events=events), patch.object(port_song.subprocess, "run") as compose:
+                    with self.assertRaisesRegex(port_song.PortError, text):
+                        port_song.p1_stage(run)
+                    compose.assert_not_called()
+            btlb.write_bytes(brightness_timeline([(0, 100), (3, 100)]))
+            self.assertEqual(port_song.stage_brightness_events(btlb), 2)
+            btlb.write_bytes(brightness_timeline([(30, 1)], mark=0))
+            self.assertEqual(port_song.stage_brightness_events(btlb), 0)
+
+
 class LiveIds(unittest.TestCase):
     def test_rule_and_range(self):
         import mv_studio_manage as manage

@@ -21,7 +21,8 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
   P3  motion      per member: Blender sifac_anim_retarget (--start = clock, audio extent, source stage placement) then
                   sifac_anim_to_bundle (the converter's node-scaling gate); the 250 MB .anim is hashed and deleted
   P7  timeline    solo: prepare_sifac_solo_timeline (camera, lips, duration), then the MemberScale detach
-  P1  stage       the selected stage library's compose command on this song's BTLB / score / Timeline / camera / clock
+  P1  stage       the op 60 stage brightness gate (every played value 100), then the selected stage library's compose
+                  command on this song's BTLB / score / Timeline / camera / clock
   P9  register    a fresh GL fixture with the song registered (sifac_port_register.build_fixture)
   P10 pack        build_mv_song_pack.build_package (--stage-pac --shared-directional, node-scaling proof required)
   P12 ledger      sifac_port_rows + sifac_port_ledger (every enumerated source record has one state and a reason)
@@ -342,6 +343,7 @@ def p1_stage(run):
     if out.exists():
         shutil.rmtree(out)
     p0, p6 = run.state["P0"], run.state["P6"]
+    brightness_events = stage_brightness_events(run.path("src", c["stageBtlb"]))
     command = [stage["compose"], run.path("src", c["stageBtlb"]), run.path("src", c["score"]),
                run.path("p7-timeline.unity3d"), run.path("cache/body1.unity3d"), repr(p6["durationSeconds"]),
                run.path("src", c["camera"]), str(int(p0["music"]["sourceFrameAtAudioZero"])),
@@ -363,12 +365,24 @@ def p1_stage(run):
     check(not commanded, f"cues {commanded} read the gameplay controller palette {stage['palette']}: the selector is "
                          "not a source value for this song")
     return {"cues": len(report["cues"]["events"]), "motion": report["motion"]["sha256"],
+            "stageBrightnessEvents": brightness_events,
             "controllerPalette": {"argument": stage["palette"], "selectorCues": selector_cues,
                                   "commandedSelectorCues": commanded},
             "scene": report["scene"]["scene"], "bindings": {k: report["bindings"][k] for k in
                                                             ("transformBindings", "materialBindings",
                                                              "nodeAlphaBindings")},
             "bundles": (out / "bundles.sha256").read_text().split("\n")}
+
+
+def stage_brightness_events(path):
+    """The stage brightness gate before the stage is drawn (ANALYSIS2 2.1 / A7): the port draws the stage at
+    brightness 1, so every op 60 the song's stage BTLB plays must hold value 100. Returns the checked count."""
+    from webtools.core.sifac_stage_timeline import check_stage_brightness
+
+    try:
+        return check_stage_brightness(Path(path).read_bytes())
+    except ValueError as error:
+        raise PortError(f"{Path(path).name}: {error}") from error
 
 
 def _controller_palette_cues(stage):

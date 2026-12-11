@@ -363,6 +363,15 @@ class St011AlphaTestCoverageTest(unittest.TestCase):
                              for note in row["notes"]))
 
 
+def brightness_timeline(events, mark=1):
+    """A stage BTLB of one kind 7 track of op 60 events (frame, value), u32 payload as in the songs; mark 0 leaves
+    every event unreferenced (never played)."""
+    commands = b"".join(struct.pack("<IIHHIi", frame, 6, 60, 4, 0, value) for frame, value in events)
+    references = b"".join(struct.pack("<2I", mark, index * 20) for index in range(len(events)))
+    return (struct.pack("<4s5I", b"BTL\0", 1, len(events), len(events), 0, 0) +
+            struct.pack("<4I", 7, 1, len(events), 0) + references + commands)
+
+
 class PrepareStageOptionTests(unittest.TestCase):
     """prepare_stage reads render states and binds only with the option (stand-ins for decoders and writer)."""
 
@@ -372,7 +381,7 @@ class PrepareStageOptionTests(unittest.TestCase):
         return data + b"+blend", {**{key: plan[key] for key in ("schema", "rule", "cull", "materials")},
                                   "shaders": {"s": {"pathId": len(data), "programs": 1}}}
 
-    def run_prepare(self, standalone=False, binder=None, states=None, **options):
+    def run_prepare(self, standalone=False, binder=None, states=None, timeline=None, **options):
         calls = {}
         states = {"godray01_mt": ST011["godray01_mt"]} if states is None else states
         stage = {"sha256": "0" * 64, **stage_of(states), "sourceCues": [], "motionTakes": [], "materialTakes": []}
@@ -381,6 +390,8 @@ class PrepareStageOptionTests(unittest.TestCase):
             (root / "common").mkdir()
             for name in ("common/character_params.bin", "common/laserbeam1.btx", "stage.btlb", "stock.unity3d"):
                 (root / name).write_bytes(name.encode())
+            if timeline is not None:  # a real BTLB: the op 60 gate runs on it
+                (root / "stage.btlb").write_bytes(timeline)
 
             def stub(owner, name, value=None, **kwargs):
                 mock = stack.enter_context(patch.object(owner, name, MagicMock(return_value=value, **kwargs)))
@@ -403,6 +414,8 @@ class PrepareStageOptionTests(unittest.TestCase):
             stub(sifac_0540_stage, "add_laser_meshes", side_effect=lambda stage, lasers, texture: (stage, lasers))
             stub(sifac_0540_stage, "_template", side_effect=lambda path, type_, name=None: f"{path.name}:{name}")
             stub(sifac_0540_stage, "describe_effects", {})
+            if timeline is None:  # the stand-in timeline bytes are no BTLB
+                stub(sifac_0540_stage, "check_stage_brightness", 0)
             stub(sifac_0540_stage, "replace_sifac_stage", (b"editor", {"draws": 1, "vertices": 3, "triangles": 1}))
             calls["binder"] = stack.enter_context(patch("stage_material_blend.bind_source_render_states", MagicMock(
                 side_effect=binder or self.stand_in)))
@@ -412,6 +425,18 @@ class PrepareStageOptionTests(unittest.TestCase):
                                    standalone_output=output, **options)
             written = (output / "stage.unity3d").read_bytes() if standalone else None
         return result, calls, written
+
+    def test_stage_brightness_gate(self):
+        """ANALYSIS2 2.1 / A7: the port draws the stage at brightness 1, so every played op 60 must hold value 100;
+        value 100 at a later frame (a fade from the initial 1.0 to 1, as scene_stage 0410 / 0440 at frame 3) passes,
+        any other value refuses the song before anything is drawn. An unplayed event is not gated."""
+        (_, _, receipt), calls, _ = self.run_prepare(timeline=brightness_timeline([(0, 100), (3, 100)]))
+        self.assertEqual(receipt["stageBrightnessEvents"], 2)
+        self.assertEqual(self.run_prepare(timeline=brightness_timeline([(30, 1)], mark=0))[0][2]
+                         ["stageBrightnessEvents"], 0)
+        for events, text in (([(0, 99)], "to 99 at frame 0"), ([(0, 100), (120, 1)], "to 1 at frame 120")):
+            with self.subTest(events=events), self.assertRaisesRegex(ValueError, text):
+                self.run_prepare(timeline=brightness_timeline(events))
 
     def test_default_never_reads_render_states_or_binds(self):
         (data, _, receipt), calls, _ = self.run_prepare()

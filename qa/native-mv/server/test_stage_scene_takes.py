@@ -513,6 +513,7 @@ class PrepareStageTakesTest(unittest.TestCase):
             stub(sifac_0540_stage, "_template", side_effect=lambda path, type_, name=None: (path.name, type_, name))
             stub(sifac_0540_stage, "replace_sifac_stage", (b"UnityFS\0stage", {"draws": 1}))
             stub(sifac_0540_stage, "describe_effects", {})
+            stub(sifac_0540_stage, "check_stage_brightness", 0)  # the stand-in timeline bytes are no BTLB
             result = prepare_stage(root, root / "stock.unity3d", root / "stage-shader.unity3d",
                                    root / "stock-cube.unity3d", root / "laser-shader.unity3d",
                                    stage_pac=root / "st.pac", stage_timeline_path=root / "stage.btlb",

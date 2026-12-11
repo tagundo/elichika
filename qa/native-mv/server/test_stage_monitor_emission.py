@@ -128,6 +128,7 @@ class PrepareStageTests(unittest.TestCase):
             stub(sifac_0540_stage, "_template", side_effect=lambda path, type_, name=None: (path.name, type_, name))
             stub(sifac_0540_stage, "replace_sifac_stage", (b"UnityFS\0stage", {"draws": 1}))
             stub(sifac_0540_stage, "describe_effects", {})
+            stub(sifac_0540_stage, "check_stage_brightness", 0)  # the stand-in timeline bytes are no BTLB
             stack.enter_context(patch("webtools.core.sifac_stage_special_controls.read_monitor_commands",
                                       return_value=list(commands)))
             result = prepare_stage(root, root / "stock.unity3d", root / "stage-shader.unity3d",

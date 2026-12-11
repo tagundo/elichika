@@ -213,6 +213,7 @@ class PrepareStageOptionTests(unittest.TestCase):
             stub(sifac_0540_stage, "add_laser_meshes", side_effect=lambda stage, lasers, texture: (stage, lasers))
             stub(sifac_0540_stage, "_template", side_effect=lambda path, type_, name=None: f"{path.name}:{name}")
             stub(sifac_0540_stage, "describe_effects", {})
+            stub(sifac_0540_stage, "check_stage_brightness", 0)  # the stand-in timeline bytes are no BTLB
             stub(sifac_0540_stage, "replace_sifac_stage", (b"editor", {"draws": 1, "vertices": 3, "triangles": 1}))
             calls["binder"] = stack.enter_context(patch("stage_material_blend.bind_source_render_states", MagicMock(
                 side_effect=self.stand_in)))
