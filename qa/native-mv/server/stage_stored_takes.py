@@ -42,9 +42,9 @@ STORED_RULE = ("take_storage='stored': every time-varying take that wins a lane 
                "axes decided as compile_takes decides them); a lane table plays it: before the first segment rest, in "
                "[start, stop) tau = phase + rate*(t - start) wrapped mod L (repeat) or clamped to L (one-shot), from "
                "stop to the next start E(endTau) (endTau = clipIn + last - first of the last _windows window, after "
-               "the finished-cycle pop) or rest when the segment restores; lanes, segments, windows and holds are "
-               "compile_takes' (rate 1.0); channels with one winning-segment schedule form a group, split by sorted "
-               "bound property into MAX_KEYS chunks")
+               "the finished-cycle pop, at most L for a one-shot) or rest when the segment restores; lanes, "
+               "segments, windows and holds are compile_takes' (rate 1.0); channels with one winning-segment "
+               "schedule form a group, split by sorted bound property into MAX_KEYS chunks")
 STORED_CLOCK_GATE_RULE = ("PLAN A2 test 2 on the take clock (stored takes): a lane-frame sample of a translation or "
                           "scale channel passes at |error| <= 1e-4, or, inside a source pop segment, at |error| <= "
                           "|segment slope| * 0.5 ulp(stamp) + 1e-6 with stamp = float32(clipIn_w + t - start_w), the "
@@ -115,7 +115,10 @@ def _plan_channel(joint, prop, channel_spans, *, rest, path, channel_keys, durat
         first, last, clip_in = kept[-1]
         rows.append({"take": span["take"], "event": span["event"], "spanStart": span["start"],
                      "start": segment["start"], "stop": last, "phase": phase, "rate": RATE, "repeat": span["repeat"],
-                     "length": span["length"], "endTau": clip_in + (last - first), "restoreAtEnd": restore,
+                     "length": span["length"], "restoreAtEnd": restore,
+                     # a one-shot clock stops at the take end (a loop-mode 0 lane holds its end pose past it)
+                     "endTau": clip_in + (last - first) if span["repeat"] else min(clip_in + (last - first),
+                                                                                   span["length"]),
                      "finished": finished, "windows": [list(window) for window in kept]})
     if not pool:
         return None

@@ -654,6 +654,7 @@ struct Game {
 
 #include "mv_stage_material_motion.inc"
 #include "mv_stage_beam_motion.inc"
+#include "mv_stage_stored_motion.inc"
 #include "mv_stage_clip.inc"
 #include "mv_performer_lighting.inc"
 
@@ -1600,7 +1601,8 @@ struct MvBootstrap {
             return;
         }
         const Ref root = game->stageRootForMotion(director, *stageMotion);
-        if (!stageMotion->curves.empty() || !stageMotion->materialCurves.empty() || !stageMotion->beams.empty()) {
+        if (!stageMotion->curves.empty() || !stageMotion->materialCurves.empty() || !stageMotion->beams.empty() ||
+            !stageMotion->storedTakes.empty()) {
             stageClip = std::make_unique<Game::StageAnimationClip>(*game, director, root, playable, *stageMotion);
         }
         if (editorTransport && stageMotion->memberLighting) {

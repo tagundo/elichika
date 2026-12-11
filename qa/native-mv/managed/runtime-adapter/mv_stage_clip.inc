@@ -15,6 +15,7 @@
         std::vector<RestPose> rest;
         std::unique_ptr<StageMaterialMotion> materials;
         std::unique_ptr<StageBeamMotion> beams;
+        std::unique_ptr<StageStoredMotion> stored;
         float duration = 0;
         double lastTime = -1;
 
@@ -41,7 +42,8 @@
             setPosition = g.method(transform, "set_localPosition", false, voidType, {vector});
             setScale = g.method(transform, "set_localScale", false, voidType, {vector});
             setRotation = g.method(transform, "set_localRotation", false, voidType, {quaternion});
-            if (!childrenRoot || !transformType || (motion.curves.empty() && motion.materialCurves.empty() && motion.beams.empty())) {
+            if (!childrenRoot || !transformType ||
+                (motion.curves.empty() && motion.materialCurves.empty() && motion.beams.empty() && motion.storedTakes.empty())) {
                 throw std::runtime_error("Stage animation has no compatible hierarchy or channels");
             }
             try {
@@ -52,6 +54,7 @@
                     materials = std::make_unique<StageMaterialMotion>(g, stageRoot, motion.materialCurves, builder);
                 }
                 if (!motion.beams.empty()) beams = std::make_unique<StageBeamMotion>(g, stageRoot, motion.beams);
+                if (!motion.storedTakes.empty()) stored = std::make_unique<StageStoredMotion>(g, stageRoot, motion.storedTakes);
                 if (motion.curves.empty()) return;
                 const auto asset = g.api.object_new(clipClass);
                 clip = hold(asset);
@@ -108,12 +111,16 @@
             }
             if (materials) materials->sample(position);
             if (beams) beams->sample(std::clamp(time, 0.0, static_cast<double>(duration)));
+            // After SampleAnimation: the stored take properties are disjoint from the clip's curves (MVSTG06 D8).
+            if (stored) stored->sample(std::clamp(time, 0.0, static_cast<double>(duration)));
             lastTime = time;
             return true;
         }
 
         void close() noexcept {
             restoreCameraDepth();
+            if (stored) stored->close();
+            stored.reset();
             if (beams) beams->close();
             beams.reset();
             if (materials) materials->restore();

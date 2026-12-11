@@ -136,7 +136,7 @@ def _apply_ambient(fixture, delta, profile, duration, positions, *, directional_
 
 
 def _shared_stage_motion(fixture, asset_id, scene, model_key, duration):
-    from stage_scene_motion import enable_member_lighting, encode_motion
+    from stage_scene_motion import enable_member_lighting, encode_motion, refuse_stored_takes
 
     relative = f"native-stage-motion/{asset_id}.bin"
     path = _destination(fixture, relative)
@@ -147,6 +147,7 @@ def _shared_stage_motion(fixture, asset_id, scene, model_key, duration):
         raise ValueError("Provide a complete editor stage-motion file or a measured duration for a static stage.")
     with path.open("rb") as stream:
         packet = stream.read(MAX_MOTION + 1)
+    refuse_stored_takes(packet=packet)
     return relative, enable_member_lighting(packet, asset_id=asset_id, scene=scene, model_key=model_key)
 
 

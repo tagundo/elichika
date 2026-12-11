@@ -86,7 +86,8 @@ public final class OriginalMvEditorBridge implements Application.ActivityLifecyc
     }
 
     public static int stageMotionFormatVersion() {
-        return 5;
+        // 6: MVSTG06 stored SIFAC stage takes (mv_stage_takes.h, mv_stage_stored_motion.inc).
+        return 6;
     }
 
     public static boolean supportsVersionedStageMotion() {

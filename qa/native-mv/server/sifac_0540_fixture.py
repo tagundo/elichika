@@ -12,7 +12,7 @@ import UnityPy
 from original_before_mod_fixture import PICKER_STAGE, copied_catalogs, digest, require
 from patch_sifac_0540_post import remove_donor_overlay_track, remove_donor_post_tracks, remove_donor_stage_tracks
 from stage_scene_fixture import scene_identity
-from stage_scene_motion import MAX_BYTES as MOTION_BYTES, encode_motion
+from stage_scene_motion import MAX_BYTES as MOTION_BYTES, encode_motion, refuse_stored_takes
 
 import database_maintenance
 from live_install_core import _pick_3d_suit
@@ -289,7 +289,9 @@ def main():
     stage_document = (json.loads(native._read(args.stage_motion, ".json", MOTION_BYTES * 8))
                       if args.stage_motion is not None else None)
     standalone_transforms = None
-    if args.standalone_transform_animator is not None:
+    if args.standalone_transform_animator is None:
+        refuse_stored_takes(stage_document)  # The document would become an MVSTG06 editor packet below.
+    else:
         from stage_timeline_transforms import install
 
         require(stage_document is not None, "Standalone transforms need the typed source stage motion document.")

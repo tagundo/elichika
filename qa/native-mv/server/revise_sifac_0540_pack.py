@@ -226,6 +226,10 @@ def _write_package(archive, output, timelines, body, prop, legacy_catalogs, *, s
     stages = stages or {}
     if editor_stage_motion is not None and stages.get("editor") is None:
         raise ValueError("An editor stage motion replacement needs a corresponding editor stage bundle.")
+    if editor_stage_motion is not None:
+        from stage_scene_motion import refuse_stored_takes
+
+        refuse_stored_takes(editor_stage_motion)
     if any(data is not None and not data.startswith(b"UnityFS\x00") for data in (body, prop, *stages.values())):
         raise ValueError("Expected verified plaintext Unity bundles for actor and stage payloads.")
     encrypted_body, encrypted_prop = (encrypt_bytes(data) if data is not None else None for data in (body, prop))

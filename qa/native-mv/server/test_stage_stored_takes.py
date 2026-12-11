@@ -386,8 +386,9 @@ class CompileStoredTest(unittest.TestCase):
                                           clip_end(event("ray", 5., 2., order=2), 5.6)]}]
         document, receipt, _ = self.check([RAY], lanes, l0_lane_ends=True)
         group, = document["groups"]
+        # A one-shot window that outlasts its 2 s take ends at the take end: endTau is min(clipIn + window, L).
         self.assertEqual([(row["start"], row["stop"], row["repeat"], row["endTau"], row["restoreAtEnd"])
-                          for row in group["segments"]], [(1., 4.5, False, 3.5, True), (5., 7., False, 2., True)])
+                          for row in group["segments"]], [(1., 4.5, False, 2., True), (5., 7., False, 2., True)])
         rows = timeline_plan(group, 8.)
         self.assertEqual([(row["clip"], row["start"], row["clipIn"]) for row in rows],
                          [(None, 0., 0.), (0, 1., 0.), (None, 4.5, 0.), (0, 5., 0.), (None, 7., 0.)])
@@ -600,12 +601,26 @@ class StoredVsUnrolledSongTest(unittest.TestCase):
         self.assertEqual(sorted(map(repr, receipt["overrides"])), sorted(map(repr, unrolled_receipt["overrides"])))
         self.conserves_keys(stage, sources, document)
         report = compare(unrolled, document, song["duration"])
+        report["nativeValues"] = self.native_matches(song["duration"], curves, document)
         budget = receipt["storedBudget"]
         groups = {row["name"]: (row["targets"], row["axisKeys"], row["sourceRecords"], row["timelineClips"])
                   for row in receipt["storedGroups"]}
         return {"unrolledKeys": unrolled_receipt["transformKeys"], "K1": budget["K1"]["mainTransformKeys"],
                 "K2": budget["K2"]["largestChunkAxisKeys"], "K3": budget["K3"]["storedRecords"],
                 "K4": self.timeline_bytes(stage, song["duration"], curves, document), "groups": groups}, report
+
+    def native_matches(self, duration, curves, document):
+        """The MVSTG06 editor packet of the song through the host build of the editor decoder and evaluator: its lane
+        clock and float32 values are bitwise the Python model (S) at every compared sample."""
+        import shutil
+
+        from stage_scene_motion import encode_motion
+        from test_stage_scene_motion import assert_native_matches_python
+
+        if not shutil.which("c++"):
+            return None
+        packet = encode_motion({"duration": duration, "curves": curves, "storedTakes": document}, 101, "Stage", "Rig")
+        return assert_native_matches_python(self, packet, document, sample_times(document["groups"], duration))
 
     def timeline_bytes(self, stage, duration, curves, document):
         """K4: the stored take streams (take and rest clips) of every child track; with the Timeline donor also the

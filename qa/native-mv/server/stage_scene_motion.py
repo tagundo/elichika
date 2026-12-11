@@ -14,9 +14,11 @@ MATERIAL_MAGIC = b"MVSTG02\0"
 LASER_MAGIC = b"MVSTG03\0"
 CAMERA_DEPTH_MAGIC = b"MVSTG04\0"
 MEMBER_LIGHTING_MAGIC = b"MVSTG05\0"
+STORED_TAKES_MAGIC = b"MVSTG06\0"
 CAMERA_DEPTH_FLAG = 1
 LASER_FLAG = 2
 MEMBER_LIGHTING_FLAG = 4
+STORED_TAKES_FLAG = 8
 MAX_BYTES = 5 << 20
 MAX_CURVES = 5120
 MAX_KEYS = 100_000
@@ -26,6 +28,10 @@ _CHANNEL_HEADER = struct.Struct("<HBI")
 _KEYFRAME = struct.Struct("<ffffB")
 _BEAM_HEADER = struct.Struct("<HBHH7f")
 _BEAM_SPAN = struct.Struct("<ddd")
+_TAKE_TARGET = struct.Struct("<HBB")
+_TAKE_SEGMENT = struct.Struct("<dddddBB")
+STORED_TAKES_SCHEMA = "elichika-stored-takes/1"  # stage_stored_takes.SCHEMA
+_TAKE_KINDS = {"localPosition": 0, "localRotation": 1, "localScale": 2}
 PROPERTIES = tuple(f"local{kind}.{axis}" for kind, axes in (("Position", "xyz"), ("Rotation", "xyzw"),
                                                             ("Scale", "xyz")) for axis in axes)
 MATERIAL_PROPERTIES = tuple(f"{field}.{axis}" for field, axes in (("_EmissiveColor", "rgba"), ("_TintColor", "rgba"),
@@ -36,6 +42,19 @@ SHAFT_ALPHA_PROPERTY = "_ShaftAlphaMultiplier"
 def _require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+STORED_TAKES_UNSHIPPED = ("Stored SIFAC stage takes need the MVSTG06 editor packet, which editor packs do not ship until "
+                          "the stored take device check passes; prepare the stage with take_storage=\"unrolled\" for "
+                          "an editor pack.")
+
+
+def refuse_stored_takes(document=None, packet=None):
+    """Editor-pack producers refuse stored takes (a document with ``storedTakes`` or an MVSTG06 packet) until v6
+    ships; the standalone Timeline route does not need the editor packet."""
+    _require(not (isinstance(document, dict) and "storedTakes" in document)
+             and not (isinstance(packet, (bytes, bytearray)) and bytes(packet[:8]) == STORED_TAKES_MAGIC),
+             STORED_TAKES_UNSHIPPED)
 
 
 def _number(value, low, high):
@@ -101,13 +120,16 @@ def enable_member_lighting(packet, *, asset_id=None, scene=None, model_key=None)
 
 
 def encode_motion(document, asset, scene, model_key):
+    """Pack a stage motion document. ``storedTakes`` (``prepare_stage(take_storage="stored")``) selects MVSTG06: the
+    MVSTG05 layout with ``STORED_TAKES_FLAG`` and the stored take section after the laser section (``_encode_stored``).
+    Without it the MVSTG01-05 bytes are unchanged."""
     _require(type(asset) is int and 0 < asset <= 0x7fffffff
              and isinstance(scene, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,24}", scene)
              and isinstance(model_key, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,63}", model_key),
              "The stage motion needs a valid installed asset, scene and model key.")
     _require(isinstance(document, dict) and {"duration", "curves"} <= document.keys()
              and not document.keys() - {"duration", "curves", "materialCurves", "laserMotion", "requiresCameraDepth",
-                                        "memberLighting"},
+                                        "memberLighting", "storedTakes"},
              "Invalid stage motion document.")
     duration = _number(document["duration"], 0.000001, 900)
     curves = document["curves"]
@@ -115,29 +137,36 @@ def encode_motion(document, asset, scene, model_key):
     laser = document.get("laserMotion")
     camera_depth = document.get("requiresCameraDepth", False)
     member_lighting = document.get("memberLighting", False)
+    stored = document.get("storedTakes")
     _require(type(camera_depth) is bool, "Invalid stage camera depth requirement.")
     _require(type(member_lighting) is bool, "Invalid stage member lighting requirement.")
     _require(isinstance(curves, list) and isinstance(materials, list) and len(curves) + len(materials) <= MAX_CURVES
-             and (curves or materials or laser is not None or member_lighting),
+             and (curves or materials or laser is not None or member_lighting or stored is not None),
              "Invalid stage animation curve count.")
-    if member_lighting:
+    if stored is not None:
+        magic = STORED_TAKES_MAGIC
+    elif member_lighting:
         magic = MEMBER_LIGHTING_MAGIC
     elif camera_depth:
         magic = CAMERA_DEPTH_MAGIC
     else:
         magic = LASER_MAGIC if laser is not None else MATERIAL_MAGIC if materials else MAGIC
     output = bytearray(_HEADER.pack(magic, asset, duration, len(curves), len(scene), len(model_key)))
-    if camera_depth or member_lighting or materials or laser is not None:
+    if camera_depth or member_lighting or materials or laser is not None or stored is not None:
         output.extend(_EXTRA_COUNTS.pack(len(materials)))
-    if camera_depth or member_lighting:
+    if camera_depth or member_lighting or stored is not None:
         output.append((CAMERA_DEPTH_FLAG if camera_depth else 0) | (LASER_FLAG if laser is not None else 0)
-                      | (MEMBER_LIGHTING_FLAG if member_lighting else 0))
+                      | (MEMBER_LIGHTING_FLAG if member_lighting else 0)
+                      | (STORED_TAKES_FLAG if stored is not None else 0))
     output.extend((scene + model_key).encode("ascii"))
     key_count = _encode_curves(output, curves, "path", PROPERTIES, duration, 0)
     material_properties = MATERIAL_PROPERTIES + (SHAFT_ALPHA_PROPERTY,) if camera_depth else MATERIAL_PROPERTIES
-    _encode_curves(output, materials, "material", material_properties, duration, key_count)
+    key_count = _encode_curves(output, materials, "material", material_properties, duration, key_count)
     if laser is not None:
         _encode_laser(output, laser, duration)
+    if stored is not None:
+        _encode_stored(output, stored, duration, key_count,
+                       {(curve["path"], curve["property"].split(".")[0]) for curve in curves})
     _require(len(output) <= MAX_BYTES, "The stage motion exceeds the supported size.")
     return bytes(output)
 
@@ -215,6 +244,95 @@ def _encode_laser(output, laser, duration):
             _require(previous <= start < end and end - start + phase <= 900, "Invalid or overlapping stage laser span.")
             previous = end
             output.extend(_BEAM_SPAN.pack(start, end, phase))
+
+
+def _encode_stored(output, stored, duration, key_count, legacy):
+    """The MVSTG06 stored take section (``stage_stored_takes`` document; the runtime's mv_stage_takes.h):
+
+    u16 group count; per group: u16 target count, per target u16 path length, u8 kind (0 position, 1 rotation,
+    2 scale), u8 emitted axis mask (bit 0 = x), f32 rest[3 or 4], path; u8 clip count, per clip f64 length L and per
+    target u8 mode (0: u32 n, n x (f32 take time, f32 value[3 or 4]); 1: f32 value[3 or 4]); u16 segment count, per
+    segment f64 start, stop, phase, rate, endTau, u8 clip, u8 flags (1 repeat, 2 restore at end, 4 finished cycle).
+
+    K3 (maintainer decision M1): legacy curve keys + material keys + stored records (a varying key or a held value)
+    <= MAX_KEYS. A stored (path, property) may not appear in the legacy curves or in another group."""
+    groups = stored.get("groups") if isinstance(stored, dict) else None
+    _require(isinstance(stored, dict) and stored.get("schema") == STORED_TAKES_SCHEMA and isinstance(groups, list)
+             and 0 < len(groups) <= 256, "Invalid stored stage takes.")
+    seen = {(path, _TAKE_KINDS[prop]) for path, prop in legacy}
+    output.extend(struct.pack("<H", len(groups)))
+    for group in groups:
+        _require(isinstance(group, dict), "Invalid stored stage take group.")
+        targets, clips, segments = group.get("targets"), group.get("clips"), group.get("segments")
+        _require(isinstance(targets, list) and isinstance(clips, list) and isinstance(segments, list)
+                 and 0 < len(targets) <= 4096 and 0 < len(clips) <= 255 and 0 < len(segments) <= 65535,
+                 "Invalid stored stage take group size.")
+        output.extend(struct.pack("<H", len(targets)))
+        widths = []
+        for target in targets:
+            path, prop = target.get("path"), target.get("property")
+            _require(prop in _TAKE_KINDS and isinstance(path, str) and path.isprintable() and "\\" not in path
+                     and all(part and part not in {".", ".."} for part in path.split("/")),
+                     "Invalid stored stage take target.")
+            kind, axes = _TAKE_KINDS[prop], "xyzw" if prop == "localRotation" else "xyz"
+            emitted, varying = target.get("emitted"), target.get("varying")
+            target_bytes = path.encode("utf-8")
+            _require(len(target_bytes) <= 512 and (path, kind) not in seen and isinstance(emitted, str) and emitted
+                     and set(emitted) <= set(axes) and isinstance(varying, str) and set(varying) <= set(emitted)
+                     and isinstance(target.get("rest"), list) and len(target["rest"]) == len(axes),
+                     "Invalid or doubly bound stored stage take target.")
+            seen.add((path, kind))
+            output.extend(_TAKE_TARGET.pack(len(target_bytes), kind, sum(1 << axes.index(axis) for axis in emitted)))
+            output.extend(struct.pack(f"<{len(axes)}f", *(_number(value, -10000, 10000) for value in target["rest"])))
+            output.extend(target_bytes)
+            widths.append(len(axes))
+        output.append(len(clips))
+        lengths = []
+        for clip in clips:
+            _require(isinstance(clip, dict) and isinstance(clip.get("channels"), list)
+                     and len(clip["channels"]) == len(targets), "Invalid stored stage take clip.")
+            length = _number(clip.get("length"), 0.000001, 900)
+            lengths.append(length)
+            output.extend(struct.pack("<d", length))
+            for width, data in zip(widths, clip["channels"]):
+                _require(isinstance(data, dict), "Invalid stored stage take channel.")
+                if "value" in data:
+                    _require(isinstance(data["value"], list) and len(data["value"]) == width,
+                             "Invalid stored stage take held value.")
+                    key_count += 1
+                    output.append(1)
+                    output.extend(struct.pack(f"<{width}f", *(_number(value, -10000, 10000) for value in data["value"])))
+                    continue
+                times, values = data.get("times"), data.get("values")
+                _require(isinstance(times, list) and isinstance(values, list) and times and len(times) == len(values),
+                         "Invalid stored stage take keys.")
+                key_count += len(times)
+                _require(key_count <= MAX_KEYS, "The stage motion has too many keys and stored take records (K3).")
+                output.append(0)
+                output.extend(struct.pack("<I", len(times)))
+                previous = -1.
+                for time, value in zip(times, values):
+                    rounded = struct.unpack("<f", struct.pack("<f", _number(time, 0, length)))[0]
+                    _require(rounded > previous and isinstance(value, list) and len(value) == width,
+                             "Stored stage take keys must have distinct ordered float times.")
+                    previous = rounded
+                    output.extend(struct.pack(f"<f{width}f", time, *(_number(axis, -10000, 10000) for axis in value)))
+            _require(key_count <= MAX_KEYS, "The stage motion has too many keys and stored take records (K3).")
+        output.extend(struct.pack("<H", len(segments)))
+        previous = 0.
+        for segment in segments:
+            _require(isinstance(segment, dict) and type(segment.get("clip")) is int
+                     and 0 <= segment["clip"] < len(clips) and all(type(segment.get(key)) is bool for key in
+                                                                    ("repeat", "restoreAtEnd", "finished")),
+                     "Invalid stored stage take segment.")
+            start, stop = _number(segment.get("start"), 0, 900), _number(segment.get("stop"), 0, duration + 0.0001)
+            phase, rate = _number(segment.get("phase"), 0, 100000), _number(segment.get("rate"), 0.000001, 4)
+            end_tau = _number(segment.get("endTau"), 0, lengths[segment["clip"]] + 0.0001)
+            _require(previous <= start < stop, "Stored stage take segments must be ordered and must not overlap.")
+            previous = stop
+            output.extend(_TAKE_SEGMENT.pack(start, stop, phase, rate, end_tau, segment["clip"],
+                                             segment["repeat"] | segment["restoreAtEnd"] << 1 | segment["finished"] << 2))
+    return key_count
 
 
 def main():

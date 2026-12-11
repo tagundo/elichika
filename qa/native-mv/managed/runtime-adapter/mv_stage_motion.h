@@ -11,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+#include "mv_stage_takes.h"
+
 namespace mv_stage_motion {
 
 constexpr size_t maxBytes = 5U * 1024 * 1024;
@@ -20,7 +22,7 @@ constexpr std::array<const char *, 10> properties{"localPosition.x", "localPosit
 constexpr std::array<const char *, 4> materialProperties{
     "_EmissiveColor", "_TintColor", "_MainTex", "_ShaftAlphaMultiplier"};
 constexpr uint8_t shaftAlphaLane = 10, shaftAlphaGroup = 3;
-constexpr uint32_t cameraDepthFlag = 1, laserFlag = 2, memberLightingFlag = 4;
+constexpr uint32_t cameraDepthFlag = 1, laserFlag = 2, memberLightingFlag = 4, storedTakesFlag = 8;
 
 struct Key { float time, value, incoming, outgoing; bool hold; };
 struct Curve {
@@ -43,6 +45,7 @@ struct Motion {
     std::vector<Curve> curves, materialCurves;
     std::vector<Beam> beams;
     bool memberLighting = false;
+    std::vector<mv_stage_takes::Group> storedTakes;  // MVSTG06
 };
 
 class Reader {
@@ -192,13 +195,125 @@ inline void decodeBeams(Reader &read, Motion &motion) {
     }
 }
 
+inline uint8_t propertyKind(uint8_t property) { return property < 3 ? 0 : property < 7 ? 1 : 2; }
+
+// MVSTG06 stored take section (stage_scene_motion._encode_stored). K3: legacy + material keys + stored records.
+inline void decodeStoredTakes(Reader &read, Motion &motion, uint32_t &total) {
+    using namespace mv_stage_takes;
+    const auto groups = read.integer(2);
+    if (groups == 0 || groups > 256) throw std::runtime_error("Invalid stored stage take group count");
+    std::set<std::pair<std::string, uint8_t>> seen;
+    for (const auto &curve : motion.curves) seen.emplace(curve.path, propertyKind(curve.property));
+    motion.storedTakes.reserve(groups);
+    for (uint32_t g = 0; g < groups; ++g) {
+        Group group;
+        const auto targets = read.integer(2);
+        if (targets == 0 || targets > 4096) throw std::runtime_error("Invalid stored stage take target count");
+        group.targets.reserve(targets);
+        for (uint32_t t = 0; t < targets; ++t) {
+            const auto length = read.integer(2), kind = read.integer(1), emitted = read.integer(1);
+            if (length > 512 || kind > scaleKind) throw std::runtime_error("Invalid stored stage take target");
+            Target target;
+            target.kind = static_cast<uint8_t>(kind);
+            const auto count = width(target.kind);
+            target.emitted = static_cast<uint8_t>(emitted);
+            if (!emitted || emitted >= (1U << count)) throw std::runtime_error("Invalid stored stage take axes");
+            for (unsigned axis = 0; axis < count; ++axis) {
+                target.rest[axis] = read.real();
+                if (!(std::abs(target.rest[axis]) <= 10000)) throw std::runtime_error("Invalid stored stage take rest");
+            }
+            target.path = read.text(length);
+            if (!path(target.path) || !seen.emplace(target.path, target.kind).second) {
+                throw std::runtime_error("Invalid or doubly bound stored stage take target");
+            }
+            group.targets.push_back(std::move(target));
+        }
+        const auto clips = read.integer(1);
+        if (clips == 0) throw std::runtime_error("Invalid stored stage take clip count");
+        group.clips.reserve(clips);
+        for (uint32_t c = 0; c < clips; ++c) {
+            Clip clip;
+            clip.length = read.real64();
+            if (!(clip.length > 0 && clip.length <= 900)) throw std::runtime_error("Invalid stored stage take length");
+            const float lastTime = static_cast<float>(clip.length);  // the encoder checks double times <= L
+            clip.channels.reserve(targets);
+            for (const auto &target : group.targets) {
+                const auto count = width(target.kind);
+                Channel channel;
+                channel.mode = static_cast<uint8_t>(read.integer(1));
+                if (channel.mode == heldMode) {
+                    if (total >= maxKeys) throw std::runtime_error("The stage motion has too many keys and records");
+                    ++total;
+                    for (unsigned axis = 0; axis < count; ++axis) {
+                        channel.value[axis] = read.real();
+                        if (!(std::abs(channel.value[axis]) <= 10000)) {
+                            throw std::runtime_error("Invalid stored stage take value");
+                        }
+                    }
+                } else if (channel.mode == varyingMode) {
+                    const auto keys = read.integer(4);
+                    if (!keys || keys > maxKeys - total) throw std::runtime_error("The stage motion has too many keys and records");
+                    total += keys;
+                    channel.times.reserve(keys);
+                    channel.values.reserve(static_cast<size_t>(keys) * count);
+                    float previous = -1;
+                    for (uint32_t k = 0; k < keys; ++k) {
+                        const float time = read.real();
+                        if (!(time >= 0 && time > previous && time <= lastTime)) {
+                            throw std::runtime_error("Invalid stored stage take key time");
+                        }
+                        channel.times.push_back(time);
+                        previous = time;
+                        for (unsigned axis = 0; axis < count; ++axis) {
+                            const float value = read.real();
+                            if (!(std::abs(value) <= 10000)) throw std::runtime_error("Invalid stored stage take value");
+                            channel.values.push_back(value);
+                        }
+                    }
+                } else {
+                    throw std::runtime_error("Invalid stored stage take channel mode");
+                }
+                clip.channels.push_back(std::move(channel));
+            }
+            group.clips.push_back(std::move(clip));
+        }
+        const auto segments = read.integer(2);
+        if (segments == 0) throw std::runtime_error("Invalid stored stage take segment count");
+        group.segments.reserve(segments);
+        // The encoder allows stop <= duration + 1e-4 on the double song length; the packet keeps float32(duration).
+        const double stopLimit = static_cast<double>(motion.duration) + 0.0002;
+        double previous = 0;
+        for (uint32_t s = 0; s < segments; ++s) {
+            Segment segment;
+            segment.start = read.real64();
+            segment.stop = read.real64();
+            segment.phase = read.real64();
+            segment.rate = read.real64();
+            segment.endTau = read.real64();
+            segment.clip = static_cast<uint8_t>(read.integer(1));
+            segment.flags = static_cast<uint8_t>(read.integer(1));
+            if (segment.clip >= clips || segment.flags > (repeatFlag | restoreFlag | finishedFlag) ||
+                !(segment.start >= previous && segment.start < segment.stop &&
+                  segment.stop <= stopLimit && segment.phase >= 0 && segment.phase <= 100000 &&
+                  segment.rate > 0 && segment.rate <= 4 && segment.endTau >= 0 &&
+                  segment.endTau <= group.clips[segment.clip].length + 0.0001)) {
+                throw std::runtime_error("Invalid or overlapping stored stage take segments");
+            }
+            previous = segment.stop;
+            group.segments.push_back(segment);
+        }
+        motion.storedTakes.push_back(std::move(group));
+    }
+}
+
 inline Motion decode(const uint8_t *data, size_t size, int32_t expectedAsset) {
     if (!data || size > maxBytes || expectedAsset <= 0) throw std::runtime_error("Invalid original stage motion input");
     Reader read(data, size);
     const auto version = read.text(8);
-    const bool memberLighting = version == std::string_view("MVSTG05\0", 8);
+    const bool storedTakes = version == std::string_view("MVSTG06\0", 8);
+    const bool memberLightingVersion = version == std::string_view("MVSTG05\0", 8);
     const bool legacyCameraDepth = version == std::string_view("MVSTG04\0", 8);
-    const bool hasFlags = legacyCameraDepth || memberLighting;
+    const bool hasFlags = legacyCameraDepth || memberLightingVersion || storedTakes;
     const bool legacyLaser = version == std::string_view("MVSTG03\0", 8);
     const bool legacyMaterial = version == std::string_view("MVSTG02\0", 8);
     if ((!hasFlags && !legacyLaser && !legacyMaterial && version != std::string_view("MVSTG01\0", 8)) ||
@@ -209,24 +324,27 @@ inline Motion decode(const uint8_t *data, size_t size, int32_t expectedAsset) {
     const auto count = read.integer(4), sceneSize = read.integer(2), keySize = read.integer(2);
     const auto materialCount = (hasFlags || legacyLaser || legacyMaterial) ? read.integer(4) : 0;
     const auto flags = hasFlags ? read.integer(1) : 0;
-    const auto allowedFlags = cameraDepthFlag | laserFlag | (memberLighting ? memberLightingFlag : 0);
+    const auto allowedFlags = cameraDepthFlag | laserFlag | (memberLightingVersion || storedTakes ? memberLightingFlag : 0) |
+                              (storedTakes ? storedTakesFlag : 0);
     const bool cameraDepth = flags & cameraDepthFlag;
-    if ((legacyCameraDepth && !cameraDepth) || (memberLighting && !(flags & memberLightingFlag)) ||
-        (flags & ~allowedFlags)) {
+    if ((legacyCameraDepth && !cameraDepth) || (memberLightingVersion && !(flags & memberLightingFlag)) ||
+        (storedTakes && !(flags & storedTakesFlag)) || (flags & ~allowedFlags)) {
         throw std::runtime_error("Invalid original stage motion flags");
     }
+    const bool memberLighting = memberLightingVersion || (storedTakes && (flags & memberLightingFlag));
     const bool laser = legacyLaser || (flags & laserFlag);
     if (!(duration > 0 && duration <= 900) || count > maxCurves || materialCount > maxCurves - count ||
-        (legacyMaterial && !materialCount) || (!laser && !memberLighting && count + materialCount == 0) ||
+        (legacyMaterial && !materialCount) || (!laser && !memberLighting && !storedTakes && count + materialCount == 0) ||
         sceneSize > 24 || keySize > 63) {
         throw std::runtime_error("Invalid original stage motion header");
     }
-    Motion motion{read.text(sceneSize), read.text(keySize), duration, cameraDepth, {}, {}, {}, memberLighting};
+    Motion motion{read.text(sceneSize), read.text(keySize), duration, cameraDepth, {}, {}, {}, memberLighting, {}};
     if (!name(motion.scene) || !name(motion.modelKey)) throw std::runtime_error("Invalid original stage motion identity");
     uint32_t total = 0;
     decodeCurves(read, motion.curves, count, total, duration, false);
     decodeCurves(read, motion.materialCurves, materialCount, total, duration, true, cameraDepth);
     if (laser) decodeBeams(read, motion);
+    if (storedTakes) decodeStoredTakes(read, motion, total);
     if (!read.empty()) throw std::runtime_error("Unexpected original stage motion trailing data");
     return motion;
 }
