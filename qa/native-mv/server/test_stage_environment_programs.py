@@ -80,13 +80,26 @@ class St011Tests(unittest.TestCase):
         stage = sifac_stage_source.load_native(Path(os.environ["SIFAC_TEST_STAGE_PAC_DIR"]) / "st011.pac",
                                                skinned_draws=True)
         archive = Path(os.environ["SIFAC_TEST_SH_CUSTOM_PAC"]).read_bytes()
-        out, receipt = plan_environment_programs(stage["sourceMaterialEmission"], archive)
+        sources = stage["sourceMaterialEmission"]
+        # ModTools (889ee84) already drops these bindings at load, by the ll3model program-name rule that this gate
+        # checks against sh_custom.pac; the gate then keeps dairiseki_mt and has nothing left to drop.
+        self.assertIn("Environment cubes dropped because the bound pixel program does not sample tEnvMap: "
+                      "stndgrass_mt, syanderia_mt", stage["notes"])
+        cube, = stage["cubeTextures"]
+        self.assertEqual(cube, "cubemap")  # the cube both materials bind in the source MAD
+        self.assertEqual(sorted(name for name, row in sources.items() if "environmentTexture" in row), ["dairiseki_mt"])
+        self.assertEqual(sources["dairiseki_mt"]["environmentTexture"], cube)
+        out, receipt = plan_environment_programs(sources, archive)
+        self.assertEqual((receipt["realized"], receipt["dropped"]), (["dairiseki_mt"], []))
+        self.assertEqual(out, sources)
+        # The archive gate reaches the same decision on the source binding: syanderia_mt bound to the stage cube.
+        sources = {**sources, "syanderia_mt": {**sources["syanderia_mt"], "environmentTexture": cube}}
+        out, receipt = plan_environment_programs(sources, archive)
         self.assertEqual(receipt["archive"]["sha256"],
                          "d96d2034123726698dfd9d1e3fe690837a0bf39a0a4b344c8f2268b6cfe83ad1")
         self.assertEqual(receipt["realized"], ["dairiseki_mt"])
-        self.assertIn("syanderia_mt", receipt["dropped"])
-        cubes = [n for n in receipt["dropped"] if receipt["materials"][n]["environmentTexture"] in stage["cubeTextures"]]
-        self.assertEqual(cubes, ["syanderia_mt"])
+        self.assertEqual(receipt["dropped"], ["syanderia_mt"])
+        self.assertNotIn("environmentTexture", out["syanderia_mt"])
         row = receipt["materials"]["syanderia_mt"]
         self.assertEqual((row["program"], row["nameRecord"], row["hash"], row["variants"], row["tEnvMapVariants"]),
                          ("ll3model-10000000", 0x843c0, 0x4e7616a4, 32, 0))

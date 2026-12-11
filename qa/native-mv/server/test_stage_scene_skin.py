@@ -55,31 +55,48 @@ def bind_matrix(row):
     return np.asarray([[row[f"e{r}{c}"] for c in range(4)] for r in range(4)], dtype=float)
 
 
-def read_skin(raw):
-    """The Unity data of the one SkinnedMeshRenderer: float32 vertices, bone paths, bind poses, one-hot joints, and
-    the float32 rest TRS of every rig transform (path below the rig root)."""
+def read_skins(raw):
+    """{carrier path: the Unity data of its SkinnedMeshRenderer}: float32 vertices, bone paths, bind poses, the
+    (vertices, 4) joint and weight lanes, the raw bone stream, and the float32 rest TRS of every rig transform
+    (path below the rig root)."""
     env = UnityPy.load(raw)
     _, _, rig = stage_scene_skin._rig_objects(env)
     by_id = {transform.path_id: path for path, (transform, _) in rig.items()}
-    renderers = [obj for obj in env.objects if obj.class_id == 137]
-    assert len(renderers) == 1, len(renderers)
-    renderer = renderers[0].read()
-    mesh = renderer.m_Mesh.deref()
-    handler = MeshHandler(mesh.read())
-    handler.process()
-    weights = np.asarray(handler.m_BoneWeights, dtype=float)
-    joints = np.asarray(handler.m_BoneIndices)
-    assert (weights == [1, 0, 0, 0]).all() and not joints[:, 1:].any()
     rest = {}
     for path, (transform, _) in rig.items():
         tree = transform.read_typetree()
         rest[path] = {prop: [float(tree[field][axis]) for axis in ("xyzw" if prop == "rotation" else "xyz")]
                       for prop, field in FIELDS.items()}
-    return NS(vertices=np.asarray(handler.m_Vertices, dtype=float).reshape(-1, 3), joints=joints[:, 0],
-              bones=[by_id[bone.m_PathID] for bone in renderer.m_Bones],
-              binds=[bind_matrix(row) for row in mesh.read_typetree()["m_BindPose"]],
-              root=by_id[renderer.m_RootBone.m_PathID], rest=rest, renderer=renderers[0].read_typetree(),
-              game=renderer.m_GameObject.read())
+    skins = {}
+    for obj in env.objects:
+        if obj.class_id != 137:
+            continue
+        renderer = obj.read()
+        mesh = renderer.m_Mesh.deref()
+        handler = MeshHandler(mesh.read())
+        handler.process()
+        tree = mesh.read_typetree()
+        vertex = tree["m_VertexData"]
+        count = vertex["m_VertexCount"]
+        root = by_id[renderer.m_RootBone.m_PathID]
+        assert root not in skins, root
+        skins[root] = NS(vertices=np.asarray(handler.m_Vertices, dtype=float).reshape(-1, 3),
+                         joints=np.asarray(handler.m_BoneIndices), weights=np.asarray(handler.m_BoneWeights),
+                         stream=bytes(vertex["m_DataSize"][-32 * count:]),
+                         bones=[by_id[bone.m_PathID] for bone in renderer.m_Bones],
+                         binds=[bind_matrix(row) for row in tree["m_BindPose"]],
+                         root=root, rest=rest, renderer=obj.read_typetree(), game=renderer.m_GameObject.read())
+    return skins
+
+
+def read_skin(raw):
+    """The one SkinnedMeshRenderer of a one-full-weight-joint draw, with its joints as one index per vertex."""
+    skins = read_skins(raw)
+    assert len(skins) == 1, len(skins)
+    skin, = skins.values()
+    assert (skin.weights == [1, 0, 0, 0]).all() and not skin.joints[:, 1:].any()
+    skin.joints = skin.joints[:, 0]
+    return skin
 
 
 def unity_worlds(paths, local_of):
@@ -96,10 +113,13 @@ def unity_worlds(paths, local_of):
 
 
 def cpu_skin(skin, worlds):
-    """bone.localToWorld * bindpose * v for each vertex (one full-weight joint)."""
+    """bone.localToWorld * bindpose * v for each vertex (one full-weight joint: ``joints`` one index per vertex), or
+    the linear blend sum_k weight_k * bone_k.localToWorld * bindpose_k * v (``joints`` and ``weights`` lanes)."""
     matrices = np.asarray([worlds[bone] @ bind for bone, bind in zip(skin.bones, skin.binds)])
-    chosen = matrices[skin.joints]
-    return np.einsum("vij,vj->vi", chosen[:, :3, :], np.column_stack((skin.vertices, np.ones(len(skin.vertices)))))
+    homogeneous = np.column_stack((skin.vertices, np.ones(len(skin.vertices))))
+    if skin.joints.ndim == 1:
+        return np.einsum("vij,vj->vi", matrices[skin.joints][:, :3, :], homogeneous)
+    return np.einsum("vk,vkij,vj->vi", skin.weights, matrices[skin.joints][:, :, :3, :], homogeneous)
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -132,7 +152,7 @@ class SkinnedRowValidationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, message):
             add_skinned_draws(b"", stage, b"")
 
-    def test_rows_need_an_identity_carrier_full_weights_and_affine_binds(self):
+    def test_rows_need_an_identity_carrier_weighted_joints_and_affine_binds(self):
         self.refuse({"hierarchy": {"nodes": [], "materials": []}}, "Choose a stage with skinned draws")
         self.refuse({"hierarchy": {"nodes": [], "materials": []}, "skinnedDraws": []},
                     "Choose a stage with skinned draws")
@@ -147,12 +167,92 @@ class SkinnedRowValidationTest(unittest.TestCase):
         self.refuse(_stage(_row(bones=[1, 1], bindPoses=[IDENTITY_BIND] * 2)), "invalid bone bindings")
         self.refuse(_stage(_row(bindPoses=[{**IDENTITY_BIND, "e30": .5}])), "finite affine bind")
         self.refuse(_stage(_row(bindPoses=[])), "finite affine bind")
-        self.refuse(_stage(_row(weights=[[.5, .5, 0., 0.]] * 3)), "one full-weight joint per vertex")
-        self.refuse(_stage(_row(joints=[[0, 1, 0, 0]] * 3)), "one full-weight joint per vertex")
-        self.refuse(_stage(_row(joints=[[1, 0, 0, 0]] * 3)), "one full-weight joint per vertex")
-        self.refuse(_stage(_row(joints=[[0, 0, 0, 0]] * 2, weights=[[1., 0., 0., 0.]] * 2)),
-                    "one full-weight joint per vertex")
+        self.refuse(_stage(_row(weights=[[.5, .4, 0., 0.]] * 3)), WEIGHTS)
+        self.refuse(_stage(_row(joints=[[0, 1, 0, 0]] * 3)), WEIGHTS)
+        self.refuse(_stage(_row(joints=[[1, 0, 0, 0]] * 3)), WEIGHTS)
+        self.refuse(_stage(_row(joints=[[0, 0, 0, 0]] * 2, weights=[[1., 0., 0., 0.]] * 2)), WEIGHTS)
         self.refuse({**_stage(_row()), "skinnedDraws": [_row(), _row()]}, "share one carrier")
+
+
+WEIGHTS = "one to four weighted joints per vertex, weights summing to 1"
+# Root, two joints and a second-level joint, then the carrier: bones [1, 0, 3, 2] are A, Root, B/C, B.
+BLEND_NODES = [_node("Root"), _node("A", 0), _node("B", 0), _node("C", 2), _node("StageSkin0")]
+
+
+def _blend(joints, weights, bones=(1, 0, 3, 2)):
+    count = len(joints)
+    return {"node": len(BLEND_NODES) - 1,
+            "submesh": {"material": 0, "positions": [[float(i), 0., 0.] for i in range(count)],
+                        "triangles": [[0, 1, 2]]},
+            "bones": list(bones), "bindPoses": [dict(IDENTITY_BIND)] * len(bones), "joints": joints,
+            "weights": weights}
+
+
+def _skin(row, nodes=BLEND_NODES):
+    return stage_scene_skin._skin(row, nodes, stage_scene_skin._node_paths(nodes))
+
+
+class BlendedRowTest(unittest.TestCase):
+    """Rows with two to four weighted joints per vertex: accepted as ModTools gives them, written strongest first."""
+
+    def test_two_to_four_influences_are_ordered_strongest_first_and_ties_by_joint(self):
+        joints = [[0, 0, 0, 0], [0, 1, 0, 0], [0, 1, 2, 0], [0, 1, 2, 3], [1, 2, 0, 0], [0, 3, 0, 0]]
+        weights = [[1, 0, 0, 0], [.25, .75, 0, 0], [.2, .5, .3, 0], [.1, .2, .3, .4], [.5, .5, 0, 0],
+                   [.4, .6, -0., 0]]
+        carrier, bones, submesh, binds, written, lanes = _skin(_blend(joints, weights))
+        self.assertEqual((carrier, bones), ("StageSkin0", ["Root/A", "Root", "Root/B/C", "Root/B"]))
+        self.assertEqual((written.dtype, lanes.dtype), (np.uint32, np.float32))
+        np.testing.assert_array_equal(written, [[0, 0, 0, 0], [1, 0, 0, 0], [1, 2, 0, 0], [3, 2, 1, 0],
+                                                [1, 2, 0, 0], [3, 0, 0, 0]])
+        np.testing.assert_array_equal(lanes, np.float32([[1, 0, 0, 0], [.75, .25, 0, 0], [.5, .3, .2, 0],
+                                                         [.4, .3, .2, .1], [.5, .5, 0, 0], [.6, .4, 0, 0]]))
+        self.assertFalse(np.signbit(lanes).any())  # the -0. slot is written as +0.
+        # The order changes no blended position: the same (joint, weight) pairs per vertex.
+        for vertex in range(len(joints)):
+            self.assertEqual(sorted(zip(written[vertex].tolist(), lanes[vertex].tolist())),
+                             sorted(zip(joints[vertex], np.float32(weights[vertex]).tolist())))
+
+    def test_a_rigid_row_keeps_its_lanes(self):
+        joints = [[2, 0, 0, 0], [0, 0, 0, 0], [3, 0, 0, 0]]
+        *_, written, lanes = _skin(_blend(joints, [[1., 0., 0., 0.]] * 3))
+        np.testing.assert_array_equal(written, joints)
+        np.testing.assert_array_equal(lanes, [[1, 0, 0, 0]] * 3)
+
+    def test_a_sum_within_the_tolerance_and_a_repeated_joint_are_accepted(self):
+        *_, written, lanes = _skin(_blend([[0, 1, 0, 0], [0, 0, 0, 0]] + [[0, 0, 0, 0]],
+                                          [[.5, .4999995, 0, 0], [.5, .5, 0, 0], [1, 0, 0, 0]]))
+        np.testing.assert_array_equal(written[:2], [[0, 1, 0, 0], [0, 0, 0, 0]])
+        np.testing.assert_array_equal(lanes[:2], np.float32([[.5, .4999995, 0, 0], [.5, .5, 0, 0]]))
+
+    def test_invalid_weights_are_refused(self):
+        def refuse(joints, weights, **row):
+            with self.assertRaisesRegex(ValueError, WEIGHTS):
+                _skin({**_blend(joints, weights), **row})
+
+        good = [[0, 1, 0, 0]] * 3
+        refuse(good, [[.5, .4, 0, 0]] * 3)                              # sum off
+        refuse(good, [[.5, .499998, 0, 0]] * 3)                         # sum off by more than 1e-6
+        refuse(good, [[1.1, -.1, 0, 0]] * 3)                            # negative
+        refuse(good, [[float("nan"), 0, 0, 0]] * 3)                     # not finite
+        refuse(good, [[float("inf"), 0, 0, 0]] * 3)
+        refuse([[0, 1, 2, 0]] * 3, [[.5, .5, 0, 0]] * 3)                # padded slot with a non-zero joint
+        refuse(good, [[1 - 1e-50, 1e-50, 0, 0]] * 3)                    # a weight that is 0 in float32
+        refuse(good, [[0, 0, 0, 0]] * 3)                                # no weighted joint
+        refuse([[0, 1, 2, 3, 0]] * 3, [[.2] * 5] * 3)                   # more than four influences
+        refuse([[0, 1, 0]] * 3, [[.5, .5, 0]] * 3)                      # fewer than four lanes
+        refuse([[0, 4, 0, 0]] * 3, [[.5, .5, 0, 0]] * 3)                # joint past the bone list
+        refuse([[0, -1, 0, 0]] * 3, [[.5, .5, 0, 0]] * 3)               # negative joint
+        refuse([[0., 1., 0., 0.]] * 3, [[.5, .5, 0, 0]] * 3)            # joints are not integers
+        refuse([[0, 1, 0, 0]] * 2, [[.5, .5, 0, 0]] * 2,                # not one lane row per vertex
+               submesh=_blend(good, [[.5, .5, 0, 0]] * 3)["submesh"])
+
+    def test_the_bone_limit_is_a_stock_member_skin(self):
+        nodes = [_node("Root")] + [_node(f"J{i}", 0) for i in range(117)] + [_node("StageSkin0")]
+        row = {**_blend([[0, 115, 0, 0]] * 3, [[.5, .5, 0, 0]] * 3, bones=list(range(1, 117))), "node": 118}
+        self.assertEqual(stage_scene_skin.MAX_BONES, 116)
+        self.assertEqual(len(_skin(row, nodes)[1]), 116)
+        with self.assertRaisesRegex(ValueError, "invalid bone bindings"):
+            _skin({**row, "bones": list(range(1, 118)), "bindPoses": [IDENTITY_BIND] * 117}, nodes)
 
 
 class PrepareStageSkinnedDrawsTest(unittest.TestCase):
@@ -291,31 +391,45 @@ def _unit(values):
     return values / np.linalg.norm(values)
 
 
-def synthetic_source():
-    """A noesis-like model: Root -> A -> B, a static panel and a flag-like draw (two vertices on A, two on B)
-    with arbitrary affine MTXP matrices F_k (world_k(t) = W_k(t) F_k v_raw; Noesis bakes with P = W_A F_A)."""
+RIGID_SKIN = [[(1, 1.)], [(1, 1.)], [(2, 1.)], [(2, 1.)]]
+# Source (joint, weight) influences of six vertices: one to four joints, an equal pair (2, 3) and Root weighted.
+BLENDED_SKIN = [[(1, 1.)], [(1, .25), (2, .75)], [(1, .2), (2, .3), (3, .5)], [(0, .1), (1, .2), (2, .3), (3, .4)],
+                [(2, .5), (3, .5)], [(3, .6), (0, .4)]]
+
+
+def synthetic_source(skin=RIGID_SKIN):
+    """A noesis-like model: Root -> A -> B (and Root -> C unless rigid), a static panel and a flag-like draw
+    (RIGID_SKIN: two vertices on A, two on B; BLENDED_SKIN: up to four weighted joints per vertex) with arbitrary
+    affine MTXP matrices F_k (world_k(t) = W_k(t) F_k v_raw; Noesis bakes with P = W_A F_A)."""
     root = trs((2., 3., -4.), _unit((0, .3, 0, 1)), (1., 1., 1.))
     a = trs((1., 2., 3.), _unit((0, 0, .4, 1)), (1., 1., 1.))
     b = trs((0., 1.5, 0.), _unit((.2, .1, 0, 1)), (1., 1., 1.))
+    c = trs((-1., .5, 2.), _unit((.1, -.3, .2, 1)), (1., 1., 1.))
     bones = [NS(index=0, parent_index=-1, name="Root", local_matrix=NS(m=root.T)),
              NS(index=1, parent_index=0, name="A", local_matrix=NS(m=a.T)),
-             NS(index=2, parent_index=1, name="B", local_matrix=NS(m=b.T))]
-    worlds = {0: root, 1: root @ a, 2: root @ a @ b}
+             NS(index=2, parent_index=1, name="B", local_matrix=NS(m=b.T)),
+             NS(index=3, parent_index=0, name="C", local_matrix=NS(m=c.T))][:3 + (skin is not RIGID_SKIN)]
+    worlds = {0: root, 1: root @ a, 2: root @ a @ b, 3: root @ c}
     files = {}
-    for joint, seed in ((1, 3), (2, 4)):
+    for joint, seed in ((1, 3), (2, 4), (3, 5), (0, 6)):
         rng = np.random.default_rng(seed)
         files[joint] = trs(rng.normal(size=3), _unit(rng.normal(size=4)), (1.2, .9, 1.1))
-    raw = np.asarray([[.1, .2, .3], [1., .2, -.4], [.3, 1.1, .2], [-.5, .4, .9]])
+    raw = np.asarray([[.1, .2, .3], [1., .2, -.4], [.3, 1.1, .2], [-.5, .4, .9], [.7, -.3, .5], [-.2, .9, -.6]])
+    raw = raw[:len(skin)]
     pre = worlds[1] @ files[1]
-    flag = NS(positions=raw @ pre[:3, :3].T + pre[:3, 3], triangles=[(0, 1, 2), (1, 3, 2)],
-              skin=[[(1, 1.)], [(1, 1.)], [(2, 1.)], [(2, 1.)]], material_name="flag_mt", normals=[(0., 1., 0.)] * 4,
-              tangents=[], binormals=[], colors=[(255, 255, 255, 255)] * 4, uvs=[(0, 0), (1, 0), (0, 1), (1, 1)],
-              uvs2=[], bind_transform=NS(m=pre.T))
+    count = len(raw)
+    flag = NS(positions=raw @ pre[:3, :3].T + pre[:3, 3], triangles=[(0, 1, 2), (1, 3, 2), (2, 3, 4), (3, 5, 4)][
+              :count - 2], skin=skin, material_name="flag_mt", normals=[(0., 1., 0.)] * count,
+              tangents=[], binormals=[], colors=[(255, 255, 255, 255)] * count,
+              uvs=[(0, 0), (1, 0), (0, 1), (1, 1), (.5, 0), (0, .5)][:count], uvs2=[], bind_transform=NS(m=pre.T))
     panel = NS(positions=[(0., 0., 0.), (1., 0., 0.), (0., 1., 0.)], triangles=[(0, 1, 2)], skin=[],
                material_name="panel_mt", normals=[], tangents=[], binormals=[], colors=[], uvs=[], uvs2=[])
     model = NS(bones=bones, submeshes=[panel, flag],
                materials=[NS(name=name, diffuse_tex="", ambient=(1., 1., 1., 1.)) for name in ("panel_mt", "flag_mt")])
-    palettes = {id(flag): (flag, {joint: NS(m=matrix.T) for joint, matrix in files.items()})}
+    weighted = {joint for row in skin for joint, _ in row}
+    # The ModTools palette entry: the draw, {joint: MTXP}, the BML MESH weight count and the vertices with
+    # decoded weights the engine does not read.
+    palettes = {id(flag): (flag, {joint: NS(m=files[joint].T) for joint in weighted}, 4, 0)}
     stage = sifac_native_stage.build_hierarchy(model, {}, skinned_draws=True, bind_palettes=palettes)
     return stage, raw, worlds, files
 
@@ -339,7 +453,7 @@ class StockSkinnedDrawTest(unittest.TestCase):
         self.assertEqual(self.skin_receipt, {"skinnedDraws": [
             {"path": "StageSkin0", "material": "flag_mt", "vertices": 4, "triangles": 2,
              "bones": ["Root/A", "Root/A/B"],
-             "lightmapIndex": self.receipt["neutralLightmap"], "verticesPerBone": [2, 2]}]})
+             "lightmapIndex": self.receipt["neutralLightmap"], "verticesPerBone": [2, 2], "maxInfluences": 1}]})
         self.assertEqual((self.receipt["draws"], self.receipt["vertices"]), (1, 3))  # rigid counts stay rigid-only
         skin = read_skin(self.written)
         self.assertEqual((skin.root, skin.game.m_Name, skin.game.m_IsActive), ("StageSkin0", "StageSkin0", True))
@@ -379,6 +493,11 @@ class StockSkinnedDrawTest(unittest.TestCase):
                                    for vertex, joint in zip(self.raw_vertices, (1, 1, 2, 2))]) * [1, 1, -1]
             self.assertLess(np.abs(cpu_skin(skin, worlds) - expected).max(), 1e-5, moved)
 
+    def test_a_rigid_row_writes_the_full_weight_bone_stream_as_before(self):
+        skin = read_skin(self.written)
+        np.testing.assert_array_equal(skin.joints, [0, 0, 1, 1])
+        self.assertEqual(skin.stream, b"".join(pack("<4f4I", 1, 0, 0, 0, joint, 0, 0, 0) for joint in (0, 0, 1, 1)))
+
     def test_refusals(self):
         with self.assertRaisesRegex(ValueError, "Android skin template"):
             add_skinned_draws(self.rigid, self.stage, (Path(_STOCK) / "stage.unity3d").read_bytes())
@@ -389,6 +508,180 @@ class StockSkinnedDrawTest(unittest.TestCase):
             add_skinned_draws(self.rigid, moved, self.template)
         with self.assertRaisesRegex(ValueError, "Transform-only node"):
             add_skinned_draws(self.written, self.stage, self.template)
+
+
+def strongest_first(joints, weights):
+    """The expected written lanes of a row: each vertex's weighted (joint, float32 weight) pairs, larger weight
+    first, then the lower joint, padded with (0, 0)."""
+    lanes = []
+    for row_joints, row_weights in zip(joints, weights):
+        pairs = sorted(((-np.float32(weight), joint) for joint, weight in zip(row_joints, row_weights) if weight > 0))
+        lanes.append([(joint, -weight) for weight, joint in pairs] + [(0, np.float32(0))] * (4 - len(pairs)))
+    lanes = np.asarray(lanes, dtype=object)
+    return lanes[:, :, 0].astype(np.uint32), lanes[:, :, 1].astype(np.float32)
+
+
+def bone_stream(joints, weights):
+    return b"".join(pack("<4f4I", *map(float, lane_weights), *map(int, lane_joints))
+                    for lane_joints, lane_weights in zip(joints, weights))
+
+
+def bent_worlds(skin, paths, seed, extent):
+    """Unity worlds of ``paths`` with every one of them bent by its own small rotation and translation."""
+    rng = np.random.default_rng(seed)
+    bends = {path: trs(rng.normal(size=3) * .05 * extent, _unit(np.append(rng.normal(size=3) * .1, 1.)),
+                       (1., 1., 1.)) for path in paths}
+
+    def local(path, prop):
+        if path not in bends:
+            return skin.rest[path][prop]
+        unity = trs(*(skin.rest[path][key] for key in ("translation", "rotation", "scale"))) @ bends[path]
+        return sifac_stage_geometry._trs(unity)[prop]
+
+    return unity_worlds(paths, local)
+
+
+def rest_worlds(skin, paths):
+    return unity_worlds(paths, lambda path, prop: skin.rest[path][prop])
+
+
+@unittest.skipUnless(_STOCK and _SKIN, "Set ELICHIKA_TEST_STAGE_BLEND_STOCK (the Android stage.unity3d) and "
+                     "ELICHIKA_TEST_STAGE_SKIN_TEMPLATE (an Android bundle with a SkinnedMeshRenderer).")
+class StockBlendedDrawTest(unittest.TestCase):
+    """The synthetic flag with one to four weighted joints per vertex (BLENDED_SKIN) through the stock pass."""
+
+    @classmethod
+    def setUpClass(cls):
+        from stage_scene_hierarchy import replace_hierarchy
+
+        cls.stage, cls.raw_vertices, cls.worlds, cls.files = synthetic_source(BLENDED_SKIN)
+        image = Image.new("RGBA", (1, 1), (255, 255, 255, 255))
+        cls.rigid, cls.receipt = replace_hierarchy((Path(_STOCK) / "stage.unity3d").read_bytes(),
+                                                   cls.stage["hierarchy"], [image], neutral_lightmap=True)
+        cls.written, cls.skin_receipt = add_skinned_draws(cls.rigid, cls.stage, Path(_SKIN).read_bytes(),
+                                                          neutral_lightmap=cls.receipt["neutralLightmap"])
+        cls.skin, = read_skins(cls.written).values()
+
+    def test_receipt_counts_every_weighted_vertex_of_a_bone(self):
+        self.assertEqual(self.skin_receipt, {"skinnedDraws": [
+            {"path": "StageSkin0", "material": "flag_mt", "vertices": 6, "triangles": 4,
+             "bones": ["Root", "Root/A", "Root/C", "Root/A/B"], "lightmapIndex": self.receipt["neutralLightmap"],
+             "verticesPerBone": [2, 4, 4, 4], "maxInfluences": 4}]})
+
+    def test_lanes_are_written_strongest_first_with_the_authored_binds(self):
+        # Bone lanes in hierarchy order: Root 0, A 1, C 2, B 3. The equal B/C pair keeps the lower lane first.
+        joints = [[1, 0, 0, 0], [3, 1, 0, 0], [2, 3, 1, 0], [2, 3, 1, 0], [2, 3, 0, 0], [2, 0, 0, 0]]
+        weights = np.float32([[1, 0, 0, 0], [.75, .25, 0, 0], [.5, .3, .2, 0], [.4, .3, .2, .1], [.5, .5, 0, 0],
+                              [.6, .4, 0, 0]])
+        np.testing.assert_array_equal(self.skin.joints, joints)
+        np.testing.assert_array_equal(self.skin.weights, weights)
+        self.assertEqual(self.skin.stream, bone_stream(joints, weights))
+        row, = self.stage["skinnedDraws"]
+        self.assertTrue(np.allclose(self.skin.binds, [bind_matrix(bind) for bind in row["bindPoses"]],
+                                    rtol=1e-6, atol=1e-6))
+
+    def test_cpu_skin_equals_the_engine_formula_at_rest_and_in_motion(self):
+        names = {"Root": 0, "Root/A": 1, "Root/A/B": 2, "Root/C": 3}
+        for moved in (False, True):
+            worlds = bent_worlds(self.skin, names, 7, 1.) if moved else rest_worlds(self.skin, names)
+            source = {index: AXIS @ worlds[path] @ AXIS for path, index in names.items()}
+            expected = np.asarray([sum(weight * (source[joint] @ self.files[joint] @ np.append(vertex, 1.))[:3]
+                                       for joint, weight in influences)
+                                   for vertex, influences in zip(self.raw_vertices, BLENDED_SKIN)]) * [1, 1, -1]
+            self.assertLess(np.abs(cpu_skin(self.skin, worlds) - expected).max(), 1e-5, moved)
+
+
+# --------------------------------------------------------------------------------------------------------------
+# Original blended stage flags: st014 (two joints per vertex) and st003 (seagull, four after the port reduction)
+# --------------------------------------------------------------------------------------------------------------
+
+_STAGE_PACS = os.environ.get("SIFAC_TEST_STAGE_PAC_DIR")
+# stage: [(carrier, material, vertices, bones, vertices by weighted-joint count)] of its skinned draws
+BLENDED_STAGES = {"st014": [("StageSkin0", "flags_mt", 479, 8, [0, 446, 33]),
+                            ("StageSkin1", "flags_mt", 479, 8, [0, 446, 33])],
+                  "st003": [("StageSkin0", "kamome_mt", 2880, 90, [0, 212, 648, 1644, 376])]}
+
+
+@unittest.skipUnless(_STAGE_PACS and _STOCK and _SKIN and os.environ.get("SIFAC_TOOLS_DIR"),
+                     "Set SIFAC_TEST_STAGE_PAC_DIR (the SIFAC stage PACs), ELICHIKA_TEST_STAGE_BLEND_STOCK, "
+                     "ELICHIKA_TEST_STAGE_SKIN_TEMPLATE and SIFAC_TOOLS_DIR.")
+class BlendedStageSkinTest(unittest.TestCase):
+    """The st014 flags and the st003 seagull (load_native(skinned_draws=True)) through replace_hierarchy and
+    add_skinned_draws: the written meshes keep each row's bones, binds and weighted joints (strongest first), and
+    their CPU skin is the linear blend of the row at rest and with every bone of the draw moved.
+
+    The rigid stage gets 1x1 stand-in textures: decoded to RGBA32, the st003 (65.6 MiB) and st014 (109.7 MiB)
+    textures exceed MAX_TEXTURE_BYTES, which replace_hierarchy refuses; the skinned pass reads no texture."""
+
+    @classmethod
+    def setUpClass(cls):
+        from stage_scene_hierarchy import replace_hierarchy
+
+        stock, template = (Path(_STOCK) / "stage.unity3d").read_bytes(), Path(_SKIN).read_bytes()
+        image = Image.new("RGBA", (1, 1), (255, 255, 255, 255))
+        cls.built = {}
+        for name in BLENDED_STAGES:
+            stage = sifac_stage_source.load_native(Path(_STAGE_PACS) / f"{name}.pac", skinned_draws=True)
+            rigid, receipt = replace_hierarchy(stock, stage["hierarchy"], [image] * len(stage["textures"]),
+                                               neutral_lightmap=True)
+            written, skin_receipt = add_skinned_draws(rigid, stage, template,
+                                                      neutral_lightmap=receipt["neutralLightmap"])
+            cls.built[name] = NS(stage=stage, receipt=receipt, skin_receipt=skin_receipt, skins=read_skins(written),
+                                 paths=stage_scene_skin._node_paths(stage["hierarchy"]["nodes"]))
+
+    def draws(self):
+        for name, expected in BLENDED_STAGES.items():
+            built = self.built[name]
+            rows = built.stage["skinnedDraws"]
+            self.assertEqual(len(rows), len(expected), name)
+            for row, receipt, draw in zip(rows, built.skin_receipt["skinnedDraws"], expected):
+                yield name, built, row, receipt, draw, built.skins[draw[0]]
+
+    def test_the_seagull_is_the_port_reduction_and_the_flags_are_authored(self):
+        self.assertNotIn("skinWeightReductions", self.built["st014"].stage)
+        reduction, = self.built["st003"].stage["skinWeightReductions"]
+        self.assertEqual((reduction["material"], reduction["maxSourceInfluences"], reduction["reducedVertices"]),
+                         ("kamome_mt", 5, 339))
+
+    def test_receipt_counts_every_weighted_vertex_of_a_bone(self):
+        for name, built, row, receipt, (carrier, material, vertices, bones, histogram), _ in self.draws():
+            per_bone = [sum(any(joint == bone and weight > 0 for joint, weight in zip(joints, weights))
+                            for joints, weights in zip(row["joints"], row["weights"])) for bone in range(bones)]
+            self.assertEqual(receipt, {"path": carrier, "material": material, "vertices": vertices,
+                                       "triangles": len(row["submesh"]["triangles"]),
+                                       "bones": [built.paths[bone] for bone in row["bones"]],
+                                       "lightmapIndex": built.receipt["neutralLightmap"],
+                                       "verticesPerBone": per_bone, "maxInfluences": len(histogram) - 1}, name)
+
+    def test_written_mesh_round_trips_joints_weights_and_binds(self):
+        for name, built, row, _, (carrier, _, vertices, bones, histogram), skin in self.draws():
+            self.assertEqual((skin.root, skin.game.m_IsActive, len(skin.vertices)), (carrier, True, vertices), name)
+            self.assertEqual(skin.bones, [built.paths[bone] for bone in row["bones"]], name)
+            self.assertEqual(len(skin.binds), bones)
+            self.assertTrue(np.allclose(skin.binds, [bind_matrix(bind) for bind in row["bindPoses"]],
+                                        rtol=1e-6, atol=1e-6), name)
+            self.assertTrue(np.allclose(skin.vertices, row["submesh"]["positions"], rtol=1e-6, atol=1e-5), name)
+            joints, weights = strongest_first(row["joints"], row["weights"])
+            np.testing.assert_array_equal(skin.joints, joints, name)
+            np.testing.assert_array_equal(skin.weights, weights, name)
+            self.assertEqual(skin.stream, bone_stream(joints, weights), name)
+            self.assertEqual(np.bincount((skin.weights > 0).sum(axis=1)).tolist(), histogram, name)
+
+    def test_cpu_skin_equals_the_linear_blend_formula_at_rest_and_in_motion(self):
+        for index, (name, built, row, _, draw, skin) in enumerate(self.draws()):
+            positions = np.column_stack((np.asarray(row["submesh"]["positions"]), np.ones(len(skin.vertices))))
+            extent = float(np.ptp(positions[:, :3], axis=0).max())
+            binds = [bind_matrix(bind) for bind in row["bindPoses"]]
+            for moved in (False, True):
+                worlds = (bent_worlds(skin, skin.bones, index, extent) if moved
+                          else rest_worlds(skin, skin.bones))
+                matrices = [worlds[path] @ bind for path, bind in zip(skin.bones, binds)]
+                # The row as ModTools gives it (float64, authored lane order): sum_k w_k * W_k * B_k * v.
+                expected = np.asarray([sum(weight * (matrices[joint] @ vertex)[:3]
+                                           for joint, weight in zip(joints, weights) if weight > 0)
+                                       for vertex, joints, weights in zip(positions, row["joints"], row["weights"])])
+                delta = np.abs(cpu_skin(skin, worlds) - expected).max() / max(1., np.abs(expected).max())
+                self.assertLess(delta, 2e-6, (name, draw[0], moved))
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -540,7 +833,7 @@ class St011FlagSkinTest(unittest.TestCase):
                          "Bone001/Bone002/Bone003", "Bone008/Bone009/Bone010", "Bone001/Bone002/Bone003/Bone004",
                          "Bone008/Bone009/Bone010/Bone011")],
                      "lightmapIndex": self.receipt["neutralLightmap"],
-                     "verticesPerBone": [5, 310, 5, 5, 5, 5, 5, 5, 5]}]
+                     "verticesPerBone": [5, 310, 5, 5, 5, 5, 5, 5, 5], "maxInfluences": 1}]
         self.assertEqual(self.receipt["skinnedDraws"], expected)
         # The rigid inventory excludes the flag (85 of the 86 source draws), on both stages.
         self.assertEqual((self.receipt["draws"], self.receipt["vertices"], self.receipt["triangles"]),

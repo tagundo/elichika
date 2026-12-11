@@ -167,9 +167,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
 
     ``skinned_draws`` (default off = the previous behaviour, where a source draw bound to several joints is
     rejected; requires ``skin_template``, an Android bundle with a stock SkinnedMeshRenderer): read the source draws
-    whose vertices each have one full-weight joint over several joints (``load_native(skinned_draws=True)``) and
+    bound to several joints, each vertex with one to four weighted joints (``load_native(skinned_draws=True)``), and
     install each as a SkinnedMeshRenderer on its identity carrier node after the rigid hierarchy
-    (``stage_scene_skin``, A1): BML joints as bones, the authored MTXP inverse binds and 1-weight bone weights.
+    (``stage_scene_skin``, A1): BML joints as bones, the authored MTXP inverse binds and the source weights.
     The rigid geometry counts are unchanged; the receipt gains ``skinnedDraws``.
 
     ``node_near_fade`` (default None = the previous behaviour; only together with ``source_render_states``):
@@ -492,7 +492,7 @@ def main():
                         help="With --l0-lane-ends and --byte-quantized-ramps: material curves follow the same lanes "
                              "(play to the take end, hold, cue fade of Mod.a).")
     parser.add_argument("--skinned-draws", action="store_true",
-                        help="Install source draws bound to several joints (one full-weight joint per vertex) as "
+                        help="Install source draws bound to several joints (one to four weighted joints per vertex) as "
                              "SkinnedMeshRenderers with the authored BML inverse binds (needs --skin-template).")
     parser.add_argument("--skin-template", type=Path,
                         help="Android bundle with a stock SkinnedMeshRenderer for --skinned-draws.")

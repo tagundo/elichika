@@ -4,9 +4,17 @@
 pass runs on its output: each ``stage["skinnedDraws"]`` row (``sifac_native_stage.build_hierarchy(...,
 skinned_draws=True)``) becomes a SkinnedMeshRenderer on its identity carrier node. The mesh uses the stock stage
 template layout (``_write_geometry``) with the laser rig's separate bone stream (``add_skin_stream``), the authored
-BML inverse binds and one full-weight joint per vertex. The renderer uses the stock member SkinnedMeshRenderer ABI
+BML inverse binds and the row's joint weights. The renderer uses the stock member SkinnedMeshRenderer ABI
 (``renderer_type`` / ``install_renderer``), the palette material of the source draw, the stock stage renderer's
 sorting, probe, motion-vector and shadow fields, and the lightmap binding of the imported rigid draws.
+
+A row gives each vertex one to four weighted joints (the Unity 2018.4 skin limit; ModTools fits the source to it):
+weights finite and >= 0, summing to 1 within 1e-6, unused slots as joint 0 with weight 0. One full-weight joint
+per vertex (st011 flag) is the rigid case; st014, st015 and st105 flags blend two joints, the st003 seagull up to
+four. Each vertex's influences are written strongest first (ties: lower joint index), so a lower renderer
+quality would keep the strongest bones; the blend is a sum, so the skinned position does not change, and a rigid
+row is written byte for byte as before. The receipt counts, per bone, the vertices it weights (``verticesPerBone``)
+and the largest number of weighted joints of one vertex (``maxInfluences``).
 """
 
 import math
@@ -24,9 +32,13 @@ from stage_timeline_laser import add_skin_stream
 
 
 MAX_SKINNED_DRAWS = 16
-MAX_BONES = 64
+MAX_BONES = 116  # as many as a stock SIFAS member SkinnedMeshRenderer binds (nico-zd skin template)
+MAX_INFLUENCES = 4  # the Unity 2018.4 skin: four bone weights per vertex (install_renderer: m_Quality 4)
+WEIGHT_SUM_TOLERANCE = 1e-6
 SKIN_TEMPLATE_CLASS = 137
 _ROW = {"node", "submesh", "bones", "bindPoses", "joints", "weights"}
+_WEIGHTS = ("A skinned stage draw needs one to four weighted joints per vertex, weights summing to 1 and unused "
+            "slots as joint 0 with weight 0.")
 _STOCK_FIELDS = ("m_SortingLayerID", "m_SortingLayer", "m_SortingOrder", "m_RenderingLayerMask", "m_LightProbeUsage",
                  "m_ReflectionProbeUsage", "m_MotionVectors", "m_CastShadows", "m_ReceiveShadows")
 _IDENTITY = {"translation": [0., 0., 0.], "rotation": [0., 0., 0., 1.], "scale": [1., 1., 1.]}
@@ -115,13 +127,18 @@ def _skin(row, nodes, paths):
             "A skinned stage draw needs a material.")
     joints, weights = np.asarray(row["joints"]), np.asarray(row["weights"])
     count = len(submesh.get("positions") or ())
-    require(count and joints.shape == weights.shape == (count, 4) and joints.dtype.kind in "iu"
-            and weights.dtype.kind in "iuf" and (joints[:, 0] >= 0).all() and (joints[:, 0] < len(bones)).all()
-            and not joints[:, 1:].any() and (weights == [1, 0, 0, 0]).all(),
-            "A skinned stage draw needs one full-weight joint per vertex.")
+    require(count and joints.shape == weights.shape == (count, MAX_INFLUENCES) and joints.dtype.kind in "iu"
+            and weights.dtype.kind in "iuf" and (joints >= 0).all() and (joints < len(bones)).all()
+            and np.isfinite(weights).all() and (weights >= 0).all()
+            and (np.abs(weights.sum(axis=1) - 1) <= WEIGHT_SUM_TOLERANCE).all(), _WEIGHTS)
+    joints, weights = joints.astype(np.uint32), weights.astype(np.float32) + np.float32(0)  # + 0: no -0.0 lane
+    require(not joints[weights == 0].any() and (weights > 0).any(axis=1).all(), _WEIGHTS)
+    # Strongest influence first (ties: lower joint), so a lower renderer quality keeps the strongest bones. The
+    # blend is a sum, so the order does not change the skinned position. Unused slots stay last as (0, 0).
+    order = np.lexsort((joints, -weights), axis=1)
+    joints, weights = np.take_along_axis(joints, order, axis=1), np.take_along_axis(weights, order, axis=1)
     bind_rows = [{key: float(bind[key]) for key in _MATRIX_KEYS} for bind in binds]
-    return (paths[node], [paths[bone] for bone in bones], submesh, bind_rows, joints.astype(np.uint32),
-            weights.astype(np.float32))
+    return paths[node], [paths[bone] for bone in bones], submesh, bind_rows, joints, weights
 
 
 def _stock_draw_of(env):
@@ -187,7 +204,7 @@ def add_skinned_draws(raw, stage, skin_template, *, neutral_lightmap=None):
     for (carrier, bone_paths, _, binds, joints, weights), (mesh_id, material, name, counts) in zip(skins, staged):
         transform, game = rig[carrier]
         mesh = mesh_file.objects[mesh_id]
-        original, indices = add_skin_stream(mesh, joints, len(binds))
+        original, indices = add_skin_stream(mesh, joints, len(binds), weights)
         tree = _current_tree(mesh)
         tree["m_BindPose"] = binds
         mesh.save_typetree(tree)
@@ -208,9 +225,12 @@ def add_skinned_draws(raw, stage, skin_template, *, neutral_lightmap=None):
         game.save_typetree(game_tree)
         installed.append((renderer_id, game.path_id, mesh_id, transform.path_id, bone_ids, binds, joints, weights,
                           original, indices, material))
+        weighted = np.zeros((len(joints), len(bone_paths)), dtype=bool)
+        weighted[np.nonzero(weights > 0)[0], joints[weights > 0]] = True
         receipt.append({"path": carrier, "material": name, "vertices": counts[0], "triangles": counts[1],
                         "bones": bone_paths, "lightmapIndex": binding["m_LightmapIndex"],
-                        "verticesPerBone": np.bincount(joints[:, 0], minlength=len(bone_paths)).tolist()})
+                        "verticesPerBone": weighted.sum(axis=0).tolist(),
+                        "maxInfluences": int((weights > 0).sum(axis=1).max())})
 
     written = env.file.save(packer="lz4")
     require(scene_identity(written) == expected_scene, "The skinned draws changed the original stage scene identity.")

@@ -128,7 +128,12 @@ def check_baseline(mesh, preset):
             "The scene mesh differs from the source tick-zero crossed grids.")
 
 
-def add_skin_stream(mesh, joints, bind_count):
+def add_skin_stream(mesh, joints, bind_count, weights=None):
+    """Append the bone stream (channel 12: four float32 weights, channel 13: four uint32 joints) to a readable mesh.
+
+    ``weights`` None (the laser rig) writes one full-weight joint per vertex, ``joints[:, 0]``. Otherwise
+    ``joints`` and ``weights`` are the (vertices, 4) lanes written as given; the caller validates them.
+    """
     tree = mesh.read_typetree(check_read=True)
     vertex = tree["m_VertexData"]
     original = vertex["m_DataSize"]
@@ -141,7 +146,14 @@ def add_skin_stream(mesh, joints, bind_count):
     streams = MeshHandler(mesh.read()).get_streams([ChannelInfo(**row) for row in vertex["m_Channels"]], len(joints))
     require(len(streams) == 2 and streams[1].offset == len(original) and streams[1].stride == SKIN.size,
             "The new bone stream would change the source beam geometry bytes.")
-    vertex["m_DataSize"] = original + b"".join(SKIN.pack(1, 0, 0, 0, int(bone), 0, 0, 0) for bone in joints[:, 0])
+    if weights is None:
+        lanes = b"".join(SKIN.pack(1, 0, 0, 0, int(bone), 0, 0, 0) for bone in joints[:, 0])
+    else:
+        require(np.shape(joints) == np.shape(weights) == (len(joints), 4), "The bone stream needs four lanes.")
+        lanes = np.empty(len(joints), dtype=[("weights", "<f4", 4), ("joints", "<u4", 4)])
+        lanes["weights"], lanes["joints"] = weights, joints
+        lanes = lanes.tobytes()
+    vertex["m_DataSize"] = original + lanes
     tree["m_BindPose"] = [IDENTITY] * bind_count
     mesh.save_typetree(tree)
     return original, tree["m_IndexBuffer"]
