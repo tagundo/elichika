@@ -263,6 +263,11 @@ def install(stage, timeline, animator, document, *, generated_curves=(), activat
     each ``nodeAlphaCurves`` curve (``prepare_stage(node_near_fade=...)``) as the float ``_NodeAlpha`` of its
     renderer (``stage_node_fade.node_alpha_channels``), after the transform, activation and material channels.
     The receipt gains ``nodeAlphaBindings``.
+
+    A document with ``storedTakes`` (``prepare_stage(take_storage="stored")``) also gets one override track per
+    stored group under the stock track (``stage_timeline_takes``); its main clip binds the stored properties to their
+    rest values as one more generated curve group. Without ``storedTakes`` nothing changes. The receipt gains
+    ``storedTakeTracks``.
     """
     require(node_alpha or "nodeAlphaCurves" not in document,
             "The motion document has node alpha curves; install them with node_alpha=True.")
@@ -314,6 +319,12 @@ def install(stage, timeline, animator, document, *, generated_curves=(), activat
                                                           document["duration"], protected | set(activation or {}))
         activation = {**(activation or {}), **shaft_activation}
         shaft_receipt = {"shaftActivationBindings": len(shaft_draws)}
+    take_tracks = None
+    if "storedTakes" in document:
+        from stage_timeline_takes import prepare_take_tracks
+
+        rest, take_tracks = prepare_take_tracks(document, transforms, (document["curves"], *generated_curves))
+        generated_curves = (*generated_curves, rest)
     motion = stream_motion(document, transforms, channels, generated_curves=generated_curves, activation=activation)
     cracker_clock = registered_cracker_clock_receipt(document)
     animator_id = add_animator(rig, game, animator)
@@ -329,12 +340,19 @@ def install(stage, timeline, animator, document, *, generated_curves=(), activat
     if shaft_receipt:
         verify_activation(read_back[0].assets_file, shaft_draws)
     timeline_output, clip = write_timeline(timeline, motion, target_path)
+    take_receipt = {}
+    if take_tracks is not None:
+        from stage_timeline_takes import add_take_tracks
+
+        timeline_output, take_receipt = add_take_tracks(timeline_output, take_tracks, motion)
+        take_receipt = {"storedTakeTracks": take_receipt}
     activation_count = len(activation or {})
     cracker_receipt = {"crackerClock": cracker_clock} if cracker_clock is not None else {}
     return stage_output, timeline_output, {"target": target_path, "clipPathId": clip,
                                            "transformBindings": len(motion[1]) - activation_count - len(channels),
                                            "activationBindings": activation_count, "scalarChannels": len(motion[2]),
-                                           **material_receipt, **laser_receipt, **shaft_receipt, **cracker_receipt}
+                                           **material_receipt, **laser_receipt, **shaft_receipt, **cracker_receipt,
+                                           **take_receipt}
 
 
 def main():

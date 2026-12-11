@@ -506,31 +506,32 @@ _SONG = os.environ.get("SIFAC_TEST_0540_SONG_DIR")
 _TOOLS = os.environ.get("SIFAC_TOOLS_DIR")
 
 # (stage, song): unrolled keys (the old MAX_KEYS refusal), K1 main transform keys, K2 largest chunk per-axis keys,
-# K3 stored source records, {group: (targets, per-clip per-axis keys, per-clip source records, Timeline clips)}
+# K3 stored source records, K4 stored take stream bytes (take + rest clips of every child track),
+# {group: (targets, per-clip per-axis keys, per-clip source records, Timeline clips)}
 SONGS = {
     ("st003", "0510"): {
-        "unrolledKeys": 703663, "K1": 0, "K2": 99035, "K3": 72947,
+        "unrolledKeys": 703663, "K1": 0, "K2": 99035, "K3": 72947, "K4": 5194308,
         "groups": {
             "ElichikaTake/003_beachday_seaguil_01#0": (68, [98116], [28148], 5),
             "ElichikaTake/003_beachday_seaguil_01#1": (62, [99035], [28055], 5),
             "ElichikaTake/003_beachday_seaguil_01#2": (40, [59455], [16744], 5),
         }},
     ("st003", "0540"): {
-        "unrolledKeys": 514695, "K1": 0, "K2": 99035, "K3": 72947,
+        "unrolledKeys": 514695, "K1": 0, "K2": 99035, "K3": 72947, "K4": 5194308,
         "groups": {
             "ElichikaTake/003_beachday_seaguil_01#0": (68, [98116], [28148], 3),
             "ElichikaTake/003_beachday_seaguil_01#1": (62, [99035], [28055], 3),
             "ElichikaTake/003_beachday_seaguil_01#2": (40, [59455], [16744], 3),
         }},
     ("st011", "0510"): {
-        "unrolledKeys": 84140, "K1": 0, "K2": 15071, "K3": 12551,
+        "unrolledKeys": 84140, "K1": 0, "K2": 15071, "K3": 12551, "K4": 661476,
         "groups": {
             "ElichikaTake/flagmove_min+flagmove_max#0": (9, [15071, 12141], [5619, 4529], 8),
             "ElichikaTake/chandelier_move#0": (5, [4808], [2399], 3),
             "ElichikaTake/grass_ray#0": (1, [6], [4], 5),
         }},
     ("st014", "0510"): {
-        "unrolledKeys": 71638, "K1": 6, "K2": 2580, "K3": 2718,
+        "unrolledKeys": 71638, "K1": 6, "K2": 2580, "K3": 2718, "K4": 134860,
         "groups": {
             "ElichikaTake/bg_sway#0": (2, [1198], [479], 16),
             "ElichikaTake/flag#0": (22, [2580], [1276], 13),
@@ -539,7 +540,7 @@ SONGS = {
             "ElichikaTake/sail_rear_sway#0": (3, [843], [241], 28),
         }},
     ("st014", "0540"): {
-        "unrolledKeys": 80134, "K1": 6, "K2": 2580, "K3": 2718,
+        "unrolledKeys": 80134, "K1": 6, "K2": 2580, "K3": 2718, "K4": 134860,
         "groups": {
             "ElichikaTake/bg_sway#0": (2, [1198], [479], 11),
             "ElichikaTake/flag#0": (22, [2580], [1276], 23),
@@ -548,7 +549,7 @@ SONGS = {
             "ElichikaTake/sail_rear_sway#0": (3, [843], [241], 18),
         }},
     ("st015", "0510"): {
-        "unrolledKeys": 350933, "K1": 0, "K2": 11861, "K3": 14530,
+        "unrolledKeys": 350933, "K1": 0, "K2": 11861, "K3": 14530, "K4": 487464,
         "groups": {
             "ElichikaTake/015_balloon#0": (50, [11861], [5881], 28),
             "ElichikaTake/015_flag#0": (3, [732], [363], 28),
@@ -556,7 +557,7 @@ SONGS = {
             "ElichikaTake/015_kanransya#0": (1, [1120], [280], 14),
         }},
     ("st015", "0540"): {
-        "unrolledKeys": 209144, "K1": 0, "K2": 11861, "K3": 14530,
+        "unrolledKeys": 209144, "K1": 0, "K2": 11861, "K3": 14530, "K4": 487464,
         "groups": {
             "ElichikaTake/015_balloon#0": (50, [11861], [5881], 18),
             "ElichikaTake/015_flag#0": (3, [732], [363], 18),
@@ -604,7 +605,27 @@ class StoredVsUnrolledSongTest(unittest.TestCase):
                   for row in receipt["storedGroups"]}
         return {"unrolledKeys": unrolled_receipt["transformKeys"], "K1": budget["K1"]["mainTransformKeys"],
                 "K2": budget["K2"]["largestChunkAxisKeys"], "K3": budget["K3"]["storedRecords"],
-                "groups": groups}, report
+                "K4": self.timeline_bytes(stage, song["duration"], curves, document), "groups": groups}, report
+
+    def timeline_bytes(self, stage, duration, curves, document):
+        """K4: the stored take streams (take and rest clips) of every child track; with the Timeline donor also the
+        written bundle round trip (main clip without the stage's material and laser channels)."""
+        from stage_timeline_takes import add_take_tracks, prepare_take_tracks, stream_bytes
+        from stage_timeline_transforms import stream_motion, write_timeline
+
+        rigs = base.transforms_of(stage["hierarchy"]["nodes"])
+        motion = {"duration": duration, "curves": curves, "storedTakes": document}
+        rest, tracks = prepare_take_tracks(motion, rigs, (curves,))
+        total = sum(stream_bytes(clip["motion"]) for track in tracks for clip in (*track["clips"], track["rest"]))
+        donor = os.environ.get("ELICHIKA_TEST_TIMELINE_DONOR")
+        if donor:
+            main = stream_motion(motion, rigs, generated_curves=(rest,))
+            raw, _ = write_timeline(Path(donor).read_bytes(), main, "/Target/Rig")
+            _, receipt = add_take_tracks(raw, tracks, main)
+            self.assertEqual(receipt["K4"]["totalStreamBytes"] - receipt["K4"]["mainStreamBytes"], total)
+            self.assertEqual([row["timelineClips"] for row in receipt["tracks"]],
+                             [len(track["rows"]) for track in tracks])
+        return total
 
     def conserves_keys(self, stage, sources, document):
         """Each varying source key appears exactly once across groups and chunks, bit for bit."""
