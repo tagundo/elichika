@@ -1,0 +1,288 @@
+"""Tests of sifac_port_register.link_parts and of the port_song P9 / P12 member formation glue.
+
+The synthetic class registers a song on the MV Studio synthetic GL/JP databases (tests/test_mv_studio_manage.py, no
+game data) extended with what link_parts reads: a template live whose m_live.live_member_mapping_id differs from its
+live id, made-up member mapping rows under both ids, suits, a picker stage with its stage rows and package, and three
+template body dependencies. The P12 class runs p12_ledger on a synthetic WORK with the stage readers stubbed.
+
+One optional class registers the real 0220 group port into a copy of the stock catalogs (originals read in place,
+never committed):
+  SIFAC_TEST_GROUP_0220_RUN     a port_song WORK of 0220 that has finished P1 (the 12-10 pilot run1)
+  SIFAC_TEST_GROUP_0220_CONFIG  its config (stock root, stage registry entry, build epoch)
+  SIFAC_TEST_STOCK_MASTERDATA   the stock GL masterdata.db (expected template rows are read from it)
+"""
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+for path in (HERE, ROOT, ROOT / "modtools", ROOT / "tests"):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
+
+import port_song  # noqa: E402
+import sifac_port_formation as formation  # noqa: E402
+import sifac_port_register as register  # noqa: E402
+import test_mv_studio_manage as studio  # noqa: E402  (the synthetic MV Studio databases; only helpers are used)
+
+GROUP_RUN = os.environ.get("SIFAC_TEST_GROUP_0220_RUN")
+GROUP_CONFIG = os.environ.get("SIFAC_TEST_GROUP_0220_CONFIG")
+MASTERDATA = os.environ.get("SIFAC_TEST_STOCK_MASTERDATA")
+
+TEMPLATE = {"liveId": 21, "assetId": 2102}  # m_live 21 maps its members through live_member_mapping_id 11
+PICKER = 103  # the scene the song stage keeps; the template asset's own menu row names stage 102
+BODY_KEYS = ["dance02", "dance02b", "dance02c"]
+MAPPING_COLUMNS = ("mapping_id", "position", "member_master_id", "is_center", "card_position", "suit_master_id",
+                   "x_2d", "y_2d", "z_2d")
+# Made-up template rows of mapping 11 (position, member, is_center, card_position, x_2d, y_2d): a centre row at
+# position 1 and a reversed card order. Mapping 21 (the live id) holds decoy rows: reading the template rows by the
+# live id instead of live_member_mapping_id would give their values.
+TEMPLATE_ROWS = [(1, 701, 1, 3, 0, -4000), (2, 702, 0, 2, -21000, -8000), (3, 703, 0, 1, 21000, -8000)]
+DECOY_ROWS = [(1, 711, 0, 1, 5555, -1111), (2, 712, 1, 2, 6666, -2222), (3, 713, 0, 3, 7777, -3333)]
+ROSTER = [(1, 4, 400401), (2, 1, 400101), (3, 3, 400301)]  # slot k: SIFAS member, its suit
+SLOTS = [4, 1, 3]
+SOURCE_X = [-0.56, -0.01, 0.50]
+
+
+def extend_root(root):
+    """The tables and rows link_parts reads that the MV Studio synthetic databases do not have."""
+    gl = Path(root) / "assets/db/gl"
+    with studio.closing_db(gl / "masterdata.db") as db:
+        db.execute("ALTER TABLE m_live_stage ADD COLUMN scene_name TEXT")
+        db.executemany("UPDATE m_live_stage SET scene_name=? WHERE id=?",
+                       [("scene_a", 101), ("scene_b", 102), ("scene_shell", PICKER)])
+        db.execute(f"CREATE TABLE m_live_member_mapping ({','.join(MAPPING_COLUMNS)})")
+        for mapping, rows in ((11, TEMPLATE_ROWS), (21, DECOY_ROWS)):
+            db.executemany(f"INSERT INTO m_live_member_mapping VALUES ({','.join('?' * len(MAPPING_COLUMNS))})",
+                           [(mapping, p, m, c, k, 0, x, y, y) for p, m, c, k, x, y in rows])
+        db.execute("CREATE TABLE m_suit (id INTEGER PRIMARY KEY, member_m_id INTEGER, model_asset_path TEXT)")
+        db.executemany("INSERT INTO m_suit VALUES (?,?,?)", [(suit, member, f"m{suit}") for _, member, suit in ROSTER])
+    for catalog in sorted(gl.glob("asset_*_*.db")):
+        sfx = "i" if catalog.name.startswith("asset_i_") else ""
+        bodies = [(key, f"bd_{key}{sfx}") for key in BODY_KEYS]
+        with studio.closing_db(catalog) as db:
+            db.executemany("INSERT INTO live_timeline VALUES (?,?,0,100,1,1)", bodies)
+            db.executemany("INSERT OR IGNORE INTO live_timeline_dependency VALUES ('A2102',?)",
+                           [(key,) for key in BODY_KEYS])
+            db.executemany("INSERT INTO m_asset_package_mapping VALUES ('live:2102',?,100,NULL,0,0)",
+                           [(pack,) for _, pack in bodies])
+            db.execute("UPDATE m_asset_package SET pack_num=pack_num+? WHERE package_key='live:2102'", (len(bodies),))
+            db.execute("CREATE TABLE stage (asset_path TEXT NOT NULL PRIMARY KEY, pack_name TEXT NOT NULL, "
+                       "head INTEGER NOT NULL, size INTEGER NOT NULL, key1 INTEGER NOT NULL, key2 INTEGER NOT NULL)")
+            db.execute("CREATE TABLE stage_dependency (asset_path TEXT NOT NULL, dependency TEXT NOT NULL)")
+            db.execute("INSERT INTO stage VALUES ('s103',?,0,500,1,1)", (f"st103{sfx}",))
+            db.execute("INSERT INTO stage_dependency VALUES ('s103','shared_shader')")
+            db.execute("INSERT INTO m_asset_package VALUES ('live:103','v103',1)")
+            db.execute("INSERT INTO m_asset_package_mapping VALUES ('live:103',?,500,NULL,0,5)", (f"st103{sfx}",))
+            db.executemany("INSERT INTO m_asset_pack VALUES (?,0)", [(pack,) for _, pack in bodies] + [(f"st103{sfx}",)])
+
+
+def fake_scene_identity(raw):
+    """(scene, ..., dependency counts) as stage_scene_fixture.scene_identity reports them, for the made-up stages."""
+    return ("scene_shell", "cab", "bundle", 1, 1)
+
+
+class LinkParts(studio.StudioCase):
+    def setUp(self):
+        super().setUp()
+        extend_root(self.root)
+        patcher = mock.patch.object(register, "scene_identity", side_effect=fake_scene_identity)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        song = self.register(template=(TEMPLATE["liveId"], TEMPLATE["assetId"]),
+                             timelines={"android": studio.timeline("song")})["song"]
+        self.live_id = song["liveId"]
+        self.master = self.gl / "masterdata.db"
+
+    def link(self, **kwargs):
+        arguments = dict(template=TEMPLATE, roster=ROSTER, bodies=[b"UnityFS\0body%d" % k for k in (1, 2, 3)],
+                         body_keys=BODY_KEYS, stage=b"UnityFS\0song stage", stage_stock=b"UnityFS\0stock stage",
+                         picker_stage=PICKER, updated_at=1, slots=SLOTS, source_x=SOURCE_X)
+        arguments.update(kwargs)
+        with self.guard():
+            return register.link_parts(self.root, self.live_id, **arguments)
+
+    def rows(self):
+        return [dict(zip(MAPPING_COLUMNS, row)) for row in studio.query(
+            self.master, f"SELECT {','.join(MAPPING_COLUMNS)} FROM m_live_member_mapping WHERE mapping_id=? "
+                         "ORDER BY position", (self.live_id,))]
+
+    def test_template_rows_come_from_the_live_member_mapping_id(self):
+        receipt = self.link(slots=None, source_x=None)
+        self.assertEqual(receipt["templateMappingId"], 11)
+        self.assertIsNone(receipt["formation"])
+        # Without the formation each slot keeps its template row (the mapping 11 values, not the decoys of 21).
+        got = [(row["position"], row["member_master_id"], row["suit_master_id"], row["is_center"],
+                row["card_position"], row["x_2d"], row["y_2d"]) for row in self.rows()]
+        self.assertEqual(got, [(p, member, suit, c, k, x, y) for (p, member, suit), (_, _, c, k, x, y)
+                               in zip(ROSTER, TEMPLATE_ROWS)])
+        self.assertEqual(receipt["memberMapping"], self.rows())
+
+    def test_the_formation_fields_are_written_into_the_member_mapping(self):
+        receipt = self.link()
+        expected = formation.formation_rows(SLOTS, [dict(zip(("position", "member_master_id", "is_center",
+                                                              "card_position", "x_2d", "y_2d"), row), z_2d=row[5])
+                                                    for row in TEMPLATE_ROWS], SOURCE_X)
+        self.assertEqual(receipt["formation"]["rows"], expected["rows"])
+        got = [(row["position"], row["member_master_id"], row["suit_master_id"], row["is_center"],
+                row["card_position"], row["x_2d"], row["y_2d"], row["z_2d"]) for row in self.rows()]
+        # Slot 2 (the middle slot) takes the centre row; slot 1 (source X < 0) the lower x_2d row, slot 3 the higher.
+        self.assertEqual(got, [(1, 4, 400401, 0, 1, -21000, -8000, -8000),
+                               (2, 1, 400101, 1, 2, 0, -4000, -4000),
+                               (3, 3, 400301, 0, 3, 21000, -8000, -8000)])
+        self.assertEqual(receipt["memberMapping"], self.rows())
+        self.assertEqual(studio.query(self.master, "SELECT live_member_mapping_id FROM m_live WHERE live_id=?",
+                                      (self.live_id,)), [(self.live_id,)])
+
+    def test_the_menu_row_names_the_picker_stage(self):
+        asset = studio.query(self.master, "SELECT live_3d_asset_master_id FROM m_live_mv WHERE live_id=?",
+                             (self.live_id,))
+        self.assertEqual(studio.query(self.master, "SELECT live_stage_master_id FROM m_live_mv WHERE live_id=?",
+                                      (self.live_id,)), [(102,)])  # registration copied the template's own row
+        receipt = self.link()
+        self.assertEqual(receipt["menuStage"], {"template": 102, "song": PICKER})
+        self.assertEqual(studio.query(self.master, "SELECT live_stage_master_id, live_3d_asset_master_id FROM m_live_mv "
+                                                   "WHERE live_id=?", (self.live_id,)), [(PICKER, asset[0][0])])
+        self.assertEqual(studio.query(self.master, "SELECT live_stage_master_id FROM m_live_3d_asset WHERE id=?",
+                                      (receipt["assetId"],)), [(receipt["sceneStageId"],)])
+
+    def test_a_menu_row_already_on_the_picker_stage_is_kept(self):
+        with studio.closing_db(self.master) as db:
+            db.execute("UPDATE m_live_mv SET live_stage_master_id=? WHERE live_id=?", (PICKER, self.live_id))
+        receipt = self.link()
+        self.assertEqual(receipt["menuStage"], {"template": PICKER, "song": PICKER})
+        self.assertEqual(studio.query(self.master, "SELECT live_stage_master_id FROM m_live_mv WHERE live_id=?",
+                                      (self.live_id,)), [(PICKER,)])
+
+    def test_a_roster_that_is_not_the_slot_order_is_refused(self):
+        with self.assertRaises(register.RegisterError):
+            self.link(roster=[ROSTER[1], ROSTER[0], ROSTER[2]])
+        self.assertEqual(self.rows(), [])  # nothing written: the transaction rolled back
+
+
+def ledger_run(folder, formation_receipt):
+    """A WORK with just what p12_ledger reads; the stage library readers are stubbed by the caller."""
+    work = Path(folder) / "work"
+    stage_ledger = Path(folder) / "stage-ledger.json"
+    stage_ledger.write_text(json.dumps({"records": []}))
+    config = {"song": "0220", "stageBtlb": "stage.btlb", "lyrics": "lyrics.btlb", "camera": "camera.bscam",
+              "stage": {"id": "st011", "ledger": str(stage_ledger), "ledgerSha256": port_song.file_sha256(stage_ledger)}}
+    run = port_song.Run(config, work)
+    (work / "src").mkdir()
+    (work / "src/stage.btlb").write_bytes(b"")
+    (work / "p1/compose").mkdir(parents=True)
+    (work / "p1/compose/report.json").write_text(json.dumps({"cues": {"events": [], "audioLead": 0}}))
+    entries = ["0220.pac/timeline.pac/stage.btlb", "0220.pac/timeline.pac/lyrics.btlb",
+               "0220.pac/scene.pac/camera.bscam", "0220.pac/score.pac/score.scd"]
+    (work / "src-index.json").write_text(json.dumps({"entries": entries, "written": {}}))
+    run.state.update({
+        "P0": {"score": "score.scd", "inputs": {}, "music": {"slots": [1, 5], "sourceFrameAtAudioZero": 1.0,
+                                                             "fieldsAt0x10C": [0, 0], "previewWindowCandidateUs": [0, 0]}},
+        "P2": {"roster": [[1, 1, 400101], [2, 5, 400501]]},
+        "P6": {"scoreLeadMs": 0},
+        "P7": {"group": {"lips": [{"slot": 1, "phonemeCues": 3}, {"slot": 2, "phonemeCues": 4}],
+                         "camera": {"shots": 2, "mutedOffsets": []}}},
+        "P9": {"formation": formation_receipt, "profile": None, "profileLive": None}})
+    return run
+
+
+class P12FormationRows(unittest.TestCase):
+    def ledger(self, formation_receipt):
+        import types
+
+        import sifac_port_rows as rows
+
+        btl_parse = types.SimpleNamespace(parse_btlb=lambda raw, kind: {"events": [], "tracks": []})  # noesis reader
+        with tempfile.TemporaryDirectory() as folder:
+            run = ledger_run(folder, formation_receipt)
+            with mock.patch.dict(sys.modules, {"btl_parse": btl_parse}), \
+                    mock.patch.object(rows, "stage_event_rows", return_value=[]), \
+                    mock.patch.object(rows, "stage_library_rows", return_value=[]), \
+                    mock.patch.object(rows, "stage_event_identities", return_value=[]), \
+                    mock.patch.object(rows, "timeline_tracks", return_value=[]), \
+                    mock.patch.object(port_song, "_pack_timeline", return_value=b""):
+                result = port_song.p12_ledger(run)
+                document = json.loads(run.path("ledger.json").read_text())
+        return result, document
+
+    def test_one_formation_row_per_slot_and_one_warning_row_per_warning(self):
+        placed = formation.formation_rows([1, 5], [
+            {"position": 1, "is_center": 1, "x_2d": 17000, "y_2d": -8000, "z_2d": -8000},
+            {"position": 2, "is_center": 1, "x_2d": -17000, "y_2d": -8000, "z_2d": -8000}], [-0.74, 0.85])
+        placed["warnings"] = ["the first made-up warning", "the second made-up warning"]
+        result, document = self.ledger(placed)
+        self.assertEqual(result["findings"], [])
+        by_record = {row["record"]: row for row in document["rows"]}
+        for slot, x_2d in ((1, -17000), (2, 17000)):
+            row = by_record[f"song:0220/slot{slot}/formation"]
+            self.assertEqual((row["kind"], row["state"]), ("member.formation", "converted"))
+            self.assertEqual((row["target"]["position"], row["target"]["x_2d"], row["target"]["card_position"]),
+                             (slot, x_2d, slot))
+            self.assertEqual(row["target"]["sourceX"], round(placed["sourceX"][slot - 1], 4))
+        for index, text in enumerate(placed["warnings"], 1):
+            row = by_record[f"song:0220/formation/warning{index}"]
+            self.assertEqual((row["kind"], row["state"]), ("member.formation", "approximated"))
+            self.assertEqual(row["reason"], f"WARNING: {text}")
+        self.assertNotIn("song:0220/formation/warning3", by_record)
+
+    def test_no_formation_means_no_formation_rows(self):
+        result, document = self.ledger(None)
+        self.assertEqual(result["findings"], [])
+        self.assertFalse([row for row in document["rows"] if row["kind"] == "member.formation"])
+
+
+class FakeRun:
+    """p9_register reads the WORK's step results and P1/P3/P6 files from `source` and writes p9-fixture under `out`."""
+
+    def __init__(self, config, source, out):
+        self.config, self.source, self.out = config, Path(source), Path(out)
+        self.state = {name: json.loads((self.source / "steps" / f"{name}.json").read_text())["result"]
+                      for name in ("P0", "P2", "P3", "P6", "P7", "P1")}
+
+    def path(self, *parts):
+        return (self.out if parts[0] == "p9-fixture" else self.source).joinpath(*parts)
+
+
+@unittest.skipUnless(GROUP_RUN and GROUP_CONFIG and MASTERDATA, "Set SIFAC_TEST_GROUP_0220_RUN, "
+                     "SIFAC_TEST_GROUP_0220_CONFIG and SIFAC_TEST_STOCK_MASTERDATA.")
+class Group0220Register(unittest.TestCase):
+    def test_p9_registers_the_source_formation_and_the_picker_menu_row(self):
+        config = json.loads(Path(GROUP_CONFIG).read_text())
+        with tempfile.TemporaryDirectory() as folder:
+            run = FakeRun(config, GROUP_RUN, folder)
+            receipt = port_song.p9_register(run)
+            fixture = Path(folder) / "p9-fixture"
+            with sqlite3.connect(f"file:{fixture / 'assets/db/gl/masterdata.db'}?mode=ro", uri=True) as db:
+                menu = db.execute("SELECT live_stage_master_id FROM m_live_mv WHERE live_id=?",
+                                  (receipt["liveId"],)).fetchall()
+                written = [dict(zip(MAPPING_COLUMNS, row)) for row in db.execute(
+                    f"SELECT {','.join(MAPPING_COLUMNS)} FROM m_live_member_mapping WHERE mapping_id=? "
+                    "ORDER BY position", (receipt["liveId"],))]
+        with sqlite3.connect(f"file:{MASTERDATA}?mode=ro", uri=True) as db:
+            mapping_id, template = formation.template_mapping(db, receipt["templateLive"])
+        picker = config["stage"]["pickerStage"]
+        self.assertEqual(receipt["templateMappingId"], mapping_id)
+        self.assertEqual(menu, [(picker,)])
+        self.assertEqual(receipt["menuStage"]["song"], picker)
+        self.assertEqual(written, receipt["memberMapping"])
+        self.assertEqual([row["member_master_id"] for row in written], [1, 5])  # Honoka, Rin (slot order)
+        self.assertEqual([row["card_position"] for row in written], [1, 2])
+        # Honoka stands left in the source (P3 X < 0) and takes the template row with the lower x_2d; Rin the other.
+        left, right = sorted(template, key=lambda row: row["x_2d"])
+        for row, source in zip(written, (left, right)):
+            self.assertEqual({key: row[key] for key in formation.FORMATION},
+                             {key: source[key] for key in formation.FORMATION})
+        self.assertTrue(receipt["formation"]["sourceX"][0] < 0 < receipt["formation"]["sourceX"][1])
+        self.assertEqual(receipt["formation"]["warnings"], [])
+        self.assertEqual(receipt["preflight"]["performers"], [[1, written[0]["suit_master_id"]],
+                                                              [5, written[1]["suit_master_id"]]])
+
+
+if __name__ == "__main__":
+    unittest.main()

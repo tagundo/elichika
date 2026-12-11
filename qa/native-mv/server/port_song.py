@@ -671,8 +671,8 @@ def p12_ledger(run):
             all_rows.append(row(f"song:{song}/slot{placed['position']}/formation", "member.formation", "converted",
                                 handler="sifac_port_formation (middle slot = centre, sides by source X)",
                                 target={**placed, "sourceX": round(x, 4)}))
-        for index, warning in enumerate(formation["warnings"], 1):
-            all_rows.append(row(f"song:{song}/formation/warning{index}", "member.formation", "approximated",
+        for number, warning in enumerate(formation["warnings"], 1):  # not `index`: that is the P0 entry index
+            all_rows.append(row(f"song:{song}/formation/warning{number}", "member.formation", "approximated",
                                 reason=f"WARNING: {warning}"))
     for position, member, suit in p2["roster"]:
         all_rows.append(row(f"song:{song}/slot{position}/costume", "member.costume", "approximated",
