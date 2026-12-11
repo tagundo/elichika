@@ -14,12 +14,16 @@ G-LIGHT   performer lighting only through the stage carrier: the pack owns no m_
 G-LEDGER  sifac_port_ledger.gate: no UNMAPPED / NO_REASON / CONFLICT / DONOR / STALE finding.
 G-SIZE    pack bytes <= 100663296 (96 MiB relay lane).
 G-INSTALL offline install scenarios on a copy of the stock root: fresh, repeat (no change), remove, reinstall.
+          The pack is an MV file, so remove uses Remove MV (mv_song_remove), as a player would; MV Studio's own
+          removal refuses MV-file installs. After it, every GL catalog row (and userdata.db, when present) must be
+          exactly as before the song's first install.
 G-REPRO   two builds from clean inputs give the same pack sha256.
 """
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -201,17 +205,70 @@ def _removal_residue(root, live_id):
     return residue
 
 
+def _catalog_digests(root):
+    """{"<database file>/<table>": [rows, digest]} of every GL catalog and userdata.db (when present), plus each
+    file's schema ("<file>/sqlite_schema": type, name, table, sql). The digest is the sum of the rows' sha256 (mod
+    2**256): independent of row order, and no row is held in memory (the stock GL catalogs have ~6.7M rows)."""
+    root = Path(root)
+    paths = sorted((root / "assets/db/gl").glob("*.db"))
+    if (root / "userdata.db").is_file():
+        paths.append(root / "userdata.db")
+    result = {}
+    for path in paths:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            tables = [name for (name,) in db.execute("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")]
+            queries = [("sqlite_schema", "SELECT type, name, tbl_name, sql FROM sqlite_schema")]
+            queries += [(table, 'SELECT * FROM "' + table.replace('"', '""') + '"') for table in tables]
+            for name, query in queries:
+                count, total = 0, 0
+                for row in db.execute(query):
+                    total += int.from_bytes(sha256(repr(row).encode()).digest(), "big")
+                    count += 1
+                result[f"{path.name}/{name}"] = [count, f"{total % (1 << 256):064x}"]
+    return result
+
+
+def _digest_changes(before, after):
+    """{"<file>/<table>": [rows before, rows after]} of every table whose rows differ (None: no such table)."""
+    return {key: [(before.get(key) or [None])[0], (after.get(key) or [None])[0]]
+            for key in sorted(set(before) | set(after)) if before.get(key) != after.get(key)}
+
+
+@contextmanager
+def _backup_root(folder):
+    """Remove MV writes a restorable backup and prunes older backups in the backup root (SUKUSTA_BACKUP_ROOT, else
+    <root>/backup_db). Keep both inside the gate's temporary folder, never in the operator's backup folder."""
+    old = os.environ.get("SUKUSTA_BACKUP_ROOT")
+    os.environ["SUKUSTA_BACKUP_ROOT"] = str(folder)
+    try:
+        yield
+    finally:
+        if old is None:
+            os.environ.pop("SUKUSTA_BACKUP_ROOT", None)
+        else:
+            os.environ["SUKUSTA_BACKUP_ROOT"] = old
+
+
 def gate_install(stock, pack, live_id, workdir, previous=()):
     """Offline install scenarios on one copy of the stock root (sequential, to bound disk use)."""
     import mv_song_pack
-    import mv_studio_manage as manage
+    import mv_song_remove
     from database_maintenance import guard
 
     pin = _sha(pack)
     scenarios = []
-    with TemporaryDirectory(prefix="port-install-", dir=workdir) as temporary:
+    baseline = []  # the catalogs before the song's first install (a previous pack of the song, or the fresh one)
+    with TemporaryDirectory(prefix="port-install-", dir=workdir) as temporary, \
+            _backup_root(Path(temporary) / "backups"):
         root = Path(temporary) / "root"
         shutil.copytree(stock, root)
+
+        def install(path, digest):
+            before = None if baseline else _catalog_digests(root)
+            result = mv_song_pack.install_package(root, path, expected_sha256=digest)
+            if before is not None and result.get("liveId") == live_id:
+                baseline.append(before)
+            return result
 
         def record(name, function):
             try:
@@ -221,11 +278,10 @@ def gate_install(stock, pack, live_id, workdir, previous=()):
                 scenarios.append({"scenario": name, "ok": False, "error": f"{type(error).__name__}: {error}"})
 
         for index, older in enumerate(previous):
-            record(f"previous-{index}", lambda older=older: {"install": _brief(mv_song_pack.install_package(
-                root, older, expected_sha256=_sha(older)))})
+            record(f"previous-{index}", lambda older=older: {"install": _brief(install(older, _sha(older)))})
 
         def fresh():
-            first = mv_song_pack.install_package(root, pack, expected_sha256=pin)
+            first = install(pack, pin)
             live, mapping = _song_rows(root, live_id)
             if live is None or not mapping:
                 raise ValueError("the installed song has no m_live / member mapping row")
@@ -239,14 +295,26 @@ def gate_install(stock, pack, live_id, workdir, previous=()):
             return {"install": _brief(again)}
 
         def remove():
+            if not baseline:
+                raise ValueError("the song was never installed, so there is nothing to remove")
+            # pack_dirs=[]: the install record identifies the song; the operator's MV folders are never read.
             with guard(root):
-                plan = manage.plan_remove_mv_song(root, region="gl", live_id=live_id)
-                manage.remove_mv_song(root, region="gl", live_id=live_id, review_token=plan["review_token"],
-                                      backup=False, log=None)
+                review = mv_song_remove.plan(root, live_id, pack_dirs=[])
+                done = mv_song_remove.remove(root, live_id, review_token=review["review_token"], pack_dirs=[],
+                                             log=None)
             residue = _removal_residue(root, live_id)
             if residue:
                 raise ValueError(f"the removed song still has catalog rows: {residue}")
-            return {"removed": True, "summary": plan.get("summary")}
+            changed = _digest_changes(baseline[0], _catalog_digests(root))
+            if changed:
+                raise ValueError(f"the removal left the catalogs different from before the install "
+                                 f"(table: [rows before, rows after]): {changed}")
+            if done["warnings"]:
+                raise ValueError(f"the removal did not finish cleanly: {done['warnings']}")
+            summary = review["summary"]
+            return {"removed": True, "source": summary["source"], "rows": summary["rows"],
+                    "mainPackage": summary["mainPackage"], "droppedTables": summary["droppedTables"],
+                    "kept": summary["kept"]}
 
         def reinstall():
             return {"install": _brief(mv_song_pack.install_package(root, pack, expected_sha256=pin))}

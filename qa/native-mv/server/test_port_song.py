@@ -1,13 +1,14 @@
 """Unit tests for the SIFAC base-port pipeline (port_song.py and its sifac_port_* modules): synthetic inputs only.
 
 Gates covered: node scaling (the fixed nodescale_safe.py ce8a6d65 pin), same-member binding rule, ledger
-completeness, the 96 MiB relay size, the install-removal residue check, the deterministic build tokens, and the
-music.awb-entry audio intake.
+completeness, the 96 MiB relay size, the install-removal residue check, the install gate on a real MV-file install
+(tests/mv_pack_fixture), the deterministic build tokens, and the music.awb-entry audio intake.
 One optional class runs the fixed gate on a real pilot pack: set PORT_SONG_PILOT_PACK and PORT_SONG_SOURCE_TRAVEL.
 One reads song PACs out of the PS4 live.zip (SIFAC_TEST_LIVE_ZIP) for the chart name rule. Another reads the PS4
 sound/ files: set SIFAC_TEST_SOUND_PAC (sound.pac) and SIFAC_TEST_MUSIC_AWB (music.awb, or the
 ZIP of the sound/ folder, which also lets it check the dlc/ banks); either may be that ZIP.
 """
+from contextlib import closing
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -16,13 +17,15 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-for path in (HERE, ROOT, ROOT / "modtools"):
+for path in (HERE, ROOT, ROOT / "modtools", ROOT / "tests"):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
+import mv_pack_fixture as pack_fixture  # noqa: E402  (synthetic GL runtime and installable .sifasmv packs)
 import sifac_port_gates as gates  # noqa: E402
 import sifac_port_ledger as ledger  # noqa: E402
 import sifac_port_rows as rows  # noqa: E402
@@ -883,6 +886,70 @@ class RemovalResidue(unittest.TestCase):
                 db.execute("INSERT INTO m_live_member_mapping VALUES (93580, 1, 100051001)")
             self.assertEqual(gates._removal_residue(folder, 93580), {"m_live_member_mapping": [[93580, 1, 100051001]]})
             self.assertEqual(gates._removal_residue(folder, 93581), {})
+
+
+class InstallGate(unittest.TestCase):
+    """G-INSTALL on a real MV-file install: tests/mv_pack_fixture builds a stopped GL runtime and a .sifasmv that
+    install_package installs unmocked. Like a port_song pack (sifac_port_register.link_parts), the song brings its own
+    m_live_member_mapping rows under mapping id = live id, with a stock costume, and its own stage row."""
+
+    LIVE = 93580
+
+    def setUp(self):
+        import costume_management
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name)
+        self.stock = self.base / "stock"
+        self.stock.mkdir()
+        pack_fixture.make_stock(self.stock)
+        pack_fixture.make_userdata(self.stock)
+        self.before = pack_fixture.dump(self.stock)
+        self.pack = pack_fixture.write_pack(self.base / "packs" / f"{self.LIVE}.sifasmv", pack_fixture.Song(self.LIVE))
+        self.work = self.base / "work"
+        self.work.mkdir()
+        stopped = mock.patch.object(costume_management, "assert_server_stopped", lambda: None)
+        stopped.start()
+        self.addCleanup(stopped.stop)
+
+    def scenario(self, result, name):
+        return next(row for row in result["scenarios"] if row["scenario"] == name)
+
+    def test_remove_takes_out_exactly_what_the_install_added(self):
+        operator = self.base / "operator-backups"  # Remove MV's backup and pruning must never reach this folder
+        with mock.patch.dict(os.environ, {"SUKUSTA_BACKUP_ROOT": str(operator)}):
+            result = gates.gate_install(self.stock, self.pack, self.LIVE, self.work)
+            self.assertEqual(os.environ["SUKUSTA_BACKUP_ROOT"], str(operator))
+        self.assertFalse(operator.exists())
+        self.assertTrue(result["pass"], result["scenarios"])
+        self.assertEqual([row["scenario"] for row in result["scenarios"]], ["fresh", "repeat", "remove", "reinstall"])
+        self.assertEqual(self.scenario(result, "fresh")["memberMapping"], [[1, 6, pack_fixture.STAGE_SUIT]])
+        removed = self.scenario(result, "remove")
+        self.assertEqual(removed["rows"]["masterdata"]["m_live_member_mapping"], 1)
+        self.assertEqual(removed["source"], "record")
+        # The gate works on a copy: the stock root is untouched, and nothing is left in the work folder.
+        self.assertEqual(pack_fixture.dump(self.stock), self.before)
+        self.assertEqual(list(self.work.iterdir()), [])
+
+    def test_a_removal_that_changes_anything_else_fails(self):
+        import mv_song_remove
+
+        real = mv_song_remove.remove
+
+        def remove_and_more(root, live_id, **options):
+            done = real(root, live_id, **options)
+            with closing(sqlite3.connect(Path(root) / "assets/db/gl/masterdata.db")) as db, db:
+                db.execute("DELETE FROM m_jacket WHERE music_id=1001")  # a stock row the install never added
+            return done
+
+        with mock.patch.object(mv_song_remove, "remove", remove_and_more):
+            result = gates.gate_install(self.stock, self.pack, self.LIVE, self.work)
+        self.assertFalse(result["pass"])
+        removed = self.scenario(result, "remove")
+        self.assertFalse(removed["ok"])
+        self.assertIn("masterdata.db/m_jacket", removed["error"])
+        self.assertTrue(self.scenario(result, "reinstall")["ok"])
 
 
 class DriverCli(unittest.TestCase):
