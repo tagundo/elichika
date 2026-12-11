@@ -14,7 +14,9 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
                   checked against the inventory sha256 where it has one; a cue of ACB port 'MUSIC' instead has its
                   entry cut unchanged out of the base sound/music.awb (sifac_port_config.music_awb_entry)
   P0  source      s_music_datas row (cast, clock, group), refusals, song PAC hashes against the inventory, flatten the
-                  song PACs into WORK/src (untrusted bytes: parsed only, never executed)
+                  song PACs into WORK/src (untrusted bytes: parsed only, never executed); the chart SCD is the one
+                  the eboot loads (sifac_port_source.chart_score: score_<id>_00 and _ch1 in score.pac), and a config
+                  that names "score" must name that one
   P2  stock       template rule (sifac_port_stock.template_for), default suit per slot member, verified stock packs
                   (template Timeline, template bodies, suit models), retarget skeleton per member
   P6  audio       prepare_sifac_song_audio (template cue = the matched SIFAS song's sheet, else the template live's)
@@ -53,7 +55,7 @@ import time
 
 SCHEMA = "sifac-port-song/1"
 STEPS = ("PI", "P0", "P2", "P6", "P3", "P7", "P1", "P9", "P10", "P12", "P11")
-SOURCE_NAMES = ("score", "lyrics", "camera", "stageBtlb")
+SOURCE_NAMES = ("lyrics", "camera", "stageBtlb")  # named by the config; the chart SCD is found by P0
 
 
 class PortError(RuntimeError):
@@ -213,11 +215,20 @@ def p0_source(run):
             with open(src / leaf, "xb") as stream:
                 stream.write(value)
             written[leaf] = sha256(value).hexdigest()
-    absent = {key: c[key] for key in SOURCE_NAMES if c[key] not in written}
+    score = source.chart_score(entries, song)  # the eboot rule, not the lyric token
+    check(c.get("score") in (None, score),
+          f"{song}: the config names chart {c.get('score')!r}; the eboot loads {score!r}")
+    names = {**{key: c[key] for key in SOURCE_NAMES}, "score": score}
+    absent = {key: name for key, name in names.items() if name not in written}
     check(not absent, f"{song}: the song PACs hold no {absent}")
     (run.path("src-index.json")).write_text(json.dumps({"entries": entries, "written": written}, indent=1) + "\n")
     return {"music": music, "inputs": hashes, "entries": len(entries), "written": len(written),
-            "title": record["title"]["en"], "members": record.get("members")}
+            "title": record["title"]["en"], "members": record.get("members"), "score": score}
+
+
+def score_name(run):
+    """The chart SCD P0 resolved (a P0 receipt from before the rule: the config's)."""
+    return run.state["P0"].get("score") or run.config["score"]
 
 
 def p2_stock(run):
@@ -308,7 +319,8 @@ def p6_audio(run):
     if target.exists():
         shutil.rmtree(target)
     log = run_trusted(c, [server], server / "prepare_sifac_song_audio.py",
-                      ["--awb", Path(c["inputs"]["p0"]) / c["inputs"]["awb"], "--score", run.path("src", c["score"]),
+                      ["--awb", Path(c["inputs"]["p0"]) / c["inputs"]["awb"],
+                       "--score", run.path("src", score_name(run)),
                        "--template-acb", run.path("cache/audio-template.acb"),
                        "--template-awb", run.path("cache/audio-template.awb"), "--modtools", c["tools"]["modtools"],
                        "--output", target, "--music-id", str(90000 + int(c["song"]))],
@@ -339,7 +351,8 @@ def require_noesis_lineage(tools):
                               check=True).stdout.strip()
         ancestor = subprocess.run(["git", "-C", str(tools), "merge-base", "--is-ancestor", NOESIS_LINEAGE, "HEAD"],
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        check(ancestor.returncode == 0, f"noesis tools {tools} (HEAD {head[:12]}) do not contain {NOESIS_LINEAGE}: {how}")
+        check(ancestor.returncode == 0,
+              f"noesis tools {tools} (HEAD {head[:12]}) do not contain {NOESIS_LINEAGE}: {how}")
     return {"path": str(tools), "sifacPortTimelineSha256": file_sha256(module), "head": head}
 
 
@@ -355,7 +368,7 @@ def p7_group_timeline(run, noesis):
     try:
         raw, receipt = prepare_group_timeline(
             run.path("cache/timeline.unity3d").read_bytes(), bodies, bscam=run.path("src", c["camera"]).read_bytes(),
-            lyrics=run.path("src", c["lyrics"]), score=run.path("src", c["score"]),
+            lyrics=run.path("src", c["lyrics"]), score=run.path("src", score_name(run)),
             source_start=int(p0["music"]["sourceFrameAtAudioZero"]), duration=p6["durationSeconds"], slots=slots)
     except NoStageSlotError as error:
         raise PortError(f"{c['song']}: template live {p2['template']['liveId']} cannot carry a group port (gap A-2): "
@@ -381,7 +394,7 @@ def p7_timeline(run):
     raw.unlink(missing_ok=True)
     log = run_trusted(c, [server], server / "prepare_sifac_solo_timeline.py",
                       ["--template", run.path("cache/timeline.unity3d"), "--body", run.path("p3/body1.unity3d"),
-                       "--camera", run.path("src", c["camera"]), "--score", run.path("src", c["score"]),
+                       "--camera", run.path("src", c["camera"]), "--score", run.path("src", score_name(run)),
                        "--lyrics", run.path("src", c["lyrics"]), "--modtools", c["tools"]["modtools"],
                        "--noesis-tools", c["tools"]["noesisTools"], "--output", raw,
                        "--source-start", str(int(run.state["P0"]["music"]["sourceFrameAtAudioZero"])),
@@ -406,7 +419,7 @@ def p1_stage(run):
         shutil.rmtree(out)
     p0, p6 = run.state["P0"], run.state["P6"]
     brightness_events = stage_brightness_events(run.path("src", c["stageBtlb"]))
-    command = [stage["compose"], run.path("src", c["stageBtlb"]), run.path("src", c["score"]),
+    command = [stage["compose"], run.path("src", c["stageBtlb"]), run.path("src", score_name(run)),
                run.path("p7-timeline.unity3d"), run.path("cache/body1.unity3d"), repr(p6["durationSeconds"]),
                run.path("src", c["camera"]), str(int(p0["music"]["sourceFrameAtAudioZero"])),
                *map(str, stage["palette"]), out]
@@ -533,7 +546,7 @@ def p12_ledger(run):
     group = p7.get("group")
     used = {
         c["stageBtlb"]: ("compose_generic_stage (per-event rows below)", None),
-        c["score"]: ("prepare_sifac_song_audio + compose cue clock", {"scoreLeadMs": p6["scoreLeadMs"]}),
+        score_name(run): ("prepare_sifac_song_audio + compose cue clock", {"scoreLeadMs": p6["scoreLeadMs"]}),
         c["lyrics"]: ("sifac_native_lips via prepare_sifac_solo_timeline", {"phonemeCues": p7["solo"]["phonemeCues"]})
         if group is None else ("sifac_native_lips via sifac_port_group_timeline",
                                {"phonemeCues": {str(item["slot"]): item["phonemeCues"] for item in group["lips"]}}),
@@ -761,7 +774,7 @@ def main(argv=None):
         ("P2", lambda: {"stock": file_sha256(Path(c["stock"]) / "assets/db/gl/masterdata.db"),
                         "P0": canonical(run.state["P0"]["music"])},
          lambda: ["cache/timeline.unity3d", "cache/body1.unity3d", "cache/audio-template.acb"], p2_stock),
-        ("P6", lambda: {"awb": p0 / c["inputs"]["awb"], "score": src(c["score"]),
+        ("P6", lambda: {"awb": p0 / c["inputs"]["awb"], "score": src(score_name(run)),
                         "template": run.path("cache/audio-template.acb")}, lambda: [], p6_audio),
         ("P3", lambda: {"P2": canonical(run.state["P2"]["roster"]), "clock": run.state["P0"]["music"]
                         ["sourceFrameAtAudioZero"], "extent": canonical([run.state["P6"][k] for k in

@@ -4,7 +4,8 @@ Gates covered: node scaling (the fixed nodescale_safe.py ce8a6d65 pin), same-mem
 completeness, the 96 MiB relay size, the install-removal residue check, the deterministic build tokens, and the
 music.awb-entry audio intake.
 One optional class runs the fixed gate on a real pilot pack: set PORT_SONG_PILOT_PACK and PORT_SONG_SOURCE_TRAVEL.
-Another reads the PS4 sound/ files: set SIFAC_TEST_SOUND_PAC (sound.pac) and SIFAC_TEST_MUSIC_AWB (music.awb, or the
+One reads song PACs out of the PS4 live.zip (SIFAC_TEST_LIVE_ZIP) for the eboot chart rule. Another reads the PS4
+sound/ files: set SIFAC_TEST_SOUND_PAC (sound.pac) and SIFAC_TEST_MUSIC_AWB (music.awb, or the
 ZIP of the sound/ folder, which also lets it check the dlc/ banks); either may be that ZIP.
 """
 from hashlib import sha256
@@ -289,6 +290,38 @@ class SourceRules(unittest.TestCase):
         self.assertEqual(findings, [])
         self.assertEqual(summary["records"], len(entries))
 
+    def test_unused_camera_variants_are_dropped_with_the_eboot_reason(self):
+        entries = ["0060.pac/scene.pac/camera_anim_0060_00_main.bscam",
+                   "0060.pac/scene.pac/camera_anim_0060_01_main.bscam",
+                   "0060.pac/scene.pac/camera_anim_0060_11_fin.bscam"]
+        found = rows.entry_rows("0060", entries, used={"camera_anim_0060_00_main.bscam": ("camera", None)})
+        states = {entry["record"].rsplit("/", 1)[-1]: entry["state"] for entry in found}
+        self.assertEqual(states, {"camera_anim_0060_00_main.bscam": "converted",
+                                  "camera_anim_0060_01_main.bscam": "dropped",
+                                  "camera_anim_0060_11_fin.bscam": "dropped"})
+        self.assertIn("0x94b00", found[1]["reason"])
+
+    def test_stage_series_of_a_song_group(self):
+        # eboot 0x18a79c: group 0 (mu's) plays on series 0, groups 1 (Aqours) and 2 (Saint Snow) on series 1.
+        self.assertEqual([source.song_series(group) for group in (0, 1, 2)], [0, 1, 1])
+        source.check_series({"group": 2}, {"stageId": 101, "series": 1})
+        source.check_series({"group": 0}, {"stageId": 11, "series": 0})
+        for group, series in ((2, 2), (1, 0), (0, 1), (0, 2)):
+            with self.subTest(group=group, series=series), self.assertRaises(source.SourceError):
+                source.check_series({"group": group}, {"stageId": 7, "series": series})
+
+    def test_chart_score_is_the_eboot_substring_rule(self):
+        # 0290: the chart is ..._00_waowao_ch1 while the lyric token is 'music'; 1240: natunoowari vs natunoowarino.
+        score = [f"0290.pac/score.pac/{name}" for name in (
+            "score_0290_00_waowao_ch1.scd", "score_0290_00_waowao_ch2.scd", "score_0290_01_waowao_ch1.scd",
+            "score_0290_lyrics_music_ch1.scd", "score_scene_0290_00_ch1.scd")]
+        self.assertEqual(source.chart_score(score, "0290"), "score_0290_00_waowao_ch1.scd")
+        self.assertEqual(source.chart_score(score, "0290", variant=1), "score_0290_01_waowao_ch1.scd")
+        with self.assertRaises(source.SourceError):  # only the song's own score.pac is searched
+            source.chart_score(["0290.pac/scene.pac/score_0290_00_waowao_ch1.scd"], "0290")
+        with self.assertRaises(source.SourceError):  # two candidates: refused, not resolved by order
+            source.chart_score(score + ["0290.pac/score.pac/score_0290_00_other_ch1.scd"], "0290")
+
 
 def music_table(rows_by_id):
     """A synthetic live_datas.bin: s_music_datas rows (id, group, slots, clock) at the real base and stride."""
@@ -368,7 +401,8 @@ class DerivedConfig(unittest.TestCase):
         found = self.derive(inventory_record())
         self.assertEqual(found["titleSlug"], "KoiNoSignalRinRinRin")
         self.assertEqual(found["sifasMatchLive"], 10070)  # lowest GL live of the one matched SIFAS music
-        self.assertEqual(found["score"], "score_0580_00_koinosigunarurin_ch1.scd")
+        self.assertNotIn("score", found)  # P0 finds the chart by the eboot rule (sifac_port_source.chart_score)
+        self.assertEqual(found["unusedCameras"], [])
         self.assertEqual(found["lyrics"], "score_0580_lyrics_koinosigunarurin.btlb")
         self.assertEqual(found["camera"], "camera_anim_0580_00_main.bscam")
         self.assertEqual(found["stageBtlb"], "scene_stage_0580_00.btlb")
@@ -382,8 +416,10 @@ class DerivedConfig(unittest.TestCase):
         cases = [
             (inventory_record(), "st101", "series"),  # mu's song on an Aqours stage
             (inventory_record(), "st099", "registry"),
-            (inventory_record(camera=[{"file": "scene.pac/camera_anim_0580_00_main.bscam"},
-                                      {"file": "scene.pac/camera_anim_0580_11_fin.bscam"}]), "st011", "G15"),
+            (inventory_record(camera=[{"file": "scene.pac/camera_anim_0580_01_main.bscam"}]), "st011", "camera"),
+            (inventory_record(timelines={"lipsync": [{"file": "timeline.pac/score_0570_lyrics_x.btlb"}],
+                                         "stage": [{"file": "timeline.pac/scene_stage_0580_00.btlb"}]}),
+             "st011", "lip-sync"),
             (inventory_record(audio={"files": [{"awb": "MUSIC_0580", "path": "music.awb#3", "sha256": "0",
                                                 "md5_matches_acb": True, "hca_samples_equal_acb": True}]}),
              "st011", "music.awb"),
@@ -400,6 +436,26 @@ class DerivedConfig(unittest.TestCase):
             self.assertIn(needle, str(caught.exception))
         with self.assertRaises(Exception):  # Aqours: the stage cue lane is not decoded (G4b)
             self.derive(inventory_record(id="1470"), "st101", song="1470")
+
+    def test_extra_cameras_take_the_main_one_and_list_the_rest(self):
+        # 0060/0070/0190/0210 (was gap G15): retail play loads camera id 0, the others are ledgered as dropped.
+        found = self.derive(inventory_record(camera=[{"file": "scene.pac/camera_anim_0580_00_main.bscam"},
+                                                     {"file": "scene.pac/camera_anim_0580_11_fin.bscam"},
+                                                     {"file": "scene.pac/camera_anim_0580_01_main.bscam"}]))
+        self.assertEqual(found["camera"], "camera_anim_0580_00_main.bscam")
+        self.assertEqual(found["unusedCameras"], ["camera_anim_0580_01_main.bscam", "camera_anim_0580_11_fin.bscam"])
+
+    def test_lyric_names_are_the_p0_reader_names(self):
+        # 1030 'step!zero', 0320 'Wonder', 1310 'Gsen': the lyric token is not checked; the name is casefolded like
+        # the ARC reader's, and '!' is kept.
+        for given, written in (("score_0580_lyrics_step!zero.btlb", "score_0580_lyrics_step!zero.btlb"),
+                               ("score_0580_lyrics_Wonder.btlb", "score_0580_lyrics_wonder.btlb"),
+                               ("score_0580_lyrics_Gsen.btlb", "score_0580_lyrics_gsen.btlb")):
+            record = inventory_record(lyric_file_token=given[len("score_0580_lyrics_"):-len(".btlb")],
+                                      timelines={"lipsync": [{"file": f"timeline.pac/{given}"}],
+                                                 "stage": [{"file": "timeline.pac/scene_stage_0580_00.btlb"}]})
+            with self.subTest(given=given):
+                self.assertEqual(self.derive(record)["lyrics"], written)
 
     def test_intake_streams_exactly_the_inputs_and_checks_hashes(self):
         import zipfile
@@ -674,6 +730,30 @@ class MusicAwbSource(unittest.TestCase):
                 cut = source.afs2_cut(io.BytesIO(raw), len(raw), wave_id, name)
                 self.assertEqual(cut["header"]["entries"], 1, name)
                 self.assertEqual(source.single_entry_afs2(cut["header"], wave_id, cut["data"]), raw, name)
+
+
+@unittest.skipUnless(os.environ.get("SIFAC_TEST_LIVE_ZIP") and os.environ.get("SIFAC_TOOLS_DIR"),
+                     "Set SIFAC_TEST_LIVE_ZIP (the PS4 live.zip) and SIFAC_TOOLS_DIR.")
+class ChartRuleOnSongPacs(unittest.TestCase):
+    """The eboot chart rule on the real song PACs, where the lyric token in the chart name differs (0290, 1240) or is
+    not lowercase ASCII (0320, 1030, 1310)."""
+
+    def test_the_chart_the_eboot_loads(self):
+        import zipfile
+
+        from webtools.core import sifac_stage_source
+
+        native = sifac_stage_source.decoder_modules()[0]
+        expected = {"0290": "score_0290_00_waowao_ch1.scd", "1240": "score_1240_00_natunoowari_ch1.scd",
+                    "0320": "score_0320_00_wonder_ch1.scd", "1030": "score_1030_00_stepzero_ch1.scd",
+                    "1310": "score_1310_00_gsen_ch1.scd", "0580": "score_0580_00_koinosigunarurin_ch1.scd"}
+        with zipfile.ZipFile(os.environ["SIFAC_TEST_LIVE_ZIP"]) as archive:
+            for song, name in expected.items():
+                data = archive.read(f"live/{song}/{song}.pac")
+                entries = [f"{song}.pac/{path}" for path, _ in
+                           source.pac_entries(data, native, sifac_stage_source._arc)]
+                with self.subTest(song=song):
+                    self.assertEqual(source.chart_score(entries, song), name)
 
 
 class StageBrightnessGate(unittest.TestCase):

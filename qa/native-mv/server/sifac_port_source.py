@@ -7,8 +7,13 @@ Anchors (checked 2026-12-10 against live_datas.bin ae8e825a..., stage_datas.bin 
   +0x10C/+0x110 int32 (fade candidates), +0x114/+0x118 int32 microseconds (SABI preview window CANDIDATE, gap G7:
   recorded, never used until confirmed).
 - stage_datas: records from 0x2C8, stride 0x148. +0x00 stage id, +0x04 base stage id, +0x28 series
-  (0 for 1-19, 1 for 101-112, 2 for 301-312). A song's stage must be of the song's series (+0x28 == music +0x10):
-  mu's stage BTLBs use op 299, Aqours ones op 2xx, and the stage GMK cues key on unknownIds[1] / [2] accordingly.
+  (0 for 1-19, 1 for 101-112, 2 for 301-312). A song's stage must be of the song's series: the eboot maps group 0
+  to stage series 0 and groups 1 and 2 to series 1 (0x18a79c, table 0x18a520..0x18a52f); series 2 is reached only by
+  the debug viewer. mu's stage BTLBs use op 299, Aqours ones op 2xx, and the stage GMK cues key on unknownIds[1] / [2]
+  accordingly.
+- chart SCD: the eboot (0xa8760) formats "score_%04d_%02d" (music id, variant; 0x5e881d) and "_ch%d" (0x5e882d) and
+  takes the first entry of the song's score.pac, in ARC order, whose name contains both (predicate 0xa8fa0: strstr
+  and strstr). The lyric token in the file name is never used to find it.
 - SIFAC chara ids c01-c09 are SIFAS members 1-9, c11-c19 are SIFAS 101-109; c21/c22 (Saint Snow) have no SIFAS
   member.
 - PS4 sound/ folder (checked 2026-12-11): sound.pac is an ARC of ll3.acf, music.acb, sys.acb, voice.acb; music.acb
@@ -116,10 +121,29 @@ def refusals(song_id, row, record):
     return reasons
 
 
+def song_series(group):
+    """The stage series the eboot plays a song group on: group 0 (mu's) -> 0, groups 1 and 2 -> 1 (0x18a79c)."""
+    return 0 if group == 0 else 1
+
+
 def check_series(song_row, stage_row):
-    check(stage_row["series"] == song_row["group"],
-          f"stage {stage_row['stageId']} is series {stage_row['series']}, the song is series {song_row['group']}: "
-          "a song's stage timeline only drives stages of its own series")
+    series = song_series(song_row["group"])
+    check(stage_row["series"] == series,
+          f"stage {stage_row['stageId']} is series {stage_row['series']}, the song (group {song_row['group']}) "
+          f"plays on series {series}: a song's stage timeline only drives stages of its own series")
+
+
+def chart_score(entries, song, *, variant=0, channel=1):
+    """The chart SCD the eboot loads (0xa8760, predicate 0xa8fa0): the first entry of the song's score.pac, in ARC
+    order, whose name contains "score_<id>_<variant>" and "_ch<channel>". entries: P0 entry paths
+    ("<song>.pac/score.pac/<name>", ARC order). Every retail song has exactly one such entry; more or none is refused
+    rather than resolved by order."""
+    container = f"{song}.pac/score.pac/"
+    head, tail = f"score_{int(song):04d}_{variant:02d}", f"_ch{channel}"
+    hits = [path[len(container):] for path in entries
+            if path.startswith(container) and head in path[len(container):] and tail in path[len(container):]]
+    check(len(hits) == 1, f"{song}: {len(hits)} score.pac entries match the chart rule ({head!r} and {tail!r}): {hits}")
+    return safe_name(hits[0])
 
 
 def stream_members(zip_path, members, output, expected=None):

@@ -12,9 +12,12 @@ live_datas.bin) or from the source tables; nothing is typed per song:
   as a one-entry AWB in the dlc layout (music_awb_<wave id>.awb), so both routes feed the same P6 audio step. The host
   file then names "soundPac" (sound.pac, or a ZIP of the PS4 sound/ folder) and "musicAwb" (music.awb, or that ZIP);
 - rest pose per slot: research ZIP .../chr/cNN/model/mod_NN_<name>.bmarc, <name> from the song's motion file name;
-- file names: the stage BTLB, the lyric BTLB and the _00_main camera as the inventory lists them (exactly one each,
-  else refuse: camera selection is gap G15), and the chart SCD score_<id>_00_<lyric token>_ch1.scd (P0 checks it is
-  in the song PAC);
+- file names: the stage BTLB, the lyric BTLB and the _00_main camera as the inventory lists them (exactly one each),
+  casefolded as the P0 reader names them. Retail play always loads camera id 0 (_00_main): the camera index the
+  eboot reads is zeroed by the constructor 0x94b00 and never written, so the other camera variants the inventory lists
+  (0060, 0070, 0190, 0210: _01_main, _11_fin) are kept in "unusedCameras" and ledgered as dropped. The chart SCD is not
+  named here: P0 finds it in the song's score.pac by the eboot rule (sifac_port_source.chart_score), because the
+  lyric token in its name is not the eboot's key (0290, 1240 differ);
 - title slug: the romaji title's ASCII words, capitalised and joined;
 - SIFAS match: the lowest GL live id of the one SIFAS music the inventory matched (it supplies the audio template sheet
   and the stock jacket); no match means the template live's;
@@ -78,14 +81,17 @@ def sifas_match_live(record):
 def _one_file(items, label):
     files = sorted({item["file"] for item in items})
     check(len(files) == 1, f"{label}: {len(files)} source files {files}; the base port reads exactly one")
-    return source.safe_name(files[0].rsplit("/", 1)[-1])
+    # The P0 reader (sifac_stage_source._arc) casefolds ARC entry names: 'score_0320_lyrics_Wonder.btlb' is written as
+    # 'score_0320_lyrics_wonder.btlb'. Other characters ('!' in 1030 'step!zero') are kept.
+    return source.safe_name(files[0].rsplit("/", 1)[-1]).casefold()
 
 
-def _main_camera(record):
+def _cameras(record):
+    """(the _00_main camera, sorted unused camera variants): retail play loads camera id 0 only."""
     cameras = [item for item in record.get("camera", ()) if item["file"].endswith("_00_main.bscam")]
-    others = [item["file"] for item in record.get("camera", ()) if item not in cameras]
-    check(not others, f"{record['id']}: extra cameras {others} need the camera selection rule (gap G15)")
-    return _one_file(cameras, "camera")
+    others = sorted({source.safe_name(item["file"].rsplit("/", 1)[-1]).casefold()
+                     for item in record.get("camera", ()) if item not in cameras})
+    return _one_file(cameras, "camera"), others
 
 
 def _music_awb_entry(record, audio, music, inventory):
@@ -156,8 +162,10 @@ def derive(song, *, inventory, host, stages, stage_id, revision=1):
     check(ordered == music["slots"], f"{song}: the inventory slots {ordered} differ from s_music_datas {music['slots']}")
     audio = _audio(record, music, inventory)
     rest = _rest_models(record)
-    token = record["lyric_file_token"]
-    check(re.fullmatch(r"[a-z0-9]+", token or "") is not None, f"{song}: lyric token {token!r}")
+    lyrics = _one_file(record["timelines"]["lipsync"], "lip-sync timeline")
+    check(lyrics.startswith(f"score_{song}_lyrics_") and lyrics.endswith(".btlb"),
+          f"{song}: lip-sync timeline {lyrics!r} is not score_{song}_lyrics_*.btlb")
+    camera, unused_cameras = _cameras(record)
     intake_spec = {
         "liveZip": host["liveZip"],
         "researchZip": host["researchZip"],
@@ -190,9 +198,9 @@ def derive(song, *, inventory, host, stages, stage_id, revision=1):
             "restModels": rest,
             "intake": intake_spec,
         },
-        "score": f"score_{song}_00_{token}_ch1.scd",
-        "lyrics": _one_file(record["timelines"]["lipsync"], "lip-sync timeline"),
-        "camera": _main_camera(record),
+        "lyrics": lyrics,
+        "camera": camera,
+        "unusedCameras": unused_cameras,
         "stageBtlb": _one_file(record["timelines"]["stage"], "stage timeline"),
         "stage": stages["stages"][stage_id],
         "tools": host["tools"],

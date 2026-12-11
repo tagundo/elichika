@@ -62,6 +62,10 @@ def entry_rows(song, entries, *, used):
             rows.append(row(record, kind, "deferred", adapter="G9 face/eye map (sifac_face_sync export)",
                             reason="No verified SIFAC->SIFAS eye map for this member; the template's Eye/Gaze/Cheek "
                                    "tracks are muted, so no donor expression plays."))
+        elif kind == "camera.bscam":
+            rows.append(row(record, kind, "dropped", reason="Another camera variant: retail play loads camera id 0 "
+                            "(_00_main) only; the camera index the eboot reads is zeroed by the constructor 0x94b00 "
+                            "and never written, so this variant is reached by no retail path."))
         elif kind == "camera.bmarc":
             rows.append(row(record, kind, "unread", reason="The camera is read from the BSCAM of the same take; the "
                             "BMARC camera rig form is not decoded."))
