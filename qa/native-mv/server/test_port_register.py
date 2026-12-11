@@ -80,7 +80,8 @@ def extend_root(root):
             db.execute("INSERT INTO stage_dependency VALUES ('s103','shared_shader')")
             db.execute("INSERT INTO m_asset_package VALUES ('live:103','v103',1)")
             db.execute("INSERT INTO m_asset_package_mapping VALUES ('live:103',?,500,NULL,0,5)", (f"st103{sfx}",))
-            db.executemany("INSERT INTO m_asset_pack VALUES (?,0)", [(pack,) for _, pack in bodies] + [(f"st103{sfx}",)])
+            db.executemany("INSERT INTO m_asset_pack VALUES (?,0)",
+                           [(pack,) for _, pack in bodies] + [(f"st103{sfx}",)])
 
 
 def fake_scene_identity(raw):
@@ -147,8 +148,9 @@ class LinkParts(studio.StudioCase):
                                       (self.live_id,)), [(102,)])  # registration copied the template's own row
         receipt = self.link()
         self.assertEqual(receipt["menuStage"], {"template": 102, "song": PICKER})
-        self.assertEqual(studio.query(self.master, "SELECT live_stage_master_id, live_3d_asset_master_id FROM m_live_mv "
-                                                   "WHERE live_id=?", (self.live_id,)), [(PICKER, asset[0][0])])
+        self.assertEqual(studio.query(self.master, "SELECT live_stage_master_id, live_3d_asset_master_id "
+                                                   "FROM m_live_mv WHERE live_id=?", (self.live_id,)),
+                         [(PICKER, asset[0][0])])
         self.assertEqual(studio.query(self.master, "SELECT live_stage_master_id FROM m_live_3d_asset WHERE id=?",
                                       (receipt["assetId"],)), [(receipt["sceneStageId"],)])
 
@@ -172,7 +174,8 @@ def ledger_run(folder, formation_receipt):
     stage_ledger = Path(folder) / "stage-ledger.json"
     stage_ledger.write_text(json.dumps({"records": []}))
     config = {"song": "0220", "stageBtlb": "stage.btlb", "lyrics": "lyrics.btlb", "camera": "camera.bscam",
-              "stage": {"id": "st011", "ledger": str(stage_ledger), "ledgerSha256": port_song.file_sha256(stage_ledger)}}
+              "stage": {"id": "st011", "ledger": str(stage_ledger),
+                        "ledgerSha256": port_song.file_sha256(stage_ledger)}}
     run = port_song.Run(config, work)
     (work / "src").mkdir()
     (work / "src/stage.btlb").write_bytes(b"")
@@ -182,8 +185,9 @@ def ledger_run(folder, formation_receipt):
                "0220.pac/scene.pac/camera.bscam", "0220.pac/score.pac/score.scd"]
     (work / "src-index.json").write_text(json.dumps({"entries": entries, "written": {}}))
     run.state.update({
-        "P0": {"score": "score.scd", "inputs": {}, "music": {"slots": [1, 5], "sourceFrameAtAudioZero": 1.0,
-                                                             "fieldsAt0x10C": [0, 0], "previewWindowCandidateUs": [0, 0]}},
+        "P0": {"score": "score.scd", "inputs": {},
+               "music": {"slots": [1, 5], "sourceFrameAtAudioZero": 1.0, "fieldsAt0x10C": [0, 0],
+                         "previewWindowCandidateUs": [0, 0]}},
         "P2": {"roster": [[1, 1, 400101], [2, 5, 400501]]},
         "P6": {"scoreLeadMs": 0},
         "P7": {"group": {"lips": [{"slot": 1, "phonemeCues": 3}, {"slot": 2, "phonemeCues": 4}],

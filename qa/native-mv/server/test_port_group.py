@@ -254,6 +254,47 @@ class GroupStageCompose(unittest.TestCase):
                          {key: p7[key] for key in port_song.SLOT_KEYS})
 
 
+class SlotRunner(unittest.TestCase):
+    """stage_compose_slot.py sets the template's stage slot for the compose it runs, for the transform clip and for
+    the stored stage takes (stage_timeline_takes), whether or not the latter was imported before."""
+
+    def run_slot(self, preload):
+        import stage_compose_slot
+        import sifac_port_group_timeline as group
+        import stage_timeline_transforms as transforms
+
+        import stage_timeline_takes
+
+        if not preload:  # the compose imports a fresh copy; the shared module is put back afterwards
+            sys.modules.pop("stage_timeline_takes")
+            self.addCleanup(sys.modules.__setitem__, "stage_timeline_takes", stage_timeline_takes)
+        pinned = (transforms.TIMELINE_CAB, transforms.TRACK, transforms.BINDINGS, transforms.TRACK_PATH)
+        slot = {"cab": "CAB-00000000000000000000000000000001", "track": 7, "bindings": 8,
+                "trackPath": "/StageEffect/Expert/Control/x"}
+        with tempfile.TemporaryDirectory() as folder:
+            timeline, out, script = (Path(folder) / name for name in ("t.unity3d", "out.json", "compose.py"))
+            timeline.write_bytes(b"")
+            script.write_text("import json, sys\nimport stage_timeline_takes as t, stage_timeline_transforms as s\n"
+                              "json.dump([t.TIMELINE_CAB, t.TRACK, s.TIMELINE_CAB, s.TRACK], open(sys.argv[1], 'w'))\n")
+            try:
+                with mock.patch.object(group, "stage_clip_slot", return_value=slot), \
+                        mock.patch.object(sys, "argv", ["stage_compose_slot.py", str(script), str(out),
+                                                        "--timeline", str(timeline)]), \
+                        mock.patch.object(sys, "path", list(sys.path)), mock.patch("sys.stderr"):
+                    stage_compose_slot.main()
+                return json.loads(out.read_text())
+            finally:
+                transforms.TIMELINE_CAB, transforms.TRACK, transforms.BINDINGS, transforms.TRACK_PATH = pinned
+                for takes in {sys.modules.get("stage_timeline_takes"), stage_timeline_takes} - {None}:
+                    takes.TIMELINE_CAB, takes.TRACK = pinned[:2]
+
+    def test_stored_takes_imported_before_the_run_get_the_slot(self):
+        self.assertEqual(self.run_slot(preload=True), ["CAB-00000000000000000000000000000001", 7] * 2)
+
+    def test_stored_takes_imported_by_the_compose_get_the_slot(self):
+        self.assertEqual(self.run_slot(preload=False), ["CAB-00000000000000000000000000000001", 7] * 2)
+
+
 @unittest.skipUnless(NO_SLOT, "Set SIFAC_TEST_TEMPLATE_NO_STAGE_SLOT (a Timeline without a stage slot).")
 class NoStageSlotTemplate(unittest.TestCase):
     def test_refused_before_any_edit(self):

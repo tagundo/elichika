@@ -7,7 +7,8 @@ that track to the 12035 solo donor (TIMELINE_CAB, TRACK, BINDINGS, TRACK_PATH). 
 same member count (12085, 10015, ...), whose slot has other ids. This runner finds the slot by structure
 (sifac_port_group_timeline.stage_clip_slot: the one Animator-bound AnimationTrack under /StageEffect/Expert/Control/
 with one local clip), checks that the rule reproduces the 12035 pins when the Timeline is the 12035 donor, sets the
-four constants for this run only, and then runs the compose script unchanged. It prints the slot as one JSON line on
+four constants for this run only (and the two that stage_timeline_takes, the stored stage takes, copies), and then
+runs the compose script unchanged. It prints the slot as one JSON line on
 stderr. This directory is appended to sys.path (after the compose toolchain), so the toolchain's own modules win.
 """
 
@@ -35,6 +36,11 @@ def main():
     else:
         transforms.TIMELINE_CAB, transforms.TRACK = slot["cab"], slot["track"]
         transforms.BINDINGS, transforms.TRACK_PATH = slot["bindings"], slot["trackPath"]
+        # Stored stage takes (stage_timeline_takes) copy TIMELINE_CAB and TRACK when they are imported; a copy made
+        # before this run gets the slot too, so stored-take override tracks go under the same stage track.
+        takes = sys.modules.get("stage_timeline_takes")
+        if takes is not None:
+            takes.TIMELINE_CAB, takes.TRACK = slot["cab"], slot["track"]
         source = "structure"
     print(json.dumps({"stageSlot": slot, "source": source}), file=sys.stderr, flush=True)
     sys.argv = [script, *arguments]
