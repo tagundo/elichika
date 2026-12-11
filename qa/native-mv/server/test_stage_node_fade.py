@@ -197,6 +197,7 @@ class PrepareStageOptionTests(unittest.TestCase):
             stub(sifac_stage_source, "_read_pac", (b"", None))
             stub(sifac_stage_source, "decoder_modules", [None])
             stub(sifac_stage_source, "_arc", {"data.pac": b"", "gimmick_data.gmk": b"gmk", "laser_data.lsb": b"lsb"})
+            stub(sifac_stage_source, "read_motion_entries", [])  # CLIP_LOOKUP_DEFAULT_RULE
             stub(sifac_stage_source, "read_material_render_states", states)
             stub(sifac_stage_source, "read_model_members", {"model": "m.bmarc", "bml": b"bml", "mad": b"mad",
                                                             "sha256": "0" * 64})

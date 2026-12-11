@@ -627,10 +627,10 @@ class StoredVsUnrolledSongTest(unittest.TestCase):
         if name not in self._stages:
             pac = Path(_PACS) / f"{name}.pac"
             stage = sifac_stage_source.load_native(pac, skinned_draws=True)
-            self._stages[name] = stage, read_take_sources(pac, expected_sha256=stage["sha256"])
-        stage, sources = self._stages[name]
+            self._stages[name] = stage, read_take_sources(pac, expected_sha256=stage["sha256"]), pac
+        stage, sources, pac = self._stages[name]
         song = _songs()[song_id]
-        lanes = _take_lanes(stage, song)
+        lanes = _take_lanes(stage, song, pac)
         stage = {**stage, "sourceSpotlightRotations": {}}
         with patch.object(stage_scene_takes, "MAX_KEYS", 10 ** 8):  # the unrolled reference only
             unrolled, unrolled_receipt = compile_takes(stage, lanes, song["duration"], sources=sources,

@@ -20,8 +20,9 @@ Rules (each one is the relay's or the pinned ModTools' rule, nothing is fitted):
   when a loop-mode 0 or 3 take with an ANMT block is removed (``sifac_native_stage.build_motion_curves``' rule).
 - Overlap on one transform channel: the activation with the later ``sourceCueOrder`` wins while it is active.
 - Takes whose transforms are all constant keep the existing ``build_motion_curves`` path unchanged, except a constant
-  non-rest take whose every activation has loop mode 1 or 2: ``build_motion_curves`` refuses it, and ``HOLD_RULE``
-  (the engine never restores rest for these cues) compiles it here as a held pose (``held_constant_takes``).
+  non-rest take whose every activation has loop mode 1 or 2: ``HOLD_RULE`` (the engine never restores rest for these
+  cues) compiles it here as a held pose (``held_constant_takes``). ModTools before 8ed153f refused such a take in
+  ``build_motion_curves``; it now holds it too, with the same keys.
 - Source keys: ``read_take_channels`` reads every key; the only key limit is the original's per-channel one
   (``MAX_CHANNEL_KEYS_RULE``).
 - Budget: more than ``MAX_KEYS`` transform keys is an error. Keys are never decimated.
@@ -59,6 +60,31 @@ L0_LANE_RULE = ("l0_lane_ends (DECISIONS 2.1/2.3): a loop-mode 0 activation comp
 L2_FINISH_RULE = ("loop mode 2 lanes of compile_cues(loop2='finish_cycle_hold') (DECISIONS 2.2, A8): repeat from the "
                   "carried phase until the cycle that is running at window expiry ends; the lane end holds that "
                   "cycle-end pose (take-local time = take length) until the next activation (relay hold, no rest)")
+ENGINE_RULE = (
+    "engine take lanes (compile_takes(engine=True), the compile_cues lanes of the approved r18/r20 engine set, "
+    "sifac_0540_stage.prepare_stage(engine_song=...)); every value is read from the lane, none is computed here: "
+    "a take activation plays its take at values.speed take seconds per soundtrack second from values.clipIn, which "
+    "already holds the ModTools take advance (values.takeAdvance, sifac_stage_engine_rules.ENGINE_TAKE_ADVANCE_RULE, "
+    "2 clip frames on the dispatch frame) and the carried phase; the source key times are divided by the speed "
+    "(exact for 2.0), so the lane, seam, hold and clock-gate rules above run unchanged on the soundtrack clock. A "
+    "loop-mode 0 clip_end lane starts at clipIn = takeAdvance (L0_LANE_RULE) and holds from onset + (take length - "
+    "takeAdvance) / speed. A loop-mode 1/3 activation with values.freezeStart (TAKE_FREEZE_RULE, r20 A5) follows "
+    "the take until freezeStart and holds that pose (take time freezeClipIn) to its lane end. A kind-3 ANSK-only "
+    "activation (values.kind3Clip 'run_then_fade', KIND3_FADE_RULE, loop modes 1/3) runs until values.fadeStart (the "
+    "window expiry frame, which still advances, r20 A5 K3), then steps through values.fadeClipIn, one take time per "
+    "60 Hz frame from fadeStart + 1/60 to values.fadeStop, cut by the next activation of its lane, and holds the "
+    "last one (0: the looping clip stays attached at time 0); a kind-3 ANMT clip ('fade', its time is the fade value) "
+    "or a kind-3 clip of another loop mode is refused. The relay lead extension is not applied: compile_cues' frame-0 "
+    "rule (FRAME0_RULE, frame0='btl_window') already gives the frame-0 activation its window and carries its phase. "
+    "Removal follows sifac_native_stage.SAME_JOINT_RULE's lane ends: loop-mode 0 rests (clip_end lanes), loop mode 3 "
+    "with an ANMT block rests (restore_rest_on_removal is required), loop modes 1/2 and loop mode 3 without an ANMT "
+    "block keep their pose (a frozen one its frozen pose, TAKE_FREEZE_RULE). SAME_JOINT_RULE averages the "
+    "translation / scale of two attached bindings and keeps a frozen binding attached after its lane; the one-winner "
+    "segments (the later sourceCueOrder wins) equal it only when the bindings all detach at their lane end and "
+    "overlapping lanes attach in sourceCueOrder order, for a rotation or for a translation / scale whose overlapping "
+    "takes hold one and the same source value, so a joint channel of several cue lanes is refused otherwise "
+    "(_check_shared_channel; research r20 lists the same-joint overlap rule and the order of cues within one frame "
+    "as unverified). Stored takes (take_storage='stored') are refused: they play at the soundtrack rate")
 MAX_CHANNEL_KEYS = 1 << 16
 MAX_CHANNEL_KEYS_RULE = ("the original's key locator (eboot 0x4f0090) keeps its left/right key cursors as 16-bit "
                          "indices (0x4f0128 movzx eax, word [rdi+0x22]; 0x4f0136 movzx esi, cx; 0x4f015b/0x4f019c/"
@@ -372,10 +398,81 @@ def held_constant_takes(stage, cue_tracks, duration, *, varying, sources):
 
 
 TAKE_STORAGES = ("unrolled", "stored")
+_ENGINE_FIELDS = ("speed", "takeAdvance", "freezeStart", "freezeClipIn", "kind3Clip", "fadeStart", "fadeClipIn",
+                  "fadeStop")
+
+
+def _engine_timing(event, *, engine):
+    """(speed, run end or None, held pieces [(start, take seconds, wrap)], fade stop or None) of one take activation
+    under ``ENGINE_RULE``. A piece holds the pose of its take time from its start to the next piece (or the lane
+    end); ``wrap`` wraps the time into a repeating take (a frozen loop take), a kind-3 fade time is the controller
+    time itself. With ``engine`` off: the 1x lane (speed 1, nothing else), and engine fields are refused."""
+    values = event["values"]
+    if not engine:
+        require(not any(field in values for field in _ENGINE_FIELDS),
+                "The stage take lanes carry engine timing (compile_cues' engine rules); compile them with "
+                "compile_takes(engine=True).")
+        return 1., None, [], None
+    speed = values.get("speed")
+    clip = values.get("kind3Clip")
+    require(clip in (None, "run_then_fade"),
+            f"Stage take '{values['animationTake']}' is a kind-3 clip of kind3Clip {clip!r}, whose time is not a "
+            "running take (ENGINE_RULE compiles 'run_then_fade' only).")
+    require(type(speed) is float and isfinite(speed) and 0 < speed <= 16,
+            "An engine stage take activation needs its take speed (compile_cues(rate='engine_double')).")
+    mode = event["stageSourceCue"].get("loopMode")
+    start = event["start"]
+    if "freezeStart" in values:
+        freeze, frozen = values["freezeStart"], values["freezeClipIn"]
+        require(mode in (1, 3) and clip is None and start <= freeze and isfinite(frozen)
+                and abs(values["clipIn"] + speed * (freeze - start) - frozen) <= 1e-9,
+                "Invalid frozen stage take activation (TAKE_FREEZE_RULE).")
+        return speed, freeze, [(freeze, frozen, True)], None
+    if clip is not None and "fadeStart" in values:
+        require(mode in (1, 3), f"Stage take '{values['animationTake']}' is a kind-3 ANSK-only clip of loop mode "
+                                f"{mode}, whose stop after the fade ENGINE_RULE does not model.")
+        fade, times, stop = values["fadeStart"], values["fadeClipIn"], values["fadeStop"]
+        require(start <= fade < stop and len(times) == values["fadeOutFrames"] >= 1
+                and abs(stop - (fade + len(times) / LANE_FRAME_RATE)) <= 1e-9
+                and all(isfinite(time) and time >= 0 for time in times),
+                "Invalid kind-3 stage take fade (KIND3_FADE_RULE).")
+        # The run ends on the expiry frame, which still advances (r20 A5 K3); frame j of the fade shows fadeClipIn[j-1].
+        return speed, fade, [(fade + (index + 1) / LANE_FRAME_RATE, time, False)
+                             for index, time in enumerate(times)], stop
+    return speed, None, [], None
+
+
+def _check_shared_channel(joint, prop, channel_spans, sources):
+    """``ENGINE_RULE`` on a joint channel bound by the takes of several cue lanes. ``SAME_JOINT_RULE``: the rotation
+    of the most recently attached binding wins, translation and scale are the mean of the attached bindings, and a
+    frozen loop-mode 1/3 main stays attached after its lane. The one-winner segments (the later ``sourceCueOrder``
+    wins while its lane is active, the last pose holds after it) equal that only when every binding detaches at its
+    lane end and overlapping lanes attach in ``sourceCueOrder`` order, for a rotation, or for a translation / scale
+    whose overlapping takes all hold one and the same source value (the mean of equal values is that value; st011
+    flagmove_max / flagmove_min); anything else is refused."""
+    if len({span["lane"] for span in channel_spans}) < 2:
+        return
+    where = f"The {prop} of stage joint '{joint}' is bound by the takes of several cue lanes"
+    require(not any(span["attached"] for span in channel_spans),
+            f"{where}, one of them a loop-mode 1/3 take without an ANMT block that stays attached after its lane "
+            "(SAME_JOINT_RULE), which the engine take lanes do not model (ENGINE_RULE).")
+    ordered = sorted(channel_spans, key=lambda span: (span["start"], span["order"]))
+    for index, first in enumerate(ordered):
+        for second in ordered[index + 1:]:
+            if second["start"] >= first["stop"]:
+                break
+            if second["lane"] == first["lane"]:
+                continue
+            same = {value for span in (first, second) for _, value, _ in sources[span["take"]]["channels"][joint, prop]}
+            require(prop == "rotation" or len(same) == 1,
+                    f"{where} at once; SAME_JOINT_RULE averages their {prop}, which the engine take lanes do not model "
+                    "(ENGINE_RULE).")
+            require(second["order"] > first["order"],
+                    f"{where} at once, the later attached one with the earlier source cue order (ENGINE_RULE).")
 
 
 def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_rest_on_removal=False,
-                  l0_lane_ends=False, take_storage="unrolled"):
+                  l0_lane_ends=False, take_storage="unrolled", engine=False):
     """Return (curves, receipt): ``base`` curves for constant takes plus the time-varying take curves.
 
     ``l0_lane_ends`` (default off = the previous behaviour, which ends a one-shot activation with its take):
@@ -387,11 +484,24 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
     with a lane table that plays it (``stage_stored_takes``; same lanes, segments, windows and holds). The call then
     returns (curves, receipt, stored): the main curves keep the ``build_motion_curves`` and ``HOLD_RULE`` takes,
     ``stored`` is the ``storedTakes`` motion document (None when no take is stored).
+
+    ``engine`` (default off = the previous behaviour, which refuses lanes that carry engine timing): ``ENGINE_RULE``
+    for the lanes of ``compile_cues`` with the approved engine set (take speed, take advance, freeze, kind-3 fade);
+    it needs ``l0_lane_ends`` and ``restore_rest_on_removal``, refuses ``take_storage="stored"`` and calls ``base``
+    with ``bindings="engine"`` (``sifac_native_stage.SAME_JOINT_RULE``). The receipt gains ``engineRule``.
     """
     require(take_storage in TAKE_STORAGES, "Choose a supported stage take storage.")
     require(type(duration) in (int, float) and isfinite(duration) and 0 < duration <= 900,
             "Choose a native stage playback duration up to 900 seconds.")
-    base = sifac_native_stage.build_motion_curves if base is None else base
+    require(not engine or (l0_lane_ends and restore_rest_on_removal and take_storage == "unrolled"),
+            "Engine take lanes need the loop-mode 0 lane ends and the rest restore of loop-mode 3 ANMT takes, and "
+            "stored takes play at the soundtrack rate (ENGINE_RULE).")
+    if base is None:
+        base = sifac_native_stage.build_motion_curves
+    if engine:
+        from functools import partial
+
+        base = partial(base, bindings="engine")
     nodes = stage["hierarchy"]["nodes"]
     joints, paths, path_by_name = {}, [], {}
     for node in nodes:
@@ -411,9 +521,14 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
 
     converted = {}
 
-    def channel_keys(take_name, channel):
-        key = take_name, channel
+    def channel_keys(take_name, channel, speed=1.):
+        """The channel's key times (soundtrack seconds at ``speed`` take seconds per second) and values."""
+        key = take_name, channel, speed
         if key not in converted:
+            if speed != 1.:
+                times, values = channel_keys(take_name, channel)
+                converted[key] = [time / speed for time in times], values
+                return converted[key]
             source = sources[take_name]
             joint, prop = channel
             if prop == "rotation":
@@ -427,7 +542,7 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
     for lane in cue_tracks:
         effects = [event for event in lane["events"] if event["values"].get("animationTake") in varying
                    and event["duration"] > 0 and event["start"] < duration]
-        lead = _lead_extension(effects)
+        lead = 0. if engine else _lead_extension(effects)  # ENGINE_RULE: FRAME0_RULE replaces the lead extension
         for ordinal, event in enumerate(effects):
             values = event["values"]
             name = values["animationTake"]
@@ -438,34 +553,56 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
             source = sources[name]
             length = source["endFrame"] / source["fps"]
             start = event["start"]
+            speed, run_end, holds, fade_stop = _engine_timing(event, engine=engine)
             stop = min(duration, start + event["duration"] + (lead if ordinal == 0 else 0.))
+            if fade_stop is not None:  # KIND3_FADE_RULE: the fade runs past the window, cut by the lane's next cue
+                following = effects[ordinal + 1]["start"] if ordinal + 1 < len(effects) else duration
+                stop = max(stop, min(duration, fade_stop, following))
             phase = values["clipIn"] + (lead if ordinal else 0.)
             clip_end = values.get("laneEnd") == "clip_end"
-            require(clip_end == (l0_lane_ends and mode == 0) and (not clip_end or (not repeat and not phase)),
+            advance = values.get("takeAdvance", 0.) if engine else 0.
+            require(clip_end == (l0_lane_ends and mode == 0) and (not clip_end or (not repeat and phase == advance)),
                     "Loop-mode 0 lane ends need compile_cues(loop0='clip_end') lanes together with l0_lane_ends.")
             if not repeat and not clip_end:
-                stop = min(stop, start + max(0., length - phase))
+                stop = min(stop, start + max(0., length - phase) / speed)
             if not stop > start:
                 continue
             finish = values.get("loop2") == "finish_cycle_hold"
             require(not finish or (repeat and mode == 2), "Invalid loop-mode 2 stage take activation.")
             finished = finish and isclose(stop, values["cycleFinish"], rel_tol=0., abs_tol=1e-9)
+            # With engine (which needs both options) this is SAME_JOINT_RULE's lane end: loop 0 rests (clip_end), loop
+            # 3 with an ANMT block rests, every other take keeps its pose.
             restore = restore_rest_on_removal and mode in (0, 3) and name in material_takes or clip_end
             row = {"take": name, "lane": lane["id"], "event": event["id"], "loopMode": mode, "start": start,
                    "stop": stop, "phase": phase, "repeat": repeat, "order": list(values["sourceCueOrder"]),
+                   **({"speed": speed} if engine else {}),
                    **({"leadExtension": lead} if lead and ordinal == 0 else {}),
                    **({"restoresRest": True} if restore else {}),
                    **({"laneEnd": "clip_end", "windowStop": values["windowStop"],
-                       "holdsFrom": min(stop, start + length)} if clip_end else {}),
+                       "holdsFrom": min(stop, start + max(0., length - phase) / speed)} if clip_end else {}),
                    **({"loop2": "finish_cycle_hold", "windowStop": values["windowStop"],
-                       "cycleFinish": values["cycleFinish"], "finished": finished} if finish else {})}
+                       "cycleFinish": values["cycleFinish"], "finished": finished} if finish else {}),
+                   **({"freezeStart": values["freezeStart"], "freezeClipIn": values["freezeClipIn"]}
+                      if "freezeStart" in values else {}),
+                   **({"kind3Clip": values["kind3Clip"]} if "kind3Clip" in values else {}),
+                   **({"fadeStart": values["fadeStart"], "fadeStop": values["fadeStop"]} if fade_stop is not None
+                      else {})}
             lanes.append(row)
+            # Spans are on the soundtrack clock: the phase and take length in soundtrack seconds at the take speed.
             for channel in source["channels"]:
                 if channel[0] in joints:
-                    spans[channel].append({"start": start, "stop": stop, "phase": phase, "repeat": repeat,
-                                           "take": name, "length": length, "restore": restore,
-                                           "order": tuple(values["sourceCueOrder"]), "event": event["id"],
+                    spans[channel].append({"start": start, "stop": stop, "phase": phase / speed, "repeat": repeat,
+                                           "take": name, "length": length / speed, "speed": speed,
+                                           "restore": restore, "order": tuple(values["sourceCueOrder"]),
+                                           "event": event["id"], "lane": lane["id"],
+                                           "runEnd": run_end, "holds": holds,
+                                           # SAME_JOINT_RULE: a loop-mode 1/3 main without an ANMT block stays
+                                           # attached (frozen) after its lane end
+                                           "attached": mode in (1, 3) and name not in material_takes,
                                            **({"finished": True} if finished else {})})
+    if engine:
+        for (joint, prop), channel_spans in sorted(spans.items()):
+            _check_shared_channel(joint, prop, channel_spans, sources)
 
     authored, channels, overrides, pops = [], [], [], []
     stored_channels = []
@@ -492,10 +629,12 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
         sample = rotations._sample if rotation else _sample_vector
         for segment in segments:
             span = segment["span"]
-            times, values = channel_keys(span["take"], (joint, prop))
+            times, values = channel_keys(span["take"], (joint, prop), span["speed"])
             pool.extend(values)
+            run_stop = segment["stop"] if span["runEnd"] is None else min(segment["stop"], span["runEnd"])
             phase = span["phase"] + (segment["start"] - span["start"])
-            windows = rotations._windows(segment["start"], segment["stop"], phase, span["length"], span["repeat"])
+            windows = rotations._windows(segment["start"], run_stop, phase, span["length"], span["repeat"]) \
+                if run_stop > segment["start"] else []
             if (span.get("finished") and segment["stop"] == span["stop"] and len(windows) > 1
                     and windows[-1][1] - windows[-1][0] < 1e-9):
                 windows.pop()  # float overshoot past a finished cycle: the lane ends on the cycle-end pose
@@ -503,6 +642,17 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
                 if last > first:
                     append(points, first, last, clip_in, times, values)
                     pool.extend((sample(times, values, clip_in), sample(times, values, clip_in + last - first)))
+            for index, (piece, take_time, wrap) in enumerate(span["holds"]):  # ENGINE_RULE freeze / kind-3 fade
+                following = span["holds"][index + 1][0] if index + 1 < len(span["holds"]) else span["stop"]
+                first, last = max(segment["start"], piece), min(segment["stop"], following)
+                # The last time of an uncut kind-3 fade is shown on the lane end (fadeStop) and held after it.
+                if last > first or first == last == span["stop"] == segment["stop"]:
+                    local = take_time / span["speed"]
+                    if wrap and span["repeat"] and span["length"] > 0:
+                        local %= span["length"]
+                    pose = sample(times, values, local)
+                    append(points, first, last, 0., [0.], [pose])
+                    pool.append(pose)
             if span["restore"] and segment["stop"] == span["stop"] and segment["stop"] < duration:
                 _restore(points, segment["stop"], rest, rotation)
         if not pool:
@@ -523,7 +673,12 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
         if moving and not rotation:
             for segment in segments:
                 span = segment["span"]
-                times, values = channel_keys(span["take"], (joint, prop))
+                times, values = channel_keys(span["take"], (joint, prop), span["speed"])
+                if span["runEnd"] is not None:  # held pieces sample no source segment
+                    span = {**span, "stop": min(span["stop"], span["runEnd"])}
+                    segment = {**segment, "stop": min(segment["stop"], span["stop"])}
+                    if segment["stop"] <= segment["start"]:
+                        continue
                 pops.extend(_pop_samples(path_by_name[joint], prop, moving, span, segment, times, values))
         if emitted:
             overrides.extend(lost)
@@ -537,7 +692,8 @@ def compile_takes(stage, cue_tracks, duration, *, sources, base=None, restore_re
     total = sum(len(curve["keys"]) for curve in curves)
     require(total <= MAX_KEYS, f"The stage transform curves need {total} keys, over MAX_KEYS {MAX_KEYS}. "
                                "Keys are never decimated.")
-    receipt = {"rule": RULE, **({"restoreRule": RESTORE_RULE} if restore_rest_on_removal else {}),
+    receipt = {"rule": RULE, **({"engineRule": ENGINE_RULE} if engine else {}),
+               **({"restoreRule": RESTORE_RULE} if restore_rest_on_removal else {}),
                **({"l0LaneRule": L0_LANE_RULE} if l0_lane_ends else {}),
                **({"l2FinishRule": L2_FINISH_RULE} if any("loop2" in row for row in lanes) else {}),
                "takes": sorted(varying), "ordinaryTakes": sorted(take.name for take in ordinary),
