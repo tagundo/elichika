@@ -8,8 +8,11 @@ selectors 3..9 (0xbdd8f; other selectors are ignored); a command whose first wor
 state 4, not in normal play. SetMonitorMode restores the kept gEmissionColor in modes 0..2 and writes (0, 0, 0, 1)
 in mode 3 (0xbd473, rodata 0x633100).
 
-A 'monitor_' material on the stage emission shader (an ll3model program) therefore takes ``source_emission_rgba``
-with ``logo=True`` while the song is in logo mode, and its MAD emission otherwise. Where the two differ, this adds a
+The material names, the logo colour and the zero ll3monitor term come from ModTools ``sifac_stage_special_controls``
+(``is_monitor_material``, ``monitor_emission``), and a command's effect on gEmissionColor from its
+``gEmissionColorSource`` ("logo" or "mad"). A 'monitor_' material on the stage emission shader (an ll3model program)
+therefore takes ``source_emission_rgba`` with ``logo=True`` while the song is in logo mode, and its MAD emission
+otherwise. Where the two differ, this adds a
 step curve per colour channel to the stage material curves; the material keeps its MAD (mode 0) emission at rest.
 A command at source frame f > 0 takes effect at audio_lead / 1000 + f / 60 seconds and one at frame 0 at 0, the
 clock of the stage cue program (``sifac_stage_program.compile_cues``). An ll3monitor material has no emission term
@@ -17,7 +20,7 @@ at all (``stage_shader_emission.MONITOR_RULE``) and is never bound to the stage 
 """
 
 from stage_scene_fixture import require
-from stage_shader_emission import MONITOR_PREFIX, MONITOR_RULE, source_emission_rgba
+from stage_shader_emission import MONITOR_RULE, source_emission_rgba
 
 
 SCHEMA = "sifac-monitor-emission/1"
@@ -29,17 +32,27 @@ CLOCK_RULE = ("an opcode 114 command at source frame f > 0 applies at audio_lead
 
 
 def monitor_modes(commands, *, audio_lead, duration):
-    """Return the normal-play monitor mode as [[start, stop, mode], ...] covering [0, duration], mode 0 first."""
+    """Return the normal-play monitor mode as [[start, stop, mode], ...] covering [0, duration], mode 0 first.
+
+    A command whose ``gEmissionColorSource`` is "logo" (it writes ``LOGO_EMISSION_COLOR``) gives mode 3; one that
+    writes back the MAD value gives its selector 0..2."""
+    from webtools.core.sifac_stage_special_controls import LOGO_EMISSION_COLOR
+
     require(0 < duration <= 3600, "Choose the source soundtrack's measured duration.")
     changes = [[0., 0]]
     for row in commands:
         if "brightness" in row or not row["appliesInNormalPlay"] or row["mode"] is None:
             continue  # opcode 115 fades, game-state-4 commands and ignored selectors
-        frame, selector = row["sourceFrame"], row["selector"]
+        frame, selector, effect = row["sourceFrame"], row["selector"], row["gEmissionColorSource"]
         onset = audio_lead / 1000 + frame / _FPS if frame else 0.
         if onset >= duration:
             continue
-        mode = selector if selector < LOGO_MODE else LOGO_MODE
+        if effect == "logo":
+            require(row["gEmissionColor"] == list(LOGO_EMISSION_COLOR), "A logo monitor command has another colour.")
+            mode = LOGO_MODE
+        else:
+            require(effect == "mad" and 0 <= selector < LOGO_MODE, "Unknown SIFAC monitor command effect.")
+            mode = selector
         require(onset >= changes[-1][0], "The source monitor commands are not in time order.")
         if onset == changes[-1][0]:
             changes[-1][1] = mode
@@ -61,11 +74,11 @@ def monitor_logo_curves(stage_timeline, emission_sources, drawn, curves=(), *, a
     'monitor_' material that needs a logo curve may not have another emission curve (not modelled).
     """
     from webtools.core.sifac_stage_material_motion import _merge_segments, _native_keys
-    from webtools.core.sifac_stage_special_controls import read_monitor_commands
+    from webtools.core.sifac_stage_special_controls import is_monitor_material, read_monitor_commands
 
     targets = {}
     for name in sorted(drawn):
-        if name[:len(MONITOR_PREFIX)] != MONITOR_PREFIX:
+        if not is_monitor_material(name):
             continue
         source = emission_sources.get(name)
         rest, logo = source_emission_rgba(name, source), source_emission_rgba(name, source, logo=True)

@@ -12,8 +12,6 @@ from UnityPy.files.ObjectReader import ObjectReader
 from UnityPy.helpers import CompressionHelper, TypeTreeHelper
 from UnityPy.streams import EndianBinaryReader
 
-from sifac_member_light_source import effective_bytes
-
 
 _DWORD = Struct("<I")
 _ENTRY = Struct("<II")
@@ -50,9 +48,6 @@ POINT_LIGHT_RULE = ("SIFAC stage point lights (eboot 0x457700, ll3model forward 
 _POINT_LIGHTS_DECLARATION = b"uniform \tfloat " + POINT_LIGHTS_PROPERTY.encode("ascii") + b";\n"
 
 
-MONITOR_PROGRAM = "ll3monitor"
-MONITOR_PREFIX = "monitor_"
-LOGO_EMISSION = (0., 0., 0., 1.)
 MONITOR_RULE = ("SIFAC stage monitors (eboot 0xbd6b0 / 0xbd1c0 / 0xbdd8f; ANALYSIS2 2026-12-11 section 3.1): an "
                 "ll3monitor program scales its whole emission by gProgramEmissionParam.x, which nothing sets (0), so a "
                 "material on it has no emission term and is not bound to the stage emission shader; the monitor "
@@ -66,12 +61,22 @@ def source_emission_rgba(name, source, *, logo=False):
     binds no single ll3model program (``MONITOR_RULE``: an ll3monitor material has no emission term).
 
     The colour is vEmission + gEmission.rgb * gEmission.a / 10 (the shader adds it times ``_EmissiveIntensity`` 10).
-    ``logo`` (default off = monitor mode 0, the MAD value): a 'monitor_' material takes gEmission = (0, 0, 0, 1).
+    gEmission and the program's emission factor come from ModTools ``sifac_stage_special_controls.monitor_emission``
+    (ANALYSIS2 A5): the MAD value, or (0, 0, 0, 1) for a 'monitor_' material when ``logo`` (default off = monitor
+    mode 0) is set; factor 0 for ll3monitor (gProgramEmissionParam.x), 1 for ll3model (gProgramParam.x).
     """
+    from webtools.core.sifac_stage_special_controls import monitor_emission
+
     uniforms = source.get("gEmissionByShader", ()) if source is not None else ()
-    if len(uniforms) != 1 or not uniforms[0]["shader"].startswith("ll3model-"):
+    if len(uniforms) != 1:
         return None
-    r, g, b, a = LOGO_EMISSION if logo and name[:len(MONITOR_PREFIX)] == MONITOR_PREFIX else uniforms[0]["rgba"]
+    program = uniforms[0]["shader"]
+    emission = monitor_emission(name, program, uniforms[0]["rgba"], "logo" if logo else None)
+    if emission["emissionFactor"] == 0 or not program.startswith("ll3model-"):
+        return None  # ll3monitor: no emission term; other programs are not on the stage emission shader
+    if emission["emissionFactor"] != 1:
+        raise ValueError(f"The ll3model emission factor of '{name}' is not 1.")
+    r, g, b, a = emission["gEmissionColor"]
     color = source["vEmissionRgba"]
     return tuple(v + channel * a / 10 for v, channel in zip(color, (r, g, b))) + (color[3],)
 
@@ -83,6 +88,8 @@ def _vector3(values):
 
 
 def _stage_lights(records):
+    from sifac_member_light_source import effective_bytes  # ModTools on the path only where lights are read
+
     ambient, directionals, points = [], [], []
     for record in records:
         light = record.get("light")

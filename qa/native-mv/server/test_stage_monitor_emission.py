@@ -19,11 +19,25 @@ from webtools.core import (
 
 
 def command(frame, selector, index=0, condition=0):
-    mode = None
+    """One opcode 114 row as read_monitor_commands gives it (ModTools 130f3f5: with gEmissionColorSource)."""
+    row = {"sourceFrame": frame, "sourceIndex": index, "condition": "normal" if condition == 0 else "state4",
+           "conditionValue": condition, "appliesInNormalPlay": condition == 0, "selector": selector, "mode": None}
     if 0 <= selector <= 9:
-        mode = ("original", "rendererTexture", "movie")[selector] if selector < 3 else "logo"
-    return {"sourceFrame": frame, "sourceIndex": index, "condition": "normal" if condition == 0 else "state4",
-            "conditionValue": condition, "appliesInNormalPlay": condition == 0, "selector": selector, "mode": mode}
+        if selector < 3:
+            row.update(mode=("original", "rendererTexture", "movie")[selector], gEmissionColorSource="mad")
+        else:
+            row.update(mode="logo", logoIndex=selector - 3, gEmissionColor=[0., 0., 0., 1.],
+                       gEmissionColorSource="logo")
+    return row
+
+
+def monitor_timeline(rows):
+    """A stage BTLB of one kind 4 track of opcode 114 events (frame, condition word, selector)."""
+    commands = b"".join(struct.pack("<IIHHIHh", frame, 0, 114, 4, 0, condition, selector)
+                        for frame, condition, selector in rows)
+    references = b"".join(struct.pack("<2I", 1, index * 20) for index in range(len(rows)))
+    return (struct.pack("<4s5I", b"BTL\0", 1, len(rows), len(rows), 0, 0) +
+            struct.pack("<4I", 4, 1, len(rows), 0) + references + commands)
 
 
 def source(rgba, program="ll3model-00000000", emission=(0., 0., 0., 1.)):
@@ -66,6 +80,21 @@ class MonitorModeTests(unittest.TestCase):
         self.assertEqual(monitor_modes(rows, audio_lead=0, duration=50.), [[0., 50., 3]])
         self.assertEqual(monitor_modes([command(0, 2), command(120, 3, 1)], audio_lead=500, duration=10.),
                          [[0., 2.5, 2], [2.5, 10., 3]])
+
+    def test_modes_from_the_modtools_rows(self):
+        """The rows come from read_monitor_commands; a command's gEmissionColorSource decides the logo mode and its
+        gEmissionColor must be the logo colour."""
+        from webtools.core.sifac_stage_special_controls import read_monitor_commands
+
+        rows = read_monitor_commands(monitor_timeline([(0, 0, 3), (1350, 0, 2), (1500, 1, 9), (1600, 0, 12)]))
+        self.assertEqual([row.get("gEmissionColorSource") for row in rows], ["logo", "mad", "logo", None])
+        for row, expected in zip(rows, (command(0, 3), command(1350, 2, 1))):
+            self.assertEqual({key: row[key] for key in expected}, expected)  # the fixture rows are reader rows
+        self.assertEqual(monitor_modes(rows, audio_lead=3750, duration=97.5), [[0., 26.25, 3], [26.25, 97.5, 2]])
+        with self.assertRaisesRegex(ValueError, "logo monitor command has another colour"):
+            monitor_modes([{**command(0, 3), "gEmissionColor": [0., 0., 0., 0.5]}], audio_lead=0, duration=9.)
+        with self.assertRaisesRegex(ValueError, "Unknown SIFAC monitor command effect"):
+            monitor_modes([{**command(0, 2), "gEmissionColorSource": "logo2"}], audio_lead=0, duration=9.)
 
     def test_logo_curves_only_for_monitor_materials_whose_emission_changes(self):
         with patch("webtools.core.sifac_stage_special_controls.read_monitor_commands", return_value=DAILY) as read:
