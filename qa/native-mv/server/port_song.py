@@ -30,7 +30,10 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
                   require_noesis_lineage refuses any other tools tree before P7 runs
   P1  stage       the op 60 stage brightness gate (every played value 100), then the selected stage library's compose
                   command on this song's BTLB / score / Timeline / camera / clock
-  P9  register    a fresh GL fixture with the song registered (sifac_port_register.build_fixture)
+  P9  register    a fresh GL fixture with the song registered (sifac_port_register.build_fixture); member rows from
+                  the template's live_member_mapping_id, formation by sifac_port_formation (the middle slot is the
+                  centre, the other slots take the template rows on the side of their P3 source median X,
+                  card_position = position; warnings are ledgered)
   P10 pack        build_mv_song_pack.build_package (--stage-pac --shared-directional, node-scaling proof required)
   P12 ledger      sifac_port_rows + sifac_port_ledger (every enumerated source record has one state and a reason)
   P11 gates       G-NS (pinned fixed gate), G-SM, G-LIGHT, G-LEDGER, G-SIZE, G-INSTALL -> WORK/gates.json
@@ -493,8 +496,18 @@ def p9_register(run):
         body_keys=p2["bodies"], stage=run.path("p1/layers/r6-stage.unity3d").read_bytes(),
         stage_stock=Path(c["stage"]["stockStage"]).read_bytes(), picker_stage=c["stage"]["pickerStage"],
         profile_live=c.get("sifasMatchLive"), updated_at=int(c["buildEpoch"]),
-        seed="sifac-port/" + sha256(canonical([c["song"], run.state["P0"]["inputs"]]).encode()).hexdigest())
+        seed="sifac-port/" + sha256(canonical([c["song"], run.state["P0"]["inputs"]]).encode()).hexdigest(),
+        slots=p0["music"]["slots"], source_x=source_x(run))
     return receipt
+
+
+def source_x(run):
+    """The source median X of each slot (P3 source-root.json: pelvis relative to the member root, stage placement
+    included; world +X = screen right), in slot order: the formation rule's side of each slot."""
+    from sifac_port_formation import median_x
+
+    return [median_x(json.loads(run.path("p3", f"body{position}.source-root.json").read_text())["positions"])
+            for position, _, _ in run.state["P2"]["roster"]]
 
 
 def p10_pack(run):
@@ -583,6 +596,15 @@ def p12_ledger(run):
                                              stage_ledger_sha256=stage_ledger_sha, cues=report["cues"]["events"],
                                              audio_lead_ms=report["cues"]["audioLead"])
     all_rows += rows_module.stage_library_rows(c["stage"]["id"], stage_ledger, stage_ledger_sha)
+    formation = p9.get("formation")
+    if formation is not None:
+        for placed, x in zip(formation["rows"], formation["sourceX"]):
+            all_rows.append(row(f"song:{song}/slot{placed['position']}/formation", "member.formation", "converted",
+                                handler="sifac_port_formation (middle slot = centre, sides by source X)",
+                                target={**placed, "sourceX": round(x, 4)}))
+        for index, warning in enumerate(formation["warnings"], 1):
+            all_rows.append(row(f"song:{song}/formation/warning{index}", "member.formation", "approximated",
+                                reason=f"WARNING: {warning}"))
     for position, member, suit in p2["roster"]:
         all_rows.append(row(f"song:{song}/slot{position}/costume", "member.costume", "approximated",
                             reason=f"SIFAS has no SIFAC arcade costume; the member's default 3D suit {suit} "
@@ -608,6 +630,8 @@ def p12_ledger(run):
                         {f"song:{song}/music/{field}" for field in rows_module.MUSIC_FIELDS} |
                         set(rows_module.stage_event_identities(song, btlb["events"], btlb["tracks"])) |
                         {f"song:{song}/slot{position}/costume" for position, _, _ in p2["roster"]} |
+                        ({f"song:{song}/slot{position}/formation" for position, _, _ in p2["roster"]}
+                         if formation is not None else set()) |
                         {f"song:{song}/jacket", f"song:{song}/lips/calibration"})
     pack_timeline = _pack_timeline(run)
     donors = donor_rows(timeline_tracks(pack_timeline))

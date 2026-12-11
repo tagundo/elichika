@@ -10,7 +10,10 @@ register_song() runs mv_studio_manage.register_mv_song on a template live, then 
         member_unit, original_deck_name, copyright, source, jacket_asset_path and background_asset_path (the 0540
         rule: NICO_LIVE 10076). Its stock jacket is reused as is (no re-encode, gap G8a);
       * otherwise the template's values stay and the ledger records "input-missing: PS4 jacket / SIFAS credit";
-      * slot k: the template's mapping row at position k with the SIFAC slot member and that member's default suit.
+      * slot k: the template's mapping row at position k (rows keyed by the template's live_member_mapping_id, e.g.
+        9999 -> 10001) with the SIFAC slot member and that member's default suit; given the slot list and the source
+        X of each slot, card_position = k and is_center / x_2d / y_2d / z_2d come from the template row the slot's
+        place matches (sifac_port_formation: the middle slot is the centre).
 Nothing per song is hard-coded here; every value comes from the arguments.
 """
 
@@ -74,8 +77,11 @@ def stage_master_id(live_id):
 
 
 def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, stage_stock, picker_stage,
-               profile_live=None, updated_at=None):
-    """Link bodies, stage, roster and profile into the registered song (one transaction)."""
+               profile_live=None, updated_at=None, slots=None, source_x=None):
+    """Link bodies, stage, roster and profile into the registered song (one transaction). slots (SIFAC chara ids in
+    s_music_datas order) and source_x (median X per slot) turn on the source formation rule."""
+    import sifac_port_formation as formation_rule
+
     part = scene_identity(stage)
     baseline = scene_identity(stage_stock)
     check(part[:3] == baseline[:3] and part[3] <= baseline[3] and part[4] <= baseline[4],
@@ -97,18 +103,28 @@ def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, sta
         new_keys = [native.unique_key(db, manage._asset_schemas("gl")) for _ in bodies]
         manage._insert(db, "m_live_stage", original, id=stage_id, stage_model_asset_path=stage_key)
         db.execute("UPDATE m_live_3d_asset SET live_stage_master_id=? WHERE id=?", (stage_id, asset_id))
+        mapping_id, template_rows = formation_rule.template_mapping(db, template["liveId"])
+        by_position = {row["position"]: row for row in template_rows}
+        formation = None
+        if slots is not None:
+            check(len(slots) == len(roster) and [position for position, _, _ in roster] ==
+                  list(range(1, len(roster) + 1)), "The roster is not the slot list in order.")
+            formation = formation_rule.formation_rows(slots, template_rows, source_x)
         mapping = []
         for position, member, suit in roster:
-            row = db.execute("SELECT * FROM m_live_member_mapping WHERE mapping_id=? AND position=?",
-                             (template["liveId"], position)).fetchone()
-            check(row is not None, f"The template has no member position {position}.")
+            row = by_position.get(position)
+            check(row is not None, f"The template mapping {mapping_id} has no member position {position}.")
             owner, = db.execute("SELECT member_m_id FROM m_suit WHERE id=?", (suit,)).fetchone()
             check(owner == member, f"Suit {suit} does not belong to member {member}.")
-            mapping.append((row, member, suit))
+            placed = {} if formation is None else {key: formation["rows"][position - 1][key] for key in
+                                                    ("card_position", *formation_rule.FORMATION)}
+            mapping.append((row, member, suit, placed))
         db.execute("DELETE FROM m_live_member_mapping WHERE mapping_id=?", (live_id,))
-        for row, member, suit in mapping:
+        for row, member, suit, placed in mapping:
             manage._insert(db, "m_live_member_mapping", row, mapping_id=live_id, member_master_id=member,
-                           suit_master_id=suit)
+                           suit_master_id=suit, **placed)
+        mapped = [dict(item) for item in db.execute(
+            "SELECT * FROM m_live_member_mapping WHERE mapping_id=? ORDER BY position", (live_id,)).fetchall()]
         profile = None
         if profile_live is not None:
             profile = db.execute(f"SELECT {','.join(PROFILE_COLUMNS)} FROM m_live WHERE live_id=?",
@@ -166,6 +182,7 @@ def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, sta
                 "timelineKey": timeline_key, "bodyKeys": new_keys, "bodyPacks": [pack[0] for pack in body_packs],
                 "stagePack": stage_pack[0], "stageModelKey": stage_key,
                 "roster": [[position, member, suit] for position, member, suit in roster],
+                "templateMappingId": mapping_id, "formation": formation, "memberMapping": mapped,
                 "profileLive": profile_live,
                 "profile": None if profile is None else dict(zip(PROFILE_COLUMNS, profile))}
 
@@ -202,7 +219,7 @@ def song_live_id(sifac_music_id):
 
 def build_fixture(stock, chart_dir, output, *, live_id, title, template, timeline, stock_timeline, audio, roster,
                   bodies, body_keys, stage, stage_stock, picker_stage, profile_live=None, updated_at=None,
-                  seed=None):
+                  seed=None, slots=None, source_x=None):
     """A fresh disposable GL fixture root holding exactly one newly registered song (the 0540 fixture procedure).
 
     stock: an unchanged data root (assets/db/gl). chart_dir: the server chart folder that holds the template's
@@ -230,7 +247,8 @@ def build_fixture(stock, chart_dir, output, *, live_id, title, template, timelin
             check(registered["liveId"] == live_id, "The song was not registered under its allocated live id.")
             receipt = link_parts(root, live_id, template=template, roster=roster, bodies=bodies, body_keys=body_keys,
                                  stage=stage, stage_stock=stage_stock, picker_stage=picker_stage,
-                                 profile_live=profile_live, updated_at=updated_at)
+                                 profile_live=profile_live, updated_at=updated_at, slots=slots,
+                                 source_x=source_x)
         check({path.name: digest(path) for path in sources} == hashes, "A stock catalog changed during registration.")
         receipt.update(liveId=live_id, title=title, templateLive=template["liveId"],
                        templateAsset=template["assetId"], chartSha256=digest(chart),
