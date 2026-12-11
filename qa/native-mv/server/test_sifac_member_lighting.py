@@ -3,14 +3,21 @@ from unittest.mock import patch
 
 from sifac_member_lighting import SCHEMA, _REC709, performer_tint
 from sifac_song_lighting import SifacSongLighting
+from webtools.core.sifac_stage_lighting import effective_color
 
 
-def _ambient(rgba):
-    return {"kind": "ambient", "color": rgba, "groupMask": 2}
+def _colors(rgba, color2):
+    """Both authored colours and the effective bytes the ModTools reader adds (ANALYSIS2 A8)."""
+    color2 = rgba if color2 is None else color2
+    return {"color": rgba, "color2": color2, "effectiveColor": effective_color(rgba, color2)}
 
 
-def _directional(rgba, group=2):
-    return {"kind": "directional", "color": rgba, "groupMask": group, "direction": (0., 1., 0.)}
+def _ambient(rgba, color2=None):
+    return {"kind": "ambient", "groupMask": 2, **_colors(rgba, color2)}
+
+
+def _directional(rgba, group=2, color2=None):
+    return {"kind": "directional", "groupMask": group, "direction": (0., 1., 0.), **_colors(rgba, color2)}
 
 
 def _profile(*records):
@@ -41,16 +48,33 @@ class PerformerLightingTest(unittest.TestCase):
         self.assertEqual(tuple(performer_tint(black, directional_as_ambient=True).values()), (0., 0., 0., 1.))
 
     def test_preserves_ambient_only_and_no_light_and_uses_neutral_for_direction_only(self):
+        # A light that adds nothing is a black one: the alpha byte is never uploaded (EFFECTIVE_COLOR_RULE).
         ambient = _ambient((100, 120, 140, 200))
         for records in ((ambient,), (ambient, _directional((255, 255, 255, 255), group=1)),
-                        (ambient, _directional((255, 255, 255, 0)))):
+                        (ambient, _directional((0, 0, 0, 255)))):
             stage = _profile(*records)
             self.assertEqual(performer_tint(stage, directional_as_ambient=True), performer_tint(stage))
-        for stage in (None, _profile(), _profile(_directional((255, 255, 255, 0)))):
+        for stage in (None, _profile(), _profile(_directional((0, 0, 0, 255)))):
             self.assertIsNone(performer_tint(stage, directional_as_ambient=True))
         directional = _profile(_directional((170, 150, 150, 255)))
         self.assertIsNone(performer_tint(directional))
         self.assertEqual(performer_tint(directional, directional_as_ambient=True), dict.fromkeys("rgba", 1.))
+
+    def test_effective_colour_without_alpha(self):
+        """ANALYSIS2 A8: a light holds its effective bytes / 255; with colour2 255 the f32 rule lowers authored 60 to
+        59 (as st005 #0), and the alpha byte scales nothing (alpha 200 ambient, alpha 0 directional)."""
+        self.assertEqual(_ambient((60, 60, 60, 255), color2=(255, 255, 255, 255))["effectiveColor"][:3], [59] * 3)
+        self.assertEqual(tuple(performer_tint(_profile(_ambient((60, 60, 60, 255), color2=(255, 255, 255, 255))))
+                               .values()), (59 / 255, 59 / 255, 59 / 255, 1.))
+        self.assertEqual(tuple(performer_tint(_profile(_ambient((100, 120, 140, 200)))).values()),
+                         (100 / 255, 120 / 255, 140 / 255, 1.))
+        lit = _profile(_ambient((100, 120, 140, 200)), _directional((255, 255, 255, 0)))
+        self.assertNotEqual(performer_tint(lit, directional_as_ambient=True), performer_tint(lit))
+        self.assertEqual(performer_tint(_profile(_directional((255, 255, 255, 0))), directional_as_ambient=True),
+                         dict.fromkeys("rgba", 1.))
+        stale = {"kind": "ambient", "color": (60, 60, 60, 255), "groupMask": 2}
+        with self.assertRaisesRegex(ValueError, "no valid effective colour"):
+            performer_tint(_profile(stale))
 
     def test_generic_trial_writes_only_the_stock_timeline(self):
         stage = _profile(_ambient((210, 200, 200, 255)), _directional((170, 150, 150, 255)))

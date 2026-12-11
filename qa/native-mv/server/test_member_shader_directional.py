@@ -2,7 +2,8 @@
 
 import unittest
 
-from member_shader_directional import _TINT, _balanced_limits, _diffuse_source, _names
+from member_shader_directional import _TINT, _balanced_limits, _diffuse_source, _names, directional_lights
+from sifac_member_light_source import SCHEMA
 
 
 class BalancedDirectionalTest(unittest.TestCase):
@@ -65,6 +66,23 @@ class StockColorDirectionalTest(unittest.TestCase):
         self.assertNotIn(b"_TintColor", source[:-len(original)])
         legacy = _diffuse_source(location, lights, True, balanced=True)
         self.assertNotIn(b"elichikaStockRgb", legacy)
+
+
+class SourceDirectionalLightTest(unittest.TestCase):
+    def test_effective_colour_without_alpha(self):
+        """ANALYSIS2 A8: a performer directional holds effectiveColor / 255 (here 1 lower than the authored byte, as
+        the f32 rule gives for some colour2); the alpha byte scales nothing; an all-black light is skipped."""
+        def light(color, effective):
+            return {"kind": "directional", "groupMask": 2, "direction": (0., 1., 0.), "color": color,
+                    "effectiveColor": effective}
+
+        profile = {"schema": SCHEMA, "directionBasis": "sifac-native-y-up",
+                   "records": [light([60, 120, 255, 128], [59, 120, 255, 128]), light([0, 0, 0, 255], [0, 0, 0, 255]),
+                               {**light([255, 255, 255, 255], [255, 255, 255, 255]), "groupMask": 1}]}
+        self.assertEqual(directional_lights(profile), (((-0., -1., 0.), (59 / 255, 120 / 255, 1.)),))
+        del profile["records"][0]["effectiveColor"]
+        with self.assertRaisesRegex(ValueError, "no valid effective colour"):
+            directional_lights(profile)
 
 
 if __name__ == "__main__":

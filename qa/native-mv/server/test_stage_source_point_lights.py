@@ -16,16 +16,19 @@ from stage_shader_emission import (
     POINT_LIGHTS_PROPERTY, _rewrite_blob, forward_point_lights, stage_light_source, stage_point_lights,
 )
 from test_stage_material_blend import ST011, mad_state
+from webtools.core.sifac_stage_lighting import effective_color
 
 
-AMBIENT = {"light": {"groupMask": 1, "kind": "ambient", "color": [40, 40, 40, 255]}}
+# effectiveColor: what the ModTools reader adds (ANALYSIS2 A8), here with colour2 = colour.
+AMBIENT = {"light": {"groupMask": 1, "kind": "ambient", "color": [40, 40, 40, 255], "effectiveColor": [40, 40, 40, 255]}}
 DIRECTIONAL = {"light": {"groupMask": 1, "kind": "directional", "direction": [0., -0.71, -0.71],
-                         "color": [80, 80, 80, 255]}}
+                         "color": [80, 80, 80, 255], "effectiveColor": [80, 80, 80, 255]}}
 
 
 def point(attenuation, near=5., far=10., group=1):
     return {"light": {"groupMask": group, "kind": "point", "position": [1., 2., 3.], "color": [80, 80, 80, 255],
-                      "rangeMin": near, "rangeMax": far, "attenuation": attenuation}}
+                      "effectiveColor": [80, 80, 80, 255], "rangeMin": near, "rangeMax": far,
+                      "attenuation": attenuation}}
 
 
 GATE = f"    if ({POINT_LIGHTS_PROPERTY} > 0.5) {{".encode("ascii")
@@ -78,6 +81,23 @@ class PointLightSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "compatible stage light group"):  # a = 0 still takes a slot
             stage_light_source([AMBIENT, DIRECTIONAL, point(0.), point(1.), point(1.)])
         self.assertEqual(stage_point_lights([AMBIENT, point(1., group=2)]), [])
+
+    def test_lights_hold_the_effective_colour_without_alpha(self):
+        """ANALYSIS2 A8: each light holds effectiveColor / 255, which the f32 rule makes 1 lower than the authored
+        byte for some colour2 (authored 60 with colour2 255 holds 59, as st005 #0), and the alpha byte scales
+        nothing. A record without the effective colour (an older reader) is refused."""
+        dimmed = {"light": {**AMBIENT["light"], "color": [60, 60, 60, 255], "color2": [255, 255, 255, 255],
+                            "effectiveColor": effective_color([60, 60, 60, 255], [255, 255, 255, 255])}}
+        self.assertEqual(dimmed["light"]["effectiveColor"][:3], [59, 59, 59])
+        source = stage_light_source([dimmed, DIRECTIONAL])
+        self.assertIn(f"    vec3 stageDiffuseLight = vec3({59 / 255:.9e}, {59 / 255:.9e}, {59 / 255:.9e});".encode(),
+                      source)
+        half_alpha = {"light": {**DIRECTIONAL["light"], "color": [80, 80, 80, 128], "effectiveColor": [80, 80, 80, 128]}}
+        self.assertEqual(stage_light_source([AMBIENT, half_alpha]), stage_light_source([AMBIENT, DIRECTIONAL]))
+        self.assertIn(f"vec3 C = vec3({80 / 255:.9e}, {80 / 255:.9e}, {80 / 255:.9e});".encode(), source)
+        stale = {"light": {key: value for key, value in AMBIENT["light"].items() if key != "effectiveColor"}}
+        with self.assertRaisesRegex(ValueError, "no valid effective colour"):
+            stage_light_source([stale, DIRECTIONAL])
 
     def test_gate_puts_only_the_point_terms_under_the_material_float(self):
         records = [AMBIENT, DIRECTIONAL, point(1.), point(0.)]

@@ -251,8 +251,11 @@ class FreshPackTest(unittest.TestCase):
 
         return {
             "schema": SCHEMA, "directionBasis": "sifac-native-y-up", "stageSha256": "a" * 64, "lightSha256": "b" * 64,
-            "records": [{"kind": "ambient", "color": [210, 200, 200, 255], "groupMask": 2},
-                        {"kind": "directional", "color": [170, 150, 150, 255], "groupMask": 2, "direction": (0., 1., 0.)}],
+            # effectiveColor: what the ModTools reader adds (ANALYSIS2 A8), here with colour2 = colour.
+            "records": [{"kind": "ambient", "color": [210, 200, 200, 255], "effectiveColor": [210, 200, 200, 255],
+                         "groupMask": 2},
+                        {"kind": "directional", "color": [170, 150, 150, 255], "effectiveColor": [170, 150, 150, 255],
+                         "groupMask": 2, "direction": (0., 1., 0.)}],
         }
 
     def test_stage_carrier_with_an_owned_costume_is_refused(self):

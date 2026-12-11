@@ -6,7 +6,7 @@ import re
 
 import UnityPy
 
-from sifac_member_light_source import SCHEMA
+from sifac_member_light_source import SCHEMA, effective_bytes
 from stage_scene_fixture import require
 from webtools.core.mv_studio_timeline import parse_timeline
 
@@ -20,14 +20,17 @@ _REC709 = (0.2126, 0.7152, 0.0722)
 _SPHERE_DIFFUSE_MEAN = 0.25
 
 
-def _light_rgb(colors, kind):
-    require(all(len(color) == 4 and all(type(value) is int and 0 <= value <= 255 for value in color)
-                for color in colors), f"A SIFAC performer {kind} color is invalid.")
-    return [math.fsum(color[axis] * color[3] for color in colors) / (255 * 255) for axis in range(3)]
+def _light_rgb(records, kind):
+    """The summed RGB of source lights: each holds its effective colour bytes / 255 (``EFFECTIVE_COLOR_RULE``)."""
+    require(all(len(record["color"]) == 4 and all(type(value) is int and 0 <= value <= 255
+                                                  for value in record["color"])
+                for record in records), f"A SIFAC performer {kind} color is invalid.")
+    colors = [effective_bytes(record) for record in records]
+    return [math.fsum(color[axis] for color in colors) / 255 for axis in range(3)]
 
 
 def _directional_rgb(profile):
-    return _light_rgb([record["color"] for record in profile["records"]
+    return _light_rgb([record for record in profile["records"]
                        if record["kind"] == "directional" and record["groupMask"] & 2], "directional")
 
 
@@ -44,7 +47,7 @@ def performer_tint(profile, *, directional_as_ambient=False):
     if profile is None:
         return None
     require(profile.get("schema") == SCHEMA, "Choose a verified SIFAC performer light profile.")
-    colors = [record["color"] for record in profile["records"] if record["kind"] == "ambient"]
+    colors = [record for record in profile["records"] if record["kind"] == "ambient"]
     directional = _directional_rgb(profile) if directional_as_ambient else ()
     if not colors:
         return dict.fromkeys("rgba", 1.) if any(directional) else None

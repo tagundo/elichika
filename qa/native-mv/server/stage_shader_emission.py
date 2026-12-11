@@ -12,6 +12,8 @@ from UnityPy.files.ObjectReader import ObjectReader
 from UnityPy.helpers import CompressionHelper, TypeTreeHelper
 from UnityPy.streams import EndianBinaryReader
 
+from sifac_member_light_source import effective_bytes
+
 
 _DWORD = Struct("<I")
 _ENTRY = Struct("<II")
@@ -86,7 +88,7 @@ def _stage_lights(records):
         light = record.get("light")
         if not light or not light["groupMask"] & 1:
             continue
-        tint = [channel * light["color"][3] / (255 * 255) for channel in light["color"][:3]]
+        tint = [channel / 255 for channel in effective_bytes(light)]  # EFFECTIVE_COLOR_RULE
         tag = light["kind"]
         if tag == "ambient":
             ambient.append(tint)

@@ -139,6 +139,7 @@ class PrepareStageTests(unittest.TestCase):
 
     def test_forward_point_light_passes_the_render_states(self):
         point = {"light": {"groupMask": 1, "kind": "point", "position": [0., 0., 0.], "color": [1, 1, 1, 255],
+                           "effectiveColor": [1, 1, 1, 255],
                            "rangeMin": 5., "rangeMax": 10., "attenuation": 1.}}
         for attenuation, read in ((1., True), (0., False)):
             lights = {"sourceLighting": {"light": {"records": [{"light": {**point["light"],

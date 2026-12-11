@@ -194,8 +194,11 @@ class PrepareStageOptionTests(unittest.TestCase):
 
 
 _STOCK = os.environ.get("ELICHIKA_TEST_STAGE_ORDER_STOCK")
-_LIGHTS = [{"light": {"groupMask": 1, "kind": "ambient", "color": [150, 160, 160, 255]}},
-           {"light": {"groupMask": 1, "kind": "directional", "direction": [0., -0.64, 0.77], "color": [255, 255, 255, 255]}}]
+# effectiveColor: what the ModTools reader adds (ANALYSIS2 A8), here with colour2 = colour.
+_LIGHTS = [{"light": {"groupMask": 1, "kind": "ambient", "color": [150, 160, 160, 255],
+                      "effectiveColor": [150, 160, 160, 255]}},
+           {"light": {"groupMask": 1, "kind": "directional", "direction": [0., -0.64, 0.77], "color": [255, 255, 255, 255],
+                      "effectiveColor": [255, 255, 255, 255]}}]
 _NAMES = ["dairiseki_mt", "yuka_side_aka", "yuka_line_mt", "yuka_center_ao", "shadow_mt", "godray01_mt", "kabe_mt"]
 
 

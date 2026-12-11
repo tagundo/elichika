@@ -9,7 +9,7 @@ from UnityPy.export.ShaderConverter import ShaderSubProgram
 from UnityPy.helpers import CompressionHelper
 from UnityPy.streams import EndianBinaryReader
 
-from sifac_member_light_source import SCHEMA
+from sifac_member_light_source import SCHEMA, effective_bytes
 from stage_shader_emission import _DWORD, _ENTRY, _MAX_BLOB_BYTES, _append, _replace_program_code, _vector3
 
 
@@ -52,7 +52,7 @@ def directional_lights(profile):
                 or len(direction) != 3 or not all(math.isfinite(value) for value in direction)
                 or not math.isclose(math.hypot(*direction), 1., abs_tol=1e-5)):
             raise ValueError("A SIFAC performer directional light is invalid.")
-        rgb = tuple(value * color[3] / (255 * 255) for value in color[:3])
+        rgb = tuple(value / 255 for value in effective_bytes(light))  # EFFECTIVE_COLOR_RULE
         if any(rgb):
             x, y, z = direction
             result.append(((-x, -y, z), rgb))
