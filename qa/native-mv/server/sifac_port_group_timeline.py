@@ -80,6 +80,9 @@ def stage_clip_slot(raw):
     """(asset file name, track path id, binding-info path id, track path) of the Timeline's stage animation slot."""
     env, objects, names, trees, tracks, reachable, paths = _graph(raw)
     asset, = env.assets
+    if "TimelineAssetBindingInfo" not in names.values():  # nothing can bind a stage Animator: no slot
+        raise NoStageSlotError("The Timeline has no TimelineAssetBindingInfo, so no stage animation slot under "
+                               f"{STAGE_CONTROL}; exactly one is required.")
     binding_id, rows = _binding_rows(names, trees)
     found = []
     for pid, track in tracks.items():

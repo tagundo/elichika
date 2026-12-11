@@ -5,8 +5,9 @@ The synthetic tests always run. Two optional real-data checks read originals in 
                                  cache/timeline.unity3d, p3/body*.unity3d), e.g. the 12-10 pilot run1
   SIFAC_TEST_GROUP_0220_SHA256   the pilot's P7 output sha256 the route must reproduce byte for byte
   SIFAC_TEST_NOESIS_LINEAGE      tools/ of a noesis-llsifac checkout at 62300fb or later (codex/sifac-group-stage-placement)
-  SIFAC_TEST_TEMPLATE_NO_STAGE_SLOT  a plaintext Timeline without a /StageEffect/Expert/Control/ slot (e.g. a reduced
-                                 so2035 Timeline that keeps only the audience lane)
+  SIFAC_TEST_TEMPLATE_NO_STAGE_SLOT  a plaintext Timeline without a /StageEffect/Expert/Control/ slot, e.g. the stock
+                                 12035 asset 1203501 Timeline (17 tracks; stock 10015 asset 1001501 has none either).
+                                 Neither is picked as a template: template_candidates takes the max-position asset.
 """
 import json
 import os
@@ -131,6 +132,26 @@ class GroupRoute(unittest.TestCase):
         self.assertIn("12035", str(caught.exception))
         self.assertIsInstance(caught.exception.__cause__, group.NoStageSlotError)
         self.assertFalse(self.run.path("p7-timeline.unity3d").exists())
+
+    def test_any_other_group_timeline_refusal_is_a_port_error(self):
+        import sifac_port_group_timeline as group
+
+        lineage = {"path": "N", "sifacPortTimelineSha256": "0", "head": None}
+        with mock.patch.object(port_song, "require_noesis_lineage", return_value=lineage), \
+                mock.patch.object(group, "prepare_group_timeline", side_effect=group.GroupTimelineError("body 2")):
+            with self.assertRaisesRegex(port_song.PortError, "body 2") as caught:
+                port_song.p7_timeline(self.run)
+        self.assertIsInstance(caught.exception.__cause__, group.GroupTimelineError)
+        self.assertFalse(self.run.path("p7-timeline.unity3d").exists())
+
+    def test_a_timeline_without_binding_info_has_no_stage_slot(self):
+        import sifac_port_group_timeline as group
+
+        env = mock.Mock(assets=[mock.Mock(name="asset")])
+        graph = (env, {}, {1: "AnimationTrack", 2: "TimelineAsset"}, {}, {1: {}}, set(), {1: "/StageEffect"})
+        with mock.patch.object(group, "_graph", return_value=graph):
+            with self.assertRaises(group.NoStageSlotError):
+                group.stage_clip_slot(b"")
 
     def test_the_group_route_is_taken_for_more_than_one_slot(self):
         import sifac_port_group_timeline as group

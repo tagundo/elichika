@@ -381,7 +381,7 @@ def require_noesis_lineage(tools):
 
 def p7_group_timeline(run, noesis):
     """More than one slot: sifac_port_group_timeline on the template with the same member count (PLAN P7, G2)."""
-    from sifac_port_group_timeline import NoStageSlotError, prepare_group_timeline
+    from sifac_port_group_timeline import GroupTimelineError, NoStageSlotError, prepare_group_timeline
 
     c = run.config
     p0, p2, p6 = run.state["P0"], run.state["P2"], run.state["P6"]
@@ -395,6 +395,9 @@ def p7_group_timeline(run, noesis):
             source_start=int(p0["music"]["sourceFrameAtAudioZero"]), duration=p6["durationSeconds"], slots=slots)
     except NoStageSlotError as error:
         raise PortError(f"{c['song']}: template live {p2['template']['liveId']} cannot carry a group port (gap A-2): "
+                        f"{error}") from error
+    except GroupTimelineError as error:
+        raise PortError(f"{c['song']}: the group Timeline on template live {p2['template']['liveId']} was refused: "
                         f"{error}") from error
     out = run.path("p7-timeline.unity3d")
     out.unlink(missing_ok=True)
