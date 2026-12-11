@@ -176,6 +176,84 @@ class GroupRoute(unittest.TestCase):
         self.assertFalse(self.run.path("p7-timeline.unity3d").exists())
 
 
+SLOT = {"cab": "CAB-0123456789abcdef0123456789abcdef", "track": 11, "bindings": -12,
+        "trackPath": "/StageEffect/Expert/Control/fx_root"}
+
+
+class GroupStageCompose(unittest.TestCase):
+    """P1 of a group song: the registry compose must run under stage_compose_slot.py and use P7's stage slot."""
+
+    def setUp(self):
+        from test_stage_material_blend import brightness_timeline
+
+        self.folder = tempfile.TemporaryDirectory()
+        base = Path(self.folder.name)
+        ledger = base / "ledger.json"
+        ledger.write_text(json.dumps({"records": []}))
+        self.compose = base / "compose.sh"
+        config = {"song": "0220", "stageBtlb": "stage.btlb", "camera": "camera.bscam",
+                  "stage": {"id": "st011", "compose": str(self.compose), "palette": [6, 6], "ledger": str(ledger),
+                            "ledgerSha256": port_song.file_sha256(ledger)}}
+        self.run = port_song.Run(config, base / "work")
+        self.run.state.update({"P0": {"music": {"sourceFrameAtAudioZero": 0}, "score": "s.scd"},
+                               "P6": {"durationSeconds": 1.},
+                               "P7": {"group": {"stageSlot": {**SLOT, "donorClipStart": 0.0}}}})
+        self.run.path("src").mkdir()
+        self.run.path("src", "stage.btlb").write_bytes(brightness_timeline([(0, 100)]))
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def composer(self, printed):
+        def compose(command, stdout, **kwargs):
+            out = Path(command[-1])
+            (out / "compose").mkdir(parents=True)
+            (out / "layers").mkdir()
+            if printed is not None:
+                (out / "compose.log").write_text("start\n" + json.dumps({"stageSlot": printed, "source": "structure"})
+                                                 + "\nend\n")
+            (out / "compose/report.json").write_text(json.dumps({
+                "complete": True, "cues": {"events": []}, "motion": {"sha256": "m"}, "scene": {"scene": "s"},
+                "bindings": {"transformBindings": 1, "materialBindings": 0, "nodeAlphaBindings": 0}}))
+            (out / "bundles.sha256").write_text("x  compose/timeline.unity3d\n")
+            return subprocess.CompletedProcess(command, 0)
+        return compose
+
+    def test_a_compose_without_the_slot_runner_is_refused_before_it_runs(self):
+        self.compose.write_text("#!/bin/sh\npython compose_generic_stage.py --timeline \"$3\"\n")
+        with mock.patch.object(port_song.subprocess, "run") as compose:
+            with self.assertRaisesRegex(port_song.PortError, "stage_compose_slot.py"):
+                port_song.p1_stage(self.run)
+        compose.assert_not_called()
+
+    def test_the_compose_must_print_the_p7_stage_slot(self):
+        self.compose.write_text("#!/bin/sh\npython stage_compose_slot.py compose_generic_stage.py\n")
+        for printed, error in ((None, "printed no"), ({**SLOT, "track": 99}, "not the P7 template slot")):
+            with self.subTest(printed=printed), \
+                    mock.patch.object(port_song.subprocess, "run", side_effect=self.composer(printed)):
+                with self.assertRaisesRegex(port_song.PortError, error):
+                    port_song.p1_stage(self.run)
+        upper = self.composer({**SLOT, "cab": SLOT["cab"].upper()})  # the CAB name is compared casefolded
+        with mock.patch.object(port_song.subprocess, "run", side_effect=upper):
+            found = port_song.p1_stage(self.run)
+        self.assertEqual(found["stageSlot"]["trackPath"], SLOT["trackPath"])
+
+    def test_a_solo_compose_is_not_checked(self):
+        self.run.state["P7"] = {"solo": {}}
+        self.compose.write_text("#!/bin/sh\npython compose_generic_stage.py\n")
+        with mock.patch.object(port_song.subprocess, "run", side_effect=self.composer(None)):
+            self.assertNotIn("stageSlot", port_song.p1_stage(self.run))
+
+    @unittest.skipUnless(GROUP_RUN, "Set SIFAC_TEST_GROUP_0220_RUN.")
+    def test_the_pilot_compose_log_holds_the_p7_slot(self):
+        run = Path(GROUP_RUN)
+        p7 = json.loads((run / "steps/P7.json").read_text())["result"]["group"]["stageSlot"]
+        printed = port_song.compose_stage_slot(run / "p1.log", run / "p1/compose.log")
+        self.assertIsNotNone(printed)
+        self.assertEqual({key: printed["stageSlot"][key] for key in port_song.SLOT_KEYS},
+                         {key: p7[key] for key in port_song.SLOT_KEYS})
+
+
 @unittest.skipUnless(NO_SLOT, "Set SIFAC_TEST_TEMPLATE_NO_STAGE_SLOT (a Timeline without a stage slot).")
 class NoStageSlotTemplate(unittest.TestCase):
     def test_refused_before_any_edit(self):

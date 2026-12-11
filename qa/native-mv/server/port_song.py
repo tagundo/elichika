@@ -42,7 +42,10 @@ A step whose receipt matches its inputs digest and whose outputs still hash the 
 --repro-against OTHER_WORK (G-REPRO) compares this run's pack and ledger with another clean run of the same config
 and writes WORK/repro.json.
 A group song's P1 compose must run under stage_compose_slot.py (the stage registry's compose script does that), so
-the stage clip goes to the template's own stage slot instead of the 12035 pins.
+the stage clip goes to the template's own stage slot instead of the 12035 pins. P1 refuses a group song whose registry
+compose script does not name stage_compose_slot.py, and, after the compose, one whose logs (p1.log, p1/compose.log)
+hold no stage slot line from it or a slot other than P7's. The st011 slot-aware compose also uses the A11b compose
+copy with --node-near-fade-budget unity-clip (a host file outside this repository; not checked here).
 """
 
 import argparse
@@ -439,6 +442,33 @@ def p7_timeline(run):
     return {"solo": receipt, "memberScale": info, "sha256": sha256(detached).hexdigest(), "noesis": noesis}
 
 
+SLOT_RUNNER = "stage_compose_slot.py"
+SLOT_KEYS = ("cab", "track", "bindings", "trackPath")
+
+
+def require_slot_compose(song, stage):
+    """A group port's stage compose must run under stage_compose_slot.py: the registry's compose script names it.
+    Without it write_timeline keeps the 12035 solo pins and refuses (or misses) the template's own stage slot."""
+    compose = Path(stage["compose"])
+    check(compose.is_file(), f"{song}: the stage compose {compose} is missing.")
+    check(SLOT_RUNNER in compose.read_text(encoding="utf-8", errors="replace"),
+          f"{song}: a group port needs a stage compose that runs under {SLOT_RUNNER} (the template's own stage slot); "
+          f"the stage registry entry {stage.get('id')!r} names {compose}, which does not. Use a slot-aware compose "
+          "(e.g. the pilot's st011_compose_slot.sh) in the song's stage registry.")
+
+
+def compose_stage_slot(*logs):
+    """The stage slot stage_compose_slot.py printed (its JSON line on stderr), from the first log that holds one."""
+    for log in logs:
+        if not Path(log).is_file():
+            continue
+        found = [json.loads(line) for line in Path(log).read_text(errors="replace").splitlines()
+                 if line.startswith('{"stageSlot": ')]
+        if found:
+            return found[-1]
+    return None
+
+
 def p1_stage(run):
     c = run.config
     stage = c["stage"]
@@ -446,6 +476,9 @@ def p1_stage(run):
     if out.exists():
         shutil.rmtree(out)
     p0, p6 = run.state["P0"], run.state["P6"]
+    group = (run.state.get("P7") or {}).get("group")
+    if group is not None:
+        require_slot_compose(c.get("song"), stage)
     brightness_events = stage_brightness_events(run.path("src", c["stageBtlb"]))
     command = [stage["compose"], run.path("src", c["stageBtlb"]), run.path("src", score_name(run)),
                run.path("p7-timeline.unity3d"), run.path("cache/body1.unity3d"), repr(p6["durationSeconds"]),
@@ -454,6 +487,16 @@ def p1_stage(run):
     with open(run.path("p1.log"), "w") as log:
         done = subprocess.run(list(map(str, command)), stdout=log, stderr=subprocess.STDOUT, cwd="/", timeout=7200)
     check(done.returncode == 0, "The stage compose failed; see p1.log and p1/compose.log")
+    slot = None
+    if group is not None:
+        printed = compose_stage_slot(run.path("p1.log"), out / "compose.log")
+        check(printed is not None, f"{c.get('song')}: the stage compose printed no {SLOT_RUNNER} stage slot (looked in "
+                                   "p1.log and p1/compose.log); a group port's compose must run under it.")
+        slot, expected = printed["stageSlot"], group["stageSlot"]
+        check(str(slot.get("cab", "")).casefold() == str(expected["cab"]).casefold() and
+              all(slot.get(key) == expected[key] for key in SLOT_KEYS[1:]),
+              f"{c.get('song')}: the compose used stage slot {slot}, not the P7 template slot "
+              f"{ {key: expected[key] for key in SLOT_KEYS} }.")
     report = json.loads((out / "compose/report.json").read_text())
     check(report.get("complete") is True, "The stage compose report is incomplete.")
     for name in ("standalone.unity3d", "stage.unity3d"):
@@ -474,7 +517,8 @@ def p1_stage(run):
             "scene": report["scene"]["scene"], "bindings": {k: report["bindings"][k] for k in
                                                             ("transformBindings", "materialBindings",
                                                              "nodeAlphaBindings")},
-            "bundles": (out / "bundles.sha256").read_text().split("\n")}
+            "bundles": (out / "bundles.sha256").read_text().split("\n"),
+            **({} if slot is None else {"stageSlot": slot})}
 
 
 def stage_brightness_events(path):
