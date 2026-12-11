@@ -3,8 +3,8 @@
 ``replace_hierarchy`` writes rigid draws only and keeps its single-static-renderer template check. This separate
 pass runs on its output: each ``stage["skinnedDraws"]`` row (``sifac_native_stage.build_hierarchy(...,
 skinned_draws=True)``) becomes a SkinnedMeshRenderer on its identity carrier node. The mesh uses the stock stage
-template layout (``_write_geometry``) with the laser rig's separate bone stream (``add_skin_stream``), the authored
-BML inverse binds and the row's joint weights. The renderer uses the stock member SkinnedMeshRenderer ABI
+template layout with float32 UVs (``_write_geometry``, ``UV_FLOAT32_RULE``) with the laser rig's separate bone stream
+(``add_skin_stream``), the authored BML inverse binds and the row's joint weights. The renderer uses the stock member SkinnedMeshRenderer ABI
 (``renderer_type`` / ``install_renderer``), the palette material of the source draw, the stock stage renderer's
 sorting, probe, motion-vector and shadow fields, and the lightmap binding of the imported rigid draws.
 
@@ -202,7 +202,7 @@ def add_skinned_draws(raw, stage, skin_template, *, neutral_lightmap=None):
         mesh_id = max(mesh_file.objects) + 1
         geometry = {key: value for key, value in submesh.items() if key != "material"}
         counts = _write_geometry(_append_object(stock_mesh, mesh_id), {"submeshes": [geometry]}, 1,
-                                 name=game_tree["m_Name"], readable=True)
+                                 name=game_tree["m_Name"], readable=True, uv_float32=True)
         staged.append((mesh_id, material, name, counts))
     geometry_only = env.file.save(packer="lz4")
 

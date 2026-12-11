@@ -118,13 +118,16 @@ def scalar_segments(keys):
     yield time, (0, 0, 0, value)
 
 
-def stream_motion(document, transforms, material_channels=(), *, generated_curves=(), activation=None):
+def stream_motion(document, transforms, material_channels=(), *, generated_curves=(), activation=None,
+                  static_stage=False):
+    """``static_stage`` (default off): a static stage (``stage_static``, D02) may have no curve at all; its clip then
+    binds nothing and the stage keeps its rest pose."""
     duration = _number(document["duration"], .000001, 900)
     groups = (document["curves"], *generated_curves)
     # the document curves, one group per source laser emitter (stage_scene_motion caps them at 8) and, with stored
     # takes, the main clip's rest group of the stored properties (install)
     require(len(groups) <= 10 and all(isinstance(group, list) for group in groups)
-            and (any(groups) or activation or material_channels)
+            and (any(groups) or activation or material_channels or static_stage)
             and sum(map(len, groups)) <= len(transforms) * len(PROPERTIES),
             "Choose the typed source and generated transform curves.")
     by_path = defaultdict(dict)
@@ -270,6 +273,10 @@ def install(stage, timeline, animator, document, *, generated_curves=(), activat
     stored group under the stock track (``stage_timeline_takes``); its main clip binds the stored properties to their
     rest values as one more generated curve group. Without ``storedTakes`` nothing changes. The receipt gains
     ``storedTakeTracks``.
+
+    Material targets marked ``staticStage`` (``prepare_stage`` of a song that gives the stage no stage command,
+    ``stage_static``, D02) may name no target and the document may have no curve: the clip then binds nothing. The
+    receipt gains ``staticStage`` (the ModTools no-cue reason).
     """
     require(node_alpha or "nodeAlphaCurves" not in document,
             "The motion document has node alpha curves; install them with node_alpha=True.")
@@ -327,7 +334,9 @@ def install(stage, timeline, animator, document, *, generated_curves=(), activat
 
         rest, take_tracks = prepare_take_tracks(document, transforms, (document["curves"], *generated_curves))
         generated_curves = (*generated_curves, rest)
-    motion = stream_motion(document, transforms, channels, generated_curves=generated_curves, activation=activation)
+    static_stage = material_targets.get("staticStage") if material_targets is not None else None
+    motion = stream_motion(document, transforms, channels, generated_curves=generated_curves, activation=activation,
+                           static_stage=bool(static_stage))
     cracker_clock = registered_cracker_clock_receipt(document)
     animator_id = add_animator(rig, game, animator)
     stage_output = env.file.save(packer="lz4")
@@ -354,7 +363,8 @@ def install(stage, timeline, animator, document, *, generated_curves=(), activat
                                            "transformBindings": len(motion[1]) - activation_count - len(channels),
                                            "activationBindings": activation_count, "scalarChannels": len(motion[2]),
                                            **material_receipt, **laser_receipt, **shaft_receipt, **cracker_receipt,
-                                           **take_receipt}
+                                           **take_receipt,
+                                           **({"staticStage": static_stage["reason"]} if static_stage else {})}
 
 
 def main():

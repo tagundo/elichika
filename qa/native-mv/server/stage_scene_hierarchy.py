@@ -17,11 +17,12 @@ from stage_laser_scene import bind_laser_shader
 from stage_scene_fixture import read_stock_stage, require, scene_identity
 from stage_scene_mesh import (
     MAX_MATERIALS, MAX_TRIANGLES, MAX_VERTICES, _append_object, _load_pngs, _local_materials, _write_geometry,
+    texture_edge_device_check,
 )
 from stage_shaft_scene import bind_shaft_shader, serialized_bounds, verify_shaft_mesh, verify_shaft_shader
 from stage_shader_emission import (
-    FOG_RULE, POINT_LIGHT_RULE, POINT_LIGHTS_PROPERTY, bind_stage_emission, forward_point_lights, program_fog,
-    source_emission_rgba, stage_point_lights,
+    FOG_RULE, POINT_LIGHT_RULE, POINT_LIGHTS_PROPERTY, bind_stage_emission, prepass_point_lights, program_fog,
+    source_emission_rgba,
 )
 import mv_studio_native_assets as native
 from stage_lightmap import add_neutral_dldr, renderer_binding, verify_neutral_dldr
@@ -145,8 +146,9 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
                       laser_shader=None, shafts=None, cracker=None, no_point_lights=frozenset(), fog=None):
     """Return UnityFS with joint-local rigid geometry and a stable stage scene identity.
 
-    ``no_point_lights`` (default empty): the emission materials that receive no source point light
-    (``stage_shader_emission.POINT_LIGHT_RULE``).
+    ``no_point_lights`` (default empty): {emission material: its point-light route ("forward" or "unlit")} of the
+    emission materials that receive no source point light (``stage_shader_emission.POINT_LIGHT_RULE``); a set of
+    names is also accepted.
     ``fog`` (default None = no fog): ``source_fog_plan``; every emission material takes the source fog
     (``stage_shader_emission.FOG_RULE``) and the receipt gains ``sourceFog``.
     """
@@ -246,7 +248,7 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
             if cracker is not None and path == cracker["path"]:
                 bounds = cracker["bounds"]
             counts = _write_geometry(new_mesh, geometry, len(parts), name=node["name"], readable=readable,
-                                     local_bounds=bounds)
+                                     local_bounds=bounds, uv_float32=True)
             vertices += counts[0]
             triangles += counts[1]
             draws += len(parts)
@@ -274,6 +276,14 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
     reopened = UnityPy.load(written)
     _component_paths(reopened, root_id, expected, shaft_paths)
     receipt = {"root": RIG_ROOT, "joints": len(nodes), "draws": draws, "vertices": vertices, "triangles": triangles}
+    sizes = [image.size for image in images]
+    bound_specular = {texture for _, texture in (specular or {}).values() if texture is not None} if programs else ()
+    for key in sorted(bound_specular):
+        with Image.open(BytesIO(specular_textures[key]), formats=["PNG"]) as image:
+            sizes.append(image.size)
+    device_check = texture_edge_device_check(sizes)
+    if device_check is not None:
+        receipt["deviceChecks"] = [device_check]
     if lightmap is not None:
         scene_file = next(file for file in reopened.assets if file.name == scene.name)
         verify_neutral_dldr(scene_file, lightmap, imported_renderers)
@@ -284,13 +294,16 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
         if lights is not None:
             receipt["sourceStageLights"] = sum(bool(row.get("light", {}).get("groupMask", 0) & 1) for row in lights)
             receipt["specularMaterials"] = len(specular or {})
-            forward = forward_point_lights(lights)
-            zero = len(stage_point_lights(lights)) - len(forward)
-            withheld = sorted(no_point_lights) if forward else []
-            if zero or withheld:
-                receipt["sourcePointLights"] = {"rule": POINT_LIGHT_RULE, "forward": len(forward),
-                                                "zeroExponent": zero, "withheldMaterials": withheld,
-                                                **({"property": POINT_LIGHTS_PROPERTY} if withheld else {})}
+            prepass = prepass_point_lights(lights)
+            skipped = sum(row.get("light", {}).get("kind") == "point" for row in lights) - len(prepass)
+            withheld = sorted(no_point_lights) if prepass else []
+            routes = no_point_lights if isinstance(no_point_lights, dict) else {}
+            if skipped or withheld or len(prepass) > 2:
+                receipt["sourcePointLights"] = {
+                    "rule": POINT_LIGHT_RULE, "prepass": len(prepass), "skipped": skipped,
+                    "withheldMaterials": withheld,
+                    **({"withheldRoutes": {name: routes[name] for name in withheld}} if routes and withheld else {}),
+                    **({"property": POINT_LIGHTS_PROPERTY} if withheld else {})}
     if fog:
         require(programs, "The source fog needs the stage emission shader.")
         section = fog["section"]
@@ -322,14 +335,38 @@ def replace_hierarchy(raw, document, textures, *, neutral_lightmap=False, emissi
     return written, receipt
 
 
-def blended_lit_materials(render_states, names):
-    """The materials of ``names`` whose MAD row selects blending (preset != 1, variant bit 23) and lighting (F & 2,
-    bit 4): they draw with the forward point-light variant and receive no source point light (POINT_LIGHT_RULE)."""
+def _fragment_program(name, source):
+    """The MAD pixel program of a stage material: its one fragment ``madPrograms`` row, else (a source read without
+    them) its one ``gEmissionByShader`` program; None for a program-less row."""
+    rows = source.get("madPrograms")
+    if rows is not None:
+        programs = [row["shader"] for row in rows if row["kind"] == "fragment"]
+    else:
+        programs = [row["shader"] for row in source.get("gEmissionByShader", ())]
+    require(len(programs) <= 1, f"{name} binds more than one MAD pixel program.")
+    return programs[0] if programs else None
+
+
+def point_light_routes(render_states, sources, names):
+    """{material: point-light route} of ``names`` (ModTools ``point_light_route``, ``POINT_LIGHT_RULE``): "prepass"
+    (every prepass point light), "forward" (a blended lit ll3model or water draw: none), "unlit" (lighting flag off,
+    ll3monitor: none) or None (not decoded)."""
     from webtools.core.sifac_stage_emission import decode_mad_render_state
+    from webtools.core.sifac_stage_lighting import point_light_route
 
     require(set(names) <= render_states.keys(), "A stage emission material has no MAD render state.")
-    rows = {name: decode_mad_render_state(render_states[name]) for name in names}
-    return frozenset(name for name, row in rows.items() if row["lit"] and row["blendPreset"] != 1)
+    return {name: point_light_route(_fragment_program(name, (sources or {}).get(name) or {}),
+                                    decode_mad_render_state(render_states[name])) for name in names}
+
+
+def withheld_point_light_materials(render_states, sources, names):
+    """{material: route} of the materials of ``names`` that receive no source point light (``POINT_LIGHT_RULE``: a
+    forward or unlit route). A material whose route is not decoded is refused."""
+    routes = point_light_routes(render_states, sources, names)
+    unknown = sorted(name for name, route in routes.items() if route is None)
+    require(not unknown, f"The point-light path of {', '.join(unknown)} is not decoded (POINT_LIGHT_RULE), and the "
+                         "stage has point lights.")
+    return {name: route for name, route in sorted(routes.items()) if route != "prepass"}
 
 
 def stage_fog_section(stage):
@@ -407,13 +444,21 @@ def source_fog_plan(section, render_states, emission_names, drawn, emission_sour
             "portMaterials": port}
 
 
+# A named program texture without a file is unbound like an absent name (ModTools UNBOUND_TEXTURE_RULE, r21 M8 / M9):
+# ModTools drops its specular and environment bindings, so a stage emission material samples StageSurfaceNeutral
+# for that specular map; the port binds no source normal, mask or lightmap texture in any case.
+UNBOUND_BINDING = ("unbound like an absent name: no specular or environment binding (a stage emission material "
+                   "samples StageSurfaceNeutral for its specular map); the port binds no source normal, mask or "
+                   "lightmap texture")
+
+
 def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=False, cube_template=None,
                         source_lighting=False, laser_shader=None, shafts=None, cracker=None, render_states=None):
     """Use a stage imported by the workbench directly in a Unity scene.
 
     ``render_states`` (``sifac_stage_source.read_material_render_states``): needed with ``source_lighting`` when the
-    stage group has a point light that adds light; its blended lit emission materials then receive none
-    (``blended_lit_materials``). Also needed with ``source_lighting`` and emission materials when the stage fogs
+    stage has a point light that a prepass draw receives; its emission materials on a forward or unlit route then
+    receive none (``withheld_point_light_materials``). Also needed with ``source_lighting`` and emission materials when the stage fogs
     (LGT fogData intensity > 0): every emission material takes the source fog and the other drawn materials are
     listed (``source_fog_plan``: a program-less row fogs only with its MAD fog flag); the receipt then gains
     ``sourceFog``.
@@ -443,10 +488,10 @@ def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=
                     specular[name] = ((*gloss[0]["rgb"], gloss[0]["exponent"]), source.get("specularTexture"))
         document = {**document, "materials": palette}
     withheld = frozenset()
-    if lights is not None and colors and forward_point_lights(lights):
+    if lights is not None and colors and prepass_point_lights(lights):
         require(render_states is not None, "Source point lights need the MAD render states of the stage materials: a "
-                                           "blended lit material receives none.")
-        withheld = blended_lit_materials(render_states, colors)
+                                           "forward or unlit material receives none.")
+        withheld = withheld_point_light_materials(render_states, stage["sourceMaterialEmission"], colors)
     fog = None
     section = stage_fog_section(stage) if lights is not None and colors else None
     if section is not None:
@@ -456,12 +501,20 @@ def replace_sifac_stage(stock, stage, *, emission_shader=None, neutral_lightmap=
                               stage["sourceMaterialEmission"])
     with ExitStack() as stack:
         images = [stack.enter_context(Image.open(BytesIO(png), formats=["PNG"])) for png in stage["textures"]]
-        return replace_hierarchy(stock, document, images, neutral_lightmap=neutral_lightmap,
-                                 emission_shader=emission_shader, emission_colors=colors,
-                                 cube_template=cube_template, cube_bindings=cube_bindings,
-                                 lights=lights, specular=specular, specular_textures=stage.get("specularTextures"),
-                                 laser_shader=laser_shader, shafts=shafts, cracker=cracker, no_point_lights=withheld,
-                                 fog=fog)
+        written, receipt = replace_hierarchy(stock, document, images, neutral_lightmap=neutral_lightmap,
+                                             emission_shader=emission_shader, emission_colors=colors,
+                                             cube_template=cube_template, cube_bindings=cube_bindings,
+                                             lights=lights, specular=specular,
+                                             specular_textures=stage.get("specularTextures"),
+                                             laser_shader=laser_shader, shafts=shafts, cracker=cracker,
+                                             no_point_lights=withheld, fog=fog)
+    drawn = {row["name"] for row in document["materials"]}
+    unbound = [row for row in stage.get("unboundTextures", ()) if row["material"] in drawn]
+    if unbound:
+        from webtools.core.sifac_stage_source import UNBOUND_TEXTURE_RULE
+
+        receipt["unboundTextures"] = {"rule": UNBOUND_TEXTURE_RULE, "binding": UNBOUND_BINDING, "rows": unbound}
+    return written, receipt
 
 
 def main():

@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 import UnityPy
+from UnityPy.classes import ChannelInfo
 from UnityPy.enums import TextureFormat
 from UnityPy.export.Texture2DConverter import image_to_texture2d
 from UnityPy.files.ObjectReader import ObjectReader
@@ -21,17 +22,32 @@ import mv_studio_native_assets as native
 
 MAX_VERTICES = 200_000
 MAX_TRIANGLES = 300_000
-MAX_MATERIALS = 64
-# Stage textures keep their exact source pixels (RGBA32, one mip, never resampled), so the limits follow the
-# largest SIFAC stages (maintainer decision 2026-12-11): st003 has a 4096x2048 texture and the st014 textures
-# decode to 109.7 MiB. Phone memory use is checked in device QA. Member props keep their own limits
-# (member_prop_hierarchy.MAX_PROP_TEXTURE_EDGE / MAX_PROP_TEXTURE_BYTES).
-MAX_TEXTURE_EDGE = 4096
+# Stage textures keep their exact source pixels (RGBA32, one mip, never resampled) and every source material keeps its
+# slot, so the limits follow the largest SIFAC stages (maintainer decisions 2026-12-11 and D02 size (a)): st106 has
+# 8192x512 and 4480x704 textures and st016 a 4680x256 one, st102 and st104 have 65 materials, st003 has a 4096x2048
+# texture and the st014 textures decode to 109.7 MiB. Phone memory use is checked in device QA, and so is the phone's
+# GLES GL_MAX_TEXTURE_SIZE for a stage with an edge above DEVICE_CHECKED_TEXTURE_EDGE (the limit before D02): the
+# stage receipt then names that device check (``texture_edge_device_check``). Member props keep their own limits
+# (member_prop_hierarchy.MAX_PROP_MATERIALS / MAX_PROP_TEXTURE_EDGE / MAX_PROP_TEXTURE_BYTES).
+MAX_MATERIALS = 65
+MAX_TEXTURE_EDGE = 8192
 MAX_TEXTURE_BYTES = 128 << 20
+DEVICE_CHECKED_TEXTURE_EDGE = 4096
+TEXTURE_EDGE_DEVICE_CHECK = ("D02 size (a): a stage texture edge above 4096 (exact source pixels, no resampling) needs "
+                             "the phone's GLES GL_MAX_TEXTURE_SIZE to be at least maxEdge; check it in the device QA "
+                             "of every song that uses this stage")
 CHANNELS = ("positions", "normals", "tangents", "colors", "uv0", "uv1", "uv2")
 DEFAULTS = {"normals": (0, 1, 0, 0), "tangents": (1, 0, 0, 1), "colors": (1, 1, 1, 1),
             "uv0": (0, 0), "uv1": (0, 0), "uv2": (0, 0)}
 FORMATS = {0: np.dtype("<f4"), 1: np.dtype("<f2"), 2: np.dtype("u1")}
+UV_CHANNELS = ("uv0", "uv1", "uv2")
+# r21 G13 (vertex outliers): the source UVs are real data at any magnitude (st005 Trus_mesh uv0 up to 5.77e12, st002
+# wall uv1 up to 67038.9) and must stay float32 end to end: float16 turns them into infinity or loses precision, and
+# they are not clamped or edited. A stage mesh stores every active UV channel as float32 (the stock template keeps
+# uv0 and uv2 as float16) and accepts any finite float32 UV value; the other attributes keep the 10000 bound.
+UV_FLOAT32_RULE = ("r21 G13: stage UVs are source data at any magnitude (st005 Trus_mesh uv0 to 5.77e12, st002 uv1 "
+                   "to 67038.9), kept float32 end to end (no float16 channel, no clamp); other attributes |v| <= 10000")
+MAX_ATTRIBUTE = 10_000
 
 
 def _bounds(positions):
@@ -40,7 +56,15 @@ def _bounds(positions):
             "m_Extent": dict(zip("xyz", map(float, (high - low) / 2)))}
 
 
-def _submeshes(geometry, slots):
+def _attribute_ok(name, value, uv_float32):
+    if uv_float32 and name in UV_CHANNELS:
+        with np.errstate(over="ignore"):
+            return bool(np.isfinite(value.astype(np.float32)).all())
+    return bool(np.isfinite(value).all() and np.abs(value).max() <= MAX_ATTRIBUTE)
+
+
+def _submeshes(geometry, slots, uv_float32=False):
+    """``uv_float32`` (default off = the previous bound): UV channels take any finite float32 value (``UV_FLOAT32_RULE``)."""
     source = geometry.get("submeshes") if isinstance(geometry, dict) else None
     require(isinstance(source, list) and len(source) == len(slots),
             "Provide one geometry entry per existing material slot.")
@@ -62,7 +86,7 @@ def _submeshes(geometry, slots):
         sizes = {"positions": (3,), "normals": (3, 4), "tangents": (4,), "colors": (4,),
                  "uv0": (2,), "uv1": (2,), "uv2": (2,)}
         require(all(value.ndim == 2 and value.shape[0] == len(positions) and value.shape[1] in sizes[name]
-                    and np.isfinite(value).all() and np.abs(value).max() <= 10_000
+                    and _attribute_ok(name, value, uv_float32)
                     for name, value in attributes.items()), "The stage contains an invalid vertex attribute.")
         if "colors" in attributes:
             require(attributes["colors"].min() >= 0 and attributes["colors"].max() <= 1,
@@ -74,7 +98,33 @@ def _submeshes(geometry, slots):
     return output, vertices, triangles
 
 
-def _write_geometry(obj, geometry, material_count=None, *, name=None, readable=False, local_bounds=None):
+_COMPONENT_BYTES = {0: 4, 1: 2, 2: 1}
+
+
+def float32_uv_channels(rows):
+    """The template vertex channel rows with every active UV channel stored as float32 (``UV_FLOAT32_RULE``) and
+    stream 0 repacked in channel order; the other channels keep their format. The template must keep every active
+    channel in stream 0, packed in channel order (the stock stage template: uv0 and uv2 float16, uv1 float32)."""
+    out, source_offset, offset = [], 0, 0
+    for index, row in enumerate(rows):
+        dimension = row["dimension"] & 15
+        if not dimension:
+            out.append(dict(row))
+            continue
+        require(index < len(CHANNELS) and row["stream"] == 0 and row["offset"] == source_offset
+                and row["format"] in _COMPONENT_BYTES,
+                "The scene template vertex layout is not one stream packed in channel order.")
+        source_offset += dimension * _COMPONENT_BYTES[row["format"]]
+        fmt = 0 if CHANNELS[index] in UV_CHANNELS else row["format"]
+        out.append({**row, "offset": offset, "format": fmt})
+        offset += dimension * _COMPONENT_BYTES[fmt]
+    return out
+
+
+def _write_geometry(obj, geometry, material_count=None, *, name=None, readable=False, local_bounds=None,
+                    uv_float32=False):
+    """``uv_float32`` (default off = the template vertex layout): store every UV channel as float32 and accept any
+    finite float32 UV value (``UV_FLOAT32_RULE``); stage geometry passes it, member props keep the template layout."""
     tree = obj.read_typetree()
     slots = tree["m_SubMeshes"]
     require(slots and all(slot["topology"] == 0 for slot in slots) and not tree["m_BindPose"]
@@ -84,9 +134,12 @@ def _write_geometry(obj, geometry, material_count=None, *, name=None, readable=F
             "The scene template mesh must be static, uncompressed, and without baked collision.")
     if material_count is not None:
         slots = [deepcopy(slots[0]) for _ in range(material_count)]
-    parts, vertices, triangles = _submeshes(geometry, slots)
+    parts, vertices, triangles = _submeshes(geometry, slots, uv_float32)
     mesh = obj.read()
     channels = mesh.m_VertexData.m_Channels
+    if uv_float32:
+        tree["m_VertexData"]["m_Channels"] = float32_uv_channels(tree["m_VertexData"]["m_Channels"])
+        channels = [ChannelInfo(**row) for row in tree["m_VertexData"]["m_Channels"]]
     active = {name for name, channel in zip(CHANNELS, channels) if channel.dimension & 15}
     require(all(attributes.keys() <= active for attributes, _ in parts),
             "The scene template does not store every supplied vertex attribute.")
@@ -145,6 +198,15 @@ def _append_object(template, path_id, tree=None):
         obj.save_typetree(tree)
     file.objects[path_id] = obj
     return obj
+
+
+def texture_edge_device_check(sizes):
+    """The receipt entry of the GLES texture-size device check (``TEXTURE_EDGE_DEVICE_CHECK``) for a stage whose
+    textures (``sizes``: (width, height) pairs) have an edge above ``DEVICE_CHECKED_TEXTURE_EDGE``, else None."""
+    edge = max((max(size) for size in sizes), default=0)
+    if edge <= DEVICE_CHECKED_TEXTURE_EDGE:
+        return None
+    return {"check": "GL_MAX_TEXTURE_SIZE", "maxEdge": edge, "rule": TEXTURE_EDGE_DEVICE_CHECK}
 
 
 def _check_dimensions(image, max_edge=None):
@@ -225,7 +287,7 @@ def replace_mesh(raw, geometry, *, textures=None):
     if textures is not None:
         renderer["m_Materials"] = _local_materials(renderers[0], obj.assets_file, textures)
         renderers[0].save_typetree(renderer)
-    vertices, triangles = _write_geometry(obj, geometry, count)
+    vertices, triangles = _write_geometry(obj, geometry, count, uv_float32=True)
     modified = env.file.save(packer="lz4")
     require(scene_identity(modified) == expected, "The written bundle changed the original scene identity.")
     written_objects = UnityPy.load(modified).objects
