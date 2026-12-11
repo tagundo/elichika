@@ -23,7 +23,8 @@ it, and leaves every other binding as it was with a reason in the receipt:
   (``Elichika/StageEmission``) on a copy, ``Elichika/StageEmissionCutout``, whose ``_ALPHATEST_ON`` variants
   clip with the exact source rule instead of ``_Cutoff`` and whose forward pass sets alpha-to-mask.
 - ``emission``: every other programmed material keeps its binding. Notes record what the receipt cannot
-  realize: the unlit flag on an ll3model program (section 1.5e: its effect is not traced), and a blend preset
+  realize: the unlit flag on an ll3model program (its variants read vAmbientColor only: the port withholds the point
+  lights but keeps the directional terms, ``_UNLIT_NOTE``), and a blend preset
   on a programmed material (section 1.5f: ``realized (equivalent)`` only when the alpha that reaches the blend
   is provably 1).
 
@@ -107,8 +108,14 @@ RULE = ("MAD render state (R18 D1 DECISIONS 1.3/1.5): preset = w7 byte 1 only wh
         "program-less rows -> builtin unlit program rgb = (sat(T*C) + E.rgb) * E.a, a = sat(T.a*C.a); "
         "alpha test (w3 & 8 && w4 & 8) keeps floor(sat(a)*255.5) CMP ref, ZWrite On, alpha-to-mask; "
         "queue list 1 = 2000 + (w7 byte 0 - 128) when w2 & 0x20 else 2000, list 2 = 3000; cull = generic default")
-_UNLIT_NOTE = ("unlit render flag (F & 2 = 0) on an ll3model program: its effect on the program is not traced "
-               "(DECISIONS 1.5e); the StageEmission mapping is kept")
+# The unlit fact is ModTools 6697dcb (sifac_stage_lighting.POINT_LIGHT_RULE, unlit route; checked against sh_custom.pac
+# d96d2034 by ModTools test_sifac_shader_table), not an r21 verdict.
+_UNLIT_NOTE = ("unlit render flag (F & 2 = 0) on an ll3model program: it clears variant key bit 4 (key builder "
+               "0x4eef60), and every ll3model variant with bit 4 clear reads vAmbientColor and no directional, point "
+               "or prepass light (sh_custom.pac d96d2034, ModTools POINT_LIGHT_RULE unlit route). The port withholds "
+               "the point lights (stage_shader_emission.POINT_LIGHT_RULE) but keeps the StageEmission mapping with "
+               "its directional diffuse and specular terms: how the unlit variant applies vAmbientColor is not "
+               "traced (ledgered, approximate)")
 _VERTEX_ALPHA_CAVEAT = "vertex alpha = 1 is not verified (DECISIONS 1.5f)"
 # The alpha test compare codes (DECISIONS 1.3): keep the fragment when ``compare(level, reference)``.
 ALPHA_TEST_COMPARE = {0: lambda level, reference: False, 1: lambda level, reference: True, 2: operator.eq,
