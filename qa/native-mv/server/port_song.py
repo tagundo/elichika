@@ -345,7 +345,9 @@ NOESIS_LINEAGE = "62300fb"
 
 def require_noesis_lineage(tools):
     """The host's noesis tools must carry sifac_port_timeline._detach_member_scale (noesis 62300fb, branch
-    codex/sifac-group-stage-placement). A git checkout must contain 62300fb; any tree must define the function.
+    codex/sifac-group-stage-placement). A git checkout must contain 62300fb; any tree must define the function. A tree
+    inside a git work tree is checked as a checkout: its sifac_port_timeline.py must be tracked there (a plain copy
+    inside another repository is refused, with that repository named), and git must be installed.
     Returns {path, sifacPortTimelineSha256, head or None} for the P7 receipt."""
     tools = Path(tools)
     module = tools / "sifac_port_timeline.py"
@@ -353,16 +355,27 @@ def require_noesis_lineage(tools):
            f"origin/codex/sifac-group-stage-placement at {NOESIS_LINEAGE} or later")
     check(module.is_file() and "\ndef _detach_member_scale(" in module.read_text(encoding="utf-8"),
           f"noesis tools {tools} lack sifac_port_timeline._detach_member_scale: {how}")
+
+    def git(*args, check_rc=False):
+        try:
+            return subprocess.run(["git", "-C", str(tools), *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  text=True, check=check_rc)
+        except FileNotFoundError as error:
+            raise PortError(f"git is not installed; it is needed to check that the noesis tools {tools} contain "
+                            f"{NOESIS_LINEAGE}") from error
+
     head = None
-    inside = subprocess.run(["git", "-C", str(tools), "rev-parse", "--is-inside-work-tree"], stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, text=True)
+    inside = git("rev-parse", "--is-inside-work-tree")
     if inside.returncode == 0 and inside.stdout.strip() == "true":
-        head = subprocess.run(["git", "-C", str(tools), "rev-parse", "HEAD"], stdout=subprocess.PIPE, text=True,
-                              check=True).stdout.strip()
-        ancestor = subprocess.run(["git", "-C", str(tools), "merge-base", "--is-ancestor", NOESIS_LINEAGE, "HEAD"],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        top = git("rev-parse", "--show-toplevel", check_rc=True).stdout.strip()
+        head = git("rev-parse", "HEAD", check_rc=True).stdout.strip()
+        tracked = git("ls-files", "--error-unmatch", "--", module.name)
+        check(tracked.returncode == 0,
+              f"noesis tools {tools} sit inside the git repository {top} (HEAD {head[:12]}), which does not track "
+              f"{module.name}: a plain copy inside another repository cannot show its lineage; {how}")
+        ancestor = git("merge-base", "--is-ancestor", NOESIS_LINEAGE, "HEAD")
         check(ancestor.returncode == 0,
-              f"noesis tools {tools} (HEAD {head[:12]}) do not contain {NOESIS_LINEAGE}: {how}")
+              f"noesis tools {tools} (repository {top}, HEAD {head[:12]}) do not contain {NOESIS_LINEAGE}: {how}")
     return {"path": str(tools), "sifacPortTimelineSha256": file_sha256(module), "head": head}
 
 

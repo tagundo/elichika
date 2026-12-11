@@ -71,6 +71,23 @@ class NoesisLineage(unittest.TestCase):
             port_song.require_noesis_lineage(self.tools)
         self.assertIn(port_song.NOESIS_LINEAGE, str(caught.exception))
 
+    def test_a_plain_copy_inside_another_repository_names_it(self):
+        git(self.folder.name, "init", "-q")
+        (Path(self.folder.name) / "README").write_text("another project\n")
+        git(self.folder.name, "add", "README")
+        git(self.folder.name, "commit", "-q", "-m", "x")
+        (self.tools / "sifac_port_timeline.py").write_text(DETACH)  # untracked copy
+        with self.assertRaises(port_song.PortError) as caught:
+            port_song.require_noesis_lineage(self.tools)
+        self.assertIn("plain copy", str(caught.exception))
+        self.assertIn(str(Path(self.folder.name).resolve()), str(caught.exception))
+
+    def test_git_missing_is_a_port_error(self):
+        (self.tools / "sifac_port_timeline.py").write_text(DETACH)
+        with mock.patch.object(port_song.subprocess, "run", side_effect=FileNotFoundError("git")):
+            with self.assertRaisesRegex(port_song.PortError, "git is not installed"):
+                port_song.require_noesis_lineage(self.tools)
+
     @unittest.skipUnless(LINEAGE, "Set SIFAC_TEST_NOESIS_LINEAGE.")
     def test_the_lineage_checkout_passes(self):
         found = port_song.require_noesis_lineage(LINEAGE)
