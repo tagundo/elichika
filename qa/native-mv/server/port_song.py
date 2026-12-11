@@ -31,6 +31,10 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
                   require_noesis_lineage refuses any other tools tree before P7 runs
   P1  stage       the op 60 stage brightness gate (every played value 100), then the selected stage library's compose
                   command on this song's BTLB / score / Timeline / camera / clock
+  PD  DoF         (config "dof": true; derived configs set it) sifac_port_dof: the SIFAC stage depth of field per frame
+                  from scene_<id>_000_default.btlb (D24) as Near/Far children of the stage's ElichikaSifacDepthOfField
+                  carrier, keyed in the stage clip; P9 then packs pd/ instead of P1's Timeline and stage. A song with
+                  op 106/130/131 is not written (ledgered deferred). Needs ModTools 318ded4 or later as tools.modtools
   P9  register    a fresh GL fixture with the song registered (sifac_port_register.build_fixture); member rows from
                   the template's live_member_mapping_id, formation by sifac_port_formation (the middle slot is the
                   centre, the other slots take the template rows on the side of their P3 source median X,
@@ -61,7 +65,7 @@ import sys
 import time
 
 SCHEMA = "sifac-port-song/1"
-STEPS = ("PI", "P0", "P2", "P6", "P3", "P7", "P1", "P9", "P10", "P12", "P11")
+STEPS = ("PI", "P0", "P2", "P6", "P3", "P7", "P1", "PD", "P9", "P10", "P12", "P11")
 SOURCE_NAMES = ("lyrics", "camera", "stageBtlb")  # named by the config; the chart SCD is found by P0
 # Rule versions in the step inputs: a WORK whose receipt was made under an older rule runs the step again.
 P0_RULE = "chart: sifac_port_source.chart_score (score_<id>_00 + _ch1 in score.pac), receipt 'score'"
@@ -521,6 +525,25 @@ def p1_stage(run):
             **({} if slot is None else {"stageSlot": slot})}
 
 
+# ------------------------------------------------------------------ PD (sifac_port_dof; D24 per-frame stage DoF)
+
+def dof_enabled(config):
+    return config.get("dof") is True
+
+
+def _dof():
+    import sifac_port_dof
+
+    return sifac_port_dof
+
+
+def stage_outputs(run):
+    """(Timeline, stage) that P9 packs: PD's when it wrote the DoF, else P1's."""
+    if (run.state.get("PD") or {}).get("applied"):
+        return _dof().stage_outputs(run)
+    return run.path("p1/compose/timeline.unity3d"), run.path("p1/layers/r6-stage.unity3d")
+
+
 def stage_brightness_events(path):
     """The stage brightness gate before the stage is drawn (ANALYSIS2 2.1 / A7): the port draws the stage at
     brightness 1, so every op 60 the song's stage BTLB plays must hold value 100. Returns the checked count."""
@@ -555,14 +578,15 @@ def p9_register(run):
         shutil.rmtree(target)
     sheet = f"music_{90000 + int(c['song']):04d}"
     audio = {"music": tuple(run.path("p6", f"{sheet}.{kind}").read_bytes() for kind in ("acb", "awb"))}
+    timeline, stage = stage_outputs(run)
     receipt = register.build_fixture(
         c["stock"], Path(c["stock"]) / "assets/stages", target, live_id=live_id,
         title=f"{p0['title']} (SIFAC {c['song']})", template=p2["template"],
-        timeline=run.path("p1/compose/timeline.unity3d").read_bytes(),
+        timeline=timeline.read_bytes(),
         stock_timeline=run.path("cache/timeline.unity3d").read_bytes(), audio=audio,
         roster=[tuple(item) for item in p2["roster"]],
         bodies=[run.path("p3", f"body{position}.unity3d").read_bytes() for position, _, _ in p2["roster"]],
-        body_keys=p2["bodies"], stage=run.path("p1/layers/r6-stage.unity3d").read_bytes(),
+        body_keys=p2["bodies"], stage=stage.read_bytes(),
         stage_stock=Path(c["stage"]["stockStage"]).read_bytes(), picker_stage=c["stage"]["pickerStage"],
         profile_live=c.get("sifasMatchLive"), updated_at=int(c["buildEpoch"]),
         seed="sifac-port/" + sha256(canonical([c["song"], run.state["P0"]["inputs"]]).encode()).hexdigest(),
@@ -636,6 +660,8 @@ def p12_ledger(run):
         if group is None else ("mv_studio_sifac_camera via sifac_port_group_timeline",
                                {"shots": group["camera"]["shots"], "mutedOffsets": group["camera"]["mutedOffsets"]}),
     }
+    dof_part = _dof().ledger_part(run) if "PD" in run.state else None  # (used, rows, enumerated)
+    used.update(dof_part[0] if dof_part else {})
     for position, _, _ in p2["roster"]:
         chara = p0["music"]["slots"][position - 1]
         for entry in index["entries"]:
@@ -701,7 +727,9 @@ def p12_ledger(run):
                         {f"song:{song}/slot{position}/costume" for position, _, _ in p2["roster"]} |
                         ({f"song:{song}/slot{position}/formation" for position, _, _ in p2["roster"]}
                          if formation is not None else set()) |
-                        {f"song:{song}/jacket", f"song:{song}/lips/calibration"})
+                        {f"song:{song}/jacket", f"song:{song}/lips/calibration"} |
+                        set(dof_part[2] if dof_part else ()))
+    all_rows += dof_part[1] if dof_part else []
     pack_timeline = _pack_timeline(run)
     donors = donor_rows(timeline_tracks(pack_timeline))
     document = ledger.document(song, all_rows, enumerated, donors=donors)
@@ -900,7 +928,9 @@ def step_plan(run):
         ("P1", lambda: {"btlb": src(c["stageBtlb"]), "timeline": run.path("p7-timeline.unity3d"),
                         "stage": canonical(c["stage"])},
          lambda: ["p1/compose/timeline.unity3d", "p1/layers/r6-stage.unity3d"], p1_stage),
-        ("P9", lambda: {"timeline": run.path("p1/compose/timeline.unity3d"), "stage": run.path("p1/layers/r6-stage.unity3d"),
+        *([("PD", lambda: _dof().step_inputs(run), lambda: ["pd/dof.json"], lambda run: _dof().step(run))]
+          if dof_enabled(c) else []),
+        ("P9", lambda: {**dict(zip(("timeline", "stage"), stage_outputs(run))),
                         "bodies": canonical(run.state["P3"]), "epoch": c["buildEpoch"], "rule": P9_RULE},
          lambda: ["p9-fixture/registration.json"], p9_register),
         ("P10", lambda: {"fixture": run.path("p9-fixture/registration.json"), "pac": Path(c["stage"]["pac"])},

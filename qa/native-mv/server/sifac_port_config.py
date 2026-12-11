@@ -204,6 +204,7 @@ def derive(song, *, inventory, host, stages, stage_id, revision=1):
         "unusedCameras": unused_cameras,
         "stageBtlb": _one_file(record["timelines"]["stage"], "stage timeline"),
         "stage": stages["stages"][stage_id],
+        "dof": True,  # port_song PD (D24): new ports carry the per-frame SIFAC stage DoF; configs without it skip PD
         "tools": host["tools"],
     }
 

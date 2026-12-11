@@ -406,6 +406,7 @@ class DerivedConfig(unittest.TestCase):
         self.assertEqual(found["lyrics"], "score_0580_lyrics_koinosigunarurin.btlb")
         self.assertEqual(found["camera"], "camera_anim_0580_00_main.bscam")
         self.assertEqual(found["stageBtlb"], "scene_stage_0580_00.btlb")
+        self.assertIs(found["dof"], True)  # new ports run PD (sifac_port_dof, D24)
         self.assertEqual(found["inputs"]["p0Files"], ["MUSIC_0580.awb", "mod_05_rin.bmarc"])
         self.assertEqual(found["inputs"]["restModels"], {"5": "mod_05_rin.bmarc"})
         self.assertEqual(found["inputs"]["intake"]["audio"], {AUDIO_MEMBER: sha256(b"awb").hexdigest()})
