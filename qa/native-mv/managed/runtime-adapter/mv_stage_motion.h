@@ -17,6 +17,9 @@ namespace mv_stage_motion {
 
 constexpr size_t maxBytes = 5U * 1024 * 1024;
 constexpr uint32_t maxKeys = 100000, maxCurves = 5120;
+// Laser emitters live in a vector (StageBeamMotion); the packet's u16 count is the only bound. The cap of 8 was a
+// fixture bound (stage_laser_emitters.SHIPPED_EDITOR_MAX_EMITTERS): st013 schedules 14 and st019 12.
+constexpr uint32_t maxBeams = 0xffff;
 constexpr std::array<const char *, 10> properties{"localPosition.x", "localPosition.y", "localPosition.z",
     "localRotation.x", "localRotation.y", "localRotation.z", "localRotation.w", "localScale.x", "localScale.y", "localScale.z"};
 constexpr std::array<const char *, 4> materialProperties{
@@ -161,7 +164,7 @@ inline void decodeCurves(Reader &read, std::vector<Curve> &curves, uint32_t coun
 
 inline void decodeBeams(Reader &read, Motion &motion) {
     const auto count = read.integer(2);
-    if (count == 0 || count > 8) throw std::runtime_error("Invalid stage laser emitter count");
+    if (count == 0 || count > maxBeams) throw std::runtime_error("Invalid stage laser emitter count");
     motion.beams.reserve(count);
     std::set<std::string> seen;
     for (uint32_t i = 0; i < count; ++i) {

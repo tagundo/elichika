@@ -4,6 +4,7 @@ from io import BytesIO
 
 from PIL import Image
 
+from stage_laser_emitters import BEAM, place
 from stage_shader_emission import _append, _current_tree
 
 
@@ -25,8 +26,8 @@ def add_laser_meshes(stage, schedule, texture):
         parent, name = node["parent"], node["name"]
         paths.append(name if parent is None else paths[parent] + "/" + name)
     emitters = []
-    for emitter in schedule["emitters"]:
-        parent = paths.index(emitter["path"])
+    # One draw, path and name per emitter; several emitters on one joint get identity carriers (stage_laser_emitters).
+    for emitter, (parent, carrier, beam, name) in zip(schedule["emitters"], place(paths, schedule["emitters"])):
         preset = schedule["presets"][emitter["preset"]]
         rays = sample_preset(preset, 0)
         if not rays:
@@ -42,8 +43,11 @@ def add_laser_meshes(stage, schedule, texture):
                 a, b, c = indices[offset:offset + 3]
                 triangles.append([start + a, start + c, start + b])
         draw = {"positions": positions, "triangles": triangles, "colors": colors, "uv0": uv, "material": material}
-        nodes.append({"name": "BeamMesh", "parent": parent, "readable": True, "submeshes": [draw]})
-        emitters.append({**emitter, "path": emitter["path"] + "/BeamMesh"})
+        if carrier is not None:
+            nodes.append({"name": carrier, "parent": parent})
+            parent = len(nodes) - 1
+        nodes.append({"name": BEAM, "parent": parent, "readable": True, "submeshes": [draw]})
+        emitters.append({**emitter, "path": beam, "name": name})
     png = BytesIO()
     with Image.frombytes("RGBA", (texture["width"], texture["height"]), texture["rgba"]) as image:
         image.save(png, format="PNG", compress_level=1)

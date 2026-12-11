@@ -10,6 +10,7 @@ from UnityPy.classes import ChannelInfo
 from UnityPy.helpers.MeshHelper import MeshHandler
 
 from member_prop_skin import _channel, install_renderer, renderer_type, verify_renderer
+from stage_laser_emitters import MAX_EMITTERS
 from stage_scene_fixture import parsed_scene_identity, require
 from stage_scene_hierarchy import _transform
 from stage_scene_mesh import _append_object
@@ -236,7 +237,7 @@ def prepare_rig(rig, paths, skin_template, document, *, emitter_names=None, prot
     """Prepare laser skins on a caller-owned, validated stage scene."""
     duration = _number(document["duration"], .000001, 900)
     laser = document["laserMotion"]
-    _encode_laser(bytearray(), laser, duration)
+    _encode_laser(bytearray(), laser, duration, max_emitters=MAX_EMITTERS)  # no client decoder on this route
     emitters = {}
     for row in laser["emitters"]:
         name = row.get("name")

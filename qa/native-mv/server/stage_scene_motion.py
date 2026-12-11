@@ -8,6 +8,8 @@ from pathlib import Path
 import re
 import struct
 
+import stage_laser_emitters
+
 
 MAGIC = b"MVSTG01\0"
 MATERIAL_MAGIC = b"MVSTG02\0"
@@ -107,7 +109,7 @@ def enable_member_lighting(packet, *, asset_id=None, scene=None, model_key=None)
         _require(offset + 2 <= len(packet), "Truncated source stage lasers.")
         beams, = struct.unpack_from("<H", packet, offset)
         offset += 2
-        _require(0 < beams <= 8, "Invalid source stage laser count.")
+        _require(0 < beams <= stage_laser_emitters.EDITOR_MAX_EMITTERS, "Invalid source stage laser count.")
         for _ in range(beams):
             _require(offset + _BEAM_HEADER.size <= len(packet), "Truncated source stage laser emitter.")
             length, rays, _interval, spans, *_preset = _BEAM_HEADER.unpack_from(packet, offset)
@@ -204,10 +206,19 @@ def _encode_curves(output, curves, target_field, properties, duration, key_count
     return key_count
 
 
-def _encode_laser(output, laser, duration):
+def _encode_laser(output, laser, duration, max_emitters=None):
+    """The laser section. ``max_emitters`` None (the editor packet) is ``stage_laser_emitters.EDITOR_MAX_EMITTERS``,
+    the shipped editor decoder's cap; the standalone rig, which has no client decoder, passes
+    ``stage_laser_emitters.MAX_EMITTERS`` (the u16 count). The bytes do not depend on the cap."""
+    if max_emitters is None:
+        max_emitters = stage_laser_emitters.EDITOR_MAX_EMITTERS
     _require(isinstance(laser, dict) and laser.get("fps") == 60 and isinstance(laser.get("presets"), dict)
-             and isinstance(laser.get("emitters"), list) and 0 < len(laser["emitters"]) <= 8,
+             and isinstance(laser.get("emitters"), list) and 0 < len(laser["emitters"]),
              "Invalid stage laser emitters or tick rate.")
+    _require(len(laser["emitters"]) <= max_emitters,
+             f"The stage schedules {len(laser['emitters'])} source laser emitters; this route holds at most "
+             f"{max_emitters} (editor packets keep the shipped client decoder's cap until the raised decoder passes "
+             "its device check; the standalone Timeline rig holds them all).")
     output.extend(struct.pack("<H", len(laser["emitters"])))
     seen = set()
     presets = {str(key): value for key, value in laser["presets"].items()}

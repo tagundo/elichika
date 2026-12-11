@@ -16,6 +16,7 @@ from UnityPy.helpers.TypeTreeHelper import write_typetree
 from UnityPy.streams import EndianBinaryWriter
 
 from stage_cracker_clock import registered_cracker_clock_receipt
+from stage_laser_emitters import MAX_EMITTERS
 from stage_scene_fixture import parsed_scene_identity, require
 from stage_scene_hierarchy import RIG_ROOT
 from stage_scene_motion import MAX_BYTES, PROPERTIES, _encode_curves, _number
@@ -121,9 +122,9 @@ def scalar_segments(keys):
 def stream_motion(document, transforms, material_channels=(), *, generated_curves=(), activation=None):
     duration = _number(document["duration"], .000001, 900)
     groups = (document["curves"], *generated_curves)
-    # the document curves, one group per source laser emitter (stage_scene_motion caps them at 8) and, with stored
+    # the document curves, one group per source laser emitter (stage_laser_emitters.MAX_EMITTERS) and, with stored
     # takes, the main clip's rest group of the stored properties (install)
-    require(len(groups) <= 10 and all(isinstance(group, list) for group in groups)
+    require(len(groups) <= 2 + MAX_EMITTERS and all(isinstance(group, list) for group in groups)
             and (any(groups) or activation or material_channels)
             and sum(map(len, groups)) <= len(transforms) * len(PROPERTIES),
             "Choose the typed source and generated transform curves.")
