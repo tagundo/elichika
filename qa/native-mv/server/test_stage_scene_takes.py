@@ -488,6 +488,7 @@ class PrepareStageTakesTest(unittest.TestCase):
             stub(sifac_stage_source, "_read_pac", (b"", None))
             stub(sifac_stage_source, "decoder_modules", [None])
             stub(sifac_stage_source, "_arc", {"data.pac": b"", "gimmick_data.gmk": b"gmk", "laser_data.lsb": b"lsb"})
+            stub(sifac_stage_source, "read_motion_entries", [])  # CLIP_LOOKUP_DEFAULT_RULE
             stub(sifac_stage_program, "score_clock", (3750, []))
             self.cue_calls = []
 
@@ -534,7 +535,7 @@ class PrepareStageTakesTest(unittest.TestCase):
     def test_l0_lane_ends_recompile_only_the_take_lanes(self):
         (_, motion, receipt), _ = self.run_prepare(time_varying_takes=True)
         self.assertEqual([sorted(call) for call in self.cue_calls],
-                         [["audio_lead", "duration", "source_id", "take_names", "tempos"]])
+                         [["audio_lead", "duration", "motion_entries", "source_id", "take_names", "tempos"]])
         with self.assertRaisesRegex(ValueError, "Loop-mode 0 lane ends apply only to time-varying takes"):
             self.run_prepare(l0_lane_ends=True)
         (_, motion, receipt), _ = self.run_prepare(time_varying_takes=True, l0_lane_ends=True)
@@ -592,9 +593,10 @@ def _load_stage(pac):
         return sifac_stage_source.load_native(pac)
 
 
-def source_lanes(stage, root, **options):
+def source_lanes(stage, root, *, pac=None, **options):
     """compile_cues for 0510. ``options`` (loop0 / loop2 source lane rules) go to compile_cues with the take lengths
-    (end frame / fps of each reader)."""
+    (end frame / fps of each reader). ``pac`` (default ``root / "st011.pac"``): the stage PAC whose motion archive
+    entries the default engine clip lookup reads (CLIP_LOOKUP_DEFAULT_RULE)."""
     lead, tempos = sifac_stage_program.score_clock(root / "score_0510_00_daring_ch1.scd")
     names = {row.name for row in stage["motionTakes"]} | {row["name"] for row in stage["materialTakes"]}
     if options:
@@ -602,7 +604,9 @@ def source_lanes(stage, root, **options):
                                    **{row["name"]: row["endFrame"] / row["fps"] for row in stage["materialTakes"]}}
     lanes = sifac_stage_program.compile_cues((root / "scene_stage_0510_00.btlb").read_bytes(), stage["sourceCues"],
                                              audio_lead=lead, tempos=tempos, source_id="sifac-stage", duration=97.5,
-                                             take_names=names, **options)
+                                             take_names=names, motion_entries=sifac_stage_source.read_motion_entries(
+                                                 pac or root / "st011.pac", expected_sha256=stage["sha256"]),
+                                             **options)
     return lanes
 
 
@@ -736,7 +740,7 @@ class St013RelayReproductionTest(unittest.TestCase):
         spec.loader.exec_module(module)
         stage = sifac_stage_source.load_native(root / "st013.pac")
         stage = {**stage, "sourceSpotlightRotations": {}}
-        lanes = source_lanes(stage, root)
+        lanes = source_lanes(stage, root, pac=root / "st013.pac")
         reference = module.compile_motion(stage, lanes, 97.5, source=module.sources(root / "st013.pac"),
                                           base=sifac_native_stage.build_motion_curves)
         curves, receipt = compile_takes(stage, lanes, 97.5, sources=read_take_sources(root / "st013.pac"))

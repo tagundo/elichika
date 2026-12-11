@@ -133,6 +133,7 @@ class PrepareStageByteRampTest(unittest.TestCase):
             stub(sifac_stage_source, "_read_pac", (b"", None))
             stub(sifac_stage_source, "decoder_modules", [None])
             stub(sifac_stage_source, "_arc", {"data.pac": b"", "gimmick_data.gmk": b"gmk", "laser_data.lsb": b"lsb"})
+            stub(sifac_stage_source, "read_motion_entries", [])  # CLIP_LOOKUP_DEFAULT_RULE
             stub(sifac_stage_program, "score_clock", (3750, []))
             self.mocks["cues"] = stub(sifac_stage_program, "compile_cues",
                                       side_effect=lambda *args, **kwargs: [] if "loop0" not in kwargs else SOURCE_LANES)
@@ -279,7 +280,8 @@ class St011ByteRampTest(unittest.TestCase):
         tracks = sifac_stage_program.compile_cues(
             (root / "scene_stage_0510_00.btlb").read_bytes(), stage["sourceCues"], audio_lead=lead, tempos=tempos,
             source_id="sifac-stage", duration=97.5,
-            take_names={take.name for take in stage["motionTakes"]} | {take["name"] for take in stage["materialTakes"]})
+            take_names={take.name for take in stage["motionTakes"]} | {take["name"] for take in stage["materialTakes"]},
+            motion_entries=sifac_stage_source.read_motion_entries(root / "st011.pac"))
         surface = sifac_stage_emission.compile_program(
             stage["sourceMaterialEmission"], stage["materialTakes"], tracks,
             palette=sifac_stage_emission.parse_image_color_palette((root / "character_params.bin").read_bytes()),
@@ -333,7 +335,8 @@ class St011ByteRampTest(unittest.TestCase):
         tracks = sifac_stage_program.compile_cues(
             (root / "scene_stage_0510_00.btlb").read_bytes(), stage["sourceCues"], audio_lead=lead, tempos=tempos,
             source_id="sifac-stage", duration=97.5, take_names=set(lengths), loop0="clip_end",
-            loop2="finish_cycle_hold", take_lengths=lengths)
+            loop2="finish_cycle_hold", take_lengths=lengths,
+            motion_entries=sifac_stage_source.read_motion_entries(root / "st011.pac"))
         surface = sifac_stage_emission.compile_program(
             stage["sourceMaterialEmission"], stage["materialTakes"], tracks,
             palette=sifac_stage_emission.parse_image_color_palette((root / "character_params.bin").read_bytes()),

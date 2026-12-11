@@ -110,9 +110,19 @@ class HeldConstantTakeTest(unittest.TestCase):
                                           event("glow", 5., 1., order=2, mode=mode, clip_in=1.)]},
                 {"id": "lamp", "events": [event("lamp", 1.5, 2., order=3, mode=mode)]}]
 
-    def test_build_motion_curves_refuses_them(self):
-        with self.assertRaisesRegex(ValueError, "needs the source clip's removal behavior"):
-            sifac_native_stage.build_motion_curves(glow_stage([GLOW]), self.lanes()[:1], 8.)
+    def test_build_motion_curves_holds_them_and_refuses_only_an_unknown_removal(self):
+        """ModTools now holds a constant loop-mode 1/2 take itself (its HOLD_RULE; SAME_JOINT_RULE by default), with
+        the keys of this compiler's HOLD_RULE. The refusal that remains is the previous binding rule's: a loop-mode
+        0/3 take without an ANMT block, whose removal it does not know."""
+        held, _ = self.compile([GLOW], self.lanes()[:1])
+        for mode in (1, 2):
+            for bindings in ({}, {"bindings": "previous"}):
+                self.assertEqual(sifac_native_stage.build_motion_curves(glow_stage([GLOW]), self.lanes(mode)[:1], 8.,
+                                                                        **bindings), held, (mode, bindings))
+        for mode in (0, 3):
+            with self.assertRaisesRegex(ValueError, "needs the source clip's removal behavior"):
+                sifac_native_stage.build_motion_curves(glow_stage([GLOW]), self.lanes(mode)[:1], 8.,
+                                                       bindings="previous")
 
     def test_a_loop_mode_1_take_holds_its_value_from_its_first_activation_and_never_restores(self):
         for material_takes in ((), ("glow", "lamp")):  # the ANMT block does not matter for loop mode 1
@@ -209,15 +219,16 @@ def _songs():
                          score_path=song / "score/score_0540_00_mahoutukaihazime_ch1.scd", duration=5_313_601 / 48_000)}
 
 
-def _take_lanes(stage, song):
-    from webtools.core import sifac_stage_program
+def _take_lanes(stage, song, pac):
+    from webtools.core import sifac_stage_program, sifac_stage_source
 
     lead, tempos = sifac_stage_program.score_clock(song["score_path"])
     return sifac_stage_program.compile_cues(
         song["stage_timeline_path"].read_bytes(), stage["sourceCues"], audio_lead=lead, tempos=tempos,
         source_id="sifac-stage", duration=song["duration"], take_names={take.name for take in stage["motionTakes"]}
         | {take["name"] for take in stage["materialTakes"]}, take_lengths=sifac_0540_stage._take_lengths(stage),
-        loop0="clip_end", loop2="finish_cycle_hold")
+        loop0="clip_end", loop2="finish_cycle_hold",
+        motion_entries=sifac_stage_source.read_motion_entries(pac, expected_sha256=stage["sha256"]))
 
 
 @unittest.skipUnless(_PACS and _ST011 and _SONG and _TOOLS,
@@ -240,7 +251,7 @@ class SourceSkeletalKeysTest(unittest.TestCase):
         # The next gate is the port's motion payload budget (stage_scene_motion.MAX_KEYS), not a source rule.
         song = _songs()["0510"]
         with self.assertRaisesRegex(ValueError, "need 703663 keys, over MAX_KEYS 100000"):
-            compile_takes({**stage, "sourceSpotlightRotations": {}}, _take_lanes(stage, song), song["duration"],
+            compile_takes({**stage, "sourceSpotlightRotations": {}}, _take_lanes(stage, song, pac), song["duration"],
                           sources=sources, l0_lane_ends=True)
 
     def test_st101_refuses_its_doubly_bound_root_on_its_own(self):
