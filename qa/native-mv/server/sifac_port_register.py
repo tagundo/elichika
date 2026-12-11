@@ -103,6 +103,14 @@ def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, sta
         new_keys = [native.unique_key(db, manage._asset_schemas("gl")) for _ in bodies]
         manage._insert(db, "m_live_stage", original, id=stage_id, stage_model_asset_path=stage_key)
         db.execute("UPDATE m_live_3d_asset SET live_stage_master_id=? WHERE id=?", (stage_id, asset_id))
+        # The MV menu row: registration copied the template asset's own m_live_mv picker key (12035: 1000601, the
+        # st011 shell scene; 12085: 1002512, another scene). The menu row must name the picker stage whose scene the
+        # song stage keeps, as a solo port's does, else the native deck finds no MV for that stage.
+        menu = db.execute("SELECT live_stage_master_id FROM m_live_mv WHERE live_id=?", (live_id,)).fetchall()
+        check(len(menu) == 1, f"The registered song has {len(menu)} MV menu rows, not one.")
+        menu_from = menu[0][0]
+        if menu_from != picker_stage:
+            db.execute("UPDATE m_live_mv SET live_stage_master_id=? WHERE live_id=?", (picker_stage, live_id))
         mapping_id, template_rows = formation_rule.template_mapping(db, template["liveId"])
         by_position = {row["position"]: row for row in template_rows}
         formation = None
@@ -183,6 +191,7 @@ def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, sta
                 "stagePack": stage_pack[0], "stageModelKey": stage_key,
                 "roster": [[position, member, suit] for position, member, suit in roster],
                 "templateMappingId": mapping_id, "formation": formation, "memberMapping": mapped,
+                "menuStage": {"template": menu_from, "song": picker_stage},
                 "profileLive": profile_live,
                 "profile": None if profile is None else dict(zip(PROFILE_COLUMNS, profile))}
 
