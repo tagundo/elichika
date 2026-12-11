@@ -13,6 +13,9 @@ Every row keeps its position, member and suit; card_position = position; is_cent
 template row the slot's place matches. Each revised catalog gets revision + 1 and keeps the catalogs it replaces
 (the current one is added to "replaces"), so an installed older revision updates in place. Payloads, the stage review
 and every other archive entry are copied unchanged; the written pack must pass the song pack gate against SOURCE.
+DEVICE CHECK before delivery: which screen side a negative x_2d draws on is not proven on a device (the rule takes it
+to be the left, sifac_port_formation.DEVICE_CHECK). The receipt of every target repeats it as "deviceCheck"; a
+revised pack stays a candidate until a device run shows the centre and both sides where the source has them.
 Built for the Susume 0340 pack (93002, template 10015), whose rows came from SIFAS-Client
 .github/qa/susume-0340-compose/compile_susume_pack.py (template row k copied onto ARTISTS k) and were carried
 unchanged by every later round.

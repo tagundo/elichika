@@ -1,11 +1,11 @@
 """SIFAS member formation (m_live_member_mapping rows) of a SIFAC port, from the source slot list and motion only.
 
 Source facts (research r12 camformation, PS4 originals): the s_music_datas slot list is not left-to-right; the MIDDLE
-slot is the song's centre (n >= 6: middle slot |median x| < 0.25 m in 55/64 songs, nearest to x=0 in 52/64; 3 members:
-slot 2 in 31/31; solos at x~0); 2-member songs have no centre. A member's stage position is the X of its <Name>_xrot
-translation (root and trans are static zero), world +X = screen right. SIFAS GL mapping rows: position 1 is the centre
-(is_center 1, x_2d 0), the others alternate outward (9 rows: -13000, +13000, -26000, ...; 10015: -26000, +26000;
-12085: +15000, -15000, both centre).
+slot is the song's centre (n >= 6: middle slot |median x| < 0.25 m in 56/64 songs, nearest to x=0 in 53/64, the
+R12 corrected figures; 3 members: slot 2 in 31/31; solos at x~0); 2-member songs have no centre. A member's stage
+position is the X of its <Name>_xrot translation (root and trans are static zero), world +X = screen right. SIFAS GL
+mapping rows: position 1 is the centre (is_center 1, x_2d 0), the others alternate outward in x_2d, and a 2-member
+mapping can have two centre rows.
 
 Rule (formation_rows):
   - SIFAS position k keeps slot k's member and suit and its Timeline binding (Member{k} plays slot k's motion), and
@@ -18,12 +18,25 @@ Rule (formation_rows):
   - a warning (ledgered, the rule is kept) when the middle slot is not the slot nearest x=0, when a slot gets a row on
     the other side of its source X, or when the template does not have exactly its position 1 as centre row.
 A solo keeps the template row unchanged (its card_position is already 1).
+
+DEVICE CHECK (unproven, every receipt carries it as "deviceCheck"): the rule takes a negative SIFAS x_2d to be screen
+left, so a slot standing left in the source (negative X) gets a negative x_2d row. The stock 10001 rows fit that
+reading but do not prove it, and no device run has shown which side a negative x_2d draws on (R12 open item "what
+card_position and x_2d change on device"). If it is the other way, every non-centre pair of a port swaps its 2D
+sides. Likewise card_position = position keeping the native 3D side order is shown only by the SIFAS-Client Susume
+normalisation.
 """
 
 import statistics
 
 FORMATION = ("is_center", "x_2d", "y_2d", "z_2d")
 SCHEMA = "sifac-port-formation/1"
+DEVICE_CHECK = (
+    "x_2d sign: a negative x_2d is assumed to draw the member on the screen left (source X < 0); not shown on a "
+    "device. If it draws on the right, every non-centre pair swaps its 2D sides.",
+    "card_position = position is assumed to keep the native 3D side order (SIFAS-Client Susume normalisation only); "
+    "not shown on a device.",
+)
 
 
 class FormationError(ValueError):
@@ -96,7 +109,7 @@ def formation_rows(slots, template_rows, source_x):
         out[slot] = {"position": slot, "formationPosition": position, "card_position": slot,
                      **{key: row[key] for key in FORMATION}}
     return {"schema": SCHEMA, "rows": [out[slot] for slot in range(1, count + 1)], "centreSlot": centre,
-            "sourceX": x, "warnings": warnings}
+            "sourceX": x, "warnings": warnings, "deviceCheck": list(DEVICE_CHECK)}
 
 
 def template_mapping(db, template_live):

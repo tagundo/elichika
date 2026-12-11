@@ -1,6 +1,7 @@
 """Tests of the SIFAC port member formation (sifac_port_formation) and the pack revision that applies it.
 
-Synthetic tests always run. Optional real-data checks read originals in place (never committed):
+Synthetic tests always run; their template shapes are made up (no stock masterdata row is copied here), only the
+member and live ids keep their meaning. Optional real-data checks read originals in place (never committed):
   SIFAC_TEST_LIVE_DATAS        PS4 live_datas.bin (s_music_datas)
   SIFAC_TEST_LIVE_ZIP          PS4 live.zip (song and motion PACs), with SIFAC_TOOLS_DIR
   SIFAC_TEST_STOCK_MASTERDATA  stock GL masterdata.db
@@ -32,12 +33,14 @@ SOLO = os.environ.get("SIFAC_TEST_SOLO_PACKS")
 
 COLUMNS = ("mapping_id", "position", "member_master_id", "is_center", "card_position", "suit_master_id", "x_2d",
            "y_2d", "z_2d")
-# Shapes of GL stock rows (position, member, is_center, card_position, x_2d, y_2d).
-T10015 = [(1, 8, 1, 3, 0, -5000), (2, 3, 0, 2, -26000, -9000), (3, 1, 0, 1, 26000, -9000)]
-T12085 = [(1, 204, 1, 1, 15000, -9000), (2, 205, 1, 2, -15000, -9000)]
-T12035 = [(1, 211, 1, 1, 0, -5000)]
-T10001 = [(1, 1, 1, 1, 0, -5000)] + [(k, k, 0, k, (-1) ** (k + 1) * 13000 * (k // 2), -5000 - 2000 * (k // 2))
-                                      for k in range(2, 10)]
+# Synthetic template shapes (position, member, is_center, card_position, x_2d, y_2d): the patterns the rule meets in
+# the stock (a centre row at position 1 with the others alternating outward, a reversed card order, a 2-member mapping
+# whose rows are both centre rows), with made-up members and values.
+T3 = [(1, 801, 1, 3, 0, -4000), (2, 802, 0, 2, -21000, -8000), (3, 803, 0, 1, 21000, -8000)]
+T2 = [(1, 811, 1, 1, 17000, -8000), (2, 812, 1, 2, -17000, -8000)]
+T1 = [(1, 821, 1, 1, 0, -4000)]
+T9 = [(1, 831, 1, 1, 0, -4000)] + [(k, 830 + k, 0, k, (-1) ** (k + 1) * 11000 * (k // 2), -4000 - 1500 * (k // 2))
+                                   for k in range(2, 10)]
 
 
 def template(shape, mapping_id=1):
@@ -53,24 +56,29 @@ def summary(found):
 class FormationRule(unittest.TestCase):
     def test_susume_middle_slot_is_the_centre_and_the_sides_follow_the_source(self):
         # 0340: slots [Umi, Honoka, Kotori], source X -0.56 / -0.01 / +0.50 (motion _xrot medians).
-        found = formation.formation_rows([4, 1, 3], template(T10015), [-0.5618, -0.0111, 0.5014])
-        self.assertEqual(summary(found), [(1, 2, 0, 1, -26000), (2, 1, 1, 2, 0), (3, 3, 0, 3, 26000)])
+        found = formation.formation_rows([4, 1, 3], template(T3), [-0.5618, -0.0111, 0.5014])
+        self.assertEqual(summary(found), [(1, 2, 0, 1, -21000), (2, 1, 1, 2, 0), (3, 3, 0, 3, 21000)])
         self.assertEqual(found["centreSlot"], 2)
         self.assertEqual(found["warnings"], [])
 
+    def test_the_receipt_names_the_device_checks(self):
+        found = formation.formation_rows([4, 1, 3], template(T3), [-0.5, 0.0, 0.5])
+        self.assertEqual(found["deviceCheck"], list(formation.DEVICE_CHECK))
+        self.assertTrue(any(item.startswith("x_2d sign") for item in found["deviceCheck"]))
+
     def test_the_sides_come_from_the_source_x_not_the_slot_order(self):
-        found = formation.formation_rows([4, 1, 3], template(T10015), [0.6, 0.0, -0.5])
-        self.assertEqual(summary(found), [(1, 3, 0, 1, 26000), (2, 1, 1, 2, 0), (3, 2, 0, 3, -26000)])
+        found = formation.formation_rows([4, 1, 3], template(T3), [0.6, 0.0, -0.5])
+        self.assertEqual(summary(found), [(1, 3, 0, 1, 21000), (2, 1, 1, 2, 0), (3, 2, 0, 3, -21000)])
 
     def test_two_members_have_no_centre_and_pair_by_x(self):
-        # 0220 on 12085: Honoka stands left (-0.74), Rin right (+0.85); both 12085 rows are centre rows.
-        found = formation.formation_rows([1, 5], template(T12085), [-0.738, 0.853])
-        self.assertEqual(summary(found), [(1, 2, 1, 1, -15000), (2, 1, 1, 2, 15000)])
+        # 0220: Honoka stands left (-0.74), Rin right (+0.85), on a 2-member template whose rows are both centre rows.
+        found = formation.formation_rows([1, 5], template(T2), [-0.738, 0.853])
+        self.assertEqual(summary(found), [(1, 2, 1, 1, -17000), (2, 1, 1, 2, 17000)])
         self.assertIsNone(found["centreSlot"])
         self.assertEqual(found["warnings"], [])
 
     def test_a_solo_keeps_the_template_row(self):
-        rows = template(T12035)
+        rows = template(T1)
         found = formation.formation_rows([9], rows, [0.3])
         self.assertEqual(found["rows"], [{"position": 1, "formationPosition": 1, "card_position": 1,
                                           **{key: rows[0][key] for key in formation.FORMATION}}])
@@ -78,26 +86,26 @@ class FormationRule(unittest.TestCase):
 
     def test_nine_members_alternate_outward_and_warn_when_the_middle_is_not_nearest(self):
         x = [-3.3, -2.0, -1.0, 0.1, 0.4, 0.6, 1.0, 2.0, 3.3]  # slot 4 is nearer x=0 than the middle slot 5
-        found = formation.formation_rows(list(range(1, 10)), template(T10001), x)
+        found = formation.formation_rows(list(range(1, 10)), template(T9), x)
         self.assertEqual(found["centreSlot"], 5)
         self.assertEqual([row["x_2d"] for row in found["rows"]],
-                         [-52000, -39000, -26000, -13000, 0, 13000, 26000, 39000, 52000])
+                         [-44000, -33000, -22000, -11000, 0, 11000, 22000, 33000, 44000])
         self.assertTrue(all(row["card_position"] == row["position"] for row in found["rows"]))
         self.assertEqual(len(found["warnings"]), 2)
         self.assertIn("middle slot 5", found["warnings"][0])
         self.assertIn("Slot 4", found["warnings"][1])  # stands right of 0 but takes the inner left row
 
     def test_a_template_with_two_centre_rows_is_warned(self):
-        shape = [(1, 101, 1, 1, 0, -5000), (2, 102, 1, 2, -13000, -7000), (3, 108, 0, 8, 13000, -7000)]  # 11001
+        shape = [(1, 841, 1, 1, 0, -4000), (2, 842, 1, 2, -12000, -6000), (3, 843, 0, 8, 12000, -6000)]
         found = formation.formation_rows([11, 12, 18], template(shape), [-0.5, 0.0, 0.5])
         self.assertEqual(len(found["warnings"]), 1)
         self.assertIn("[1, 2]", found["warnings"][0])
 
     def test_inputs_must_match(self):
         with self.assertRaises(formation.FormationError):
-            formation.formation_rows([1, 2], template(T12085), [0.0])
+            formation.formation_rows([1, 2], template(T2), [0.0])
         with self.assertRaises(formation.FormationError):
-            formation.formation_rows([1, 2, 3], template(T12085), [0.0, 0.0, 0.0])
+            formation.formation_rows([1, 2, 3], template(T2), [0.0, 0.0, 0.0])
 
     def test_median_x(self):
         self.assertEqual(formation.median_x([[0.5, 0, 0], [-1, 0, 0], [0.2, 9, 9]]), 0.2)
@@ -121,7 +129,7 @@ class TemplateMapping(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "masterdata.db"
-            masterdata(path, [(9999, 10001, None), (10001, 10001, T10001), (10015, 10015, T10015)])
+            masterdata(path, [(9999, 10001, None), (10001, 10001, T9), (10015, 10015, T3)])
             with sqlite3.connect(path) as db:
                 mapping_id, rows = formation.template_mapping(db, 9999)
                 self.assertEqual((mapping_id, len(rows)), (10001, 9))  # not the 0 rows of mapping id 9999
@@ -147,7 +155,7 @@ class CatalogRevision(unittest.TestCase):
 
         self.folder = tempfile.TemporaryDirectory()
         self.master = Path(self.folder.name) / "masterdata.db"
-        masterdata(self.master, [(10015, 10015, T10015), (12035, 12035, T12035)])
+        masterdata(self.master, [(10015, 10015, T3), (12035, 12035, T1)])
 
     def tearDown(self):
         self.folder.cleanup()
@@ -155,17 +163,17 @@ class CatalogRevision(unittest.TestCase):
     def test_susume_rows_take_the_source_formation_and_keep_member_suit_and_card(self):
         import revise_sifac_member_formation as revise
 
-        delivered = [(93002, 1, 4, 1, 1, 100041001, 0, -5000, -5000),
-                     (93002, 2, 1, 0, 2, 100011001, -26000, -9000, -9000),
-                     (93002, 3, 3, 0, 3, 100031001, 26000, -9000, -9000)]
+        delivered = [(93002, 1, 4, 1, 1, 9004001, 0, -4000, -4000),  # template row k copied onto slot k
+                     (93002, 2, 1, 0, 2, 9001001, -21000, -8000, -8000),
+                     (93002, 3, 3, 0, 3, 9003001, 21000, -8000, -8000)]
         snapshot = catalog(delivered)
         receipt = revise.revise_catalog(snapshot, live_id=93002, slots=[4, 1, 3], source_x=[-0.56, -0.01, 0.5],
                                         masterdata=self.master)
         master = snapshot["catalogs"]["masterdata.db"]
         after = [pair[1] for pair in master["m_live_member_mapping"]["rows"]]
-        self.assertEqual(after, [[93002, 1, 4, 0, 1, 100041001, -26000, -9000, -9000],
-                                 [93002, 2, 1, 1, 2, 100011001, 0, -5000, -5000],
-                                 [93002, 3, 3, 0, 3, 100031001, 26000, -9000, -9000]])
+        self.assertEqual(after, [[93002, 1, 4, 0, 1, 9004001, -21000, -8000, -8000],
+                                 [93002, 2, 1, 1, 2, 9001001, 0, -4000, -4000],
+                                 [93002, 3, 3, 0, 3, 9003001, 21000, -8000, -8000]])
         self.assertEqual(master["_elichika_mv_studio_song"]["rows"][0][1][2], 6)
         self.assertEqual(receipt["templateMappingId"], 10015)
         again = copy.deepcopy(snapshot)  # idempotent on rows (the template rows come from the stock, not the pack)
@@ -177,7 +185,7 @@ class CatalogRevision(unittest.TestCase):
     def test_a_solo_row_is_unchanged(self):
         import revise_sifac_member_formation as revise
 
-        row = (93000, 1, 9, 1, 1, 1000930001, 0, -5000, -5000)
+        row = (93000, 1, 9, 1, 1, 9009001, 0, -4000, -4000)
         snapshot = catalog([row], live=93000, template_live=12035)
         receipt = revise.revise_catalog(snapshot, live_id=93000, slots=[9], source_x=[0.0], masterdata=self.master)
         self.assertEqual(receipt["before"], receipt["after"])
@@ -185,9 +193,9 @@ class CatalogRevision(unittest.TestCase):
     def test_rows_that_are_not_the_slot_list_are_refused(self):
         import revise_sifac_member_formation as revise
 
-        snapshot = catalog([(93002, 1, 1, 1, 1, 100011001, 0, -5000, -5000),
-                            (93002, 2, 4, 0, 2, 100041001, -26000, -9000, -9000),
-                            (93002, 3, 3, 0, 3, 100031001, 26000, -9000, -9000)])
+        snapshot = catalog([(93002, 1, 1, 1, 1, 9001001, 0, -4000, -4000),
+                            (93002, 2, 4, 0, 2, 9004001, -21000, -8000, -8000),
+                            (93002, 3, 3, 0, 3, 9003001, 21000, -8000, -8000)])
         with self.assertRaises(ValueError):
             revise.revise_catalog(snapshot, live_id=93002, slots=[4, 1, 3], source_x=[-0.5, 0, 0.5],
                                   masterdata=self.master)
@@ -209,9 +217,16 @@ class SusumeFromSource(unittest.TestCase):
         with zipfile.ZipFile(SUSUME) as archive:
             snapshot = json.loads(archive.read("catalog/standalone.json"))
         receipt = revise.revise_catalog(snapshot, live_id=93002, slots=slots, source_x=xs, masterdata=MASTERDATA)
+        with sqlite3.connect(f"file:{MASTERDATA}?mode=ro", uri=True) as db:  # the stock rows, read, not copied here
+            _, rows = formation.template_mapping(db, receipt["templateLive"])
+        centre, = [row for row in rows if row["position"] == 1]
+        left, right = sorted((row for row in rows if row["position"] != 1), key=lambda row: row["x_2d"])
+        expect = lambda position, row: (position, row["is_center"], position, row["x_2d"])  # noqa: E731
         placed = {row["member_master_id"]: (row["position"], row["is_center"], row["card_position"], row["x_2d"])
                   for row in receipt["after"]}
-        self.assertEqual(placed, {4: (1, 0, 1, -26000), 1: (2, 1, 2, 0), 3: (3, 0, 3, 26000)})
+        # Umi (stands left) takes the row with the lower x_2d, Honoka the centre row, Kotori the higher x_2d.
+        self.assertEqual(placed, {4: expect(1, left), 1: expect(2, centre), 3: expect(3, right)})
+        self.assertTrue(left["x_2d"] < 0 < right["x_2d"] and centre["is_center"] == 1)
         self.assertEqual(receipt["warnings"], [])
 
 
