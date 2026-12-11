@@ -15,7 +15,8 @@ from stage_scene_fixture import require
 from stage_scene_hierarchy import replace_sifac_stage, stage_fog_section
 from stage_monitor_emission import monitor_logo_curves
 from stage_shaft_scene import add_shaft_meshes, shaft_alpha_curves
-from stage_shader_emission import forward_point_lights
+from stage_shader_emission import prepass_point_lights
+from stage_static import stage_cue_tracks, stage_laser_schedule
 from webtools.core import sifac_native_laser, sifac_native_stage, sifac_stage_emission
 from webtools.core import sifac_stage_material_motion, sifac_stage_program, sifac_stage_source
 from webtools.core.sifac_stage_timeline import check_stage_brightness
@@ -54,7 +55,7 @@ def _take_lengths(stage):
 
 
 def write_standalone_stage(output, stock, stage, materials, source_receipt, options, *, shafts=None, blend=None,
-                           order=None, skin=None, uv=None):
+                           order=None, skin=None, uv=None, static_stage=None):
     from stage_timeline_materials import GEOMETRY_COUNTS, MATERIAL_TARGETS_SCHEMA, split_material_renderers
 
     hierarchy, targets = split_material_renderers(stage["hierarchy"], {row["material"] for row in materials})
@@ -91,6 +92,8 @@ def write_standalone_stage(output, stock, stage, materials, source_receipt, opti
         from stage_timeline_shafts import shaft_targets
 
         descriptor["shaftWindows"] = shaft_targets(shafts)
+    if static_stage is not None:
+        descriptor["staticStage"] = static_stage  # stage_static: install accepts the empty motion
     output.mkdir(mode=0o700)
     (output / "stage.unity3d").write_bytes(data)
     (output / "material-targets.json").write_text(json.dumps(descriptor, separators=(",", ":")), encoding="utf-8")
@@ -225,9 +228,12 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     R18c: st011 syanderia_mt binds ll3model-10000000, which has no tEnvMap). The receipt gains
     ``sourceEnvironmentPrograms``.
 
-    Always (source rules, ANALYSIS2 2026-12-11 A3/A5): when the stage group has a point light that adds light, the
-    MAD render states are read and a blended lit emission material receives no point light
-    (``stage_shader_emission.POINT_LIGHT_RULE``; the receipt gains ``sourcePointLights``). A 'monitor_' emission
+    Always (source rules, ANALYSIS2 2026-12-11 A3/A5, r21 E8-E10): when the stage has a point light that a
+    light-prepass draw receives, the MAD render states are read and an emission material on a forward or unlit draw
+    path receives no point light (``stage_shader_emission.POINT_LIGHT_RULE``; the receipt gains
+    ``sourcePointLights``). A song whose timeline gives the stage no stage command installs it without cue movement
+    (``stage_static``, D02: no take plays and no laser starts, so no take source is read and the laser schedule is
+    empty; the receipt gains ``staticStage``). A 'monitor_' emission
     material whose logo-mode emission differs from its MAD emission follows the song's monitor mode through
     ``_EmissiveColor`` curves (``stage_monitor_emission``; the receipt gains ``sourceMonitorEmission``). A drawn
     material whose program samples tEnvMap without a MAD file refuses the stage when it is on the stage emission shader
@@ -303,12 +309,12 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     packed, _ = sifac_stage_source._read_pac(pac, stage["sha256"])
     controls = sifac_stage_source._arc(sifac_stage_source._arc(packed, native)["data.pac"], native)
     palette = sifac_stage_emission.parse_image_color_palette((source_dir / "common/character_params.bin").read_bytes())
-    tracks = sifac_stage_program.compile_cues(
+    tracks, static_stage = stage_cue_tracks(
         stage_timeline, stage["sourceCues"], audio_lead=lead, tempos=tempos, source_id="sifac-stage",
         duration=duration, take_names={take.name for take in stage["motionTakes"]} |
         {take["name"] for take in stage["materialTakes"]})
     take_tracks = tracks
-    if l0_lane_ends or loop2 != "lane":
+    if (l0_lane_ends or loop2 != "lane") and static_stage is None:
         lane_rules = {**({"loop0": "clip_end"} if l0_lane_ends else {}), **({"loop2": loop2} if loop2 != "lane" else {})}
         take_tracks = sifac_stage_program.compile_cues(
             stage_timeline, stage["sourceCues"], audio_lead=lead, tempos=tempos, source_id="sifac-stage",
@@ -319,7 +325,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                                                   palette=palette, controller_palette=list(controller_palette), scene_mode=0)
     ordinary_stage = {**stage, "sourceSpotlightRotations": {}}
     take_options = None
-    if time_varying_takes:
+    if time_varying_takes and static_stage is None:  # a static stage plays no take, so no take source is read
         from stage_scene_takes import read_take_sources
 
         take_options = {"sources": read_take_sources(pac, expected_sha256=stage["sha256"]),
@@ -357,8 +363,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         byte_ramps = {"rule": sifac_stage_material_motion.BYTE_RAMP_RULE,
                       "channels": [{**row, "keys": counts.get((row["material"], row["property"]), 0)}
                                    for row in channels]}
-    lasers = sifac_native_laser.compile_schedule(stage_timeline, controls["gimmick_data.gmk"], controls["laser_data.lsb"],
-                                                 stage["hierarchy"], audio_lead=lead, tempos=tempos, duration=duration)
+    lasers = stage_laser_schedule(static_stage, sifac_native_laser.compile_schedule, stage_timeline,
+                                  controls["gimmick_data.gmk"], controls["laser_data.lsb"], stage["hierarchy"],
+                                  audio_lead=lead, tempos=tempos, duration=duration)
     empty_lasers = skip_empty_laser_rig and not lasers["emitters"]
     if empty_lasers:
         require(not (include_spotlight_shafts or standalone_spotlight_shafts or include_cracker_particles),
@@ -425,7 +432,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                         transparent_template=transparent,
                         **({"node_alpha": frozenset(row["material"] for row in near_fades["nodes"])}
                            if near_fades is not None and near_fades["nodes"] else {}))
-    if (forward_point_lights(stage.get("sourceLighting", {}).get("light", {}).get("records", ()))
+    if (prepass_point_lights(stage.get("sourceLighting", {}).get("light", {}).get("records", ()))
             or stage_fog_section(stage) is not None):
         if render_states is None:
             render_states = sifac_stage_source.read_material_render_states(pac, expected_sha256=stage["sha256"])
@@ -466,7 +473,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                                                       if uv is not None else {})},
                                                   options, shafts=standalone_shafts, blend=blend, order=order,
                                                   **({"skin": skin} if skin is not None else {}),
-                                                  **({"uv": uv} if uv is not None else {}))
+                                                  **({"uv": uv} if uv is not None else {}),
+                                                  **({"static_stage": static_stage} if static_stage else {}))
         require(standalone_clock == cracker_clock, "The editor and standalone particle clocks diverged.")
         if shaft_inputs is not None or standalone_clock is not None:
             standalone_stored = stored
@@ -522,7 +530,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                              if fileless_environment is not None else {}),
                           **({"sourceMonitorEmission": monitor_emission} if monitor_emission is not None else {}),
                           **({"sourceLaneEnds": lane_ends} if lane_ends is not None else {}),
-                          **({"timeVaryingTakes": takes_receipt} if takes_receipt is not None else {})}
+                          **({"timeVaryingTakes": takes_receipt} if takes_receipt is not None else {}),
+                          **({"staticStage": static_stage} if static_stage is not None else {})}
 
 
 def main():

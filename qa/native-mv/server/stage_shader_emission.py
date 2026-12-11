@@ -13,6 +13,8 @@ from UnityPy.files.ObjectReader import ObjectReader
 from UnityPy.helpers import CompressionHelper, TypeTreeHelper
 from UnityPy.streams import EndianBinaryReader
 
+from stage_scene_mesh import MAX_TEXTURE_EDGE
+
 
 _DWORD = Struct("<I")
 _ENTRY = Struct("<II")
@@ -34,18 +36,24 @@ _REFLECTION_COLOR = b"""    vec3 stageEye = _WorldSpaceCameraPos - vs_TEXCOORD2;
     SV_Target0.xyz = stageLight * (stageDiffuse + stageEnvironment);
 """
 _INTENSITY_DECLARATION = b"uniform \tfloat _EmissiveIntensity;\n"
-# Source point lights (ANALYSIS2 2026-12-11 sections 5.1 and 7.3; eboot 0x457700, sh_custom.pac ll3model forward
-# variants): the attenuation sat((Rmax^a - d^a) / (Rmax^a - Rmin^a)) is 0 at every distance when a = 0, so such a
-# light is skipped (st005: Rmin 5, Rmax 40, a 0). A blended lit material (variant key bit 23, blend preset != 1, with
-# bit 4, the lighting flag) draws with the forward point-light variant, whose spot block (slot +0x40 = (0, 1.0472),
-# the light constructor default) gives 0 x inf = NaN for every point term, clamped to 0 (DX10_CLAMP): it receives no
-# point light. Opaque lit materials use the light prepass, whose point buffers are not decoded; they keep the forward
-# point terms (maintainer decision pending).
+# Source point lights by draw path (r21 E8-E10; ModTools sifac_stage_lighting.POINT_LIGHT_RULE, point_light_route and
+# draw_point_lights). A forward draw (water-00/01/11, blended lit ll3model: MAD blend preset != 1 with the lighting
+# flag) gets a point term of 0: SetLights 0x482880 zeroes record +0x48/+0x4c (0x482a06), so the spot block the 1.0472
+# word enables computes NaN, clamped to 0 (DX10_CLAMP). A light-prepass draw (opaque lit ll3model, prepass key bit 9,
+# and sea-1011) receives every point light the prepass gather (0x457e00) renders: no count cap, no per-draw selection,
+# every active light in a non-zero group (rangeMax > 0; a light with distance exponent a = 0 adds nothing and is
+# skipped). An unlit draw (lighting flag off: ll3model / ll3model_nofog / fur_simple variants with key bit 4 clear,
+# and ll3monitor) reads no point light. The prepass per-pixel point formula is not known (its programs are not in the
+# supplied archives), so a prepass draw keeps the forward point formula the port already draws.
 POINT_LIGHTS_PROPERTY = "_SourcePointLights"
-POINT_LIGHT_RULE = ("SIFAC stage point lights (eboot 0x457700, ll3model forward variants): a point light with distance "
-                    "exponent a = 0 adds nothing and is skipped; a blended lit material (MAD blend preset != 1 with the "
-                    "lighting flag, variant bits 23 and 4) receives no point light (spot block NaN clamped to 0), "
-                    "through " + POINT_LIGHTS_PROPERTY + " = 0; other materials keep the forward point terms")
+POINT_LIGHT_RULE = ("SIFAC stage point lights by draw path (r21 E8-E10, ModTools sifac_stage_lighting.POINT_LIGHT_RULE): "
+                    "a light-prepass draw (opaque lit ll3model, sea-1011) receives every point light in a non-zero "
+                    "group with rangeMax > 0 and distance exponent a != 0, with no count cap; a forward draw (blended "
+                    "lit ll3model, water: spot block NaN clamped to 0) and an unlit draw (lighting flag off, "
+                    "ll3monitor) receive none, through " + POINT_LIGHTS_PROPERTY + " = 0; a stage emission material "
+                    "whose path is not decoded is refused when the stage has such a light. The port draws a prepass "
+                    "point light with the forward point formula sat((Rmax^a - d^a) / (Rmax^a - Rmin^a)): the prepass "
+                    "per-pixel point formula is not known")
 _POINT_LIGHTS_DECLARATION = b"uniform \tfloat " + POINT_LIGHTS_PROPERTY.encode("ascii") + b";\n"
 # Source fog (ANALYSIS2 2026-12-11 sections 1.1 and 5.1; eboot trace 2026-12-11). Rows 0..2 of vFogParam are
 # (nearColor / 255, farColor / 255, (near, far, intensity, 0)) from the stage LGT fogData; the ll3model pixel programs
@@ -81,9 +89,27 @@ MONITOR_RULE = ("SIFAC stage monitors (eboot 0xbd6b0 / 0xbd1c0 / 0xbdd8f; ANALYS
                 "modes 0..2 (mode 0 at start)")
 
 
+REPEATED_NAME_REFUSAL = ("ModTools REPEATED_MATE_RULE (r21 M5-M7): the first BML MATE record of a repeated name owns "
+                         "the name and its MAD settings; a later record with draws keeps the constructor defaults and "
+                         "draws with the program-less lit builtin shader, which is not decoded")
+
+
+def refuse_repeated_name(name, source):
+    """Refuse a material whose BML has a later MATE record of the same name with draws (``REPEATED_NAME_REFUSAL``):
+    the port cannot draw that record. ``source`` is the material's ``sourceMaterialEmission`` row (or None)."""
+    records = [row for row in ((source or {}).get("repeatedName") or {}).get("programLessRecords", ())
+               if row.get("draws")]
+    if records:
+        detail = "; ".join(f"MATE {row['mate']} ({len(row['draws'])} draws): {row.get('reason', '')}".rstrip(": ")
+                           for row in records)
+        raise ValueError(f"The stage material {name} repeats its BML MATE name ({detail}). {REPEATED_NAME_REFUSAL}.")
+
+
 def source_emission_rgba(name, source, *, logo=False):
     """Return the ``_EmissiveColor`` of a source material on the stage emission shader, or None for a material that
     binds no single ll3model program (``MONITOR_RULE``: an ll3monitor material has no emission term).
+
+    A material with a later MATE record of its name that draws is refused (``refuse_repeated_name``).
 
     The colour is vEmission + gEmission.rgb * gEmission.a / 10 (the shader adds it times ``_EmissiveIntensity`` 10).
     gEmission and the program's emission factor come from ModTools ``sifac_stage_special_controls.monitor_emission``
@@ -92,6 +118,7 @@ def source_emission_rgba(name, source, *, logo=False):
     """
     from webtools.core.sifac_stage_special_controls import monitor_emission
 
+    refuse_repeated_name(name, source)
     uniforms = source.get("gEmissionByShader", ()) if source is not None else ()
     if len(uniforms) != 1:
         return None
@@ -138,21 +165,29 @@ def stage_point_lights(records):
     return [light for light, _ in _stage_lights(records)[2]]
 
 
-def forward_point_lights(records):
-    """The stage group's point lights that add light: all but those with distance exponent a = 0."""
-    return [light for light in stage_point_lights(records) if light["attenuation"] != 0]
+def prepass_point_lights(records):
+    """The point lights a light-prepass draw receives (``POINT_LIGHT_RULE``), in source order: every point light in a
+    non-zero group with rangeMax > 0 and distance exponent a != 0 (ModTools ``draw_point_lights(records,
+    "prepass")``). Empty when the stage has no point light that adds light."""
+    from webtools.core.sifac_stage_lighting import draw_point_lights
+
+    return draw_point_lights(records, "prepass")
 
 
 def stage_light_source(records, *, point_gate=False):
     """Emit the stage group's primary directional and distance-faded point terms.
 
-    A point light with distance exponent 0 is skipped (``POINT_LIGHT_RULE``). ``point_gate`` (default off = every
-    material that binds the program takes the point terms) puts the point terms under the material float
-    ``POINT_LIGHTS_PROPERTY``: a material with 0 receives none.
+    The point terms are the lights of ``prepass_point_lights``, any number of them (``POINT_LIGHT_RULE``).
+    ``point_gate`` (default off = every material that binds the program takes the point terms) puts the point terms
+    under the material float ``POINT_LIGHTS_PROPERTY``: a material with 0 receives none.
     """
-    ambient, directionals, points = _stage_lights(records)
-    if len(ambient) != 1 or len(directionals) > 3 or len(points) > 2 or not (directionals or points):
+    from sifac_member_light_source import effective_bytes  # ModTools on the path only where lights are read
+
+    ambient, directionals, group_points = _stage_lights(records)
+    if len(ambient) != 1 or len(directionals) > 3 or not (directionals or group_points):
         raise ValueError("The source needs one stage ambient and a compatible stage light group.")
+    points = [(light, [channel / 255 for channel in effective_bytes(light)])  # EFFECTIVE_COLOR_RULE
+              for light in prepass_point_lights(records)]
 
     lines = ["    vec3 stageN = normalize(stageNormal);",
              "    vec3 stageV = normalize(stageEye);",
@@ -168,10 +203,8 @@ def stage_light_source(records, *, point_gate=False):
     for light, color in points:
         x, y, z = light["position"]
         near, far, power = light["rangeMin"], light["rangeMax"], light["attenuation"]
-        if not 0 <= near < far <= 100_000 or not 0 <= power <= 64:
+        if not 0 <= near < far <= 100_000 or not 0 < power <= 64:
             raise ValueError("A source stage point light has unsupported distance attenuation.")
-        if power == 0:
-            continue  # sat((Rmax^0 - d^0) / (Rmax^0 - Rmin^0)) = 0 at every distance.
         denominator = 1 - (near / far) ** power
         if denominator < 1e-9:
             raise ValueError("A source stage point light has an unresolved falloff range.")
@@ -314,8 +347,8 @@ def independent_stage_emission(shader, *, lights=None, point_gate=False, fog=Non
     additive term is driven by _EmissiveColor RGB and _EmissiveIntensity.
     The scene writer must resolve any external fallback shader pointers.
 
-    ``point_gate`` (default off = the previous program): when the lights have a point light that adds light, the
-    lit variants declare the material float ``POINT_LIGHTS_PROPERTY`` (default 1) and take the point terms only
+    ``point_gate`` (default off = the previous program): when the lights have a point light that a prepass draw
+    receives (``prepass_point_lights``), the lit variants declare the material float ``POINT_LIGHTS_PROPERTY`` (default 1) and take the point terms only
     when it is 1 (``stage_light_source``).
 
     ``fog`` (default None = no fog): an LGT ``fogData`` section with intensity > 0; the lit variants add the source
@@ -334,7 +367,7 @@ def independent_stage_emission(shader, *, lights=None, point_gate=False, fog=Non
             or not 0 < tree["decompressedLengths"][0] <= _MAX_BLOB_BYTES):
         raise ValueError("The Stage shader template has an incompatible GLES program layout.")
     blob = CompressionHelper.decompress_lz4(bytes(tree["compressedBlob"]), tree["decompressedLengths"][0])
-    point_gate = point_gate and lights is not None and bool(forward_point_lights(lights))
+    point_gate = point_gate and lights is not None and bool(prepass_point_lights(lights))
     updated, count = _rewrite_blob(blob, stage_light_source(lights, point_gate=point_gate) if lights is not None else None,
                                    point_gate, stage_fog_source(fog) if fog is not None else b"")
     if point_gate:
@@ -372,8 +405,9 @@ def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *
     """Bind a local shader and mask to the supplied imported material objects.
 
     ``no_point_lights`` (default empty = every bound material takes the point terms): the bound materials that
-    receive no source point light (``POINT_LIGHT_RULE``). When the lights have a point light that adds light, the
-    program gates its point terms and every bound material saves ``POINT_LIGHTS_PROPERTY`` (0 for these, else 1).
+    receive no source point light (``POINT_LIGHT_RULE``: a forward or unlit draw). When the lights have a point light
+    that a prepass draw receives, the program gates its point terms and every bound material saves
+    ``POINT_LIGHTS_PROPERTY`` (0 for these, else 1).
 
     ``fog`` (default None = no fog): an LGT ``fogData`` section with intensity > 0. Every bound material takes the
     source fog (``FOG_RULE``: an ll3model draw is fogged whatever its MAD fog flag); it needs ``lights``.
@@ -383,7 +417,7 @@ def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *
     no_point_lights = frozenset(no_point_lights)
     if no_point_lights - emission_by_name.keys():
         raise ValueError("Only a material bound to the stage emission shader can withhold source point lights.")
-    point_gate = bool(no_point_lights) and lights is not None and bool(forward_point_lights(lights))
+    point_gate = bool(no_point_lights) and lights is not None and bool(prepass_point_lights(lights))
     materials = {}
     for path in material_ids:
         material = shared_file.objects[path]
@@ -419,7 +453,7 @@ def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *
         if key not in specular_textures:
             raise ValueError("A native stage specular texture is missing.")
         with Image.open(BytesIO(specular_textures[key]), formats=["PNG"]) as image:
-            if not 0 < image.width <= 2048 or not 0 < image.height <= 2048:
+            if not 0 < image.width <= MAX_TEXTURE_EDGE or not 0 < image.height <= MAX_TEXTURE_EDGE:
                 raise ValueError("A native stage specular texture exceeds the supported size.")
             contents, _ = image_to_texture2d(image, TextureFormat.RGBA32)
             texture_id = next_id + len(textures)

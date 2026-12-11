@@ -11,8 +11,14 @@ template wrap for every material.
 
 ``plan_source_uv_transforms`` derives, for every source material of the stage hierarchy, the Unity texture
 transform and wrap from its MATE record (``sifac_stage_uv.read_mate_uv``), cross-checked with the emission reader's
-uvOffset / uvScale. A material whose ``_MainTex`` offset is animated (codes 4/5, compiled without the scale) must
-have scale (1, 1); otherwise it is refused (the curves would need the scale too).
+uvOffset / uvScale. The MATE offset and scale count only where the material's MAD vertex program reads them (r21
+M10-M12, ``sifac_stage_uv.UV_PROGRAM_RULE``, ``program_uv``): ll3model and ll3model_nofog-00 apply both; ll3monitor,
+water and sea apply the offset only; fur_simple-0 applies neither (st008 s08_BGyuka_mt keeps its UVs, its MATE scale
+8 is never read); a program-less material (the builtin) declares both and is planned with both (not decoded). The
+vertex program comes from the record's ``programUv`` (``read_mate_uv(bml, mad)``) or else from the material's
+``madPrograms`` (``sourceMaterialEmission``); a material with neither keeps the previous offset-and-scale plan. A
+material whose ``_MainTex`` offset is animated (codes 4/5, compiled without the scale) must have scale (1, 1);
+otherwise it is refused (the curves would need the scale too).
 
 ``bind_source_uv_transforms`` writes those values into the stage bundle:
 
@@ -137,7 +143,11 @@ def plan_source_uv_transforms(mate_uv, stage, curves=()):
         if "uvScale" in known:
             require([known["uvOffset"], known["uvScale"]] == [source["uvOffset"], source["uvScale"]],
                     f"The MATE texcoord transform of '{name}' disagrees with the emission reader.")
-        texenv = sifac_stage_uv.main_tex_st(source["uvOffset"], source["uvScale"])
+        applied = _program_uv(name, source, known)
+        if applied is None:
+            texenv = sifac_stage_uv.main_tex_st(source["uvOffset"], source["uvScale"])
+        else:
+            texenv = sifac_stage_uv.main_tex_st(applied["uvOffset"], applied["uvScale"])
         wraps = [sifac_stage_uv.unity_wrap(index) for index in source["wrap"]]
         if name in animated:
             require(texenv["scale"] == [1.0, 1.0],
@@ -147,9 +157,28 @@ def plan_source_uv_transforms(mate_uv, stage, curves=()):
                       "wrapIndex": list(source["wrap"]), "mScale": texenv["scale"], "mOffset": texenv["offset"],
                       "wrap": [row["unity"] for row in wraps], "wrapMode": [row["unityWrapMode"] for row in wraps],
                       "identity": sifac_stage_uv.is_identity(texenv),
+                      **({"programUv": {key: applied[key] for key in ("vertexProgram", "family", "offset", "scale",
+                                                                      "decoded", "ignored")}}
+                         if applied is not None else {}),
                       **({"animatedOffset": sorted(animated[name])} if name in animated else {})}
     return {"schema": SCHEMA, "rule": sifac_stage_uv.RULE, "wrapRule": sifac_stage_uv.WRAP_RULE,
-            "consumerRule": CONSUMER_RULE, "animatedRule": ANIMATED_RULE, "slot": SLOT, "materials": rows}
+            "programRule": sifac_stage_uv.UV_PROGRAM_RULE, "consumerRule": CONSUMER_RULE,
+            "animatedRule": ANIMATED_RULE, "slot": SLOT, "materials": rows}
+
+
+def _program_uv(name, source, known):
+    """``sifac_stage_uv.program_uv`` of a MATE record (``UV_PROGRAM_RULE``): its own ``programUv``, else from the
+    vertex program of the material's ``madPrograms``, else None (no program record: the previous plan)."""
+    from webtools.core import sifac_stage_uv
+
+    if "programUv" in source:
+        return source["programUv"]
+    programs = known.get("madPrograms")
+    if programs is None:
+        return None
+    vertex = [row["shader"] for row in programs if row["kind"] == "vertex"]
+    require(len(vertex) <= 1, f"The stage material '{name}' binds several MAD vertex programs.")
+    return sifac_stage_uv.program_uv(source["uvOffset"], source["uvScale"], vertex[0] if vertex else None)
 
 
 def _pair(value):
@@ -159,8 +188,8 @@ def _pair(value):
 def bind_source_uv_transforms(raw, plan):
     """Return the stage bytes and a receipt; the bytes are ``raw`` itself when no stored value changes."""
     rows = plan["materials"]
-    receipt = {key: plan[key] for key in ("schema", "rule", "wrapRule", "consumerRule", "animatedRule", "slot",
-                                          "materials")}
+    receipt = {key: plan[key] for key in ("schema", "rule", "wrapRule", "programRule", "consumerRule",
+                                          "animatedRule", "slot", "materials") if key in plan}
     expected_scene = scene_identity(raw)
     env = UnityPy.load(raw)
     materials = {}

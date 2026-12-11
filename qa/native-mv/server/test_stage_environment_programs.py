@@ -6,7 +6,9 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from stage_environment_programs import FILELESS_RULE, RULE, environment_without_file, plan_environment_programs
+from stage_environment_programs import (
+    FILELESS_RULE, RULE, WATER_RULE, environment_without_file, plan_environment_programs,
+)
 from webtools.core import sifac_shader_archive
 
 
@@ -71,6 +73,46 @@ class PlanTests(unittest.TestCase):
         self.assertEqual((out, receipt["materials"]), ({"kabe_mt": SOURCES["kabe_mt"]}, {}))
 
 
+def planned(row, program, family, action, kind=None, **extra):
+    """A source row with the ModTools environment plan (sifac_stage_source.ENVIRONMENT_RULE)."""
+    return {**row, "environment": {"program": program, "family": family, "texture": row.get("environmentTexture"),
+                                   "textureKind": kind, "action": action, "exact": True, "reason": "r", **extra}}
+
+
+class WaterPlanTests(unittest.TestCase):
+    """r21 E1-E6: water / sea materials keep the ModTools plan in the receipt and are not refused; the port draws none
+    of their terms (WATER_RULE)."""
+
+    SOURCES = {**SOURCES,
+               "dairiseki_mt": planned(SOURCES["dairiseki_mt"], "ll3model-00003000", "ll3model", "bind", "cube"),
+               "ocean": planned(source("water-01", "cubemap", [0.5, 0.5, 0.5, 1.]), "water-01", "water", "bind",
+                                "cube"),
+               "sea_mt": planned(source("sea-1011", "cubemap"), "sea-1011", "sea", "drop", "cube"),
+               "kawazoko_mt": planned(source("water-00"), "water-00", "water", "open"),
+               "river_bottom": planned(source("water-00", "tex2d"), "water-00", "water", "constant", "2d",
+                                       constantRgba8=[1, 2, 3, 4])}
+
+    def test_water_and_sea_rows_are_kept_and_ledgered_as_not_drawn(self):
+        programs = inputs(**{"ll3model-00003000": (32, 32), "ll3model-10000000": (32, 0)})
+        with patch.object(sifac_shader_archive, "read_program_inputs", return_value=programs) as reader:
+            out, receipt = plan_environment_programs(self.SOURCES, b"archive")
+        self.assertEqual(sorted(reader.call_args.args[1]), ["ll3model-00003000", "ll3model-10000000"])
+        for name in ("ocean", "sea_mt", "kawazoko_mt", "river_bottom"):
+            self.assertIs(out[name], self.SOURCES[name])
+        water = receipt["water"]
+        self.assertEqual((water["rule"], water["notDrawn"]),
+                         (WATER_RULE, ["kawazoko_mt", "ocean", "river_bottom", "sea_mt"]))
+        self.assertEqual({name: (row["program"], row["action"]) for name, row in water["materials"].items()},
+                         {"ocean": ("water-01", "bind"), "sea_mt": ("sea-1011", "drop"),
+                          "kawazoko_mt": ("water-00", "open"), "river_bottom": ("water-00", "constant")})
+        self.assertEqual(water["materials"]["river_bottom"]["constantRgba8"], [1, 2, 3, 4])
+        self.assertNotIn("ocean", receipt["materials"])
+        self.assertEqual(receipt["materials"]["dairiseki_mt"]["environmentPlan"]["action"], "bind")
+        self.assertNotIn("environmentPlan", receipt["materials"]["syanderia_mt"])
+        _, plain = PlanTests.plan(self, programs)[:2]
+        self.assertNotIn("water", plain)
+
+
 class WithoutFileTests(unittest.TestCase):
     """FILELESS_RULE: a program that samples tEnvMap with no MAD file reads an open value (ANALYSIS2 4.3)."""
 
@@ -85,6 +127,18 @@ class WithoutFileTests(unittest.TestCase):
         self.assertEqual(receipt, {"rule": FILELESS_RULE, "materials": {"water03_mt": ["water-00"]}})
         self.assertIsNone(environment_without_file(sources, ["kabe_mt", "river_mt"], {"kabe_mt"}))
         with self.assertRaisesRegex(ValueError, "mirror_mt sample tEnvMap without a MAD file on the stage emission"):
+            environment_without_file(sources, ["mirror_mt"], {"mirror_mt"})
+
+    def test_a_named_tenvmap_without_a_file_is_named_unbound(self):
+        """ModTools UNBOUND_TEXTURE_RULE (r21 M8 / M9): a tEnvMap name whose file is missing is unbound like an absent
+        name, so FILELESS_RULE applies and the receipt or the refusal names it."""
+        unbound = [{"material": "mirror_mt", "slot": "tEnvMap", "texture": "env.tga"},
+                   {"material": "mirror_mt", "slot": "tSpecularMap", "texture": "spec.tga"}]
+        sources = {"mirror_mt": {**source("ll3model-00003000"), "unboundTextures": unbound}}
+        self.assertEqual(environment_without_file(sources, ["mirror_mt"], set()),
+                         {"rule": FILELESS_RULE, "materials": {"mirror_mt": ["ll3model-00003000"]},
+                          "unboundNames": {"mirror_mt": ["env.tga"]}})
+        with self.assertRaisesRegex(ValueError, "mirror_mt names env.tga, unbound \\(no file\\)"):
             environment_without_file(sources, ["mirror_mt"], {"mirror_mt"})
 
 
@@ -106,6 +160,38 @@ class SourceWithoutFileTests(unittest.TestCase):
                 receipt = environment_without_file(sources, drawn,
                                                    [m for m in drawn if source_emission_rgba(m, sources.get(m))])
                 self.assertEqual(None if receipt is None else receipt["materials"], expected)
+
+
+@unittest.skipUnless(os.environ.get("SIFAC_TEST_SH_CUSTOM_PAC") and _PACS and os.environ.get("SIFAC_TOOLS_DIR"),
+                     "sh_custom.pac / stage PACs not set")
+class SourceWaterPlanTests(unittest.TestCase):
+    """The water / sea stages plan without a refusal (before r21 every non-ll3model environment row was refused)."""
+
+    EXPECTED = {"st003": {"ocean": ("water-01", "bind"), "ocean2": ("water-01", "bind")},
+                "st006": {"water01_mt": ("water-11", "drop"), "water02_mt": ("water-01", "bind"),
+                          "water03_mt": ("water-00", "drop")},
+                "st106": {"sea_mt": ("sea-1011", "drop")},
+                "st109": {"kawazoko_mt": ("water-00", "open")},
+                "st110": {"water_mt": ("water-11", "bind")}}
+
+    def test_water_stages_ledger_their_plans(self):
+        from webtools.core import sifac_stage_source
+
+        archive = Path(os.environ["SIFAC_TEST_SH_CUSTOM_PAC"]).read_bytes()
+        for name, expected in self.EXPECTED.items():
+            with self.subTest(stage=name):
+                stage = sifac_stage_source.load_native(Path(_PACS) / f"{name}.pac", skinned_draws=True)
+                out, receipt = plan_environment_programs(stage["sourceMaterialEmission"], archive)
+                water = receipt["water"]["materials"]
+                self.assertEqual({key: (row["program"], row["action"]) for key, row in water.items()
+                                  if row["family"] == "water" or row["family"] == "sea"}, expected)
+                self.assertEqual(receipt["water"]["notDrawn"], sorted(expected))
+                self.assertFalse(set(expected) & set(receipt["materials"]))
+        # st006 pole_base_mt: an ll3model 2D environment texture, dropped by the ModTools plan (env_2d_reflection).
+        stage = sifac_stage_source.load_native(Path(_PACS) / "st006.pac", skinned_draws=True)
+        _, receipt = plan_environment_programs(stage["sourceMaterialEmission"], archive)
+        plan = receipt["materials"].get("pole_base_mt", {}).get("environmentPlan")
+        self.assertEqual(None if plan is None else (plan["textureKind"], plan["action"]), ("2d", "drop"))
 
 
 @unittest.skipUnless(os.environ.get("SIFAC_TEST_SH_CUSTOM_PAC") and os.environ.get("SIFAC_TEST_STAGE_PAC_DIR"),

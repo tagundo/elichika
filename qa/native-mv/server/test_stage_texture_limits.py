@@ -1,6 +1,6 @@
-"""Stage and member prop texture limits (maintainer decision 2026-12-11: raise the stage limits, never shrink a
-texture) and, with the SIFAC stage data, the largest original stages through prepare_stage with their exact source
-textures."""
+"""Stage and member prop texture limits (maintainer decisions 2026-12-11 and D02 size (a): raise the stage limits to
+an 8192 edge and 65 materials, never shrink a texture) and, with the SIFAC stage data, the largest original stages
+through prepare_stage with their exact source textures."""
 
 from hashlib import sha256
 from io import BytesIO
@@ -18,7 +18,10 @@ import member_prop_hierarchy
 import prepare_member_prop
 import sifac_0540_stage
 import stage_scene_mesh
-from stage_scene_mesh import MAX_TEXTURE_BYTES, MAX_TEXTURE_EDGE, _check_dimensions, _local_materials
+from stage_scene_mesh import (
+    DEVICE_CHECKED_TEXTURE_EDGE, MAX_MATERIALS, MAX_TEXTURE_BYTES, MAX_TEXTURE_EDGE, TEXTURE_EDGE_DEVICE_CHECK,
+    _check_dimensions, _local_materials, texture_edge_device_check,
+)
 
 
 def _template():
@@ -53,18 +56,34 @@ def _solid(width, height, shade):
 
 class StageTextureLimitTest(unittest.TestCase):
     def test_the_stage_limits_follow_the_largest_sifac_stages(self):
-        self.assertEqual((MAX_TEXTURE_EDGE, MAX_TEXTURE_BYTES), (4096, 128 << 20))
+        self.assertEqual((MAX_TEXTURE_EDGE, MAX_TEXTURE_BYTES, MAX_MATERIALS, DEVICE_CHECKED_TEXTURE_EDGE),
+                         (8192, 128 << 20, 65, 4096))
 
-    def test_a_4096_edge_is_kept_and_4097_is_refused(self):
-        for size in ((4096, 1), (1, 4096)):
+    def test_an_8192_edge_is_kept_and_8193_is_refused(self):
+        for size in ((8192, 1), (1, 8192), (4096, 1)):
             _check_dimensions(_solid(*size, 1))
-        for size in ((4097, 1), (1, 4097), (0, 1)):
+        for size in ((8193, 1), (1, 8193), (0, 1)):
             with self.assertRaisesRegex(ValueError, "exceeds the supported dimensions"):
                 _check_dimensions(_solid(*size, 1))
-        # The st003 shape goes in at its exact size (RGBA32, no resampling).
-        self.assertEqual(_materials([_solid(4096, 2048, 3)]), [4096 * 2048 * 4])
+        # The st003, st106 and st016 shapes go in at their exact size (RGBA32, no resampling).
+        for size in ((4096, 2048), (8192, 512), (4480, 704), (4680, 256)):
+            self.assertEqual(_materials([_solid(*size, 3)]), [size[0] * size[1] * 4])
         with self.assertRaisesRegex(ValueError, "exceeds the supported dimensions"):
-            _materials([_solid(4097, 1, 3)])
+            _materials([_solid(8193, 1, 3)])
+
+    def test_65_material_slots_are_kept_and_66_are_refused(self):
+        """st102 and st104 have 65 materials (D02 size (a))."""
+        self.assertEqual(len(_materials([_solid(1, 1, shade) for shade in range(65)])), 65)
+        with self.assertRaisesRegex(ValueError, "unsupported number of material slots"):
+            _materials([_solid(1, 1, shade) for shade in range(66)])
+
+    def test_an_edge_above_4096_names_the_gles_device_check(self):
+        for sizes in ([], [(4096, 2048), (2048, 4096)], [(1, 1)]):
+            self.assertIsNone(texture_edge_device_check(sizes))
+        self.assertEqual(texture_edge_device_check([(2048, 2048), (8192, 512), (4480, 704)]),
+                         {"check": "GL_MAX_TEXTURE_SIZE", "maxEdge": 8192, "rule": TEXTURE_EDGE_DEVICE_CHECK})
+        self.assertEqual(texture_edge_device_check([(256, 4097)])["maxEdge"], 4097)
+        self.assertIn("GL_MAX_TEXTURE_SIZE", TEXTURE_EDGE_DEVICE_CHECK)
 
     def test_128_mib_of_decoded_textures_is_kept_and_more_is_refused(self):
         full = [_solid(4096, 4096, 10), _solid(4096, 4096, 20)]
@@ -75,7 +94,7 @@ class StageTextureLimitTest(unittest.TestCase):
 
 
 class MemberPropTextureLimitTest(unittest.TestCase):
-    """Hand accessories keep the former limits: 2048 edge and 64 MiB decoded."""
+    """Hand accessories keep the former limits: 2048 edge, 64 MiB decoded and 64 material slots."""
 
     LIMITS = {"max_edge": member_prop_hierarchy.MAX_PROP_TEXTURE_EDGE,
               "max_bytes": member_prop_hierarchy.MAX_PROP_TEXTURE_BYTES}
@@ -97,6 +116,22 @@ class MemberPropTextureLimitTest(unittest.TestCase):
         self.assertEqual(_materials(full, **self.LIMITS), [16 << 20] * 4)
         with self.assertRaisesRegex(ValueError, "Decoded stage textures exceed the supported size"):
             _materials([*full, _solid(1, 1, 50)], **self.LIMITS)
+
+    def test_member_props_keep_64_material_slots(self):
+        self.assertEqual(member_prop_hierarchy.MAX_PROP_MATERIALS, 64)
+        arguments = {"member": 1, "socket": "a", "target_paths": ["a"],
+                     "grip": {"translation": None, "rotation": None, "scale": None}}
+        for images, submeshes, allowed in ((64, 64, True), (65, 1, False), (1, 65, False)):
+            with self.subTest(images=images, submeshes=submeshes), \
+                    mock.patch.object(member_prop_hierarchy, "_palette",
+                                      return_value=([None] * images, ["m"] * images, [None] * images)), \
+                    mock.patch.object(member_prop_hierarchy, "_joints",
+                                      return_value=([{"submeshes": [{}] * submeshes}], [])), \
+                    mock.patch.object(member_prop_hierarchy.member_prop_skin, "validate_skins", return_value=[]), \
+                    mock.patch.object(member_prop_hierarchy.UnityPy, "load", side_effect=RuntimeError("past the check")):
+                with self.assertRaisesRegex(RuntimeError if allowed else ValueError,
+                                            "past the check" if allowed else "unsupported number of material slots"):
+                    member_prop_hierarchy.graft(b"", {}, [], **arguments)
 
     def test_the_accessory_palette_passes_the_member_prop_limits(self):
         with mock.patch.object(member_prop_hierarchy, "_local_materials", side_effect=RuntimeError("stop")) as call:

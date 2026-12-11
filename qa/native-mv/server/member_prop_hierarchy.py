@@ -14,10 +14,12 @@ from stage_scene_mesh import MAX_TRIANGLES, MAX_VERTICES, _append_object, _local
 
 _ROOT = "ElichikaHandProp"
 _NODE = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")
-# A hand accessory keeps the texture limits stages had before 2026-12-11 (2048 edge, 64 MiB decoded RGBA32): the
-# stage limits were raised for the largest SIFAC stages only, and no member prop source needs more.
+# A hand accessory keeps the texture limits stages had before 2026-12-11 (2048 edge, 64 MiB decoded RGBA32) and the
+# 64 material slots stages had before D02 (2026-12-11): the stage limits were raised for the largest SIFAC stages
+# only, and no member prop source needs more.
 MAX_PROP_TEXTURE_EDGE = 2048
 MAX_PROP_TEXTURE_BYTES = 64 << 20
+MAX_PROP_MATERIALS = 64
 
 
 def _object(file, reference, kind):
@@ -175,6 +177,9 @@ def graft(raw, document, textures, *, member, socket, target_paths, grip, skin_t
     if ambient_tint is not None:
         tints = [prop_lighting_tint(tint, ambient_tint) for tint in tints]
     nodes, nested_paths = _joints(document, len(images))
+    require(len(images) <= MAX_PROP_MATERIALS
+            and all(len(node.get("submeshes", ())) <= MAX_PROP_MATERIALS for node in nodes),
+            "The member prop has an unsupported number of material slots.")
     skins = member_prop_skin.validate_skins(document, nodes)
     env = UnityPy.load(raw)
     bundle, bundle_tree, asset, info, model = _prefab(env, member)

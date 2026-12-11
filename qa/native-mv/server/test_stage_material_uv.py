@@ -86,6 +86,53 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(plan_source_uv_transforms(mate_uv({"a": {}, "b": {}}), same)["materials"]["a"]["identity"])
 
 
+class ProgramUvTests(unittest.TestCase):
+    """r21 M10-M12 (sifac_stage_uv.UV_PROGRAM_RULE): the MATE offset and scale count only where the material's MAD
+    vertex program reads them."""
+
+    PROGRAMS = {"fur": "fur_simple-0", "monitor": "ll3monitor", "water": "water", "model": "ll3model-000",
+                "builtin": None}
+
+    def stage(self, programs):
+        stage = stage_of({name: ST011["kabe_mt"] for name in programs})
+        for name, program in programs.items():
+            stage["sourceMaterialEmission"][name]["madPrograms"] = (
+                [] if program is None else [{"kind": "vertex", "shader": program},
+                                            {"kind": "fragment", "shader": "x-0"}])
+        return stage
+
+    def test_the_vertex_program_decides_which_mate_components_apply(self):
+        rows = {name: {"uvOffset": [0.25, 0.5], "uvScale": [8.0, 8.0]} for name in self.PROGRAMS}
+        plan = plan_source_uv_transforms(mate_uv(rows), self.stage(self.PROGRAMS))
+        self.assertEqual(plan["programRule"], sifac_stage_uv.UV_PROGRAM_RULE)
+        got = {name: (row["mScale"], row["mOffset"], row["programUv"]["ignored"], row["programUv"]["decoded"])
+               for name, row in plan["materials"].items()}
+        full = sifac_stage_uv.main_tex_st([0.25, 0.5], [8.0, 8.0])
+        offset = sifac_stage_uv.main_tex_st([0.25, 0.5], [1.0, 1.0])
+        self.assertEqual(got, {"fur": ([1.0, 1.0], [0.0, 0.0], ["offset", "scale"], True),
+                               "monitor": (offset["scale"], offset["offset"], ["scale"], True),
+                               "water": (offset["scale"], offset["offset"], ["scale"], True),
+                               "model": (full["scale"], full["offset"], [], True),
+                               "builtin": (full["scale"], full["offset"], [], False)})
+        # st008 s08_BGyuka_mt (fur_simple-0) keeps its UVs: its MATE scale 8 is never read.
+        self.assertTrue(plan["materials"]["fur"]["identity"])
+        self.assertEqual(plan["materials"]["fur"]["uvScale"], [8.0, 8.0])
+
+    def test_a_record_program_uv_wins_and_no_program_keeps_the_previous_plan(self):
+        rows = {"a": {"uvOffset": [0.25, 0.5], "uvScale": [8.0, 8.0],
+                      "programUv": sifac_stage_uv.program_uv([0.25, 0.5], [8.0, 8.0], "fur_simple-0")},
+                "b": {"uvScale": [3.0, 3.0]}}
+        stage = self.stage({"a": "ll3model-000", "b": "ll3model-000"})
+        del stage["sourceMaterialEmission"]["b"]["madPrograms"]
+        plan = plan_source_uv_transforms(mate_uv(rows), stage)
+        self.assertTrue(plan["materials"]["a"]["identity"])
+        self.assertEqual(plan["materials"]["a"]["programUv"]["vertexProgram"], "fur_simple-0")
+        self.assertEqual((plan["materials"]["b"]["mScale"], "programUv" in plan["materials"]["b"]),
+                         ([3.0, 3.0], False))
+        with self.assertRaisesRegex(ValueError, "is not decoded"):
+            plan_source_uv_transforms(mate_uv(rows), self.stage({"a": "ll3model-000", "b": "custom-9"}))
+
+
 class PrepareStageUvTests(unittest.TestCase):
     """prepare_stage reads the MATE transform and binds only with uv_transform="mate" (stand-ins elsewhere)."""
 

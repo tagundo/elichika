@@ -1,4 +1,4 @@
-"""Source point lights on the stage emission shader (ANALYSIS2 2026-12-11 A3, POINT_LIGHT_RULE)."""
+"""Source point lights on the stage emission shader (ANALYSIS2 2026-12-11 A3; r21 E8-E10, POINT_LIGHT_RULE)."""
 
 import os
 from pathlib import Path
@@ -11,9 +11,10 @@ from UnityPy.export.ShaderConverter import ShaderSubProgram
 from UnityPy.helpers import CompressionHelper
 from UnityPy.streams import EndianBinaryReader
 
-from stage_scene_hierarchy import blended_lit_materials
+from stage_scene_hierarchy import point_light_routes, withheld_point_light_materials
 from stage_shader_emission import (
-    POINT_LIGHTS_PROPERTY, _rewrite_blob, forward_point_lights, stage_light_source, stage_point_lights,
+    POINT_LIGHT_RULE, POINT_LIGHTS_PROPERTY, _rewrite_blob, prepass_point_lights, stage_light_source,
+    stage_point_lights,
 )
 from test_stage_material_blend import ST011, mad_state
 from webtools.core.sifac_stage_lighting import effective_color
@@ -65,7 +66,7 @@ class PointLightSourceTests(unittest.TestCase):
     def test_zero_exponent_point_light_is_skipped_instead_of_refused(self):
         plain = stage_light_source([AMBIENT, DIRECTIONAL])
         self.assertEqual(stage_light_source([AMBIENT, DIRECTIONAL, point(0., 5., 40.)]), plain)
-        self.assertEqual(forward_point_lights([AMBIENT, DIRECTIONAL, point(0., 5., 40.)]), [])
+        self.assertEqual(prepass_point_lights([AMBIENT, DIRECTIONAL, point(0., 5., 40.)]), [])
         self.assertEqual(len(stage_point_lights([AMBIENT, DIRECTIONAL, point(0., 5., 40.)])), 1)
         one = stage_light_source([AMBIENT, DIRECTIONAL, point(1.)])
         self.assertEqual(stage_light_source([AMBIENT, DIRECTIONAL, point(0.), point(1.)]), one)
@@ -78,9 +79,22 @@ class PointLightSourceTests(unittest.TestCase):
         for bad in (point(-1.), point(65.), point(1., 10., 5.)):
             with self.assertRaisesRegex(ValueError, "distance attenuation"):
                 stage_light_source([AMBIENT, DIRECTIONAL, bad])
-        with self.assertRaisesRegex(ValueError, "compatible stage light group"):  # a = 0 still takes a slot
-            stage_light_source([AMBIENT, DIRECTIONAL, point(0.), point(1.), point(1.)])
         self.assertEqual(stage_point_lights([AMBIENT, point(1., group=2)]), [])
+
+    def test_a_prepass_draw_takes_every_active_point_light_with_no_count_cap(self):
+        """r21 E9 (prepass gather 0x457e00): no count cap and no per-draw selection; st009 has 5 point lights. A light
+        in any non-zero group with rangeMax > 0 and a != 0 counts; the others add nothing."""
+        lights = [point(float(power), 1. + power, 20. + power) for power in range(1, 6)]
+        records = [AMBIENT, DIRECTIONAL, point(0.), *lights, point(1., 0., 0.), point(1., group=0)]
+        self.assertEqual(prepass_point_lights(records), [row["light"] for row in lights])
+        source = stage_light_source(records)
+        self.assertEqual(source.count(b"float fade"), 5)
+        self.assertEqual(source, stage_light_source([AMBIENT, DIRECTIONAL, *lights]))
+        for power in range(1, 6):
+            self.assertIn(f"pow(clamp(dist / {20. + power:.9e}, 0.0, 1.0), {float(power):.9e});".encode(), source)
+        other_group = point(1., group=2)
+        self.assertEqual(prepass_point_lights([AMBIENT, other_group]), [other_group["light"]])
+        self.assertIn("no count cap", POINT_LIGHT_RULE)
 
     def test_lights_hold_the_effective_colour_without_alpha(self):
         """ANALYSIS2 A8: each light holds effectiveColor / 255, which the f32 rule makes 1 lower than the authored
@@ -132,22 +146,59 @@ class PointLightSourceTests(unittest.TestCase):
             _rewrite_blob(struct.pack("<3I", 1, 12, len(declared)) + declared, lighting, True)
 
 
-class BlendedLitMaterialTests(unittest.TestCase):
-    def test_blend_preset_and_lighting_flag_select_the_materials(self):
-        states = {"opaque": mad_state(0, 0xe1, 0xf6, [128, 1, 127, 6]),
-                  "blended": mad_state(2, 0xe1, 0xf6, [128, 0, 127, 6]),
-                  "blended_unlit": mad_state(2, 0xf1, 0xe6, [128, 0, 127, 6]),
-                  "preset_one": mad_state(2, 0xe1, 0xf6, [128, 1, 127, 6]),
-                  "unflagged_preset": mad_state(0, 0xe1, 0xf6, [128, 4, 127, 6]),
-                  "default_lit": mad_state(2, 0, 0, [128, 3, 127, 6])}
-        self.assertEqual(blended_lit_materials(states, states), {"blended", "default_lit"})
-        self.assertEqual(blended_lit_materials(states, {"opaque"}), frozenset())
-        with self.assertRaisesRegex(ValueError, "no MAD render state"):
-            blended_lit_materials(states, {"missing"})
+def _fragment(program):
+    return {"madPrograms": [{"kind": "vertex", "shader": "ll3model-00000000"}, {"kind": "fragment", "shader": program}]}
 
-    def test_st011_has_no_blended_lit_material(self):
-        # candle_mt blends (preset 0) but is unlit; the other blended rows are program-less.
-        self.assertEqual(blended_lit_materials(ST011, ST011), frozenset())
+
+class PointLightRouteTests(unittest.TestCase):
+    """The point-light route of a stage material from its MAD pixel program and render state (ModTools
+    point_light_route; r21 E8-E10)."""
+
+    STATES = {"opaque": mad_state(0, 0xe1, 0xf6, [128, 1, 127, 6]),
+              "blended": mad_state(2, 0xe1, 0xf6, [128, 0, 127, 6]),
+              "blended_unlit": mad_state(2, 0xf1, 0xe6, [128, 0, 127, 6]),
+              "preset_one": mad_state(2, 0xe1, 0xf6, [128, 1, 127, 6]),
+              "unflagged_preset": mad_state(0, 0xe1, 0xf6, [128, 4, 127, 6]),
+              "default_lit": mad_state(2, 0, 0, [128, 3, 127, 6]),
+              "water": mad_state(0, 0xe1, 0xf6, [128, 1, 127, 6]),
+              "sea": mad_state(2, 0xe1, 0xf6, [128, 0, 127, 6]),
+              "monitor": mad_state(0, 0xe1, 0xf6, [128, 1, 127, 6]),
+              "nofog_unlit": mad_state(0, 0xf1, 0xe6, [128, 1, 127, 6]),
+              "nofog_lit": mad_state(0, 0xe1, 0xf6, [128, 1, 127, 6]),
+              "builtin_unlit": mad_state(0, 0xf1, 0xe6, [128, 1, 127, 6], programs=0),
+              "builtin_lit": mad_state(0, 0xe1, 0xf6, [128, 1, 127, 6], programs=0)}
+    SOURCES = {**{name: _fragment("ll3model-00000000") for name in STATES},
+               "water": _fragment("water-01"), "sea": _fragment("sea-1011"), "monitor": _fragment("ll3monitor"),
+               "nofog_unlit": _fragment("ll3model_nofog-00000000"), "nofog_lit": _fragment("ll3model_nofog-00000000"),
+               "builtin_unlit": {"madPrograms": []}, "builtin_lit": {"madPrograms": []}}
+
+    def test_program_blend_preset_and_lighting_flag_select_the_route(self):
+        self.assertEqual(point_light_routes(self.STATES, self.SOURCES, self.STATES), {
+            "opaque": "prepass", "blended": "forward", "blended_unlit": "unlit", "preset_one": "prepass",
+            "unflagged_preset": "prepass", "default_lit": "forward", "water": "forward", "sea": "prepass",
+            "monitor": "unlit", "nofog_unlit": "unlit", "nofog_lit": None, "builtin_unlit": "unlit",
+            "builtin_lit": None})
+        # A source read without madPrograms falls back to the one gEmissionByShader program.
+        self.assertEqual(point_light_routes(self.STATES, {"blended": {"gEmissionByShader": [
+            {"shader": "ll3model-00000000"}]}}, {"blended"}), {"blended": "forward"})
+        with self.assertRaisesRegex(ValueError, "no MAD render state"):
+            point_light_routes(self.STATES, self.SOURCES, {"missing"})
+
+    def test_forward_and_unlit_materials_are_withheld_and_an_undecoded_route_is_refused(self):
+        decoded = set(self.STATES) - {"nofog_lit", "builtin_lit"}
+        self.assertEqual(withheld_point_light_materials(self.STATES, self.SOURCES, decoded), {
+            "blended": "forward", "blended_unlit": "unlit", "default_lit": "forward", "water": "forward",
+            "monitor": "unlit", "nofog_unlit": "unlit", "builtin_unlit": "unlit"})
+        self.assertEqual(withheld_point_light_materials(self.STATES, self.SOURCES, {"opaque", "sea"}), {})
+        with self.assertRaisesRegex(ValueError, "point-light path of builtin_lit, nofog_lit is not decoded"):
+            withheld_point_light_materials(self.STATES, self.SOURCES, self.STATES)
+
+    def test_st011_withholds_its_two_unlit_emission_materials(self):
+        """candle_mt (blend preset 0) and sky_mt have the lighting flag off: unlit ll3model draws read vAmbientColor only
+        (POINT_LIGHT_RULE), so they take no point light. The other blended rows are program-less."""
+        sources = {name: _fragment("ll3model-00000000") for name in ST011}
+        withheld = withheld_point_light_materials(ST011, sources, {name for name in ST011 if ST011[name]["programs"]})
+        self.assertEqual(withheld, {"candle_mt": "unlit", "sky_mt": "unlit"})
 
 
 _STOCK = os.environ.get("ELICHIKA_TEST_STAGE_BLEND_STOCK")
@@ -191,7 +242,7 @@ class StockPointLightBindingTests(unittest.TestCase):
     def setUpClass(cls):
         lights = [AMBIENT, DIRECTIONAL, point(1.), point(0.)]
         cls.plain, cls.plain_receipt = stock_stage([AMBIENT, DIRECTIONAL, point(1.)])
-        cls.gated, cls.receipt = stock_stage(lights, {"blend_mt"})
+        cls.gated, cls.receipt = stock_stage(lights, {"blend_mt": "forward"})
 
     def test_withheld_material_saves_zero_and_the_others_one(self):
         materials, shader = written(self.gated)
@@ -205,8 +256,11 @@ class StockPointLightBindingTests(unittest.TestCase):
         self.assertTrue(all(code.count(DECLARATION) == 1 and code.count(b"float fade") == 1 for code in gated))
         self.assertTrue(all(GATE in code for code in shader["codes"] if b"float fade" in code))
         self.assertEqual(self.receipt["sourcePointLights"]["withheldMaterials"], ["blend_mt"])
-        self.assertEqual((self.receipt["sourcePointLights"]["forward"],
-                          self.receipt["sourcePointLights"]["zeroExponent"]), (1, 1))
+        self.assertEqual(self.receipt["sourcePointLights"]["withheldRoutes"], {"blend_mt": "forward"})
+        self.assertEqual((self.receipt["sourcePointLights"]["prepass"],
+                          self.receipt["sourcePointLights"]["skipped"]), (1, 1))
+        # A set of names (no routes) binds the same bytes.
+        self.assertEqual(stock_stage([AMBIENT, DIRECTIONAL, point(1.), point(0.)], {"blend_mt"})[0], self.gated)
 
     def test_no_withheld_material_keeps_the_previous_binding(self):
         materials, shader = written(self.plain)
@@ -219,7 +273,20 @@ class StockPointLightBindingTests(unittest.TestCase):
         self.assertEqual(same, self.plain)
         self.assertEqual(receipt["sourcePointLights"]["withheldMaterials"], [])
 
-    def test_withholding_without_a_forward_point_light_changes_nothing(self):
+    def test_more_than_two_point_lights_are_drawn_and_named_in_the_receipt(self):
+        lights = [AMBIENT, DIRECTIONAL, *(point(float(power)) for power in range(1, 6))]
+        raw, receipt = stock_stage(lights, {"blend_mt": "unlit"})
+        materials, shader = written(raw)
+        self.assertEqual((materials["blend_mt"][POINT_LIGHTS_PROPERTY], materials["lit_mt"][POINT_LIGHTS_PROPERTY]),
+                         (0., 1.))
+        self.assertTrue(any(code.count(b"float fade") == 5 for code in shader["codes"]))
+        self.assertEqual({key: receipt["sourcePointLights"][key] for key in ("prepass", "skipped", "withheldRoutes")},
+                         {"prepass": 5, "skipped": 0, "withheldRoutes": {"blend_mt": "unlit"}})
+        _, ungated = stock_stage(lights)
+        self.assertEqual((ungated["sourcePointLights"]["prepass"], ungated["sourcePointLights"]["withheldMaterials"]),
+                         (5, []))
+
+    def test_withholding_without_a_prepass_point_light_changes_nothing(self):
         lights = [AMBIENT, DIRECTIONAL, point(0.)]
         self.assertEqual(stock_stage(lights, {"blend_mt"})[0], stock_stage([AMBIENT, DIRECTIONAL])[0])
         with self.assertRaisesRegex(ValueError, "Only a material bound"):
@@ -398,24 +465,33 @@ class ForwardVariantSpotBlockTests(unittest.TestCase):
 
 @unittest.skipUnless(_PACS, "Set SIFAC_TEST_STAGE_PAC_DIR to the SIFAC PS4 stage/ folder (and SIFAC_TOOLS_DIR).")
 class SourceStageTests(unittest.TestCase):
-    """Real stages: which emission materials withhold the point lights (ANALYSIS2 survey, 2026-12-11)."""
+    """Real stages: which emission materials withhold the point lights (r21 E8-E10 routes, 2026-12-11 survey of the 30
+    stages with ModTools point_light_route: every emission material has a decoded route)."""
 
-    EXPECTED = {"st005": (0, 1, {"Glowwall_mt"}), "st011": (2, 2, set()),
-                "st109": (1, 1, {"grass_mt", "grass2_mt"}), "st112": (2, 2, {"promap_saka_ami_mt", "whiteline_mt"})}
+    EXPECTED = {
+        "st005": (0, 1, {"Glowwall_mt": "forward", "Glowwall_off_mt": "unlit", "mountain_mt": "unlit",
+                         "sky_mt": "unlit"}),
+        "st009": (5, 5, {"musemark_mt": "forward", "neon_love_mt": "unlit", "st09_star_mt": "unlit"}),
+        "st011": (2, 2, {"candle_mt": "unlit", "sky_mt": "unlit"}),
+        "st109": (1, 1, {"grass_mt": "forward", "grass2_mt": "forward", "outside_mt": "unlit",
+                         "roofcloth_mt": "unlit"}),
+        "st112": (2, 2, {"promap_saka_ami_mt": "forward", "whiteline_mt": "forward", "mountain_mt": "unlit",
+                         "tree_off_mt": "unlit", "umekomipole_mt": "unlit", "umekomispot_mt": "unlit"})}
 
-    def test_point_lights_and_blended_lit_emission_materials(self):
+    def test_point_lights_and_withheld_emission_materials(self):
         from stage_material_blend import emission_material_names
         from webtools.core import sifac_stage_source
 
-        for name, (forward, total, blended) in self.EXPECTED.items():
+        for name, (prepass, total, withheld) in self.EXPECTED.items():
             with self.subTest(stage=name):
                 pac = Path(_PACS) / f"{name}.pac"
                 stage = sifac_stage_source.load_native(pac, skinned_draws=True)
                 lights = stage["sourceLighting"]["light"]["records"]
-                self.assertEqual((len(forward_point_lights(lights)), len(stage_point_lights(lights))), (forward, total))
-                emission = emission_material_names(stage["sourceMaterialEmission"])
+                self.assertEqual((len(prepass_point_lights(lights)), len(stage_point_lights(lights))), (prepass, total))
+                sources = stage["sourceMaterialEmission"]
+                emission = emission_material_names(sources)
                 states = sifac_stage_source.read_material_render_states(pac)
-                self.assertEqual(blended_lit_materials(states, emission), blended)
+                self.assertEqual(withheld_point_light_materials(states, sources, emission), withheld)
 
 
 @unittest.skipUnless(_PACS and _STOCK, "Set SIFAC_TEST_STAGE_PAC_DIR and ELICHIKA_TEST_STAGE_BLEND_STOCK.")
@@ -436,9 +512,13 @@ class SourceStageBuildTests(unittest.TestCase):
         materials, shader = written(raw)
         withheld = {name for name, floats in materials.items() if floats.get(POINT_LIGHTS_PROPERTY) == 0.}
         lit = {name for name, floats in materials.items() if floats.get(POINT_LIGHTS_PROPERTY) == 1.}
-        self.assertEqual(withheld, {"grass_mt", "grass2_mt"})
+        self.assertEqual(withheld, {"grass_mt", "grass2_mt", "outside_mt", "roofcloth_mt"})
         self.assertEqual(len(lit) + len(withheld), receipt["emissionMaterials"])
-        self.assertEqual(receipt["sourcePointLights"]["withheldMaterials"], ["grass2_mt", "grass_mt"])
+        self.assertEqual(receipt["sourcePointLights"]["withheldMaterials"],
+                         ["grass2_mt", "grass_mt", "outside_mt", "roofcloth_mt"])
+        self.assertEqual(receipt["sourcePointLights"]["withheldRoutes"],
+                         {"grass2_mt": "forward", "grass_mt": "forward", "outside_mt": "unlit",
+                          "roofcloth_mt": "unlit"})
         self.assertTrue(any(GATE in code for code in shader["codes"]))
 
 

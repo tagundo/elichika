@@ -67,7 +67,8 @@ def material_target_geometry(stage, scene, transforms, descriptor):
             and descriptor.get("stageSha256") == sha256(stage).hexdigest(),
             "The standalone material targets belong to a different stage.")
     targets = descriptor.get("targets")
-    require(isinstance(targets, dict) and targets and all(
+    # A static stage (stage_static, D02) animates no material: its descriptor may name no target.
+    require(isinstance(targets, dict) and (targets or descriptor.get("staticStage")) and all(
         isinstance(paths, list) and paths and all(isinstance(path, str) and path for path in paths)
         for paths in targets.values()), "Invalid standalone material renderer paths.")
     claimed = [path for paths in targets.values() for path in paths]
