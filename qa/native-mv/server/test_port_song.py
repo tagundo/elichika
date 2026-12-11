@@ -1,8 +1,11 @@
 """Unit tests for the SIFAC base-port pipeline (port_song.py and its sifac_port_* modules): synthetic inputs only.
 
 Gates covered: node scaling (the fixed nodescale_safe.py ce8a6d65 pin), same-member binding rule, ledger
-completeness, the 96 MiB relay size, the install-removal residue check, and the deterministic build tokens.
+completeness, the 96 MiB relay size, the install-removal residue check, the deterministic build tokens, and the
+music.awb-entry audio intake.
 One optional class runs the fixed gate on a real pilot pack: set PORT_SONG_PILOT_PACK and PORT_SONG_SOURCE_TRAVEL.
+Another reads the PS4 sound/ files: set SIFAC_TEST_SOUND_PAC (sound.pac) and SIFAC_TEST_MUSIC_AWB (music.awb, or the
+ZIP of the sound/ folder, which also lets it check the dlc/ banks); either may be that ZIP.
 """
 from hashlib import sha256
 import os
@@ -429,6 +432,248 @@ class DerivedConfig(unittest.TestCase):
         with self.assertRaises(Exception):
             self.config.research_rest_members([REST_MEMBER], ["mod_06_maki.bmarc"])
         self.assertEqual(self.config.research_rest_members([REST_MEMBER], ["mod_05_rin.bmarc"]), [REST_MEMBER])
+
+
+def afs2_bank(entries, alignment=32, subkey=0):
+    """A synthetic AFS2 bank [(wave id, bytes)] laid out as CRI writes it: offset 0 is the table end, each entry starts
+    at the next aligned offset and offset i + 1 is the (unaligned) end of entry i."""
+    import struct
+
+    count = len(entries)
+    position = 16 + 2 * count + 4 * (count + 1)
+    offsets, body = [position], bytearray()
+    for _, data in entries:
+        start = -(-position // alignment) * alignment
+        body += bytes(start - position) + data
+        position = start + len(data)
+        offsets.append(position)
+    return (b"AFS2" + bytes((2, 4, 2, 0)) + struct.pack("<IHH", count, alignment, subkey)
+            + b"".join(ident.to_bytes(2, "little") for ident, _ in entries)
+            + b"".join(offset.to_bytes(4, "little") for offset in offsets) + bytes(body))
+
+
+def hca_stream(samples):
+    """A plain (cipher 0) HCA stream of `samples` samples: the ModTools stock header, then zero frames."""
+    from webtools.core import cri_hca_encode
+
+    header = cri_hca_encode.hca_header(samples, encrypted=False)
+    return header + bytes(cri_hca_encode.hca_info(header)["dataSize"])
+
+
+ACB_SHA = sha256(b"acb").hexdigest()
+
+
+def music_awb_record(**audio):
+    """The inventory shape of a song whose cue streams from ACB port 'MUSIC' (the base music.awb), entry 27."""
+    file = {"awb": "MUSIC (music.awb)", "path": "/in/music.awb", "entry": 27, "md5_matches_acb": True,
+            "hca_samples": 2000, "hca_samples_equal_acb": True}
+    wave = {"waveform_index": 11, "streaming": 1, "stream_awb_port": 0, "stream_awb_id": 27, "awb_name": "MUSIC",
+            "awb_md5_in_acb": "8d77c2e64bf9adfcf4d8ce6497ac75fe", "num_samples": 2000}
+    file.update(audio.pop("file", {}))
+    wave.update(audio.pop("wave", {}))
+    return inventory_record(audio={"acb_cue": {"cue_id": audio.pop("cue_id", 580), "waveforms": [wave]},
+                                   "files": [file]})
+
+
+class MusicAwbEntry(unittest.TestCase):
+    """The music.awb-entry audio route on synthetic inputs (the real-data checks are MusicAwbSource)."""
+
+    def setUp(self):
+        DerivedConfig.setUp(self)
+        self.host.update(soundPac=str(self.root / "sound.pac"), musicAwb=str(self.root / "sound.zip"))
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def derive(self, record):
+        import sifac_port_config as config
+
+        return config.derive("0580", inventory={"songs": [record], "inputs": {"music_acb": {"sha256": ACB_SHA}}},
+                             host=self.host, stages=self.stages, stage_id="st011")
+
+    def test_cut_is_the_exact_entry_and_the_rewrap_is_the_dlc_layout(self):
+        from hashlib import md5
+        import io
+
+        from webtools.core import cri_audio_decode as cri
+
+        entries = [(5, b"a" * 40), (9, b"b" * 7), (2, b"c" * 33)]
+        bank = afs2_bank(entries, subkey=0x1234)
+        for ident, data in entries:
+            cut = source.afs2_cut(io.BytesIO(bank), len(bank), ident)
+            self.assertEqual(cut["data"], data)
+            self.assertEqual((cut["md5"], cut["sha256"], cut["bytes"]),
+                             (md5(bank).hexdigest(), sha256(bank).hexdigest(), len(bank)))
+            self.assertEqual(cut["header"], {"version": 2, "offsetSize": 4, "idSize": 2, "flags": 0, "entries": 3,
+                                             "alignment": 32, "subkey": 0x1234})
+            wrapped = source.single_entry_afs2(cut["header"], ident, cut["data"])
+            found = cri.awb_entries(wrapped)
+            self.assertEqual([(item["id"], item["subkey"]) for item in found], [(ident, 0x1234)])
+            self.assertEqual(wrapped[found[0]["start"]:found[0]["end"]], data)
+        dlc = afs2_bank([(0, b"x" * 50)])  # a dlc/MUSIC_<id>.awb: offsets [26, size], the entry at 32
+        self.assertEqual(dlc[26:32], bytes(6))
+        cut = source.afs2_cut(io.BytesIO(dlc), len(dlc), 0)
+        self.assertEqual(source.single_entry_afs2(cut["header"], 0, cut["data"]), dlc)
+
+    def test_cut_refusals(self):
+        import io
+
+        bank = afs2_bank([(5, b"a" * 40), (9, b"b" * 7)])
+        cases = [(b"AFS3" + bank[4:], len(bank), 5, "not an AFS2"), (bank, len(bank), 7, "no wave id 7"),
+                 (bank, len(bank) + 1, 5, "bytes, not"), (bank[:20], len(bank), 5, "truncated"),
+                 (bank, len(bank) - 1, 5, "invalid entry range")]
+        for data, size, ident, needle in cases:
+            with self.subTest(needle=needle), self.assertRaises(source.SourceError) as caught:
+                source.afs2_cut(io.BytesIO(data), size, ident)
+            self.assertIn(needle, str(caught.exception))
+
+    def test_derive_takes_the_entry_from_the_inventory_and_the_cue_from_the_music_table(self):
+        found = self.derive(music_awb_record())
+        self.assertEqual(found["inputs"]["awb"], "music_awb_27.awb")
+        self.assertEqual(found["inputs"]["p0Files"], ["music_awb_27.awb", "mod_05_rin.bmarc"])
+        self.assertEqual(found["inputs"]["intake"]["audio"], {})
+        self.assertEqual(found["inputs"]["intake"]["musicAwbEntry"], {
+            "soundPac": self.host["soundPac"], "musicAwb": self.host["musicAwb"], "name": "music_awb_27.awb",
+            "acb": "music.acb", "acbSha256": ACB_SHA, "port": "MUSIC", "cueId": 580, "waveId": 27,
+            "numSamples": 2000, "awbMd5": "8d77c2e64bf9adfcf4d8ce6497ac75fe"})
+        dlc = DerivedConfig.derive(self, inventory_record())  # the dlc route keeps its exact shape
+        self.assertEqual(list(dlc["inputs"]["intake"]), ["liveZip", "researchZip", "songPacs", "audio", "restModels"])
+
+    def test_derive_refusals(self):
+        cases = [(music_awb_record(cue_id=570), "s_music_datas cue"),
+                 (music_awb_record(file={"entry": 26}), "ACB wave id"),
+                 (music_awb_record(file={"hca_samples": 1999}), "NumSamples"),
+                 (music_awb_record(wave={"awb_name": "MUSIC_0580"}), "music.awb entry"),
+                 (music_awb_record(wave={"streaming": 0}), "music.awb entry"),
+                 (music_awb_record(wave={"awb_md5_in_acb": None}), "md5")]
+        for record, needle in cases:
+            with self.subTest(needle=needle), self.assertRaises(Exception) as caught:
+                self.derive(record)
+            self.assertIn(needle, str(caught.exception))
+        import sifac_port_config as config
+
+        with self.assertRaises(config.ConfigError) as caught:
+            config.derive("0580", inventory={"songs": [music_awb_record()]}, host=self.host, stages=self.stages,
+                          stage_id="st011")
+        self.assertIn("music.acb sha256", str(caught.exception))
+        del self.host["musicAwb"]
+        with self.assertRaises(config.ConfigError) as caught:
+            self.derive(music_awb_record())
+        self.assertIn("musicAwb", str(caught.exception))
+
+    def test_intake_cuts_the_entry_unchanged_and_checks_md5_and_samples(self):
+        from hashlib import md5
+        from unittest import mock
+        import zipfile
+
+        import sifac_port_config as config
+
+        hca = hca_stream(2000)
+        bank = afs2_bank([(26, b"z" * 10), (27, hca), (28, b"y" * 5)])
+        with zipfile.ZipFile(self.root / "live.zip", "w") as archive:
+            archive.writestr("live/0580/0580.pac", b"song")
+            archive.writestr("live/0580/c05_0580.pac", b"chara")
+        with zipfile.ZipFile(self.root / "research.zip", "w") as archive:
+            archive.writestr(REST_MEMBER, b"rest")
+        with zipfile.ZipFile(self.root / "sound.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("sound/music.awb", bank)
+        good = md5(bank).hexdigest()
+        wave = {"cueId": 580, "cueName": "c", "sheet": "MUSIC", "waveformIndex": 11, "portNo": 0, "port": "MUSIC",
+                "portMd5": good, "waveId": 27, "numSamples": 2000, "samplingRate": 44100, "channels": 2}
+
+        def run(name, record, acb=b"acb", **change):
+            dest = self.root / "data" / name
+            with mock.patch.object(config, "sound_acb", return_value=(acb, "f" * 64, 3)), \
+                    mock.patch.object(source, "acb_stream_wave", return_value={**wave, **change}):
+                return dest, config.intake(self.derive(record), dest)
+
+        dest, receipt = run("c1", music_awb_record(wave={"awb_md5_in_acb": good}))
+        self.assertEqual(sorted(path.name for path in dest.iterdir()),
+                         ["0580.pac", "c05_0580.pac", "mod_05_rin.bmarc", "music_awb_27.awb"])
+        written = (dest / "music_awb_27.awb").read_bytes()
+        self.assertEqual(written, afs2_bank([(27, hca)]))
+        self.assertEqual(receipt["members"]["sound/music.awb#27"],
+                         {"name": "music_awb_27.awb", "sha256": sha256(written).hexdigest(), "bytes": len(written)})
+        entry = receipt["musicAwbEntry"]["entry"]
+        self.assertEqual((entry["sha256"], entry["hca"]["sampleCount"]), (sha256(hca).hexdigest(), 2000))
+        self.assertEqual(receipt["musicAwbEntry"]["musicAwb"]["md5"], good)
+        longer = music_awb_record(file={"hca_samples": 2001}, wave={"num_samples": 2001, "awb_md5_in_acb": good})
+        cases = [("c2", music_awb_record(), {}, "ACB port 'MUSIC' md5"),  # inventory md5 is not the port hash
+                 ("c3", music_awb_record(wave={"awb_md5_in_acb": "0" * 32}), {"portMd5": "0" * 32},
+                  "music.awb md5"),  # music.awb is not the bank the ACB names
+                 ("c4", music_awb_record(wave={"awb_md5_in_acb": good}), {"waveId": 28}, "waveId 28"),
+                 ("c5", longer, {"numSamples": 2001}, "HCA sample count 2000"),
+                 ("c6", music_awb_record(wave={"awb_md5_in_acb": good}), {"acb": b"other"}, "music.acb sha256")]
+        for name, record, change, needle in cases:
+            with self.subTest(needle=needle), self.assertRaises(Exception) as caught:
+                run(name, record, **change)
+            self.assertIn(needle, str(caught.exception))
+
+
+# The eight songs whose cue streams from ACB port 'MUSIC' (sound/music.awb), from music.acb in sound.pac:
+# cue -> (wave id, NumSamples); the HCA streams hold exactly these sample counts.
+MUSIC_AWB_SONGS = {120: (27, 4848002), 130: (28, 4730128), 340: (29, 6153601), 670: (26, 5934560),
+                   1120: (3, 4599248), 1320: (1, 5307644), 1370: (0, 5546667), 1460: (2, 5319097)}
+
+
+@unittest.skipUnless(os.environ.get("SIFAC_TEST_SOUND_PAC") and os.environ.get("SIFAC_TEST_MUSIC_AWB"),
+                     "set SIFAC_TEST_SOUND_PAC (PS4 sound/sound.pac or a sound/ ZIP) and SIFAC_TEST_MUSIC_AWB "
+                     "(PS4 sound/music.awb or the sound/ ZIP)")
+class MusicAwbSource(unittest.TestCase):
+    """The music.awb-entry route on the PS4 (CUSA24620) sound/ files."""
+
+    ACB_SHA = "0d6fb7d35abd5627e1fb431845fee9067187485a2b9c24fbab325735a280ccf5"
+    AWB_MD5 = "8d77c2e64bf9adfcf4d8ce6497ac75fe"
+
+    def test_music_acb_maps_the_eight_cues_to_music_awb_entries(self):
+        import sifac_port_config as config
+        from webtools.core import cri_audio_decode as cri
+
+        acb, _, _ = config.sound_acb(os.environ["SIFAC_TEST_SOUND_PAC"], "music.acb")
+        self.assertEqual(sha256(acb).hexdigest(), self.ACB_SHA)
+        for cue, (wave_id, samples) in MUSIC_AWB_SONGS.items():
+            wave = source.acb_stream_wave(acb, cue, cri)
+            self.assertEqual((wave["port"], wave["portMd5"], wave["waveId"], wave["numSamples"]),
+                             ("MUSIC", self.AWB_MD5, wave_id, samples), cue)
+
+    def test_intake_cuts_each_entry_unchanged_as_one_hca_stream_of_num_samples(self):
+        import sifac_port_config as config
+        from webtools.core import cri_audio_decode as cri
+
+        with tempfile.TemporaryDirectory() as folder:
+            for cue, (wave_id, samples) in MUSIC_AWB_SONGS.items():
+                spec = {"soundPac": os.environ["SIFAC_TEST_SOUND_PAC"], "musicAwb": os.environ["SIFAC_TEST_MUSIC_AWB"],
+                        "name": f"music_awb_{wave_id:02d}.awb", "acb": "music.acb", "acbSha256": self.ACB_SHA,
+                        "port": "MUSIC", "cueId": cue, "waveId": wave_id, "numSamples": samples,
+                        "awbMd5": self.AWB_MD5}
+                cut = config.music_awb_entry(spec, folder)
+                receipt = cut["receipt"]
+                self.assertEqual(receipt["entry"]["hca"]["sampleCount"], samples, cue)
+                self.assertEqual(receipt["musicAwb"]["header"]["entries"], 31)
+                data = Path(cut["written"]["path"]).read_bytes()
+                found = cri.awb_entries(data)
+                self.assertEqual([item["id"] for item in found], [wave_id])
+                self.assertEqual(sha256(data[found[0]["start"]:found[0]["end"]]).hexdigest(),
+                                 receipt["entry"]["sha256"])
+                Path(cut["written"]["path"]).unlink()
+
+    def test_rewrap_reproduces_every_dlc_bank(self):
+        import io
+        import re
+        import zipfile
+
+        path = os.environ["SIFAC_TEST_MUSIC_AWB"]
+        if not zipfile.is_zipfile(path):
+            self.skipTest("SIFAC_TEST_MUSIC_AWB is not the sound/ ZIP (no dlc/ banks)")
+        with zipfile.ZipFile(path) as archive:
+            names = [name for name in archive.namelist() if re.fullmatch(r"sound/dlc/MUSIC_\d{4}\.awb", name)]
+            self.assertEqual(len(names), 119)
+            for name in names:
+                raw = archive.read(name)
+                wave_id = int.from_bytes(raw[16:18], "little")
+                cut = source.afs2_cut(io.BytesIO(raw), len(raw), wave_id, name)
+                self.assertEqual(cut["header"]["entries"], 1, name)
+                self.assertEqual(source.single_entry_afs2(cut["header"], wave_id, cut["data"]), raw, name)
 
 
 class LiveIds(unittest.TestCase):

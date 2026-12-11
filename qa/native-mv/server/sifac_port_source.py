@@ -11,9 +11,14 @@ Anchors (checked 2026-12-10 against live_datas.bin ae8e825a..., stage_datas.bin 
   mu's stage BTLBs use op 299, Aqours ones op 2xx, and the stage GMK cues key on unknownIds[1] / [2] accordingly.
 - SIFAC chara ids c01-c09 are SIFAS members 1-9, c11-c19 are SIFAS 101-109; c21/c22 (Saint Snow) have no SIFAS
   member.
+- PS4 sound/ folder (checked 2026-12-11): sound.pac is an ARC of ll3.acf, music.acb, sys.acb, voice.acb; music.acb
+  (sheet MUSIC, sha256 0d6fb7d3...) streams each song cue from the bank of its StreamAwbHash port: port 'MUSIC' is the
+  base music.awb (AFS2 v2, 31 entries, alignment 32, subkey 0, md5 8d77c2e6... = the port hash), ports MUSIC_<id> are
+  dlc/MUSIC_<id>.awb (one entry each: offsets [table end 26, size], the entry at 32).
 """
 
-from hashlib import sha256
+from contextlib import contextmanager
+from hashlib import md5, sha256
 import os
 from pathlib import Path
 import struct
@@ -26,6 +31,7 @@ SIFAS_GROUP = {0: 1, 1: 2}
 # Orphan ids: no row in the music table or no score / audio folder (inventory songs.json base_port_blockers).
 ORPHANS = {"1130", "1140", "1390", "1920", "9999"}
 MAX_PAC_BYTES = 256 << 20
+ZIP_MAGIC, AFS2_MAGIC = b"PK\x03\x04", b"AFS2"
 
 
 class SourceError(ValueError):
@@ -137,6 +143,117 @@ def stream_members(zip_path, members, output, expected=None):
                 check(value == expected[member], f"{member} sha256 {value} differs from the inventory")
             written[member] = {"path": str(target), "sha256": value, "bytes": info.file_size}
     return written
+
+
+@contextmanager
+def sound_file(path, name):
+    """Stream one PS4 sound/ file: `path` is the file itself, or a ZIP of the sound/ folder (member sound/<name>, read
+    as a stream, never extracted). Yields (binary stream, size)."""
+    with open(path, "rb") as stream:
+        zipped = stream.read(4) == ZIP_MAGIC
+    if zipped:
+        with zipfile.ZipFile(path) as archive:
+            info = archive.getinfo(f"sound/{name}")
+            check(0 < info.file_size <= MAX_PAC_BYTES, f"sound/{name} has an unexpected size")
+            with archive.open(info) as stream:
+                yield stream, info.file_size
+        return
+    size = os.path.getsize(path)
+    check(0 < size <= MAX_PAC_BYTES, f"{path} has an unexpected size")
+    with open(path, "rb") as stream:
+        yield stream, size
+
+
+def read_exact(stream, count, label):
+    data = bytearray()
+    while len(data) < count:
+        block = stream.read(count - len(data))
+        check(block, f"{label} is truncated")
+        data += block
+    return bytes(data)
+
+
+def afs2_cut(stream, size, wave_id, label="music.awb"):
+    """Read an AFS2 bank once, front to back: its md5 and sha256, header fields, and the exact bytes of entry `wave_id`.
+
+    Entry i spans [offset i rounded up to the alignment, offset i + 1), the rule of ModTools
+    cri_audio_decode.awb_entries, and every entry range is checked as that reader checks it. Nothing is decoded."""
+    head = read_exact(stream, 16, label)
+    check(head[:4] == AFS2_MAGIC, f"{label} is not an AFS2 bank")
+    version, offset_size, id_size, flags = head[4:8]
+    count, alignment, subkey = struct.unpack_from("<IHH", head, 8)
+    check(offset_size in (2, 4, 8) and id_size in (2, 4) and 0 < count <= 65536 and alignment > 0,
+          f"{label} has invalid AFS2 entry metadata")
+    table = read_exact(stream, count * id_size + (count + 1) * offset_size, label)
+    table_end = 16 + len(table)
+    ids = [int.from_bytes(table[i * id_size:(i + 1) * id_size], "little") for i in range(count)]
+    base = count * id_size
+    offsets = [int.from_bytes(table[base + i * offset_size:base + (i + 1) * offset_size], "little")
+               for i in range(count + 1)]
+    check(len(set(ids)) == count, f"{label} has duplicate wave ids")
+    ranges = [(-(-offsets[i] // alignment) * alignment, offsets[i + 1]) for i in range(count)]
+    check(all(table_end <= start < end <= size for start, end in ranges), f"{label} has an invalid entry range")
+    check(wave_id in ids, f"{label} has no wave id {wave_id}")
+    index = ids.index(wave_id)
+    start, end = ranges[index]
+    hashes = md5(head + table), sha256(head + table)
+    position, piece = table_end, bytearray()
+    for block in iter(lambda: stream.read(1 << 20), b""):
+        low, high = max(start, position), min(end, position + len(block))
+        if low < high:
+            piece += block[low - position:high - position]
+        for digest in hashes:
+            digest.update(block)
+        position += len(block)
+    check(position == size, f"{label} is {position} bytes, not {size}")
+    check(len(piece) == end - start, f"{label} entry {wave_id} is truncated")
+    return {"header": {"version": version, "offsetSize": offset_size, "idSize": id_size, "flags": flags,
+                       "entries": count, "alignment": alignment, "subkey": subkey},
+            "md5": hashes[0].hexdigest(), "sha256": hashes[1].hexdigest(), "bytes": size,
+            "entry": {"waveId": wave_id, "index": index, "start": start, "end": end}, "data": bytes(piece)}
+
+
+def single_entry_afs2(header, wave_id, data):
+    """A one-entry AFS2 bank holding `data` unchanged, in the layout of every dlc/MUSIC_<id>.awb: the source bank's
+    version, offset and id sizes, flags, alignment and subkey (the HCA key modifier), the source wave id, offsets
+    [table end, entry end] and the entry at the first aligned offset after the table (zero bytes between)."""
+    id_size, offset_size, alignment = header["idSize"], header["offsetSize"], header["alignment"]
+    table_end = 16 + id_size + 2 * offset_size
+    start = -(-table_end // alignment) * alignment
+    check(data and start + len(data) < 1 << 8 * offset_size, "the entry does not fit an AFS2 bank of this offset size")
+    return b"".join((AFS2_MAGIC, bytes((header["version"], offset_size, id_size, header["flags"])),
+                     struct.pack("<IHH", 1, alignment, header["subkey"]), wave_id.to_bytes(id_size, "little"),
+                     table_end.to_bytes(offset_size, "little"), (start + len(data)).to_bytes(offset_size, "little"),
+                     bytes(start - table_end), data))
+
+
+def acb_stream_wave(acb, cue_id, cri):
+    """The one streamed waveform of ACB cue `cue_id` (`cri` = ModTools webtools.core.cri_audio_decode): the cue's
+    reference walk, then the WaveformTable row (port, wave id, NumSamples) and the port's StreamAwbHash (name, md5)."""
+    header = cri.utf_rows(acb)["rows"]
+    check(len(header) == 1, "the ACB has no single header row")
+    root = header[0]
+
+    def table(name):
+        blob = root.get(name)
+        check(isinstance(blob, bytes) and blob, f"the ACB has no {name}")
+        return cri.utf_rows(blob)["rows"]
+
+    cues = [cue for cue in cri.inspect_cues(acb)["cues"] if cue["id"] == cue_id]
+    check(len(cues) == 1, f"ACB cue {cue_id}: {len(cues)} named cues")
+    waves = cues[0]["waveforms"]
+    check(len(waves) == 1, f"ACB cue {cue_id}: {len(waves)} waveforms {cues[0].get('error', '')}".rstrip())
+    check(waves[0]["streaming"], f"ACB cue {cue_id}: the waveform is not streamed from an AWB")
+    rows, ports = table("WaveformTable"), table("StreamAwbHash")
+    wave = rows[waves[0]["waveformIndex"]]
+    port = wave.get("StreamAwbPortNo")
+    check(type(port) is int and 0 <= port < len(ports), f"ACB cue {cue_id}: stream port {port!r} has no StreamAwbHash")
+    digest = ports[port].get("Hash")
+    check(isinstance(digest, bytes) and len(digest) == 16, f"ACB cue {cue_id}: port {port} has no md5")
+    return {"cueId": cue_id, "cueName": cues[0]["name"], "sheet": root.get("Name"),
+            "waveformIndex": waves[0]["waveformIndex"], "portNo": port, "port": ports[port].get("Name"),
+            "portMd5": digest.hex(), "waveId": waves[0]["awbId"], "numSamples": wave.get("NumSamples"),
+            "samplingRate": wave.get("SamplingRate"), "channels": wave.get("NumChannels")}
 
 
 def pac_entries(data, native_archive, arc):

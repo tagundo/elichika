@@ -11,7 +11,8 @@ directory <host dataRoot>/<ID>/<WORK name> (step PI).
 
 Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WORK/timing.jsonl with start/end UTC):
   PI  intake      (derived configs) the song PACs from live.zip, the audio and rest models from the research ZIP, each
-                  checked against the inventory sha256 where it has one
+                  checked against the inventory sha256 where it has one; a cue of ACB port 'MUSIC' instead has its
+                  entry cut unchanged out of the base sound/music.awb (sifac_port_config.music_awb_entry)
   P0  source      s_music_datas row (cast, clock, group), refusals, song PAC hashes against the inventory, flatten the
                   song PACs into WORK/src (untrusted bytes: parsed only, never executed)
   P2  stock       template rule (sifac_port_stock.template_for), default suit per slot member, verified stock packs

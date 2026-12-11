@@ -4,8 +4,13 @@ Every song-specific value comes from the inventory (songs.json, built from the P
 live_datas.bin) or from the source tables; nothing is typed per song:
 - song PACs: songs.json folder_files[*].zip_member and sha256 (live.zip, PS4 live/ folder);
 - audio: songs.json audio.files, the one AWB whose md5 equals the ACB StreamAwbHash and whose HCA sample count equals the
-  ACB NumSamples (research ZIP sifac_input/sound/dlc/MUSIC_<id>.awb). The music.awb-entry route (8 songs) is refused
-  here until the intake can cut an AFS2 entry;
+  ACB NumSamples. Two routes: research ZIP sifac_input/sound/dlc/MUSIC_<id>.awb (checked against the inventory sha256),
+  or, for the songs whose cue streams from ACB port 'MUSIC' (0120, 0130, 0340, 0670, 1120, 1320, 1370, 1460), one entry
+  of the base sound/music.awb: the intake reads music.acb out of sound.pac (sha256 pinned by the inventory), follows
+  the s_music_datas cue to its waveform (port, wave id, NumSamples), checks the music.awb md5 against the port hash,
+  cuts that AFS2 entry's bytes unchanged, checks they are exactly one HCA stream of NumSamples samples, and writes them
+  as a one-entry AWB in the dlc layout (music_awb_<wave id>.awb), so both routes feed the same P6 audio step. The host
+  file then names "soundPac" (sound.pac, or a ZIP of the PS4 sound/ folder) and "musicAwb" (music.awb, or that ZIP);
 - rest pose per slot: research ZIP .../chr/cNN/model/mod_NN_<name>.bmarc, <name> from the song's motion file name;
 - file names: the stage BTLB, the lyric BTLB and the _00_main camera as the inventory lists them (exactly one each,
   else refuse: camera selection is gap G15), and the chart SCD score_<id>_00_<lyric token>_ch1.scd (P0 checks it is
@@ -17,6 +22,7 @@ live_datas.bin) or from the source tables; nothing is typed per song:
 Host paths (tools, stock root, Blender, the ZIPs) come from a host file, never from the song.
 """
 
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -31,6 +37,9 @@ REST_MODEL = re.compile(r"(?:\A|/)chr/c(\d\d)/model/mod_(\d\d)_([a-z]+)\.bmarc\Z
 STAGE_ID = re.compile(r"\Ast(\d{3})\Z")
 HOST_KEYS = ("stock", "blender", "python", "diskFloorBytes", "buildEpoch", "tools", "liveDatas", "stageDatas",
              "songsJson", "liveZip", "researchZip", "dataRoot")
+SOUND_HOST_KEYS = ("soundPac", "musicAwb")  # only for the music.awb-entry audio route
+MUSIC_ACB, MUSIC_AWB_PORT, MUSIC_AWB_MEMBER = "music.acb", "MUSIC", "sound/music.awb"
+MD5_HEX, SHA256_HEX = re.compile(r"[0-9a-f]{32}"), re.compile(r"[0-9a-f]{64}")
 
 
 class ConfigError(ValueError):
@@ -79,14 +88,39 @@ def _main_camera(record):
     return _one_file(cameras, "camera")
 
 
-def _audio(record):
+def _music_awb_entry(record, audio, music, inventory):
+    """The music.awb-entry route: the s_music_datas cue streams its one waveform from ACB port 'MUSIC' (music.awb)."""
+    song = record["id"]
+    cue = record["audio"].get("acb_cue") or {}
+    waves = cue.get("waveforms") or []
+    check(len(waves) == 1 and waves[0].get("awb_name") == MUSIC_AWB_PORT and waves[0].get("streaming") == 1,
+          f"{song}: audio route {audio.get('path')!r} is neither a research ZIP AWB nor the one streamed waveform of "
+          f"ACB port {MUSIC_AWB_PORT!r} (music.awb entry)")
+    wave = waves[0]
+    check(cue.get("cue_id") == music["cueId"],
+          f"{song}: the inventory ACB cue {cue.get('cue_id')!r} is not the s_music_datas cue {music['cueId']}")
+    entry, samples = audio.get("entry"), wave.get("num_samples")
+    check(type(entry) is int and entry == wave.get("stream_awb_id"),
+          f"{song}: music.awb entry {entry!r} is not the ACB wave id {wave.get('stream_awb_id')!r}")
+    check(type(samples) is int and samples > 0 and audio.get("hca_samples") == samples,
+          f"{song}: HCA samples {audio.get('hca_samples')!r} differ from the ACB NumSamples {samples!r}")
+    awb_md5 = wave.get("awb_md5_in_acb")
+    check(MD5_HEX.fullmatch(str(awb_md5)) is not None, f"{song}: the inventory has no music.awb md5 from the ACB")
+    acb_sha = ((inventory.get("inputs") or {}).get("music_acb") or {}).get("sha256")
+    check(SHA256_HEX.fullmatch(str(acb_sha)) is not None, f"{song}: the inventory pins no music.acb sha256")
+    return {"name": f"music_awb_{entry:02d}.awb",
+            "entry": {"acb": MUSIC_ACB, "acbSha256": acb_sha, "port": MUSIC_AWB_PORT, "cueId": music["cueId"],
+                      "waveId": entry, "numSamples": samples, "awbMd5": awb_md5}}
+
+
+def _audio(record, music, inventory):
     files = record.get("audio", {}).get("files") or []
     check(len(files) == 1, f"{record['id']}: {len(files)} audio files; the base port reads exactly one")
     audio = files[0]
     check(audio.get("md5_matches_acb") is True and audio.get("hca_samples_equal_acb") is True,
           f"{record['id']}: the audio file is not the one the ACB names (md5 / sample count)")
-    check(str(audio.get("path", "")).startswith(RESEARCH),
-          f"{record['id']}: audio route {audio.get('path')!r} (music.awb entry) is not wired in the intake")
+    if not str(audio.get("path", "")).startswith(RESEARCH):
+        return _music_awb_entry(record, audio, music, inventory)
     member = audio["path"][len(RESEARCH):]
     name = source.safe_name(member.rsplit("/", 1)[-1])
     check(name == f"{audio['awb']}.awb", f"{record['id']}: audio member {member!r} is not {audio['awb']}.awb")
@@ -120,10 +154,22 @@ def derive(song, *, inventory, host, stages, stage_id, revision=1):
     source.check_series(music, source.stage_series(Path(host["stageDatas"]).read_bytes(), _stage_number(stage_id)))
     ordered = [member["sifac_chara_id"] for member in sorted(record["members"], key=lambda item: item["slot"])]
     check(ordered == music["slots"], f"{song}: the inventory slots {ordered} differ from s_music_datas {music['slots']}")
-    audio = _audio(record)
+    audio = _audio(record, music, inventory)
     rest = _rest_models(record)
     token = record["lyric_file_token"]
     check(re.fullmatch(r"[a-z0-9]+", token or "") is not None, f"{song}: lyric token {token!r}")
+    intake_spec = {
+        "liveZip": host["liveZip"],
+        "researchZip": host["researchZip"],
+        "songPacs": {item["zip_member"]: item["sha256"] for item in record["folder_files"].values()},
+        "audio": {audio["member"]: audio["sha256"]} if "member" in audio else {},
+        "restModels": sorted(set(rest.values())),
+    }
+    if "entry" in audio:
+        missing = [key for key in SOUND_HOST_KEYS if key not in host]
+        check(not missing, f"host file lacks {missing} (the music.awb-entry audio route)")
+        intake_spec["musicAwbEntry"] = {"soundPac": host["soundPac"], "musicAwb": host["musicAwb"],
+                                        "name": audio["name"], **audio["entry"]}
     return {
         "schema": SCHEMA,
         "song": song,
@@ -142,13 +188,7 @@ def derive(song, *, inventory, host, stages, stage_id, revision=1):
             "p0Files": [audio["name"], *sorted(set(rest.values()))],
             "awb": audio["name"],
             "restModels": rest,
-            "intake": {
-                "liveZip": host["liveZip"],
-                "researchZip": host["researchZip"],
-                "songPacs": {item["zip_member"]: item["sha256"] for item in record["folder_files"].values()},
-                "audio": {audio["member"]: audio["sha256"]},
-                "restModels": sorted(set(rest.values())),
-            },
+            "intake": intake_spec,
         },
         "score": f"score_{song}_00_{token}_ch1.scd",
         "lyrics": _one_file(record["timelines"]["lipsync"], "lip-sync timeline"),
@@ -174,6 +214,72 @@ def research_rest_members(names, wanted):
     return [found[leaf] for leaf in sorted(found)]
 
 
+def sound_acb(path, name):
+    """(bytes, sound.pac sha256, sound.pac size) of the one ACB `name` in sound.pac (ARC, read with the P0 reader)."""
+    from webtools.core import sifac_stage_source
+
+    with source.sound_file(path, "sound.pac") as (stream, size):
+        pac = source.read_exact(stream, size, "sound.pac")
+        check(not stream.read(1), "sound.pac is longer than its recorded size")
+    found = [value for entry, value in source.pac_entries(pac, sifac_stage_source.decoder_modules()[0],
+                                                           sifac_stage_source._arc)
+             if entry.rsplit("/", 1)[-1] == name]
+    check(len(found) == 1, f"sound.pac holds {len(found)} {name}")
+    return found[0], sha256(pac).hexdigest(), size
+
+
+def music_awb_entry(spec, dest):
+    """The music.awb-entry intake: the song's waveform cut out of the base music.awb unchanged, checked against
+    music.acb (from sound.pac), and written to dest/<spec name> as a one-entry AWB in the dlc layout."""
+    from webtools.core import cri_audio_decode as cri, cri_hca_encode as hca_reader
+
+    acb, pac_sha, pac_bytes = sound_acb(spec["soundPac"], spec["acb"])
+    acb_sha = sha256(acb).hexdigest()
+    check(acb_sha == spec["acbSha256"], f"{spec['acb']} sha256 {acb_sha} differs from the inventory's")
+    wave = source.acb_stream_wave(acb, spec["cueId"], cri)
+    for key in ("port", "waveId", "numSamples"):
+        check(wave[key] == spec[key], f"ACB cue {spec['cueId']}: {key} {wave[key]!r} differs from the inventory's "
+                                      f"{spec[key]!r}")
+    check(wave["portMd5"] == spec["awbMd5"], f"ACB port {wave['port']!r} md5 {wave['portMd5']} differs from the "
+                                             f"inventory's {spec['awbMd5']}")
+    with source.sound_file(spec["musicAwb"], "music.awb") as (stream, size):
+        bank = source.afs2_cut(stream, size, spec["waveId"])
+    check(bank["md5"] == wave["portMd5"], f"music.awb md5 {bank['md5']} is not the ACB port {wave['port']!r} hash "
+                                          f"{wave['portMd5']}")
+    hca = bank.pop("data")
+    info = hca_reader.hca_info(hca)
+    check(info["headerSize"] + info["dataSize"] == len(hca),
+          f"music.awb entry {spec['waveId']} is not exactly one HCA stream ({info['headerSize']} header + "
+          f"{info['dataSize']} frame bytes, entry {len(hca)} bytes)")
+    check(info["sampleCount"] == wave["numSamples"],
+          f"music.awb entry {spec['waveId']}: HCA sample count {info['sampleCount']} is not the ACB NumSamples "
+          f"{wave['numSamples']}")
+    check((info["sampleRate"], info["channels"]) == (wave["samplingRate"], wave["channels"]),
+          f"music.awb entry {spec['waveId']}: HCA {info['sampleRate']} Hz x{info['channels']} is not the ACB's "
+          f"{wave['samplingRate']} Hz x{wave['channels']}")
+    data = source.single_entry_afs2(bank["header"], spec["waveId"], hca)
+    entries = cri.awb_entries(data)  # the reader P6 (decode_single_awb) uses
+    check(len(entries) == 1 and entries[0]["id"] == spec["waveId"] and entries[0]["subkey"] ==
+          bank["header"]["subkey"] and data[entries[0]["start"]:entries[0]["end"]] == hca,
+          "the one-entry AWB does not read back as the music.awb entry")
+    target = Path(dest) / source.safe_name(spec["name"])
+    with open(target, "xb") as sink:
+        sink.write(data)
+    digest = sha256(data).hexdigest()
+    fields = ("headerSize", "frameCount", "frameSize", "encoderDelay", "encoderPadding", "sampleCount", "sampleRate",
+              "channels", "cipherType")
+    return {"member": f"{MUSIC_AWB_MEMBER}#{spec['waveId']}",
+            "written": {"path": str(target), "sha256": digest, "bytes": len(data)},
+            "receipt": {"soundPac": {"path": spec["soundPac"], "sha256": pac_sha, "bytes": pac_bytes},
+                        "acb": {"name": spec["acb"], "sha256": acb_sha, **wave},
+                        "musicAwb": {"path": spec["musicAwb"], "member": MUSIC_AWB_MEMBER,
+                                     **{key: bank[key] for key in ("md5", "sha256", "bytes", "header")}},
+                        "entry": {**bank["entry"], "bytes": len(hca), "sha256": sha256(hca).hexdigest(),
+                                  "hca": {key: info[key] for key in fields}},
+                        "awb": {"name": target.name, "sha256": digest, "bytes": len(data),
+                                "layout": "one-entry AFS2 (dlc/MUSIC_<id>.awb layout), entry bytes unchanged"}}}
+
+
 def intake(config, dest):
     """Stream the song's PACs, audio and rest models into the fresh directory `dest` (untrusted: written, not run)."""
     spec = config["inputs"]["intake"]
@@ -184,12 +290,18 @@ def intake(config, dest):
         rest = research_rest_members(archive.namelist(), spec["restModels"])
     research = sorted(spec["audio"]) + rest
     written.update(source.stream_members(spec["researchZip"], research, dest, expected=spec["audio"]))
+    cut = music_awb_entry(spec["musicAwbEntry"], dest) if "musicAwbEntry" in spec else None
+    if cut is not None:
+        written[cut["member"]] = cut["written"]
     files = sorted(Path(item["path"]).name for item in written.values())
     expected = sorted({Path(member).name for member in spec["songPacs"]} | set(config["inputs"]["p0Files"]))
     check(files == expected, f"intake wrote {files}, expected {expected}")
-    return {"schema": INTAKE_SCHEMA, "dest": str(dest),
-            "members": {member: {"name": Path(item["path"]).name, "sha256": item["sha256"], "bytes": item["bytes"]}
-                        for member, item in sorted(written.items())}}
+    receipt = {"schema": INTAKE_SCHEMA, "dest": str(dest),
+               "members": {member: {"name": Path(item["path"]).name, "sha256": item["sha256"], "bytes": item["bytes"]}
+                           for member, item in sorted(written.items())}}
+    if cut is not None:
+        receipt["musicAwbEntry"] = cut["receipt"]
+    return receipt
 
 
 def load_json(path):
