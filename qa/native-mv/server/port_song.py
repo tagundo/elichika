@@ -14,9 +14,10 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
                   checked against the inventory sha256 where it has one; a cue of ACB port 'MUSIC' instead has its
                   entry cut unchanged out of the base sound/music.awb (sifac_port_config.music_awb_entry)
   P0  source      s_music_datas row (cast, clock, group), refusals, song PAC hashes against the inventory, flatten the
-                  song PACs into WORK/src (untrusted bytes: parsed only, never executed); the chart SCD is the one
-                  the eboot loads (sifac_port_source.chart_score: score_<id>_00 and _ch1 in score.pac), and a config
-                  that names "score" must name that one
+                  song PACs into WORK/src (untrusted bytes: parsed only, never executed); the chart SCD is found
+                  by the eboot's name rule with the port's choice of variant 00 and channel 1 (the retail default;
+                  the eboot reads both at run time): sifac_port_source.chart_score, score_<id>_00 and _ch1 in
+                  score.pac. A config that names "score" must name that one
   P2  stock       template rule (sifac_port_stock.template_for), default suit per slot member, verified stock packs
                   (template Timeline, template bodies, suit models), retarget skeleton per member
   P6  audio       prepare_sifac_song_audio (template cue = the matched SIFAS song's sheet, else the template live's)
@@ -222,9 +223,10 @@ def p0_source(run):
             with open(src / leaf, "xb") as stream:
                 stream.write(value)
             written[leaf] = sha256(value).hexdigest()
-    score = source.chart_score(entries, song)  # the eboot rule, not the lyric token
+    score = source.chart_score(entries, song)  # the eboot's name rule at variant 00, channel 1; not the lyric token
     check(c.get("score") in (None, score),
-          f"{song}: the config names chart {c.get('score')!r}; the eboot loads {score!r}")
+          f"{song}: the config names chart {c.get('score')!r}; the chart rule (variant 00, channel 1) finds "
+          f"{score!r}")
     names = {**{key: c[key] for key in SOURCE_NAMES}, "score": score}
     absent = {key: name for key, name in names.items() if name not in written}
     check(not absent, f"{song}: the song PACs hold no {absent}")

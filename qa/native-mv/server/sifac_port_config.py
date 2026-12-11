@@ -16,8 +16,9 @@ live_datas.bin) or from the source tables; nothing is typed per song:
   casefolded as the P0 reader names them. Retail play always loads camera id 0 (_00_main): the camera index the
   eboot reads is zeroed by the constructor 0x94b00 and never written, so the other camera variants the inventory lists
   (0060, 0070, 0190, 0210: _01_main, _11_fin) are kept in "unusedCameras" and ledgered as dropped. The chart SCD is not
-  named here: P0 finds it in the song's score.pac by the eboot rule (sifac_port_source.chart_score), because the
-  lyric token in its name is not the eboot's key (0290, 1240 differ);
+  named here: P0 finds it in the song's score.pac by the eboot's name rule at the port's choice of variant 00 and
+  channel 1 (sifac_port_source.chart_score; the eboot reads both at run time), because the lyric token in its name is
+  not the eboot's key (0290, 1240 differ);
 - title slug: the romaji title's ASCII words, capitalised and joined;
 - SIFAS match: the lowest GL live id of the one SIFAS music the inventory matched (it supplies the audio template sheet
   and the stock jacket); no match means the template live's;

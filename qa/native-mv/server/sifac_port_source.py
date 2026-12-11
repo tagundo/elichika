@@ -11,9 +11,12 @@ Anchors (checked 2026-12-10 against live_datas.bin ae8e825a..., stage_datas.bin 
   to stage series 0 and groups 1 and 2 to series 1 (0x18a79c, table 0x18a520..0x18a52f); series 2 is reached only by
   the debug viewer. mu's stage BTLBs use op 299, Aqours ones op 2xx, and the stage GMK cues key on unknownIds[1] / [2]
   accordingly.
-- chart SCD: the eboot (0xa8760) formats "score_%04d_%02d" (music id, variant; 0x5e881d) and "_ch%d" (0x5e882d) and
-  takes the first entry of the song's score.pac, in ARC order, whose name contains both (predicate 0xa8fa0: strstr
-  and strstr). The lyric token in the file name is never used to find it.
+- chart SCD: the eboot's chart loader 0xa8760 formats "score_%04d_%02d" (0x5e881d) with the variant read at run time
+  from [[r12+0x1b8]+4] and +8 (sprintf at 0xa8850), and "_ch%d" (0x5e882d) with the channel its caller passes
+  (1 at 0x8f6a5; 2, 3, 4, 6, 7 from the table 0x5e7830 in the loop at 0x8f777; 5 at 0x98a9d). It loads the score.pac
+  entry whose name contains both (predicate 0xa8fa0: strstr and strstr). Every retail song PAC holds variants 00-04
+  and 10-13 for channels 1-7, so the eboot does not load one fixed chart: variant 00 + channel 1 is the port's choice,
+  the retail default, made by name. The lyric token in the file name is never used to find it.
 - SIFAC chara ids c01-c09 are SIFAS members 1-9, c11-c19 are SIFAS 101-109; c21/c22 (Saint Snow) have no SIFAS
   member.
 - PS4 sound/ folder (checked 2026-12-11): sound.pac is an ARC of ll3.acf, music.acb, sys.acb, voice.acb; music.acb
@@ -134,10 +137,11 @@ def check_series(song_row, stage_row):
 
 
 def chart_score(entries, song, *, variant=0, channel=1):
-    """The chart SCD the eboot loads (0xa8760, predicate 0xa8fa0): the first entry of the song's score.pac, in ARC
-    order, whose name contains "score_<id>_<variant>" and "_ch<channel>". entries: P0 entry paths
-    ("<song>.pac/score.pac/<name>", ARC order). Every retail song has exactly one such entry; more or none is refused
-    rather than resolved by order."""
+    """The chart SCD of the port: the entry of the song's score.pac whose name contains "score_<id>_<variant>" and
+    "_ch<channel>", the eboot's name rule (0xa8760, predicate 0xa8fa0). The eboot takes the variant and channel at
+    run time; the port's choice is variant 00, channel 1 (the retail default). entries: P0 entry paths
+    ("<song>.pac/score.pac/<name>", names sorted by pac_entries). Every retail song has exactly one such entry; more
+    or none is refused rather than resolved by order."""
     container = f"{song}.pac/score.pac/"
     head, tail = f"score_{int(song):04d}_{variant:02d}", f"_ch{channel}"
     hits = [path[len(container):] for path in entries

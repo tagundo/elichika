@@ -4,7 +4,7 @@ Gates covered: node scaling (the fixed nodescale_safe.py ce8a6d65 pin), same-mem
 completeness, the 96 MiB relay size, the install-removal residue check, the deterministic build tokens, and the
 music.awb-entry audio intake.
 One optional class runs the fixed gate on a real pilot pack: set PORT_SONG_PILOT_PACK and PORT_SONG_SOURCE_TRAVEL.
-One reads song PACs out of the PS4 live.zip (SIFAC_TEST_LIVE_ZIP) for the eboot chart rule. Another reads the PS4
+One reads song PACs out of the PS4 live.zip (SIFAC_TEST_LIVE_ZIP) for the chart name rule. Another reads the PS4
 sound/ files: set SIFAC_TEST_SOUND_PAC (sound.pac) and SIFAC_TEST_MUSIC_AWB (music.awb, or the
 ZIP of the sound/ folder, which also lets it check the dlc/ banks); either may be that ZIP.
 """
@@ -310,7 +310,7 @@ class SourceRules(unittest.TestCase):
             with self.subTest(group=group, series=series), self.assertRaises(source.SourceError):
                 source.check_series({"group": group}, {"stageId": 7, "series": series})
 
-    def test_chart_score_is_the_eboot_substring_rule(self):
+    def test_chart_score_is_the_eboot_name_rule_at_variant_00_channel_1(self):
         # 0290: the chart is ..._00_waowao_ch1 while the lyric token is 'music'; 1240: natunoowari vs natunoowarino.
         score = [f"0290.pac/score.pac/{name}" for name in (
             "score_0290_00_waowao_ch1.scd", "score_0290_00_waowao_ch2.scd", "score_0290_01_waowao_ch1.scd",
@@ -401,7 +401,7 @@ class DerivedConfig(unittest.TestCase):
         found = self.derive(inventory_record())
         self.assertEqual(found["titleSlug"], "KoiNoSignalRinRinRin")
         self.assertEqual(found["sifasMatchLive"], 10070)  # lowest GL live of the one matched SIFAS music
-        self.assertNotIn("score", found)  # P0 finds the chart by the eboot rule (sifac_port_source.chart_score)
+        self.assertNotIn("score", found)  # P0 finds the chart by its name rule (sifac_port_source.chart_score)
         self.assertEqual(found["unusedCameras"], [])
         self.assertEqual(found["lyrics"], "score_0580_lyrics_koinosigunarurin.btlb")
         self.assertEqual(found["camera"], "camera_anim_0580_00_main.bscam")
@@ -735,10 +735,10 @@ class MusicAwbSource(unittest.TestCase):
 @unittest.skipUnless(os.environ.get("SIFAC_TEST_LIVE_ZIP") and os.environ.get("SIFAC_TOOLS_DIR"),
                      "Set SIFAC_TEST_LIVE_ZIP (the PS4 live.zip) and SIFAC_TOOLS_DIR.")
 class ChartRuleOnSongPacs(unittest.TestCase):
-    """The eboot chart rule on the real song PACs, where the lyric token in the chart name differs (0290, 1240) or is
-    not lowercase ASCII (0320, 1030, 1310)."""
+    """The chart name rule (variant 00, channel 1) on the real song PACs, where the lyric token in the chart name
+    differs (0290, 1240) or is not lowercase ASCII (0320, 1030, 1310)."""
 
-    def test_the_chart_the_eboot_loads(self):
+    def test_the_port_chart_at_variant_00_channel_1(self):
         import zipfile
 
         from webtools.core import sifac_stage_source
