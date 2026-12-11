@@ -786,6 +786,52 @@ class StageBrightnessGate(unittest.TestCase):
             self.assertEqual(port_song.stage_brightness_events(btlb), 0)
 
 
+class ResumeRules(unittest.TestCase):
+    """A WORK made before the chart rule and the P9 row rule: P0 and P9 run again, and a P0 receipt without a chart
+    is a PortError, not a KeyError."""
+
+    def run_in(self, folder, config=None):
+        import port_song
+
+        config = config or {"song": "0220", "inputs": {"p0": str(Path(folder) / "p0"), "liveDatas": "L",
+                                                         "songsJson": "S"}, "buildEpoch": 1}
+        (Path(folder) / "p0").mkdir(exist_ok=True)
+        return port_song.Run(config, Path(folder) / "work")
+
+    def test_score_name_of_an_old_p0_receipt(self):
+        import port_song
+
+        with tempfile.TemporaryDirectory() as folder:
+            run = self.run_in(folder)
+            run.state["P0"] = {"music": {}}
+            with self.assertRaisesRegex(port_song.PortError, "--force P0"):
+                port_song.score_name(run)
+            run.config["score"] = "score_0220_00_x_ch1.scd"
+            self.assertEqual(port_song.score_name(run), "score_0220_00_x_ch1.scd")
+            run.state["P0"]["score"] = "score_0220_00_y_ch1.scd"
+            self.assertEqual(port_song.score_name(run), "score_0220_00_y_ch1.scd")
+
+    def test_p0_and_p9_inputs_carry_their_rule(self):
+        import port_song
+
+        with tempfile.TemporaryDirectory() as folder:
+            run = self.run_in(folder)
+            run.state["P3"] = {"bodies": [{"position": 1}]}
+            plan = {name: inputs for name, inputs, _, _ in port_song.step_plan(run)}
+            for name, rule in (("P0", port_song.P0_RULE), ("P9", port_song.P9_RULE)):
+                inputs = plan[name]()
+                self.assertEqual(inputs["rule"], rule)
+                old = {key: value for key, value in inputs.items() if key != "rule"}
+                calls = []
+                run.step(name, old, [], lambda: calls.append("old") or {"old": True})
+                self.assertEqual(run.step(name, old, [], lambda: calls.append("again")), {"old": True})  # resumed
+                self.assertEqual(run.step(name, inputs, [], lambda: calls.append("new") or {"new": True}),
+                                 {"new": True})
+                self.assertEqual(calls, ["old", "new"], name)
+            self.assertIn("live_member_mapping_id", port_song.P9_RULE)
+            self.assertIn("picker stage", port_song.P9_RULE)
+
+
 class LiveIds(unittest.TestCase):
     def test_rule_and_range(self):
         import mv_studio_manage as manage

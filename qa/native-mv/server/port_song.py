@@ -59,6 +59,10 @@ import time
 SCHEMA = "sifac-port-song/1"
 STEPS = ("PI", "P0", "P2", "P6", "P3", "P7", "P1", "P9", "P10", "P12", "P11")
 SOURCE_NAMES = ("lyrics", "camera", "stageBtlb")  # named by the config; the chart SCD is found by P0
+# Rule versions in the step inputs: a WORK whose receipt was made under an older rule runs the step again.
+P0_RULE = "chart: sifac_port_source.chart_score (score_<id>_00 + _ch1 in score.pac), receipt 'score'"
+P9_RULE = ("rows: template m_live.live_member_mapping_id; formation: sifac_port_formation "
+           "sifac-port-formation/1; menu row: the stage registry's picker stage")
 
 
 class PortError(RuntimeError):
@@ -230,8 +234,11 @@ def p0_source(run):
 
 
 def score_name(run):
-    """The chart SCD P0 resolved (a P0 receipt from before the rule: the config's)."""
-    return run.state["P0"].get("score") or run.config["score"]
+    """The chart SCD P0 resolved (a P0 receipt from before the rule: the config's, when the config names one)."""
+    score = run.state["P0"].get("score") or run.config.get("score")
+    check(score, f"{run.config.get('song')}: the P0 receipt of this WORK predates the chart rule and the config names "
+                 "no chart; rerun P0 (--force P0) or use a fresh WORK.")
+    return score
 
 
 def p2_stock(run):
@@ -784,7 +791,27 @@ def main(argv=None):
     if derived is not None:
         run._log(derived["step"], derived["start_utc"], derived["end_utc"], derived["seconds"], derived["rc"],
                  derived["inputs_sha"], derived["outputs_sha"])
+    with tool_environment(config):
+        for name, inputs, outputs, function in step_plan(run):
+            run.step(name, inputs(), outputs(), lambda function=function: function(run))
+            if name == args.until:
+                break
+        repro = None
+        if args.repro_against is not None:
+            repro = gate_repro_runs(run, args.repro_against.resolve())
+            run.path("repro.json").write_text(json.dumps(repro, indent=1) + "\n")
     c = config
+    summary = {"song": c["song"], "work": str(run.work), "steps": {k: ("ok") for k in run.state},
+               "pack": run.state.get("P10"), "gates": run.state.get("P11"), "repro": repro}
+    print(json.dumps(summary, indent=1, default=str))
+
+
+def step_plan(run):
+    """[(step, inputs(), outputs(), function)] in run order. Each inputs() is evaluated just before its step runs.
+
+    A step's inputs carry the version of its rule (P0: the chart rule, P9: the member rows and menu row rule), so a
+    WORK made before a rule change runs that step again instead of resuming its old result."""
+    c = run.config
     src = lambda name: run.path("src", name)  # noqa: E731
     p0 = Path(c["inputs"]["p0"])
     intake = c["inputs"].get("intake")
@@ -794,7 +821,7 @@ def main(argv=None):
          p_intake)]
     plan += [
         ("P0", lambda: {"liveDatas": Path(c["inputs"]["liveDatas"]), "songs": Path(c["inputs"]["songsJson"]),
-                        **{n: p0 / n for n in sorted(os.listdir(p0))}}, lambda: [], p0_source),
+                        "rule": P0_RULE, **{n: p0 / n for n in sorted(os.listdir(p0))}}, lambda: [], p0_source),
         ("P2", lambda: {"stock": file_sha256(Path(c["stock"]) / "assets/db/gl/masterdata.db"),
                         "P0": canonical(run.state["P0"]["music"])},
          lambda: ["cache/timeline.unity3d", "cache/body1.unity3d", "cache/audio-template.acb"], p2_stock),
@@ -812,7 +839,7 @@ def main(argv=None):
                         "stage": canonical(c["stage"])},
          lambda: ["p1/compose/timeline.unity3d", "p1/layers/r6-stage.unity3d"], p1_stage),
         ("P9", lambda: {"timeline": run.path("p1/compose/timeline.unity3d"), "stage": run.path("p1/layers/r6-stage.unity3d"),
-                        "bodies": canonical(run.state["P3"]), "epoch": c["buildEpoch"]},
+                        "bodies": canonical(run.state["P3"]), "epoch": c["buildEpoch"], "rule": P9_RULE},
          lambda: ["p9-fixture/registration.json"], p9_register),
         ("P10", lambda: {"fixture": run.path("p9-fixture/registration.json"), "pac": Path(c["stage"]["pac"])},
          lambda: [], p10_pack),
@@ -821,18 +848,7 @@ def main(argv=None):
         ("P11", lambda: {"pack": canonical(run.state["P10"]), "ledger": run.path("ledger.json")},
          lambda: ["gates.json"], p11_gates),
     ]
-    with tool_environment(config):
-        for name, inputs, outputs, function in plan:
-            run.step(name, inputs(), outputs(), lambda function=function: function(run))
-            if name == args.until:
-                break
-        repro = None
-        if args.repro_against is not None:
-            repro = gate_repro_runs(run, args.repro_against.resolve())
-            run.path("repro.json").write_text(json.dumps(repro, indent=1) + "\n")
-    summary = {"song": c["song"], "work": str(run.work), "steps": {k: ("ok") for k in run.state},
-               "pack": run.state.get("P10"), "gates": run.state.get("P11"), "repro": repro}
-    print(json.dumps(summary, indent=1, default=str))
+    return plan
 
 
 if __name__ == "__main__":
