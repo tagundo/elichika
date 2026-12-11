@@ -12,7 +12,7 @@ import UnityPy
 from plan_sifac_stage_effects import describe_effects
 from stage_laser_scene import add_laser_meshes
 from stage_scene_fixture import require
-from stage_scene_hierarchy import replace_sifac_stage
+from stage_scene_hierarchy import replace_sifac_stage, stage_fog_section
 from stage_monitor_emission import monitor_logo_curves
 from stage_shaft_scene import add_shaft_meshes, shaft_alpha_curves
 from stage_shader_emission import forward_point_lights
@@ -221,7 +221,10 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     MAD render states are read and a blended lit emission material receives no point light
     (``stage_shader_emission.POINT_LIGHT_RULE``; the receipt gains ``sourcePointLights``). A 'monitor_' emission
     material whose logo-mode emission differs from its MAD emission follows the song's monitor mode through
-    ``_EmissiveColor`` curves (``stage_monitor_emission``; the receipt gains ``sourceMonitorEmission``).
+    ``_EmissiveColor`` curves (``stage_monitor_emission``; the receipt gains ``sourceMonitorEmission``). When the
+    stage fogs (LGT fogData intensity > 0, ANALYSIS2 A2 / 5.1), the MAD render states are read and the emission
+    materials whose MAD fog flag is set take the source fog (``stage_shader_emission.FOG_RULE``; the receipt gains
+    ``sourceFog`` when a drawn material is fogged).
     """
     require(not standalone_spotlight_shafts or standalone_output is not None,
             "Standalone shafts need a separate standalone stage output.")
@@ -400,7 +403,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                         transparent_template=transparent,
                         **({"node_alpha": frozenset(row["material"] for row in near_fades["nodes"])}
                            if near_fades is not None and near_fades["nodes"] else {}))
-    if forward_point_lights(stage.get("sourceLighting", {}).get("light", {}).get("records", ())):
+    if (forward_point_lights(stage.get("sourceLighting", {}).get("light", {}).get("records", ()))
+            or stage_fog_section(stage) is not None):
         if render_states is None:
             render_states = sifac_stage_source.read_material_render_states(pac, expected_sha256=stage["sha256"])
         options["render_states"] = render_states

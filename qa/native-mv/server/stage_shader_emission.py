@@ -46,6 +46,21 @@ POINT_LIGHT_RULE = ("SIFAC stage point lights (eboot 0x457700, ll3model forward 
                     "lighting flag, variant bits 23 and 4) receives no point light (spot block NaN clamped to 0), "
                     "through " + POINT_LIGHTS_PROPERTY + " = 0; other materials keep the forward point terms")
 _POINT_LIGHTS_DECLARATION = b"uniform \tfloat " + POINT_LIGHTS_PROPERTY.encode("ascii") + b";\n"
+# Source fog (ANALYSIS2 2026-12-11 sections 1.2 and 5.1; ll3model pixel programs, e.g. key 0x10 0x81c..0x8b0): rows 0..2
+# of vFogParam are (nearColor / 255, farColor / 255, (near, far, intensity, 0)) from the LGT fogData; the program adds
+# the emission, then f = sat((d - near) * rcp(far - near)) * intensity with d the camera distance, colour =
+# nearColor + (farColor - nearColor) f, out = lit + (colour - lit) f; alpha is not fogged.
+FOG_PROPERTY = "_SourceFog"
+FOG_RULE = ("SIFAC stage fog (ANALYSIS2 2026-12-11 5.1, ll3model pixel programs): f = sat((d - near) / (far - near)) x "
+            "intensity, d the camera distance, colour = nearColor + (farColor - nearColor) f, out = lit + (colour - lit) "
+            "f after the emission, alpha unfogged; it is drawn for the emission materials whose MAD fog flag F & 4 is set "
+            "(the row's w3/w4 bit 0, else the MAD header default, A2), through " + FOG_PROPERTY + " = 1 when the bound "
+            "materials differ")
+FOG_UNTRACED = ("a draw without F & 4 is left unfogged: the 512 ll3model vertex variant pairs that differ only in key "
+                "bit 2 are byte-identical in sh_custom.pac and no ll3model pixel program has bit 2, so the flag can reach "
+                "the pixel only through the CPU vFogParam packing (the unread 4th row (-999999, -1e6, intensity, 0)); not "
+                "traced")
+_FOG_DECLARATION = b"uniform \tfloat " + FOG_PROPERTY.encode("ascii") + b";\n"
 
 
 MONITOR_RULE = ("SIFAC stage monitors (eboot 0xbd6b0 / 0xbd1c0 / 0xbdd8f; ANALYSIS2 2026-12-11 section 3.1): an "
@@ -171,7 +186,30 @@ def stage_light_source(records, *, point_gate=False):
     return ("\n".join(lines) + "\n").encode("ascii")
 
 
-def _emission_subprogram(raw, lighting=None, point_gate=False):
+def stage_fog_source(fog, *, gate=False):
+    """Emit the source fog (``FOG_RULE``) of an LGT ``fogData`` section with intensity > 0, after the emission.
+    ``gate`` puts it under the material float ``FOG_PROPERTY``: a material with 0 is not fogged."""
+    near, far, intensity = (fog.get(field) for field in ("near", "far", "intensity"))
+    if not all(type(value) in (int, float) and math.isfinite(value) for value in (near, far, intensity)):
+        raise ValueError("A source stage fog record has invalid distances or intensity.")
+    if not 0 <= near < far <= 1_000_000 or not 0 < intensity <= 1:
+        raise ValueError("A source stage fog record has an unsupported range or intensity.")
+    colors = []
+    for field in ("nearColor", "farColor"):
+        rgba = fog.get(field)
+        if (not isinstance(rgba, (list, tuple)) or len(rgba) != 4
+                or any(type(channel) is not int or not 0 <= channel <= 255 for channel in rgba)):
+            raise ValueError("A source stage fog record has invalid colour bytes.")
+        colors.append(_vector3([channel / 255 for channel in rgba[:3]]))
+    lines = [f"    highp float stageFog = clamp((length(stageEye) - {float(near):.9e}) / ({float(far):.9e} - "
+             f"{float(near):.9e}), 0.0, 1.0) * {float(intensity):.9e};",
+             f"    SV_Target0.xyz += ({colors[0]} + ({colors[1]} - {colors[0]}) * stageFog - SV_Target0.xyz) * stageFog;"]
+    if gate:
+        lines = [f"    if ({FOG_PROPERTY} > 0.5) {{", *("    " + line for line in lines), "    }"]
+    return ("\n".join(lines) + "\n").encode("ascii")
+
+
+def _emission_subprogram(raw, lighting=None, point_gate=False, fog=b"", fog_gate=False):
     reader = EndianBinaryReader(raw, endian="<")
     variant = ShaderSubProgram(reader)
     code = variant.m_ProgramCode
@@ -192,11 +230,15 @@ def _emission_subprogram(raw, lighting=None, point_gate=False):
         if any(token not in fragment for token in (b"samplerCube _Cube;", b"vec3 _WorldSpaceCameraPos;",
                                                    b"vec3 vs_TEXCOORD2;", b"vec3 vs_TEXCOORD3;")):
             raise ValueError("The Stage shader has an incompatible cube reflection variant.")
-        effect = _REFLECTION_COLOR + (lighting or b"") + effect
+        effect = _REFLECTION_COLOR + (lighting or b"") + effect + fog
         if point_gate:
             if fragment.count(_INTENSITY_DECLARATION) != 1 or POINT_LIGHTS_PROPERTY.encode("ascii") in fragment:
                 raise ValueError("The Stage shader cannot declare the source point-light material float.")
             fragment = fragment.replace(_INTENSITY_DECLARATION, _INTENSITY_DECLARATION + _POINT_LIGHTS_DECLARATION)
+        if fog_gate:
+            if fragment.count(_INTENSITY_DECLARATION) != 1 or FOG_PROPERTY.encode("ascii") in fragment:
+                raise ValueError("The Stage shader cannot declare the source fog material float.")
+            fragment = fragment.replace(_INTENSITY_DECLARATION, _INTENSITY_DECLARATION + _FOG_DECLARATION)
     rewritten = vertex + found + fragment.replace(_MAIN_EXIT, effect + _MAIN_EXIT)
     return _replace_program_code(raw, reader, variant, rewritten)
 
@@ -218,7 +260,7 @@ def _replace_program_code(raw, reader, variant, rewritten):
     return updated
 
 
-def _rewrite_blob(raw, lighting=None, point_gate=False):
+def _rewrite_blob(raw, lighting=None, point_gate=False, fog=b"", fog_gate=False):
     if len(raw) < _DWORD.size:
         raise ValueError("The Stage shader program directory is truncated.")
     count, = _DWORD.unpack_from(raw)
@@ -233,7 +275,7 @@ def _rewrite_blob(raw, lighting=None, point_gate=False):
             raise ValueError("The Stage shader has invalid program bounds.")
         output.extend(raw[cursor:offset])
         original = raw[offset:offset + length]
-        program = _emission_subprogram(original, lighting, point_gate)
+        program = _emission_subprogram(original, lighting, point_gate, fog, fog_gate)
         _ENTRY.pack_into(output, _DWORD.size + index * _ENTRY.size, len(output), len(program))
         output.extend(program)
         changed += program != original
@@ -251,7 +293,7 @@ def _float_property(template, name, default):
     return prop
 
 
-def independent_stage_emission(shader, *, lights=None, point_gate=False):
+def independent_stage_emission(shader, *, lights=None, point_gate=False, fog=None, fog_gate=False):
     """Return a new local Shader tree that adds linear RGB emission.
 
     Bind materials using the emissive keyword and an explicit black
@@ -262,7 +304,13 @@ def independent_stage_emission(shader, *, lights=None, point_gate=False):
     ``point_gate`` (default off = the previous program): when the lights have a point light that adds light, the
     lit variants declare the material float ``POINT_LIGHTS_PROPERTY`` (default 1) and take the point terms only
     when it is 1 (``stage_light_source``).
+
+    ``fog`` (default None = no fog): an LGT ``fogData`` section with intensity > 0; the lit variants add the source
+    fog after the emission (``stage_fog_source``, ``FOG_RULE``), under the material float ``FOG_PROPERTY`` (default 0)
+    with ``fog_gate``. It needs ``lights``: the fog reads the camera distance of the lit variants.
     """
+    if fog is not None and lights is None:
+        raise ValueError("The source fog needs the source lights (the lit stage emission variants).")
     tree = shader.read_typetree(check_read=True)
     parsed = tree["m_ParsedForm"]
     if int(shader.assets_file.target_platform) != 13 or tuple(shader.version[:2]) != (2018, 4):
@@ -274,14 +322,17 @@ def independent_stage_emission(shader, *, lights=None, point_gate=False):
         raise ValueError("The Stage shader template has an incompatible GLES program layout.")
     blob = CompressionHelper.decompress_lz4(bytes(tree["compressedBlob"]), tree["decompressedLengths"][0])
     point_gate = point_gate and lights is not None and bool(forward_point_lights(lights))
+    fog_gate = fog_gate and fog is not None
     updated, count = _rewrite_blob(blob, stage_light_source(lights, point_gate=point_gate) if lights is not None else None,
-                                   point_gate)
-    if point_gate:
+                                   point_gate, stage_fog_source(fog, gate=fog_gate) if fog is not None else b"", fog_gate)
+    for gated, name, default in ((point_gate, POINT_LIGHTS_PROPERTY, 1.), (fog_gate, FOG_PROPERTY, 0.)):
+        if not gated:
+            continue
         props = parsed["m_PropInfo"]["m_Props"]
         template, = [prop for prop in props if prop["m_Name"] == "_EmissiveIntensity"]
-        if any(prop["m_Name"] == POINT_LIGHTS_PROPERTY for prop in props):
-            raise ValueError("The Stage shader template already declares the source point-light float.")
-        props.append(_float_property(template, POINT_LIGHTS_PROPERTY, 1.))
+        if any(prop["m_Name"] == name for prop in props):
+            raise ValueError(f"The Stage shader template already declares {name}.")
+        props.append(_float_property(template, name, default))
     packed = CompressionHelper.compress_lz4(updated)
     tree.update(m_Name="Elichika/StageEmission", compressedBlob=packed,
                 compressedLengths=[len(packed)], decompressedLengths=[len(updated)])
@@ -307,12 +358,17 @@ def _current_tree(obj):
 
 
 def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *, reflections=None,
-                        lights=None, specular=None, specular_textures=None, no_point_lights=frozenset()):
+                        lights=None, specular=None, specular_textures=None, no_point_lights=frozenset(), fog=None,
+                        fogged=frozenset()):
     """Bind a local shader and mask to the supplied imported material objects.
 
     ``no_point_lights`` (default empty = every bound material takes the point terms): the bound materials that
     receive no source point light (``POINT_LIGHT_RULE``). When the lights have a point light that adds light, the
     program gates its point terms and every bound material saves ``POINT_LIGHTS_PROPERTY`` (0 for these, else 1).
+
+    ``fog`` / ``fogged`` (default None / empty = no fog): an LGT ``fogData`` section with intensity > 0 and the bound
+    materials whose MAD fog flag is set (``FOG_RULE``). When only some bound materials are fogged, the program gates
+    the fog and every bound material saves ``FOG_PROPERTY`` (1 for these, else 0).
     """
     if not emission_by_name:
         return 0
@@ -320,6 +376,10 @@ def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *
     if no_point_lights - emission_by_name.keys():
         raise ValueError("Only a material bound to the stage emission shader can withhold source point lights.")
     point_gate = bool(no_point_lights) and lights is not None and bool(forward_point_lights(lights))
+    fogged = frozenset(fogged) if fog is not None else frozenset()
+    if fogged - emission_by_name.keys():
+        raise ValueError("Only a material bound to the stage emission shader can take the source fog.")
+    fog_gate = bool(fogged) and fogged != emission_by_name.keys()
     materials = {}
     for path in material_ids:
         material = shared_file.objects[path]
@@ -390,6 +450,8 @@ def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *
         floats.update(_THIRD_TEX_MODE=2., _EmissiveIntensity=10.)
         if point_gate:
             floats[POINT_LIGHTS_PROPERTY] = 0. if name in no_point_lights else 1.
+        if fog_gate:
+            floats[FOG_PROPERTY] = 1. if name in fogged else 0.
         cube, coefficient = None, (0., 0., 0.)
         if name in reflections:
             cube, coefficient = reflections[name]
@@ -407,7 +469,8 @@ def bind_stage_emission(shared_file, material_ids, template, emission_by_name, *
         saved.update(m_TexEnvs=list(envs.items()), m_Colors=list(colors.items()), m_Floats=list(floats.items()))
         updates.append((material, tree))
 
-    shader, programs = independent_stage_emission(template, lights=lights, point_gate=point_gate)
+    shader, programs = independent_stage_emission(template, lights=lights, point_gate=point_gate,
+                                                  fog=fog if fogged else None, fog_gate=fog_gate)
     if shader["m_NonModifiableTextures"] or any(ref["m_FileID"] != 0 for ref in shader["m_Dependencies"]):
         raise ValueError("The local emission shader contains unsupported external dependencies.")
     shader["m_Dependencies"] = [{**ref, "m_FileID": file_id} for ref in shader["m_Dependencies"]]
