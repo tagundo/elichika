@@ -215,3 +215,314 @@
       return result;
     });
   };
+
+  // ---------------------------------------------------------------- stored SIFAC stage takes (QA only, G6)
+  // A per-frame ring for the stored take device check: Time.frameCount, PlayableDirector.time (double), the raw
+  // float32 local TRS of chosen stored joints (one varying joint per stored group or chunk) and main-layer probes,
+  // and the input weights of the stage output's AnimationLayerMixerPlayable; once per director, the child
+  // override tracks' TimelineClips as read back at runtime and the graph's outputs. Everything is read-only:
+  // Unity getters through inv() (ALLOW), Timeline fields through fv(), and the playable graph through the exact
+  // read-only engine internal calls below (no Set*), each only after an IsValid check and inside its bounds,
+  // so no engine call can raise. Playable handles are plain {pointer, version} structs that the engine
+  // versions; they are the only state kept across frames and are re-checked with IsValid every frame.
+  var TAKE_ICALLS = {
+    "UnityEngine.Playables.PlayableDirector::GetGraphHandle_Injected": ["void", ["pointer", "pointer"]],
+    "UnityEngine.Playables.PlayableGraph::IsValid_Injected": ["bool", ["pointer"]],
+    "UnityEngine.Playables.PlayableGraph::GetOutputCount_Injected": ["int", ["pointer"]],
+    "UnityEngine.Playables.PlayableGraph::GetOutputInternal_Injected": ["bool", ["pointer", "int", "pointer"]],
+    "UnityEngine.Playables.PlayableOutputHandle::IsValid_Injected": ["bool", ["pointer"]],
+    "UnityEngine.Playables.PlayableOutputHandle::GetPlayableOutputType_Injected": ["pointer", ["pointer"]],
+    "UnityEngine.Playables.PlayableOutputHandle::GetSourcePlayable_Injected": ["void", ["pointer", "pointer"]],
+    "UnityEngine.Playables.PlayableOutputHandle::GetSourceOutputPort_Injected": ["int", ["pointer"]],
+    "UnityEngine.Playables.PlayableOutputHandle::GetWeight_Injected": ["float", ["pointer"]],
+    "UnityEngine.Animations.AnimationPlayableOutput::InternalGetTarget": ["pointer", ["pointer"]],
+    "UnityEngine.Playables.PlayableHandle::IsValid_Injected": ["bool", ["pointer"]],
+    "UnityEngine.Playables.PlayableHandle::GetPlayableType_Injected": ["pointer", ["pointer"]],
+    "UnityEngine.Playables.PlayableHandle::GetInputCount_Injected": ["int", ["pointer"]],
+    "UnityEngine.Playables.PlayableHandle::GetInputHandle_Injected": ["void", ["pointer", "int", "pointer"]],
+    "UnityEngine.Playables.PlayableHandle::GetInputWeightFromIndex_Injected": ["float", ["pointer", "int"]]
+  };
+  var TAKE_RING = 4096, TAKE_ERRORS = 16, TAKE_JOINTS = 16, TAKE_PROBES = 16, TAKE_LAYERS = 16;
+  var TAKE_FIELDS = ["frame", "directorTime", "unityTime", "deltaTime", "realtime", "joints", "probes", "weights"];
+  var TAKE = { ring: [], dropped: 0, duplicates: 0, running: false, armed: false, stopped: false, leaseUntil: 0,
+    leaseFrame: -1, ticks: 0, starts: 0, errors: 0, lastError: null, lastFrame: null, spec: null, director: null,
+    loads: [], graph: null, searches: 0 };
+  var takeFunctions = {};
+
+  function takeIcall(name) {
+    var spec = TAKE_ICALLS[name];
+    if (!spec || DENY.test(String(name).split("::")[1] || "")) throw new Error("MVDUMP_POLICY_NOT_ALLOWED:" + name);
+    if (!takeFunctions.hasOwnProperty(name)) {
+      var entry = null, api = typeof Il2Cpp !== "undefined" ? Il2Cpp.api : null;
+      if (api && api.resolveInternalCall) {
+        var handle = api.resolveInternalCall(Memory.allocUtf8String(name));
+        if (handle && !handle.isNull()) entry = new NativeFunction(handle, spec[0], spec[1]);
+      }
+      takeFunctions[name] = entry;
+    }
+    if (!takeFunctions[name]) throw new Error("MVDUMP_ICALL_UNAVAILABLE:" + name);
+    return takeFunctions[name];
+  }
+  function takeCall(ctx, name) {
+    var fn = takeIcall(name), args = Array.prototype.slice.call(arguments, 2);
+    if (ctx) ctx.calls++;
+    return fn.apply(null, args);
+  }
+  // A 16-byte engine handle struct (IntPtr m_Handle, UInt32 m_Version) as plain JSON, and back.
+  function handleOf(memory) { return { pointer: memory.readPointer().toString(), version: memory.add(8).readU32() }; }
+  function handleMemory(handle) {
+    var memory = Memory.alloc(16);
+    memory.writePointer(ptr(handle.pointer));
+    memory.add(8).writeU32(handle.version);
+    return memory;
+  }
+  function validPlayable(ctx, handle) {
+    return !!handle && !!takeCall(ctx, "UnityEngine.Playables.PlayableHandle::IsValid_Injected", handleMemory(handle));
+  }
+  function typeObject(name) {
+    var klass = H.findClass(name, true);
+    return klass ? klass.type.object.handle : null;
+  }
+  function f32s(value, count) {
+    if (!value || !value.handle || (typeof value.isNull === "function" && value.isNull())) return null;
+    var out = [];
+    for (var i = 0; i < count; i++) {
+      var n = value.handle.add(4 * i).readFloat();
+      out.push(isFinite(n) ? n : null);
+    }
+    return out;
+  }
+  function takeDirector(ctx) {
+    var klass = cls(ctx, "LiveMusicMachine"), machine = klass ? liveRef(staticValue(klass, "instance")) : null;
+    var sync = machine ? synchronizerOf(machine) : null;
+    return sync ? liveRef(fv(sync, "timelineDirector")) : null;
+  }
+  function takeRig(ctx, spec) {
+    var go = refValue(inv(ctx, "UnityEngine.GameObject", "Find", null, [Il2Cpp.string(spec.rig)]));
+    return alive(go) ? trOf(ctx, go) : null;
+  }
+  function takeChild(ctx, rig, path) {
+    var child = path ? refValue(inv(ctx, "UnityEngine.Transform", "Find", rig, [Il2Cpp.string(path)])) : rig;
+    return alive(child) ? child : null;
+  }
+  function takeJoint(ctx, rig, path) {
+    var joint = takeChild(ctx, rig, path), T = "UnityEngine.Transform";
+    if (!joint) return null;
+    var position = f32s(inv(ctx, T, "get_localPosition", joint), 3), rotation = f32s(inv(ctx, T, "get_localRotation", joint), 4);
+    var scale = f32s(inv(ctx, T, "get_localScale", joint), 3);
+    return position && rotation && scale ? position.concat(rotation, scale) : null;
+  }
+  function takeProbe(ctx, rig, probe) {
+    var node = takeChild(ctx, rig, probe.path), T = "UnityEngine.Transform";
+    if (!node) return null;
+    if (probe.kind === "localPosition" || probe.kind === "localScale") return f32s(inv(ctx, T, "get_" + probe.kind, node), 3);
+    if (probe.kind === "localRotation") return f32s(inv(ctx, T, "get_localRotation", node), 4);
+    var go = refValue(inv(ctx, "UnityEngine.Component", "get_gameObject", node));
+    if (probe.kind === "activeSelf") return alive(go) ? !!inv(ctx, "UnityEngine.GameObject", "get_activeSelf", go) : null;
+    if (probe.kind !== "materialFloat" && probe.kind !== "materialColor") return null;
+    var draws = componentsOf(ctx, node, H.findClass("UnityEngine.Renderer", true), 1);
+    var materials = draws.length === 1 ? items(inv(ctx, "UnityEngine.Renderer", "get_sharedMaterials", draws[0]), 4) : [];
+    var material = materials.length ? materials[Math.min(materials.length - 1, probe.material || 0)] : null;
+    var id = inv(ctx, "UnityEngine.Shader", "PropertyToID", null, [Il2Cpp.string(probe.property)]);
+    if (!alive(material) || !inv(ctx, "UnityEngine.Material", "HasProperty", material, [id])) return null;
+    return probe.kind === "materialFloat" ? inv(ctx, "UnityEngine.Material", "GetFloat", material, [id])
+      : f32s(inv(ctx, "UnityEngine.Material", "GetColor", material, [id]), 4);
+  }
+
+  // The child override tracks under their parent AnimationTrack, read through fields after the graph was built.
+  function takeTracks(ctx, director, prefix) {
+    var asset = g(ctx, "UnityEngine.Playables.PlayableDirector", "get_playableAsset", director);
+    if (!alive(asset)) return { missing: "playableAsset" };
+    var tracks = timelineTracks(asset), out = { tracks: [] };
+    function number(clip, name) { var v = fv(clip, name); return typeof v === "number" && isFinite(v) ? v : null; }
+    tracks.forEach(function (entry) {
+      var track = entry.track, name = alive(track) ? nameOf(ctx, track) : null;
+      if (entry.parent === null || typeof name !== "string" || name.indexOf(prefix) !== 0) return;
+      var parent = tracks[entry.parent].track;
+      var row = { name: name, depth: entry.depth, parent: alive(parent) ? nameOf(ctx, parent) : null,
+        parentChildren: listItems(fv(parent, "m_Children"), 64).total, class: H.fullType(track), clips: [] };
+      var clips = listItems(fv(track, "m_Clips"), 4096);
+      row.clipCount = clips.total !== undefined ? clips.total : clips.length;
+      clips.forEach(function (clip) {
+        if (!isObj(clip)) return;
+        var playable = fv(clip, "m_Asset"), animation = alive(playable) ? fv(playable, "m_Clip") : null;
+        row.clips.push({ start: number(clip, "m_Start"), duration: number(clip, "m_Duration"),
+          clipIn: number(clip, "m_ClipIn"), timeScale: number(clip, "m_TimeScale"),
+          preExtrapolationMode: enumInt(fv(clip, "m_PreExtrapolationMode")),
+          postExtrapolationMode: enumInt(fv(clip, "m_PostExtrapolationMode")),
+          preExtrapolationTime: number(clip, "m_PreExtrapolationTime"),
+          postExtrapolationTime: number(clip, "m_PostExtrapolationTime"),
+          easeIn: number(clip, "m_EaseInDuration"), easeOut: number(clip, "m_EaseOutDuration"),
+          blendIn: number(clip, "m_BlendInDuration"), blendOut: number(clip, "m_BlendOutDuration"),
+          name: str(fv(clip, "m_DisplayName")), animation: alive(animation) ? nameOf(ctx, animation) : null });
+      });
+      out.tracks.push(row);
+    });
+    return out;
+  }
+
+  // The graph's outputs, the AnimationPlayableOutput of the stage rig and the layer mixer below its track port.
+  function takeGraph(ctx, director, spec) {
+    var graph = Memory.alloc(16), D = "UnityEngine.Playables.PlayableDirector";
+    if (!alive(director) || !isA(director, H.findClass(D, true))) return { missing: "director" };
+    takeCall(ctx, D + "::GetGraphHandle_Injected", director.handle, graph);
+    if (!takeCall(ctx, "UnityEngine.Playables.PlayableGraph::IsValid_Injected", graph)) return { missing: "graph" };
+    var count = takeCall(ctx, "UnityEngine.Playables.PlayableGraph::GetOutputCount_Injected", graph);
+    var animationOutput = typeObject("UnityEngine.Animations.AnimationPlayableOutput");
+    var layerMixer = typeObject("UnityEngine.Animations.AnimationLayerMixerPlayable");
+    var out = { outputCount: count, outputs: [], stage: null,
+      types: { animationOutput: !!animationOutput, layerMixer: !!layerMixer } };
+    for (var i = 0; i < Math.min(count, 64); i++) {
+      var output = Memory.alloc(16), row = { index: i };
+      takeCall(ctx, "UnityEngine.Playables.PlayableGraph::GetOutputInternal_Injected", graph, i, output);
+      out.outputs.push(row);
+      if (!takeCall(ctx, "UnityEngine.Playables.PlayableOutputHandle::IsValid_Injected", output)) continue;
+      var type = takeCall(ctx, "UnityEngine.Playables.PlayableOutputHandle::GetPlayableOutputType_Injected", output);
+      row.animation = !!animationOutput && !type.isNull() && type.equals(animationOutput);
+      row.weight = takeCall(ctx, "UnityEngine.Playables.PlayableOutputHandle::GetWeight_Injected", output);
+      if (!row.animation) continue;
+      var target = takeCall(ctx, "UnityEngine.Animations.AnimationPlayableOutput::InternalGetTarget", output);
+      var animator = target.isNull() ? null : new Il2Cpp.Object(target);
+      row.target = alive(animator) ? nameOf(ctx, animator) : null;
+      if (row.target !== spec.rig || out.stage) continue;
+      var source = Memory.alloc(16);
+      takeCall(ctx, "UnityEngine.Playables.PlayableOutputHandle::GetSourcePlayable_Injected", output, source);
+      var port = takeCall(ctx, "UnityEngine.Playables.PlayableOutputHandle::GetSourceOutputPort_Injected", output);
+      var stage = { output: handleOf(output), outputIndex: i, timeline: handleOf(source), port: port, chain: [], mixer: null };
+      var node = stage.timeline, index = port;
+      for (var depth = 0; depth < 6 && validPlayable(ctx, node); depth++) {
+        var memory = handleMemory(node), inputs = takeCall(ctx, "UnityEngine.Playables.PlayableHandle::GetInputCount_Injected", memory);
+        if (index >= inputs) break;
+        var child = Memory.alloc(16);
+        takeCall(ctx, "UnityEngine.Playables.PlayableHandle::GetInputHandle_Injected", memory, index, child);
+        node = handleOf(child);
+        if (!validPlayable(ctx, node)) break;
+        var childMemory = handleMemory(node);
+        var childType = takeCall(ctx, "UnityEngine.Playables.PlayableHandle::GetPlayableType_Injected", childMemory);
+        var childInputs = takeCall(ctx, "UnityEngine.Playables.PlayableHandle::GetInputCount_Injected", childMemory);
+        var isLayer = !!layerMixer && !childType.isNull() && childType.equals(layerMixer);
+        stage.chain.push({ inputs: childInputs, layerMixer: isLayer });
+        // Without the layer mixer type in the metadata, the first node that mixes several inputs stands in.
+        if (isLayer || (!layerMixer && childInputs > 1)) { stage.mixer = node; stage.mixerBy = isLayer ? "type" : "inputs"; break; }
+        if (childInputs !== 1) break;
+        index = 0;
+      }
+      out.stage = stage;
+    }
+    return out;
+  }
+  function takeWeights(ctx, stage) {
+    if (!stage || !stage.mixer || !validPlayable(ctx, stage.mixer) || !validPlayable(ctx, stage.timeline)) return null;
+    var output = handleMemory(stage.output), mixer = handleMemory(stage.mixer), timeline = handleMemory(stage.timeline);
+    if (!takeCall(ctx, "UnityEngine.Playables.PlayableOutputHandle::IsValid_Injected", output)) return null;
+    var inputs = takeCall(ctx, "UnityEngine.Playables.PlayableHandle::GetInputCount_Injected", mixer), layers = [];
+    for (var i = 0; i < Math.min(inputs, TAKE_LAYERS); i++) {
+      layers.push(takeCall(ctx, "UnityEngine.Playables.PlayableHandle::GetInputWeightFromIndex_Injected", mixer, i));
+    }
+    var trackInputs = takeCall(ctx, "UnityEngine.Playables.PlayableHandle::GetInputCount_Injected", timeline);
+    return { output: takeCall(ctx, "UnityEngine.Playables.PlayableOutputHandle::GetWeight_Injected", output),
+      track: stage.port < trackInputs ? takeCall(ctx, "UnityEngine.Playables.PlayableHandle::GetInputWeightFromIndex_Injected",
+        timeline, stage.port) : null, layerCount: inputs, layers: layers };
+  }
+
+  function takeRow(ctx, spec) {
+    var T = "UnityEngine.Time", director = takeDirector(ctx), row = [null, null, null, null, null, null, null, null];
+    row[0] = inv(ctx, T, "get_frameCount", null, []);
+    row[2] = inv(ctx, T, "get_time", null, []);
+    row[3] = inv(ctx, T, "get_deltaTime", null, []);
+    row[4] = inv(ctx, T, "get_realtimeSinceStartup", null, []);
+    if (!director) return row;
+    row[1] = inv(ctx, "UnityEngine.Playables.PlayableDirector", "get_time", director, []);
+    var id = iid(director);
+    if (TAKE.director !== id) { TAKE.director = id; TAKE.graph = null; TAKE.searches = 0; }
+    // Discover the stage output once its graph exists (and again if the engine rebuilds it), then read the child
+    // tracks back: the clip rows are read after the graph was built from them.
+    if ((!TAKE.graph || !TAKE.graph.stage || !TAKE.graph.stage.mixer || !validPlayable(ctx, TAKE.graph.stage.mixer)) &&
+        TAKE.searches < 64) {
+      TAKE.searches++;
+      var load = { frame: row[0], directorTime: row[1], director: id };
+      try { TAKE.graph = load.graph = takeGraph(ctx, director, spec); } catch (error) { TAKE.graph = null; load.graphError = short(error); }
+      if (TAKE.graph && TAKE.graph.stage && TAKE.graph.stage.mixer) {
+        try { load.tracks = takeTracks(ctx, director, spec.trackPrefix); } catch (error) { load.tracksError = short(error); }
+      }
+      TAKE.loads.push(load);
+    }
+    var rig = takeRig(ctx, spec);
+    if (rig) {
+      row[5] = spec.joints.map(function (joint) { try { return takeJoint(ctx, rig, joint.path); } catch (_) { return null; } });
+      row[6] = spec.probes.map(function (probe) { try { return takeProbe(ctx, rig, probe); } catch (_) { return null; } });
+    }
+    try { row[7] = takeWeights(ctx, TAKE.graph && TAKE.graph.stage); } catch (error) { ctx.err("weights", error); }
+    return row;
+  }
+  function takeArm() {
+    TAKE.armed = true; TAKE.running = true;
+    H.onMain(takeTick).then(null, function (error) { TAKE.armed = false; TAKE.running = false; TAKE.lastError = short(error); });
+  }
+  function takeTick() {
+    TAKE.armed = false;
+    if (TAKE.stopped || !TAKE.spec) { TAKE.running = false; return true; }
+    var ctx = new Ctx("frame", { budget: { soft: 10, hard: 20 } }), row = null;
+    try { row = takeRow(ctx, TAKE.spec); } catch (error) { TAKE.errors++; TAKE.lastError = short(error); }
+    if (ctx.errors.length) { TAKE.errors++; TAKE.lastError = ctx.errors[0].at + ": " + ctx.errors[0].error; }
+    if (row && typeof row[0] === "number") {
+      if (TAKE.lastFrame !== null && row[0] <= TAKE.lastFrame) TAKE.duplicates++;
+      else {
+        TAKE.lastFrame = row[0];
+        TAKE.ring.push(row);
+        if (TAKE.ring.length > TAKE_RING) { TAKE.ring.shift(); TAKE.dropped++; }
+      }
+    }
+    TAKE.ticks++;
+    var frame = row ? row[0] : null;
+    if (TAKE.stopped || Date.now() > TAKE.leaseUntil || (typeof frame === "number" && frame > TAKE.leaseFrame) ||
+        TAKE.errors > TAKE_ERRORS) {
+      TAKE.running = false;
+      return true;
+    }
+    takeArm();
+    return true;
+  }
+  function takeSpec(options) {
+    var spec = options && typeof options === "object" ? options : {};
+    function path(value) { return typeof value === "string" && value.length <= 512 && !/\\/.test(value) ? value : null; }
+    var joints = Array.isArray(spec.joints) ? spec.joints.slice(0, TAKE_JOINTS) : [];
+    var probes = Array.isArray(spec.probes) ? spec.probes.slice(0, TAKE_PROBES) : [];
+    var kinds = ["localPosition", "localRotation", "localScale", "activeSelf", "materialFloat", "materialColor"];
+    return { rig: typeof spec.rig === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(spec.rig) ? spec.rig : "ElichikaStageRig",
+      trackPrefix: typeof spec.trackPrefix === "string" && spec.trackPrefix ? spec.trackPrefix.slice(0, 64) : "ElichikaTake/",
+      joints: joints.filter(function (joint) { return joint && path(joint.path) !== null; })
+        .map(function (joint) { return { name: String(joint.name || joint.path).slice(0, 120), path: joint.path }; }),
+      probes: probes.filter(function (probe) { return probe && path(probe.path) !== null && kinds.indexOf(probe.kind) >= 0 &&
+          (probe.kind.indexOf("material") !== 0 || /^_[A-Za-z0-9_]{1,63}$/.test(String(probe.property))); })
+        .map(function (probe) { return { name: String(probe.name || probe.path).slice(0, 120), path: probe.path, kind: probe.kind,
+          property: probe.property, material: clampInt(probe.material, 0, 3, 0) }; }),
+      leaseMs: clampInt(spec.leaseMs, 500, 60000, 5000), leaseFrames: clampInt(spec.leaseFrames, 1, 7200, 600) };
+  }
+  function takeDrain() {
+    var out = { fields: TAKE_FIELDS.slice(), running: TAKE.running, stopped: TAKE.stopped, ticks: TAKE.ticks, starts: TAKE.starts,
+      errors: TAKE.errors, lastError: TAKE.lastError, dropped: TAKE.dropped, duplicates: TAKE.duplicates, ring: TAKE_RING,
+      joints: TAKE.spec ? TAKE.spec.joints : [], probes: TAKE.spec ? TAKE.spec.probes : [], loads: TAKE.loads, rows: TAKE.ring };
+    TAKE.ring = []; TAKE.loads = []; TAKE.dropped = 0; TAKE.duplicates = 0;
+    return out;
+  }
+  // {lease: spec} starts or renews the per-frame ring ({rig, trackPrefix, joints: [{name, path}], probes: [{name, path,
+  // kind, property, material}], leaseMs, leaseFrames}; paths relative to the rig); {stop: true} ends it. Both return
+  // (and empty) the rows and load readbacks gathered since the last drain.
+  rpc.exports.registeredstoredtakes = function (options) {
+    requireReady();
+    options = options || {};
+    return H.onMain(function () {
+      if (options.stop === true) { TAKE.stopped = true; TAKE.leaseUntil = 0; return takeDrain(); }
+      if (options.lease && typeof options.lease === "object") {
+        var ctx = new Ctx("frame", { budget: { soft: 10, hard: 20 } }), spec = takeSpec(options.lease);
+        TAKE.spec = spec;
+        TAKE.stopped = false;
+        TAKE.leaseUntil = Date.now() + spec.leaseMs;
+        TAKE.leaseFrame = Number(inv(ctx, "UnityEngine.Time", "get_frameCount", null, [])) + spec.leaseFrames;
+        if (TAKE.errors > TAKE_ERRORS) TAKE.errors = 0;
+        if (!TAKE.running && !TAKE.armed) { TAKE.starts++; takeArm(); }
+      }
+      return takeDrain();
+    });
+  };

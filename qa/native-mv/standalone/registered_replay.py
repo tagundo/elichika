@@ -496,6 +496,56 @@ def require_standalone(context):
             "The standalone Android PID did not load the original Unity and IL2CPP libraries.")
 
 
+class StoredTakeCapture:
+    """QA only (stored SIFAC stage takes, G6): drain the observer's per-frame stored take ring into a JSON-lines file.
+
+    Enabled by REGISTERED_STANDALONE_STORED_TAKES (the probe spec JSON: rig, joints, probes) and
+    REGISTERED_STANDALONE_STORED_TAKES_CAPTURE (a new file). Each drain is one line {"loads", "rows", ...}; a failed
+    drain is counted and never fails the playback proof, which stays the registered MV check."""
+
+    def __init__(self, context, spec_path, capture_path):
+        with open(spec_path, "rb") as source:
+            raw = source.read(1 << 20)
+        self.spec = json.loads(raw)
+        require(isinstance(self.spec, dict), "Choose a stored take probe spec object.")
+        self.context = context
+        self.stream = open(capture_path, "x", encoding="utf-8")
+        self.summary = {"drains": 0, "rows": 0, "loads": 0, "dropped": 0, "duplicates": 0, "errors": 0,
+                        "rpcErrors": 0, "file": Path(capture_path).name}
+
+    def drain(self, options):
+        try:
+            drained = self.context["rpc"](lambda: self.context["agent"]().exports_sync.registeredstoredtakes(options),
+                                          timeout=8)
+        except Exception:  # QA capture only: the proof records the count, not the private error text
+            self.summary["rpcErrors"] += 1
+            return
+        self.stream.write(json.dumps(drained, allow_nan=False, separators=(",", ":")) + "\n")
+        self.summary["drains"] += 1
+        self.summary["rows"] += len(drained.get("rows", ()))
+        self.summary["loads"] += len(drained.get("loads", ()))
+        for key in ("dropped", "duplicates"):
+            self.summary[key] += int(drained.get(key) or 0)
+        self.summary["errors"] = int(drained.get("errors") or 0)
+
+    def renew(self):
+        self.drain({"lease": self.spec})
+
+    def close(self):
+        try:
+            self.drain({"stop": True})
+        finally:
+            self.stream.close()
+        return self.summary
+
+
+def stored_take_capture(context):
+    spec, capture = (os.getenv(name) for name in ("REGISTERED_STANDALONE_STORED_TAKES",
+                                                  "REGISTERED_STANDALONE_STORED_TAKES_CAPTURE"))
+    require(bool(spec) == bool(capture), "Set both stored take probe variables or neither.")
+    return StoredTakeCapture(context, spec, capture) if spec else None
+
+
 def run_registered(context):
     result = context["result"]
     out = Path(os.environ["REGISTERED_STANDALONE_METRICS"])
@@ -503,7 +553,7 @@ def run_registered(context):
     observe_depth = os.getenv("REGISTERED_STANDALONE_OBSERVE_DEPTH") == "1"
     if observe_depth:
         proof["cameraDepthProbe"] = {"sampling": "unity-main-thread-rpc", "early": [], "around46s": [], "around48s": []}
-    playback = None
+    playback = capture = None
     try:
         target = target_from_fixture(Path(os.environ["REGISTERED_STANDALONE_FIXTURE"]))
         require(result.get("target_live") == target["live"] and not result.get("fallback_from"),
@@ -518,6 +568,7 @@ def run_registered(context):
         proof.update(package=PACKAGE, liveId=target["live"], assetId=target["asset"], originalDeckVerified=True,
                      standaloneProcessVerified=True)
         playback = Playback(target)
+        capture = stored_take_capture(context)
         deadline = time.monotonic() + target["duration"] + 75
         context["lifetime"]("registered-start")
         while not playback.finished and time.monotonic() < deadline:
@@ -526,6 +577,8 @@ def run_registered(context):
                 target["stageTransform"], observe_depth, playback.stage_shafts is not None,
                 playback.stage_cracker is not None), timeout=8)
             playback.observe(sample, time.monotonic())
+            if capture is not None:
+                capture.renew()
             if observe_depth and "cameraDepth" in sample:
                 seconds = sample["seconds"]
                 window = "early" if seconds <= 5 else "around46s" if seconds < 48 else "around48s"
@@ -558,6 +611,8 @@ def run_registered(context):
     finally:
         if playback is not None:
             proof.update(playback.snapshot())
+        if capture is not None:
+            proof["storedTakeCapture"] = capture.close()
         try:
             context["release_observers"]()
         finally:

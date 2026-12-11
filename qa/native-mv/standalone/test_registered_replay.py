@@ -194,6 +194,58 @@ class RegisteredReplayTest(unittest.TestCase):
         self.assertNotIn("private observer error", json.dumps(proof))
         context["release_observers"].assert_called_once()
 
+    def test_stored_take_capture_drains_every_poll_and_never_fails_the_proof(self):
+        target = {**TARGET, "stageTransform": False}
+        agent = Mock()
+        agent.exports_sync.registeredmv.side_effect = [sample(1), sample(1, frame=31), RuntimeError("private observer error")]
+        first = {"rows": [[60, 0.5, None, None, None, [[0, 1, 2, 0, 0, 0, 1, 1, 1, 1]], [True], None]] * 3,
+                 "loads": [{"frame": 60}], "dropped": 0, "duplicates": 1, "errors": 0}
+        last = {"rows": [], "loads": [], "dropped": 2, "duplicates": 0, "errors": 1}
+        agent.exports_sync.registeredstoredtakes.side_effect = [first, RuntimeError("private drain error"), last]
+        context = {"result": {"target_live": TARGET["live"], "mv_selection": {
+            "music": {"verified": True}, "deck": {"verified": True, "originalDeck": True}}},
+            "lifetime": Mock(), "release_observers": Mock(), "save": Mock(), "agent": lambda: agent,
+            "rpc": lambda call, timeout: call()}
+        with TemporaryDirectory() as temporary:
+            path, spec, capture = (Path(temporary) / name for name in ("proof.json", "spec.json", "capture.jsonl"))
+            spec.write_text(json.dumps({"rig": "ElichikaStageRig", "joints": [{"name": "flag", "path": "a/flag"}]}))
+            variables = {"REGISTERED_STANDALONE_FIXTURE": temporary, "REGISTERED_STANDALONE_METRICS": str(path),
+                         "REGISTERED_STANDALONE_STORED_TAKES": str(spec),
+                         "REGISTERED_STANDALONE_STORED_TAKES_CAPTURE": str(capture)}
+            with patch.dict(os.environ, variables), patch("registered_replay.target_from_fixture", return_value=target), (
+                    patch("registered_replay.require_standalone")), patch("registered_replay.time.sleep"):
+                run_registered(context)
+            proof = json.loads(path.read_bytes())
+            lines = [json.loads(line) for line in capture.read_text().splitlines()]
+        self.assertEqual(proof["storedTakeCapture"], {"drains": 2, "rows": 3, "loads": 1, "dropped": 2, "duplicates": 1,
+                                                      "errors": 1, "rpcErrors": 1, "file": "capture.jsonl"})
+        self.assertEqual(lines, [first, last])
+        self.assertEqual(agent.exports_sync.registeredstoredtakes.call_args_list[0].args,
+                         ({"lease": {"rig": "ElichikaStageRig", "joints": [{"name": "flag", "path": "a/flag"}]}},))
+        self.assertEqual(agent.exports_sync.registeredstoredtakes.call_args_list[-1].args, ({"stop": True},))
+        self.assertEqual((proof["status"], proof["failureType"]), ("failed", "RuntimeError"))
+        self.assertNotIn("private", json.dumps(proof))
+        context["release_observers"].assert_called_once()
+
+    def test_stored_take_capture_needs_both_variables(self):
+        target = {**TARGET, "stageTransform": False}
+        context = {"result": {"target_live": TARGET["live"], "mv_selection": {
+            "music": {"verified": True}, "deck": {"verified": True, "originalDeck": True}}},
+            "lifetime": Mock(), "release_observers": Mock(), "save": Mock(), "agent": Mock(), "rpc": Mock()}
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary) / "proof.json"
+            with patch.dict(os.environ, {"REGISTERED_STANDALONE_FIXTURE": temporary,
+                                         "REGISTERED_STANDALONE_METRICS": str(path),
+                                         "REGISTERED_STANDALONE_STORED_TAKES": str(path)}), (
+                    patch("registered_replay.target_from_fixture", return_value=target)), (
+                    patch("registered_replay.require_standalone")):
+                os.environ.pop("REGISTERED_STANDALONE_STORED_TAKES_CAPTURE", None)
+                run_registered(context)
+            proof = json.loads(path.read_bytes())
+        self.assertEqual((proof["status"], proof["failureType"]), ("failed", "ValueError"))
+        self.assertNotIn("storedTakeCapture", proof)
+        context["rpc"].assert_not_called()
+
     def test_selects_only_the_live_original_tab(self):
         original = {"deckType": 1, "liveMasterId": 93000, "toggle": {"isOn": False},
                     "target": {"path": "target/Original", "visible": True, "hit": {"hittable": True}}}
