@@ -12,7 +12,8 @@ graph the child override tracks' TimelineClips as read back at runtime. Criteria
   frames of the MV load before that may have no graph yet (U2);
 - joints: at the director time of the frame (or of the frame before, when the capture runs ahead of the animation
   update; the better alignment is reported) each stored property equals the stored model on the Timeline clock
-  (``timeline_clocks`` then ``stored_values``): translation and scale within |E'| (ulp32(t) + ulp32(tau)) + 8 ulp32,
+  (``timeline_clocks`` then ``stored_values``): translation and scale within |E'| (s ulp32(t) + ulp32(tau)) + 8 ulp32
+  (s: the clip's timeScale, 2 for the engine rows of ``stage_stored_takes.ENGINE_STORED_RULE``),
   rotations within 1e-3 degrees with a norm of 1 +- 1e-6 (U3, U4, U8); within 1/60 s of a clip start one frame
   per boundary may differ (a one-frame blend at a clip boundary, U5), and is reported apart;
 - main layer (U1): a probe of a main-clip binding equals that binding as the device plays it. With ``--timeline``
@@ -169,13 +170,14 @@ def check_weights(rows):
 
 
 def stored_expectation(document, times):
-    """Per group (clips, taus, values per target) of the Timeline model at director times."""
+    """Per group (clips, taus, values per target, clip time scales) of the Timeline model at director times."""
     out = []
     for group in document["storedTakes"]["groups"]:
         rows = timeline_plan(group, document["duration"])
         index, local = timeline_clocks(rows, times)
         clips = np.array([-1 if k < 0 or rows[k]["clip"] is None else rows[k]["clip"] for k in index], dtype=np.int64)
-        out.append((group, rows, clips, local, stored_values(group, clips, local)))
+        scales = np.array([1. if k < 0 else rows[k]["timeScale"] for k in index])
+        out.append((group, rows, clips, local, stored_values(group, clips, local), scales))
     return out
 
 
@@ -185,7 +187,7 @@ def joint_errors(document, rows, joints, times, valid):
     result = {"translationScale": 0., "rotation": 0., "norm": 0., "violations": 0, "boundaryViolations": 0,
               "boundaryFrames": 0, "badFrames": 0, "boundaryBadFrames": 0, "boundaryExcessFrames": 0,
               "compared": 0, "first": []}
-    starts = sorted({row["start"] for _, plan, _, _, _ in expectation for row in plan})
+    starts = sorted({row["start"] for _, plan, _, _, _, _ in expectation for row in plan})
     near = np.zeros(len(times), dtype=bool)
     for start in starts:
         near |= np.abs(times - start) <= FRAME
@@ -194,7 +196,7 @@ def joint_errors(document, rows, joints, times, valid):
     for column, joint in enumerate(joints):
         actual = np.array([row[5][column] if row[5] and row[5][column] else [np.nan] * 10 for row in rows], dtype=float)
         present = valid & ~np.isnan(actual).any(1)
-        for group, _, clips, taus, values in expectation:
+        for group, _, clips, taus, values, scales in expectation:
             for index, target in enumerate(group["targets"]):
                 if target["path"] != joint["path"]:
                     continue
@@ -210,7 +212,8 @@ def joint_errors(document, rows, joints, times, valid):
                     result["norm"] = max(result["norm"], float(norm.max(initial=0.)))
                 else:
                     rate = local_rates(group, index, clips, taus)
-                    bound = (rate * (ulp32(times) + ulp32(taus)))[:, None] + 8 * ulp32(want)
+                    # a director time step of ulp32(t) moves the take clock by timeScale * ulp32(t) (engine rows: 2)
+                    bound = (rate * (scales * ulp32(times) + ulp32(taus)))[:, None] + 8 * ulp32(want)
                     diff = np.where(present[:, None], np.abs(got - want), 0.)
                     bad = present & (diff > bound).any(1)
                     result["translationScale"] = max(result["translationScale"], float(diff.max(initial=0.)))

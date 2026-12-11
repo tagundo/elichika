@@ -23,11 +23,15 @@ track, or one MVSTG06 group). A group holds channels (joint properties) with an 
 
 A group whose stored keys exceed ``MAX_KEYS`` (per-axis keys of one take clip, the per-group rule of
 ``stream_motion``) is split by sorted bound property into chunks that share the segments.
+
+Engine lanes (``compile_takes(engine=True)``, ``ENGINE_STORED_RULE``): the clips are the same; the segments are one
+row per lane window at the take speed (kind 'window'), one held instant per freeze / kind-3 fade piece (kind 'hold')
+and a 'close' instant where a restoring segment ends after its last row, all on the MVSTG06 segment format above.
 """
 
 from bisect import bisect_right
 from collections import defaultdict
-from math import fmod, inf, isfinite, nextafter
+from math import fmod, frexp, inf, isfinite, nextafter
 from struct import pack, unpack
 
 from stage_scene_fixture import require
@@ -45,6 +49,25 @@ STORED_RULE = ("take_storage='stored': every time-varying take that wins a lane 
                "the finished-cycle pop, at most L for a one-shot) or rest when the segment restores; lanes, "
                "segments, windows and holds are compile_takes' (rate 1.0); channels with one winning-segment "
                "schedule form a group, split by sorted bound property into MAX_KEYS chunks")
+ENGINE_STORED_RULE = (
+    "take_storage='stored' with compile_takes(engine=True) (stage_scene_takes.ENGINE_RULE; user decision: the stage "
+    "take payload limits are not raised, each take is stored once and played looped / replayed as the engine does, "
+    "eboot 0x466190): the take is stored once on take seconds [0, L] at its own fps, as above; the lane table holds "
+    "one row per _windows window of each winning segment (kind 'window': start = window first, stop = window last, "
+    "rate = the activation's values.speed, phase = clipIn * speed, which carries the take advance and the carried "
+    "phase of the lane; repeat off, so the clock runs clipIn*speed + speed*(t - first) and stops at L; endTau = "
+    "min(phase + speed*(last - first), L)), so a loop lane is one row per cycle and a loop-mode 2 finish_cycle_hold "
+    "lane ends on its finished cycle; one held instant per ENGINE_RULE freeze / kind-3 fade piece (kind 'hold': "
+    "[first, next double), phase = endTau = take time, the frozen take time wrapped into the take for a frozen loop, "
+    "held from there to the next row); and, when the segment restores rest at a stop that its last row does not "
+    "reach, a 'close' instant [previous double of stop, stop) that keeps the last pose and restores rest at stop. A "
+    "held instant that the next row starts on is dropped (it is never shown). The speed must be a power of two: then "
+    "speed * (clipIn + (t - first)) == clipIn*speed + speed*(t - first) and the source keys at time / speed sample "
+    "to the same value bit for bit, so the take time of every row equals the unrolled ENGINE_RULE window time * "
+    "speed exactly. The Timeline route writes a window row as one TimelineClip (clipIn = phase, timeScale = speed), "
+    "a one-shot window that outlasts the take is cut at the take end and followed by a zero-length clip with clipIn "
+    "= L, a window row with a gap after it gets a zero-length clip with clipIn = endTau at its stop, and a held "
+    "instant is a zero-length clip with clipIn = its take time, all with Hold extrapolation")
 STORED_CLOCK_GATE_RULE = ("PLAN A2 test 2 on the take clock (stored takes): a lane-frame sample of a translation or "
                           "scale channel passes at |error| <= 1e-4, or, inside a source pop segment, at |error| <= "
                           "|segment slope| * 0.5 ulp(stamp) + 1e-6 with stamp = float32(clipIn_w + t - start_w), the "
@@ -77,7 +100,71 @@ def _ulp32(value):
     return takes._ulp32(value)
 
 
-def _plan_channel(joint, prop, channel_spans, *, rest, path, channel_keys, duration):
+def _engine_rows(segments, joint, prop, *, sample, channel_keys, duration):
+    """``ENGINE_STORED_RULE``: the lane rows of one stored channel under ``stage_scene_takes.ENGINE_RULE`` (rows,
+    pool, first held take time per take, sub-ulp windows)."""
+    rows, pool, first_phase, sub_ulp = [], [], {}, 0
+    pushed = [0]
+
+    def push(row):
+        # A held instant that the next row starts on is never shown (the unrolled points replace it there too).
+        while rows and rows[-1]["kind"] == "hold" and rows[-1]["start"] >= row["start"]:
+            rows.pop()
+        require(not rows or rows[-1]["stop"] <= row["start"],
+                "Stored engine take rows must be ordered and must not overlap.")
+        rows.append(row)
+        pushed[0] += 1
+
+    for segment in segments:
+        span = segment["span"]
+        speed = span["speed"]
+        require(frexp(speed)[0] == .5, f"Stage take '{span['take']}' plays at speed {speed!r}; a stored engine take "
+                                       "needs a power-of-two speed, so that its take clock equals the unrolled one "
+                                       "bit for bit (ENGINE_STORED_RULE).")
+        times, values = channel_keys(span["take"], (joint, prop))
+        pool.extend(values)
+        length = span["length"] * speed  # take seconds, exact for a power-of-two speed
+        windows, holds = takes._segment_pieces(segment)
+        finished = bool(span.get("finished")) and segment["stop"] == span["stop"]
+        restore = span["restore"] and segment["stop"] == span["stop"] and segment["stop"] < duration
+        common = {"take": span["take"], "event": span["event"], "spanStart": span["start"], "rate": speed,
+                  "repeat": False, "length": length, "restoreAtEnd": False, "finished": False}
+        pushed[0] = 0
+        for first, last, clip_in in windows:
+            phase = clip_in * speed
+            end = phase + speed * (last - first)
+            pool.extend((sample(times, values, phase), sample(times, values, end)))
+            sub_ulp += f32(last) == f32(first)
+            first_phase.setdefault(span["take"], phase)
+            push({**common, "kind": "window", "start": first, "stop": last, "phase": phase, "endTau": min(end, length),
+                  "windows": [[first, last, phase]]})
+        piece_end = windows[-1][1] if windows else None
+        for first, last, local in holds:
+            held = local * speed
+            pool.append(sample(times, values, held))
+            first_phase.setdefault(span["take"], held)
+            piece_end = last
+            if first < duration:
+                push({**common, "kind": "hold", "start": first, "stop": nextafter(first, inf),
+                      "phase": min(held, length), "endTau": min(held, length), "windows": []})
+        if not pushed[0]:
+            require(not restore, "A removed stage take does not end on its window.")
+            continue
+        if restore:
+            stop = segment["stop"]
+            require(f32(piece_end) == f32(stop), "A removed stage take does not end on its window.")
+            if rows[-1]["stop"] == stop:
+                rows[-1]["restoreAtEnd"] = True
+            else:
+                before = nextafter(stop, -inf)
+                push({**common, "kind": "close", "start": before, "stop": stop, "phase": rows[-1]["endTau"],
+                      "endTau": rows[-1]["endTau"], "restoreAtEnd": True, "windows": []})
+        if finished:
+            rows[-1]["finished"] = True
+    return rows, pool, first_phase, sub_ulp
+
+
+def _plan_channel(joint, prop, channel_spans, *, rest, path, channel_keys, duration, engine=False):
     """The lane rows, overrides and axis decision of one stored channel (``compile_takes``' per-channel loop)."""
     rotation = prop == "rotation"
     sample = rotations._sample if rotation else takes._sample_vector
@@ -94,6 +181,10 @@ def _plan_channel(joint, prop, channel_spans, *, rest, path, channel_keys, durat
                          "start": span["start"], "stop": span["stop"], "activeSeconds": won,
                          "overriddenBy": [list(row) for row in winners]})
     rows, pool, first_phase, sub_ulp = [], [], {}, 0
+    if engine:
+        rows, pool, first_phase, sub_ulp = _engine_rows(segments, joint, prop, sample=sample,
+                                                        channel_keys=channel_keys, duration=duration)
+        segments = ()
     for segment in segments:
         span = segment["span"]
         times, values = channel_keys(span["take"], (joint, prop))
@@ -142,8 +233,8 @@ def _plan_channel(joint, prop, channel_spans, *, rest, path, channel_keys, durat
 
 
 def _schedule(rows):
-    return tuple((row["take"], row["event"], row["start"], row["stop"], row["phase"], row["repeat"], row["endTau"],
-                  row["restoreAtEnd"], row["finished"]) for row in rows)
+    return tuple((row["take"], row["event"], row["start"], row["stop"], row["phase"], row["rate"], row["repeat"],
+                  row["endTau"], row["restoreAtEnd"], row["finished"], row.get("kind")) for row in rows)
 
 
 def _target_data(plan, take, channel_keys):
@@ -186,12 +277,13 @@ def stored_take_budget(motion):
             "maxKeys": MAX_KEYS, "fits": total <= MAX_KEYS}
 
 
-def compile_stored(stored_channels, *, joints, path_by_name, channel_keys, duration, main_curves):
-    """Return (stored document or None, receipt fields) for the stored channels of ``compile_takes``."""
+def compile_stored(stored_channels, *, joints, path_by_name, channel_keys, duration, main_curves, engine=False):
+    """Return (stored document or None, receipt fields) for the stored channels of ``compile_takes``
+    (``engine``: the lane rows of ``ENGINE_STORED_RULE``)."""
     plans = []
     for (joint, prop), channel_spans in stored_channels:
         plan = _plan_channel(joint, prop, channel_spans, rest=tuple(joints[joint][prop]), path=path_by_name[joint],
-                             channel_keys=channel_keys, duration=duration)
+                             channel_keys=channel_keys, duration=duration, engine=engine)
         if plan is not None:
             plans.append(plan)
     if not plans:
@@ -236,7 +328,8 @@ def compile_stored(stored_channels, *, joints, path_by_name, channel_keys, durat
         segments = [{"clip": order.index(row["take"]), "take": row["take"], "event": row["event"],
                      "start": row["start"], "stop": row["stop"], "phase": row["phase"], "rate": row["rate"],
                      "repeat": row["repeat"], "endTau": row["endTau"], "restoreAtEnd": row["restoreAtEnd"],
-                     "finished": row["finished"], "windows": row["windows"]} for row in rows]
+                     "finished": row["finished"], "windows": row["windows"],
+                     **({"kind": row["kind"]} if "kind" in row else {})} for row in rows]
         lengths = {row["take"]: row["length"] for row in rows}
         name = "+".join(order)
         for chunk_index, chunk in enumerate(chunks):
@@ -260,7 +353,8 @@ def compile_stored(stored_channels, *, joints, path_by_name, channel_keys, durat
                               "phase": row["phase"], "rate": row["rate"], "repeat": row["repeat"],
                               "windows": len(row["windows"]), "endTau": row["endTau"],
                               "hold": "rest" if row["restoreAtEnd"] else row["endTau"],
-                              "finished": row["finished"]} for row in rows]})
+                              "finished": row["finished"], **({"kind": row["kind"]} if "kind" in row else {})}
+                             for row in rows]})
         for plan, target in zip(members, targets):
             overrides.extend(plan["lost"])
             sub_ulp += plan["subUlpWindows"]
@@ -268,7 +362,8 @@ def compile_stored(stored_channels, *, joints, path_by_name, channel_keys, durat
                              "varying": target["varying"], "takes": order, "group": group_index})
     document = {"schema": SCHEMA, "rule": STORED_RULE, "duration": duration, "groups": groups}
     main = sum(len(curve["keys"]) for curve in main_curves)
-    receipt = {"takeStorage": "stored", "storedRule": STORED_RULE, "storedChannels": channels,
+    receipt = {"takeStorage": "stored", "storedRule": STORED_RULE,
+               **({"engineStoredRule": ENGINE_STORED_RULE} if engine else {}), "storedChannels": channels,
                "storedGroups": receipt_groups, "overrides": overrides,
                "storedBudget": {"rule": BUDGET_RULE, "maxKeys": MAX_KEYS, "maxBytes": MAX_BYTES,
                                 "K1": {"mainTransformKeys": main},
@@ -305,7 +400,7 @@ def _stored_pop_samples(plans, channel_keys):
                     frame += 1
                     if exact < first:
                         continue
-                    local = clip_in + (exact - first)
+                    local = clip_in + row["rate"] * (exact - first)
                     stamp = f32(local)
                     index = bisect_right(times, local) - 1
                     if not (0 <= index < len(slopes) and times[index] < local < times[index + 1]):
@@ -368,7 +463,13 @@ def timeline_plan(group, duration):
     at or past the take end (a lane that a higher-order take overrode until or after onset + L resumes there; the
     engine's one-shot clock stays at L, eboot 0x466190) is one zero-length row at the window start with clipIn = L:
     ``ToLocalTime`` gives clipIn + 0 at its start and on its Hold post-extrapolation, so it shows E(L) until the
-    next row, as the lane clock's min(tau, L) does."""
+    next row, as the lane clock's min(tau, L) does.
+
+    Engine rows (``ENGINE_STORED_RULE``, segments with a ``kind``): a window row is one clip at timeScale = rate; a
+    one-shot window that outlasts its take is cut at the first double at which the lane clock reaches L and a
+    zero-length clip with clipIn = L follows it; a window with a gap after it gets a zero-length clip with clipIn =
+    endTau at its stop; a held instant is a zero-length clip with clipIn = its take time; a close instant adds no clip
+    (the clip before it holds until the rest clip)."""
     rows = []
 
     def add(clip, start, end, clip_in, scale):
@@ -376,10 +477,39 @@ def timeline_plan(group, duration):
             rows.append({"clip": clip, "start": start, "duration": _clip_span(start, end), "clipIn": clip_in,
                          "timeScale": scale})
 
+    def instant(clip, start, clip_in, scale):
+        rows.append({"clip": clip, "start": start, "duration": 0., "clipIn": clip_in, "timeScale": scale})
+
     segments = group["segments"]
     add(None, 0., segments[0]["start"], 0., 1.)
     for index, segment in enumerate(segments):
         length = group["clips"][segment["clip"]]["length"]
+        following = segments[index + 1]["start"] if index + 1 < len(segments) else duration
+        kind = segment.get("kind")
+        if kind is not None:  # ENGINE_STORED_RULE rows
+            if kind == "hold":
+                instant(segment["clip"], segment["start"], segment["phase"], segment["rate"])
+            elif kind == "window":
+                (first, last, clip_in), = segment["windows"]
+                cut = clip_in + (last - first) * segment["rate"] > length
+                if cut:
+                    last = first + (length - clip_in) / segment["rate"] if clip_in < length else first
+                    # the first double at which the lane clock clipIn + rate*(t - first) reaches L (it is min(tau, L)
+                    # from there on)
+                    while last > first and clip_in + segment["rate"] * (nextafter(last, -inf) - first) >= length:
+                        last = nextafter(last, -inf)
+                    while clip_in + segment["rate"] * (last - first) < length:
+                        last = nextafter(last, inf)
+                    add(segment["clip"], first, last, clip_in, segment["rate"])
+                    if last < following:
+                        instant(segment["clip"], last, length, segment["rate"])
+                else:
+                    add(segment["clip"], first, last, clip_in, segment["rate"])
+                    if last < following and not segment["restoreAtEnd"] and last < duration:
+                        instant(segment["clip"], last, segment["endTau"], segment["rate"])
+            if segment["restoreAtEnd"]:
+                add(None, segment["stop"], following, 0., 1.)
+            continue
         for first, last, clip_in in segment["windows"]:
             if not segment["repeat"] and clip_in + (last - first) * segment["rate"] > length:
                 if clip_in >= length:

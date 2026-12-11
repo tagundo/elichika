@@ -64,7 +64,8 @@ ENGINE_SONG_RULE = (
     "the switch frame, only (3, 2) from it on; F69 = score_appeal_frame of the song's score PAC); the take lanes add "
     "loop0 'clip_end' and loop2 'finish_cycle_hold'. Material curves: sifac_stage_material_motion."
     "ENGINE_MATERIAL_OPTIONS (activation_speed, cue_fade_expiry 'dispatch_frame') with source_lane_ends and the "
-    "song's removal_hold (ENGINE_SONGS). Transform takes: stage_scene_takes.ENGINE_RULE; constant takes: "
+    "song's removal_hold (ENGINE_SONGS). Transform takes: stage_scene_takes.ENGINE_RULE (unrolled, or with "
+    "take_storage='stored' stored once and replayed: stage_stored_takes.ENGINE_STORED_RULE); constant takes: "
     "sifac_native_stage.SAME_JOINT_RULE (bindings='engine'). Op 201-212: this path compiles no op 2xx command "
     "(compile_cues compiles the op299 lanes and would ignore an op 201-212 event), so an engine song timeline with "
     "any op 201-212 START event is refused; the 4 ENGINE_SONGS timelines have none (op299 only, on tracks (3, 1) and "
@@ -395,7 +396,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     ``compile_takes(take_storage="stored")``): the motion document (and the standalone ``motion.json``) gains
     ``storedTakes``; the main curves keep only the constant and ``HOLD_RULE`` takes. Standalone packs install it as
     Timeline child tracks (``stage_timeline_takes``); the editor packet needs MVSTG06. Without a stored take the
-    output is unchanged. The receipt's ``timeVaryingTakes`` gains the stored groups and ``storedBudget``.
+    output is unchanged. The receipt's ``timeVaryingTakes`` gains the stored groups and ``storedBudget``. With
+    ``engine_song`` the lane rows replay each take at the engine take speed (``stage_stored_takes.ENGINE_STORED_RULE``:
+    one row per window, a held instant per freeze / kind-3 fade frame).
 
     ``env_programs`` (default None = the previous behaviour: a material's MAD environment cube is bound whenever its
     MAD row names one): the path of the PS4 shader archive (shader/ps4/sh_custom.pac). A material keeps its
@@ -410,10 +413,11 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     advance, freeze, BTL clock, frame-0 window and kind-3 fade; the material curves take
     ``ENGINE_MATERIAL_OPTIONS`` and the song's explicit ``removal_hold`` setting (on for 0550 only); the transform
     takes compile with ``compile_takes(engine=True)``. It needs ``time_varying_takes``, ``restore_rest_on_removal``,
-    ``l0_lane_ends``, ``loop2="finish_cycle_hold"``, ``material_lane_ends`` and unrolled takes, a score PAC (for
-    F69), and the song's own scene BTL and score PAC (``ENGINE_SONG_IDENTITY_RULE``: their sha256, F69 and switch
-    frame must be the ones recorded in ``ENGINE_SONGS``). It refuses the cracker particles (their cue model is the
-    (3, 1) one), the spotlight shafts, a timeline with an op 201-212 event and a song whose laser lanes the success
+    ``l0_lane_ends``, ``loop2="finish_cycle_hold"`` and ``material_lane_ends`` (takes unrolled, or stored once and
+    replayed at the take speed with ``take_storage="stored"``: ``stage_stored_takes.ENGINE_STORED_RULE``), a score
+    PAC (for F69), and the song's own scene BTL and score PAC (``ENGINE_SONG_IDENTITY_RULE``: their sha256, F69 and
+    switch frame must be the ones recorded in ``ENGINE_SONGS``). It refuses the cracker particles (their cue model is
+    the (3, 1) one), the spotlight shafts, a timeline with an op 201-212 event and a song whose laser lanes the success
     ending would change (``compile_schedule`` compiles them without an ending). The receipt gains ``engineRules``
     (song, identity, options, F69, switch frame, removal hold and its source, rule texts, laser lanes, the count of
     kind-3 activations whose light values nothing uses, doubts and the gaps of ``ENGINE_SONG_GAPS``).
@@ -459,9 +463,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     if engine_song is not None:
         require(engine_song in ENGINE_SONGS, "Choose a rebuild song with an explicit engine setting (ENGINE_SONGS).")
         require(time_varying_takes and restore_rest_on_removal and l0_lane_ends and loop2 == "finish_cycle_hold"
-                and material_lane_ends and take_storage == "unrolled",
+                and material_lane_ends,
                 "The engine rules need the time-varying takes with the rest restore, the loop-mode 0 lane ends, "
-                "loop2='finish_cycle_hold', the material lane ends and unrolled takes (ENGINE_SONG_RULE).")
+                "loop2='finish_cycle_hold' and the material lane ends (ENGINE_SONG_RULE).")
         require(not include_cracker_particles,
                 "The cracker particles follow the (3, 1) group-5 cues and the old particle model; the success ending "
                 "removes the fail burst and the efx simulator is not wired (ENGINE_SONG_GAPS).")
