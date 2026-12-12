@@ -43,6 +43,13 @@ class ComposeRuleRows(unittest.TestCase):
         budget = {"rule": "auto", "used": "stored", "unrolled": {"keyBudget": {"total": 100010, "maxKeys": 100000}}}
         self.assertIn("would hold 100010 keys, not below 100000", compose_rule_rows("0530", {"takeStorage": budget})[0]
                       ["reason"])
+        # bulk 2026-12-12 0200 (and 0220 at 102893 keys): stored takes by the node alpha budget, built before the rows
+        alpha = {"rule": "auto", "used": "stored", "unrolled": {"refused": (
+            "The stage clip would hold 101124 keys, not below 100000; the node alpha curves are not decimated.")}}
+        row_0200, = compose_rule_rows("0200", {"takeStorage": alpha})
+        self.assertEqual(row_0200["record"], "song:0200/stage/takeStorage")
+        self.assertIn("(The stage clip would hold 101124 keys, not below 100000; the node alpha curves are not "
+                      "decimated); every time-varying take is stored once", row_0200["reason"])
         explicit, = compose_rule_rows("0530", {"takeStorage": {"rule": "stored", "used": "stored"}})
         self.assertIn("The take storage 'stored' was set for this compose", explicit["reason"])
 
@@ -65,6 +72,30 @@ class ComposeRuleRows(unittest.TestCase):
         findings, summary = ledger.gate([], rows)
         self.assertEqual((findings, summary["states"]), ([], {"approximated": 2}))
         self.assertEqual(len(ledger.delivery_note_rows(ledger.document("0340", rows, []))), 2)
+
+
+class P12RuleVersion(unittest.TestCase):
+    """A WORK ledgered before the compose rule rows (bulk 2026-12-12 0200 / 0220, stored takes) runs P12 again."""
+
+    def test_p12_inputs_carry_the_rule_and_an_older_receipt_runs_again(self):
+        with tempfile.TemporaryDirectory() as folder:
+            stage_ledger = Path(folder) / "stage-ledger.json"
+            stage_ledger.write_text("{}\n")
+            run = port_song.Run({"song": "0200", "inputs": {"p0": folder}, "stage": {"ledger": str(stage_ledger)}},
+                                Path(folder) / "work")
+            run.state["P10"] = {"pack": "pack/x.sifasmv", "sha256": "0" * 64}
+            inputs = dict(next(entry for entry in port_song.step_plan(run) if entry[0] == "P12")[1]())
+            self.assertEqual(inputs["rule"], port_song.P12_RULE)
+            self.assertIn("sifac_port_compose_rows", port_song.P12_RULE)
+            older = {key: value for key, value in inputs.items() if key != "rule"}  # P12's inputs before the rule
+            self.assertEqual(set(older), {"pack", "stageLedger"})
+            calls = []
+            run.step("P12", older, [], lambda: calls.append("old") or {"rows": "without takeStorage"})
+            self.assertEqual(run.step("P12", older, [], lambda: calls.append("again")),
+                             {"rows": "without takeStorage"})  # same inputs: resumed
+            self.assertEqual(run.step("P12", inputs, [], lambda: calls.append("new") or {"rows": "with takeStorage"}),
+                             {"rows": "with takeStorage"})
+            self.assertEqual(calls, ["old", "new"])
 
 
 class WorkTemporaryDirectory(unittest.TestCase):

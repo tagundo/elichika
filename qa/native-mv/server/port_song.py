@@ -76,6 +76,10 @@ P9_RULE = ("rows: template m_live.live_member_mapping_id; formation: sifac_port_
            "sifac-port-formation/1; menu row: the stage registry's picker stage")
 # P2's rule version is in a group song's inputs only: the solo template rule is unchanged, so a solo WORK resumes.
 P2_RULE = "template: group rule A-2 (sifac_port_template_pick/1), debug lives excluded (D12), 10015 stage slot (D13)"
+# P12: a WORK ledgered before the compose rule rows (0200 and 0220 of bulk 2026-12-12 composed stored takes) gets them
+# when P12 runs again. A song whose compose took neither decision gets the same ledger bytes, so its P11 resumes.
+P12_RULE = ("rows: sifac_port_compose_rows (song:<id>/stage/takeStorage when the takes were stored, "
+            "song:<id>/stage/nearFade/<node>/preroll per PREROLL_RULE node)")
 
 
 class PortError(RuntimeError):
@@ -963,8 +967,8 @@ def main(argv=None):
 def step_plan(run):
     """[(step, inputs(), outputs(), function)] in run order. Each inputs() is evaluated just before its step runs.
 
-    A step's inputs carry the version of its rule (P0: the chart rule, P9: the member rows and menu row rule), so a
-    WORK made before a rule change runs that step again instead of resuming its old result."""
+    A step's inputs carry the version of its rule (P0: the chart rule, P9: the member rows and menu row rule, P12: the
+    compose rule rows), so a WORK made before a rule change runs that step again instead of resuming its old result."""
     c = run.config
     src = lambda name: run.path("src", name)  # noqa: E731
     p0 = Path(c["inputs"]["p0"])
@@ -1000,7 +1004,8 @@ def step_plan(run):
          lambda: ["p9-fixture/registration.json"], p9_register),
         ("P10", lambda: {"fixture": run.path("p9-fixture/registration.json"), "pac": Path(c["stage"]["pac"])},
          lambda: [], p10_pack),
-        ("P12", lambda: {"pack": canonical(run.state["P10"]), "stageLedger": Path(c["stage"]["ledger"])},
+        ("P12", lambda: {"pack": canonical(run.state["P10"]), "stageLedger": Path(c["stage"]["ledger"]),
+                         "rule": P12_RULE},
          lambda: ["ledger.json"], p12_ledger),
         ("P11", lambda: {"pack": canonical(run.state["P10"]), "ledger": run.path("ledger.json")},
          lambda: ["gates.json"], p11_gates),
