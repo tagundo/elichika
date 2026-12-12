@@ -1,7 +1,7 @@
 """Unit tests for the SIFAC base-port pipeline (port_song.py and its sifac_port_* modules): synthetic inputs only.
 
 Gates covered: node scaling (the fixed nodescale_safe.py ce8a6d65 pin), same-member binding rule, ledger
-completeness, the 96 MiB relay size, the install-removal residue check, the install gate on a real MV-file install
+completeness, the MV install size limit, the install-removal residue check, the install gate on a real MV-file install
 (tests/mv_pack_fixture), the deterministic build tokens, and the music.awb-entry audio intake.
 One optional class runs the fixed gate on a real pilot pack: set PORT_SONG_PILOT_PACK and PORT_SONG_SOURCE_TRAVEL.
 One reads song PACs out of the PS4 live.zip (SIFAC_TEST_LIVE_ZIP) for the chart name rule. Another reads the PS4
@@ -239,15 +239,29 @@ class Lighting(unittest.TestCase):
 
 
 class Size(unittest.TestCase):
-    def test_relay_limit_is_inclusive(self):
+    def test_install_limit_is_inclusive_and_the_relay_lane_is_reported(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "pack"
             with open(path, "wb") as handle:
+                handle.truncate((96 << 20) + 1)
+            result = gates.gate_size(path)
+            self.assertTrue(result["pass"])
+            self.assertFalse(result["relayLane"]["fits"])
+            with open(path, "r+b") as handle:
                 handle.truncate(96 << 20)
+            self.assertTrue(gates.gate_size(path)["relayLane"]["fits"])
+            with open(path, "r+b") as handle:
+                handle.truncate(512 << 20)
             self.assertTrue(gates.gate_size(path)["pass"])
             with open(path, "r+b") as handle:
-                handle.truncate((96 << 20) + 1)
+                handle.truncate((512 << 20) + 1)
             self.assertFalse(gates.gate_size(path)["pass"])
+
+    def test_install_limit_is_the_mv_install_limit(self):
+        sys.path.insert(0, str(HERE.parents[2]))
+        import mv_song_pack
+
+        self.assertEqual(gates.INSTALL_LIMIT, mv_song_pack.MAX_ARCHIVE)
 
 
 class NodeScalingPin(unittest.TestCase):

@@ -12,7 +12,8 @@ G-SM      same member + same costume in several slots, static part (same-member/
 G-LIGHT   performer lighting only through the stage carrier: the pack owns no m_suit / member_model row
           (no slot costume clone) and, when a stage PAC was used, reports the shared-directional carrier.
 G-LEDGER  sifac_port_ledger.gate: no UNMAPPED / NO_REASON / CONFLICT / DONOR / STALE finding.
-G-SIZE    pack bytes <= 100663296 (96 MiB relay lane).
+G-SIZE    pack bytes <= the MV install limit (mv_song_pack.MAX_ARCHIVE, 512 MiB: Install MV, the admin upload and the
+          song library all accept that size). Over 96 MiB (the old device-QA relay lane) is reported as relayLane only.
 G-INSTALL offline install scenarios on a copy of the stock root: fresh, repeat (no change), remove, reinstall.
           The pack is an MV file, so remove uses Remove MV (mv_song_remove), as a player would; MV Studio's own
           removal refuses MV-file installs. After it, every GL catalog row (and userdata.db, when present) must be
@@ -32,7 +33,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-RELAY_LIMIT = 100663296
+RELAY_LIMIT = 100663296  # the old device-QA relay lane: reported, not gated
+INSTALL_LIMIT = 512 << 20  # mv_song_pack.MAX_ARCHIVE
 SLOT_PATH = re.compile(r"^/EntryPoint/Live/Members/Member([1-9]|1[0-2])(/Model)?$")
 GATE_SHA256 = "ce8a6d65b0c0bb100023f59351d211d674e9e1038db4bef925fbf760eae4fce0"
 GATE_DATA_SHA256 = "85edcd0ea7264a2d65714c286ac6ee5e3fed9e4f95b2e429fbc2b79cfe6f0a8d"
@@ -166,7 +168,8 @@ def gate_lighting(pack_result, catalog):
 
 def gate_size(pack):
     size = Path(pack).stat().st_size
-    return {"gate": "G-SIZE", "pass": size <= RELAY_LIMIT, "bytes": size, "limit": RELAY_LIMIT}
+    return {"gate": "G-SIZE", "pass": size <= INSTALL_LIMIT, "bytes": size, "limit": INSTALL_LIMIT,
+            "relayLane": {"limit": RELAY_LIMIT, "fits": size <= RELAY_LIMIT}}
 
 
 def gate_ledger(ledger):
