@@ -26,7 +26,10 @@ Phases (each recorded in OUTDIR/compose/report.json; a failing phase stops the r
   cue_table        compile_cues on the song's BTLB with the stage's motion archive entries (ModTools' default engine
                    clip lookup) and the lane rules of the profile; P1 reads its events. A song whose compiled cues
                    read the gameplay controller palette (kind-1 cues with materialPalette selectorMode 1) is refused
-                   when the palette rule gave no value
+                   when the palette rule gave no value. On a tree with the D02 static stage route (stage_static) a
+                   song that gives the stage no stage command gets no event and the static ledger (cue_tracks), as
+                   prepare_stage does there; an Aqours / Saint Snow stage (op 2xx unit commands) stops here with
+                   NoStageCues unit_stage_commands until the unit stage command compiler is wired
   prepare_stage    sifac_0540_stage.prepare_stage with the profile (below), the song's camera near fade, the palette,
                    and the take storage rule
   install          stage_timeline_transforms.install on the P7 Timeline (node alpha on; the skin template is the
@@ -182,6 +185,27 @@ def controller_palette_reads(tracks):
             if event["duration"] > 0 and cue.get("kind") == 1 and mode.get("selectorMode") == 1:
                 found[cue["id"]] = cue.get("name")
     return dict(sorted(found.items()))
+
+
+def cue_tracks(stage_timeline, cues, options, lanes):
+    """(tracks, static stage ledger or None) of the cue_table phase, compiled as prepare_stage compiles them.
+
+    On a tree with the D02 static stage route (stage_static.stage_cue_tracks, the stage-rule work) a song whose
+    timeline gives the stage no stage command gets no track and the static ledger, as prepare_stage does there; the
+    lane rules apply only to a stage with cues. Without that module (this lineage) compile_cues raises NoStageCues
+    for such a song, as prepare_stage does."""
+    try:
+        from stage_static import stage_cue_tracks
+    except ImportError:
+        from webtools.core.sifac_stage_program import compile_cues
+
+        return compile_cues(stage_timeline, cues, **options, **lanes), None
+    tracks, static = stage_cue_tracks(stage_timeline, cues, **options)
+    if static is None and lanes:
+        from webtools.core.sifac_stage_program import compile_cues
+
+        tracks = compile_cues(stage_timeline, cues, **options, **lanes)
+    return tracks, static
 
 
 def over_budget(motion):
@@ -373,9 +397,9 @@ def compose(args):
                                     reserved={"audio_lead", "tempos", "source_id", "duration", "take_names",
                                               "motion_entries", "take_lengths", "loop0", "loop2"})
             entries = sifac_stage_source.read_motion_entries(pac, expected_sha256=pac_sha)
-            tracks = sifac_stage_program.compile_cues(
-                args.btlb.read_bytes(), stage["sourceCues"], audio_lead=lead, tempos=tempos, source_id="sifac-stage",
-                duration=args.duration, take_names=names, motion_entries=entries, **lanes, **extra)
+            options = {"audio_lead": lead, "tempos": tempos, "source_id": "sifac-stage", "duration": args.duration,
+                       "take_names": names, "motion_entries": entries, **extra}
+            tracks, static = cue_tracks(args.btlb.read_bytes(), stage["sourceCues"], options, lanes)
             rows = []
             for lane in tracks:
                 for event in lane["events"]:
@@ -391,7 +415,7 @@ def compose(args):
                     f"cues {sorted(reads)} read the gameplay controller palette, and the palette rule gives this song "
                     "no value (no centre member)")
             return {"audioLead": lead, "laneOptions": sorted(lanes), "lanes": [lane.get("label") for lane in tracks],
-                    "events": rows, "controllerPaletteReads": reads}
+                    "events": rows, "controllerPaletteReads": reads, **({"staticStage": static} if static else {})}
         report["cues"] = phase("cue_table", cue_table)
         del stage
 

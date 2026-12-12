@@ -120,6 +120,29 @@ class CuesAndStorage(unittest.TestCase):
                               event(1, 1, duration=0, cue_id=24), {"duration": 1.0}]}]
         self.assertEqual(compose.controller_palette_reads(tracks), {21: "c21"})
 
+    def test_cue_tracks_follow_the_static_stage_route_when_the_tree_has_it(self):
+        import types
+
+        calls = []
+        compile_cues = lambda raw, cues, **options: calls.append(("compile", sorted(options))) or ["lane"]  # noqa
+        with mock.patch.dict(sys.modules, {"stage_static": None}), \
+                mock.patch("webtools.core.sifac_stage_program.compile_cues", compile_cues):
+            self.assertEqual(compose.cue_tracks(b"t", [], {"duration": 1}, {"loop0": "clip_end"}), (["lane"], None))
+        self.assertEqual(calls, [("compile", ["duration", "loop0"])])
+        ledger = {"reason": "no_op299"}
+        static = types.ModuleType("stage_static")
+        static.stage_cue_tracks = lambda raw, cues, **options: calls.append(("static", sorted(options))) or ([], ledger)
+        calls.clear()
+        with mock.patch.dict(sys.modules, {"stage_static": static}):
+            self.assertEqual(compose.cue_tracks(b"t", [], {"duration": 1}, {"loop0": "clip_end"}), ([], ledger))
+        self.assertEqual(calls, [("static", ["duration"])])
+        static.stage_cue_tracks = lambda raw, cues, **options: calls.append(("static", sorted(options))) or (["x"], None)
+        calls.clear()
+        with mock.patch.dict(sys.modules, {"stage_static": static}), \
+                mock.patch("webtools.core.sifac_stage_program.compile_cues", compile_cues):
+            self.assertEqual(compose.cue_tracks(b"t", [], {"duration": 1}, {"loop0": "clip_end"}), (["lane"], None))
+        self.assertEqual(calls, [("static", ["duration"]), ("compile", ["duration", "loop0"])])
+
     def test_explicit_storage(self):
         calls = []
         result, receipt = compose.prepare_with_storage(lambda form: calls.append(form) or (form, {}, {}), "stored")
