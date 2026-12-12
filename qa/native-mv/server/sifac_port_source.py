@@ -68,6 +68,7 @@ def music_row(data, music_id):
         if struct.unpack_from("<I", data, offset)[0] != music_id:
             continue
         group, = struct.unpack_from("<I", data, offset + 0x10)
+        unit, = struct.unpack_from("<i", data, offset + 0x14)  # sifac_port_profile.SOURCE_UNITS (-1: other)
         count, = struct.unpack_from("<I", data, offset + 0x18)
         check(1 <= count <= 12, f"music {music_id:04d}: member count {count} is outside 1..12")
         slots = list(struct.unpack_from(f"<{count}i", data, offset + 0x1C))
@@ -75,7 +76,7 @@ def music_row(data, music_id):
         fades = struct.unpack_from("<2i", data, offset + 0x10C)
         preview = struct.unpack_from("<2i", data, offset + 0x114)
         return {"recordOffset": offset, "musicId": music_id, "cueId": struct.unpack_from("<I", data, offset + 4)[0],
-                "group": group, "groupName": GROUPS.get(group), "memberCount": count, "slots": slots,
+                "group": group, "groupName": GROUPS.get(group), "unit": unit, "memberCount": count, "slots": slots,
                 "sourceFrameAtAudioZero": clock, "fieldsAt0x10C": list(fades),
                 "previewWindowCandidateUs": list(preview)}
     raise SourceError(f"music {music_id:04d} has no s_music_datas row")

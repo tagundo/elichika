@@ -22,7 +22,7 @@ from sifac_port_ledger import donor, row
 
 STAGE_GROUP_OP = 299
 SCORE_CHART = "_00_"
-MUSIC_FIELDS = ("+0x104", "+0x10C", "+0x114")  # the s_music_datas fields a base port reads or classifies
+MUSIC_FIELDS = ("+0x14", "+0x104", "+0x10C", "+0x114")  # the s_music_datas fields a base port reads or classifies
 
 
 class RowsError(ValueError):
@@ -80,7 +80,13 @@ def entry_rows(song, entries, *, used):
 
 
 def music_rows(song, music):
-    rows = [row(f"song:{song}/music/+0x104", "music.clock", "converted", handler="sifac_anim_retarget --start",
+    unit = music.get("unit")
+    rows = [row(f"song:{song}/music/+0x14", "music.unit", "converted",
+                handler="sifac_port_profile (checks the cast's unit / group / solo / other case)",
+                target={"unit": unit}) if unit is not None else
+            row(f"song:{song}/music/+0x14", "music.unit", "unread",
+                reason="The P0 receipt predates the unit field; the profile rule ran without the source check."),
+            row(f"song:{song}/music/+0x104", "music.clock", "converted", handler="sifac_anim_retarget --start",
                 target={"sourceFrameAtAudioZero": music["sourceFrameAtAudioZero"]}),
             row(f"song:{song}/music/+0x10C", "music.window", "unread",
                 reason=f"Two int32 values {music['fieldsAt0x10C']} (fade-like); their consumer is not traced."),

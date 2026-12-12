@@ -63,6 +63,20 @@ def extend_root(root):
                            [(mapping, p, m, c, k, 0, x, y, y) for p, m, c, k, x, y in rows])
         db.execute("CREATE TABLE m_suit (id INTEGER PRIMARY KEY, member_m_id INTEGER, model_asset_path TEXT)")
         db.executemany("INSERT INTO m_suit VALUES (?,?,?)", [(suit, member, f"m{suit}") for _, member, suit in ROSTER])
+        # The member tables the profile rule reads, with GL's ids: mu's 1-9 (Printemps 1/3/8, lily white 4/5/7),
+        # Aqours 101-109, two Nijigasaki stand-ins; stock lives 22 / 23 carry the lily white / Printemps deck names.
+        db.execute("CREATE TABLE m_member (id INTEGER PRIMARY KEY, member_group INTEGER)")
+        db.executemany("INSERT INTO m_member VALUES (?,?)", [(member, 1) for member in range(1, 10)] +
+                       [(member, 2) for member in range(101, 110)] + [(204, 3), (207, 3)])
+        db.execute("CREATE TABLE m_member_group (member_group INTEGER PRIMARY KEY, group_name TEXT)")
+        db.executemany("INSERT INTO m_member_group VALUES (?,?)", [(1, "k.m_dic_group_name_muse"),
+                                                                   (2, "k.m_dic_group_name_aqours")])
+        db.execute("CREATE TABLE m_member_unit_detail (id INTEGER PRIMARY KEY, member_m_id INTEGER, member_unit INTEGER)")
+        db.executemany("INSERT INTO m_member_unit_detail (member_m_id, member_unit) VALUES (?,?)",
+                       [(1, 1), (3, 1), (8, 1), (4, 3), (5, 3), (7, 3)])
+        db.execute("UPDATE m_live SET member_unit=3, original_deck_name='k.m_dic_group_name_lily_white' WHERE live_id=22")
+        db.execute("UPDATE m_live SET member_unit=1, original_deck_name='k.m_dic_group_name_printemps' WHERE live_id=23")
+        db.execute("UPDATE m_live SET member_unit=1, original_deck_name='k.m_dic_group_name_printemps' WHERE live_id=21")
     for catalog in sorted(gl.glob("asset_*_*.db")):
         sfx = "i" if catalog.name.startswith("asset_i_") else ""
         bodies = [(key, f"bd_{key}{sfx}") for key in BODY_KEYS]
@@ -175,10 +189,90 @@ class LinkParts(studio.StudioCase):
         with self.assertRaises(register.RegisterError):
             register.deck_stages([], 1000601)
 
+    def profile(self):
+        return dict(zip(register.PROFILE_COLUMNS, studio.query(
+            self.master, f"SELECT {','.join(register.PROFILE_COLUMNS)} FROM m_live WHERE live_id=?",
+            (self.live_id,))[0]))
+
+    def test_the_profile_comes_from_the_cast_not_the_template(self):
+        # Template 21 is a Printemps live (unit 1, its deck name and its own credit); the cast 4/1/3 is no unit.
+        receipt = self.link(source_group=0, source_unit=-1)
+        title = f"k.elichika_mv_studio_{self.live_id}"
+        self.assertEqual(self.profile(), {"member_group": 1, "member_unit": 99,
+                                          "original_deck_name": "k.m_dic_group_name_muse", "copyright": title,
+                                          "source": None, "jacket_asset_path": "jk21", "background_asset_path": "bg21"})
+        self.assertEqual(receipt["profile"]["columns"], self.profile())
+        self.assertEqual(receipt["profile"]["case"], "other")
+        self.assertEqual(receipt["profile"]["sourceUnit"]["agrees"], True)
+        self.assertEqual(set(receipt["profile"]["approximated"]), {"copyright", "jacket_asset_path"})
+
+    def test_unit_solo_and_whole_group_casts(self):
+        lily = [(1, 7, 400701), (2, 5, 400501), (3, 4, 400401)]  # 0690: Nozomi, Rin, Umi
+        with studio.closing_db(self.master) as db:
+            db.executemany("INSERT INTO m_suit VALUES (?,?,?)", [(400701, 7, "m400701"), (400501, 5, "m400501")])
+        receipt = self.link(roster=lily, slots=[7, 5, 4], source_group=0, source_unit=3)
+        self.assertEqual((receipt["profile"]["case"], self.profile()["member_unit"],
+                          self.profile()["original_deck_name"]), ("unit", 3, "k.m_dic_group_name_lily_white"))
+        import sifac_port_profile as profile_rule
+
+        with studio.closing_db(self.master) as db:
+            # The cast decides; a source unit field that names another case is refused.
+            with self.assertRaisesRegex(profile_rule.ProfileError, "SIFAC unit field 1 names unit 1"):
+                profile_rule.cast_profile(db, live_id=self.live_id, cast=[7, 5, 4], slots=[7, 5, 4], source_group=0,
+                                          source_unit=1, base={}, title_key=f"k.elichika_mv_studio_{self.live_id}")
+            self.assertEqual(profile_rule.cast_case(db, [6], group=1, stand_ins=False),
+                             ("solo", None, "k.m_dic_member_name_6"))
+            self.assertEqual(profile_rule.cast_case(db, list(range(1, 10)), group=1, stand_ins=False),
+                             ("group", None, "k.m_dic_group_name_muse"))
+            self.assertEqual(profile_rule.cast_case(db, [8, 1, 3], group=1, stand_ins=False),
+                             ("unit", 1, "k.m_dic_group_name_printemps"))
+            self.assertEqual(profile_rule.cast_case(db, [204, 207], group=2, stand_ins=True),
+                             ("saint-snow", 99, "k.m_dic_group_name_aqours"))
+
+    def test_a_saint_snow_cast_is_other_under_the_aqours_name(self):
+        import sifac_port_profile as profile_rule
+
+        with studio.closing_db(self.master) as db:
+            result = profile_rule.cast_profile(
+                db, live_id=93900, cast=[204, 207], slots=[21, 22], source_group=2, source_unit=10,
+                base={column: f"t_{column}" for column in profile_rule.COLUMNS}, title_key="k.elichika_mv_studio_93900")
+        self.assertEqual(result["columns"]["member_group"], 2)
+        self.assertEqual((result["case"], result["columns"]["member_unit"], result["columns"]["original_deck_name"]),
+                         ("saint-snow", 99, "k.m_dic_group_name_aqours"))
+        self.assertIn("Saint Snow has no GL deck name text", result["approximated"]["original_deck_name"])
+        self.assertIsNone(result["sourceUnit"]["agrees"])
+        # A member of another group without a stand-in slot is refused, as is a name key that is not the pack's.
+        with studio.closing_db(self.master) as db, self.assertRaises(profile_rule.ProfileError):
+            profile_rule.cast_profile(db, live_id=93900, cast=[204, 207], slots=[1, 2], source_group=2,
+                                      base={}, title_key="k.elichika_mv_studio_93900")
+        with studio.closing_db(self.master) as db, self.assertRaises(profile_rule.ProfileError):
+            profile_rule.cast_profile(db, live_id=93900, cast=[1], base={}, title_key="k.song_name_so0001")
+
+    def test_a_sifas_match_supplies_the_credit_and_jacket_but_not_the_unit(self):
+        receipt = self.link(profile_live=22, source_group=0, source_unit=-1)
+        self.assertEqual(self.profile(), {"member_group": 1, "member_unit": 99,
+                                          "original_deck_name": "k.m_dic_group_name_muse",
+                                          "copyright": "k.song_copyright_22", "source": "k.src",
+                                          "jacket_asset_path": "jk22", "background_asset_path": "bg22"})
+        self.assertEqual(receipt["profile"]["matchUnit"], {"member_group": 2, "member_unit": 3,
+                                                           "original_deck_name": "k.m_dic_group_name_lily_white"})
+        self.assertEqual(set(receipt["profile"]["approximated"]), {"jacket_asset_path"})
+
     def test_a_roster_that_is_not_the_slot_order_is_refused(self):
         with self.assertRaises(register.RegisterError):
             self.link(roster=[ROSTER[1], ROSTER[0], ROSTER[2]])
         self.assertEqual(self.rows(), [])  # nothing written: the transaction rolled back
+
+
+# The P9 profile receipt of 0220 (Honoka + Rin: no unit) as sifac_port_profile.cast_profile writes it.
+PROFILE = {"case": "other", "columns": {
+    "member_group": 1, "member_unit": 99, "original_deck_name": "k.m_dic_group_name_muse",
+    "copyright": "k.elichika_mv_studio_93220", "source": None, "jacket_asset_path": "G;", "background_asset_path": "SI"},
+    "decided": {"member_group": "source group", "member_unit": "other", "original_deck_name": "other",
+                "copyright": "pack title key", "source": "none", "jacket_asset_path": "template",
+                "background_asset_path": "template"},
+    "sourceUnit": {"field": -1, "names": ["other", None], "agrees": True},
+    "approximated": {"copyright": "no credit text", "jacket_asset_path": "G8b"}}
 
 
 def ledger_run(folder, formation_receipt):
@@ -199,13 +293,13 @@ def ledger_run(folder, formation_receipt):
     (work / "src-index.json").write_text(json.dumps({"entries": entries, "written": {}}))
     run.state.update({
         "P0": {"score": "score.scd", "inputs": {},
-               "music": {"slots": [1, 5], "sourceFrameAtAudioZero": 1.0, "fieldsAt0x10C": [0, 0],
+               "music": {"slots": [1, 5], "unit": -1, "sourceFrameAtAudioZero": 1.0, "fieldsAt0x10C": [0, 0],
                          "previewWindowCandidateUs": [0, 0]}},
         "P2": {"roster": [[1, 1, 400101], [2, 5, 400501]]},
         "P6": {"scoreLeadMs": 0},
         "P7": {"group": {"lips": [{"slot": 1, "phonemeCues": 3}, {"slot": 2, "phonemeCues": 4}],
                          "camera": {"shots": 2, "mutedOffsets": []}}},
-        "P9": {"formation": formation_receipt, "profile": None, "profileLive": None},
+        "P9": {"formation": formation_receipt, "profile": PROFILE, "profileLive": None},
         "P3": {"bodies": []}})  # P3 always runs before P12; no dropped motion tracks here
     return run
 
@@ -248,6 +342,27 @@ class P12FormationRows(unittest.TestCase):
             self.assertEqual((row["kind"], row["state"]), ("member.formation", "approximated"))
             self.assertEqual(row["reason"], f"WARNING: {text}")
         self.assertNotIn("song:0220/formation/warning3", by_record)
+
+    def test_the_profile_rows(self):
+        result, document = self.ledger(None)
+        self.assertEqual(result["findings"], [])
+        by_record = {row["record"]: row for row in document["rows"]}
+        unit = by_record["song:0220/profile/unit"]
+        self.assertEqual((unit["kind"], unit["state"], unit["handler"]), ("live.unit", "converted",
+                                                                         "sifac_port_profile (other)"))
+        self.assertEqual(unit["target"], {"member_group": 1, "member_unit": 99,
+                                          "original_deck_name": "k.m_dic_group_name_muse", "case": "other",
+                                          "sourceUnit": -1})
+        credit, jacket = by_record["song:0220/profile/credit"], by_record["song:0220/jacket"]
+        self.assertEqual((credit["state"], credit["reason"], credit["target"]),
+                         ("approximated", "no credit text", {"copyright": "k.elichika_mv_studio_93220", "source": None}))
+        self.assertEqual((jacket["state"], jacket["reason"]), ("approximated", "G8b"))
+        self.assertEqual(by_record["song:0220/music/+0x14"]["target"], {"unit": -1})
+        with tempfile.TemporaryDirectory() as folder:
+            run = ledger_run(folder, None)
+            run.state["P9"]["profile"] = None  # a receipt from before the profile rule
+            with self.assertRaisesRegex(port_song.PortError, "predates the profile rule"):
+                port_song.profile_rows("0220", run.state["P9"])
 
     def test_no_formation_means_no_formation_rows(self):
         result, document = self.ledger(None)
