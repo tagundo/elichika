@@ -12,17 +12,19 @@ mean the source data itself has no stage command for this stage in this song:
 
 Only those install the stage without cue movement, with the outcome in the receipt (``staticStage``) and in the
 standalone material-target descriptor, which lets ``stage_timeline_transforms.install`` accept the empty motion. The
-other reasons stay refusals of ``stage_cue_tracks``: ``unit_stage_commands`` (op 2xx unit commands drive the stage),
+other reasons stay refusals of ``stage_cue_tracks``: ``unit_stage_commands`` without the unit inputs (below),
 ``no_ordinary_track`` (no single (3, 1) track: which one the engine reads is not decoded) and the caller errors
 ``no_soundtrack`` / ``bad_duration``.
 
-Unit stage commands (``stage_cue_program`` with ``unit``; ``UNIT_STAGE_RULE``, 2026-12-12): an Aqours / Saint Snow
-song drives an st101-st112 stage with op 201-212, which ``compile_cues`` does not compile. ``stage_cue_program`` then
-compiles them with ModTools ``sifac_stage_unit_program.compile_unit_cues``, drops its ledger lane (``stage_lanes``)
-and returns the stage lanes, which have the ``compile_cues`` shape, for the same takes / material / monitor path,
-with a receipt (``unitStageProgram``: rule, counts per kind, typed outcomes, ledger lane summary, the lane-rule and
+Unit stage commands (``stage_cue_tracks`` with ``unit``, see ``unit_inputs``; ``UNIT_STAGE_RULE``, 2026-12-12): an
+Aqours / Saint Snow song drives an st101-st112 stage with op 201-212, which ``compile_cues`` does not compile.
+``stage_cue_tracks`` then compiles them with ModTools ``sifac_stage_unit_program.compile_unit_cues``, drops its
+ledger lane (``stage_lanes``) and returns the stage lanes, which have the ``compile_cues`` shape, for the same takes /
+material / monitor path, with a receipt (``unitStageProgram``: rule, counts per kind, typed outcomes, ledger lane summary, the lane-rule and
 laser differences and the gaps). Works first: the lasers of a unit stage are not built (``UNIT_LASER_RULE``) and the
-op299 lane rules have no unit form (``UNIT_LANE_RULE``); both are counted in the receipt.
+op299 lane rules have no unit form (``UNIT_LANE_RULE``); both are counted in the receipt. Without ``unit`` the
+'unit_stage_commands' outcome is raised as before. ``scene_mode`` gives compile_program the stage group of the PAC
+(``SCENE_MODE_RULE``).
 
 The ledger also names two limits (``STATIC_EDITOR_GAP``, ``STATIC_DEVICE_CHECK``). The editor MVSTG packet
 (``stage_scene_motion.encode_motion``) needs at least one curve, so a static stage whose motion document has none
@@ -105,6 +107,14 @@ UNIT_MATERIAL_BUDGET_RULE = (
     "on its own counts as the largest) is left out of the material program, its materials keep their rest values, "
     "and the compile is retried until it fits. The receipt lists every take left out with its materials and key count "
     "(unitStageProgram.materialBudget)")
+SCENE_MODE_RULE = (
+    "scene mode (research r13 colorflag C1-C5, ModTools STAGE_GROUP_RULE / PALETTE_RULE, 2026-12-12): the colour flag "
+    "of the loaded stage is its s_stage_datas group (sifac_stage_unit_program.stage_group of the PAC's stage id: "
+    "st001-st019 0, st101-st112 1, st301-st312 2), and sifac_stage_emission.compile_program's scene_mode is the same "
+    "mapping of a record colour code to a palette index (group 0: 11..19 -> 1..9; group 1/2: 11..19 kept, 20 -> 21, "
+    "21 -> 22). prepare_stage passed 0 for every stage, right for st001-st019 and wrong for st101-st112; it now "
+    "passes the group. A PAC whose name is no SIFAC stage id (a stand-in file) keeps 0, the previous value. The "
+    "receipt (sceneMode) is written only for a group other than 0, so every group 0 output is unchanged")
 _MATERIAL_LIMITS = ("exceeds the material segment limit", "exceeds the material key limit")
 # The compile_cues options the unit program shares; any other one (an engine scene option) has no unit form here.
 _UNIT_CUE_OPTIONS = ("audio_lead", "tempos", "source_id", "duration", "take_names", "motion_entries")
@@ -241,17 +251,43 @@ def unit_material_curves(surface, compile_curves, **options):
     raise ValueError("The unit stage's material program exceeds its limits with every take left out.")
 
 
-def stage_cue_program(stage_timeline, cues, *, unit=None, **options):
-    """(tracks, static ledger or None, unit receipt or None): ``stage_cue_tracks``, and with ``unit`` ({"gimmicks",
-    "lasers", "stage_id", "score"}, see ``unit_stage_tracks``) a ``NoStageCues`` 'unit_stage_commands' compiles the
-    unit program (``UNIT_STAGE_RULE``) from the same audio lead, tempos, source id, duration, take names and motion
-    entries; the receipt gains the ``NoStageCues`` message and details. Without ``unit`` the outcome is raised as
-    before."""
+def unit_inputs(pac, score, *, expected_sha256=None):
+    """The ``unit`` inputs of ``stage_cue_tracks`` ({"gimmicks", "lasers", "stage_id", "score"}) of an original SIFAC
+    stage PAC (its data.pac gimmick_data.gmk and laser_data.lsb, the stage id of its name) and the song's score path,
+    for a caller that has not decoded the PAC's controls (prepare_stage passes the ones it has read)."""
+    from webtools.core import sifac_stage_source
+
+    pac = Path(pac)
+    raw, _ = sifac_stage_source._read_pac(pac, expected_sha256)
+    native = sifac_stage_source.decoder_modules()[0]
+    try:
+        controls = sifac_stage_source._arc(sifac_stage_source._arc(raw, native)["data.pac"], native)
+        gimmicks = controls["gimmick_data.gmk"]
+    except (KeyError, IndexError) as error:
+        raise ValueError("The SIFAC stage PAC is missing its original cue table.") from error
+    return {"gimmicks": gimmicks, "lasers": controls.get("laser_data.lsb"), "stage_id": pac.stem, "score": Path(score)}
+
+
+def stage_cue_tracks(stage_timeline, cues, *, unit=None, **options):
+    """(tracks, ledger or None): ModTools ``compile_cues(stage_timeline, cues, **options)``.
+
+    A ``NoStageCues`` whose reason is in ``STATIC_STAGE_REASONS`` gives no track and the static ledger {"rule",
+    "reason", "message", "details", "editor" (``STATIC_EDITOR_GAP``), "deviceChecks" ([{"check": "staticStage",
+    "rule": ``STATIC_DEVICE_CHECK``}])}. With ``unit`` (``unit_inputs``: {"gimmicks", "lasers", "stage_id",
+    "score"}) a ``NoStageCues`` 'unit_stage_commands' compiles the unit program (``UNIT_STAGE_RULE``) from the same
+    audio lead, tempos, source id, duration, take names and motion entries and gives its stage lanes and its receipt
+    (``unit_stage_tracks``; reason 'unit_stage_commands', plus the ``NoStageCues`` message and details); a
+    compile_cues option outside those has no unit form and is refused. Any other outcome, and 'unit_stage_commands'
+    without ``unit``, is raised. The ledger's "reason" tells a static stage from a unit stage."""
     from webtools.core import sifac_stage_program
 
     try:
-        tracks, static = stage_cue_tracks(stage_timeline, cues, **options)
+        return sifac_stage_program.compile_cues(stage_timeline, cues, **options), None
     except sifac_stage_program.NoStageCues as outcome:
+        if outcome.reason in STATIC_STAGE_REASONS:
+            return [], {"rule": STATIC_STAGE_RULE, "reason": outcome.reason, "message": str(outcome),
+                        "details": outcome.details, "editor": STATIC_EDITOR_GAP,
+                        "deviceChecks": [{"check": "staticStage", "rule": STATIC_DEVICE_CHECK}]}
         if unit is None or outcome.reason != UNIT_STAGE_REASON:
             raise
         extra = sorted(set(options) - set(_UNIT_CUE_OPTIONS))
@@ -261,25 +297,20 @@ def stage_cue_program(stage_timeline, cues, *, unit=None, **options):
         tracks, receipt = unit_stage_tracks(stage_timeline, **unit,
                                             **{key: options[key] for key in _UNIT_CUE_OPTIONS if key in options})
         receipt["noStageCues"] = {"message": str(outcome), "details": outcome.details}
-        return tracks, None, receipt
-    return tracks, static, None
+        return tracks, receipt
 
 
-def stage_cue_tracks(stage_timeline, cues, **options):
-    """(tracks, static ledger or None): ModTools ``compile_cues(stage_timeline, cues, **options)``; a ``NoStageCues``
-    whose reason is in ``STATIC_STAGE_REASONS`` gives no track and the ledger {"rule", "reason", "message",
-    "details", "editor" (``STATIC_EDITOR_GAP``), "deviceChecks" ([{"check": "staticStage", "rule":
-    ``STATIC_DEVICE_CHECK``}])}, any other outcome is raised."""
-    from webtools.core import sifac_stage_program
+def scene_mode(pac):
+    """(compile_program scene_mode, receipt or None) of ``SCENE_MODE_RULE`` for the stage PAC path: the stage group
+    of its stage id, or 0 for a name that is no SIFAC stage id. The receipt is given only when the mode is not 0."""
+    from webtools.core import sifac_stage_unit_program
 
+    stage = Path(pac).stem
     try:
-        return sifac_stage_program.compile_cues(stage_timeline, cues, **options), None
-    except sifac_stage_program.NoStageCues as outcome:
-        if outcome.reason not in STATIC_STAGE_REASONS:
-            raise
-        return [], {"rule": STATIC_STAGE_RULE, "reason": outcome.reason, "message": str(outcome),
-                    "details": outcome.details, "editor": STATIC_EDITOR_GAP,
-                    "deviceChecks": [{"check": "staticStage", "rule": STATIC_DEVICE_CHECK}]}
+        group = sifac_stage_unit_program.stage_group(stage)
+    except ValueError:
+        return 0, None
+    return group, ({"rule": SCENE_MODE_RULE, "stage": stage, "sceneMode": group} if group else None)
 
 
 def stage_laser_schedule(static_stage, compile_schedule, *args, **kwargs):
