@@ -3,7 +3,7 @@
 usage: python3 -I -B sifac_port_bulk.py --host HOST.json --work-root DIR --summary SUMMARY.json
            [--inventory INVENTORY.json | --songs ID [ID ...]] [--stage ID=stNNN ...] [--until STEP]
            [--redo] [--keep-work] [--min-free BYTES] [--min-memory BYTES] [--nice N] [--timeout SECONDS]
-           [--python PY] [--dry-run]
+           [--python PY] [--include-kept] [--dry-run]
 
 Songs: --songs, or the target list of --inventory (the research song inventory: every song whose status is
 "complete" and that has no SIFAS 3D MV, sifas.has_3d_mv false), minus EXCLUDED (stub folders, and the 6/7/11-member
@@ -26,6 +26,12 @@ tree, pack and gate results, and the failures grouped by cause (the step and the
 paths and free-standing numbers folded). A song that fails at P9 or later after P1 composed stored takes gets the
 cause prefix STORED_TAKES: the P9 native timeline validator (mv_studio_native_assets) does not accept stored-take
 tracks yet, so these songs group under that cause instead of under its unrelated-looking message.
+
+Kept (delivered): the songs of KEPT_DELIVERED (0340, 0510, 0540, 0550) already shipped as hand-made packs (R19,
+R18c, R29, R6; handover 2026-12-12: "the hand-made packs stay as they are and leave the bulk manifest"). The driver
+does not build them: their summary row gets status "kept-delivered" with the delivered pack's file name, live id and
+revision, and counts as done (exit status 0, like "ok"). --include-kept builds them like any other song (for a
+comparison build; the delivered pack stays the shipped one). They are not neighbours of other ports (not "ok").
 
 Neighbours: each song's G-INSTALL first installs the packs of the latest NEIGHBOURS other songs whose summary row is
 "ok" on the same stage (port_song --neighbour-pack, newest first), so a port that cannot be installed beside another
@@ -82,7 +88,15 @@ KEEP = ("pack", "config.json", "steps", "timing.jsonl", "gates.json", "ledger.js
 # What a failed or timed-out song keeps (plus every *.log): enough to read the cause, none of the intermediates.
 FAILED_KEEP = ("config.json", "steps", "timing.jsonl", "intake.json", "p1/compose/report.json")
 KEEP_SUFFIXES = (".log",)
-STATUSES = ("ok", "gates-failed", "failed", "timeout")
+STATUSES = ("ok", "gates-failed", "failed", "timeout", "kept-delivered")
+# Songs already delivered as hand-made packs (module docstring, Kept): not built unless --include-kept.
+KEPT_DELIVERED = {
+    "0340": {"pack": "R19-candidate.sifasmv", "liveId": 93002, "revision": "R19"},
+    "0510": {"pack": "SIFAC-0510-Daring-R18c.sifasmv", "liveId": 93004, "revision": "R18c"},
+    "0540": {"pack": "SIFAC-0540-MahoutsukaiHajimemashita-R29.sifasmv", "liveId": 93000, "revision": "R29"},
+    "0550": {"pack": "SIFAC-0550-Someday-of-My-Life-R6.sifasmv", "liveId": 93001, "revision": "R6"},
+}
+DONE = ("ok", "kept-delivered")  # statuses a run ends on with exit status 0
 # One group song's WORK (0220, measured in the 2026-12-12 bulk-route proof: about 1.4 GB) rounded up.
 SONG_WORK_BYTES = 3 << 29  # 1.5 GiB
 # The peak resident memory of one song's process tree (port_song and its children; the P1 compose is the largest).
@@ -510,6 +524,8 @@ def main(argv=None):
     parser.add_argument("--nice", type=int, default=0)
     parser.add_argument("--timeout", type=int, default=4 * 3600, help="seconds per song")
     parser.add_argument("--python", default=sys.executable)
+    parser.add_argument("--include-kept", action="store_true",
+                        help="build the KEPT_DELIVERED songs too (default: row \"kept-delivered\", not built)")
     parser.add_argument("--dry-run", action="store_true", help="print the song list and stages, run nothing")
     args = parser.parse_args(argv)
     if args.until is not None and not _STEP.match(args.until):
@@ -541,7 +557,8 @@ def main(argv=None):
                 parser.error(f"{song}: no --stage {song}=stNNN and no inventory group for its default stage")
             stages[song] = sifac_stage_registry.default_stage(registry, groups_by_song[song])
     if args.dry_run:
-        print(json.dumps({"songs": stages, "excluded": EXCLUDED}, indent=1))
+        kept = {} if args.include_kept else {song: KEPT_DELIVERED[song] for song in order if song in KEPT_DELIVERED}
+        print(json.dumps({"songs": stages, "excluded": EXCLUDED, "keptDelivered": kept}, indent=1))
         return 0
     args.work_root = args.work_root.resolve()
     args.host = args.host.resolve()
@@ -567,11 +584,16 @@ def run_all(args, order, stages):
     summary = (json.loads(args.summary.read_text()) if args.summary.is_file() else
                {"schema": SCHEMA, "createdUtc": utc(), "songs": {}})
     summary.update(host=str(args.host), workRoot=str(args.work_root), excluded=EXCLUDED)
+    include_kept = getattr(args, "include_kept", False)
     summary.pop("stopped", None)
     for song in order:
         summary["songs"].setdefault(song, {"stage": stages[song], "status": "pending"})
     write_summary(args.summary, summary)
     for song in order:
+        if song in KEPT_DELIVERED and not include_kept:
+            summary["songs"][song] = {"stage": stages[song], "status": "kept-delivered", **KEPT_DELIVERED[song]}
+            write_summary(args.summary, summary)
+            continue
         done = summary["songs"][song]
         if (not args.redo and done.get("status") == "ok" and done.get("stage") == stages[song]
                 and done.get("until") == args.until):
@@ -599,7 +621,7 @@ def run_all(args, order, stages):
         summary["songs"][song] = row
         write_summary(args.summary, summary)
         print(f"{utc()} {song} {row['status']} {row.get('error') or ''}", flush=True)
-    return 0 if all(summary["songs"][song]["status"] == "ok" for song in order) else 1
+    return 0 if all(summary["songs"][song]["status"] in DONE for song in order) else 1
 
 
 if __name__ == "__main__":
