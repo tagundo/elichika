@@ -250,6 +250,29 @@ class CuesAndStorage(unittest.TestCase):
             result, receipt = compose.prepare_with_storage(lambda form: (form, {}, {}), "auto")
         self.assertEqual((result[0], receipt["unrolled"]), ("stored", {"keyBudget": budget}))
 
+    def test_auto_falls_back_to_stored_on_the_transform_budget(self):
+        # bulk 2026-12-12: 0230 / 0530 on st011 stopped here; the unrolled takes are refused by transform_curves
+        # before the node alpha budget is reached.
+        message = "The stage transform curves need 103759 keys, over MAX_KEYS 100000. Keys are never decimated."
+        calls = []
+
+        def refused(form):
+            calls.append(form)
+            if form == "unrolled":
+                raise ValueError(message)
+            return form, {}, {}
+        result, receipt = compose.prepare_with_storage(refused, "auto")
+        self.assertEqual((calls, result[0]), (["unrolled", "stored"], "stored"))
+        self.assertEqual(receipt, {"rule": "auto", "used": "stored", "unrolled": {"refused": message}})
+
+    def test_a_stored_refusal_is_not_retried(self):
+        def refused(form):
+            raise ValueError(f"The stage transform curves need 9 keys ({form})")
+        with self.assertRaisesRegex(ValueError, r"\(stored\)"):
+            compose.prepare_with_storage(refused, "auto")
+        with self.assertRaisesRegex(ValueError, r"\(unrolled\)"):
+            compose.prepare_with_storage(refused, "unrolled")
+
     def test_other_refusals_are_not_retried(self):
         def refused(form):
             raise ValueError("some other refusal")
