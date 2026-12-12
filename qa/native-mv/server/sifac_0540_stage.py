@@ -31,8 +31,10 @@ _F32 = Struct("<f")
 # for every song: nothing in it is per song, every song value is read from the song's own source data.
 ENGINE_RULE_SETS = ("e3",)
 REMOVAL_HOLD_SOURCE = (
-    "decision sheet D01 recommendation (removal_hold on), accepted by the user with every other recommendation "
-    "(2026-12-12); before it, 2026-12-11 had it on for 0550 only (ENGINE_SONGS, retired)")
+    "rule-based (2026-12-12, engine rules for every song with no song table): REMOVAL_HOLD_RULE is the eboot's "
+    "detach behaviour (ModTools sifac_stage_material_motion, traced addresses), so it holds for every song, and the "
+    "refusals only the hold raises fall back to no hold (REMOVAL_HOLD_FALLBACK); before it, 2026-12-11 had it on for "
+    "0550 only (decision sheet D01 answer, Claude's technical default; ENGINE_SONGS, retired)")
 ENGINE_UNIT_OPCODES = range(201, 213)
 _CHART_CH1 = re.compile(r"(score_\d+_\d\d_.+_ch)1(\.scd)", re.IGNORECASE)
 ENDING_APPEAL_RULE = (
