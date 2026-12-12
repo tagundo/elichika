@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 import math
 from pathlib import Path
+from struct import Struct
 
 import UnityPy
 
@@ -16,13 +17,14 @@ from stage_scene_hierarchy import replace_sifac_stage, stage_fog_section
 from stage_monitor_emission import monitor_logo_curves
 from stage_shaft_scene import add_shaft_meshes, shaft_alpha_curves
 from stage_shader_emission import forward_point_lights
-from stage_static import stage_cue_tracks, stage_laser_schedule
+from stage_static import stage_cue_program, stage_laser_schedule, unit_material_curves
 from webtools.core import sifac_native_laser, sifac_native_stage, sifac_stage_emission
 from webtools.core import sifac_stage_material_motion, sifac_stage_program, sifac_stage_source
 from webtools.core.sifac_stage_timeline import check_stage_brightness
 
 
 DURATION = 5_313_601 / 48_000
+_F32 = Struct("<f")
 
 # The per-song settings of prepare_stage(engine_song=...): removalHold is sifac_stage_material_motion's removal_hold,
 # which REMOVAL_HOLD_RULE leaves to the caller. User decision (decision sheet D01 answer, 2026-12-11): on for 0550
@@ -104,6 +106,30 @@ ENGINE_SONG_GAPS = (
     "compile_shaft_windows, which this ModTools gitlink does not have (receipt kind3LightActivations counts the "
     "activations whose values are dropped)",
 )
+
+
+MATERIAL_END_KEY_RULE = (
+    "material curve end key (2026-12-12): ModTools compile_native_material_curves stamps its segment bounds in "
+    "float32, so a curve that runs to the song end has its last key at float32(duration), which lies above the "
+    "duration when the duration rounds up in float32 (1210: 108.16902083 -> 108.16902161). The motion encoders "
+    "(stage_scene_motion._encode_curves: the editor packet and the standalone material install) refuse a key time "
+    "above the duration, so such a key is moved to the duration itself, which packs to the same float32 time: the "
+    "stored clip is unchanged (receipt materialEndKeys counts the keys moved)")
+
+
+def _clamp_end_keys(curves, duration):
+    """``MATERIAL_END_KEY_RULE``: move every material key at float32(duration) > duration to the duration (in
+    place); return how many moved."""
+    edge = _F32.unpack(_F32.pack(duration))[0]
+    if edge <= duration:
+        return 0
+    moved = 0
+    for curve in curves:
+        for key in curve["keys"]:
+            if key[0] == edge:
+                key[0] = duration
+                moved += 1
+    return moved
 
 
 def _template(path, type_, name=None):
@@ -435,7 +461,17 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     path receives no point light (``stage_shader_emission.POINT_LIGHT_RULE``; the receipt gains
     ``sourcePointLights``). A song whose timeline gives the stage no stage command installs it without cue movement
     (``stage_static``, D02: no take plays and no laser starts, so no take source is read and the laser schedule is
-    empty; the receipt gains ``staticStage``). A 'monitor_' emission
+    empty; the receipt gains ``staticStage``). A song whose timeline drives the stage with op 201-212 unit commands
+    (ModTools ``NoStageCues`` 'unit_stage_commands', an Aqours / Saint Snow song on st101-st112) compiles them with
+    ModTools ``compile_unit_cues`` (``stage_static.UNIT_STAGE_RULE``; the stage group comes from the PAC name stNNN and
+    the op 212 auto blink period from the chart channel 1 tempo map of the score) and feeds its stage lanes to the same
+    take, material and monitor path; the op299 lane rules (``l0_lane_ends``, ``loop2``) have no unit form and the
+    lasers are not built (``UNIT_LANE_RULE``, ``UNIT_LASER_RULE``: no laser starts); the receipt gains
+    ``unitStageProgram`` (rule, counts per kind, typed outcomes, ledger lane summary, lane rule and laser counts,
+    gaps); a material take whose unrolled curves exceed the material program's limits is left out
+    (``UNIT_MATERIAL_BUDGET_RULE``, receipt ``materialBudget``). An engine song keeps refusing op 201-212. A joint
+    property a take binds twice with identical keys is read once (``stage_scene_takes.DUPLICATE_BINDING_RULE``,
+    st101 ``101_kaidan_01``; receipt ``duplicateBindings``). A 'monitor_' emission
     material whose logo-mode emission differs from its MAD emission follows the song's monitor mode through
     ``_EmissiveColor`` curves (``stage_monitor_emission``; the receipt gains ``sourceMonitorEmission``). A drawn
     material whose program samples tEnvMap without a MAD file refuses the stage when it is on the stage emission shader
@@ -484,6 +520,12 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     pac = stage_pac or source_dir / "stage/st001.pac"
     stage = sifac_stage_source.load_native(pac, **({"skinned_draws": True} if skinned_draws else {}),
                                            **({"bc7_reserved": bc7_reserved} if bc7_reserved != "pillow" else {}))
+    from stage_scene_takes import DUPLICATE_BINDING_RULE, collapse_identical_bindings
+
+    # DUPLICATE_BINDING_RULE: a joint property a take binds twice with identical keys is read once (st101 101_kaidan_01)
+    motion_takes, duplicate_bindings = collapse_identical_bindings(stage["motionTakes"])
+    if duplicate_bindings:
+        stage = {**stage, "motionTakes": motion_takes}
     environment = None
     if env_programs is not None:
         from stage_environment_programs import plan_environment_programs
@@ -535,14 +577,20 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     cue_options = {"audio_lead": lead, "tempos": tempos, "source_id": "sifac-stage", "duration": duration,
                    "take_names": {take.name for take in stage["motionTakes"]} |
                    {take["name"] for take in stage["materialTakes"]}, "motion_entries": entries, **scene}
-    tracks, static_stage = stage_cue_tracks(stage_timeline, stage["sourceCues"], **cue_options)
+    # UNIT_STAGE_RULE: op 201-212 unit commands compile with the unit stage program (never for an engine song, whose
+    # timeline _engine_scene has already refused when it has any op 201-212 event).
+    unit = None if engine_settings is not None else {
+        "gimmicks": controls["gimmick_data.gmk"], "lasers": controls.get("laser_data.lsb"),
+        "stage_id": Path(pac).stem, "score": score}
+    tracks, static_stage, unit_stage = stage_cue_program(stage_timeline, stage["sourceCues"], unit=unit,
+                                                         **cue_options)
     require(static_stage is None or engine_settings is None,
             "An engine song's stage timeline gives the stage no stage command, so its engine rules have nothing to drive.")
     if engine_receipt is not None:
         engine_receipt["kind3LightActivations"] = sum(1 for lane in tracks for event in lane["events"]
                                                       if "lightPlayValue" in event["values"])
-    take_tracks = tracks
-    if (l0_lane_ends or loop2 != "lane") and static_stage is None:
+    take_tracks = tracks  # a unit stage keeps its own lanes (stage_static.UNIT_LANE_RULE)
+    if (l0_lane_ends or loop2 != "lane") and static_stage is None and unit_stage is None:
         lane_rules = {**({"loop0": "clip_end"} if l0_lane_ends else {}), **({"loop2": loop2} if loop2 != "lane" else {})}
         take_tracks = sifac_stage_program.compile_cues(stage_timeline, stage["sourceCues"], **cue_options,
                                                        take_lengths=_take_lengths(stage), **lane_rules)
@@ -560,7 +608,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                                          cue_clips=[cue.get("clip") for cue in stage["sourceCues"]], unread=unread)
         take_options = {"sources": take_sources,
                         "restore_rest_on_removal": restore_rest_on_removal,
-                        **({"l0_lane_ends": True} if l0_lane_ends else {}),
+                        **({"l0_lane_ends": True} if l0_lane_ends and unit_stage is None else {}),
                         **({"take_storage": take_storage} if take_storage != "unrolled" else {}),
                         **({"engine": True} if engine_settings is not None else {})}
     transforms, takes_receipt, *stored = _transform_curves(stage if include_spotlight_shafts else ordinary_stage,
@@ -570,16 +618,23 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         from stage_scene_takes import UNREAD_MOTION_RULE
 
         takes_receipt["unreadMotions"] = {"rule": UNREAD_MOTION_RULE, "motions": dict(sorted(unread.items()))}
-    materials = sifac_stage_material_motion.compile_native_material_curves(
-        surface, duration=duration, **({"byte_quantized_ramps": True} if byte_quantized_ramps else {}),
-        **({"source_lane_ends": True} if material_lane_ends else {}),
-        **({**sifac_stage_material_motion.ENGINE_MATERIAL_OPTIONS, "removal_hold": engine_settings["removalHold"]}
-           if engine_settings is not None else {}))
+    material_options = {"duration": duration, **({"byte_quantized_ramps": True} if byte_quantized_ramps else {}),
+                        **({"source_lane_ends": True} if material_lane_ends else {}),
+                        **({**sifac_stage_material_motion.ENGINE_MATERIAL_OPTIONS,
+                            "removal_hold": engine_settings["removalHold"]} if engine_settings is not None else {})}
+    if unit_stage is None:
+        materials = sifac_stage_material_motion.compile_native_material_curves(surface, **material_options)
+    else:  # stage_static.UNIT_MATERIAL_BUDGET_RULE
+        surface, materials, material_budget = unit_material_curves(
+            surface, sifac_stage_material_motion.compile_native_material_curves, **material_options)
+        if material_budget is not None:
+            unit_stage["materialBudget"] = material_budget
     monitor_curves, monitor_emission = monitor_logo_curves(
         stage_timeline, stage["sourceMaterialEmission"], {row["name"] for row in stage["hierarchy"]["materials"]},
         materials, audio_lead=lead, duration=duration)
     if monitor_curves:
         materials = sorted(materials + monitor_curves, key=lambda curve: (curve["material"], curve["property"]))
+    end_keys = _clamp_end_keys(materials, duration)  # MATERIAL_END_KEY_RULE
     uv = None
     if uv_transform != "ignore":
         from functools import partial
@@ -600,7 +655,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         byte_ramps = {"rule": sifac_stage_material_motion.BYTE_RAMP_RULE,
                       "channels": [{**row, "keys": counts.get((row["material"], row["property"]), 0)}
                                    for row in channels]}
-    lasers = stage_laser_schedule(static_stage, sifac_native_laser.compile_schedule, stage_timeline,
+    lasers = stage_laser_schedule(static_stage or unit_stage, sifac_native_laser.compile_schedule, stage_timeline,
                                   controls["gimmick_data.gmk"], controls["laser_data.lsb"], stage["hierarchy"],
                                   audio_lead=lead, tempos=tempos, duration=duration)
     if engine_receipt is not None:
@@ -772,7 +827,12 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                           **({"sourceLaneEnds": lane_ends} if lane_ends is not None else {}),
                           **({"timeVaryingTakes": takes_receipt} if takes_receipt is not None else {}),
                           **({"engineRules": engine_receipt} if engine_receipt is not None else {}),
-                          **({"staticStage": static_stage} if static_stage is not None else {})}
+                          **({"staticStage": static_stage} if static_stage is not None else {}),
+                          **({"materialEndKeys": {"rule": MATERIAL_END_KEY_RULE, "moved": end_keys}}
+                             if end_keys else {}),
+                          **({"unitStageProgram": unit_stage} if unit_stage is not None else {}),
+                          **({"duplicateBindings": {"rule": DUPLICATE_BINDING_RULE, "takes": duplicate_bindings}}
+                             if duplicate_bindings else {})}
 
 
 def main():

@@ -1,7 +1,7 @@
 """Engine rules of the SIFAC stage takes (PS4 eboot): the skeletal key limit is per channel (the key locator's 16-bit
 cursor), and a loop-mode 1/2 cue never restores the rest pose when it is removed. With the SIFAC stage data: st003
-reads every source key, st101's doubly bound joint is refused on its own, and st014 passes the full song-level path
-on 0510 and 0540."""
+reads every source key, st101's doubly bound joint (identical keys) is read once (DUPLICATE_BINDING_RULE), and st014
+passes the full song-level path on 0510 and 0540."""
 
 import os
 from pathlib import Path
@@ -72,14 +72,46 @@ class SkeletalKeyLimitTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "65537 keys, more than the 65536 .* 16-bit key cursor"):
             read_take_channels(ansk([("a", [(0, steps(MAX_CHANNEL_KEYS + 1))])], end=70_000.))
 
-    def test_a_joint_property_bound_twice_is_refused_with_its_own_reason(self):
-        """st101 101_kaidan_01: LiveStage_root in tracks 0 and 2 (the engine rule for two bindings is not settled)."""
+    def test_a_joint_property_bound_twice_is_read_once_only_with_identical_keys(self):
+        """DUPLICATE_BINDING_RULE, st101 101_kaidan_01: LiveStage_root in tracks 0 and 2 with identical keys reads once;
+        two bindings with different keys stay refused (the engine rule for them is not settled)."""
         root = [(0, [(0., (0., 4.5, 0.))]), (3, [(0., (0., 0., 0., 1.))]), (2, [(0., (1., 1., 1.))])]
+        once = read_take_channels(ansk([("LiveStage_root", root)]))
         for tracks in ([("LiveStage_root", root), ("x", root), ("LiveStage_root", root)],
                        [("LiveStage_root", [*root, root[0]])]):
-            with self.assertRaisesRegex(ValueError, "binds the translation of joint 'LiveStage_root' twice"):
+            channels = read_take_channels(ansk(tracks))["channels"]
+            self.assertEqual({key: value for key, value in channels.items() if key[0] == "LiveStage_root"},
+                             once["channels"])
+        moved = [(0, [(0., (0., 4.5, 1.))])]
+        for tracks in ([("LiveStage_root", root), ("LiveStage_root", moved)],
+                       [("LiveStage_root", [*root, (0, [(0., (0., 4.5, 0.)), (1., (0., 4.5, 0.))])])]):
+            with self.assertRaisesRegex(ValueError, "binds the translation of joint 'LiveStage_root' twice with "
+                                                    "different keys"):
                 read_take_channels(ansk(tracks))
-        self.assertEqual(len(read_take_channels(ansk([("LiveStage_root", root)]))["channels"]), 3)
+        self.assertEqual(len(once["channels"]), 3)
+
+    def test_identical_later_tracks_of_a_joint_are_collapsed_for_the_decoder_takes(self):
+        """collapse_identical_bindings: build_motion_curves (ModTools) refuses any joint property bound twice, so
+        prepare_stage drops a later track of a joint whose bound keys repeat an earlier track's (receipt
+        duplicateBindings)."""
+        from types import SimpleNamespace
+        from stage_scene_takes import collapse_identical_bindings
+
+        def track(joint, **props):
+            return SimpleNamespace(bone_name=joint, translation=props.get("translation", []),
+                                   rotation=props.get("rotation", []), scale=props.get("scale", []))
+
+        pose = {"translation": [(0, (0., 4.5, 0.))], "rotation": [(0, (0., 0., 0., 1.))], "scale": [(0, (1., 1., 1.))]}
+        kaidan = SimpleNamespace(name="kaidan", tracks=[track("root", **pose), track("step", **pose),
+                                                        track("root", translation=[(0, [0., 4.5, 0.])]),
+                                                        track("root", **pose)])
+        other = SimpleNamespace(name="other", tracks=[track("root", **pose),
+                                                      track("root", translation=[(0, (0., 4.5, 1.))])])
+        takes, collapsed = collapse_identical_bindings([kaidan, other])
+        self.assertEqual(collapsed, {"kaidan": ["root", "root"]})
+        self.assertIs(takes[1], other)
+        self.assertEqual([row.bone_name for row in takes[0].tracks], ["root", "step"])
+        self.assertEqual(len(kaidan.tracks), 4)  # the decoder's take is not changed
 
     def test_equal_or_decreasing_key_times_stay_refused(self):
         with self.assertRaisesRegex(ValueError, "Invalid SIFAC skeletal key reference"):
@@ -332,9 +364,20 @@ class SourceSkeletalKeysTest(unittest.TestCase):
                                   "Invalid SIFAC BMA skeletal animation timing." for index in (1, 5)})
         self.assertEqual(set(sources), {take.name for take in stage["motionTakes"]})
 
-    def test_st101_refuses_its_doubly_bound_root_on_its_own(self):
-        with self.assertRaisesRegex(ValueError, "binds the translation of joint 'LiveStage_root' twice"):
-            read_take_sources(Path(_PACS) / "st101.pac")
+    def test_st101_reads_its_doubly_bound_root_once(self):
+        """DUPLICATE_BINDING_RULE: 101_kaidan_01 binds LiveStage_root in two tracks with identical constant keys."""
+        from stage_scene_takes import collapse_identical_bindings
+        from webtools.core import sifac_stage_source
+
+        pac = Path(_PACS) / "st101.pac"
+        sources = read_take_sources(pac)
+        self.assertEqual({key: value for key, value in sources["101_kaidan_01"]["channels"].items()
+                          if key[0] == "LiveStage_root"},
+                         {("LiveStage_root", "translation"): [(0., (0., 4.5, 0.), 0)],
+                          ("LiveStage_root", "rotation"): [(0., (0., 0., 0., 1.), 0)],
+                          ("LiveStage_root", "scale"): [(0., (1., 1., 1.), 0)]})
+        takes, collapsed = collapse_identical_bindings(sifac_stage_source.load_native(pac)["motionTakes"])
+        self.assertEqual(collapsed, {"101_kaidan_01": ["LiveStage_root"]})
 
 
 # song: (transform keys, {path tail: (property, [[time, value], ...])})
