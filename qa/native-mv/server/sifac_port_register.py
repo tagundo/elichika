@@ -9,6 +9,9 @@ register_song() runs mv_studio_manage.register_mv_song on a template live, then 
   - the MV deck (DECK_RULE): m_live_mv gets the template's stock deck length (three rows on GL), the picker stage at
     position 1 and the template's other deck stages after it, every row on the song's 3D asset. A one-row deck
     installs but the stock client's MV screen loads forever (bulk 0690 B1, 2026-12-12);
+  - m_live.display_order (UNIQUE in m_live) per song (DISPLAY_RULE), not registration's "the template group's
+    highest + 1", which gave every port on a stock fixture of one template group the same value (13009002 for the
+    mu's template 10015), so a second such port could not be installed beside the first;
   - m_live profile and m_live_member_mapping:
       * the profile columns follow sifac_port_profile (PROFILE_RULE): member_group, member_unit and
         original_deck_name from the song's own cast and source group (a unit, the whole group, a solo, else 99), never
@@ -48,6 +51,15 @@ STAGE_ID_BASE = 1900000000
 # different pack names, and the second install was refused (bulk 1212: 0690 B1, then 0200 or 0510).
 STAGE_KEY_RULE = ("sifac-port-stage-key/2: m_live_stage.stage_model_asset_path = 'mvstage_' + "
                   "sha256(stage bundle + '/live/<live id>')[:16], one key per song")
+# m_live.display_order is UNIQUE. Ports are registered on stock fixtures, so "the template group's highest + 1" is the
+# same value for every port of one template group (bulk 1212: 0690 and 0200 both 13009002; the neighbour G-INSTALL
+# refused the second). A band per member group above every stock value of that group (stock highest: mu's 13009001,
+# Aqours 23109002; nothing stock in 19M-20M / 29M-30M), 100 apart per live id: SIFAC ids step by 10, so consecutive
+# ports are 1000 apart and an MV Studio song registered later (its group's highest + 1) stays clear of the next port.
+DISPLAY_RULE = ("sifac-port-display/1: m_live.display_order = member_group * 10000000 + 9000000 + "
+                "(live id - 93000) * 100, one value per song inside its group's band (mu's 19M, Aqours / Saint Snow "
+                "29M), after every stock live of the group")
+DISPLAY_LIVES = range(93000, 96000)  # the GL MV-only range the formula keeps inside one band
 DECK_RULE = ("sifac-port-deck/1: m_live_mv has as many rows as the template live's stock deck; position 1 is the "
              "picker stage, positions 2.. the template's other deck stages in their stock order; every row names the "
              "song's 3D asset")
@@ -102,6 +114,13 @@ def deterministic_tokens(seed):
 
 def stage_master_id(live_id):
     return STAGE_ID_BASE + live_id
+
+
+def display_order(member_group, live_id):
+    """DISPLAY_RULE: the song's own m_live.display_order."""
+    check(member_group in (1, 2), f"member_group {member_group!r} has no port display band (mu's 1, Aqours 2).")
+    check(live_id in DISPLAY_LIVES, f"live {live_id} is outside the port display range {DISPLAY_LIVES}.")
+    return member_group * 10_000_000 + 9_000_000 + (live_id - DISPLAY_LIVES.start) * 100
 
 
 def stage_model_key(stage, live_id):
@@ -193,8 +212,13 @@ def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, sta
                 title_key=name, slots=slots, source_group=source_group, source_unit=source_unit, match=match)
         except profile_rule.ProfileError as error:
             raise RegisterError(str(error)) from error
-        db.execute(f"UPDATE m_live SET live_member_mapping_id=?,{','.join(c + '=?' for c in PROFILE_COLUMNS)} "
-                   "WHERE live_id=?", (live_id, *(profile["columns"][column] for column in PROFILE_COLUMNS), live_id))
+        display = display_order(profile["columns"]["member_group"], live_id)
+        taken = db.execute("SELECT live_id FROM m_live WHERE display_order=? AND live_id<>?",
+                           (display, live_id)).fetchone()
+        check(taken is None, f"m_live.display_order {display} (DISPLAY_RULE) is already live {taken and taken[0]}'s.")
+        db.execute(f"UPDATE m_live SET live_member_mapping_id=?,display_order=?,"
+                   f"{','.join(c + '=?' for c in PROFILE_COLUMNS)} WHERE live_id=?",
+                   (live_id, display, *(profile["columns"][column] for column in PROFILE_COLUMNS), live_id))
         live_package = f"live:{asset_id}"
         picker_package = f"live:{picker_stage}"
         for schema in manage._asset_schemas("gl"):
@@ -246,7 +270,8 @@ def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, sta
                 "templateMappingId": mapping_id, "formation": formation, "memberMapping": mapped,
                 "menuStage": {"template": menu_from, "song": picker_stage},
                 "deck": {"rule": DECK_RULE, "templateDeck": template_deck, "stages": deck},
-                "profileLive": profile_live, "profile": profile}
+                "profileLive": profile_live, "profile": profile,
+                "displayOrder": {"rule": DISPLAY_RULE, "value": display}}
 
 
 def preflight(root, live_id, receipt):

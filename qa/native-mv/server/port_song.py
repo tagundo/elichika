@@ -89,7 +89,8 @@ P9_RULE = ("rows: template m_live.live_member_mapping_id; formation: sifac_port_
            "sifac-port-formation/1; menu row: the stage registry's picker stage; deck: sifac-port-deck/1 (the "
            "template's three-row stock m_live_mv deck, picker first); profile: sifac-port-profile/1 (unit, deck "
            "name and credit from the song's cast, not the template); stage key: sifac-port-stage-key/2 (one "
-           "mvstage_ key per song); audio: sifac-port-preview/1 (a music_<id>_SABI chorus sheet in main)")
+           "mvstage_ key per song); audio: sifac-port-preview/1 (a music_<id>_SABI chorus sheet in main); display: "
+           "sifac-port-display/1 (one m_live.display_order per song)")
 # P2's rule version is in a group song's inputs only: the solo template rule is unchanged, so a solo WORK resumes.
 P2_RULE = "template: group rule A-2 (sifac_port_template_pick/1), debug lives excluded (D12), 10015 stage slot (D13)"
 # P12: a WORK ledgered before the compose rule rows (0200 and 0220 of bulk 2026-12-12 composed stored takes) gets them

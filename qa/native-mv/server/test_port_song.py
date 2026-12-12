@@ -952,6 +952,7 @@ class ResumeRules(unittest.TestCase):
 
     def test_p0_and_p9_inputs_carry_their_rule(self):
         import port_song
+        import sifac_port_register as register
 
         with tempfile.TemporaryDirectory() as folder:
             run = self.run_in(folder)
@@ -972,6 +973,7 @@ class ResumeRules(unittest.TestCase):
             self.assertIn("sifac-port-deck/1", port_song.P9_RULE)
             self.assertIn("sifac-port-stage-key/2", port_song.P9_RULE)
             self.assertIn(port_song.PREVIEW_RULE.split(":")[0], port_song.P9_RULE)
+            self.assertIn(register.DISPLAY_RULE.split(":")[0], port_song.P9_RULE)
 
 
 class ChorusSheet(unittest.TestCase):
