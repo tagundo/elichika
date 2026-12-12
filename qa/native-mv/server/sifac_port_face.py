@@ -77,6 +77,7 @@ import subprocess
 import zipfile
 
 import sifac_port_expression as expression
+import sifac_gaze_lids
 
 SCHEMA = "sifac-port-face/3"
 GATE = "G-FACE"
@@ -102,7 +103,7 @@ GROW_RULE = ("GROW: a Member<k> Eye or Gaze lane with fewer clips than cues gets
              "path ids, one preload entry each; the MV install check's face copy rule, at most "
              "mv_studio_native_assets._FACE_MAX_CLIPS clips per lane) until every cue has a clip; the trim applies "
              "only to a lane that cannot grow (no clip to copy, over the bound, not a /Member<k>/Eye or /Gaze track)")
-RULE = f"{SCHEMA}: {F0_RULE}; {SLOT_FALLBACK}; {GROW_RULE}; {expression.RULE}"
+RULE = f"{SCHEMA}: {F0_RULE}; {SLOT_FALLBACK}; {GROW_RULE}; {expression.RULE}; {sifac_gaze_lids.RULE}"
 FPS = 60
 FRAME_TOLERANCE = 1e-6
 TIME_TOLERANCE = 1e-9
@@ -714,6 +715,7 @@ def apply(run, raw, spec, score):
                 lanes = _lanes(raw, name, slot)
                 sizes = {kind: {"clips": len(lane["events"]), "label": lane["label"]} for kind, lane in lanes.items()}
                 eye, gaze, copies, trimmed, causes = fit(eye, gaze, sizes)
+                gaze = sifac_gaze_lids.protect(eye, gaze)
                 ids = {kind: _path_id(lane["id"]) for kind, lane in lanes.items()}
                 grown, added = grow_lanes(raw, {ids[kind]: copies[kind] for kind in ids})
                 entry.update(blinks=_plain(eye), gaze=_plain(gaze), coverage=_plain(coverage), trimmed=_plain(trimmed),
@@ -1001,6 +1003,7 @@ def gate(timeline_raw, work, config, install=None):
             layers_raw=(work / "face" / "facial_datas.bin").read_bytes(), blink_raw=blink_raw,
             lead=lead, duration=duration, face_map=face_map, motions=motions)
         eye, gaze, copies, trimmed, causes = fit(eye, gaze, entry["lanes"])
+        gaze = sifac_gaze_lids.protect(eye, gaze)
         rederived = _canonical(_plain([eye, gaze, coverage, trimmed, copies, causes])) == _canonical(
             [entry["blinks"], entry["gaze"], entry["coverage"], entry["trimmed"],
              {kind: lane["copies"] for kind, lane in entry["lanes"].items()},
