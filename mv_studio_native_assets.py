@@ -334,7 +334,9 @@ def _stage_takes(stock, mod, additions, deadline):
     - the stage track is the template's stage animation slot (sifac_port_group_timeline.stage_clip_slot, checked on
       this timeline: the one AnimationTrack under /StageEffect/Expert/Control/ that one binding row binds to an
       Animator by path and that holds one clip, a stock AnimationPlayableAsset of a stock AnimationClip); it had no
-      children in the stock and now has only new take tracks; no binding row addresses anything below it;
+      children in the stock and now has only new take tracks; no binding row addresses anything below it; track
+      paths run through stock tracks only (a parent chain looping or reaching a new object is refused), so the work
+      is bounded by the template, and the deadline is checked per object, stock track and take track;
     - each take track: a copy of the stage track named ElichikaTake/..., parent the stage track, no children,
       unmuted, unlocked, no infinite clip, one or more TimelineClips;
     - each TimelineClip: a copy of the stage track's clip with Hold pre/post extrapolation, no ease or blend, finite
@@ -367,42 +369,53 @@ def _stage_takes(stock, mod, additions, deadline):
     trees, names = {}, {}
     for path, obj in mod.objects.items():
         if obj.type.name == "MonoBehaviour":
+            _remaining(deadline)
             try:
                 trees[path] = obj.read_typetree(check_read=True)
             except (ValueError, KeyError, TypeError):
                 continue
             names[path] = scripts.get(_local(trees[path].get("m_Script")))
-    _remaining(deadline)
     tracks = {path: tree for path, tree in trees.items()
               if {"m_Muted", "m_Clips", "m_Parent", "m_Children"} <= tree.keys()}
     if slot not in tracks:
         raise ValueError(_CAMERA_COPIES)
     takes = [_local(child) for child in tracks[slot]["m_Children"]]
+    members = set(takes)
     if (stock.objects[slot].read_typetree(check_read=True)["m_Children"] != []
-            or len(set(takes)) != len(takes) or not set(takes) <= additions):
+            or len(members) != len(takes) or not members <= additions):
         raise ValueError(_CAMERA_COPIES)
 
     def track_path(path):
+        """A stock track's path. Only stock tracks are walked (the template bounds the work): a parent chain that
+        reaches a new object, which the writer never makes, or loops is refused."""
         parts, seen = [], set()
-        while path in tracks and path not in seen:
+        while path in tracks:
+            if path in seen or path not in stock.objects:
+                raise ValueError(_CAMERA_COPIES)
             seen.add(path)
-            parts.insert(0, tracks[path]["m_Name"])
+            parts.append(tracks[path]["m_Name"])
             path = _local(tracks[path]["m_Parent"])
-        if path in seen or not all(isinstance(part, str) for part in parts):
+        if path in additions or not all(isinstance(part, str) for part in parts):
             raise ValueError(_CAMERA_COPIES)
-        return "/" + "/".join(parts)
+        return "/" + "/".join(reversed(parts))
 
     infos = [path for path, name in names.items() if name == "TimelineAssetBindingInfo"]
     if len(infos) != 1:
         raise ValueError(_CAMERA_COPIES)
     rows = trees[infos[0]]["bindingInfos"]
+    rows_at = {}
+    for row in rows:
+        rows_at.setdefault(row["playableAssetPath"], []).append(row)
     found = []
     for path, tree in tracks.items():
+        if path not in stock.objects:
+            continue  # the stage slot is a stock track; a new track is only accepted as a take track below
+        _remaining(deadline)
         where = track_path(path)
         if (names.get(path) != "AnimationTrack" or not where.startswith(_STAGE_CONTROL) or len(tree["m_Clips"]) != 1
-                or any(_local(child) not in takes for child in tree["m_Children"])):
+                or any(_local(child) not in members for child in tree["m_Children"])):
             continue
-        bound = [row for row in rows if row["playableAssetPath"] == where]
+        bound = rows_at.get(where, [])
         if (len(bound) != 1 or bound[0]["bindReferenceType"] != 0
                 or not bound[0]["bindObjectTypeName"].startswith("UnityEngine.Animator, ")):
             continue
@@ -430,6 +443,7 @@ def _stage_takes(stock, mod, additions, deadline):
              "m_PreExtrapolationMode": 1, "m_PostExtrapolationMode": 1}
     playables, clips = {}, {}
     for track in takes:
+        _remaining(deadline)
         tree = trees.get(track)
         if (tree is None or _schema(mod.objects[track]) != _schema(mod.objects[slot])
                 or not isinstance(tree.get("m_Name"), str) or not tree["m_Name"].startswith(_TAKE_PREFIX)
@@ -451,7 +465,7 @@ def _stage_takes(stock, mod, additions, deadline):
                     or not all(isinstance(value, float) for value in (start, duration, clip_in, scale, pre, post))
                     or not all(0 <= value < math.inf for value in (start, duration, clip_in, pre))
                     or not 0 < scale < math.inf or not post >= 0 or start + duration > end
-                    or playable not in additions or playable in playables or playable in takes or playable in clips):
+                    or playable not in additions or playable in playables or playable in members or playable in clips):
                 raise ValueError(_CAMERA_COPIES)
             asset = trees.get(playable)
             if (asset is None or _schema(mod.objects[playable]) != _schema(mod.objects[slot_playable])
@@ -459,7 +473,7 @@ def _stage_takes(stock, mod, additions, deadline):
                     or asset != {**trees[slot_playable], "m_Clip": asset.get("m_Clip"), "m_Name": asset["m_Name"]}):
                 raise ValueError(_CAMERA_COPIES)
             clip = _local(asset["m_Clip"])
-            if (clip not in additions or clip in playables or clip in takes
+            if (clip not in additions or clip in playables or clip in members
                     or clips.setdefault(clip, track) != track):
                 raise ValueError(_CAMERA_COPIES)
             playables[playable] = track
@@ -472,7 +486,7 @@ def _stage_takes(stock, mod, additions, deadline):
         total += _take_clip(mod.objects[clip].read_typetree(check_read=True), stage, properties)
         if total > _TAKE_MAX_STREAM_BYTES:  # K4
             raise ValueError(_TOO_LARGE)
-    return set(takes) | set(playables) | set(clips), {slot: {(0, track) for track in takes}}
+    return members | set(playables) | set(clips), {slot: {(0, track) for track in takes}}
 
 
 def _camera_copies(stock, mod, additions):

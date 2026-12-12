@@ -353,6 +353,54 @@ class StoredTakeRegistrationTest(unittest.TestCase):
             with self.subTest(change.__name__):
                 self.refused(change)
 
+    def test_refuses_a_stock_track_parented_to_a_new_object(self):
+        """Track paths run through stock tracks only: a stock track moved below a take track or a take playable is
+        refused when its path is walked (before, only the final reference check refused it)."""
+        def member(asset):
+            return next(path for path, obj in asset.objects.items() if obj.type.name == "MonoBehaviour"
+                        and _tree(asset, path).get("m_Name") == "Member1" and "m_Clips" in _tree(asset, path))
+
+        def below_a_take_track(asset):
+            target = member(asset)
+            _save(asset, target, {**_tree(asset, target), "m_Parent": _ptr(self.tracks[0])})
+
+        def below_a_take_playable(asset):
+            target = member(asset)
+            _save(asset, target, {**_tree(asset, target), "m_Parent": _ptr(self.playables(asset, self.tracks[0])[0])})
+
+        for change in (below_a_take_track, below_a_take_playable):
+            with self.subTest(change.__name__):
+                self.refused(change)
+
+    def test_refuses_chained_track_objects_within_the_deadline(self):
+        """As many new track-shaped objects as the object limit allows, with long names, chained by m_Parent below a
+        take track and all preloaded: _stage_takes walks no new object, so the camera copy rule refuses them at once
+        (walking every chain took 38 s, past this 20 s deadline, which was checked only after the walk)."""
+        import time
+        import mv_studio_native_assets as native
+
+        made = []
+
+        def chain(asset):
+            template, parent = _tree(asset, self.tracks[0]), self.tracks[0]
+            count = 2 * 4096 - self.receipt["objects"]
+            for _ in range(count - count % 2):  # an even count: the camera copy rule itself has to refuse them
+                parent = _clone(asset, self.tracks[0], {**template, "m_Name": "x" * 2000, "m_Parent": _ptr(parent),
+                                                        "m_Children": [], "m_Clips": []})
+                made.append(parent)
+            _preload(asset, [_ptr(path) for path in made])
+
+        raw = _edit(self.timeline, chain)
+        start = time.monotonic()
+        with patch.object(native, "_camera_copies", wraps=native._camera_copies) as cameras, \
+                self.assertRaises(ValueError) as caught:
+            native._validate_timeline(raw, self.donor, 13, start + 20)
+        self.assertLess(time.monotonic() - start, 20)
+        self.assertEqual(str(caught.exception), "The independent camera objects do not match the selected stage "
+                                                "template.")
+        (_, _, additions), _ = cameras.call_args
+        self.assertEqual(additions, set(made))  # the stored takes themselves passed
+
     def test_refuses_a_take_track_without_the_prefix_or_with_a_binding_row(self):
         import stage_timeline_transforms as writer
 
