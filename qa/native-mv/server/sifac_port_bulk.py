@@ -2,7 +2,8 @@
 
 usage: python3 -I -B sifac_port_bulk.py --host HOST.json --work-root DIR --summary SUMMARY.json
            [--inventory INVENTORY.json | --songs ID [ID ...]] [--stage ID=stNNN ...] [--until STEP]
-           [--redo] [--keep-work] [--prune-failed] [--nice N] [--timeout SECONDS] [--python PY] [--dry-run]
+           [--redo] [--keep-work] [--min-free BYTES] [--min-memory BYTES] [--nice N] [--timeout SECONDS]
+           [--python PY] [--dry-run]
 
 Songs: --songs, or the target list of --inventory (the research song inventory: every song whose status is
 "complete" and that has no SIFAS 3D MV, sifas.has_3d_mv false), minus EXCLUDED (stub folders, and the 6/7/11-member
@@ -12,18 +13,33 @@ songs ledgered out for now). Stage: --stage ID=stNNN, else the stage registry's 
 Each song runs as `python -I -B port_song.py --song ID --stage stNNN --host HOST [--stages REGISTRY] WORK_ROOT/ID`
 in its own process (stdout and stderr appended to WORK_ROOT/logs/ID.log), one song at a time, so no two heavy steps
 (Blender P3, the P1 compose, the pack) ever run together; a lock file in WORK_ROOT (bulk.lock) keeps a second driver
-off the same work root. port_song resumes inside a song from its step receipts, and the driver resumes over the list:
-a song whose summary status is "ok" on the same stage (and the same --until) is skipped unless --redo. After every
-song the summary is rewritten (atomically) with each song's status ("ok", "gates-failed", "failed", "timeout"),
-stage, failing step (PC: the config derive, which holds the source and stage refusals), failure message (for a P1
-failure, the failing phase of the compose report), pack and gate results, and the failures grouped by cause (the step
-and the message with the song id, hashes, paths and free-standing numbers folded).
+off the same work root. Each port_song runs in its own process group (session): when it times out, the whole group
+(port_song and its Blender, compose or pack children) is stopped (SIGTERM, then SIGKILL after KILL_GRACE seconds)
+before the next song starts, and after every song any process left in the group is killed. port_song resumes inside a
+song from its step receipts, and the driver resumes over the list: a song whose summary status is "ok" on the same
+stage (and the same --until) is skipped unless --redo. After every song the summary is rewritten (atomically) with
+each song's status ("ok", "gates-failed", "failed", "timeout"), stage, failing step (PC: the config derive, which holds
+the source and stage refusals), failure message (for a P1 failure, the failing phase of the compose report), the P1
+take storage (the compose report's takeStorage), the peak resident memory of the song's process tree, pack and gate
+results, and the failures grouped by cause (the step and the message with the song id, hashes, paths and free-standing
+numbers folded). A song that fails at P9 or later after P1 composed stored takes gets the cause prefix STORED_TAKES:
+the P9 native timeline validator (mv_studio_native_assets) does not accept stored-take tracks yet, so these songs
+group under that cause instead of under its unrelated-looking message.
 
 Disk: a song that reached a pack ("ok" or "gates-failed") keeps only KEEP in its WORK (the pack, the config, receipts,
-ledger, gates, the compose report) and its intake directory (<host dataRoot>/ID/<WORK name>) is deleted; a re-run
-rebuilds it. A "failed" or "timeout" song keeps its WORK and intake for the resume unless --prune-failed (which deletes
-both). --until keeps everything of a song that reached the step (a later run resumes it); --keep-work keeps
-everything.
+ledger, gates, the compose report); a "failed" or "timeout" song keeps only FAILED_KEEP (the config, the step receipts,
+timing, the P1 compose report and every *.log), so its cause can be read but its intermediates (about 1.4 GB for a
+group song) are gone. Either way its intake directory (<host dataRoot>/ID/<WORK name>) is deleted; a re-run resumes
+from the receipts whose outputs are still there and rebuilds the rest. --until keeps everything of a song that
+reached the step (a later run resumes it); --keep-work keeps everything of every song.
+
+Space: before each song the driver checks the free space of the work root and of the intake root (host dataRoot)
+against --min-free (default: the host's diskFloorBytes, port_song's own floor, plus SONG_WORK_BYTES, one group song's
+WORK), and the memory headroom of its cgroup (the lowest limit minus usage up the cgroup v1 or v2 hierarchy, else
+MemAvailable) against --min-memory (default: PEAK_RSS_BYTES, plus SONG_WORK_BYTES when the work root or the intake root
+is on tmpfs, whose files are charged to that memory). When either is short the run stops before that song with one
+message (exit status 3, summary "stopped"); the songs not run stay "pending", and a later run continues there.
+Neither check coordinates with other workloads that share the disk or the cgroup.
 """
 
 import argparse
@@ -34,6 +50,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -47,7 +64,19 @@ EXCLUDED = {"1130": "stub folder", "1140": "stub folder", "1390": "stub folder",
             "0330": "6/7/11-member song, ledgered out for now", "1380": "6/7/11-member song, ledgered out for now"}
 KEEP = ("pack", "config.json", "steps", "timing.jsonl", "gates.json", "ledger.json", "pack-result.json", "intake.json",
         "source-travel.json", "repro.json", "p1/compose/report.json")
+# What a failed or timed-out song keeps (plus every *.log): enough to read the cause, none of the intermediates.
+FAILED_KEEP = ("config.json", "steps", "timing.jsonl", "intake.json", "p1/compose/report.json")
+KEEP_SUFFIXES = (".log",)
 STATUSES = ("ok", "gates-failed", "failed", "timeout")
+# One group song's WORK (0220, measured in the 2026-12-12 bulk-route proof: about 1.4 GB) rounded up.
+SONG_WORK_BYTES = 3 << 29  # 1.5 GiB
+# The peak resident memory of one song's process tree (port_song and its children; the P1 compose is the largest).
+# Measured 2026-12-12 (the summary rows' peakRssBytes): 0580 solo 2.4 GiB, 0220 duet with stored takes 3.0 GiB, the
+# 0510 compose alone 2.9 GiB; 5 GiB leaves room for larger group songs, which were not measured.
+PEAK_RSS_BYTES = 5 << 30
+KILL_GRACE = 30  # seconds between SIGTERM and SIGKILL of a timed-out song's process group
+STORED_TAKES = ("stored takes (P1 composed stored takes, whose timeline tracks the P9 native timeline validator does "
+                "not accept yet)")
 _STEP = re.compile(r"\A(PC|PI|P\d+)\Z")
 
 
@@ -117,10 +146,22 @@ def compose_failure(path):
     return f"compose: {report['error']}" if report.get("error") else None
 
 
-def prune(work, keep=KEEP):
-    """Delete everything in WORK that is not listed in keep (paths relative to WORK)."""
+def take_storage(work):
+    """The takeStorage record of the song's P1 compose report ({"rule", "used", ...}), or None."""
+    try:
+        return json.loads((Path(work) / "p1/compose/report.json").read_text()).get("takeStorage")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def prune(work, keep=KEEP, suffixes=KEEP_SUFFIXES):
+    """Delete everything in WORK that is not listed in keep (paths relative to WORK) and is not a file whose name
+    ends with one of suffixes."""
     work = Path(work)
     kept = {Path(item) for item in keep}
+    if suffixes:
+        kept |= {path.relative_to(work) for path in work.rglob("*")
+                 if path.name.endswith(tuple(suffixes)) and path.is_file() and not path.is_symlink()}
     for path in sorted(work.rglob("*"), key=lambda item: len(item.parts), reverse=True):
         rel = path.relative_to(work)
         if any(rel == item or item in rel.parents for item in kept):
@@ -162,14 +203,12 @@ def write_summary(path, summary):
 
 def cleanup(work, row, args):
     """Delete what the song no longer needs (module docstring, Disk); marks row["pruned"]."""
-    packed = row["status"] in ("ok", "gates-failed") and not args.until
-    if args.keep_work or not (packed or args.prune_failed and row["status"] in ("failed", "timeout")):
+    packed = row["status"] in ("ok", "gates-failed")
+    if args.keep_work or packed and args.until:
         return
     intake = intake_dir(work)
-    if packed:
-        prune(work)
-    elif work.exists():
-        shutil.rmtree(work)
+    if work.exists():
+        prune(work, KEEP if packed else FAILED_KEEP)
     if intake is not None and intake.exists():
         shutil.rmtree(intake)
         if intake.parent.is_dir() and not any(intake.parent.iterdir()):
@@ -177,8 +216,136 @@ def cleanup(work, row, args):
     row["pruned"] = True
 
 
+def existing(path):
+    """The nearest existing ancestor of path (itself when it exists)."""
+    path = Path(path).absolute()
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return path
+
+
+def on_tmpfs(path, mounts="/proc/mounts"):
+    """Whether path is on a tmpfs mount (the longest mount point of /proc/mounts that holds it)."""
+    target = str(existing(path).resolve())
+    best, kind = "", None
+    try:
+        lines = Path(mounts).read_text().splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        fields = line.split()
+        if len(fields) < 3:
+            continue
+        point = fields[1].replace("\\040", " ")
+        if (target == point or target.startswith(point.rstrip("/") + "/")) and len(point) >= len(best):
+            best, kind = point, fields[2]
+    return kind == "tmpfs"
+
+
+def memory_headroom(proc="/proc", cgroup_root="/sys/fs/cgroup"):
+    """(bytes, source) of the memory this process tree may still use: the lowest limit minus usage of its memory
+    cgroup and the cgroups above it (v2 memory.max / memory.current, v1 memory.limit_in_bytes / memory.usage_in_bytes;
+    usage counts tmpfs files), else MemAvailable of /proc/meminfo."""
+    found = []
+    try:
+        lines = Path(proc, "self/cgroup").read_text().splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        parts = line.split(":", 2)
+        if len(parts) != 3:
+            continue
+        _, controllers, rel = parts
+        if controllers == "":
+            base, names = Path(cgroup_root), ("memory.max", "memory.current")
+        elif "memory" in controllers.split(","):
+            base, names = Path(cgroup_root) / "memory", ("memory.limit_in_bytes", "memory.usage_in_bytes")
+        else:
+            continue
+        level = Path("/") / rel.lstrip("/")
+        for directory in (level, *level.parents):
+            folder = base / str(directory).lstrip("/")
+            try:
+                limit = (folder / names[0]).read_text().strip()
+                usage = int((folder / names[1]).read_text().strip())
+            except (OSError, ValueError):
+                continue
+            if limit.isdigit() and int(limit) < 1 << 60:
+                found.append((int(limit) - usage, str(folder)))
+    if found:
+        return min(found)
+    try:
+        for line in Path(proc, "meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) * 1024, "/proc/meminfo MemAvailable"
+    except (OSError, ValueError, IndexError):
+        pass
+    return None, "unknown"
+
+
+def shortfall(args, roots):
+    """The message that stops the run before the next song (module docstring, Space), or None."""
+    for root in roots:
+        free = shutil.disk_usage(existing(root)).free
+        if free < args.min_free:
+            return (f"free space on {existing(root)} is {free >> 20} MiB, below --min-free {args.min_free >> 20} MiB "
+                    "(port_song's disk floor plus one song's WORK); free space or give a work root with room, then "
+                    "run again: the songs not run stay pending")
+    need = args.min_memory
+    if need is None:
+        need = PEAK_RSS_BYTES + (SONG_WORK_BYTES if any(on_tmpfs(root) for root in roots) else 0)
+    if need > 0:
+        headroom, source = memory_headroom()
+        if headroom is not None and headroom < need:
+            return (f"memory headroom is {headroom >> 20} MiB ({source}), below {need >> 20} MiB (one song's peak "
+                    "resident memory, plus its WORK when that is on tmpfs); the next song could push the shared "
+                    "memory to its limit, so the run stops here: the songs not run stay pending")
+    return None
+
+
+def signal_group(group, number):
+    try:
+        os.killpg(group, number)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def _exited(pid, block=False):
+    """Whether the child pid has exited, leaving it unreaped (WNOWAIT), so its pid (the group id) is not reused."""
+    return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT | (0 if block else os.WNOHANG)) is not None
+
+
+def wait_group(process, timeout, poll=0.2):
+    """Wait for a song's port_song, the leader of its own process group (start_new_session). On timeout the whole group
+    gets SIGTERM, then SIGKILL after KILL_GRACE seconds. Before the leader is reaped, any process still in its group
+    (an orphaned Blender, compose or pack child) is killed. Returns (exit code, or None on timeout; peak resident
+    bytes of the reaped process tree)."""
+    pid = process.pid
+    timed_out = False
+    try:
+        deadline = time.monotonic() + timeout
+        while not _exited(pid):
+            if time.monotonic() >= deadline:
+                timed_out = True
+                signal_group(pid, signal.SIGTERM)
+                grace = time.monotonic() + KILL_GRACE
+                while not _exited(pid) and time.monotonic() < grace:
+                    time.sleep(poll)
+                signal_group(pid, signal.SIGKILL)
+                _exited(pid, block=True)
+                break
+            time.sleep(poll)
+    except BaseException:
+        signal_group(pid, signal.SIGKILL)
+        raise
+    signal_group(pid, signal.SIGKILL)  # the leader is a zombie here, so its group id cannot name another group
+    _, status, usage = os.wait4(pid, 0)
+    process.returncode = os.waitstatus_to_exitcode(status)
+    return (None if timed_out else process.returncode), usage.ru_maxrss * 1024
+
+
 def run_song(song, stage, args, log):
-    """One port_song process; returns the summary row."""
+    """One port_song process (its own process group); returns the summary row."""
     work = args.work_root / song
     command = [args.python, "-I", "-B", str(PORT_SONG), "--song", song, "--stage", stage, "--host", str(args.host),
                *(["--stages", str(args.registry)] if args.registry else []), str(work),
@@ -188,20 +355,22 @@ def run_song(song, stage, args, log):
     with open(log, "a") as stream:
         stream.write(f"==== {start} {' '.join(command)}\n")
         stream.flush()
-        try:
-            done = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, cwd="/", timeout=args.timeout,
-                                  preexec_fn=(lambda: os.nice(args.nice)) if args.nice else None)
-            rc = done.returncode
-        except subprocess.TimeoutExpired:
-            rc = None
+        process = subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT, cwd="/", start_new_session=True,
+                                   preexec_fn=(lambda: os.nice(args.nice)) if args.nice else None)
+        rc, peak = wait_group(process, args.timeout)
     row = {"stage": stage, "work": str(work), "log": str(log), "startUtc": start, "endUtc": utc(),
-           "seconds": round(time.monotonic() - clock, 1), "rc": rc}
+           "seconds": round(time.monotonic() - clock, 1), "rc": rc, "peakRssBytes": peak}
+    storage = take_storage(work)
+    if storage is not None:
+        row["takeStorage"] = storage
     if rc is None:
         return {**row, "status": "timeout", "step": None, "error": f"timed out after {args.timeout} s",
                 "cause": "timeout"}
     if rc != 0:
         step, message = failure(work, log, song, since)
-        return {**row, "status": "failed", "step": step, "error": message, "cause": f"{step}: {fold(message, song)}"}
+        stored = step == "P9" and (storage or {}).get("used") == "stored"
+        return {**row, "status": "failed", "step": step, "error": message,
+                "cause": f"{step}: {STORED_TAKES + ': ' if stored else ''}{fold(message, song)}"}
     steps = work / "steps"
     pack = json.loads((steps / "P10.json").read_text())["result"] if (steps / "P10.json").is_file() else None
     gates = json.loads((steps / "P11.json").read_text())["result"] if (steps / "P11.json").is_file() else None
@@ -227,9 +396,14 @@ def main(argv=None):
     parser.add_argument("--registry", type=Path, help="stage registry (default: the committed one)")
     parser.add_argument("--until", help="stop every song after this port_song step")
     parser.add_argument("--redo", action="store_true", help="run songs whose status is ok again")
-    parser.add_argument("--keep-work", action="store_true", help="never prune a WORK")
-    parser.add_argument("--prune-failed", action="store_true",
-                        help="also delete a failed or timed-out song's WORK and intake")
+    parser.add_argument("--keep-work", action="store_true",
+                        help="never prune a WORK or delete an intake (failed songs included)")
+    parser.add_argument("--min-free", type=int, metavar="BYTES",
+                        help="free bytes the work root and the intake root need before each song (default: the host's "
+                             "diskFloorBytes + SONG_WORK_BYTES)")
+    parser.add_argument("--min-memory", type=int, metavar="BYTES",
+                        help="cgroup memory headroom needed before each song (default: PEAK_RSS_BYTES, + "
+                             "SONG_WORK_BYTES on tmpfs; 0 = no check)")
     parser.add_argument("--nice", type=int, default=0)
     parser.add_argument("--timeout", type=int, default=4 * 3600, help="seconds per song")
     parser.add_argument("--python", default=sys.executable)
@@ -269,6 +443,10 @@ def main(argv=None):
     args.work_root = args.work_root.resolve()
     args.host = args.host.resolve()
     args.registry = args.registry and args.registry.resolve()
+    host = json.loads(args.host.read_text())
+    if args.min_free is None:
+        args.min_free = int(host.get("diskFloorBytes", 3 << 30)) + SONG_WORK_BYTES  # port_song's floor default 3 GiB
+    args.space_roots = [args.work_root, *([Path(host["dataRoot"]).resolve()] if host.get("dataRoot") else [])]
     logs = args.work_root / "logs"
     logs.mkdir(parents=True, exist_ok=True)
     with open(args.work_root / "bulk.lock", "w") as lock:
@@ -286,6 +464,7 @@ def run_all(args, order, stages):
     summary = (json.loads(args.summary.read_text()) if args.summary.is_file() else
                {"schema": SCHEMA, "createdUtc": utc(), "songs": {}})
     summary.update(host=str(args.host), workRoot=str(args.work_root), excluded=EXCLUDED)
+    summary.pop("stopped", None)
     for song in order:
         summary["songs"].setdefault(song, {"stage": stages[song], "status": "pending"})
     write_summary(args.summary, summary)
@@ -294,6 +473,12 @@ def run_all(args, order, stages):
         if (not args.redo and done.get("status") == "ok" and done.get("stage") == stages[song]
                 and done.get("until") == args.until):
             continue
+        short = shortfall(args, args.space_roots)
+        if short is not None:
+            summary["stopped"] = {"utc": utc(), "beforeSong": song, "reason": short}
+            write_summary(args.summary, summary)
+            print(f"{utc()} stopped before {song}: {short}", file=sys.stderr, flush=True)
+            return 3
         print(f"{utc()} {song} {stages[song]}", flush=True)
         row = run_song(song, stages[song], args, logs / f"{song}.log")
         cleanup(args.work_root / song, row, args)

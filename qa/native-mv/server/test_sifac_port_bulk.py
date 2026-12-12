@@ -1,4 +1,5 @@
-"""Tests of sifac_port_bulk.py, the bulk driver of port_song: target list, failure grouping, resume, lock, cleanup.
+"""Tests of sifac_port_bulk.py, the bulk driver of port_song: target list, failure grouping, resume, lock, cleanup,
+the space / memory stop, the process-group timeout and the stored-take cause.
 
 A fake port_song script stands in for the real one (sifac_port_bulk.PORT_SONG is patched): it writes the receipts and
 files port_song would, or fails the way port_song fails, by song id.
@@ -32,6 +33,11 @@ work = Path(rest[0])
 calls = Path(sys.argv[0]).with_name("calls.jsonl")
 with calls.open("a") as stream:
     stream.write(json.dumps({"song": song, "stage": stage, "args": args}) + "\n")
+if song == "0007":  # hangs with a child of its own: the driver must stop the whole process group
+    import subprocess, time
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    Path(sys.argv[0]).with_name("grandchild.pid").write_text(str(child.pid))
+    time.sleep(120)
 if song == "0003":
     print("Traceback (most recent call last):")
     print("PortError: 0003 on st101: the stage cue lane for this series is not decoded (gap G4b)")
@@ -45,6 +51,15 @@ intake.mkdir(parents=True, exist_ok=True)
 (work / "cache").mkdir(exist_ok=True)
 (work / "cache" / "body1.unity3d").write_bytes(b"big")
 timing = work / "timing.jsonl"
+(work / "p1.log").write_text("compose log")
+if song == "0006":  # P1 composed stored takes; P9 refuses the timeline
+    (work / "p1" / "compose").mkdir(parents=True, exist_ok=True)
+    (work / "p1" / "compose" / "report.json").write_text(json.dumps({"complete": True, "takeStorage": {
+        "rule": "auto", "used": "stored", "unrolled": {"refused": "The stage clip would hold 102893 keys"}}}))
+    with timing.open("a") as stream:
+        stream.write(json.dumps({"step": "P9", "rc": "failed: ValueError: x"}) + "\n")
+    print("ValueError: The independent camera objects do not match the selected stage template.")
+    sys.exit(1)
 if song == "0004":
     with timing.open("a") as stream:
         stream.write(json.dumps({"step": "P1", "rc": "failed: PortError: The stage compose failed; see p1.log"}) + "\n")
@@ -140,6 +155,89 @@ class FailureAndPrune(unittest.TestCase):
         self.assertFalse((self.work / "cache").exists())
         self.assertFalse((self.work / "p3").exists())
 
+    def test_prune_of_a_failed_song_keeps_the_cause_and_the_logs(self):
+        for rel in ("config.json", "steps/P7.json", "timing.jsonl", "p1.log", "p1/compose.log", "p3/retarget1.log",
+                    "p1/compose/report.json", "p1/compose/motion.json", "p1/layers/r6-stage.unity3d",
+                    "p7-timeline.unity3d", "cache/body1.unity3d"):
+            (self.work / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.work / rel).write_text(rel)
+        bulk.prune(self.work, bulk.FAILED_KEEP)
+        kept = sorted(str(path.relative_to(self.work)) for path in self.work.rglob("*") if path.is_file())
+        self.assertEqual(kept, ["config.json", "p1.log", "p1/compose.log", "p1/compose/report.json",
+                                "p3/retarget1.log", "steps/P7.json", "timing.jsonl"])
+        self.assertFalse((self.work / "cache").exists())
+        self.assertFalse((self.work / "p1/layers").exists())
+
+    def test_take_storage(self):
+        self.assertIsNone(bulk.take_storage(self.work))
+        (self.work / "p1/compose").mkdir(parents=True)
+        (self.work / "p1/compose/report.json").write_text(json.dumps({"takeStorage": {"used": "stored"}}))
+        self.assertEqual(bulk.take_storage(self.work), {"used": "stored"})
+
+
+class Space(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.base = Path(self.temp.name)
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def write(self, rel, text):
+        path = self.base / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def test_memory_headroom_v1_takes_the_lowest_limit_up_the_hierarchy(self):
+        self.write("proc/self/cgroup", "9:name=systemd:/\n4:memory:/a/b\n0::/\n")
+        self.write("cg/memory/a/b/memory.limit_in_bytes", "14000\n")
+        self.write("cg/memory/a/b/memory.usage_in_bytes", "4000\n")
+        self.write("cg/memory/a/memory.limit_in_bytes", "9223372036854771712\n")  # unlimited
+        self.write("cg/memory/a/memory.usage_in_bytes", "5000\n")
+        self.write("cg/memory/memory.limit_in_bytes", "12000\n")
+        self.write("cg/memory/memory.usage_in_bytes", "9000\n")
+        self.assertEqual(bulk.memory_headroom(self.base / "proc", self.base / "cg"), (3000, str(self.base / "cg/memory")))
+
+    def test_memory_headroom_v2_and_the_meminfo_fallback(self):
+        self.write("proc/self/cgroup", "0::/user/x\n")
+        self.write("cg/user/x/memory.max", "max\n")
+        self.write("cg/user/x/memory.current", "1\n")
+        self.write("cg/user/memory.max", "8192\n")
+        self.write("cg/user/memory.current", "2048\n")
+        self.assertEqual(bulk.memory_headroom(self.base / "proc", self.base / "cg")[0], 6144)
+        self.write("cg/user/memory.max", "max\n")
+        self.write("proc/meminfo", "MemTotal: 10 kB\nMemAvailable:       7 kB\n")
+        self.assertEqual(bulk.memory_headroom(self.base / "proc", self.base / "cg"),
+                         (7168, "/proc/meminfo MemAvailable"))
+
+    def test_on_tmpfs(self):
+        mounts = self.base / "mounts"
+        mounts.write_text(f"/dev/vda / ext4 rw 0 0\ntmpfs {self.base} tmpfs rw 0 0\n"
+                          f"/dev/vdb {self.base}/disk ext4 rw 0 0\n")
+        (self.base / "disk").mkdir()
+        self.assertTrue(bulk.on_tmpfs(self.base / "work/0580", mounts))  # not made yet: its existing ancestor
+        self.assertFalse(bulk.on_tmpfs(self.base / "disk/w", mounts))
+        self.assertFalse(bulk.on_tmpfs("/usr", mounts))
+
+    def test_shortfall(self):
+        import argparse
+
+        args = argparse.Namespace(min_free=1 << 62, min_memory=0)
+        self.assertIn("below --min-free", bulk.shortfall(args, [self.base / "not/yet"]))
+        args = argparse.Namespace(min_free=0, min_memory=None)
+        with mock.patch.object(bulk, "memory_headroom", return_value=(bulk.PEAK_RSS_BYTES - 1, "cg")), \
+                mock.patch.object(bulk, "on_tmpfs", return_value=False):
+            self.assertIn("memory headroom", bulk.shortfall(args, [self.base]))
+        with mock.patch.object(bulk, "memory_headroom", return_value=(bulk.PEAK_RSS_BYTES, "cg")), \
+                mock.patch.object(bulk, "on_tmpfs", return_value=False):
+            self.assertIsNone(bulk.shortfall(args, [self.base]))
+        with mock.patch.object(bulk, "memory_headroom", return_value=(bulk.PEAK_RSS_BYTES, "cg")), \
+                mock.patch.object(bulk, "on_tmpfs", return_value=True):  # the WORK on tmpfs is memory too
+            self.assertIn("memory headroom", bulk.shortfall(args, [self.base]))
+        args = argparse.Namespace(min_free=0, min_memory=0)
+        with mock.patch.object(bulk, "memory_headroom", return_value=(0, "cg")):
+            self.assertIsNone(bulk.shortfall(args, [self.base]))
+
 
 class Driver(unittest.TestCase):
     def setUp(self):
@@ -159,7 +257,8 @@ class Driver(unittest.TestCase):
         self.temp.cleanup()
 
     def main(self, *extra):
-        argv = ["--host", str(self.host), "--work-root", str(self.root), "--summary", str(self.summary), *extra]
+        argv = ["--host", str(self.host), "--work-root", str(self.root), "--summary", str(self.summary),
+                "--min-free", "0", "--min-memory", "0", *extra]
         with mock.patch.object(bulk, "PORT_SONG", self.fake), redirect_stdout(io.StringIO()) as out:
             rc = bulk.main(argv)
         return rc, out.getvalue()
@@ -202,26 +301,31 @@ class Driver(unittest.TestCase):
                                   "PC: PortError: <song> on st101: the stage cue lane for this series is not "
                                   "decoded (gap G4b)": ["0003"],
                                   "P1: compose cue_table: NoStageCues: unit_stage_commands at <n> s": ["0004"]})
-        # cleanup: packed songs keep KEEP only and lose their intake; failed songs keep everything
+        # cleanup: packed songs keep KEEP only, failed songs FAILED_KEEP (and the logs); every intake is deleted
         intake = self.fake.parent / "data"
         for song in ("0001", "0002"):
             self.assertTrue((self.root / song / "pack/a.sifasmv").is_file())
             self.assertFalse((self.root / song / "cache").exists())
             self.assertFalse((intake / song).exists())
             self.assertTrue(songs[song]["pruned"])
-        self.assertTrue((self.root / "0004/cache/body1.unity3d").is_file())
-        self.assertTrue((intake / "0004").is_dir())
+        self.assertFalse((self.root / "0004/cache").exists())
+        self.assertTrue((self.root / "0004/p1/compose/report.json").is_file())
+        self.assertTrue((self.root / "0004/p1.log").is_file())
+        self.assertTrue((self.root / "0004/timing.jsonl").is_file())
+        self.assertFalse((intake / "0004").exists())
+        self.assertTrue(songs["0004"]["pruned"])
+        self.assertGreater(songs["0001"]["peakRssBytes"], 0)
         # one process per song, with the host and stage
         first = self.calls()
         self.assertEqual([call["song"] for call in first], ["0001", "0002", "0003", "0004", "1500"])
         self.assertEqual(first[2]["stage"], "st101")
         self.assertIn(str(self.host.resolve()), first[0]["args"])
         # resume: ok songs are skipped; the rest run again
-        self.main("--inventory", str(self.inventory), "--prune-failed")
+        self.main("--inventory", str(self.inventory), "--keep-work")
         again = [call["song"] for call in self.calls()[len(first):]]
         self.assertEqual(again, ["0002", "0003", "0004"])
-        self.assertFalse((self.root / "0004").exists())
-        self.assertFalse((intake / "0004").exists())
+        self.assertTrue((self.root / "0004/cache/body1.unity3d").is_file())  # --keep-work: failed songs too
+        self.assertTrue((intake / "0004").is_dir())
         self.assertEqual(json.loads(self.summary.read_text())["songs"]["0001"]["status"], "ok")
         self.main("--songs", "0001", "--stage", "0001=st011", "--redo", "--keep-work")
         self.assertEqual(self.calls()[-1]["song"], "0001")
@@ -246,6 +350,42 @@ class Driver(unittest.TestCase):
         args = self.calls()[-1]["args"]
         self.assertEqual(args[args.index("--stages") + 1], str(registry.resolve()))
         self.assertEqual(args[args.index("--until") + 1], "P7")
+
+    def test_a_stored_take_song_failing_at_p9_is_grouped_under_stored_takes(self):
+        rc, _ = self.main("--songs", "0006", "--stage", "0006=st011")
+        self.assertEqual(rc, 1)
+        summary = json.loads(self.summary.read_text())
+        row = summary["songs"]["0006"]
+        self.assertEqual((row["step"], row["takeStorage"]["used"]), ("P9", "stored"))
+        self.assertEqual(row["cause"], f"P9: {bulk.STORED_TAKES}: ValueError: The independent camera objects do not "
+                                       "match the selected stage template.")
+        self.assertEqual(summary["failureGroups"][0]["songs"], ["0006"])
+        self.assertTrue((self.root / "0006/p1/compose/report.json").is_file())
+
+    def test_a_timeout_stops_the_whole_process_group(self):
+        with mock.patch.object(bulk, "KILL_GRACE", 1):
+            rc, _ = self.main("--songs", "0007", "--stage", "0007=st011", "--timeout", "2")
+        self.assertEqual(rc, 1)
+        row = json.loads(self.summary.read_text())["songs"]["0007"]
+        self.assertEqual((row["status"], row["cause"]), ("timeout", "timeout"))
+        pid = int(self.fake.with_name("grandchild.pid").read_text())
+        stat = Path(f"/proc/{pid}/stat")
+        state = stat.read_text().rsplit(")", 1)[1].split()[0] if stat.exists() else None
+        self.assertIn(state, (None, "Z", "X"))  # gone (or a zombie of its new parent): not left running
+
+    def test_the_run_stops_before_a_song_without_room(self):
+        with mock.patch("sys.stderr"):
+            rc, _ = self.main("--songs", "0001", "0002", "--stage", "0001=st011", "--stage", "0002=st011",
+                              "--min-free", str(1 << 62))
+        self.assertEqual(rc, 3)
+        summary = json.loads(self.summary.read_text())
+        self.assertEqual(summary["stopped"]["beforeSong"], "0001")
+        self.assertIn("below --min-free", summary["stopped"]["reason"])
+        self.assertEqual(summary["counts"]["pending"], 2)
+        self.assertEqual(self.calls(), [])
+        rc, _ = self.main("--songs", "0001", "--stage", "0001=st011")  # room again: continues, the stop is cleared
+        self.assertEqual(rc, 0)
+        self.assertNotIn("stopped", json.loads(self.summary.read_text()))
 
     def test_a_second_driver_on_the_work_root_is_refused(self):
         self.root.mkdir()
