@@ -475,6 +475,19 @@ class DerivedConfig(unittest.TestCase):
         with self.assertRaises(Exception):  # Aqours: the stage cue lane is not decoded (G4b)
             self.derive(inventory_record(id="1470"), "st101", song="1470")
 
+    def test_a_stage_without_a_ledger_is_refused_at_derive(self):
+        # Once the G4b refusal goes (the static st101 route), st101 still has no stage ledger; P1 and P12 read it, so
+        # derive refuses the song with the registry's reason instead of P1 crashing on Path(None).
+        # (The source refusals and the series check are patched away so that the stage entry is the first thing that
+        # refuses; the record is the 0580 one.)
+        import sifac_stage_registry as registry
+
+        with mock.patch.object(self.config.source, "refusals", lambda song, music, record: []), \
+                mock.patch.object(self.config.source, "check_series", lambda music, series: None), \
+                self.assertRaisesRegex(registry.RegistryError, "st101 has no stage ledger, which port_song P1 and P12 "
+                                                               "read: none yet"):
+            self.derive(inventory_record(), "st101")
+
     def test_extra_cameras_take_the_main_one_and_list_the_rest(self):
         # 0060/0070/0190/0210 (was gap G15): retail play loads camera id 0, the others are ledgered as dropped.
         found = self.derive(inventory_record(camera=[{"file": "scene.pac/camera_anim_0580_00_main.bscam"},

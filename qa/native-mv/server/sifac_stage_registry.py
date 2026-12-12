@@ -149,14 +149,19 @@ def config_entry(registry, stage_id, *, root, slots, tools, python, registry_pat
                  engine_options=None):
     """The port_song config "stage" entry of one registry stage for one song.
 
-    tools: the verified tool trees (sifac_port_tools.resolve); python: the interpreter the compose runs under."""
+    tools: the verified tool trees (sifac_port_tools.resolve); python: the interpreter the compose runs under.
+    A stage without a ledger is refused: port_song P1 (the controller palette cues) and P12 (the stage library rows)
+    read it. The compose itself (sifac_stage_compose.py) needs no ledger, so it can still run on such a stage, e.g.
+    for the prepare_stage receipt the ledger generator needs."""
     entry = stage(registry, stage_id)
+    require(entry.get("ledger") is not None,
+            f"{stage_id} has no stage ledger, which port_song P1 and P12 read: {entry.get('ledgerMissing')}")
     compose = entry["compose"]
     pac = resolve_file(root, entry["pac"], f"{stage_id} stage PAC")
     stock = resolve_file(root, registry["files"]["stockStage"], "stock stage")
     for role in FILE_ROLES:
         resolve_file(root, registry["files"][role], role)
-    ledger = None if entry.get("ledger") is None else resolve_file(root, entry["ledger"], f"{stage_id} stage ledger")
+    ledger = resolve_file(root, entry["ledger"], f"{stage_id} stage ledger")
     values, palette_receipt = palette(entry["palette"], slots)
     storage = take_storage or compose.get("takeStorage", "auto")
     engine = compose.get("engineOptions", {}) if engine_options is None else engine_options
@@ -167,7 +172,5 @@ def config_entry(registry, stage_id, *, root, slots, tools, python, registry_pat
         args += ["--engine-options", json.dumps(engine, sort_keys=True, separators=(",", ":"))]
     return {"id": stage_id, "pac": str(pac), "pacSha256": entry["pac"]["sha256"], "compose": str(COMPOSE),
             "composeArgs": args, "palette": values, "paletteRule": palette_receipt,
-            "pickerStage": entry["pickerStage"], "stockStage": str(stock),
-            "ledger": None if ledger is None else str(ledger),
-            "ledgerSha256": None if ledger is None else entry["ledger"]["sha256"],
-            **({"ledgerMissing": entry["ledgerMissing"]} if ledger is None else {})}
+            "pickerStage": entry["pickerStage"], "stockStage": str(stock), "ledger": str(ledger),
+            "ledgerSha256": entry["ledger"]["sha256"]}

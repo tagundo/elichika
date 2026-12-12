@@ -141,9 +141,10 @@ class DataRootAndEntries(unittest.TestCase):
         self.assertEqual(entry["composeArgs"], ["--stage", "st011", "--registry", str(path.resolve()), "--data-root",
                                                 str(self.data), "--modtools", "/m", "--noesis-tools", "/n/tools",
                                                 "--python", "/py", "--take-storage", "auto"])
-        missing = registry.config_entry(self.document, "st101", root=self.data, slots=[11], tools=TOOLS, python="p")
-        self.assertIsNone(missing["ledger"])
-        self.assertEqual(missing["ledgerMissing"], "not built")
+        # port_song P1 and P12 read the stage ledger: a stage without one is a clear refusal, not a later TypeError.
+        with self.assertRaisesRegex(registry.RegistryError, "st101 has no stage ledger, which port_song P1 and P12 "
+                                                            "read: not built"):
+            registry.config_entry(self.document, "st101", root=self.data, slots=[11], tools=TOOLS, python="p")
 
     def test_engine_options_and_take_storage_pass_through(self):
         self.document["stages"]["st011"]["compose"]["engineOptions"] = {"prepareStage": {"b": 1, "a": [2]}}
