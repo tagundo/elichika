@@ -670,7 +670,7 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                                                   scene_mode=stage_group)
     ordinary_stage = {**stage, "sourceSpotlightRotations": {}}
     native_fx = (engine_receipt is not None and static_stage is None and skip_empty_laser_rig
-                 and Path(pac).stem in ("st011", "st101"))
+                 and Path(pac).stem in ("st011", "st101") and any(lane["events"] for lane in tracks))
     take_options = None
     unread = {}
     if time_varying_takes and static_stage is None:  # a static stage plays no take, so no take source is read

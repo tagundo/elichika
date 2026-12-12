@@ -82,3 +82,24 @@ class StageFx(unittest.TestCase):
                 self.assertIn(name.encode(), fragment)
         self.assertIn(b"_CameraDepthTexture", camera.depth_fragments()[3])
         self.assertIn(b"_SifacDofDepth", camera.depth_fragments()[3])
+
+
+class PerformanceReceipts(unittest.TestCase):
+    def test_only_activated_records_override_library_gaps(self):
+        from sifac_port_unit_rows import _performance_rows
+
+        rows = [
+            {"record": "stage:st101/" + key, "kind": "stage." + key.split("/")[0], "state": "deferred"}
+            for key in ("lsb/0", "lsb/1", "gmk/30:fireFlower01", "lgt/dofData", "bma/a.bmarc")
+        ]
+        cues = {
+            "performanceFx": {"orders": [[1, 7]]},
+            "events": [
+                {"sourceCueOrder": [1, 7], "cue.kind": 2, "cue.name": "laser", "cue.id": 1, "laserIndex": 0,
+                 "subAnimationTake": "a"},
+                {"sourceCueOrder": [2, 8], "cue.kind": 4, "cue.name": "fireFlower01", "cue.id": 2},
+            ],
+        }
+        result = list(_performance_rows(rows, cues, {"depth": {"near": [0]}}))
+        self.assertEqual([r["state"] for r in result],
+                         ["approximated", "deferred", "deferred", "approximated", "approximated"])

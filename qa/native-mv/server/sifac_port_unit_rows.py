@@ -265,10 +265,41 @@ def member_rows(song, stand_ins):
             for item in stand_ins]
 
 
-def apply(rows, *, song, btlb, cues, stage, controller=None, stand_ins=()):
+def _performance_rows(rows, cues, overlay):
+    """Supersede historical stage gaps only for records consumed by the current song."""
+    fx = cues.get("performanceFx") or {}
+    orders = {tuple(key) for key in fx.get("orders", ())}
+    events = [e for e in cues.get("events", ()) if
+              tuple(e.get("sourceCueOrder", ())) in orders or
+              (e.get("cue.kind") == 4 and e.get("cue.name") in ("flower", "dustray")
+               and fx.get("activations", {}).get("fall" if e["cue.name"] == "flower" else "dust"))]
+    shots = {(e["cue.id"], e["sourceFrame"]) for e in events if "sourceFrame" in e}
+    names = {e.get("cue.name") for e in events}
+    used = {f"lsb/{e['laserIndex']}" for e in events if e.get("cue.kind") == 2 and "laserIndex" in e}
+    used.update(f"bma/{e['subAnimationTake']}.bmarc" for e in events if "subAnimationTake" in e)
+    if (overlay or {}).get("depth"):
+        used.add("lgt/dofData")
+    for entry in rows:
+        record = entry["record"]
+        key = record.split("/", 1)[-1]
+        target = entry.get("target") or {}
+        matched = (record.startswith("stage:") and
+                   (key in used or (key.startswith("gmk/") and key.partition(":")[2] in names)))
+        if entry["kind"] == "stage.gmk.kind4":
+            matched = (target["gmk"]["id"], target["frame"]) in shots
+        if matched and entry["state"] == "deferred":
+            yield row(record, entry["kind"], "approximated", target=target,
+                      reason="This song carries fixed LGT focus ranges in the camera passes."
+                      if key == "lgt/dofData" else
+                      "This song uses the native stage performance approximation. See stage/performanceFx.")
+        else:
+            yield entry
+
+
+def apply(rows, *, song, btlb, cues, stage, controller=None, stand_ins=(), overlay=None):
     """rows with the unit stage event rows in place of stage_event_rows' rows of the same op 2xx events (unit stage
     only), plus the unit gap rows, the controller palette row and the member stand-in rows."""
-    rows = list(rows)
+    rows = list(_performance_rows(rows, cues, overlay)) if cues.get("performanceFx") or overlay else list(rows)
     if (cues.get("stageLedger") or {}).get("kind") == "unit":
         replaced = unit_event_rows(song, btlb["events"], btlb["tracks"], cues, stage)
         present = {entry["record"] for entry in rows}

@@ -1092,7 +1092,7 @@ def p12_ledger(run):
     all_rows += rows_module.stage_library_rows(c["stage"]["id"], stage_ledger, stage_ledger_sha)
     all_rows += compose_rule_rows(song, report)  # stored takes, near-fade pre-roll (sifac_port_compose_rows)
     all_rows = sifac_port_unit_rows.apply(all_rows, song=song, btlb=btlb, cues=report["cues"], stage=c["stage"]["id"],
-                                          controller=(run.state.get("P1") or {}).get("controllerPalette"),
+                                          overlay=overlay, controller=(run.state.get("P1") or {}).get("controllerPalette"),
                                           stand_ins=p2.get("standIns", ()))
     formation = p9.get("formation")
     if formation is not None:
@@ -1446,13 +1446,14 @@ def step_plan(run):
                         "stage": canonical(c["stage"]), "takes": "referenced-clips/1",
                         "performance": "native-fx-and-camera/1",
                         "defaultScene": default_scene if default_scene.is_file() else None},
-         lambda: ["p1/compose/timeline.unity3d", "p1/layers/r6-stage.unity3d"], p1_stage),
+         lambda: ["p1/compose/timeline.unity3d", "p1/layers/r6-stage.unity3d", "p1/compose/report.json"], p1_stage),
         ("P9", lambda: {"timeline": run.path("p1/compose/timeline.unity3d"), "stage": run.path("p1/layers/r6-stage.unity3d"),
                         "bodies": canonical(run.state["P3"]), "epoch": c["buildEpoch"], "rule": P9_RULE,
                         "effects": effects.SHELL_RULE, **effects.shell_inputs(c),
                         **({"slots": slot_plan.RULE} if c["song"] in slot_plan.CASTS else {})},
          lambda: ["p9-fixture/registration.json", "p9-stage-effect.json"], p9_register),
-        ("P10", lambda: {"revision": c.get("baseRevision"), "fixture": run.path("p9-fixture/registration.json"), "pac": Path(c["stage"]["pac"]),
+        ("P10", lambda: {"revision": c.get("baseRevision"), "fixture": run.path("p9-fixture/registration.json"),
+                         "pac": Path(c["stage"]["pac"]),
                          **({"slotCatalogs": {f.name: file_sha256(f) for f in
                                               run.path("p9-fixture/assets/db/gl").glob("asset_a_*.db")}}
                             if c["song"] in slot_plan.CASTS else {})},

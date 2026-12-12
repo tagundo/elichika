@@ -153,10 +153,12 @@ class P12RuleVersion(unittest.TestCase):
             self.assertIn(port_song.P12_RULE, inputs["rule"])
             import sifac_port_effects as effects
 
-            self.assertEqual(inputs["effects"], [effects.P7_RULE, effects.SHELL_RULE, effects.FLARE_RULE])
+            self.assertEqual(inputs["effects"], [effects.P7_RULE, effects.SHELL_RULE, effects.FLARE_RULE,
+                                                 "native-fx-and-camera/1"])
+            self.assertEqual(inputs["composeReport"], run.path("p1/compose/report.json"))
             self.assertEqual(inputs["faceLedger"], "face.grow/2")
             older = {key: value for key, value in inputs.items()  # P12's inputs before the rules
-                     if key not in ("rule", "faceRule", "lipRule", "faceLedger", "effects")}
+                     if key not in ("rule", "faceRule", "lipRule", "faceLedger", "effects", "composeReport")}
             self.assertEqual(set(older), {"pack", "stageLedger"})
             calls = []
             run.step("P12", older, [], lambda: calls.append("old") or {"rows": "without takeStorage"})
