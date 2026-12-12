@@ -16,12 +16,19 @@ renderer:
 
 Refused rather than guessed: a node whose renderer is not one plain draw of its source material, and a node whose
 NODE chain the port animates (its sphere centre would move; the simulation assumes the static centre).
+
+Pre-roll (``compile_near_fades`` here, ``PREROLL_RULE``): ModTools refuses a song whose MV camera is inside a near
+distance on a camera frame before song frame 0, because the alpha entering song frame 0 then depends on what the engine
+rendered before the song. The port decides that alpha by the documented rule instead of refusing, and records both
+readings and the song frames where they differ (receipt ``preroll``, one P12 ledger row per node).
 """
 
 from collections import Counter
 from hashlib import sha256
 import struct
 from zlib import crc32
+
+import numpy as np
 
 from stage_scene_fixture import require
 from stage_scene_hierarchy import _joints
@@ -39,6 +46,77 @@ NOT_MODELLED = (
     "8-bit Mod product: the engine multiplies node and material alpha bytes as (a*b)>>8 (0x46c7eb, LUT 0xe8c0b4); "
     "Unity multiplies floats, which differs by at most 2/255 on the partial-alpha frames only",
     "far fade (MAD w2 & 8): refused by the reader, not traced")
+
+
+PREROLL_REFUSAL = "The MV camera is inside the near distance of "
+PREROLL_RULE = (
+    "near-fade pre-roll (port rule 2026-12-12): ModTools refuses a song whose MV camera is inside a node's near "
+    "distance on a camera frame before song frame 0 (the alpha entering song frame 0 depends on what the engine "
+    "rendered before the song, not traced). The port decides it with the same eboot step rule run from the load "
+    "alpha 255 at camera frame 0 through every camera frame before the song (sifac_stage_node_fade."
+    "compile_near_fades with camera_start_frame 0 over cameraStartFrame + song frames), one step per frame: it reads "
+    "the scene timeline as rendered from its frame 0, the audio starting at cameraStartFrame (the music row's "
+    "sourceFrameAtAudioZero). Song frame n takes the alpha of camera frame cameraStartFrame + n. The centre "
+    "tolerance check covers the pre-roll frames too (a decision closer than it is still refused). Recorded per node "
+    "with a pre-roll frame inside its near distance: the alpha at song frame 0 by this rule and by the other "
+    "reading (no frame rendered before the song: 255 entering song frame 0), and the song frames where the two "
+    "readings differ (they meet once both reach 0 or 255; at most 16 frames per inside/outside run)")
+
+
+def compile_near_fades(bml, mad, camera, *, motions, camera_start_frame, frames):
+    """``sifac_stage_node_fade.compile_near_fades``, with PREROLL_RULE where ModTools refuses a pre-roll frame.
+
+    Returns the ModTools document unchanged when it is not refused; otherwise the same document for the song frames
+    (``cameraStartFrame``, ``frames`` and every node field as ModTools defines them over the song frames;
+    ``minimumDistanceMargin`` over pre-roll and song frames, as ModTools checks it) plus ``preroll``: the rule, the
+    refusal it answered and one row per node whose pre-roll frames enter its near distance.
+    """
+    from webtools.core import sifac_stage_node_fade as fade
+
+    try:
+        return fade.compile_near_fades(bml, mad, camera, motions=motions, camera_start_frame=camera_start_frame,
+                                       frames=frames)
+    except ValueError as error:
+        if not (str(error).startswith(PREROLL_REFUSAL) and "before song frame 0" in str(error)):
+            raise
+        refused = str(error)
+    start = camera_start_frame
+    try:
+        whole = fade.compile_near_fades(bml, mad, camera, motions=motions, camera_start_frame=0, frames=start + frames)
+    except ValueError as error:
+        raise ValueError(f"{error} (near-fade pre-roll rule: its frames count camera frames from 0; song frame 0 is "
+                         f"camera frame {start})") from error
+    keys = fade.read_bscm_positions(camera)
+    song = [fade.sample_position(keys, start + n) for n in range(frames)]
+    preroll = [fade.sample_position(keys, frame) for frame in range(start)]
+    nodes, decided = [], []
+    for row in whole["nodes"]:
+        near2 = fade._F32(fade._F32(row["near"]) * fade._F32(row["near"]))
+        distances = fade.squared_distances(row["centre"], song)
+        early = fade.squared_distances(row["centre"], preroll)
+        alpha = list(row["alpha"][start:])
+        require(len(alpha) == frames, "The pre-roll near-fade simulation does not cover every song frame.")
+        nodes.append({**row, "alpha": alpha, "linearKeys": fade.linear_keys(alpha),
+                      "framesBelow255": sum(value < 255 for value in alpha),
+                      "framesZero": sum(value == 0 for value in alpha),
+                      "framesInside": int((near2 > distances).sum()),
+                      "minimumDistance": float(np.sqrt(distances.astype(np.float64).min())),
+                      "minimumDistanceFrame": int(np.argmin(distances)),
+                      "minimumMargin": float(np.abs(distances.astype(np.float64) - float(near2)).min()),
+                      "prerollMinimumDistance": float(np.sqrt(early.astype(np.float64).min()))})
+        inside = int((near2 > early).sum())
+        if not inside:
+            continue  # alpha 255 through the pre-roll: both readings agree on every song frame
+        other = fade.simulate(row["near"], distances)
+        differ = [frame for frame, (a, b) in enumerate(zip(alpha, other)) if a != b]
+        decided.append({"node": row["node"], "near": row["near"], "prerollFrames": start,
+                        "prerollFramesInside": inside, "songFrame0Inside": bool(near2 > distances[0]),
+                        "alphaAtSongFrame0": alpha[0], "alphaAtSongFrame0WithoutPreroll": other[0],
+                        "differingSongFrames": len(differ), "firstDifferingSongFrame": differ[0] if differ else None,
+                        "lastDifferingSongFrame": differ[-1] if differ else None})
+    require(decided, "The pre-roll refusal named no near-fade node inside its near distance before song frame 0.")
+    return {**whole, "cameraStartFrame": start, "frames": frames, "nodes": nodes,
+            "preroll": {"rule": PREROLL_RULE, "refused": refused, "nodes": decided}}
 
 
 def _f32(value):
