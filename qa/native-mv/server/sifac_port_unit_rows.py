@@ -137,10 +137,19 @@ def unit_event_rows(song, events, tracks, cues, stage):
             target = {**base, "activations": len(played), "kinds": {str(k): n for k, n in sorted(kinds.items())},
                       "cues": sorted({item["cue.id"] for item in played}), **({"takes": takes} if takes else {}),
                       "colourCodes": sorted({item["colourCode"] for item in played if "colourCode" in item})}
+            empty = Counter(item["sourceCueKind"] for item in played
+                            if item.get("duration") == 0 and item["sourceCueKind"] in KIND_GAPS
+                            and tuple(item["sourceCueOrder"]) not in realized)
+            if empty:
+                target["emptyWindows"] = sum(empty.values())
+                if empty == kinds:
+                    rows[record] = row(record, f"stage.op{op}", "dropped", target=target,
+                                       reason="All effect windows end on their start frame.")
+                    continue
             rendered = Counter(item["sourceCueKind"] for item in played
                                if tuple(item["sourceCueOrder"]) in realized)
             gaps = [f"{n} kind-{kind} activation(s): {KIND_GAPS[kind][0]} not realized ({KIND_GAPS[kind][1]})"
-                    for kind, n in sorted((kinds - rendered).items()) if kind in KIND_GAPS]
+                    for kind, n in sorted((kinds - rendered - empty).items()) if kind in KIND_GAPS]
             gaps += [f"{n} x {name}" for name, n in sorted(outcomes.items())]
             gaps += [f"material take {take} left out for the material budget" for take in takes if take in budget]
             if rendered:
@@ -212,7 +221,7 @@ def unit_gap_rows(song, cues):
     if fx:
         orders = {tuple(key) for key in fx["orders"]}
         left = [e for e in events if tuple(e.get("sourceCueOrder", ())) not in orders]
-        remaining = Counter(e["sourceCueKind"] for e in left)
+        remaining = Counter(e["sourceCueKind"] for e in left if e.get("duration") != 0)
         counts["colourWrites"].update(count=remaining[2] + remaining[3], lasers=remaining[2], kind3=remaining[3])
         counts["kind3Fade"]["count"] = remaining[3] if engine else 0
         counts["efx"]["count"] = remaining[4] + remaining[6]

@@ -268,7 +268,7 @@ DEPTH_PREFIX = "Hidden/Elichika/SifacDepthOfField/"
 FLARE_COLORS = {"st011": ((255, 232, 145, 255), (0, 0, 0, 255)), "st101": ((255, 214, 232, 255), (0, 0, 0, 255))}
 
 
-def scene_flares(path, stage):
+def scene_flares(path, stage, *, score=None):
     """Read the kind-0 listener on the default scene, distinct from scene_stage."""
     from pathlib import Path
     import re
@@ -278,7 +278,10 @@ def scene_flares(path, stage):
     match = re.fullmatch(r"scene_stage_([0-9]{4})_00\.btlb", path.name)
     if not match or stage not in FLARE_COLORS:
         return []
-    scene = path.with_name(f"scene_{match[1]}_000_default.btlb")
+    # The daydream score and default scene belong to 1370 even though its stage file says 1360.
+    chart = re.match(r"score_([0-9]{4})_00_", Path(score).name) if score else None
+    song = chart[1] if chart else match[1]
+    scene = path.with_name(f"scene_{song}_000_default.btlb")
     if not scene.is_file():
         return []
     raw = scene.read_bytes()

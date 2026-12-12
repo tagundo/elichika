@@ -581,7 +581,7 @@ def compose(args):
             if not source["mix"] > 0:
                 return stage_bytes, {"applied": False, "reason": "the stage LGT diffusion mix is 0", **source}
             data, overlay = apply_stage_overlay(stage_bytes, files["stockLaserShader"].read_bytes(), lgt,
-                                                flares=scene_flares(args.btlb, args.stage),
+                                                flares=scene_flares(args.btlb, args.stage, score=args.score),
                                                 depth=args.stage in ("st011", "st101"))
             return data, {"applied": True, "rule": "sifac_stage_diffusion.apply_stage_overlay (sharedAssets passes)",
                           **overlay}

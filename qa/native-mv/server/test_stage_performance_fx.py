@@ -20,6 +20,10 @@ class StageFx(unittest.TestCase):
         gates, angles = fx._beam_keys([event], 3, 1, 30)
         self.assertEqual(gates, [(0, 0, True), (1, 0, True), (1.25, 1, True), (1.5, 0, True), (1.75, 0, True)])
         self.assertEqual(angles[-1][0], 1.75)
+        event["values"]["gimmickSpeed"] = 0
+        gates, angles = fx._beam_keys([event], 3, 1, 30)
+        self.assertEqual([v for _, v, _ in gates], [0, 0, 0])
+        self.assertEqual(angles[0][1], angles[1][1])
         event["values"]["gimmickSpeed"] = -1
         with self.assertRaises(ValueError):
             fx._beam_keys([event], 3, 1, 30)
@@ -69,6 +73,19 @@ class StageFx(unittest.TestCase):
         keys = [[0, 0, 0, 0, True], [1, 0.4, 0, 0, True], [2, 0.5, 0, 0, True], [3, 1, 0, 0, False]]
         result = fit.fit(keys, 0.15)
         self.assertEqual(result, keys)
+
+    def test_scene_identity_comes_from_the_score(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as folder:
+            default = Path(folder, "scene_1370_000_default.btlb")
+            default.write_bytes(b"own scene")
+            with patch("webtools.core.sifac_stage_flare.parse_flare_events", return_value=[]) as parser, \
+                    patch("webtools.core.sifac_stage_flare.listener_events", return_value=[]):
+                camera.scene_flares(Path(folder, "scene_stage_1360_00.btlb"), "st101",
+                                    score="score_1370_00_daydream_ch1.scd")
+                parser.assert_called_once_with(b"own scene")
 
     def test_depth_ranges_and_export(self):
         data = {"nearStart": 0, "nearEnd": 0, "nearRate": 0, "farStart": 15, "farEnd": 60, "farRate": 1}

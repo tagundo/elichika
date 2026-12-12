@@ -114,11 +114,12 @@ def _beam_keys(rows, duration, rate, interval):
         blink = v.get("laserIntervalOverride")
         blink = interval if blink is None else blink
         phase = v["clipIn"]
-        if not (0 < speed <= 16 and 0 <= blink <= 65535 and phase >= 0):
+        if not (0 <= speed <= 16 and 0 <= blink <= 65535 and isfinite(phase) and phase >= 0):
             raise ValueError("Invalid laser clock")
         tick = phase * 60
         gates.append((start, float(not blink or int(tick / blink) % 2 == 0), True))
-        if blink:
+        # A zero speed holds the state at clipIn, including the blink phase (1430).
+        if blink and speed:
             index = int(tick / blink) + 1
             while (t := start + (index * blink - tick) / (60 * speed)) < stop:
                 gates.append((t, float(index % 2 == 0), True))
