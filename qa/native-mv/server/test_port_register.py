@@ -148,9 +148,13 @@ class LinkParts(studio.StudioCase):
                                       (self.live_id,)), [(102,)])  # registration copied the template's own row
         receipt = self.link()
         self.assertEqual(receipt["menuStage"], {"template": 102, "song": PICKER})
-        self.assertEqual(studio.query(self.master, "SELECT live_stage_master_id, live_3d_asset_master_id "
-                                                   "FROM m_live_mv WHERE live_id=?", (self.live_id,)),
-                         [(PICKER, asset[0][0])])
+        # DECK_RULE: the picker first, then the template's other stock deck stages (21: 101 at 1, 102 at 2), as many
+        # rows as the template's deck, all on the song's asset.
+        self.assertEqual(studio.query(self.master, "SELECT live_stage_master_id, position, live_3d_asset_master_id "
+                                                   "FROM m_live_mv WHERE live_id=? ORDER BY position", (self.live_id,)),
+                         [(PICKER, 1, asset[0][0]), (101, 2, asset[0][0])])
+        self.assertEqual(receipt["deck"], {"rule": register.DECK_RULE, "templateDeck": [101, 102],
+                                           "stages": [PICKER, 101]})
         self.assertEqual(studio.query(self.master, "SELECT live_stage_master_id FROM m_live_3d_asset WHERE id=?",
                                       (receipt["assetId"],)), [(receipt["sceneStageId"],)])
 
@@ -159,8 +163,17 @@ class LinkParts(studio.StudioCase):
             db.execute("UPDATE m_live_mv SET live_stage_master_id=? WHERE live_id=?", (PICKER, self.live_id))
         receipt = self.link()
         self.assertEqual(receipt["menuStage"], {"template": PICKER, "song": PICKER})
-        self.assertEqual(studio.query(self.master, "SELECT live_stage_master_id FROM m_live_mv WHERE live_id=?",
-                                      (self.live_id,)), [(PICKER,)])
+        self.assertEqual(studio.query(self.master, "SELECT live_stage_master_id FROM m_live_mv WHERE live_id=? "
+                                                   "ORDER BY position", (self.live_id,)), [(PICKER,), (101,)])
+
+    def test_deck_stages_follow_the_stock_layout(self):
+        # The stock decks of the real templates (12035, 10015) with the st011 picker give the delivered layout.
+        for template in ([1000702, 1000801, 1000601], [1000702, 1000801, 1000401]):
+            self.assertEqual(register.deck_stages(template, 1000601), [1000601, 1000702, 1000801])
+        # A picker the template's deck already names moves to position 1; no stage is named twice.
+        self.assertEqual(register.deck_stages([1000702, 1000801, 1000401], 1000801), [1000801, 1000702, 1000401])
+        with self.assertRaises(register.RegisterError):
+            register.deck_stages([], 1000601)
 
     def test_a_roster_that_is_not_the_slot_order_is_refused(self):
         with self.assertRaises(register.RegisterError):
@@ -273,7 +286,8 @@ class Group0220Register(unittest.TestCase):
             mapping_id, template = formation.template_mapping(db, receipt["templateLive"])
         picker = config["stage"]["pickerStage"]
         self.assertEqual(receipt["templateMappingId"], mapping_id)
-        self.assertEqual(menu, [(picker,)])
+        self.assertEqual(menu[0], (picker,))
+        self.assertEqual(len(menu), 3)  # DECK_RULE: the template's three-row stock deck
         self.assertEqual(receipt["menuStage"]["song"], picker)
         self.assertEqual(written, receipt["memberMapping"])
         self.assertEqual([row["member_master_id"] for row in written], [1, 5])  # Honoka, Rin (slot order)

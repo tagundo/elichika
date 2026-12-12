@@ -5,6 +5,9 @@ register_song() runs mv_studio_manage.register_mv_song on a template live, then 
     retargeted body pack (the Timeline keeps its native dependency order: position k -> dependency k);
   - the song's stage bundle as a new m_live_stage row (a copy of the picker stage whose scene the stage shell keeps),
     under the per-song id 1900000000 + live id, and the live:<stage id> package;
+  - the MV deck (DECK_RULE): m_live_mv gets the template's stock deck length (three rows on GL), the picker stage at
+    position 1 and the template's other deck stages after it, every row on the song's 3D asset. A one-row deck
+    installs but the stock client's MV screen loads forever (bulk 0690 B1, 2026-12-12);
   - m_live profile and m_live_member_mapping:
       * a SIFAS 2D live of the same song (inventory sifas.matches, matched by title) supplies member_group,
         member_unit, original_deck_name, copyright, source, jacket_asset_path and background_asset_path (the 0540
@@ -33,6 +36,13 @@ from stage_scene_fixture import scene_identity
 PROFILE_COLUMNS = ("member_group", "member_unit", "original_deck_name", "copyright", "source", "jacket_asset_path",
                    "background_asset_path")
 STAGE_ID_BASE = 1900000000
+# Every stock GL MV live has a three-row m_live_mv deck (positions 1-3; GL's MV deck scene has three serialized stage
+# settings). A one-row deck installs, but the stock client's MV screen loads forever (the bulk 0690 B1 report,
+# 2026-12-12). The device-proven layout (0540 R29 revise_sifac_0540_pack.STANDALONE_STAGE_SLOTS, Daring R18c, 0550 R6,
+# Susume R19): the song's picker stage first, then the template's stock deck stages, all on the song's one 3D asset.
+DECK_RULE = ("sifac-port-deck/1: m_live_mv has as many rows as the template live's stock deck; position 1 is the "
+             "picker stage, positions 2.. the template's other deck stages in their stock order; every row names the "
+             "song's 3D asset")
 
 
 class RegisterError(ValueError):
@@ -42,6 +52,16 @@ class RegisterError(ValueError):
 def check(condition, message):
     if not condition:
         raise RegisterError(message)
+
+
+def deck_stages(template_deck, picker_stage):
+    """The song's m_live_mv stage list (DECK_RULE): [picker, template deck stages other than the picker...], as long as
+    the template's stock deck. 12035 [1000702, 1000801, 1000601] and 10015 [1000702, 1000801, 1000401] with picker
+    1000601 both give [1000601, 1000702, 1000801], the delivered 0540 / Daring layout."""
+    check(template_deck, "The template live has no stock MV deck (m_live_mv) rows.")
+    check(len(set(template_deck)) == len(template_deck), "The template's MV deck names one stage twice.")
+    stages = [picker_stage, *(stage for stage in template_deck if stage != picker_stage)]
+    return stages[:len(template_deck)]
 
 
 class _SeededTokens:
@@ -106,11 +126,20 @@ def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, sta
         # The MV menu row: registration copied the template asset's own m_live_mv picker key (12035: 1000601, the
         # st011 shell scene; 12085: 1002512, another scene). The menu row must name the picker stage whose scene the
         # song stage keeps, as a solo port's does, else the native deck finds no MV for that stage.
-        menu = db.execute("SELECT live_stage_master_id FROM m_live_mv WHERE live_id=?", (live_id,)).fetchall()
+        menu = db.execute("SELECT * FROM m_live_mv WHERE live_id=?", (live_id,)).fetchall()
         check(len(menu) == 1, f"The registered song has {len(menu)} MV menu rows, not one.")
-        menu_from = menu[0][0]
-        if menu_from != picker_stage:
-            db.execute("UPDATE m_live_mv SET live_stage_master_id=? WHERE live_id=?", (picker_stage, live_id))
+        menu_from = menu[0]["live_stage_master_id"]
+        # The full MV deck (DECK_RULE): position 1 the picker stage, then the template's other stock deck stages.
+        template_deck = [row[0] for row in db.execute(
+            "SELECT live_stage_master_id FROM m_live_mv WHERE live_id=? ORDER BY position", (template["liveId"],))]
+        deck = deck_stages(template_deck, picker_stage)
+        for stage in deck:
+            check(db.execute("SELECT 1 FROM m_live_stage WHERE id=?", (stage,)).fetchone() is not None,
+                  f"The MV deck stage {stage} has no m_live_stage row.")
+        db.execute("DELETE FROM m_live_mv WHERE live_id=?", (live_id,))
+        for position, stage in enumerate(deck, 1):
+            manage._insert(db, "m_live_mv", menu[0], live_id=live_id, live_stage_master_id=stage, position=position,
+                           live_3d_asset_master_id=asset_id)
         mapping_id, template_rows = formation_rule.template_mapping(db, template["liveId"])
         by_position = {row["position"]: row for row in template_rows}
         formation = None
@@ -192,6 +221,7 @@ def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, sta
                 "roster": [[position, member, suit] for position, member, suit in roster],
                 "templateMappingId": mapping_id, "formation": formation, "memberMapping": mapped,
                 "menuStage": {"template": menu_from, "song": picker_stage},
+                "deck": {"rule": DECK_RULE, "templateDeck": template_deck, "stages": deck},
                 "profileLive": profile_live,
                 "profile": None if profile is None else dict(zip(PROFILE_COLUMNS, profile))}
 

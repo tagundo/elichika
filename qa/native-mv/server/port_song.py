@@ -80,7 +80,8 @@ SOURCE_NAMES = ("lyrics", "camera", "stageBtlb")  # named by the config; the cha
 P0_RULE = ("chart: sifac_port_source.chart_score (score_<id>_00 + _ch1 in score.pac), receipt 'score'; group 1/2: "
            "the unit compile check on the stage PAC (stage_static.UNIT_CHECK_RULE), receipt 'unitCheck'")
 P9_RULE = ("rows: template m_live.live_member_mapping_id; formation: sifac_port_formation "
-           "sifac-port-formation/1; menu row: the stage registry's picker stage")
+           "sifac-port-formation/1; menu row: the stage registry's picker stage; deck: sifac-port-deck/1 (the "
+           "template's three-row stock m_live_mv deck, picker first)")
 # P2's rule version is in a group song's inputs only: the solo template rule is unchanged, so a solo WORK resumes.
 P2_RULE = "template: group rule A-2 (sifac_port_template_pick/1), debug lives excluded (D12), 10015 stage slot (D13)"
 # P12: a WORK ledgered before the compose rule rows (0200 and 0220 of bulk 2026-12-12 composed stored takes) gets them

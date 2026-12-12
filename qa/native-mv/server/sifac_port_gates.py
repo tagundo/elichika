@@ -17,7 +17,11 @@ G-SIZE    pack bytes <= the MV install limit (mv_song_pack.MAX_ARCHIVE, 512 MiB:
 G-INSTALL offline install scenarios on a copy of the stock root: fresh, repeat (no change), remove, reinstall.
           The pack is an MV file, so remove uses Remove MV (mv_song_remove), as a player would; MV Studio's own
           removal refuses MV-file installs. After it, every GL catalog row (and userdata.db, when present) must be
-          exactly as before the song's first install.
+          exactly as before the song's first install. After the fresh install and the reinstall the song must carry
+          every MV catalog structure the stock MV lives have (sifac_mv_catalog_check: the three-row m_live_mv deck,
+          resolvable timeline / stage / effect / sound / jacket assets in the packages the client downloads, the
+          member mapping, member_unit against the cast, dictionary keys); its notes (a chorus sheet outside main)
+          are reported, not failed.
 G-REPRO   two builds from clean inputs give the same pack sha256.
 """
 
@@ -252,6 +256,18 @@ def _backup_root(folder):
             os.environ["SUKUSTA_BACKUP_ROOT"] = old
 
 
+def mv_catalog(root, live_id):
+    """The installed song's MV catalog against the stock MV lives' conventions (sifac_mv_catalog_check): raises with
+    every failure (a row the stock client's MV mode reads that the song lacks), else returns the deck and the notes."""
+    import sifac_mv_catalog_check
+
+    result = sifac_mv_catalog_check.findings(root, live_id)
+    if result["failures"]:
+        raise ValueError(f"the installed MV catalog lacks what every stock MV live has ({result['rule']}): "
+                         + "; ".join(f"{item['check']}: {item['detail']}" for item in result["failures"]))
+    return {"rule": result["rule"], "deck": result["deck"], "notes": result["notes"]}
+
+
 def gate_install(stock, pack, live_id, workdir, previous=()):
     """Offline install scenarios on one copy of the stock root (sequential, to bound disk use)."""
     import mv_song_pack
@@ -288,7 +304,8 @@ def gate_install(stock, pack, live_id, workdir, previous=()):
             live, mapping = _song_rows(root, live_id)
             if live is None or not mapping:
                 raise ValueError("the installed song has no m_live / member mapping row")
-            return {"install": _brief(first), "memberMapping": [list(row) for row in mapping]}
+            return {"install": _brief(first), "memberMapping": [list(row) for row in mapping],
+                    "mvCatalog": mv_catalog(root, live_id)}
 
         def repeat():
             again = mv_song_pack.install_package(root, pack, expected_sha256=pin)
@@ -320,7 +337,8 @@ def gate_install(stock, pack, live_id, workdir, previous=()):
                     "kept": summary["kept"]}
 
         def reinstall():
-            return {"install": _brief(mv_song_pack.install_package(root, pack, expected_sha256=pin))}
+            return {"install": _brief(mv_song_pack.install_package(root, pack, expected_sha256=pin)),
+                    "mvCatalog": mv_catalog(root, live_id)}
 
         for name, function in (("fresh", fresh), ("repeat", repeat), ("remove", remove), ("reinstall", reinstall)):
             record(name, function)

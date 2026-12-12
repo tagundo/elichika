@@ -143,8 +143,14 @@ def _song_keys(pack, label):
     scene = asset.get("live_stage_master_id")
     stage = _one([row for row in _after(pack.catalog, MASTER, "m_live_stage") if row.get("id") == scene],
                  f"{label}: the catalog does not hold the song's scene stage {scene}")
-    menu = _one([row for row in _after(pack.catalog, MASTER, "m_live_mv") if row.get("live_id") == pack.live_id],
-                f"{label}: the catalog does not hold exactly one m_live_mv row for {pack.live_id}")
+    # The MV deck (sifac_port_register.DECK_RULE): position 1 names the picker stage; older packs hold that row only.
+    deck = sorted((row for row in _after(pack.catalog, MASTER, "m_live_mv") if row.get("live_id") == pack.live_id),
+                  key=lambda row: row.get("position") if type(row.get("position")) is int else -1)
+    check(deck and [row.get("position") for row in deck] == list(range(1, len(deck) + 1))
+          and all(row.get("live_3d_asset_master_id") == pack.asset_id for row in deck),
+          f"{label}: the catalog's m_live_mv rows for {pack.live_id} are not one deck (positions 1..n) on asset "
+          f"{pack.asset_id}")
+    menu = deck[0]
     model = stage.get("stage_model_asset_path")
     check(isinstance(model, str) and STAGE_KEY.fullmatch(model), f"{label}: the scene stage model {model!r} is not a port's")
     return asset.get("timeline"), scene, model, menu.get("live_stage_master_id")
