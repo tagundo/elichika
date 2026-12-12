@@ -424,8 +424,34 @@ class FakeRun:
         self.config, self.source, self.out = config, Path(source), Path(out)
         self.state = {name: json.loads((self.source / "steps" / f"{name}.json").read_text())["result"]
                       for name in ("P0", "P2", "P3", "P6", "P7", "P1")}
+        # A source run from before PREVIEW_RULE has no _SABI sheet. This test checks the formation and the deck, not
+        # the chorus audio, so it cuts a stand-in _SABI sheet (a test tone over the song's length, the run's own stock
+        # audio template, the P6 beat) under `out` with the real writer; P9 then reads it like a P6 output.
+        self.sheet = f"music_{90000 + int(config['song']):04d}"
+        self.preview_dir = None
+        if "preview" not in self.state["P6"]:
+            self.preview_dir = self.out / "p6-preview"
+            self.preview_dir.mkdir()
+            self._stand_in_preview()
+            self.state["P6"] = {**self.state["P6"], "preview": self.sheet + "_SABI"}
+
+    def _stand_in_preview(self):
+        import numpy
+        from webtools.core import cri_acb_write as writer, cri_hca_encode
+
+        p6 = self.state["P6"]
+        frames = numpy.arange(int(p6["songSamples"]))
+        tone = (numpy.sin(2 * numpy.pi * 440 * frames / cri_hca_encode.SAMPLE_RATE) * 8000).astype(numpy.int16)
+        pcm = numpy.repeat(tone[:, None], 2, axis=1)
+        cut = writer.make_preview(pcm, (self.source / "cache/audio-template.acb").read_bytes(),
+                                  (self.source / "cache/audio-template.awb").read_bytes(), sheet=self.sheet + "_SABI",
+                                  start_seconds=0.0, beat=p6.get("beat"), verify=False, scratch_dir=self.out)  # a test tone: no SNR check
+        for kind in ("acb", "awb"):
+            (self.preview_dir / f"{self.sheet}_SABI.{kind}").write_bytes(cut[kind])
 
     def path(self, *parts):
+        if self.preview_dir is not None and parts[:1] == ("p6",) and parts[-1].startswith(self.sheet + "_SABI."):
+            return self.preview_dir / parts[-1]
         return (self.out if parts[0] == "p9-fixture" else self.source).joinpath(*parts)
 
 
