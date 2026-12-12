@@ -1139,7 +1139,7 @@ def p12_ledger(run):
     all_rows += folder_timeline_rows(song, c.get("folderTimelines"), stage_source=btlb.get("source_path"))
     pack_timeline = _pack_timeline(run)
     projected = ()
-    if "projection" in p2["template"]:
+    if "projection" in p2.get("template", {}):
         from sifac_port_slots import verify
 
         verify(pack_timeline, len(p2["roster"]))
@@ -1210,7 +1210,7 @@ def p11_gates(run):
         results.append(gates.gate_install(c["stock"], pack, run.state["P9"]["liveId"], run.path("."),
                                           previous=[Path(p) for p in c.get("previousPacks", ())],
                                           neighbours=run.neighbours, timeline=timeline_check))
-    if "projection" in run.state["P2"]["template"]:
+    if "projection" in run.state["P2"].get("template", {}):
         import sifac_port_slots
 
         install = next((r for r in results if r["gate"] == "G-INSTALL"), None)
