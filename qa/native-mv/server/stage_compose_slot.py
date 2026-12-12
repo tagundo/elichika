@@ -18,15 +18,14 @@ import runpy
 import sys
 
 
-def main():
-    here = str(Path(__file__).resolve().parent)
-    script, arguments = sys.argv[1], sys.argv[2:]
-    timeline = Path(arguments[arguments.index("--timeline") + 1])
-    sys.path.append(here)
+def set_stage_slot(timeline):
+    """Read the stage animation slot of the Timeline bytes `timeline` by structure and set the stage_timeline_transforms
+    (and stage_timeline_takes) constants to it for this process. Returns {"stageSlot": slot, "source": "pinned" or
+    "structure"}, the line main() prints. The 12035 donor must reproduce the verified pins."""
     import stage_timeline_transforms as transforms
     from sifac_port_group_timeline import stage_clip_slot
 
-    slot = stage_clip_slot(timeline.read_bytes())
+    slot = stage_clip_slot(timeline)
     pinned = {"cab": transforms.TIMELINE_CAB, "track": transforms.TRACK, "bindings": transforms.BINDINGS,
               "trackPath": transforms.TRACK_PATH}
     if slot["cab"].casefold() == pinned["cab"].casefold():
@@ -42,7 +41,15 @@ def main():
         if takes is not None:
             takes.TIMELINE_CAB, takes.TRACK = slot["cab"], slot["track"]
         source = "structure"
-    print(json.dumps({"stageSlot": slot, "source": source}), file=sys.stderr, flush=True)
+    return {"stageSlot": slot, "source": source}
+
+
+def main():
+    here = str(Path(__file__).resolve().parent)
+    script, arguments = sys.argv[1], sys.argv[2:]
+    timeline = Path(arguments[arguments.index("--timeline") + 1])
+    sys.path.append(here)
+    print(json.dumps(set_stage_slot(timeline.read_bytes())), file=sys.stderr, flush=True)
     sys.argv = [script, *arguments]
     runpy.run_path(script, run_name="__main__")
 
