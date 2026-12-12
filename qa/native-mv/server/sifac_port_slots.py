@@ -24,6 +24,7 @@ def require(ok, message):
 
 def unused(path, count):
     return (path == _SHADOW or path == "/MemberIK" or path.startswith("/MemberIK/") or
+            (count == 11 and (path == "/MemberScale" or path.startswith("/MemberScale/"))) or
             any(not 1 <= int(k) <= count for k in _MEMBER.findall(path)))
 
 

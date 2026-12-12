@@ -32,6 +32,13 @@ class Projection(unittest.TestCase):
             self.assertTrue(plan.unused("/MemberIK/InteractiveIK/InteractiveIKEffector1", count))
             self.assertFalse(plan.unused("/MemberEffect/Expert/MemberRimLight", count))
 
+    def test_classify_removed_tracks_without_approving_unknown_donors(self):
+        from sifac_port_rows import donor_rows
+        tracks = [("/Member8/Cheek", "Cheek", 0, 2), ("/Unknown", "Light", 0, 1)]
+        rows = donor_rows(tracks, projected=["/Member8/Cheek"])
+        self.assertEqual([row["decision"] for row in rows], ["strip", "undecided"])
+        self.assertTrue(plan.unused("/MemberScale/Member1", 11))
+
     def test_refuse_different_cast_or_unpinned_bytes(self):
         for song, (slots, _) in plan.CASTS.items():
             with self.assertRaisesRegex(ValueError, "cast"):

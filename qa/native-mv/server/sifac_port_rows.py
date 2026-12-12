@@ -338,12 +338,15 @@ KEEP = {
 MUTE_IGNORED = ("MemberEyeTrack", "MemberLipSyncTrack")
 
 
-def donor_rows(tracks, detached=()):
+def donor_rows(tracks, detached=(), projected=()):
     """tracks: [(path, class name, muted, clips with a length)] leaf tracks of the final Timeline. detached: the category children P7
     detached (sifac_port_effects.DETACH_RULE); they and the tracks under them are stripped whatever their mute."""
     donors = []
     for path, kind, muted, clips in tracks:
         if kind == "GroupTrack":
+            continue
+        if path in projected:
+            donors.append(donor(path, "strip", f"Disconnected by cast projection ({kind}, {clips} clips)."))
             continue
         cut = next((item for item in detached if path == item or path.startswith(item + "/")), None)
         if cut is not None:

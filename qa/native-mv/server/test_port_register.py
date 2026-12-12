@@ -129,6 +129,19 @@ class LinkParts(studio.StudioCase):
             self.master, f"SELECT {','.join(MAPPING_COLUMNS)} FROM m_live_member_mapping WHERE mapping_id=? "
                          "ORDER BY position", (self.live_id,))]
 
+    def test_shared_pack_survives_when_a_section_is_still_preloaded(self):
+        for catalog in self.gl.glob("asset_a_*.db"):
+            with studio.closing_db(catalog) as db:
+                db.execute("INSERT INTO live_timeline VALUES ('spare','bd_dance02',100,100,1,1)")
+                db.execute("INSERT INTO live_timeline_dependency VALUES ('A2102','spare')")
+        receipt = self.link(template={**TEMPLATE, "preloadOnly": ["spare"]})
+        package = f"live:{receipt['assetId']}"
+        packs = studio.query(self.gl / "asset_a_en.db",
+                             "SELECT pack_name FROM m_asset_package_mapping WHERE package_key=?", (package,))
+        self.assertIn(("bd_dance02",), packs)
+        self.assertNotIn(("bd_dance02b",), packs)
+        self.assertEqual(len(receipt["bodyKeys"]), len(ROSTER))
+
     def test_template_rows_come_from_the_live_member_mapping_id(self):
         receipt = self.link(slots=None, source_x=None)
         self.assertEqual(receipt["templateMappingId"], 11)

@@ -1130,7 +1130,13 @@ def p12_ledger(run):
                                                                         for event in btlb["events"]))
     all_rows += folder_timeline_rows(song, c.get("folderTimelines"), stage_source=btlb.get("source_path"))
     pack_timeline = _pack_timeline(run)
-    donors = donor_rows(timeline_tracks(pack_timeline), detached=effects.detached_paths(p7))
+    projected = ()
+    if "projection" in p2["template"]:
+        from sifac_port_slots import verify
+
+        verify(pack_timeline, len(p2["roster"]))
+        projected = p7["templateSlot"]["detached"]
+    donors = donor_rows(timeline_tracks(pack_timeline), detached=effects.detached_paths(p7), projected=projected)
     if run.path("p7-face.json").is_file():  # sifac_port_face: face rows per slot, F0
         import sifac_port_face
 
@@ -1424,12 +1430,17 @@ def step_plan(run):
          lambda: ["p1/compose/timeline.unity3d", "p1/layers/r6-stage.unity3d"], p1_stage),
         ("P9", lambda: {"timeline": run.path("p1/compose/timeline.unity3d"), "stage": run.path("p1/layers/r6-stage.unity3d"),
                         "bodies": canonical(run.state["P3"]), "epoch": c["buildEpoch"], "rule": P9_RULE,
-                        "effects": effects.SHELL_RULE, **effects.shell_inputs(c)},
+                        "effects": effects.SHELL_RULE, **effects.shell_inputs(c),
+                        **({"slots": slot_plan.RULE} if c["song"] in slot_plan.CASTS else {})},
          lambda: ["p9-fixture/registration.json", "p9-stage-effect.json"], p9_register),
-        ("P10", lambda: {"fixture": run.path("p9-fixture/registration.json"), "pac": Path(c["stage"]["pac"])},
+        ("P10", lambda: {"fixture": run.path("p9-fixture/registration.json"), "pac": Path(c["stage"]["pac"]),
+                         **({"slotCatalogs": {f.name: file_sha256(f) for f in
+                                              run.path("p9-fixture/assets/db/gl").glob("asset_a_*.db")}}
+                            if c["song"] in slot_plan.CASTS else {})},
          lambda: [], p10_pack),
         ("P12", lambda: {"pack": canonical(run.state["P10"]), "stageLedger": Path(c["stage"]["ledger"]),
-                         "faceLedger": "face.grow/2", "rule": P12_RULE, "faceRule": FACE_RULE, "lipRule": LIP_RULE,
+                         **({"projection": canonical(run.state["P7"]["templateSlot"])} if c["song"] in slot_plan.CASTS
+                            else {}), "faceLedger": "face.grow/2", "rule": P12_RULE, "faceRule": FACE_RULE, "lipRule": LIP_RULE,
                          "effects": [effects.P7_RULE, effects.SHELL_RULE, effects.FLARE_RULE],
                          **({"folderTimelines": canonical(c["folderTimelines"])} if c.get("folderTimelines") else {})},
          lambda: ["ledger.json"], p12_ledger),

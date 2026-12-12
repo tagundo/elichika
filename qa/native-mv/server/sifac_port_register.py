@@ -299,6 +299,14 @@ def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, sta
                 check(category is not None, "A template body is missing from the copied live package.")
                 extras.append((*pack, category))
                 replaced.add(stock_body["pack_name"])
+            # Several body sections can share one physical pack. Stock preloads still point
+            # to the unused sections, so the live package must retain their stock pack.
+            for spare in template.get("preloadOnly", ()):
+                preload = db.execute(f"SELECT pack_name FROM {schema}.live_timeline WHERE asset_path=?",
+                                     (spare,)).fetchone()
+                check(preload is not None and manage._category(db, schema, live_package, preload[0]) is not None,
+                      f"Missing stock body preload {spare!r} in {schema}.")
+                replaced.discard(preload[0])
             stage_category = manage._category(db, schema, picker_package, row["pack_name"], 0)
             extras.append((*stage_pack, stage_category))
             manage._rebuild_package(db, schema, live_package, live_package, replaced, extras)
