@@ -60,7 +60,10 @@ SCHEMA = 1
 MAX_SIZE = 512 << 20  # mv_song_pack.MAX_ARCHIVE
 MAX_SONGS = 512
 LIBRARY_KEYS = ("schema", "archive_item", "archive_session", "github_release_tag", "songs")
-SONG_KEYS = ("live_id", "title", "file", "size", "sha256", "catalogs", "stages")
+# md5: archive.org lists only md5 (not SHA-256), so the upload job (ci/sifac_stage_upload.py --library songs
+# survey) can check a file the item already has from its listing without downloading it again.
+SONG_KEYS = ("live_id", "title", "file", "size", "sha256", "md5", "catalogs", "stages")
+MD5 = re.compile(r"[0-9a-f]{32}")
 STAGE_PACK = re.compile(r"sifacstage_st[0-9]{3,4}_v[0-9]{1,6}_[0-9a-f]{16}")
 # The MV install (mv_song_pack / mv_song_catalog_delta.validate_delta) only takes the packs a song
 # carries itself; it has no way yet to use a SIFAC stage library pack. Until it has, add refuses a
@@ -84,6 +87,17 @@ def file_name(live_id, sha):
     return f"sifacsong_{live_id}_{sha[:16]}.sifasmv"
 
 
+def file_hashes(path):
+    """(size, SHA-256, md5) of a file, read once."""
+    sha, md5, size = hashlib.sha256(), hashlib.md5(usedforsecurity=False), 0
+    with open(path, "rb") as source:
+        while chunk := source.read(CHUNK):
+            sha.update(chunk)
+            md5.update(chunk)
+            size += len(chunk)
+    return size, sha.hexdigest(), md5.hexdigest()
+
+
 # ------------------------------------------------------------------------------------- manifest
 
 def _validate_song(song):
@@ -100,6 +114,8 @@ def _validate_song(song):
     sha = _string(song["sha256"], "sha256")
     if not SHA256.fullmatch(sha):
         raise ValueError("sha256 must be 64 lowercase hex digits")
+    if not MD5.fullmatch(_string(song["md5"], "md5")):
+        raise ValueError("md5 must be 32 lowercase hex digits")
     if _string(song["file"], "file") != file_name(live_id, sha):
         raise ValueError(f"file {song['file']!r} must be {file_name(live_id, sha)!r}")
     catalogs = song["catalogs"]
@@ -214,8 +230,8 @@ def check(manifest_path=DEFAULT_MANIFEST, files=None, only_present=False):
                     problems.append(f"{song['live_id']}: {path} is missing")
                 continue
             present += 1
-            if sha256_file(path) != (song["size"], song["sha256"]):
-                problems.append(f"{song['live_id']}: {path} does not have the pinned size and SHA-256")
+            if file_hashes(path) != (song["size"], song["sha256"], song["md5"]):
+                problems.append(f"{song['live_id']}: {path} does not have the pinned size, SHA-256 and md5")
         if only_present and not present:
             problems.append(f"{files}: holds no song file that the manifest lists")
     return problems
@@ -257,9 +273,9 @@ def read_pack(path):
         raise ValueError(f"{path}: cannot read this MV package: {error}") from None
     if stages:
         raise ValueError(f"{path}: {NO_LIBRARY_STAGES} ({' '.join(sorted(stages))})")
-    size, sha = sha256_file(path)
+    size, sha, md5 = file_hashes(path)
     return {"live_id": package.live_id, "title": package.name, "file": file_name(package.live_id, sha),
-            "size": size, "sha256": sha, "catalogs": sorted(catalogs), "stages": sorted(stages)}
+            "size": size, "sha256": sha, "md5": md5, "catalogs": sorted(catalogs), "stages": sorted(stages)}
 
 
 def add(manifest_path, packs, out=None, archive_item=None, github_tag=None):
@@ -378,6 +394,8 @@ def _fetch(opener, url, partial, song, progress, cancelled):
             raise DownloadError(f"HTTP {error.code}") from None
         except (urllib.error.URLError, OSError) as error:
             raise DownloadError(str(getattr(error, "reason", error))[:200]) from None
+        except HTTPException as error:  # BadStatusLine, LineTooLong, too many headers: urllib does not wrap them
+            raise DownloadError(f"not a valid HTTP answer ({type(error).__name__})") from None
         with response:
             if url_refusal(response.geturl()):
                 raise DownloadError("answered from a refused URL")

@@ -31,16 +31,23 @@ It never overwrites or deletes a file on archive.org or GitHub.
 
 `--library songs` (before the command) does the same for the SIFAC MV song library
 (assetdata/sifac_song_packs.json, sifac_song_packs.py; .github/workflows/sifac-song-library-upload.yml,
-docs/sifac_song_library.ko.md). Two commands exist for it, so a song pack built in another workflow
-run reaches both hosts without a person handling files:
+docs/sifac_song_library.ko.md). Three commands exist for it, so a song pack built in another workflow
+run reaches both hosts without a person handling files, and a run handles only the files a host lacks:
 
-  python3 -I ci/sifac_stage_upload.py --library songs collect --plan PLAN.json --source DIR --dir NEW_DIR
-  python3 -I ci/sifac_stage_upload.py --library songs publish-github --plan PLAN.json --dir DIR
+  python3 -I ci/sifac_stage_upload.py --library songs survey --plan PLAN.json --out WORK.json
+  python3 -I ci/sifac_stage_upload.py --library songs collect --plan WORK.json --source DIR --dir NEW_DIR
+  python3 -I ci/sifac_stage_upload.py --library songs publish-github --plan WORK.json --dir DIR
 
-`collect` takes the plan's files from DIR (a downloaded workflow artifact; every file is checked
-against its pin) and downloads the rest from the public GitHub release. `publish-github` (GITHUB_TOKEN,
-GITHUB_REPOSITORY) creates the release when it is missing (never the latest release) and uploads only
-the files it lacks; a release file of the same name with another size is refused, never replaced.
+`survey` (GITHUB_TOKEN, GITHUB_REPOSITORY) reads the GitHub release's file list and the archive.org
+item's file list, downloads nothing, and writes the work plan: the plan's files that a host lacks, each
+marked with the hosts that have it. A file both hosts list is checked from the lists only: the pinned
+size on the release (and the pinned SHA-256 when GitHub lists a digest), the pinned size and md5 on
+archive.org (the song manifest pins md5 for this); a listed file with other values is refused. The
+other commands then take the work plan: `collect` takes its files from DIR (a downloaded workflow
+artifact; every file is checked against its pin) and downloads the rest from the public GitHub
+release; `publish-github` creates the release when it is missing (never the latest release) and
+uploads only the files it lacks (the same listing check; never replaced); `fetch` downloads back only
+the files the release lacked at the survey; `confirm` downloads back only the files archive.org lacked.
 """
 
 import argparse
@@ -359,6 +366,7 @@ def preflight(manifest_path, plan_path, environ, repo=".", run=subprocess.run):
         urls = dict(library.source_urls(manifest, stage))
         stages.append({"id": stage["id"] if "id" in stage else str(stage["live_id"]), "version": stage.get("version", 1),
                        "file": stage["file"], "size": stage["size"], "sha256": stage["sha256"],
+                       **({"md5": stage["md5"]} if "md5" in stage else {}),
                        "archive_url": urls["archive.org"], "github_url": urls["github"]})
     plan = {"commit": commit, "branch": branch, "item": item, "session": session, "tag": tag,
             "metadata": library.archive_metadata(session), "stages": stages}
@@ -372,7 +380,8 @@ def preflight(manifest_path, plan_path, environ, repo=".", run=subprocess.run):
 def load_plan(path):
     plan = _load_json(path)
     names = [stage["file"] for stage in plan["stages"]]
-    if not names or len(set(names)) != len(names):
+    # A work plan (survey) lists only the files a host lacks: none when both hosts have every file.
+    if (not names and plan.get("survey") is not True) or len(set(names)) != len(names):
         raise Refused(f"{path}: the plan lists no file or a file twice")
     for name in names:
         if Path(name).name != name or name.startswith("."):
@@ -399,24 +408,30 @@ def verify_folder(plan, directory):
         if entry.is_symlink() or not entry.is_file(follow_symlinks=False):
             raise Refused(f"{name} in {directory} is not a regular file")
         size, sha, md5 = hash_file(entry.path)
-        if (size, sha) != (stage["size"], stage["sha256"]):
-            raise Refused(f"{name} in {directory} does not have the pinned size and SHA-256")
+        if (size, sha, md5) != (stage["size"], stage["sha256"], stage.get("md5", md5)):
+            raise Refused(f"{name} in {directory} does not have the pinned size and SHA-256 (and md5)")
         md5s[name] = md5
     return md5s
 
 
 def fetch(plan, directory, opener):
-    """Download every plan file from the public GitHub release into a new, empty folder."""
+    """Download every plan file from the public GitHub release into a new, empty folder. A work plan
+    (survey) skips the files the release already listed with the pinned values before this run."""
     directory = Path(directory)
     if directory.is_symlink() or (directory.exists() and (not directory.is_dir() or any(directory.iterdir()))):
         raise Refused(f"{directory} already exists and is not an empty folder")
     directory.mkdir(parents=True, exist_ok=True)
     hint = (f". Put it on the GitHub release {plan['tag']} first, with the gh command that "
             "sifac_stage_library.py add printed (docs/sifac_stage_library.ko.md section 3); a draft release is not public")
+    stages = []
     for stage in plan["stages"]:
+        if stage.get("on_github") is True:
+            print(f"{stage['file']}: was on GitHub release {plan['tag']} before this run (listing checked); not downloaded again")
+            continue
         download(opener, stage["github_url"], stage, directory / stage["file"], missing_hint=hint)
         print(f"{stage['file']}: GitHub release {plan['tag']} serves the pinned {stage['size']} bytes")
-    return verify_folder(plan, directory)
+        stages.append(stage)
+    return verify_folder(dict(plan, stages=stages), directory)
 
 
 def scalar(value):
@@ -629,6 +644,9 @@ def confirm(plan, directory, opener, account, sleep=time.sleep, clock=time.monot
         sleep(interval)
     print(f"archive.org item {plan['item']} lists every {NOUN} file, with the ownership markers and the account of the keys")
     for stage in plan["stages"]:
+        if stage.get("on_archive") is True:
+            print(f"{stage['file']}: was on archive.org before this run (listing checked); not downloaded again")
+            continue
         download(opener, stage["archive_url"], stage)
         print(f"{stage['file']}: archive.org serves the pinned {stage['size']} bytes")
 
@@ -685,19 +703,93 @@ def _github(opener, method, url, token, data=None, content_type=None, length=Non
         raise Refused(f"GitHub {method} {parts.path}: the answer is not JSON") from None
 
 
+def _release(opener, base, tag, token):
+    """The GitHub release of tag (None when it does not exist); a draft is refused (not public)."""
+    status, release = _github(opener, "GET", f"{base}/tags/{quote(tag, safe='')}", token)
+    if status == 404:
+        return None
+    if status != 200:
+        raise Refused(f"GitHub release {tag}: HTTP {status}")
+    if not isinstance(release, dict) or not isinstance(release.get("id"), int) or release.get("draft"):
+        raise Refused(f"GitHub release {tag} is a draft or unreadable; a draft is not public")
+    return release
+
+
+def _release_assets(opener, base, release, tag, token):
+    assets, page = {}, 1
+    while True:
+        status, listed = _github(opener, "GET", f"{base}/{release['id']}/assets?per_page=100&page={page}", token)
+        if status != 200 or not isinstance(listed, list):
+            raise Refused(f"GitHub release {tag}: cannot list its files (HTTP {status})")
+        assets.update({asset.get("name"): asset for asset in listed if isinstance(asset, dict)})
+        if len(listed) < 100:
+            break
+        page += 1
+    return assets
+
+
+def _on_release(asset, stage, tag):
+    """True when the release lists the file with the pinned size (and the pinned SHA-256 when GitHub
+    lists a digest), False when it does not list it. Another size, digest or an unfinished upload is
+    refused: nothing is replaced."""
+    if asset is None:
+        return False
+    digest = asset.get("digest")
+    if (asset.get("size") != stage["size"] or asset.get("state", "uploaded") != "uploaded"
+            or (digest is not None and digest != "sha256:" + stage["sha256"])):
+        raise Refused(f"GitHub release {tag} already has {stage['file']} with another size or SHA-256 or an unfinished "
+                      "upload; nothing is replaced")
+    return True
+
+
+def survey(plan, work_path, repository, token, opener, github_opener):
+    """Which plan files each host already has, from the hosts' file lists only (nothing is downloaded):
+    the GitHub release lists the pinned size (and the pinned SHA-256 when GitHub lists a digest), the
+    archive.org item lists the pinned size and md5. A listed file with other values is refused. Writes
+    the work plan: the plan with only the files some host lacks, marked on_github / on_archive."""
+    if not REPOSITORY_NAME.fullmatch(repository or ""):
+        raise Refused(f"GITHUB_REPOSITORY {repository!r} is not owner/name")
+    if not token:
+        raise Refused("GITHUB_TOKEN is empty: the step must pass github.token")
+    for stage in plan["stages"]:
+        if not re.fullmatch(r"[0-9a-f]{32}", str(stage.get("md5", ""))):
+            raise Refused(f"the plan pins no md5 for {stage['file']}; survey needs one (the song manifest pins it)")
+    base = f"{GITHUB_API}/repos/{repository}/releases"
+    release = _release(github_opener, base, plan["tag"], token)
+    assets = {} if release is None else _release_assets(github_opener, base, release, plan["tag"], token)
+    remote = remote_files(get_json(opener, METADATA_BASE + quote(plan["item"], safe="")), plan)
+    work = []
+    for stage in plan["stages"]:
+        name = stage["file"]
+        on_github = _on_release(assets.get(name), stage, plan["tag"])
+        entry = (remote or {}).get(name)
+        if entry is not None and not _same(entry, stage, stage["md5"]):
+            raise Refused(f"archive.org item {plan['item']} already has {name} with other bytes; nothing is overwritten")
+        on_archive = entry is not None
+        hosts = [host for host, has in (("GitHub release", on_github), ("archive.org", on_archive)) if has]
+        print(f"  {name}  {stage['size']}  on {' and '.join(hosts) or 'no host'}" + ("" if on_github and on_archive else "  to do"))
+        if not (on_github and on_archive):
+            work.append(dict(stage, on_github=on_github, on_archive=on_archive))
+    _write_json(work_path, dict(plan, stages=work, survey=True))
+    print(f"{len(work)} of {len(plan['stages'])} {NOUN} file(s) missing from a host; the others are checked from the "
+          "file lists and not downloaded")
+    return work
+
+
 def publish_github(plan, directory, repository, token, opener):
     """Put every plan file on the GitHub release plan['tag']: create the release when it is missing
     (published, never the latest release), then upload each file it lacks from directory. A file of
-    the same name with another size is refused, never replaced; `fetch` then checks every file's
-    SHA-256 at the public URL. Returns the uploaded names."""
+    the same name with another size (or another SHA-256, when GitHub lists a digest) is refused, never
+    replaced; `fetch` then checks the SHA-256 of the files the release lacked at the public URL.
+    Returns the uploaded names."""
     if not REPOSITORY_NAME.fullmatch(repository or ""):
         raise Refused(f"GITHUB_REPOSITORY {repository!r} is not owner/name")
     if not token:
         raise Refused("GITHUB_TOKEN is empty: the step must pass github.token")
     verify_folder(plan, directory)
     base = f"{GITHUB_API}/repos/{repository}/releases"
-    status, release = _github(opener, "GET", f"{base}/tags/{quote(plan['tag'], safe='')}", token)
-    if status == 404:
+    release = _release(opener, base, plan["tag"], token)
+    if release is None:
         body = json.dumps({"tag_name": plan["tag"], "target_commitish": plan["commit"], "name": library.RELEASE_TITLE,
                            "body": library.RELEASE_NOTES, "draft": False, "prerelease": False,
                            "make_latest": "false"}).encode()
@@ -705,26 +797,13 @@ def publish_github(plan, directory, repository, token, opener):
         if status != 201:
             raise Refused(f"GitHub could not create release {plan['tag']}: HTTP {status} (the job needs contents: write)")
         print(f"GitHub release {plan['tag']}: created (not the latest release)")
-    elif status != 200:
-        raise Refused(f"GitHub release {plan['tag']}: HTTP {status}")
-    if not isinstance(release, dict) or not isinstance(release.get("id"), int) or release.get("draft"):
-        raise Refused(f"GitHub release {plan['tag']} is a draft or unreadable; a draft is not public")
-    assets, page = {}, 1
-    while True:
-        status, listed = _github(opener, "GET", f"{base}/{release['id']}/assets?per_page=100&page={page}", token)
-        if status != 200 or not isinstance(listed, list):
-            raise Refused(f"GitHub release {plan['tag']}: cannot list its files (HTTP {status})")
-        assets.update({asset.get("name"): asset for asset in listed if isinstance(asset, dict)})
-        if len(listed) < 100:
-            break
-        page += 1
+        if not isinstance(release, dict) or not isinstance(release.get("id"), int) or release.get("draft"):
+            raise Refused(f"GitHub release {plan['tag']} is a draft or unreadable; a draft is not public")
+    assets = _release_assets(opener, base, release, plan["tag"], token)
     uploaded = []
     for stage in plan["stages"]:
-        name, asset = stage["file"], assets.get(stage["file"])
-        if asset is not None:
-            if asset.get("size") != stage["size"] or asset.get("state", "uploaded") != "uploaded":
-                raise Refused(f"GitHub release {plan['tag']} already has {name} with another size or an unfinished "
-                              "upload; nothing is replaced")
+        name = stage["file"]
+        if _on_release(assets.get(name), stage, plan["tag"]):
             print(f"  {name}  skip (on the release)")
             continue
         with open(Path(directory) / name, "rb") as data:
@@ -749,6 +828,9 @@ def main(argv=None, environ=None, opener=None):
     command = commands.add_parser("preflight")
     command.add_argument("--manifest", type=Path)
     command.add_argument("--plan", type=Path, required=True)
+    command = commands.add_parser("survey")
+    command.add_argument("--plan", type=Path, required=True)
+    command.add_argument("--out", type=Path, required=True)
     for name in ("fetch", "collect", "publish-github", "reconcile", "upload", "confirm"):
         command = commands.add_parser(name)
         command.add_argument("--plan", type=Path, required=True)
@@ -775,7 +857,10 @@ def main(argv=None, environ=None, opener=None):
             return 0
         plan = load_plan(args.plan)
         opener = opener or default_opener()
-        if args.command == "fetch":
+        if args.command == "survey":
+            survey(plan, args.out, environ.get("GITHUB_REPOSITORY", ""), environ.get("GITHUB_TOKEN", ""), opener,
+                   no_redirect_opener())
+        elif args.command == "fetch":
             fetch(plan, args.dir, opener)
         elif args.command == "collect":
             collect(plan, args.source, args.dir, opener)

@@ -2,6 +2,7 @@
 (served here by a local fake host), the admin job "Download SIFAC MV songs" that installs real
 packs into a fixture runtime, and the song mode of the upload job (ci/sifac_stage_upload.py)."""
 import contextlib
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
@@ -34,10 +35,11 @@ STAGE = "sifacstage_st011_v1_" + "ab" * 8
 
 class FakeHost:
     """archive.org (/archive/<item>/<file>) and the GitHub release (/github/<tag>/<file>) over plain
-    HTTP on 127.0.0.1, with byte ranges. ``cut`` closes the connection once after that many bytes."""
+    HTTP on 127.0.0.1, with byte ranges. ``cut`` closes the connection once after that many bytes;
+    a path in ``garbage`` answers with a line that is not an HTTP status line."""
 
     def __init__(self, test):
-        self.files, self.cut, self.requests = {}, {}, []
+        self.files, self.cut, self.requests, self.garbage = {}, {}, [], set()
         host = self
 
         class Serve(BaseHTTPRequestHandler):
@@ -46,6 +48,10 @@ class FakeHost:
 
             def do_GET(self):
                 host.requests.append((self.path, self.headers.get("Range")))
+                if self.path in host.garbage:
+                    self.wfile.write(b"NOT-HTTP garbage\r\n\r\n")
+                    self.close_connection = True
+                    return
                 data = host.files.get(self.path)
                 if data is None:
                     self.send_error(404)
@@ -134,8 +140,10 @@ class ManifestTests(unittest.TestCase):
         self.assertRegex(manifest["archive_session"], r"\A[0-9a-f]{32}\Z")
         entry = manifest["songs"][0]
         size, sha = sifac_stage_library.sha256_file(first)
+        md5 = hashlib.md5(first.read_bytes(), usedforsecurity=False).hexdigest()
         self.assertEqual(entry, {"live_id": 93004, "title": "Daring!!", "file": f"sifacsong_93004_{sha[:16]}.sifasmv",
-                                 "size": size, "sha256": sha, "catalogs": [Song(93004, title="Daring!!").digest], "stages": []})
+                                 "size": size, "sha256": sha, "md5": md5, "catalogs": [Song(93004, title="Daring!!").digest],
+                                 "stages": []})
         self.assertEqual([song["live_id"] for song in manifest["songs"]], [93004, 93010])
         self.assertEqual(sorted(path.name for path in (self.base / "out/files").iterdir()),
                          sorted(song["file"] for song in manifest["songs"]))
@@ -208,10 +216,11 @@ class ManifestTests(unittest.TestCase):
         good = {"schema": 1, "archive_item": "elichika-sifac-songs", "archive_session": "0" * 32,
                 "github_release_tag": "sifac-songs",
                 "songs": [{"live_id": 93004, "title": "Daring", "file": "sifacsong_93004_" + "a" * 16 + ".sifasmv",
-                           "size": 10, "sha256": "a" * 64, "catalogs": ["b" * 64], "stages": []}]}
+                           "size": 10, "sha256": "a" * 64, "md5": "c" * 32, "catalogs": ["b" * 64], "stages": []}]}
         songs.validate(good)
         for change in ({"github_release_tag": "v1"}, {"archive_session": ""}, {"schema": 2}, {"extra": 1},
                        {"songs": [dict(good["songs"][0], file="other.sifasmv")]},
+                       {"songs": [dict(good["songs"][0], md5="C" * 32)]},
                        {"songs": [dict(good["songs"][0], live_id=1)]},
                        {"songs": [dict(good["songs"][0], stages=["sifacstage_x"])]},
                        {"songs": [good["songs"][0], good["songs"][0]]}):
@@ -255,6 +264,21 @@ class DownloadTests(unittest.TestCase):
         count = len(self.host.requests)
         self.assertEqual(songs.download(self.manifest, self.song, self.folder), (path, False))
         self.assertEqual(len(self.host.requests), count)
+
+    def test_an_answer_that_is_not_http_tries_the_next_source(self):
+        # http.client raises BadStatusLine (an HTTPException, not an OSError) and urllib does not wrap it.
+        self.host.publish(self.manifest, self.song, self.data)
+        archive = f"/archive/{self.manifest['archive_item']}/{self.song['file']}"
+        self.host.garbage.add(archive)
+        logged = []
+        path, fetched = songs.download(self.manifest, self.song, self.folder, log=logged.append)
+        self.assertTrue(fetched)
+        self.assertEqual(path.read_bytes(), self.data)
+        self.assertIn("archive.org: not a valid HTTP answer (BadStatusLine)", logged[0])
+        self.host.garbage.add(f"/github/{self.manifest['github_release_tag']}/{self.song['file']}")
+        path.unlink()
+        with self.assertRaisesRegex(songs.DownloadError, "archive.org: not a valid HTTP answer.*github: not a valid"):
+            songs.download(self.manifest, self.song, self.folder, log=lambda line: None)
 
     def test_a_broken_transfer_resumes_with_a_byte_range(self):
         self.host.publish(self.manifest, self.song, self.data, github=False)
@@ -421,6 +445,50 @@ class DownloadJobTests(unittest.TestCase):
         self.assertIn("Staged (MV 93020)", done["summary"])
         self.assertNotIn("다시 실행하면 재시도합니다", done["summary"])
 
+    def test_a_build_without_the_manifest_shows_that_no_song_is_published(self):
+        # The macOS and iOS builds do not package assetdata/sifac_song_packs.json.
+        missing = self.base / "not-packaged.json"
+        with patch.object(songs, "DEFAULT_MANIFEST", missing), patch.object(songs, "PACKAGED_MANIFEST", missing):
+            answer = self.request(f"/api/options/{TOOL}?lang=ko")
+            self.assertEqual(answer, {"options": [], "error": "이 Elichika 버전에는 아직 공개된 SIFAC MV 곡이 없습니다."})
+            done, _ = self.run_job({"all": True})
+        self.assertEqual(done["status"], "done")
+        self.assertTrue(done["summary"].startswith("이 Elichika 버전에는 아직 공개된 SIFAC MV 곡이 없습니다."), done["summary"])
+        self.assertEqual(self.host.requests, [])
+
+    def test_each_run_deletes_downloads_the_manifest_no_longer_names(self):
+        from adminui.tools import mv_download
+
+        folder = self.root / "sifac-songs"
+        folder.mkdir()
+        listed_part = self.manifest["songs"][1]["file"] + ".part"
+        stale = ["sifacsong_93004_" + "0" * 16 + ".sifasmv", "sifacsong_93004_" + "0" * 16 + ".sifasmv.part"]
+        for name in [listed_part, *stale, "notes.txt"]:
+            (folder / name).write_bytes(b"old")
+        (folder / "subfolder").mkdir()
+        (folder / "subfolder" / "old.sifasmv").write_bytes(b"old")
+        outside = self.base / "outside.sifasmv"
+        outside.write_bytes(b"not ours")
+        (folder / "link.sifasmv").symlink_to(outside)
+        done, lines = self.run_job({"songs": ["93004"]})
+        self.assertEqual(done["status"], "done")
+        self.assertTrue(any("곡 목록에 더 이상 없는 이전 다운로드를 지웠습니다:" in line and all(name in line for name in stale)
+                            for line in lines), lines)
+        # The listed song's part stays (the next run resumes it); other files, folders, symlinks and their targets stay.
+        self.assertEqual(sorted(path.name for path in folder.iterdir()),
+                         sorted([listed_part, "notes.txt", "link.sifasmv", "subfolder"]))
+        self.assertTrue((folder / "subfolder" / "old.sifasmv").is_file())
+        self.assertEqual(outside.read_bytes(), b"not ours")
+        # A symlinked folder is not entered at all.
+        elsewhere = self.base / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "stray.sifasmv").write_bytes(b"x")
+        linked = self.base / "linked"
+        linked.symlink_to(elsewhere, target_is_directory=True)
+        self.assertEqual(mv_download._remove_stale(linked, self.manifest), [])
+        self.assertTrue((elsewhere / "stray.sifasmv").is_file())
+        self.assertIn("/sifac-songs/", (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines())
+
     def test_bad_selection(self):
         done, _ = self.run_job({"songs": ["1"]})
         self.assertEqual((done["status"], done["summary"]), ("error", "목록에서 곡을 고르세요."))
@@ -430,6 +498,24 @@ class DownloadJobTests(unittest.TestCase):
 
 class Answer(io.BytesIO):
     status = 200
+
+
+class Routes:
+    """A fake opener: url -> an HTTP error code, JSON (dict or list) or bytes. Records every URL."""
+
+    def __init__(self, routes):
+        self.routes, self.calls = routes, []
+
+    def open(self, request, timeout=None):
+        url = request.full_url
+        self.calls.append(url)
+        answer = self.routes[url]
+        if isinstance(answer, int):
+            raise upload_job.urllib.error.HTTPError(url, answer, "x", {}, None)
+        body = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
+        response = Answer(body)
+        response.headers, response.geturl = {"Content-Length": str(len(body))}, lambda: url
+        return response
 
 
 class UploadSongModeTests(unittest.TestCase):
@@ -449,7 +535,8 @@ class UploadSongModeTests(unittest.TestCase):
         self.plan = {"commit": "c" * 40, "branch": "b", "item": "elichika-sifac-songs", "session": "0" * 32,
                      "tag": "sifac-songs", "metadata": songs.archive_metadata("0" * 32),
                      "stages": [{"id": "93004", "version": 1, "file": song["file"], "size": song["size"],
-                                 "sha256": song["sha256"], "archive_url": urls["archive.org"], "github_url": urls["github"]}]}
+                                 "sha256": song["sha256"], "md5": song["md5"], "archive_url": urls["archive.org"],
+                                 "github_url": urls["github"]}]}
         self.source = self.base / "artifact"
         self.source.mkdir()
         (self.source / song["file"]).write_bytes(self.pack.read_bytes())
@@ -509,9 +596,101 @@ class UploadSongModeTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(upload_job.publish_github(self.plan, self.base / "files", "owner/repo", "t",
                                                        Opener(answers)), [])
-        answers = [(200, {"id": 7, "draft": False}), (200, [{"name": name, "size": 1}])]
-        with self.assertRaisesRegex(upload_job.Refused, "nothing is replaced"), contextlib.redirect_stdout(io.StringIO()):
-            upload_job.publish_github(self.plan, self.base / "files", "owner/repo", "t", Opener(answers))
+        size, sha = self.plan["stages"][0]["size"], self.plan["stages"][0]["sha256"]
+        for listed in ({"name": name, "size": 1}, {"name": name, "size": size, "digest": "sha256:" + "0" * 64}):
+            answers = [(200, {"id": 7, "draft": False}), (200, [listed])]
+            with self.assertRaisesRegex(upload_job.Refused, "nothing is replaced"), contextlib.redirect_stdout(io.StringIO()):
+                upload_job.publish_github(self.plan, self.base / "files", "owner/repo", "t", Opener(answers))
+        answers = [(200, {"id": 7, "draft": False}), (200, [{"name": name, "size": size, "digest": "sha256:" + sha}])]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(upload_job.publish_github(self.plan, self.base / "files", "owner/repo", "t", Opener(answers)), [])
+
+    def survey_setup(self):
+        """Four songs: on both hosts, on the GitHub release only, on archive.org only, on neither."""
+        manifest = {"archive_item": "elichika-sifac-songs", "github_release_tag": "sifac-songs"}
+        self.bytes_of, stages = {}, []
+        for live in (93004, 93010, 93020, 93030):
+            data = f"pack {live} ".encode() * 300
+            sha, md5 = hashlib.sha256(data).hexdigest(), hashlib.md5(data, usedforsecurity=False).hexdigest()
+            song = {"file": songs.file_name(live, sha), "size": len(data), "sha256": sha, "md5": md5}
+            urls = dict(songs.source_urls(manifest, song))
+            stages.append(dict(song, id=str(live), version=1, archive_url=urls["archive.org"], github_url=urls["github"]))
+            self.bytes_of[song["file"]] = data
+        plan = dict(self.plan, stages=stages)
+        both, github_only, archive_only, _ = stages
+        assets = [{"name": stage["file"], "size": stage["size"], "state": "uploaded", "digest": "sha256:" + stage["sha256"]}
+                  for stage in (both, github_only)]
+        assets[1].pop("digest")  # an asset uploaded before GitHub listed digests: the size is checked
+        files = [{"name": stage["file"], "size": str(stage["size"]), "md5": stage["md5"]} for stage in (both, archive_only)]
+        api = "https://api.github.com/repos/owner/repo/releases"
+        routes = {f"{api}/tags/sifac-songs": {"id": 7, "draft": False}, f"{api}/7/assets?per_page=100&page=1": assets,
+                  upload_job.METADATA_BASE + "elichika-sifac-songs": self.remote(files)}
+        return plan, routes
+
+    def remote(self, files, uploader=None):
+        meta = {"identifier": "elichika-sifac-songs", "elichikaaccount": songs.ARCHIVE_ACCOUNT, "elichikasession": "0" * 32}
+        if uploader:
+            meta["uploader"] = uploader
+        return {"metadata": meta, "files": files}
+
+    def test_survey_lists_the_hosts_and_the_steps_handle_only_what_a_host_lacks(self):
+        plan, routes = self.survey_setup()
+        opener = Routes(routes)
+        with contextlib.redirect_stdout(io.StringIO()):
+            work = upload_job.survey(plan, self.base / "work.json", "owner/repo", "t", opener, opener)
+        self.assertEqual([(stage["id"], stage["on_github"], stage["on_archive"]) for stage in work],
+                         [("93010", True, False), ("93020", False, True), ("93030", False, False)])
+        self.assertEqual(set(opener.calls), set(routes))  # only the two file lists: nothing is downloaded
+        work_plan = upload_job.load_plan(self.base / "work.json")
+        self.assertEqual(work_plan["stages"], work)
+        # collect takes only those three; fetch downloads back only the two the release lacked.
+        for stage in work:
+            (self.source / f"built-{stage['id']}").write_bytes(self.bytes_of[stage["file"]])
+        with contextlib.redirect_stdout(io.StringIO()):
+            upload_job.collect(work_plan, self.source, self.base / "files", opener=None)
+        self.assertEqual(sorted(path.name for path in (self.base / "files").iterdir()), sorted(stage["file"] for stage in work))
+        downloads = Routes({stage["github_url"]: self.bytes_of[stage["file"]] for stage in work[1:]})
+        with contextlib.redirect_stdout(io.StringIO()):
+            upload_job.fetch(work_plan, self.base / "release", downloads)
+        self.assertEqual(downloads.calls, [stage["github_url"] for stage in work[1:]])
+        # confirm checks every work file in the listing and downloads back only the two archive.org lacked.
+        listed = [{"name": stage["file"], "size": str(stage["size"]), "md5": stage["md5"]} for stage in work]
+        account = upload_job.account_digest("maintainer@example.invalid")
+        confirm = Routes({upload_job.METADATA_BASE + "elichika-sifac-songs": self.remote(listed, "maintainer@example.invalid"),
+                          **{stage["archive_url"]: self.bytes_of[stage["file"]] for stage in (work[0], work[2])}})
+        with contextlib.redirect_stdout(io.StringIO()):
+            upload_job.confirm(work_plan, self.base / "files", confirm, account, sleep=lambda _: self.fail("listed"))
+        self.assertEqual(confirm.calls[1:], [work[0]["archive_url"], work[2]["archive_url"]])
+        # Both hosts have every file: an empty work plan, which the later steps accept.
+        routes[f"https://api.github.com/repos/owner/repo/releases/7/assets?per_page=100&page=1"] = [
+            {"name": stage["file"], "size": stage["size"]} for stage in plan["stages"]]
+        routes[upload_job.METADATA_BASE + "elichika-sifac-songs"] = self.remote(
+            [{"name": stage["file"], "size": str(stage["size"]), "md5": stage["md5"]} for stage in plan["stages"]])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(upload_job.survey(plan, self.base / "work2.json", "owner/repo", "t", Routes(routes),
+                                               Routes(routes)), [])
+        self.assertEqual(upload_job.load_plan(self.base / "work2.json")["stages"], [])
+        (self.base / "plain.json").write_text(json.dumps(dict(plan, stages=[])))
+        with self.assertRaisesRegex(upload_job.Refused, "lists no file"):
+            upload_job.load_plan(self.base / "plain.json")
+
+    def test_survey_refuses_listed_files_with_other_values(self):
+        plan, routes = self.survey_setup()
+        both = plan["stages"][0]
+        metadata, assets = upload_job.METADATA_BASE + "elichika-sifac-songs", next(url for url in routes if "assets" in url)
+        cases = [(metadata, self.remote([{"name": both["file"], "size": str(both["size"]), "md5": "f" * 32}]), "other bytes"),
+                 (metadata, self.remote([{"name": both["file"], "size": "1", "md5": both["md5"]}]), "other bytes"),
+                 (assets, [{"name": both["file"], "size": both["size"], "digest": "sha256:" + "0" * 64}], "nothing is replaced"),
+                 (assets, [{"name": both["file"], "size": 1}], "nothing is replaced")]
+        for url, answer, message in cases:
+            with self.subTest(message=message, url=url):
+                changed = Routes(dict(routes, **{url: answer}))
+                with self.assertRaisesRegex(upload_job.Refused, message), contextlib.redirect_stdout(io.StringIO()):
+                    upload_job.survey(plan, self.base / "work.json", "owner/repo", "t", changed, changed)
+                self.assertFalse((self.base / "work.json").exists())
+        without = dict(plan, stages=[{key: value for key, value in both.items() if key != "md5"}])
+        with self.assertRaisesRegex(upload_job.Refused, "pins no md5"):
+            upload_job.survey(without, self.base / "work.json", "owner/repo", "t", Routes(routes), Routes(routes))
 
     def test_preflight_reads_the_song_manifest(self):
         self.assertEqual(upload_job.MANIFEST_PATH, "assetdata/sifac_song_packs.json")
@@ -525,10 +704,16 @@ class UploadSongModeTests(unittest.TestCase):
         for line in text.splitlines():
             if re.match(r"\s*-?\s*uses:", line):
                 self.assertRegex(line, r"uses:\s*[\w.-]+/[\w.-]+@[0-9a-f]{40}(\s|$)", line)
-        commands = re.findall(r"ci/sifac_stage_upload\.py (.*?)(environment|preflight|collect|publish-github|fetch|"
+        commands = re.findall(r"ci/sifac_stage_upload\.py (.*?)(environment|preflight|survey|collect|publish-github|fetch|"
                               r"reconcile|upload|confirm) ", text)
-        self.assertEqual(len(commands), 11)  # plan: 3 steps, upload: 8
+        self.assertEqual(len(commands), 13)  # plan: 4 steps, upload: 9
         self.assertEqual({prefix for prefix, command in commands if command != "environment"}, {"--library songs "})
+        # Every step after the survey works on the work plan (only the files a host lacks).
+        plans = re.findall(r"(survey|collect|publish-github|fetch|reconcile|upload|confirm) --plan \"\$RUNNER_TEMP/(\w+)\.json\"",
+                           text)
+        self.assertEqual(len(plans), 10)  # plan: survey, collect, reconcile; upload: 7
+        self.assertEqual({plan for command, plan in plans if command != "survey"}, {"work"})
+        self.assertEqual({plan for command, plan in plans if command == "survey"}, {"plan"})
         self.assertEqual([line.strip() for line in text.splitlines() if "secrets." in line],
                          ["IA_ACCESS_KEY_ID: ${{ secrets.ELICHIKA_ARCHIVE_ACCESS_KEY }}",
                           "IA_SECRET_ACCESS_KEY: ${{ secrets.ELICHIKA_ARCHIVE_SECRET_KEY }}"])

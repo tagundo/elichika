@@ -6,8 +6,11 @@ release (size and SHA-256 checked, stored atomically in <runtime>/sifac-songs, a
 download resumes on the next run), and installs them with the normal MV package install
 (mv_song_pack.install_package) under one server stop. The MV install cannot use SIFAC stage
 library packs yet, so a song whose manifest entry names some ("stages") is skipped before download
-with a clear message (sifac_song_packs.add never pins such a pack).
+with a clear message (sifac_song_packs.add never pins such a pack). A build that does not package the
+manifest (macOS, iOS) shows that no song is published. Each run first deletes the files in
+<runtime>/sifac-songs that the current manifest does not name (old packs and parts).
 """
+import os
 import time
 from pathlib import Path
 
@@ -18,6 +21,7 @@ from adminui.tools.common import ensure_repo_on_path
 FOLDER = "sifac-songs"
 STATES = {"installed": "installed", "update": "older version installed", "missing": "not installed",
           "unknown": "install state unknown"}
+NONE_PUBLISHED = "No SIFAC MV songs are published for this Elichika version yet."
 
 
 def _library():
@@ -29,6 +33,37 @@ def _library():
 def _root():
     from adminui.jobs import MANAGER
     return Path(MANAGER._runtime_root)
+
+
+def _manifest(library):
+    """The pinned manifest, or None where this build does not package it (the macOS and iOS builds
+    copy no assetdata/sifac_song_packs.json)."""
+    try:
+        return library.load_manifest()
+    except FileNotFoundError:
+        return None
+
+
+def _remove_stale(folder, manifest):
+    """Delete the pack files and partial downloads (regular files named *.sifasmv or *.sifasmv.part)
+    directly in folder whose names the manifest does not list. Nothing else: no other file, no folder,
+    no symlink (followed or removed), nothing outside folder, and nothing when folder itself is a
+    symlink. Returns the removed names."""
+    if folder.is_symlink() or not folder.is_dir():
+        return []
+    keep = {name for song in manifest["songs"] for name in (song["file"], song["file"] + ".part")}
+    removed = []
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            if (entry.name in keep or not entry.name.endswith((".sifasmv", ".sifasmv.part"))
+                    or not entry.is_file(follow_symlinks=False)):
+                continue
+            try:
+                os.unlink(entry.path)
+            except FileNotFoundError:
+                continue
+            removed.append(entry.name)
+    return sorted(removed)
 
 
 def _state(root, song):
@@ -49,11 +84,14 @@ def _megabytes(size):
 
 def options(params):
     lang = params.get("lang")
+    manifest = _manifest(_library())
+    if manifest is None:
+        raise ValueError(i18n.tr(NONE_PUBLISHED, lang))
     root = _root()
     return [{"value": str(song["live_id"]),
              "label": f"{song['title']} · MV {song['live_id']} · {_megabytes(song['size'])} · "
                       + i18n.tr(STATES[_state(root, song)], lang)}
-            for song in _library().load_manifest()["songs"]]
+            for song in manifest["songs"]]
 
 
 def _chosen(params, songs, lang):
@@ -86,12 +124,18 @@ class _Progress:
 def run(job, params):
     lang = params.get("lang")
     library = _library()
-    manifest = library.load_manifest()
+    manifest = _manifest(library)
+    if manifest is None:
+        return i18n.tr(NONE_PUBLISHED, lang)
+    root = _root()
+    folder = root / FOLDER
+    removed = _remove_stale(folder, manifest)
+    if removed:
+        job.log(i18n.tr("Deleted old downloads that the song list no longer names:", lang) + " " + " ".join(removed))
     songs = {str(song["live_id"]): song for song in manifest["songs"]}
     if not songs:
-        return i18n.tr("No SIFAC MV songs are published for this Elichika version yet.", lang)
+        return i18n.tr(NONE_PUBLISHED, lang)
     chosen = _chosen(params, songs, lang)
-    root = _root()
     todo, failed, unsupported, current = [], [], [], 0
     for song in chosen:
         label = f"{song['title']} (MV {song['live_id']})"
@@ -108,7 +152,6 @@ def run(job, params):
             continue
         todo.append(song)
 
-    folder = root / FOLDER
     progress = _Progress(job, sum(song["size"] for song in todo))
     ready = []
     for song in todo:

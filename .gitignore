@@ -44,6 +44,8 @@ __pycache__/
 /installed_version
 # Android Add files uploads (adminui/tools/installers.py private_upload_dir).
 /addon-uploads/
+# Download SIFAC MV songs (adminui/tools/mv_download.py): downloaded packs and partial downloads.
+/sifac-songs/
 
 # Reviewed, pinned macOS runtime dependency inputs.
 !/macos/build/dependencies.lock.json

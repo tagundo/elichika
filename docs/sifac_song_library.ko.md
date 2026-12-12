@@ -3,7 +3,8 @@
 이식한 SIFAC MV 곡 팩(`.sifasmv`)은 APK에 넣지 않고 곡마다 따로 배포합니다. 스테이지 라이브러리
 (`docs/sifac_stage_library.ko.md`)와 같은 방식입니다.
 
-- 목록, 크기, SHA-256은 `assetdata/sifac_song_packs.json`(매니페스트)에 고정됩니다.
+- 목록, 크기, SHA-256은 `assetdata/sifac_song_packs.json`(매니페스트)에 고정됩니다. archive.org 목록은 md5만 보여 주므로
+  업로드 작업이 내려받지 않고 확인할 수 있게 md5도 함께 고정합니다(`add`가 계산).
 - 받는 곳은 두 곳뿐입니다: archive.org 아이템 `elichika-sifac-songs`(먼저), Elichika GitHub 저장소의 릴리스 `sifac-songs`.
   원본 게임 CDN에서는 받지 않습니다.
 - 파일 이름은 `sifacsong_<live id>_<sha256 앞 16자>.sifasmv`입니다. 내용이 바뀌면 이름도 바뀌므로 이미 올린 파일을 덮어쓰지 않습니다.
@@ -16,6 +17,9 @@ Elichika 관리 화면(앱에서는 "서버 콘텐츠" 탭)의 **SIFAC MV 곡 �
 2. 곡을 고르거나 `설치하지 않은 곡 모두 받기`를 켜고 **받아서 설치**를 누릅니다.
 3. 곡마다 archive.org → GitHub 순서로 받아 크기와 SHA-256을 확인하고 `<런타임 폴더>/sifac-songs/`에 저장한 뒤,
    서버를 한 번 멈추고 모두 설치합니다(앱에서는 끝난 뒤 서버를 다시 시작). 설치한 팩 파일은 지웁니다.
+   실행할 때마다 먼저 `sifac-songs/`에서 지금 매니페스트에 없는 팩 파일(`*.sifasmv`, 이전 버전)과 `*.sifasmv.part`를 지웁니다.
+   그 폴더 바로 안의 일반 파일만 지우고, 다른 파일, 하위 폴더, 심볼릭 링크는 건드리지 않습니다.
+- 매니페스트를 함께 넣지 않는 빌드(macOS, iOS)에서는 "아직 공개된 SIFAC MV 곡이 없습니다"라고 표시합니다.
 4. 끝나면 설치/이미 설치됨/실패 개수를 한 줄로 알려 줍니다. 실패한 곡은 다시 실행하면 재시도합니다.
    취소하거나 끊긴 다운로드는 `.part` 파일로 남고 다음 실행 때 이어서 받습니다.
 - 지금의 MV 설치는 곡 팩에 들어 있는 팩만 쓸 수 있고 SIFAC 스테이지 라이브러리 팩은 아직 쓰지 못합니다.
@@ -61,6 +65,11 @@ python3 -I sifac_song_packs.py check
 4. 같은 명령을 `-f dry_run=false`로 실행하고 Review deployments에서 승인합니다. 작업은 GitHub 릴리스에 없는 파일만 올리고
    (릴리스가 없으면 Latest가 아닌 릴리스로 만듭니다), 공개 주소에서 다시 받아 확인한 뒤, archive.org에 없는 파일만 올리고
    다시 받아 확인합니다. 같은 이름에 다른 내용이 있으면 아무것도 덮어쓰지 않고 실패합니다.
+
+두 작업 모두 먼저 `survey` 단계에서 두 곳의 파일 목록만 읽고(내려받지 않음), 어느 한 곳에라도 없는 파일만 모으고(collect),
+올리고, 다시 받아 확인합니다(fetch는 릴리스에 없던 파일, confirm은 archive.org에 없던 파일만). 두 곳에 모두 있는 파일은 목록으로만
+확인합니다: GitHub 릴리스 목록의 크기(GitHub가 digest를 보여 주면 SHA-256도), archive.org 목록의 크기와 md5. 값이 다르면
+아무것도 덮어쓰지 않고 실패합니다. 그래서 곡이 많아져도 러너 디스크에는 이번에 새로 올릴 파일만 놓입니다.
 
 Android 빌드는 두 매니페스트를 Python 파일 옆에 복사합니다(`.github/workflows/android.yml`). 매니페스트를 바꾼 뒤 새 빌드를
 내야 앱 목록에 반영됩니다.

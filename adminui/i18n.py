@@ -950,6 +950,8 @@ _MV_DOWNLOAD_STRINGS = {
     "No SIFAC MV songs are published for this Elichika version yet.": [
         "이 Elichika 버전에는 아직 공개된 SIFAC MV 곡이 없습니다.", "このElichikaのバージョンで公開されているSIFAC MV楽曲はまだありません。"],
     "Choose songs from the list.": ["목록에서 곡을 고르세요.", "一覧から楽曲を選んでください。"],
+    "Deleted old downloads that the song list no longer names:": [
+        "곡 목록에 더 이상 없는 이전 다운로드를 지웠습니다:", "楽曲リストにもう載っていない以前のダウンロードを削除しました:"],
     "Choose the songs to download, or tick Download every song that is not installed.": [
         "받을 곡을 고르거나 ‘설치하지 않은 곡 모두 받기’를 켜세요.", "取得する楽曲を選ぶか、「未インストールの楽曲をすべて取得」をオンにしてください。"],
     "already installed": ["이미 설치됨", "インストール済み"],

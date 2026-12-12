@@ -1,11 +1,15 @@
 name: SIFAC MV song library upload
 
 # Puts the current SIFAC MV song packs of assetdata/sifac_song_packs.json (at the dispatched commit)
-# on the GitHub release (the second host) and the archive.org item (the first host). The files come
-# from the workflow artifact sifac-song-packs of run source_run_id (a song-pack build), or, without a
-# run id, from the GitHub release itself. Every file is checked against its pinned size and SHA-256
-# before and after each upload. Manual only (the push trigger only registers the workflow):
-# docs/sifac_song_library.ko.md. Never the game CDN. Same checks as sifac-stage-library-upload.yml.
+# on the GitHub release (the second host) and the archive.org item (the first host). The survey step
+# reads both hosts' file lists first, and the run then handles only the files a host lacks: a file
+# both hosts list is checked from the lists (pinned size, and SHA-256 when GitHub lists a digest, on
+# the release; pinned size and md5 on archive.org) and never downloaded, so the runner disk holds only
+# the new files. Those come from the workflow artifact sifac-song-packs of run source_run_id (a
+# song-pack build), or, without a run id, from the GitHub release itself, and are checked against
+# their pinned size and SHA-256 before and after each upload. Manual only (the push trigger only
+# registers the workflow): docs/sifac_song_library.ko.md. Never the game CDN. Same checks as
+# sifac-stage-library-upload.yml.
 on:
   workflow_dispatch:
     inputs:
@@ -74,6 +78,13 @@ jobs:
       - name: Check the dispatch and the manifest
         run: python3 -I ci/sifac_stage_upload.py --library songs preflight --plan "$RUNNER_TEMP/plan.json"
 
+      - name: List what each host already has (nothing is downloaded)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          python3 -I ci/sifac_stage_upload.py --library songs survey --plan "$RUNNER_TEMP/plan.json"
+          --out "$RUNNER_TEMP/work.json"
+
       - name: Download the song packs of the source run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -84,14 +95,14 @@ jobs:
             gh run download "$SOURCE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name sifac-song-packs --dir "$RUNNER_TEMP/song-source"
           fi
 
-      - name: Collect the pinned song files and check them
+      - name: Collect the song files a host lacks and check them
         run: >-
-          python3 -I ci/sifac_stage_upload.py --library songs collect --plan "$RUNNER_TEMP/plan.json"
+          python3 -I ci/sifac_stage_upload.py --library songs collect --plan "$RUNNER_TEMP/work.json"
           --source "$RUNNER_TEMP/song-source" --dir "$RUNNER_TEMP/song-files"
 
       - name: Compare with the archive.org item
         run: >-
-          python3 -I ci/sifac_stage_upload.py --library songs reconcile --plan "$RUNNER_TEMP/plan.json"
+          python3 -I ci/sifac_stage_upload.py --library songs reconcile --plan "$RUNNER_TEMP/work.json"
           --dir "$RUNNER_TEMP/song-files" --out "$RUNNER_TEMP/upload.json"
 
       - name: Dry run ends here
@@ -142,6 +153,13 @@ jobs:
       - name: Check the dispatch and the manifest
         run: python3 -I ci/sifac_stage_upload.py --library songs preflight --plan "$RUNNER_TEMP/plan.json"
 
+      - name: List what each host already has (nothing is downloaded)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          python3 -I ci/sifac_stage_upload.py --library songs survey --plan "$RUNNER_TEMP/plan.json"
+          --out "$RUNNER_TEMP/work.json"
+
       - name: Download the song packs of the source run
         env:
           GH_TOKEN: ${{ github.token }}
@@ -152,27 +170,27 @@ jobs:
             gh run download "$SOURCE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name sifac-song-packs --dir "$RUNNER_TEMP/song-source"
           fi
 
-      - name: Collect the pinned song files and check them
+      - name: Collect the song files a host lacks and check them
         run: >-
-          python3 -I ci/sifac_stage_upload.py --library songs collect --plan "$RUNNER_TEMP/plan.json"
+          python3 -I ci/sifac_stage_upload.py --library songs collect --plan "$RUNNER_TEMP/work.json"
           --source "$RUNNER_TEMP/song-source" --dir "$RUNNER_TEMP/song-files"
 
       - name: Put the missing files on the GitHub release
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: >-
-          python3 -I ci/sifac_stage_upload.py --library songs publish-github --plan "$RUNNER_TEMP/plan.json"
+          python3 -I ci/sifac_stage_upload.py --library songs publish-github --plan "$RUNNER_TEMP/work.json"
           --dir "$RUNNER_TEMP/song-files"
 
-      - name: Download every file back from the GitHub release and check it
+      - name: Download the files the release lacked back from it and check them
         run: >-
-          python3 -I ci/sifac_stage_upload.py --library songs fetch --plan "$RUNNER_TEMP/plan.json"
+          python3 -I ci/sifac_stage_upload.py --library songs fetch --plan "$RUNNER_TEMP/work.json"
           --dir "$RUNNER_TEMP/song-release"
 
       - name: Compare with the archive.org item
         run: >-
-          python3 -I ci/sifac_stage_upload.py --library songs reconcile --plan "$RUNNER_TEMP/plan.json"
-          --dir "$RUNNER_TEMP/song-release" --out "$RUNNER_TEMP/upload.json"
+          python3 -I ci/sifac_stage_upload.py --library songs reconcile --plan "$RUNNER_TEMP/work.json"
+          --dir "$RUNNER_TEMP/song-files" --out "$RUNNER_TEMP/upload.json"
 
       - name: Install the pinned archive.org tool
         run: |
@@ -187,11 +205,11 @@ jobs:
           IA_ACCESS_KEY_ID: ${{ secrets.ELICHIKA_ARCHIVE_ACCESS_KEY }}
           IA_SECRET_ACCESS_KEY: ${{ secrets.ELICHIKA_ARCHIVE_SECRET_KEY }}
         run: >-
-          python3 -I ci/sifac_stage_upload.py --library songs upload --plan "$RUNNER_TEMP/plan.json"
-          --dir "$RUNNER_TEMP/song-release" --upload "$RUNNER_TEMP/upload.json" --ia "$RUNNER_TEMP/ia-venv/bin/ia"
+          python3 -I ci/sifac_stage_upload.py --library songs upload --plan "$RUNNER_TEMP/work.json"
+          --dir "$RUNNER_TEMP/song-files" --upload "$RUNNER_TEMP/upload.json" --ia "$RUNNER_TEMP/ia-venv/bin/ia"
           --account-out "$RUNNER_TEMP/account.json"
 
-      - name: Confirm archive.org serves the pinned bytes
+      - name: Confirm archive.org lists the files and serves the ones it lacked
         run: >-
-          python3 -I ci/sifac_stage_upload.py --library songs confirm --plan "$RUNNER_TEMP/plan.json"
-          --dir "$RUNNER_TEMP/song-release" --account "$RUNNER_TEMP/account.json"
+          python3 -I ci/sifac_stage_upload.py --library songs confirm --plan "$RUNNER_TEMP/work.json"
+          --dir "$RUNNER_TEMP/song-files" --account "$RUNNER_TEMP/account.json"
