@@ -3,6 +3,7 @@
 usage: python3 -I -B port_song.py --song ID --stage stNNN --host HOST.json [--stages STAGES.json] WORK_DIR [options]
        python3 -I -B port_song.py CONFIG.json WORK_DIR [options]
 options: [--until STEP] [--force STEP ...] [--repro-against OTHER_WORK] [--neighbour-pack PACK ...]
+         [--face-profile base|qa|off (with --song)]
 
 With --song the config is derived from the source inventory (sifac_port_config.derive: every song value comes from the
 inventory or the source tables, host paths from HOST.json, the stage entry from the stage registry, default the
@@ -39,7 +40,15 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
                   without exactly one /StageEffect/Expert/Control/ stage slot is refused (NoStageSlotError); 10015
                   first gets its stage slot (sifac_port_template_pick.ready_template, decision D13 (나)). Both
                   forms need the noesis tools of the codex/sifac-group-stage-placement lineage (NOESIS_LINEAGE or
-                  later): require_noesis_lineage refuses any other tools tree before P7 runs
+                  later): require_noesis_lineage refuses any other tools tree before P7 runs.
+                  Lips (LIP_RULE, on unless config "lipContext": false): every slot's cues are calibrated with the
+                  committed context profile data/sifac_lip_context.json (sifac_port_lips; previous / next phoneme
+                  cells learned once from the SIFAS MVs of the shared songs) -> WORK/p7-lips.json; a slot whose
+                  calibration fails gets the plain cues and a ledger row. Face (FACE_RULE, sifac_port_face, profile
+                  "base" unless config "face" or --face-profile says otherwise): F0 zeroes every template Eye and
+                  spare mouth clip (the client ignores their mute), then the chara BTLB blinks, timer blinks, op 10
+                  eye expressions (data/sifac_face_map.json carriers) and gaze go on the Member<k> Eye/Gaze lanes ->
+                  WORK/p7-face.json; a slot whose face fails gets no face cue and a ledger row
   P1  stage       the op 60 stage brightness gate (every played value 100), then the selected stage library's compose
                   command on this song's BTLB / score / Timeline / camera / clock; the controller palette reads are
                   recorded (CONTROLLER_RULE: colour code 1 reads the centre member, a stand-in P12 ledgers)
@@ -49,7 +58,8 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
                   card_position = position; warnings are ledgered)
   P10 pack        build_mv_song_pack.build_package (--stage-pac --shared-directional, node-scaling proof required)
   P12 ledger      sifac_port_rows + sifac_port_ledger (every enumerated source record has one state and a reason)
-  P11 gates       G-NS (pinned fixed gate), G-SM, G-LIGHT, G-LEDGER, G-SIZE, G-INSTALL -> WORK/gates.json;
+  P11 gates       G-NS (pinned fixed gate), G-SM, G-LIGHT, G-LEDGER, G-SIZE, G-INSTALL, G-LIPS (when P7
+                  calibrated the lips), G-FACE -> WORK/gates.json;
                   G-INSTALL first installs every --neighbour-pack (other songs' ports on the same stage; the bulk
                   driver passes its latest ones), so a pack that cannot sit beside them fails here
 A step whose receipt matches its inputs digest and whose outputs still hash the same is skipped (resume).
@@ -100,6 +110,10 @@ P12_RULE = ("rows: sifac_port_compose_rows (song:<id>/stage/takeStorage when the
 # The chorus (preview) sheet. Every stock MV live and every device-proven pack (0540 R29, 0550 R6, Susume R19, Daring
 # R18c) has chorus_bgm_path = '<sheet>_SABI' with its packs in main; the first port_song packs had chorus_bgm_path =
 # bgm_path, whose packs are only in music:<live> (not downloaded when the MV screen opens).
+# P7 lips and face (1212): rule versions in the P7 inputs, so a WORK made before them runs P7 (and every later step)
+# again. The rule texts live with their modules (sifac_port_lips.RULE, sifac_port_face.RULE).
+LIP_RULE = "sifac_port_lips (context-calibrated lips per slot, plain-cue fallback per slot)"
+FACE_RULE = "sifac_port_face (F0 donor eye/lip zero, blinks, timer blinks, op 10 expressions, gaze; per-slot fallback)"
 PREVIEW_RULE = ("sifac-port-preview/1: music_<id>_SABI cut from the song at the source preview window candidate "
                 "(s_music_datas +0x114 start, microseconds; gap G7), stock _SABI of the audio template live as the "
                 "format and length template; chorus_bgm_path = that sheet, packs in main")
@@ -587,25 +601,33 @@ def p7_group_timeline(run, noesis):
     bodies = [(run.path("p3", f"body{position}.unity3d").read_bytes(), p2["fetched"][f"body{position}"]["clipPathId"])
               for position, _, _ in p2["roster"]]
     template, template_slot = ready_group_template(run)  # D13 (나): 10015's stage slot; any other template unchanged
+    run.path("p7-lips.json").unlink(missing_ok=True)
+    lip_profile = _lip_profile(run)
     try:
         raw, receipt = prepare_group_timeline(
             template, bodies, bscam=run.path("src", c["camera"]).read_bytes(),
             lyrics=run.path("src", c["lyrics"]), score=run.path("src", score_name(run)),
-            source_start=int(p0["music"]["sourceFrameAtAudioZero"]), duration=p6["durationSeconds"], slots=slots)
+            source_start=int(p0["music"]["sourceFrameAtAudioZero"]), duration=p6["durationSeconds"], slots=slots,
+            lip_profile=lip_profile)
     except NoStageSlotError as error:
         raise PortError(f"{c['song']}: template live {p2['template']['liveId']} cannot carry a group port (gap A-2): "
                         f"{error}") from error
     except GroupTimelineError as error:
         raise PortError(f"{c['song']}: the group Timeline on template live {p2['template']['liveId']} was refused: "
                         f"{error}") from error
+    lips = receipt.pop("lipRecord", None)
+    if lips is not None:
+        run.path("p7-lips.json").write_text(json.dumps(lips, indent=1) + "\n")
+    raw, face = _face_step(run, raw)
     out = run.path("p7-timeline.unity3d")
     out.unlink(missing_ok=True)
     out.write_bytes(raw)
     run.path("p7-group.json").write_text(json.dumps(receipt, indent=1, default=str) + "\n")
     return {"group": {key: receipt[key] for key in ("camera", "lips", "stageSlot", "scoreLeadMs", "bodies",
                                                      "disconnectedPost", "liveTracks")},
-            "mutedDonors": len(receipt["muted"]), "memberScale": receipt["memberScale"], "sha256": receipt["sha256"],
-            "noesis": noesis, **({} if template_slot is None else {"templateSlot": template_slot})}
+            "mutedDonors": len(receipt["muted"]), "memberScale": receipt["memberScale"], "sha256": sha256(raw).hexdigest(),
+            "groupSha256": receipt["sha256"], "noesis": noesis, **face,
+            **({} if template_slot is None else {"templateSlot": template_slot})}
 
 
 def p7_timeline(run):
@@ -617,6 +639,12 @@ def p7_timeline(run):
     server = Path(c["tools"]["elichikaServer"])
     raw = run.path("p7-timeline.raw.unity3d")
     raw.unlink(missing_ok=True)
+    lips = []
+    run.path("p7-lips.json").unlink(missing_ok=True)
+    if _lip_enabled(run):
+        import sifac_port_lips
+
+        lips = ["--lip-context", sifac_port_lips.PROFILE, "--lips-out", run.path("p7-lips.json")]
     log = run_trusted(c, [server], server / "prepare_sifac_solo_timeline.py",
                       ["--template", run.path("cache/timeline.unity3d"), "--body", run.path("p3/body1.unity3d"),
                        "--camera", run.path("src", c["camera"]), "--score", run.path("src", score_name(run)),
@@ -624,16 +652,78 @@ def p7_timeline(run):
                        "--noesis-tools", c["tools"]["noesisTools"], "--output", raw,
                        "--source-start", str(int(run.state["P0"]["music"]["sourceFrameAtAudioZero"])),
                        "--duration", repr(p6["durationSeconds"]),
-                       "--performer-id", str(run.state["P0"]["music"]["slots"][0])], run.path("p7.log"))
+                       "--performer-id", str(run.state["P0"]["music"]["slots"][0]), *lips], run.path("p7.log"))
     receipt = json.loads(log.strip().splitlines()[-1])
     from sifac_port_timeline import _detach_member_scale
 
     detached, info = _detach_member_scale(raw.read_bytes())
+    detached, face = _face_step(run, detached)
     out = run.path("p7-timeline.unity3d")
     out.unlink(missing_ok=True)
     out.write_bytes(detached)
     raw.unlink()
-    return {"solo": receipt, "memberScale": info, "sha256": sha256(detached).hexdigest(), "noesis": noesis}
+    return {"solo": receipt, "memberScale": info, "sha256": sha256(detached).hexdigest(), "noesis": noesis, **face}
+
+
+# --- P7 lips (sifac_port_lips) and face (sifac_port_face) hooks
+
+def _lip_enabled(run):
+    import sifac_port_lips
+
+    try:
+        return sifac_port_lips.enabled(run.config)
+    except sifac_port_lips.LipsError as error:
+        raise PortError(f"{run.config['song']}: {error}") from error
+
+
+def _lip_profile(run):
+    """The committed lip context profile, or None when the config turns the calibration off."""
+    if not _lip_enabled(run):
+        return None
+    import sifac_lip_context
+    import sifac_port_lips
+
+    return sifac_lip_context.load_profile(sifac_port_lips.PROFILE)
+
+
+def _face_spec(run):
+    import sifac_port_face
+
+    try:
+        return sifac_port_face.resolve(run.config)
+    except sifac_port_face.FaceError as error:
+        raise PortError(f"{run.config['song']}: {error}") from error
+
+
+def _face_step(run, raw):
+    """F0 always, the face cues of the config's profile; (patched bytes, {"face": summary})."""
+    import sifac_port_face
+
+    run.path("p7-face.json").unlink(missing_ok=True)
+    raw, summary = sifac_port_face.apply(run, raw, _face_spec(run), run.path("src", score_name(run)))
+    return raw, {"face": summary}
+
+
+def _p7_rules(run):
+    """P7 inputs of the lip and face rules: rule texts, the committed profile / map, the chara BTLB."""
+    import sifac_port_expression
+    import sifac_port_face
+    import sifac_port_lips
+
+    spec = _face_spec(run)
+    inputs = {"faceRule": FACE_RULE, "face": canonical(spec), "faceMap": sifac_port_expression.FACE_MAP}
+    index = json.loads(run.path("src-index.json").read_text()) if run.path("src-index.json").is_file() else {}
+    name = f"scene_chara_{run.config['song']}_00.btlb"
+    found = [entry for entry in index.get("entries", ()) if entry.rsplit("/", 1)[-1] == name]
+    if len(found) == 1 and run.path("src", name).is_file():
+        inputs["charaBtlb"] = run.path("src", name)
+    if _lip_enabled(run):
+        inputs.update(lipRule=LIP_RULE, lipModule=sifac_port_lips.RULE, lipProfile=sifac_port_lips.PROFILE)
+    return inputs
+
+
+def _p7_outputs(run):
+    return ["p7-timeline.unity3d", "p7-face.json", *(["p7-lips.json"] if _lip_enabled(run) else [])]
 
 
 SLOT_RUNNER = "stage_compose_slot.py"
@@ -938,16 +1028,23 @@ def p12_ledger(run):
                             reason=f"SIFAS has no SIFAC arcade costume; the member's default 3D suit {suit} "
                                    "(highest m_suit display_order) plays, and any owned suit can be chosen in the deck."))
     all_rows += profile_rows(song, p9)
-    if group is None:
+    lip_records = {f"song:{song}/lips/calibration"}
+    if run.path("p7-lips.json").is_file():  # sifac_port_lips: one row per slot
+        import sifac_port_lips
+
+        lip_rows, lip_ids = sifac_port_lips.ledger_rows(song, json.loads(run.path("p7-lips.json").read_text()))
+        all_rows += lip_rows
+        lip_records = set(lip_ids)
+    elif group is None:
         lip = p7["solo"].get("lipCalibration")
         all_rows.append(row(f"song:{song}/lips/calibration", "lips.weights", "approximated",
-                            reason="Uncalibrated source cue weights (1.0): no same-song stock reference and no "
-                                   "cross-song profile for this member." if lip is None else json.dumps(lip)))
+                            reason="Uncalibrated source cue weights (1.0): the config turns the lip context "
+                                   "calibration off." if lip is None else json.dumps(lip)))
     else:
         all_rows.append(row(f"song:{song}/lips/calibration", "lips.weights", "approximated",
                             reason="Uncalibrated source cue weights (1.0) on every slot "
-                                   f"({', '.join(str(item['slot']) for item in group['lips'])}): no same-song stock "
-                                   "reference and no cross-song profile is applied by the group route."))
+                                   f"({', '.join(str(item['slot']) for item in group['lips'])}): the config turns "
+                                   "the lip context calibration off."))
     # The enumeration comes from the readers, not from the rows: a reader record with no row is UNMAPPED.
     enumerated = sorted({f"song:{song}/pac/{entry}" for entry in index["entries"]} |
                         {f"song:{song}/input/{name}" for name in p0["inputs"]} |
@@ -956,13 +1053,19 @@ def p12_ledger(run):
                         {f"song:{song}/slot{position}/costume" for position, _, _ in p2["roster"]} |
                         ({f"song:{song}/slot{position}/formation" for position, _, _ in p2["roster"]}
                          if formation is not None else set()) |
-                        {f"song:{song}/jacket", f"song:{song}/lips/calibration"} | set(profile_records(song)))
+                        {f"song:{song}/jacket"} | lip_records | set(profile_records(song)))
     import sifac_port_motion_rows  # the authored motion tracks P3 dropped (rows and their record identities)
     motion_rows, motion_records = sifac_port_motion_rows.dropped_track_rows(song, run.state["P3"])
     all_rows += motion_rows
     enumerated = sorted({*enumerated, *motion_records})
     pack_timeline = _pack_timeline(run)
     donors = donor_rows(timeline_tracks(pack_timeline))
+    if run.path("p7-face.json").is_file():  # sifac_port_face: face rows per slot, F0
+        import sifac_port_face
+
+        receipt = json.loads(run.path("p7-face.json").read_text())
+        btlb = run.path("src", receipt["charaBtlb"]["name"]).read_bytes() if "charaBtlb" in receipt else None
+        all_rows, enumerated, donors = sifac_port_face.ledger(receipt, song, all_rows, enumerated, donors, btlb)
     document = ledger.document(song, all_rows, enumerated, donors=donors)
     run.path("ledger.json").write_text(json.dumps(document, indent=1, ensure_ascii=False) + "\n")
     return {"summary": document["summary"], "sha256": document["sha256"], "findings": document["findings"][:20],
@@ -1001,6 +1104,14 @@ def p11_gates(run):
         results.append(gates.gate_install(c["stock"], pack, run.state["P9"]["liveId"], run.path("."),
                                           previous=[Path(p) for p in c.get("previousPacks", ())],
                                           neighbours=run.neighbours))
+    shipped = _pack_timeline(run)
+    if run.path("p7-lips.json").is_file():
+        import sifac_port_lips
+
+        results.append(sifac_port_lips.gate(shipped, run.path(".")))
+    import sifac_port_face
+
+    results.append(sifac_port_face.gate(shipped, run.path("."), c))
     document = {"schema": "sifac-port-gates/1", "song": c["song"], "pack": run.state["P10"]["pack"],
                 "packSha256": run.state["P10"]["sha256"], "pass": all(item["pass"] for item in results),
                 "gates": results}
@@ -1069,6 +1180,11 @@ def derive_config(args, work):
                                stage_id=args.stage, revision=args.revision, registry_path=registry_path)
     except (derive.ConfigError, sifac_stage_registry.RegistryError, sifac_port_tools.ToolPinError) as error:
         raise PortError(f"{args.song} on {args.stage}: {error}") from error
+    face_profile = getattr(args, "face_profile", None)
+    if face_profile is not None:  # the default profile adds nothing: the derived config stays as it was
+        import sifac_port_face
+
+        config = sifac_port_face.profile_config(config, face_profile)
     config["inputs"]["p0"] = str(Path(host["dataRoot"]).resolve() / args.song / work.name)
     work.mkdir(parents=True, exist_ok=True)
     target = work / "config.json"
@@ -1105,7 +1221,12 @@ def main(argv=None):
                         help="G-REPRO: compare this run's pack and ledger with another clean run of the same config")
     parser.add_argument("--neighbour-pack", type=Path, action="append", default=[], metavar="PACK",
                         help="G-INSTALL: another song's pack on the same stage, installed before this one")
+    parser.add_argument("--face-profile", choices=("base", "qa", "off"),
+                        help="(with --song) face step profile; default base (every eye / gaze / blink / expression "
+                             "option); off keeps only F0 (template eye and spare lip clips zeroed)")
     args = parser.parse_args(argv)
+    if args.song is None and args.face_profile is not None:
+        parser.error("--face-profile goes with --song; in the config form put \"face\" in the config")
     if args.song is not None:
         if len(args.paths) != 1 or not args.stage or not args.host:
             parser.error("--song needs --stage, --host and exactly one path (WORK)")
@@ -1171,8 +1292,8 @@ def step_plan(run):
         ("P7", lambda: {"template": run.path("cache/timeline.unity3d"), "body": run.path("p3/body1.unity3d"),
                         "camera": src(c["camera"]), "lyrics": src(c["lyrics"]), "P6": canonical(run.state["P6"]),
                         **({"bodies": canonical(run.state["P3"])} if len(run.state["P2"]["roster"]) > 1 else {}),
-                        **slot_rule(run)},
-         lambda: ["p7-timeline.unity3d"], p7_timeline),
+                        **slot_rule(run), **_p7_rules(run)},
+         lambda: _p7_outputs(run), p7_timeline),
         ("P1", lambda: {"btlb": src(c["stageBtlb"]), "timeline": run.path("p7-timeline.unity3d"),
                         "stage": canonical(c["stage"])},
          lambda: ["p1/compose/timeline.unity3d", "p1/layers/r6-stage.unity3d"], p1_stage),
@@ -1182,7 +1303,7 @@ def step_plan(run):
         ("P10", lambda: {"fixture": run.path("p9-fixture/registration.json"), "pac": Path(c["stage"]["pac"])},
          lambda: [], p10_pack),
         ("P12", lambda: {"pack": canonical(run.state["P10"]), "stageLedger": Path(c["stage"]["ledger"]),
-                         "rule": P12_RULE},
+                         "rule": P12_RULE, "faceRule": FACE_RULE, "lipRule": LIP_RULE},
          lambda: ["ledger.json"], p12_ledger),
         ("P11", lambda: {"pack": canonical(run.state["P10"]), "ledger": run.path("ledger.json"),
                          **({"neighbours": [file_sha256(path) for path in run.neighbours]} if run.neighbours else {})},

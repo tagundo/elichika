@@ -61,9 +61,12 @@ def entry_rows(song, entries, *, used):
                             "opcode (st011 stage ledger d4c12b36 scd/score_scene); the face channel duplicates the "
                             "chara BTLB op10, which is deferred with the face (G9)."))
         elif kind == "timeline.chara":
-            rows.append(row(record, kind, "deferred", adapter="G9 face/eye map (sifac_face_sync export)",
-                            reason="No verified SIFAC->SIFAS eye map for this member; the template's Eye/Gaze/Cheek "
-                                   "tracks are muted, so no donor expression plays."))
+            rows.append(row(record, kind, "deferred", adapter="sifac_port_face (P7 face step, profile base)",
+                            reason="No face cue from this chara BTLB (the face profile binds none, or the record is "
+                                   "not the song's own scene_chara_<id>_00): P7 F0 zeroes every template Eye clip and "
+                                   "every spare mouth clip on the Member lanes (the client plays MemberEyeTrack and "
+                                   "MemberLipSyncTrack clips even when muted), so no donor expression plays; the "
+                                   "donor Gaze and Cheek tracks stay muted."))
         elif kind == "camera.bscam":
             rows.append(row(record, kind, "dropped", reason="Another camera variant: retail play loads camera id 0 "
                             "(_00_main) only; the camera index the eboot reads is zeroed by the constructor 0x94b00 "
@@ -297,21 +300,34 @@ def stage_library_rows(stage, stage_ledger, stage_ledger_sha256, *, skipped_laye
 
 KEEP = {
     "AnimationTrack:/CameraMotion/": "Source BSCAM camera (P4).",
-    "MemberLipSyncTrack:/Member": "Source lyric lip cues (P5).",
+    "MemberLipSyncTrack:/Member": "Source lyric lip cues (P5; P7 sifac_port_lips calibration).",
+    "MemberEyeTrack:/Member": "Source blinks, timer blinks and op 10 eye expressions (P7 sifac_port_face).",
+    "MemberGazeTrack:/Member": "Source gaze (P7 sifac_port_face).",
     "AnimationTrack:/MemberMotion/": "Retargeted source body motion (P3).",
     "AnimationTrack:/StageEffect/Expert/Control/": "The song's stage clip on ElichikaStageRig (compose install).",
     "LiveMemberAmbientTrack:/MemberEffect/": "Performer ambient from the stage PAC LGT (pack-time shared-directional).",
 }
 
 
+# The client plays these track classes even when the track is muted (device finding 2026-12): a muted one of them
+# is stripped only when it has no clip with a length (P7 F0, sifac_port_face.zero_lanes).
+MUTE_IGNORED = ("MemberEyeTrack", "MemberLipSyncTrack")
+
+
 def donor_rows(tracks):
-    """tracks: [(path, class name, muted, clips)] leaf tracks of the final Timeline."""
+    """tracks: [(path, class name, muted, clips with a length)] leaf tracks of the final Timeline."""
     donors = []
     for path, kind, muted, clips in tracks:
         if kind == "GroupTrack":
             continue
+        if muted and kind in MUTE_IGNORED and clips:
+            donors.append(donor(path, "undecided", f"muted {kind} with {clips} clips that still play: the client "
+                                                   "ignores mute on this class (P7 F0 should have zeroed them)"))
+            continue
         if muted or clips == 0:
-            donors.append(donor(path, "strip", f"muted template track ({kind}, {clips} clips)"))
+            note = (f"; the client ignores mute on {kind}, so P7 F0 made every clip zero-length"
+                    if kind in MUTE_IGNORED else "")
+            donors.append(donor(path, "strip", f"muted template track ({kind}, {clips} clips with a length){note}"))
             continue
         reason = next((text for prefix, text in KEEP.items()
                        if f"{kind}:{path}".startswith(prefix)), None)
@@ -320,7 +336,7 @@ def donor_rows(tracks):
 
 
 def timeline_tracks(raw):
-    """Leaf and group tracks of a Timeline bundle: [(path, class, muted, clip count)]."""
+    """Leaf and group tracks of a Timeline bundle: [(path, class, muted, count of clips with a length)]."""
     import UnityPy
     import nodescale_safe
 
@@ -338,7 +354,8 @@ def timeline_tracks(raw):
             parent = tracks[parent]["m_Parent"]["m_PathID"]
         return "/" + "/".join(parts)
 
-    return sorted((path(pid), names.get(pid), int(track.get("m_Muted") or 0), len(track.get("m_Clips") or ()))
+    return sorted((path(pid), names.get(pid), int(track.get("m_Muted") or 0),
+                   sum(1 for clip in track.get("m_Clips") or () if clip.get("m_Duration", 0) > 0))
                   for pid, track in tracks.items())
 
 

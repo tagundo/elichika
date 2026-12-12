@@ -1,13 +1,16 @@
-"""sifac_port_face: the D10 eye / gaze / blink step of a SIFAC base port (port_song P7; opt-in, every option off).
+"""sifac_port_face: the eye / gaze / blink / expression step of every port_song pack (P7; on by default, profile "base").
 
-Decisions D10 (ga) and D23 (na). The step binds the song's own chara BTLB eye, gaze and blink commands to the SIFAS
-Member<k> Eye and Gaze lanes of the P7 Timeline, one slot k per formation slot (solo: slot 1), with the ModTools
-readers and binders (webtools.core sifac_native_face / sifac_native_eye_binding, lineage 571e5e1 or later):
+Decisions D10 (ga) and D23 (na), and the 1212 face rule. The step binds the song's own chara BTLB eye, gaze, blink and
+op 10 expression commands to the SIFAS Member<k> Eye and Gaze lanes of the P7 Timeline, one slot k per formation slot
+(solo: slot 1), with the ModTools readers and binders (webtools.core sifac_native_face / sifac_native_eye_binding,
+lineage 571e5e1 or later) and sifac_port_expression (the committed SIFAC facial id -> SIFAS carrier map):
 
   blinks              authored op 10 ordinary blinks (facial 100) -> Eye index 1 (Close), blink_cues
-  timerBlinks         the SIFAC automatic blink timer, timer_blink_cues, merged with the authored ones
-                      (merge_blink_cues). Needs {"dtPerFrame": units per 60 Hz frame, "enableFrame": source frame};
-                      the seed is song * 100 + chara (only the draw distribution is the source's)
+  timerBlinks         the SIFAC automatic blink timer, timer_blink_cues (1304/1305 winks on the member's carriers where
+                      the map has them), merged with the authored ones (merge_blink_cues). Needs {"dtPerFrame": units
+                      per 60 Hz frame, "enableFrame": source frame}; the seed is song * 100 + chara (only the draw
+                      distribution is the source's)
+  expressions         every other op 10 eye layer with a carrier (sifac_port_expression.EXPRESSION_RULE)
   gaze                op 21 camera and fixed directions -> Gaze targets 21 / 31-36, gaze_cues
   gazeWeights         op 22 strength as weightForDirection, values over 100 clipped to 1.0 (D10)
   gazeMemberTargets   op 21 lookType 1 -> MemberN, through the cast with formation slot k = Member<k>
@@ -16,35 +19,43 @@ readers and binders (webtools.core sifac_native_face / sifac_native_eye_binding,
   gazeSpeed           the source exponential gaze smoothing as Timeline eases and crossfades
   gazeSourceTiming    the eboot's end slots and the 180 ms early ends
 
-Every option defaults to off, and with every option off the step does nothing: port_song then reads, writes and
-records exactly what it did before this step existed. The device-QA candidate turns them all on with the "qa" profile
-(config {"face": {"profile": "qa"}}, or port_song --song ... --face-profile qa). The blink mix is the source one
-(the lid closes in proportion to the clip weight, D23 (na)); "blinkMix" is not an option, and "sifas_threshold"
-(proven wrong and removed from ModTools) is refused by name. No op 10 expression is mapped (D23 (na)).
+Profiles: "base" (the default when the config names no face setting: every option on), "qa" (fix1211-face's
+device-QA candidate: every option but expressions), "off" (no cue). The blink mix is the source one (the lid closes in
+proportion to the clip weight, D23 (na)); "blinkMix" is not an option, and "sifas_threshold" is refused by name.
+
+F0 (every profile, "off" included): the client plays MemberEyeTrack and MemberLipSyncTrack clips even when the lane is
+muted, so a template's own eye and lip clips would play the template song's face. Every Eye lane bound to a
+/EntryPoint/Live/Members/Member<k> that the step does not bind, and every such mouth lane that is not the slot's P7 lip
+lane (unmuted, on a formation slot), gets all its clips zero-length (m_Start 0, m_Duration 0; timing only).
 
 Sources: the song's chara BTLB (P0 WORK/src), and from the research ZIP the common.pac (character_common.pac:
-facial_preset_datas.bin, facial_datas.bin) and the ordinary blink morph .../chr/cNN/motion/mot_NN_<name>_facial_100
-_blink.bmarc of each slot's chara (<name> from the config's rest model). They are copied to WORK/face/ and hashed.
-Clock: the score lead (P6 scoreLeadMs, checked against the score) and the soundtrack duration (P6).
+facial_preset_datas.bin, facial_datas.bin), the ordinary blink morph .../chr/cNN/motion/mot_NN_<name>_facial_100
+_blink.bmarc of each slot's chara (<name> from the config's rest model) and the mapped expression motions (sha256 from
+the map). They are copied to WORK/face/ and hashed. Clock: the score lead (P6 scoreLeadMs, checked against the score)
+and the soundtrack duration (P6).
 
 The cues go into the template lane's own clips (ModTools patch_timeline; unused clips become zero-length with weight
-0). A lane with fewer clips than cues is refused: no clip is added, because Elichika's MV install check
-(mv_studio_native_assets._validate_timeline / _camera_copies) accepts new Timeline objects only as camera copies, so a
-pack with added eye or gaze clips cannot be installed (song 0580 with gazeWeights: 38-44 gaze cues, 34 clips). Only
-the face lanes and their playables may change (checked). With blinks and timer blinks off and gaze on, the slot's Eye
-lane is emptied (patch_timeline binds both lanes): no donor blink is left playing.
+0). No clip is added (Elichika's MV install check accepts new Timeline objects only as camera copies): cues over a
+lane's clip count are dropped by sifac_port_expression.TRIM_RULE and ledgered. SLOT_FALLBACK: a slot whose sources,
+cues or binding fail gets no face cue (its Eye lane zeroed by F0, its Gaze lane left muted) and a ledger row with the
+reason; the song is not refused. Only the face and lip lanes and their playables may change (checked).
 
-Gate G-FACE (P11, on the Timeline the pack ships). The step's outputs follow the source events frame-exactly:
+Gate G-FACE (P11, on the Timeline the pack ships):
   (a) readback: each bound slot's Eye and Gaze lane is unmuted; clip i of the lane carries cue i (m_Start and
       m_Duration equal to the cue's start and stop - start; timing, playable values and mix curves as written);
       every other clip is zero-length with weight 0; the clip count with a length equals the cue count
-  (b) re-derivation: the cues recomputed from the WORK sources and the recorded options equal the recorded cues
+  (b) re-derivation: the cues recomputed from the WORK sources, the recorded options and lane sizes equal the recorded
   (c) anchoring, in 60 Hz source frames from the score lead (tolerance 1e-6 frame): an authored blink starts on its
       op 10 frame and lasts at most its morph length; a timer blink starts on a whole frame at or after enableFrame;
-      a gaze clip starts on an op 21 / op 22 start, end or early end (end - 10.8) and its stop without the ease-out
-      and blend-out lies on one too or at the soundtrack end; its target is the one its op 21 command names
+      an expression starts on its op 10 frame, plays its row's carrier index and ends by its row's early end plus
+      fade-out; a gaze clip starts on an op 21 / op 22 start, end or early end (end - 10.8) and its stop without the
+      ease-out and blend-out lies on one too or at the soundtrack end; its target is the one its op 21 command names
+  (d) F0: no Eye lane and no mouth lane on a Member<k> plays a clip unless the step or P7's lips bound it
+  (e) accounting per slot: ordinary blink rows = bound + unsupported + merged away + trimmed; expression rows = bound +
+      unmapped + outside the soundtrack + trimmed; gaze cues = bound + trimmed
 """
 
+from collections import Counter
 from hashlib import sha256
 import inspect
 import json
@@ -55,20 +66,28 @@ import struct
 import subprocess
 import zipfile
 
-SCHEMA = "sifac-port-face/1"
+import sifac_port_expression as expression
+
+SCHEMA = "sifac-port-face/2"
 GATE = "G-FACE"
-OPTION_KEYS = ("blinks", "timerBlinks", "gaze", "gazeWeights", "gazeMemberTargets", "gazeLowerDiagonals",
-               "gazeSpeed", "gazeSourceTiming")
+OPTION_KEYS = ("blinks", "timerBlinks", "expressions", "gaze", "gazeWeights", "gazeMemberTargets",
+               "gazeLowerDiagonals", "gazeSpeed", "gazeSourceTiming")
 GAZE_SUBOPTIONS = ("gazeWeights", "gazeMemberTargets", "gazeLowerDiagonals", "gazeSpeed", "gazeSourceTiming")
 DEFAULTS = {key: False for key in OPTION_KEYS}
-# The device-QA candidate (D10 ga): every option on. The timer runs one unit per 60 Hz frame from source frame 0, the
-# only unit under which the eboot's layer playback, fades and the 60 Hz facial data agree (research 1211j; R13: one
-# stage update per vsync); both are device-check items, not facts.
-PROFILES = {"off": {}, "qa": {"blinks": True, "timerBlinks": {"dtPerFrame": 1, "enableFrame": 0}, "gaze": True,
-                              "gazeWeights": True, "gazeMemberTargets": True, "gazeLowerDiagonals": True,
-                              "gazeSpeed": True, "gazeSourceTiming": True}}
+# The timer runs one unit per 60 Hz frame from source frame 0, the only unit under which the eboot's layer playback,
+# fades and the 60 Hz facial data agree (research 1211j; R13: one stage update per vsync); both are device-check
+# items, not facts.
+_QA = {"blinks": True, "timerBlinks": {"dtPerFrame": 1, "enableFrame": 0}, "gaze": True, "gazeWeights": True,
+       "gazeMemberTargets": True, "gazeLowerDiagonals": True, "gazeSpeed": True, "gazeSourceTiming": True}
+PROFILES = {"off": {}, "qa": _QA, "base": {**_QA, "expressions": True}}
+DEFAULT_PROFILE = "base"
 FACE_KEYS = ("profile", "options", "researchZip")
 SEED_RULE = "song * 100 + chara"
+F0_RULE = ("F0: every Member<k> Eye lane the face step does not bind and every Member<k> mouth lane that is not the "
+           "slot's P7 lip lane gets zero-length clips (the client plays these classes even when muted)")
+SLOT_FALLBACK = ("a slot whose face sources, cues or binding fail gets no face cue (Eye lane zeroed by F0, Gaze lane "
+                 "left muted) and a ledger row; the song is not refused")
+RULE = f"{SCHEMA}: {F0_RULE}; {SLOT_FALLBACK}; {expression.RULE}"
 FPS = 60
 FRAME_TOLERANCE = 1e-6
 TIME_TOLERANCE = 1e-9
@@ -77,7 +96,9 @@ BLINK = re.compile(r"(?:\A|/)chr/c(\d\d)/motion/mot_(\d\d)_([a-z]+)_facial_100_b
 MAX_COMMON_BYTES = 64 << 20
 MAX_BLINK_BYTES = 1 << 20
 MEMBER = "/EntryPoint/Live/Members/Member{}"
+MEMBER_BINDING = re.compile(r"\A/EntryPoint/Live/Members/Member(\d+)\Z")
 TRACK_CLASSES = {"eyes": "MemberEyeTrack", "gaze": "MemberGazeTrack"}
+MUTE_IGNORED = ("eyes", "mouth")  # MemberEyeTrack, MemberLipSyncTrack
 
 
 class FaceError(RuntimeError):
@@ -110,17 +131,15 @@ def _timer(value):
 
 
 def resolve(config):
-    """The face spec of a port config, or None when every face option is off (the step then does nothing)."""
-    face = config.get("face")
-    if face is None:
-        return None
+    """The face spec of a port config (never None: with every option off the step still applies F0)."""
+    face = config.get("face", {"profile": DEFAULT_PROFILE})
     check(isinstance(face, dict), "config 'face' must be an object")
     if "blinkMix" in face or isinstance(face.get("options"), dict) and "blinkMix" in face["options"]:
         raise FaceError("blinkMix is not a face option: the blink mix is the source one (D23); the 'sifas_threshold' "
                         "mix was proven wrong and removed")
     unknown = sorted(set(face) - set(FACE_KEYS))
     check(not unknown, f"unknown face config keys {unknown}; allowed: {list(FACE_KEYS)}")
-    profile = face.get("profile", "off")
+    profile = face.get("profile", DEFAULT_PROFILE)
     check(profile in PROFILES, f"unknown face profile {profile!r}; choose one of {sorted(PROFILES)}")
     overrides = face.get("options", {})
     check(isinstance(overrides, dict), "face 'options' must be an object")
@@ -134,19 +153,23 @@ def resolve(config):
             check(type(options[key]) is bool, f"face option {key} must be true or false")
     on = [key for key in GAZE_SUBOPTIONS if options[key]]
     check(not on or options["gaze"], f"face options {on} need the gaze option")
-    if not any(options.values()):
-        return None
-    research = face.get("researchZip") or ((config.get("inputs") or {}).get("intake") or {}).get("researchZip")
-    check(isinstance(research, str) and research, "the face step needs the research ZIP (face.researchZip, or the "
-                                                   "derived config's inputs.intake.researchZip)")
+    research = None
+    if active({"options": options}):
+        research = face.get("researchZip") or ((config.get("inputs") or {}).get("intake") or {}).get("researchZip")
+        check(isinstance(research, str) and research, "the face step needs the research ZIP (face.researchZip, or "
+                                                       "the derived config's inputs.intake.researchZip)")
     return {"schema": SCHEMA, "profile": profile, "options": options, "researchZip": research, "seed": SEED_RULE,
-            "blinkMix": "source"}
+            "blinkMix": "source", "rule": RULE}
+
+
+def active(spec):
+    return any(value for value in spec["options"].values())
 
 
 def profile_config(config, profile):
-    """port_song --face-profile: the config with that profile ("off" adds nothing, so the config is unchanged)."""
+    """port_song --face-profile: the config with that profile (the default profile adds nothing)."""
     check(profile in PROFILES, f"unknown face profile {profile!r}")
-    if profile == "off":
+    if profile == DEFAULT_PROFILE:
         return config
     check("face" not in config, "the config already names a face setting")
     return {**config, "face": {"profile": profile}}
@@ -171,8 +194,9 @@ def require_modtools(modtools):
     check(not lost, f"ModTools gaze_cues has no {lost} option: the face step needs lineage 571e5e1 or later")
     timer = inspect.signature(eyes.timer_blink_cues).parameters
     check(all(name in timer and timer[name].default is inspect.Parameter.empty
-              for name in ("dt_per_frame", "enable_frame", "seed")),
-          "ModTools timer_blink_cues must take dt_per_frame, enable_frame and seed without defaults")
+              for name in ("dt_per_frame", "enable_frame", "seed")) and "layer_indices" in timer,
+          "ModTools timer_blink_cues must take dt_per_frame, enable_frame and seed without defaults, and "
+          "layer_indices")
     try:
         eyes.patch_timeline(b"", "probe", blinks=[{}], gaze=[], member_slot=1, blink_mix="sifas_threshold")
     except ValueError as error:
@@ -207,7 +231,8 @@ def _arc(raw):
 
 
 def collect_sources(config, spec, charas, dest):
-    """Copy the face sources out of the research ZIP into dest (WORK/face): {name: {member, sha256, bytes}}."""
+    """Copy the face sources out of the research ZIP into dest (WORK/face). A chara without a blink morph is listed
+    in "missingBlinks" (its slot falls back, SLOT_FALLBACK); the common tables are required."""
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     wanted = {chara: _blink_name(config, chara) for chara in charas}
@@ -225,8 +250,6 @@ def collect_sources(config, spec, charas, dest):
                 continue
             check(chara not in blinks, f"two research ZIP blink morphs for chara {chara}: {blinks.get(chara)}, {name}")
             blinks[chara] = name
-        lost = sorted(set(wanted) - set(blinks))
-        check(not lost, f"the research ZIP has no ordinary blink morph for charas {lost}")
         info = archive.getinfo(common[0])
         check(0 < info.file_size <= MAX_COMMON_BYTES, f"{common[0]} has an unexpected size")
         common_raw = archive.read(info)
@@ -252,8 +275,16 @@ def collect_sources(config, spec, charas, dest):
     for chara, (member, raw) in sorted(blink_raw.items()):
         check(raw[:8] == b"BMAR104\0", f"{member} is not a BMAR104 motion archive")
         put(member.rsplit("/", 1)[-1], member, raw)
-    return {"commonPac": {"member": common[0], "sha256": sha256(common_raw).hexdigest(), "bytes": len(common_raw)},
-            "files": files, "blinks": {str(chara): blinks[chara].rsplit("/", 1)[-1] for chara in sorted(blinks)}}
+    result = {"commonPac": {"member": common[0], "sha256": sha256(common_raw).hexdigest(), "bytes": len(common_raw)},
+              "files": files, "blinks": {str(chara): blinks[chara].rsplit("/", 1)[-1] for chara in sorted(blinks)},
+              "missingBlinks": sorted(set(wanted) - set(blinks))}
+    face_map = expression.load_map()
+    result["faceMap"] = {"path": str(expression.FACE_MAP), "sha256": face_map["sha256"]}
+    if spec["options"]["expressions"]:
+        motion_files, motions, missing = expression.collect_motions(spec["researchZip"], face_map, sorted(wanted), dest)
+        files.update(motion_files)
+        result.update(motions=motions, missingMotions=missing)
+    return result
 
 
 def chara_btlb(config, song, entries):
@@ -267,28 +298,56 @@ def chara_btlb(config, song, entries):
 
 # ---------------------------------------------------------------------------------------------------------- cues
 
-def slot_cues(options, *, song, slot, chara, cast, btlb, presets_raw, layers_raw, blink_raw, lead, duration):
-    """(blinks, gaze, coverage, source) of one formation slot from the source bytes and the options; source holds
-    the read performer timeline, presets and blink morph."""
+def _roles(timeline, presets, face_map):
+    """op 10 rows per non-eye layer role (brow / mouth / other), for the ledger."""
+    counts = Counter()
+    ids = face_map["ids"] if face_map else {}
+    for row in timeline["events"]:
+        if row["opcode"] != 10:
+            continue
+        roles = set()
+        for component in presets.get(row["values"]["presetId"], ()):
+            if component["facialId"] in expression.EYE_COMPONENTS:
+                continue
+            role = (ids.get(str(1000 + component["facialId"])) or {}).get("role", "other")
+            roles.add("brow" if role == "brow" else "mouth" if role == "mouth" else "other")
+        counts.update(roles)
+    return dict(sorted(counts.items()))
+
+
+def slot_cues(options, *, song, slot, chara, cast, btlb, presets_raw, layers_raw, blink_raw, lead, duration,
+              face_map=None, motions=None):
+    """(eye cues, gaze cues, coverage, source) of one formation slot from the source bytes and the options; source
+    holds the read performer timeline, presets and blink morph. motions: {component id: motion bytes}."""
     from webtools.core import sifac_native_eye_binding as eyes
     from webtools.core import sifac_native_face as face
 
     timeline = face.read_performer_timeline(btlb, performer_id=chara)
     presets = face.read_presets(presets_raw)
-    animation, = _arc(blink_raw[8:]).values()
-    morph = face.read_morph_animation(animation)
-    coverage, authored, timer = {}, [], []
+    layers = face.read_facial_layers(layers_raw)
+    morph = None
+    coverage, authored, timer, held = {}, [], [], []
+    if options["blinks"] or options["timerBlinks"]:
+        check(blink_raw is not None, f"the research ZIP has no ordinary blink morph for chara {chara}")
+        animation, = _arc(blink_raw[8:]).values()
+        morph = face.read_morph_animation(animation)
     if options["blinks"]:
         authored, coverage["blinks"] = eyes.blink_cues(timeline, presets, morph, audio_lead=lead, duration=duration)
     if options["timerBlinks"]:
-        layers = face.read_facial_layers(layers_raw)
+        indices = expression.blink_layers(face_map, chara)  # 1304/1305 winks where the member has the motion
         timer, coverage["timerBlinks"] = eyes.timer_blink_cues(
             timeline, presets, layers, morph, audio_lead=lead, duration=duration,
             dt_per_frame=options["timerBlinks"]["dtPerFrame"], enable_frame=options["timerBlinks"]["enableFrame"],
-            seed=seed(song, chara))
+            seed=seed(song, chara), layer_indices=indices)
         blinks = eyes.merge_blink_cues(authored, timer)
     else:
         blinks = authored
+    if options["expressions"]:
+        carriers = expression.carriers(face_map, chara)
+        animations = {int(component): expression.read_motion(raw) for component, raw in (motions or {}).items()}
+        held, coverage["expressions"] = expression.expression_cues(timeline, presets, layers, animations, carriers,
+                                                                   audio_lead=lead, duration=duration)
+        coverage["expressions"]["standIn"] = any(item.get("standIn") for item in carriers.values())
     gaze = []
     if options["gaze"]:
         targets = (eyes.cast_look_targets(cast, {position: position for position in range(1, len(cast) + 1)})
@@ -299,9 +358,13 @@ def slot_cues(options, *, song, slot, chara, cast, btlb, presets_raw, layers_raw
             source_timing=options["gazeSourceTiming"])
         if targets is not None:
             coverage["gaze"]["memberTargets"] = {str(track): member for track, member in sorted(targets.items())}
+    eye = sorted([*blinks, *held], key=lambda cue: (cue["start"], cue["stop"]))
+    coverage["gazeCues"] = len(gaze)
     coverage["mergedBlinks"] = len(blinks)
     coverage["authoredBlinks"], coverage["timerBlinkCues"] = len(authored), len(timer)
-    return blinks, gaze, coverage, {"timeline": timeline, "presets": presets, "morph": morph}
+    coverage["authoredInMerge"] = sum(1 for cue in blinks if expression.kind_of(cue) == "blink")
+    coverage["otherLayerRows"] = _roles(timeline, presets, face_map)
+    return eye, gaze, coverage, {"timeline": timeline, "presets": presets, "morph": morph, "layers": layers}
 
 
 def seed(song, chara):
@@ -311,6 +374,53 @@ def seed(song, chara):
 def _plain(value):
     """JSON form of a cue list (tuples become lists), for recording and comparing."""
     return json.loads(json.dumps(value))
+
+
+def trim(eye, gaze, capacity):
+    """(eye, gaze, trimmed) within the lane sizes {"eyes": n, "gaze": n} (sifac_port_expression.TRIM_RULE)."""
+    eye, dropped_eye = expression.trim_eye(eye, capacity["eyes"])
+    gaze, dropped_gaze = expression.trim_gaze(gaze, capacity["gaze"])
+    return eye, gaze, dropped_eye + dropped_gaze
+
+
+def accounting(entry):
+    """(e) Per slot: every op 10 eye row and every gaze cue is bound, unsupported, merged away, unmapped, outside or
+    trimmed. Returns (counts, findings)."""
+    coverage, findings = entry["coverage"], []
+    kinds = Counter(expression.kind_of(cue) for cue in entry["blinks"])
+    trimmed = Counter(item["kind"] for item in entry.get("trimmed", ()))
+    counts = {"eyeCues": dict(kinds), "trimmed": dict(trimmed)}
+    blinks = coverage.get("blinks")
+    if blinks is not None:
+        merged_away = coverage["authoredBlinks"] - coverage["authoredInMerge"]
+        counts["ordinaryBlinkRows"] = blinks["boundBlinkCommands"] + blinks["unsupportedBlinkCommands"]
+        counts["mergedAway"] = merged_away
+        if blinks["boundBlinkCommands"] != kinds["blink"] + merged_away + trimmed["blink"]:
+            findings.append(f"slot {entry['slot']}: authored blinks {blinks['boundBlinkCommands']} != bound "
+                            f"{kinds['blink']} + merged away {merged_away} + trimmed {trimmed['blink']}")
+        held = coverage.get("expressions")
+        if held is not None and held["ordinaryBlinkRows"] != counts["ordinaryBlinkRows"]:
+            findings.append(f"slot {entry['slot']}: ordinary blink rows {held['ordinaryBlinkRows']} != bound + "
+                            f"unsupported {counts['ordinaryBlinkRows']}")
+    if coverage.get("timerBlinks") is not None and coverage["timerBlinkCues"] < kinds["timerBlink"] + trimmed[
+            "timerBlink"]:
+        findings.append(f"slot {entry['slot']}: more timer blinks bound and trimmed than synthesized")
+    held = coverage.get("expressions")
+    if held is not None:
+        unmapped = sum(held["unmapped"].values())
+        if held["expressionRows"] != held["boundExpressions"] + unmapped + held["outsidePlayback"]:
+            findings.append(f"slot {entry['slot']}: expression rows {held['expressionRows']} != bound + unmapped + "
+                            "outside")
+        if held["boundExpressions"] != kinds["expression"] + trimmed["expression"]:
+            findings.append(f"slot {entry['slot']}: expressions {held['boundExpressions']} != on the lane "
+                            f"{kinds['expression']} + trimmed {trimmed['expression']}")
+        counts["expressionRows"] = held["expressionRows"]
+        counts["unmappedExpressions"] = unmapped
+    counts["gazeCues"] = coverage.get("gazeCues", 0)
+    if counts["gazeCues"] != len(entry["gaze"]) + trimmed["gaze"]:
+        findings.append(f"slot {entry['slot']}: gaze cues {counts['gazeCues']} != bound {len(entry['gaze'])} + "
+                        f"trimmed {trimmed['gaze']}")
+    return counts, findings
 
 
 # ------------------------------------------------------------------------------------------------------ Timeline
@@ -355,6 +465,49 @@ def unmute_lanes(raw, tracks):
     return env.file.save(packer="lz4")
 
 
+def member_lanes(raw, name):
+    """[(kind, slot k, path id, muted, playing clips)] of every Eye and mouth lane bound to a Member<k>."""
+    from webtools.core import mv_studio_timeline
+
+    found = []
+    for track in mv_studio_timeline.parse_timeline(raw, name)["tracks"]:
+        match = MEMBER_BINDING.match(track.get("binding") or "")
+        if track["kind"] in MUTE_IGNORED and match:
+            found.append((track["kind"], int(match.group(1)), _path_id(track["id"]), bool(track["muted"]),
+                          sum(1 for event in track["events"] if event["duration"] > 0)))
+    return found
+
+
+def f0_lanes(raw, name, formation, bound_eyes):
+    """The path IDs F0 zeroes: Member Eye lanes not in bound_eyes, mouth lanes that are not a formation slot's
+    unmuted lip lane."""
+    zero = []
+    for kind, slot, path_id, muted, _ in member_lanes(raw, name):
+        if kind == "eyes" and path_id not in bound_eyes:
+            zero.append(path_id)
+        elif kind == "mouth" and (muted or slot not in formation):
+            zero.append(path_id)
+    return sorted(zero)
+
+
+def zero_lanes(raw, tracks):
+    """F0: every clip of these tracks zero-length (m_Start 0, m_Duration 0; timing only)."""
+    import UnityPy
+
+    if not tracks:
+        return raw, 0
+    env = UnityPy.load(raw)
+    objects = _objects(env)
+    clips = 0
+    for track in tracks:
+        tree = objects[track].read_typetree()
+        for clip in tree["m_Clips"]:
+            clips += clip["m_Duration"] > 0
+            clip["m_Start"], clip["m_Duration"] = 0., 0.
+        objects[track].save_typetree(tree)
+    return env.file.save(packer="lz4"), clips
+
+
 def _untouched(before, after, allowed):
     """The same objects, and every object outside `allowed` keeps its bytes."""
     import UnityPy
@@ -365,72 +518,15 @@ def _untouched(before, after, allowed):
     check(not changed, f"the face step changed unrelated Timeline objects {changed[:5]}")
 
 
-def apply(run, raw, spec, score):
-    """P7 hook: (patched Timeline bytes, P7 result summary); writes WORK/face/ and WORK/p7-face.json.
+def _playables(raw, tracks):
+    import UnityPy
 
-    score: the song score SCD P0 chose (WORK/src), for the lead check."""
-    from webtools.core import sifac_native_eye_binding as eyes
-
-    config = run.config
-    song = config["song"]
-    modtools = require_modtools(config["tools"]["modtools"])
-    p0, p2, p6 = run.state["P0"], run.state["P2"], run.state["P6"]
-    cast = list(p0["music"]["slots"])
-    slots = [(position, cast[position - 1]) for position, _, _ in p2["roster"]]
-    index = json.loads(run.path("src-index.json").read_text())
-    btlb_name = chara_btlb(config, song, index["entries"])
-    btlb = run.path("src", btlb_name).read_bytes()
-    lead, duration = clock(run.state["P6"], score)
-    sources = collect_sources(config, spec, sorted({chara for _, chara in slots}), run.path("face"))
-    options = spec["options"]
-    name = f"p7-{song}"
-    bound, needs = [], {}
-    for slot, chara in slots:
-        blinks, gaze, coverage, _ = slot_cues(
-            options, song=song, slot=slot, chara=chara, cast=cast, btlb=btlb,
-            presets_raw=run.path("face", "facial_preset_datas.bin").read_bytes(),
-            layers_raw=run.path("face", "facial_datas.bin").read_bytes(),
-            blink_raw=run.path("face", sources["blinks"][str(chara)]).read_bytes(), lead=lead, duration=duration)
-        entry = {"slot": slot, "chara": chara, "seed": seed(song, chara) if options["timerBlinks"] else None,
-                 "blinks": _plain(blinks), "gaze": _plain(gaze), "coverage": coverage}
-        if not blinks and not gaze:
-            entry["skipped"] = "no cue for this slot"
-            bound.append(entry)
-            continue
-        lanes = _lanes(raw, name, slot)
-        entry["lanes"] = {kind: {"label": lane["label"], "pathId": _path_id(lane["id"]), "clips": len(lane["events"])}
-                          for kind, lane in lanes.items()}
-        for kind, cues in (("eyes", blinks), ("gaze", gaze)):
-            check(len(cues) <= len(lanes[kind]["events"]),
-                  f"{song}: Member{slot} {kind}: {len(cues)} cues, the template lane has {len(lanes[kind]['events'])} "
-                  f"clips (options {[key for key in OPTION_KEYS if options[key]]}). Clips are not added: Elichika's MV "
-                  "install check accepts new Timeline objects only as camera copies. Turn an option off for this song "
-                  "or extend that check first.")
-            needs[_path_id(lanes[kind]["id"])] = len(cues)
-        bound.append(entry)
-    check(needs, f"{song}: the face options give no cue on any slot")
-    before = raw
-    raw = unmute_lanes(raw, needs)
-    for entry in bound:
-        if "lanes" in entry:
-            raw = eyes.patch_timeline(raw, name, blinks=entry["blinks"], gaze=entry["gaze"], member_slot=entry["slot"])
-    _untouched(before, raw, set(needs) | _playables(before, needs) | _playables(raw, needs))
-    findings = readback(raw, bound)
-    check(not findings, f"{song}: the face lanes do not read back as written: {findings[:3]}")
-    receipt = {"schema": SCHEMA, "song": song, "profile": spec["profile"], "options": options,
-               "blinkMix": spec["blinkMix"], "seedRule": SEED_RULE, "modtools": modtools,
-               "researchZip": spec["researchZip"], "sources": sources,
-               "charaBtlb": {"name": btlb_name, "sha256": sha256(btlb).hexdigest()}, "cast": cast,
-               "clock": {"scoreLeadMs": lead, "durationSeconds": duration}, "slots": bound,
-               "inputSha256": sha256(before).hexdigest(), "sha256": sha256(raw).hexdigest()}
-    run.path("p7-face.json").write_text(json.dumps(receipt, indent=1, ensure_ascii=False) + "\n")
-    summary = {"profile": spec["profile"], "options": options, "receipt": "p7-face.json",
-               "inputSha256": receipt["inputSha256"], "sha256": receipt["sha256"],
-               "slots": [{"slot": entry["slot"], "chara": entry["chara"], "blinks": len(entry["blinks"]),
-                          "gaze": len(entry["gaze"]), **({"skipped": entry["skipped"]} if "skipped" in entry else {}),
-                          **({"clips": {kind: lane["clips"] for kind, lane in entry["lanes"].items()}}
-                             if "lanes" in entry else {})} for entry in bound]}
-    return raw, summary
+    objects = _objects(UnityPy.load(raw))
+    found = set()
+    for track in tracks:
+        for clip in objects[track].read_typetree()["m_Clips"]:
+            found.add(clip["m_Asset"]["m_PathID"])
+    return found
 
 
 def clock(p6, score):
@@ -443,15 +539,106 @@ def clock(p6, score):
     return lead, p6["durationSeconds"]
 
 
-def _playables(raw, tracks):
-    import UnityPy
+def _slot_sources(dest, sources, chara):
+    blink = sources["blinks"].get(str(chara))
+    motions = {component: (Path(dest) / leaf).read_bytes()
+               for component, leaf in (sources.get("motions") or {}).get(str(chara), {}).items()}
+    return (None if blink is None else (Path(dest) / blink).read_bytes()), motions
 
-    objects = _objects(UnityPy.load(raw))
-    found = set()
-    for track in tracks:
-        for clip in objects[track].read_typetree()["m_Clips"]:
-            found.add(clip["m_Asset"]["m_PathID"])
-    return found
+
+def apply(run, raw, spec, score):
+    """P7 hook: (patched Timeline bytes, P7 result summary); writes WORK/face/ and WORK/p7-face.json.
+
+    score: the song score SCD P0 chose (WORK/src), for the lead check."""
+    from webtools.core import sifac_native_eye_binding as eyes
+
+    config = run.config
+    song = config["song"]
+    p0, p2 = run.state["P0"], run.state["P2"]
+    cast = list(p0["music"]["slots"])
+    slots = [(position, cast[position - 1]) for position, _, _ in p2["roster"]]
+    name = f"p7-{song}"
+    options = spec["options"]
+    before = raw
+    bound, patched_tracks, song_failure = [], set(), None
+    receipt = {"schema": SCHEMA, "rule": RULE, "song": song, "profile": spec["profile"], "options": options,
+               "blinkMix": spec["blinkMix"], "seedRule": SEED_RULE, "researchZip": spec["researchZip"], "cast": cast}
+    if active(spec):
+        receipt["modtools"] = require_modtools(config["tools"]["modtools"])
+        lead, duration = clock(run.state["P6"], score)
+        receipt["clock"] = {"scoreLeadMs": lead, "durationSeconds": duration}
+        try:
+            index = json.loads(run.path("src-index.json").read_text())
+            btlb_name = chara_btlb(config, song, index["entries"])
+        except FaceError as error:  # SLOT_FALLBACK for every slot: the song has no chara BTLB
+            song_failure = str(error)
+        sources = None
+        if song_failure is None:
+            btlb = run.path("src", btlb_name).read_bytes()
+            receipt["charaBtlb"] = {"name": btlb_name, "sha256": sha256(btlb).hexdigest()}
+            sources = collect_sources(config, spec, sorted({chara for _, chara in slots}), run.path("face"))
+            receipt["sources"] = sources
+        face_map = expression.load_map()
+        for slot, chara in slots:
+            entry = {"slot": slot, "chara": chara, "seed": seed(song, chara) if options["timerBlinks"] else None,
+                     "blinks": [], "gaze": [], "coverage": {}, "trimmed": []}
+            bound.append(entry)
+            if song_failure is not None:
+                entry["failed"] = song_failure
+                continue
+            try:
+                blink_raw, motions = _slot_sources(run.path("face"), sources, chara)
+                eye, gaze, coverage, _ = slot_cues(
+                    options, song=song, slot=slot, chara=chara, cast=cast, btlb=btlb,
+                    presets_raw=run.path("face", "facial_preset_datas.bin").read_bytes(),
+                    layers_raw=run.path("face", "facial_datas.bin").read_bytes(), blink_raw=blink_raw,
+                    lead=lead, duration=duration, face_map=face_map, motions=motions)
+                if not eye and not gaze:
+                    entry.update(coverage=coverage, skipped="no cue for this slot")
+                    continue
+                lanes = _lanes(raw, name, slot)
+                capacity = {kind: len(lane["events"]) for kind, lane in lanes.items()}
+                eye, gaze, trimmed = trim(eye, gaze, capacity)
+                entry.update(blinks=_plain(eye), gaze=_plain(gaze), coverage=_plain(coverage), trimmed=_plain(trimmed),
+                             lanes={kind: {"label": lane["label"], "pathId": _path_id(lane["id"]),
+                                           "clips": capacity[kind]} for kind, lane in lanes.items()})
+                tracks = {entry["lanes"][kind]["pathId"] for kind in ("eyes", "gaze")}
+                attempt = eyes.patch_timeline(unmute_lanes(raw, tracks), name, blinks=entry["blinks"],
+                                              gaze=entry["gaze"], member_slot=slot)
+            except (ValueError, KeyError, FaceError) as error:  # SLOT_FALLBACK
+                entry.update(blinks=[], gaze=[], trimmed=[], failed=f"{type(error).__name__}: {error}")
+                entry.pop("lanes", None)
+                continue
+            raw = attempt
+            patched_tracks |= tracks
+    formation = {slot for slot, _ in slots}
+    bound_eyes = {entry["lanes"]["eyes"]["pathId"] for entry in bound if "lanes" in entry}
+    zero = f0_lanes(raw, name, formation, bound_eyes)
+    raw, zeroed_clips = zero_lanes(raw, zero)
+    changed = patched_tracks | set(zero)
+    _untouched(before, raw, changed | _playables(before, patched_tracks) | _playables(raw, patched_tracks))
+    findings = readback(raw, bound) + f0_findings(raw, bound, formation)
+    check(not findings, f"{song}: the face lanes do not read back as written: {findings[:3]}")
+    for entry in bound:
+        entry["accounting"], wrong = accounting(entry) if "lanes" in entry else ({}, [])
+        check(not wrong, f"{song}: {wrong[:3]}")
+    receipt.update(slots=bound, f0={"tracks": zero, "zeroedClips": zeroed_clips}, songFailure=song_failure,
+                   inputSha256=sha256(before).hexdigest(), sha256=sha256(raw).hexdigest())
+    run.path("p7-face.json").write_text(json.dumps(receipt, indent=1, ensure_ascii=False) + "\n")
+    summary = {"profile": spec["profile"], "options": options, "receipt": "p7-face.json",
+               "inputSha256": receipt["inputSha256"], "sha256": receipt["sha256"], "f0": receipt["f0"],
+               "slots": [_slot_summary(entry) for entry in bound]}
+    return raw, summary
+
+
+def _slot_summary(entry):
+    kinds = Counter(expression.kind_of(cue) for cue in entry["blinks"])
+    held = entry["coverage"].get("expressions") or {}
+    return {"slot": entry["slot"], "chara": entry["chara"], "blinks": kinds["blink"], "timerBlinks": kinds["timerBlink"],
+            "expressions": kinds["expression"], "gaze": len(entry["gaze"]), "trimmed": len(entry["trimmed"]),
+            "unmappedExpressions": sum((held.get("unmapped") or {}).values()),
+            **{key: entry[key] for key in ("skipped", "failed") if key in entry},
+            **({"clips": {kind: lane["clips"] for kind, lane in entry["lanes"].items()}} if "lanes" in entry else {})}
 
 
 # ---------------------------------------------------------------------------------------------------------- gate
@@ -523,11 +710,27 @@ def readback(raw, slots):
     return findings
 
 
+def f0_findings(raw, slots, formation):
+    """(d) Every Member Eye lane outside the bound slots and every mouth lane that is not a formation slot's unmuted
+    lip lane plays no clip."""
+    bound = {entry["slot"] for entry in slots if "lanes" in entry}
+    findings = []
+    for kind, slot, path_id, muted, playing in member_lanes(raw, "f0"):
+        if not playing:
+            continue
+        if kind == "eyes" and (slot not in bound or muted):
+            findings.append(f"Member{slot} eye lane {path_id} plays {playing} donor clips")
+        elif kind == "mouth" and (muted or slot not in formation):
+            findings.append(f"Member{slot} mouth lane {path_id} ({'muted' if muted else 'unmuted'}) plays {playing} "
+                            "donor clips")
+    return findings
+
+
 def _anchored(frame, points):
     return any(abs(frame - point) <= FRAME_TOLERANCE for point in points)
 
 
-def anchoring(entry, timeline, presets, morph, *, lead, duration, options):
+def anchoring(entry, timeline, presets, morph, *, lead, duration, options, layers=None, face_map=None):
     """(c) Findings of one slot's recorded cues against its source events (empty when every cue is anchored)."""
     from webtools.core import sifac_native_eye_binding as eyes
 
@@ -537,11 +740,31 @@ def anchoring(entry, timeline, presets, morph, *, lead, duration, options):
     events = timeline["events"]
     blinks = {row["sourceFrame"]: row for row in events if row["opcode"] == 10
               and any(component["facialId"] == 100 for component in presets[row["values"]["presetId"]])}
-    morph_seconds = morph["endFrame"] / morph["fps"]
+    rows = {row["index"]: row for row in events if row["opcode"] == 10}
+    carriers = expression.carriers(face_map, entry["chara"]) if face_map else {}
+    morph_seconds = morph["endFrame"] / morph["fps"] if morph else 0.
     for position, cue in enumerate(entry["blinks"]):
         start = frame(cue["start"])
         if not cue["stop"] > cue["start"] or cue["stop"] > duration + TIME_TOLERANCE:
-            findings.append(f"blink {position}: span {cue['start']}..{cue['stop']} outside the soundtrack")
+            findings.append(f"eye {position}: span {cue['start']}..{cue['stop']} outside the soundtrack")
+        if "sourceFacialId" in cue:
+            row = rows.get(cue["sourceEvent"])
+            component = cue["sourceFacialId"] - 1000
+            if row is None or abs(start - row["sourceFrame"]) > FRAME_TOLERANCE:
+                findings.append(f"expression {position}: start frame {start} is not on its op 10 row")
+                continue
+            if not any(item["facialId"] == component for item in presets[row["values"]["presetId"]]):
+                findings.append(f"expression {position}: op 10 row {row['index']} has no layer {cue['sourceFacialId']}")
+            carrier = carriers.get(component)
+            if carrier is None or cue["index"] != carrier["index"]:
+                findings.append(f"expression {position}: index {cue['index']} is not the carrier of "
+                                f"{cue['sourceFacialId']}")
+            fade = 0. if layers and layers[cue["sourceFacialId"]]["flags"] & 4 else row["values"]["transitionOut"]
+            limit = row["sourceDuration"] - expression.END_ADVANCE_FRAMES + max(0., fade)
+            if frame(cue["stop"]) - row["sourceFrame"] > max(limit, 0.) + FRAME_TOLERANCE and not (
+                    abs(cue["stop"] - duration) <= TIME_TOLERANCE):
+                findings.append(f"expression {position}: ends after its row's early end and fade-out")
+            continue
         if "facialId" in cue:
             dt = options["timerBlinks"]["dtPerFrame"] if options["timerBlinks"] else None
             if (dt is None or abs(start - round(start)) > FRAME_TOLERANCE
@@ -592,104 +815,159 @@ def anchoring(entry, timeline, presets, morph, *, lead, duration, options):
 
 
 def gate(timeline_raw, work, config):
-    """G-FACE on the shipped Timeline: readback (a), re-derivation (b), anchoring (c)."""
+    """G-FACE on the shipped Timeline: readback (a), re-derivation (b), anchoring (c), F0 (d), accounting (e)."""
     work = Path(work)
     receipt = json.loads((work / "p7-face.json").read_text())
     spec = resolve(config)
     findings = []
-    if spec is None or spec["options"] != receipt["options"]:
-        findings.append("the recorded face options are not the config's")
-    for name, item in receipt["sources"]["files"].items():
+    if spec["options"] != receipt["options"] or receipt.get("rule") != RULE:
+        findings.append("the recorded face options or rule are not the config's")
+    sources = receipt.get("sources") or {}
+    for name, item in sources.get("files", {}).items():
         if sha256((work / "face" / name).read_bytes()).hexdigest() != item["sha256"]:
             findings.append(f"WORK/face/{name} differs from its recorded sha256")
-    btlb = (work / "src" / receipt["charaBtlb"]["name"]).read_bytes()
-    if sha256(btlb).hexdigest() != receipt["charaBtlb"]["sha256"]:
-        findings.append("the chara BTLB differs from its recorded sha256")
-    lead, duration = receipt["clock"]["scoreLeadMs"], receipt["clock"]["durationSeconds"]
-    cast = receipt["cast"]
+    face_map = None
+    if sources:
+        face_map = expression.load_map()
+        if face_map["sha256"] != sources.get("faceMap", {}).get("sha256"):
+            findings.append("the committed face map is not the one P7 used")
+    btlb = None
+    if "charaBtlb" in receipt:
+        btlb = (work / "src" / receipt["charaBtlb"]["name"]).read_bytes()
+        if sha256(btlb).hexdigest() != receipt["charaBtlb"]["sha256"]:
+            findings.append("the chara BTLB differs from its recorded sha256")
     options = receipt["options"]
     slots = []
+    formation = {entry["slot"] for entry in receipt["slots"]}
     for entry in receipt["slots"]:
-        blinks, gaze, coverage, source = slot_cues(
-            options, song=receipt["song"], slot=entry["slot"], chara=entry["chara"], cast=cast,
+        summary = {"slot": entry["slot"], "chara": entry["chara"], **_slot_summary(entry)}
+        if "lanes" not in entry:
+            slots.append(summary)
+            continue
+        lead, duration = receipt["clock"]["scoreLeadMs"], receipt["clock"]["durationSeconds"]
+        blink_raw, motions = _slot_sources(work / "face", sources, entry["chara"])
+        eye, gaze, coverage, source = slot_cues(
+            options, song=receipt["song"], slot=entry["slot"], chara=entry["chara"], cast=receipt["cast"],
             btlb=btlb, presets_raw=(work / "face" / "facial_preset_datas.bin").read_bytes(),
-            layers_raw=(work / "face" / "facial_datas.bin").read_bytes(),
-            blink_raw=(work / "face" / receipt["sources"]["blinks"][str(entry["chara"])]).read_bytes(),
-            lead=lead, duration=duration)
-        rederived = _canonical(_plain([blinks, gaze, coverage])) == _canonical([entry["blinks"], entry["gaze"],
-                                                                                entry["coverage"]])
+            layers_raw=(work / "face" / "facial_datas.bin").read_bytes(), blink_raw=blink_raw,
+            lead=lead, duration=duration, face_map=face_map, motions=motions)
+        eye, gaze, trimmed = trim(eye, gaze, {kind: lane["clips"] for kind, lane in entry["lanes"].items()})
+        rederived = _canonical(_plain([eye, gaze, coverage, trimmed])) == _canonical(
+            [entry["blinks"], entry["gaze"], entry["coverage"], entry["trimmed"]])
         if not rederived:
             findings.append(f"slot {entry['slot']}: the cues re-derived from the sources differ from the recorded ones")
         anchor = anchoring(entry, source["timeline"], source["presets"], source["morph"], lead=lead,
-                           duration=duration, options=options)
+                           duration=duration, options=options, layers=source["layers"], face_map=face_map)
         findings += [f"slot {entry['slot']} {text}" for text in anchor]
-        slots.append({"slot": entry["slot"], "chara": entry["chara"], "blinks": len(entry["blinks"]),
-                      "gaze": len(entry["gaze"]), "rederived": rederived, "anchoringFindings": len(anchor),
-                      **({"skipped": entry["skipped"]} if "skipped" in entry else {})})
+        counts, wrong = accounting(entry)
+        findings += wrong
+        slots.append({**summary, "rederived": rederived, "anchoringFindings": len(anchor), "accounting": counts})
     read = readback(timeline_raw, receipt["slots"])
-    findings += read
-    return {"gate": GATE, "pass": not findings, "options": options, "slots": slots, "readbackFindings": len(read),
-            "findings": findings[:50], "frameTolerance": FRAME_TOLERANCE,
+    f0 = f0_findings(timeline_raw, receipt["slots"], formation)
+    findings += read + f0
+    return {"gate": GATE, "pass": not findings, "profile": receipt["profile"], "options": options, "slots": slots,
+            "readbackFindings": len(read), "f0Findings": len(f0), "findings": findings[:50],
+            "frameTolerance": FRAME_TOLERANCE,
             "statement": "The face lanes carry exactly the recorded cues, the cues re-derive from the source bytes, "
-                         "and every cue edge lies on its source event's 60 Hz frame (or the soundtrack end)."}
+                         "every cue edge lies on its source event's 60 Hz frame (or the soundtrack end), no "
+                         "template eye or lip clip plays, and every source eye row and gaze cue is accounted for."}
 
 
 # -------------------------------------------------------------------------------------------------------- ledger
 
 def ledger(receipt, song, rows, enumerated, donors, btlb):
-    """P12 hook: (rows, enumerated, donors) with the face rows. Only called when P7 bound face lanes."""
-    from sifac_port_ledger import donor, row
+    """P12 hook: (rows, enumerated, donors) with the face rows."""
+    from sifac_port_ledger import row
     from webtools.core import sifac_native_face as face
 
     options = receipt["options"]
-    name = receipt["charaBtlb"]["name"]
-    record = next(entry["record"] for entry in rows
-                  if entry["kind"] == "timeline.chara" and entry["record"].rsplit("/", 1)[-1] == name)
-    rows = [entry for entry in rows if entry["record"] != record]
-    on = [key for key in OPTION_KEYS if options[key]]
-    rows.append(row(record, "timeline.chara", "approximated", handler="sifac_port_face (D10 face step)",
-                    reason=f"D10 device-QA candidate (profile {receipt['profile']}, options {on}): ordinary blinks "
-                           "and gaze per slot (rows below); op 10 expressions are not mapped (D23 na), and the "
-                           "result is not device-checked.",
-                    target={str(entry["slot"]): {"blinks": len(entry["blinks"]), "gaze": len(entry["gaze"])}
-                            for entry in receipt["slots"]}))
     added = set()
+    if "charaBtlb" in receipt:
+        name = receipt["charaBtlb"]["name"]
+        record = next(entry["record"] for entry in rows
+                      if entry["kind"] == "timeline.chara" and entry["record"].rsplit("/", 1)[-1] == name)
+        rows = [entry for entry in rows if entry["record"] != record]
+        on = [key for key in OPTION_KEYS if options[key]]
+        rows.append(row(record, "timeline.chara", "approximated", handler="sifac_port_face (P7 face step)",
+                        reason=f"Face profile {receipt['profile']} (options {on}): ordinary and timer blinks, op 10 eye "
+                               "expressions on their SIFAS carriers and gaze per slot (rows below); brow and mouth "
+                               "layers and op 17 have no SIFAS carrier; not device-checked.",
+                        target={str(entry["slot"]): _slot_summary(entry) for entry in receipt["slots"]}))
     for entry in receipt["slots"]:
+        prefix = f"song:{song}/slot{entry['slot']}/face"
+        if "failed" in entry:
+            added.add(prefix)
+            rows.append(row(prefix, "face.slot", "approximated", handler="sifac_port_face.SLOT_FALLBACK",
+                            reason=f"No face cue on this slot ({SLOT_FALLBACK}): {entry['failed']}"))
+            continue
+        if btlb is None or "lanes" not in entry and "skipped" not in entry:
+            continue
         timeline = face.read_performer_timeline(btlb, performer_id=entry["chara"])
-        counts = {}
-        for event in timeline["events"]:
-            counts[event["opcode"]] = counts.get(event["opcode"], 0) + 1
+        counts = Counter(event["opcode"] for event in timeline["events"])
         coverage = entry["coverage"]
         for opcode, count in sorted(counts.items()):
-            identity = f"song:{song}/slot{entry['slot']}/face/op{opcode}"
+            identity = f"{prefix}/op{opcode}"
             added.add(identity)
-            rows.append(_op_row(row, identity, opcode, count, options, coverage))
+            rows.append(_op_row(row, identity, opcode, count, options, coverage, entry))
+        for role, count in (coverage.get("otherLayerRows") or {}).items():
+            identity = f"{prefix}/op10/{role}"
+            added.add(identity)
+            reason = {"brow": "SIFAS has no brow lane or verified brow eye clip (Eye 14-17 brow motion is unchecked)",
+                      "mouth": "the member's MemberLipSyncTrack carries the lyric phonemes (sifac_port_lips); op 10 "
+                               "mouth layers (1000-1011, 1051, 1300-1303) have no second mouth carrier",
+                      "other": "no SIFAS facial carrier for these layers"}[role]
+            rows.append(row(identity, f"face.op10.{role}", "dropped",
+                            reason=f"{count} op 10 rows carry {role} layers: {reason}."))
+        if entry["trimmed"]:
+            identity = f"{prefix}/trim"
+            added.add(identity)
+            rows.append(row(identity, "face.trim", "approximated", handler="sifac_port_expression.trim_eye/trim_gaze",
+                            reason=f"{len(entry['trimmed'])} cues over the template lanes' clip counts "
+                                   f"{ {kind: lane['clips'] for kind, lane in entry['lanes'].items()} } were dropped "
+                                   f"({expression.TRIM_RULE}); no clip is added (install check: camera copies only).",
+                            target=dict(Counter(item["kind"] for item in entry["trimmed"]))))
+        held = coverage.get("expressions") or {}
+        if held.get("standIn"):
+            identity = f"{prefix}/standIn"
+            added.add(identity)
+            rows.append(row(identity, "face.standIn", "approximated", handler="data/sifac_face_map.json ifStandIn",
+                            reason=f"SIFAC chara {entry['chara']} has no SIFAS member: its eye expressions use the "
+                                   "map's stand-in carriers (projection onto the chara's own blink), not a SIFAS "
+                                   "member's verified clips."))
+    f0 = receipt.get("f0") or {}
+    identity = f"song:{song}/face/f0"
+    added.add(identity)
+    rows.append(row(identity, "face.f0", "converted", handler="sifac_port_face.zero_lanes",
+                    target={"tracks": len(f0.get("tracks", ())), "zeroedClips": f0.get("zeroedClips", 0)}))
     enumerated = sorted(set(enumerated) | added)
     bound = {f"/{lane['label']}" for entry in receipt["slots"] for lane in entry.get("lanes", {}).values()}
-    kept = []
-    for item in donors:
-        if item["track"] in bound:
-            kept.append(donor(item["track"], "keep", "SIFAC eye/gaze/blink cues of this slot (D10 face step, "
-                                                     "device-QA candidate)."))
-        else:
-            kept.append(item)
     lost = bound - {item["track"] for item in donors}
     if lost:
         raise FaceError(f"the shipped Timeline has no donor rows for the face lanes {sorted(lost)}")
-    return rows, enumerated, kept
+    return rows, enumerated, donors
 
 
-def _op_row(row, identity, opcode, count, options, coverage):
+def _op_row(row, identity, opcode, count, options, coverage, entry):
     kind = f"face.op{opcode}"
     if opcode == 10:
-        blinks = coverage.get("blinks")
-        if blinks is None:
-            return row(identity, kind, "deferred", adapter="D10 face option 'blinks'",
-                       reason=f"{count} op 10 rows; the blink option is off and no op 10 expression is mapped (D23 na).")
-        return row(identity, kind, "approximated", handler="sifac_native_eye_binding.blink_cues",
-                   reason=f"{blinks['boundBlinkCommands']} of {count} op 10 rows are ordinary blinks bound to Eye "
-                          "index 1 with the source blink curve (lid in proportion to weight, not device-checked); "
-                          "the other op 10 expressions are not mapped (D23 na).", target=blinks)
+        blinks, held = coverage.get("blinks"), coverage.get("expressions")
+        if blinks is None and held is None:
+            return row(identity, kind, "deferred", adapter="face options 'blinks' / 'expressions'",
+                       reason=f"{count} op 10 rows; the face profile binds none of them.")
+        text = []
+        if blinks is not None:
+            text.append(f"{blinks['boundBlinkCommands']} ordinary blinks bound to Eye index 1 with the source blink "
+                        f"curve ({blinks['unsupportedBlinkCommands']} unsupported envelopes not bound, "
+                        f"{entry.get('accounting', {}).get('mergedAway', 0)} merged into timer blinks)")
+        if held is not None:
+            text.append(f"{held['boundExpressions']} eye expressions on their carriers {held['boundIds']} (unmapped "
+                        f"{held['unmapped']} ids {held['unmappedIds']}, {held['extraEyeComponents']} extra eye "
+                        f"components, {held['sameIdCuts']} same-id cuts)")
+        return row(identity, kind, "approximated", handler="sifac_native_eye_binding.blink_cues + "
+                   "sifac_port_expression.expression_cues",
+                   reason=f"{count} op 10 rows: " + "; ".join(text) + ". Lid in proportion to weight, projected "
+                          "partial-lid weights and the envelope are not device-checked.",
+                   target={"blinks": blinks, "expressions": held})
     if opcode == 20:
         if options["timerBlinks"]:
             return row(identity, kind, "approximated", handler="sifac_native_eye_binding.timer_blink_cues",
@@ -701,7 +979,7 @@ def _op_row(row, identity, opcode, count, options, coverage):
         gaze = coverage.get("gaze")
         if gaze is None or opcode == 22 and not (options["gazeWeights"] or options["gazeSpeed"]):
             return row(identity, kind, "deferred",
-                       adapter=f"D10 face option '{'gaze' if opcode == 21 else 'gazeWeights'}'",
+                       adapter=f"face option '{'gaze' if opcode == 21 else 'gazeWeights'}'",
                        reason=f"{count} op {opcode} rows; the face option is off.")
         uses = [text for flag, text in (("gazeWeights", "strengths as weightForDirection, values over 100 clipped to "
                                          "1.0 (D10)"), ("gazeSpeed", "speed codes as Timeline eases"))
@@ -711,8 +989,9 @@ def _op_row(row, identity, opcode, count, options, coverage):
                    reason=f"{count} {what}; direction order, weight response and 60 Hz easing are not device-checked.",
                    target=gaze)
     if opcode == 17:
-        return row(identity, kind, "deferred", adapter="G9 face map: no verified SIFAS eye index for the teary layer 1400",
-                   reason=f"{count} op 17 rows (looping teary-eye layer); not mapped by the D10 face step.")
+        return row(identity, kind, "deferred", adapter="face map: no SIFAS carrier for the teary layer 1400",
+                   reason=f"{count} op 17 rows (looping teary-eye layer, playbackRate only); SIFAS has no teary eye "
+                          "clip in the map, so it is not bound.")
     if opcode == 49:
         return row(identity, kind, "unread", reason=f"{count} op 49 rows (eye configuration, 14 floats); their "
                                                     "consumer is not traced and no face option uses them.")

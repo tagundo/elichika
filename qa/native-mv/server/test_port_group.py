@@ -160,9 +160,15 @@ class GroupRoute(unittest.TestCase):
                    "bodies": {}, "disconnectedPost": [], "liveTracks": [], "muted": [1, 2], "memberScale": {},
                    "sha256": "s"}
         lineage = {"path": "N", "sifacPortTimelineSha256": "0", "head": None}
+        faced = []
         with mock.patch.object(port_song, "require_noesis_lineage", return_value=lineage), \
+                mock.patch.object(port_song, "_face_step",
+                                  side_effect=lambda run, raw: faced.append(raw) or (raw, {"face": "stub"})), \
                 mock.patch.object(group, "prepare_group_timeline", return_value=(b"T", receipt)) as called:
             found = port_song.p7_timeline(self.run)
+        self.assertEqual(faced, [b"T"])  # the face step (F0 and the face cues) runs on the group Timeline
+        self.assertEqual(found["face"], "stub")
+        self.assertIsNotNone(called.call_args.kwargs["lip_profile"])  # every slot's lips are calibrated
         self.assertEqual(called.call_args.kwargs["slots"], [(1, 1), (2, 5)])
         self.assertEqual(called.call_args.kwargs["source_start"], 980)
         self.assertEqual(self.run.path("p7-timeline.unity3d").read_bytes(), b"T")

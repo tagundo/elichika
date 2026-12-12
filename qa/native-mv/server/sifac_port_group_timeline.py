@@ -122,9 +122,11 @@ def _body_ready(raw, clip_path_id, duration):
     return asset.name
 
 
-def prepare_group_timeline(template, bodies, *, bscam, lyrics, score, source_start, duration, slots):
+def prepare_group_timeline(template, bodies, *, bscam, lyrics, score, source_start, duration, slots, lip_profile=None):
     """template: plaintext stock Timeline bytes. bodies: [(body bundle bytes, clip path id)] in slot order.
-    slots: [(native slot k, SIFAC chara id)]. Returns (Timeline bytes, receipt)."""
+    slots: [(native slot k, SIFAC chara id)]. lip_profile: the sifac-lip-context/1 profile (sifac_port_lips: every
+    slot's lips calibrated, receipt["lipRecord"] the sifac-port-lips/1 record), or None for the uncalibrated cues.
+    Returns (Timeline bytes, receipt)."""
     check(len(bodies) == len(slots) >= 2, "A group port needs one body per slot and at least two slots.")
     check(math.isfinite(duration) and 0 < duration <= 3600 and source_start >= 0, "Choose the source clock.")
     stage_clip_slot(template)  # NoStageSlotError before any edit: compose needs the template's own stage slot
@@ -157,16 +159,39 @@ def prepare_group_timeline(template, bodies, *, bscam, lyrics, score, source_sta
     # Lips, one source lane per slot.
     lead, _ = sifac_stage_program.score_clock(score)
     receipt["scoreLeadMs"] = lead
-    lip_ids, lips = set(), []
+    lip_ids, lips, records = set(), [], []
+    lyrics_raw = lyrics.read_bytes()
     for slot, chara in slots:
-        cues, calibration = _source_lip_cues(lyrics, performer_id=chara, audio_lead=lead, duration=duration)
+        if lip_profile is None:
+            cues, calibration = _source_lip_cues(lyrics, performer_id=chara, audio_lead=lead, duration=duration)
+        else:
+            import sifac_port_lips
+
+            cues, calibration = sifac_port_lips.slot_cues(lyrics_raw, chara=chara, audio_lead=lead, duration=duration,
+                                                          profile=lip_profile)
         check(cues, f"Source chara {chara} has no lip cues on this soundtrack clock.")
-        raw, track = sifac_native_lips.export_native_track(raw, name, parse_timeline(raw, name), cues,
-                                                           member_slot=slot)
+        try:
+            raw2, track = sifac_native_lips.export_native_track(raw, name, parse_timeline(raw, name), cues,
+                                                                member_slot=slot)
+        except ValueError as error:
+            if lip_profile is None or "fallback" in calibration:
+                raise
+            cues, calibration = sifac_port_lips.fallback(lyrics_raw, chara=chara, audio_lead=lead, duration=duration,
+                                                         error=error)  # sifac_port_lips.FALLBACK_RULE
+            raw2, track = sifac_native_lips.export_native_track(raw, name, parse_timeline(raw, name), cues,
+                                                                member_slot=slot)
+        raw = raw2
         lip_ids.add(track["id"].rsplit(":", 1)[1])
+        if lip_profile is not None:
+            records.append(sifac_port_lips.record(slot, chara, cues, calibration))
+            calibration = {key: calibration.get(key) for key in ("pool", "standInPool", "changed", "crossfades",
+                                                                 "fallback") if key in calibration}
         lips.append({"slot": slot, "chara": chara, "phonemeCues": len(cues), "track": track["label"],
                      "calibration": calibration})
     receipt["lips"] = lips
+    if lip_profile is not None:
+        receipt["lipRecord"] = sifac_port_lips.document(records, lyrics_sha256=sha256(lyrics_raw).hexdigest(),
+                                                        audio_lead=lead, duration=duration, profile=lip_profile)
     # Donor tracks.
     slot_info = stage_clip_slot(raw)
     env, objects, names, trees, tracks, reachable, paths = _graph(raw)

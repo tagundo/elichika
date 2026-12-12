@@ -189,7 +189,8 @@ class ReadyTemplate(unittest.TestCase):
 
 def make_run(folder, slots, template=12085, roster=None):
     run = port_song.Run({"song": "0999", "stock": str(folder), "camera": "cam.bscam", "lyrics": "ly.btlb",
-                         "inputs": {"songsJson": str(Path(folder) / "songs.json"), "p0": str(folder)}},
+                         "inputs": {"songsJson": str(Path(folder) / "songs.json"), "p0": str(folder),
+                                    "intake": {"researchZip": str(Path(folder) / "research.zip")}}},
                         Path(folder) / "work")
     run.state["P0"] = {"music": {"slots": slots, "group": 0, "sourceFrameAtAudioZero": 0.0}, "score": "s.scd"}
     run.state["P2"] = {"template": {"liveId": template}, "roster": roster or [[k, k, 1] for k in

@@ -87,7 +87,8 @@ class P12RuleVersion(unittest.TestCase):
             inputs = dict(next(entry for entry in port_song.step_plan(run) if entry[0] == "P12")[1]())
             self.assertEqual(inputs["rule"], port_song.P12_RULE)
             self.assertIn("sifac_port_compose_rows", port_song.P12_RULE)
-            older = {key: value for key, value in inputs.items() if key != "rule"}  # P12's inputs before the rule
+            older = {key: value for key, value in inputs.items()  # P12's inputs before the rules
+                     if key not in ("rule", "faceRule", "lipRule")}
             self.assertEqual(set(older), {"pack", "stageLedger"})
             calls = []
             run.step("P12", older, [], lambda: calls.append("old") or {"rows": "without takeStorage"})
