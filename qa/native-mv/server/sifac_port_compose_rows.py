@@ -9,7 +9,9 @@ compose_rule_rows(song, report) reads the compose report (p1/compose/report.json
   entering song frame 0 was decided by stage_node_fade.PREROLL_RULE. One row per such node, record
   song:<id>/stage/nearFade/<node>/preroll, with both readings and the song frames where they differ.
 
-A compose that took neither decision gives no row, so the ledgers of other songs are unchanged.
+A compose that took neither decision gives no row, so its song's ledger is unchanged. A song that composed stored takes
+before these rows existed (bulk 2026-12-12: 0200 and 0220, both by the node alpha key budget) gains its takeStorage row
+when P12 runs again; port_song.P12_RULE in P12's inputs makes an older WORK run P12 again.
 """
 
 from sifac_port_ledger import row
