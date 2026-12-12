@@ -201,6 +201,32 @@ class LinkParts(studio.StudioCase):
         with self.assertRaises(register.RegisterError):
             register.stage_model_key(stage, 0)
 
+    def test_the_display_order_is_per_song(self):
+        """DISPLAY_RULE: registration gave every port of one template group "the group's highest + 1" on the stock
+        fixture (bulk 1212: 0690 and 0200 both 13009002), so the second could not be installed beside the first."""
+        registered, = studio.query(self.master, "SELECT display_order FROM m_live WHERE live_id=?", (self.live_id,))[0]
+        receipt = self.link(source_group=0, source_unit=-1)
+        value = register.display_order(1, self.live_id)
+        self.assertEqual(receipt["displayOrder"], {"rule": register.DISPLAY_RULE, "value": value})
+        self.assertEqual(studio.query(self.master, "SELECT display_order FROM m_live WHERE live_id=?",
+                                      (self.live_id,)), [(value,)])
+        self.assertNotEqual(value, registered)
+        self.assertEqual(register.display_order(1, 93690), 19069000)
+        self.assertEqual(register.display_order(1, 93200), 19020000)
+        self.assertEqual(register.display_order(2, 93690), 29069000)
+        self.assertGreater(register.display_order(1, 93000), 13009001)  # after every stock mu's live
+        self.assertGreater(register.display_order(2, 93000), 23109002)  # after every stock Aqours live
+        self.assertLess(register.display_order(1, 95999), 20000000)
+        for group, live in ((3, 93690), (1, 92999), (1, 96000)):
+            with self.subTest(group=group, live=live), self.assertRaises(register.RegisterError):
+                register.display_order(group, live)
+
+    def test_a_display_order_another_live_holds_is_refused(self):
+        held, = studio.query(self.master, "SELECT display_order FROM m_live WHERE live_id=?", (TEMPLATE["liveId"],))[0]
+        with mock.patch.object(register, "display_order", lambda group, live: held), \
+                self.assertRaisesRegex(register.RegisterError, f"is already live {TEMPLATE['liveId']}'s"):
+            self.link(source_group=0, source_unit=-1)
+
     def test_deck_stages_follow_the_stock_layout(self):
         # The stock decks of the real templates (12035, 10015) with the st011 picker give the delivered layout.
         for template in ([1000702, 1000801, 1000601], [1000702, 1000801, 1000401]):
