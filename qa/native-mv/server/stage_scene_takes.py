@@ -111,8 +111,11 @@ UNREAD_MOTION_RULE = (
     "them). Not traced: whether the engine plays a motion that no record names by any other route")
 DUPLICATE_BINDING_RULE = (
     "read_take_channels: a joint property bound twice in one take with identical keys (frames, values and flags) is "
-    "read once, because every way the original could resolve two bindings (first, last, mean) gives that same pose; "
-    "two bindings with different keys stay refused (the engine rule for them is not settled). st101 101_kaidan_01: "
+    "read once. The recorded binding rule (ModTools sifac_native_stage.SAME_JOINT_RULE, research r18 CB13: "
+    "translation and scale are the mean of the bindings, rotation the last one) is traced for bindings of different "
+    "clips; whether two tracks of one take are two bindings is not traced, but with identical keys the mean, the last "
+    "and a single binding all give the same pose, so the result does not depend on it. Two bindings with different "
+    "keys stay refused (the rule within one take is not settled). st101 101_kaidan_01: "
     "LiveStage_root translation, rotation and scale in ANSK tracks 0 and 2, one identical constant key each "
     "((0, 4.5, 0), identity, (1, 1, 1)); it refused st101 for every song with time-varying takes (2026-12-12)")
 _CODES = {0: "translation", 2: "scale", 3: "rotation"}

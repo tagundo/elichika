@@ -16,8 +16,8 @@ import stage_static
 from stage_scene_motion import encode_motion
 from stage_static import (
     STATIC_DEVICE_CHECK, STATIC_EDITOR_GAP, STATIC_STAGE_REASONS, STATIC_STAGE_RULE, UNIT_GAPS, UNIT_LANE_RULE,
-    UNIT_LASER_RULE, UNIT_MATERIAL_BUDGET_RULE, UNIT_STAGE_REASON, UNIT_STAGE_RULE, chart_tempo, stage_cue_program,
-    stage_cue_tracks, stage_laser_schedule, unit_material_curves, unit_stage_tracks,
+    UNIT_LASER_RULE, UNIT_MATERIAL_BUDGET_RULE, UNIT_STAGE_REASON, UNIT_STAGE_RULE, SCENE_MODE_RULE, chart_tempo,
+    scene_mode, stage_cue_tracks, stage_laser_schedule, unit_inputs, unit_material_curves, unit_stage_tracks,
 )
 from stage_timeline_materials import GEOMETRY_COUNTS, MATERIAL_TARGETS_SCHEMA, material_target_geometry
 from stage_timeline_transforms import stream_motion
@@ -109,22 +109,23 @@ CUE_OPTIONS = {"audio_lead": .5, "tempos": [(0, 500000)], "source_id": "s", "dur
 UNIT = {"gimmicks": b"gmk", "lasers": b"lsb", "stage_id": "st101", "score": Path("score.pac")}
 
 
-class StageCueProgramTests(unittest.TestCase):
-    """stage_cue_program: compile_cues first; 'unit_stage_commands' compiles the unit program (UNIT_STAGE_RULE)."""
+class StageCueUnitTests(unittest.TestCase):
+    """stage_cue_tracks with unit inputs: compile_cues first; 'unit_stage_commands' compiles the unit program
+    (UNIT_STAGE_RULE). The bulk route's cue table calls the same helper."""
 
     def program(self, outcome, unit=UNIT, **options):
         effect = {"side_effect": outcome} if isinstance(outcome, Exception) else {"return_value": outcome}
         with patch.object(sifac_stage_program, "compile_cues", **effect) as compile_cues, \
                 patch.object(stage_static, "unit_stage_tracks",
                              return_value=([{"label": "lane"}], {"rule": UNIT_STAGE_RULE})) as unit_tracks:
-            return stage_cue_program("timeline", ["cue"], unit=unit, **options), compile_cues, unit_tracks
+            return stage_cue_tracks("timeline", ["cue"], unit=unit, **options), compile_cues, unit_tracks
 
     def test_unit_commands_compile_the_unit_program_from_the_same_options(self):
         error = NoStageCues(UNIT_STAGE_REASON, "op 2xx", stage="st101", commands=3)
-        (tracks, static, receipt), compile_cues, unit_tracks = self.program(error, **CUE_OPTIONS)
+        (tracks, receipt), compile_cues, unit_tracks = self.program(error, **CUE_OPTIONS)
         compile_cues.assert_called_once_with("timeline", ["cue"], **CUE_OPTIONS)
         unit_tracks.assert_called_once_with("timeline", **UNIT, **CUE_OPTIONS)
-        self.assertEqual((tracks, static), ([{"label": "lane"}], None))
+        self.assertEqual(tracks, [{"label": "lane"}])
         self.assertEqual(receipt, {"rule": UNIT_STAGE_RULE, "noStageCues": {
             "message": "op 2xx", "details": {"stage": "st101", "commands": 3}}})
 
@@ -136,11 +137,11 @@ class StageCueProgramTests(unittest.TestCase):
                 self.program(NoStageCues(reason, "no cue"))
         for reason in STATIC_STAGE_REASONS:
             with self.subTest(reason=reason):
-                (tracks, static, receipt), _, unit_tracks = self.program(NoStageCues(reason, "no cue"))
-                self.assertEqual((tracks, static["reason"], receipt), ([], reason, None))
+                (tracks, static), _, unit_tracks = self.program(NoStageCues(reason, "no cue"))
+                self.assertEqual((tracks, static["rule"], static["reason"]), ([], STATIC_STAGE_RULE, reason))
                 unit_tracks.assert_not_called()
-        (tracks, static, receipt), _, unit_tracks = self.program([{"id": "lane"}], **CUE_OPTIONS)
-        self.assertEqual((tracks, static, receipt), ([{"id": "lane"}], None, None))
+        (tracks, static), _, unit_tracks = self.program([{"id": "lane"}], **CUE_OPTIONS)
+        self.assertEqual((tracks, static), ([{"id": "lane"}], None))
         unit_tracks.assert_not_called()
 
     def test_a_compile_cues_option_without_a_unit_form_is_refused(self):
@@ -148,6 +149,35 @@ class StageCueProgramTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"\['ending', 'rate'\] have no unit form"):
             self.program(NoStageCues(UNIT_STAGE_REASON, "op 2xx"), **CUE_OPTIONS, rate="engine", ending="success")
 
+    def test_unit_inputs_read_the_stage_pac_controls(self):
+        from webtools.core import sifac_stage_source
+
+        arcs = [{"data.pac": b"data"}, {"gimmick_data.gmk": b"gmk", "laser_data.lsb": b"lsb"}]
+        with patch.object(sifac_stage_source, "_read_pac", return_value=(b"raw", None)) as read_pac, \
+                patch.object(sifac_stage_source, "decoder_modules", return_value=["native"]), \
+                patch.object(sifac_stage_source, "_arc", side_effect=lambda data, native: arcs.pop(0)):
+            self.assertEqual(unit_inputs(Path("in/st101.pac"), "score.pac", expected_sha256="ab"),
+                             {"gimmicks": b"gmk", "lasers": b"lsb", "stage_id": "st101", "score": Path("score.pac")})
+        read_pac.assert_called_once_with(Path("in/st101.pac"), "ab")
+        arcs = [{"data.pac": b"data"}, {"laser_data.lsb": b"lsb"}]
+        with patch.object(sifac_stage_source, "_read_pac", return_value=(b"raw", None)), \
+                patch.object(sifac_stage_source, "decoder_modules", return_value=["native"]), \
+                patch.object(sifac_stage_source, "_arc", side_effect=lambda data, native: arcs.pop(0)), \
+                self.assertRaisesRegex(ValueError, "missing its original cue table"):
+            unit_inputs(Path("st101.pac"), "score.pac")
+
+
+class SceneModeTests(unittest.TestCase):
+    def test_the_scene_mode_is_the_stage_group_and_only_a_group_other_than_0_is_receipted(self):
+        """SCENE_MODE_RULE: st001-st019 0 (the previous value), st101-st112 1, st301-st312 2; a stand-in name 0."""
+        self.assertEqual(scene_mode(Path("in/st001.pac")), (0, None))
+        self.assertEqual(scene_mode(Path("st019.pac")), (0, None))
+        self.assertEqual(scene_mode(Path("in/st101.pac")),
+                         (1, {"rule": SCENE_MODE_RULE, "stage": "st101", "sceneMode": 1}))
+        self.assertEqual(scene_mode("st305.pac")[0], 2)
+        for name in ("st.pac", "x.pac", "stage/st010.pac", "st999.pac"):
+            with self.subTest(name=name):
+                self.assertEqual(scene_mode(Path(name)), (0, None))
 
 def unit_lanes():
     def event(kind, loop_mode=1, outcomes=(), **values):
@@ -398,7 +428,7 @@ class UnitPrepareStageTest(unittest.TestCase):
                                     ([{"label": "lane", "events": []}], {"rule": UNIT_STAGE_RULE,
                                                                          "reason": UNIT_STAGE_REASON}))
             stub(sifac_stage_emission, "parse_image_color_palette", [])
-            stub(sifac_stage_emission, "compile_program", surface)
+            self.program = stub(sifac_stage_emission, "compile_program", surface)
             stub(stage_scene_takes, "read_take_sources", {})
             self.takes = stub(stage_scene_takes, "compile_takes", ([], {"activations": []}))
             stub(sifac_native_stage, "build_motion_curves", [])
@@ -437,6 +467,8 @@ class UnitPrepareStageTest(unittest.TestCase):
         curve, = motion["materialCurves"]
         self.assertEqual(curve["keys"][-1][0], self.DURATION)
         self.assertEqual(receipt["materialEndKeys"], {"rule": MATERIAL_END_KEY_RULE, "moved": 1})
+        self.assertEqual(self.program.call_args.kwargs["scene_mode"], 1)  # SCENE_MODE_RULE: st101 is group 1
+        self.assertEqual(receipt["sceneMode"], {"rule": SCENE_MODE_RULE, "stage": "st101", "sceneMode": 1})
 
     def test_an_engine_song_never_compiles_the_unit_program(self):
         """op 201-212 refuse an engine song before its cue compile (test_stage_take_engine_lanes); its cue compile
@@ -472,7 +504,7 @@ _TOOLS = os.environ.get("SIFAC_TOOLS_DIR")
 @unittest.skipUnless(_LIVE_ZIP and _PACS and _TOOLS,
                      "Set SIFAC_TEST_LIVE_ZIP (the PS4 live.zip), SIFAC_TEST_STAGE_PAC_DIR and SIFAC_TOOLS_DIR.")
 class UnitStageSourceTest(unittest.TestCase):
-    """1210 (Aqours) on st101 through stage_cue_program with prepare_stage's inputs (proof 2026-12-12)."""
+    """1210 (Aqours) on st101 through stage_cue_tracks with prepare_stage's inputs (proof 2026-12-12)."""
 
     def test_1210_on_st101(self):
         import zipfile
@@ -498,11 +530,11 @@ class UnitStageSourceTest(unittest.TestCase):
             with self.assertRaisesRegex(NoStageCues, "") as caught:
                 stage_cue_tracks(timeline, stage["sourceCues"], **options)
             self.assertEqual(caught.exception.reason, UNIT_STAGE_REASON)
-            tracks, static, receipt = stage_cue_program(
-                timeline, stage["sourceCues"], unit={"gimmicks": controls["gimmick_data.gmk"],
-                                                     "lasers": controls.get("laser_data.lsb"), "stage_id": "st101",
-                                                     "score": score}, **options)
-        self.assertIsNone(static)
+            unit = unit_inputs(pac, score, expected_sha256=stage["sha256"])
+            self.assertEqual(unit, {"gimmicks": controls["gimmick_data.gmk"], "lasers": controls.get("laser_data.lsb"),
+                                    "stage_id": "st101", "score": score})
+            tracks, receipt = stage_cue_tracks(timeline, stage["sourceCues"], unit=unit, **options)
+        self.assertEqual(receipt["reason"], UNIT_STAGE_REASON)
         self.assertEqual(len(tracks), receipt["lanes"])
         self.assertEqual(receipt["chartTempo"], {"chart": "score_1210_00_natunotobira_ch1.scd", "mapsAgree": True,
                                                  "tempoRows": 1})

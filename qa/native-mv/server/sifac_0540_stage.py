@@ -17,7 +17,7 @@ from stage_scene_hierarchy import replace_sifac_stage, stage_fog_section
 from stage_monitor_emission import monitor_logo_curves
 from stage_shaft_scene import add_shaft_meshes, shaft_alpha_curves
 from stage_shader_emission import forward_point_lights
-from stage_static import stage_cue_program, stage_laser_schedule, unit_material_curves
+from stage_static import UNIT_STAGE_REASON, scene_mode, stage_cue_tracks, stage_laser_schedule, unit_material_curves
 from webtools.core import sifac_native_laser, sifac_native_stage, sifac_stage_emission
 from webtools.core import sifac_stage_material_motion, sifac_stage_program, sifac_stage_source
 from webtools.core.sifac_stage_timeline import check_stage_brightness
@@ -471,7 +471,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     gaps); a material take whose unrolled curves exceed the material program's limits is left out
     (``UNIT_MATERIAL_BUDGET_RULE``, receipt ``materialBudget``). An engine song keeps refusing op 201-212. A joint
     property a take binds twice with identical keys is read once (``stage_scene_takes.DUPLICATE_BINDING_RULE``,
-    st101 ``101_kaidan_01``; receipt ``duplicateBindings``). A 'monitor_' emission
+    st101 ``101_kaidan_01``; receipt ``duplicateBindings``). The material program's scene mode is the stage group of
+    the PAC's stage id (``stage_static.SCENE_MODE_RULE``: 0 for st001-st019 as before, 1 for st101-st112; receipt
+    ``sceneMode`` when not 0). A 'monitor_' emission
     material whose logo-mode emission differs from its MAD emission follows the song's monitor mode through
     ``_EmissiveColor`` curves (``stage_monitor_emission``; the receipt gains ``sourceMonitorEmission``). A drawn
     material whose program samples tEnvMap without a MAD file refuses the stage when it is on the stage emission shader
@@ -582,8 +584,9 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
     unit = None if engine_settings is not None else {
         "gimmicks": controls["gimmick_data.gmk"], "lasers": controls.get("laser_data.lsb"),
         "stage_id": Path(pac).stem, "score": score}
-    tracks, static_stage, unit_stage = stage_cue_program(stage_timeline, stage["sourceCues"], unit=unit,
-                                                         **cue_options)
+    tracks, cue_ledger = stage_cue_tracks(stage_timeline, stage["sourceCues"], unit=unit, **cue_options)
+    unit_stage = cue_ledger if cue_ledger is not None and cue_ledger["reason"] == UNIT_STAGE_REASON else None
+    static_stage = cue_ledger if unit_stage is None else None
     require(static_stage is None or engine_settings is None,
             "An engine song's stage timeline gives the stage no stage command, so its engine rules have nothing to drive.")
     if engine_receipt is not None:
@@ -594,9 +597,11 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
         lane_rules = {**({"loop0": "clip_end"} if l0_lane_ends else {}), **({"loop2": loop2} if loop2 != "lane" else {})}
         take_tracks = sifac_stage_program.compile_cues(stage_timeline, stage["sourceCues"], **cue_options,
                                                        take_lengths=_take_lengths(stage), **lane_rules)
+    stage_group, scene_receipt = scene_mode(pac)  # stage_static.SCENE_MODE_RULE: the stage group (0 for st001-st019)
     surface = sifac_stage_emission.compile_program(stage["sourceMaterialEmission"], stage["materialTakes"],
                                                   take_tracks if material_lane_ends else tracks,
-                                                  palette=palette, controller_palette=list(controller_palette), scene_mode=0)
+                                                  palette=palette, controller_palette=list(controller_palette),
+                                                  scene_mode=stage_group)
     ordinary_stage = {**stage, "sourceSpotlightRotations": {}}
     take_options = None
     unread = {}
@@ -832,7 +837,8 @@ def prepare_stage(source_dir, stock_stage, stage_shader, stock_cube, laser_shade
                              if end_keys else {}),
                           **({"unitStageProgram": unit_stage} if unit_stage is not None else {}),
                           **({"duplicateBindings": {"rule": DUPLICATE_BINDING_RULE, "takes": duplicate_bindings}}
-                             if duplicate_bindings else {})}
+                             if duplicate_bindings else {}),
+                          **({"sceneMode": scene_receipt} if scene_receipt is not None else {})}
 
 
 def main():
