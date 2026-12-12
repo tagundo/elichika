@@ -984,6 +984,26 @@ class ResumeRules(unittest.TestCase):
                 port_song.main([str(Path(folder) / "c.json"), str(Path(folder) / "w"), "--neighbour-pack", str(other)])
             self.assertEqual(calls[0][3], [other])
 
+    def test_changed_p10_archive_is_rebuilt_even_with_identical_inputs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run = self.run_in(folder)
+            pack = run.path("pack-test.sifasmv")
+            calls = []
+
+            def build():
+                calls.append(True)
+                pack.write_bytes(b"test")
+                return {"pack": pack.name, "bytes": 4, "sha256": sha256(b"test").hexdigest()}
+
+            run.step("P10", {}, [], build)
+            run.step("P10", {}, [], build)
+            self.assertEqual(len(calls), 1)
+            pack.write_bytes(b"fake")
+            run.step("P10", {}, [], build)
+            pack.unlink()
+            run.step("P10", {}, [], build)
+            self.assertEqual(len(calls), 3)
+
     def test_p0_and_p9_inputs_carry_their_rule(self):
         import port_song
         import sifac_port_register as register

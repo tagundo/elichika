@@ -5,6 +5,7 @@ A fake port_song script stands in for the real one (sifac_port_bulk.PORT_SONG is
 files port_song would, or fails the way port_song fails, by song id.
 """
 import fcntl
+import hashlib
 import io
 import json
 from contextlib import redirect_stdout
@@ -23,7 +24,7 @@ for path in (HERE, ROOT, ROOT / "modtools"):
 import sifac_port_bulk as bulk  # noqa: E402
 
 FAKE_PORT_SONG = r'''
-import json, sys
+import json, sys, hashlib
 from pathlib import Path
 args = sys.argv[1:]
 song, stage, work = args[args.index("--song") + 1], args[args.index("--stage") + 1], None
@@ -80,7 +81,7 @@ with timing.open("a") as stream:
     stream.write(json.dumps({"step": "P10", "rc": 0}) + "\n")
 (work / "pack").mkdir(exist_ok=True)
 (work / "pack" / "a.sifasmv").write_bytes(b"pack")
-(work / "steps" / "P10.json").write_text(json.dumps({"result": {"pack": "pack/a.sifasmv", "sha256": "ab" * 32,
+(work / "steps" / "P10.json").write_text(json.dumps({"result": {"pack": "pack/a.sifasmv", "sha256": hashlib.sha256(b"pack").hexdigest(),
                                                                 "bytes": 4}}))
 passed = song != "0002"
 (work / "steps" / "P11.json").write_text(json.dumps({"result": {"pass": passed, "gates": {
@@ -341,7 +342,7 @@ class Driver(unittest.TestCase):
         self.assertEqual(songs["0004"]["error"], "compose cue_table: NoStageCues: unit_stage_commands at 12.5 s")
         self.assertEqual(songs["0002"]["error"], "gates failed: ['G-INSTALL']")
         self.assertEqual(songs["0001"]["pack"], {"path": str(self.root.resolve() / "0001/pack/a.sifasmv"),
-                                                 "sha256": "ab" * 32, "bytes": 4})
+                                                 "sha256": hashlib.sha256(b"pack").hexdigest(), "bytes": 4})
         causes = {group["cause"]: group["songs"] for group in summary["failureGroups"]}
         self.assertEqual(causes, {"P11: gates failed: ['G-INSTALL']": ["0002"],
                                   "PC: PortError: <song> on st101: the stage cue lane for this series is not "
@@ -386,6 +387,25 @@ class Driver(unittest.TestCase):
         with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
             self.main("--songs", "0001", "--stage", "0001=st110")
 
+    def test_missing_or_same_size_corrupt_archive_is_rebuilt_and_never_used_as_neighbour(self):
+        args = ["--songs", "0001", "--stage", "0001=st011"]
+        self.assertEqual(self.main(*args)[0], 0)
+        pack = self.root / "0001/pack/a.sifasmv"
+        for count in (2, 3):
+            if count == 2:
+                pack.write_bytes(b"fake")
+            else:
+                pack.unlink()
+            self.assertFalse(bulk.neighbour_packs(json.loads(self.summary.read_text()), "0002", "st011"))
+            self.assertEqual(self.main(*args)[0], 0)
+            self.assertEqual(len(self.calls()), count)
+            self.assertEqual(pack.read_bytes(), b"pack")
+
+    def test_until_final_step_still_requires_passing_gates(self):
+        rc, _ = self.main("--songs", "0002", "--stage", "0002=st011", "--until", "P11")
+        self.assertEqual(rc, 1)
+        self.assertEqual(json.loads(self.summary.read_text())["songs"]["0002"]["status"], "gates-failed")
+
     def test_kept_delivered_songs_are_not_built_unless_included(self):
         self.assertEqual(sorted(bulk.KEPT_DELIVERED), ["0340", "0510", "0540", "0550"])
         stages = ["--stage", "0510=st011", "--stage", "0340=st011", "--stage", "0001=st011"]
@@ -427,7 +447,8 @@ class Driver(unittest.TestCase):
         def row(name, end, status="ok", stage="st011", **extra):
             path = folder / f"{name}.sifasmv"
             path.write_bytes(b"p")
-            return {"status": status, "stage": stage, "endUtc": end, "pack": {"path": str(path)}, **extra}
+            return {"status": status, "stage": stage, "endUtc": end, "gates": {"pass": True},
+                    "pack": {"path": str(path), "bytes": 1, "sha256": hashlib.sha256(b"p").hexdigest()}, **extra}
 
         summary = {"songs": {"0001": row("a", "2026-12-12T01:00:00Z"), "0002": row("b", "2026-12-12T03:00:00Z"),
                              "0003": row("c", "2026-12-12T02:00:00Z"), "0004": row("d", "2026-12-12T04:00:00Z"),

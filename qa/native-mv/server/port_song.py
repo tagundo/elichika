@@ -184,7 +184,15 @@ class Run:
         receipt_path = self.path("steps", f"{name}.json")
         if name not in self.force and receipt_path.is_file():
             receipt = json.loads(receipt_path.read_text())
-            if receipt.get("inputsSha256") == inputs_sha and all(
+            # Older P10 receipts have no declared outputs. Check the actual archive as well
+            # as the inputs so a deleted, truncated or replaced file forces a fresh pack.
+            valid_pack = True
+            if name == "P10":
+                pack = receipt.get("result") or {}
+                path = self.path(pack.get("pack", ""))
+                valid_pack = (path.is_file() and path.stat().st_size == pack.get("bytes")
+                              and file_sha256(path) == pack.get("sha256"))
+            if valid_pack and receipt.get("inputsSha256") == inputs_sha and all(
                     self.path(rel).is_file() and file_sha256(self.path(rel)) == sha
                     for rel, sha in receipt.get("outputs", {}).items()):
                 self.state[name] = receipt.get("result")

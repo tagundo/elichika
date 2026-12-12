@@ -65,6 +65,7 @@ Neither check coordinates with other workloads that share the disk or the cgroup
 import argparse
 from datetime import datetime, timezone
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -270,7 +271,7 @@ def fresh_work(work, logs, song, *, reason, previous=None, keep_work=False):
             record["intakeMovedTo"] = str(intake.rename(intake.with_name(f"{intake.name}.stale-{stamp}")))
         return record
     archive = Path(logs) / f"{song}.work-{stamp}"
-    kept = [Path(item) for item in FAILED_KEEP if (work / item).exists()]
+    kept = [Path(item) for item in KEEP if (work / item).exists()]
     kept += [path.relative_to(work) for path in work.rglob("*")
              if path.name.endswith(KEEP_SUFFIXES) and path.is_file() and not path.is_symlink()]
     for rel in dict.fromkeys(kept):
@@ -443,13 +444,44 @@ def wait_group(process, timeout, poll=0.2):
     return (None if timed_out else process.returncode), usage.ru_maxrss * 1024
 
 
+def pack_matches(pack):
+    """Match a complete pack receipt, including when a previous run is resumed."""
+    if not isinstance(pack, dict) or not isinstance(pack.get("path"), str):
+        return False
+    path = Path(pack["path"])
+    try:
+        if not path.is_file() or path.stat().st_size != pack.get("bytes"):
+            return False
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(1 << 20), b""):
+                digest.update(block)
+        return digest.hexdigest() == pack.get("sha256")
+    except OSError:
+        return False
+
+
+def reusable(row, stage, until):
+    if row.get("status") != "ok" or row.get("stage") != stage or row.get("until") != until:
+        return False
+    if until in (None, "P11") and not (row.get("gates") or {}).get("pass"):
+        return False
+    return until not in (None, "P10", "P12", "P11") or pack_matches(row.get("pack"))
+
+
 def neighbour_packs(summary, song, stage, limit=NEIGHBOURS):
     """The packs of the latest `limit` other songs whose row is "ok" on `stage` (a full run, not --until), newest
     first, that are still on disk."""
     rows = [(row.get("endUtc") or "", other, row["pack"]["path"]) for other, row in summary["songs"].items()
             if other != song and row.get("status") == "ok" and row.get("stage") == stage and not row.get("until")
             and isinstance(row.get("pack"), dict) and row["pack"].get("path")]
-    return [path for _, _, path in sorted(rows, reverse=True) if Path(path).is_file()][:limit]
+    chosen = []
+    for _, other, path in sorted(rows, reverse=True):
+        if len(chosen) >= limit:
+            break
+        if reusable(summary["songs"][other], stage, None):
+            chosen.append(path)
+    return chosen
 
 
 def run_song(song, stage, args, log, neighbours=()):
@@ -491,7 +523,14 @@ def run_song(song, stage, args, log, neighbours=()):
     row.update(pack=pack and {"path": str(work / pack["pack"]), "sha256": pack["sha256"], "bytes": pack["bytes"]},
                gates=gates)
     if args.until:
-        return {**row, "status": "ok", "until": args.until}
+        row["until"] = args.until
+    if args.until not in (None, "P10", "P12", "P11"):
+        return {**row, "status": "ok", "pack": None, "gates": None}
+    if not pack_matches(row["pack"]):
+        error = "missing pack or P10 size/SHA-256 mismatch"
+        return {**row, "status": "failed", "step": "P10", "error": error, "cause": f"P10: {error}"}
+    if args.until in ("P10", "P12"):
+        return {**row, "status": "ok", "gates": None}
     if not gates or not gates["pass"]:
         failed = sorted(name for name, passed in ((gates or {}).get("gates") or {}).items() if not passed)
         error = f"gates failed: {failed}" if gates else "no gate results (steps/P11.json)"
@@ -592,8 +631,7 @@ def run_all(args, order, stages):
             write_summary(args.summary, summary)
             continue
         done = summary["songs"][song]
-        if (not args.redo and done.get("status") == "ok" and done.get("stage") == stages[song]
-                and done.get("until") == args.until):
+        if not args.redo and reusable(done, stages[song], args.until):
             continue
         short = shortfall(args, args.space_roots)
         if short is not None:
