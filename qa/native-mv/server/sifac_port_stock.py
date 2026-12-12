@@ -128,12 +128,15 @@ def template_body(master_db, catalog_db, template):
     return deps
 
 
-def fetch(stock, table, asset, role, *, expected=None, pack_roots=()):
-    """Read one stock Unity asset by catalog identity (local pack caches first, then the game's resolver)."""
+def fetch(stock, table, asset, role, *, expected=None, pack_roots=(), catalog="asset_a_en.db"):
+    """Read one stock Unity asset by catalog identity (local pack caches first, then the game's resolver).
+
+    catalog: the GL asset catalog that names the pack, asset_a_en.db (Android, the default) or asset_i_en.db (iOS)."""
     from webtools.core import mv_studio_game as game
 
+    check(catalog in ("asset_a_en.db", "asset_i_en.db"), f"Choose a GL English asset catalog, not {catalog!r}.")
     catalogs = game._gl_android_catalog_path(Path(stock) / "assets/db/gl")
-    with _connect(catalogs / "asset_a_en.db") as db:
+    with _connect(catalogs / catalog) as db:
         descriptor = game._resource(db, table, asset, role)
         check(descriptor is not None, f"The stock catalog has no {table} row {asset!r}.")
         game._link_bundle_packs(db, [descriptor])

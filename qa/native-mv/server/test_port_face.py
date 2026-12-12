@@ -134,14 +134,14 @@ class Hooks(unittest.TestCase):
 
     def test_p7_plan_carries_the_rules(self):
         _, inputs, outputs = self.plan(self.config)
-        self.assertEqual(sorted(inputs), ["P6", "body", "camera", "charaBtlb", "face", "faceMap", "faceRule", "lipModule",
+        self.assertEqual(sorted(inputs), ["P6", "body", "camera", "charaBtlb", "effects", "face", "faceMap", "faceRule", "lipModule",
                                           "lipProfile", "lipRule", "lyrics", "template"])
         self.assertEqual(json.loads(inputs["face"])["profile"], "base")
-        self.assertEqual(outputs, ["p7-timeline.unity3d", "p7-face.json", "p7-lips.json"])
+        self.assertEqual(outputs, ["p7-timeline.unity3d", "p7-face.json", "p7-effects.json", "p7-lips.json"])
         _, inputs_off, outputs_off = self.plan({**self.config, "lipContext": False, "face": {"profile": "off"}})
         self.assertNotIn("lipProfile", inputs_off)
         self.assertEqual(json.loads(inputs_off["face"])["profile"], "off")
-        self.assertEqual(outputs_off, ["p7-timeline.unity3d", "p7-face.json"])
+        self.assertEqual(outputs_off, ["p7-timeline.unity3d", "p7-face.json", "p7-effects.json"])
 
     def test_p12_inputs_carry_the_rules(self):
         run, _, _ = self.plan({**self.config, "stage": {"ledger": "/stage-ledger.json"}})

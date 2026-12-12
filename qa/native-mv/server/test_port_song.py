@@ -1078,9 +1078,12 @@ class ChorusSheet(unittest.TestCase):
                 run.path(name).parent.mkdir(parents=True, exist_ok=True)
                 run.path(name).write_bytes(name.encode())
             seen = {}
+            shells = {"android": b"shell a", "ios": b"shell i"}
             with mock.patch.object(register, "build_fixture", lambda *a, **k: seen.update(k) or {"liveId": 93690}), \
-                    mock.patch.object(port_song, "source_x", lambda run: [0.0]):
+                    mock.patch.object(port_song, "source_x", lambda run: [0.0]), \
+                    mock.patch.object(port_song, "stage_effect_shells", lambda run: shells):
                 port_song.p9_register(run)
+                self.assertIs(seen["stage_effect"], shells)  # SHELL_RULE: every port binds the neutral shell
                 self.assertEqual(seen["audio"], {"music": (b"p6/music_90690.acb", b"p6/music_90690.awb"),
                                                  "preview": (b"p6/music_90690_SABI.acb", b"p6/music_90690_SABI.awb")})
                 run.state["P6"].pop("preview")  # a P6 receipt from before PREVIEW_RULE

@@ -222,6 +222,8 @@ def derive(song, *, inventory, host, stages, stage_id, revision=1, tools=None, r
         "stageBtlb": _one_file(record["timelines"]["stage"], "stage timeline"),
         "stage": _stage_entry(stages, stage_id, host, music["slots"], tools, registry_path),
         "tools": tools,
+        # D16: only a song with a timeline named after another id gets the key (every other config is unchanged).
+        **({"folderTimelines": folders} if (folders := source.folder_timelines(song, record)[0]) else {}),
     }
 
 

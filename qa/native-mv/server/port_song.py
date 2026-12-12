@@ -50,17 +50,23 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
                   eye expressions (data/sifac_face_map.json carriers) and gaze go on the Member<k> Eye/Gaze lanes,
                   each lane grown by copies of its own clip until every cue has a clip (GROW_RULE; the MV install
                   check's face copy rule) -> WORK/p7-face.json; a slot whose face fails gets no face cue and a
-                  ledger row
+                  ledger row. Then, for solo and group ports
+                  (sifac_port_effects.P7_RULE): every direct child of a StageEffect / MemberEffect / PropEffect
+                  quality category group the port does not fill is detached (the client's LiveQualityOperator
+                  overrides their mutes), and the root gets FixedLength = the song length (p7-effects.json)
   P1  stage       the op 60 stage brightness gate (every played value 100), then the selected stage library's compose
                   command on this song's BTLB / score / Timeline / camera / clock; the controller palette reads are
                   recorded (CONTROLLER_RULE: colour code 1 reads the centre member, a stand-in P12 ledgers)
   P9  register    a fresh GL fixture with the song registered (sifac_port_register.build_fixture); member rows from
                   the template's live_member_mapping_id, formation by sifac_port_formation (the middle slot is the
                   centre, the other slots take the template rows on the side of their P3 source median X,
-                  card_position = position; warnings are ledgered)
+                  card_position = position; warnings are ledgered); the neutral stage-effect shell of every hand-made
+                  pack replaces the template song's effect under a per-song key (sifac_port_effects.SHELL_RULE)
   P10 pack        build_mv_song_pack.build_package (--stage-pac --shared-directional, node-scaling proof required)
-  P12 ledger      sifac_port_rows + sifac_port_ledger (every enumerated source record has one state and a reason)
-  P11 gates       G-NS (pinned fixed gate), G-SM, G-LIGHT, G-LEDGER, G-SIZE, G-INSTALL, G-LIPS (when P7
+  P12 ledger      sifac_port_rows + sifac_port_ledger (every enumerated source record has one state and a reason),
+                  with the rows of sifac_port_effects (detached donors, length, stage effect, the D22 flare
+                  deferred) and of FOLDER_TIMELINE_RULE (D16, 1370)
+  P11 gates       G-NS (pinned fixed gate), G-SM, G-LIGHT, G-LEDGER, G-SIZE, G-FX, G-INSTALL, G-LIPS (when P7
                   calibrated the lips), G-FACE -> WORK/gates.json; the MV install check (mv_studio_native_assets.
                   _validate_timeline of the shipped Timeline against WORK/cache/timeline.unity3d) runs once and feeds
                   G-INSTALL's "timeline" scenario and G-FACE (f);
@@ -731,7 +737,27 @@ def _p7_rules(run):
 
 
 def _p7_outputs(run):
-    return ["p7-timeline.unity3d", "p7-face.json", *(["p7-lips.json"] if _lip_enabled(run) else [])]
+    return ["p7-timeline.unity3d", "p7-face.json", "p7-effects.json", *(["p7-lips.json"] if _lip_enabled(run) else [])]
+
+
+def p7_port_effects(run):
+    """P7 (solo or group), then the donor-effect and length rules on its Timeline (sifac_port_effects.P7_RULE): every
+    unfilled direct child of the StageEffect / MemberEffect / PropEffect category groups detached, FixedLength
+    m_FixedDuration = the song length. Receipt p7-effects.json."""
+    import sifac_port_effects as effects
+
+    result = p7_timeline(run)
+    out = run.path("p7-timeline.unity3d")
+    try:
+        raw, receipt = effects.apply_timeline_rules(out.read_bytes(), duration=run.state["P6"]["durationSeconds"])
+    except effects.EffectsError as error:
+        raise PortError(f"{run.config['song']}: the donor-effect / length rules refused the P7 Timeline: {error}") \
+            from error
+    out.unlink()
+    out.write_bytes(raw)
+    run.path("p7-effects.json").write_text(json.dumps(receipt, indent=1) + "\n")
+    return {**result, "sha256": receipt["sha256"],
+            "effects": {key: receipt[key] for key in ("rule", "stageSlot", "kept", "detached", "duration")}}
 
 
 SLOT_RUNNER = "stage_compose_slot.py"
@@ -889,8 +915,17 @@ def p9_register(run):
         profile_live=c.get("sifasMatchLive"), updated_at=int(c["buildEpoch"]),
         seed="sifac-port/" + sha256(canonical([c["song"], run.state["P0"]["inputs"]]).encode()).hexdigest(),
         slots=p0["music"]["slots"], source_x=source_x(run), source_group=p0["music"]["group"],
-        source_unit=p0["music"].get("unit"))
+        source_unit=p0["music"].get("unit"), stage_effect=stage_effect_shells(run))
     return receipt
+
+
+def stage_effect_shells(run):
+    """The neutral stage-effect shell of both platforms (sifac_port_effects.SHELL_RULE), built from the stock '`fg'."""
+    import sifac_port_effects as effects
+
+    shells, receipt = effects.stage_effect_shells(run.config["stock"])
+    run.path("p9-stage-effect.json").write_text(json.dumps(receipt, indent=1) + "\n")
+    return shells
 
 
 def source_x(run):
@@ -1066,8 +1101,13 @@ def p12_ledger(run):
     motion_rows, motion_records = sifac_port_motion_rows.dropped_track_rows(song, run.state["P3"])
     all_rows += motion_rows
     enumerated = sorted({*enumerated, *motion_records})
+    import sifac_port_effects as effects  # donor effects, length, stage-effect shell, flare D22 (fx1-fx3)
+
+    all_rows += effects.ledger_rows(song, p7=p7, p9=p9, flare_events=sum(event["type"] == 100
+                                                                        for event in btlb["events"]))
+    all_rows += folder_timeline_rows(song, c.get("folderTimelines"), stage_source=btlb.get("source_path"))
     pack_timeline = _pack_timeline(run)
-    donors = donor_rows(timeline_tracks(pack_timeline))
+    donors = donor_rows(timeline_tracks(pack_timeline), detached=effects.detached_paths(p7))
     if run.path("p7-face.json").is_file():  # sifac_port_face: face rows per slot, F0
         import sifac_port_face
 
@@ -1128,6 +1168,7 @@ def p11_gates(run):
     results.append(gates.gate_size(pack))
     shipped = _pack_timeline(run)
     timeline_check = install_check(shipped, run.path("cache/timeline.unity3d").read_bytes())
+    results.append(gate_fx(run, pack, catalog, shipped))
     if c.get("installScenarios", True):
         results.append(gates.gate_install(c["stock"], pack, run.state["P9"]["liveId"], run.path("."),
                                           previous=[Path(p) for p in c.get("previousPacks", ())],
@@ -1144,6 +1185,29 @@ def p11_gates(run):
                 "gates": results}
     run.path("gates.json").write_text(json.dumps(document, indent=1, default=str) + "\n")
     return {"pass": document["pass"], "gates": {item["gate"]: item["pass"] for item in results}}
+
+
+def gate_fx(run, pack, catalog, shipped):
+    """G-FX (sifac_port_effects.gate_effects) on the shipped Timeline and catalog."""
+    import nodescale_safe
+    import sifac_port_effects as effects
+
+    return effects.gate_effects(shipped, catalog, nodescale_safe.pack_payloads(pack),
+                                duration=run.state["P6"]["durationSeconds"], p9=run.state["P9"])
+
+
+def folder_timeline_rows(song, timelines, *, stage_source=None):
+    """P12 rows of FOLDER_TIMELINE_RULE (D16): a timeline named after another song id, read as the song's own. The
+    stage BTLB the port read must itself carry a source path in the song's folder (stage_source: its parsed path)."""
+    from sifac_port_ledger import row
+    from sifac_port_source import FOLDER_TIMELINE_RULE, source_folder
+
+    for item in timelines or ():
+        check(item["kind"] != "stage" or source_folder(stage_source) == song,
+              f"{song}: the stage timeline read at P0 has the source path {stage_source!r}, not one in its own folder "
+              "(FOLDER_TIMELINE_RULE).")
+    return [row(f"song:{song}/folderTimeline/{item['file']}", "timeline.folderName", "approximated",
+                reason=FOLDER_TIMELINE_RULE, target=item) for item in timelines or ()]
 
 
 def _pack_catalog(pack):
@@ -1289,6 +1353,8 @@ def step_plan(run):
 
     A step's inputs carry the version of its rule (P0: the chart rule, P9: the member rows and menu row rule, P12: the
     compose rule rows), so a WORK made before a rule change runs that step again instead of resuming its old result."""
+    import sifac_port_effects as effects
+
     c = run.config
     src = lambda name: run.path("src", name)  # noqa: E731
     p0 = Path(c["inputs"]["p0"])
@@ -1319,20 +1385,23 @@ def step_plan(run):
         ("P7", lambda: {"template": run.path("cache/timeline.unity3d"), "body": run.path("p3/body1.unity3d"),
                         "camera": src(c["camera"]), "lyrics": src(c["lyrics"]), "P6": canonical(run.state["P6"]),
                         **({"bodies": canonical(run.state["P3"])} if len(run.state["P2"]["roster"]) > 1 else {}),
-                        **slot_rule(run), **_p7_rules(run)},
-         lambda: _p7_outputs(run), p7_timeline),
+                        **slot_rule(run), **_p7_rules(run), "effects": effects.P7_RULE},
+         lambda: _p7_outputs(run), p7_port_effects),
         ("P1", lambda: {"btlb": src(c["stageBtlb"]), "timeline": run.path("p7-timeline.unity3d"),
                         "stage": canonical(c["stage"])},
          lambda: ["p1/compose/timeline.unity3d", "p1/layers/r6-stage.unity3d"], p1_stage),
         ("P9", lambda: {"timeline": run.path("p1/compose/timeline.unity3d"), "stage": run.path("p1/layers/r6-stage.unity3d"),
-                        "bodies": canonical(run.state["P3"]), "epoch": c["buildEpoch"], "rule": P9_RULE},
+                        "bodies": canonical(run.state["P3"]), "epoch": c["buildEpoch"], "rule": P9_RULE,
+                        "effects": effects.SHELL_RULE},
          lambda: ["p9-fixture/registration.json"], p9_register),
         ("P10", lambda: {"fixture": run.path("p9-fixture/registration.json"), "pac": Path(c["stage"]["pac"])},
          lambda: [], p10_pack),
         ("P12", lambda: {"pack": canonical(run.state["P10"]), "stageLedger": Path(c["stage"]["ledger"]),
-                         "faceLedger": "face.grow/2", "rule": P12_RULE, "faceRule": FACE_RULE, "lipRule": LIP_RULE},
+                         "faceLedger": "face.grow/2", "rule": P12_RULE, "faceRule": FACE_RULE, "lipRule": LIP_RULE,
+                         "effects": [effects.P7_RULE, effects.SHELL_RULE, effects.FLARE_RULE],
+                         **({"folderTimelines": canonical(c["folderTimelines"])} if c.get("folderTimelines") else {})},
          lambda: ["ledger.json"], p12_ledger),
-        ("P11", lambda: {"pack": canonical(run.state["P10"]), "ledger": run.path("ledger.json"),
+        ("P11", lambda: {"pack": canonical(run.state["P10"]), "ledger": run.path("ledger.json"), "fx": "G-FX/1",
                          **({"neighbours": [file_sha256(path) for path in run.neighbours]} if run.neighbours else {})},
          lambda: ["gates.json"], p11_gates),
     ]
