@@ -11,6 +11,7 @@ never committed):
   SIFAC_TEST_GROUP_0220_CONFIG  its config (stock root, stage registry entry, build epoch)
   SIFAC_TEST_STOCK_MASTERDATA   the stock GL masterdata.db (expected template rows are read from it)
 """
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -179,6 +180,26 @@ class LinkParts(studio.StudioCase):
         self.assertEqual(receipt["menuStage"], {"template": PICKER, "song": PICKER})
         self.assertEqual(studio.query(self.master, "SELECT live_stage_master_id FROM m_live_mv WHERE live_id=? "
                                                    "ORDER BY position", (self.live_id,)), [(PICKER,), (101,)])
+
+    def test_the_stage_model_key_is_per_song(self):
+        """STAGE_KEY_RULE: the same stage bytes give each song its own key (bulk 1212: one key from the bytes alone made
+        the second mu's st011 install conflict on asset_a_*.db/stage)."""
+        stage = b"UnityFS\0song stage"
+        receipt = self.link(stage=stage)
+        key = register.stage_model_key(stage, self.live_id)
+        self.assertEqual(receipt["stageModelKey"], key)
+        self.assertEqual(receipt["stageKeyRule"], register.STAGE_KEY_RULE)
+        self.assertEqual(key, "mvstage_" + sha256(stage + f"/live/{self.live_id}".encode()).hexdigest()[:16])
+        self.assertNotEqual(key, "mvstage_" + sha256(stage).hexdigest()[:16])
+        self.assertNotEqual(key, register.stage_model_key(stage, self.live_id + 1))
+        self.assertRegex(key, r"\Amvstage_[0-9a-f]{16}\Z")  # the form the link step and Remove MV recognise
+        self.assertEqual(studio.query(self.master, "SELECT stage_model_asset_path FROM m_live_stage WHERE id=?",
+                                      (receipt["sceneStageId"],)), [(key,)])
+        with studio.closing_db(self.gl / "asset_a_en.db") as db:
+            self.assertEqual(db.execute("SELECT pack_name FROM stage WHERE asset_path=?", (key,)).fetchall(),
+                             [(receipt["stagePack"],)])
+        with self.assertRaises(register.RegisterError):
+            register.stage_model_key(stage, 0)
 
     def test_deck_stages_follow_the_stock_layout(self):
         # The stock decks of the real templates (12035, 10015) with the st011 picker give the delivered layout.

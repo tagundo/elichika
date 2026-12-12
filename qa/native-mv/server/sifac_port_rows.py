@@ -79,7 +79,9 @@ def entry_rows(song, entries, *, used):
     return rows
 
 
-def music_rows(song, music):
+def music_rows(song, music, preview=None):
+    """The s_music_datas field rows. preview: the P6 receipt; with a chorus sheet (port_song PREVIEW_RULE) the
+    +0x114 window start cut it, ledgered approximated (gap G7: the field's consumer is not traced)."""
     unit = music.get("unit")
     rows = [row(f"song:{song}/music/+0x14", "music.unit", "converted",
                 handler="sifac_port_profile (checks the cast's unit / group / solo / other case)",
@@ -90,6 +92,14 @@ def music_rows(song, music):
                 target={"sourceFrameAtAudioZero": music["sourceFrameAtAudioZero"]}),
             row(f"song:{song}/music/+0x10C", "music.window", "unread",
                 reason=f"Two int32 values {music['fieldsAt0x10C']} (fade-like); their consumer is not traced."),
+            row(f"song:{song}/music/+0x114", "music.preview", "approximated",
+                handler="prepare_sifac_song_audio --preview-start (port_song PREVIEW_RULE)",
+                target={"sheet": preview["preview"], "startSeconds": preview["previewStartSeconds"],
+                        "startSample": preview["previewStartSample"], "samples": preview["previewSamples"]},
+                reason=f"The chorus sheet starts at the source preview window candidate "
+                       f"{music['previewWindowCandidateUs']} us (start, end); the window's consumer is not traced "
+                       "(gap G7), and its length is the stock _SABI template's, not the window's.")
+            if preview and preview.get("preview") else
             row(f"song:{song}/music/+0x114", "music.preview", "input-missing",
                 reason=f"Preview window candidate {music['previewWindowCandidateUs']} us is unconfirmed (gap G7); "
                        "no preview start is invented, the song uses its full cue for preview.")]

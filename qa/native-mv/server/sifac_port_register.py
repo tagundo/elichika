@@ -4,7 +4,8 @@ register_song() runs mv_studio_manage.register_mv_song on a template live, then 
   - one body live_timeline row per template body dependency, each a copy of the template's stock row with the song's
     retargeted body pack (the Timeline keeps its native dependency order: position k -> dependency k);
   - the song's stage bundle as a new m_live_stage row (a copy of the picker stage whose scene the stage shell keeps),
-    under the per-song id 1900000000 + live id, and the live:<stage id> package;
+    under the per-song id 1900000000 + live id, and the live:<stage id> package; its stage model key is per song too
+    (STAGE_KEY_RULE), so two ports on the same stage never add the same asset row with different packs;
   - the MV deck (DECK_RULE): m_live_mv gets the template's stock deck length (three rows on GL), the picker stage at
     position 1 and the template's other deck stages after it, every row on the song's 3D asset. A one-row deck
     installs but the stock client's MV screen loads forever (bulk 0690 B1, 2026-12-12);
@@ -42,6 +43,11 @@ STAGE_ID_BASE = 1900000000
 # settings). A one-row deck installs, but the stock client's MV screen loads forever (the bulk 0690 B1 report,
 # 2026-12-12). The device-proven layout (0540 R29 revise_sifac_0540_pack.STANDALONE_STAGE_SLOTS, Daring R18c, 0550 R6,
 # Susume R19): the song's picker stage first, then the template's stock deck stages, all on the song's one 3D asset.
+# Every port_song pack publishes its own encrypted stage pack. The stock st011 stage bytes are the same for every mu's
+# song, so a key from the stage bytes alone (the first form) made two songs add one asset_a_*.db 'stage' row with
+# different pack names, and the second install was refused (bulk 1212: 0690 B1, then 0200 or 0510).
+STAGE_KEY_RULE = ("sifac-port-stage-key/2: m_live_stage.stage_model_asset_path = 'mvstage_' + "
+                  "sha256(stage bundle + '/live/<live id>')[:16], one key per song")
 DECK_RULE = ("sifac-port-deck/1: m_live_mv has as many rows as the template live's stock deck; position 1 is the "
              "picker stage, positions 2.. the template's other deck stages in their stock order; every row names the "
              "song's 3D asset")
@@ -98,6 +104,13 @@ def stage_master_id(live_id):
     return STAGE_ID_BASE + live_id
 
 
+def stage_model_key(stage, live_id):
+    """The song's own stage model key (STAGE_KEY_RULE): from the stage bytes and the live id, so two ports on one
+    stage never share it."""
+    check(isinstance(live_id, int) and live_id > 0, "Choose the song's live id.")
+    return "mvstage_" + sha256(bytes(stage) + f"/live/{live_id}".encode()).hexdigest()[:16]
+
+
 def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, stage_stock, picker_stage,
                profile_live=None, updated_at=None, slots=None, source_x=None, source_group=None, source_unit=None):
     """Link bodies, stage, roster and profile into the registered song (one transaction). slots (SIFAC chara ids in
@@ -121,7 +134,7 @@ def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, sta
               "The picker stage is not the scene the song stage keeps.")
         check(db.execute("SELECT 1 FROM m_live_stage WHERE id=?", (stage_id,)).fetchone() is None,
               f"m_live_stage {stage_id} is already in use.")
-        stage_key = "mvstage_" + sha256(stage).hexdigest()[:16]
+        stage_key = stage_model_key(stage, live_id)
         stage_pack = publish(native.encrypt_bytes(stage))
         body_packs = [publish(native.encrypt_bytes(body)) for body in bodies]
         new_keys = [native.unique_key(db, manage._asset_schemas("gl")) for _ in bodies]
@@ -228,7 +241,7 @@ def link_parts(root, live_id, *, template, roster, bodies, body_keys, stage, sta
             db.execute(f"UPDATE {manage.SONGS} SET updated_at=? WHERE live_id=?", (updated_at, live_id))
         return {"assetId": asset_id, "pickerStageId": picker_stage, "sceneStageId": stage_id, "scene": part[0],
                 "timelineKey": timeline_key, "bodyKeys": new_keys, "bodyPacks": [pack[0] for pack in body_packs],
-                "stagePack": stage_pack[0], "stageModelKey": stage_key,
+                "stagePack": stage_pack[0], "stageModelKey": stage_key, "stageKeyRule": STAGE_KEY_RULE,
                 "roster": [[position, member, suit] for position, member, suit in roster],
                 "templateMappingId": mapping_id, "formation": formation, "memberMapping": mapped,
                 "menuStage": {"template": menu_from, "song": picker_stage},

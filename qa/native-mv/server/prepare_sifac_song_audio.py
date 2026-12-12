@@ -76,11 +76,15 @@ def soundtrack(args, scratch, output):
         preview = sheet + "_SABI"
         template = (_read(args.preview_acb, ".acb", decoder.MAX_ACB_BYTES),
                     _read(args.preview_awb, ".awb", decoder.MAX_AWB_BYTES))
+        # The stock preview length (the template _SABI waveform), as MV Studio and the 0540 build cut theirs.
+        length = writer.template_info(*template)["sampleCount"]
         excerpt = writer.make_preview(pcm, *template, sheet=preview, start_seconds=args.preview_start,
-                                      beat=beat, guid=guid(preview), scratch_dir=scratch)
+                                      beat=beat, length_samples=length, guid=guid(preview), scratch_dir=scratch)
+        check(excerpt["awb"] is not None, "The preview template does not produce an external AWB.")
         save(preview, excerpt)
-        proof.update(preview=preview, previewStartSample=excerpt["startSample"],
-                     previewSamples=excerpt["sampleCount"], previewSnrDb=round(excerpt["snrDb"], 2))
+        proof.update(preview=preview, previewStartSeconds=args.preview_start, previewStartSample=excerpt["startSample"],
+                     previewSamples=excerpt["sampleCount"], previewTemplateSamples=length,
+                     previewSnrDb=round(excerpt["snrDb"], 2))
     return proof
 
 

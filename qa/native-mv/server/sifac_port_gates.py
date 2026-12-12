@@ -15,13 +15,17 @@ G-LEDGER  sifac_port_ledger.gate: no UNMAPPED / NO_REASON / CONFLICT / DONOR / S
 G-SIZE    pack bytes <= the MV install limit (mv_song_pack.MAX_ARCHIVE, 512 MiB: Install MV, the admin upload and the
           song library all accept that size). Over 96 MiB (the old device-QA relay lane) is reported as relayLane only.
 G-INSTALL offline install scenarios on a copy of the stock root: fresh, repeat (no change), remove, reinstall.
+          Neighbours (other songs' packs built on the same stage, e.g. the bulk driver's earlier ports) are installed
+          first: two ports must install side by side (bulk 1212: every mu's st011 port added one shared stage key with
+          its own pack, so the second install was refused), and removing this song must leave them whole.
           The pack is an MV file, so remove uses Remove MV (mv_song_remove), as a player would; MV Studio's own
           removal refuses MV-file installs. After it, every GL catalog row (and userdata.db, when present) must be
-          exactly as before the song's first install. After the fresh install and the reinstall the song must carry
+          exactly as before the song's first install, no pack file that was there before it may be gone, and every
+          neighbour must still pass the MV catalog check. After the fresh install and the reinstall the song must carry
           every MV catalog structure the stock MV lives have (sifac_mv_catalog_check: the three-row m_live_mv deck,
           resolvable timeline / stage / effect / sound / jacket assets in the packages the client downloads, the
-          member mapping, member_unit against the cast, dictionary keys); its notes (a chorus sheet outside main)
-          are reported, not failed.
+          member mapping, member_unit against the cast, dictionary keys, a _SABI chorus sheet of its own in main);
+          its notes are reported, not failed.
 G-REPRO   two builds from clean inputs give the same pack sha256.
 """
 
@@ -268,8 +272,14 @@ def mv_catalog(root, live_id):
     return {"rule": result["rule"], "deck": result["deck"], "notes": result["notes"]}
 
 
-def gate_install(stock, pack, live_id, workdir, previous=()):
-    """Offline install scenarios on one copy of the stock root (sequential, to bound disk use)."""
+def _static_files(root):
+    folder = Path(root) / "static"
+    return {path.name for path in folder.iterdir()} if folder.is_dir() else set()
+
+
+def gate_install(stock, pack, live_id, workdir, previous=(), neighbours=()):
+    """Offline install scenarios on one copy of the stock root (sequential, to bound disk use). previous: older packs
+    of this song (installed first, then upgraded). neighbours: other songs' packs (installed before everything)."""
     import mv_song_pack
     import mv_song_remove
     from database_maintenance import guard
@@ -277,16 +287,19 @@ def gate_install(stock, pack, live_id, workdir, previous=()):
     pin = _sha(pack)
     scenarios = []
     baseline = []  # the catalogs before the song's first install (a previous pack of the song, or the fresh one)
+    files = []  # the pack files in static/ at that moment
+    neighbour_lives = []
     with TemporaryDirectory(prefix="port-install-", dir=workdir) as temporary, \
             _backup_root(Path(temporary) / "backups"):
         root = Path(temporary) / "root"
         shutil.copytree(stock, root)
 
         def install(path, digest):
-            before = None if baseline else _catalog_digests(root)
+            before = None if baseline else (_catalog_digests(root), _static_files(root))
             result = mv_song_pack.install_package(root, path, expected_sha256=digest)
             if before is not None and result.get("liveId") == live_id:
-                baseline.append(before)
+                baseline.append(before[0])
+                files.append(before[1])
             return result
 
         def record(name, function):
@@ -296,6 +309,16 @@ def gate_install(stock, pack, live_id, workdir, previous=()):
             except Exception as error:  # noqa: BLE001 - each scenario is reported
                 scenarios.append({"scenario": name, "ok": False, "error": f"{type(error).__name__}: {error}"})
 
+        def neighbour(path):
+            result = mv_song_pack.install_package(root, path, expected_sha256=_sha(path))
+            if result.get("liveId") in (None, live_id):
+                raise ValueError(f"the neighbour pack {Path(path).name} is not another song's pack "
+                                 f"(live {result.get('liveId')})")
+            neighbour_lives.append(result["liveId"])
+            return {"pack": Path(path).name, "install": _brief(result)}
+
+        for index, other in enumerate(neighbours):
+            record(f"neighbour-{index}", lambda other=other: neighbour(other))
         for index, older in enumerate(previous):
             record(f"previous-{index}", lambda older=older: {"install": _brief(install(older, _sha(older)))})
 
@@ -329,12 +352,16 @@ def gate_install(stock, pack, live_id, workdir, previous=()):
             if changed:
                 raise ValueError(f"the removal left the catalogs different from before the install "
                                  f"(table: [rows before, rows after]): {changed}")
+            gone = sorted(files[0] - _static_files(root))
+            if gone:
+                raise ValueError(f"the removal deleted pack files that were there before the install: {gone}")
             if done["warnings"]:
                 raise ValueError(f"the removal did not finish cleanly: {done['warnings']}")
+            intact = {str(other): mv_catalog(root, other)["deck"] for other in neighbour_lives}
             summary = review["summary"]
             return {"removed": True, "source": summary["source"], "rows": summary["rows"],
                     "mainPackage": summary["mainPackage"], "droppedTables": summary["droppedTables"],
-                    "kept": summary["kept"]}
+                    "kept": summary["kept"], **({"neighboursIntact": intact} if neighbour_lives else {})}
 
         def reinstall():
             return {"install": _brief(mv_song_pack.install_package(root, pack, expected_sha256=pin)),

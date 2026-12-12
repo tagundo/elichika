@@ -27,6 +27,11 @@ paths and free-standing numbers folded). A song that fails at P9 or later after 
 cause prefix STORED_TAKES: the P9 native timeline validator (mv_studio_native_assets) does not accept stored-take
 tracks yet, so these songs group under that cause instead of under its unrelated-looking message.
 
+Neighbours: each song's G-INSTALL first installs the packs of the latest NEIGHBOURS other songs whose summary row is
+"ok" on the same stage (port_song --neighbour-pack, newest first), so a port that cannot be installed beside another
+port of its stage (bulk 1212: one shared stage key, a different pack per song) fails its gates instead of shipping.
+The first song of a stage has none; the row lists the neighbours used.
+
 Disk: a song that reached a pack ("ok" or "gates-failed") keeps only KEEP in its WORK (the pack, the config, receipts,
 ledger, gates, the compose report); a "failed" or "timeout" song keeps only FAILED_KEEP (the config, the step receipts,
 timing, the P1 compose report and every *.log), so its cause can be read but its intermediates (about 1.4 GB for a
@@ -89,6 +94,7 @@ STORED_TAKES = ("stored takes (P1 composed stored takes, whose timeline tracks t
                 "not accept yet)")
 _STEP = re.compile(r"\A(PC|PI|P\d+)\Z")
 STALE_CONFIG = "holds another config"  # port_song derive_config: the WORK's config.json is not the derived one
+NEIGHBOURS = 2  # other ports on the same stage G-INSTALL installs first; one shows a shared row, two vary the cast
 
 
 def utc():
@@ -426,12 +432,22 @@ def wait_group(process, timeout, poll=0.2):
     return (None if timed_out else process.returncode), usage.ru_maxrss * 1024
 
 
-def run_song(song, stage, args, log):
+def neighbour_packs(summary, song, stage, limit=NEIGHBOURS):
+    """The packs of the latest `limit` other songs whose row is "ok" on `stage` (a full run, not --until), newest
+    first, that are still on disk."""
+    rows = [(row.get("endUtc") or "", other, row["pack"]["path"]) for other, row in summary["songs"].items()
+            if other != song and row.get("status") == "ok" and row.get("stage") == stage and not row.get("until")
+            and isinstance(row.get("pack"), dict) and row["pack"].get("path")]
+    return [path for _, _, path in sorted(rows, reverse=True) if Path(path).is_file()][:limit]
+
+
+def run_song(song, stage, args, log, neighbours=()):
     """One port_song process (its own process group); returns the summary row."""
     work = args.work_root / song
     command = [args.python, "-I", "-B", str(PORT_SONG), "--song", song, "--stage", stage, "--host", str(args.host),
                *(["--stages", str(args.registry)] if args.registry else []), str(work),
-               *(["--until", args.until] if args.until else [])]
+               *(["--until", args.until] if args.until else []),
+               *(item for path in neighbours for item in ("--neighbour-pack", str(path)))]
     since = len(timing_rows(work))
     start, clock = utc(), time.monotonic()
     with open(log, "a") as stream:
@@ -442,6 +458,8 @@ def run_song(song, stage, args, log):
         rc, peak = wait_group(process, args.timeout)
     row = {"stage": stage, "work": str(work), "log": str(log), "startUtc": start, "endUtc": utc(),
            "seconds": round(time.monotonic() - clock, 1), "rc": rc, "peakRssBytes": peak}
+    if neighbours:
+        row["neighbours"] = [str(path) for path in neighbours]
     storage = take_storage(work)
     if storage is not None:
         row["takeStorage"] = storage
@@ -569,11 +587,12 @@ def run_all(args, order, stages):
         if work.exists() and done.get("status") in ("failed", "timeout") and done.get("pruned"):
             fresh = fresh_work(work, logs, song, reason=f"the previous run {done['status']}; its WORK was pruned",
                                previous=done, keep_work=args.keep_work)
-        row = run_song(song, stages[song], args, log)
+        neighbours = neighbour_packs(summary, song, stages[song])
+        row = run_song(song, stages[song], args, log, neighbours)
         if fresh is None and row["status"] == "failed" and STALE_CONFIG in (row.get("error") or ""):
             fresh = fresh_work(work, logs, song, reason=f"port_song refused the WORK: {row['error']}", previous=row,
                                keep_work=args.keep_work)
-            row = run_song(song, stages[song], args, log)
+            row = run_song(song, stages[song], args, log, neighbours)
         if fresh is not None:
             row["freshWork"] = fresh
         cleanup(work, row, args)

@@ -264,8 +264,9 @@ class Hooks(unittest.TestCase):
                        fetch=lambda *a, **k: (b"x", {"sha256": "0"}), body_clip=lambda raw: (1, "c", set(), "cab"),
                        default_suit=lambda db, member: {"suit": member, "model": "m"},
                        member_skeleton=lambda raw, core: ({"bones": []}, set(), "avatar"),
-                       live_sounds=lambda db, live: ("sheet", None),
-                       fetch_sound=lambda *a, **k: ((b"acb", b"awb"), {"sheet": "sheet"}))
+                       live_sounds=lambda db, live: ("sheet", "sheet_SABI"),
+                       fetch_sound=lambda stock_root, sheet, **k: ((b"acb " + sheet.encode(), b"awb"),
+                                                                   {"sheet": sheet}))
         with mock.patch.multiple(stock, **patches), mock.patch.object(port_song, "group_template", group_template):
             solo = make_run(self.folder.name, [5])
             solo.config["tools"] = {"coreSkeleton": "core"}
@@ -277,6 +278,14 @@ class Hooks(unittest.TestCase):
         self.assertEqual(calls, [("for", 1), ("a2", 3)])
         self.assertNotIn("templatePick", solo_result)  # the solo P2 receipt has the keys it always had
         self.assertEqual(group_result["templatePick"], {"schema": pick.SCHEMA})
+        # PREVIEW_RULE: the same live's stock chorus sheet is P6's _SABI format and length template.
+        self.assertEqual(solo_result["audioTemplate"], {"live": 1, "sheet": "sheet"})
+        self.assertEqual(solo_result["previewTemplate"], {"live": 1, "sheet": "sheet_SABI"})
+        self.assertEqual(solo.path("cache/preview-template.acb").read_bytes(), b"acb sheet_SABI")
+        self.assertEqual(solo.path("cache/audio-template.acb").read_bytes(), b"acb sheet")
+        patches["live_sounds"] = lambda db, live: ("sheet", "sheet")  # a live without a chorus sheet of its own
+        with mock.patch.multiple(stock, **patches), self.assertRaisesRegex(port_song.PortError, "no chorus sheet"):
+            port_song.p2_stock(solo)
 
 
 @unittest.skipUnless(TEMPLATE_10015, "set SIFAC_TEST_TEMPLATE_10015 to the stock 10015 Timeline (asset 1001503)")

@@ -2,7 +2,7 @@
 
 usage: python3 -I -B port_song.py --song ID --stage stNNN --host HOST.json [--stages STAGES.json] WORK_DIR [options]
        python3 -I -B port_song.py CONFIG.json WORK_DIR [options]
-options: [--until STEP] [--force STEP ...] [--repro-against OTHER_WORK]
+options: [--until STEP] [--force STEP ...] [--repro-against OTHER_WORK] [--neighbour-pack PACK ...]
 
 With --song the config is derived from the source inventory (sifac_port_config.derive: every song value comes from the
 inventory or the source tables, host paths from HOST.json, the stage entry from the stage registry, default the
@@ -25,6 +25,10 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
                   group_template), default suit per slot member, verified stock packs (template Timeline, template
                   bodies, suit models), retarget skeleton per member
   P6  audio       prepare_sifac_song_audio (template cue = the matched SIFAS song's sheet, else the template live's)
+                  and the chorus sheet music_<id>_SABI (PREVIEW_RULE: the same live's stock chorus sheet is the format
+                  and length template; the start is the source preview window candidate s_music_datas +0x114, gap
+                  G7, ledgered approximated). P9 registers it as chorus_bgm_path with its packs in main, as stock
+                  lives and every device-proven pack have it: the MV screen plays it before the song is downloaded
   P3  motion      per member: Blender sifac_anim_retarget (--start = clock, audio extent, source stage placement,
                   --drop-unbound-tracks: a track whose bone the slot's rest model lacks is skipped and named in the
                   result, bodies[].droppedTracks; P12 ledgers each as dropped, sifac_port_motion_rows) then
@@ -45,7 +49,9 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
                   card_position = position; warnings are ledgered)
   P10 pack        build_mv_song_pack.build_package (--stage-pac --shared-directional, node-scaling proof required)
   P12 ledger      sifac_port_rows + sifac_port_ledger (every enumerated source record has one state and a reason)
-  P11 gates       G-NS (pinned fixed gate), G-SM, G-LIGHT, G-LEDGER, G-SIZE, G-INSTALL -> WORK/gates.json
+  P11 gates       G-NS (pinned fixed gate), G-SM, G-LIGHT, G-LEDGER, G-SIZE, G-INSTALL -> WORK/gates.json;
+                  G-INSTALL first installs every --neighbour-pack (other songs' ports on the same stage; the bulk
+                  driver passes its latest ones), so a pack that cannot sit beside them fails here
 A step whose receipt matches its inputs digest and whose outputs still hash the same is skipped (resume).
 --repro-against OTHER_WORK (G-REPRO) compares this run's pack and ledger with another clean run of the same config
 and writes WORK/repro.json.
@@ -82,13 +88,20 @@ P0_RULE = ("chart: sifac_port_source.chart_score (score_<id>_00 + _ch1 in score.
 P9_RULE = ("rows: template m_live.live_member_mapping_id; formation: sifac_port_formation "
            "sifac-port-formation/1; menu row: the stage registry's picker stage; deck: sifac-port-deck/1 (the "
            "template's three-row stock m_live_mv deck, picker first); profile: sifac-port-profile/1 (unit, deck "
-           "name and credit from the song's cast, not the template)")
+           "name and credit from the song's cast, not the template); stage key: sifac-port-stage-key/2 (one "
+           "mvstage_ key per song); audio: sifac-port-preview/1 (a music_<id>_SABI chorus sheet in main)")
 # P2's rule version is in a group song's inputs only: the solo template rule is unchanged, so a solo WORK resumes.
 P2_RULE = "template: group rule A-2 (sifac_port_template_pick/1), debug lives excluded (D12), 10015 stage slot (D13)"
 # P12: a WORK ledgered before the compose rule rows (0200 and 0220 of bulk 2026-12-12 composed stored takes) gets them
 # when P12 runs again. A song whose compose took neither decision gets the same ledger bytes, so its P11 resumes.
 P12_RULE = ("rows: sifac_port_compose_rows (song:<id>/stage/takeStorage when the takes were stored, "
             "song:<id>/stage/nearFade/<node>/preroll per PREROLL_RULE node)")
+# The chorus (preview) sheet. Every stock MV live and every device-proven pack (0540 R29, 0550 R6, Susume R19, Daring
+# R18c) has chorus_bgm_path = '<sheet>_SABI' with its packs in main; the first port_song packs had chorus_bgm_path =
+# bgm_path, whose packs are only in music:<live> (not downloaded when the MV screen opens).
+PREVIEW_RULE = ("sifac-port-preview/1: music_<id>_SABI cut from the song at the source preview window candidate "
+                "(s_music_datas +0x114 start, microseconds; gap G7), stock _SABI of the audio template live as the "
+                "format and length template; chorus_bgm_path = that sheet, packs in main")
 
 
 class PortError(RuntimeError):
@@ -117,8 +130,9 @@ def canonical(value):
 
 
 class Run:
-    def __init__(self, config, work, force=()):
+    def __init__(self, config, work, force=(), neighbours=()):
         self.config, self.work, self.force = config, Path(work), set(force)
+        self.neighbours = [Path(path).resolve(strict=True) for path in neighbours]  # G-INSTALL neighbour packs
         self.work.mkdir(parents=True, exist_ok=True)
         (self.work / "steps").mkdir(exist_ok=True)
         self.timing = self.work / "timing.jsonl"
@@ -358,13 +372,18 @@ def p2_stock(run):
         check(body_paths <= avatar_paths, f"The template body binds paths member {member}'s Avatar does not have.")
         skeletons[member] = {"model": info, "avatar": avatar, "bones": len(skeleton["bones"])}
     sound_live = c.get("sifasMatchLive") or template["liveId"]
-    sheet, _ = stock.live_sounds(gl / "masterdata.db", sound_live)
+    sheet, chorus = stock.live_sounds(gl / "masterdata.db", sound_live)
     (acb, awb), sound = stock.fetch_sound(c["stock"], sheet, pack_roots=c.get("packRoots", ()))
     (cache / "audio-template.acb").write_bytes(acb)
     (cache / "audio-template.awb").write_bytes(awb)
+    check(chorus and chorus != sheet, f"Stock live {sound_live} has no chorus sheet of its own ({chorus!r}): "
+                                      "PREVIEW_RULE needs a stock _SABI template")
+    (acb, awb), preview = stock.fetch_sound(c["stock"], chorus, pack_roots=c.get("packRoots", ()))
+    (cache / "preview-template.acb").write_bytes(acb)
+    (cache / "preview-template.awb").write_bytes(awb)
     return {"template": template, "bodies": bodies, "roster": roster, "fetched": fetched, "skeletons": skeletons,
-            "audioTemplate": {"live": sound_live, **sound}, **({} if pick is None else {"templatePick": pick}),
-            **({"standIns": stand_ins} if stand_ins else {})}
+            "audioTemplate": {"live": sound_live, **sound}, "previewTemplate": {"live": sound_live, **preview},
+            **({} if pick is None else {"templatePick": pick}), **({"standIns": stand_ins} if stand_ins else {})}
 
 
 # ---- group template hook (rule A-2, D12, D13 (나)); the logic is in sifac_port_template_pick ----
@@ -482,6 +501,17 @@ def last_error(log):
     return found[-1] if found else f"see {Path(log).name}"
 
 
+def preview_start(music):
+    """PREVIEW_RULE: the chorus sheet's start in seconds, the source preview window candidate (s_music_datas
+    +0x114/+0x118 int32 microseconds; all 125 inventory songs have 0 <= start < end). Gap G7: the window's consumer is
+    not traced, so P12 ledgers the chorus sheet as approximated."""
+    window = music.get("previewWindowCandidateUs")
+    check(isinstance(window, (list, tuple)) and len(window) == 2 and all(isinstance(v, int) for v in window)
+          and 0 <= window[0] < window[1], f"The source preview window {window!r} is no start < end in microseconds; "
+                                          "rerun P0 (--force P0) if the receipt predates it")
+    return window[0] / 1_000_000
+
+
 def p6_audio(run):
     c = run.config
     server = Path(c["tools"]["elichikaServer"])
@@ -493,9 +523,14 @@ def p6_audio(run):
                        "--score", run.path("src", score_name(run)),
                        "--template-acb", run.path("cache/audio-template.acb"),
                        "--template-awb", run.path("cache/audio-template.awb"), "--modtools", c["tools"]["modtools"],
-                       "--output", target, "--music-id", str(90000 + int(c["song"]))],
+                       "--output", target, "--music-id", str(90000 + int(c["song"])),
+                       "--preview-acb", run.path("cache/preview-template.acb"),
+                       "--preview-awb", run.path("cache/preview-template.awb"),
+                       "--preview-start", repr(preview_start(run.state["P0"]["music"]))],
                       run.path("p6.log"))
-    return json.loads(log.strip().splitlines()[-1])
+    receipt = json.loads(log.strip().splitlines()[-1])
+    check(receipt.get("preview") == receipt["music"] + "_SABI", "P6 made no _SABI chorus sheet.")
+    return {**receipt, "previewRule": PREVIEW_RULE}
 
 
 # The oldest noesis-llsifac commit (branch codex/sifac-group-stage-placement) the port runs on: 62300fb added
@@ -740,6 +775,9 @@ def p9_register(run):
         shutil.rmtree(target)
     sheet = f"music_{90000 + int(c['song']):04d}"
     audio = {"music": tuple(run.path("p6", f"{sheet}.{kind}").read_bytes() for kind in ("acb", "awb"))}
+    p6 = run.state["P6"]
+    check(p6.get("preview") == sheet + "_SABI", "The P6 receipt has no _SABI chorus sheet; rerun P6 (PREVIEW_RULE).")
+    audio["preview"] = tuple(run.path("p6", f"{p6['preview']}.{kind}").read_bytes() for kind in ("acb", "awb"))
     receipt = register.build_fixture(
         c["stock"], Path(c["stock"]) / "assets/stages", target, live_id=live_id,
         title=f"{p0['title']} (SIFAC {c['song']})", template=p2["template"],
@@ -870,7 +908,7 @@ def p12_ledger(run):
             all_rows.append(row(record, "rest-pose", "converted", handler="sifac_anim_retarget --source-rest"))
         else:
             all_rows.append(row(record, "pac", "converted", handler="P0 flatten (entries below)"))
-    all_rows += rows_module.music_rows(song, p0["music"])
+    all_rows += rows_module.music_rows(song, p0["music"], preview=p6)
     stage_ledger_path = Path(c["stage"]["ledger"])
     stage_ledger_sha = file_sha256(stage_ledger_path)
     check(stage_ledger_sha == c["stage"]["ledgerSha256"], "The stage library ledger differs from its pin.")
@@ -960,7 +998,8 @@ def p11_gates(run):
     results.append(gates.gate_size(pack))
     if c.get("installScenarios", True):
         results.append(gates.gate_install(c["stock"], pack, run.state["P9"]["liveId"], run.path("."),
-                                          previous=[Path(p) for p in c.get("previousPacks", ())]))
+                                          previous=[Path(p) for p in c.get("previousPacks", ())],
+                                          neighbours=run.neighbours))
     document = {"schema": "sifac-port-gates/1", "song": c["song"], "pack": run.state["P10"]["pack"],
                 "packSha256": run.state["P10"]["sha256"], "pass": all(item["pass"] for item in results),
                 "gates": results}
@@ -1063,6 +1102,8 @@ def main(argv=None):
     parser.add_argument("--force", action="append", choices=STEPS, default=[])
     parser.add_argument("--repro-against", type=Path, metavar="OTHER_WORK",
                         help="G-REPRO: compare this run's pack and ledger with another clean run of the same config")
+    parser.add_argument("--neighbour-pack", type=Path, action="append", default=[], metavar="PACK",
+                        help="G-INSTALL: another song's pack on the same stage, installed before this one")
     args = parser.parse_args(argv)
     if args.song is not None:
         if len(args.paths) != 1 or not args.stage or not args.host:
@@ -1075,7 +1116,7 @@ def main(argv=None):
         config, derived = json.loads(args.paths[0].read_text()), None
         work = args.paths[1].resolve()
     # Tools run with cwd=/ (run_trusted), so every path the driver passes on must be absolute.
-    run = Run(config, work, args.force)
+    run = Run(config, work, args.force, args.neighbour_pack)
     if derived is not None:
         run._log(derived["step"], derived["start_utc"], derived["end_utc"], derived["seconds"], derived["rc"],
                  derived["inputs_sha"], derived["outputs_sha"])
@@ -1115,9 +1156,13 @@ def step_plan(run):
                         "P0": canonical(run.state["P0"]["music"]),
                         **({"rule": P2_RULE, "lyrics": src(c["lyrics"])}  # a group pick reads the lip cues
                            if len(run.state["P0"]["music"]["slots"]) > 1 else {})},
-         lambda: ["cache/timeline.unity3d", "cache/body1.unity3d", "cache/audio-template.acb"], p2_stock),
+         lambda: ["cache/timeline.unity3d", "cache/body1.unity3d", "cache/audio-template.acb",
+                  "cache/preview-template.acb"], p2_stock),
         ("P6", lambda: {"awb": p0 / c["inputs"]["awb"], "score": src(score_name(run)),
-                        "template": run.path("cache/audio-template.acb")}, lambda: [], p6_audio),
+                        "template": run.path("cache/audio-template.acb"), "rule": PREVIEW_RULE,
+                        "previewTemplate": run.path("cache/preview-template.acb"),
+                        "previewWindow": canonical(run.state["P0"]["music"].get("previewWindowCandidateUs"))},
+         lambda: [], p6_audio),
         ("P3", lambda: {"P2": canonical(run.state["P2"]["roster"]), "clock": run.state["P0"]["music"]
                         ["sourceFrameAtAudioZero"], "extent": canonical([run.state["P6"][k] for k in
                                                                          ("sourceFrames", "sourceRate")])},
@@ -1138,7 +1183,8 @@ def step_plan(run):
         ("P12", lambda: {"pack": canonical(run.state["P10"]), "stageLedger": Path(c["stage"]["ledger"]),
                          "rule": P12_RULE},
          lambda: ["ledger.json"], p12_ledger),
-        ("P11", lambda: {"pack": canonical(run.state["P10"]), "ledger": run.path("ledger.json")},
+        ("P11", lambda: {"pack": canonical(run.state["P10"]), "ledger": run.path("ledger.json"),
+                         **({"neighbours": [file_sha256(path) for path in run.neighbours]} if run.neighbours else {})},
          lambda: ["gates.json"], p11_gates),
     ]
     return plan

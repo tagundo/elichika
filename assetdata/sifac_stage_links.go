@@ -52,7 +52,8 @@ var (
 	sifacLinkKeys     = []string{"format", "stage_sha256", "songs"}
 	sifacLinkSongKeys = []string{"live_id", "base", "gates", "assets"}
 	// The keys port_song gives a song's own rows (sifac_port_register): the stage model is
-	// mvstage_<sha256 of the stage bundle>[:16], Timelines are 8 hex digits. Stock keys never match.
+	// mvstage_<sha256 of the stage bundle and the song's live id>[:16] (one key per song), Timelines are
+	// 8 hex digits. Stock keys never match.
 	sifacLinkAssetKeys = map[string]*regexp.Regexp{
 		"stage":         regexp.MustCompile(`^mvstage_[0-9a-f]{16}$`),
 		"live_timeline": regexp.MustCompile(`^[0-9a-f]{8}$`),
