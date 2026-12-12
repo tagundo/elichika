@@ -217,7 +217,8 @@ class EngineRulesTest(unittest.TestCase):
 
         def materials(surface, **kwargs):
             if hold_refused and kwargs.get("removal_hold"):
-                raise ValueError("The removal of a palette-replaced modifier on a loop-mode 1/2 SIFAC cue is not "
+                raise ValueError(hold_refused if isinstance(hold_refused, str) else
+                                 "The removal of a palette-replaced modifier on a loop-mode 1/2 SIFAC cue is not "
                                  "traced.")
             return []
 
@@ -335,6 +336,15 @@ class EngineRulesTest(unittest.TestCase):
         self.assertEqual([call.kwargs["removal_hold"] for call in self.material.call_args_list], [True, False])
         self.assertEqual((rules["removalHold"], rules["materialOptions"]["removal_hold"]), (False, False))
         self.assertIn("palette-replaced modifier", rules["removalHoldFallback"])
+        # every refusal only the hold raises (REMOVAL_HOLD_FALLBACK) falls back; any other is raised
+        for message in ("A SIFAC material property loses a holding and a restoring cue at one time, whose order the "
+                        "removal rule does not settle.",
+                        "A loop-mode 2 SIFAC material cue window ends exactly on a take cycle boundary, which the "
+                        "removal rule does not settle."):
+            _, _, receipt = self.run_prepare(hold_refused=message)
+            self.assertEqual(receipt["engineRules"]["removalHoldFallback"], message)
+        with self.assertRaisesRegex(ValueError, "The native stage exceeds the material key limit"):
+            self.run_prepare(hold_refused="The native stage exceeds the material key limit.")
 
     def test_the_engine_rules_keep_every_gate(self):
         with self.assertRaisesRegex(ValueError, "Choose an engine rule set"):
