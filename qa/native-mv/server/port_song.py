@@ -47,8 +47,10 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
                   calibration fails gets the plain cues and a ledger row. Face (FACE_RULE, sifac_port_face, profile
                   "base" unless config "face" or --face-profile says otherwise): F0 zeroes every template Eye and
                   spare mouth clip (the client ignores their mute), then the chara BTLB blinks, timer blinks, op 10
-                  eye expressions (data/sifac_face_map.json carriers) and gaze go on the Member<k> Eye/Gaze lanes ->
-                  WORK/p7-face.json; a slot whose face fails gets no face cue and a ledger row
+                  eye expressions (data/sifac_face_map.json carriers) and gaze go on the Member<k> Eye/Gaze lanes,
+                  each lane grown by copies of its own clip until every cue has a clip (GROW_RULE; the MV install
+                  check's face copy rule) -> WORK/p7-face.json; a slot whose face fails gets no face cue and a
+                  ledger row
   P1  stage       the op 60 stage brightness gate (every played value 100), then the selected stage library's compose
                   command on this song's BTLB / score / Timeline / camera / clock; the controller palette reads are
                   recorded (CONTROLLER_RULE: colour code 1 reads the centre member, a stand-in P12 ledgers)
@@ -59,7 +61,9 @@ Steps (PLAN.txt section 2; each writes WORK/steps/<step>.json and one line of WO
   P10 pack        build_mv_song_pack.build_package (--stage-pac --shared-directional, node-scaling proof required)
   P12 ledger      sifac_port_rows + sifac_port_ledger (every enumerated source record has one state and a reason)
   P11 gates       G-NS (pinned fixed gate), G-SM, G-LIGHT, G-LEDGER, G-SIZE, G-INSTALL, G-LIPS (when P7
-                  calibrated the lips), G-FACE -> WORK/gates.json;
+                  calibrated the lips), G-FACE -> WORK/gates.json; the MV install check (mv_studio_native_assets.
+                  _validate_timeline of the shipped Timeline against WORK/cache/timeline.unity3d) runs once and feeds
+                  G-INSTALL's "timeline" scenario and G-FACE (f);
                   G-INSTALL first installs every --neighbour-pack (other songs' ports on the same stage; the bulk
                   driver passes its latest ones), so a pack that cannot sit beside them fails here
 A step whose receipt matches its inputs digest and whose outputs still hash the same is skipped (resume).
@@ -113,7 +117,10 @@ P12_RULE = ("rows: sifac_port_compose_rows (song:<id>/stage/takeStorage when the
 # P7 lips and face (1212): rule versions in the P7 inputs, so a WORK made before them runs P7 (and every later step)
 # again. The rule texts live with their modules (sifac_port_lips.RULE, sifac_port_face.RULE).
 LIP_RULE = "sifac_port_lips (context-calibrated lips per slot, plain-cue fallback per slot)"
-FACE_RULE = "sifac_port_face (F0 donor eye/lip zero, blinks, timer blinks, op 10 expressions, gaze; per-slot fallback)"
+FACE_RULE = ("sifac_port_face (F0 donor eye/lip zero, blinks, timer blinks, op 10 expressions, gaze; Eye/Gaze lanes "
+             "grown by copies of their own clip, trim only where a lane cannot grow; per-slot fallback)")
+# P11: the MV install check of the shipped Timeline (G-INSTALL "timeline", G-FACE (f)); registration (P9) allows 60 s.
+INSTALL_CHECK_SECONDS = 120
 PREVIEW_RULE = ("sifac-port-preview/1: music_<id>_SABI cut from the song at the source preview window candidate "
                 "(s_music_datas +0x114 start, microseconds; gap G7), stock _SABI of the audio template live as the "
                 "format and length template; chorus_bgm_path = that sheet, packs in main")
@@ -1086,6 +1093,24 @@ def _pack_timeline(run):
     return nodescale_safe.pack_payloads(pack)["static/" + names[0]]
 
 
+def install_check(shipped, stock):
+    """The MV install check (registration's mv_studio_native_assets._validate_timeline, Android) of the shipped main
+    Timeline against its stock template: {"ok": True, "faces": {lane: [copy ids]}, "faceCopies": n, "takes": n,
+    "cameras": n} or {"ok": False, "error": the install message}."""
+    import time
+
+    import mv_studio_native_assets as native
+
+    try:
+        summary = native._validate_timeline(shipped, stock, native.PLATFORMS["android"][1],
+                                            time.monotonic() + INSTALL_CHECK_SECONDS)
+    except ValueError as error:
+        return {"ok": False, "error": str(error)}
+    faces = {str(lane): ids for lane, ids in summary["faces"].items()}
+    return {"ok": True, "faces": faces, "faceCopies": sum(len(ids) for ids in faces.values()),
+            "takes": summary["takes"], "cameras": summary["cameras"]}
+
+
 def p11_gates(run):
     import sifac_port_gates as gates
 
@@ -1100,18 +1125,19 @@ def p11_gates(run):
     results.append(gates.gate_lighting(json.loads(run.path("pack-result.json").read_text()), catalog))
     results.append(gates.gate_ledger(json.loads(run.path("ledger.json").read_text())))
     results.append(gates.gate_size(pack))
+    shipped = _pack_timeline(run)
+    timeline_check = install_check(shipped, run.path("cache/timeline.unity3d").read_bytes())
     if c.get("installScenarios", True):
         results.append(gates.gate_install(c["stock"], pack, run.state["P9"]["liveId"], run.path("."),
                                           previous=[Path(p) for p in c.get("previousPacks", ())],
-                                          neighbours=run.neighbours))
-    shipped = _pack_timeline(run)
+                                          neighbours=run.neighbours, timeline=timeline_check))
     if run.path("p7-lips.json").is_file():
         import sifac_port_lips
 
         results.append(sifac_port_lips.gate(shipped, run.path(".")))
     import sifac_port_face
 
-    results.append(sifac_port_face.gate(shipped, run.path("."), c))
+    results.append(sifac_port_face.gate(shipped, run.path("."), c, install=timeline_check))
     document = {"schema": "sifac-port-gates/1", "song": c["song"], "pack": run.state["P10"]["pack"],
                 "packSha256": run.state["P10"]["sha256"], "pass": all(item["pass"] for item in results),
                 "gates": results}

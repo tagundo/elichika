@@ -34,17 +34,24 @@ _blink.bmarc of each slot's chara (<name> from the config's rest model) and the 
 the map). They are copied to WORK/face/ and hashed. Clock: the score lead (P6 scoreLeadMs, checked against the score)
 and the soundtrack duration (P6).
 
-The cues go into the template lane's own clips (ModTools patch_timeline; unused clips become zero-length with weight
-0). No clip is added (Elichika's MV install check accepts new Timeline objects only as camera copies): cues over a
-lane's clip count are dropped by sifac_port_expression.TRIM_RULE and ledgered. SLOT_FALLBACK: a slot whose sources,
-cues or binding fail gets no face cue (its Eye lane zeroed by F0, its Gaze lane left muted) and a ledger row with the
-reason; the song is not refused. Only the face and lip lanes and their playables may change (checked).
+The cues go into the template lane's clips (ModTools patch_timeline: cue i into clip i). GROW_RULE: a lane with fewer
+clips than cues first grows by copies of its own first clip (grow_lanes: one new playable, a byte copy of that clip's
+MemberEyeClip / MemberGazeClip at weight 0, and one zero-length TimelineClip per copy, appended after the stock clips,
+new path ids after the largest one, one preload entry each), exactly what Elichika's MV install check accepts
+(mv_studio_native_assets._face_copies, at most _FACE_MAX_CLIPS clips per lane), so every cue is bound. Only a lane that
+cannot grow (no clip to copy, over _FACE_MAX_CLIPS, or not a /Member<k>/Eye or /Member<k>/Gaze track) keeps its clip
+count; its cues over that count are dropped by sifac_port_expression.TRIM_RULE and ledgered with the cause.
+SLOT_FALLBACK: a slot whose sources, cues or binding fail gets no face cue (its Eye lane zeroed by F0, its Gaze lane
+left muted) and a ledger row with the reason; the song is not refused. Only the face and lip lanes, their playables,
+the copies and the bundle's preload table may change (checked).
 
 Gate G-FACE (P11, on the Timeline the pack ships):
-  (a) readback: each bound slot's Eye and Gaze lane is unmuted; clip i of the lane carries cue i (m_Start and
-      m_Duration equal to the cue's start and stop - start; timing, playable values and mix curves as written);
-      every other clip is zero-length with weight 0; the clip count with a length equals the cue count
-  (b) re-derivation: the cues recomputed from the WORK sources, the recorded options and lane sizes equal the recorded
+  (a) readback: each bound slot's Eye and Gaze lane is unmuted and holds its template clips plus the recorded copies
+      (the copy playables at its tail, in order, of the lane's playable class and name); clip i of the lane carries
+      cue i (m_Start and m_Duration equal to the cue's start and stop - start; timing, playable values and mix curves
+      as written); every other clip is zero-length with weight 0; the clip count with a length equals the cue count
+  (b) re-derivation: the cues, copies and trimmed cues recomputed from the WORK sources, the recorded options and the
+      template lane sizes (fit) equal the recorded
   (c) anchoring, in 60 Hz source frames from the score lead (tolerance 1e-6 frame): an authored blink starts on its
       op 10 frame and lasts at most its morph length; a timer blink starts on a whole frame at or after enableFrame;
       an expression starts on its op 10 frame, plays its row's carrier index and ends by its row's early end plus
@@ -52,7 +59,10 @@ Gate G-FACE (P11, on the Timeline the pack ships):
       ease-out and blend-out lies on one too or at the soundtrack end; its target is the one its op 21 command names
   (d) F0: no Eye lane and no mouth lane on a Member<k> plays a clip unless the step or P7's lips bound it
   (e) accounting per slot: ordinary blink rows = bound + unsupported + merged away + trimmed; expression rows = bound +
-      unmapped + outside the soundtrack + trimmed; gaze cues = bound + trimmed
+      unmapped + outside the soundtrack + trimmed; gaze cues = bound + trimmed (trimmed is 0 unless a lane could not
+      grow)
+  (f) install check (P11 passes the one mv_studio_native_assets._validate_timeline run of the shipped Timeline against
+      WORK/cache/timeline.unity3d): accepted, and its face copies per lane are exactly the recorded copies
 """
 
 from collections import Counter
@@ -68,7 +78,7 @@ import zipfile
 
 import sifac_port_expression as expression
 
-SCHEMA = "sifac-port-face/2"
+SCHEMA = "sifac-port-face/3"
 GATE = "G-FACE"
 OPTION_KEYS = ("blinks", "timerBlinks", "expressions", "gaze", "gazeWeights", "gazeMemberTargets",
                "gazeLowerDiagonals", "gazeSpeed", "gazeSourceTiming")
@@ -87,7 +97,12 @@ F0_RULE = ("F0: every Member<k> Eye lane the face step does not bind and every M
            "slot's P7 lip lane gets zero-length clips (the client plays these classes even when muted)")
 SLOT_FALLBACK = ("a slot whose face sources, cues or binding fail gets no face cue (Eye lane zeroed by F0, Gaze lane "
                  "left muted) and a ledger row; the song is not refused")
-RULE = f"{SCHEMA}: {F0_RULE}; {SLOT_FALLBACK}; {expression.RULE}"
+GROW_RULE = ("GROW: a Member<k> Eye or Gaze lane with fewer clips than cues gets copies of its own first clip (a "
+             "byte copy of its playable at weight 0 and a zero-length TimelineClip each, after the stock clips, new "
+             "path ids, one preload entry each; the MV install check's face copy rule, at most "
+             "mv_studio_native_assets._FACE_MAX_CLIPS clips per lane) until every cue has a clip; the trim applies "
+             "only to a lane that cannot grow (no clip to copy, over the bound, not a /Member<k>/Eye or /Gaze track)")
+RULE = f"{SCHEMA}: {F0_RULE}; {SLOT_FALLBACK}; {GROW_RULE}; {expression.RULE}"
 FPS = 60
 FRAME_TOLERANCE = 1e-6
 TIME_TOLERANCE = 1e-9
@@ -376,11 +391,37 @@ def _plain(value):
     return json.loads(json.dumps(value))
 
 
-def trim(eye, gaze, capacity):
-    """(eye, gaze, trimmed) within the lane sizes {"eyes": n, "gaze": n} (sifac_port_expression.TRIM_RULE)."""
-    eye, dropped_eye = expression.trim_eye(eye, capacity["eyes"])
-    gaze, dropped_gaze = expression.trim_gaze(gaze, capacity["gaze"])
-    return eye, gaze, dropped_eye + dropped_gaze
+LANE_LABEL = {"eyes": re.compile(r"Member[1-9][0-9]?/Eye\Z"), "gaze": re.compile(r"Member[1-9][0-9]?/Gaze\Z")}
+
+
+def max_clips():
+    """The install check's per-lane bound (one source of truth: mv_studio_native_assets)."""
+    import mv_studio_native_assets as native
+
+    return native._FACE_MAX_CLIPS
+
+
+def fit(eye, gaze, lanes):
+    """GROW_RULE, then TRIM_RULE where a lane cannot grow. lanes: {kind: {"clips": template clip count, "label":
+    track label}}. Returns (eye, gaze, {kind: copies}, trimmed cues, {kind: why the lane could not grow})."""
+    bound = max_clips()
+    copies, causes = {}, {}
+    for kind, cues in (("eyes", eye), ("gaze", gaze)):
+        clips = lanes[kind]["clips"]
+        need = max(0, len(cues) - clips)
+        cause = None
+        if need and clips < 1:
+            cause = "no clip to copy"
+        elif need and clips + need > bound:
+            cause = f"over the install check's {bound} clips per lane"
+        elif need and not LANE_LABEL[kind].match(lanes[kind]["label"] or ""):
+            cause = f"the lane {lanes[kind]['label']!r} is not a /Member<k>/{'Eye' if kind == 'eyes' else 'Gaze'} track"
+        copies[kind] = 0 if cause else need
+        if cause:
+            causes[kind] = cause
+    eye, dropped_eye = expression.trim_eye(eye, lanes["eyes"]["clips"] + copies["eyes"])
+    gaze, dropped_gaze = expression.trim_gaze(gaze, lanes["gaze"]["clips"] + copies["gaze"])
+    return eye, gaze, copies, dropped_eye + dropped_gaze, causes
 
 
 def accounting(entry):
@@ -465,6 +506,75 @@ def unmute_lanes(raw, tracks):
     return env.file.save(packer="lz4")
 
 
+_WEIGHTS = ("weight", "weightForDirection")  # MemberEyeClip, MemberGazeClip
+
+
+def grow_lanes(raw, copies):
+    """GROW_RULE: append copies[lane] copies of each face lane's first clip (lane path id -> count; 0 adds nothing):
+    per copy one new playable (a byte copy of that clip's playable with weight 0) and one TimelineClip (a deep copy of
+    the clip, zero-length, holding it), new path ids after the largest one, one preload entry each. The written bundle
+    is read back. Returns (bytes, {lane path id: [new playable path ids in clip order]})."""
+    from copy import deepcopy
+
+    import UnityPy
+    from stage_timeline_takes import append_preloads, clone_object, whole_preload
+    from stage_timeline_transforms import pptr
+
+    wanted = {lane: count for lane, count in copies.items() if count}
+    if not wanted:
+        return raw, {}
+    bound = max_clips()
+    env = UnityPy.load(raw)
+    file, = env.assets
+    objects = file.objects
+    bundles = [obj for obj in objects.values() if obj.type.name == "AssetBundle"]
+    check(len(bundles) == 1, "the Timeline bundle needs one AssetBundle object")
+    bundle = bundles[0]
+    bundle_tree = bundle.read_typetree(check_read=True)
+    whole_preload(bundle_tree)
+    next_id = max(objects) + 1
+    check(next_id + sum(wanted.values()) + 4096 < 1 << 63, "the Timeline bundle has no free path ids for face copies")
+    added, expected = {}, {}
+    for lane in sorted(wanted):
+        count = wanted[lane]
+        check(type(count) is int and count > 0, "a face lane copy count must be a positive int")
+        track = objects[lane]
+        tree = track.read_typetree(check_read=True)
+        clips = tree["m_Clips"]
+        check(clips, "a face lane without a clip has nothing to copy")
+        check(len(clips) + count <= bound, f"a face lane may hold at most {bound} clips")
+        template = clips[0]
+        source = objects[template["m_Asset"]["m_PathID"]]
+        playable = source.read_typetree(check_read=True)
+        weight = [key for key in _WEIGHTS if key in playable]
+        check(len(weight) == 1, "a face lane clip has no MemberEyeClip or MemberGazeClip playable")
+        copy = {**deepcopy(playable), weight[0]: 0.}
+        ids = []
+        for _ in range(count):
+            path_id, next_id = next_id, next_id + 1
+            clone_object(file, source, path_id, deepcopy(copy))
+            clips.append({**deepcopy(template), "m_Asset": pptr(path_id), "m_Start": 0., "m_Duration": 0.})
+            ids.append(path_id)
+        track.save_typetree(tree)
+        added[lane], expected[lane] = ids, (len(clips), copy)
+    created = [path_id for lane in sorted(added) for path_id in added[lane]]
+    append_preloads(bundle_tree, created)
+    bundle.save_typetree(bundle_tree)
+    result = env.file.save(packer="lz4")
+    written = _objects(UnityPy.load(result))
+    for lane, ids in added.items():
+        total, copy = expected[lane]
+        clips = written[lane].read_typetree()["m_Clips"]
+        check(len(clips) == total and [clip["m_Asset"]["m_PathID"] for clip in clips[-len(ids):]] == ids,
+              "the face lane copies did not attach to their lane")
+        check(all(written[path_id].read_typetree() == copy for path_id in ids), "a face clip copy did not round-trip")
+    reread = written[bundle.path_id].read_typetree()
+    whole_preload(reread)
+    check([pointer["m_PathID"] for pointer in reread["m_PreloadTable"][-len(created):]] == created,
+          "the face clip copies are not preloaded")
+    return result, added
+
+
 def member_lanes(raw, name):
     """[(kind, slot k, path id, muted, playing clips)] of every Eye and mouth lane bound to a Member<k>."""
     from webtools.core import mv_studio_timeline
@@ -508,12 +618,16 @@ def zero_lanes(raw, tracks):
     return env.file.save(packer="lz4"), clips
 
 
-def _untouched(before, after, allowed):
-    """The same objects, and every object outside `allowed` keeps its bytes."""
+def _untouched(before, after, allowed, added=()):
+    """The objects of `before` plus exactly the recorded copies `added`, and every object of `before` outside `allowed`
+    keeps its bytes (with copies, the AssetBundle's preload table grows)."""
     import UnityPy
 
     old, new = _objects(UnityPy.load(before)), _objects(UnityPy.load(after))
-    check(set(new) == set(old), "the face step added or removed Timeline objects")
+    check(set(new) == set(old) | set(added) and not set(old) & set(added),
+          "the face step added or removed Timeline objects other than its recorded lane copies")
+    if added:
+        allowed = set(allowed) | {key for key, obj in old.items() if obj.type.name == "AssetBundle"}
     changed = sorted(key for key in old if key not in allowed and old[key].get_raw_data() != new[key].get_raw_data())
     check(not changed, f"the face step changed unrelated Timeline objects {changed[:5]}")
 
@@ -597,13 +711,17 @@ def apply(run, raw, spec, score):
                     entry.update(coverage=coverage, skipped="no cue for this slot")
                     continue
                 lanes = _lanes(raw, name, slot)
-                capacity = {kind: len(lane["events"]) for kind, lane in lanes.items()}
-                eye, gaze, trimmed = trim(eye, gaze, capacity)
+                sizes = {kind: {"clips": len(lane["events"]), "label": lane["label"]} for kind, lane in lanes.items()}
+                eye, gaze, copies, trimmed, causes = fit(eye, gaze, sizes)
+                ids = {kind: _path_id(lane["id"]) for kind, lane in lanes.items()}
+                grown, added = grow_lanes(raw, {ids[kind]: copies[kind] for kind in ids})
                 entry.update(blinks=_plain(eye), gaze=_plain(gaze), coverage=_plain(coverage), trimmed=_plain(trimmed),
-                             lanes={kind: {"label": lane["label"], "pathId": _path_id(lane["id"]),
-                                           "clips": capacity[kind]} for kind, lane in lanes.items()})
-                tracks = {entry["lanes"][kind]["pathId"] for kind in ("eyes", "gaze")}
-                attempt = eyes.patch_timeline(unmute_lanes(raw, tracks), name, blinks=entry["blinks"],
+                             lanes={kind: {"label": lane["label"], "pathId": ids[kind], "clips": sizes[kind]["clips"],
+                                           "copies": copies[kind], "copyIds": added.get(ids[kind], []),
+                                           **({"trimCause": causes[kind]} if kind in causes else {})}
+                                    for kind, lane in lanes.items()})
+                tracks = set(ids.values())
+                attempt = eyes.patch_timeline(unmute_lanes(grown, tracks), name, blinks=entry["blinks"],
                                               gaze=entry["gaze"], member_slot=slot)
             except (ValueError, KeyError, FaceError) as error:  # SLOT_FALLBACK
                 entry.update(blinks=[], gaze=[], trimmed=[], failed=f"{type(error).__name__}: {error}")
@@ -616,7 +734,8 @@ def apply(run, raw, spec, score):
     zero = f0_lanes(raw, name, formation, bound_eyes)
     raw, zeroed_clips = zero_lanes(raw, zero)
     changed = patched_tracks | set(zero)
-    _untouched(before, raw, changed | _playables(before, patched_tracks) | _playables(raw, patched_tracks))
+    added = [path_id for entry in bound for lane in entry.get("lanes", {}).values() for path_id in lane["copyIds"]]
+    _untouched(before, raw, changed | _playables(before, patched_tracks) | _playables(raw, patched_tracks), added)
     findings = readback(raw, bound) + f0_findings(raw, bound, formation)
     check(not findings, f"{song}: the face lanes do not read back as written: {findings[:3]}")
     for entry in bound:
@@ -634,11 +753,18 @@ def apply(run, raw, spec, score):
 def _slot_summary(entry):
     kinds = Counter(expression.kind_of(cue) for cue in entry["blinks"])
     held = entry["coverage"].get("expressions") or {}
-    return {"slot": entry["slot"], "chara": entry["chara"], "blinks": kinds["blink"], "timerBlinks": kinds["timerBlink"],
-            "expressions": kinds["expression"], "gaze": len(entry["gaze"]), "trimmed": len(entry["trimmed"]),
-            "unmappedExpressions": sum((held.get("unmapped") or {}).values()),
-            **{key: entry[key] for key in ("skipped", "failed") if key in entry},
-            **({"clips": {kind: lane["clips"] for kind, lane in entry["lanes"].items()}} if "lanes" in entry else {})}
+    summary = {"slot": entry["slot"], "chara": entry["chara"], "blinks": kinds["blink"],
+               "timerBlinks": kinds["timerBlink"], "expressions": kinds["expression"], "gaze": len(entry["gaze"]),
+               "trimmed": len(entry["trimmed"]), "unmappedExpressions": sum((held.get("unmapped") or {}).values()),
+               **{key: entry[key] for key in ("skipped", "failed") if key in entry}}
+    if "lanes" in entry:
+        lanes = entry["lanes"]
+        summary["clips"] = {kind: lane["clips"] for kind, lane in lanes.items()}
+        summary["copies"] = {kind: lane["copies"] for kind, lane in lanes.items()}
+        causes = {kind: lane["trimCause"] for kind, lane in lanes.items() if "trimCause" in lane}
+        if causes:
+            summary["trimCauses"] = causes
+    return summary
 
 
 # ---------------------------------------------------------------------------------------------------------- gate
@@ -675,6 +801,20 @@ def readback(raw, slots):
             if tree.get("m_Muted"):
                 findings.append(f"{where}: lane is muted")
             clips = tree["m_Clips"]
+            lane = entry["lanes"][kind]
+            copies = lane.get("copyIds", [])
+            if len(clips) != lane["clips"] + len(copies) or len(copies) != lane.get("copies", 0):
+                findings.append(f"{where}: {len(clips)} clips, not the {lane['clips']} template clips and "
+                                f"{len(copies)} copies")
+                continue
+            if copies:
+                first = objects[clips[0]["m_Asset"]["m_PathID"]].read_typetree()
+                tail = [clip["m_Asset"]["m_PathID"] for clip in clips[lane["clips"]:]]
+                kinds = [objects[path].read_typetree() if path in objects else {} for path in tail]
+                if tail != copies or any(tree_.get("m_Script") != first["m_Script"]
+                                         or tree_.get("m_Name") != first["m_Name"] for tree_ in kinds):
+                    findings.append(f"{where}: the lane's tail clips are not its recorded copies of its own clip")
+                    continue
             if sum(1 for clip in clips if clip["m_Duration"] > 0) != len(cues) or len(clips) < len(cues):
                 findings.append(f"{where}: {len(clips)} clips, {len(cues)} cues")
                 continue
@@ -814,8 +954,16 @@ def anchoring(entry, timeline, presets, morph, *, lead, duration, options, layer
     return findings
 
 
-def gate(timeline_raw, work, config):
-    """G-FACE on the shipped Timeline: readback (a), re-derivation (b), anchoring (c), F0 (d), accounting (e)."""
+def recorded_copies(receipt):
+    """{str(lane path id): [copy playable path ids]} of every grown face lane P7 recorded."""
+    return {str(lane["pathId"]): lane["copyIds"] for entry in receipt["slots"]
+            for lane in entry.get("lanes", {}).values() if lane.get("copyIds")}
+
+
+def gate(timeline_raw, work, config, install=None):
+    """G-FACE on the shipped Timeline: readback (a), re-derivation (b), anchoring (c), F0 (d), accounting (e) and,
+    with ``install`` (P11's one install check run: {"ok": True, "faces": {lane: [ids]}, ...} or {"ok": False,
+    "error": message}), the install check (f)."""
     work = Path(work)
     receipt = json.loads((work / "p7-face.json").read_text())
     spec = resolve(config)
@@ -851,9 +999,11 @@ def gate(timeline_raw, work, config):
             btlb=btlb, presets_raw=(work / "face" / "facial_preset_datas.bin").read_bytes(),
             layers_raw=(work / "face" / "facial_datas.bin").read_bytes(), blink_raw=blink_raw,
             lead=lead, duration=duration, face_map=face_map, motions=motions)
-        eye, gaze, trimmed = trim(eye, gaze, {kind: lane["clips"] for kind, lane in entry["lanes"].items()})
-        rederived = _canonical(_plain([eye, gaze, coverage, trimmed])) == _canonical(
-            [entry["blinks"], entry["gaze"], entry["coverage"], entry["trimmed"]])
+        eye, gaze, copies, trimmed, causes = fit(eye, gaze, entry["lanes"])
+        rederived = _canonical(_plain([eye, gaze, coverage, trimmed, copies, causes])) == _canonical(
+            [entry["blinks"], entry["gaze"], entry["coverage"], entry["trimmed"],
+             {kind: lane["copies"] for kind, lane in entry["lanes"].items()},
+             {kind: lane["trimCause"] for kind, lane in entry["lanes"].items() if "trimCause" in lane}])
         if not rederived:
             findings.append(f"slot {entry['slot']}: the cues re-derived from the sources differ from the recorded ones")
         anchor = anchoring(entry, source["timeline"], source["presets"], source["morph"], lead=lead,
@@ -865,12 +1015,25 @@ def gate(timeline_raw, work, config):
     read = readback(timeline_raw, receipt["slots"])
     f0 = f0_findings(timeline_raw, receipt["slots"], formation)
     findings += read + f0
-    return {"gate": GATE, "pass": not findings, "profile": receipt["profile"], "options": options, "slots": slots,
-            "readbackFindings": len(read), "f0Findings": len(f0), "findings": findings[:50],
-            "frameTolerance": FRAME_TOLERANCE,
-            "statement": "The face lanes carry exactly the recorded cues, the cues re-derive from the source bytes, "
-                         "every cue edge lies on its source event's 60 Hz frame (or the soundtrack end), no "
-                         "template eye or lip clip plays, and every source eye row and gaze cue is accounted for."}
+    recorded = recorded_copies(receipt)
+    result = {"gate": GATE, "profile": receipt["profile"], "options": options, "slots": slots,
+              "readbackFindings": len(read), "f0Findings": len(f0), "frameTolerance": FRAME_TOLERANCE,
+              "copies": {lane: len(ids) for lane, ids in recorded.items()}}
+    if install is not None:
+        if not install.get("ok"):
+            findings.append(f"(f) the MV install check refuses the shipped Timeline: {install.get('error')}")
+        elif install.get("faces") != recorded:
+            findings.append(f"(f) the install check's face copies {install.get('faces')} are not the recorded "
+                            f"copies {recorded}")
+        result["installCheck"] = {key: install[key] for key in ("ok", "error", "faceCopies", "takes", "cameras")
+                                  if key in install}
+    result.update({"pass": not findings, "findings": findings[:50],
+                   "statement": "The face lanes carry exactly the recorded cues, on the template clips and the "
+                                "recorded copies of the lanes' own clips (accepted by the MV install check), the cues "
+                                "re-derive from the source bytes, every cue edge lies on its source event's 60 Hz "
+                                "frame (or the soundtrack end), no template eye or lip clip plays, and every source "
+                                "eye row and gaze cue is accounted for."})
+    return result
 
 
 # -------------------------------------------------------------------------------------------------------- ledger
@@ -918,14 +1081,9 @@ def ledger(receipt, song, rows, enumerated, donors, btlb):
                       "other": "no SIFAS facial carrier for these layers"}[role]
             rows.append(row(identity, f"face.op10.{role}", "dropped",
                             reason=f"{count} op 10 rows carry {role} layers: {reason}."))
-        if entry["trimmed"]:
-            identity = f"{prefix}/trim"
-            added.add(identity)
-            rows.append(row(identity, "face.trim", "approximated", handler="sifac_port_expression.trim_eye/trim_gaze",
-                            reason=f"{len(entry['trimmed'])} cues over the template lanes' clip counts "
-                                   f"{ {kind: lane['clips'] for kind, lane in entry['lanes'].items()} } were dropped "
-                                   f"({expression.TRIM_RULE}); no clip is added (install check: camera copies only).",
-                            target=dict(Counter(item["kind"] for item in entry["trimmed"]))))
+        for item in lane_rows(row, prefix, entry):
+            added.add(item["record"])
+            rows.append(item)
         held = coverage.get("expressions") or {}
         if held.get("standIn"):
             identity = f"{prefix}/standIn"
@@ -947,6 +1105,35 @@ def ledger(receipt, song, rows, enumerated, donors, btlb):
     return rows, enumerated, donors
 
 
+def lane_rows(row, prefix, entry):
+    """P12 rows of a bound slot's lanes: face.grow (always, with the copies per lane) and face.trim (only when a lane
+    could not grow, with the cause)."""
+    found = []
+    if "lanes" not in entry:
+        return found
+    lanes = entry["lanes"]
+    grown = {kind: {"template": lane["clips"], "copies": lane["copies"]} for kind, lane in lanes.items()}
+    found.append(row(f"{prefix}/grow", "face.grow", "converted",
+                     handler="sifac_port_face.grow_lanes / mv_studio_native_assets._face_copies",
+                     reason=f"Eye and Gaze lanes {', '.join(lane['label'] for lane in lanes.values())}: "
+                            f"{sum(lane['copies'] for lane in lanes.values())} clips added as byte copies of the lane's "
+                            "own first clip (its MemberEyeClip / MemberGazeClip playable; only index/weight or "
+                            "target/weightForDirection and the clip timing are set per cue), so every cue has a clip "
+                            f"({GROW_RULE}). That SIFAS plays an Eye or Gaze lane grown past its template clip count "
+                            "is a device-check item.",
+                     target=grown))
+    if entry["trimmed"]:
+        causes = {kind: lane["trimCause"] for kind, lane in lanes.items() if "trimCause" in lane}
+        found.append(row(f"{prefix}/trim", "face.trim", "approximated",
+                         handler="sifac_port_expression.trim_eye/trim_gaze",
+                         reason=f"{len(entry['trimmed'])} cues over the template lanes' clip counts "
+                                f"{ {kind: lane['clips'] for kind, lane in lanes.items()} } were dropped "
+                                f"({expression.TRIM_RULE}) because the lane could not grow: {causes}.",
+                         target={"dropped": dict(Counter(item["kind"] for item in entry["trimmed"])),
+                                 "causes": causes}))
+    return found
+
+
 def _op_row(row, identity, opcode, count, options, coverage, entry):
     kind = f"face.op{opcode}"
     if opcode == 10:
@@ -964,15 +1151,20 @@ def _op_row(row, identity, opcode, count, options, coverage, entry):
         if blinks is not None:
             text.append(f"{lane['blink']} ordinary blinks on Eye index 1 with the source blink curve (of "
                         f"{blinks['boundBlinkCommands']} bound: {merged} merged into timer blinks, "
-                        f"{trimmed['blink']} trimmed to the lane's clip count; "
+                        f"{trimmed['blink']} trimmed because the lane could not grow; "
                         f"{blinks['unsupportedBlinkCommands']} unsupported envelopes not bound)")
         if held is not None:
             text.append(f"{lane['expression']} eye expressions on their carriers {ids} (of "
-                        f"{held['boundExpressions']} bound: {trimmed['expression']} trimmed to the lane's clip count; "
-                        f"unmapped {held['unmapped']} ids {held['unmappedIds']}, {held['extraEyeComponents']} extra "
-                        f"eye components, {held['sameIdCuts']} same-id cuts)")
+                        f"{held['boundExpressions']} bound: {trimmed['expression']} trimmed because the lane could not "
+                        f"grow; unmapped {held['unmapped']} ids {held['unmappedIds']}, {held['extraEyeComponents']} "
+                        f"extra eye components, {held['sameIdCuts']} same-id cuts)")
+        eye_lane = (entry.get("lanes") or {}).get("eyes") or {}
+        if eye_lane:
+            text.append(f"the Eye lane holds {eye_lane['clips']} template clips and {eye_lane['copies']} copies of its "
+                        "own clip (GROW_RULE)")
         on_lane = {"blinks": lane["blink"], "expressions": lane["expression"], "expressionIds": ids,
-                   "mergedAway": merged, "trimmed": {key: trimmed[key] for key in ("blink", "expression")}}
+                   "mergedAway": merged, "trimmed": {key: trimmed[key] for key in ("blink", "expression")},
+                   **({"laneClips": eye_lane["clips"], "laneCopies": eye_lane["copies"]} if eye_lane else {})}
         return row(identity, kind, "approximated", handler="sifac_native_eye_binding.blink_cues + "
                    "sifac_port_expression.expression_cues",
                    reason=f"{count} op 10 rows: " + "; ".join(text) + ". Lid in proportion to weight, projected "

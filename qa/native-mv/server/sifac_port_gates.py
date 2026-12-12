@@ -277,9 +277,12 @@ def _static_files(root):
     return {path.name for path in folder.iterdir()} if folder.is_dir() else set()
 
 
-def gate_install(stock, pack, live_id, workdir, previous=(), neighbours=()):
+def gate_install(stock, pack, live_id, workdir, previous=(), neighbours=(), timeline=None):
     """Offline install scenarios on one copy of the stock root (sequential, to bound disk use). previous: older packs
-    of this song (installed first, then upgraded). neighbours: other songs' packs (installed before everything)."""
+    of this song (installed first, then upgraded). neighbours: other songs' packs (installed before everything).
+    timeline: the MV install check of the pack's main Timeline against its stock template (port_song.install_check:
+    the check registration and MV Studio edits run; installing a pack never parses the Timeline), recorded as the
+    "timeline" scenario."""
     import mv_song_pack
     import mv_song_remove
     from database_maintenance import guard
@@ -369,6 +372,8 @@ def gate_install(stock, pack, live_id, workdir, previous=(), neighbours=()):
 
         for name, function in (("fresh", fresh), ("repeat", repeat), ("remove", remove), ("reinstall", reinstall)):
             record(name, function)
+    if timeline is not None:
+        scenarios.append({"scenario": "timeline", **timeline})
     return {"gate": "G-INSTALL", "pass": all(row["ok"] for row in scenarios), "packSha256": pin,
             "scenarios": scenarios}
 

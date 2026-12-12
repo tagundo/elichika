@@ -222,6 +222,20 @@ class F0AndAccounting(unittest.TestCase):
                                                      "expressionIds": {"1125->5": 28}, "mergedAway": 0,
                                                      "trimmed": {"blink": 4, "expression": 9}})
 
+    def test_op10_row_states_the_grown_lane(self):
+        cue = {"sourceFacialId": 1125, "index": 5}
+        entry = {"slot": 1, "blinks": [{"start": 0}] * 4 + [cue] * 37, "trimmed": [], "accounting": {"mergedAway": 0},
+                 "lanes": {"eyes": {"clips": 28, "copies": 13}, "gaze": {"clips": 24, "copies": 3}}}
+        coverage = {"blinks": {"boundBlinkCommands": 4, "unsupportedBlinkCommands": 1},
+                    "expressions": {"boundExpressions": 37, "unmapped": {}, "unmappedIds": {}, "extraEyeComponents": 0,
+                                    "sameIdCuts": 0}}
+        stub = lambda identity, kind, state, **fields: {"record": identity, "kind": kind, "state": state, **fields}  # noqa: E731
+        found = face._op_row(stub, "song:1210/slot1/face/op10", 10, 57, {}, coverage, entry)
+        self.assertIn("4 ordinary blinks on Eye index 1", found["reason"])
+        self.assertIn("of 4 bound: 0 merged into timer blinks, 0 trimmed", found["reason"])
+        self.assertIn("the Eye lane holds 28 template clips and 13 copies of its own clip", found["reason"])
+        self.assertEqual(found["target"]["onLane"]["laneCopies"], 13)
+
     def test_donor_rows_never_strip_a_playing_eye_lane(self):
         donors = rows_module.donor_rows([("/Members/Member1/Eye", "MemberEyeTrack", 1, 4),
                                          ("/Members/Member2/Eye", "MemberEyeTrack", 1, 0),
@@ -231,6 +245,84 @@ class F0AndAccounting(unittest.TestCase):
         self.assertEqual(decisions, {"/Members/Member1/Eye": "undecided", "/Members/Member2/Eye": "strip",
                                      "/Members/Member1/Gaze": "strip", "/Members/Member1/Eye2": "keep"})
         self.assertIn("ignores mute", donors[1]["reason"])
+
+def _blinks(count):
+    return [{"start": float(index), "stop": index + .5, "weight": 1., "curve": []} for index in range(count)]
+
+
+def _gaze(count):
+    return [{"start": float(index), "stop": index + .25 * (1 + index % 3), "target": 31} for index in range(count)]
+
+
+class GrowAndTrim(unittest.TestCase):
+    """GROW_RULE: every lane that can grows to its cue count; TRIM_RULE only where a lane cannot."""
+
+    LANES = {"eyes": {"clips": 3, "label": "Member2/Eye"}, "gaze": {"clips": 4, "label": "Member2/Gaze"}}
+
+    def test_every_lane_that_can_grows(self):
+        eye, gaze, copies, trimmed, causes = face.fit(_blinks(5), _gaze(4), self.LANES)
+        self.assertEqual((len(eye), len(gaze), copies, trimmed, causes), (5, 4, {"eyes": 2, "gaze": 0}, [], {}))
+        eye, gaze, copies, trimmed, causes = face.fit(_blinks(97), _gaze(55), self.LANES)
+        self.assertEqual((len(eye), len(gaze), copies, trimmed, causes), (97, 55, {"eyes": 94, "gaze": 51}, [], {}))
+        self.assertEqual(face.max_clips(), 512)
+
+    def test_only_a_lane_that_cannot_grow_is_trimmed(self):
+        no_clip = {**self.LANES, "gaze": {"clips": 0, "label": "Member2/Gaze"}}
+        eye, gaze, copies, trimmed, causes = face.fit(_blinks(5), _gaze(3), no_clip)
+        self.assertEqual((len(eye), gaze, copies), (5, [], {"eyes": 2, "gaze": 0}))
+        self.assertEqual(causes, {"gaze": "no clip to copy"})
+        self.assertEqual([item["kind"] for item in trimmed], ["gaze"] * 3)
+        with mock.patch.object(face, "max_clips", return_value=4):
+            eye, gaze, copies, trimmed, causes = face.fit(_blinks(5), _gaze(4), self.LANES)
+        self.assertEqual((len(eye), len(gaze), copies), (3, 4, {"eyes": 0, "gaze": 0}))
+        self.assertEqual(causes, {"eyes": "over the install check's 4 clips per lane"})
+        self.assertEqual(len(trimmed), 2)
+        other = {**self.LANES, "eyes": {"clips": 3, "label": "Member2/Eye (old)"}}
+        _, _, copies, trimmed, causes = face.fit(_blinks(5), _gaze(4), other)
+        self.assertEqual((copies["eyes"], len(trimmed)), (0, 2))
+        self.assertIn("is not a /Member<k>/Eye track", causes["eyes"])
+        # a lane that has enough clips needs no growth whatever its label
+        self.assertEqual(face.fit(_blinks(3), _gaze(4), other)[2:], ({"eyes": 0, "gaze": 0}, [], {}))
+
+    def test_lane_rows(self):
+        stub = lambda identity, kind, state, **fields: {"record": identity, "kind": kind, "state": state, **fields}  # noqa: E731
+        lanes = {"eyes": {"label": "Member1/Eye", "clips": 28, "copies": 13},
+                 "gaze": {"label": "Member1/Gaze", "clips": 24, "copies": 3}}
+        grown, = face.lane_rows(stub, "song:1210/slot1/face", {"lanes": lanes, "trimmed": []})
+        self.assertEqual((grown["record"], grown["kind"], grown["state"]),
+                         ("song:1210/slot1/face/grow", "face.grow", "converted"))
+        self.assertEqual(grown["target"], {"eyes": {"template": 28, "copies": 13}, "gaze": {"template": 24,
+                                                                                          "copies": 3}})
+        self.assertIn("16 clips added as byte copies of the lane's own first clip", grown["reason"])
+        self.assertIn("device-check item", grown["reason"])
+        fallback = {"lanes": {**lanes, "gaze": {"label": "Member1/Gaze", "clips": 0, "copies": 0,
+                                                "trimCause": "no clip to copy"}},
+                    "trimmed": [{"kind": "gaze"}] * 2}
+        _, trim = face.lane_rows(stub, "song:1210/slot1/face", fallback)
+        self.assertEqual((trim["record"], trim["kind"], trim["state"]),
+                         ("song:1210/slot1/face/trim", "face.trim", "approximated"))
+        self.assertEqual(trim["target"], {"dropped": {"gaze": 2}, "causes": {"gaze": "no clip to copy"}})
+        self.assertIn("because the lane could not grow", trim["reason"])
+        self.assertNotIn("camera copies", trim["reason"])
+        self.assertEqual(face.lane_rows(stub, "p", {"trimmed": []}), [])
+
+    def test_rule_versions(self):
+        self.assertEqual(face.SCHEMA, "sifac-port-face/3")
+        self.assertIn(face.GROW_RULE, face.RULE)
+        self.assertIn("grown by copies of their own clip", port_song.FACE_RULE)
+
+    def test_untouched_allows_only_the_recorded_copies(self):
+        old = {1: mock.Mock(**{"get_raw_data.return_value": b"a"}), 2: mock.Mock(**{"get_raw_data.return_value": b"b"})}
+        old[1].type.name, old[2].type.name = "MonoBehaviour", "AssetBundle"
+        grown = {**old, 3: mock.Mock(), 2: mock.Mock(**{"get_raw_data.return_value": b"c"})}
+        grown[2].type.name = "AssetBundle"
+        with mock.patch.object(face, "_objects", side_effect=[old, grown]), mock.patch("UnityPy.load"):
+            face._untouched(b"", b"", set(), [3])
+        for added in ([], [3, 4]):
+            with self.subTest(added=added), mock.patch.object(face, "_objects", side_effect=[old, grown]), \
+                    mock.patch("UnityPy.load"), self.assertRaises(face.FaceError):
+                face._untouched(b"", b"", set(), added)
+
 
 FAKE_FACE = "def read_performer_timeline(raw, *, performer_id):\n    raise AssertionError\n"
 OLD_EYES = textwrap.dedent('''

@@ -27,11 +27,13 @@ used and flagged standIn. Not device-checked: shape equivalence of 1101-1103, 11
 (listed in the map's "unproven"), the envelope shape (the viewer's, not traced in the eboot) and SIFAS's mix of
 overlapping eye clips.
 
-TRIM_RULE (a lane holds only the template's clips: Elichika's MV install check adds no Timeline object but camera
-copies, so cues over the lane's clip count are dropped, never the song): eye cues are dropped in this order until
-they fit: expression cues with clip weight <= 0.1 (shortest first), then timer blinks (the most crowded first: the
-smallest gap from its start to the nearest other cue start), then authored blinks (shortest first), then the other
-expression cues (shortest first); gaze cues the shortest first. Every dropped cue is counted and P12 ledgers it.
+TRIM_RULE (the fallback of sifac_port_face.GROW_RULE: a lane normally grows by copies of its own clip until every
+cue has one; only a lane that cannot grow (no clip to copy, over the MV install check's clips per lane, not a
+/Member<k>/Eye or /Gaze track) keeps its clip count, and its cues over that count are dropped, never the song): eye
+cues are dropped in this order until they fit: expression cues with clip weight <= 0.1 (shortest first), then timer
+blinks (the most crowded first: the smallest gap from its start to the nearest other cue start), then authored
+blinks (shortest first), then the other expression cues (shortest first); gaze cues the shortest first. Every
+dropped cue is counted and P12 ledgers it with the cause.
 """
 
 from bisect import bisect_right
@@ -56,9 +58,9 @@ EXPRESSION_RULE = ("op 10 eye layers other than 1100 -> the member's SIFAS Membe
                    ".json): largest-weight eye component, controlId 100, start on the row frame, end 180 ms early "
                    "then fade-out over transitionOut (flag 0x4: none), fade-in over transitionIn (flag 0x8: none), "
                    "dt 1 per 60 Hz frame, same-id rows cut, pose x quadratic envelope, weight = component x carrier")
-TRIM_RULE = ("over the lane's clip count: drop eye cues with weight <= 0.1 (shortest first), then timer blinks (most "
-             "crowded first), then authored blinks (shortest first), then other expressions (shortest first); gaze "
-             "cues shortest first")
+TRIM_RULE = ("only on a lane that cannot grow (GROW_RULE fallback), over its clip count: drop eye cues with weight <= "
+             "0.1 (shortest first), then timer blinks (most crowded first), then authored blinks (shortest first), "
+             "then other expressions (shortest first); gaze cues shortest first")
 RULE = f"{SCHEMA}: {EXPRESSION_RULE}; {TRIM_RULE}"
 
 
